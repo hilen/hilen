@@ -57,6 +57,10 @@ impl TextureRawData {
         Self::from_dynamic_image(bytes)
     }
 
+    /// The pixels are always RGBA, so the count is 4 whatever the file
+    /// holds. The count of the file once came along, a gray png with alpha
+    /// panicked in `into_levels` and a gray one uploaded 4 bytes a pixel
+    /// as 1.
     fn from_dynamic_image(bytes: &[u8]) -> Result<Self> {
         let image = image::load_from_memory(bytes)?;
 
@@ -65,12 +69,12 @@ impl TextureRawData {
         Ok(Self {
             data:     image.to_rgba8().to_vec(),
             size:     (dimensions.0, dimensions.1).into(),
-            channels: image.color().channel_count(),
+            channels: 4,
         })
     }
 
     /// The same picture with its longest side at most `max_side`. The data
-    /// of a decoded file is always 4 bytes a pixel, whatever `channels` says.
+    /// must be 4 bytes a pixel, as a decoded file always is.
     #[cfg(feature = "net")]
     pub(crate) fn fit_in(self, max_side: u32) -> Result<Self> {
         let Some(size) = fitted_size(self.size, max_side) else {
@@ -134,6 +138,10 @@ impl TextureRawData {
 
 #[cfg(all(test, feature = "net", feature = "gpu"))]
 mod test {
+    use std::io::Cursor;
+
+    use image::{EncodableLayout, ImageBuffer, ImageFormat, Luma, LumaA, PixelWithColorType};
+
     use super::{TextureRawData, fitted_size};
     use crate::gm::flat::Size;
 
@@ -179,5 +187,33 @@ mod test {
         assert_eq!(sizes, [(8, 4), (4, 2), (2, 1), (1, 1)]);
         assert_eq!(levels.levels[0].0.as_ptr(), given, "level 0 was copied");
         assert_eq!(levels.levels[3].0, [200; 4]);
+    }
+
+    fn png<P: PixelWithColorType>(pixel: P) -> Vec<u8>
+    where [P::Subpixel]: EncodableLayout {
+        let mut bytes = Cursor::new(Vec::new());
+        ImageBuffer::from_pixel(4, 2, pixel)
+            .write_to(&mut bytes, ImageFormat::Png)
+            .expect("encodes");
+        bytes.into_inner()
+    }
+
+    /// The textures of a glb from Sketchfab had a gray png with alpha, and
+    /// that panicked with `Invalid number of channels: 2`.
+    #[test]
+    fn a_gray_png_decodes_to_rgba() {
+        for (file, rgba) in [
+            (png(Luma([77u8])), [77, 77, 77, 255]),
+            (png(LumaA([120u8, 200])), [120, 120, 120, 200]),
+        ] {
+            let raw = TextureRawData::from_file_bytes(&file).expect("decodes");
+            assert_eq!(raw.channels, 4);
+
+            let levels = raw.into_levels();
+
+            assert_eq!(levels.channels, 4);
+            assert_eq!(levels.levels[0].1, Size::new(4, 2));
+            assert_eq!(levels.levels[0].0, rgba.repeat(8));
+        }
     }
 }
