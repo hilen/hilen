@@ -30,6 +30,18 @@ viewport, see [browser-text.md](browser-text.md).
   with no word from the user. A tap opens it there. `focus_with_keyboard()` opens it
   everywhere, for a screen the user opened to type, the rename prompt of the file
   browser uses it. `ScreenKeyboard::on_this_device()` tells which kind of device this is.
+- A view that is no text field and reads the keys itself, like a terminal, gets the
+  keyboard with `ScreenKeyboard::open_for(view)`. The call selects the view and is
+  meant for a tap. While the keyboard is up every typed character fires
+  `UIEvents::keyboard_input`, and Backspace, Return and Tab fire
+  `UIEvents::keyboard_key`, as the keys of a desktop do. Nothing is kept as a text, no
+  word is guessed and no first letter is made a capital. `close()` sends the keyboard
+  away and the view stays selected. The keyboard also leaves by itself when the view
+  is no more the selected one, so a key of the app above the keyboard, like Esc,
+  carries `set_keeps_selection`. `is_open_for(view)` tells whether it is up for that
+  view. The screen is not moved up for such a view, it makes room itself with
+  `ScreenKeyboard::cover` or `b_keyboard`. Only iOS opens a keyboard here, everywhere
+  else the call only selects the view.
 - A tap on any other view ends the editing and the keyboard leaves, since a touch
   selects the view it begins on. `view.set_keeps_selection(true)` takes a view out of
   that rule, see below. A send button next to a compose box carries it.
@@ -71,6 +83,12 @@ another thing and does not follow the mark.
   field once, after that the user may scroll it out of view.
 - The move of the screen is `RootView::set_keyboard_shift`. It moves the container of
   the app views, the root background stays.
+- The keyboard of `open_for` belongs to `HilenKeyInput` in `hilen_text.m`, a view with
+  no size that only takes keys, the `UIKeyInput` of iOS. `hilen/src/ui/system_keys.rs`
+  turns what it gets into `Input::on_char` and `Input::on_key`. `ScreenKeyboard::update`
+  looks at the selected view every frame and closes the keyboard when it is another
+  one, or when the view is gone. A text field that starts its editing takes the keys
+  away, and the native view tells the engine so.
 
 ## Tests
 
@@ -83,7 +101,13 @@ keyboard and the box must stay, see the system text field in [ios.md](ios.md).
 keyboard reports no move, then a button without the mark ends the editing.
 `Screen keyboard keeps end` has a table with `set_keeps_end` above a `b_keyboard` box. A
 view after the table looks at it on every frame of the move, no frame may draw it off
-its end, and a table scrolled up must keep its offset. They run
+its end, and a table scrolled up must keep its offset. `Screen keyboard keys` opens the
+keyboard for a view that is no text field: it types 2 letters, erases 1 and presses
+Return through the real keys of a phone, taps a key that keeps the selection, closes
+with `close`, opens again and loses the keyboard to a button that takes the selection.
+It starts in a plain field the screen moved up for, and the screen has to come back
+down when the view takes the keyboard from that field.
+They run
 everywhere:
 `system_input::screen_keyboard(up, top)` waits for the real keyboard on a phone and
 tells the engine about a stand in with its top edge at `top` everywhere else.

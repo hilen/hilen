@@ -62,6 +62,16 @@ unsafe extern "C" {
     /// pixels of the window, negative when it goes away, and the seconds
     /// the move takes.
     pub fn hilen_ios_keyboard_watch(moved: extern "C" fn(c_float, c_float));
+    /// The screen keyboard for a view that is no text field, see
+    /// `ui/system_keys.rs`. `typed` gets what a key typed, `erased` the
+    /// delete key, `ended` a keyboard the system took away by itself.
+    pub fn hilen_ios_keys_begin(
+        dark: bool,
+        typed: extern "C" fn(*const c_char),
+        erased: extern "C" fn(),
+        ended: extern "C" fn(),
+    );
+    pub fn hilen_ios_keys_end();
     /// Ends an editing session and gives back everything the native file
     /// took: the views, the delegates, the observer and the callbacks.
     #[cfg(hot)]

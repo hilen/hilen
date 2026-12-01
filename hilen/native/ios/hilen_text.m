@@ -12,6 +12,9 @@
 //  switch between the 2 is not visible. Every change of the text goes to the
 //  engine at once through `changed`.
 //
+//  A view that is no text field and reads the keys itself, like a terminal,
+//  gets the keyboard through `HilenKeyInput` below. No text is kept for it.
+//
 //  The build script of the engine compiles this file into the engine library,
 //  so this side and `system_field.rs` are always the same version.
 //
@@ -151,6 +154,79 @@ static HilenKeyboardMoved hilen_keyboard_moved = NULL;
 
 @end
 
+// A view that reads the keys itself, like a terminal, has no text the system
+// could edit. This view has the keyboard for it: every typed character and
+// the delete key go to the engine as they come, nothing is kept as a text,
+// and the keyboard guesses no word and makes no capital first letter.
+typedef void (*HilenKeysTyped)(const char* text);
+
+@interface HilenKeyInput : UIView <UIKeyInput>
+@property(nonatomic) UIKeyboardAppearance keyboardAppearance;
+@end
+
+static HilenKeyInput* hilen_keys = nil;
+// The engine asked for the end itself, so `ended` must not tell it again.
+static BOOL hilen_keys_ending = NO;
+
+static HilenKeysTyped hilen_keys_typed = NULL;
+static HilenTextEvent hilen_keys_erased = NULL;
+static HilenTextEvent hilen_keys_ended = NULL;
+
+@implementation HilenKeyInput
+
+- (BOOL)canBecomeFirstResponder {
+    return YES;
+}
+
+// The delete key has to come also when the engine has nothing to erase, a
+// shell decides what it does.
+- (BOOL)hasText {
+    return YES;
+}
+
+- (void)insertText:(NSString*)text {
+    if (hilen_keys_typed) hilen_keys_typed(text.UTF8String);
+}
+
+- (void)deleteBackward {
+    if (hilen_keys_erased) hilen_keys_erased();
+}
+
+// The system takes the keys away with no word from the engine when a text
+// field starts its editing, and with the hide key of an iPad keyboard.
+- (BOOL)resignFirstResponder {
+    BOOL had = self.isFirstResponder;
+    BOOL resigned = [super resignFirstResponder];
+    if (had && resigned && !hilen_keys_ending && hilen_keys_ended) hilen_keys_ended();
+    return resigned;
+}
+
+- (UITextAutocorrectionType)autocorrectionType {
+    return UITextAutocorrectionTypeNo;
+}
+
+- (UITextAutocapitalizationType)autocapitalizationType {
+    return UITextAutocapitalizationTypeNone;
+}
+
+- (UITextSpellCheckingType)spellCheckingType {
+    return UITextSpellCheckingTypeNo;
+}
+
+- (UITextSmartQuotesType)smartQuotesType {
+    return UITextSmartQuotesTypeNo;
+}
+
+- (UITextSmartDashesType)smartDashesType {
+    return UITextSmartDashesTypeNo;
+}
+
+- (UITextSmartInsertDeleteType)smartInsertDeleteType {
+    return UITextSmartInsertDeleteTypeNo;
+}
+
+@end
+
 static UIView* hilen_text_host(void) {
     return UIApplication.sharedApplication.keyWindow.rootViewController.view;
 }
@@ -285,10 +361,55 @@ void hilen_ios_text_cover(bool covered) {
     hilen_edited.hidden = covered;
 }
 
+// A view that is no text field takes the screen keyboard, see
+// `src/ui/system_keys.rs`. `typed` gets what a key typed, `erased` the delete
+// key, and `ended` a keyboard the system took away by itself.
+void hilen_ios_keys_begin(bool dark, HilenKeysTyped typed, HilenTextEvent erased, HilenTextEvent ended) {
+    hilen_text_setup();
+
+    if (!hilen_keys) {
+        // Nothing of it is seen. It only has to be in the window to take
+        // the keys.
+        hilen_keys = [HilenKeyInput new];
+        [hilen_text_host() addSubview:hilen_keys];
+    }
+
+    hilen_keys_typed = typed;
+    hilen_keys_erased = erased;
+    hilen_keys_ended = ended;
+
+    hilen_keys.keyboardAppearance = dark ? UIKeyboardAppearanceDark : UIKeyboardAppearanceLight;
+    if (hilen_keys.isFirstResponder) {
+        // A keyboard that is up takes a new look only this way.
+        [hilen_keys reloadInputViews];
+    } else {
+        [hilen_keys becomeFirstResponder];
+    }
+}
+
+void hilen_ios_keys_end(void) {
+    if (hilen_keys.isFirstResponder) {
+        hilen_keys_ending = YES;
+        [hilen_keys resignFirstResponder];
+        // As after a text field: the engine view takes the keys the moment
+        // its subview lets them go, and the keyboard would stay up.
+        UIView* host = hilen_text_host();
+        if (host.isFirstResponder) [host resignFirstResponder];
+        hilen_keys_ending = NO;
+    }
+
+    hilen_keys_typed = NULL;
+    hilen_keys_erased = NULL;
+    hilen_keys_ended = NULL;
+}
+
 // A hot build that is stopped stays loaded and runs no code again, see
 // docs/hot-reload.md. So nothing here may call into it any more.
 void hilen_ios_text_stop(void) {
     hilen_ios_text_end();
+    hilen_ios_keys_end();
+    [hilen_keys removeFromSuperview];
+    hilen_keys = nil;
     hilen_keyboard_moved = NULL;
     if (!hilen_bridge) return;
 

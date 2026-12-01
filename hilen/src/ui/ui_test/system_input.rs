@@ -79,6 +79,18 @@ pub fn press_return() -> Result<()> {
     Ok(())
 }
 
+/// The delete key of the screen keyboard, Backspace everywhere else.
+pub fn press_delete() -> Result<()> {
+    if system_input() {
+        keyboard_stands()?;
+        helper::request("key delete")?;
+        return Ok(());
+    }
+    require_injected_input()?;
+    inject_named_key(NamedKey::Backspace);
+    Ok(())
+}
+
 /// A key tapped while the screen keyboard still slides in lands on nothing,
 /// the helper found the keyboard with its keys below the screen and gave
 /// "no 't' key". The engine hears where the keyboard goes and for how long.

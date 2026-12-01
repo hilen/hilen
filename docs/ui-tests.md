@@ -514,13 +514,14 @@ see [loops.md](loops.md).
 
 The screen keyboard of a phone is drawn by another process, and no event the engine sends
 to itself reaches it. A test that types on a phone uses `ui_test::system_input`: `tap`,
-`type_text`, `press_return` and `wait_until`. Where a helper outside the app is set, these
+`type_text`, `press_return`, `press_delete` and `wait_until`. Where a helper outside the
+app is set, these
 ask it for a real tap on the screen or on a key. Everywhere else they inject, so one test
 runs on every platform.
 
 On iOS the helper is `SystemInput`, an XCUITest of the mobile project. `sim-test.py`
 builds it, starts it next to the app and passes its address in `HILEN_SYSTEM_INPUT`. The
-test sends one line per request over a local socket, `tap x y`, `type text`, `key return`,
+test sends one line per request over a local socket, `tap x y`, `type text`, `key return`, `key delete`,
 and gets `ok` back when the action is done. The lane turns "Connect Hardware Keyboard" of
 the Simulator off for the run, with it on there is no screen keyboard, and puts the old
 value back at the end. A phone with no helper fails such a test with a message that

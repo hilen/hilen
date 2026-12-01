@@ -130,6 +130,9 @@ A named key the focus ring takes never reaches it, such an app turns the ring of
 with `Focus::set_enabled(false)`. The keymap takes Ctrl for Cmd on every system, so a
 binding that must not fire on Ctrl checks `Keys::modifiers().super_key()` itself.
 
+On a phone such a view has no keys until it asks for the screen keyboard, from a tap,
+with `ScreenKeyboard::open_for`, see [screen-keyboard.md](screen-keyboard.md).
+
 The tests are `Key focus`, `Key focus table`, `Key focus modal`, `Key focus long
 press`, `Key focus pointer`, `Key focus pointer menu`, `Drop down escape` and `Navigation escape`. The scoring has unit tests in `focus.rs`. The remote
 of an Apple TV drives it in the simulator, see [tvos.md](tvos.md). The Magic Remote

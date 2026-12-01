@@ -16,13 +16,13 @@
 #[cfg(feature = "gpu")]
 use crate::{
     deps::refs::Weak,
-    ui::{ScrollView, TextField, UIEvents, UIManager, ViewSubviews, WeakView, layout::Placement},
+    ui::{ScrollView, TextField, UIEvents, ViewSubviews, layout::Placement},
     window::request_frame,
 };
 use crate::{
     deps::refs::main_lock::MainLock,
     gm::{Clock, LossyConvert},
-    ui::{View, ViewFrame},
+    ui::{UIManager, View, ViewFrame, WeakView},
 };
 
 /// The gap kept between the edited field and the keyboard.
@@ -65,6 +65,9 @@ struct State {
     /// it. iOS says several things in a row for 1 move, a keyboard that
     /// comes up says it is gone in between, and only the last one counts.
     asked:    Option<ScreenKeyboardMove>,
+    /// The view that is no text field and has the keyboard, see
+    /// `ScreenKeyboard::open_for`.
+    keys_for: Option<WeakView>,
 }
 
 static STATE: MainLock<State> = MainLock::new();
@@ -110,6 +113,88 @@ impl ScreenKeyboard {
         STATE.get_mut().shift
     }
 
+    /// Brings the screen keyboard up for `view`, a view that is no text
+    /// field and reads the keys itself, like a terminal. The view becomes
+    /// the selected one. While it has the keyboard every typed character
+    /// fires `UIEvents::keyboard_input`, and Backspace and Return fire
+    /// `UIEvents::keyboard_key`, as the keys of a desktop do. Nothing is
+    /// kept as a text, no word is guessed and no first letter is made a
+    /// capital. The keyboard leaves with `close`, and by itself when the
+    /// view is no more the selected one. Call it from a tap: a keyboard
+    /// that comes up with no word from the user covers half the screen.
+    ///
+    /// A key of the app that sits above the keyboard, like Esc, carries
+    /// `set_keeps_selection`, or its press takes the keyboard away. The
+    /// screen is not moved up for the view as it is for an edited field,
+    /// the view makes room itself, with `cover` or `b_keyboard`.
+    ///
+    /// Only an iPhone and an iPad open a keyboard here. Everywhere else
+    /// the call only selects the view.
+    pub fn open_for(view: &(impl View + ?Sized)) {
+        if Self::is_open_for(view) {
+            return;
+        }
+        let view = view.weak_view();
+        log::debug!("the screen keyboard opens for a view that reads the keys itself");
+        UIManager::set_selected(view, true);
+        STATE.get_mut().keys_for = Some(view);
+        #[cfg(all(ios, not(tvos)))]
+        crate::ui::system_keys::begin();
+    }
+
+    /// Sends away the keyboard `open_for` brought up. The view stays the
+    /// selected one.
+    pub fn close() {
+        if STATE.get_mut().keys_for.take().is_none() {
+            return;
+        }
+        log::debug!("the screen keyboard of a view that reads the keys itself closes");
+        #[cfg(all(ios, not(tvos)))]
+        crate::ui::system_keys::end();
+    }
+
+    /// `open_for` brought the keyboard up for `view`, and it did not leave
+    /// since.
+    pub fn is_open_for(view: &(impl View + ?Sized)) -> bool {
+        let view = view.weak_view();
+        STATE
+            .get_mut()
+            .keys_for
+            .is_some_and(|open| open.is_ok() && open.addr() == view.addr())
+    }
+
+    /// The system took the keyboard of `open_for` away by itself.
+    #[cfg(all(ios, not(tvos)))]
+    pub(crate) fn keys_ended() {
+        log::debug!("the system took the screen keyboard from a view that reads the keys itself");
+        STATE.get_mut().keys_for = None;
+    }
+
+    /// Asks the system where its keyboard is, once and for good. The first
+    /// edited field and the first view of `open_for` call it, so nothing
+    /// is missed before the first keyboard.
+    #[cfg(all(ios, not(tvos)))]
+    pub(crate) fn watch() {
+        static WATCH: std::sync::Once = std::sync::Once::new();
+        // SAFETY: `keyboard_moved` is a plain function that lives for good.
+        WATCH.call_once(|| unsafe { crate::ui::mobile::ios::hilen_ios_keyboard_watch(keyboard_moved) });
+    }
+
+    /// The view of `open_for` is no more the selected one, or is gone, so
+    /// its keyboard leaves. A press on another view selects that one, and
+    /// a key typed after it would reach nobody.
+    #[cfg(feature = "gpu")]
+    fn give_back_lost_keys() {
+        let Some(open) = STATE.get_mut().keys_for else {
+            return;
+        };
+        let selected = UIManager::selected_view();
+        if open.is_ok() && selected.is_ok() && selected.addr() == open.addr() {
+            return;
+        }
+        Self::close();
+    }
+
     /// The system moves the keyboard to `top`, or away with `None`.
     #[cfg(feature = "gpu")]
     pub(crate) fn moves_to(top: Option<f32>, duration: f32) {
@@ -143,6 +228,7 @@ impl ScreenKeyboard {
     /// Every frame, before the layout.
     #[cfg(feature = "gpu")]
     pub(crate) fn update() {
+        Self::give_back_lost_keys();
         Self::start_asked();
 
         let moving = Self::is_moving();
@@ -183,6 +269,13 @@ impl ScreenKeyboard {
                 state.bottom = bottom - scrolled;
                 state.bottom - top
             }
+            // A view of `open_for` makes room for the keyboard itself. The
+            // edge kept from a field that was edited before must not move
+            // the screen under it.
+            None if state.keys_for.is_some() => {
+                state.bottom = 0.0;
+                0.0
+            }
             None => state.bottom - top,
         };
 
@@ -192,10 +285,18 @@ impl ScreenKeyboard {
     /// A test that failed with the keyboard up must not leave it there.
     #[cfg(feature = "gpu")]
     pub(crate) fn reset() {
+        Self::close();
         let state = STATE.get_mut();
         *state = State::default();
         UIManager::root_view().set_keyboard_shift(0.0);
     }
+}
+
+/// The system moves the keyboard.
+#[cfg(all(ios, not(tvos)))]
+extern "C" fn keyboard_moved(top: f32, duration: f32) {
+    let top = (top >= 0.0).then(|| top / UIManager::scale());
+    ScreenKeyboard::moves_to(top, duration);
 }
 
 #[cfg(feature = "gpu")]

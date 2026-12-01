@@ -155,6 +155,10 @@ that time, its label shows only the placeholder of an empty field. The Rust half
   stayed up.
 - The system field follows the engine field every frame, `ViewCallbacks::update`, so
   it stays over a field that scrolls.
+- A view that is no text field and reads the keys itself has no system field.
+  `HilenKeyInput` of the same native file has the keyboard for it, a view that takes
+  keys and keeps no text, with autocorrect and the capital first letter off. See
+  `ScreenKeyboard::open_for` in [screen-keyboard.md](screen-keyboard.md).
 - Apple TV has none of this, the code is behind `all(ios, not(tvos))`.
 
 The native file also tells the engine where the keyboard is, and the engine keeps the
