@@ -1,5 +1,6 @@
 mod call;
 mod client;
+mod cookies;
 mod method;
 mod request;
 mod rest_api;
@@ -7,6 +8,7 @@ mod simple;
 
 pub use call::{Call, RequestError};
 pub(crate) use client::client;
+pub use cookies::keep_cookies;
 pub use method::Method;
 pub use request::Request;
 pub use reqwest::StatusCode;

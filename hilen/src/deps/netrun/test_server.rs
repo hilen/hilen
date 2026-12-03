@@ -8,7 +8,10 @@ use axum::{
     Json, Router,
     body::Bytes,
     extract::Path,
-    http::{HeaderMap, StatusCode},
+    http::{
+        HeaderMap, HeaderName, StatusCode,
+        header::{LOCATION, SET_COOKIE},
+    },
     routing::{get, patch, post},
 };
 use serde::{Deserialize, Serialize};
@@ -48,6 +51,9 @@ pub(crate) struct Empty {}
 
 pub(crate) const FILE_SIZE: usize = 97_126;
 
+/// The session cookie `/login` sets, as a later request sends it back.
+pub(crate) const SESSION_COOKIE: &str = "JSESSIONID=4F2A9C";
+
 /// Binds a free loopback port and returns the base url, no trailing slash.
 pub(crate) async fn start_test_server() -> String {
     let app = Router::new()
@@ -62,7 +68,8 @@ pub(crate) async fn start_test_server() -> String {
         .route("/empty", post(empty))
         .route("/bytes", post(bytes))
         .route("/file", get(file))
-        .route("/secret", get(secret));
+        .route("/secret", get(secret))
+        .route("/login", post(login));
 
     let listener = TcpListener::bind("127.0.0.1:0").await.expect("Failed to bind the test server");
     let address = listener.local_addr().expect("Failed to read the test server address");
@@ -125,6 +132,18 @@ async fn secret(headers: HeaderMap) -> Result<Vec<u8>, StatusCode> {
         Some("Bearer abc") => Ok(secret_bytes()),
         _ => Err(StatusCode::UNAUTHORIZED),
     }
+}
+
+/// The login form of IBM DOORS Web Access: a 302 that sets the session
+/// cookie and leads to the page that gives back the `Cookie` header.
+async fn login() -> (StatusCode, [(HeaderName, String); 2]) {
+    (
+        StatusCode::FOUND,
+        [
+            (LOCATION, "/header/cookie".to_owned()),
+            (SET_COOKIE, format!("{SESSION_COOKIE}; Path=/; HttpOnly")),
+        ],
+    )
 }
 
 /// The value of one request header as the server got it.

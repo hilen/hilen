@@ -70,8 +70,9 @@ on `hilen` with none of them and the wasm drops rapier, kira and the codecs enti
 through its own default `scene` feature, so `--no-default-features` builds it with no 3D.
 
 The parts of the engine that are no UI are cargo features too, all on by default, so an
-app sees no change. `net` is requests, websockets, downloaded pictures and fonts, and the
-asset groups of a browser build, which load over the network, so a browser build needs it.
+app sees no change. `net` is requests, websockets, downloaded pictures and fonts, the
+cookie store an app turns on with `net::keep_cookies`, and the asset groups of a browser
+build, which load over the network, so a browser build needs it.
 `bug-report` is Sentry and the bug report dialog, `infisical` is `SecretsManager`,
 `system-info` is `System::get_info`, `updater` is self update with the update hooks of
 `App`, `code-colors` is syntect for `CodeHighlighter` and the code blocks of

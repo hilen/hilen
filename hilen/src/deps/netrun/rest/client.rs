@@ -1,7 +1,11 @@
+#[cfg(not_wasm)]
+use std::sync::Arc;
 use std::sync::LazyLock;
 
 use reqwest::Client;
 
+#[cfg(not_wasm)]
+use crate::deps::netrun::rest::cookies::EngineCookies;
 #[cfg(android)]
 use crate::deps::netrun::tls::client_config;
 #[cfg(not_wasm)]
@@ -18,14 +22,22 @@ pub(crate) fn client() -> Client {
     install_provider();
     Client::builder()
         .use_preconfigured_tls(client_config())
+        .cookie_provider(Arc::new(EngineCookies))
         .build()
         .expect("Failed to build the android TLS client")
 }
 
-#[cfg(not(android))]
+#[cfg(all(not_wasm, not(android)))]
 pub(crate) fn client() -> Client {
-    #[cfg(not_wasm)]
     install_provider();
+    Client::builder()
+        .cookie_provider(Arc::new(EngineCookies))
+        .build()
+        .expect("Failed to build the HTTP client")
+}
+
+#[cfg(wasm)]
+pub(crate) fn client() -> Client {
     Client::new()
 }
 

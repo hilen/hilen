@@ -19,6 +19,22 @@ learners), the beekeeper web UI in the `local` repo at `beekeeper/web`, and kuka
 github.com/hilen/kukareker (a git client). Full visual and functional parity with each
 original is the acceptance bar. Their ports drove the gaps below.
 
+## Cookies kept across the requests of `Call`
+
+- Current: `send_to_network` in `hilen/src/deps/netrun/rest/call.rs` gives back only
+  the status and the body. `shared_client()` in `rest/client.rs` is `Client::new()`,
+  and the workspace builds reqwest with no `cookies` feature. So a `Set-Cookie` of an
+  answer is lost, also the one of a 302 that the client follows by itself, and an app
+  cannot send a session cookie through `hilen::net`.
+- Needed: a cookie store on the native client of the engine, off by default. An app
+  turns it on at launch with 1 call, `hilen::net::keep_cookies(true)`. A cookie that a
+  302 sets reaches the request that follows the redirect and every later request to
+  that host. The Android client gets the same store. A browser keeps its own cookies,
+  so wasm stays as it is.
+- Blocks: the login of doors to IBM DOORS Web Access, a form POST to
+  `/dwa/j_spring_security_check` that answers a 302 with the `JSESSIONID` cookie every
+  later call needs.
+
 ## The camera screen on Android and on a desktop
 
 - Current: `Paths::take_photo(title)` opens the camera screen of iOS,
