@@ -1177,10 +1177,9 @@ Now Playing and the media keys, zlib and dav1d, the whole track subtitle read. S
   now, see [text.md](text.md). The effect entry points of the `wgpu_text`
   fork, `vs_effect` and `fs_effect`, are unused and can leave the fork. They
   were never run on an A7 device.
-- A film with no index of its subtitle packets is read through once when a
-  subtitle track is picked, over http that downloads the whole file. Until
-  that read is done a seek finds only a line that began in the 10 seconds
-  before its target.
+- A subtitle track of a film on the network is never read whole, so every
+  seek reads back the line at its target. After a seek into a short line
+  over a long one, the long one does not come back when the short one ends.
 - The data folder on Android is made and set by the engine, the code
   compiles in the docker build and has not run on a device or an emulator.
 - A group fade draws into an image of the frame size with its own depth and

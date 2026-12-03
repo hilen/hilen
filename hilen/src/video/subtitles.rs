@@ -365,13 +365,23 @@ impl Subtitles {
     }
 
     /// The cues come from this subtitle stream of the source from now on.
-    /// Every line of the track is read once on a thread of its own, until
-    /// that is done a seek still reads back the line at its target.
+    /// From a source on this machine every line of the track is read once on
+    /// a thread of its own, until that is done a seek still reads back the
+    /// line at its target. Over the network every seek reads back.
     pub(crate) fn set_track(&mut self, index: Option<usize>, source: &VideoSource, stop: &Arc<AtomicBool>) {
         self.track = index;
         let Some(index) = index else {
             return;
         };
+        // The walk downloads the picture and the sound around every line of
+        // the track, and asks the server again for each jump.
+        if source.is_network() {
+            debug!(
+                "subtitles {}: track {index} is read back at each seek, not read whole, the source is on the network",
+                source.location()
+            );
+            return;
+        }
         let (send, receive) = channel();
         let reads = Interrupt::new(stop);
         self.reading = Some((receive, reads.clone()));
@@ -603,6 +613,7 @@ mod test {
             source::Interrupt,
             subtitles::{Cue, CueDecoder, Subtitles, plain_text, read_back, read_file},
             test_fixture,
+            test_server::{Cut, Mode, Server},
         },
     };
 
@@ -759,6 +770,35 @@ mod test {
         assert_eq!(subtitles.shown(), Some("a long line"));
         subtitles.update(26.5, &fixture);
         assert_eq!(subtitles.shown(), None);
+    }
+
+    /// A track of a source on the network is not read whole, the walk would
+    /// download the picture and the sound around every line. A seek still
+    /// reads back the line that is on screen at its target.
+    #[test]
+    fn a_track_over_the_network_is_read_back_and_not_read_whole() {
+        let unused = Cut {
+            at:   0,
+            hold: None,
+            skip: 0,
+        };
+        let server = Server::start("overlap.mkv", Mode::Whole, unused);
+        let source = server.source();
+        let stop = Arc::new(AtomicBool::new(false));
+        let mut subtitles = Subtitles::default();
+        subtitles.set_track(Some(1), &source, &stop);
+        assert!(
+            subtitles.reading.is_none(),
+            "the whole track is read over the network"
+        );
+
+        subtitles.seek(&source, &stop, 20.0);
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while subtitles.reading_back.is_some() && Instant::now() < deadline {
+            subtitles.update(20.0, &source);
+            sleep(Duration::from_millis(5));
+        }
+        assert_eq!(subtitles.shown(), Some("a short line over it"));
     }
 
     /// Between the 2 lines nothing is on screen, and a line that starts

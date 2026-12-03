@@ -56,14 +56,19 @@ else. The cfg alias `ffmpeg` of `deps/plat` names the targets ffmpeg decodes on.
   that reads the subtitle packets of the 10 seconds before the target and
   hands over the line that is on screen there. When it finds none, it seeks
   on the subtitle stream itself, to the last line that began before the
-  target however far back, so a line longer than 10 seconds shows too. That
-  read back is only the fast answer. Picking a track also reads all its
-  lines once on a thread of its own, `hilen/src/video/subtitles/track_read.rs`,
-  and keeps them over every seek. With an index of the subtitle packets,
-  mp4 always and matroska when its cues list them, it jumps from line to
-  line. Without one it reads the source through with every other stream
-  thrown away. Once that is done a seek reads nothing back, and a long line
-  under a shorter one shows again when the shorter one ends. Of the lines
+  target however far back, so a line longer than 10 seconds shows too. For
+  a source on this machine that read back is only the fast answer. Picking
+  a track also reads all its lines once on a thread of its own,
+  `hilen/src/video/subtitles/track_read.rs`, and keeps them over every seek.
+  With an index of the subtitle packets, mp4 always and matroska when its
+  cues list them, it jumps from line to line. Without one it reads the
+  source through with every other stream thrown away. Once that is done a
+  seek reads nothing back, and a long line under a shorter one shows again
+  when the shorter one ends. A source on the network is never read whole.
+  The walk would download the picture and the sound around every line and
+  ask the server again for each jump, so every seek reads back. After a
+  seek into a short line over a long one, the long one does not come back
+  when the short one ends. Of the lines
   on screen at once the one that began last shows. A subtitle
   file from outside the source is read whole on its own thread. ffmpeg hands
   every text format over as an ASS line, the styling is dropped. The player
@@ -151,9 +156,7 @@ else. The cfg alias `ffmpeg` of `deps/plat` names the targets ffmpeg decodes on.
   with its name, the seconds and the byte it had read to. The picture opens
   again as above. The sound decoder fails for good, the player opens a fresh
   one at once, at the position the old sound still gives, and it starts on
-  the exact sample. The read of a whole subtitle track opens again after a
-  second and goes on after the last packet it took, until it got no further
-  for 30 seconds. The read back of a seek and a subtitle file only report
+  the exact sample. The read back of a seek and a subtitle file only report
   the error.
 - A video that failed plays again, `hilen/src/video/player/restart.rs`. The
   decode thread ends when it gives up. `play` on a failed video starts a new
@@ -507,12 +510,11 @@ that stays dead gives `Buffering` and then `Failed` after the limit, 1.5
 seconds in the test, and that `play` after that fails again while the server
 is dead and plays on from the same position once it is back. The server is
 `video/test_server.rs`. It can also hold an answer in the middle of a block
-and close it a little later, which is the cut the demuxer hides. 3 tests use
+and close it a little later, which is the cut the demuxer hides. 2 tests use
 that: the player is paused, both connections are cut, and all 120 pictures
 still come once and the sound gets a fresh decoder. The sound decoder alone
 fails at the cut, it used to give 3.53 of 4 seconds and no error before the
-end. The read through `no_index.mkv` gives all 3 lines, it used to lose the
-one in the cluster of the cut. 2 more tests hold the connections silent with
+end. 2 more tests hold the connections silent with
 no close: a play right away stands at the cut, breaks the reads after 3
 seconds and plays on with all 120 pictures, and a play after a pause that
 counts as long opens fresh connections and never stands there.
@@ -535,7 +537,8 @@ pitch at every speed, the cues of a track and of a file, that the first seek
 of a sound waits for the first decode and still starts on the right sample,
 the 24 second line of `long_line.mkv` after a seek into it, the long line of
 `overlap.mkv` under a shorter one, the whole track read through the index
-and, for `no_index.mkv`, through the file, that a sound track that fails to
+and, for `no_index.mkv`, through the file, that a track over http is not
+read whole and a seek still reads its line back, that a sound track that fails to
 open leaves the old one named, and that dav1d and zlib are in the archive.
 
 `Video playback` in `ui-test-suite/src/views/video` plays `colors.mp4`, four
