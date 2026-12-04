@@ -140,6 +140,12 @@ impl Placer {
         self
     }
 
+    pub(crate) fn drop_height(&self) -> &Self {
+        self.has().height = false;
+        self.rules().retain(|r| !r.height());
+        self
+    }
+
     pub fn w(&self, w: impl ToF32) -> &Self {
         self.add_size_rule(LayoutRule::make(Anchor::Width, w));
         self

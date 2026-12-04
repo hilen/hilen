@@ -1,8 +1,11 @@
-use std::sync::OnceLock;
 #[cfg(feature = "gpu")]
 use std::{
     collections::HashMap,
     sync::atomic::{AtomicU64, Ordering},
+};
+use std::{
+    fmt::{self, Debug, Formatter},
+    sync::OnceLock,
 };
 
 use anyhow::{Result, anyhow, bail};
@@ -366,6 +369,12 @@ impl Font {
     pub(crate) fn sweep_caches(&self) {
         self.shape_cache.get_mut().sweep();
         self.measure_cache.get_mut().sweep();
+    }
+}
+
+impl Debug for Font {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Font").field("name", &self.name).finish_non_exhaustive()
     }
 }
 

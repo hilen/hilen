@@ -51,6 +51,10 @@ mod nine_segment;
 mod opacity;
 mod rounded_clip;
 mod secondary_click;
+/// The hover of a segment, the same gate as `hover`.
+#[cfg(any(desktop, wasm))]
+mod segmented_hover;
+mod segmented_look;
 mod segmented_style;
 mod shadow;
 mod side_mouse_buttons;
