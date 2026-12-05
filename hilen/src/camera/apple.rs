@@ -33,13 +33,17 @@ use objc2_av_foundation::{
     AVCaptureVideoDataOutputSampleBufferDelegate, AVCaptureWhiteBalanceMode, AVMediaType, AVMediaTypeVideo,
     AVVideoCodecKey, AVVideoCodecTypeHEVC, AVVideoCodecTypeJPEG,
 };
-use objc2_core_foundation::CGPoint;
+use objc2_core_foundation::{CFString, CGPoint};
+#[cfg(target_os = "macos")]
+use objc2_core_media::CMVideoFormatDescriptionGetDimensions;
 use objc2_core_media::{CMSampleBuffer, CMVideoDimensions};
 use objc2_core_video::{
     CVPixelBufferGetBaseAddress, CVPixelBufferGetBytesPerRow, CVPixelBufferGetHeight, CVPixelBufferGetWidth,
     CVPixelBufferLockBaseAddress, CVPixelBufferLockFlags, CVPixelBufferUnlockBaseAddress,
     kCVPixelBufferPixelFormatTypeKey, kCVPixelFormatType_32BGRA, kCVReturnSuccess,
 };
+#[cfg(target_os = "macos")]
+use objc2_core_video::{kCVPixelBufferHeightKey, kCVPixelBufferWidthKey};
 use objc2_foundation::{
     NSArray, NSBundle, NSDictionary, NSError, NSNumber, NSOperatingSystemVersion, NSProcessInfo, NSString,
     NSValue,
@@ -48,6 +52,8 @@ use parking_lot::Mutex;
 
 #[cfg(target_os = "ios")]
 use crate::camera::frame::turn;
+#[cfg(target_os = "macos")]
+use crate::{camera::CameraFrame, gm::flat::Size, image::fitted_size};
 use crate::{
     camera::{
         CameraDevice, CameraError, CameraLens, CameraLocks, CameraPosition, Photo, PhotoFormat,
@@ -71,7 +77,7 @@ const FOCUS_POLL: Duration = Duration::from_millis(30);
 static DELEGATES: AtomicUsize = AtomicUsize::new(0);
 
 /// Whether a delegate of a camera of this build is still alive.
-#[cfg(target_os = "ios")]
+#[cfg(all(target_os = "ios", hot))]
 pub(crate) fn delegates_alive() -> bool {
     DELEGATES.load(Ordering::Acquire) > 0
 }
@@ -266,12 +272,11 @@ impl Parts {
         unsafe { session.addInput(&input) };
 
         let video = unsafe { AVCaptureVideoDataOutput::new() };
-        // SAFETY: a CFString is the same object as an NSString.
-        let format_key: &NSString =
-            unsafe { &*from_ref(kCVPixelBufferPixelFormatTypeKey).cast::<NSString>() };
         let bgra = NSNumber::new_u32(kCVPixelFormatType_32BGRA);
-        let settings: Retained<NSDictionary<NSString, AnyObject>> =
-            NSDictionary::from_slices(&[format_key], &[bgra.as_ref()]);
+        let settings: Retained<NSDictionary<NSString, AnyObject>> = NSDictionary::from_slices(
+            &[ns_key(unsafe { kCVPixelBufferPixelFormatTypeKey })],
+            &[bgra.as_ref()],
+        );
         unsafe { video.setVideoSettings(Some(&settings)) };
         unsafe { video.setAlwaysDiscardsLateVideoFrames(true) };
         let delegate = FrameDelegate::new(frames);
@@ -300,6 +305,8 @@ impl Parts {
             unsafe { photos.setMaxPhotoDimensions(largest) };
         }
         unsafe { session.commitConfiguration() };
+        #[cfg(target_os = "macos")]
+        scale_live_picture(&camera, &video, &device.name);
         unsafe { session.startRunning() };
         #[cfg(target_os = "ios")]
         debug!(
@@ -519,6 +526,43 @@ impl Drop for AppleSession {
     }
 }
 
+/// A key of Core Video as the dictionary key `AVFoundation` takes.
+fn ns_key(key: &'static CFString) -> &'static NSString {
+    // SAFETY: a CFString is the same object as an NSString.
+    unsafe { &*from_ref(key).cast::<NSString>() }
+}
+
+/// Asks macOS for the live picture at the size of the screen, so the frames
+/// need no shrink on the CPU. The active format is known once the session
+/// took its preset. iOS takes no size in the video settings.
+#[cfg(target_os = "macos")]
+fn scale_live_picture(camera: &AVCaptureDevice, video: &AVCaptureVideoDataOutput, name: &str) {
+    let description = unsafe { camera.activeFormat().formatDescription() };
+    let full = unsafe { CMVideoFormatDescriptionGetDimensions(&description) };
+    let (Ok(width), Ok(height)) = (u32::try_from(full.width), u32::try_from(full.height)) else {
+        return;
+    };
+    let Some(size) = fitted_size(Size::new(width, height), CameraFrame::MAX_SIDE) else {
+        return;
+    };
+    debug!(
+        "camera {name} sends its live picture at {} by {}, its format is {width} by {height}",
+        size.width, size.height
+    );
+    let bgra = NSNumber::new_u32(kCVPixelFormatType_32BGRA);
+    let scaled_width = NSNumber::new_u32(size.width);
+    let scaled_height = NSNumber::new_u32(size.height);
+    let settings: Retained<NSDictionary<NSString, AnyObject>> = NSDictionary::from_slices(
+        &[
+            ns_key(unsafe { kCVPixelBufferPixelFormatTypeKey }),
+            ns_key(unsafe { kCVPixelBufferWidthKey }),
+            ns_key(unsafe { kCVPixelBufferHeightKey }),
+        ],
+        &[bgra.as_ref(), scaled_width.as_ref(), scaled_height.as_ref()],
+    );
+    unsafe { video.setVideoSettings(Some(&settings)) };
+}
+
 /// RGBA of a picture of the video data output, BGRA with rows that may be
 /// longer than the picture.
 fn bgra_frame(sample: &CMSampleBuffer) -> Option<(Vec<u8>, u32, u32)> {
@@ -531,14 +575,15 @@ fn bgra_frame(sample: &CMSampleBuffer) -> Option<(Vec<u8>, u32, u32)> {
     let height = CVPixelBufferGetHeight(&buffer);
     let row = CVPixelBufferGetBytesPerRow(&buffer);
     let base = CVPixelBufferGetBaseAddress(&buffer).cast::<u8>();
-    let rgba = (!base.is_null() && row >= width * 4).then(|| {
+    let rgba = (!base.is_null() && width > 0 && row >= width * 4).then(|| {
         // SAFETY: the buffer is locked and holds `height` rows of `row`
         // bytes.
         let bytes = unsafe { slice::from_raw_parts(base, row * height) };
-        let mut rgba = Vec::with_capacity(width * height * 4);
-        for line in bytes.chunks_exact(row) {
-            for [blue, green, red, _] in line[..width * 4].as_chunks::<4>().0 {
-                rgba.extend([*red, *green, *blue, u8::MAX]);
+        let mut rgba = vec![0; width * height * 4];
+        for (line, out) in bytes.chunks_exact(row).zip(rgba.chunks_exact_mut(width * 4)) {
+            let pixels = line[..width * 4].as_chunks::<4>().0;
+            for (target, [blue, green, red, _]) in out.as_chunks_mut::<4>().0.iter_mut().zip(pixels) {
+                *target = [*red, *green, *blue, u8::MAX];
             }
         }
         rgba

@@ -100,9 +100,9 @@ fn present(answer: Answer, max: usize) -> Result<()> {
     let () = unsafe { msg_send![&picker, setDelegate: object] };
     *DELEGATE.get_mut() = Some(delegate);
 
-    let () = unsafe {
-        msg_send![&root, presentViewController: &*picker, animated: true, completion: null::<AnyObject>()]
-    };
+    unsafe {
+        let () = msg_send![&root, presentViewController: &*picker, animated: true, completion: null::<AnyObject>()];
+    }
     Ok(())
 }
 

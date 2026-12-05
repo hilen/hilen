@@ -54,6 +54,10 @@ usage = "Takes photos of the object on the turntable."
   macOS 13 and iOS 16 and later, HEVC where the camera has it, all 3 locks. With no
   usage text the engine gives an error, since iOS and a packaged Mac app would stop
   the app. The live picture on an iPhone is turned upright for a phone held up.
+  On macOS the video settings ask for the live picture at the size of
+  `CameraFrame::MAX_SIDE`, so the system scales it and no frame is shrunk on the
+  CPU. iOS takes no size in the video settings, there a bigger frame is shrunk
+  in `FrameSlot::put`.
   When the camera opens on iOS, the log says whether it straightens its pictures by
   itself, the geometric distortion correction of AVFoundation, which Apple turns on by
   default where a camera has it. The 1x lens of an iPhone 16 Pro Max does not have it,
