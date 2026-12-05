@@ -13,7 +13,8 @@ that path.
 
 ## What it keeps
 
-1 record per visit, in local storage under the key `hilen_visit`:
+1 record per visit, in local storage under the key `hilen_visit:<id>`. Every tab
+of a site shares 1 local storage, so each visit writes a key of its own:
 
 - `id`, `started` in Unix milliseconds, `url`, `agent`, `screen` as
   `<width>x<height> at <pixel ratio>`,
@@ -40,10 +41,16 @@ the next step or heartbeat, a log line can come often.
 
 The body is `{"kind": ..., "panic": ..., "error": ..., "visit": <the record>}`.
 
-- `unfinished`: the next start of the page found a record with `closed` false.
-  The last step and `alive_ms` say how far the visit got and how long it ran.
-  With `hidden` true it may be a phone that killed a background tab, not a
-  crash.
+- `unfinished`: the next start of the page found a record with `closed` false
+  that was not written for 3 minutes. A record written later belongs to a tab
+  that is still open and stays. A browser can slow the timers of a tab in the
+  background to 1 a minute, so the heartbeat of 5 seconds is no limit. The start
+  sends such a record and deletes it, deletes every closed record, and reads the
+  old key `hilen_visit` of the time when all tabs shared 1 record the same way.
+  The rules are `visit_store.rs`. The last step and `alive_ms` say how far the
+  visit got and how long it ran. With `hidden` true it may be a phone that
+  killed a background tab, not a crash. A tab the browser stopped for over 3
+  minutes and then woke is sent too, and writes its record again.
 - `panic`: the panic hook sends it at once, with the panic text in `panic`, and
   marks the visit closed so the next start does not send it again.
 - `error`: the window `error` event, a JS exception or a trap that no code caught.
@@ -60,10 +67,10 @@ instance dies.
 ## Checking it
 
 A page with the inspector, or any release page, shows `Visit record <id>
-started` in the console at start. A visit that did not end shows `The last
-visit did not end, it stopped after <step>` at the next start, and
+started` in the console at start. A visit that did not end shows `The visit
+<id> did not end, it stopped after <step>` at the next start, and
 `Sent the unfinished visit report`. Killing the tab from the task manager of
-the browser leaves such a record.
+the browser leaves such a record, it goes out 3 minutes after its last write.
 
 An error inside a handler of the event loop: run this in the console of the page.
 The first call of `performance.now` after it throws, and that call comes from inside

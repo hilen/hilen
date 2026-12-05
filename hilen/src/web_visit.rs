@@ -5,10 +5,11 @@
 //! killed runs no more script, so nothing can be sent at that moment. Each
 //! step of the start is written to local storage at once instead, and a
 //! heartbeat keeps the time alive, the frame count and the last log lines
-//! fresh. `pagehide` marks a visit that ended normally. The next start of
-//! the page finds a visit that never ended and posts it to the path the
-//! app returns from `App::visit_report_path`. A panic is posted at once,
-//! the page still runs while the hook does. So is the first error that no
+//! fresh. `pagehide` marks a visit that ended normally. Each tab keeps a
+//! record of its own, see `visit_store.rs`. The next start of the page finds
+//! a visit that never ended and is no longer written, and posts it to the
+//! path the app returns from `App::visit_report_path`. A panic is posted at
+//! once, the page still runs while the hook does. So is the first error that no
 //! code caught, see `report_error`. See `docs/web-visit.md`.
 
 use std::{
@@ -26,9 +27,11 @@ use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use web_sys::wasm_bindgen::{JsCast, closure::Closure};
 
-use crate::visit_text::{error_line, holds_requests, without_query};
+use crate::{
+    visit_store::{KEY_PREFIX, LastVisit, is_record_key, last_visit},
+    visit_text::{error_line, holds_requests, without_query},
+};
 
-const KEY: &str = "hilen_visit";
 const HEARTBEAT_SECS: f32 = 5.0;
 const LOG_LINES: usize = 40;
 const LOG_LINE_CHARS: usize = 300;
@@ -94,7 +97,7 @@ fn save(visit: &mut Visit) {
     };
     match serde_json::to_string(visit) {
         Ok(text) => {
-            if let Err(err) = storage.set_item(KEY, &text) {
+            if let Err(err) = storage.set_item(&format!("{KEY_PREFIX}{}", visit.id), &text) {
                 warn!("Failed to save the visit record: {err:?}");
             }
         }
@@ -110,8 +113,8 @@ fn with_visit(change: impl FnOnce(&mut Visit)) {
     }
 }
 
-/// Starts the record of this visit and sends the one of the visit before
-/// when it never ended. Runs once, on the main thread of the page.
+/// Starts the record of this visit and sends the records of earlier visits
+/// that never ended. Runs once, on the main thread of the page.
 pub(crate) fn start(path: &str) {
     let Some(window) = web_sys::window() else {
         return;
@@ -122,27 +125,7 @@ pub(crate) fn start(path: &str) {
     }
 
     if let Some(storage) = storage() {
-        match storage.get_item(KEY) {
-            Ok(Some(text)) => match serde_json::from_str::<Visit>(&text) {
-                Ok(last) if !last.closed => {
-                    let step = last.steps.last().map_or("none", |step| step.name.as_str());
-                    warn!(
-                        "The last visit did not end, it stopped after {step} at {:.0} ms",
-                        last.alive_ms
-                    );
-                    send(&Report {
-                        kind:  "unfinished",
-                        panic: None,
-                        error: None,
-                        visit: &last,
-                    });
-                }
-                Ok(_) => debug!("The last visit ended normally"),
-                Err(err) => warn!("The last visit record is unreadable, it is dropped: {err}"),
-            },
-            Ok(None) => debug!("No record of a last visit"),
-            Err(err) => warn!("Failed to read the last visit record: {err:?}"),
-        }
+        send_unfinished(&storage);
     }
 
     let screen = window.screen().ok();
@@ -191,6 +174,76 @@ pub(crate) fn start(path: &str) {
             with_visit(|_| {});
         }
     });
+}
+
+/// Sends each record of an earlier visit that never ended and that no tab
+/// writes any more, and drops it. Drops the records of visits that ended. A
+/// record written lately belongs to a tab that is still open and stays.
+fn send_unfinished(storage: &web_sys::Storage) {
+    let count = match storage.length() {
+        Ok(count) => count,
+        Err(err) => {
+            warn!("Failed to count the keys of the local storage: {err:?}");
+            return;
+        }
+    };
+    // All keys first, a removal moves the index of every key after it.
+    let keys: Vec<String> = (0..count)
+        .filter_map(|index| match storage.key(index) {
+            Ok(key) => key,
+            Err(err) => {
+                warn!("Failed to read the key {index} of the local storage: {err:?}");
+                None
+            }
+        })
+        .filter(|key| is_record_key(key))
+        .collect();
+    let now = now_ms();
+    for key in keys {
+        let text = match storage.get_item(&key) {
+            Ok(Some(text)) => text,
+            Ok(None) => continue,
+            Err(err) => {
+                warn!("Failed to read the visit record {key}: {err:?}");
+                continue;
+            }
+        };
+        let visit = match serde_json::from_str::<Visit>(&text) {
+            Ok(visit) => visit,
+            Err(err) => {
+                warn!("The visit record {key} is unreadable, it is dropped: {err}");
+                remove(storage, &key);
+                continue;
+            }
+        };
+        match last_visit(visit.closed, visit.started + visit.alive_ms, now) {
+            LastVisit::Ended => {
+                debug!("The visit {} ended normally", visit.id);
+                remove(storage, &key);
+            }
+            LastVisit::Running => debug!("The visit {} runs in another tab", visit.id),
+            LastVisit::Unfinished => {
+                let step = visit.steps.last().map_or("none", |step| step.name.as_str());
+                warn!(
+                    "The visit {} did not end, it stopped after {step} at {:.0} ms",
+                    visit.id, visit.alive_ms
+                );
+                send(&Report {
+                    kind:  "unfinished",
+                    panic: None,
+                    error: None,
+                    visit: &visit,
+                });
+                remove(storage, &key);
+            }
+        }
+    }
+}
+
+fn remove(storage: &web_sys::Storage, key: &str) {
+    if let Err(err) = storage.remove_item(key) {
+        warn!("Failed to drop the visit record {key}: {err:?}");
+    }
 }
 
 fn listen(window: &web_sys::Window, event: &str, change: impl Fn(&mut Visit) + 'static) {
