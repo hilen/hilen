@@ -15,9 +15,18 @@ pub(crate) fn without_query(url: &str) -> &str {
     url.split(['?', '#']).next().unwrap_or(url)
 }
 
+/// The line of an error that no code caught, from the fields of its
+/// `ErrorEvent`. The address of the script can carry a query too.
+pub(crate) fn error_line(message: &str, file: &str, line: u32, column: u32) -> String {
+    format!(
+        "Uncaught JS error at {}:{line}:{column}: {message}",
+        without_query(file)
+    )
+}
+
 #[cfg(test)]
 mod test {
-    use super::{holds_requests, without_query};
+    use super::{error_line, holds_requests, without_query};
 
     #[test]
     fn the_lines_of_requests_stay_out() {
@@ -37,6 +46,19 @@ mod test {
         assert_eq!(
             without_query("https://a.example/thread/5"),
             "https://a.example/thread/5"
+        );
+    }
+
+    #[test]
+    fn an_error_line_names_the_place_with_no_query() {
+        assert_eq!(
+            error_line(
+                "Error: performance.now threw",
+                "https://a.example/app-1f2e.js?q=my+secret",
+                1805,
+                30
+            ),
+            "Uncaught JS error at https://a.example/app-1f2e.js:1805:30: Error: performance.now threw"
         );
     }
 }

@@ -19,7 +19,7 @@ that path.
   `<width>x<height> at <pixel ratio>`,
 - `steps`, each with a `name` and `ms` since the start: `start`, `instance`
   before the adapter request, `adapter <backend> <name> <driver> <driver info>`,
-  `device`, `surface`, `ui`, `first frame`, and `panic`,
+  `device`, `surface`, `ui`, `first frame`, `error` and `panic`,
 - `alive_ms` and `frames`, the time the page ran and the frames it presented,
 - `hidden`, the tab was in the background at the last write,
 - `closed`, `pagehide` came, the visit ended normally,
@@ -38,7 +38,7 @@ the next step or heartbeat, a log line can come often.
 
 ## What it sends
 
-The body is `{"kind": ..., "panic": ..., "visit": <the record>}`.
+The body is `{"kind": ..., "panic": ..., "error": ..., "visit": <the record>}`.
 
 - `unfinished`: the next start of the page found a record with `closed` false.
   The last step and `alive_ms` say how far the visit got and how long it ran.
@@ -46,6 +46,13 @@ The body is `{"kind": ..., "panic": ..., "visit": <the record>}`.
   crash.
 - `panic`: the panic hook sends it at once, with the panic text in `panic`, and
   marks the visit closed so the next start does not send it again.
+- `error`: the window `error` event, a JS exception or a trap that no code caught.
+  It goes through the Rust frames with no unwind, so it skips the panic hook and the
+  drop of every value on its way. A borrow it held stays held and the page stops with
+  no panic. The record logs `Uncaught JS error at <file>:<line>:<column>: <message>`,
+  adds the step `error` and sends it at once, with that line in `error`. Only the
+  first error of a visit goes out, a broken frame can throw on every frame. None goes
+  out after a panic, whose trap comes to the same event.
 
 Both go out as a sync request, the panic hook has to deliver before the
 instance dies.
@@ -57,6 +64,28 @@ started` in the console at start. A visit that did not end shows `The last
 visit did not end, it stopped after <step>` at the next start, and
 `Sent the unfinished visit report`. Killing the tab from the task manager of
 the browser leaves such a record.
+
+An error inside a handler of the event loop: run this in the console of the page.
+The first call of `performance.now` after it throws, and that call comes from inside
+the wasm code.
+
+```js
+const now = performance.now.bind(performance);
+let armed = true;
+performance.now = () => {
+  if (armed) {
+    armed = false;
+    throw new Error("visit record test");
+  }
+  return now();
+};
+```
+
+The page logs the error line, sends the `error` report and draws no more frames, a
+scroll changes nothing. A reload then ends the page with no panic. With
+`hilen-winit` 0.30.17 that reload panicked in `handle_unload` with `RefCell already
+borrowed` at `runner.rs:683`, and the record held no trace of the error, see
+[forks.md](forks.md).
 
 ## What it found first
 

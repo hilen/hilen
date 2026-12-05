@@ -123,15 +123,22 @@ dependency stay in the fork.
 ## winit
 
 Branch `tvos-0.30` at github.com/VladasZ/winit sits on the v0.30.13 tag, the newest
-0.30 release, with 6 commits on top: tvos in the cfg aliases and target sections, the
+0.30 release, with 9 commits on top: tvos in the cfg aliases and target sections, the
 5 view controller selectors guarded on tvos, the rename, the feature `ios-attach`, the
-presses of the remote of an Apple TV sent as key events, see [tvos.md](tvos.md), and
+presses of the remote of an Apple TV sent as key events, see [tvos.md](tvos.md),
 `latin_key` of a key event, the Latin letter of the key for a binding on a layout that
-types other letters, see [focus.md](focus.md). It is in the `modifier_supplement` trait
-on Windows, macOS, X11 and Wayland, fork only so far. On iOS `Window::theme` reads
-`userInterfaceStyle` of the view and the view sends `ThemeChanged` from
-`traitCollectionDidChange:`, so an app follows the light or dark theme of the phone,
-fork only. crates.io has it as `hilen-winit` 0.30.17. The root `Cargo.toml` asks for that full
+types other letters, see [focus.md](focus.md), the theme of the system on iOS and on
+Linux, and an unload of a web page that never panics. `latin_key` is in the
+`modifier_supplement` trait on Windows, macOS, X11 and Wayland, fork only so far. On iOS
+`Window::theme` reads `userInterfaceStyle` of the view and the view sends `ThemeChanged`
+from `traitCollectionDidChange:`, so an app follows the light or dark theme of the phone,
+fork only. On X11 and Wayland both read the `color-scheme` that the XDG desktop portal
+serves over D-Bus, through `zbus`, fork only. On the web `handle_unload` of the event
+loop runner returns when a handler still holds the runner. A JS exception thrown
+through a handler skips the drop of that borrow, and the `pagehide` of the page then
+panicked with `RefCell already borrowed`, see [web-visit.md](web-visit.md). Upstream
+master has the same line. The fork claims Rust 1.77 as its minimum, the code that
+`wasm_bindgen` makes needs it. crates.io has it as `hilen-winit` 0.30.18. The root `Cargo.toml` asks for that full
 version, not for `0.30`. An app that pins hilen by rev keeps the version of its own
 lock file while it fits the requirement, so with `0.30` an app stayed on a fork with no
 remote presses after a rev bump. Raise the requirement with every new fork version the
@@ -141,9 +148,10 @@ engine needs.
 and leave it again: `EventLoopExtIOSAttach::run_app_attached`, `detach` and
 `release_classes` in `winit::platform::ios`. A hot build needs it, see
 [hot-reload.md](hot-reload.md). Fork only so far, upstream 0.30 takes no features. The
-fork cannot be checked by itself, its dev dependency on itself has the old name, so the
-proof is a build of hilen with a path dependency, then `far crates-publish -p
-hilen-winit`. Upstream master is 0.31 beta,
+fork is linted by itself with `cargo clippy -- -D warnings`, on Linux, on a Mac and with
+`--target wasm32-unknown-unknown`. A change is proven with a build of hilen with a path
+dependency, then published with `far crates-publish -p hilen-winit` from the fork.
+Upstream master is 0.31 beta,
 not a target. The same tvOS support is open upstream as
 [rust-windowing/winit#4665](https://github.com/rust-windowing/winit/pull/4665) by
 another contributor since 2026-08-10, it covers the same selectors plus CI and examples.

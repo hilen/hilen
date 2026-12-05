@@ -287,6 +287,7 @@ web-sys = { version = "0.3", features = [
     "DragEvent",
     "DragEventInit",
     "Element",
+    "ErrorEvent",
     "File",
     "FilePropertyBag",
     "FileList",
@@ -348,7 +349,7 @@ wgpu-hal = { package = "hilen-wgpu-hal", version = "30.0.4", features = ["metal"
 wgpu_text = { package = "hilen-wgpu-text", git = "https://github.com/VladasZ/wgpu-text", rev = "66502fbb456a5510a9bb01d6e4355361a057a7b6" }
 # The full version: an app that pins hilen by rev keeps the fork version of
 # its own lock file while it still fits, and an older fork has no tvOS remote.
-winit = { package = "hilen-winit", version = "0.30.17", features = ["serde"] }
+winit = { package = "hilen-winit", version = "0.30.18", features = ["serde"] }
 x25519-dalek = { version = "3.0", features = ["static_secrets"] }
 xcap = { version = "0.9", default-features = false }
 zeroize = "1.9"

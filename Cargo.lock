@@ -3780,9 +3780,9 @@ dependencies = [
 
 [[package]]
 name = "hilen-winit"
-version = "0.30.17"
+version = "0.30.18"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a9ec7935b169687fa17515d66b6a0ce7b07faa4f7d194c2aaa282d3436d399db"
+checksum = "17ca565bf3e24bd0eba54fd6a8c8e304b53d221c5549d95fc0932e04563496b5"
 dependencies = [
  "ahash",
  "android-activity",
@@ -3829,6 +3829,7 @@ dependencies = [
  "x11-dl",
  "x11rb",
  "xkbcommon-dl",
+ "zbus",
 ]
 
 [[package]]

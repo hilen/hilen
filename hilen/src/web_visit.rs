@@ -8,7 +8,8 @@
 //! fresh. `pagehide` marks a visit that ended normally. The next start of
 //! the page finds a visit that never ended and posts it to the path the
 //! app returns from `App::visit_report_path`. A panic is posted at once,
-//! the page still runs while the hook does. See `docs/web-visit.md`.
+//! the page still runs while the hook does. So is the first error that no
+//! code caught, see `report_error`. See `docs/web-visit.md`.
 
 use std::{
     collections::VecDeque,
@@ -25,7 +26,7 @@ use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use web_sys::wasm_bindgen::{JsCast, closure::Closure};
 
-use crate::visit_text::{holds_requests, without_query};
+use crate::visit_text::{error_line, holds_requests, without_query};
 
 const KEY: &str = "hilen_visit";
 const HEARTBEAT_SECS: f32 = 5.0;
@@ -36,6 +37,8 @@ static PATH: OnceLock<String> = OnceLock::new();
 static VISIT: Mutex<Option<Visit>> = Mutex::new(None);
 static FRAMES: AtomicU64 = AtomicU64::new(0);
 static FIRST_FRAME: AtomicBool = AtomicBool::new(false);
+static PANICKED: AtomicBool = AtomicBool::new(false);
+static ERROR_SENT: AtomicBool = AtomicBool::new(false);
 
 #[derive(Serialize, Deserialize, Default)]
 struct Step {
@@ -67,9 +70,11 @@ struct Visit {
 #[derive(Serialize)]
 struct Report<'a> {
     /// `unfinished` for a visit found on the next start, `panic` for a
-    /// panic sent while it happens.
+    /// panic sent while it happens, `error` for an error that no code
+    /// caught, sent while it happens.
     kind:  &'a str,
     panic: Option<String>,
+    error: Option<String>,
     visit: &'a Visit,
 }
 
@@ -128,6 +133,7 @@ pub(crate) fn start(path: &str) {
                     send(&Report {
                         kind:  "unfinished",
                         panic: None,
+                        error: None,
                         visit: &last,
                     });
                 }
@@ -164,6 +170,7 @@ pub(crate) fn start(path: &str) {
     info!("Visit record {} started", visit.id);
     *VISIT.lock() = Some(visit);
 
+    listen_to_errors(&window);
     listen(&window, "pagehide", |visit| visit.closed = true);
     // A page that comes back from the back and forward cache runs on.
     listen(&window, "pageshow", |visit| visit.closed = false);
@@ -200,6 +207,58 @@ fn listen_on(target: Option<&web_sys::EventTarget>, event: &str, change: impl Fn
     }
     // The listener lives as long as the page.
     listener.forget();
+}
+
+fn listen_to_errors(window: &web_sys::Window) {
+    let listener = Closure::<dyn FnMut(web_sys::Event)>::new(on_error);
+    if let Err(err) = window.add_event_listener_with_callback("error", listener.as_ref().unchecked_ref()) {
+        warn!("Failed to listen to errors for the visit record: {err:?}");
+    }
+    // The listener lives as long as the page.
+    listener.forget();
+}
+
+fn on_error(event: web_sys::Event) {
+    match event.dyn_ref::<web_sys::ErrorEvent>() {
+        Some(error) => report_error(&error_line(
+            &error.message(),
+            &error.filename(),
+            error.lineno(),
+            error.colno(),
+        )),
+        None => warn!("An error event of type {} with no error in it", event.type_()),
+    }
+}
+
+/// An error that no code caught went through the page, like a JS exception
+/// thrown through a Rust frame. It skips the panic hook and the drop of every
+/// Rust value on its way, so a borrow it held stays held and the page can stop
+/// with no panic. Only the first one of a visit is sent, a broken frame can
+/// throw again on every frame.
+fn report_error(line: &str) {
+    error!("{line}");
+    // A panic ends in a trap, which comes here too. The panic hook sent it.
+    if PANICKED.load(Ordering::Relaxed) || ERROR_SENT.swap(true, Ordering::Relaxed) {
+        return;
+    }
+    let Some(mut guard) = VISIT.try_lock() else {
+        error!("The visit record was locked, the error is not reported");
+        return;
+    };
+    let Some(visit) = guard.as_mut() else {
+        return;
+    };
+    visit.steps.push(Step {
+        name: "error".into(),
+        ms:   now_ms() - visit.started,
+    });
+    save(visit);
+    send(&Report {
+        kind: "error",
+        panic: None,
+        error: Some(line.chars().take(LOG_LINE_CHARS).collect()),
+        visit,
+    });
 }
 
 /// Records a step of the start, written to storage before the next call
@@ -248,6 +307,7 @@ pub(crate) fn push_log(level: log::Level, target: &str, line: &str) {
 /// ended, so the next start does not send it again. Only a try lock, the
 /// panicking code may hold the record.
 pub(crate) fn report_panic(info: &PanicHookInfo) {
+    PANICKED.store(true, Ordering::Relaxed);
     if PATH.get().is_none() {
         return;
     }
@@ -267,6 +327,7 @@ pub(crate) fn report_panic(info: &PanicHookInfo) {
     send(&Report {
         kind: "panic",
         panic: Some(info.to_string()),
+        error: None,
         visit,
     });
 }
