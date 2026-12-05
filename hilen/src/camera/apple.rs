@@ -305,9 +305,9 @@ impl Parts {
             unsafe { photos.setMaxPhotoDimensions(largest) };
         }
         unsafe { session.commitConfiguration() };
+        unsafe { session.startRunning() };
         #[cfg(target_os = "macos")]
         scale_live_picture(&camera, &video, &device.name);
-        unsafe { session.startRunning() };
         #[cfg(target_os = "ios")]
         debug!(
             "camera {} straightens its pictures: supported {}, on {}",
@@ -533,8 +533,9 @@ fn ns_key(key: &'static CFString) -> &'static NSString {
 }
 
 /// Asks macOS for the live picture at the size of the screen, so the frames
-/// need no shrink on the CPU. The active format is known once the session
-/// took its preset. iOS takes no size in the video settings.
+/// need no shrink on the CPU. It runs after the start: at the commit an MX
+/// Brio still had the format from before the preset, 640 by 360, while the
+/// frames came bigger. iOS takes no size in the video settings.
 #[cfg(target_os = "macos")]
 fn scale_live_picture(camera: &AVCaptureDevice, video: &AVCaptureVideoDataOutput, name: &str) {
     let description = unsafe { camera.activeFormat().formatDescription() };
@@ -543,6 +544,7 @@ fn scale_live_picture(camera: &AVCaptureDevice, video: &AVCaptureVideoDataOutput
         return;
     };
     let Some(size) = fitted_size(Size::new(width, height), CameraFrame::MAX_SIDE) else {
+        debug!("camera {name} runs at {width} by {height}, its live picture needs no scaling");
         return;
     };
     debug!(
