@@ -12,13 +12,17 @@ workspace = true
 [features]
 # `DeviceKey`, the device half of a hand over a server cannot read.
 device-key = ["dep:base64", "dep:hkdf", "dep:x25519-dalek"]
-# `SecretStore` keeps its secrets in the credential store of a phone, the
-# Keychain on iOS and the Keystore on Android. Desktop and the browser keep
-# them in a sealed file like the session, also with it.
+# `SecretStore` keeps its secrets in the credential store of the system, the
+# Keychain on iOS, the Keystore on Android, the Credential Manager on Windows
+# and the Secret Service on Linux. A Mac and the browser keep them in a sealed
+# file like the session, also with it. The session list of `SessionStore` goes
+# into the store on a phone only.
 keychain = [
   "dep:keyring-core",
   "dep:keyring-store-android",
   "dep:keyring-store-apple",
+  "dep:keyring-store-secret-service",
+  "dep:keyring-store-windows",
 ]
 
 [dependencies]
@@ -46,6 +50,14 @@ objc2-foundation    = { workspace = true }
 
 [target.'cfg(target_os = "android")'.dependencies]
 keyring-store-android = { workspace = true, optional = true }
+
+[target.'cfg(target_os = "windows")'.dependencies]
+keyring-store-windows = { workspace = true, optional = true }
+
+# Pure Rust over zbus, which the engine has on Linux already, so a build needs
+# no libdbus. Its runtime is async-io, the one that zbus runs here.
+[target.'cfg(target_os = "linux")'.dependencies]
+keyring-store-secret-service = { workspace = true, optional = true, features = ["rt-async-io-crypto-rust"] }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 base64    = { workspace = true }

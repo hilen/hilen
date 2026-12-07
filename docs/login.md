@@ -378,8 +378,10 @@ iOS and tvOS the entry is `AfterFirstUnlockThisDeviceOnly`, so a backup that goe
 another phone holds no session. The rest of this section is the sealed file, which stays
 for desktop, the browser and a build without the feature.
 
-A desktop never asks the credential store of its system, `FILES_BY_DEFAULT` in
-`secret_store.rs`. A Mac ties the right to read a Keychain entry to the signature of the
+A desktop keeps the session list in the sealed file and never asks the credential store
+of its system, `SESSIONS_IN_FILES_BY_DEFAULT` in `secret_store.rs`. A `SecretStore` of
+the app itself does live in the store on Windows and Linux, see
+[google-access.md](google-access.md). A Mac ties the right to read a Keychain entry to the signature of the
 binary. An app built by hand is signed only ad hoc, so each build is a new program to
 macOS and asked for the password of the login keychain at its first start. That ran from
 `b94ccc55` on 2026-10-19 until the next day. A login that went into the Keychain then is
@@ -394,7 +396,7 @@ not read back, the user logs in once more.
 - A test never asks the store of its machine, `hilen-session` builds its tests with a
   mock store in memory. `a_sealed_file_of_today_moves_into_the_credential_store`,
   `a_bare_token_of_an_old_engine_moves_into_the_credential_store` and
-  `a_desktop_never_asks_the_credential_store` run with
+  `a_desktop_keeps_the_session_list_in_its_sealed_file` run with
   `cargo test -p hilen-session --features keychain`. A test of the engine that touches
   `SessionStore` calls `SecretStore::keep_in_files`, a workspace build has the feature
   on through `ui-test`.

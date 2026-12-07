@@ -123,6 +123,8 @@ keyboard-types = { version = "0.8", features = ["serde"] }
 keyring-core = "1.0"
 keyring-store-android = { package = "android-native-keyring-store", version = "1" }
 keyring-store-apple = { package = "apple-native-keyring-store", version = "1" }
+keyring-store-secret-service = { package = "zbus-secret-service-keyring-store", version = "1.0" }
+keyring-store-windows = { package = "windows-native-keyring-store", version = "1.1", default-features = false }
 kira = "0.12"
 # backtrace 0.3.76, which sentry brings in, calls 4 dyld functions that libc
 # 0.2.190 declares only for macOS, so an iOS build fails. Free the pin when

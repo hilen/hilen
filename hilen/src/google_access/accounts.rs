@@ -356,8 +356,14 @@ fn stored_main() -> Option<Stored> {
         Main::SignedIn(main) => return Some(main.clone()),
     }
 
+    // A store that failed is not asked again this run, each ask could show
+    // the user an unlock prompt.
+    let stored = MAIN.load().unwrap_or_else(|error| {
+        log::warn!("nobody is signed in to Google this run: {error:#}");
+        None
+    });
     // A parse error would carry the token into a log.
-    let main = MAIN.load().and_then(|json| {
+    let main = stored.and_then(|json| {
         from_str(&json)
             .inspect_err(|_| log::warn!("the stored main Google account does not parse"))
             .ok()

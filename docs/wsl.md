@@ -21,6 +21,11 @@ desktop Linux those go through the XDG portal service, WSL has none, so
 `rfd` falls back to `zenity`. Rust comes from [rustup](https://rustup.rs)
 when `cargo` is missing.
 
+An app with `secrets` or `google-access` keeps its `SecretStore` in the Secret
+Service of Linux. WSL runs none, so install one with
+`sudo apt install gnome-keyring`. Without it every `SecretStore` call gives an
+error.
+
 ## The GPU driver
 
 The distro Mesa ships no Vulkan driver for the Windows GPU. Its only Vulkan

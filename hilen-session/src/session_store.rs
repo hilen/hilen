@@ -245,8 +245,8 @@ fn change<T>(edit: impl FnOnce(&mut Sessions) -> Result<T>) -> Result<T> {
 /// The stored list as JSON, or the bare token of an engine with 1 login.
 fn stored_text() -> Result<Option<String>> {
     #[cfg(feature = "keychain")]
-    if KEPT.in_credential_store() {
-        return match KEPT.load() {
+    if SecretStore::sessions_in_credential_store() {
+        return match KEPT.load()? {
             Some(text) => Ok(Some(text)),
             None => move_file_in(),
         };
@@ -258,7 +258,7 @@ fn stored_text() -> Result<Option<String>> {
 /// `None` removes what is stored.
 fn store_text(text: Option<&str>) -> Result<()> {
     #[cfg(feature = "keychain")]
-    if KEPT.in_credential_store() {
+    if SecretStore::sessions_in_credential_store() {
         match text {
             Some(text) => KEPT.save(text)?,
             None => KEPT.clear()?,
@@ -508,12 +508,12 @@ mod test {
         SecretStore::set_service("hilen-session-test");
         SecretStore::use_credential_store();
         KEPT.clear()?;
-        assert!(KEPT.in_credential_store());
+        assert!(SecretStore::sessions_in_credential_store());
 
         assert_eq!(SessionStore::load().as_deref(), Some("token bob"));
         assert_eq!(platform::read(FILE)?, None, "the file is gone after the move");
         assert_eq!(user_ids(), ["ann", "bob"]);
-        assert!(KEPT.load().is_some_and(|text| text.contains("token ann")));
+        assert!(KEPT.load()?.is_some_and(|text| text.contains("token ann")));
 
         SessionStore::switch("ann")?;
         SessionStore::clear()?;
@@ -521,7 +521,7 @@ mod test {
         assert_eq!(platform::read(FILE)?, None, "a change writes no file");
 
         SessionStore::remove("bob")?;
-        assert_eq!(KEPT.load(), None);
+        assert_eq!(KEPT.load()?, None);
         assert_eq!(SessionStore::sessions(), []);
         use_test_root()
     }
@@ -546,7 +546,7 @@ mod test {
         assert_eq!(SessionStore::active_user(), Some(user("ann")));
 
         SessionStore::clear()?;
-        assert_eq!(KEPT.load(), None);
+        assert_eq!(KEPT.load()?, None);
         use_test_root()
     }
 

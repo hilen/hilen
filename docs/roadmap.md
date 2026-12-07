@@ -35,6 +35,23 @@ original is the acceptance bar. Their ports drove the gaps below.
   `/dwa/j_spring_security_check` that answers a 302 with the `JSESSIONID` cookie every
   later call needs.
 
+## Secrets in the credential store of Windows and Linux
+
+- Current: on every desktop a `SecretStore` is a file sealed with `HILEN_SESSION_KEY`, or
+  with the public development key when the build had none, see `FILES_BY_DEFAULT` in
+  `hilen-session/src/secret_store.rs`. Only the phones use the credential store of the
+  system.
+- Needed: on Windows the Windows Credential Manager, on Linux the Secret Service,
+  `org.freedesktop.secrets` over D-Bus. A Linux with no Secret Service gives an error
+  that says so on each call, it never falls back to a sealed file. A sealed file of an
+  older engine moves into the store at its first read and is deleted, so no secret is
+  lost, a refresh token of `google-access` included. A Mac stays on sealed files, its
+  Keychain asks for the login password after every new build of an unsigned binary. iOS,
+  Android and the browser do not change. The session list of `SessionStore` stays in its
+  sealed file on every desktop.
+- Blocks: a password an app keeps on a work PC with Windows, like the one of doors, which
+  must never sit in a file that a public key may seal.
+
 ## The camera screen on Android and on a desktop
 
 - Current: `Paths::take_photo(title)` opens the camera screen of iOS,

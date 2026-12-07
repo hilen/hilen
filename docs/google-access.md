@@ -139,11 +139,23 @@ test is `Google account buttons look`.
 
 `hilen_session::SecretStore`, re-exported as `hilen::store::SecretStore`, keeps
 1 named secret. With the `keychain` feature of `hilen-session`, which
-`google-access` turns on, it is in the credential store of a phone: the
-protected store on iOS and the Keystore on Android. They come from the
-`keyring-core` crates. On desktop, in a browser, and without the feature it is a
-file sealed like the session. A desktop never asks its credential store, see
-"Where the sessions are kept" in [login.md](login.md).
+`google-access` and `secrets` turn on, it is in the credential store of the
+system: the Windows Credential Manager, the Secret Service of Linux over D-Bus,
+the protected store on iOS and the Keystore on Android. They come from the
+`keyring-core` crates. A Mac, a browser and a build without the feature keep it
+in a file sealed like the session. Why a Mac never asks its Keychain is in
+"Where the sessions are kept" of [login.md](login.md).
+
+- `load` gives `Result<Option<String>>`. `Ok(None)` is no secret, or a sealed
+  file that does not open with the key of this build. `Err` is a store that does
+  not answer.
+- A Linux with no Secret Service, like WSL with no gnome-keyring, gives an
+  error on every call. It never falls back to a file.
+- A Windows entry has the persistence `Local`, so it never roams to another PC.
+  It holds about 1280 letters.
+- An old sealed file `<name>.secret` moves into the store at the first `load`
+  and is deleted. A sealed file next to a store entry wins, since every write
+  into the store deletes the file.
 
 - The engine files the secrets under the name of the data folder, the project
   name on desktop.
@@ -165,3 +177,8 @@ file sealed like the session. A desktop never asks its credential store, see
   a stand in for the Drive folder, for the accounts file and an app file.
 - No test asks the real Google. Run them with
   `cargo test -p hilen --features google-access google_access`.
+- `hilen-session`: `cargo test -p hilen-session --features keychain,device-key`
+  runs `SecretStore` against a mock store in memory. 2 ignored tests ask the real
+  store of the machine, `secret_store::test::the_store_of_this_system_keeps_a_secret`
+  and `secret_store::test::a_linux_with_no_secret_service_gives_an_error`, run 1 of
+  them with `-- --ignored --exact <name>`.
