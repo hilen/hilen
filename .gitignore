@@ -1,0 +1,4 @@
+/target
+# The programs that `math` builds next to the samples.
+/examples/*
+!/examples/*.math

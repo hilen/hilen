@@ -1,0 +1,7 @@
+fn f(x: Real) -> Real {
+    x^2 + 3*x
+}
+
+fn main() {
+    print(f(4) / 2)
+}

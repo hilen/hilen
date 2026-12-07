@@ -1,0 +1,262 @@
+use std::{
+    fmt::{self, Display, Formatter},
+    ops::Range,
+};
+
+use crate::error::{Error, Pos};
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum TokenKind {
+    Fn,
+    Ident(String),
+    Number(f64),
+    LeftParen,
+    RightParen,
+    LeftBrace,
+    RightBrace,
+    Comma,
+    Colon,
+    Semicolon,
+    Arrow,
+    Plus,
+    Minus,
+    Star,
+    Slash,
+    Caret,
+    End,
+}
+
+impl Display for TokenKind {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        let symbol = match self {
+            Self::Ident(name) => return write!(f, "`{name}`"),
+            Self::Number(number) => return write!(f, "`{number}`"),
+            Self::End => return f.write_str("the end of the file"),
+            Self::Fn => "fn",
+            Self::LeftParen => "(",
+            Self::RightParen => ")",
+            Self::LeftBrace => "{",
+            Self::RightBrace => "}",
+            Self::Comma => ",",
+            Self::Colon => ":",
+            Self::Semicolon => ";",
+            Self::Arrow => "->",
+            Self::Plus => "+",
+            Self::Minus => "-",
+            Self::Star => "*",
+            Self::Slash => "/",
+            Self::Caret => "^",
+        };
+        write!(f, "`{symbol}`")
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct Token {
+    pub kind: TokenKind,
+    pub pos: Pos,
+    /// The bytes of the token in the source.
+    pub range: Range<usize>,
+}
+
+/// What a source holds, also one with a mistake in it. The scan goes on
+/// after a char it does not know, so an editor can color the rest.
+pub struct Scan {
+    pub tokens: Vec<Token>,
+    /// The bytes of each `//` comment, without the end of its line.
+    pub comments: Vec<Range<usize>>,
+    /// The first mistake.
+    pub error: Option<Error>,
+}
+
+pub fn lex(source: &str) -> Result<Vec<Token>, Error> {
+    let scan = scan(source);
+    match scan.error {
+        Some(error) => Err(error),
+        None => Ok(scan.tokens),
+    }
+}
+
+pub fn scan(source: &str) -> Scan {
+    let mut lexer = Lexer {
+        chars: source.chars().collect(),
+        at: 0,
+        offset: 0,
+        pos: Pos { line: 1, column: 1 },
+        comments: Vec::new(),
+    };
+    let mut tokens = Vec::new();
+    let mut error = None;
+    loop {
+        lexer.skip_blank();
+        let (pos, start) = (lexer.pos, lexer.offset);
+        let Some(first) = lexer.peek() else {
+            tokens.push(Token {
+                kind: TokenKind::End,
+                pos,
+                range: start..start,
+            });
+            return Scan {
+                tokens,
+                comments: lexer.comments,
+                error,
+            };
+        };
+        let kind = if first.is_ascii_digit() {
+            lexer.number(pos)
+        } else if first.is_ascii_alphabetic() || first == '_' {
+            Ok(lexer.word())
+        } else {
+            lexer.symbol(first, pos)
+        };
+        match kind {
+            Ok(kind) => tokens.push(Token {
+                kind,
+                pos,
+                range: start..lexer.offset,
+            }),
+            Err(found) => {
+                if error.is_none() {
+                    error = Some(found);
+                }
+            }
+        }
+    }
+}
+
+/// The text is a name a function or a parameter can have.
+pub fn is_name(text: &str) -> bool {
+    let mut chars = text.chars();
+    let starts = chars
+        .next()
+        .is_some_and(|first| first.is_ascii_alphabetic() || first == '_');
+    starts && chars.all(|c| c.is_ascii_alphanumeric() || c == '_') && text != "fn"
+}
+
+struct Lexer {
+    chars: Vec<char>,
+    at: usize,
+    /// The byte of the source the next char starts at.
+    offset: usize,
+    pos: Pos,
+    comments: Vec<Range<usize>>,
+}
+
+impl Lexer {
+    fn peek(&self) -> Option<char> {
+        self.chars.get(self.at).copied()
+    }
+
+    fn peek_next(&self) -> Option<char> {
+        self.chars.get(self.at + 1).copied()
+    }
+
+    fn bump(&mut self) {
+        let Some(c) = self.peek() else {
+            return;
+        };
+        self.at += 1;
+        self.offset += c.len_utf8();
+        if c == '\n' {
+            self.pos.line += 1;
+            self.pos.column = 1;
+        } else {
+            self.pos.column += 1;
+        }
+    }
+
+    fn skip_blank(&mut self) {
+        loop {
+            match self.peek() {
+                Some(c) if c.is_whitespace() => self.bump(),
+                Some('/') if self.peek_next() == Some('/') => {
+                    let start = self.offset;
+                    while self.peek().is_some_and(|c| c != '\n') {
+                        self.bump();
+                    }
+                    self.comments.push(start..self.offset);
+                }
+                _ => return,
+            }
+        }
+    }
+
+    fn digits(&mut self, text: &mut String) {
+        while let Some(digit) = self.peek().filter(char::is_ascii_digit) {
+            text.push(digit);
+            self.bump();
+        }
+    }
+
+    fn number(&mut self, pos: Pos) -> Result<TokenKind, Error> {
+        let mut text = String::new();
+        self.digits(&mut text);
+        if self.peek() == Some('.') && self.peek_next().is_some_and(|c| c.is_ascii_digit()) {
+            text.push('.');
+            self.bump();
+            self.digits(&mut text);
+        }
+        if matches!(self.peek(), Some('e' | 'E')) && self.exponent_follows() {
+            text.push('e');
+            self.bump();
+            if let Some(sign @ ('+' | '-')) = self.peek() {
+                text.push(sign);
+                self.bump();
+            }
+            self.digits(&mut text);
+        }
+        text.parse()
+            .map(TokenKind::Number)
+            .map_err(|error| Error::at(pos, format!("`{text}` is not a number: {error}")))
+    }
+
+    fn exponent_follows(&self) -> bool {
+        match self.peek_next() {
+            Some('+' | '-') => self
+                .chars
+                .get(self.at + 2)
+                .is_some_and(char::is_ascii_digit),
+            Some(c) => c.is_ascii_digit(),
+            None => false,
+        }
+    }
+
+    fn word(&mut self) -> TokenKind {
+        let mut text = String::new();
+        while let Some(c) = self
+            .peek()
+            .filter(|c| c.is_ascii_alphanumeric() || *c == '_')
+        {
+            text.push(c);
+            self.bump();
+        }
+        if text == "fn" {
+            TokenKind::Fn
+        } else {
+            TokenKind::Ident(text)
+        }
+    }
+
+    fn symbol(&mut self, first: char, pos: Pos) -> Result<TokenKind, Error> {
+        self.bump();
+        Ok(match first {
+            '(' => TokenKind::LeftParen,
+            ')' => TokenKind::RightParen,
+            '{' => TokenKind::LeftBrace,
+            '}' => TokenKind::RightBrace,
+            ',' => TokenKind::Comma,
+            ':' => TokenKind::Colon,
+            ';' => TokenKind::Semicolon,
+            '+' => TokenKind::Plus,
+            '*' => TokenKind::Star,
+            '/' => TokenKind::Slash,
+            '^' => TokenKind::Caret,
+            '-' if self.peek() == Some('>') => {
+                self.bump();
+                TokenKind::Arrow
+            }
+            '-' => TokenKind::Minus,
+            _ => return Err(Error::at(pos, format!("unexpected character `{first}`"))),
+        })
+    }
+}

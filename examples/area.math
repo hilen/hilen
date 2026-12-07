@@ -1,0 +1,13 @@
+// The area of a rectangle.
+fn area(width: Real, height: Real) -> Real {
+    width * height
+}
+
+fn double(x: Real) -> Real {
+    2 * x
+}
+
+fn main() {
+    print(double(area(3, 4))); // 24
+    print(area(1.5, 2));
+}
