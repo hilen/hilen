@@ -8,22 +8,22 @@ use std::collections::HashMap;
 
 use lsp_server::{Connection, ErrorCode, Message, Notification, Request, Response};
 use lsp_types::{
-    CompletionItem, CompletionItemKind, CompletionOptions, CompletionParams, CompletionResponse,
-    Diagnostic, DiagnosticSeverity, GotoDefinitionParams, GotoDefinitionResponse, Hover,
-    HoverContents, HoverParams, HoverProviderCapability, InitializeParams, InitializeResult,
-    Location, MarkupContent, MarkupKind, OneOf, Position, PublishDiagnosticsParams,
-    ReferenceParams, RenameParams, SemanticToken, SemanticTokenType, SemanticTokens,
-    SemanticTokensFullOptions, SemanticTokensLegend, SemanticTokensOptions, SemanticTokensParams,
-    SemanticTokensResult, SemanticTokensServerCapabilities, ServerCapabilities, ServerInfo,
-    TextDocumentPositionParams, TextDocumentSyncCapability, TextDocumentSyncKind, TextEdit, Uri,
-    WorkspaceEdit,
+    CodeLens, CodeLensOptions, CodeLensParams, Command, CompletionItem, CompletionItemKind,
+    CompletionOptions, CompletionParams, CompletionResponse, Diagnostic, DiagnosticSeverity,
+    GotoDefinitionParams, GotoDefinitionResponse, Hover, HoverContents, HoverParams,
+    HoverProviderCapability, InitializeParams, InitializeResult, Location, MarkupContent,
+    MarkupKind, OneOf, Position, PublishDiagnosticsParams, ReferenceParams, RenameParams,
+    SemanticToken, SemanticTokenType, SemanticTokens, SemanticTokensFullOptions,
+    SemanticTokensLegend, SemanticTokensOptions, SemanticTokensParams, SemanticTokensResult,
+    SemanticTokensServerCapabilities, ServerCapabilities, ServerInfo, TextDocumentPositionParams,
+    TextDocumentSyncCapability, TextDocumentSyncKind, TextEdit, Uri, WorkspaceEdit,
     notification::{
         DidChangeTextDocument, DidCloseTextDocument, DidOpenTextDocument,
         Notification as NotificationKind, PublishDiagnostics,
     },
     request::{
-        Completion, GotoDefinition, HoverRequest, References, Rename, Request as RequestKind,
-        SemanticTokensFullRequest,
+        CodeLensRequest, Completion, GotoDefinition, HoverRequest, References, Rename,
+        Request as RequestKind, SemanticTokensFullRequest,
     },
 };
 use serde_json::{Value, from_value, to_value};
@@ -40,6 +40,11 @@ use crate::{
 };
 
 const NAME: &str = "math";
+/// The name of the function a program starts in.
+const MAIN: &str = "main";
+/// The command of the lens on `main`. An editor that knows it runs the
+/// file, with `math run`, the address of the file is its 1 argument.
+const RUN_COMMAND: &str = "math.run";
 /// The roles in the order the legend numbers them.
 const ROLES: [Role; 6] = [
     Role::Keyword,
@@ -183,6 +188,9 @@ impl Server {
             completion_provider: Some(CompletionOptions::default()),
             references_provider: Some(OneOf::Left(true)),
             rename_provider: Some(OneOf::Left(true)),
+            code_lens_provider: Some(CodeLensOptions {
+                resolve_provider: Some(false),
+            }),
             ..ServerCapabilities::default()
         }
     }
@@ -240,6 +248,9 @@ impl Server {
                 reply::<References>(request, |params| Ok(self.references(&params)))
             }
             Rename::METHOD => reply::<Rename>(request, |params| self.rename(&params)),
+            CodeLensRequest::METHOD => {
+                reply::<CodeLensRequest>(request, |params| self.lenses(&params))
+            }
             method => Response::new_err(
                 request.id.clone(),
                 ErrorCode::MethodNotFound as i32,
@@ -397,6 +408,33 @@ impl Server {
                 })
                 .collect(),
         )
+    }
+
+    /// A lens on the name of `main`, where an editor shows its run button.
+    /// A file with no `main` is no program and has none.
+    fn lenses(&self, params: &CodeLensParams) -> Result<Option<Vec<CodeLens>>, String> {
+        let uri = &params.text_document.uri;
+        let Some(view) = self.view(uri) else {
+            return Ok(None);
+        };
+        let Some(main) = view
+            .index
+            .functions
+            .iter()
+            .find(|function| function.name == MAIN)
+        else {
+            return Ok(Some(Vec::new()));
+        };
+        let file = to_value(uri).map_err(|error| error.to_string())?;
+        Ok(Some(vec![CodeLens {
+            range: view.lines.range(&main.range),
+            command: Some(Command::new(
+                "Run".to_string(),
+                RUN_COMMAND.to_string(),
+                Some(vec![file]),
+            )),
+            data: None,
+        }]))
     }
 
     fn rename(&self, params: &RenameParams) -> Result<Option<WorkspaceEdit>, String> {

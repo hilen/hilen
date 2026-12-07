@@ -6,20 +6,20 @@ use std::{
 
 use lsp_server::{Message, Notification, Request, RequestId, Response};
 use lsp_types::{
-    ClientCapabilities, CompletionParams, CompletionResponse, DidChangeTextDocumentParams,
-    DidCloseTextDocumentParams, DidOpenTextDocumentParams, GeneralClientCapabilities,
-    GotoDefinitionParams, GotoDefinitionResponse, HoverContents, HoverParams, InitializeParams,
-    InitializedParams, Location, MarkupContent, MarkupKind, Position, PositionEncodingKind,
-    PublishDiagnosticsParams, Range, ReferenceContext, ReferenceParams, RenameParams,
-    SemanticTokensParams, SemanticTokensResult, TextDocumentContentChangeEvent,
-    TextDocumentIdentifier, TextDocumentItem, TextDocumentPositionParams, Uri,
-    VersionedTextDocumentIdentifier,
+    ClientCapabilities, CodeLens, CodeLensParams, CompletionParams, CompletionResponse,
+    DidChangeTextDocumentParams, DidCloseTextDocumentParams, DidOpenTextDocumentParams,
+    GeneralClientCapabilities, GotoDefinitionParams, GotoDefinitionResponse, HoverContents,
+    HoverParams, InitializeParams, InitializedParams, Location, MarkupContent, MarkupKind,
+    Position, PositionEncodingKind, PublishDiagnosticsParams, Range, ReferenceContext,
+    ReferenceParams, RenameParams, SemanticTokensParams, SemanticTokensResult,
+    TextDocumentContentChangeEvent, TextDocumentIdentifier, TextDocumentItem,
+    TextDocumentPositionParams, Uri, VersionedTextDocumentIdentifier,
     notification::{
         DidChangeTextDocument, DidCloseTextDocument, DidOpenTextDocument, Exit, Initialized,
         Notification as NotificationKind, PublishDiagnostics,
     },
     request::{
-        Completion, GotoDefinition, HoverRequest, Initialize, References, Rename,
+        CodeLensRequest, Completion, GotoDefinition, HoverRequest, Initialize, References, Rename,
         Request as RequestKind, SemanticTokensFullRequest, Shutdown,
     },
 };
@@ -268,5 +268,56 @@ fn an_editor_gets_problems_names_and_colors() {
         text_document: file,
     });
     assert!(editor.problems().diagnostics.is_empty());
+    editor.end();
+}
+
+fn lenses(editor: &mut Editor, file: &TextDocumentIdentifier) -> Vec<CodeLens> {
+    editor
+        .ask::<CodeLensRequest>(CodeLensParams {
+            text_document: file.clone(),
+            work_done_progress_params: Default::default(),
+            partial_result_params: Default::default(),
+        })
+        .unwrap()
+}
+
+#[test]
+fn main_has_a_lens_that_runs_the_file() {
+    let mut editor = Editor::start();
+    let uri = Uri::from_str("file:///project/main.math").unwrap();
+    let file = TextDocumentIdentifier::new(uri.clone());
+    editor.tell::<DidOpenTextDocument>(DidOpenTextDocumentParams {
+        text_document: TextDocumentItem::new(
+            uri.clone(),
+            "math".to_string(),
+            1,
+            SOURCE.to_string(),
+        ),
+    });
+    editor.problems();
+
+    let [lens] = lenses(&mut editor, &file).try_into().unwrap();
+    // The name of `main` on the line of its `fn`.
+    assert_eq!(
+        lens.range,
+        Range::new(Position::new(5, 3), Position::new(5, 7))
+    );
+    let command = lens.command.unwrap();
+    assert_eq!(command.command, "math.run");
+    assert_eq!(command.title, "Run");
+    let [argument] = command.arguments.unwrap().try_into().unwrap();
+    assert_eq!(from_value::<Uri>(argument).unwrap(), uri);
+
+    // With `main` renamed the file is no program.
+    editor.tell::<DidChangeTextDocument>(DidChangeTextDocumentParams {
+        text_document: VersionedTextDocumentIdentifier::new(uri, 2),
+        content_changes: vec![TextDocumentContentChangeEvent {
+            range: Some(lens.range),
+            range_length: None,
+            text: "start".to_string(),
+        }],
+    });
+    editor.problems();
+    assert!(lenses(&mut editor, &file).is_empty());
     editor.end();
 }

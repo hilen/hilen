@@ -48,6 +48,45 @@ fn error(source: &str) -> String {
 }
 
 #[test]
+fn run_builds_the_program_and_starts_it() {
+    let dir = tempdir().unwrap();
+    let file = dir.path().join("main.math");
+    write(&file, include_str!("../examples/formula.math")).unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_math"))
+        .arg("run")
+        .arg(&file)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(String::from_utf8(output.stdout).unwrap(), "14\n");
+    // The program is built in a temp folder, not next to the source.
+    assert!(!dir.path().join("main").exists());
+}
+
+#[test]
+fn run_of_a_source_with_a_mistake_starts_nothing() {
+    let dir = tempdir().unwrap();
+    let file = dir.path().join("main.math");
+    write(&file, "fn f(x: Real) -> Real {\n    x\n}\n").unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_math"))
+        .arg("run")
+        .arg(&file)
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    assert!(output.stdout.is_empty());
+    let told = String::from_utf8(output.stderr).unwrap();
+    assert!(
+        told.ends_with("main.math: no `main` function, a program starts in `fn main()`\n"),
+        "{told}"
+    );
+}
+
+#[test]
 fn a_formula_calls_another_function() {
     assert_eq!(run(include_str!("../examples/formula.math")), "14\n");
 }
