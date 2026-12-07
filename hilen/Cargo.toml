@@ -194,6 +194,9 @@ screen-capture = ["gpu", "dep:xcap"]
 # it has no push. Off by default, an app with no push links no
 # UserNotifications and no call to register for it.
 push = ["dep:futures-channel", "dep:hex", "dep:objc2-user-notifications"]
+# The start of the app at login, SMAppService on macOS 13 and newer, the Run
+# key on Windows and ~/.config/autostart on Linux. Off by default.
+start-at-login = ["dep:objc2-service-management"]
 # Actions the system runs in the app, like a sentence said to Siri, see
 # docs/intents.md. iOS only for now, the Swift comes from the [[intent]]
 # tables of hilen.toml.
@@ -405,6 +408,7 @@ objc2-foundation = { workspace = true }
 objc2-media-player = { workspace = true }
 objc2-metal = { workspace = true }
 objc2-quartz-core = { workspace = true }
+objc2-service-management = { workspace = true, optional = true }
 wgpu-hal = { workspace = true, optional = true }
 xcap = { workspace = true, optional = true }
 

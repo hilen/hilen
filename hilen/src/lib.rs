@@ -107,6 +107,8 @@ pub mod screen_capture;
 mod sign_in_button;
 #[cfg(feature = "speech")]
 pub mod speech;
+#[cfg(feature = "start-at-login")]
+pub mod start_at_login;
 pub mod store;
 pub mod system;
 pub mod text;

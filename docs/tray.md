@@ -94,6 +94,11 @@ counts as covered for the whole run, `redraw.rs`, so the queued work runs with n
 of it and the panel draws on its own. No saved placement is applied to it. A headless
 run ignores the hook.
 
+A bundle of such an app sets `dock = false` in the `[mac]` table of `hilen.toml`. The
+packaging then writes `LSUIElement` into the bundle, so macOS starts it with no Dock
+icon before any code of the app runs. An app that starts with the user adds the
+`start-at-login` feature, see [start-at-login.md](start-at-login.md).
+
 ## Tests
 
 The UI test `Tray panel test` clicks the icon of a headless run, checks the place of the
