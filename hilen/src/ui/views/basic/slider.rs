@@ -26,7 +26,8 @@ const THUMB_SHADOW: Shadow = Shadow {
 /// accent color and a round thumb over it. Vertical by default, the
 /// bottom is the minimum. `set_horizontal` lays it on its side with
 /// the minimum at the left. The whole view takes touches, so a thin
-/// track stays easy to hit.
+/// track stays easy to hit. `set_thumb_inside` keeps the thumb inside a
+/// thick track, like the big sliders of a menu on a Mac.
 #[view]
 pub struct Slider {
     raw_value:  f32,
@@ -34,6 +35,8 @@ pub struct Slider {
 
     track_thickness: f32,
     thumb_radius:    f32,
+    /// The track spans the whole view and the thumb stays inside its ends.
+    thumb_inside:    bool,
 
     converter: Converter,
 
@@ -88,6 +91,17 @@ impl Slider {
         self
     }
 
+    /// The track spans the whole view and the thumb moves only as far as it
+    /// stays inside the round ends, the fill reaching the far edge of the
+    /// thumb. Off by default, where the track ends at the middle of the
+    /// thumb at the minimum and the maximum.
+    pub fn set_thumb_inside(&self, inside: bool) -> &Self {
+        let mut this = weak_from_ref(self);
+        this.thumb_inside = inside;
+        this.layout_parts();
+        self
+    }
+
     pub fn set_thumb_radius(&self, radius: impl ToF32) -> &Self {
         let mut this = weak_from_ref(self);
         this.thumb_radius = radius.to_f32();
@@ -125,27 +139,49 @@ impl Slider {
         self
     }
 
+    /// How far the middle of the thumb stays from each end of the view.
+    fn inset(&self) -> f32 {
+        if self.thumb_inside {
+            self.thumb_radius.max(self.track_thickness / 2.0)
+        } else {
+            self.thumb_radius
+        }
+    }
+
     fn layout_parts(&mut self) {
         let r = self.thumb_radius;
         let t = self.track_thickness;
+        let inset = self.inset();
         let (width, height) = (self.width(), self.height());
         self.circle.set_radius(r);
         self.circle.set_corner_radius(r);
         if self.horizontal {
-            let length = width - 2.0 * r;
+            let length = width - 2.0 * inset;
             let y = (height - t) / 2.0;
-            self.track.set_frame((r, y, length, t));
-            self.fill.set_frame((r, y, length * self.raw_value, t));
-            self.circle.set_x(length * self.raw_value);
+            let center = inset + length * self.raw_value;
+            if self.thumb_inside {
+                self.track.set_frame((0.0, y, width, t));
+                self.fill.set_frame((0.0, y, center + inset, t));
+            } else {
+                self.track.set_frame((r, y, length, t));
+                self.fill.set_frame((r, y, length * self.raw_value, t));
+            }
+            self.circle.set_x(center - r);
             self.circle.set_y(height / 2.0 - r);
         } else {
-            let length = height - 2.0 * r;
+            let length = height - 2.0 * inset;
             let x = (width - t) / 2.0;
-            let top = r + length * (1.0 - self.raw_value);
-            self.track.set_frame((x, r, t, length));
-            self.fill.set_frame((x, top, t, length * self.raw_value));
+            let center = inset + length * (1.0 - self.raw_value);
+            if self.thumb_inside {
+                let top = center - inset;
+                self.track.set_frame((x, 0.0, t, height));
+                self.fill.set_frame((x, top, t, height - top));
+            } else {
+                self.track.set_frame((x, r, t, length));
+                self.fill.set_frame((x, center, t, length * self.raw_value));
+            }
             self.circle.set_x(width / 2.0 - r);
-            self.circle.set_y(top - r);
+            self.circle.set_y(center - r);
         }
     }
 
@@ -215,13 +251,13 @@ impl Slider {
             self.drag_began.trigger(());
         }
 
-        let r = self.thumb_radius;
+        let inset = self.inset();
         if self.horizontal {
-            let x_pos = touch.position.x.clamp(r, self.width() - r);
-            self.raw_value = (x_pos - r) / (self.width() - 2.0 * r);
+            let x_pos = touch.position.x.clamp(inset, self.width() - inset);
+            self.raw_value = (x_pos - inset) / (self.width() - 2.0 * inset);
         } else {
-            let y_pos = touch.position.y.clamp(r, self.height() - r);
-            self.raw_value = 1.0 - (y_pos - r) / (self.height() - 2.0 * r);
+            let y_pos = touch.position.y.clamp(inset, self.height() - inset);
+            self.raw_value = 1.0 - (y_pos - inset) / (self.height() - 2.0 * inset);
         }
         self.layout_parts();
 

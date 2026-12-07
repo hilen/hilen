@@ -62,6 +62,7 @@ mod slider;
 mod slider_drag;
 mod slider_horizontal;
 mod slider_sizing;
+mod slider_thumb_inside;
 mod stick_images;
 mod switch;
 mod switch_colors;
