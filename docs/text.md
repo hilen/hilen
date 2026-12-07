@@ -413,7 +413,12 @@ in `hilen/src/ui/views/complex/markdown`.
   `two-face`, the set the `bat` tool ships, with the pure Rust regex engine so it
   builds for a browser too. Each piece gets 1 of 9 kinds by the first scope prefix
   that fits, and `MarkdownStyle` has a color per kind, so the code follows the theme.
-  A language nobody knows gets no color. It needs the `code-colors` feature, on by
+  A language nobody knows gets no color. Math, the language of the `math` compiler,
+  is not in that set. The engine reads it itself, in `ui/code_highlighter/math.rs`: a
+  file that ends in `.math` and a block named `math` go there before the set is asked.
+  No piece of Math goes over a line break, so that reader keeps no state. A parameter
+  gets no color from it, only a language server tells a parameter from a name that
+  means nothing. It needs the `code-colors` feature, on by
   default. Without it the code of a block is drawn in 1 color. It is public, `hilen::ui::CodeHighlighter`,
   for code an app draws itself, like a diff with 1 label per line:
   `CodeHighlighter::for_file("src/main.rs")` or `for_language("rust")`, then
@@ -422,7 +427,7 @@ in `hilen/src/ui/views/complex/markdown`.
   clean. A diff has 2 texts, so it takes 2 highlighters: a line that stayed goes
   into both, a line that went into the old one, a new line into the new one. It
   reads the colors of `MarkdownStyle` when it is made, on the main thread.
-  `Code highlighter lines` pins it.
+  `Code highlighter lines` pins it, and `Math highlighter lines` pins Math.
 - `view.rs` lays the blocks out with absolute frames. The view does not size itself:
   `height_for_width` lays the text out at a width and gives the height, the way a
   table asks for the height of a cell. A change of the text or its color lays out

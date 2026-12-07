@@ -8,6 +8,8 @@ use syntect::{
 
 use crate::ui::{CodeScope, MarkdownStyle, UIColor};
 
+mod math;
+
 /// What a piece of code is, the style has a color per kind.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Token {
@@ -147,10 +149,26 @@ fn syntax_for_file(file_name: &str) -> Option<&'static SyntaxReference> {
 /// colors on any thread.
 #[derive(Clone)]
 pub struct CodeHighlighter {
+    language: Language,
+    style:    MarkdownStyle,
+}
+
+/// What reads the code of a highlighter.
+#[derive(Clone)]
+enum Language {
+    /// A language of the set of `two-face`, read by syntect.
+    Syntect(Syntect),
+    /// Math, which the engine reads itself, see `math`.
+    Math,
+}
+
+/// A language of the syntect set, and where its parse stands after the
+/// code so far.
+#[derive(Clone)]
+struct Syntect {
     syntax: &'static SyntaxReference,
     state:  ParseState,
     stack:  ScopeStack,
-    style:  MarkdownStyle,
 }
 
 impl CodeHighlighter {
@@ -162,25 +180,35 @@ impl CodeHighlighter {
 
     /// `for_file` in the colors of `style`, on any thread.
     pub(crate) fn for_file_styled(file_name: &str, style: &MarkdownStyle) -> Option<Self> {
-        Some(Self::with(syntax_for_file(file_name)?, style))
+        // Math comes first, so no language of the set takes its files.
+        let language = if math::reads_file(file_name) {
+            Language::Math
+        } else {
+            Language::Syntect(Syntect::new(syntax_for_file(file_name)?))
+        };
+        Some(Self {
+            language,
+            style: *style,
+        })
     }
 
     /// For a language by the word a markdown code block names it with,
     /// like `rust`, `rs` or `diff`. None for a language nobody knows.
     pub fn for_language(language: &str) -> Option<Self> {
-        Some(Self::with(
-            syntaxes().find_syntax_by_token(language)?,
-            &MarkdownStyle::current(),
-        ))
+        Self::for_language_styled(language, &MarkdownStyle::current())
     }
 
-    fn with(syntax: &'static SyntaxReference, style: &MarkdownStyle) -> Self {
-        Self {
-            syntax,
-            state: ParseState::new(syntax),
-            stack: ScopeStack::new(),
+    /// `for_language` in the colors of `style`, on any thread.
+    fn for_language_styled(language: &str, style: &MarkdownStyle) -> Option<Self> {
+        let language = if language.eq_ignore_ascii_case(math::NAME) {
+            Language::Math
+        } else {
+            Language::Syntect(Syntect::new(syntaxes().find_syntax_by_token(language)?))
+        };
+        Some(Self {
+            language,
             style: *style,
-        }
+        })
     }
 
     /// The byte ranges of `code` that get a color, in order. `code` is
@@ -207,6 +235,29 @@ impl CodeHighlighter {
     /// Forgets the code so far, the next call starts at the top of a
     /// file.
     pub fn reset(&mut self) {
+        if let Language::Syntect(syntect) = &mut self.language {
+            syntect.reset();
+        }
+    }
+
+    fn parse(&mut self, code: &str) -> Parsed {
+        match &mut self.language {
+            Language::Syntect(syntect) => syntect.parse(code),
+            Language::Math => math::parse(code),
+        }
+    }
+}
+
+impl Syntect {
+    fn new(syntax: &'static SyntaxReference) -> Self {
+        Self {
+            syntax,
+            state: ParseState::new(syntax),
+            stack: ScopeStack::new(),
+        }
+    }
+
+    fn reset(&mut self) {
         self.state = ParseState::new(self.syntax);
         self.stack = ScopeStack::new();
     }
@@ -320,17 +371,16 @@ fn push(tokens: &mut Vec<(Range<usize>, Token)>, range: Range<usize>, stack: &Sc
 mod tests {
     use std::ops::Range;
 
-    use super::{CodeHighlighter, CodeScope, Token, syntax_for_file, syntaxes};
+    use super::{CodeHighlighter, CodeScope, Token, syntax_for_file};
     use crate::ui::MarkdownStyle;
 
     fn for_language(language: &str) -> Option<CodeHighlighter> {
-        let syntax = syntaxes().find_syntax_by_token(language)?;
-        Some(CodeHighlighter::with(syntax, &MarkdownStyle::DEFAULT))
+        CodeHighlighter::for_language_styled(language, &MarkdownStyle::DEFAULT)
     }
 
     fn for_file(file_name: &str) -> CodeHighlighter {
-        let syntax = syntax_for_file(file_name).unwrap_or_else(|| panic!("no language for {file_name}"));
-        CodeHighlighter::with(syntax, &MarkdownStyle::DEFAULT)
+        CodeHighlighter::for_file_styled(file_name, &MarkdownStyle::DEFAULT)
+            .unwrap_or_else(|| panic!("no language for {file_name}"))
     }
 
     fn kinds<'a>(highlighter: &mut CodeHighlighter, code: &'a str) -> Vec<(&'a str, Token)> {

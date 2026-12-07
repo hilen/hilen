@@ -59,6 +59,7 @@ mod markdown_tall_formula;
 mod markdown_text_inset;
 mod markdown_unsafe_link;
 mod markdown_view;
+mod math_highlighter_lines;
 /// Desktop only for the same reason as [`custom_text_field`].
 #[cfg(desktop)]
 mod modal_escape_text_field;
