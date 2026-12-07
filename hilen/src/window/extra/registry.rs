@@ -5,6 +5,7 @@ use std::sync::Arc;
 use anyhow::{Result, bail, ensure};
 use log::{debug, info, warn};
 use plat::Platform;
+#[cfg(any(not(macos), feature = "tray"))]
 use web_time::Instant;
 
 use super::{AppWindow, ExtraStyle, WindowLevel, WindowSpec};
@@ -38,6 +39,9 @@ struct Extra {
     /// The class of a window that is a panel now, see `extra_mac`.
     #[cfg(macos)]
     class:      Option<&'static objc2::runtime::AnyClass>,
+    /// The clicks in other apps that close a popup, see `extra_mac`.
+    #[cfg(all(macos, feature = "tray"))]
+    outside:    Option<crate::window::extra_mac::OutsideClicks>,
 }
 
 static EXTRAS: MainLock<Vec<Option<Extra>>> = MainLock::new();
@@ -131,6 +135,8 @@ pub(super) fn open(spec: WindowSpec, style: ExtraStyle, make_root: MakeRoot) -> 
         front_app,
         #[cfg(macos)]
         class: None,
+        #[cfg(all(macos, feature = "tray"))]
+        outside: None,
     });
 
     if Window::headless() {
@@ -322,6 +328,10 @@ fn try_create(slot: usize, event_loop: &winit::event_loop::ActiveEventLoop) -> R
     } else {
         winit.focus_window();
     }
+    #[cfg(all(macos, feature = "tray"))]
+    if extra.style.popup {
+        extra.outside = crate::window::extra_mac::OutsideClicks::watch(slot, extra.generation);
+    }
     #[cfg(not(macos))]
     winit.focus_window();
     winit.request_redraw();
@@ -343,29 +353,38 @@ fn set_see_through(window: &mut Window) {
     window.state.clear_color = CLEAR;
 }
 
-/// The window of `slot` lost the focus. A popup closes then, the way a menu
-/// closes on a click anywhere else.
+/// The window of `slot` lost the focus, a click into another app on Windows
+/// and Linux. A Mac watches the clicks itself, see `extra_mac::OutsideClicks`.
+#[cfg(not(macos))]
 pub(crate) fn focus_lost(slot: usize) {
-    let Some(generation) = generation_of(slot) else {
-        return;
-    };
+    if let Some(generation) = generation_of(slot) {
+        clicked_away(slot, generation);
+    }
+}
+
+/// A click went anywhere else while the window of `slot` is open. A popup
+/// closes then, the way a menu does. On a Mac only the click watch of the
+/// tray calls it.
+#[cfg(any(not(macos), feature = "tray"))]
+pub(crate) fn clicked_away(slot: usize, generation: u32) {
     if !extra(slot, generation).is_some_and(|extra| extra.style.popup) {
         return;
     }
-    debug!("Popup {slot} lost the focus and closes");
-    *FOCUS_CLOSED_AT.get_mut() = Some(Instant::now());
+    debug!("Popup {slot} closes, a click went somewhere else");
+    *CLICKED_AWAY_AT.get_mut() = Some(Instant::now());
     close(slot, generation);
 }
 
-/// When a popup last closed because it lost the focus. A click on a tray
-/// icon takes the focus from its open panel before the click itself
-/// arrives, so the click must not open the panel again.
-static FOCUS_CLOSED_AT: MainLock<Option<Instant>> = MainLock::new();
+/// When a popup last closed for a click somewhere else. On Windows a click
+/// on a tray icon takes the focus from its open panel before the click
+/// itself arrives, so the click must not open the panel again.
+#[cfg(any(not(macos), feature = "tray"))]
+static CLICKED_AWAY_AT: MainLock<Option<Instant>> = MainLock::new();
 
-/// A popup closed on a lost focus less than `within` ago.
+/// A popup closed for a click somewhere else less than `within` ago.
 #[cfg(feature = "tray")]
-pub(crate) fn focus_closed_within(within: std::time::Duration) -> bool {
-    FOCUS_CLOSED_AT.get_mut().is_some_and(|at| at.elapsed() < within)
+pub(crate) fn clicked_away_within(within: std::time::Duration) -> bool {
+    CLICKED_AWAY_AT.get_mut().is_some_and(|at| at.elapsed() < within)
 }
 
 /// The root view of `slot`, once its window is up.

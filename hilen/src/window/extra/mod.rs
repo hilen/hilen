@@ -13,11 +13,15 @@ use anyhow::Result;
 #[cfg(wasm)]
 use anyhow::bail;
 
+#[cfg(all(macos, feature = "tray"))]
+pub(crate) use self::registry::clicked_away;
 #[cfg(all(not_wasm, feature = "tray"))]
-pub(crate) use self::registry::focus_closed_within;
+pub(crate) use self::registry::clicked_away_within;
+#[cfg(all(not_wasm, not(macos)))]
+pub(crate) use self::registry::focus_lost;
 #[cfg(not_wasm)]
 pub(crate) use self::registry::{
-    any_open, create, focus_lost, frame, headless_frames, request_redraws, slot_of_id, window_of,
+    any_open, create, frame, headless_frames, request_redraws, slot_of_id, window_of,
 };
 use crate::{
     deps::{hreads::assert_main_thread, refs::Own},
@@ -203,13 +207,11 @@ impl AppWindow {
         registry::title(self.slot, self.generation)
     }
 
-    /// The window lost the focus, the way a click into another app takes
-    /// it. For a test of a headless run, where no system sends that.
+    /// A click went into another app, the way the system reports it. For a
+    /// test of a headless run, where no system sends that.
     #[cfg(all(feature = "tray", feature = "ui-tests"))]
-    pub(crate) fn lose_focus(self) {
-        if self.is_open() {
-            registry::focus_lost(self.slot);
-        }
+    pub(crate) fn click_away(self) {
+        registry::clicked_away(self.slot, self.generation);
     }
 
     /// The window comes to the front and takes the keys.
@@ -255,7 +257,7 @@ impl AppWindow {
     }
 
     #[cfg(all(feature = "tray", feature = "ui-tests"))]
-    pub(crate) fn lose_focus(self) {
+    pub(crate) fn click_away(self) {
         match self.never {}
     }
 

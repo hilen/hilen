@@ -131,3 +131,39 @@ pub(crate) fn put_class_back(window: &winit::window::Window, original: &'static 
         Err(err) => warn!("The panel keeps its class, the app can abort at its end: {err:#}"),
     }
 }
+
+/// A press of a mouse button in another app while a popup is open. A press in
+/// this app is an event of its own windows and never comes here, so a click on
+/// the tray icon of the popup or in the popup does not close it. A popup of a
+/// Mac closes on this and not on a lost focus: the panel loses the focus at
+/// the release of the click that opened it.
+#[cfg(feature = "tray")]
+pub(crate) struct OutsideClicks(Retained<AnyObject>);
+
+#[cfg(feature = "tray")]
+impl OutsideClicks {
+    pub(crate) fn watch(slot: usize, generation: u32) -> Option<Self> {
+        use std::ptr::NonNull;
+
+        use block2::RcBlock;
+        use objc2_app_kit::{NSEvent, NSEventMask};
+
+        let block = RcBlock::new(move |_: NonNull<NSEvent>| {
+            crate::deps::hreads::on_main_later(move || crate::window::extra::clicked_away(slot, generation));
+        });
+        let mask = NSEventMask::LeftMouseDown | NSEventMask::RightMouseDown | NSEventMask::OtherMouseDown;
+        let monitor = NSEvent::addGlobalMonitorForEventsMatchingMask_handler(mask, &block);
+        if monitor.is_none() {
+            warn!("No watch of the clicks in other apps, popup {slot} stays open on them");
+        }
+        monitor.map(Self)
+    }
+}
+
+#[cfg(feature = "tray")]
+impl Drop for OutsideClicks {
+    fn drop(&mut self) {
+        // SAFETY: a monitor of `watch`, given back once.
+        unsafe { objc2_app_kit::NSEvent::removeMonitor(&self.0) };
+    }
+}

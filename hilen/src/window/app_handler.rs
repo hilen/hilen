@@ -330,6 +330,9 @@ impl AppHandler {
             WindowEvent::CursorLeft { .. } => self.te_window_events.cursor_left(),
             WindowEvent::Focused(focused) => {
                 self.te_window_events.focus_changed(focused);
+                // A Mac closes a popup on a click in another app instead,
+                // see `extra_mac::OutsideClicks`.
+                #[cfg(not(macos))]
                 if !focused {
                     crate::window::extra::focus_lost(slot);
                 }

@@ -44,6 +44,9 @@ mod switch_look;
 mod system_font_fallback;
 mod tab_shell_screen_edge;
 mod title_frames;
+/// A tooltip needs a pointer and a second window needs a desktop.
+#[cfg(desktop)]
+mod tooltip_second_window;
 /// The tray exists only with the `tray` feature.
 #[cfg(feature = "tray")]
 mod tray_panel;

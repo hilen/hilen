@@ -171,6 +171,7 @@ global-keys = ["dep:global-hotkey"]
 tray = [
   "gpu",
   "dep:ksni",
+  "objc2-app-kit/block2",
   "objc2-app-kit/NSButton",
   "objc2-app-kit/NSControl",
   "objc2-app-kit/NSEvent",

@@ -10,7 +10,7 @@ use crate::{
         DynamicColor, Label, Setup, Shadow, TextAlignment, UIManager, View, ViewData, ViewFrame,
         ViewSubviews, WeakView,
     },
-    window::slots::WindowLock,
+    window::slots::{self, WindowLock},
 };
 
 const BACKGROUND: DynamicColor = DynamicColor::new(Color::rgb(0.2, 0.2, 0.22), Color::rgb(0.85, 0.85, 0.87));
@@ -92,8 +92,14 @@ impl Tooltip {
         state.pending = view;
         state.of_ring = of_ring;
         let generation = GENERATION.load(Ordering::Relaxed);
+        // The delay runs as queued work, which runs as the main window. The
+        // state is kept per window, so it goes back to the window it began
+        // in, else a tooltip in a second window never shows.
+        let slot = slots::current();
 
-        after(Self::DELAY, move || Self::show_pending(generation));
+        after(Self::DELAY, move || {
+            slots::within(slot, || Self::show_pending(generation));
+        });
     }
 
     fn show_pending(generation: u64) {

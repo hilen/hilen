@@ -49,7 +49,7 @@ impl Setup for TrayContent {
 }
 
 /// A click on a tray icon opens the panel under it, a second click closes
-/// it, and so does a lost focus, the way a click into another app takes it.
+/// it, and so does a click into another app.
 /// The click that took the focus does not open the panel again. The panel
 /// is a window of its own: it takes taps, and its corners show what is
 /// behind it.
@@ -190,14 +190,14 @@ impl ViewTest for TrayPanelTest {
 
         click(view, &at);
         let window = opened(view)?;
-        from_main(move || window.lose_focus());
+        from_main(move || window.click_away());
         ensure!(
             !from_main(move || window.is_open()),
-            "the panel closes when it loses the focus"
+            "the panel closes on a click into another app"
         );
 
-        // The click on the icon took the focus from the panel and closed it,
-        // it must not open it again.
+        // On Windows the click on the icon takes the focus from the panel and
+        // closes it, so it must not open it again.
         click(view, &at);
         ensure!(
             panel_window(view).is_none(),

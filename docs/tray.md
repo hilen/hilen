@@ -58,12 +58,18 @@ rows of the content.
   at the left edge of the icon, and it stays whole on the screen under the icon,
   `place.rs`.
 - It is an extra window with the popup style of `window/extra`, `ExtraStyle`: no title
-  bar, no taskbar button, over every window, and it closes when it loses the focus, the
-  way a menu closes on a click anywhere else. On a Mac it is a panel that takes the keys
-  and never activates the app, at the level of a menu with its shadow, the class swap of
-  `extra_mac.rs` that [windows-more.md](windows-more.md) describes.
-- A click on the icon takes the focus from the open panel, and that closes it before the
-  click itself comes. So a click within 400 ms after such a close does not open it again.
+  bar, no taskbar button, over every window, and it closes on a click anywhere else, the
+  way a menu does. On a Mac it is a panel that takes the keys and never activates the
+  app, at the level of a menu with its shadow, the class swap of `extra_mac.rs` that
+  [windows-more.md](windows-more.md) describes.
+- Windows and Linux report a click anywhere else as a lost focus. A Mac does not: the
+  panel loses the focus at the release of the click that opened it, so a popup there
+  closed as soon as the mouse button went up. A Mac watches the presses of a mouse button
+  in other apps instead, `OutsideClicks` in `extra_mac.rs`, a global monitor of AppKit.
+  A press in this app, on the icon or in the panel, never reaches it.
+- On Windows a click on the icon takes the focus from the open panel, and that closes it
+  before the click itself comes. So a click within 400 ms after such a close does not
+  open it again.
 
 ## See-through
 
@@ -92,7 +98,7 @@ run ignores the hook.
 
 The UI test `Tray panel test` clicks the icon of a headless run, checks the place of the
 panel, a tap into it, its see-through corner and back, and the closes on a second click
-and on a lost focus. `save_window_shot` keeps the picture of the panel in a `--shots`
+and on a click into another app. `save_window_shot` keeps the picture of the panel in a `--shots`
 run. `place.rs` and `surface.rs` have unit tests. A headless run has no system tray, no
-blur and no Dock, so the icons of the 3 systems, the blur and the hidden main window are
-checked only by running an app.
+blur and no Dock, so the icons of the 3 systems, the blur, the hidden main window and the
+watch of the clicks in other apps on a Mac are checked only by running an app.

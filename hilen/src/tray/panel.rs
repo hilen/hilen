@@ -12,7 +12,7 @@ use log::info;
 use ui_proc::view;
 
 #[cfg(not_wasm)]
-use crate::window::extra::focus_closed_within;
+use crate::window::extra::clicked_away_within;
 use crate::{
     deps::refs::{Own, Weak},
     gm::{
@@ -81,7 +81,7 @@ impl TrayPanel {
             return Ok(());
         }
         #[cfg(not_wasm)]
-        if focus_closed_within(SAME_CLICK) {
+        if clicked_away_within(SAME_CLICK) {
             debug!("The click that closed the tray panel does not open it again");
             return Ok(());
         }

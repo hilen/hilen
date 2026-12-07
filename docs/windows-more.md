@@ -46,6 +46,10 @@ current, everything else with the main one.
 - The queued callbacks, the removed views and the animations run with the frame of
   the main window. While the main window is covered, a frame of an extra window runs
   them first.
+- Work that 1 window queues for later, like the delay of a tooltip, runs as the main
+  window, so it reads the `WindowLock` of the main window. Such work keeps the slot it
+  began in and runs inside `slots::within(slot, ...)`, the way `Tooltip::wait_for`
+  does. The UI test `Tooltip second window` covers it.
 - A window that closes in its own event hands the rest of that event to the main window,
   `slots::leave`.
 - A scene and a level draw in the main window only. Each window steps the declared
