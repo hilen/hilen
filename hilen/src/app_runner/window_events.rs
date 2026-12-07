@@ -72,9 +72,13 @@ impl crate::window::WindowEvents for AppRunner {
                 #[cfg(desktop)]
                 {
                     let app = crate::app::app();
-                    match app.window_placement() {
-                        Some(placement) => Window::current().apply_placement(&placement),
-                        None => Window::current().apply_initial_size(app.initial_size()),
+                    // The main window of an app in the tray never shows, a
+                    // placement could show it, a maximize does on some systems.
+                    if !crate::window::tray_only() {
+                        match app.window_placement() {
+                            Some(placement) => Window::current().apply_placement(&placement),
+                            None => Window::current().apply_initial_size(app.initial_size()),
+                        }
                     }
                 }
                 #[cfg(feature = "inspect")]

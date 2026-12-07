@@ -12,7 +12,7 @@ pub(crate) mod winit_keys;
 #[cfg(feature = "gpu")]
 mod app_handler;
 #[cfg(feature = "gpu")]
-mod extra;
+pub(crate) mod extra;
 #[cfg(all(macos, feature = "gpu"))]
 mod extra_mac;
 pub(crate) mod frame_control;
@@ -74,9 +74,11 @@ pub(crate) use self::msaa::hides_covered_pixels;
 #[cfg(all(wasm, feature = "gpu"))]
 pub(crate) use self::redraw::needs_render;
 pub(crate) use self::redraw::request_frame;
+#[cfg(all(not_wasm, feature = "gpu", feature = "tray"))]
+pub(crate) use self::redraw::set_tray_only;
 #[cfg(all(not_wasm, feature = "gpu"))]
 pub(crate) use self::redraw::{
-    Pacer, frame_drawn, frame_pacing, occluded, set_occluded, set_wake_proxy, visibility,
+    Pacer, frame_drawn, frame_pacing, occluded, set_occluded, set_wake_proxy, tray_only, visibility,
 };
 #[cfg(not(feature = "gpu"))]
 pub(crate) use self::slots::open_slots;

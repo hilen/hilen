@@ -164,6 +164,26 @@ biometric = ["dep:futures-channel", "dep:objc2-local-authentication"]
 # global-hotkey. macOS now, the other systems answer with an error, see
 # docs/global-keys.md. Off by default.
 global-keys = ["dep:global-hotkey"]
+# An icon in the menu bar of a Mac and in the tray of Windows and Linux, and
+# the panel a click on it opens, `hilen::tray`, through AppKit, the shell of
+# Windows and ksni on Linux. A phone and a page answer with an error, see
+# docs/tray.md. Off by default.
+tray = [
+  "gpu",
+  "dep:ksni",
+  "objc2-app-kit/NSButton",
+  "objc2-app-kit/NSControl",
+  "objc2-app-kit/NSEvent",
+  "objc2-app-kit/NSScreen",
+  "objc2-app-kit/NSStatusBar",
+  "objc2-app-kit/NSStatusBarButton",
+  "objc2-app-kit/NSStatusItem",
+  "objc2-foundation/NSGeometry",
+  "windows-sys/Win32_Graphics_Gdi",
+  "windows-sys/Win32_System_LibraryLoader",
+  "windows-sys/Win32_UI_Shell",
+  "windows-sys/Win32_UI_WindowsAndMessaging",
+]
 # A picture of every screen and the Screen Recording permission, through
 # xcap. macOS now, the other systems answer with an error, see
 # docs/screen-capture.md. Off by default.
@@ -401,6 +421,7 @@ sherpa-onnx = { workspace = true, optional = true }
 
 # Pure Rust, nokhwa on Linux needs libclang and the kernel headers to build.
 [target.'cfg(target_os = "linux")'.dependencies]
+ksni = { workspace = true, optional = true }
 linuxvideo = { workspace = true, optional = true }
 
 # tvOS has no camera and no biometric check, those modules answer with an

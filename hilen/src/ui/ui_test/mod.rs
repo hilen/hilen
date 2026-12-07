@@ -27,7 +27,8 @@ use std::{
 
 use anyhow::{Result, bail};
 pub use capture::{
-    capture_requested_screenshot, capture_screenshot, enable_screenshot_capture, enable_shots, shots_enabled,
+    capture_requested_screenshot, capture_screenshot, enable_screenshot_capture, enable_shots,
+    save_window_shot, shots_enabled,
 };
 pub use collect::{TestFailure, any_failed, clear_failures, push_failure, run_test, take_failures};
 pub use helpers::*;

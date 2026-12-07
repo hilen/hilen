@@ -182,7 +182,24 @@ static OCCLUDED: AtomicBool = AtomicBool::new(false);
 
 #[cfg(all(not_wasm, feature = "gpu"))]
 pub(crate) fn set_occluded(occluded: bool) {
-    OCCLUDED.store(occluded, Ordering::Relaxed);
+    OCCLUDED.store(occluded || tray_only(), Ordering::Relaxed);
+}
+
+/// The app lives in the tray, see `App::tray_only`. Its main window never
+/// shows, so it counts as covered for the whole run: the queued work runs
+/// with no frame of it, and its extra windows draw on their own.
+#[cfg(all(not_wasm, feature = "gpu"))]
+static TRAY_ONLY: AtomicBool = AtomicBool::new(false);
+
+#[cfg(all(not_wasm, feature = "gpu", feature = "tray"))]
+pub(crate) fn set_tray_only() {
+    TRAY_ONLY.store(true, Ordering::Relaxed);
+    OCCLUDED.store(true, Ordering::Relaxed);
+}
+
+#[cfg(all(not_wasm, feature = "gpu"))]
+pub(crate) fn tray_only() -> bool {
+    TRAY_ONLY.load(Ordering::Relaxed)
 }
 
 #[cfg(all(not_wasm, feature = "gpu"))]

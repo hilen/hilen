@@ -29,7 +29,6 @@ use crate::{
         frame_counter::FrameCounter,
         screen::Screen,
         surface::Surface,
-        window::surface_config_with_size,
     },
 };
 
@@ -230,11 +229,9 @@ impl State {
                         &window.instance,
                         &window.adapter,
                         &window.device,
-                        surface_config_with_size((
-                            new_size.width.lossy_convert(),
-                            new_size.height.lossy_convert(),
-                        )),
+                        Size::new(new_size.width.lossy_convert(), new_size.height.lossy_convert()),
                         winit_window.clone(),
+                        false,
                     )
                     .expect("Failed to create surface")
                     .into();
@@ -244,12 +241,9 @@ impl State {
                     crate::web_visit::step("surface");
                 }
 
-                surface.as_ref().unwrap().presentable.configure(
+                surface.as_ref().unwrap().configure(
                     &window.device,
-                    &surface_config_with_size((
-                        new_size.width.lossy_convert(),
-                        new_size.height.lossy_convert(),
-                    )),
+                    Size::<u32>::new(new_size.width.lossy_convert(), new_size.height.lossy_convert()),
                 );
             }
             #[cfg(not_wasm)]

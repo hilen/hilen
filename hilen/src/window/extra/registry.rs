@@ -5,14 +5,15 @@ use std::sync::Arc;
 use anyhow::{Result, bail, ensure};
 use log::{debug, info, warn};
 use plat::Platform;
+use web_time::Instant;
 
-use super::{AppWindow, WindowLevel, WindowSpec};
+use super::{AppWindow, ExtraStyle, WindowLevel, WindowSpec};
 use crate::{
     deps::{
         hreads::assert_main_thread,
         refs::{Own, main_lock::MainLock},
     },
-    gm::{LossyConvert, flat::Size},
+    gm::{LossyConvert, color::CLEAR, flat::Size},
     ui::{DELETED_VIEWS, TouchStack, UIManager, View, ViewData},
     window::{
         Window,
@@ -28,6 +29,7 @@ type MakeRoot = Box<dyn FnOnce() -> Own<dyn View>>;
 struct Extra {
     generation: u32,
     spec:       WindowSpec,
+    style:      ExtraStyle,
     /// Made into the root view once the window is up.
     make_root:  Option<MakeRoot>,
     window:     Option<Window>,
@@ -102,7 +104,7 @@ pub(super) fn generation_of(slot: usize) -> Option<u32> {
     Some(extras().get(slot)?.as_ref()?.generation)
 }
 
-pub(super) fn open(spec: WindowSpec, make_root: MakeRoot) -> Result<AppWindow> {
+pub(super) fn open(spec: WindowSpec, style: ExtraStyle, make_root: MakeRoot) -> Result<AppWindow> {
     assert_main_thread();
     ensure!(Platform::DESKTOP || Window::headless(), "A phone has 1 window");
 
@@ -115,13 +117,14 @@ pub(super) fn open(spec: WindowSpec, make_root: MakeRoot) -> Result<AppWindow> {
     info!("Window {slot} opens: {} at {:?}", spec.title, spec.place.frame());
 
     #[cfg(macos)]
-    let front_app = (spec.level == WindowLevel::AboveAll)
+    let front_app = (spec.level == WindowLevel::AboveAll && !style.popup)
         .then(crate::window::extra_mac::FrontApp::now)
         .flatten();
 
     extras()[slot] = Some(Extra {
         generation,
         spec,
+        style,
         make_root: Some(make_root),
         window: None,
         #[cfg(macos)]
@@ -208,7 +211,11 @@ fn build_headless(slot: usize) {
     let main = AppHandler::main_window();
     let extra = extras()[slot].as_mut().expect("Slot was just filled");
     let size: Size<u32> = extra.spec.place.frame().size.lossy_convert();
-    extra.window = Some(Window::extra(main, Screen::Headless { size }));
+    let mut window = Window::extra(main, Screen::Headless { size });
+    if extra.style.see_through {
+        set_see_through(&mut window);
+    }
+    extra.window = Some(window);
     finish(slot);
 }
 
@@ -234,12 +241,33 @@ fn try_create(slot: usize, event_loop: &winit::event_loop::ActiveEventLoop) -> R
         .with_decorations(extra.spec.decorations)
         .with_position(LogicalPosition::new(frame.origin.x, frame.origin.y))
         .with_inner_size(LogicalSize::new(frame.size.width, frame.size.height));
-    if extra.spec.level == WindowLevel::AboveAll {
+    if extra.spec.level == WindowLevel::AboveAll || extra.style.popup {
         // Hidden until it is on every desktop, see `extra_mac::show_here`.
         attributes = attributes
             .with_window_level(winit::window::WindowLevel::AlwaysOnTop)
             .with_resizable(false)
             .with_visible(!cfg!(macos));
+    }
+    if extra.style.popup {
+        attributes = attributes.with_decorations(false);
+        #[cfg(windows)]
+        {
+            use winit::platform::windows::WindowAttributesExtWindows;
+            attributes = attributes.with_skip_taskbar(true);
+        }
+    }
+    // A see-through window where the system does not blur behind it would
+    // show the desktop sharp behind its views, so it stays solid there.
+    // Windows has a blur of its own, not used yet.
+    #[cfg(macos)]
+    let blurs = true;
+    #[cfg(linux)]
+    let blurs = kde_blurs(event_loop);
+    #[cfg(not(any(macos, linux)))]
+    let blurs = false;
+    let see_through = extra.style.see_through && blurs;
+    if see_through {
+        attributes = attributes.with_transparent(true).with_blur(true);
     }
 
     let winit = Arc::new(event_loop.create_window(attributes)?);
@@ -254,28 +282,42 @@ fn try_create(slot: usize, event_loop: &winit::event_loop::ActiveEventLoop) -> R
         &main.instance,
         &main.adapter,
         &main.device,
-        crate::window::window::surface_config_with_size((inner.width, inner.height)),
+        Size::new(inner.width, inner.height),
         winit.clone(),
+        see_through,
     )?;
+    let shows_through = surface.see_through();
 
     #[cfg(macos)]
-    if extra.spec.level == WindowLevel::AboveAll {
-        extra.class = Some(crate::window::extra_mac::raise_above_all(&winit)?);
+    if extra.style.popup {
+        extra.class = Some(crate::window::extra_mac::make_panel(
+            &winit,
+            crate::window::extra_mac::PanelLevel::Popup,
+        )?);
+    } else if extra.spec.level == WindowLevel::AboveAll {
+        extra.class = Some(crate::window::extra_mac::make_panel(
+            &winit,
+            crate::window::extra_mac::PanelLevel::AboveAll,
+        )?);
     }
 
-    extra.window = Some(Window::extra(
+    let mut window = Window::extra(
         main,
         Screen::Windowed {
             winit_window: winit.clone(),
             surface:      Some(surface),
             size:         Size::new(inner.width, inner.height),
         },
-    ));
+    );
+    if shows_through {
+        set_see_through(&mut window);
+    }
+    extra.window = Some(window);
     finish(slot);
     // A window over everything takes the keys as a panel, the app is not
     // activated, see `extra_mac`.
     #[cfg(macos)]
-    if extra.spec.level == WindowLevel::AboveAll {
+    if extra.class.is_some() {
         crate::window::extra_mac::show_here(&winit)?;
     } else {
         winit.focus_window();
@@ -284,6 +326,46 @@ fn try_create(slot: usize, event_loop: &winit::event_loop::ActiveEventLoop) -> R
     winit.focus_window();
     winit.request_redraw();
     Ok(())
+}
+
+/// Linux blurs what is behind a see-through window only with KDE on
+/// Wayland, see `set_blur` of winit.
+#[cfg(linux)]
+fn kde_blurs(event_loop: &winit::event_loop::ActiveEventLoop) -> bool {
+    use winit::platform::wayland::ActiveEventLoopExtWayland;
+    event_loop.is_wayland()
+        && std::env::var("XDG_CURRENT_DESKTOP").is_ok_and(|desktop| desktop.to_uppercase().contains("KDE"))
+}
+
+/// The desktop shows through the window where its views draw nothing.
+fn set_see_through(window: &mut Window) {
+    window.see_through = true;
+    window.state.clear_color = CLEAR;
+}
+
+/// The window of `slot` lost the focus. A popup closes then, the way a menu
+/// closes on a click anywhere else.
+pub(crate) fn focus_lost(slot: usize) {
+    let Some(generation) = generation_of(slot) else {
+        return;
+    };
+    if !extra(slot, generation).is_some_and(|extra| extra.style.popup) {
+        return;
+    }
+    debug!("Popup {slot} lost the focus and closes");
+    *FOCUS_CLOSED_AT.get_mut() = Some(Instant::now());
+    close(slot, generation);
+}
+
+/// When a popup last closed because it lost the focus. A click on a tray
+/// icon takes the focus from its open panel before the click itself
+/// arrives, so the click must not open the panel again.
+static FOCUS_CLOSED_AT: MainLock<Option<Instant>> = MainLock::new();
+
+/// A popup closed on a lost focus less than `within` ago.
+#[cfg(feature = "tray")]
+pub(crate) fn focus_closed_within(within: std::time::Duration) -> bool {
+    FOCUS_CLOSED_AT.get_mut().is_some_and(|at| at.elapsed() < within)
 }
 
 /// The root view of `slot`, once its window is up.

@@ -19,6 +19,19 @@ learners), the beekeeper web UI in the `local` repo at `beekeeper/web`, and kuka
 github.com/hilen/kukareker (a git client). Full visual and functional parity with each
 original is the acceptance bar. Their ports drove the gaps below.
 
+## The blur behind the tray panel on Windows
+
+- Current: the tray panel of Windows is solid and square, `kde_blurs` and the `blurs`
+  value in `window/extra/registry.rs`. wgpu draws a Windows window see-through only on a
+  DirectComposition swapchain, `Dx12SwapchainKind::DxgiFromVisual`, and the engine makes
+  its instance with the swapchain of the window handle, which offers only
+  `CompositeAlphaMode::Opaque`.
+- Needed: on Windows 11 from build 22621 the panel is see-through, with Desktop Acrylic
+  behind it through `DWMWA_SYSTEMBACKDROP_TYPE` set to `DWMSBT_TRANSIENTWINDOW`, and the
+  round corners of the system. Older Windows keeps the solid panel. Checked on a Windows
+  screen.
+- Blocks: the look of the Dimmer panel on Windows, `hilen/dimmer`.
+
 ## Cookies kept across the requests of `Call`
 
 - Current: `send_to_network` in `hilen/src/deps/netrun/rest/call.rs` gives back only

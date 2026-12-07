@@ -26,7 +26,7 @@ use crate::{
     deps::hreads::on_main,
     gm::{
         LossyConvert,
-        color::Color,
+        color::{CLEAR, Color},
         flat::{Point, Size},
     },
     window::{
@@ -65,6 +65,10 @@ pub struct Window {
 
     #[cfg(desktop)]
     pub(crate) is_resizing: bool,
+
+    /// The desktop shows through where the frame has no alpha, see
+    /// `ExtraStyle::see_through`.
+    pub(crate) see_through: bool,
 }
 
 impl Window {
@@ -170,8 +174,11 @@ impl Window {
         window.scale_factor().lossy_convert()
     }
 
+    /// A see-through window keeps a clear color with no alpha, the desktop
+    /// shows where its views draw nothing.
     pub(crate) fn set_clear_color(color: impl Into<Color>) {
-        Self::current().state.clear_color = color.into();
+        let window = Self::current();
+        window.state.clear_color = if window.see_through { CLEAR } else { color.into() };
     }
 
     /// The test harness paints its own background and has to put this back, or
@@ -455,8 +462,9 @@ impl Window {
                 &instance,
                 &adapter,
                 &device,
-                surface_config_with_size((size.width, size.height)),
+                Size::new(size.width, size.height),
                 winit_window.clone(),
+                false,
             )
             .context("Failed to create surface")?
             .into()
@@ -480,6 +488,7 @@ impl Window {
             #[cfg(desktop)]
             is_resizing: false,
             title_set: false,
+            see_through: false,
             title_prefix: None,
         };
 
@@ -504,6 +513,7 @@ impl Window {
             screen,
             // The frame time is in the title of the main window only.
             title_set: true,
+            see_through: false,
             title_prefix: None,
             #[cfg(desktop)]
             is_resizing: false,
@@ -543,6 +553,7 @@ impl Window {
             #[cfg(desktop)]
             is_resizing: false,
             title_set: false,
+            see_through: false,
             title_prefix: None,
         })
     }
@@ -737,7 +748,7 @@ impl Window {
         } = &window.screen
         {
             let size: Size<u32> = Self::render_size().lossy_convert();
-            surface.presentable.configure(&window.device, &surface_config_with_size(size));
+            surface.configure(&window.device, size);
         }
     }
 }

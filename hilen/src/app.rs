@@ -82,6 +82,14 @@ pub trait App {
         (2400, 1800).into()
     }
 
+    /// The app lives in the menu bar of a Mac or the tray of Windows and
+    /// Linux only. With the `tray` feature its main window never shows, a
+    /// Mac shows no Dock icon for it, and its root view puts the icon up
+    /// with `tray::TrayIcon`. A headless run ignores it. See `docs/tray.md`.
+    fn tray_only(&self) -> bool {
+        false
+    }
+
     /// The desktop window placement to restore at launch instead of
     /// `initial_size`: the size, the place, the maximized state and the
     /// display. A placement whose monitor is no longer attached is

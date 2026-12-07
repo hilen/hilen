@@ -44,6 +44,9 @@ mod switch_look;
 mod system_font_fallback;
 mod tab_shell_screen_edge;
 mod title_frames;
+/// The tray exists only with the `tray` feature.
+#[cfg(feature = "tray")]
+mod tray_panel;
 /// A phone and a page fill the screen, only a desktop window has an
 /// initial size.
 #[cfg(desktop)]

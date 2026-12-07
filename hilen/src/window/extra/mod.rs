@@ -13,9 +13,11 @@ use anyhow::Result;
 #[cfg(wasm)]
 use anyhow::bail;
 
+#[cfg(all(not_wasm, feature = "tray"))]
+pub(crate) use self::registry::focus_closed_within;
 #[cfg(not_wasm)]
 pub(crate) use self::registry::{
-    any_open, create, frame, headless_frames, request_redraws, slot_of_id, window_of,
+    any_open, create, focus_lost, frame, headless_frames, request_redraws, slot_of_id, window_of,
 };
 use crate::{
     deps::{hreads::assert_main_thread, refs::Own},
@@ -114,6 +116,20 @@ pub struct WindowSpec {
     pub decorations: bool,
 }
 
+/// What an extra window is beyond its spec, for the windows the engine opens
+/// itself, like the panel of a tray icon.
+#[cfg(any(not_wasm, feature = "tray"))]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct ExtraStyle {
+    /// A panel over every window with no title bar and no taskbar button.
+    /// It closes when it loses the focus, the way a menu does.
+    pub(crate) popup:       bool,
+    /// The desktop shows through where the views draw nothing, blurred
+    /// where the system blurs. A surface that cannot show through keeps the
+    /// window solid.
+    pub(crate) see_through: bool,
+}
+
 /// A window next to the main one.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct AppWindow {
@@ -141,7 +157,17 @@ impl AppWindow {
     /// the loop, headless at once. A phone has 1 window and answers with an
     /// error.
     pub fn open(spec: WindowSpec, make_root: impl FnOnce() -> Own<dyn View> + 'static) -> Result<Self> {
-        registry::open(spec, Box::new(make_root))
+        registry::open(spec, ExtraStyle::default(), Box::new(make_root))
+    }
+
+    /// Opens a window of the engine with a style apps do not set themselves.
+    #[cfg(feature = "tray")]
+    pub(crate) fn open_styled(
+        spec: WindowSpec,
+        style: ExtraStyle,
+        make_root: impl FnOnce() -> Own<dyn View> + 'static,
+    ) -> Result<Self> {
+        registry::open(spec, style, Box::new(make_root))
     }
 
     /// The window in `slot` right now.
@@ -177,6 +203,15 @@ impl AppWindow {
         registry::title(self.slot, self.generation)
     }
 
+    /// The window lost the focus, the way a click into another app takes
+    /// it. For a test of a headless run, where no system sends that.
+    #[cfg(all(feature = "tray", feature = "ui-tests"))]
+    pub(crate) fn lose_focus(self) {
+        if self.is_open() {
+            registry::focus_lost(self.slot);
+        }
+    }
+
     /// The window comes to the front and takes the keys.
     pub fn focus(self) {
         registry::focus(self.slot, self.generation);
@@ -207,6 +242,21 @@ impl AppWindow {
     pub fn open(spec: WindowSpec, make_root: impl FnOnce() -> Own<dyn View> + 'static) -> Result<Self> {
         drop(make_root);
         bail!("A page has 1 window, {} did not open", spec.title)
+    }
+
+    #[cfg(feature = "tray")]
+    pub(crate) fn open_styled(
+        spec: WindowSpec,
+        style: ExtraStyle,
+        make_root: impl FnOnce() -> Own<dyn View> + 'static,
+    ) -> Result<Self> {
+        drop(make_root);
+        bail!("A page has 1 window, {} did not open as {style:?}", spec.title)
+    }
+
+    #[cfg(all(feature = "tray", feature = "ui-tests"))]
+    pub(crate) fn lose_focus(self) {
+        match self.never {}
     }
 
     pub fn is_open(self) -> bool {

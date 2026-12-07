@@ -138,6 +138,32 @@ fn start_web_reports(app: &dyn App) {
     });
 }
 
+/// The event loop of a desktop or a page. An app in the tray hides its main
+/// window, and a Mac starts it as an accessory, with no Dock icon and no menu
+/// of its own.
+#[cfg(not(target_os = "android"))]
+fn desktop_event_loop(app: &dyn App) -> EventLoop<UserEvent> {
+    let tray_only = app.tray_only();
+    if tray_only {
+        log::info!("The app lives in the tray, its main window stays hidden");
+        #[cfg(all(feature = "tray", desktop))]
+        crate::window::set_tray_only();
+    }
+
+    #[cfg(all(feature = "tray", macos))]
+    {
+        use winit::platform::macos::{ActivationPolicy, EventLoopBuilderExtMacOS};
+
+        let mut builder = EventLoop::<UserEvent>::with_user_event();
+        if tray_only {
+            builder.with_activation_policy(ActivationPolicy::Accessory);
+        }
+        builder.build().unwrap()
+    }
+    #[cfg(not(all(feature = "tray", macos)))]
+    EventLoop::<UserEvent>::with_user_event().build().unwrap()
+}
+
 fn start_with_app(app: Box<dyn App>, headless: bool) -> std::ffi::c_int {
     fn start(app: Box<dyn App>, headless: bool) {
         keep_ctor_linked();
@@ -171,7 +197,7 @@ fn start_with_app(app: Box<dyn App>, headless: bool) -> std::ffi::c_int {
         let _ = headless;
 
         #[cfg(not(target_os = "android"))]
-        let event_loop = EventLoop::<UserEvent>::with_user_event().build().unwrap();
+        let event_loop = desktop_event_loop(&*app);
 
         #[cfg(target_os = "android")]
         let event_loop = {

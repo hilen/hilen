@@ -62,6 +62,16 @@ pub fn shots_enabled() -> bool {
 /// dir. `NN` counts up per test, so the files sort in run order. Does
 /// nothing when the run collects no shots.
 pub(crate) fn save_shot(label: &str) -> Result<()> {
+    if !shots_enabled() {
+        return Ok(());
+    }
+    save_window_shot(label, &AppRunner::take_screenshot()?)
+}
+
+/// Saves `shot`, the frame of any window, like a frame of `save_shot`. For
+/// a window next to the main one, which the frames of the main window do
+/// not show.
+pub fn save_window_shot(label: &str, shot: &Screenshot) -> Result<()> {
     let Some(dir) = SHOTS_DIR.lock().clone() else {
         return Ok(());
     };
@@ -70,7 +80,7 @@ pub(crate) fn save_shot(label: &str) -> Result<()> {
     let index = next_shot_index(&test_name);
     let path = dir.join(format!("{}-{index:02}-{}.png", slug(&test_name), slug(label)));
 
-    AppRunner::take_screenshot()?.save(&path)?;
+    shot.save(&path)?;
     println!("Shot: {}", path.display());
 
     Ok(())

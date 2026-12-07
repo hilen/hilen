@@ -9,8 +9,8 @@ use objc2::{
     runtime::{AnyClass, AnyObject, Bool},
 };
 use objc2_app_kit::{
-    NSApplicationActivationOptions, NSPanel, NSResponder, NSRunningApplication, NSScreenSaverWindowLevel,
-    NSView, NSWindow, NSWindowCollectionBehavior, NSWindowStyleMask, NSWorkspace,
+    NSApplicationActivationOptions, NSPanel, NSPopUpMenuWindowLevel, NSResponder, NSRunningApplication,
+    NSScreenSaverWindowLevel, NSView, NSWindow, NSWindowCollectionBehavior, NSWindowStyleMask, NSWorkspace,
 };
 use objc2_foundation::NSObject;
 use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
@@ -80,10 +80,20 @@ pub(crate) fn show_here(window: &winit::window::Window) -> Result<()> {
     Ok(())
 }
 
-/// The window stands over the menu bar, the dock and every other window,
-/// on every desktop and over an app in full screen.
+/// How high a panel stands among the windows of every app.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum PanelLevel {
+    /// Over the menu bar, the dock and every other window, with no shadow.
+    AboveAll,
+    /// Where a menu stands, under the menu bar it drops from, with the shadow
+    /// of a menu.
+    Popup,
+}
+
+/// The window becomes a panel that takes the keys and never activates the
+/// app, on every desktop and over an app in full screen.
 /// Gives back the class the window had, which `put_class_back` needs.
-pub(crate) fn raise_above_all(window: &winit::window::Window) -> Result<&'static AnyClass> {
+pub(crate) fn make_panel(window: &winit::window::Window, level: PanelLevel) -> Result<&'static AnyClass> {
     let ns_window = ns_window(window)?;
     let object: &AnyObject = &ns_window;
     // SAFETY: `WinitWindow` declares no fields, a panel has the same layout.
@@ -92,14 +102,18 @@ pub(crate) fn raise_above_all(window: &winit::window::Window) -> Result<&'static
     // AppKit reads the style mask of a panel only when it is made, this
     // private call is how an existing panel stops activating its app.
     let _: () = unsafe { msg_send![&*ns_window, _setPreventsActivation: Bool::YES] };
-    ns_window.setLevel(NSScreenSaverWindowLevel);
+    let (window_level, shadow) = match level {
+        PanelLevel::AboveAll => (NSScreenSaverWindowLevel, false),
+        PanelLevel::Popup => (NSPopUpMenuWindowLevel, true),
+    };
+    ns_window.setLevel(window_level);
     ns_window.setCollectionBehavior(
         NSWindowCollectionBehavior::CanJoinAllSpaces
             | NSWindowCollectionBehavior::FullScreenAuxiliary
             | NSWindowCollectionBehavior::Stationary
             | NSWindowCollectionBehavior::IgnoresCycle,
     );
-    ns_window.setHasShadow(false);
+    ns_window.setHasShadow(shadow);
     Ok(original)
 }
 
@@ -111,7 +125,7 @@ pub(crate) fn put_class_back(window: &winit::window::Window, original: &'static 
     match ns_window(window) {
         Ok(ns_window) => {
             let object: &AnyObject = &ns_window;
-            // SAFETY: the class the window had before `raise_above_all`.
+            // SAFETY: the class the window had before `make_panel`.
             unsafe { AnyObject::set_class(object, original) };
         }
         Err(err) => warn!("The panel keeps its class, the app can abort at its end: {err:#}"),

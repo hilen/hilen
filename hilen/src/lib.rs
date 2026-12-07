@@ -110,6 +110,8 @@ pub mod speech;
 pub mod store;
 pub mod system;
 pub mod text;
+#[cfg(feature = "tray")]
+pub mod tray;
 pub mod ui;
 pub mod window;
 #[cfg(feature = "xr")]

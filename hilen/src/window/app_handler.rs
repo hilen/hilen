@@ -328,7 +328,12 @@ impl AppHandler {
                     .mouse_event(winit_keys::element_state(state), winit_keys::mouse_button(button));
             }
             WindowEvent::CursorLeft { .. } => self.te_window_events.cursor_left(),
-            WindowEvent::Focused(focused) => self.te_window_events.focus_changed(focused),
+            WindowEvent::Focused(focused) => {
+                self.te_window_events.focus_changed(focused);
+                if !focused {
+                    crate::window::extra::focus_lost(slot);
+                }
+            }
             WindowEvent::Touch(touch) => {
                 self.te_window_events.touch_event(touch);
             }
@@ -497,6 +502,10 @@ impl ApplicationHandler<UserEvent> for AppHandler {
             #[cfg(not_wasm)]
             {
                 win_attr = win_attr.with_title("hilen");
+                // The app lives in the tray, its main window never shows.
+                if crate::window::tray_only() {
+                    win_attr = win_attr.with_visible(false);
+                }
             }
 
             #[cfg(wasm)]
