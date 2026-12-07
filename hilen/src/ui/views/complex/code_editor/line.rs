@@ -2,14 +2,19 @@ use std::ops::Range;
 
 use super::{
     decor::MarkKind,
+    gutter::GutterIcon,
     inlay::{Inlay, Shown},
     style::CodeEditorStyle,
+    view::CodeEditor,
 };
 use crate::{
     self as hilen,
     deps::refs::Weak,
     gm::color::CLEAR,
-    ui::{Container, Label, Setup, TextAlignment, UIColor, View, ViewData, ViewFrame, ViewSubviews, view},
+    ui::{
+        Container, Label, Setup, TextAlignment, ToolButton, UIColor, View, ViewAccessibility, ViewData,
+        ViewFrame, ViewSubviews, ViewTooltip, ViewTouch, view,
+    },
 };
 
 /// The width of the caret in points.
@@ -20,6 +25,8 @@ const MESSAGE_GAP: f32 = 3.0;
 /// the bottom of the row it lies.
 const UNDERLINE_HEIGHT: f32 = 2.0;
 const UNDERLINE_GAP: f32 = 1.0;
+/// The corners of the ground of a gutter icon under the pointer.
+const ICON_RADIUS: f32 = 4.0;
 
 /// Where the parts of a row stand, the same for every row.
 #[derive(Debug, Clone, Copy, Default)]
@@ -32,6 +39,14 @@ pub(super) struct Columns {
     pub char_width:   f32,
     /// The width of the code label, the widest line and more.
     pub text_width:   f32,
+    /// The width of the label of the line number, less its text inset.
+    pub number_width: f32,
+    /// The button of a gutter icon: its left edge, its width and the side
+    /// of the icon in it. The width is 0 while the gutter has no room for
+    /// icons.
+    pub icon_x:       f32,
+    pub icon_width:   f32,
+    pub icon_side:    f32,
 }
 
 /// What 1 row shows.
@@ -44,6 +59,8 @@ pub(super) struct LineLook<'a> {
     /// The byte of the caret, when the caret is on this line.
     pub caret:       Option<usize>,
     pub mark:        Option<(&'a str, MarkKind)>,
+    /// The icon in the gutter, right of the number.
+    pub icon:        Option<&'a GutterIcon>,
     /// The lines under parts of the code, byte ranges with their colors.
     pub underlines:  &'a [(Range<usize>, UIColor)],
     /// The colors behind parts of the code, under the matches of the
@@ -70,13 +87,18 @@ pub(super) fn code_label(label: Weak<Label>, style: &CodeEditorStyle) {
 }
 
 /// 1 line of a `CodeEditor`: the selection behind the code, the code, the
-/// lines under parts of it, the caret, the message of a mark and the
-/// number in the gutter. The gutter is added after the code, so code
-/// scrolled sideways goes under it.
+/// lines under parts of it, the caret, the message of a mark, and in the
+/// gutter the number and the icon. The gutter is added after the code, so
+/// code scrolled sideways goes under it.
 #[view]
 pub(super) struct CodeLine {
     /// The lines under parts of the code, as many as a row ever needed.
-    bars: Vec<Weak<Container>>,
+    bars:       Vec<Weak<Container>>,
+    /// The line the row shows now, from 0. A press on its icon tells it.
+    line:       usize,
+    /// The icon the button shows now. A row is shown again on every move
+    /// of the cursor, and only another icon is put on the button.
+    shown_icon: Option<GutterIcon>,
 
     #[init]
     selection:  Container,
@@ -87,6 +109,7 @@ pub(super) struct CodeLine {
     message:    Label,
     gutter:     Container,
     number:     Label,
+    icon:       ToolButton,
 }
 
 impl Setup for CodeLine {
@@ -106,12 +129,27 @@ impl Setup for CodeLine {
         self.underlines.set_color(CLEAR);
         self.message.set_color(CLEAR);
         self.number.set_color(CLEAR);
+
+        // The button takes the frame of its row, not the size of a button
+        // of a toolbar, with its icon in the middle.
+        self.icon.set_fills_width(true).set_centered(true);
+        self.icon.place().clear();
+        self.icon.set_corner_radius(ICON_RADIUS);
+        self.icon.set_hidden(true);
+        // A press on the icon is no press on another view: the editor
+        // keeps the keys, and an app that saves when they leave does not.
+        self.icon.set_keeps_selection(true);
+        self.icon.on_tap(move || {
+            let editor = self.find_superview::<CodeEditor>();
+            editor.gutter_icon_pressed.trigger(self.line);
+        });
     }
 }
 
 impl CodeLine {
-    pub(super) fn show(self: Weak<Self>, look: &LineLook, columns: &Columns, style: &CodeEditorStyle) {
+    pub(super) fn show(mut self: Weak<Self>, look: &LineLook, columns: &Columns, style: &CodeEditorStyle) {
         let height = columns.row_height;
+        self.line = look.number - 1;
 
         let mark_colors = look.mark.map(|(_, kind)| style.mark_colors(kind));
         let background = match mark_colors {
@@ -132,12 +170,8 @@ impl CodeLine {
         // The digits end 1 char before the code, the label keeps a strip
         // beside its text.
         let number_inset = self.number.text_inset();
-        self.number.set_frame((
-            0.0,
-            0.0,
-            columns.gutter_width - columns.char_width + number_inset,
-            height,
-        ));
+        self.number.set_frame((0.0, 0.0, columns.number_width + number_inset, height));
+        self.show_icon(look.icon, columns, style);
 
         // The label draws the line with its inlays, so every byte of the
         // line goes through `shown` on its way to the label. A range of
@@ -210,6 +244,32 @@ impl CodeLine {
             let width = self.message.content_size().width + inset;
             self.message.set_frame((x, 0.0, width, height));
         }
+    }
+
+    /// The button of the icon in the gutter, hidden on a line with none.
+    fn show_icon(
+        mut self: Weak<Self>,
+        icon: Option<&GutterIcon>,
+        columns: &Columns,
+        style: &CodeEditorStyle,
+    ) {
+        self.icon.set_hidden(icon.is_none());
+        let Some(icon) = icon else {
+            return;
+        };
+        self.icon
+            .set_frame((columns.icon_x, 0.0, columns.icon_width, columns.row_height));
+        self.icon
+            .set_icon_size(columns.icon_side)
+            .set_hover_color(style.icon_hover)
+            .set_pressed_color(style.icon_pressed);
+        if self.shown_icon.as_ref() == Some(icon) {
+            return;
+        }
+        self.icon.set_icon(&icon.image).set_tint(icon.color);
+        self.icon.set_tooltip(icon.tooltip.as_str());
+        self.icon.set_accessibility_label(&icon.tooltip);
+        self.shown_icon = Some(icon.clone());
     }
 
     /// 1 thin view per underline, at the bottom of the row. Each one comes

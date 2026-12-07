@@ -40,7 +40,6 @@ enum Width {
 
 const PADDING: f32 = 10.0;
 const GAP: f32 = 6.0;
-const ICON_SIZE: f32 = 16.0;
 /// A picture like an avatar has to show a face, so it is larger than an
 /// icon. Its center stays where the center of an icon is.
 const PICTURE_SIZE: f32 = 24.0;
@@ -75,6 +74,9 @@ pub struct ToolButton {
     on_tint:   Option<UIColor>,
     /// The color of the icon alone, none lets it follow the text.
     icon_tint: Option<UIColor>,
+    /// The side of the icon in points, see `set_icon_size`.
+    #[educe(Default = 16.0)]
+    icon_size: f32,
 
     hover_color:    Option<UIColor>,
     pressed_color:  Option<UIColor>,
@@ -181,6 +183,15 @@ impl ToolButton {
     pub fn set_icon_tint(&self, tint: Option<UIColor>) -> &Self {
         weak_from_ref(self).icon_tint = tint;
         self.refresh();
+        self
+    }
+
+    /// The side of the icon in points, 16 by default. For a button that
+    /// has to fit a row of another height, like the gutter of a code
+    /// editor, whose rows follow the size of the code.
+    pub fn set_icon_size(&self, size: impl ToF32) -> &Self {
+        weak_from_ref(self).icon_size = size.to_f32();
+        self.relayout();
         self
     }
 
@@ -333,9 +344,9 @@ impl ToolButton {
     /// The left edge of the icon or the picture and its side.
     fn icon_frame(&self) -> (f32, f32) {
         if self.picture.is_some() {
-            (PADDING - (PICTURE_SIZE - ICON_SIZE) / 2.0, PICTURE_SIZE)
+            (PADDING - (PICTURE_SIZE - self.icon_size) / 2.0, PICTURE_SIZE)
         } else {
-            (PADDING, ICON_SIZE)
+            (PADDING, self.icon_size)
         }
     }
 

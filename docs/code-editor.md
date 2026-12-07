@@ -100,6 +100,20 @@ self.editor.place().back();
   rest of the pointer stays while the pointer is on it. `show_note(pos, view)` floats
   a view over a line. `hide_panel` and `hide_note` take them away.
 - `set_read_only(true)` keeps the user from changing the text.
+- `set_gutter_icon(line, GutterIcon::new("play.svg", color, "Run"))` shows an icon in
+  the gutter of a line, right of its number, as a button, like the run button of a
+  `main`. The image is a black SVG of `assets/images` drawn in the color, the text is
+  its tooltip and what a screen reader reads. The button has the `icon_hover` ground
+  of the style under the pointer and `icon_pressed` while it is pressed.
+  `gutter_icon_pressed` fires with the line on a press, the cursor stays where it is
+  and the editor keeps the keys. An icon moves with its line when lines are added or
+  taken out above it, and stays on a line the user changes. `gutter_icon(line)`,
+  `clear_gutter_icon(line)` and `clear_gutter_icons()`.
+- The gutter is wider by the room of an icon on every line while a line has one.
+  `set_gutter_icon_room(true)` keeps that room also with no icon, so the code does not
+  move sideways when an icon comes or goes. An app turns it on for a file whose lines
+  can get one. The icon is as big as the text of the code needs, 16 points at the text
+  size 14. `gutter_icon_point(line)` is the middle of an icon, for a test.
 
 ## Find and replace
 
@@ -193,8 +207,10 @@ self.editor.close_find();
   session, `line_edit.rs` the line keys and `comments.rs` the comments of a language.
 - The view is a `TableView` with 1 row per line, so only the lines on screen are
   views. A row is `CodeLine` in `line.rs`: the selection, the code label, the caret,
-  the message, the gutter and the number, in that order. The code labels use the
-  cell grid of `Label`, so columns line up. The table scrolls sideways with
+  the message, the gutter, the number and the button of a gutter icon, in that order.
+  The button is a `ToolButton` with only an icon, it takes its own presses before the
+  editor does and tells the editor its line. `gutter.rs` has the icons and the room
+  they take. The code labels use the cell grid of `Label`, so columns line up. The table scrolls sideways with
   `set_content_width`, the gutter stays, the parts marked `set_moves_sideways` move.
 - The widest line is counted in columns of the font, so the width of a long file
   costs no shaping.
@@ -233,19 +249,27 @@ self.editor.close_find();
 ## Tests
 
 `Code editor look`, `Code editor typing`, `Code editor selection`, `Code editor
-clipboard`, `Code editor long file`, `Code editor find`, `Code editor find next`,
+clipboard`, `Code editor long file`, `Code editor gutter icon`, `Code editor gutter
+icon hover`, `Code editor find`, `Code editor find next`,
 `Code editor replace`, `Code editor app replace`, `Code editor editing ended`, `Code
 editor pairs`, `Code editor completion notes`, `Code editor completion marked`, `Code
 editor snippet`, `Code editor joined undo`, `Code editor line keys`, `Code editor line
 clipboard` and `Code editor control keys` in `ui-test-suite/src/views/code_editor/`.
 The keys are injected key events, which the editor reads on every platform, so all
 run everywhere but `Code editor clipboard` and `Code editor line clipboard`, which
-need `Clipboard::set_in_process` of a desktop, and `Code editor control keys`, which
-tests the Ctrl letters of a Mac.
+need `Clipboard::set_in_process` of a desktop, `Code editor control keys`, which
+tests the Ctrl letters of a Mac, and `Code editor gutter icon hover`, which moves a
+pointer with no button down and so needs a desktop or a browser.
 The fields of the find bar are typed into through `system_input`, which types through
 the screen keyboard of a phone. `Code editor find` pins the look of the bar and the
 matches in both themes and the toggles, `Code editor find next` next and back with
 the scroll, Escape and the matches that follow a typed change, `Code editor replace`
 the replace row, Replace, Replace All and its undo as 1 step. `Code editor app replace`
 pins `replace` in a scrolled file: lines above the screen, a change before a
-selection, a line added while the caret is off screen, and its undo.
+selection, a line added while the caret is off screen, and its undo. `Code editor
+gutter icon` pins the icons of 2 lines in both themes, a press that tells its line
+and leaves the caret and the keys, the icons that move with their lines, and the room
+that goes with the last icon unless the app keeps it. The probes of a color block skip
+the edges of an icon, so the test also counts the colored pixels of each icon. `Code
+editor gutter icon hover` pins the ground under the pointer, the tooltip and the
+ground while the icon is pressed.

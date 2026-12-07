@@ -28,7 +28,7 @@ pub use alert_err::*;
 pub use charts::*;
 pub use code_editor::{
     BracketPair, BracketRules, CodeEditor, CodeEditorStyle, CodePos, CodePress, CodeScope, CommentRules,
-    Completion, FindError, FindOptions, Inlay, MarkKind,
+    Completion, FindError, FindOptions, GutterIcon, Inlay, MarkKind,
 };
 pub use dialog_style::DialogStyle;
 #[cfg(feature = "diff-view")]

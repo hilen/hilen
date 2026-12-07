@@ -24,6 +24,10 @@ mod code_editor_decor;
 mod code_editor_editing_ended;
 mod code_editor_find;
 mod code_editor_find_next;
+mod code_editor_gutter_icon;
+/// Moves the pointer onto the icon with no button down.
+#[cfg(any(desktop, wasm))]
+mod code_editor_gutter_icon_hover;
 mod code_editor_inlays;
 mod code_editor_joined_undo;
 mod code_editor_keys_back;

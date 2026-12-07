@@ -60,6 +60,10 @@ pub struct CodeEditorStyle {
     /// and the color behind it.
     pub inlay:         UIColor,
     pub inlay_ground:  UIColor,
+    /// The ground of an icon of `set_gutter_icon` under the pointer and
+    /// while it is pressed.
+    pub icon_hover:    UIColor,
+    pub icon_pressed:  UIColor,
 }
 
 impl CodeEditorStyle {
@@ -92,6 +96,8 @@ impl CodeEditorStyle {
         list_selected: dynamic("#ddf4ff", "#1f3a5f"),
         inlay:         dynamic("#656d76", "#8b949e"),
         inlay_ground:  dynamic("#eef1f4", "#1c2129"),
+        icon_hover:    dynamic("#e4e8ec", "#262c36"),
+        icon_pressed:  dynamic("#d0d7de", "#30363d"),
     };
 
     /// The color of the number and the message of a mark, and the

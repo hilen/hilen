@@ -9,6 +9,7 @@ use super::{
     edit::LinesChanged,
     find::FindState,
     find_bar::FindBar,
+    gutter::{GutterIcon, IconRoom, KeepRoom},
     inlay::{Inlays, Shown},
     line::{CodeLine, Columns, LineLook, code_label},
     pairs::BracketRules,
@@ -52,6 +53,7 @@ pub(super) struct LineDecor {
     pub backgrounds: Vec<(Range<usize>, UIColor)>,
     pub inlays:      Inlays,
     pub scopes:      Vec<(Range<usize>, CodeScope)>,
+    pub icon:        Option<GutterIcon>,
 }
 
 /// A view that edits code. The text is kept as lines, and only the lines
@@ -84,10 +86,13 @@ pub struct CodeEditor {
     widths:                 Vec<usize>,
     highlight:              Option<Range<usize>>,
     style:                  CodeEditorStyle,
-    columns:                Columns,
+    pub(super) columns:     Columns,
     /// What the rows do on the next frame to show the text, the cursor and
     /// the decor of now.
     redraw:                 Redraw,
+    /// The gutter keeps the room for icons while no line has one, see
+    /// `set_gutter_icon_room`.
+    pub(super) icon_room:   KeepRoom,
     pub(super) editing:     bool,
     /// The user can not change the text, see `set_read_only`.
     pub(super) read_only:   bool,
@@ -119,27 +124,30 @@ pub struct CodeEditor {
     /// The user changed the text, with the first line that changed. The
     /// colors of the changed lines are gone, the app sets them again
     /// here. A change by `set_text` fires nothing.
-    pub changed:           Event<usize>,
+    pub changed:             Event<usize>,
     /// The cursor moved, by the user or by a change.
-    pub cursor_moved:      Event<CodePos>,
+    pub cursor_moved:        Event<CodePos>,
     /// A press with a mouse put the cursor at a place, with whether Cmd
     /// was held, Ctrl elsewhere. An app opens a definition from it.
-    pub pressed:           Event<CodePress>,
+    pub pressed:             Event<CodePress>,
     /// The pointer rests on a char of the code, `None` once it moved off
     /// that place again. An app shows what it knows of the name there.
-    pub pointer_rested:    Event<Option<CodePos>>,
+    pub pointer_rested:      Event<Option<CodePos>>,
     /// The user picked a row of the list of `show_completions`, with its
     /// index. The list is closed already.
-    pub completion_picked: Event<usize>,
+    pub completion_picked:   Event<usize>,
     /// The mark of the list of `show_completions` moved to a row, with
     /// its index, also to the first row when a list shows. An app asks
     /// here for more of that row, like the `use` line that a language
     /// server gives only on a resolve.
-    pub completion_marked: Event<usize>,
+    pub completion_marked:   Event<usize>,
+    /// The icon of `set_gutter_icon` of a line was pressed, with the line,
+    /// from 0. The cursor stays where it is and the editor keeps the keys.
+    pub gutter_icon_pressed: Event<usize>,
     /// The keys left the editor and its find bar, by a press on another
     /// view, a field that took them or an unselect. Keys that go into its
     /// own find bar and back fire nothing. An app saves the file here.
-    pub editing_ended:     Event,
+    pub editing_ended:       Event,
 
     /// The gutter under the rows, so it goes on below the last line.
     #[init]
@@ -481,6 +489,13 @@ impl CodeEditor {
         request_frame();
     }
 
+    /// The columns are worked out again on the next frame, then the rows
+    /// draw. For a change of the room in the gutter.
+    pub(super) fn refresh_columns(&mut self) {
+        self.redraw = Redraw::Columns;
+        request_frame();
+    }
+
     /// `line` as it is drawn, with its inlays.
     fn shown(&self, line: usize) -> Shown<'_> {
         let inlays = self.decor.get(line).map_or(&[][..], |decor| decor.inlays.items());
@@ -515,7 +530,15 @@ impl CodeEditor {
         let digits: f32 = digits.lossy_convert();
         let widest: f32 = self.widths.iter().copied().max().unwrap_or(0).lossy_convert();
 
-        let gutter_width = (digits + 2.0) * cell.width;
+        // The numbers start at the inset of their label, and the icons
+        // start where the longest number ends.
+        let number_end = self.measure.text_inset() + digits * cell.width;
+        let icons = IconRoom::of(self, number_end);
+        let gutter_width = if icons.width > 0.0 {
+            number_end + icons.width
+        } else {
+            (digits + 2.0) * cell.width
+        };
         let text_x = gutter_width + self.style.padding;
         self.columns = Columns {
             row_height: cell.height + self.style.line_spacing,
@@ -523,6 +546,10 @@ impl CodeEditor {
             text_x,
             char_width: cell.width,
             text_width: (widest + END_ROOM) * cell.width,
+            number_width: (digits + 1.0) * cell.width,
+            icon_x: number_end,
+            icon_width: icons.width,
+            icon_side: icons.side,
         };
         self.gutter.set_frame((0.0, 0.0, gutter_width, self.height()));
         self.table
@@ -556,11 +583,17 @@ impl CodeEditor {
             .get(start)
             .and_then(|decor| decor.mark.clone())
             .filter(|_| removed > 0);
+        let icon = self
+            .decor
+            .get(start)
+            .and_then(|decor| decor.icon.clone())
+            .filter(|_| removed > 0);
         // The inlays of a line that changed inside itself stay on it.
         let inlays = (removed == 1 && inserted == 1).then(|| take(&mut self.decor[start].inlays));
         self.decor.splice(start..start + removed, vec![LineDecor::default(); inserted]);
         if inserted > 0 {
             self.decor[start].mark = mark;
+            self.decor[start].icon = icon;
         }
         if let Some(mut inlays) = inlays {
             inlays.follow(self.text.line(start));
@@ -718,6 +751,7 @@ impl TableData for CodeEditor {
             mark:        decor
                 .and_then(|decor| decor.mark.as_ref())
                 .map(|(message, kind)| (message.as_str(), *kind)),
+            icon:        decor.and_then(|decor| decor.icon.as_ref()),
             underlines:  decor.map_or(&[], |decor| decor.underlines.as_slice()),
             backgrounds: decor.map_or(&[], |decor| decor.backgrounds.as_slice()),
             inlays:      decor.map_or(&[][..], |decor| decor.inlays.items()),
