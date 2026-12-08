@@ -1,16 +1,29 @@
 use crate::{
-    ast::{BinaryOp, Block, Expr, ExprKind, Function, Param, Program, REAL, Type},
+    ast::{
+        BinaryOp, Binding, Block, Expr, ExprKind, FieldInit, Function, Impl, Program, Statement,
+        Struct, TypeName,
+    },
     error::{Error, Pos},
     lexer::{Token, TokenKind},
 };
 
 pub fn parse(tokens: Vec<Token>) -> Result<Program, Error> {
     let mut parser = Parser { tokens, at: 0 };
-    let mut functions = Vec::new();
-    while parser.peek() != &TokenKind::End {
-        functions.push(parser.function()?);
+    let mut program = Program {
+        structs: Vec::new(),
+        impls: Vec::new(),
+        functions: Vec::new(),
+    };
+    loop {
+        match parser.peek() {
+            TokenKind::End => return Ok(program),
+            TokenKind::Struct => program.structs.push(parser.structure()?),
+            TokenKind::Impl => program.impls.push(parser.implementation()?),
+            _ => program
+                .functions
+                .push(parser.function("`fn`, `struct` or `impl`")?),
+        }
     }
-    Ok(Program { functions })
 }
 
 struct Parser {
@@ -57,38 +70,56 @@ impl Parser {
         }
     }
 
-    fn real_type(&mut self) -> Result<(), Error> {
-        let (name, pos) = self.name("a type")?;
-        if name == REAL {
-            Ok(())
-        } else {
-            Err(Error::at(
-                pos,
-                format!("unknown type `{name}`, the only type is `Real`"),
-            ))
-        }
+    fn type_name(&mut self, wanted: &str) -> Result<TypeName, Error> {
+        let (name, pos) = self.name(wanted)?;
+        Ok(TypeName { name, pos })
     }
 
-    fn function(&mut self) -> Result<Function, Error> {
-        self.expect(&TokenKind::Fn, "`fn`")?;
-        let (name, pos) = self.name("a function name")?;
-        self.expect(&TokenKind::LeftParen, "`(`")?;
-        let mut params = Vec::new();
-        while self.peek() != &TokenKind::RightParen {
-            let (name, pos) = self.name("a parameter name")?;
+    /// The `name: Type` pieces of a list, with `,` between them, up to `close`.
+    fn bindings(&mut self, close: &TokenKind, wanted: &str) -> Result<Vec<Binding>, Error> {
+        let mut bindings = Vec::new();
+        while self.peek() != close {
+            let (name, pos) = self.name(wanted)?;
             self.expect(&TokenKind::Colon, "`:`")?;
-            self.real_type()?;
-            params.push(Param { name, pos });
+            let ty = self.type_name("a type")?;
+            bindings.push(Binding { name, pos, ty });
             if !self.eat(&TokenKind::Comma) {
                 break;
             }
         }
+        Ok(bindings)
+    }
+
+    fn structure(&mut self) -> Result<Struct, Error> {
+        self.expect(&TokenKind::Struct, "`struct`")?;
+        let (name, pos) = self.name("a struct name")?;
+        self.expect(&TokenKind::LeftBrace, "`{`")?;
+        let fields = self.bindings(&TokenKind::RightBrace, "a field name")?;
+        self.expect(&TokenKind::RightBrace, "`,` or `}`")?;
+        Ok(Struct { name, pos, fields })
+    }
+
+    fn implementation(&mut self) -> Result<Impl, Error> {
+        self.expect(&TokenKind::Impl, "`impl`")?;
+        let target = self.type_name("a struct name")?;
+        self.expect(&TokenKind::LeftBrace, "`{`")?;
+        let mut methods = Vec::new();
+        while !self.eat(&TokenKind::RightBrace) {
+            methods.push(self.function("`fn` or `}`")?);
+        }
+        Ok(Impl { target, methods })
+    }
+
+    fn function(&mut self, wanted: &str) -> Result<Function, Error> {
+        self.expect(&TokenKind::Fn, wanted)?;
+        let (name, pos) = self.name("a function name")?;
+        self.expect(&TokenKind::LeftParen, "`(`")?;
+        let params = self.bindings(&TokenKind::RightParen, "a parameter name")?;
         self.expect(&TokenKind::RightParen, "`,` or `)`")?;
         let result = if self.eat(&TokenKind::Arrow) {
-            self.real_type()?;
-            Type::Real
+            Some(self.type_name("a type")?)
         } else {
-            Type::Unit
+            None
         };
         let body = self.block()?;
         Ok(Function {
@@ -105,9 +136,22 @@ impl Parser {
         let mut statements = Vec::new();
         let mut tail = None;
         while self.peek() != &TokenKind::RightBrace {
+            if matches!(self.peek(), TokenKind::Let | TokenKind::Var) {
+                statements.push(self.declaration()?);
+                continue;
+            }
             let expr = self.expr()?;
-            if self.eat(&TokenKind::Semicolon) {
-                statements.push(expr);
+            if self.peek() == &TokenKind::Equals {
+                let pos = self.advance().pos;
+                let value = self.expr()?;
+                self.expect(&TokenKind::Semicolon, "`;`")?;
+                statements.push(Statement::Assign {
+                    target: expr,
+                    pos,
+                    value,
+                });
+            } else if self.eat(&TokenKind::Semicolon) {
+                statements.push(Statement::Expr(expr));
             } else {
                 tail = Some(expr);
                 break;
@@ -119,6 +163,28 @@ impl Parser {
             statements,
             tail,
             end,
+        })
+    }
+
+    /// A `let` or a `var`, up to its `;`.
+    fn declaration(&mut self) -> Result<Statement, Error> {
+        let mutable = self.advance().kind == TokenKind::Var;
+        let (name, pos) = self.name("a name")?;
+        let ty = if self.eat(&TokenKind::Colon) {
+            Some(self.type_name("a type")?)
+        } else {
+            None
+        };
+        let wanted = if ty.is_some() { "`=`" } else { "`:` or `=`" };
+        self.expect(&TokenKind::Equals, wanted)?;
+        let value = self.expr()?;
+        self.expect(&TokenKind::Semicolon, "`;`")?;
+        Ok(Statement::Declare {
+            mutable,
+            name,
+            pos,
+            ty,
+            value,
         })
     }
 
@@ -163,7 +229,7 @@ impl Parser {
     }
 
     fn power(&mut self) -> Result<Expr, Error> {
-        let base = self.atom()?;
+        let base = self.postfix()?;
         if self.peek() != &TokenKind::Caret {
             return Ok(base);
         }
@@ -174,14 +240,36 @@ impl Parser {
         Ok(binary(BinaryOp::Power, pos, base, exponent))
     }
 
+    /// An atom with the fields and the method calls behind it, like
+    /// `line.from.length()`.
+    fn postfix(&mut self) -> Result<Expr, Error> {
+        let mut expr = self.atom()?;
+        while self.eat(&TokenKind::Dot) {
+            let (name, pos) = self.name("a field or a method name")?;
+            let base = Box::new(expr);
+            let kind = if self.eat(&TokenKind::LeftParen) {
+                let args = self.args()?;
+                ExprKind::MethodCall { base, name, args }
+            } else {
+                ExprKind::Field { base, name }
+            };
+            expr = Expr { kind, pos };
+        }
+        Ok(expr)
+    }
+
     fn atom(&mut self) -> Result<Expr, Error> {
         let Token { kind, pos, .. } = self.advance();
         let kind = match kind {
             TokenKind::Number(number) => ExprKind::Number(number),
+            TokenKind::SelfValue => ExprKind::SelfValue,
             TokenKind::Ident(name) => {
                 if self.eat(&TokenKind::LeftParen) {
                     let args = self.args()?;
                     ExprKind::Call { name, args }
+                } else if self.eat(&TokenKind::LeftBrace) {
+                    let fields = self.inits()?;
+                    ExprKind::Literal { name, fields }
                 } else {
                     ExprKind::Variable(name)
                 }
@@ -206,6 +294,22 @@ impl Parser {
         }
         self.expect(&TokenKind::RightParen, "`,` or `)`")?;
         Ok(args)
+    }
+
+    /// The `field: value` pieces of a struct value, after its `{`.
+    fn inits(&mut self) -> Result<Vec<FieldInit>, Error> {
+        let mut fields = Vec::new();
+        while self.peek() != &TokenKind::RightBrace {
+            let (name, pos) = self.name("a field name")?;
+            self.expect(&TokenKind::Colon, "`:`")?;
+            let value = self.expr()?;
+            fields.push(FieldInit { name, pos, value });
+            if !self.eat(&TokenKind::Comma) {
+                break;
+            }
+        }
+        self.expect(&TokenKind::RightBrace, "`,` or `}`")?;
+        Ok(fields)
     }
 }
 

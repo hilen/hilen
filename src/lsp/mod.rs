@@ -3,6 +3,7 @@
 
 mod index;
 mod text;
+mod walk;
 
 use std::collections::HashMap;
 
@@ -46,13 +47,15 @@ const MAIN: &str = "main";
 /// file, with `math run`, the address of the file is its 1 argument.
 const RUN_COMMAND: &str = "math.run";
 /// The roles in the order the legend numbers them.
-const ROLES: [Role; 6] = [
+const ROLES: [Role; 8] = [
     Role::Keyword,
     Role::Number,
     Role::Type,
     Role::Function,
     Role::Parameter,
     Role::Comment,
+    Role::Variable,
+    Role::Field,
 ];
 
 pub fn serve() -> Result<(), Error> {
@@ -149,6 +152,8 @@ fn token_type(role: Role) -> SemanticTokenType {
         Role::Function => SemanticTokenType::FUNCTION,
         Role::Parameter => SemanticTokenType::PARAMETER,
         Role::Comment => SemanticTokenType::COMMENT,
+        Role::Variable => SemanticTokenType::VARIABLE,
+        Role::Field => SemanticTokenType::PROPERTY,
     }
 }
 
@@ -365,10 +370,16 @@ impl Server {
     fn hover(&self, params: &HoverParams) -> Option<Hover> {
         let (view, symbol) = self.symbol_at(&params.text_document_position_params)?;
         let code = view.index.describe(&symbol, view.text)?;
+        let mut value = format!("```{NAME}\n{code}\n```");
+        // A built in type has no source to show, a sentence says what it is.
+        if let Some(about) = Index::about(&symbol) {
+            value.push_str("\n\n");
+            value.push_str(about);
+        }
         Some(Hover {
             contents: HoverContents::Markup(MarkupContent {
                 kind: MarkupKind::Markdown,
-                value: format!("```{NAME}\n{code}\n```"),
+                value,
             }),
             range: None,
         })
@@ -386,7 +397,10 @@ impl Server {
                 label: offer.label,
                 kind: Some(match offer.kind {
                     OfferKind::Function => CompletionItemKind::FUNCTION,
-                    OfferKind::Parameter => CompletionItemKind::VARIABLE,
+                    OfferKind::Method => CompletionItemKind::METHOD,
+                    OfferKind::Struct => CompletionItemKind::STRUCT,
+                    OfferKind::Field => CompletionItemKind::FIELD,
+                    OfferKind::Local => CompletionItemKind::VARIABLE,
                     OfferKind::Keyword => CompletionItemKind::KEYWORD,
                     OfferKind::Type => CompletionItemKind::TYPE_PARAMETER,
                 }),
@@ -417,12 +431,7 @@ impl Server {
         let Some(view) = self.view(uri) else {
             return Ok(None);
         };
-        let Some(main) = view
-            .index
-            .functions
-            .iter()
-            .find(|function| function.name == MAIN)
-        else {
+        let Some(main) = view.index.free(MAIN) else {
             return Ok(Some(Vec::new()));
         };
         let file = to_value(uri).map_err(|error| error.to_string())?;
@@ -447,7 +456,7 @@ impl Server {
             return Ok(None);
         };
         if view.index.definition(&symbol).is_none() {
-            return Err("only a function or a parameter of this file can be renamed".to_string());
+            return Err("only a name this file defines can be renamed".to_string());
         }
         let edits = view
             .index

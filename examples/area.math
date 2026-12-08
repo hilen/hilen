@@ -1,9 +1,9 @@
 // The area of a rectangle.
-fn area(width: Real, height: Real) -> Real {
+fn area(width: R, height: R) -> R {
     width * height
 }
 
-fn double(x: Real) -> Real {
+fn double(x: R) -> R {
     2 * x
 }
 

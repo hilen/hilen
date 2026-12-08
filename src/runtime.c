@@ -3,13 +3,17 @@
 #include <stdlib.h>
 #include <string.h>
 
-void math_rt_print_real(double value) {
+void math_rt_write_text(const char *text) {
+    fputs(text, stdout);
+}
+
+void math_rt_write_real(double value) {
     if (isnan(value)) {
-        puts("nan");
+        fputs("nan", stdout);
         return;
     }
     if (isinf(value)) {
-        puts(value > 0 ? "inf" : "-inf");
+        fputs(value > 0 ? "inf" : "-inf", stdout);
         return;
     }
     /* 17 digits always read back as the same double. Fewer are tried first,
@@ -27,9 +31,14 @@ void math_rt_print_real(double value) {
     /* Plain %g would print 100 as 1e+02, so the exponent form is kept for
        very big and very small numbers only. */
     if (exponent < -5 || exponent >= 17) {
-        puts(text);
+        fputs(text, stdout);
         return;
     }
     int decimals = digits - 1 - exponent;
-    printf("%.*f\n", decimals > 0 ? decimals : 0, value);
+    printf("%.*f", decimals > 0 ? decimals : 0, value);
+}
+
+void math_rt_print_real(double value) {
+    math_rt_write_real(value);
+    putchar('\n');
 }

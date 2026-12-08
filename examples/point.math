@@ -1,0 +1,40 @@
+struct Point {
+    x: R,
+    y: R,
+}
+
+struct Line {
+    from: Point,
+    to: Point,
+}
+
+impl Point {
+    fn length() -> R {
+        (x^2 + y^2)^0.5
+    }
+
+    fn minus(other: Point) -> Point {
+        Point { x: x - other.x, y: y - other.y }
+    }
+
+    fn move_by(dx: R, dy: R) {
+        x = x + dx;
+        y = y + dy;
+    }
+}
+
+impl Line {
+    fn length() -> R {
+        to.minus(from).length()
+    }
+}
+
+fn main() {
+    let start = Point { x: 0, y: 0 };
+    var end = Point { x: 3, y: 4 };
+    print(end.length()); // 5
+    end.move_by(3, 4);
+    let line = Line { from: start, to: end };
+    print(line.length()); // 10
+    print(line);
+}

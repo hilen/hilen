@@ -6,6 +6,7 @@ mod lexer;
 mod link;
 mod lsp;
 mod parser;
+mod typed;
 
 use std::{
     env::args,
@@ -55,9 +56,8 @@ fn build(source: &Path, program: &Path) -> Result<(), Error> {
     }
     let text = read_to_string(source)
         .map_err(|error| Error::new(format!("cannot read the file: {error}")))?;
-    let parsed = parse(lex(&text)?)?;
-    check(&parsed)?;
-    let object = compile(&parsed)?;
+    let checked = check(&parse(lex(&text)?)?)?;
+    let object = compile(&checked)?;
     link(&object, program)
 }
 

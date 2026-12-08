@@ -8,6 +8,11 @@ use crate::error::{Error, Pos};
 #[derive(Clone, Debug, PartialEq)]
 pub enum TokenKind {
     Fn,
+    Struct,
+    Impl,
+    Let,
+    Var,
+    SelfValue,
     Ident(String),
     Number(f64),
     LeftParen,
@@ -18,6 +23,8 @@ pub enum TokenKind {
     Colon,
     Semicolon,
     Arrow,
+    Dot,
+    Equals,
     Plus,
     Minus,
     Star,
@@ -33,6 +40,11 @@ impl Display for TokenKind {
             Self::Number(number) => return write!(f, "`{number}`"),
             Self::End => return f.write_str("the end of the file"),
             Self::Fn => "fn",
+            Self::Struct => "struct",
+            Self::Impl => "impl",
+            Self::Let => "let",
+            Self::Var => "var",
+            Self::SelfValue => "self",
             Self::LeftParen => "(",
             Self::RightParen => ")",
             Self::LeftBrace => "{",
@@ -41,6 +53,8 @@ impl Display for TokenKind {
             Self::Colon => ":",
             Self::Semicolon => ";",
             Self::Arrow => "->",
+            Self::Dot => ".",
+            Self::Equals => "=",
             Self::Plus => "+",
             Self::Minus => "-",
             Self::Star => "*",
@@ -124,13 +138,26 @@ pub fn scan(source: &str) -> Scan {
     }
 }
 
-/// The text is a name a function or a parameter can have.
+/// The word of the language a text is, if it is one.
+fn keyword(text: &str) -> Option<TokenKind> {
+    Some(match text {
+        "fn" => TokenKind::Fn,
+        "struct" => TokenKind::Struct,
+        "impl" => TokenKind::Impl,
+        "let" => TokenKind::Let,
+        "var" => TokenKind::Var,
+        "self" => TokenKind::SelfValue,
+        _ => return None,
+    })
+}
+
+/// The text is a name a program can give to something of its own.
 pub fn is_name(text: &str) -> bool {
     let mut chars = text.chars();
     let starts = chars
         .next()
         .is_some_and(|first| first.is_ascii_alphabetic() || first == '_');
-    starts && chars.all(|c| c.is_ascii_alphanumeric() || c == '_') && text != "fn"
+    starts && chars.all(|c| c.is_ascii_alphanumeric() || c == '_') && keyword(text).is_none()
 }
 
 struct Lexer {
@@ -230,11 +257,7 @@ impl Lexer {
             text.push(c);
             self.bump();
         }
-        if text == "fn" {
-            TokenKind::Fn
-        } else {
-            TokenKind::Ident(text)
-        }
+        keyword(&text).unwrap_or(TokenKind::Ident(text))
     }
 
     fn symbol(&mut self, first: char, pos: Pos) -> Result<TokenKind, Error> {
@@ -247,6 +270,8 @@ impl Lexer {
             ',' => TokenKind::Comma,
             ':' => TokenKind::Colon,
             ';' => TokenKind::Semicolon,
+            '.' => TokenKind::Dot,
+            '=' => TokenKind::Equals,
             '+' => TokenKind::Plus,
             '*' => TokenKind::Star,
             '/' => TokenKind::Slash,
