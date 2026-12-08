@@ -1,49 +1,44 @@
-// A name that starts with a capital letter is a struct. A name that starts
-// with a small letter is a function.
+
 Point {
-    x: R,
-    y: R,
+    x: R
+    y: R
 }
 
 Line {
-    from: Point,
-    to: Point,
+    from: Point
+    to: Point
 }
 
-impl Point {
-    // A method that takes no value and gives one is called with no `()`,
-    // like a field is read: `end.length`.
-    length {
-        sqrt(x^2 + y^2)
-    }
-
-    -(other: Point) {
-        Point { x: x - other.x, y: y - other.y }
-    }
-
+Point {
+    length = sqrt(x^2 + y^2)
+    
     move_by(dx: R, dy: R) {
-        x = x + dx;
-        y = y + dy;
+        x = x + dx
+        y = y + dy
     }
 }
 
-impl Line {
-    length {
-        (to - from).length
-    }
+Point {
+    + Point = Point { x: x + a.x y: y + a.y }
+    - Point = Point { x: x - a.x y: y - a.y }
 }
 
-// A function outside an `impl` follows the same rule: `origin`.
-origin {
-    Point { x: 0, y: 0 }
+Line {
+    length = (to - from).length
 }
+
+// A function that is no method follows the same rule: `origin`.
+origin = Point { x: 0 y: 0 }
+
+ORIGIN = Point { x: 0 y: 0.4324234 }
 
 main {
-    let start = origin;
-    var end = Point { x: 3, y: 4 };
-    print(end.length); // 5
-    end.move_by(3, 4);
-    let line = Line { from: start, to: end };
-    print(line.length); // 10
-    print(line);
+    start = origin
+    end = Point { x: 3 y: 4 }
+    print(end.length) // 5
+    end.move_by(3, 4)
+    line = Line { from: start to: end }
+    print(line.length) // 10
+    print(line)
+    print(ORIGIN)
 }

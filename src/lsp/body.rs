@@ -100,6 +100,10 @@ impl<'a> Body<'a> {
     /// expression, or 1 step over a piece that starts none.
     fn step(&mut self) {
         match self.kind(self.at) {
+            Some(TokenKind::Ident(name)) if self.declares(name) => {
+                self.declaration(name);
+                self.set_tail(None);
+            }
             Some(TokenKind::If) => {
                 // An `if` behind an `else` goes on with the value its
                 // chain has so far, any other one starts a new piece.
@@ -139,8 +143,16 @@ impl<'a> Body<'a> {
                     }
                 }
             }
+            // A `;` drops the last value of a block.
             Some(TokenKind::Semicolon) => {
                 self.at += 1;
+                self.set_tail(None);
+            }
+            // The `=` of a new value for what stands in front of it. Such
+            // a statement gives nothing.
+            Some(TokenKind::Equals) => {
+                self.at += 1;
+                self.expr();
                 self.set_tail(None);
             }
             _ => {
@@ -160,13 +172,7 @@ impl<'a> Body<'a> {
     /// tell its type.
     pub fn statements(&mut self) -> Option<Ty> {
         while self.at < self.end {
-            match self.kind(self.at) {
-                Some(TokenKind::Let | TokenKind::Var) => {
-                    self.declaration();
-                    self.set_tail(None);
-                }
-                _ => self.step(),
-            }
+            self.step();
         }
         self.tails.first().cloned().flatten()
     }
@@ -179,18 +185,33 @@ impl<'a> Body<'a> {
         ty
     }
 
-    /// A `let` or a `var`. Its name counts from the end of its value on,
-    /// so the value does not see it.
-    fn declaration(&mut self) {
-        let kind = if self.kind(self.at) == Some(&TokenKind::Var) {
-            LocalKind::Variable
-        } else {
-            LocalKind::Constant
-        };
-        self.mark(Role::Keyword);
-        let Some(TokenKind::Ident(name)) = self.kind(self.at) else {
-            return;
-        };
+    /// The name at this token gets its first value here: a `: Type`
+    /// stands behind it, or a `=` while no local, no field of the struct
+    /// of the method and no constant has the name.
+    fn declares(&self, name: &str) -> bool {
+        match self.kind(self.at + 1) {
+            Some(TokenKind::Colon) => true,
+            Some(TokenKind::Equals) => {
+                let Some(function) = self.function else {
+                    return false;
+                };
+                let known = self.known();
+                let field = matches!(
+                    self.owner(),
+                    Some(Ty::Struct(owner)) if known.field(&owner, name).is_some()
+                );
+                self.index.local(function, name).is_none()
+                    && !field
+                    && known.constant(name).is_none()
+            }
+            _ => false,
+        }
+    }
+
+    /// A name that gets its first value, like `total = 0` or
+    /// `total: R = 0`. It counts from the end of its value on, so the
+    /// value does not see it.
+    fn declaration(&mut self, name: &str) {
         let range = self.range(self.at);
         self.at += 1;
         let mut ty = None;
@@ -212,14 +233,14 @@ impl<'a> Body<'a> {
         };
         let symbol = Symbol::Local {
             function,
-            name: name.clone(),
+            name: name.to_string(),
         };
         self.index.name(&range, symbol, Role::Variable);
         self.index.functions[function].locals.push(Local {
-            name: name.clone(),
+            name: name.to_string(),
             range,
             ty,
-            kind,
+            kind: LocalKind::Variable,
         });
     }
 
@@ -407,17 +428,14 @@ impl<'a> Body<'a> {
                 // The `}` of an `if` that stands among the values.
                 Some(TokenKind::RightBrace) if self.tails.len() > blocks => self.step(),
                 // A call with no `)` yet ends with its line of code.
-                None
-                | Some(
-                    TokenKind::Semicolon | TokenKind::RightBrace | TokenKind::Let | TokenKind::Var,
-                ) => break,
+                None | Some(TokenKind::Semicolon | TokenKind::RightBrace) => break,
                 Some(_) => self.step(),
             }
         }
         self.condition = outer;
     }
 
-    /// A struct value, like `Point { x: 3, y: 4 }`.
+    /// A struct value, like `Point { x: 3 y: 4 }`.
     fn literal(&mut self, name: &str) -> Option<Ty> {
         let range = self.range(self.at);
         let symbol = Symbol::Type(Ty::Struct(name.to_string()));
@@ -432,7 +450,7 @@ impl<'a> Body<'a> {
                     self.at += 1;
                     break;
                 }
-                (None | Some(TokenKind::Semicolon | TokenKind::Let | TokenKind::Var), _) => break,
+                (None | Some(TokenKind::Semicolon), _) => break,
                 (Some(TokenKind::Ident(field)), Some(TokenKind::Colon)) => {
                     let range = self.range(self.at);
                     let symbol = Symbol::Field {
@@ -463,7 +481,7 @@ impl<'a> Body<'a> {
             let ty = local.ty.clone();
             let role = match local.kind {
                 LocalKind::Parameter => Role::Parameter,
-                LocalKind::Constant | LocalKind::Variable => Role::Variable,
+                LocalKind::Variable => Role::Variable,
             };
             let symbol = Symbol::Local {
                 function,

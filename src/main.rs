@@ -15,6 +15,7 @@ use std::{
     fs::read_to_string,
     path::Path,
     process::{Command, ExitCode},
+    time::{Duration, Instant},
 };
 
 use tempfile::tempdir;
@@ -57,6 +58,16 @@ fn main() -> ExitCode {
     })
 }
 
+/// A time as a person reads it: `12.3 ms` below a second, `1.25 s` from
+/// there on.
+fn span(time: Duration) -> String {
+    if time < Duration::from_secs(1) {
+        format!("{:.1} ms", time.as_secs_f64() * 1000.0)
+    } else {
+        format!("{:.2} s", time.as_secs_f64())
+    }
+}
+
 fn build(source: &Path, program: &Path) -> Result<(), Error> {
     if source.extension().is_none_or(|ending| ending != "math") {
         return Err(Error::new("a source file must end in `.math`"));
@@ -69,14 +80,21 @@ fn build(source: &Path, program: &Path) -> Result<(), Error> {
 }
 
 /// Builds the program in a temp folder, so nothing lands next to the
-/// source, starts it and gives its exit code.
+/// source, starts it and gives its exit code. When the program has ended,
+/// 1 line says how long the build took and how long the program ran. It
+/// goes to stderr, so what the program printed stays as it is.
 fn run(source: &Path) -> Result<ExitCode, Error> {
     let dir = tempdir().map_err(Error::backend)?;
     let program = dir.path().join("program");
+    let started = Instant::now();
     build(source, &program)?;
+    let built = started.elapsed();
+    let started = Instant::now();
     let status = Command::new(&program)
         .status()
         .map_err(|error| Error::new(format!("cannot start the program: {error}")))?;
+    let ran = started.elapsed();
+    eprintln!("built in {}, ran in {}", span(built), span(ran));
     // A program that a signal ended has no code.
     let code = status.code().and_then(|code| u8::try_from(code).ok());
     Ok(code.map_or(ExitCode::FAILURE, ExitCode::from))

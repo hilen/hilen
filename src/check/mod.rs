@@ -45,7 +45,7 @@ struct Signature<'a> {
     written: Option<Type>,
 }
 
-/// A `let` outside every function.
+/// A name outside every function with its value.
 struct Constant<'a> {
     source: &'a ast::Constant,
     /// The constant as a function with no parameters, the form a value is
@@ -57,7 +57,7 @@ struct Constant<'a> {
 struct Tables<'a> {
     structs: Vec<Struct>,
     struct_names: HashMap<&'a str, usize>,
-    /// The functions outside every `impl`, then the methods.
+    /// The functions that are no methods, then the methods.
     signatures: Vec<Signature<'a>>,
     functions: HashMap<&'a str, usize>,
     methods: HashMap<(usize, &'a str), usize>,
@@ -333,7 +333,7 @@ impl<'a> Tables<'a> {
         })
     }
 
-    /// The type an `impl` block is for.
+    /// The type a block of methods is for.
     fn owner(&self, target: &TypeName) -> Result<Type, Error> {
         if target.name == REAL {
             return Ok(Type::Real);
@@ -344,8 +344,8 @@ impl<'a> Tables<'a> {
             .ok_or_else(|| Error::at(target.pos, format!("unknown struct `{}`", target.name)))
     }
 
-    /// Takes a method of an `impl` block into the tables: one with a name,
-    /// or one that says what a sign does.
+    /// Takes a method into the tables: one with a name, or one that says
+    /// what a sign does.
     fn method(
         &mut self,
         owner: Type,
@@ -377,7 +377,7 @@ impl<'a> Tables<'a> {
                 return Err(Error::at(
                     method.pos,
                     format!(
-                        "`{REAL}` is built in and gets only signs, like `+(other: C)`, no method with a name"
+                        "`{REAL}` is built in and gets only signs, like `+ C {{ .. }}`, no method with a name"
                     ),
                 ));
             }

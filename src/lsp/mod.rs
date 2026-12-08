@@ -42,6 +42,7 @@ use self::{
     text::{Encoding, Lines},
 };
 use crate::{
+    ast::PARAM,
     check::check,
     error::{Error, Origin},
     lexer::{is_name, scan},
@@ -535,13 +536,19 @@ impl Server {
             return Ok(None);
         };
         // A name of the standard library is defined in another text.
-        let here = matches!(view.known().definition(&symbol), Some((Home::Here, _)));
-        if !here || book_of(view.text).is_some() {
-            return Err("only a name this file defines can be renamed".to_string());
+        let defined = match view.known().definition(&symbol) {
+            Some((Home::Here, bytes)) if book_of(view.text).is_none() => bytes,
+            _ => return Err("only a name this file defines can be renamed".to_string()),
+        };
+        let uses = view.index.uses(&symbol);
+        // The parameter of a function that takes 1 value is defined by the
+        // type in the head, where no name stands.
+        if !uses.contains(&defined) {
+            return Err(format!(
+                "the parameter of a function that takes 1 value is always `{PARAM}`"
+            ));
         }
-        let edits = view
-            .index
-            .uses(&symbol)
+        let edits = uses
             .iter()
             .map(|bytes| TextEdit::new(view.lines.range(bytes), new_name.clone()))
             .collect();

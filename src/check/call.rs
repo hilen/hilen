@@ -4,7 +4,7 @@
 
 use super::{
     Operator, PRINT,
-    body::{Kind, Scope},
+    body::Scope,
     expr::{real, unknown},
 };
 use crate::{
@@ -239,17 +239,14 @@ impl<'a> Scope<'a> {
                 let Some(place) = self.place(&receiver) else {
                     return Err(Error::at(
                         pos,
-                        format!("{why} and can only be called on a `var`"),
+                        format!("{why} and can only be called on a variable"),
                     ));
                 };
-                if let Some((fixed, kind)) = self.fixed(&place, pos) {
-                    let problem = match kind {
-                        Kind::Constant => format!("{why}, so `{fixed}` has to be a `var`"),
-                        Kind::Parameter | Kind::Variable | Kind::SelfValue => {
-                            format!("{why}, and `{fixed}` is a parameter, which cannot change")
-                        }
-                    };
-                    return Err(Error::at(pos, problem));
+                if let Some(fixed) = self.fixed(&place, pos) {
+                    return Err(Error::at(
+                        pos,
+                        format!("{why}, and `{fixed}` is a parameter, which cannot change"),
+                    ));
                 }
                 changed = Some(place);
             }

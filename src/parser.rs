@@ -3,7 +3,7 @@ use std::mem::replace;
 use crate::{
     ast::{
         BinaryOp, Binding, Block, Comparison, Condition, Constant, Expr, ExprKind, FieldInit,
-        Function, Impl, Program, Statement, Struct, TypeName,
+        Function, Impl, PARAM, Program, Statement, Struct, TypeName,
     },
     error::{Error, Pos},
     lexer::{Token, TokenKind},
@@ -11,7 +11,11 @@ use crate::{
 };
 
 /// What can stand outside every function.
-const ITEM: &str = "a struct, a function, `impl` or `let`";
+const ITEM: &str = "a struct, a function or a constant";
+/// The error for a `;` in any other place than behind the last value of a
+/// block.
+const SEMICOLON: &str =
+    "a `;` stands only behind the last value of a block, which the block then does not give";
 
 /// Reads the tokens of 1 text into `program`, after what it holds already.
 pub fn parse(tokens: Vec<Token>, program: &mut Program) -> Result<(), Error> {
@@ -19,6 +23,7 @@ pub fn parse(tokens: Vec<Token>, program: &mut Program) -> Result<(), Error> {
         tokens,
         at: 0,
         bare: false,
+        lines: true,
     };
     loop {
         // A name with a capital first letter is a struct, any other name is
@@ -26,17 +31,16 @@ pub fn parse(tokens: Vec<Token>, program: &mut Program) -> Result<(), Error> {
         let names_struct = matches!(parser.peek(), TokenKind::Ident(name) if starts_capital(name));
         match parser.peek() {
             TokenKind::End => return Ok(()),
-            TokenKind::Impl => program.impls.push(parser.implementation()?),
-            TokenKind::Let => {
-                parser.advance();
+            // A name with a value is a constant. No word marks it, it
+            // stands in capitals.
+            _ if names_struct
+                && matches!(parser.peek_at(1), TokenKind::Equals | TokenKind::Colon) =>
+            {
                 program.constants.push(parser.named_value()?);
             }
-            TokenKind::Var => {
-                let pos = parser.advance().pos;
-                return Err(Error::at(
-                    pos,
-                    "a `var` cannot stand outside a function, a value there is a `let`",
-                ));
+            // The block of a struct holds its fields or its methods.
+            _ if names_struct && parser.heads_methods() => {
+                program.impls.push(parser.methods()?);
             }
             _ if names_struct => program.structs.push(parser.structure()?),
             _ => program.functions.push(parser.function(ITEM, false)?),
@@ -50,6 +54,12 @@ struct Parser {
     /// The code is the condition of an `if`. There a `{` behind a name
     /// starts the block of the `if`, not a struct value.
     bare: bool,
+    /// A line break ends a value here: in the statements of a block, in
+    /// the value of a constant and in a body behind a `=`. There a sign or a
+    /// `(` at the start of a new line goes on with nothing, it starts the
+    /// next statement or the next method. Inside a `( )` and in a struct
+    /// value a line break ends nothing.
+    lines: bool,
 }
 
 impl Parser {
@@ -103,22 +113,97 @@ impl Parser {
         Ok(TypeName { name, pos })
     }
 
-    /// The `name: Type` pieces of a list, with `,` between them, up to `close`.
-    fn bindings(&mut self, close: &TokenKind, wanted: &str) -> Result<Vec<Binding>, Error> {
+    /// The `name: Type` pieces of a list, up to `close`. `owner` is the
+    /// struct whose fields they are, None for the parameters of a function.
+    /// The parameters have a `,` between them. The fields have none, each
+    /// is known by its `:`.
+    fn bindings(
+        &mut self,
+        close: &TokenKind,
+        wanted: &str,
+        owner: Option<&str>,
+    ) -> Result<Vec<Binding>, Error> {
         let mut bindings = Vec::new();
         while self.peek() != close {
+            if let Some(owner) = owner
+                && self.heads_method(0)
+            {
+                let pos = self.advance().pos;
+                return Err(Error::at(
+                    pos,
+                    format!(
+                        "a method of `{owner}` stands in a block of its own, `{owner} {{ .. }}` with no fields"
+                    ),
+                ));
+            }
             let (name, pos) = self.name(wanted)?;
             self.expect(&TokenKind::Colon, "`:`")?;
             let ty = self.type_name("a type")?;
             bindings.push(Binding { name, pos, ty });
-            if !self.eat(&TokenKind::Comma) {
+            if owner.is_some() {
+                self.no_comma("the fields of a struct have no `,` between them")?;
+            } else if !self.eat(&TokenKind::Comma) {
                 break;
             }
         }
         Ok(bindings)
     }
 
-    /// A struct, like `Point { x: R, y: R }`.
+    /// Refuses a `,` where a list has none between its pieces.
+    fn no_comma(&mut self, problem: &str) -> Result<(), Error> {
+        if self.peek() == &TokenKind::Comma {
+            return Err(Error::at(self.advance().pos, problem));
+        }
+        Ok(())
+    }
+
+    /// Refuses a `;` behind a piece that has no value to drop.
+    fn no_semicolon(&mut self) -> Result<(), Error> {
+        if self.peek() == &TokenKind::Semicolon {
+            return Err(Error::at(self.advance().pos, SEMICOLON));
+        }
+        Ok(())
+    }
+
+    /// The next token starts a new line where a line break ends a value.
+    fn line_ends(&self) -> bool {
+        self.lines
+            && self.at > 0
+            && self.tokens[self.at - 1].pos.line < self.tokens[self.at].pos.line
+    }
+
+    /// The token `ahead` tokens after the next one is a type, a name with
+    /// a capital first letter.
+    fn type_at(&self, ahead: usize) -> bool {
+        matches!(self.peek_at(ahead), TokenKind::Ident(name) if starts_capital(name))
+    }
+
+    /// A method starts `ahead` tokens after the next one: a sign, or a
+    /// name with its parameters, a `->` or its body behind it. A field is
+    /// a name with a `:` behind it.
+    fn heads_method(&self, ahead: usize) -> bool {
+        let body = |kind: &TokenKind| {
+            matches!(
+                kind,
+                TokenKind::LeftBrace | TokenKind::Arrow | TokenKind::Equals
+            )
+        };
+        match self.peek_at(ahead) {
+            TokenKind::Ident(_) => {
+                let next = self.peek_at(ahead + 1);
+                let typed = self.type_at(ahead + 1) && body(self.peek_at(ahead + 2));
+                next == &TokenKind::LeftParen || body(next) || typed
+            }
+            other => sign(other).is_some(),
+        }
+    }
+
+    /// The block behind the name of a struct holds its methods.
+    fn heads_methods(&self) -> bool {
+        self.peek_at(1) == &TokenKind::LeftBrace && self.heads_method(2)
+    }
+
+    /// A struct, like `Point { x: R y: R }`.
     fn structure(&mut self) -> Result<Struct, Error> {
         let (name, pos) = self.name("a struct name")?;
         if self.peek() == &TokenKind::LeftParen {
@@ -130,25 +215,41 @@ impl Parser {
             ));
         }
         self.expect(&TokenKind::LeftBrace, "`{`")?;
-        let fields = self.bindings(&TokenKind::RightBrace, "a field name")?;
-        self.expect(&TokenKind::RightBrace, "`,` or `}`")?;
+        let fields = self.bindings(&TokenKind::RightBrace, "a field name", Some(&name))?;
+        self.expect(&TokenKind::RightBrace, "`}`")?;
         Ok(Struct { name, pos, fields })
     }
 
-    fn implementation(&mut self) -> Result<Impl, Error> {
-        self.expect(&TokenKind::Impl, "`impl`")?;
+    /// The methods of a struct, like `Point { length { .. } }`. No word
+    /// marks the block: it holds functions where a struct holds fields.
+    fn methods(&mut self) -> Result<Impl, Error> {
         let target = self.type_name("a struct name")?;
         self.expect(&TokenKind::LeftBrace, "`{`")?;
         let mut methods = Vec::new();
         while !self.eat(&TokenKind::RightBrace) {
+            if matches!(self.peek(), TokenKind::Ident(_)) && self.peek_at(1) == &TokenKind::Colon {
+                let pos = self.advance().pos;
+                return Err(Error::at(
+                    pos,
+                    format!(
+                        "a field of `{0}` stands in a block of its own, `{0} {{ .. }}` with no methods",
+                        target.name
+                    ),
+                ));
+            }
             methods.push(self.function("a method or `}`", true)?);
         }
         Ok(Impl { target, methods })
     }
 
-    /// A function, from its name on. `method` says it stands in an `impl`,
-    /// where its name can be a sign, like `+(other: C) { .. }`. One that
-    /// takes no value has no `()`, like `main { .. }`.
+    /// A function, from its name on. `method` says it is a method of a
+    /// struct, where its name can be a sign, like `+ C { .. }`. One that
+    /// takes no value has no `()`, like `main { .. }`. One that takes 1
+    /// value has only the type of it, like `double R { .. }`, and the
+    /// value is `a`. A body that is 1 value can stand behind a `=` with
+    /// no `{ }`, like `double R = 2 * a`, and ends with its line. A head
+    /// with nothing behind it on its line has no body: a function of the
+    /// C library.
     fn function(&mut self, wanted: &str, method: bool) -> Result<Function, Error> {
         let Token { kind, pos, .. } = self.advance();
         let name = match kind {
@@ -166,7 +267,10 @@ impl Parser {
                 Some(op) => {
                     return Err(Error::at(
                         pos,
-                        format!("`{}` can only be defined in an `impl`", op.sign()),
+                        format!(
+                            "`{}` can only be defined as a method of a struct",
+                            op.sign()
+                        ),
                     ));
                 }
                 None => return Err(unexpected(wanted, &other, pos)),
@@ -174,15 +278,33 @@ impl Parser {
         };
         let params = if self.peek() == &TokenKind::LeftParen {
             let open = self.advance().pos;
-            let params = self.bindings(&TokenKind::RightParen, "a parameter name")?;
+            let params = self.bindings(&TokenKind::RightParen, "a parameter name", None)?;
             self.expect(&TokenKind::RightParen, "`,` or `)`")?;
-            if params.is_empty() {
-                return Err(Error::at(
-                    open,
-                    format!("`{name}` takes no parameters, so it has no `()`"),
-                ));
+            match params.as_slice() {
+                [] => {
+                    return Err(Error::at(
+                        open,
+                        format!("`{name}` takes no parameters, so it has no `()`"),
+                    ));
+                }
+                [only] => {
+                    return Err(Error::at(
+                        only.pos,
+                        format!(
+                            "`{name}` takes 1 parameter, so it has only the type and no `()`, like `{name} {}`, and the parameter is `{PARAM}`",
+                            only.ty.name
+                        ),
+                    ));
+                }
+                _ => params,
             }
-            params
+        } else if self.type_at(0) {
+            let ty = self.type_name("a type")?;
+            vec![Binding {
+                name: PARAM.to_string(),
+                pos: ty.pos,
+                ty,
+            }]
         } else {
             Vec::new()
         };
@@ -191,28 +313,60 @@ impl Parser {
         } else {
             None
         };
-        if self.eat(&TokenKind::Semicolon) {
+        self.no_semicolon()?;
+        if self.peek() == &TokenKind::Equals {
+            let end = self.advance().pos;
+            if self.line_ends() || self.peek() == &TokenKind::End {
+                return Err(Error::at(
+                    end,
+                    "the body behind a `=` stands on the line of the `=`",
+                ));
+            }
+            let value = self.expr()?;
+            self.no_semicolon()?;
+            let ended =
+                self.line_ends() || matches!(self.peek(), TokenKind::RightBrace | TokenKind::End);
+            if !ended {
+                let Token { kind, pos, .. } = self.advance();
+                return Err(unexpected("the end of the line", &kind, pos));
+            }
+            let body = Some(Block {
+                statements: Vec::new(),
+                tail: Some(Box::new(value)),
+                end,
+            });
             return Ok(Function {
                 name,
                 pos,
                 params,
                 result,
-                body: None,
+                body,
             });
         }
         if self.peek() != &TokenKind::LeftBrace {
+            if self.line_ends() || self.peek() == &TokenKind::End {
+                return Ok(Function {
+                    name,
+                    pos,
+                    params,
+                    result,
+                    body: None,
+                });
+            }
             let wanted = match (params.is_empty(), &result) {
-                (true, None) => "`(`, `->` or `{`",
-                (false, None) => "`->`, `{` or `;`",
-                (_, Some(_)) => "`{` or `;`",
+                (true, None) => "`(`, a type, `->`, `=` or `{`",
+                (false, None) => "`->`, `=` or `{`",
+                (_, Some(_)) => "`=` or `{`",
             };
             let Token { kind, pos, .. } = self.advance();
             return Err(unexpected(wanted, &kind, pos));
         }
         // Fields behind a name with a small first letter: a struct that
-        // was named like a function.
-        let fields =
-            matches!(self.peek_at(1), TokenKind::Ident(_)) && self.peek_at(2) == &TokenKind::Colon;
+        // was named like a function. A new name of a body reads like a
+        // field, but has a `=` behind its type.
+        let fields = matches!(self.peek_at(1), TokenKind::Ident(_))
+            && self.peek_at(2) == &TokenKind::Colon
+            && self.peek_at(4) != &TokenKind::Equals;
         if fields && !method && params.is_empty() && result.is_none() {
             return Err(Error::at(
                 pos,
@@ -234,46 +388,49 @@ impl Parser {
     fn block(&mut self) -> Result<Block, Error> {
         self.expect(&TokenKind::LeftBrace, "`{`")?;
         let outer = replace(&mut self.bare, false);
+        let line = replace(&mut self.lines, true);
         let mut statements = Vec::new();
         let mut tail = None;
         while self.peek() != &TokenKind::RightBrace {
-            if matches!(self.peek(), TokenKind::Let | TokenKind::Var) {
+            // A name with a `:` behind it is new here, with its type
+            // written.
+            if matches!(self.peek(), TokenKind::Ident(_)) && self.peek_at(1) == &TokenKind::Colon {
                 statements.push(self.declaration()?);
                 continue;
             }
-            if self.peek() == &TokenKind::If {
+            let expr = if self.peek() == &TokenKind::If {
                 let pos = self.advance().pos;
-                let branch = self.branch(pos)?;
-                if self.eat(&TokenKind::Semicolon) {
-                    statements.push(Statement::Expr(branch));
-                } else if self.peek() == &TokenKind::RightBrace {
-                    tail = Some(Box::new(branch));
-                    break;
-                } else {
-                    statements.push(Statement::Branch(branch));
-                }
-                continue;
-            }
-            let expr = self.expr()?;
+                self.branch(pos)?
+            } else {
+                self.expr()?
+            };
             if self.peek() == &TokenKind::Equals {
                 let pos = self.advance().pos;
                 let value = self.expr()?;
-                self.expect(&TokenKind::Semicolon, "`;`")?;
+                self.no_semicolon()?;
                 statements.push(Statement::Assign {
                     target: expr,
                     pos,
                     value,
                 });
-            } else if self.eat(&TokenKind::Semicolon) {
-                statements.push(Statement::Expr(expr));
-            } else {
-                tail = Some(Box::new(expr));
-                break;
+                continue;
+            }
+            // The value the block ends with is what it gives. A `;`
+            // behind that value drops it. A value with more code behind
+            // it is taken by nothing.
+            match (self.peek(), self.peek_at(1)) {
+                (TokenKind::RightBrace, _) => tail = Some(Box::new(expr)),
+                (TokenKind::Semicolon, TokenKind::RightBrace) => {
+                    let pos = self.advance().pos;
+                    statements.push(Statement::Drop { value: expr, pos });
+                }
+                (TokenKind::Semicolon, _) => self.no_semicolon()?,
+                _ => statements.push(Statement::Expr(expr)),
             }
         }
-        let wanted = if tail.is_some() { "`;` or `}`" } else { "`}`" };
-        let end = self.expect(&TokenKind::RightBrace, wanted)?;
+        let end = self.expect(&TokenKind::RightBrace, "`}`")?;
         self.bare = outer;
+        self.lines = line;
         Ok(Block {
             statements,
             tail,
@@ -281,17 +438,16 @@ impl Parser {
         })
     }
 
-    /// A `let` or a `var`, up to its `;`.
+    /// A new name of a function with its type written, like
+    /// `total: R = 0`. Its value ends with its line.
     fn declaration(&mut self) -> Result<Statement, Error> {
-        let mutable = self.advance().kind == TokenKind::Var;
-        let Constant {
-            name,
-            pos,
-            ty,
-            value,
-        } = self.named_value()?;
+        let (name, pos) = self.name("a name")?;
+        self.expect(&TokenKind::Colon, "`:`")?;
+        let ty = self.type_name("a type")?;
+        self.expect(&TokenKind::Equals, "`=`")?;
+        let value = self.expr()?;
+        self.no_semicolon()?;
         Ok(Statement::Declare {
-            mutable,
             name,
             pos,
             ty,
@@ -299,7 +455,8 @@ impl Parser {
         })
     }
 
-    /// The `name: Type = value;` behind a `let` or a `var`.
+    /// A constant, like `TAU = 2 * PI` or `HALF: R = 0.5`. Its value
+    /// ends with its line.
     fn named_value(&mut self) -> Result<Constant, Error> {
         let (name, pos) = self.name("a name")?;
         let ty = if self.eat(&TokenKind::Colon) {
@@ -307,10 +464,9 @@ impl Parser {
         } else {
             None
         };
-        let wanted = if ty.is_some() { "`=`" } else { "`:` or `=`" };
-        self.expect(&TokenKind::Equals, wanted)?;
+        self.expect(&TokenKind::Equals, "`=`")?;
         let value = self.expr()?;
-        self.expect(&TokenKind::Semicolon, "`;`")?;
+        self.no_semicolon()?;
         Ok(Constant {
             name,
             pos,
@@ -376,6 +532,7 @@ impl Parser {
         let mut left = self.product()?;
         loop {
             let op = match self.peek() {
+                _ if self.line_ends() => return Ok(left),
                 TokenKind::Plus => BinaryOp::Add,
                 TokenKind::Minus => BinaryOp::Subtract,
                 _ => return Ok(left),
@@ -390,6 +547,7 @@ impl Parser {
         let mut left = self.unary()?;
         loop {
             let op = match self.peek() {
+                _ if self.line_ends() => return Ok(left),
                 TokenKind::Star => BinaryOp::Multiply,
                 TokenKind::Slash => BinaryOp::Divide,
                 _ => return Ok(left),
@@ -414,7 +572,7 @@ impl Parser {
 
     fn power(&mut self) -> Result<Expr, Error> {
         let base = self.postfix()?;
-        if self.peek() != &TokenKind::Caret {
+        if self.peek() != &TokenKind::Caret || self.line_ends() {
             return Ok(base);
         }
         let pos = self.advance().pos;
@@ -450,7 +608,7 @@ impl Parser {
             TokenKind::SelfValue => ExprKind::SelfValue,
             TokenKind::If => return self.branch(pos),
             TokenKind::Ident(name) => {
-                if self.eat(&TokenKind::LeftParen) {
+                if !self.line_ends() && self.eat(&TokenKind::LeftParen) {
                     let args = self.args()?;
                     ExprKind::Call { name, args }
                 } else if !self.bare && starts_capital(&name) && self.eat(&TokenKind::LeftBrace) {
@@ -462,9 +620,11 @@ impl Parser {
             }
             TokenKind::LeftParen => {
                 let outer = replace(&mut self.bare, false);
+                let line = replace(&mut self.lines, false);
                 let inner = self.expr()?;
                 self.expect(&TokenKind::RightParen, "`)`")?;
                 self.bare = outer;
+                self.lines = line;
                 return Ok(inner);
             }
             other => return Err(unexpected("a number, a name or `(`", &other, pos)),
@@ -475,6 +635,7 @@ impl Parser {
     /// The values of a call, behind its `(`.
     fn args(&mut self) -> Result<Vec<Expr>, Error> {
         let outer = replace(&mut self.bare, false);
+        let line = replace(&mut self.lines, false);
         let mut args = Vec::new();
         while self.peek() != &TokenKind::RightParen {
             args.push(self.expr()?);
@@ -484,22 +645,29 @@ impl Parser {
         }
         self.expect(&TokenKind::RightParen, "`,` or `)`")?;
         self.bare = outer;
+        self.lines = line;
         Ok(args)
     }
 
-    /// The `field: value` pieces of a struct value, after its `{`.
+    /// The `field: value` pieces of a struct value, after its `{`. They
+    /// have no `,` between them, each is known by its `:`.
     fn inits(&mut self) -> Result<Vec<FieldInit>, Error> {
+        let line = replace(&mut self.lines, false);
         let mut fields = Vec::new();
         while self.peek() != &TokenKind::RightBrace {
-            let (name, pos) = self.name("a field name")?;
+            let wanted = if fields.is_empty() {
+                "a field name"
+            } else {
+                "a field name or `}`"
+            };
+            let (name, pos) = self.name(wanted)?;
             self.expect(&TokenKind::Colon, "`:`")?;
             let value = self.expr()?;
             fields.push(FieldInit { name, pos, value });
-            if !self.eat(&TokenKind::Comma) {
-                break;
-            }
+            self.no_comma("the values of a struct have no `,` between them")?;
         }
-        self.expect(&TokenKind::RightBrace, "`,` or `}`")?;
+        self.expect(&TokenKind::RightBrace, "`}`")?;
+        self.lines = line;
         Ok(fields)
     }
 }

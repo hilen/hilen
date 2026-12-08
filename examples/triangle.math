@@ -1,21 +1,17 @@
 // A right triangle, with the functions of the C library that the standard
 // library names: `sqrt`, `atan2`, `sin`, `cos`, `exp`, `log` and `floor`.
-degrees(angle: R) {
-    angle * 180 / PI
-}
+degrees R = a * 180 / PI
 
 // The number with 2 digits behind its point.
-round(x: R) {
-    floor(x * 100 + 0.5) / 100
-}
+round R = floor(a * 100 + 0.5) / 100
 
 main {
-    let a = 3;
-    let b = 4;
-    print(sqrt(a^2 + b^2));             // 5
-    print(round(degrees(atan2(a, b)))); // 36.87
-    print(round(sin(PI / 6)));          // 0.5
-    print(round(cos(PI / 3)));          // 0.5
-    print(round(exp(1)));               // 2.72
-    print(round(log(exp(2))));          // 2
+    a = 3
+    b = 4
+    print(sqrt(a^2 + b^2))             // 5
+    print(round(degrees(atan2(a, b)))) // 36.87
+    print(round(sin(PI / 6)))          // 0.5
+    print(round(cos(PI / 3)))          // 0.5
+    print(round(exp(1)))               // 2.72
+    print(round(log(exp(2))))          // 2
 }

@@ -41,7 +41,7 @@ fn run(source: &str) -> String {
 fn values(exprs: &[&str]) -> Vec<String> {
     let prints: String = exprs
         .iter()
-        .map(|expr| format!("    print({expr});\n"))
+        .map(|expr| format!("    print({expr})\n"))
         .collect();
     run(&format!("main {{\n{prints}}}\n"))
         .lines()
@@ -58,8 +58,8 @@ fn error(source: &str) -> String {
 }
 
 /// The structs most of the tests on structs work with.
-const POINT: &str = "Point { x: R, y: R }
-Line { from: Point, to: Point }
+const POINT: &str = "Point { x: R y: R }
+Line { from: Point to: Point }
 ";
 
 /// The error of a program that starts with `POINT`, which takes 2 lines.

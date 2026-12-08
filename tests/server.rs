@@ -31,7 +31,7 @@ use url::Url;
 
 /// `heigth` in the body is the mistake. The comment has chars of 2 bytes,
 /// so a place after it tells bytes from chars.
-const SOURCE: &str = "// да\narea(width: R, height: R) {\n    width * heigth\n}\n\nmain {\n    print(area(3, 4));\n}\n";
+const SOURCE: &str = "// да\narea(width: R, height: R) {\n    width * heigth\n}\n\nmain {\n    print(area(3, 4))\n}\n";
 
 /// The side of an editor: it starts `math lsp` and talks to it.
 struct Editor {
@@ -253,8 +253,8 @@ fn an_editor_gets_problems_names_and_colors() {
     assert_eq!(
         labels,
         [
-            "print", "impl", "let", "var", "if", "else", "R", "PI", "sin", "cos", "exp", "log",
-            "atan2", "sqrt", "floor", "C", "I", "area", "main"
+            "print", "if", "else", "R", "PI", "sin", "cos", "exp", "log", "atan2", "sqrt", "floor",
+            "C", "I", "area", "main"
         ]
     );
 
@@ -343,7 +343,7 @@ fn main_has_a_lens_that_runs_the_file() {
 }
 
 /// A struct with a method, and a `let` that holds one.
-const POINT: &str = "Point { x: R, y: R }\n\nimpl Point {\n    sum { x + y }\n}\n\nmain {\n    let p = Point { x: 1, y: 2 };\n    print(p.sum + p.x);\n}\n";
+const POINT: &str = "Point { x: R y: R }\n\nPoint {\n    sum { x + y }\n}\n\nmain {\n    p = Point { x: 1 y: 2 }\n    print(p.sum + p.x)\n}\n";
 
 fn hover(editor: &mut Editor, place: &TextDocumentPositionParams) -> String {
     let hover = editor
@@ -403,15 +403,15 @@ fn an_editor_gets_what_stands_behind_a_dot() {
     );
     // The `x` of `p.x`, the `p` in front of it and the `Point` of its value.
     assert_eq!(hover(&mut editor, &at(8, 20)), "```math\nx: R\n```");
-    assert_eq!(hover(&mut editor, &at(8, 18)), "```math\nlet p: Point\n```");
+    assert_eq!(hover(&mut editor, &at(8, 18)), "```math\np: Point\n```");
     assert_eq!(
-        hover(&mut editor, &at(7, 12)),
-        "```math\nPoint { x: R, y: R }\n```"
+        hover(&mut editor, &at(7, 8)),
+        "```math\nPoint { x: R y: R }\n```"
     );
     // `sum` has no `()` and no `->`. Its hover says what it gives.
     assert_eq!(hover(&mut editor, &at(8, 13)), "```math\nsum -> R\n```");
 
-    // The call of `sum` leads to the method in the `impl` block.
+    // The call of `sum` leads to the method in the block of methods.
     let defined = editor.ask::<GotoDefinition>(GotoDefinitionParams {
         text_document_position_params: at(8, 13),
         work_done_progress_params: Default::default(),
@@ -438,7 +438,7 @@ fn an_editor_gets_what_stands_behind_a_dot() {
         [
             Position::new(0, 8),
             Position::new(3, 10),
-            Position::new(7, 20),
+            Position::new(7, 16),
             Position::new(8, 20)
         ]
     );
@@ -484,7 +484,7 @@ fn an_editor_gets_what_stands_behind_a_dot() {
 }
 
 /// A program that uses the standard library and an `if`.
-const CIRCLE: &str = "area(r: R) {\n    if r < 0 { 0 } else { PI * r^2 }\n}\n\nmain {\n    let z = 3 + 4i;\n    print(area(z.abs));\n}\n";
+const CIRCLE: &str = "area R {\n    if a < 0 { 0 } else { PI * a^2 }\n}\n\nmain {\n    z = 3 + 4i\n    print(area(z.abs))\n}\n";
 
 /// The hints of a whole file, each as its place and its text.
 fn hints(editor: &mut Editor, file: &TextDocumentIdentifier) -> Vec<(Position, String)> {
@@ -514,7 +514,7 @@ fn a_function_with_no_written_result_gets_a_hint() {
     let mut editor = Editor::start();
     let uri = Uri::from_str("file:///project/main.math").unwrap();
     let file = TextDocumentIdentifier::new(uri.clone());
-    let source = "Point { x: R, y: R }\n\nimpl Point {\n    sum { x + y }\n    same -> Point { self }\n}\n\norigin {\n    Point { x: 0, y: 0 }\n}\n\nmain {\n    print(origin.sum);\n}\n";
+    let source = "Point { x: R y: R }\n\nPoint {\n    sum { x + y }\n    same -> Point { self }\n}\n\norigin {\n    Point { x: 0 y: 0 }\n}\n\nmain {\n    print(origin.sum)\n}\n";
     editor.tell::<DidOpenTextDocument>(DidOpenTextDocumentParams {
         text_document: TextDocumentItem::new(
             uri.clone(),
@@ -606,7 +606,7 @@ fn a_name_of_the_standard_library_leads_to_its_copy_on_the_disk() {
     let pi = at(1, 26);
     assert_eq!(
         hover(&mut editor, &pi),
-        "```math\nlet PI = 3.141592653589793\n```"
+        "```math\nPI = 3.141592653589793\n```"
     );
     let (consts, name) = target(&mut editor, &pi);
     assert_eq!(name, "PI");
@@ -624,13 +624,36 @@ fn a_name_of_the_standard_library_leads_to_its_copy_on_the_disk() {
         .to_file_path()
         .unwrap();
     assert_eq!(complex_path, consts_path.with_file_name("complex.math"));
-    assert_eq!(hover(&mut editor, &at(6, 15)), "```math\nlet z: C\n```");
+    assert_eq!(hover(&mut editor, &at(6, 15)), "```math\nz: C\n```");
 
     // A name of the library is defined in another file.
     assert_eq!(
         editor.refused::<Rename>(rename(&pi, "TAU")),
         "only a name this file defines can be renamed"
     );
+
+    // The `a` of `area R`, in `if a < 0`. Its place is the type in the
+    // head, and it has no name there to change.
+    let value = at(1, 7);
+    assert_eq!(hover(&mut editor, &value), "```math\na: R\n```");
+    let defined = editor.ask::<GotoDefinition>(GotoDefinitionParams {
+        text_document_position_params: value.clone(),
+        work_done_progress_params: Default::default(),
+        partial_result_params: Default::default(),
+    });
+    let head = Range::new(Position::new(0, 5), Position::new(0, 6));
+    assert_eq!(
+        defined,
+        Some(GotoDefinitionResponse::Scalar(Location::new(
+            uri.clone(),
+            head
+        )))
+    );
+    assert_eq!(
+        editor.refused::<Rename>(rename(&value, "radius")),
+        "the parameter of a function that takes 1 value is always `a`"
+    );
+    assert_eq!(hover(&mut editor, &at(6, 10)), "```math\narea R -> R\n```");
 
     let tokens = editor
         .ask::<SemanticTokensFullRequest>(SemanticTokensParams {

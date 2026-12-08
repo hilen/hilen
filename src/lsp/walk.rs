@@ -10,7 +10,7 @@ use super::{
     shelf::Book,
 };
 use crate::{
-    ast::BinaryOp,
+    ast::{BinaryOp, PARAM},
     lexer::{Token, TokenKind},
     names::starts_capital,
 };
@@ -78,10 +78,9 @@ fn typed(index: &Index) -> usize {
     functions.count() + constants.count()
 }
 
-/// A piece that can only stand outside every function, so a body with no
-/// end yet stops in front of it.
-fn starts_item(kind: Option<&TokenKind>) -> bool {
-    matches!(kind, None | Some(TokenKind::End | TokenKind::Impl))
+/// The end of the tokens, where a body with no end yet stops.
+fn ends_text(kind: Option<&TokenKind>) -> bool {
+    matches!(kind, None | Some(TokenKind::End))
 }
 
 /// The sign a token is, when a method can have it as its name.
@@ -101,7 +100,7 @@ struct Items<'a> {
     tokens: &'a [Token],
     at: usize,
     index: &'a mut Index,
-    /// The type of the `impl` block the walk is in.
+    /// The type of the block of methods the walk is in.
     owner: Option<Ty>,
     /// The tokens of the body of each function, by its place in the list.
     bodies: Vec<(usize, Range<usize>)>,
@@ -118,26 +117,21 @@ impl<'a> Items<'a> {
         self.tokens[at].range.clone()
     }
 
-    fn keyword(&mut self) {
-        self.index.marks.push((self.range(self.at), Role::Keyword));
-        self.at += 1;
-    }
-
     fn run(&mut self) {
         while let Some(kind) = self.kind(self.at) {
             match kind {
-                TokenKind::Impl => self.implementation(),
-                // Every body is stepped over as a whole, so this `let`
-                // stands outside every function.
-                TokenKind::Let => self.constant(),
+                // Every body is stepped over as a whole, so this name
+                // with a value stands outside every function.
+                _ if self.heads_constant(self.at) => self.constant(),
                 // Every body is stepped over as a whole, so this `}` ends
-                // an `impl` block.
+                // a block of methods.
                 TokenKind::RightBrace => {
                     self.owner = None;
                     self.at += 1;
                 }
-                _ if self.heads_struct(self.at) => self.structure(),
-                _ if self.heads_function(self.at) => self.function(),
+                _ if self.heads_block(self.at) && self.holds_methods(self.at) => self.methods(),
+                _ if self.heads_block(self.at) => self.structure(),
+                _ if self.heads_function(self.at, self.owner.is_some()) => self.function(),
                 _ => self.at += 1,
             }
         }
@@ -150,43 +144,98 @@ impl<'a> Items<'a> {
     }
 
     /// The token at `at` can be the name of a function: a name with a
-    /// small first letter, or in an `impl` a sign.
-    fn names_function(&self, at: usize) -> bool {
+    /// small first letter, or for a method a sign.
+    fn names_function(&self, at: usize, method: bool) -> bool {
         match self.kind(at) {
             Some(TokenKind::Ident(name)) => !starts_capital(name),
-            Some(kind) => self.owner.is_some() && sign(kind).is_some(),
+            Some(kind) => method && sign(kind).is_some(),
             None => false,
         }
     }
 
-    /// A struct starts at `at`: a name with a capital first letter and a
-    /// `{`. No keyword marks it.
-    fn heads_struct(&self, at: usize) -> bool {
-        let named = matches!(self.kind(at), Some(TokenKind::Ident(name)) if starts_capital(name));
-        named && self.kind(at + 1) == Some(&TokenKind::LeftBrace)
+    /// A type stands at `at`: a name with a capital first letter.
+    fn names_type(&self, at: usize) -> bool {
+        matches!(self.kind(at), Some(TokenKind::Ident(name)) if starts_capital(name))
+    }
+
+    /// A struct or the methods of one start at `at`: a name with a capital
+    /// first letter and a `{`. No keyword marks either.
+    fn heads_block(&self, at: usize) -> bool {
+        self.names_type(at) && self.kind(at + 1) == Some(&TokenKind::LeftBrace)
+    }
+
+    /// A constant starts at `at`: a name with a capital first letter and
+    /// a `=` or a `:` behind it. No keyword marks it.
+    fn heads_constant(&self, at: usize) -> bool {
+        let follows = matches!(
+            self.kind(at + 1),
+            Some(TokenKind::Equals | TokenKind::Colon)
+        );
+        self.names_type(at) && follows
+    }
+
+    /// The block whose name stands at `name` holds methods: a function
+    /// starts in it before a field does. A field is a name with a `:`
+    /// behind it. A block with no `}` yet ends in front of the first line
+    /// that starts no further right than its name.
+    fn holds_methods(&self, name: usize) -> bool {
+        let column = self.tokens[name].pos.column;
+        let mut at = name + 2;
+        loop {
+            let outside = self.starts_line(at)
+                && self
+                    .tokens
+                    .get(at)
+                    .is_some_and(|token| token.pos.column <= column);
+            match (self.kind(at), self.kind(at + 1)) {
+                (Some(TokenKind::Ident(_)), Some(TokenKind::Colon))
+                | (Some(TokenKind::RightBrace), _) => return false,
+                (kind, _) if ends_text(kind) || outside => return false,
+                _ if self.heads_function(at, true) => return true,
+                _ => at += 1,
+            }
+        }
+    }
+
+    /// A `->` or a body stands at `at`: a `{`, or a `=` with 1 value.
+    fn starts_body(&self, at: usize) -> bool {
+        matches!(
+            self.kind(at),
+            Some(TokenKind::LeftBrace | TokenKind::Arrow | TokenKind::Equals)
+        )
+    }
+
+    /// The token at `at` is the last one of its line.
+    fn ends_line(&self, at: usize) -> bool {
+        ends_text(self.kind(at + 1)) || self.starts_line(at + 1)
+    }
+
+    /// The head of a function that takes 1 value goes on at `at`: the type
+    /// of the value, then a `->` or the body. A function of the C library
+    /// has no body, its head ends with its line.
+    fn takes_one(&self, at: usize) -> bool {
+        self.names_type(at) && (self.starts_body(at + 1) || self.ends_line(at))
     }
 
     /// A function starts at `at`, where no body is open: its name, then
-    /// its parameters, a `->` or its body. No keyword marks it.
-    fn heads_function(&self, at: usize) -> bool {
-        let next = self.kind(at + 1);
-        let follows = matches!(
-            next,
-            Some(TokenKind::LeftParen | TokenKind::LeftBrace | TokenKind::Arrow)
-        );
-        self.names_function(at) && follows
+    /// its parameters, a `->` or its body. No keyword marks it. `method`
+    /// says the name can be a sign.
+    fn heads_function(&self, at: usize, method: bool) -> bool {
+        let follows = self.kind(at + 1) == Some(&TokenKind::LeftParen) || self.starts_body(at + 1);
+        self.names_function(at, method) && (follows || self.takes_one(at + 1))
     }
 
     /// A function starts at `at`, inside a piece that is open and whose
     /// head stands at `column`. A head with a typed parameter, like
     /// `area(width: R`, starts one anywhere: no call reads like that. A
-    /// head with no parameters, like `main {`, starts one when it is the
-    /// first piece of a line that starts no further right than `column`:
-    /// no statement starts like that. A struct is taken the same way,
-    /// only while the piece has no end, as `closed` says: a struct value
-    /// reads like it.
+    /// head with no `(`, like `main {`, `double R {` or `double R =`,
+    /// starts one when it is the first piece of a line that starts no
+    /// further right than `column`: no statement starts there. A struct,
+    /// a block of methods and a constant are taken the same way, only
+    /// while the piece has no end, as `closed` says: a struct value reads
+    /// like the first 2.
     fn interrupts(&self, at: usize, column: usize, closed: bool) -> bool {
-        let named = self.names_function(at);
+        let named = self.names_function(at, self.owner.is_some());
         let next = (self.kind(at + 1), self.kind(at + 2), self.kind(at + 3));
         let declares = matches!(
             next,
@@ -202,8 +251,8 @@ impl<'a> Items<'a> {
         if !self.starts_line(at) || self.tokens[at].pos.column > column {
             return false;
         }
-        let bare = matches!(next.0, Some(TokenKind::LeftBrace | TokenKind::Arrow));
-        (named && bare) || (!closed && self.heads_struct(at))
+        let bare = self.starts_body(at + 1) || self.takes_one(at + 1);
+        (named && bare) || (!closed && (self.heads_block(at) || self.heads_constant(at)))
     }
 
     /// The name at this token as a type, if a name stands here.
@@ -216,44 +265,57 @@ impl<'a> Items<'a> {
         Some(self.index.type_at(name, range))
     }
 
-    /// The token behind the last one of a piece that starts at `first`: a
-    /// body up to the `}` that ends it, or a value up to its `;`. A piece
-    /// with no end yet stops in front of the next piece that only stands
-    /// outside a function. `depth` is how many `{` are open at `first`.
-    fn end_of(&self, first: usize, mut depth: usize) -> usize {
-        let value = depth == 0;
-        let mut at = first;
-        while !starts_item(self.kind(at)) {
-            match self.kind(at) {
+    /// The token behind the last one of a body in `{ }` whose first token
+    /// stands at `first`: the `}` that ends it. A body with no end yet
+    /// runs to the end of the tokens, but stops in front of the next
+    /// function, struct or block of methods, which no keyword marks, see
+    /// `interrupts`. So it takes nothing of what stands below it. `column`
+    /// is where the head of the body stands.
+    fn body_end(&self, first: usize, column: usize) -> usize {
+        let mut depth = 1_usize;
+        let mut end = first;
+        while !ends_text(self.kind(end)) {
+            match self.kind(end) {
                 Some(TokenKind::LeftBrace) => depth += 1,
-                Some(TokenKind::RightBrace) if depth > 0 => {
+                Some(TokenKind::RightBrace) => {
                     depth -= 1;
-                    if depth == 0 && !value {
+                    if depth == 0 {
                         break;
                     }
                 }
-                Some(TokenKind::Semicolon) if depth == 0 => break,
-                // No value holds a `let`, so this one starts the next constant.
-                Some(TokenKind::Let) if depth == 0 && value => break,
                 _ => {}
             }
-            at += 1;
+            end += 1;
         }
-        at
-    }
-
-    /// `end_of` for a piece whose head stands at `column`. It also stops
-    /// in front of the next function, which no keyword marks, see
-    /// `interrupts`. So a body with no `}` yet takes nothing of the
-    /// functions below it.
-    fn piece_end(&self, first: usize, depth: usize, column: usize) -> usize {
-        let end = self.end_of(first, depth);
-        let closed = matches!(
-            self.kind(end),
-            Some(TokenKind::RightBrace | TokenKind::Semicolon)
-        );
+        let closed = self.kind(end) == Some(&TokenKind::RightBrace);
         (first..end)
             .find(|at| self.interrupts(*at, column, closed))
+            .unwrap_or(end)
+    }
+
+    /// The token behind the last one of a value that starts at `first`: a
+    /// body behind a `=`, or the value of a constant. The value ends with its
+    /// line, and a line that ends inside a `(` or a `{` of it goes on.
+    /// `column` is where the head stands: with a bracket that has no end
+    /// yet the value stops in front of the next function, like `body_end`
+    /// says.
+    fn line_end(&self, first: usize, column: usize) -> usize {
+        let mut depth = 0_usize;
+        let mut end = first;
+        while !ends_text(self.kind(end)) {
+            if depth == 0 && self.starts_line(end) {
+                break;
+            }
+            match self.kind(end) {
+                Some(TokenKind::LeftParen | TokenKind::LeftBrace) => depth += 1,
+                Some(TokenKind::RightParen | TokenKind::RightBrace) if depth == 0 => break,
+                Some(TokenKind::RightParen | TokenKind::RightBrace) => depth -= 1,
+                _ => {}
+            }
+            end += 1;
+        }
+        (first..end)
+            .find(|at| self.interrupts(*at, column, depth == 0))
             .unwrap_or(end)
     }
 
@@ -297,10 +359,10 @@ impl<'a> Items<'a> {
                         self.at += 1;
                         break;
                     }
-                    (kind, _) if starts_item(kind) => break,
+                    (kind, _) if ends_text(kind) => break,
                     // A struct with no `}` yet ends in front of the next
-                    // function or struct.
-                    _ if self.heads_function(self.at) || self.heads_struct(self.at) => break,
+                    // function, struct or block of methods.
+                    _ if self.heads_function(self.at, false) || self.heads_block(self.at) => break,
                     _ => self.at += 1,
                 }
             }
@@ -308,19 +370,18 @@ impl<'a> Items<'a> {
         self.index.structs.push(item);
     }
 
-    fn implementation(&mut self) {
-        self.keyword();
+    /// The methods of a struct, from its name on. `heads_block` saw the
+    /// name and the `{`.
+    fn methods(&mut self) {
         self.owner = self.type_name();
-        if self.kind(self.at) == Some(&TokenKind::LeftBrace) {
-            self.at += 1;
-        }
+        self.at += 1;
     }
 
-    /// A `let` outside every function.
+    /// A constant, from its name on: a name outside every function with
+    /// its value. `heads_constant` saw that one starts here.
     fn constant(&mut self) {
         let start = self.range(self.at).start;
         let column = self.tokens[self.at].pos.column;
-        self.keyword();
         let Some(TokenKind::Ident(name)) = self.kind(self.at) else {
             return;
         };
@@ -336,7 +397,7 @@ impl<'a> Items<'a> {
         let mut whole = start..self.range(self.at - 1).end;
         if self.kind(self.at) == Some(&TokenKind::Equals) {
             let first = self.at + 1;
-            let end = self.piece_end(first, 0, column);
+            let end = self.line_end(first, column);
             self.values.push((self.index.constants.len(), first..end));
             whole.end = self.range(end - 1).end;
             self.at = end;
@@ -367,8 +428,8 @@ impl<'a> Items<'a> {
                 self.index.name(&range, symbol, Role::Function);
                 name.clone()
             }
-            // A method that says what a sign does, like `+(other: C)`.
-            // A sign is no name, so it has no color and no place to jump to.
+            // A method that says what a sign does, like `+ C { .. }`. A
+            // sign is no name, so it has no color and no place to jump to.
             kind => kind
                 .and_then(sign)
                 .map_or_else(String::new, |op| op.sign().to_string()),
@@ -411,6 +472,17 @@ impl<'a> Items<'a> {
                     _ => break,
                 }
             }
+        } else if self.takes_one(self.at) {
+            // The parameter has no name in the head, so it is defined
+            // where its type stands.
+            let range = self.range(self.at);
+            let ty = self.type_name();
+            function.locals.push(Local {
+                name: PARAM.to_string(),
+                range,
+                ty,
+                kind: LocalKind::Parameter,
+            });
         }
         if self.kind(self.at) == Some(&TokenKind::Arrow) {
             self.at += 1;
@@ -419,16 +491,25 @@ impl<'a> Items<'a> {
         }
         function.header.end = self.range(self.at - 1).end;
         let body = self.kind(self.at) == Some(&TokenKind::LeftBrace);
+        let value = self.kind(self.at) == Some(&TokenKind::Equals);
         // A function of the C library has no body. It gives a number.
-        if !function.written && self.kind(self.at) == Some(&TokenKind::Semicolon) {
+        if !function.written && !body && !value {
             function.result = Some(Ty::Real);
         }
         self.index.functions.push(function);
+        // A body behind a `=` is 1 value, and ends with its line.
+        if value {
+            let first = self.at + 1;
+            let end = self.line_end(first, column);
+            self.bodies.push((number, first..end));
+            self.at = end;
+            return;
+        }
         if !body {
             return;
         }
         let first = self.at + 1;
-        let end = self.piece_end(first, 1, column);
+        let end = self.body_end(first, column);
         self.bodies.push((number, first..end));
         // The `}` of a body that has its end is stepped over with it.
         let closed = self.kind(end) == Some(&TokenKind::RightBrace);

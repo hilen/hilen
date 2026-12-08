@@ -4,12 +4,13 @@ area(width: R, height: R) {
     width * height
 }
 
-double(x: R) {
-    2 * x
-}
+// A function that takes 1 value has only the type of it, and the value is
+// `a`. A body that is 1 value can stand behind a `=`, with no `{ }`. It
+// ends with its line.
+double R = 2 * a
 
 // A function that takes nothing has no `()`.
 main {
-    print(double(area(3, 4))); // 24
-    print(area(1.5, 2));
+    print(double(area(3, 4))) // 24
+    print(area(1.5, 2))
 }

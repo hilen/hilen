@@ -25,13 +25,24 @@ fn run_builds_the_program_and_starts_it() {
     assert_eq!(String::from_utf8(output.stdout).unwrap(), FORMULA);
     // The program is built in a temp folder, not next to the source.
     assert!(!dir.path().join("main").exists());
+    // When the program has ended, 1 line of stderr says how long the
+    // build took and how long the program ran.
+    let told = String::from_utf8(output.stderr).unwrap();
+    let times = told.strip_prefix("built in ").unwrap();
+    let (built, ran) = times.split_once(", ran in ").unwrap();
+    let is_time = |text: &str| {
+        let (number, unit) = text.split_once(' ').unwrap();
+        number.parse::<f64>().is_ok() && (unit == "ms" || unit == "s")
+    };
+    assert!(is_time(built), "{told}");
+    assert!(is_time(ran.strip_suffix('\n').unwrap()), "{told}");
 }
 
 #[test]
 fn run_of_a_source_with_a_mistake_starts_nothing() {
     let dir = tempdir().unwrap();
     let file = dir.path().join("main.math");
-    write(&file, "f(x: R) {\n    x\n}\n").unwrap();
+    write(&file, "f R {\n    a\n}\n").unwrap();
     let output = Command::new(env!("CARGO_BIN_EXE_math"))
         .arg("run")
         .arg(&file)
@@ -107,7 +118,7 @@ fn numbers_print_in_their_shortest_form() {
 #[test]
 fn an_unknown_function_is_refused() {
     let source = r"main {
-    print(g(1));
+    print(g(1))
 }
 ";
     assert_eq!(error(source), "main.math:2:11: unknown function `g`");
@@ -115,7 +126,7 @@ fn an_unknown_function_is_refused() {
 
 #[test]
 fn an_unknown_name_is_refused() {
-    let source = r"f(x: R) {
+    let source = r"f R {
     y
 }
 ";
@@ -124,12 +135,12 @@ fn an_unknown_name_is_refused() {
 
 #[test]
 fn a_wrong_number_of_arguments_is_refused() {
-    let source = r"f(x: R) {
-    x
+    let source = r"f R {
+    a
 }
 
 main {
-    print(f(1, 2));
+    print(f(1, 2))
 }
 ";
     assert_eq!(
@@ -141,7 +152,7 @@ main {
 #[test]
 fn a_call_without_a_value_is_not_a_number() {
     let source = r"main {
-    print(1 + print(1));
+    print(1 + print(1))
 }
 ";
     assert_eq!(
@@ -153,7 +164,7 @@ fn a_call_without_a_value_is_not_a_number() {
 #[test]
 fn a_call_without_a_value_cannot_be_printed() {
     let source = r"main {
-    print(print(1));
+    print(print(1))
 }
 ";
     assert_eq!(
@@ -176,7 +187,7 @@ fn a_function_with_a_written_result_needs_a_value() {
 #[test]
 fn a_broken_formula_is_refused() {
     let source = r"main {
-    print(1 +);
+    print(1 +)
 }
 ";
     assert_eq!(
@@ -203,7 +214,7 @@ fn main_gives_no_value() {
         "main.math:2:7: `main` gives no value, end this line with `;`"
     );
     assert_eq!(
-        error("main(x: R) {\n}\n"),
+        error("main R {\n}\n"),
         "main.math:1:1: `main` takes no parameters"
     );
     assert_eq!(

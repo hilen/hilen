@@ -2,17 +2,17 @@
 // of the same name. It takes numbers and gives a number. Only the standard
 // library can name one.
 
-sin(x: R);
-cos(x: R);
-exp(x: R);
+sin R
+cos R
+exp R
 
 // The natural logarithm.
-log(x: R);
+log R
 
 // The angle of the point with these 2 coordinates, from -PI to PI.
-atan2(y: R, x: R);
+atan2(y: R, x: R)
 
-sqrt(x: R);
+sqrt R
 
-// The whole number at x or right below it.
-floor(x: R);
+// The whole number at the number it takes, or right below it.
+floor R

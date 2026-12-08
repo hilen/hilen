@@ -4,6 +4,9 @@ use crate::error::Pos;
 pub const REAL: &str = "R";
 /// The struct of the standard library that a number like `4i` is.
 pub const COMPLEX: &str = "C";
+/// The name of the parameter of a function that takes 1 value. Its head
+/// has only the type, like `double R { 2 * a }`.
+pub const PARAM: &str = "a";
 
 #[derive(Default)]
 pub struct Program {
@@ -19,7 +22,8 @@ pub struct Struct {
     pub fields: Vec<Binding>,
 }
 
-/// The methods of a type.
+/// The methods of a type: a block with its name that holds functions,
+/// like `Point { length { .. } }`.
 pub struct Impl {
     pub target: TypeName,
     pub methods: Vec<Function>,
@@ -39,7 +43,8 @@ pub struct Function {
     pub body: Option<Block>,
 }
 
-/// A `let` outside every function.
+/// A name outside every function with its value, like `TAU = 2 * PI`. It
+/// never changes.
 pub struct Constant {
     pub name: String,
     pub pos: Pos,
@@ -67,23 +72,21 @@ pub struct Block {
 }
 
 pub enum Statement {
-    /// A `let` or a `var`.
+    /// A new name with its type written, like `total: R = 0`.
     Declare {
-        mutable: bool,
         name: String,
         pos: Pos,
-        ty: Option<TypeName>,
+        ty: TypeName,
         value: Expr,
     },
-    /// A new value for what stands in front of the `=`.
-    Assign {
-        target: Expr,
-        pos: Pos,
-        value: Expr,
-    },
+    /// A value for what stands in front of the `=`. A bare name that the
+    /// function does not know yet is new by it, like `total = 0`.
+    Assign { target: Expr, pos: Pos, value: Expr },
+    /// A value in the middle of a block. Nothing takes it.
     Expr(Expr),
-    /// An `if` with no `;` behind it and more code after it.
-    Branch(Expr),
+    /// The last value of a block with a `;` behind it, which stands at
+    /// `pos`: the block does not give that value.
+    Drop { value: Expr, pos: Pos },
 }
 
 pub struct Expr {
@@ -117,7 +120,7 @@ pub enum ExprKind {
         name: String,
         args: Vec<Expr>,
     },
-    /// A struct value, like `Point { x: 3, y: 4 }`.
+    /// A struct value, like `Point { x: 3 y: 4 }`.
     Literal {
         name: String,
         fields: Vec<FieldInit>,

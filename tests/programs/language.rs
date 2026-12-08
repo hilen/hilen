@@ -1,60 +1,55 @@
 use super::{POINT, error, point_error, run};
 
 #[test]
-fn a_let_outside_a_function_is_a_constant() {
-    let source = r"let HALF = 0.5;
-let QUARTER: R = HALF / 2;
-let START = Point { x: 1, y: HALF };
+fn a_name_outside_a_function_is_a_constant() {
+    let source = r"HALF = 0.5
+QUARTER: R = HALF / 2
+START = Point { x: 1 y: HALF }
 
-impl Point {
-    shifted { Point { x: x + HALF, y: y + QUARTER } }
+Point {
+    shifted { Point { x: x + HALF y: y + QUARTER } }
 }
 
 main {
-    print(QUARTER);
-    print(START);
-    print(START.shifted);
-    print(2 * PI);
-    let half = 3;
-    print(half);
+    print(QUARTER)
+    print(START)
+    print(START.shifted)
+    print(2 * PI)
+    half = 3
+    print(half)
 }
 ";
     assert_eq!(
         run(&format!("{POINT}{source}")),
-        "0.25\nPoint { x: 1, y: 0.5 }\nPoint { x: 1.5, y: 0.75 }\n6.283185307179586\n3\n"
+        "0.25\nPoint { x: 1 y: 0.5 }\nPoint { x: 1.5 y: 0.75 }\n6.283185307179586\n3\n"
     );
 }
 
 #[test]
 fn a_wrong_constant_is_refused() {
+    assert_eq!(error("A: R 1\n"), "main.math:1:6: expected `=`, found `1`");
     assert_eq!(
-        error("var A = 1;\n"),
-        "main.math:1:1: a `var` cannot stand outside a function, a value there is a `let`"
-    );
-    assert_eq!(
-        error("let A = 1;\nlet A = 2;\n"),
-        "main.math:2:5: constant `A` is defined twice"
+        error("A = 1\nA = 2\n"),
+        "main.math:2:1: constant `A` is defined twice"
     );
     // A constant sees only the ones above it.
+    assert_eq!(error("A = B\nB = 1\n"), "main.math:1:5: unknown name `B`");
     assert_eq!(
-        error("let A = B;\nlet B = 1;\n"),
-        "main.math:1:9: unknown name `B`"
+        point_error("A: Point = 1\n"),
+        "main.math:3:12: `A` is declared as a `Point`, but this is a number"
     );
     assert_eq!(
-        point_error("let A: Point = 1;\n"),
-        "main.math:3:16: `A` is declared as a `Point`, but this is a number"
+        error("A = print(1)\n"),
+        "main.math:1:5: this call gives no value, but a value is needed here"
+    );
+    // A constant never gets a new value.
+    assert_eq!(
+        error("A = 1\n\nmain {\n    A = 2\n}\n"),
+        "main.math:4:5: `A` is a constant and cannot change"
     );
     assert_eq!(
-        error("let A = print(1);\n"),
-        "main.math:1:9: this call gives no value, but a value is needed here"
-    );
-    assert_eq!(
-        error("let A = 1;\n\nmain {\n    A = 2;\n}\n"),
-        "main.math:4:7: only a `var` or a field of it can get a new value"
-    );
-    assert_eq!(
-        error("let A = if 1 < 2 { let a = 1; a } else { 2 };\n"),
-        "main.math:1:24: the value of a constant cannot declare a name"
+        error("A = if 1 < 2 { a = 1 a } else { 2 }\n"),
+        "main.math:1:16: the value of a constant cannot declare a name"
     );
 }
 
@@ -62,54 +57,54 @@ fn a_wrong_constant_is_refused() {
 /// it and one whose result is read from its body.
 #[test]
 fn a_constant_can_call_a_function() {
-    let source = r"let START = origin;
-let FAR = 2 * reach;
+    let source = r"START = origin
+FAR = 2 * reach
 
 reach { START.x + 10 }
 
-origin { Point { x: 1, y: 2 } }
+origin { Point { x: 1 y: 2 } }
 
 main {
-    print(START);
-    print(FAR);
+    print(START)
+    print(FAR)
 }
 ";
     assert_eq!(
         run(&format!("{POINT}{source}")),
-        "Point { x: 1, y: 2 }\n22\n"
+        "Point { x: 1 y: 2 }\n22\n"
     );
 }
 
 /// A struct with signs, and a number left of it.
-const VECTOR: &str = "V { x: R, y: R }
+const VECTOR: &str = "V { x: R y: R }
 
-impl V {
-    +(o: V) { V { x: x + o.x, y: y + o.y } }
-    *(k: R) { V { x: x * k, y: y * k } }
-    *(o: V) { x * o.x + y * o.y }
-    - { V { x: -x, y: -y } }
+V {
+    + V { V { x: x + a.x y: y + a.y } }
+    * R { V { x: x * a y: y * a } }
+    * V { x * a.x + y * a.y }
+    - { V { x: -x y: -y } }
 }
 
-impl R {
-    *(v: V) { v * self }
+R {
+    * V { a * self }
 }
 ";
 
 #[test]
 fn a_sign_calls_the_method_of_its_2_types() {
     let source = r"main {
-    let a = V { x: 1, y: 2 };
-    let b = V { x: 3, y: 4 };
-    print(a + b);
-    print(a * 2);
-    print(2 * a);
-    print(a * b);
-    print(-a + b * 2);
+    a = V { x: 1 y: 2 }
+    b = V { x: 3 y: 4 }
+    print(a + b)
+    print(a * 2)
+    print(2 * a)
+    print(a * b)
+    print(-a + b * 2)
 }
 ";
     assert_eq!(
         run(&format!("{VECTOR}{source}")),
-        "V { x: 4, y: 6 }\nV { x: 2, y: 4 }\nV { x: 2, y: 4 }\n11\nV { x: 5, y: 6 }\n"
+        "V { x: 4 y: 6 }\nV { x: 2 y: 4 }\nV { x: 2 y: 4 }\n11\nV { x: 5 y: 6 }\n"
     );
 }
 
@@ -118,81 +113,81 @@ fn a_wrong_sign_is_refused() {
     let refused = |rest: &str| error(&format!("{VECTOR}{rest}"));
     let main = |line: &str| {
         refused(&format!(
-            "main {{\n    let a = V {{ x: 1, y: 2 }};\n    {line}\n}}\n"
+            "main {{\n    a = V {{ x: 1 y: 2 }}\n    {line}\n}}\n"
         ))
     };
     assert_eq!(
-        main("print(a - a);"),
+        main("print(a - a)"),
         "main.math:15:13: `-` is not defined for a `V` and a `V`"
     );
     assert_eq!(
-        main("print(a + 1);"),
+        main("print(a + 1)"),
         "main.math:15:13: `+` is not defined for a `V` and a number"
     );
     assert_eq!(
-        main("print(1 + a);"),
+        main("print(1 + a)"),
         "main.math:15:13: `+` is not defined for a number and a `V`"
     );
     assert_eq!(
-        main("print(-print(1));"),
+        main("print(-print(1))"),
         "main.math:15:12: this call gives no value, but a number is needed here"
     );
     assert_eq!(
-        point_error("main {\n    print(-Point { x: 1, y: 2 });\n}\n"),
+        point_error("main {\n    print(-Point { x: 1 y: 2 })\n}\n"),
         "main.math:4:11: `-` is not defined for a `Point`"
     );
     assert_eq!(
-        refused("impl V {\n    +(o: V) {\n        o\n    }\n}\n"),
+        refused("V {\n    + V {\n        a\n    }\n}\n"),
         "main.math:14:5: `+` is defined twice for these types"
     );
     assert_eq!(
-        refused("impl V {\n    + {\n        self\n    }\n}\n"),
+        refused("V {\n    + {\n        self\n    }\n}\n"),
         "main.math:14:5: `+` stands between 2 values, so it takes the right one as its 1 parameter"
     );
     assert_eq!(
-        refused("impl R {\n    +(x: R) {\n        x\n    }\n}\n"),
+        refused("R {\n    + R {\n        a\n    }\n}\n"),
         "main.math:14:5: `+` of numbers is built in and cannot be defined"
     );
     assert_eq!(
-        error("+(a: R) {\n    a\n}\n"),
-        "main.math:1:1: `+` can only be defined in an `impl`"
+        error("+ R {\n    a\n}\n"),
+        "main.math:1:1: `+` can only be defined as a method of a struct"
     );
 }
 
 #[test]
 fn an_if_runs_1_of_its_blocks() {
-    let source = r"sign(x: R) {
-    if x < 0 { -1 } else if x == 0 { 0 } else { 1 }
+    let source = r"sign R {
+    if a < 0 { -1 } else if a == 0 { 0 } else { 1 }
 }
 
-factorial(n: R) {
-    if n <= 1 { 1 } else { n * factorial(n - 1) }
+factorial R {
+    if a <= 1 { 1 } else { a * factorial(a - 1) }
 }
 
 main {
-    print(sign(-5));
-    print(sign(0));
-    print(sign(7));
-    print(factorial(10));
-    var total = 0;
-    let zero = 0;
-    if total == zero { total = 5; }
-    if total != 5 { total = 100; } else { total = total + 1; }
-    print(total);
-    let p = if total >= 6 { Point { x: 1, y: 2 } } else { Point { x: 3, y: 4 } };
-    print(p);
+    print(sign(-5))
+    print(sign(0))
+    print(sign(7))
+    print(factorial(10))
+    total = 0
+    zero = 0
+    if total == zero { total = 5 }
+    if total != 5 { total = 100 } else { total = total + 1 }
+    print(total)
+    p = if total >= 6 { Point { x: 1 y: 2 } } else { Point { x: 3 y: 4 } }
+    print(p)
     if p.x > 0 {
-        let inner = 10;
-        print(inner);
+        inner = 10
+        print(inner)
     }
-    let inner = 20;
-    print(inner);
-    print(if 2 > 1 { 1 } else { 2 } + 10);
+    inner = 20
+    print(inner)
+    print(if 2 > 1 { 1 } else { 2 } + 10)
 }
 ";
     assert_eq!(
         run(&format!("{POINT}{source}")),
-        "-1\n0\n1\n3628800\n6\nPoint { x: 1, y: 2 }\n10\n20\n11\n"
+        "-1\n0\n1\n3628800\n6\nPoint { x: 1 y: 2 }\n10\n20\n11\n"
     );
 }
 
@@ -200,7 +195,7 @@ main {
 fn a_wrong_if_is_refused() {
     let main = |lines: &str| point_error(&format!("main {{\n{lines}}}\n"));
     assert_eq!(
-        main("    let x = 1;\n    if x { print(1); }\n"),
+        main("    x = 1\n    if x { print(1) }\n"),
         "main.math:5:10: expected a comparison like `<` or `==`, found `{`"
     );
     assert_eq!(
@@ -208,25 +203,86 @@ fn a_wrong_if_is_refused() {
         "main.math:4:16: an `if` with no `else` gives no value, end this line with `;` or add an `else`"
     );
     assert_eq!(
-        main("    let p = Point { x: 1, y: 2 };\n    print(if 1 < 2 { 1 } else { p });\n"),
+        main("    p = Point { x: 1 y: 2 }\n    print(if 1 < 2 { 1 } else { p })\n"),
         "main.math:5:33: this `else` gives a `Point`, but its `if` gives a number"
     );
     assert_eq!(
-        main("    let p = Point { x: 1, y: 2 };\n    if p < 1 { print(1); }\n"),
+        main("    p = Point { x: 1 y: 2 }\n    if p < 1 { print(1) }\n"),
         "main.math:5:8: a number is needed here, but this is a `Point`"
     );
     // A name of a block ends with the block.
     assert_eq!(
-        main("    if 1 < 2 { let a = 1; print(a); }\n    print(a);\n"),
+        main("    if 1 < 2 { a = 1 print(a) }\n    print(a)\n"),
         "main.math:5:11: unknown name `a`"
     );
+    // The value of an `if` with more code behind it is taken by nothing.
     assert_eq!(
-        main("    if 1 < 2 { 1 } else { 2 }\n    print(3);\n"),
-        "main.math:4:5: this `if` gives a value that nothing takes, end it with `;`"
+        run("main {\n    if 1 < 2 { 1 } else { 2 }\n    print(3)\n}\n"),
+        "3\n"
     );
     assert_eq!(
-        point_error("f -> R {\n    if 1 < 2 { print(1); }\n}\n"),
+        point_error("f -> R {\n    if 1 < 2 { print(1) }\n}\n"),
         "main.math:4:5: `f` must give a `R`, but this `if` gives no value"
+    );
+}
+
+/// No statement ends with a `;`, a line break ends it. A `;` stands only
+/// behind the last value of a block, which the block then does not give.
+#[test]
+fn a_semicolon_only_drops_the_last_value_of_a_block() {
+    let source = r"Counter { count: R }
+
+Counter {
+    next {
+        count = count + 1
+        count
+    }
+    bump {
+        next;
+    }
+}
+
+twice R = 2 * a
+
+main {
+    c = Counter { count: 0 }
+    c.bump()
+    c.next
+    d = c.count
+    -d
+    print(c.next + twice(d))
+    twice(1);
+}
+";
+    assert_eq!(run(source), "7\n");
+    let only =
+        "a `;` stands only behind the last value of a block, which the block then does not give";
+    assert_eq!(
+        error("main {\n    x = 1;\n    print(x)\n}\n"),
+        format!("main.math:2:10: {only}")
+    );
+    assert_eq!(
+        error("main {\n    x = 1\n    x = 2;\n}\n"),
+        format!("main.math:3:10: {only}")
+    );
+    assert_eq!(
+        error("main {\n    print(1);\n    print(2)\n}\n"),
+        format!("main.math:2:13: {only}")
+    );
+    assert_eq!(error("X = 1;\n"), format!("main.math:1:6: {only}"));
+    assert_eq!(
+        error("double R = 2 * a;\n"),
+        format!("main.math:1:17: {only}")
+    );
+    // A call that gives nothing has no value to drop.
+    assert_eq!(
+        error("main {\n    print(1);\n}\n"),
+        "main.math:2:13: this gives no value, so no `;` stands behind it"
+    );
+    // A sign at the start of a line goes on with nothing of the line above.
+    assert_eq!(
+        error("main {\n    x = 1\n    + 2\n}\n"),
+        "main.math:3:5: expected a number, a name or `(`, found `+`"
     );
 }
 

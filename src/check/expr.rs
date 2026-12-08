@@ -333,13 +333,12 @@ impl<'a> Scope<'a> {
         }
     }
 
-    /// The local of a place, when that local must stay as it is: its name
-    /// and how it came to be. A change of `self` is allowed and noted: it
+    /// The name of the local of a place, when that local is a parameter:
+    /// it must stay as it is. A change of `self` is allowed and noted: it
     /// makes the method a changing one.
-    pub(super) fn fixed(&mut self, place: &Place, pos: Pos) -> Option<(&'a str, Kind)> {
+    pub(super) fn fixed(&mut self, place: &Place, pos: Pos) -> Option<&'a str> {
         let local = &self.locals[place.local];
-        let (name, kind) = (local.name, local.kind);
-        match kind {
+        match local.kind {
             Kind::Variable => None,
             Kind::SelfValue => {
                 if self.changes.is_none() {
@@ -347,7 +346,7 @@ impl<'a> Scope<'a> {
                 }
                 None
             }
-            Kind::Constant | Kind::Parameter => Some((name, kind)),
+            Kind::Parameter => Some(local.name),
         }
     }
 

@@ -191,7 +191,7 @@ impl Generator<'_> {
         };
         for (at, ty) in function.locals.iter().enumerate() {
             let variables = frame.variables(size(&self.program.structs, *ty));
-            // A `let` or a `var` gets its value when the body reaches it.
+            // A name of the body gets its value when the body reaches it.
             if at < function.params {
                 let values: Vec<Value> = given.by_ref().take(variables.len()).collect();
                 frame.write(&variables, &values);
@@ -369,7 +369,7 @@ impl Generator<'_> {
     }
 
     /// Prints a value and ends the line. A struct prints in the form the
-    /// source has for it, like `Point { x: 3, y: 4 }`.
+    /// source has for it, like `Point { x: 3 y: 4 }`.
     fn print(&mut self, ty: Type, values: &[Value], frame: &mut Frame) -> Result<(), Error> {
         if ty == Type::Real {
             self.call(self.print_real, values, frame);
@@ -411,7 +411,7 @@ impl Generator<'_> {
                 text.push_str(open);
                 for (at, field) in item.fields.iter().enumerate() {
                     if at > 0 {
-                        text.push_str(", ");
+                        text.push(' ');
                     }
                     text.push_str(&field.name);
                     text.push_str(": ");

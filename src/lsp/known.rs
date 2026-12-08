@@ -14,7 +14,7 @@ use crate::{
 
 const PRINT_HEADER: &str = "print(value: R)";
 /// The words a piece of code can start with.
-const WORDS: [&str; 5] = ["impl", "let", "var", "if", "else"];
+const WORDS: [&str; 2] = ["if", "else"];
 const SELF: &str = "self";
 
 /// The text a thing is defined in.
@@ -114,7 +114,7 @@ impl<'a> Known<'a> {
             })
     }
 
-    /// A function outside every `impl` block.
+    /// A function that is no method.
     pub fn free(self, name: &str) -> Option<(Home, &'a Function)> {
         self.functions()
             .find(|(_, function)| function.owner.is_none() && function.name == name)
@@ -267,7 +267,7 @@ impl<'a> Known<'a> {
             offers.extend(self.members(owner, source));
         }
         for local in &around.locals {
-            // A `let` or a `var` counts from the end of its name on.
+            // A name the body declares counts from the end of its name on.
             if local.kind == LocalKind::Parameter || local.range.end < byte {
                 offers.push(offer(&local.name, &local.describe(), OfferKind::Local));
             }

@@ -11,7 +11,7 @@ use crate::{
 /// How a local came to be, which says if it may change.
 #[derive(Clone, Copy)]
 pub(super) enum Kind {
-    Constant,
+    /// A name the body gave its first value. It can get a new one.
     Variable,
     Parameter,
     /// The struct of a method.
@@ -27,8 +27,8 @@ pub(super) struct Local<'a> {
 pub(super) struct Scope<'a> {
     pub(super) tables: &'a Tables<'a>,
     pub(super) signature: &'a Signature<'a>,
-    /// Every local of the function: the parameters, then each `let` and
-    /// `var` the body has reached. In a method the first one is `self`.
+    /// Every local of the function: the parameters, then each name the
+    /// body has declared so far. In a method the first one is `self`.
     pub(super) locals: Vec<Local<'a>>,
     /// The locals a name can mean at this point, by their place in
     /// `locals`. The end of a block takes away what the block declared.
@@ -198,35 +198,16 @@ impl<'a> Scope<'a> {
     fn statement(&mut self, statement: &'a Statement) -> Result<Step, Error> {
         match statement {
             Statement::Declare {
-                mutable,
                 name,
                 pos,
                 ty,
                 value,
             } => {
-                if self.constant {
-                    return Err(Error::at(
-                        *pos,
-                        "the value of a constant cannot declare a name",
-                    ));
-                }
-                if !is_small_case(name) {
-                    return Err(Error::at(
-                        *pos,
-                        format!(
-                            "`{name}` is declared in a function, so it is written in small letters, like `{}`",
-                            small_case(name)
-                        ),
-                    ));
-                }
+                self.can_declare(name, *pos)?;
                 let found = self.value(value)?;
-                let mut local = found.ty;
-                if let Some(ty) = ty {
-                    let wanted = resolve(&self.tables.struct_names, ty)?;
-                    if wanted != found.ty && found.ty != Type::Unknown {
-                        return Err(self.declared_as(name, wanted, found.ty, value.pos));
-                    }
-                    local = wanted;
+                let wanted = resolve(&self.tables.struct_names, ty)?;
+                if wanted != found.ty && found.ty != Type::Unknown {
+                    return Err(self.declared_as(name, wanted, found.ty, value.pos));
                 }
                 if self.find(name).is_some() {
                     return Err(Error::at(
@@ -234,54 +215,100 @@ impl<'a> Scope<'a> {
                         format!("`{name}` is already defined in this function"),
                     ));
                 }
-                let kind = if *mutable {
-                    Kind::Variable
-                } else {
-                    Kind::Constant
-                };
-                let place = Place {
-                    local: self.declare(name, local, kind),
-                    reals: 0..self.size(local),
-                };
-                Ok(Step::Set {
-                    place,
-                    value: found,
-                })
+                Ok(self.first_value(name, wanted, found))
             }
             Statement::Assign { target, pos, value } => {
+                if let Source::Variable(name) = &target.kind
+                    && self.is_new(name, target.pos)?
+                {
+                    self.can_declare(name, target.pos)?;
+                    let found = self.value(value)?;
+                    return Ok(self.first_value(name, found.ty, found));
+                }
                 let old = self.expr(target)?;
                 let Some(place) = self.place(&old) else {
                     return Err(Error::at(
                         *pos,
-                        "only a `var` or a field of it can get a new value",
+                        "only a variable or a field of it can get a new value",
                     ));
                 };
-                if let Some((name, kind)) = self.fixed(&place, target.pos) {
-                    let problem = match kind {
-                        Kind::Constant => {
-                            format!("`{name}` is a constant, declare it with `var` to change it")
-                        }
-                        Kind::Parameter | Kind::Variable | Kind::SelfValue => {
-                            format!("`{name}` is a parameter and cannot change")
-                        }
-                    };
-                    return Err(Error::at(target.pos, problem));
+                if let Some(name) = self.fixed(&place, target.pos) {
+                    return Err(Error::at(
+                        target.pos,
+                        format!("`{name}` is a parameter and cannot change"),
+                    ));
                 }
                 let value = self.typed(value, old.ty)?;
                 Ok(Step::Set { place, value })
             }
             Statement::Expr(expr) => Ok(Step::Run(self.expr(expr)?)),
-            Statement::Branch(expr) => {
-                let value = self.expr(expr)?;
-                if !matches!(value.ty, Type::Unit | Type::Unknown) {
+            Statement::Drop { value, pos } => {
+                let value = self.expr(value)?;
+                if value.ty == Type::Unit {
                     return Err(Error::at(
-                        expr.pos,
-                        "this `if` gives a value that nothing takes, end it with `;`",
+                        *pos,
+                        "this gives no value, so no `;` stands behind it",
                     ));
                 }
                 Ok(Step::Run(value))
             }
         }
+    }
+
+    /// A bare name in front of a `=` is new by it: no local has the name,
+    /// and in a method no field of its struct. A constant cannot get a
+    /// new value.
+    fn is_new(&self, name: &str, pos: Pos) -> Result<bool, Error> {
+        if self.find(name).is_some() {
+            return Ok(false);
+        }
+        let tables = self.tables;
+        if let Some(Type::Struct(owner)) = self.signature.owner
+            && tables.structs[owner]
+                .fields
+                .iter()
+                .any(|field| field.name == name)
+        {
+            return Ok(false);
+        }
+        if let Some(&index) = tables.constant_names.get(name)
+            && self.sees(index)
+        {
+            return Err(Error::at(
+                pos,
+                format!("`{name}` is a constant and cannot change"),
+            ));
+        }
+        Ok(true)
+    }
+
+    /// Refuses a name that cannot be declared here.
+    fn can_declare(&self, name: &str, pos: Pos) -> Result<(), Error> {
+        if self.constant {
+            return Err(Error::at(
+                pos,
+                "the value of a constant cannot declare a name",
+            ));
+        }
+        if !is_small_case(name) {
+            return Err(Error::at(
+                pos,
+                format!(
+                    "`{name}` is declared in a function, so it is written in small letters, like `{}`",
+                    small_case(name)
+                ),
+            ));
+        }
+        Ok(())
+    }
+
+    /// A new local of type `ty` with its first value.
+    fn first_value(&mut self, name: &'a str, ty: Type, value: typed::Expr) -> Step {
+        let place = Place {
+            local: self.declare(name, ty, Kind::Variable),
+            reals: 0..self.size(ty),
+        };
+        Step::Set { place, value }
     }
 
     /// What the body gives: the value it ends with. With a `->` in the

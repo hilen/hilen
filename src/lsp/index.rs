@@ -25,7 +25,7 @@ pub enum Role {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Symbol {
-    /// A function outside every `impl` block by its name, `print` too.
+    /// A function that is no method by its name, `print` too.
     Function(String),
     /// A type where its name is written: a struct, or a built in one.
     Type(Ty),
@@ -37,13 +37,13 @@ pub enum Symbol {
         owner: String,
         name: String,
     },
-    /// A parameter, a `let` or a `var`, by the place of its function in
-    /// the list of functions.
+    /// A parameter or a name a body declares, by the place of its
+    /// function in the list of functions.
     Local {
         function: usize,
         name: String,
     },
-    /// A `let` outside every function.
+    /// A name outside every function with its value.
     Constant(String),
 }
 
@@ -99,7 +99,7 @@ pub struct Struct {
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum LocalKind {
     Parameter,
-    Constant,
+    /// A name the body gave its first value, like `total = 0`.
     Variable,
 }
 
@@ -112,14 +112,9 @@ pub struct Local {
 }
 
 impl Local {
-    /// The local as a line of code.
+    /// The local as a line of code: its name and its type.
     pub fn describe(&self) -> String {
-        let declared = declared(&self.name, self.ty.as_ref());
-        match self.kind {
-            LocalKind::Parameter => declared,
-            LocalKind::Constant => format!("let {declared}"),
-            LocalKind::Variable => format!("var {declared}"),
-        }
+        declared(&self.name, self.ty.as_ref())
     }
 }
 
@@ -131,7 +126,7 @@ pub struct Function {
     pub range: Range<usize>,
     /// The bytes from the name to the last piece before the body.
     pub header: Range<usize>,
-    /// The type of the `impl` block a method stands in.
+    /// The type a method belongs to.
     pub owner: Option<Ty>,
     /// What a call gives: the type behind a `->`, else the type of the
     /// value the body ends with, as far as the tokens tell it. None for a
@@ -139,7 +134,8 @@ pub struct Function {
     pub result: Option<Ty>,
     /// A `->` in the source says what the function gives.
     pub written: bool,
-    /// The parameters, then each `let` and `var` in the order of the source.
+    /// The parameters, then each name the body declares, in the order of
+    /// the source.
     pub locals: Vec<Local>,
 }
 
@@ -153,12 +149,12 @@ impl Function {
     }
 }
 
-/// A `let` outside every function.
+/// A name outside every function with its value.
 #[derive(Clone)]
 pub struct Constant {
     pub name: String,
     pub range: Range<usize>,
-    /// The bytes from `let` to the end of the value.
+    /// The bytes from the name to the end of the value.
     pub whole: Range<usize>,
     pub ty: Option<Ty>,
 }
@@ -207,7 +203,7 @@ impl Index {
         ty
     }
 
-    /// A function outside every `impl` block of this text.
+    /// A function of this text that is no method.
     pub fn free(&self, name: &str) -> Option<&Function> {
         self.functions
             .iter()

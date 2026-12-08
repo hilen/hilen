@@ -1,17 +1,13 @@
-// A `let` outside every function is a constant, and its name stands in
-// capitals. `PI` is one of the standard library.
-let TAU = 2 * PI;
+// A name outside every function that gets a value is a constant. It never
+// changes, and it stands in capitals. `PI` is one of the standard library.
+TAU = 2 * PI
 
-area(radius: R) {
-    PI * radius^2
-}
+area R = PI * a^2
 
-around(radius: R) {
-    TAU * radius
-}
+around R = TAU * a
 
 main {
-    print(area(1));             // 3.141592653589793
-    print(around(1));           // 6.283185307179586
-    print(area(2) / around(2)); // 1
+    print(area(1))             // 3.141592653589793
+    print(around(1))           // 6.283185307179586
+    print(area(2) / around(2)) // 1
 }
