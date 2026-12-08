@@ -11,17 +11,18 @@ use lsp_types::{
     CompletionResponse, DidChangeTextDocumentParams, DidCloseTextDocumentParams,
     DidOpenTextDocumentParams, GeneralClientCapabilities, GotoDefinitionParams,
     GotoDefinitionResponse, HoverContents, HoverParams, InitializeParams, InitializedParams,
-    Location, MarkupContent, MarkupKind, Position, PositionEncodingKind, PublishDiagnosticsParams,
-    Range, ReferenceContext, ReferenceParams, RenameParams, SemanticTokensParams,
-    SemanticTokensResult, TextDocumentContentChangeEvent, TextDocumentIdentifier, TextDocumentItem,
+    InlayHint, InlayHintLabel, InlayHintParams, Location, MarkupContent, MarkupKind, OneOf,
+    Position, PositionEncodingKind, PublishDiagnosticsParams, Range, ReferenceContext,
+    ReferenceParams, RenameParams, SemanticTokensParams, SemanticTokensResult,
+    TextDocumentContentChangeEvent, TextDocumentIdentifier, TextDocumentItem,
     TextDocumentPositionParams, Uri, VersionedTextDocumentIdentifier,
     notification::{
         DidChangeTextDocument, DidCloseTextDocument, DidOpenTextDocument, Exit, Initialized,
         Notification as NotificationKind, PublishDiagnostics,
     },
     request::{
-        CodeLensRequest, Completion, GotoDefinition, HoverRequest, Initialize, References, Rename,
-        Request as RequestKind, SemanticTokensFullRequest, Shutdown,
+        CodeLensRequest, Completion, GotoDefinition, HoverRequest, Initialize, InlayHintRequest,
+        References, Rename, Request as RequestKind, SemanticTokensFullRequest, Shutdown,
     },
 };
 use serde_json::from_value;
@@ -30,7 +31,7 @@ use url::Url;
 
 /// `heigth` in the body is the mistake. The comment has chars of 2 bytes,
 /// so a place after it tells bytes from chars.
-const SOURCE: &str = "// да\nfn area(width: R, height: R) -> R {\n    width * heigth\n}\n\nfn main() {\n    print(area(3, 4));\n}\n";
+const SOURCE: &str = "// да\narea(width: R, height: R) {\n    width * heigth\n}\n\nmain {\n    print(area(3, 4));\n}\n";
 
 /// The side of an editor: it starts `math lsp` and talks to it.
 struct Editor {
@@ -78,6 +79,10 @@ impl Editor {
         assert_eq!(
             result.capabilities.position_encoding,
             Some(PositionEncodingKind::UTF8)
+        );
+        assert_eq!(
+            result.capabilities.inlay_hint_provider,
+            Some(OneOf::Left(true))
         );
         editor.tell::<Initialized>(InitializedParams {});
         editor
@@ -160,7 +165,7 @@ fn an_editor_gets_problems_names_and_colors() {
     let [problem] = problems.diagnostics.as_slice() else {
         panic!("1 problem was due: {:?}", problems.diagnostics);
     };
-    assert_eq!(problem.message, "unknown variable `heigth`");
+    assert_eq!(problem.message, "unknown name `heigth`");
     let mistake = Range::new(Position::new(2, 12), Position::new(2, 18));
     assert_eq!(problem.range, mistake);
 
@@ -193,7 +198,7 @@ fn an_editor_gets_problems_names_and_colors() {
         hover.contents,
         HoverContents::Markup(MarkupContent {
             kind: MarkupKind::Markdown,
-            value: "```math\nfn area(width: R, height: R) -> R\n```".to_string(),
+            value: "```math\narea(width: R, height: R) -> R\n```".to_string(),
         })
     );
 
@@ -202,7 +207,7 @@ fn an_editor_gets_problems_names_and_colors() {
         work_done_progress_params: Default::default(),
         partial_result_params: Default::default(),
     });
-    let name = Range::new(Position::new(1, 3), Position::new(1, 7));
+    let name = Range::new(Position::new(1, 0), Position::new(1, 4));
     assert_eq!(
         defined,
         Some(GotoDefinitionResponse::Scalar(Location::new(
@@ -222,7 +227,7 @@ fn an_editor_gets_problems_names_and_colors() {
         })
         .unwrap();
     let places: Vec<_> = uses.iter().map(|location| location.range.start).collect();
-    assert_eq!(places, [Position::new(1, 3), Position::new(6, 10)]);
+    assert_eq!(places, [Position::new(1, 0), Position::new(6, 10)]);
 
     let edit = editor.ask::<Rename>(rename(&call, "surface")).unwrap();
     let edits = &edit.changes.unwrap()[&uri];
@@ -248,8 +253,8 @@ fn an_editor_gets_problems_names_and_colors() {
     assert_eq!(
         labels,
         [
-            "print", "fn", "struct", "impl", "let", "var", "if", "else", "R", "PI", "sin", "cos",
-            "exp", "log", "atan2", "sqrt", "floor", "C", "I", "area", "main"
+            "print", "impl", "let", "var", "if", "else", "R", "PI", "sin", "cos", "exp", "log",
+            "atan2", "sqrt", "floor", "C", "I", "area", "main"
         ]
     );
 
@@ -276,8 +281,8 @@ fn an_editor_gets_problems_names_and_colors() {
             )
         })
         .collect();
-    // The comment of 7 bytes, then `fn` and `area` on the next line.
-    assert_eq!(first, [(0, 0, 7, 5), (1, 0, 2, 0), (0, 3, 4, 3)]);
+    // The comment of 7 bytes, then `area` and `width` on the next line.
+    assert_eq!(first, [(0, 0, 7, 5), (1, 0, 4, 3), (0, 5, 5, 4)]);
 
     editor.tell::<DidCloseTextDocument>(DidCloseTextDocumentParams {
         text_document: file,
@@ -312,10 +317,10 @@ fn main_has_a_lens_that_runs_the_file() {
     editor.problems();
 
     let [lens] = lenses(&mut editor, &file).try_into().unwrap();
-    // The name of `main` on the line of its `fn`.
+    // The name of `main`, the first word of its line.
     assert_eq!(
         lens.range,
-        Range::new(Position::new(5, 3), Position::new(5, 7))
+        Range::new(Position::new(5, 0), Position::new(5, 4))
     );
     let command = lens.command.unwrap();
     assert_eq!(command.command, "math.run");
@@ -338,7 +343,7 @@ fn main_has_a_lens_that_runs_the_file() {
 }
 
 /// A struct with a method, and a `let` that holds one.
-const POINT: &str = "struct Point { x: R, y: R }\n\nimpl Point {\n    fn sum() -> R { x + y }\n}\n\nfn main() {\n    let p = Point { x: 1, y: 2 };\n    print(p.sum() + p.x);\n}\n";
+const POINT: &str = "Point { x: R, y: R }\n\nimpl Point {\n    sum { x + y }\n}\n\nmain {\n    let p = Point { x: 1, y: 2 };\n    print(p.sum + p.x);\n}\n";
 
 fn hover(editor: &mut Editor, place: &TextDocumentPositionParams) -> String {
     let hover = editor
@@ -366,7 +371,7 @@ fn an_editor_gets_what_stands_behind_a_dot() {
         TextDocumentPositionParams::new(file.clone(), Position::new(line, character))
     };
 
-    // Right behind the dot of `p.sum()`.
+    // Right behind the dot of `p.sum`.
     let offered = editor
         .ask::<Completion>(CompletionParams {
             text_document_position: at(8, 12),
@@ -393,16 +398,18 @@ fn an_editor_gets_what_stands_behind_a_dot() {
 
     // A built in type has no source, its hover says what it is in words.
     assert_eq!(
-        hover(&mut editor, &at(0, 18)),
+        hover(&mut editor, &at(0, 11)),
         "```math\nR\n```\n\nA built in real number, a 64 bit float."
     );
     // The `x` of `p.x`, the `p` in front of it and the `Point` of its value.
-    assert_eq!(hover(&mut editor, &at(8, 22)), "```math\nx: R\n```");
-    assert_eq!(hover(&mut editor, &at(8, 20)), "```math\nlet p: Point\n```");
+    assert_eq!(hover(&mut editor, &at(8, 20)), "```math\nx: R\n```");
+    assert_eq!(hover(&mut editor, &at(8, 18)), "```math\nlet p: Point\n```");
     assert_eq!(
         hover(&mut editor, &at(7, 12)),
-        "```math\nstruct Point { x: R, y: R }\n```"
+        "```math\nPoint { x: R, y: R }\n```"
     );
+    // `sum` has no `()` and no `->`. Its hover says what it gives.
+    assert_eq!(hover(&mut editor, &at(8, 13)), "```math\nsum -> R\n```");
 
     // The call of `sum` leads to the method in the `impl` block.
     let defined = editor.ask::<GotoDefinition>(GotoDefinitionParams {
@@ -410,7 +417,7 @@ fn an_editor_gets_what_stands_behind_a_dot() {
         work_done_progress_params: Default::default(),
         partial_result_params: Default::default(),
     });
-    let name = Range::new(Position::new(3, 7), Position::new(3, 10));
+    let name = Range::new(Position::new(3, 4), Position::new(3, 7));
     assert_eq!(
         defined,
         Some(GotoDefinitionResponse::Scalar(Location::new(
@@ -421,7 +428,7 @@ fn an_editor_gets_what_stands_behind_a_dot() {
 
     // The field where it is defined, bare in the method, in the struct
     // value and behind the dot.
-    let edit = editor.ask::<Rename>(rename(&at(8, 22), "left")).unwrap();
+    let edit = editor.ask::<Rename>(rename(&at(8, 20), "left")).unwrap();
     let starts: Vec<_> = edit.changes.unwrap()[&uri]
         .iter()
         .map(|edit| edit.range.start)
@@ -429,10 +436,10 @@ fn an_editor_gets_what_stands_behind_a_dot() {
     assert_eq!(
         starts,
         [
-            Position::new(0, 15),
-            Position::new(3, 20),
+            Position::new(0, 8),
+            Position::new(3, 10),
             Position::new(7, 20),
-            Position::new(8, 22)
+            Position::new(8, 20)
         ]
     );
 
@@ -446,20 +453,19 @@ fn an_editor_gets_what_stands_behind_a_dot() {
     let SemanticTokensResult::Tokens(tokens) = tokens else {
         panic!("the whole list of tokens was due");
     };
-    // `struct` is a keyword, `Point` a type and `x` a field, which is the
-    // last kind of the legend.
+    // `Point` is a type, `x` a field and `R` a type again.
     let first: Vec<_> = tokens
         .data
         .iter()
         .take(3)
         .map(|token| (token.delta_start, token.length, token.token_type))
         .collect();
-    assert_eq!(first, [(0, 6, 0), (7, 5, 2), (8, 1, 7)]);
+    assert_eq!(first, [(0, 5, 2), (8, 1, 7), (3, 1, 2)]);
     // The `p` of the `let` is a variable.
     assert!(tokens.data.iter().any(|token| token.token_type == 6));
 
-    // A field the struct does not have is a problem at its name.
-    let mistake = Range::new(Position::new(8, 22), Position::new(8, 23));
+    // A name the struct does not have is a problem at that name.
+    let mistake = Range::new(Position::new(8, 20), Position::new(8, 21));
     editor.tell::<DidChangeTextDocument>(DidChangeTextDocumentParams {
         text_document: VersionedTextDocumentIdentifier::new(uri, 2),
         content_changes: vec![TextDocumentContentChangeEvent {
@@ -472,13 +478,88 @@ fn an_editor_gets_what_stands_behind_a_dot() {
     let [problem] = problems.diagnostics.as_slice() else {
         panic!("1 problem was due: {:?}", problems.diagnostics);
     };
-    assert_eq!(problem.message, "`Point` has no field `z`");
+    assert_eq!(problem.message, "`Point` has no field and no method `z`");
     assert_eq!(problem.range, mistake);
     editor.end();
 }
 
 /// A program that uses the standard library and an `if`.
-const CIRCLE: &str = "fn area(r: R) -> R {\n    if r < 0 { 0 } else { PI * r^2 }\n}\n\nfn main() {\n    let z = 3 + 4i;\n    print(area(z.abs()));\n}\n";
+const CIRCLE: &str = "area(r: R) {\n    if r < 0 { 0 } else { PI * r^2 }\n}\n\nmain {\n    let z = 3 + 4i;\n    print(area(z.abs));\n}\n";
+
+/// The hints of a whole file, each as its place and its text.
+fn hints(editor: &mut Editor, file: &TextDocumentIdentifier) -> Vec<(Position, String)> {
+    let found: Vec<InlayHint> = editor
+        .ask::<InlayHintRequest>(InlayHintParams {
+            text_document: file.clone(),
+            range: Range::new(Position::new(0, 0), Position::new(999, 0)),
+            work_done_progress_params: Default::default(),
+        })
+        .unwrap();
+    found
+        .into_iter()
+        .map(|hint| {
+            assert_eq!(hint.padding_left, Some(true));
+            let InlayHintLabel::String(text) = hint.label else {
+                panic!("a hint in 1 piece was due");
+            };
+            (hint.position, text)
+        })
+        .collect()
+}
+
+/// A function that leaves what it gives to its body gets a hint behind
+/// its head. One with a `->` and one that gives nothing get none.
+#[test]
+fn a_function_with_no_written_result_gets_a_hint() {
+    let mut editor = Editor::start();
+    let uri = Uri::from_str("file:///project/main.math").unwrap();
+    let file = TextDocumentIdentifier::new(uri.clone());
+    let source = "Point { x: R, y: R }\n\nimpl Point {\n    sum { x + y }\n    same -> Point { self }\n}\n\norigin {\n    Point { x: 0, y: 0 }\n}\n\nmain {\n    print(origin.sum);\n}\n";
+    editor.tell::<DidOpenTextDocument>(DidOpenTextDocumentParams {
+        text_document: TextDocumentItem::new(
+            uri.clone(),
+            "math".to_string(),
+            1,
+            source.to_string(),
+        ),
+    });
+    assert!(editor.problems().diagnostics.is_empty());
+    assert_eq!(
+        hints(&mut editor, &file),
+        [
+            (Position::new(3, 7), "-> R".to_string()),
+            (Position::new(7, 6), "-> Point".to_string())
+        ]
+    );
+
+    // With a `;` behind its last value `sum` gives nothing, and its call
+    // needs `()` then. The hint is gone and the compiler names the call.
+    editor.tell::<DidChangeTextDocument>(DidChangeTextDocumentParams {
+        text_document: VersionedTextDocumentIdentifier::new(uri, 2),
+        content_changes: vec![TextDocumentContentChangeEvent {
+            range: Some(Range::new(Position::new(3, 15), Position::new(3, 15))),
+            range_length: None,
+            text: ";".to_string(),
+        }],
+    });
+    let problems = editor.problems();
+    let [problem] = problems.diagnostics.as_slice() else {
+        panic!("1 problem was due: {:?}", problems.diagnostics);
+    };
+    assert_eq!(
+        problem.message,
+        "`sum` gives no value, so it is called with `()`"
+    );
+    assert_eq!(
+        problem.range,
+        Range::new(Position::new(12, 17), Position::new(12, 20))
+    );
+    assert_eq!(
+        hints(&mut editor, &file),
+        [(Position::new(7, 6), "-> Point".to_string())]
+    );
+    editor.end();
+}
 
 /// The file a place is in and the text its range covers there.
 fn target(editor: &mut Editor, place: &TextDocumentPositionParams) -> (Uri, String) {

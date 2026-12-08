@@ -7,37 +7,31 @@ fn a_name_of_the_standard_library_cannot_be_defined() {
         error("let PI = 3;\n"),
         format!("main.math:1:5: `PI` {taken}")
     );
+    assert_eq!(error("C {}\n"), format!("main.math:1:1: `C` {taken}"));
     assert_eq!(
-        error("struct C {}\n"),
-        format!("main.math:1:8: `C` {taken}")
+        error("sin(x: R) {\n    x\n}\n"),
+        format!("main.math:1:1: `sin` {taken}")
     );
     assert_eq!(
-        error("fn sin(x: R) -> R {\n    x\n}\n"),
-        format!("main.math:1:4: `sin` {taken}")
+        error("impl C {\n    abs {\n        1\n    }\n}\n"),
+        format!("main.math:2:5: the method `abs` of `C` {taken}")
     );
     assert_eq!(
-        error("impl C {\n    fn abs() -> R {\n        1\n    }\n}\n"),
-        format!("main.math:2:8: the method `abs` of `C` {taken}")
-    );
-    assert_eq!(
-        error("impl C {\n    fn +(z: C) -> C {\n        z\n    }\n}\n"),
-        format!("main.math:2:8: `+` for these types {taken}")
+        error("impl C {\n    +(z: C) {\n        z\n    }\n}\n"),
+        format!("main.math:2:5: `+` for these types {taken}")
     );
     // Only the standard library names a function of the C library.
-    assert_eq!(
-        error("fn tan(x: R) -> R;\n"),
-        "main.math:1:4: `tan` needs a body"
-    );
+    assert_eq!(error("tan(x: R);\n"), "main.math:1:1: `tan` needs a body");
 }
 
 /// 6 digits behind the point, so the last digits of a C library that
 /// rounds another way do not show.
-const ROUND: &str = "fn round(x: R) -> R { floor(x * 1000000 + 0.5) / 1000000 }
+const ROUND: &str = "round(x: R) { floor(x * 1000000 + 0.5) / 1000000 }
 ";
 
 #[test]
 fn the_functions_of_the_c_library_are_there() {
-    let source = r"fn main() {
+    let source = r"main {
     print(sqrt(16));
     print(floor(2.7));
     print(floor(-2.5));
@@ -57,15 +51,15 @@ fn the_functions_of_the_c_library_are_there() {
 
 #[test]
 fn complex_numbers_add_multiply_and_divide() {
-    let source = r"fn main() {
+    let source = r"main {
     let z = 3 + 4i;
     print(z);
     print(4i);
     print(1.5e1i);
     print(I);
-    print(z.abs());
-    print(z.conj());
-    print(z * z.conj());
+    print(z.abs);
+    print(z.conj);
+    print(z * z.conj);
     print(I * I);
     print((1 + 2i) / (3 - 4i));
     print(2 * z - 1);
@@ -100,7 +94,7 @@ C { r: 12, i: 16 }
 /// imaginary part of 1.2246467991473532e-16.
 #[test]
 fn a_whole_power_of_a_complex_number_is_exact() {
-    let source = r"fn main() {
+    let source = r"main {
     let z = 3 + 4i;
     print(I^2);
     let n = 2;
@@ -131,19 +125,19 @@ C { r: 8, i: 0 }
 
 #[test]
 fn a_power_that_is_not_whole_goes_through_the_logarithm() {
-    let source = r"fn show(z: C) {
+    let source = r"show(z: C) {
     print(round(z.r));
     print(round(z.i));
 }
 
-fn main() {
+main {
     show(I^0.5);
     show(2.718281828459045^(I * PI));
     show((-4 + 0i)^0.5);
     show(I^I);
-    show((1 + 1i).exp());
-    show((1 + 1i).log());
-    print(round((1 + 1i).arg() * 4 / PI));
+    show((1 + 1i).exp);
+    show((1 + 1i).log);
+    print(round((1 + 1i).arg * 4 / PI));
     print((0 * I)^0.5);
     print(I^(1 / 0));
 }

@@ -7,16 +7,16 @@ let QUARTER: R = HALF / 2;
 let START = Point { x: 1, y: HALF };
 
 impl Point {
-    fn shifted() -> Point { Point { x: x + HALF, y: y + QUARTER } }
+    shifted { Point { x: x + HALF, y: y + QUARTER } }
 }
 
-fn main() {
+main {
     print(QUARTER);
     print(START);
-    print(START.shifted());
+    print(START.shifted);
     print(2 * PI);
-    let HALF = 3;
-    print(HALF);
+    let half = 3;
+    print(half);
 }
 ";
     assert_eq!(
@@ -38,7 +38,7 @@ fn a_wrong_constant_is_refused() {
     // A constant sees only the ones above it.
     assert_eq!(
         error("let A = B;\nlet B = 1;\n"),
-        "main.math:1:9: unknown variable `B`"
+        "main.math:1:9: unknown name `B`"
     );
     assert_eq!(
         point_error("let A: Point = 1;\n"),
@@ -49,7 +49,7 @@ fn a_wrong_constant_is_refused() {
         "main.math:1:9: this call gives no value, but a value is needed here"
     );
     assert_eq!(
-        error("let A = 1;\n\nfn main() {\n    A = 2;\n}\n"),
+        error("let A = 1;\n\nmain {\n    A = 2;\n}\n"),
         "main.math:4:7: only a `var` or a field of it can get a new value"
     );
     assert_eq!(
@@ -58,24 +58,46 @@ fn a_wrong_constant_is_refused() {
     );
 }
 
+/// The value of a constant can call a function, also one that stands below
+/// it and one whose result is read from its body.
+#[test]
+fn a_constant_can_call_a_function() {
+    let source = r"let START = origin;
+let FAR = 2 * reach;
+
+reach { START.x + 10 }
+
+origin { Point { x: 1, y: 2 } }
+
+main {
+    print(START);
+    print(FAR);
+}
+";
+    assert_eq!(
+        run(&format!("{POINT}{source}")),
+        "Point { x: 1, y: 2 }\n22\n"
+    );
+}
+
 /// A struct with signs, and a number left of it.
-const VECTOR: &str = "struct V { x: R, y: R }
+const VECTOR: &str = "V { x: R, y: R }
 
 impl V {
-    fn +(o: V) -> V { V { x: x + o.x, y: y + o.y } }
-    fn *(k: R) -> V { V { x: x * k, y: y * k } }
-    fn *(o: V) -> R { x * o.x + y * o.y }
-    fn -() -> V { V { x: -x, y: -y } }
+    +(o: V) { V { x: x + o.x, y: y + o.y } }
+    *(k: R) { V { x: x * k, y: y * k } }
+    *(o: V) { x * o.x + y * o.y }
+    - { V { x: -x, y: -y } }
 }
 
 impl R {
-    fn *(v: V) -> V { v * self }
+    *(v: V) { v * self }
 }
 ";
 
 #[test]
 fn a_sign_calls_the_method_of_its_2_types() {
-    let source = r"fn main() {
+    let source = r"main {
     let a = V { x: 1, y: 2 };
     let b = V { x: 3, y: 4 };
     print(a + b);
@@ -96,7 +118,7 @@ fn a_wrong_sign_is_refused() {
     let refused = |rest: &str| error(&format!("{VECTOR}{rest}"));
     let main = |line: &str| {
         refused(&format!(
-            "fn main() {{\n    let a = V {{ x: 1, y: 2 }};\n    {line}\n}}\n"
+            "main {{\n    let a = V {{ x: 1, y: 2 }};\n    {line}\n}}\n"
         ))
     };
     assert_eq!(
@@ -116,38 +138,38 @@ fn a_wrong_sign_is_refused() {
         "main.math:15:12: this call gives no value, but a number is needed here"
     );
     assert_eq!(
-        point_error("fn main() {\n    print(-Point { x: 1, y: 2 });\n}\n"),
+        point_error("main {\n    print(-Point { x: 1, y: 2 });\n}\n"),
         "main.math:4:11: `-` is not defined for a `Point`"
     );
     assert_eq!(
-        refused("impl V {\n    fn +(o: V) -> V {\n        o\n    }\n}\n"),
-        "main.math:14:8: `+` is defined twice for these types"
+        refused("impl V {\n    +(o: V) {\n        o\n    }\n}\n"),
+        "main.math:14:5: `+` is defined twice for these types"
     );
     assert_eq!(
-        refused("impl V {\n    fn +() -> V {\n        self\n    }\n}\n"),
-        "main.math:14:8: `+` stands between 2 values, so it takes the right one as its 1 parameter"
+        refused("impl V {\n    + {\n        self\n    }\n}\n"),
+        "main.math:14:5: `+` stands between 2 values, so it takes the right one as its 1 parameter"
     );
     assert_eq!(
-        refused("impl R {\n    fn +(x: R) -> R {\n        x\n    }\n}\n"),
-        "main.math:14:8: `+` of numbers is built in and cannot be defined"
+        refused("impl R {\n    +(x: R) {\n        x\n    }\n}\n"),
+        "main.math:14:5: `+` of numbers is built in and cannot be defined"
     );
     assert_eq!(
-        error("fn +(a: R) -> R {\n    a\n}\n"),
-        "main.math:1:4: `+` can only be defined in an `impl`"
+        error("+(a: R) {\n    a\n}\n"),
+        "main.math:1:1: `+` can only be defined in an `impl`"
     );
 }
 
 #[test]
 fn an_if_runs_1_of_its_blocks() {
-    let source = r"fn sign(x: R) -> R {
+    let source = r"sign(x: R) {
     if x < 0 { -1 } else if x == 0 { 0 } else { 1 }
 }
 
-fn factorial(n: R) -> R {
+factorial(n: R) {
     if n <= 1 { 1 } else { n * factorial(n - 1) }
 }
 
-fn main() {
+main {
     print(sign(-5));
     print(sign(0));
     print(sign(7));
@@ -176,13 +198,13 @@ fn main() {
 
 #[test]
 fn a_wrong_if_is_refused() {
-    let main = |lines: &str| point_error(&format!("fn main() {{\n{lines}}}\n"));
+    let main = |lines: &str| point_error(&format!("main {{\n{lines}}}\n"));
     assert_eq!(
         main("    let x = 1;\n    if x { print(1); }\n"),
         "main.math:5:10: expected a comparison like `<` or `==`, found `{`"
     );
     assert_eq!(
-        point_error("fn f() -> R {\n    if 1 < 2 { 1 }\n}\n"),
+        point_error("f -> R {\n    if 1 < 2 { 1 }\n}\n"),
         "main.math:4:16: an `if` with no `else` gives no value, end this line with `;` or add an `else`"
     );
     assert_eq!(
@@ -196,14 +218,14 @@ fn a_wrong_if_is_refused() {
     // A name of a block ends with the block.
     assert_eq!(
         main("    if 1 < 2 { let a = 1; print(a); }\n    print(a);\n"),
-        "main.math:5:11: unknown variable `a`"
+        "main.math:5:11: unknown name `a`"
     );
     assert_eq!(
         main("    if 1 < 2 { 1 } else { 2 }\n    print(3);\n"),
         "main.math:4:5: this `if` gives a value that nothing takes, end it with `;`"
     );
     assert_eq!(
-        point_error("fn f() -> R {\n    if 1 < 2 { print(1); }\n}\n"),
+        point_error("f -> R {\n    if 1 < 2 { print(1); }\n}\n"),
         "main.math:4:5: `f` must give a `R`, but this `if` gives no value"
     );
 }

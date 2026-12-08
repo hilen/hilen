@@ -7,8 +7,6 @@ use crate::error::{Error, Origin, Pos};
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum TokenKind {
-    Fn,
-    Struct,
     Impl,
     Let,
     Var,
@@ -50,8 +48,6 @@ impl Display for TokenKind {
             Self::Number(number) => return write!(f, "`{number}`"),
             Self::Imaginary(number) => return write!(f, "`{number}i`"),
             Self::End => return f.write_str("the end of the file"),
-            Self::Fn => "fn",
-            Self::Struct => "struct",
             Self::Impl => "impl",
             Self::Let => "let",
             Self::Var => "var",
@@ -166,8 +162,6 @@ pub fn scan(source: &str, origin: Origin) -> Scan {
 /// The word of the language a text is, if it is one.
 fn keyword(text: &str) -> Option<TokenKind> {
     Some(match text {
-        "fn" => TokenKind::Fn,
-        "struct" => TokenKind::Struct,
         "impl" => TokenKind::Impl,
         "let" => TokenKind::Let,
         "var" => TokenKind::Var,

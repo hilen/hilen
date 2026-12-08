@@ -12,9 +12,9 @@ use crate::{
     check::PRINT,
 };
 
-const PRINT_HEADER: &str = "fn print(value: R)";
+const PRINT_HEADER: &str = "print(value: R)";
 /// The words a piece of code can start with.
-const WORDS: [&str; 7] = ["fn", "struct", "impl", "let", "var", "if", "else"];
+const WORDS: [&str; 5] = ["impl", "let", "var", "if", "else"];
 const SELF: &str = "self";
 
 /// The text a thing is defined in.
@@ -160,6 +160,17 @@ impl<'a> Known<'a> {
         Some((home, range.clone()))
     }
 
+    /// The head of a function as a line of code. What the function gives
+    /// stands behind a `->`, also when the source leaves that to the body.
+    /// `source` is the text of the index.
+    fn header(self, home: Home, function: &Function, source: &'a str) -> String {
+        let written = &self.text(home, source)[function.header.clone()];
+        match &function.result {
+            Some(ty) if !function.written => format!("{written} -> {}", ty.name()),
+            _ => written.to_string(),
+        }
+    }
+
     /// What a symbol is, as a line of code. `source` is the text of the
     /// index.
     pub fn describe(self, symbol: &Symbol, source: &'a str) -> Option<String> {
@@ -169,10 +180,10 @@ impl<'a> Known<'a> {
             Symbol::Function(name) if name == PRINT => Some(PRINT_HEADER.to_string()),
             Symbol::Function(name) => self
                 .free(name)
-                .map(|(home, function)| cut(home, &function.header)),
+                .map(|(home, function)| self.header(home, function, source)),
             Symbol::Method { owner, name } => self
                 .method(owner, name)
-                .map(|(home, function)| cut(home, &function.header)),
+                .map(|(home, function)| self.header(home, function, source)),
             Symbol::Type(Ty::Struct(name)) => self
                 .structure(name)
                 .map(|(home, item)| cut(home, &item.whole)),
@@ -226,10 +237,10 @@ impl<'a> Known<'a> {
             }
             for function in &index.functions {
                 if function.owner.is_none() {
-                    let header = &text[function.header.clone()];
+                    let header = self.header(home, function, source);
                     push_new(
                         &mut offers,
-                        offer(&function.name, header, OfferKind::Function),
+                        offer(&function.name, &header, OfferKind::Function),
                     );
                 }
             }
@@ -280,8 +291,8 @@ impl<'a> Known<'a> {
         for (home, function) in self.functions() {
             let of_owner = matches!(&function.owner, Some(Ty::Struct(found)) if found == owner);
             if of_owner && BinaryOp::of_sign(&function.name).is_none() {
-                let header = &self.text(home, source)[function.header.clone()];
-                offers.push(offer(&function.name, header, OfferKind::Method));
+                let header = self.header(home, function, source);
+                offers.push(offer(&function.name, &header, OfferKind::Method));
             }
         }
         offers

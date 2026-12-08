@@ -4,6 +4,7 @@ use super::{Signature, Tables, resolve};
 use crate::{
     ast::{self, BinaryOp, Block, ExprKind as Source, Statement},
     error::{Error, Pos},
+    names::{is_small_case, small_case},
     typed::{self, Function, Place, Statement as Step, Type},
 };
 
@@ -34,26 +35,41 @@ pub(super) struct Scope<'a> {
     pub(super) visible: Vec<usize>,
     /// Where the body first changes the struct of its method.
     pub(super) changes: Option<Pos>,
+    /// The functions this code calls whose result is not known yet.
+    pub(super) waits: Vec<usize>,
+    /// How many of the constants a name can mean. A function sees all of
+    /// them, the value of a constant only the ones in front of it.
+    seen: usize,
     /// The code is the value of a constant. It is put in at every use of
     /// the constant, so it has no locals of its own.
     constant: bool,
 }
 
-/// The checked function, and where its body first changes the struct of
-/// its method, if it does.
+/// What the checker read from 1 function.
+pub(super) struct Read {
+    pub(super) function: Function,
+    /// What the body gives, `Type::Unknown` while a call it needs for that
+    /// is not known yet.
+    pub(super) gives: Type,
+    /// Where the body first changes the struct of its method, if it does.
+    pub(super) changes: Option<Pos>,
+    /// The functions the body calls whose result is not known yet.
+    pub(super) waits: Vec<usize>,
+}
+
 pub(super) fn function<'a>(
     tables: &'a Tables<'a>,
     index: usize,
     source: &'a ast::Function,
-) -> Result<(Function, Option<Pos>), Error> {
+) -> Result<Read, Error> {
     let signature = &tables.signatures[index];
-    let mut scope = Scope::new(tables, signature, false);
+    let mut scope = Scope::new(tables, signature, None);
     if let Some(owner) = signature.owner {
         // A number is no place a method can change, so its `self` is like
         // a parameter.
         let kind = match owner {
             Type::Struct(_) => Kind::SelfValue,
-            Type::Real | Type::Unit => Kind::Parameter,
+            Type::Real | Type::Unit | Type::Unknown => Kind::Parameter,
         };
         scope.declare("self", owner, kind);
     }
@@ -61,36 +77,39 @@ pub(super) fn function<'a>(
         scope.declare(&param.name, *ty, Kind::Parameter);
     }
     let params = scope.locals.len();
-    let body = match &source.body {
+    let (body, gives) = match &source.body {
         Some(block) => {
             let body = scope.block(block)?;
-            scope.result(&body, block)?;
-            Some(body)
+            let gives = scope.result(&body, block)?;
+            (Some(body), gives)
         }
-        None => None,
+        None => (None, signature.result),
     };
     let function = Function {
         symbol: symbol(tables, signature, source),
         locals: scope.locals.iter().map(|local| local.ty).collect(),
         params,
-        result: signature.result,
+        result: gives,
         changing: scope.changes.is_some(),
         body,
     };
-    Ok((function, scope.changes))
+    Ok(Read {
+        function,
+        gives,
+        changes: scope.changes,
+        waits: scope.waits,
+    })
 }
 
-/// The type of the value of a constant.
-pub(super) fn constant<'a>(
-    tables: &'a Tables<'a>,
-    signature: &'a Signature<'a>,
-    source: &'a ast::Constant,
-) -> Result<Type, Error> {
-    let mut scope = Scope::new(tables, signature, true);
+/// The type of the value of the constant at `index` of the list.
+pub(super) fn constant<'a>(tables: &'a Tables<'a>, index: usize) -> Result<Type, Error> {
+    let constant = &tables.constants[index];
+    let source = constant.source;
+    let mut scope = Scope::new(tables, &constant.signature, Some(index));
     let found = scope.value(&source.value)?;
     if let Some(ty) = &source.ty {
         let wanted = resolve(&tables.struct_names, ty)?;
-        if wanted != found.ty {
+        if wanted != found.ty && found.ty != Type::Unknown {
             return Err(scope.declared_as(&source.name, wanted, found.ty, source.value.pos));
         }
     }
@@ -120,10 +139,12 @@ fn symbol(tables: &Tables, signature: &Signature, source: &ast::Function) -> Str
 }
 
 impl<'a> Scope<'a> {
+    /// `constant` is the place of the constant whose value the code is,
+    /// None for the body of a function.
     pub(super) fn new(
         tables: &'a Tables<'a>,
         signature: &'a Signature<'a>,
-        constant: bool,
+        constant: Option<usize>,
     ) -> Self {
         Self {
             tables,
@@ -131,7 +152,9 @@ impl<'a> Scope<'a> {
             locals: Vec::new(),
             visible: Vec::new(),
             changes: None,
-            constant,
+            waits: Vec::new(),
+            seen: constant.unwrap_or(tables.constants.len()),
+            constant: constant.is_some(),
         }
     }
 
@@ -149,6 +172,11 @@ impl<'a> Scope<'a> {
             .iter()
             .copied()
             .find(|index| self.locals[*index].name == name)
+    }
+
+    /// A name can mean the constant at `index` of the list here.
+    pub(super) fn sees(&self, index: usize) -> bool {
+        index < self.seen
     }
 
     /// The statements of a `{ }` and the value it ends with. What the
@@ -182,12 +210,23 @@ impl<'a> Scope<'a> {
                         "the value of a constant cannot declare a name",
                     ));
                 }
+                if !is_small_case(name) {
+                    return Err(Error::at(
+                        *pos,
+                        format!(
+                            "`{name}` is declared in a function, so it is written in small letters, like `{}`",
+                            small_case(name)
+                        ),
+                    ));
+                }
                 let found = self.value(value)?;
+                let mut local = found.ty;
                 if let Some(ty) = ty {
                     let wanted = resolve(&self.tables.struct_names, ty)?;
-                    if wanted != found.ty {
+                    if wanted != found.ty && found.ty != Type::Unknown {
                         return Err(self.declared_as(name, wanted, found.ty, value.pos));
                     }
+                    local = wanted;
                 }
                 if self.find(name).is_some() {
                     return Err(Error::at(
@@ -201,8 +240,8 @@ impl<'a> Scope<'a> {
                     Kind::Constant
                 };
                 let place = Place {
-                    local: self.declare(name, found.ty, kind),
-                    reals: 0..self.size(found.ty),
+                    local: self.declare(name, local, kind),
+                    reals: 0..self.size(local),
                 };
                 Ok(Step::Set {
                     place,
@@ -234,7 +273,7 @@ impl<'a> Scope<'a> {
             Statement::Expr(expr) => Ok(Step::Run(self.expr(expr)?)),
             Statement::Branch(expr) => {
                 let value = self.expr(expr)?;
-                if value.ty != Type::Unit {
+                if !matches!(value.ty, Type::Unit | Type::Unknown) {
                     return Err(Error::at(
                         expr.pos,
                         "this `if` gives a value that nothing takes, end it with `;`",
@@ -245,14 +284,17 @@ impl<'a> Scope<'a> {
         }
     }
 
-    /// The value a body ends with has to fit the result of its function.
-    fn result(&self, body: &typed::Block, source: &Block) -> Result<(), Error> {
-        let name = self.signature.name;
-        let wanted = self.signature.result;
+    /// What the body gives: the value it ends with. With a `->` in the
+    /// source the body has to give that type.
+    fn result(&self, body: &typed::Block, source: &Block) -> Result<Type, Error> {
         let found = body.ty();
-        if wanted == found {
-            return Ok(());
+        let Some(wanted) = self.signature.written else {
+            return Ok(found);
+        };
+        if wanted == found || found == Type::Unknown {
+            return Ok(wanted);
         }
+        let name = self.signature.name;
         let Some(tail) = &source.tail else {
             return Err(Error::at(
                 source.end,
@@ -262,26 +304,21 @@ impl<'a> Scope<'a> {
                 ),
             ));
         };
-        let problem = match (wanted, found) {
-            (Type::Unit, found) => format!(
-                "`{name}` gives no value, end this line with `;` or add `-> {}`",
-                self.type_name(found)
-            ),
-            (wanted, Type::Unit) => {
-                let what = match tail.kind {
-                    Source::If { .. } => "`if`",
-                    _ => "call",
-                };
-                format!(
-                    "`{name}` must give a `{}`, but this {what} gives no value",
-                    self.type_name(wanted)
-                )
-            }
-            (wanted, found) => format!(
+        let problem = if found == Type::Unit {
+            let what = match tail.kind {
+                Source::If { .. } => "`if`",
+                _ => "call",
+            };
+            format!(
+                "`{name}` must give a `{}`, but this {what} gives no value",
+                self.type_name(wanted)
+            )
+        } else {
+            format!(
                 "`{name}` must give a `{}`, but this is {}",
                 self.type_name(wanted),
                 self.a(found)
-            ),
+            )
         };
         Err(Error::at(tail.pos, problem))
     }

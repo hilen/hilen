@@ -1,0 +1,35 @@
+// A call that takes no value is written by what it gives. One that gives a
+// value has no `()`, like a field. One that gives nothing keeps them.
+Counter {
+    count: R,
+    step: R,
+}
+
+impl Counter {
+    // Gives nothing: `c.bump()`.
+    bump {
+        count = count + step;
+    }
+
+    // Gives a value: `c.doubled`.
+    doubled {
+        2 * count
+    }
+
+    // A `->` says what a function gives. It is an option, and the compiler
+    // checks the body against it.
+    next -> Counter {
+        var copy = self;
+        copy.bump();
+        copy
+    }
+}
+
+main {
+    var c = Counter { count: 0, step: 5 };
+    c.bump();
+    print(c.count);      // 5
+    print(c.doubled);    // 10
+    print(c.next.count); // 10
+    print(c.count);      // 5
+}

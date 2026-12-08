@@ -31,6 +31,8 @@ pub struct Function {
     pub name: String,
     pub pos: Pos,
     pub params: Vec<Binding>,
+    /// The type behind a `->`. With none the body says what the function
+    /// gives.
     pub result: Option<TypeName>,
     /// None for a function of the C library, which the standard library
     /// names with no body.

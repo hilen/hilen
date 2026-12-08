@@ -7,7 +7,11 @@ use crate::{
     },
     error::{Error, Pos},
     lexer::{Token, TokenKind},
+    names::starts_capital,
 };
+
+/// What can stand outside every function.
+const ITEM: &str = "a struct, a function, `impl` or `let`";
 
 /// Reads the tokens of 1 text into `program`, after what it holds already.
 pub fn parse(tokens: Vec<Token>, program: &mut Program) -> Result<(), Error> {
@@ -17,9 +21,11 @@ pub fn parse(tokens: Vec<Token>, program: &mut Program) -> Result<(), Error> {
         bare: false,
     };
     loop {
+        // A name with a capital first letter is a struct, any other name is
+        // a function.
+        let names_struct = matches!(parser.peek(), TokenKind::Ident(name) if starts_capital(name));
         match parser.peek() {
             TokenKind::End => return Ok(()),
-            TokenKind::Struct => program.structs.push(parser.structure()?),
             TokenKind::Impl => program.impls.push(parser.implementation()?),
             TokenKind::Let => {
                 parser.advance();
@@ -32,9 +38,8 @@ pub fn parse(tokens: Vec<Token>, program: &mut Program) -> Result<(), Error> {
                     "a `var` cannot stand outside a function, a value there is a `let`",
                 ));
             }
-            _ => program
-                .functions
-                .push(parser.function("`fn`, `struct`, `impl` or `let`", false)?),
+            _ if names_struct => program.structs.push(parser.structure()?),
+            _ => program.functions.push(parser.function(ITEM, false)?),
         }
     }
 }
@@ -50,6 +55,13 @@ struct Parser {
 impl Parser {
     fn peek(&self) -> &TokenKind {
         &self.tokens[self.at].kind
+    }
+
+    /// The token `ahead` tokens after the next one, the end of the file
+    /// when the text is shorter.
+    fn peek_at(&self, ahead: usize) -> &TokenKind {
+        let at = (self.at + ahead).min(self.tokens.len() - 1);
+        &self.tokens[at].kind
     }
 
     fn advance(&mut self) -> Token {
@@ -106,9 +118,17 @@ impl Parser {
         Ok(bindings)
     }
 
+    /// A struct, like `Point { x: R, y: R }`.
     fn structure(&mut self) -> Result<Struct, Error> {
-        self.expect(&TokenKind::Struct, "`struct`")?;
         let (name, pos) = self.name("a struct name")?;
+        if self.peek() == &TokenKind::LeftParen {
+            return Err(Error::at(
+                pos,
+                format!(
+                    "`{name}` starts with a capital letter, so it is a struct, the name of a function starts with a small letter"
+                ),
+            ));
+        }
         self.expect(&TokenKind::LeftBrace, "`{`")?;
         let fields = self.bindings(&TokenKind::RightBrace, "a field name")?;
         self.expect(&TokenKind::RightBrace, "`,` or `}`")?;
@@ -121,17 +141,25 @@ impl Parser {
         self.expect(&TokenKind::LeftBrace, "`{`")?;
         let mut methods = Vec::new();
         while !self.eat(&TokenKind::RightBrace) {
-            methods.push(self.function("`fn` or `}`", true)?);
+            methods.push(self.function("a method or `}`", true)?);
         }
         Ok(Impl { target, methods })
     }
 
-    /// A function. `method` says it stands in an `impl`, where its name
-    /// can be a sign, like `fn +(other: C) -> C`.
+    /// A function, from its name on. `method` says it stands in an `impl`,
+    /// where its name can be a sign, like `+(other: C) { .. }`. One that
+    /// takes no value has no `()`, like `main { .. }`.
     fn function(&mut self, wanted: &str, method: bool) -> Result<Function, Error> {
-        self.expect(&TokenKind::Fn, wanted)?;
         let Token { kind, pos, .. } = self.advance();
         let name = match kind {
+            TokenKind::Ident(name) if starts_capital(&name) => {
+                return Err(Error::at(
+                    pos,
+                    format!(
+                        "`{name}` starts with a capital letter, the name of a method starts with a small letter"
+                    ),
+                ));
+            }
             TokenKind::Ident(name) => name,
             other => match sign(&other) {
                 Some(op) if method => op.sign().to_string(),
@@ -141,22 +169,59 @@ impl Parser {
                         format!("`{}` can only be defined in an `impl`", op.sign()),
                     ));
                 }
-                None => return Err(unexpected("a function name", &other, pos)),
+                None => return Err(unexpected(wanted, &other, pos)),
             },
         };
-        self.expect(&TokenKind::LeftParen, "`(`")?;
-        let params = self.bindings(&TokenKind::RightParen, "a parameter name")?;
-        self.expect(&TokenKind::RightParen, "`,` or `)`")?;
+        let params = if self.peek() == &TokenKind::LeftParen {
+            let open = self.advance().pos;
+            let params = self.bindings(&TokenKind::RightParen, "a parameter name")?;
+            self.expect(&TokenKind::RightParen, "`,` or `)`")?;
+            if params.is_empty() {
+                return Err(Error::at(
+                    open,
+                    format!("`{name}` takes no parameters, so it has no `()`"),
+                ));
+            }
+            params
+        } else {
+            Vec::new()
+        };
         let result = if self.eat(&TokenKind::Arrow) {
             Some(self.type_name("a type")?)
         } else {
             None
         };
-        let body = if self.eat(&TokenKind::Semicolon) {
-            None
-        } else {
-            Some(self.block()?)
-        };
+        if self.eat(&TokenKind::Semicolon) {
+            return Ok(Function {
+                name,
+                pos,
+                params,
+                result,
+                body: None,
+            });
+        }
+        if self.peek() != &TokenKind::LeftBrace {
+            let wanted = match (params.is_empty(), &result) {
+                (true, None) => "`(`, `->` or `{`",
+                (false, None) => "`->`, `{` or `;`",
+                (_, Some(_)) => "`{` or `;`",
+            };
+            let Token { kind, pos, .. } = self.advance();
+            return Err(unexpected(wanted, &kind, pos));
+        }
+        // Fields behind a name with a small first letter: a struct that
+        // was named like a function.
+        let fields =
+            matches!(self.peek_at(1), TokenKind::Ident(_)) && self.peek_at(2) == &TokenKind::Colon;
+        if fields && !method && params.is_empty() && result.is_none() {
+            return Err(Error::at(
+                pos,
+                format!(
+                    "`{name}` holds fields, so it is a struct, and the name of a struct starts with a capital letter"
+                ),
+            ));
+        }
+        let body = Some(self.block()?);
         Ok(Function {
             name,
             pos,
@@ -388,7 +453,7 @@ impl Parser {
                 if self.eat(&TokenKind::LeftParen) {
                     let args = self.args()?;
                     ExprKind::Call { name, args }
-                } else if !self.bare && self.eat(&TokenKind::LeftBrace) {
+                } else if !self.bare && starts_capital(&name) && self.eat(&TokenKind::LeftBrace) {
                     let fields = self.inits()?;
                     ExprKind::Literal { name, fields }
                 } else {

@@ -392,7 +392,7 @@ impl Generator<'_> {
     ) -> Result<(), Error> {
         let program = self.program;
         match ty {
-            Type::Unit => {}
+            Type::Unit | Type::Unknown => {}
             Type::Real => {
                 self.text(text, frame)?;
                 text.clear();

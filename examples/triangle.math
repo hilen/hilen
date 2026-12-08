@@ -1,15 +1,15 @@
 // A right triangle, with the functions of the C library that the standard
 // library names: `sqrt`, `atan2`, `sin`, `cos`, `exp`, `log` and `floor`.
-fn degrees(angle: R) -> R {
+degrees(angle: R) {
     angle * 180 / PI
 }
 
 // The number with 2 digits behind its point.
-fn round(x: R) -> R {
+round(x: R) {
     floor(x * 100 + 0.5) / 100
 }
 
-fn main() {
+main {
     let a = 3;
     let b = 4;
     print(sqrt(a^2 + b^2));             // 5

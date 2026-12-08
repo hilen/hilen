@@ -11,6 +11,7 @@ use std::collections::HashMap;
 use crate::{
     ast::{self, BinaryOp, REAL, TypeName},
     error::{Error, Origin, Pos},
+    names::{capital_case, is_capital_case, is_small_case, small_case},
     typed::{Field, Program, Struct, Type},
 };
 
@@ -37,7 +38,11 @@ struct Signature<'a> {
     changes: Option<Pos>,
     /// Without the `self` of a method.
     params: Vec<Type>,
+    /// What a call gives. No word of the source has to say it, so it is
+    /// `Type::Unknown` until the checker has read it from the body.
     result: Type,
+    /// The type behind a `->`, which the body has to give then.
+    written: Option<Type>,
 }
 
 /// A `let` outside every function.
@@ -58,8 +63,8 @@ struct Tables<'a> {
     methods: HashMap<(usize, &'a str), usize>,
     /// The method a sign calls, by the type left of the sign.
     operators: HashMap<(Type, Operator), usize>,
-    /// In the order of the source. A constant sees only the ones in
-    /// front of it, so none is defined through itself.
+    /// In the order of the source. The value of a constant sees only the
+    /// ones in front of it, so none is defined through itself.
     constants: Vec<Constant<'a>>,
     constant_names: HashMap<&'a str, usize>,
 }
@@ -98,36 +103,21 @@ pub fn check(program: &ast::Program) -> Result<Program, Error> {
         }
     }
     tables.read_constants(program)?;
-    // A method that calls a changing method on its own struct changes it
-    // too, so the bodies are read until a whole round finds nothing new.
-    loop {
-        let mut grew = false;
-        for (index, source) in sources.iter().enumerate() {
-            if tables.signatures[index].changes.is_some() {
-                continue;
-            }
-            // A body with a mistake is refused by the pass below.
-            let found = body::function(&tables, index, source)
-                .ok()
-                .and_then(|(_, changes)| changes);
-            if found.is_some() {
-                tables.signatures[index].changes = found;
-                grew = true;
-            }
-        }
-        if !grew {
-            break;
-        }
-    }
-    // The value of a constant can call a method, and only now is it known
-    // which methods change their struct.
-    for constant in &tables.constants {
-        body::constant(&tables, &constant.signature, constant.source)?;
+    tables.infer(&sources);
+    // The value of a constant can call a function, and only now is it
+    // known what each function gives and which methods change their struct.
+    for index in 0..tables.constants.len() {
+        body::constant(&tables, index)?;
     }
     let mut functions = Vec::with_capacity(sources.len());
+    let mut waits = Vec::with_capacity(sources.len());
     for (index, source) in sources.iter().enumerate() {
-        functions.push(body::function(&tables, index, source)?.0);
+        let read = body::function(&tables, index, source)?;
+        functions.push(read.function);
+        waits.push(read.waits);
     }
+    tables.all_known(&sources, &waits)?;
+    tables.getters_fit(&sources)?;
     let main = main(&tables, &sources)?;
     Ok(Program {
         structs: tables.structs,
@@ -177,7 +167,7 @@ fn external(function: &ast::Function, signature: &Signature) -> Result<(), Error
 fn main(tables: &Tables, sources: &[&ast::Function]) -> Result<usize, Error> {
     let Some(&index) = tables.functions.get(MAIN) else {
         return Err(Error::new(
-            "no `main` function, a program starts in `fn main()`",
+            "no `main` function, a program starts in `main { }`",
         ));
     };
     let source = sources[index];
@@ -190,7 +180,27 @@ fn main(tables: &Tables, sources: &[&ast::Function]) -> Result<usize, Error> {
             format!("`main` gives no value, remove `-> {}`", result.name),
         ));
     }
+    if tables.signatures[index].result != Type::Unit {
+        let tail = source.body.as_ref().and_then(|body| body.tail.as_ref());
+        let pos = tail.map_or(source.pos, |tail| tail.pos);
+        return Err(Error::at(
+            pos,
+            "`main` gives no value, end this line with `;`",
+        ));
+    }
     Ok(index)
+}
+
+/// The error for a name that is not written in small letters. `what` says
+/// what the name is, like `field`.
+fn not_small(what: &str, name: &str, pos: Pos) -> Error {
+    Error::at(
+        pos,
+        format!(
+            "{what} `{name}` is written in small letters, like `{}`",
+            small_case(name)
+        ),
+    )
 }
 
 fn structs(program: &ast::Program) -> Result<(Vec<Struct>, HashMap<&str, usize>), Error> {
@@ -214,6 +224,9 @@ fn structs(program: &ast::Program) -> Result<(Vec<Struct>, HashMap<&str, usize>)
     for item in &program.structs {
         let mut fields: Vec<Field> = Vec::with_capacity(item.fields.len());
         for field in &item.fields {
+            if !is_small_case(&field.name) {
+                return Err(not_small("field", &field.name, field.pos));
+            }
             if fields.iter().any(|known| known.name == field.name) {
                 return Err(Error::at(
                     field.pos,
@@ -259,7 +272,7 @@ fn holds(structs: &[Struct], from: usize, wanted: usize, seen: &mut [bool]) -> b
     seen[from] = true;
     structs[from].fields.iter().any(|field| match field.ty {
         Type::Struct(inner) => inner == wanted || holds(structs, inner, wanted, seen),
-        Type::Real | Type::Unit => false,
+        Type::Real | Type::Unit | Type::Unknown => false,
     })
 }
 
@@ -287,6 +300,9 @@ impl<'a> Tables<'a> {
         }
         let mut params = Vec::with_capacity(function.params.len());
         for (at, param) in function.params.iter().enumerate() {
+            if !is_small_case(&param.name) {
+                return Err(not_small("parameter", &param.name, param.pos));
+            }
             let before = &function.params[..at];
             if before.iter().any(|known| known.name == param.name) {
                 return Err(Error::at(
@@ -296,16 +312,24 @@ impl<'a> Tables<'a> {
             }
             params.push(resolve(&self.struct_names, &param.ty)?);
         }
-        let result = match &function.result {
-            Some(ty) => resolve(&self.struct_names, ty)?,
-            None => Type::Unit,
+        let written = match &function.result {
+            Some(ty) => Some(resolve(&self.struct_names, ty)?),
+            None => None,
+        };
+        // A function of the C library has no body to read. It gives a
+        // number.
+        let unread = if function.body.is_some() {
+            Type::Unknown
+        } else {
+            Type::Real
         };
         Ok(Signature {
             name: &function.name,
             owner,
             changes: None,
             params,
-            result,
+            result: written.unwrap_or(unread),
+            written,
         })
     }
 
@@ -349,11 +373,11 @@ impl<'a> Tables<'a> {
                 format!("the method `{name}` of `{}`", target.name),
                 format!("method `{name}` is defined twice for `{}`", target.name),
             ),
-            (None, Type::Real | Type::Unit) => {
+            (None, Type::Real | Type::Unit | Type::Unknown) => {
                 return Err(Error::at(
                     method.pos,
                     format!(
-                        "`{REAL}` is built in and gets only signs, like `fn +`, no method with a name"
+                        "`{REAL}` is built in and gets only signs, like `+(other: C)`, no method with a name"
                     ),
                 ));
             }
@@ -366,8 +390,8 @@ impl<'a> Tables<'a> {
         Ok(())
     }
 
-    /// Reads the constants in their order, each with the type of its
-    /// value. A constant sees the ones in front of it.
+    /// Takes the constants into the tables, in their order. Their values
+    /// are checked later, when it is known what each function gives.
     fn read_constants(&mut self, program: &'a ast::Program) -> Result<(), Error> {
         for source in &program.constants {
             let name = source.name.as_str();
@@ -381,16 +405,114 @@ impl<'a> Tables<'a> {
                     plain,
                 ));
             }
-            let mut signature = Signature {
+            if !is_capital_case(name) {
+                let like = capital_case(name);
+                let example = if is_capital_case(&like) {
+                    format!(", like `{like}`")
+                } else {
+                    String::new()
+                };
+                return Err(Error::at(
+                    source.pos,
+                    format!(
+                        "constant `{name}` stands outside every function, so it is written in capitals{example}"
+                    ),
+                ));
+            }
+            let signature = Signature {
                 name,
                 owner: None,
                 changes: None,
                 params: Vec::new(),
-                result: Type::Unit,
+                result: Type::Unknown,
+                written: None,
             };
-            signature.result = body::constant(self, &signature, source)?;
             self.constant_names.insert(name, self.constants.len());
             self.constants.push(Constant { source, signature });
+        }
+        Ok(())
+    }
+
+    /// Reads the bodies until a whole round finds nothing new. A round
+    /// finds what a function gives when no `->` says it, and which methods
+    /// change their struct. A body can call a function below it, and a
+    /// method that calls a changing method on its own struct changes it
+    /// too, so 1 round is not enough. A function that calls itself gets
+    /// what it gives from the block that does not.
+    fn infer(&mut self, sources: &[&'a ast::Function]) {
+        loop {
+            let mut grew = false;
+            for (index, source) in sources.iter().enumerate() {
+                let known = &self.signatures[index];
+                if known.result != Type::Unknown && known.changes.is_some() {
+                    continue;
+                }
+                // A body with a mistake is refused by the pass after this one.
+                let Ok(read) = body::function(self, index, source) else {
+                    continue;
+                };
+                let signature = &mut self.signatures[index];
+                if signature.result == Type::Unknown && read.gives != Type::Unknown {
+                    signature.result = read.gives;
+                    grew = true;
+                }
+                if signature.changes.is_none() && read.changes.is_some() {
+                    signature.changes = read.changes;
+                    grew = true;
+                }
+            }
+            if !grew {
+                break;
+            }
+        }
+    }
+
+    /// Every function has what it gives. One that has not needs its own
+    /// result to tell it, like a function that calls itself in every block.
+    /// `waits` are the calls of each function whose result is not known.
+    fn all_known(&self, sources: &[&ast::Function], waits: &[Vec<usize>]) -> Result<(), Error> {
+        let unknown = |index: &usize| self.signatures[*index].result == Type::Unknown;
+        let Some(mut at) = (0..sources.len()).find(unknown) else {
+            return Ok(());
+        };
+        // The first one can be a function that only calls the one to
+        // blame. The calls lead to a function that waits for itself.
+        let mut seen = vec![false; sources.len()];
+        while !seen[at] {
+            seen[at] = true;
+            match waits[at].iter().copied().find(unknown) {
+                Some(next) => at = next,
+                None => break,
+            }
+        }
+        let name = self.signatures[at].name;
+        Err(Error::at(
+            sources[at].pos,
+            format!(
+                "cannot tell what `{name}` gives, every way through it needs what `{name}` gives. Write its type behind a `->`"
+            ),
+        ))
+    }
+
+    /// A method that takes no value and gives one is called with no `()`,
+    /// like a field is read. So it cannot have the name of a field.
+    fn getters_fit(&self, sources: &[&ast::Function]) -> Result<(), Error> {
+        for (signature, source) in self.signatures.iter().zip(sources) {
+            let Some(Type::Struct(owner)) = signature.owner else {
+                continue;
+            };
+            let read = signature.params.is_empty()
+                && matches!(signature.result, Type::Real | Type::Struct(_));
+            let item = &self.structs[owner];
+            if read && item.fields.iter().any(|field| field.name == signature.name) {
+                return Err(Error::at(
+                    source.pos,
+                    format!(
+                        "`{}` has a field `{}`, a method that is called with no `()` cannot have its name",
+                        item.name, signature.name
+                    ),
+                ));
+            }
         }
         Ok(())
     }
@@ -401,6 +523,7 @@ impl<'a> Tables<'a> {
             Type::Real => REAL,
             Type::Struct(index) => &self.structs[index].name,
             Type::Unit => "no value",
+            Type::Unknown => "a value",
         }
     }
 }

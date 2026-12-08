@@ -1,7 +1,7 @@
 // The complex numbers. `C` holds the real part `r` and the imaginary part
 // `i`, and a number with `i` right behind it, like `4i`, is a `C`.
 
-struct C {
+C {
     r: R,
     i: R,
 }
@@ -10,46 +10,46 @@ struct C {
 let I = 1i;
 
 impl C {
-    fn +(other: C) -> C {
+    +(other: C) {
         C { r: r + other.r, i: i + other.i }
     }
 
-    fn +(other: R) -> C {
+    +(other: R) {
         C { r: r + other, i: i }
     }
 
-    fn -(other: C) -> C {
+    -(other: C) {
         C { r: r - other.r, i: i - other.i }
     }
 
-    fn -(other: R) -> C {
+    -(other: R) {
         C { r: r - other, i: i }
     }
 
-    fn -() -> C {
+    - {
         C { r: -r, i: -i }
     }
 
-    fn *(other: C) -> C {
+    *(other: C) {
         C { r: r * other.r - i * other.i, i: r * other.i + i * other.r }
     }
 
-    fn *(other: R) -> C {
+    *(other: R) {
         C { r: r * other, i: i * other }
     }
 
-    fn /(other: C) -> C {
+    /(other: C) {
         let square = other.r^2 + other.i^2;
         C { r: (r * other.r + i * other.i) / square, i: (i * other.r - r * other.i) / square }
     }
 
-    fn /(other: R) -> C {
+    /(other: R) {
         C { r: r / other, i: i / other }
     }
 
     // A whole power is multiplied, so `I^2` is exactly -1. Any other power
     // goes through the logarithm.
-    fn ^(power: R) -> C {
+    ^(power: R) {
         if power == floor(power) {
             // A number with no end is whole for `floor`, and halving it
             // never ends.
@@ -59,39 +59,39 @@ impl C {
         }
     }
 
-    fn ^(power: C) -> C {
+    ^(power: C) {
         if power.i == 0 { self ^ power.r } else { formula(power) }
     }
 
     // The same number with the other sign of its imaginary part.
-    fn conj() -> C {
+    conj {
         C { r: r, i: -i }
     }
 
     // The distance from 0.
-    fn abs() -> R {
+    abs {
         sqrt(r^2 + i^2)
     }
 
     // The angle from the real numbers right of 0, from -PI to PI.
-    fn arg() -> R {
+    arg {
         atan2(i, r)
     }
 
     // e to the power of this number.
-    fn exp() -> C {
+    exp {
         let size = exp(r);
         C { r: size * cos(i), i: size * sin(i) }
     }
 
     // The natural logarithm, with its imaginary part from -PI to PI.
-    fn log() -> C {
-        C { r: log(abs()), i: arg() }
+    log {
+        C { r: log(abs), i: arg }
     }
 
     // A whole power, by multiplying. It squares the half power, so a big
     // power takes few steps.
-    fn whole(power: R) -> C {
+    whole(power: R) {
         if power < 0 {
             1 / whole(-power)
         } else if power == 0 {
@@ -104,10 +104,10 @@ impl C {
     }
 
     // Any power: e to the power of it times the logarithm.
-    fn formula(power: C) -> C {
-        let result = (log() * power).exp();
+    formula(power: C) {
+        let result = (log * power).exp;
         // The logarithm of 0 has no end, and 0 to a power right of 0 is 0.
-        if abs() == 0 {
+        if abs == 0 {
             if power.r > 0 { C { r: 0, i: 0 } } else { result }
         } else {
             result
@@ -117,24 +117,24 @@ impl C {
 
 // The signs with a number left of a complex number.
 impl R {
-    fn +(other: C) -> C {
+    +(other: C) {
         C { r: self + other.r, i: other.i }
     }
 
-    fn -(other: C) -> C {
+    -(other: C) {
         C { r: self - other.r, i: -other.i }
     }
 
-    fn *(other: C) -> C {
+    *(other: C) {
         C { r: self * other.r, i: self * other.i }
     }
 
-    fn /(other: C) -> C {
+    /(other: C) {
         let square = other.r^2 + other.i^2;
         C { r: self * other.r / square, i: -self * other.i / square }
     }
 
-    fn ^(power: C) -> C {
+    ^(power: C) {
         C { r: self, i: 0 } ^ power
     }
 }

@@ -2,8 +2,10 @@
 //! goes through the `math` binary.
 
 mod basics;
+mod calls;
 mod language;
 mod library;
+mod names;
 mod structs;
 
 use std::{
@@ -41,7 +43,7 @@ fn values(exprs: &[&str]) -> Vec<String> {
         .iter()
         .map(|expr| format!("    print({expr});\n"))
         .collect();
-    run(&format!("fn main() {{\n{prints}}}\n"))
+    run(&format!("main {{\n{prints}}}\n"))
         .lines()
         .map(str::to_owned)
         .collect()
@@ -56,8 +58,8 @@ fn error(source: &str) -> String {
 }
 
 /// The structs most of the tests on structs work with.
-const POINT: &str = "struct Point { x: R, y: R }
-struct Line { from: Point, to: Point }
+const POINT: &str = "Point { x: R, y: R }
+Line { from: Point, to: Point }
 ";
 
 /// The error of a program that starts with `POINT`, which takes 2 lines.

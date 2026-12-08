@@ -31,7 +31,7 @@ fn run_builds_the_program_and_starts_it() {
 fn run_of_a_source_with_a_mistake_starts_nothing() {
     let dir = tempdir().unwrap();
     let file = dir.path().join("main.math");
-    write(&file, "fn f(x: R) -> R {\n    x\n}\n").unwrap();
+    write(&file, "f(x: R) {\n    x\n}\n").unwrap();
     let output = Command::new(env!("CARGO_BIN_EXE_math"))
         .arg("run")
         .arg(&file)
@@ -41,7 +41,7 @@ fn run_of_a_source_with_a_mistake_starts_nothing() {
     assert!(output.stdout.is_empty());
     let told = String::from_utf8(output.stderr).unwrap();
     assert!(
-        told.ends_with("main.math: no `main` function, a program starts in `fn main()`\n"),
+        told.ends_with("main.math: no `main` function, a program starts in `main { }`\n"),
         "{told}"
     );
 }
@@ -106,7 +106,7 @@ fn numbers_print_in_their_shortest_form() {
 
 #[test]
 fn an_unknown_function_is_refused() {
-    let source = r"fn main() {
+    let source = r"main {
     print(g(1));
 }
 ";
@@ -114,21 +114,21 @@ fn an_unknown_function_is_refused() {
 }
 
 #[test]
-fn an_unknown_variable_is_refused() {
-    let source = r"fn f(x: R) -> R {
+fn an_unknown_name_is_refused() {
+    let source = r"f(x: R) {
     y
 }
 ";
-    assert_eq!(error(source), "main.math:2:5: unknown variable `y`");
+    assert_eq!(error(source), "main.math:2:5: unknown name `y`");
 }
 
 #[test]
 fn a_wrong_number_of_arguments_is_refused() {
-    let source = r"fn f(x: R) -> R {
+    let source = r"f(x: R) {
     x
 }
 
-fn main() {
+main {
     print(f(1, 2));
 }
 ";
@@ -140,7 +140,7 @@ fn main() {
 
 #[test]
 fn a_call_without_a_value_is_not_a_number() {
-    let source = r"fn main() {
+    let source = r"main {
     print(1 + print(1));
 }
 ";
@@ -152,7 +152,7 @@ fn a_call_without_a_value_is_not_a_number() {
 
 #[test]
 fn a_call_without_a_value_cannot_be_printed() {
-    let source = r"fn main() {
+    let source = r"main {
     print(print(1));
 }
 ";
@@ -163,8 +163,8 @@ fn a_call_without_a_value_cannot_be_printed() {
 }
 
 #[test]
-fn a_function_with_a_result_needs_a_value() {
-    let source = r"fn f() -> R {
+fn a_function_with_a_written_result_needs_a_value() {
+    let source = r"f -> R {
 }
 ";
     assert_eq!(
@@ -175,7 +175,7 @@ fn a_function_with_a_result_needs_a_value() {
 
 #[test]
 fn a_broken_formula_is_refused() {
-    let source = r"fn main() {
+    let source = r"main {
     print(1 +);
 }
 ";
@@ -187,11 +187,27 @@ fn a_broken_formula_is_refused() {
 
 #[test]
 fn a_program_needs_a_main() {
-    let source = r"fn f() {
+    let source = r"f {
 }
 ";
     assert_eq!(
         error(source),
-        "main.math: no `main` function, a program starts in `fn main()`"
+        "main.math: no `main` function, a program starts in `main { }`"
+    );
+}
+
+#[test]
+fn main_gives_no_value() {
+    assert_eq!(
+        error("main {\n    1 + 2\n}\n"),
+        "main.math:2:7: `main` gives no value, end this line with `;`"
+    );
+    assert_eq!(
+        error("main(x: R) {\n}\n"),
+        "main.math:1:1: `main` takes no parameters"
+    );
+    assert_eq!(
+        error("main -> R {\n    1\n}\n"),
+        "main.math:1:1: `main` gives no value, remove `-> R`"
     );
 }

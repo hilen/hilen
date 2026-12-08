@@ -11,6 +11,7 @@ use super::{
 use crate::{
     ast::{BinaryOp, COMPLEX},
     lexer::{Token, TokenKind},
+    names::starts_capital,
 };
 
 pub struct Body<'a> {
@@ -26,6 +27,14 @@ pub struct Body<'a> {
     /// The code is the condition of an `if`. There a `{` behind a name
     /// starts the block of the `if`, not a struct value.
     condition: bool,
+    /// The type of the value each open block ends with so far, the body
+    /// itself first. None while its last piece is no value, or one whose
+    /// type the tokens do not tell.
+    tails: Vec<Option<Ty>>,
+    /// The value of the open block from in front of each `if` whose
+    /// condition is being read. The pieces of a condition are no value of
+    /// the block, so its `{` puts this one back.
+    kept: Vec<Option<Ty>>,
 }
 
 impl<'a> Body<'a> {
@@ -44,6 +53,8 @@ impl<'a> Body<'a> {
             index,
             library,
             condition: false,
+            tails: vec![None],
+            kept: Vec::new(),
         }
     }
 
@@ -77,37 +88,87 @@ impl<'a> Body<'a> {
         self.index.functions.get(self.function?)?.owner.clone()
     }
 
-    /// 1 piece: a word of an `if`, an expression, or 1 step over a piece
-    /// that starts none.
+    /// The last piece of the open block is a value of this type, or with
+    /// None no value.
+    fn set_tail(&mut self, ty: Option<Ty>) {
+        if let Some(tail) = self.tails.last_mut() {
+            *tail = ty;
+        }
+    }
+
+    /// 1 piece: a word of an `if`, the start or the end of a block, an
+    /// expression, or 1 step over a piece that starts none.
     fn step(&mut self) {
         match self.kind(self.at) {
             Some(TokenKind::If) => {
+                // An `if` behind an `else` goes on with the value its
+                // chain has so far, any other one starts a new piece.
+                let before = self.at.checked_sub(1).and_then(|at| self.kind(at));
+                let chain = if before == Some(&TokenKind::Else) {
+                    self.tails.last().cloned().flatten()
+                } else {
+                    None
+                };
+                self.kept.push(chain);
                 self.mark(Role::Control);
                 self.condition = true;
             }
             Some(TokenKind::Else) => self.mark(Role::Control),
             // The block of an `if` starts, its condition is over.
             Some(TokenKind::LeftBrace) => {
+                if self.condition
+                    && let Some(chain) = self.kept.pop()
+                {
+                    self.set_tail(chain);
+                }
                 self.condition = false;
                 self.at += 1;
+                self.tails.push(None);
+            }
+            // The block of an `if` ends. The first block of a chain whose
+            // value is known says what the chain gives: a function that
+            // calls itself has it from the block that does not.
+            Some(TokenKind::RightBrace) => {
+                self.at += 1;
+                if self.tails.len() > 1 {
+                    let inner = self.tails.pop().flatten();
+                    if let Some(outer) = self.tails.last_mut()
+                        && outer.is_none()
+                    {
+                        *outer = inner;
+                    }
+                }
+            }
+            Some(TokenKind::Semicolon) => {
+                self.at += 1;
+                self.set_tail(None);
             }
             _ => {
                 let before = self.at;
-                self.expr();
+                let ty = self.expr();
                 if self.at == before {
                     self.at += 1;
+                } else {
+                    self.set_tail(ty);
                 }
             }
         }
     }
 
-    pub fn statements(&mut self) {
+    /// Reads the statements of the body. Gives the type of the value the
+    /// body ends with, None when it ends with none or the tokens do not
+    /// tell its type.
+    pub fn statements(&mut self) -> Option<Ty> {
         while self.at < self.end {
             match self.kind(self.at) {
-                Some(TokenKind::Let | TokenKind::Var) => self.declaration(),
+                Some(TokenKind::Let | TokenKind::Var) => {
+                    self.declaration();
+                    self.set_tail(None);
+                }
                 _ => self.step(),
             }
         }
+        self.tails.first().cloned().flatten()
     }
 
     /// The value of a constant: its type, with the rest of its tokens read
@@ -263,7 +324,10 @@ impl<'a> Body<'a> {
             }
             TokenKind::Ident(name) => match self.kind(self.at + 1) {
                 Some(TokenKind::LeftParen) => self.call(name),
-                Some(TokenKind::LeftBrace) if !self.condition => self.literal(name),
+                // Only a struct has a name with a capital first letter.
+                Some(TokenKind::LeftBrace) if !self.condition && starts_capital(name) => {
+                    self.literal(name)
+                }
                 _ => self.variable(name),
             },
             _ => return None,
@@ -333,12 +397,15 @@ impl<'a> Body<'a> {
     /// The values of a call, after its `(`.
     fn args(&mut self) {
         let outer = replace(&mut self.condition, false);
+        let blocks = self.tails.len();
         loop {
             match self.kind(self.at) {
                 Some(TokenKind::RightParen) => {
                     self.at += 1;
                     break;
                 }
+                // The `}` of an `if` that stands among the values.
+                Some(TokenKind::RightBrace) if self.tails.len() > blocks => self.step(),
                 // A call with no `)` yet ends with its line of code.
                 None
                 | Some(
@@ -356,8 +423,11 @@ impl<'a> Body<'a> {
         let symbol = Symbol::Type(Ty::Struct(name.to_string()));
         self.index.name(&range, symbol, Role::Type);
         self.at += 2;
+        let blocks = self.tails.len();
         loop {
             match (self.kind(self.at), self.kind(self.at + 1)) {
+                // The `}` of an `if` that stands in the value of a field.
+                (Some(TokenKind::RightBrace), _) if self.tails.len() > blocks => self.step(),
                 (Some(TokenKind::RightBrace), _) => {
                     self.at += 1;
                     break;
@@ -379,9 +449,10 @@ impl<'a> Body<'a> {
         Some(Ty::Struct(name.to_string()))
     }
 
-    /// A bare name: a local, inside a method a field of its struct, or a
-    /// constant. A name that is none of them has no meaning yet and no
-    /// color.
+    /// A bare name: a local, inside a method a field of its struct or a
+    /// method of it, a constant, or a function. A method or a function
+    /// that takes no value is called by its bare name. A name that is
+    /// none of them has no meaning yet and no color.
     fn variable(&mut self, name: &str) -> Option<Ty> {
         let range = self.range(self.at);
         self.at += 1;
@@ -401,22 +472,43 @@ impl<'a> Body<'a> {
             self.index.name(&range, symbol, role);
             return ty;
         }
-        if let Some(Ty::Struct(owner)) = self.owner()
-            && let Some((_, field)) = self.known().field(&owner, name)
-        {
-            let ty = field.ty.clone();
-            let name = name.to_string();
+        if let Some(Ty::Struct(owner)) = self.owner() {
+            if let Some((_, field)) = self.known().field(&owner, name) {
+                let ty = field.ty.clone();
+                let name = name.to_string();
+                self.index
+                    .name(&range, Symbol::Field { owner, name }, Role::Field);
+                return ty;
+            }
+            // A function of the same name takes the name when only the
+            // function takes no value.
+            let known = self.known();
+            let method = known
+                .method(&owner, name)
+                .filter(|(_, method)| method.params().count() == 0 || known.free(name).is_none());
+            if let Some((_, method)) = method {
+                let result = result_of(method);
+                let name = name.to_string();
+                self.index
+                    .name(&range, Symbol::Method { owner, name }, Role::Function);
+                return result;
+            }
+        }
+        if let Some((_, constant)) = self.known().constant(name) {
+            let ty = constant.ty.clone();
             self.index
-                .name(&range, Symbol::Field { owner, name }, Role::Field);
+                .name(&range, Symbol::Constant(name.to_string()), Role::Constant);
             return ty;
         }
-        let ty = self.known().constant(name)?.1.ty.clone();
+        let (_, function) = self.known().free(name)?;
+        let result = result_of(function);
         self.index
-            .name(&range, Symbol::Constant(name.to_string()), Role::Constant);
-        ty
+            .name(&range, Symbol::Function(name.to_string()), Role::Function);
+        result
     }
 
-    /// The name behind a `.`: a method when a `(` follows, else a field.
+    /// The name behind a `.`. With a `(` behind it a method. With none a
+    /// field, or a method that takes no value and is called by its name.
     /// `ty` is the type in front of the dot.
     fn member(&mut self, name: &str, ty: Option<Ty>) -> Option<Ty> {
         let range = self.range(self.at);
@@ -440,14 +532,23 @@ impl<'a> Body<'a> {
                 .name(&range, Symbol::Method { owner, name }, role);
             self.at += 2;
             self.args();
-            result
-        } else {
-            let field = self.known().field(&owner, &name);
-            let result = field.and_then(|(_, field)| field.ty.clone());
-            self.index.name(&range, Symbol::Field { owner, name }, role);
-            self.at += 1;
-            result
+            return result;
         }
+        self.at += 1;
+        let known = self.known();
+        if known.field(&owner, &name).is_none()
+            && let Some((_, method)) = known.method(&owner, &name)
+        {
+            let result = result_of(method);
+            self.index
+                .name(&range, Symbol::Method { owner, name }, Role::Function);
+            return result;
+        }
+        // A name the struct does not have yet reads as a field.
+        let field = known.field(&owner, &name);
+        let result = field.and_then(|(_, field)| field.ty.clone());
+        self.index.name(&range, Symbol::Field { owner, name }, role);
+        result
     }
 }
 

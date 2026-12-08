@@ -6,6 +6,7 @@ mod lexer;
 mod library;
 mod link;
 mod lsp;
+mod names;
 mod parser;
 mod typed;
 

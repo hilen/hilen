@@ -17,20 +17,20 @@ use lsp_types::{
     CodeLens, CodeLensOptions, CodeLensParams, Command, CompletionItem, CompletionItemKind,
     CompletionOptions, CompletionParams, CompletionResponse, Diagnostic, DiagnosticSeverity,
     GotoDefinitionParams, GotoDefinitionResponse, Hover, HoverContents, HoverParams,
-    HoverProviderCapability, InitializeParams, InitializeResult, Location, MarkupContent,
-    MarkupKind, OneOf, Position, PublishDiagnosticsParams, ReferenceParams, RenameParams,
-    SemanticToken, SemanticTokenModifier, SemanticTokenType, SemanticTokens,
-    SemanticTokensFullOptions, SemanticTokensLegend, SemanticTokensOptions, SemanticTokensParams,
-    SemanticTokensResult, SemanticTokensServerCapabilities, ServerCapabilities, ServerInfo,
-    TextDocumentPositionParams, TextDocumentSyncCapability, TextDocumentSyncKind, TextEdit, Uri,
-    WorkspaceEdit,
+    HoverProviderCapability, InitializeParams, InitializeResult, InlayHint, InlayHintKind,
+    InlayHintLabel, InlayHintParams, Location, MarkupContent, MarkupKind, OneOf, Position,
+    PublishDiagnosticsParams, ReferenceParams, RenameParams, SemanticToken, SemanticTokenModifier,
+    SemanticTokenType, SemanticTokens, SemanticTokensFullOptions, SemanticTokensLegend,
+    SemanticTokensOptions, SemanticTokensParams, SemanticTokensResult,
+    SemanticTokensServerCapabilities, ServerCapabilities, ServerInfo, TextDocumentPositionParams,
+    TextDocumentSyncCapability, TextDocumentSyncKind, TextEdit, Uri, WorkspaceEdit,
     notification::{
         DidChangeTextDocument, DidCloseTextDocument, DidOpenTextDocument,
         Notification as NotificationKind, PublishDiagnostics,
     },
     request::{
-        CodeLensRequest, Completion, GotoDefinition, HoverRequest, References, Rename,
-        Request as RequestKind, SemanticTokensFullRequest,
+        CodeLensRequest, Completion, GotoDefinition, HoverRequest, InlayHintRequest, References,
+        Rename, Request as RequestKind, SemanticTokensFullRequest,
     },
 };
 use serde_json::{Value, from_value, to_value};
@@ -226,6 +226,7 @@ impl Server {
             code_lens_provider: Some(CodeLensOptions {
                 resolve_provider: Some(false),
             }),
+            inlay_hint_provider: Some(OneOf::Left(true)),
             ..ServerCapabilities::default()
         }
     }
@@ -285,6 +286,9 @@ impl Server {
             Rename::METHOD => reply::<Rename>(request, |params| self.rename(&params)),
             CodeLensRequest::METHOD => {
                 reply::<CodeLensRequest>(request, |params| self.lenses(&params))
+            }
+            InlayHintRequest::METHOD => {
+                reply::<InlayHintRequest>(request, |params| Ok(self.hints(&params)))
             }
             method => Response::new_err(
                 request.id.clone(),
@@ -489,6 +493,36 @@ impl Server {
             )),
             data: None,
         }]))
+    }
+
+    /// What each function gives that leaves that to its body, as a hint
+    /// behind its head: an editor shows `-> R` there in gray. Only the
+    /// hints inside the asked part of the file come.
+    fn hints(&self, params: &InlayHintParams) -> Option<Vec<InlayHint>> {
+        let view = self.view(&params.text_document.uri)?;
+        let asked = params.range;
+        let hints = view
+            .index
+            .functions
+            .iter()
+            .filter(|function| !function.written)
+            .filter_map(|function| {
+                let ty = function.result.as_ref()?;
+                let position = view.lines.position(function.header.end);
+                let inside = asked.start <= position && position <= asked.end;
+                inside.then(|| InlayHint {
+                    position,
+                    label: InlayHintLabel::String(format!("-> {}", ty.name())),
+                    kind: Some(InlayHintKind::TYPE),
+                    text_edits: None,
+                    tooltip: None,
+                    padding_left: Some(true),
+                    padding_right: None,
+                    data: None,
+                })
+            })
+            .collect();
+        Some(hints)
     }
 
     fn rename(&self, params: &RenameParams) -> Result<Option<WorkspaceEdit>, String> {

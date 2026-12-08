@@ -16,6 +16,10 @@ pub enum Type {
     Unit,
     /// A struct by its place in the list of structs.
     Struct(usize),
+    /// What a value is while the checker has not found it yet, like what a
+    /// function gives whose body it did not read so far. No checked
+    /// program holds one.
+    Unknown,
 }
 
 pub struct Program {
@@ -124,7 +128,7 @@ pub enum ExprKind {
 pub fn size(structs: &[Struct], ty: Type) -> usize {
     match ty {
         Type::Real => 1,
-        Type::Unit => 0,
+        Type::Unit | Type::Unknown => 0,
         Type::Struct(index) => structs[index]
             .fields
             .iter()

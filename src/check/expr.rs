@@ -18,6 +18,15 @@ pub(super) fn real(kind: ExprKind) -> Expr {
     }
 }
 
+/// A value whose type is not known yet, like a call of a function whose
+/// body the checker did not read so far.
+pub(super) fn unknown() -> Expr {
+    Expr {
+        kind: ExprKind::Number(0.0),
+        ty: Type::Unknown,
+    }
+}
+
 impl<'a> Scope<'a> {
     pub(super) fn expr(&mut self, source: &'a ast::Expr) -> Result<Expr, Error> {
         let pos = source.pos;
@@ -34,7 +43,7 @@ impl<'a> Scope<'a> {
             Source::Call { name, args } => self.call(name, args, pos),
             Source::Field { base, name } => {
                 let base = self.expr(base)?;
-                self.field(base, name, pos)
+                self.member(base, name, pos)
             }
             Source::MethodCall { base, name, args } => self.method_call(base, name, args, pos),
             Source::Literal { name, fields } => self.literal(name, fields, pos),
@@ -46,16 +55,17 @@ impl<'a> Scope<'a> {
         }
     }
 
-    /// A value of 1 given type.
+    /// A value of 1 given type. A value whose type is not known yet
+    /// passes, the pass that knows it checks it.
     pub(super) fn typed(&mut self, source: &'a ast::Expr, wanted: Type) -> Result<Expr, Error> {
         let found = self.expr(source)?;
-        if found.ty == wanted {
+        if found.ty == wanted || found.ty == Type::Unknown || wanted == Type::Unknown {
             return Ok(found);
         }
         let wanted = self.a(wanted);
         let problem = match found.ty {
             Type::Unit => format!("this call gives no value, but {wanted} is needed here"),
-            Type::Real | Type::Struct(_) => {
+            Type::Real | Type::Struct(_) | Type::Unknown => {
                 format!("{wanted} is needed here, but this is {}", self.a(found.ty))
             }
         };
@@ -66,7 +76,7 @@ impl<'a> Scope<'a> {
     pub(super) fn value(&mut self, source: &'a ast::Expr) -> Result<Expr, Error> {
         let found = self.expr(source)?;
         match found.ty {
-            Type::Real | Type::Struct(_) => Ok(found),
+            Type::Real | Type::Struct(_) | Type::Unknown => Ok(found),
             Type::Unit => Err(Error::at(
                 source.pos,
                 "this call gives no value, but a value is needed here",
@@ -81,29 +91,48 @@ impl<'a> Scope<'a> {
         }
     }
 
-    /// A bare name: a local, inside a method a field of its struct, or a
-    /// constant. A local comes first, like in C++.
+    /// A bare name: a local, inside a method a field of its struct or a
+    /// method of it that takes no value, a constant, or a function that
+    /// takes no value. A local comes first, like in C++. A method or a
+    /// function is called here, with no `()`.
     fn variable(&mut self, name: &str, pos: Pos) -> Result<Expr, Error> {
         if let Some(index) = self.find(name) {
             return Ok(self.local(index));
         }
+        let tables = self.tables;
         if let Some(Type::Struct(owner)) = self.signature.owner {
-            let fields = &self.tables.structs[owner].fields;
-            if fields.iter().any(|field| field.name == name) {
-                return self.field(self.local(0), name, pos);
+            let fields = &tables.structs[owner].fields;
+            if let Some(index) = fields.iter().position(|field| field.name == name) {
+                return Ok(self.field_of(self.local(0), owner, index));
+            }
+            // A function of the same name takes the name when only the
+            // function takes no value.
+            if let Some(&method) = tables.methods.get(&(owner, name)) {
+                let fits = tables.signatures[method].params.is_empty();
+                if fits || !tables.functions.contains_key(name) {
+                    let receiver = self.local(0);
+                    return self.read(method, Some(receiver), pos);
+                }
             }
         }
-        match self.tables.constant_names.get(name) {
-            Some(&index) => self.constant_value(index),
-            None => Err(Error::at(pos, format!("unknown variable `{name}`"))),
+        if let Some(&index) = tables.constant_names.get(name)
+            && self.sees(index)
+        {
+            return self.constant_value(index);
+        }
+        match tables.functions.get(name) {
+            Some(&function) => self.read(function, None, pos),
+            None => Err(Error::at(pos, format!("unknown name `{name}`"))),
         }
     }
 
     /// The value of a constant, put in where its name stands.
-    fn constant_value(&self, index: usize) -> Result<Expr, Error> {
+    fn constant_value(&mut self, index: usize) -> Result<Expr, Error> {
         let constant = &self.tables.constants[index];
-        let mut scope = Scope::new(self.tables, &constant.signature, true);
-        scope.value(&constant.source.value)
+        let mut scope = Scope::new(self.tables, &constant.signature, Some(index));
+        let value = scope.value(&constant.source.value)?;
+        self.waits.append(&mut scope.waits);
+        Ok(value)
     }
 
     /// A number like `4i`: the complex number of the standard library
@@ -143,7 +172,9 @@ impl<'a> Scope<'a> {
     }
 
     /// An `if`. Both blocks have to give the same, and with no `else` that
-    /// is no value.
+    /// is no value. A block whose value is not known yet leaves the value
+    /// of the other one, so a function that calls itself gets what it
+    /// gives from the block that does not.
     fn branch(
         &mut self,
         condition: &'a Condition,
@@ -153,33 +184,35 @@ impl<'a> Scope<'a> {
         let left = Box::new(self.typed(&condition.left, Type::Real)?);
         let right = Box::new(self.typed(&condition.right, Type::Real)?);
         let first = self.block(then)?;
-        let ty = first.ty();
-        let second = match otherwise {
+        let given = first.ty();
+        let (second, ty) = match otherwise {
             Some(block) => {
                 let second = self.block(block)?;
-                if second.ty() != ty {
+                let other = second.ty();
+                if other != given && given != Type::Unknown && other != Type::Unknown {
                     let pos = block.tail.as_ref().map_or(block.end, |tail| tail.pos);
                     return Err(Error::at(
                         pos,
                         format!(
                             "this `else` gives {}, but its `if` gives {}",
-                            self.a(second.ty()),
-                            self.a(ty)
+                            self.a(other),
+                            self.a(given)
                         ),
                     ));
                 }
-                second
+                let ty = if given == Type::Unknown { other } else { given };
+                (second, ty)
             }
             None => {
                 if let Some(tail) = &then.tail
-                    && ty != Type::Unit
+                    && !matches!(given, Type::Unit | Type::Unknown)
                 {
                     return Err(Error::at(
                         tail.pos,
                         "an `if` with no `else` gives no value, end this line with `;` or add an `else`",
                     ));
                 }
-                typed::Block::default()
+                (typed::Block::default(), Type::Unit)
             }
         };
         Ok(Expr {
@@ -194,8 +227,10 @@ impl<'a> Scope<'a> {
         })
     }
 
-    pub(super) fn field(&self, base: Expr, name: &str, pos: Pos) -> Result<Expr, Error> {
-        let structs = &self.tables.structs;
+    /// The name behind a dot with no `(` after it: a field, or a method
+    /// that takes no value, which is called here.
+    fn member(&mut self, base: Expr, name: &str, pos: Pos) -> Result<Expr, Error> {
+        let tables = self.tables;
         let owner = match base.ty {
             Type::Struct(owner) => owner,
             Type::Real => return Err(Error::at(pos, "a number has no fields")),
@@ -205,21 +240,41 @@ impl<'a> Scope<'a> {
                     "this call gives no value, so it has no fields",
                 ));
             }
+            // A part of a value that is not known yet. It keeps its place,
+            // so a new value for it still finds the local it is in.
+            Type::Unknown => {
+                return Ok(Expr {
+                    kind: ExprKind::Part {
+                        base: Box::new(base),
+                        reals: 0..0,
+                    },
+                    ty: Type::Unknown,
+                });
+            }
         };
-        let fields = &structs[owner].fields;
-        let Some(index) = fields.iter().position(|field| field.name == name) else {
-            return Err(Error::at(
+        let item = &tables.structs[owner];
+        if let Some(index) = item.fields.iter().position(|field| field.name == name) {
+            return Ok(self.field_of(base, owner, index));
+        }
+        match tables.methods.get(&(owner, name)) {
+            Some(&method) => self.read(method, Some(base), pos),
+            None => Err(Error::at(
                 pos,
-                format!("`{}` has no field `{name}`", structs[owner].name),
-            ));
-        };
-        Ok(Expr {
+                format!("`{}` has no field and no method `{name}`", item.name),
+            )),
+        }
+    }
+
+    /// The field at `index` of the struct `owner`, read from `base`.
+    fn field_of(&self, base: Expr, owner: usize, index: usize) -> Expr {
+        let structs = &self.tables.structs;
+        Expr {
             kind: ExprKind::Part {
                 base: Box::new(base),
                 reals: part(structs, owner, index),
             },
-            ty: fields[index].ty,
-        })
+            ty: structs[owner].fields[index].ty,
+        }
     }
 
     fn literal(&mut self, name: &str, inits: &'a [FieldInit], pos: Pos) -> Result<Expr, Error> {
@@ -310,6 +365,7 @@ impl<'a> Scope<'a> {
             Type::Real => "a number".to_string(),
             Type::Struct(_) => format!("a `{}`", self.type_name(ty)),
             Type::Unit => "no value".to_string(),
+            Type::Unknown => "a value".to_string(),
         }
     }
 }

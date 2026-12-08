@@ -73,22 +73,25 @@ impl Ty {
 }
 
 /// A place where a symbol is written.
+#[derive(Clone)]
 pub struct Name {
     pub range: Range<usize>,
     pub symbol: Symbol,
 }
 
+#[derive(Clone)]
 pub struct Field {
     pub name: String,
     pub range: Range<usize>,
     pub ty: Option<Ty>,
 }
 
+#[derive(Clone)]
 pub struct Struct {
     pub name: String,
     /// The bytes of the name where the struct is defined.
     pub range: Range<usize>,
-    /// The bytes from `struct` to the `}` that ends it.
+    /// The bytes from the name to the `}` that ends the struct.
     pub whole: Range<usize>,
     pub fields: Vec<Field>,
 }
@@ -100,6 +103,7 @@ pub enum LocalKind {
     Variable,
 }
 
+#[derive(Clone)]
 pub struct Local {
     pub name: String,
     pub range: Range<usize>,
@@ -119,16 +123,22 @@ impl Local {
     }
 }
 
+#[derive(Clone)]
 pub struct Function {
     /// A method that says what a sign does has the sign as its name.
     pub name: String,
     /// The bytes of the name where the function is defined.
     pub range: Range<usize>,
-    /// The bytes from `fn` to the last piece before the body.
+    /// The bytes from the name to the last piece before the body.
     pub header: Range<usize>,
     /// The type of the `impl` block a method stands in.
     pub owner: Option<Ty>,
+    /// What a call gives: the type behind a `->`, else the type of the
+    /// value the body ends with, as far as the tokens tell it. None for a
+    /// function that gives nothing too.
     pub result: Option<Ty>,
+    /// A `->` in the source says what the function gives.
+    pub written: bool,
     /// The parameters, then each `let` and `var` in the order of the source.
     pub locals: Vec<Local>,
 }
@@ -144,6 +154,7 @@ impl Function {
 }
 
 /// A `let` outside every function.
+#[derive(Clone)]
 pub struct Constant {
     pub name: String,
     pub range: Range<usize>,
@@ -152,7 +163,7 @@ pub struct Constant {
     pub ty: Option<Ty>,
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Index {
     pub structs: Vec<Struct>,
     pub functions: Vec<Function>,

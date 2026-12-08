@@ -1,10 +1,11 @@
 //! The calls of a body: a function, a method, and a sign that a method
-//! gives its meaning to.
+//! gives its meaning to. A call that takes no value and gives one is
+//! written with no `()`, like `end.length`. Any other call has them.
 
 use super::{
     Operator, PRINT,
     body::{Kind, Scope},
-    expr::real,
+    expr::{real, unknown},
 };
 use crate::{
     ast::{self, BinaryOp},
@@ -20,7 +21,7 @@ fn wrong_count(name: &str, needed: usize, given: usize, pos: Pos) -> Error {
 }
 
 impl<'a> Scope<'a> {
-    /// A call with no value in front of it.
+    /// A call with `()` and no value in front of it.
     pub(super) fn call(
         &mut self,
         name: &str,
@@ -39,7 +40,7 @@ impl<'a> Scope<'a> {
         // Inside a method a bare call is first a method of the same
         // struct, like in C++. A function of the same name takes the call
         // when only its count of values fits, so `exp(r)` inside a method
-        // `exp()` is the function.
+        // `exp` is the function.
         if let Some(Type::Struct(owner)) = self.signature.owner
             && let Some(&function) = self.tables.methods.get(&(owner, name))
         {
@@ -55,6 +56,29 @@ impl<'a> Scope<'a> {
         }
     }
 
+    /// A call with no `()`: the name of a function alone, or the name of a
+    /// method behind a dot. `receiver` is the value a method is called on.
+    pub(super) fn read(
+        &mut self,
+        function: usize,
+        receiver: Option<Expr>,
+        pos: Pos,
+    ) -> Result<Expr, Error> {
+        let signature = &self.tables.signatures[function];
+        let name = signature.name;
+        if !signature.params.is_empty() {
+            return Err(wrong_count(name, signature.params.len(), 0, pos));
+        }
+        if signature.result == Type::Unit {
+            return Err(Error::at(
+                pos,
+                format!("`{name}` gives no value, so it is called with `()`"),
+            ));
+        }
+        self.invoke_values(function, receiver, Vec::new(), pos)
+    }
+
+    /// A call of a method with `()`, like `end.move_by(3, 4)`.
     pub(super) fn method_call(
         &mut self,
         base: &'a ast::Expr,
@@ -71,6 +95,13 @@ impl<'a> Scope<'a> {
                     pos,
                     "this call gives no value, so it has no methods",
                 ));
+            }
+            // The struct is not known yet, so its method is not either.
+            Type::Unknown => {
+                for arg in args {
+                    self.expr(arg)?;
+                }
+                return Ok(unknown());
             }
         };
         let Some(&function) = self.tables.methods.get(&(owner, name)) else {
@@ -103,6 +134,10 @@ impl<'a> Scope<'a> {
                 right: Box::new(right),
             }));
         }
+        // The method of a sign is found by both types.
+        if left.ty == Type::Unknown || right.ty == Type::Unknown {
+            return Ok(unknown());
+        }
         let key = (left.ty, Operator::Binary(op, right.ty));
         match self.tables.operators.get(&key) {
             Some(&function) => self.invoke_values(function, Some(left), vec![right], pos),
@@ -121,8 +156,10 @@ impl<'a> Scope<'a> {
     /// A minus in front of a value.
     pub(super) fn negate(&mut self, inner: &'a ast::Expr, pos: Pos) -> Result<Expr, Error> {
         let value = self.operand(inner)?;
-        if value.ty == Type::Real {
-            return Ok(real(ExprKind::Negate(Box::new(value))));
+        match value.ty {
+            Type::Real => return Ok(real(ExprKind::Negate(Box::new(value)))),
+            Type::Unknown => return Ok(unknown()),
+            Type::Struct(_) | Type::Unit => {}
         }
         match self.tables.operators.get(&(value.ty, Operator::Negate)) {
             Some(&function) => self.invoke_values(function, Some(value), Vec::new(), pos),
@@ -137,7 +174,7 @@ impl<'a> Scope<'a> {
     fn operand(&mut self, source: &'a ast::Expr) -> Result<Expr, Error> {
         let found = self.expr(source)?;
         match found.ty {
-            Type::Real | Type::Struct(_) => Ok(found),
+            Type::Real | Type::Struct(_) | Type::Unknown => Ok(found),
             Type::Unit => Err(Error::at(
                 source.pos,
                 "this call gives no value, but a number is needed here",
@@ -145,8 +182,8 @@ impl<'a> Scope<'a> {
         }
     }
 
-    /// A call of a function this program defines. `receiver` is the
-    /// value a method is called on.
+    /// A call with `()` of a function this program defines. `receiver` is
+    /// the value a method is called on.
     pub(super) fn invoke(
         &mut self,
         function: usize,
@@ -161,6 +198,15 @@ impl<'a> Scope<'a> {
                 signature.params.len(),
                 args.len(),
                 pos,
+            ));
+        }
+        if args.is_empty() && matches!(signature.result, Type::Real | Type::Struct(_)) {
+            return Err(Error::at(
+                pos,
+                format!(
+                    "`{}` gives a value, so it is called with no `()`",
+                    signature.name
+                ),
             ));
         }
         let mut values = Vec::with_capacity(args.len());
@@ -180,6 +226,9 @@ impl<'a> Scope<'a> {
     ) -> Result<Expr, Error> {
         let signature = &self.tables.signatures[function];
         let name = signature.name;
+        if signature.result == Type::Unknown {
+            self.waits.push(function);
+        }
         let mut args = Vec::with_capacity(values.len() + 1);
         let mut changed = None;
         if let Some(receiver) = receiver {
