@@ -17,12 +17,12 @@ use anyhow::bail;
 pub(crate) use self::registry::clicked_away;
 #[cfg(all(not_wasm, feature = "tray"))]
 pub(crate) use self::registry::clicked_away_within;
-#[cfg(all(not_wasm, not(macos)))]
-pub(crate) use self::registry::focus_lost;
 #[cfg(not_wasm)]
 pub(crate) use self::registry::{
     any_open, create, frame, headless_frames, request_redraws, slot_of_id, window_of,
 };
+#[cfg(all(not_wasm, not(macos)))]
+pub(crate) use self::registry::{focus_gained, focus_lost};
 use crate::{
     deps::{hreads::assert_main_thread, refs::Own},
     gm::{
@@ -212,6 +212,17 @@ impl AppWindow {
     #[cfg(all(feature = "tray", feature = "ui-tests"))]
     pub(crate) fn click_away(self) {
         registry::clicked_away(self.slot, self.generation);
+    }
+
+    /// The system reports that the window got or lost the focus. For a test
+    /// of a headless run, where no system sends that.
+    #[cfg(all(feature = "tray", feature = "ui-tests", not(macos)))]
+    pub(crate) fn report_focus(self, focused: bool) {
+        if focused {
+            registry::focus_gained(self.slot);
+        } else {
+            registry::focus_lost(self.slot);
+        }
     }
 
     /// The window comes to the front and takes the keys.

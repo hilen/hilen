@@ -333,7 +333,9 @@ impl AppHandler {
                 // A Mac closes a popup on a click in another app instead,
                 // see `extra_mac::OutsideClicks`.
                 #[cfg(not(macos))]
-                if !focused {
+                if focused {
+                    crate::window::extra::focus_gained(slot);
+                } else {
                     crate::window::extra::focus_lost(slot);
                 }
             }

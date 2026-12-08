@@ -50,6 +50,10 @@ mod tooltip_second_window;
 /// The tray exists only with the `tray` feature.
 #[cfg(feature = "tray")]
 mod tray_panel;
+/// A panel closes on a lost focus only where a window reports its focus: a
+/// Mac watches the clicks instead and a page has no second window.
+#[cfg(all(feature = "tray", not_wasm, not(macos)))]
+mod tray_panel_focus;
 /// A phone and a page fill the screen, only a desktop window has an
 /// initial size.
 #[cfg(desktop)]

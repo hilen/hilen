@@ -42,6 +42,11 @@ struct Extra {
     /// The clicks in other apps that close a popup, see `extra_mac`.
     #[cfg(all(macos, feature = "tray"))]
     outside:    Option<crate::window::extra_mac::OutsideClicks>,
+    /// The window had the focus once. winit on X11 reports the focus a
+    /// window has at its map, before the window manager gives it, and that
+    /// lost focus is no click somewhere else.
+    #[cfg(not(macos))]
+    had_focus:  bool,
 }
 
 static EXTRAS: MainLock<Vec<Option<Extra>>> = MainLock::new();
@@ -137,6 +142,8 @@ pub(super) fn open(spec: WindowSpec, style: ExtraStyle, make_root: MakeRoot) -> 
         class: None,
         #[cfg(all(macos, feature = "tray"))]
         outside: None,
+        #[cfg(not(macos))]
+        had_focus: false,
     });
 
     if Window::headless() {
@@ -353,13 +360,27 @@ fn set_see_through(window: &mut Window) {
     window.state.clear_color = CLEAR;
 }
 
+/// The window of `slot` has the focus.
+#[cfg(not(macos))]
+pub(crate) fn focus_gained(slot: usize) {
+    if let Some(extra) = extras().get_mut(slot).and_then(Option::as_mut) {
+        extra.had_focus = true;
+    }
+}
+
 /// The window of `slot` lost the focus, a click into another app on Windows
 /// and Linux. A Mac watches the clicks itself, see `extra_mac::OutsideClicks`.
 #[cfg(not(macos))]
 pub(crate) fn focus_lost(slot: usize) {
-    if let Some(generation) = generation_of(slot) {
-        clicked_away(slot, generation);
+    let Some(extra) = extras().get(slot).and_then(Option::as_ref) else {
+        return;
+    };
+    if !extra.had_focus {
+        debug!("Window {slot} lost a focus it never had, it stays open");
+        return;
     }
+    let generation = extra.generation;
+    clicked_away(slot, generation);
 }
 
 /// A click went anywhere else while the window of `slot` is open. A popup

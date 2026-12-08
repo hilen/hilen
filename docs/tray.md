@@ -67,9 +67,50 @@ rows of the content.
   closed as soon as the mouse button went up. A Mac watches the presses of a mouse button
   in other apps instead, `OutsideClicks` in `extra_mac.rs`, a global monitor of AppKit.
   A press in this app, on the icon or in the panel, never reaches it.
+- A lost focus closes the panel only after it had the focus once, `had_focus` in
+  `window/extra/registry.rs`. winit on X11 reports the focus a window has at its map,
+  before the window manager gives it, so every panel on X11 closed as soon as it opened.
 - On Windows a click on the icon takes the focus from the open panel, and that closes it
   before the click itself comes. So a click within 400 ms after such a close does not
   open it again.
+
+## GNOME
+
+GNOME has no tray of its own. The AppIndicator extension of Ubuntu shows the D-Bus icon,
+and 2 of its limits make the panel hard to use there:
+
+- A single click on an icon with no menu does nothing. The extension calls `Activate`
+  only on a double click, `_maybeHandleDoubleClick` in `indicatorStatusIcon.js`, in its
+  version 58 and in upstream v66, with no setting for it.
+- The panel is a Wayland window, and `set_outer_position` of winit does nothing on
+  Wayland, so GNOME puts it at the top left of the screen.
+
+The X11 system tray, which the extension also shows in the top bar, is no way out on
+GNOME 46:
+
+- GNOME passes every click to an icon of the X11 tray with the time of the click, and
+  keeps the icon window at the place of the icon on screen. An app on X11 through
+  XWayland gets a single click and the place for its panel that way.
+- GNOME makes the window that holds an X11 icon with the visual of the icon and no
+  colormap, `na_xembed_add_window`, and later calls `XSetWindowBackground` on it with no
+  error trap. For an icon with any visual other than the root one, like a 32-bit one
+  with alpha, X refuses that window, and the call ends the whole session with
+  `BadWindow`. The visual the tray offers in `_NET_SYSTEM_TRAY_VISUAL` is not the root
+  one either.
+- An icon with the root visual docks, and a click opens the panel under it with the
+  focus when the panel window carries the time of the click as `_NET_WM_USER_TIME`. But
+  when the tray goes off and on with such an icon in it and the icon docks again, a
+  nested GNOME Shell crashes with a segfault in mutter. The extension goes off at every
+  screen lock. Without the second dock the shell lived on. Which step causes the crash
+  is not known.
+
+Try anything for GNOME in a nested shell first,
+`dbus-run-session -- gnome-shell --nested --wayland --mode=ubuntu`, so a crash ends only
+its window and not the session. On its own D-Bus session it has no systemd, and its X11
+display comes up only when something answers `StartUnit` of `org.freedesktop.systemd1`
+with a `JobRemoved` of `done`. Give it a settings store of its own too, a
+`DCONF_PROFILE` with `user-db:<name>` of letters only. A dash in the name breaks the
+D-Bus path of the dconf writer, and the write hangs.
 
 ## See-through
 
@@ -103,7 +144,8 @@ icon before any code of the app runs. An app that starts with the user adds the
 
 The UI test `Tray panel test` clicks the icon of a headless run, checks the place of the
 panel, a tap into it, its see-through corner and back, and the closes on a second click
-and on a click into another app. `save_window_shot` keeps the picture of the panel in a `--shots`
+and on a click into another app. `Tray panel focus test` checks that a lost focus the
+panel never had leaves it open, and that a focus it had and lost closes it. `save_window_shot` keeps the picture of the panel in a `--shots`
 run. `place.rs` and `surface.rs` have unit tests. A headless run has no system tray, no
 blur and no Dock, so the icons of the 3 systems, the blur, the hidden main window and the
 watch of the clicks in other apps on a Mac are checked only by running an app.
