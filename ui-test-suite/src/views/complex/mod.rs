@@ -59,6 +59,11 @@ mod popover_anchor;
 mod popover_sheet;
 mod question;
 mod radio_group;
+/// Hover needs a pointer, the gate of `drop_down_box_hover` above.
+#[cfg(any(desktop, wasm))]
+mod ring_chart_hover;
+mod ring_chart_hues;
+mod ring_charts;
 mod tab_shell;
 mod table_view_resize;
 mod text_drop_down_icons;
