@@ -1,7 +1,19 @@
 use std::fmt::Display;
 
+use crate::library::FILES;
+
+/// The text a place is in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Origin {
+    /// The file of the program.
+    Program,
+    /// A file of the standard library, by its place in the list of them.
+    Library(usize),
+}
+
 #[derive(Clone, Copy, Debug)]
 pub struct Pos {
+    pub origin: Origin,
     pub line: usize,
     pub column: usize,
 }
@@ -39,10 +51,23 @@ impl Error {
         &self.message
     }
 
+    /// The error as a line for a person. `file` is the file of the program,
+    /// a place in the standard library names its own file.
     pub fn describe(&self, file: &str) -> String {
-        match self.pos {
-            Some(Pos { line, column }) => format!("{file}:{line}:{column}: {}", self.message),
-            None => format!("{file}: {}", self.message),
+        let Some(Pos {
+            origin,
+            line,
+            column,
+        }) = self.pos
+        else {
+            return format!("{file}: {}", self.message);
+        };
+        match origin {
+            Origin::Program => format!("{file}:{line}:{column}: {}", self.message),
+            Origin::Library(index) => {
+                let name = FILES.get(index).map_or("?", |file| file.name);
+                format!("std/{name}:{line}:{column}: {}", self.message)
+            }
         }
     }
 }

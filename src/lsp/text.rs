@@ -141,6 +141,7 @@ impl<'a> Lines<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::error::Origin;
 
     // The comment holds 2 chars of 2 bytes each and 1 of 4 bytes, which is
     // 2 units in UTF-16.
@@ -163,7 +164,14 @@ mod tests {
         let main = TEXT.find("main").unwrap();
         assert_eq!(lines.position(main), Position::new(1, 3));
         assert_eq!(lines.byte(Position::new(1, 3)), main);
-        assert_eq!(lines.byte_of(Pos { line: 2, column: 4 }), main);
+        assert_eq!(
+            lines.byte_of(Pos {
+                origin: Origin::Program,
+                line: 2,
+                column: 4
+            }),
+            main
+        );
     }
 
     #[test]

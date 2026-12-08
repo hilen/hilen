@@ -3,7 +3,7 @@ use std::{
     ops::Range,
 };
 
-use crate::error::{Error, Pos};
+use crate::error::{Error, Origin, Pos};
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum TokenKind {
@@ -12,9 +12,13 @@ pub enum TokenKind {
     Impl,
     Let,
     Var,
+    If,
+    Else,
     SelfValue,
     Ident(String),
     Number(f64),
+    /// A number with `i` right behind it, like `4i`.
+    Imaginary(f64),
     LeftParen,
     RightParen,
     LeftBrace,
@@ -25,6 +29,12 @@ pub enum TokenKind {
     Arrow,
     Dot,
     Equals,
+    EqualEqual,
+    NotEqual,
+    Less,
+    LessEqual,
+    Greater,
+    GreaterEqual,
     Plus,
     Minus,
     Star,
@@ -38,12 +48,15 @@ impl Display for TokenKind {
         let symbol = match self {
             Self::Ident(name) => return write!(f, "`{name}`"),
             Self::Number(number) => return write!(f, "`{number}`"),
+            Self::Imaginary(number) => return write!(f, "`{number}i`"),
             Self::End => return f.write_str("the end of the file"),
             Self::Fn => "fn",
             Self::Struct => "struct",
             Self::Impl => "impl",
             Self::Let => "let",
             Self::Var => "var",
+            Self::If => "if",
+            Self::Else => "else",
             Self::SelfValue => "self",
             Self::LeftParen => "(",
             Self::RightParen => ")",
@@ -55,6 +68,12 @@ impl Display for TokenKind {
             Self::Arrow => "->",
             Self::Dot => ".",
             Self::Equals => "=",
+            Self::EqualEqual => "==",
+            Self::NotEqual => "!=",
+            Self::Less => "<",
+            Self::LessEqual => "<=",
+            Self::Greater => ">",
+            Self::GreaterEqual => ">=",
             Self::Plus => "+",
             Self::Minus => "-",
             Self::Star => "*",
@@ -83,20 +102,26 @@ pub struct Scan {
     pub error: Option<Error>,
 }
 
-pub fn lex(source: &str) -> Result<Vec<Token>, Error> {
-    let scan = scan(source);
+/// The tokens of a text. `origin` says which text it is, every place in it
+/// carries that.
+pub fn lex(source: &str, origin: Origin) -> Result<Vec<Token>, Error> {
+    let scan = scan(source, origin);
     match scan.error {
         Some(error) => Err(error),
         None => Ok(scan.tokens),
     }
 }
 
-pub fn scan(source: &str) -> Scan {
+pub fn scan(source: &str, origin: Origin) -> Scan {
     let mut lexer = Lexer {
         chars: source.chars().collect(),
         at: 0,
         offset: 0,
-        pos: Pos { line: 1, column: 1 },
+        pos: Pos {
+            origin,
+            line: 1,
+            column: 1,
+        },
         comments: Vec::new(),
     };
     let mut tokens = Vec::new();
@@ -146,6 +171,8 @@ fn keyword(text: &str) -> Option<TokenKind> {
         "impl" => TokenKind::Impl,
         "let" => TokenKind::Let,
         "var" => TokenKind::Var,
+        "if" => TokenKind::If,
+        "else" => TokenKind::Else,
         "self" => TokenKind::SelfValue,
         _ => return None,
     })
@@ -192,6 +219,15 @@ impl Lexer {
         }
     }
 
+    /// Steps over the next char when it is `wanted`.
+    fn eat(&mut self, wanted: char) -> bool {
+        let found = self.peek() == Some(wanted);
+        if found {
+            self.bump();
+        }
+        found
+    }
+
     fn skip_blank(&mut self) {
         loop {
             match self.peek() {
@@ -232,9 +268,16 @@ impl Lexer {
             }
             self.digits(&mut text);
         }
-        text.parse()
-            .map(TokenKind::Number)
-            .map_err(|error| Error::at(pos, format!("`{text}` is not a number: {error}")))
+        let number = text
+            .parse()
+            .map_err(|error| Error::at(pos, format!("`{text}` is not a number: {error}")))?;
+        // `4i` is an imaginary number. In `4in` the `i` starts a name.
+        let names = |c: char| c.is_ascii_alphanumeric() || c == '_';
+        if self.peek() == Some('i') && !self.peek_next().is_some_and(names) {
+            self.bump();
+            return Ok(TokenKind::Imaginary(number));
+        }
+        Ok(TokenKind::Number(number))
     }
 
     fn exponent_follows(&self) -> bool {
@@ -271,15 +314,18 @@ impl Lexer {
             ':' => TokenKind::Colon,
             ';' => TokenKind::Semicolon,
             '.' => TokenKind::Dot,
+            '=' if self.eat('=') => TokenKind::EqualEqual,
             '=' => TokenKind::Equals,
+            '!' if self.eat('=') => TokenKind::NotEqual,
+            '<' if self.eat('=') => TokenKind::LessEqual,
+            '<' => TokenKind::Less,
+            '>' if self.eat('=') => TokenKind::GreaterEqual,
+            '>' => TokenKind::Greater,
             '+' => TokenKind::Plus,
             '*' => TokenKind::Star,
             '/' => TokenKind::Slash,
             '^' => TokenKind::Caret,
-            '-' if self.peek() == Some('>') => {
-                self.bump();
-                TokenKind::Arrow
-            }
+            '-' if self.eat('>') => TokenKind::Arrow,
             '-' => TokenKind::Minus,
             _ => return Err(Error::at(pos, format!("unexpected character `{first}`"))),
         })

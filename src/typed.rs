@@ -7,9 +7,9 @@
 
 use std::ops::Range;
 
-use crate::ast::BinaryOp;
+use crate::ast::{BinaryOp, Comparison};
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Type {
     Real,
     /// What a call gives that gives no value.
@@ -46,8 +46,22 @@ pub struct Function {
     /// A method that changes its struct. It gives the changed `self` back
     /// in front of its result.
     pub changing: bool,
-    pub body: Vec<Statement>,
-    pub tail: Option<Expr>,
+    /// None for a function of the C library, `symbol` is its C name then.
+    pub body: Option<Block>,
+}
+
+/// The statements of a `{ }` and the value it ends with.
+#[derive(Default)]
+pub struct Block {
+    pub steps: Vec<Statement>,
+    pub tail: Option<Box<Expr>>,
+}
+
+impl Block {
+    /// The type of the value the block gives.
+    pub fn ty(&self) -> Type {
+        self.tail.as_ref().map_or(Type::Unit, |tail| tail.ty)
+    }
 }
 
 pub enum Statement {
@@ -95,6 +109,15 @@ pub enum ExprKind {
         changed: Option<Place>,
     },
     Print(Box<Expr>),
+    /// Only 1 of the 2 blocks runs, and its value is the value of the
+    /// whole. `left` and `right` are numbers.
+    If {
+        left: Box<Expr>,
+        op: Comparison,
+        right: Box<Expr>,
+        then: Block,
+        otherwise: Block,
+    },
 }
 
 /// How many reals a value of a type holds.

@@ -6,17 +6,17 @@ use std::{
 use cranelift::{
     codegen::Context,
     prelude::{
-        AbiParam, Configurable, FunctionBuilder, FunctionBuilderContext, InstBuilder, Signature,
-        Value, settings, types,
+        AbiParam, Configurable, FloatCC, FunctionBuilder, FunctionBuilderContext, InstBuilder,
+        Signature, Value, Variable, settings, types,
     },
 };
 use cranelift_module::{DataDescription, DataId, FuncId, Linkage, Module, default_libcall_names};
 use cranelift_object::{ObjectBuilder, ObjectModule};
 
 use crate::{
-    ast::BinaryOp,
+    ast::{BinaryOp, Comparison},
     error::Error,
-    typed::{Expr, ExprKind, Function, Program, Statement, Type, size},
+    typed::{Block, Expr, ExprKind, Function, Program, Statement, Type, size},
 };
 
 pub fn compile(program: &Program) -> Result<Vec<u8>, Error> {
@@ -33,13 +33,13 @@ pub fn compile(program: &Program) -> Result<Vec<u8>, Error> {
     let mut functions = Vec::with_capacity(program.functions.len());
     for function in &program.functions {
         let (params, results) = shape(program, function);
-        let id = declare(
-            &mut module,
-            &function.symbol,
-            Linkage::Local,
-            params,
-            results,
-        )?;
+        // A function with no body is one of the C library.
+        let linkage = if function.body.is_some() {
+            Linkage::Local
+        } else {
+            Linkage::Import
+        };
+        let id = declare(&mut module, &function.symbol, linkage, params, results)?;
         functions.push(id);
     }
     let mut generator = Generator {
@@ -55,7 +55,9 @@ pub fn compile(program: &Program) -> Result<Vec<u8>, Error> {
     let mut context = generator.module.make_context();
     let mut builder_context = FunctionBuilderContext::new();
     for (index, function) in program.functions.iter().enumerate() {
-        generator.define(function, index, &mut context, &mut builder_context)?;
+        if let Some(body) = &function.body {
+            generator.define(function, body, index, &mut context, &mut builder_context)?;
+        }
     }
     generator.define_entry(&mut context, &mut builder_context)?;
     generator.module.finish().emit().map_err(Error::backend)
@@ -113,11 +115,44 @@ fn declare(
         .map_err(Error::backend)
 }
 
-/// The function that is being built: its instructions, and the reals each
-/// of its locals holds at this point of its body.
+fn float_code(op: Comparison) -> FloatCC {
+    match op {
+        Comparison::Equal => FloatCC::Equal,
+        Comparison::NotEqual => FloatCC::NotEqual,
+        Comparison::Less => FloatCC::LessThan,
+        Comparison::LessEqual => FloatCC::LessThanOrEqual,
+        Comparison::Greater => FloatCC::GreaterThan,
+        Comparison::GreaterEqual => FloatCC::GreaterThanOrEqual,
+    }
+}
+
+/// The function that is being built: its instructions, and a variable for
+/// each real of each of its locals. A variable and not a fixed value, so
+/// a local that 1 block of an `if` changes is read right after the `if`.
 struct Frame<'a> {
     builder: FunctionBuilder<'a>,
-    locals: Vec<Vec<Value>>,
+    locals: Vec<Vec<Variable>>,
+}
+
+impl Frame<'_> {
+    fn variables(&mut self, count: usize) -> Vec<Variable> {
+        (0..count)
+            .map(|_| self.builder.declare_var(types::F64))
+            .collect()
+    }
+
+    fn read(&mut self, variables: &[Variable]) -> Vec<Value> {
+        variables
+            .iter()
+            .map(|variable| self.builder.use_var(*variable))
+            .collect()
+    }
+
+    fn write(&mut self, variables: &[Variable], values: &[Value]) {
+        for (variable, value) in variables.iter().zip(values) {
+            self.builder.def_var(*variable, *value);
+        }
+    }
 }
 
 struct Generator<'a> {
@@ -137,6 +172,7 @@ impl Generator<'_> {
     fn define(
         &mut self,
         function: &Function,
+        body: &Block,
         index: usize,
         context: &mut Context,
         builder_context: &mut FunctionBuilderContext,
@@ -149,42 +185,29 @@ impl Generator<'_> {
         builder.switch_to_block(entry);
         builder.seal_block(entry);
         let mut given = builder.block_params(entry).to_vec().into_iter();
-        let mut locals = Vec::with_capacity(function.locals.len());
+        let mut frame = Frame {
+            builder,
+            locals: Vec::with_capacity(function.locals.len()),
+        };
         for (at, ty) in function.locals.iter().enumerate() {
-            // A `let` or a `var` is empty until the body reaches it.
-            let reals = if at < function.params {
-                size(&self.program.structs, *ty)
-            } else {
-                0
-            };
-            locals.push(given.by_ref().take(reals).collect());
-        }
-        let mut frame = Frame { builder, locals };
-        for statement in &function.body {
-            match statement {
-                Statement::Set { place, value } => {
-                    let values = self.value(value, &mut frame)?;
-                    let local = &mut frame.locals[place.local];
-                    if local.is_empty() {
-                        *local = values;
-                    } else {
-                        local[place.reals.clone()].copy_from_slice(&values);
-                    }
-                }
-                Statement::Run(expr) => {
-                    self.value(expr, &mut frame)?;
-                }
+            let variables = frame.variables(size(&self.program.structs, *ty));
+            // A `let` or a `var` gets its value when the body reaches it.
+            if at < function.params {
+                let values: Vec<Value> = given.by_ref().take(variables.len()).collect();
+                frame.write(&variables, &values);
             }
+            frame.locals.push(variables);
         }
+        let tail = self.block(body, &mut frame)?;
+        // The struct of a changing method is read after the last value of
+        // the body, which can change it too.
         let mut results = Vec::new();
         if function.changing
-            && let Some(changed) = frame.locals.first()
+            && let Some(changed) = frame.locals.first().cloned()
         {
-            results.clone_from(changed);
+            results = frame.read(&changed);
         }
-        if let Some(tail) = &function.tail {
-            results.extend(self.value(tail, &mut frame)?);
-        }
+        results.extend(tail);
         frame.builder.ins().return_(&results);
         frame.builder.finalize(self.module.target_config());
         self.module
@@ -225,11 +248,34 @@ impl Generator<'_> {
         Ok(())
     }
 
+    /// Runs the statements of a block and gives the reals of its value.
+    fn block(&mut self, block: &Block, frame: &mut Frame) -> Result<Vec<Value>, Error> {
+        for statement in &block.steps {
+            match statement {
+                Statement::Set { place, value } => {
+                    let values = self.value(value, frame)?;
+                    let variables = frame.locals[place.local][place.reals.clone()].to_vec();
+                    frame.write(&variables, &values);
+                }
+                Statement::Run(expr) => {
+                    self.value(expr, frame)?;
+                }
+            }
+        }
+        match &block.tail {
+            Some(tail) => self.value(tail, frame),
+            None => Ok(Vec::new()),
+        }
+    }
+
     /// The reals of a value. A call that gives no value has none.
     fn value(&mut self, expr: &Expr, frame: &mut Frame) -> Result<Vec<Value>, Error> {
         Ok(match &expr.kind {
             ExprKind::Number(number) => vec![frame.builder.ins().f64const(*number)],
-            ExprKind::Local(local) => frame.locals[*local].clone(),
+            ExprKind::Local(local) => {
+                let variables = frame.locals[*local].clone();
+                frame.read(&variables)
+            }
             ExprKind::Part { base, reals } => self.value(base, frame)?[reals.clone()].to_vec(),
             ExprKind::Negate(inner) => {
                 let inner = self.real(inner, frame)?;
@@ -268,7 +314,8 @@ impl Generator<'_> {
                 let mut results = self.call(self.functions[*function], &values, frame);
                 if let Some(place) = changed {
                     let rest = results.split_off(place.reals.len());
-                    frame.locals[place.local][place.reals.clone()].copy_from_slice(&results);
+                    let variables = frame.locals[place.local][place.reals.clone()].to_vec();
+                    frame.write(&variables, &results);
                     results = rest;
                 }
                 results
@@ -277,6 +324,34 @@ impl Generator<'_> {
                 let values = self.value(inner, frame)?;
                 self.print(inner.ty, &values, frame)?;
                 Vec::new()
+            }
+            ExprKind::If {
+                left,
+                op,
+                right,
+                then,
+                otherwise,
+            } => {
+                let left = self.real(left, frame)?;
+                let right = self.real(right, frame)?;
+                let holds = frame.builder.ins().fcmp(float_code(*op), left, right);
+                // Each block leaves its value in these, and the code after
+                // the `if` reads it from them.
+                let result = frame.variables(size(&self.program.structs, expr.ty));
+                let first = frame.builder.create_block();
+                let second = frame.builder.create_block();
+                let after = frame.builder.create_block();
+                frame.builder.ins().brif(holds, first, &[], second, &[]);
+                for (start, block) in [(first, then), (second, otherwise)] {
+                    frame.builder.switch_to_block(start);
+                    frame.builder.seal_block(start);
+                    let values = self.block(block, frame)?;
+                    frame.write(&result, &values);
+                    frame.builder.ins().jump(after, &[]);
+                }
+                frame.builder.switch_to_block(after);
+                frame.builder.seal_block(after);
+                frame.read(&result)
             }
         })
     }

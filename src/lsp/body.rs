@@ -1,0 +1,456 @@
+//! Reads the tokens of 1 body into the index: the statements of a function,
+//! or the value of a constant.
+
+use std::{mem::replace, ops::Range};
+
+use super::{
+    index::{Function, Index, Local, LocalKind, Role, Symbol, Ty},
+    known::Known,
+    shelf::Book,
+};
+use crate::{
+    ast::{BinaryOp, COMPLEX},
+    lexer::{Token, TokenKind},
+};
+
+pub struct Body<'a> {
+    tokens: &'a [Token],
+    at: usize,
+    /// The token the body ends in front of.
+    end: usize,
+    /// The place of the function in the list of functions, None for the
+    /// value of a constant.
+    function: Option<usize>,
+    index: &'a mut Index,
+    library: &'a [Book],
+    /// The code is the condition of an `if`. There a `{` behind a name
+    /// starts the block of the `if`, not a struct value.
+    condition: bool,
+}
+
+impl<'a> Body<'a> {
+    pub fn new(
+        tokens: &'a [Token],
+        range: Range<usize>,
+        function: Option<usize>,
+        index: &'a mut Index,
+        library: &'a [Book],
+    ) -> Self {
+        Self {
+            tokens,
+            at: range.start,
+            end: range.end,
+            function,
+            index,
+            library,
+            condition: false,
+        }
+    }
+
+    fn kind(&self, at: usize) -> Option<&'a TokenKind> {
+        if at < self.end {
+            self.tokens.get(at).map(|token| &token.kind)
+        } else {
+            None
+        }
+    }
+
+    fn range(&self, at: usize) -> Range<usize> {
+        self.tokens[at].range.clone()
+    }
+
+    fn mark(&mut self, role: Role) {
+        self.index.marks.push((self.range(self.at), role));
+        self.at += 1;
+    }
+
+    /// What the body can name.
+    fn known(&self) -> Known<'_> {
+        Known {
+            index: self.index,
+            library: self.library,
+        }
+    }
+
+    /// The type of the method this body belongs to.
+    fn owner(&self) -> Option<Ty> {
+        self.index.functions.get(self.function?)?.owner.clone()
+    }
+
+    /// 1 piece: a word of an `if`, an expression, or 1 step over a piece
+    /// that starts none.
+    fn step(&mut self) {
+        match self.kind(self.at) {
+            Some(TokenKind::If) => {
+                self.mark(Role::Control);
+                self.condition = true;
+            }
+            Some(TokenKind::Else) => self.mark(Role::Control),
+            // The block of an `if` starts, its condition is over.
+            Some(TokenKind::LeftBrace) => {
+                self.condition = false;
+                self.at += 1;
+            }
+            _ => {
+                let before = self.at;
+                self.expr();
+                if self.at == before {
+                    self.at += 1;
+                }
+            }
+        }
+    }
+
+    pub fn statements(&mut self) {
+        while self.at < self.end {
+            match self.kind(self.at) {
+                Some(TokenKind::Let | TokenKind::Var) => self.declaration(),
+                _ => self.step(),
+            }
+        }
+    }
+
+    /// The value of a constant: its type, with the rest of its tokens read
+    /// for their colors.
+    pub fn value(&mut self) -> Option<Ty> {
+        let ty = self.expr();
+        self.statements();
+        ty
+    }
+
+    /// A `let` or a `var`. Its name counts from the end of its value on,
+    /// so the value does not see it.
+    fn declaration(&mut self) {
+        let kind = if self.kind(self.at) == Some(&TokenKind::Var) {
+            LocalKind::Variable
+        } else {
+            LocalKind::Constant
+        };
+        self.mark(Role::Keyword);
+        let Some(TokenKind::Ident(name)) = self.kind(self.at) else {
+            return;
+        };
+        let range = self.range(self.at);
+        self.at += 1;
+        let mut ty = None;
+        if self.kind(self.at) == Some(&TokenKind::Colon) {
+            self.at += 1;
+            if let Some(TokenKind::Ident(written)) = self.kind(self.at) {
+                ty = Some(self.index.type_at(written, self.range(self.at)));
+                self.at += 1;
+            }
+        }
+        if self.kind(self.at) == Some(&TokenKind::Equals) {
+            self.at += 1;
+            let value = self.expr();
+            ty = ty.or(value);
+        }
+        // The value of a constant has no function to keep a local in.
+        let Some(function) = self.function else {
+            return;
+        };
+        let symbol = Symbol::Local {
+            function,
+            name: name.clone(),
+        };
+        self.index.name(&range, symbol, Role::Variable);
+        self.index.functions[function].locals.push(Local {
+            name: name.clone(),
+            range,
+            ty,
+            kind,
+        });
+    }
+
+    /// The type of an expression, None when it is not known or no value
+    /// starts here.
+    fn expr(&mut self) -> Option<Ty> {
+        self.sum().flatten()
+    }
+
+    /// `a + b - c`. The outer None says that no value starts here.
+    fn sum(&mut self) -> Option<Option<Ty>> {
+        let mut left = self.product()?;
+        loop {
+            let op = match self.kind(self.at) {
+                Some(TokenKind::Plus) => BinaryOp::Add,
+                Some(TokenKind::Minus) => BinaryOp::Subtract,
+                _ => return Some(left),
+            };
+            self.at += 1;
+            let right = self.product().flatten();
+            left = self.result(op, left, right);
+        }
+    }
+
+    fn product(&mut self) -> Option<Option<Ty>> {
+        let mut left = self.unary()?;
+        loop {
+            let op = match self.kind(self.at) {
+                Some(TokenKind::Star) => BinaryOp::Multiply,
+                Some(TokenKind::Slash) => BinaryOp::Divide,
+                _ => return Some(left),
+            };
+            self.at += 1;
+            let right = self.unary().flatten();
+            left = self.result(op, left, right);
+        }
+    }
+
+    fn unary(&mut self) -> Option<Option<Ty>> {
+        if self.kind(self.at) != Some(&TokenKind::Minus) {
+            return self.power();
+        }
+        self.at += 1;
+        let ty = match self.unary().flatten() {
+            Some(Ty::Real) => Some(Ty::Real),
+            Some(inner) => self
+                .known()
+                .operator(&inner, BinaryOp::Subtract, None)
+                .and_then(result_of),
+            None => None,
+        };
+        Some(ty)
+    }
+
+    fn power(&mut self) -> Option<Option<Ty>> {
+        let base = self.chain()?;
+        if self.kind(self.at) != Some(&TokenKind::Caret) {
+            return Some(base);
+        }
+        self.at += 1;
+        let exponent = self.unary().flatten();
+        Some(self.result(BinaryOp::Power, base, exponent))
+    }
+
+    /// The type a sign gives for 2 values: `R` for 2 numbers, else what
+    /// the method of the sign gives.
+    fn result(&self, op: BinaryOp, left: Option<Ty>, right: Option<Ty>) -> Option<Ty> {
+        match (left?, right?) {
+            (Ty::Real, Ty::Real) => Some(Ty::Real),
+            (left, right) => self
+                .known()
+                .operator(&left, op, Some(&right))
+                .and_then(result_of),
+        }
+    }
+
+    /// A value with the fields and the method calls behind it, like
+    /// `line.from.length()`. None when no value starts here.
+    fn chain(&mut self) -> Option<Option<Ty>> {
+        let mut ty = match self.kind(self.at)? {
+            TokenKind::Number(_) => {
+                self.mark(Role::Number);
+                Some(Ty::Real)
+            }
+            TokenKind::Imaginary(_) => {
+                self.mark(Role::Number);
+                Some(Ty::Struct(COMPLEX.to_string()))
+            }
+            TokenKind::SelfValue => {
+                self.mark(Role::Keyword);
+                self.owner()
+            }
+            TokenKind::LeftParen => {
+                self.at += 1;
+                let outer = replace(&mut self.condition, false);
+                let inner = self.expr();
+                self.condition = outer;
+                if self.kind(self.at) == Some(&TokenKind::RightParen) {
+                    self.at += 1;
+                }
+                inner
+            }
+            TokenKind::Ident(name) => match self.kind(self.at + 1) {
+                Some(TokenKind::LeftParen) => self.call(name),
+                Some(TokenKind::LeftBrace) if !self.condition => self.literal(name),
+                _ => self.variable(name),
+            },
+            _ => return None,
+        };
+        while self.kind(self.at) == Some(&TokenKind::Dot) {
+            self.index
+                .dots
+                .push((self.range(self.at).start, ty.clone()));
+            self.at += 1;
+            ty = match self.kind(self.at) {
+                Some(TokenKind::Ident(name)) => self.member(name, ty),
+                _ => None,
+            };
+        }
+        Some(ty)
+    }
+
+    /// How many values a call has, from the first token behind its `(`.
+    fn count_args(&self, first: usize) -> usize {
+        let mut depth = 0_usize;
+        let mut commas = 0;
+        let mut at = first;
+        while let Some(kind) = self.kind(at) {
+            match kind {
+                TokenKind::RightParen | TokenKind::Semicolon if depth == 0 => break,
+                TokenKind::LeftParen | TokenKind::LeftBrace => depth += 1,
+                TokenKind::RightParen | TokenKind::RightBrace => depth = depth.saturating_sub(1),
+                TokenKind::Comma if depth == 0 => commas += 1,
+                _ => {}
+            }
+            at += 1;
+        }
+        if at == first { 0 } else { commas + 1 }
+    }
+
+    /// A call with no value in front of it. Inside a method it is first a
+    /// method of the same struct, like in C++. A function of the same name
+    /// takes the call when only its count of values fits.
+    fn call(&mut self, name: &str) -> Option<Ty> {
+        let range = self.range(self.at);
+        let count = self.count_args(self.at + 2);
+        let known = self.known();
+        let function = known.free(name).map(|(_, function)| function);
+        let method = match self.owner() {
+            Some(Ty::Struct(owner)) => known
+                .method(&owner, name)
+                .filter(|(_, method)| method.params().count() == count || function.is_none())
+                .map(|(_, method)| (owner, method)),
+            Some(Ty::Real) | None => None,
+        };
+        let (symbol, result) = match method {
+            Some((owner, method)) => {
+                let name = name.to_string();
+                (Symbol::Method { owner, name }, result_of(method))
+            }
+            None => (
+                Symbol::Function(name.to_string()),
+                function.and_then(result_of),
+            ),
+        };
+        self.index.name(&range, symbol, Role::Function);
+        self.at += 2;
+        self.args();
+        result
+    }
+
+    /// The values of a call, after its `(`.
+    fn args(&mut self) {
+        let outer = replace(&mut self.condition, false);
+        loop {
+            match self.kind(self.at) {
+                Some(TokenKind::RightParen) => {
+                    self.at += 1;
+                    break;
+                }
+                // A call with no `)` yet ends with its line of code.
+                None
+                | Some(
+                    TokenKind::Semicolon | TokenKind::RightBrace | TokenKind::Let | TokenKind::Var,
+                ) => break,
+                Some(_) => self.step(),
+            }
+        }
+        self.condition = outer;
+    }
+
+    /// A struct value, like `Point { x: 3, y: 4 }`.
+    fn literal(&mut self, name: &str) -> Option<Ty> {
+        let range = self.range(self.at);
+        let symbol = Symbol::Type(Ty::Struct(name.to_string()));
+        self.index.name(&range, symbol, Role::Type);
+        self.at += 2;
+        loop {
+            match (self.kind(self.at), self.kind(self.at + 1)) {
+                (Some(TokenKind::RightBrace), _) => {
+                    self.at += 1;
+                    break;
+                }
+                (None | Some(TokenKind::Semicolon | TokenKind::Let | TokenKind::Var), _) => break,
+                (Some(TokenKind::Ident(field)), Some(TokenKind::Colon)) => {
+                    let range = self.range(self.at);
+                    let symbol = Symbol::Field {
+                        owner: name.to_string(),
+                        name: field.clone(),
+                    };
+                    self.index.name(&range, symbol, Role::Field);
+                    self.at += 2;
+                    self.expr();
+                }
+                _ => self.step(),
+            }
+        }
+        Some(Ty::Struct(name.to_string()))
+    }
+
+    /// A bare name: a local, inside a method a field of its struct, or a
+    /// constant. A name that is none of them has no meaning yet and no
+    /// color.
+    fn variable(&mut self, name: &str) -> Option<Ty> {
+        let range = self.range(self.at);
+        self.at += 1;
+        let local = self
+            .function
+            .and_then(|function| Some((function, self.index.local(function, name)?)));
+        if let Some((function, local)) = local {
+            let ty = local.ty.clone();
+            let role = match local.kind {
+                LocalKind::Parameter => Role::Parameter,
+                LocalKind::Constant | LocalKind::Variable => Role::Variable,
+            };
+            let symbol = Symbol::Local {
+                function,
+                name: name.to_string(),
+            };
+            self.index.name(&range, symbol, role);
+            return ty;
+        }
+        if let Some(Ty::Struct(owner)) = self.owner()
+            && let Some((_, field)) = self.known().field(&owner, name)
+        {
+            let ty = field.ty.clone();
+            let name = name.to_string();
+            self.index
+                .name(&range, Symbol::Field { owner, name }, Role::Field);
+            return ty;
+        }
+        let ty = self.known().constant(name)?.1.ty.clone();
+        self.index
+            .name(&range, Symbol::Constant(name.to_string()), Role::Constant);
+        ty
+    }
+
+    /// The name behind a `.`: a method when a `(` follows, else a field.
+    /// `ty` is the type in front of the dot.
+    fn member(&mut self, name: &str, ty: Option<Ty>) -> Option<Ty> {
+        let range = self.range(self.at);
+        let call = self.kind(self.at + 1) == Some(&TokenKind::LeftParen);
+        let role = if call { Role::Function } else { Role::Field };
+        let Some(Ty::Struct(owner)) = ty else {
+            // The name keeps its color with no struct known for it.
+            self.index.marks.push((range, role));
+            self.at += 1;
+            if call {
+                self.at += 1;
+                self.args();
+            }
+            return None;
+        };
+        let name = name.to_string();
+        if call {
+            let method = self.known().method(&owner, &name);
+            let result = method.and_then(|(_, method)| result_of(method));
+            self.index
+                .name(&range, Symbol::Method { owner, name }, role);
+            self.at += 2;
+            self.args();
+            result
+        } else {
+            let field = self.known().field(&owner, &name);
+            let result = field.and_then(|(_, field)| field.ty.clone());
+            self.index.name(&range, Symbol::Field { owner, name }, role);
+            self.at += 1;
+            result
+        }
+    }
+}
+
+fn result_of(function: &Function) -> Option<Ty> {
+    function.result.clone()
+}

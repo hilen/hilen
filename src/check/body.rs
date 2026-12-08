@@ -1,16 +1,15 @@
-//! The body of 1 function: its locals and the type of every value in it.
+//! The body of 1 function: its locals and the statements of its blocks.
 
-use std::cell::Cell;
-
-use super::{PRINT, Signature, Tables, resolve};
+use super::{Signature, Tables, resolve};
 use crate::{
-    ast::{self, Block, ExprKind as Source, FieldInit, REAL, Statement},
+    ast::{self, BinaryOp, Block, ExprKind as Source, Statement},
     error::{Error, Pos},
-    typed::{Expr, ExprKind, Function, Place, Statement as Step, Type, part, size},
+    typed::{self, Function, Place, Statement as Step, Type},
 };
 
 /// How a local came to be, which says if it may change.
-enum Kind {
+#[derive(Clone, Copy)]
+pub(super) enum Kind {
     Constant,
     Variable,
     Parameter,
@@ -18,20 +17,26 @@ enum Kind {
     SelfValue,
 }
 
-struct Local<'a> {
-    name: &'a str,
-    ty: Type,
-    kind: Kind,
+pub(super) struct Local<'a> {
+    pub(super) name: &'a str,
+    pub(super) ty: Type,
+    pub(super) kind: Kind,
 }
 
-struct Scope<'a> {
-    tables: &'a Tables<'a>,
-    signature: &'a Signature<'a>,
-    /// The parameters, then each `let` and `var` the body has reached. In
-    /// a method the first one is `self`.
-    locals: Vec<Local<'a>>,
+pub(super) struct Scope<'a> {
+    pub(super) tables: &'a Tables<'a>,
+    pub(super) signature: &'a Signature<'a>,
+    /// Every local of the function: the parameters, then each `let` and
+    /// `var` the body has reached. In a method the first one is `self`.
+    pub(super) locals: Vec<Local<'a>>,
+    /// The locals a name can mean at this point, by their place in
+    /// `locals`. The end of a block takes away what the block declared.
+    pub(super) visible: Vec<usize>,
     /// Where the body first changes the struct of its method.
-    changes: Cell<Option<Pos>>,
+    pub(super) changes: Option<Pos>,
+    /// The code is the value of a constant. It is put in at every use of
+    /// the constant, so it has no locals of its own.
+    constant: bool,
 }
 
 /// The checked function, and where its body first changes the struct of
@@ -42,68 +47,126 @@ pub(super) fn function<'a>(
     source: &'a ast::Function,
 ) -> Result<(Function, Option<Pos>), Error> {
     let signature = &tables.signatures[index];
-    let mut locals = Vec::new();
-    let symbol = match signature.owner {
-        Some(owner) => {
-            locals.push(Local {
-                name: "self",
-                ty: Type::Struct(owner),
-                kind: Kind::SelfValue,
-            });
-            // No name of a program has a `.`, so no function can take this symbol.
-            format!("math_fn_{}.{}", tables.structs[owner].name, source.name)
-        }
-        // The prefix keeps a function named like a C library one, `exit` or `pow`,
-        // from taking the place of that one at link time.
-        None => format!("math_fn_{}", source.name),
-    };
+    let mut scope = Scope::new(tables, signature, false);
+    if let Some(owner) = signature.owner {
+        // A number is no place a method can change, so its `self` is like
+        // a parameter.
+        let kind = match owner {
+            Type::Struct(_) => Kind::SelfValue,
+            Type::Real | Type::Unit => Kind::Parameter,
+        };
+        scope.declare("self", owner, kind);
+    }
     for (param, ty) in source.params.iter().zip(&signature.params) {
-        locals.push(Local {
-            name: &param.name,
-            ty: *ty,
-            kind: Kind::Parameter,
-        });
+        scope.declare(&param.name, *ty, Kind::Parameter);
     }
-    let params = locals.len();
-    let mut scope = Scope {
-        tables,
-        signature,
-        locals,
-        changes: Cell::new(None),
+    let params = scope.locals.len();
+    let body = match &source.body {
+        Some(block) => {
+            let body = scope.block(block)?;
+            scope.result(&body, block)?;
+            Some(body)
+        }
+        None => None,
     };
-    let mut body = Vec::with_capacity(source.body.statements.len());
-    for statement in &source.body.statements {
-        body.push(scope.statement(statement)?);
-    }
-    let tail = scope.tail(&source.body)?;
-    let changes = scope.changes.get();
     let function = Function {
-        symbol,
+        symbol: symbol(tables, signature, source),
         locals: scope.locals.iter().map(|local| local.ty).collect(),
         params,
         result: signature.result,
-        changing: changes.is_some(),
+        changing: scope.changes.is_some(),
         body,
-        tail,
     };
-    Ok((function, changes))
+    Ok((function, scope.changes))
 }
 
-fn real(kind: ExprKind) -> Expr {
-    Expr {
-        kind,
-        ty: Type::Real,
+/// The type of the value of a constant.
+pub(super) fn constant<'a>(
+    tables: &'a Tables<'a>,
+    signature: &'a Signature<'a>,
+    source: &'a ast::Constant,
+) -> Result<Type, Error> {
+    let mut scope = Scope::new(tables, signature, true);
+    let found = scope.value(&source.value)?;
+    if let Some(ty) = &source.ty {
+        let wanted = resolve(&tables.struct_names, ty)?;
+        if wanted != found.ty {
+            return Err(scope.declared_as(&source.name, wanted, found.ty, source.value.pos));
+        }
+    }
+    Ok(found.ty)
+}
+
+/// The name of a function in the object file.
+fn symbol(tables: &Tables, signature: &Signature, source: &ast::Function) -> String {
+    let name = &source.name;
+    if source.body.is_none() {
+        return name.clone();
+    }
+    let Some(owner) = signature.owner else {
+        // The prefix keeps a function named like a C library one, `exit` or `pow`,
+        // from taking the place of that one at link time.
+        return format!("math_fn_{name}");
+    };
+    let owner = tables.type_name(owner);
+    // No name of a program has a `.`, so no function can take these symbols.
+    match (BinaryOp::of_sign(name), signature.params.first()) {
+        (Some(op), Some(right)) => {
+            format!("math_op_{owner}.{}.{}", op.word(), tables.type_name(*right))
+        }
+        (Some(_), None) => format!("math_op_{owner}.neg"),
+        (None, _) => format!("math_fn_{owner}.{name}"),
     }
 }
 
-fn wrong_count(name: &str, needed: usize, given: usize, pos: Pos) -> Error {
-    Error::at(
-        pos,
-        format!("wrong number of arguments for `{name}`: {needed} needed, {given} given"),
-    )
-}
-
 impl<'a> Scope<'a> {
+    pub(super) fn new(
+        tables: &'a Tables<'a>,
+        signature: &'a Signature<'a>,
+        constant: bool,
+    ) -> Self {
+        Self {
+            tables,
+            signature,
+            locals: Vec::new(),
+            visible: Vec::new(),
+            changes: None,
+            constant,
+        }
+    }
+
+    /// A new local, which a name can mean from here on.
+    fn declare(&mut self, name: &'a str, ty: Type, kind: Kind) -> usize {
+        let index = self.locals.len();
+        self.locals.push(Local { name, ty, kind });
+        self.visible.push(index);
+        index
+    }
+
+    /// The local a name means at this point.
+    pub(super) fn find(&self, name: &str) -> Option<usize> {
+        self.visible
+            .iter()
+            .copied()
+            .find(|index| self.locals[*index].name == name)
+    }
+
+    /// The statements of a `{ }` and the value it ends with. What the
+    /// block declares is known only inside it.
+    pub(super) fn block(&mut self, block: &'a Block) -> Result<typed::Block, Error> {
+        let outer = self.visible.len();
+        let mut steps = Vec::with_capacity(block.statements.len());
+        for statement in &block.statements {
+            steps.push(self.statement(statement)?);
+        }
+        let tail = match &block.tail {
+            Some(tail) => Some(Box::new(self.expr(tail)?)),
+            None => None,
+        };
+        self.visible.truncate(outer);
+        Ok(typed::Block { steps, tail })
+    }
+
     fn statement(&mut self, statement: &'a Statement) -> Result<Step, Error> {
         match statement {
             Statement::Declare {
@@ -113,40 +176,34 @@ impl<'a> Scope<'a> {
                 ty,
                 value,
             } => {
+                if self.constant {
+                    return Err(Error::at(
+                        *pos,
+                        "the value of a constant cannot declare a name",
+                    ));
+                }
                 let found = self.value(value)?;
                 if let Some(ty) = ty {
                     let wanted = resolve(&self.tables.struct_names, ty)?;
                     if wanted != found.ty {
-                        return Err(Error::at(
-                            value.pos,
-                            format!(
-                                "`{name}` is declared as {}, but this is {}",
-                                self.a(wanted),
-                                self.a(found.ty)
-                            ),
-                        ));
+                        return Err(self.declared_as(name, wanted, found.ty, value.pos));
                     }
                 }
-                if self.locals.iter().any(|local| local.name == name) {
+                if self.find(name).is_some() {
                     return Err(Error::at(
                         *pos,
                         format!("`{name}` is already defined in this function"),
                     ));
                 }
-                let place = Place {
-                    local: self.locals.len(),
-                    reals: 0..self.size(found.ty),
-                };
                 let kind = if *mutable {
                     Kind::Variable
                 } else {
                     Kind::Constant
                 };
-                self.locals.push(Local {
-                    name,
-                    ty: found.ty,
-                    kind,
-                });
+                let place = Place {
+                    local: self.declare(name, found.ty, kind),
+                    reals: 0..self.size(found.ty),
+                };
                 Ok(Step::Set {
                     place,
                     value: found,
@@ -160,9 +217,8 @@ impl<'a> Scope<'a> {
                         "only a `var` or a field of it can get a new value",
                     ));
                 };
-                if let Some(fixed) = self.fixed(&place, target.pos) {
-                    let name = fixed.name;
-                    let problem = match fixed.kind {
+                if let Some((name, kind)) = self.fixed(&place, target.pos) {
+                    let problem = match kind {
                         Kind::Constant => {
                             format!("`{name}` is a constant, declare it with `var` to change it")
                         }
@@ -176,36 +232,51 @@ impl<'a> Scope<'a> {
                 Ok(Step::Set { place, value })
             }
             Statement::Expr(expr) => Ok(Step::Run(self.expr(expr)?)),
+            Statement::Branch(expr) => {
+                let value = self.expr(expr)?;
+                if value.ty != Type::Unit {
+                    return Err(Error::at(
+                        expr.pos,
+                        "this `if` gives a value that nothing takes, end it with `;`",
+                    ));
+                }
+                Ok(Step::Run(value))
+            }
         }
     }
 
-    /// The value a body ends with, which has to fit the result of its function.
-    fn tail(&self, body: &Block) -> Result<Option<Expr>, Error> {
+    /// The value a body ends with has to fit the result of its function.
+    fn result(&self, body: &typed::Block, source: &Block) -> Result<(), Error> {
         let name = self.signature.name;
         let wanted = self.signature.result;
-        let Some(tail) = &body.tail else {
-            return match wanted {
-                Type::Unit => Ok(None),
-                Type::Real | Type::Struct(_) => Err(Error::at(
-                    body.end,
-                    format!(
-                        "`{name}` must give a `{}`, but its body ends without a value",
-                        self.type_name(wanted)
-                    ),
-                )),
-            };
+        let found = body.ty();
+        if wanted == found {
+            return Ok(());
+        }
+        let Some(tail) = &source.tail else {
+            return Err(Error::at(
+                source.end,
+                format!(
+                    "`{name}` must give a `{}`, but its body ends without a value",
+                    self.type_name(wanted)
+                ),
+            ));
         };
-        let value = self.expr(tail)?;
-        let problem = match (wanted, value.ty) {
-            (wanted, found) if wanted == found => return Ok(Some(value)),
+        let problem = match (wanted, found) {
             (Type::Unit, found) => format!(
                 "`{name}` gives no value, end this line with `;` or add `-> {}`",
                 self.type_name(found)
             ),
-            (wanted, Type::Unit) => format!(
-                "`{name}` must give a `{}`, but this call gives no value",
-                self.type_name(wanted)
-            ),
+            (wanted, Type::Unit) => {
+                let what = match tail.kind {
+                    Source::If { .. } => "`if`",
+                    _ => "call",
+                };
+                format!(
+                    "`{name}` must give a `{}`, but this {what} gives no value",
+                    self.type_name(wanted)
+                )
+            }
             (wanted, found) => format!(
                 "`{name}` must give a `{}`, but this is {}",
                 self.type_name(wanted),
@@ -215,303 +286,15 @@ impl<'a> Scope<'a> {
         Err(Error::at(tail.pos, problem))
     }
 
-    fn expr(&self, source: &ast::Expr) -> Result<Expr, Error> {
-        let pos = source.pos;
-        match &source.kind {
-            Source::Number(number) => Ok(real(ExprKind::Number(*number))),
-            Source::Variable(name) => self.variable(name, pos),
-            Source::SelfValue => match self.signature.owner {
-                Some(_) => Ok(self.local(0)),
-                None => Err(Error::at(pos, "`self` is only known inside a method")),
-            },
-            Source::Negate(inner) => {
-                let inner = Box::new(self.typed(inner, Type::Real)?);
-                Ok(real(ExprKind::Negate(inner)))
-            }
-            Source::Binary { op, left, right } => {
-                let left = Box::new(self.typed(left, Type::Real)?);
-                let right = Box::new(self.typed(right, Type::Real)?);
-                Ok(real(ExprKind::Binary {
-                    op: *op,
-                    left,
-                    right,
-                }))
-            }
-            Source::Call { name, args } => self.call(name, args, pos),
-            Source::Field { base, name } => self.field(self.expr(base)?, name, pos),
-            Source::MethodCall { base, name, args } => {
-                let value = self.expr(base)?;
-                let owner = match value.ty {
-                    Type::Struct(owner) => owner,
-                    Type::Real => return Err(Error::at(pos, "a number has no methods")),
-                    Type::Unit => {
-                        return Err(Error::at(
-                            pos,
-                            "this call gives no value, so it has no methods",
-                        ));
-                    }
-                };
-                let Some(&function) = self.tables.methods.get(&(owner, name.as_str())) else {
-                    return Err(Error::at(
-                        pos,
-                        format!(
-                            "`{}` has no method `{name}`",
-                            self.tables.structs[owner].name
-                        ),
-                    ));
-                };
-                self.invoke(function, Some(value), args, pos)
-            }
-            Source::Literal { name, fields } => self.literal(name, fields, pos),
-        }
-    }
-
-    /// A value of 1 given type.
-    fn typed(&self, source: &ast::Expr, wanted: Type) -> Result<Expr, Error> {
-        let found = self.expr(source)?;
-        if found.ty == wanted {
-            return Ok(found);
-        }
-        let wanted = self.a(wanted);
-        let problem = match found.ty {
-            Type::Unit => format!("this call gives no value, but {wanted} is needed here"),
-            Type::Real | Type::Struct(_) => {
-                format!("{wanted} is needed here, but this is {}", self.a(found.ty))
-            }
-        };
-        Err(Error::at(source.pos, problem))
-    }
-
-    /// A value of any type, where a call that gives none is a mistake.
-    fn value(&self, source: &ast::Expr) -> Result<Expr, Error> {
-        let found = self.expr(source)?;
-        match found.ty {
-            Type::Real | Type::Struct(_) => Ok(found),
-            Type::Unit => Err(Error::at(
-                source.pos,
-                "this call gives no value, but a value is needed here",
-            )),
-        }
-    }
-
-    fn local(&self, index: usize) -> Expr {
-        Expr {
-            kind: ExprKind::Local(index),
-            ty: self.locals[index].ty,
-        }
-    }
-
-    /// A bare name: a local, or inside a method a field of its struct. A
-    /// local comes first, like in C++.
-    fn variable(&self, name: &str, pos: Pos) -> Result<Expr, Error> {
-        if let Some(index) = self.locals.iter().position(|local| local.name == name) {
-            return Ok(self.local(index));
-        }
-        if let Some(owner) = self.signature.owner {
-            let fields = &self.tables.structs[owner].fields;
-            if fields.iter().any(|field| field.name == name) {
-                return self.field(self.local(0), name, pos);
-            }
-        }
-        Err(Error::at(pos, format!("unknown variable `{name}`")))
-    }
-
-    fn field(&self, base: Expr, name: &str, pos: Pos) -> Result<Expr, Error> {
-        let structs = &self.tables.structs;
-        let owner = match base.ty {
-            Type::Struct(owner) => owner,
-            Type::Real => return Err(Error::at(pos, "a number has no fields")),
-            Type::Unit => {
-                return Err(Error::at(
-                    pos,
-                    "this call gives no value, so it has no fields",
-                ));
-            }
-        };
-        let fields = &structs[owner].fields;
-        let Some(index) = fields.iter().position(|field| field.name == name) else {
-            return Err(Error::at(
-                pos,
-                format!("`{}` has no field `{name}`", structs[owner].name),
-            ));
-        };
-        Ok(Expr {
-            kind: ExprKind::Part {
-                base: Box::new(base),
-                reals: part(structs, owner, index),
-            },
-            ty: fields[index].ty,
-        })
-    }
-
-    /// A call with no value in front of it.
-    fn call(&self, name: &str, args: &[ast::Expr], pos: Pos) -> Result<Expr, Error> {
-        if name == PRINT {
-            let [arg] = args else {
-                return Err(wrong_count(name, 1, args.len(), pos));
-            };
-            return Ok(Expr {
-                kind: ExprKind::Print(Box::new(self.value(arg)?)),
-                ty: Type::Unit,
-            });
-        }
-        // Inside a method a bare call is first a method of the same
-        // struct, like in C++.
-        if let Some(owner) = self.signature.owner
-            && let Some(&function) = self.tables.methods.get(&(owner, name))
-        {
-            return self.invoke(function, Some(self.local(0)), args, pos);
-        }
-        match self.tables.functions.get(name) {
-            Some(&function) => self.invoke(function, None, args, pos),
-            None => Err(Error::at(pos, format!("unknown function `{name}`"))),
-        }
-    }
-
-    /// A call of a function this program defines. `receiver` is the
-    /// struct a method is called on.
-    fn invoke(
-        &self,
-        function: usize,
-        receiver: Option<Expr>,
-        args: &[ast::Expr],
-        pos: Pos,
-    ) -> Result<Expr, Error> {
-        let signature = &self.tables.signatures[function];
-        let name = signature.name;
-        if args.len() != signature.params.len() {
-            return Err(wrong_count(name, signature.params.len(), args.len(), pos));
-        }
-        let mut values = Vec::with_capacity(args.len() + 1);
-        let mut changed = None;
-        if let Some(receiver) = receiver {
-            if let Some(change) = signature.changes {
-                // The method has no mark that says it changes its struct,
-                // so the message names the line that does.
-                let why = format!("`{name}` changes its struct in line {}", change.line);
-                let Some(place) = self.place(&receiver) else {
-                    return Err(Error::at(
-                        pos,
-                        format!("{why} and can only be called on a `var`"),
-                    ));
-                };
-                if let Some(fixed) = self.fixed(&place, pos) {
-                    let fixed_name = fixed.name;
-                    let problem = match fixed.kind {
-                        Kind::Constant => format!("{why}, so `{fixed_name}` has to be a `var`"),
-                        Kind::Parameter | Kind::Variable | Kind::SelfValue => {
-                            format!("{why}, and `{fixed_name}` is a parameter, which cannot change")
-                        }
-                    };
-                    return Err(Error::at(pos, problem));
-                }
-                changed = Some(place);
-            }
-            values.push(receiver);
-        }
-        for (arg, wanted) in args.iter().zip(&signature.params) {
-            values.push(self.typed(arg, *wanted)?);
-        }
-        Ok(Expr {
-            kind: ExprKind::Call {
-                function,
-                args: values,
-                changed,
-            },
-            ty: signature.result,
-        })
-    }
-
-    fn literal(&self, name: &str, inits: &[FieldInit], pos: Pos) -> Result<Expr, Error> {
-        let structs = &self.tables.structs;
-        let Some(&owner) = self.tables.struct_names.get(name) else {
-            return Err(Error::at(pos, format!("unknown struct `{name}`")));
-        };
-        let fields = &structs[owner].fields;
-        let mut given = vec![false; fields.len()];
-        let mut values = Vec::with_capacity(inits.len());
-        for init in inits {
-            let Some(index) = fields.iter().position(|field| field.name == init.name) else {
-                return Err(Error::at(
-                    init.pos,
-                    format!("`{name}` has no field `{}`", init.name),
-                ));
-            };
-            if given[index] {
-                return Err(Error::at(
-                    init.pos,
-                    format!("field `{}` is given twice", init.name),
-                ));
-            }
-            given[index] = true;
-            let value = self.typed(&init.value, fields[index].ty)?;
-            values.push((part(structs, owner, index).start, value));
-        }
-        if let Some(missing) = given.iter().position(|given| !given) {
-            return Err(Error::at(
-                pos,
-                format!("missing field `{}` of `{name}`", fields[missing].name),
-            ));
-        }
-        Ok(Expr {
-            kind: ExprKind::Literal(values),
-            ty: Type::Struct(owner),
-        })
-    }
-
-    /// Where a value lives, when it is a local or a field inside one.
-    fn place(&self, expr: &Expr) -> Option<Place> {
-        match &expr.kind {
-            ExprKind::Local(local) => Some(Place {
-                local: *local,
-                reals: 0..self.size(expr.ty),
-            }),
-            ExprKind::Part { base, reals } => {
-                let outer = self.place(base)?;
-                let start = outer.reals.start;
-                Some(Place {
-                    local: outer.local,
-                    reals: start + reals.start..start + reals.end,
-                })
-            }
-            _ => None,
-        }
-    }
-
-    /// The local of a place, when that local must stay as it is. A change
-    /// of `self` is allowed and noted: it makes the method a changing one.
-    fn fixed(&self, place: &Place, pos: Pos) -> Option<&Local<'a>> {
-        let local = &self.locals[place.local];
-        match local.kind {
-            Kind::Variable => None,
-            Kind::SelfValue => {
-                if self.changes.get().is_none() {
-                    self.changes.set(Some(pos));
-                }
-                None
-            }
-            Kind::Constant | Kind::Parameter => Some(local),
-        }
-    }
-
-    fn size(&self, ty: Type) -> usize {
-        size(&self.tables.structs, ty)
-    }
-
-    fn type_name(&self, ty: Type) -> &str {
-        match ty {
-            Type::Real => REAL,
-            Type::Struct(index) => &self.tables.structs[index].name,
-            Type::Unit => "no value",
-        }
-    }
-
-    /// A type as a message names a value of it.
-    fn a(&self, ty: Type) -> String {
-        match ty {
-            Type::Real => "a number".to_string(),
-            Type::Struct(_) => format!("a `{}`", self.type_name(ty)),
-            Type::Unit => "no value".to_string(),
-        }
+    /// The error for a value that is not of the type its name is declared as.
+    fn declared_as(&self, name: &str, wanted: Type, found: Type, pos: Pos) -> Error {
+        Error::at(
+            pos,
+            format!(
+                "`{name}` is declared as {}, but this is {}",
+                self.a(wanted),
+                self.a(found)
+            ),
+        )
     }
 }

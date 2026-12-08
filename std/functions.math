@@ -1,0 +1,17 @@
+// The functions of the C library. A `fn` with no body is the C function
+// of the same name. Only the standard library can name one.
+
+fn sin(x: R) -> R;
+fn cos(x: R) -> R;
+fn exp(x: R) -> R;
+
+// The natural logarithm.
+fn log(x: R) -> R;
+
+// The angle of the point with these 2 coordinates, from -PI to PI.
+fn atan2(y: R, x: R) -> R;
+
+fn sqrt(x: R) -> R;
+
+// The whole number at x or right below it.
+fn floor(x: R) -> R;

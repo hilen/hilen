@@ -1,4 +1,5 @@
 use std::{
+    fs::{metadata, read_to_string},
     io::BufReader,
     process::{Child, ChildStdin, ChildStdout, Command, Stdio},
     str::FromStr,
@@ -24,6 +25,8 @@ use lsp_types::{
     },
 };
 use serde_json::from_value;
+use tempfile::{TempDir, tempdir};
+use url::Url;
 
 /// `heigth` in the body is the mistake. The comment has chars of 2 bytes,
 /// so a place after it tells bytes from chars.
@@ -35,12 +38,17 @@ struct Editor {
     input: ChildStdin,
     output: BufReader<ChildStdout>,
     asked: i32,
+    /// The cache folder of the server, where it writes the copies of the
+    /// standard library.
+    cache: TempDir,
 }
 
 impl Editor {
     fn start() -> Self {
+        let cache = tempdir().unwrap();
         let mut server = Command::new(env!("CARGO_BIN_EXE_math"))
             .arg("lsp")
+            .env("XDG_CACHE_HOME", cache.path())
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .spawn()
@@ -52,6 +60,7 @@ impl Editor {
             input,
             output,
             asked: 0,
+            cache,
         };
         let result = editor.ask::<Initialize>(InitializeParams {
             capabilities: ClientCapabilities {
@@ -239,7 +248,8 @@ fn an_editor_gets_problems_names_and_colors() {
     assert_eq!(
         labels,
         [
-            "print", "fn", "struct", "impl", "let", "var", "R", "area", "main"
+            "print", "fn", "struct", "impl", "let", "var", "if", "else", "R", "PI", "sin", "cos",
+            "exp", "log", "atan2", "sqrt", "floor", "C", "I", "area", "main"
         ]
     );
 
@@ -464,5 +474,117 @@ fn an_editor_gets_what_stands_behind_a_dot() {
     };
     assert_eq!(problem.message, "`Point` has no field `z`");
     assert_eq!(problem.range, mistake);
+    editor.end();
+}
+
+/// A program that uses the standard library and an `if`.
+const CIRCLE: &str = "fn area(r: R) -> R {\n    if r < 0 { 0 } else { PI * r^2 }\n}\n\nfn main() {\n    let z = 3 + 4i;\n    print(area(z.abs()));\n}\n";
+
+/// The file a place is in and the text its range covers there.
+fn target(editor: &mut Editor, place: &TextDocumentPositionParams) -> (Uri, String) {
+    let defined = editor.ask::<GotoDefinition>(GotoDefinitionParams {
+        text_document_position_params: place.clone(),
+        work_done_progress_params: Default::default(),
+        partial_result_params: Default::default(),
+    });
+    let Some(GotoDefinitionResponse::Scalar(location)) = defined else {
+        panic!("1 place was due: {defined:?}");
+    };
+    let path = Url::parse(location.uri.as_str())
+        .unwrap()
+        .to_file_path()
+        .unwrap();
+    let text = read_to_string(path).unwrap();
+    let range = location.range;
+    assert_eq!(range.start.line, range.end.line);
+    let line = text.lines().nth(range.start.line as usize).unwrap();
+    let name = &line[range.start.character as usize..range.end.character as usize];
+    (location.uri, name.to_string())
+}
+
+#[test]
+fn a_name_of_the_standard_library_leads_to_its_copy_on_the_disk() {
+    let mut editor = Editor::start();
+    let uri = Uri::from_str("file:///project/main.math").unwrap();
+    let file = TextDocumentIdentifier::new(uri.clone());
+    editor.tell::<DidOpenTextDocument>(DidOpenTextDocumentParams {
+        text_document: TextDocumentItem::new(
+            uri.clone(),
+            "math".to_string(),
+            1,
+            CIRCLE.to_string(),
+        ),
+    });
+    assert!(editor.problems().diagnostics.is_empty());
+    let at = |line, character| {
+        TextDocumentPositionParams::new(file.clone(), Position::new(line, character))
+    };
+    let copies = editor.cache.path().join("math").join("std");
+
+    // `PI` in `area`.
+    let pi = at(1, 26);
+    assert_eq!(
+        hover(&mut editor, &pi),
+        "```math\nlet PI = 3.141592653589793\n```"
+    );
+    let (consts, name) = target(&mut editor, &pi);
+    assert_eq!(name, "PI");
+    let consts_path = Url::parse(consts.as_str()).unwrap().to_file_path().unwrap();
+    // The copies stand in a folder named by the text of the library, and
+    // have no write permission.
+    assert_eq!(consts_path.file_name().unwrap(), "consts.math");
+    assert_eq!(consts_path.parent().unwrap().parent().unwrap(), copies);
+    assert!(metadata(&consts_path).unwrap().permissions().readonly());
+    // The method `abs` of `z`, which is a `C` by the `+` of the library.
+    let (complex, name) = target(&mut editor, &at(6, 17));
+    assert_eq!(name, "abs");
+    let complex_path = Url::parse(complex.as_str())
+        .unwrap()
+        .to_file_path()
+        .unwrap();
+    assert_eq!(complex_path, consts_path.with_file_name("complex.math"));
+    assert_eq!(hover(&mut editor, &at(6, 15)), "```math\nlet z: C\n```");
+
+    // A name of the library is defined in another file.
+    assert_eq!(
+        editor.refused::<Rename>(rename(&pi, "TAU")),
+        "only a name this file defines can be renamed"
+    );
+
+    let tokens = editor
+        .ask::<SemanticTokensFullRequest>(SemanticTokensParams {
+            text_document: file,
+            work_done_progress_params: Default::default(),
+            partial_result_params: Default::default(),
+        })
+        .unwrap();
+    let SemanticTokensResult::Tokens(tokens) = tokens else {
+        panic!("the whole list of tokens was due");
+    };
+    // `if` and `else` are keywords with the mark of the legend, and `PI`
+    // has the last type of the legend, the one of a constant.
+    let marked = tokens
+        .data
+        .iter()
+        .filter(|token| token.token_modifiers_bitset == 1)
+        .map(|token| (token.token_type, token.length))
+        .collect::<Vec<_>>();
+    assert_eq!(marked, [(0, 2), (0, 4)]);
+    let constants = tokens
+        .data
+        .iter()
+        .filter(|token| token.token_type == 8)
+        .count();
+    assert_eq!(constants, 1);
+
+    // An editor that opens the copy gets no problems for it, and a name
+    // in it still says what it is.
+    let text = read_to_string(&consts_path).unwrap();
+    editor.tell::<DidOpenTextDocument>(DidOpenTextDocumentParams {
+        text_document: TextDocumentItem::new(consts.clone(), "math".to_string(), 1, text),
+    });
+    assert!(editor.problems().diagnostics.is_empty());
+    let (same, name) = target(&mut editor, &pi);
+    assert_eq!((same, name.as_str()), (consts, "PI"));
     editor.end();
 }

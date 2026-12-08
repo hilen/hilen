@@ -10,10 +10,10 @@ struct Line {
 
 impl Point {
     fn length() -> R {
-        (x^2 + y^2)^0.5
+        sqrt(x^2 + y^2)
     }
 
-    fn minus(other: Point) -> Point {
+    fn -(other: Point) -> Point {
         Point { x: x - other.x, y: y - other.y }
     }
 
@@ -25,7 +25,7 @@ impl Point {
 
 impl Line {
     fn length() -> R {
-        to.minus(from).length()
+        (to - from).length()
     }
 }
 

@@ -1,0 +1,17 @@
+// A `let` outside every function is a constant. `PI` is one of the
+// standard library.
+let TAU = 2 * PI;
+
+fn area(radius: R) -> R {
+    PI * radius^2
+}
+
+fn around(radius: R) -> R {
+    TAU * radius
+}
+
+fn main() {
+    print(area(1));             // 3.141592653589793
+    print(around(1));           // 6.283185307179586
+    print(area(2) / around(2)); // 1
+}

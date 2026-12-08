@@ -1,7 +1,12 @@
 //! The language server of Math. `math lsp` talks the language server
 //! protocol on its stdin and stdout.
 
+mod body;
 mod index;
+mod known;
+mod shelf;
+#[cfg(test)]
+mod tests;
 mod text;
 mod walk;
 
@@ -14,10 +19,11 @@ use lsp_types::{
     GotoDefinitionParams, GotoDefinitionResponse, Hover, HoverContents, HoverParams,
     HoverProviderCapability, InitializeParams, InitializeResult, Location, MarkupContent,
     MarkupKind, OneOf, Position, PublishDiagnosticsParams, ReferenceParams, RenameParams,
-    SemanticToken, SemanticTokenType, SemanticTokens, SemanticTokensFullOptions,
-    SemanticTokensLegend, SemanticTokensOptions, SemanticTokensParams, SemanticTokensResult,
-    SemanticTokensServerCapabilities, ServerCapabilities, ServerInfo, TextDocumentPositionParams,
-    TextDocumentSyncCapability, TextDocumentSyncKind, TextEdit, Uri, WorkspaceEdit,
+    SemanticToken, SemanticTokenModifier, SemanticTokenType, SemanticTokens,
+    SemanticTokensFullOptions, SemanticTokensLegend, SemanticTokensOptions, SemanticTokensParams,
+    SemanticTokensResult, SemanticTokensServerCapabilities, ServerCapabilities, ServerInfo,
+    TextDocumentPositionParams, TextDocumentSyncCapability, TextDocumentSyncKind, TextEdit, Uri,
+    WorkspaceEdit,
     notification::{
         DidChangeTextDocument, DidCloseTextDocument, DidOpenTextDocument,
         Notification as NotificationKind, PublishDiagnostics,
@@ -30,14 +36,16 @@ use lsp_types::{
 use serde_json::{Value, from_value, to_value};
 
 use self::{
-    index::{Index, OfferKind, Role, Symbol},
+    index::{Index, Role, Symbol},
+    known::{Home, Known, OfferKind},
+    shelf::{book_of, books, write_copies},
     text::{Encoding, Lines},
 };
 use crate::{
     check::check,
-    error::Error,
+    error::{Error, Origin},
     lexer::{is_name, scan},
-    parser::parse,
+    library,
 };
 
 const NAME: &str = "math";
@@ -46,8 +54,13 @@ const MAIN: &str = "main";
 /// The command of the lens on `main`. An editor that knows it runs the
 /// file, with `math run`, the address of the file is its 1 argument.
 const RUN_COMMAND: &str = "math.run";
+/// The token type of a constant and the mark of a keyword that picks what
+/// runs, like `if`. The protocol has no name for either, these are the
+/// ones rust-analyzer sends, which editors know.
+const CONSTANT: &str = "const";
+const CONTROL_FLOW: &str = "controlFlow";
 /// The roles in the order the legend numbers them.
-const ROLES: [Role; 8] = [
+const ROLES: [Role; 9] = [
     Role::Keyword,
     Role::Number,
     Role::Type,
@@ -56,9 +69,15 @@ const ROLES: [Role; 8] = [
     Role::Comment,
     Role::Variable,
     Role::Field,
+    Role::Constant,
 ];
 
 pub fn serve() -> Result<(), Error> {
+    // With no copies a jump into the standard library finds no file, the
+    // rest of the server works.
+    if let Err(error) = write_copies() {
+        eprintln!("math lsp: the copies of the standard library were not written: {error}");
+    }
     let (connection, io_threads) = Connection::stdio();
     let outcome = run(&connection);
     // The thread that writes ends when the last sender is gone.
@@ -146,7 +165,7 @@ fn reply<R: RequestKind>(
 
 fn token_type(role: Role) -> SemanticTokenType {
     match role {
-        Role::Keyword => SemanticTokenType::KEYWORD,
+        Role::Keyword | Role::Control => SemanticTokenType::KEYWORD,
         Role::Number => SemanticTokenType::NUMBER,
         Role::Type => SemanticTokenType::TYPE,
         Role::Function => SemanticTokenType::FUNCTION,
@@ -154,6 +173,7 @@ fn token_type(role: Role) -> SemanticTokenType {
         Role::Comment => SemanticTokenType::COMMENT,
         Role::Variable => SemanticTokenType::VARIABLE,
         Role::Field => SemanticTokenType::PROPERTY,
+        Role::Constant => SemanticTokenType::new(CONSTANT),
     }
 }
 
@@ -162,6 +182,16 @@ struct View<'a> {
     text: &'a str,
     lines: Lines<'a>,
     index: Index,
+}
+
+impl View<'_> {
+    /// What the file can name: its own names and the standard library.
+    fn known(&self) -> Known<'_> {
+        Known {
+            index: &self.index,
+            library: books(),
+        }
+    }
 }
 
 struct Server {
@@ -175,7 +205,7 @@ impl Server {
         let tokens = SemanticTokensOptions {
             legend: SemanticTokensLegend {
                 token_types: ROLES.map(token_type).to_vec(),
-                token_modifiers: Vec::new(),
+                token_modifiers: vec![SemanticTokenModifier::new(CONTROL_FLOW)],
             },
             full: Some(SemanticTokensFullOptions::Bool(true)),
             ..SemanticTokensOptions::default()
@@ -266,11 +296,11 @@ impl Server {
 
     fn view(&self, uri: &Uri) -> Option<View<'_>> {
         let text = self.docs.get(uri)?;
-        let scan = scan(text);
+        let scan = scan(text, Origin::Program);
         Some(View {
             text,
             lines: Lines::new(text, self.encoding),
-            index: Index::new(&scan.tokens, &scan.comments),
+            index: Index::new(&scan.tokens, &scan.comments, books()),
         })
     }
 
@@ -282,11 +312,13 @@ impl Server {
         Some((view, symbol))
     }
 
-    /// The first mistake the compiler finds in the text of a file.
+    /// The first mistake the compiler finds in the text of a file. A copy
+    /// of a file of the standard library is no program and has none.
     fn problems(&self, uri: Uri, version: Option<i32>) -> PublishDiagnosticsParams {
         let found = self
             .docs
             .get(&uri)
+            .filter(|text| book_of(text).is_none())
             .and_then(|text| self.problem(text))
             .into_iter()
             .collect();
@@ -294,15 +326,16 @@ impl Server {
     }
 
     fn problem(&self, text: &str) -> Option<Diagnostic> {
-        let scan = scan(text);
+        let scan = scan(text, Origin::Program);
         let error = match scan.error {
             Some(error) => error,
-            None => parse(scan.tokens.clone())
+            None => library::with(scan.tokens.clone())
                 .and_then(|program| check(&program))
                 .err()?,
         };
         let lines = Lines::new(text, self.encoding);
-        let bytes = match error.pos() {
+        // A place in the standard library is no place of this file.
+        let bytes = match error.pos().filter(|pos| pos.origin == Origin::Program) {
             Some(pos) => {
                 let start = lines.byte_of(pos);
                 let token = scan
@@ -335,7 +368,12 @@ impl Server {
         for (bytes, role) in &view.index.marks {
             let range = view.lines.range(bytes);
             let (start, end) = (range.start, range.end);
-            let number = ROLES.iter().position(|known| known == role)?;
+            // `if` is a keyword with the mark of the legend, its first bit.
+            let (role, marks) = match role {
+                Role::Control => (Role::Keyword, 1),
+                other => (*other, 0),
+            };
+            let number = ROLES.iter().position(|known| *known == role)?;
             // Each token says how far it starts after the one before, on
             // the same line in units, else in lines.
             data.push(SemanticToken {
@@ -347,7 +385,7 @@ impl Server {
                 },
                 length: end.character.saturating_sub(start.character),
                 token_type: u32::try_from(number).ok()?,
-                token_modifiers_bitset: 0,
+                token_modifiers_bitset: marks,
             });
             last = start;
         }
@@ -357,22 +395,28 @@ impl Server {
         }))
     }
 
+    /// Where the name under the cursor is defined: in its file, or in the
+    /// copy of a file of the standard library.
     fn definition(&self, params: &GotoDefinitionParams) -> Option<GotoDefinitionResponse> {
         let place = &params.text_document_position_params;
         let (view, symbol) = self.symbol_at(place)?;
-        let bytes = view.index.definition(&symbol)?;
-        Some(GotoDefinitionResponse::Scalar(Location::new(
-            place.text_document.uri.clone(),
-            view.lines.range(&bytes),
-        )))
+        let (home, bytes) = view.known().definition(&symbol)?;
+        let location = match home {
+            Home::Here => Location::new(place.text_document.uri.clone(), view.lines.range(&bytes)),
+            Home::Library(at) => {
+                let lines = Lines::new(books().get(at)?.text, self.encoding);
+                Location::new(shelf::uri(at)?, lines.range(&bytes))
+            }
+        };
+        Some(GotoDefinitionResponse::Scalar(location))
     }
 
     fn hover(&self, params: &HoverParams) -> Option<Hover> {
         let (view, symbol) = self.symbol_at(&params.text_document_position_params)?;
-        let code = view.index.describe(&symbol, view.text)?;
+        let code = view.known().describe(&symbol, view.text)?;
         let mut value = format!("```{NAME}\n{code}\n```");
         // A built in type has no source to show, a sentence says what it is.
-        if let Some(about) = Index::about(&symbol) {
+        if let Some(about) = Known::about(&symbol) {
             value.push_str("\n\n");
             value.push_str(about);
         }
@@ -390,7 +434,7 @@ impl Server {
         let view = self.view(&place.text_document.uri)?;
         let byte = view.lines.byte(place.position);
         let items = view
-            .index
+            .known()
             .offers(byte, view.text)
             .into_iter()
             .map(|offer| CompletionItem {
@@ -403,6 +447,7 @@ impl Server {
                     OfferKind::Local => CompletionItemKind::VARIABLE,
                     OfferKind::Keyword => CompletionItemKind::KEYWORD,
                     OfferKind::Type => CompletionItemKind::TYPE_PARAMETER,
+                    OfferKind::Constant => CompletionItemKind::CONSTANT,
                 }),
                 detail: Some(offer.detail).filter(|detail| !detail.is_empty()),
                 ..CompletionItem::default()
@@ -455,7 +500,9 @@ impl Server {
         let Some((view, symbol)) = self.symbol_at(place) else {
             return Ok(None);
         };
-        if view.index.definition(&symbol).is_none() {
+        // A name of the standard library is defined in another text.
+        let here = matches!(view.known().definition(&symbol), Some((Home::Here, _)));
+        if !here || book_of(view.text).is_some() {
             return Err("only a name this file defines can be renamed".to_string());
         }
         let edits = view

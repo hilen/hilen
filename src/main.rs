@@ -3,6 +3,7 @@ mod check;
 mod codegen;
 mod error;
 mod lexer;
+mod library;
 mod link;
 mod lsp;
 mod parser;
@@ -18,7 +19,12 @@ use std::{
 use tempfile::tempdir;
 
 use crate::{
-    check::check, codegen::compile, error::Error, lexer::lex, link::link, lsp::serve, parser::parse,
+    check::check,
+    codegen::compile,
+    error::{Error, Origin},
+    lexer::lex,
+    link::link,
+    lsp::serve,
 };
 
 /// The word after `math` that starts the language server.
@@ -56,7 +62,7 @@ fn build(source: &Path, program: &Path) -> Result<(), Error> {
     }
     let text = read_to_string(source)
         .map_err(|error| Error::new(format!("cannot read the file: {error}")))?;
-    let checked = check(&parse(lex(&text)?)?)?;
+    let checked = check(&library::with(lex(&text, Origin::Program)?)?)?;
     let object = compile(&checked)?;
     link(&object, program)
 }

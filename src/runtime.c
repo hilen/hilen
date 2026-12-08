@@ -16,6 +16,12 @@ void math_rt_write_real(double value) {
         fputs(value > 0 ? "inf" : "-inf", stdout);
         return;
     }
+    /* A zero can carry a minus, like the result of -1 * 0. In math a zero
+       has no sign, so it prints as 0. */
+    if (value == 0) {
+        fputs("0", stdout);
+        return;
+    }
     /* 17 digits always read back as the same double. Fewer are tried first,
        so 0.1 prints as 0.1 and not as 0.10000000000000001. */
     char text[32];
