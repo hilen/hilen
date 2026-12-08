@@ -416,7 +416,10 @@ in `hilen/src/ui/views/complex/markdown`.
   A language nobody knows gets no color. Math, the language of the `math` compiler,
   is not in that set. The engine reads it itself, in `ui/code_highlighter/math.rs`: a
   file that ends in `.math` and a block named `math` go there before the set is asked.
-  No piece of Math goes over a line break, so that reader keeps no state. A parameter
+  No piece of Math goes over a line break, so that reader keeps no state. Math has no
+  keyword for a function or a struct, so the reader goes by the name: a capital first
+  letter is a type, a name in capitals a constant, and a name in front of a `(`, or at
+  the head of a line in front of a `{` or a `->`, a function. A parameter
   gets no color from it, only a language server tells a parameter from a name that
   means nothing. It needs the `code-colors` feature, on by
   default. Without it the code of a block is drawn in 1 color. It is public, `hilen::ui::CodeHighlighter`,
