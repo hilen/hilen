@@ -118,8 +118,9 @@ impl InspectService {
                             // on that char. Same two calls as the winit
                             // key handler in `app_runner`.
                             Key::Named(key) => {
-                                Input::on_key(key);
-                                if let Some(typed) = named_key_char(key) {
+                                if !Input::on_key(key)
+                                    && let Some(typed) = named_key_char(key)
+                                {
                                     Input::on_char(typed, None);
                                 }
                                 Input::on_key_up(key);

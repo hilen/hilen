@@ -897,22 +897,6 @@ The driver is blast, `~/dev/apps/blast`, a drum practice app.
   Tone map an HDR source in the pictures and in the export, the way the view does.
 - Blocks: the export of kutreel on Windows.
 
-## A key binding with Alt
-
-- Current: a `KeyCombo` has only `cmd` and `shift`, `hilen/src/ui/input/keymap/key_combo.rs`.
-  `Keymap::check` in `keymap.rs` reads the Control, the Super and the Shift key of
-  `Input::modifiers()` and never Alt, so a binding cannot ask for Alt, and Alt held
-  changes nothing for a plain binding. `KeyCombo::cmd('n')` is Cmd+N on a Mac and
-  Ctrl+N on Windows and Linux. An app that wants Cmd+N on a Mac and Alt+N on the other
-  systems cannot bind the second one.
-- Needed: a combo with Alt, like `KeyCombo::alt('n')` and one with Alt and Shift. It
-  fires only while Alt is held, and a plain binding and a command binding of the same
-  key do not fire then. On a Mac Option changes the char that arrives, Option+N is a
-  dead key, so the match there goes by the key and not by the char. The `keys --alt`
-  call of `hilen-inspect` must reach such a binding. A unit test next to the ones in
-  `keymap.rs`, and a UI test that presses the key with and without Alt.
-- Blocks: Alt+N for a new session in banda on Windows and Linux.
-
 ## A table keeps a scroll place that is set before its first layout
 
 A chat page is made new on every switch and puts the reader back where they were. The
@@ -1076,24 +1060,6 @@ a bold line as a small header right above a list.
 - Needed: the bold paragraph is drawn like any other paragraph. A UI test with a bold
   only paragraph right above a list, above a paragraph and at the end of a text.
 - Blocks: the small headers of an answer in the banda chat.
-
-## A key combo with Alt, and a combo that wins over the focus ring and a text field
-
-It jumps between its sessions with Cmd and an arrow on a Mac, and has to do the same
-with Alt and an arrow on Windows and Linux.
-
-- Current: `KeyCombo` in `hilen/src/ui/input/keymap/key_combo.rs` has `cmd` and
-  `shift` only, and `cmd` is Cmd or Ctrl, `command_held` in `keymap.rs` takes both. No
-  binding can ask for Alt. `Input::on_key` in `hilen/src/ui/input/input.rs` hands an
-  arrow to `Focus::on_key` first, which takes it with any modifier held while the ring
-  is active, so a combo with an arrow reaches the keymap only while a text field has
-  the keys. That field then gets the same press through `keyboard_key` and also moves
-  its caret.
-- Needed: `KeyCombo::alt(key)`, and a way to bind 1 action to Cmd on a Mac and Alt
-  elsewhere. A press that matches a bound combo with a modifier goes to that binding
-  only, not to the focus ring and not to the focused text field. A plain arrow stays
-  with the ring and the field. A UI test for both.
-- Blocks: the session switch keys of banda on Windows and Linux.
 
 ## An image from the clipboard on Android, in a browser and on a real phone
 

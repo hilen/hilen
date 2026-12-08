@@ -17,7 +17,7 @@ use crate::ui::Hover;
 use crate::{
     deps::refs::Weak,
     gm::flat::Point,
-    ui::{Cursor, DropDown, Scrollable, TextField, depth_key},
+    ui::{Cursor, DropDown, Pass, Scrollable, TextField, depth_key},
 };
 use crate::{
     gm::color::Color,
@@ -105,10 +105,22 @@ impl Input {
     pub(crate) fn on_char(ch: char, latin: Option<char>) {
         frame_control::input_arrived();
         *LATIN.lock() = latin;
-        UIManager::keymap().check_char(ch, latin);
-        TextSelection::on_char(Self::shortcut_char(ch));
-        UIEvents::keyboard_input().trigger(ch);
+        let keymap = UIManager::keymap();
+        if !keymap.check_char(ch, latin, Pass::Taking) {
+            keymap.check_char(ch, latin, Pass::Passing);
+            TextSelection::on_char(Self::shortcut_char(ch));
+            UIEvents::keyboard_input().trigger(ch);
+        }
         *LATIN.lock() = None;
+    }
+
+    /// A key that typed nothing with Alt held, like N with Option on a Mac,
+    /// which only starts an accent. Only the Alt bindings hear its Latin
+    /// letter, nothing is typed.
+    #[cfg(feature = "gpu")]
+    pub(crate) fn on_dead_key(latin: char) {
+        frame_control::input_arrived();
+        UIManager::keymap().check(latin, Pass::Dead);
     }
 
     /// The character a command like Cmd and C reads from a typed one: the
@@ -117,42 +129,50 @@ impl Input {
         LATIN.lock().unwrap_or(ch)
     }
 
+    /// Says whether a binding of `Keymap::take` kept the press. Its text,
+    /// like the 0x0d of Enter, is then not typed either.
     #[cfg(feature = "gpu")]
-    pub(crate) fn on_key(key: NamedKey) {
+    pub(crate) fn on_key(key: NamedKey) -> bool {
         frame_control::input_arrived();
         // A game's Escape gives the mouse back and nothing else sees it.
         if key == NamedKey::Escape && Cursor::captured() {
             Cursor::release();
-            return;
+            return false;
         }
         if key == NamedKey::Escape && RowDrag::escape() {
-            return;
+            return false;
         }
         if key == NamedKey::Escape && Drag::escape() {
-            return;
+            return false;
         }
         // An open list goes first, Escape must not also close the modal it is
         // in.
         if key == NamedKey::Escape && DropDown::escape() {
-            return;
+            return false;
+        }
+        let keymap = UIManager::keymap();
+        // The ring and the field would move with an arrow held with Alt.
+        if keymap.check(key, Pass::Taking) {
+            return true;
         }
         if Focus::on_key(key) {
-            return;
+            return false;
         }
         // Before the keymap, a key the owner of the edited field took
         // must not also run a binding of the screen, like its Escape.
         if TextField::offer_key(key) {
-            return;
+            return false;
         }
         // A key that closed a touch layer is done, like the Escape of a
         // menu. A view under that layer must not take it too, a code
         // editor would end its editing with it.
         let layers = TouchStack::overlay_count();
-        UIManager::keymap().check(key);
+        keymap.check(key, Pass::Passing);
         if TouchStack::overlay_count() < layers {
-            return;
+            return false;
         }
         UIEvents::keyboard_key().trigger(key);
+        false
     }
 
     /// The release of a key. Only the key focus reads it, for a held Enter.

@@ -51,6 +51,7 @@ mod key_focus_table;
 mod key_focus_tooltip;
 mod key_focus_tooltip_above;
 mod keymap;
+mod keymap_alt;
 mod keymap_combo;
 mod keymap_named_key;
 mod layout;

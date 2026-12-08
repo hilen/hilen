@@ -16,7 +16,7 @@ pub(crate) fn latin_candidate(typed: char, code: Option<Code>, system: Option<ch
     } else if typed.is_ascii() {
         return None;
     } else {
-        let latin = system.filter(char::is_ascii_graphic).or_else(|| code.and_then(us_char))?;
+        let latin = place_latin(code, system)?;
         // Shift or Caps Lock made the typed letter upper case, a binding
         // like `'Z'` asks for the same of the Latin one.
         if typed.is_uppercase() {
@@ -26,6 +26,17 @@ pub(crate) fn latin_candidate(typed: char, code: Option<Code>, system: Option<ch
         }
     };
     (latin != typed).then_some(latin)
+}
+
+/// The Latin character of a key that typed nothing, like N with Option
+/// held on a Mac, which only starts an accent.
+pub(crate) fn key_latin(code: Option<Code>, system: Option<char>) -> Option<char> {
+    code.and_then(digit).or_else(|| place_latin(code, system))
+}
+
+/// The Latin letter of the system, or the US place of the key.
+fn place_latin(code: Option<Code>, system: Option<char>) -> Option<char> {
+    system.filter(char::is_ascii_graphic).or_else(|| code.and_then(us_char))
 }
 
 fn digit(code: Code) -> Option<char> {

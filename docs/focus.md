@@ -112,7 +112,37 @@ layout types it.
 An edited `TextField` gets a named key before the keymap does when its owner took that
 key with `take_keys`, and then nothing else sees the press, no binding and no
 `keyboard_key` subscriber. `Input::on_key` asks `TextField::offer_key` for that, see
-Keys the owner of a text field takes in [text.md](text.md).
+Keys the owner of a text field takes in [text.md](text.md). A binding of
+`Keymap::take` goes before both, see below.
+
+## Alt, and a binding that keeps its press
+
+A `KeyCombo` asks for 1 modifier besides Shift, `ComboModifier` in
+`input/keymap/key_combo.rs`.
+
+- `KeyCombo::cmd` is Cmd or Ctrl on every system.
+- `KeyCombo::alt` and `alt_shift` are Alt, Option on a Mac, with no Cmd or Ctrl held.
+- `KeyCombo::app` is the key of an app action, like a new tab: Cmd alone on Apple
+  systems and Alt everywhere else. There Ctrl stays with the text and with a shell, Ctrl
+  with an arrow moves by a word.
+- Alt does not stop a plain binding, Option types characters on a Mac. So the keymap
+  asks the Alt bindings of a key first, and when one runs, the plain one of that key
+  does not.
+- Option with E, N, U, I or the backtick types nothing on a Mac, it starts an accent.
+  Such a dead key reaches only the Alt bindings, with the Latin letter of the key,
+  `Input::on_dead_key`.
+- With Shift held a letter can arrive upper case, a combo with a modifier and Shift
+  matches it by its lower case.
+
+`Keymap::add` runs its action and the press goes on, to the focus ring, the edited text
+field and every `keyboard_input` and `keyboard_key` subscriber. `Keymap::take` asks its
+action first, before the focus ring and `TextField::offer_key`, and the action answers
+whether it kept the press. A kept press is not typed and reaches nobody else, no
+terminal and no `add` binding, and a named key that was kept is not typed as its text
+either, `Input::on_key` says so to the window. An answer of `false` lets the press go on
+as if the binding were not there, the way a paste key of a terminal without the keys
+leaves the press to the view that has them. The tests are `Keymap alt` and the unit
+tests in `keymap.rs`.
 
 The ring is one of the app views, its frame is counted from where they start, below
 the status bar of a phone, the test is `Focus ring place`.
@@ -127,8 +157,9 @@ touch on selects it, `ViewTouch::select` does the same with no press, when its p
 opens, and a field that is focused or `UIManager::unselect_view` takes the selection
 away. So it checks `is_selected` before it takes a key. `View select` is the test.
 A named key the focus ring takes never reaches it, such an app turns the ring off
-with `Focus::set_enabled(false)`. The keymap takes Ctrl for Cmd on every system, so a
-binding that must not fire on Ctrl checks `Keys::modifiers().super_key()` itself.
+with `Focus::set_enabled(false)`. `KeyCombo::cmd` takes Ctrl for Cmd on every system,
+and Ctrl with a letter is a key of a shell. A binding that must leave Ctrl to such a
+view uses `KeyCombo::app`, and `Keymap::take` keeps its press away from the view.
 
 On a phone such a view has no keys until it asks for the screen keyboard, from a tap,
 with `ScreenKeyboard::open_for`, see [screen-keyboard.md](screen-keyboard.md).

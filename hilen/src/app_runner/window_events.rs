@@ -23,7 +23,7 @@ use crate::{
     ui::{
         Cursor, ElementState, Focus, Hover, Input, MouseButton, NamedKey, ScreenKeyboard, Theme, Touch,
         TouchEvent, TouchSource, UIDrawer, UIEvents, UIManager, ViewData, ViewFrame, ViewSubviews, WeakView,
-        damage::Damage, latin_candidate, privacy_cover,
+        damage::Damage, key_latin, latin_candidate, privacy_cover,
     },
     window::{RenderFrame, Theme as OsTheme, Window, slots, winit_keys},
 };
@@ -332,13 +332,20 @@ impl crate::window::WindowEvents for AppRunner {
             return;
         }
 
-        if let Some(key) = named {
-            Input::on_key(key);
+        if let Some(key) = named
+            && Input::on_key(key)
+        {
+            return;
         }
 
         if let Some(text) = event.logical_key.to_text() {
             let typed = text.chars().last().unwrap();
             Input::on_char(typed, latin_candidate(typed, code, system_latin(&event)));
+        } else if matches!(event.logical_key, Key::Dead(_))
+            && Input::modifiers().alt()
+            && let Some(latin) = key_latin(code, system_latin(&event))
+        {
+            Input::on_dead_key(latin);
         }
     }
 
