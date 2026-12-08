@@ -136,6 +136,9 @@ Do not read these upfront. Read the matching file only when the task touches tha
   one, the window slots and `WindowLock`, what each window has of its own, and the
   panel over everything on a Mac. Read before touching `window/extra`, `window/slots.rs`
   or a global that belongs to 1 window.
+- [docs/display-change.md](docs/display-change.md): `Display::on_change`, a call when a
+  screen comes, goes or changes, and how each desktop tells it. Read before touching
+  `hilen/src/window/display_change`.
 - [docs/global-keys.md](docs/global-keys.md) — the `global-keys` feature, `GlobalKey` and
   `GlobalCombo`. Read before touching `hilen/src/global_keys`.
 - [docs/screen-capture.md](docs/screen-capture.md) — the `screen-capture` feature,

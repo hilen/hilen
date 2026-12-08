@@ -12,6 +12,8 @@ pub(crate) mod winit_keys;
 #[cfg(feature = "gpu")]
 mod app_handler;
 #[cfg(feature = "gpu")]
+mod display_change;
+#[cfg(feature = "gpu")]
 pub(crate) mod extra;
 #[cfg(all(macos, feature = "gpu"))]
 mod extra_mac;

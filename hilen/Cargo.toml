@@ -45,6 +45,10 @@ gpu = [
   "dep:wgpu_text",
   "dep:wgpu-hal",
   "dep:winit",
+  # The hidden window that hears a change of the screens, `Display::on_change`.
+  "windows-sys/Win32_Graphics_Gdi",
+  "windows-sys/Win32_System_LibraryLoader",
+  "windows-sys/Win32_UI_WindowsAndMessaging",
 ]
 # The parts of the engine that are no UI. All on by default, so an app sees no
 # change. A crate of shared views turns the defaults off and depends on the
@@ -427,6 +431,7 @@ sherpa-onnx = { workspace = true, optional = true }
 # Pure Rust, nokhwa on Linux needs libclang and the kernel headers to build.
 [target.'cfg(target_os = "linux")'.dependencies]
 ksni = { workspace = true, optional = true }
+libc = { workspace = true }
 linuxvideo = { workspace = true, optional = true }
 
 # tvOS has no camera and no biometric check, those modules answer with an
