@@ -8,6 +8,10 @@ card of a board to another column.
   drag. The picture is a new view, filled before it is added, so a view with `#[init]`
   views fills them from a data field in its `setup`. `on_end` hears whether it was
   dropped.
+- `Drag::source_at(view, start)` is the same, and `start` gets the point the press came
+  down at, in the points of `view`. So 1 view can hold many things to pick up, like the
+  pieces of a chart. `DragStart::at(frame)` puts the picture at `frame` in the points of
+  the source, in place of the size and the place of the whole source.
 - `Drag::target::<T>(view, on)` takes the drags whose payload is a `T`. `on` gets
   `DropEvent::Enter`, `Over`, `Leave` and `Drop`, with the point in the points of the
   target. Of 2 targets under the pointer the one in front wins.
@@ -24,6 +28,9 @@ card of a board to another column.
   edge, 1 step a frame from 1 timer, so the speed does not follow the pointer events.
 - `Input` offers every touch to `Drag::swallow` right after `RowDrag`, the row move of a
   table, which keeps its own rule.
+
+`Drag picture test` pins `source_at` and `at`: 1 board of 4 pieces, the press point picks
+the piece, its picture is a small label under the pointer, and a drop names the piece.
 
 `Drag drop test` pins it: a quick press stays a tap, a mouse lift, a target of another
 type, a drop on nothing, Escape, a finger that moves before its hold, a finger hold with

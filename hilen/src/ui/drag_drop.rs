@@ -27,7 +27,7 @@ use crate::{
         hreads::after,
         refs::{Own, Weak},
     },
-    gm::flat::{Point, Size},
+    gm::flat::{Point, Rect, Size},
     ui::{
         LongPress, MouseButton, ScrollView, Shadow, Touch, TouchSource, TouchStack, UIManager, View,
         ViewData, ViewFrame, ViewSubviews, WeakView, view::depth_key,
@@ -53,6 +53,7 @@ const PICTURE_Z: f32 = 0.335;
 pub struct DragStart<T> {
     payload: T,
     picture: Own<dyn View>,
+    frame:   Option<Rect>,
     ended:   Option<Box<dyn FnOnce(bool) + Send>>,
 }
 
@@ -63,8 +64,17 @@ impl<T> DragStart<T> {
         Self {
             payload,
             picture,
+            frame: None,
             ended: None,
         }
+    }
+
+    /// The picture at `frame` in the points of the source, in place of the
+    /// size and the place of the whole source. For a part of a view that is
+    /// picked up, like 1 piece of a chart, see `Drag::source_at`.
+    pub fn at(mut self, frame: impl Into<Rect>) -> Self {
+        self.frame = Some(frame.into());
+        self
     }
 
     /// Runs when the drag ends, with true for a drop on a target and false
@@ -98,12 +108,13 @@ enum DropKind {
     Drop,
 }
 
-type StartAny = dyn FnMut() -> Option<Lifted> + Send;
+type StartAny = dyn FnMut(Point) -> Option<Lifted> + Send;
 type OnAny = dyn FnMut(&dyn Any, DropKind, Point) + Send;
 
 struct Lifted {
     payload: Box<dyn Any + Send>,
     picture: Own<dyn View>,
+    frame:   Option<Rect>,
     ended:   Option<Box<dyn FnOnce(bool) + Send>>,
 }
 
@@ -167,11 +178,23 @@ impl Drag {
         view: Weak<V>,
         mut start: impl FnMut() -> Option<DragStart<T>> + Send + 'static,
     ) {
+        Self::source_at(view, move |_| start());
+    }
+
+    /// Like `source`, and `start` also gets the point the press came down
+    /// at, in the points of `view`. So 1 view can hold many things to pick
+    /// up, like the pieces of a chart, each with a picture of its own placed
+    /// by `DragStart::at`.
+    pub fn source_at<V: View + ?Sized, T: Send + 'static>(
+        view: Weak<V>,
+        mut start: impl FnMut(Point) -> Option<DragStart<T>> + Send + 'static,
+    ) {
         let view = view.weak_view();
-        let start: Box<StartAny> = Box::new(move || {
-            start().map(|started| Lifted {
+        let start: Box<StartAny> = Box::new(move |point| {
+            start(point).map(|started| Lifted {
                 payload: Box::new(started.payload),
                 picture: started.picture,
+                frame:   started.frame,
                 ended:   started.ended,
             })
         });
@@ -351,7 +374,8 @@ fn lift(id: usize, source: &Source, finger: Point, generation: u64) {
         *PHASE.get_mut() = Phase::Idle;
         return;
     }
-    let lifted = (source.start.lock())();
+    let source_frame = *source.view.absolute_frame();
+    let lifted = (source.start.lock())(finger - source_frame.origin);
     let Some(lifted) = lifted else {
         *PHASE.get_mut() = Phase::Idle;
         return;
@@ -365,7 +389,10 @@ fn lift(id: usize, source: &Source, finger: Point, generation: u64) {
     TouchStack::release_scrolls(id);
     LongPress::cancel(id);
 
-    let frame = *source.view.absolute_frame();
+    let frame = lifted.frame.map_or(source_frame, |part| Rect {
+        origin: source_frame.origin + part.origin,
+        size:   part.size,
+    });
     lifted.picture.set_z_position(PICTURE_Z);
     let mut root = UIManager::root_view();
     let picture = root.add_subview_to_root(lifted.picture);

@@ -21,6 +21,8 @@ mod navigation_events_test;
 mod drag_drop;
 #[cfg(feature = "ui-tests")]
 mod drag_drop_test;
+#[cfg(feature = "ui-tests")]
+mod drag_picture_test;
 #[cfg(all(feature = "ui-tests", not_wasm))]
 mod navigation_shell_swipe_test;
 #[cfg(all(feature = "ui-tests", not_wasm))]
