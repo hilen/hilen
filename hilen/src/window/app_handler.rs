@@ -247,6 +247,15 @@ impl AppHandler {
         Self::main_window()
     }
 
+    /// The main window is up, a call that needs it can run. Before it, like
+    /// in `App::before_launch`, there is no window to ask.
+    pub(crate) fn main_window_up() -> bool {
+        APP_HANDLER
+            .get_mut()
+            .as_ref()
+            .is_some_and(|handler| matches!(handler.state, AppHandlerState::Ready(_)))
+    }
+
     pub(crate) fn main_window() -> &'static mut Window {
         let AppHandlerState::Ready(ref mut window) = Self::current().state else {
             panic!("Window is not initialized yet")
@@ -364,6 +373,19 @@ impl AppHandler {
 }
 
 impl AppHandler {
+    /// A press on an edge of a window with no frame resizes it, no view gets
+    /// it, see `title_bar.rs`.
+    fn main_mouse_input(&mut self, state: winit::event::ElementState, button: winit::event::MouseButton) {
+        if state.is_pressed()
+            && button == winit::event::MouseButton::Left
+            && crate::window::title_bar::edge_pressed()
+        {
+            return;
+        }
+        self.te_window_events
+            .mouse_event(winit_keys::element_state(state), winit_keys::mouse_button(button));
+    }
+
     /// An event of the main window.
     fn main_window_event(&mut self, event_loop: &ActiveEventLoop, event: WindowEvent) {
         // Any event other than a redraw can change what is on screen: input,
@@ -375,12 +397,10 @@ impl AppHandler {
         match event {
             WindowEvent::CloseRequested => event_loop.exit(),
             WindowEvent::CursorMoved { position, .. } => {
+                crate::window::title_bar::pointer_moved(position);
                 self.te_window_events.mouse_moved((position.x, position.y).into());
             }
-            WindowEvent::MouseInput { state, button, .. } => {
-                self.te_window_events
-                    .mouse_event(winit_keys::element_state(state), winit_keys::mouse_button(button));
-            }
+            WindowEvent::MouseInput { state, button, .. } => self.main_mouse_input(state, button),
             WindowEvent::CursorLeft { .. } => {
                 self.te_window_events.cursor_left();
             }
@@ -437,6 +457,7 @@ impl AppHandler {
 
                 Self::window().record_inner_size(physical_size);
                 sync_fullscreen();
+                crate::window::title_bar::sync_maximized();
                 State::resize();
                 Self::placement_changed();
 
@@ -511,6 +532,7 @@ impl ApplicationHandler<UserEvent> for AppHandler {
                 if crate::window::tray_only() {
                     win_attr = win_attr.with_visible(false);
                 }
+                win_attr = crate::window::title_bar::attributes(win_attr);
             }
 
             #[cfg(wasm)]
@@ -520,6 +542,8 @@ impl ApplicationHandler<UserEvent> for AppHandler {
             }
 
             let window = event_loop.create_window(win_attr).expect("create window err.");
+            #[cfg(not_wasm)]
+            crate::window::title_bar::created(&window);
 
             #[cfg(wasm)]
             {

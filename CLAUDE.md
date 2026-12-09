@@ -225,6 +225,12 @@ Do not read these upfront. Read the matching file only when the task touches tha
 - [docs/tab-shell.md](docs/tab-shell.md) — `TabShell`, a tab app with the bar at the
   bottom, how its background reaches past the home bar with `UIManager::system_insets`,
   and its tests. Read before touching `tab_shell/` or `system_insets`.
+- [docs/tab-row.md](docs/tab-row.md) — `TabRow`, a row of tabs like a browser at the top of a
+  page, its sizes in cells, the closed tabs, the drag with `DragStart::within` and the
+  middle click. Read before touching `views/complex/tab_row/`.
+- [docs/title-bar.md](docs/title-bar.md) — `Window::set_own_title_bar`, a main window with
+  no title bar of the system, the 3 buttons of macOS, the drag of the window, the edge
+  resize, minimize and maximize. Read before touching `window/title_bar.rs`.
 - [docs/popover.md](docs/popover.md) — `Popover`, a panel with any view tied to the view
   that opened it, with an arrow on a wide window and a sheet from the bottom on a narrow
   one. Read before touching `popover.rs` or opening a panel from a button.

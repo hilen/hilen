@@ -54,6 +54,7 @@ pub struct DragStart<T> {
     payload: T,
     picture: Own<dyn View>,
     frame:   Option<Rect>,
+    bounds:  Option<Rect>,
     ended:   Option<Box<dyn FnOnce(bool) + Send>>,
 }
 
@@ -65,8 +66,18 @@ impl<T> DragStart<T> {
             payload,
             picture,
             frame: None,
+            bounds: None,
             ended: None,
         }
+    }
+
+    /// Keeps the picture inside `frame`, in the points of the source, like a
+    /// tab that moves only along its row. The pointer still goes anywhere,
+    /// and the targets hear the middle of the picture in place of the
+    /// pointer, so a drop lands where the picture is.
+    pub fn within(mut self, frame: impl Into<Rect>) -> Self {
+        self.bounds = Some(frame.into());
+        self
     }
 
     /// The picture at `frame` in the points of the source, in place of the
@@ -115,6 +126,7 @@ struct Lifted {
     payload: Box<dyn Any + Send>,
     picture: Own<dyn View>,
     frame:   Option<Rect>,
+    bounds:  Option<Rect>,
     ended:   Option<Box<dyn FnOnce(bool) + Send>>,
 }
 
@@ -138,6 +150,11 @@ struct Held {
     picture: WeakView,
     /// Where the pointer holds the picture, from its top left corner.
     grab:    Point,
+    /// The picture stays inside, in the points of the window.
+    bounds:  Option<Rect>,
+    /// What the targets hear: the pointer, or the middle of a picture kept
+    /// inside `bounds`.
+    aim:     Point,
     ended:   Option<Box<dyn FnOnce(bool) + Send>>,
     over:    Option<Target>,
     finger:  Point,
@@ -195,6 +212,7 @@ impl Drag {
                 payload: Box::new(started.payload),
                 picture: started.picture,
                 frame:   started.frame,
+                bounds:  started.bounds,
                 ended:   started.ended,
             })
         });
@@ -404,8 +422,13 @@ fn lift(id: usize, source: &Source, finger: Point, generation: u64) {
         payload: lifted.payload,
         picture,
         grab: finger - frame.origin,
+        bounds: lifted.bounds.map(|bounds| Rect {
+            origin: source_frame.origin + bounds.origin,
+            size:   bounds.size,
+        }),
         ended: lifted.ended,
         over: None,
+        aim: finger,
         finger,
         edge: false,
     }));
@@ -431,20 +454,32 @@ fn move_to(finger: Point) {
     };
     held.finger = finger;
     let size: Size = held.picture.frame().size;
-    let origin = finger - held.grab;
+    let mut origin = finger - held.grab;
+    if let Some(bounds) = held.bounds {
+        let right = bounds.origin.x + (bounds.size.width - size.width).max(0.0);
+        let bottom = bounds.origin.y + (bounds.size.height - size.height).max(0.0);
+        origin.x = origin.x.clamp(bounds.origin.x, right);
+        origin.y = origin.y.clamp(bounds.origin.y, bottom);
+    }
     held.picture.set_frame((origin.x, origin.y, size.width, size.height));
-    let found = target_at(finger, &*held.payload);
+    let aim = if held.bounds.is_some() {
+        Point::new(origin.x + size.width / 2.0, origin.y + size.height / 2.0)
+    } else {
+        finger
+    };
+    held.aim = aim;
+    let found = target_at(aim, &*held.payload);
     let before = held.over.clone();
     held.over.clone_from(&found);
 
     match (before, found) {
-        (Some(old), Some(new)) if old.view.raw() == new.view.raw() => tell(&new, DropKind::Over, finger),
+        (Some(old), Some(new)) if old.view.raw() == new.view.raw() => tell(&new, DropKind::Over, aim),
         (old, new) => {
             if let Some(old) = old {
-                tell(&old, DropKind::Leave, finger);
+                tell(&old, DropKind::Leave, aim);
             }
             if let Some(new) = new {
-                tell(&new, DropKind::Enter, finger);
+                tell(&new, DropKind::Enter, aim);
             }
         }
     }
@@ -486,7 +521,7 @@ fn tell(target: &Target, kind: DropKind, finger: Point) {
 fn end(mut held: Held, drop: bool) {
     let dropped = drop && held.over.is_some();
     if let Some(over) = held.over.take() {
-        let local = over.view.__base_view().local_point(held.finger);
+        let local = over.view.__base_view().local_point(held.aim);
         let kind = if dropped { DropKind::Drop } else { DropKind::Leave };
         (over.on.lock())(&*held.payload, kind, local);
     }

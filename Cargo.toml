@@ -154,7 +154,7 @@ num-complex = "0.4"
 obfstr = "0.4"
 # The debug check of every message signature took over half of a debug frame in Metal.
 objc2 = { version = "0.6", features = ["disable-encoding-assertions"] }
-objc2-app-kit = { version = "0.3", features = ["NSApplication", "NSGraphics", "NSImage", "NSPanel", "NSPasteboard", "NSResponder", "NSRunningApplication", "NSView", "NSWindow", "NSWorkspace"] }
+objc2-app-kit = { version = "0.3", features = ["NSApplication", "NSButton", "NSControl", "NSGraphics", "NSImage", "NSPanel", "NSPasteboard", "NSResponder", "NSRunningApplication", "NSView", "NSWindow", "NSWorkspace"] }
 objc2-av-foundation = { version = "0.3", default-features = false, features = [
   "std",
   "AVCaptureDevice",

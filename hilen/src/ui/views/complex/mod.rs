@@ -21,6 +21,7 @@ mod number_view;
 mod plot_view;
 mod point_view;
 mod question;
+mod tab_row;
 mod tab_shell;
 
 pub use alert::*;
@@ -54,4 +55,5 @@ pub use number_view::*;
 pub use plot_view::PlotView;
 pub use point_view::PointView;
 pub use question::Question;
+pub use tab_row::{RowTab, TabRow, TabRowColors, TabRowStyle};
 pub use tab_shell::{TAB_BAR_HEIGHT, Tab, TabBar, TabColors, TabShell};

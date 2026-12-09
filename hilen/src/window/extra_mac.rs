@@ -37,7 +37,7 @@ impl FrontApp {
     }
 }
 
-fn ns_window(window: &winit::window::Window) -> Result<Retained<NSWindow>> {
+pub(super) fn ns_window(window: &winit::window::Window) -> Result<Retained<NSWindow>> {
     let RawWindowHandle::AppKit(handle) = window.window_handle()?.as_raw() else {
         bail!("A macOS window has no AppKit handle");
     };

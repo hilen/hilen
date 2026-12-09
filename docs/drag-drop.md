@@ -12,6 +12,10 @@ card of a board to another column.
   down at, in the points of `view`. So 1 view can hold many things to pick up, like the
   pieces of a chart. `DragStart::at(frame)` puts the picture at `frame` in the points of
   the source, in place of the size and the place of the whole source.
+- `DragStart::within(frame)` keeps the picture inside `frame`, in the points of the
+  source, like a tab that moves only along its row. The targets then hear the middle of
+  the picture in place of the pointer, so the drop lands where the picture is, also with
+  the pointer far out of the target. `Tab row drag` pins it.
 - `Drag::target::<T>(view, on)` takes the drags whose payload is a `T`. `on` gets
   `DropEvent::Enter`, `Over`, `Leave` and `Drop`, with the point in the points of the
   target. Of 2 targets under the pointer the one in front wins.

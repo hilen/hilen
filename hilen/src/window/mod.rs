@@ -51,6 +51,10 @@ pub mod state;
 #[cfg(feature = "gpu")]
 mod surface;
 #[cfg(feature = "gpu")]
+pub(crate) mod title_bar;
+#[cfg(all(feature = "gpu", feature = "ui-tests"))]
+mod title_bar_test;
+#[cfg(feature = "gpu")]
 mod vertex_buffer;
 #[cfg(all(linux, feature = "gpu"))]
 pub(crate) mod wsl;
