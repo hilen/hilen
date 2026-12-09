@@ -6,9 +6,10 @@ use std::ops::Range;
 
 use super::{shelf::Book, walk::read};
 use crate::{
-    ast::{ANY, BOOL, OPTION, REAL},
+    ast::{ANY, BOOL, OPTION, REAL, TEXT},
     lexer::{Token, TokenKind},
     names::starts_capital,
+    typed::TextOp,
 };
 
 /// What a piece of the source is, each with its own color.
@@ -93,6 +94,7 @@ pub enum Dot {
 pub enum Ty {
     Real,
     Bool,
+    Text,
     /// `T`: the type a template is used with.
     Any,
     /// A struct by its name. A template struct with no `< >` is the one
@@ -113,6 +115,7 @@ impl Ty {
         match self {
             Self::Real => REAL.to_string(),
             Self::Bool => BOOL.to_string(),
+            Self::Text => TEXT.to_string(),
             Self::Any => ANY.to_string(),
             Self::Of(name, of) if name == OPTION => format!("{}?", of.written()),
             Self::Of(name, of) if **of != Self::Any => format!("{name}<{}>", of.written()),
@@ -126,14 +129,38 @@ impl Ty {
     pub fn owner(&self) -> Option<&str> {
         match self {
             Self::Struct(name) | Self::Of(name, _) => Some(name),
-            Self::Real | Self::Bool | Self::Any | Self::Array(_) | Self::Dict(..) => None,
+            Self::Real | Self::Bool | Self::Text | Self::Any | Self::Array(_) | Self::Dict(..) => {
+                None
+            }
         }
     }
 
-    /// The built in methods of an array or a dictionary by their names,
-    /// with what each gives when the tokens tell it.
-    pub fn list_members(&self) -> Vec<(&'static str, Option<Ty>)> {
+    /// The built in methods of an array, a dictionary or a text by their
+    /// names, with what each gives when the tokens tell it.
+    pub fn members(&self) -> Vec<(&'static str, Option<Ty>)> {
         match self {
+            Self::Text => {
+                let texts = || Some(Self::Array(Box::new(Self::Text)));
+                TextOp::MEMBERS
+                    .into_iter()
+                    .chain(TextOp::METHODS)
+                    .map(|op| {
+                        let gives = match op {
+                            TextOp::Count => Some(Self::Real),
+                            TextOp::Number => {
+                                Some(Self::Of(OPTION.to_string(), Box::new(Self::Real)))
+                            }
+                            TextOp::Lines | TextOp::Words | TextOp::Split => texts(),
+                            TextOp::Trim | TextOp::Join => Some(Self::Text),
+                            TextOp::Empty
+                            | TextOp::Contains
+                            | TextOp::StartsWith
+                            | TextOp::EndsWith => Some(Self::Bool),
+                        };
+                        (op.name(), gives)
+                    })
+                    .collect()
+            }
             Self::Array(_) => vec![
                 ("count", Some(Self::Real)),
                 ("is_empty", Some(Self::Bool)),
@@ -157,6 +184,9 @@ impl Ty {
         match self {
             Self::Real => Some("A built in real number, a 64 bit float."),
             Self::Bool => Some("A built in truth value, `true` or `false`."),
+            Self::Text => Some(
+                "A built in text: letters in quotes, like `\"total {sum}\"`. It never changes, `+` makes a new one.",
+            ),
             Self::Any => Some(
                 "The type of a template. A struct or a function that names it works for every type, and each use says which one it is.",
             ),
@@ -328,6 +358,7 @@ impl Index {
         let (ty, role) = match name {
             REAL => (Ty::Real, Role::Type),
             BOOL => (Ty::Bool, Role::Type),
+            TEXT => (Ty::Text, Role::Type),
             ANY => (Ty::Any, Role::TypeParameter),
             _ => (Ty::Struct(name.to_string()), Role::Type),
         };

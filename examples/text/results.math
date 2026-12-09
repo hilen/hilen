@@ -1,0 +1,24 @@
+Note {
+    text: Text
+    saved: Result
+}
+
+check Result -> Text = a {
+    Ok "saved"
+    Err(why) why
+}
+
+half R -> Result<R> = if a >= 0 { Ok(a / 2) } else { Err("{a} is below 0") }
+
+main {
+    print(half(8))
+    print(half(-2))
+    half(8) {
+        Ok(value) print(value)
+        Err(why) print(why)
+    }
+    done: Result = Ok
+    print(check(done))
+    print(check(Err("disk full")))
+    print(Note { text: "a" saved: done })
+}

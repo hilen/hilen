@@ -4,6 +4,7 @@ mod lists;
 mod offers;
 mod projects;
 mod templates;
+mod texts;
 mod updates;
 
 use super::{

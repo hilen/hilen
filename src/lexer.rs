@@ -26,6 +26,14 @@ pub enum TokenKind {
     Imaginary(f64),
     /// A text in quotes, like `"V4"`, with its escapes read.
     Text(String),
+    /// The start of a text with values in braces, from its `"` to its
+    /// first `{`, like `"total {`. The tokens of the value come next.
+    TextStart(String),
+    /// The piece of such a text between 2 values, from a `}` to the next
+    /// `{`.
+    TextMiddle(String),
+    /// The end of such a text, from its last `}` to its `"`.
+    TextEnd(String),
     LeftParen,
     RightParen,
     LeftBrace,
@@ -66,7 +74,9 @@ impl Display for TokenKind {
             Self::Ident(name) => return write!(f, "`{name}`"),
             Self::Number(number) => return write!(f, "`{number}`"),
             Self::Imaginary(number) => return write!(f, "`{number}i`"),
-            Self::Text(_) => return f.write_str("a text"),
+            Self::Text(_) | Self::TextStart(_) | Self::TextMiddle(_) | Self::TextEnd(_) => {
+                return f.write_str("a text");
+            }
             Self::End => return f.write_str("the end of the file"),
             Self::If => "if",
             Self::Else => "else",
@@ -155,8 +165,20 @@ pub fn scan(source: &str, origin: Origin) -> Scan {
     };
     let mut tokens = Vec::new();
     let mut error = None;
+    // The texts whose values in braces are read now, the innermost last:
+    // where each starts, and how many `{` of its value are open.
+    let mut open: Vec<(Pos, usize)> = Vec::new();
     loop {
+        let line = lexer.pos.line;
         lexer.skip_blank();
+        if let Some((text, _)) = open.first()
+            && (lexer.pos.line != line || lexer.peek().is_none())
+        {
+            if error.is_none() {
+                error = Some(unended(*text));
+            }
+            open.clear();
+        }
         let (pos, start) = (lexer.pos, lexer.offset);
         let Some(first) = lexer.peek() else {
             tokens.push(Token {
@@ -176,15 +198,38 @@ pub fn scan(source: &str, origin: Origin) -> Scan {
             lexer.text(pos)
         } else if first.is_ascii_alphabetic() || first == '_' {
             Ok(lexer.word())
+        } else if let Some((text, 0)) = open.last()
+            && first == '}'
+        {
+            lexer.text_rest(*text)
         } else {
             lexer.symbol(first, pos)
         };
         match kind {
-            Ok(kind) => tokens.push(Token {
-                kind,
-                pos,
-                range: start..lexer.offset,
-            }),
+            Ok(kind) => {
+                match &kind {
+                    TokenKind::TextStart(_) => open.push((pos, 0)),
+                    TokenKind::TextEnd(_) => {
+                        open.pop();
+                    }
+                    TokenKind::LeftBrace => {
+                        if let Some((_, depth)) = open.last_mut() {
+                            *depth += 1;
+                        }
+                    }
+                    TokenKind::RightBrace => {
+                        if let Some((_, depth)) = open.last_mut() {
+                            *depth -= 1;
+                        }
+                    }
+                    _ => {}
+                }
+                tokens.push(Token {
+                    kind,
+                    pos,
+                    range: start..lexer.offset,
+                });
+            }
             Err(found) => {
                 if error.is_none() {
                     error = Some(found);
@@ -192,6 +237,15 @@ pub fn scan(source: &str, origin: Origin) -> Scan {
             }
         }
     }
+}
+
+/// The error for a text that starts at `pos` and has no `"` at its end on
+/// its line.
+fn unended(pos: Pos) -> Error {
+    Error::at(
+        pos,
+        "this text has no `\"` at its end, a text ends on its line",
+    )
 }
 
 /// The word of the language a text is, if it is one.
@@ -327,35 +381,56 @@ impl Lexer {
         }
     }
 
-    /// A text in quotes, from its `"` on. It ends on its line. A `\`
-    /// starts an escape: `\"`, `\\`, `\n` or `\t`.
+    /// A text in quotes, from its `"` on, up to its end or to the `{` of
+    /// its first value.
     fn text(&mut self, pos: Pos) -> Result<TokenKind, Error> {
         self.bump();
+        let (text, opens) = self.letters(pos)?;
+        Ok(if opens {
+            TokenKind::TextStart(text)
+        } else {
+            TokenKind::Text(text)
+        })
+    }
+
+    /// The piece of a text from the `}` behind a value on, up to its end or
+    /// to the `{` of its next value. `pos` is where the text starts.
+    fn text_rest(&mut self, pos: Pos) -> Result<TokenKind, Error> {
+        self.bump();
+        let (text, opens) = self.letters(pos)?;
+        Ok(if opens {
+            TokenKind::TextMiddle(text)
+        } else {
+            TokenKind::TextEnd(text)
+        })
+    }
+
+    /// The letters of a text up to its `"`, or up to a `{` that starts a
+    /// value, which gives true. It ends on its line. A `\` starts an
+    /// escape: `\"`, `\\`, `\{`, `\n` or `\t`. `pos` is where the text
+    /// starts.
+    fn letters(&mut self, pos: Pos) -> Result<(String, bool), Error> {
         let mut text = String::new();
         loop {
             let at = self.pos;
             match self.peek() {
-                None | Some('\n') => {
-                    return Err(Error::at(
-                        pos,
-                        "this text has no `\"` at its end, a text ends on its line",
-                    ));
-                }
-                Some('"') => {
+                None | Some('\n') => return Err(unended(pos)),
+                Some(end @ ('"' | '{')) => {
                     self.bump();
-                    return Ok(TokenKind::Text(text));
+                    return Ok((text, end == '{'));
                 }
                 Some('\\') => {
                     self.bump();
                     let escaped = match self.peek() {
                         Some('"') => '"',
                         Some('\\') => '\\',
+                        Some('{') => '{',
                         Some('n') => '\n',
                         Some('t') => '\t',
                         _ => {
                             return Err(Error::at(
                                 at,
-                                "a text knows the escapes `\\\"`, `\\\\`, `\\n` and `\\t`",
+                                "a text knows the escapes `\\\"`, `\\\\`, `\\{`, `\\n` and `\\t`",
                             ));
                         }
                     };

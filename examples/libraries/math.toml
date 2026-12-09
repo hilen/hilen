@@ -1,5 +1,5 @@
 [package]
-name = "features"
+name = "libraries"
 
 [dependencies]
 geo = { path = "geo" }

@@ -45,7 +45,7 @@ impl<'a> Scope<'a> {
 
     /// Refuses 2 neighbors of a chain that the sign cannot compare. A sign
     /// like `<` compares 2 numbers, and `==` and `!=` also 2 `Bool`
-    /// values. A value whose type is not known yet passes.
+    /// values or 2 texts. A value whose type is not known yet passes.
     fn comparable(
         &self,
         op: Comparison,
@@ -63,12 +63,13 @@ impl<'a> Scope<'a> {
             }
             return Ok(());
         }
-        let equal = |ty: Type| !tables.settled(ty) || matches!(ty, Type::Real | Type::Bool);
+        let equal =
+            |ty: Type| !tables.settled(ty) || matches!(ty, Type::Real | Type::Bool | Type::Text);
         if !equal(left) {
             return Err(Error::at(
                 left_pos,
                 format!(
-                    "`{}` compares 2 numbers or 2 `Bool` values, but this is {}",
+                    "`{}` compares 2 numbers, 2 `Bool` values or 2 texts, but this is {}",
                     op.sign(),
                     self.a(left)
                 ),

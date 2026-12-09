@@ -1,0 +1,74 @@
+//! Texts as the server reads them: their type, a value in braces, their
+//! built in methods, and the file functions.
+
+use super::{alone, byte, index, labels, local, marked, symbol};
+use crate::lsp::index::{Role, Symbol};
+
+const TEXTS: &str = r#"main {
+    name = "Vilnius"
+    label: Text = name
+    line = "{name} has {name.count} letters"
+    both = name + line
+    parts = line.split(" ")
+    found = line.number
+    notes = read_file("notes.txt")
+    done = write_file("notes.txt", line)
+    there = file_exists("notes.txt")
+}
+"#;
+
+#[test]
+fn a_text_has_its_type_and_a_value_in_braces_its_names() {
+    let index = index(TEXTS);
+    let known = alone(&index);
+    let describe = |symbol: &Symbol| known.describe(symbol, TEXTS).unwrap();
+    assert_eq!(describe(&local(0, "name")), "name: Text");
+    assert_eq!(describe(&local(0, "label")), "label: Text");
+    assert_eq!(describe(&local(0, "line")), "line: Text");
+    assert_eq!(describe(&local(0, "both")), "both: Text");
+    assert_eq!(describe(&local(0, "parts")), "parts: [Text]");
+    assert_eq!(describe(&local(0, "found")), "found: R?");
+    assert_eq!(describe(&local(0, "notes")), "notes: Result<Text>");
+    assert_eq!(describe(&local(0, "done")), "done: Result");
+    assert_eq!(describe(&local(0, "there")), "there: Bool");
+    // A name in braces is the local it names.
+    assert_eq!(symbol(&index, TEXTS, "name}", 0), local(0, "name"));
+    assert_eq!(
+        marked(&index, TEXTS, Role::Text),
+        [
+            "\"Vilnius\"",
+            "\"{",
+            "} has {",
+            "} letters\"",
+            "\" \"",
+            "\"notes.txt\"",
+            "\"notes.txt\"",
+            "\"notes.txt\""
+        ]
+    );
+    let read = Symbol::Function("read_file".to_string());
+    assert_eq!(describe(&read), "read_file(path: Text) -> Result<Text>");
+    let rename = Symbol::Function("rename".to_string());
+    assert_eq!(describe(&rename), "rename(from: Text, to: Text) -> Result");
+}
+
+#[test]
+fn a_dot_behind_a_text_offers_its_methods() {
+    let index = index(TEXTS);
+    let offers = alone(&index).offers(byte(TEXTS, "name.count", 0) + 5, TEXTS);
+    assert_eq!(
+        labels(&offers),
+        [
+            "count",
+            "is_empty",
+            "number",
+            "lines",
+            "words",
+            "trim",
+            "split",
+            "contains",
+            "starts_with",
+            "ends_with"
+        ]
+    );
+}

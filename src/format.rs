@@ -238,6 +238,10 @@ impl Layout<'_> {
             return false;
         }
         match (&self.tokens[left].kind, &self.tokens[right].kind) {
+            // A value in the braces of a text stands right at them, like
+            // `"total {sum}"`.
+            (TokenKind::TextStart(_) | TokenKind::TextMiddle(_), _)
+            | (_, TokenKind::TextMiddle(_) | TokenKind::TextEnd(_)) => false,
             // The `..` of a hidden body in a header, `{ .. }` and
             // `{ self = .. }`. The `..` of a range stands right at its 2
             // ends, like `1..n`, and never at these places.
@@ -345,7 +349,7 @@ fn reads_the_same(
 mod tests {
     use std::{
         fs::{read_dir, read_to_string},
-        path::Path,
+        path::{Path, PathBuf},
     };
 
     use super::*;
@@ -376,6 +380,18 @@ mod tests {
         assert_eq!(
             formatted("main{x=1\nx+=2\nx ++\n}\n"),
             "main { x = 1\n    x += 2\n    x++\n}\n"
+        );
+    }
+
+    #[test]
+    fn a_value_in_the_braces_of_a_text_stands_right_at_them() {
+        assert_eq!(
+            formatted("main{print(\"a {  x+1 } b {f( 2 )}\\{ c\")}\n"),
+            "main { print(\"a {x + 1} b {f(2)}\\{ c\") }\n"
+        );
+        assert_eq!(
+            formatted("main{print(\"{ Point{x:1 y:2} }{\"in\"}\")}\n"),
+            "main { print(\"{Point { x: 1 y: 2 }}{\"in\"}\") }\n"
         );
     }
 
@@ -587,22 +603,32 @@ Counter {
         );
     }
 
+    /// The `.math` files in a folder and in the folders below it.
+    fn sources(folder: &Path, found: &mut Vec<PathBuf>) {
+        for entry in read_dir(folder).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                sources(&path, found);
+            } else if path.extension().is_some_and(|ending| ending == "math") {
+                found.push(path);
+            }
+        }
+    }
+
     /// Every file of Math this repo has is formatted, and a second format
     /// changes nothing.
     #[test]
-    fn the_standard_library_and_the_example_are_formatted() {
+    fn the_standard_library_and_the_examples_are_formatted() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR"));
         let mut read = 0;
-        for folder in ["std", "examples", "examples/geo"] {
-            for entry in read_dir(root.join(folder)).unwrap() {
-                let path = entry.unwrap().path();
-                if path.extension().is_none_or(|ending| ending != "math") {
-                    continue;
-                }
+        for folder in ["std", "examples"] {
+            let mut paths = Vec::new();
+            sources(&root.join(folder), &mut paths);
+            for path in paths {
                 let text = read_to_string(&path).unwrap();
                 let once = formatted(&text);
                 assert_eq!(formatted(&once), once, "{}", path.display());
-                // The example is as the formatter leaves it. The standard
+                // The examples are as the formatter leaves them. The standard
                 // library keeps its comments in columns by hand.
                 if folder != "std" {
                     assert_eq!(once, text, "{}", path.display());
@@ -610,7 +636,7 @@ Counter {
                 read += 1;
             }
         }
-        // 4 files of the standard library and 5 of the example.
-        assert_eq!(read, 9);
+        // 5 files of the standard library and 24 of the examples.
+        assert_eq!(read, 29);
     }
 }

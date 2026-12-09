@@ -59,14 +59,15 @@ impl Generator<'_> {
     }
 
     /// A chain of comparisons. Each value is computed once, and the chain
-    /// stops at the first pair that does not hold.
+    /// stops at the first pair that does not hold. A text is a copy of its
+    /// own here, dropped once it is compared.
     fn compare(
         &mut self,
         first: &Expr,
         links: &[(Comparison, Expr)],
         frame: &mut Frame,
     ) -> Result<Value, Error> {
-        let mut left = self.real(first, frame)?;
+        let mut left = (self.real(first, frame)?, first.ty);
         let Some(((last_op, last), before)) = links.split_last() else {
             return Err(refused());
         };
@@ -77,19 +78,31 @@ impl Generator<'_> {
             Some((answer, frame.builder.create_block()))
         };
         for (op, right) in before {
-            let right = self.real(right, frame)?;
-            let holds = frame.builder.ins().fcmp(float_code(*op), left, right);
+            let right = (self.real(right, frame)?, right.ty);
+            let holds = self.holds(*op, left, right.0, frame);
             if let Some((answer, after)) = stop {
                 frame.builder.def_var(answer, holds);
                 let next = frame.builder.create_block();
-                frame.builder.ins().brif(holds, next, &[], after, &[]);
+                if self.counted(right.1) {
+                    // The chain stops here, so the right value is dropped
+                    // on the way out too.
+                    let out = frame.builder.create_block();
+                    frame.builder.ins().brif(holds, next, &[], out, &[]);
+                    frame.builder.switch_to_block(out);
+                    frame.builder.seal_block(out);
+                    self.release(right.1, &[right.0], frame);
+                    frame.builder.ins().jump(after, &[]);
+                } else {
+                    frame.builder.ins().brif(holds, next, &[], after, &[]);
+                }
                 frame.builder.switch_to_block(next);
                 frame.builder.seal_block(next);
             }
             left = right;
         }
-        let right = self.real(last, frame)?;
-        let holds = frame.builder.ins().fcmp(float_code(*last_op), left, right);
+        let right = (self.real(last, frame)?, last.ty);
+        let holds = self.holds(*last_op, left, right.0, frame);
+        self.release(right.1, &[right.0], frame);
         let Some((answer, after)) = stop else {
             return Ok(holds);
         };
@@ -98,6 +111,23 @@ impl Generator<'_> {
         frame.builder.switch_to_block(after);
         frame.builder.seal_block(after);
         Ok(frame.builder.use_var(answer))
+    }
+
+    /// Whether 2 neighbors of a chain hold the sign, as a flag of the
+    /// machine. The left one is not needed after it, a text is dropped.
+    fn holds(
+        &mut self,
+        op: Comparison,
+        (left, ty): (Value, Type),
+        right: Value,
+        frame: &mut Frame,
+    ) -> Value {
+        if ty != Type::Text {
+            return frame.builder.ins().fcmp(float_code(op), left, right);
+        }
+        let holds = self.same_texts(left, right, op == Comparison::NotEqual, frame);
+        self.release(ty, &[left], frame);
+        holds
     }
 
     /// The real of a `Bool` that a comparison, `not`, `and` or `or` gives:

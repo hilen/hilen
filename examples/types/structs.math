@@ -1,0 +1,20 @@
+Point {
+    x: R
+    y: R
+}
+
+Line {
+    from: Point
+    to: Point
+}
+
+main {
+    p = Point { x: 3 y: 4 }
+    print(p)
+    print(p.x)
+    p.y = 0
+    print(p)
+    line = Line { from: p to: Point { x: 1 y: 1 } }
+    print(line.to.y)
+    print(line)
+}

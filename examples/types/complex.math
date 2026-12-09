@@ -1,0 +1,8 @@
+main {
+    z = 3 + 4i
+    print(z)
+    print(z.abs)
+    print(z * z)
+    print(I^2)
+    print(z.conj)
+}

@@ -49,15 +49,18 @@ impl Generator<'_> {
                     let index = self.real(index, frame)?;
                     self.call(self.heap.at, &[list, index], frame)[0]
                 }
-                Inside::Value(key) => {
-                    let key = self.value(key, frame)?;
-                    let key = self.in_memory(&key, frame);
+                Inside::Value(key_expr) => {
+                    let key = self.value(key_expr, frame)?;
+                    let place = self.in_memory(&key, frame);
                     let function = if last && adds && hop.whole {
                         self.heap.dict_slot
                     } else {
                         self.heap.dict_at
                     };
-                    self.call(function, &[list, key], frame)[0]
+                    let found = self.call(function, &[list, place], frame)[0];
+                    // A new key is copied into the dictionary.
+                    self.release(key_expr.ty, &key, frame);
+                    found
                 }
             };
             let offset = i64::try_from(hop.reals.start * 8).unwrap_or(i64::MAX);
@@ -107,7 +110,7 @@ impl Generator<'_> {
         frame: &mut Frame,
     ) -> Result<(), Error> {
         let spot = self.reach(place, true, frame)?;
-        if self.holds_list(place.ty) {
+        if self.counted(place.ty) {
             let old = self.read_spot(&spot, frame);
             self.release(place.ty, &old, frame);
         }

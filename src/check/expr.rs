@@ -41,10 +41,11 @@ impl<'a> Scope<'a> {
             Source::Number(number) => Ok(real(ExprKind::Number(*number))),
             Source::Bool(value) => Ok(truth(*value)),
             Source::Imaginary(number) => self.imaginary(*number, pos),
-            Source::Text(_) => Err(Error::at(
-                pos,
-                "a text stands only as the value of `print`, like `print(\"V4\")`",
-            )),
+            Source::Text(text) => Ok(Expr {
+                kind: ExprKind::Text(text.clone()),
+                ty: Type::Text,
+            }),
+            Source::Format(pieces) => self.format(pieces),
             Source::Variable(name) => match self.bare_case(name, hint) {
                 Some(found) => self.case_value(found, name, None, pos),
                 None if self.later_case(name, hint) => Ok(unknown()),
@@ -356,6 +357,7 @@ impl<'a> Scope<'a> {
             Type::Struct(owner) => owner,
             Type::Real => return Err(Error::at(pos, "a number has no fields")),
             Type::Bool => return Err(Error::at(pos, format!("a `{BOOL}` has no fields"))),
+            Type::Text => return self.text_member(base, name, pos),
             Type::Array(_) | Type::Dict(_) => {
                 let what = self.a(base.ty);
                 return match self.list_member(base, name) {
@@ -623,7 +625,7 @@ impl<'a> Scope<'a> {
     pub(super) fn a(&self, ty: Type) -> String {
         match ty {
             Type::Real => "a number".to_string(),
-            Type::Bool | Type::Struct(_) | Type::Array(_) | Type::Dict(_) => {
+            Type::Bool | Type::Text | Type::Struct(_) | Type::Array(_) | Type::Dict(_) => {
                 format!("a `{}`", self.type_name(ty))
             }
             Type::Unit => "no value".to_string(),

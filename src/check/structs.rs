@@ -5,10 +5,10 @@ use super::{
     Tables, World,
     names::{Names, Seen},
     not_small,
-    template::{Named, StructTemplate},
+    template::{Named, StructTemplate, holds_nothing},
 };
 use crate::{
-    ast::{self, ANY, BOOL, REAL, TypeName},
+    ast::{self, ANY, BOOL, REAL, TEXT, TypeName},
     error::{Error, Unit},
     names::is_small_case,
     typed::{Case, Field, Struct, Type},
@@ -21,7 +21,7 @@ impl<'a> Tables<'a> {
         let mut places: Names<usize> = Names::default();
         for (index, item) in program.structs.iter().enumerate() {
             let name = item.name.as_str();
-            if name == REAL || name == BOOL {
+            if name == REAL || name == BOOL || name == TEXT {
                 return Err(Error::at(
                     item.pos,
                     format!("`{name}` is built in and cannot be defined"),
@@ -179,7 +179,7 @@ fn templates(program: &ast::Program, place: &impl Fn(&TypeName) -> Option<usize>
     loop {
         let mut grew = false;
         for (index, item) in program.structs.iter().enumerate() {
-            let names = |ty: &TypeName| names_any(ty, place, &found);
+            let names = |ty: &TypeName| names_any(ty, place, &found, program);
             if !found[index] && types_in(item).any(names) {
                 found[index] = true;
                 grew = true;
@@ -192,18 +192,20 @@ fn templates(program: &ast::Program, place: &impl Fn(&TypeName) -> Option<usize>
 }
 
 /// A written type has a `T` in it: the word itself, or a template struct
-/// with no type in `< >`.
+/// with no type in `< >` but a bare `Result`.
 fn names_any(
     ty: &TypeName,
     place: &impl Fn(&TypeName) -> Option<usize>,
     templates: &[bool],
+    program: &ast::Program,
 ) -> bool {
     if ty.library.is_none() && ty.name == ANY {
         return true;
     }
     match &ty.of {
-        Some(of) => names_any(of, place, templates),
-        None => place(ty).is_some_and(|index| templates[index]),
+        Some(of) => names_any(of, place, templates, program),
+        None => place(ty)
+            .is_some_and(|index| templates[index] && !holds_nothing(&program.structs[index])),
     }
 }
 

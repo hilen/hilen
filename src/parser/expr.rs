@@ -5,7 +5,7 @@ use std::mem::replace;
 
 use super::{Parser, binary, unexpected};
 use crate::{
-    ast::{ANY, BinaryOp, Comparison, Expr, ExprKind, FieldInit, Link, Logic, TypeName},
+    ast::{ANY, BinaryOp, Comparison, Expr, ExprKind, FieldInit, Link, Logic, Piece, TypeName},
     error::{Error, Pos},
     lexer::{Token, TokenKind},
     names::starts_capital,
@@ -291,6 +291,7 @@ impl Parser {
                     ExprKind::Variable(name)
                 }
             }
+            TokenKind::TextStart(first) => ExprKind::Format(self.pieces(first)?),
             TokenKind::LeftParen => {
                 let outer = replace(&mut self.bare, false);
                 let line = replace(&mut self.lines, false);
@@ -305,6 +306,37 @@ impl Parser {
             other => return Err(unexpected("a number, a name or `(`", &other, pos)),
         };
         Ok(Expr { kind, pos })
+    }
+
+    /// The pieces of a text with values in braces, behind its start, whose
+    /// letters are `first`. Each value is read like one in `( )`.
+    fn pieces(&mut self, first: String) -> Result<Vec<Piece>, Error> {
+        let mut pieces = vec![Piece::Letters(first)];
+        loop {
+            if let TokenKind::TextMiddle(_) | TokenKind::TextEnd(_) = self.peek() {
+                return Err(Error::at(
+                    self.advance().pos,
+                    "a `{ }` in a text holds a value, write `\\{` for a `{` as a letter",
+                ));
+            }
+            let outer = replace(&mut self.bare, false);
+            let line = replace(&mut self.lines, false);
+            let spaced = replace(&mut self.spaced, false);
+            let value = self.expr()?;
+            self.bare = outer;
+            self.lines = line;
+            self.spaced = spaced;
+            pieces.push(Piece::Value(value));
+            let Token { kind, pos, .. } = self.advance();
+            match kind {
+                TokenKind::TextMiddle(letters) => pieces.push(Piece::Letters(letters)),
+                TokenKind::TextEnd(letters) => {
+                    pieces.push(Piece::Letters(letters));
+                    return Ok(pieces);
+                }
+                other => return Err(unexpected("`}`", &other, pos)),
+            }
+        }
     }
 
     /// The values of a call, behind its `(`.

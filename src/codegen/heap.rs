@@ -44,37 +44,50 @@ pub(super) struct Heap {
 
 /// A kind of value a runtime function takes or gives.
 #[derive(Clone, Copy)]
-enum Kind {
+pub(super) enum Kind {
     Real,
     Address,
+    /// A whole number of 64 bits, like a hash.
+    Whole,
 }
 
 /// Functions of the runtime by their symbols.
-type Named = Vec<(&'static str, FuncId)>;
+pub(super) type Named = Vec<(&'static str, FuncId)>;
+
+/// Declares a function of the runtime in the module and notes its symbol
+/// in `named`, the list of every function a build can name.
+pub(super) fn import(
+    module: &mut ObjectModule,
+    named: &mut Named,
+    symbol: &'static str,
+    params: &[Kind],
+    results: &[Kind],
+) -> Result<FuncId, Error> {
+    let pointer = module.target_config().pointer_type();
+    let kind = |kind: &Kind| match kind {
+        Kind::Real => AbiParam::new(types::F64),
+        Kind::Address => AbiParam::new(pointer),
+        Kind::Whole => AbiParam::new(types::I64),
+    };
+    let mut signature = module.make_signature();
+    signature.params.extend(params.iter().map(kind));
+    signature.returns.extend(results.iter().map(kind));
+    let id = module
+        .declare_function(symbol, Linkage::Import, &signature)
+        .map_err(Error::backend)?;
+    named.push((symbol, id));
+    Ok(id)
+}
 
 impl Heap {
-    /// Declares the runtime functions for lists in the module. Gives them
-    /// with their symbols too, for the list of every function a build can
-    /// name.
-    pub(super) fn declare(module: &mut ObjectModule) -> Result<(Self, Named), Error> {
+    /// Declares the runtime functions for lists in the module, and notes
+    /// them in `named`.
+    pub(super) fn declare(module: &mut ObjectModule, named: &mut Named) -> Result<Self, Error> {
         use Kind::{Address as A, Real as R};
-        let mut named = Vec::new();
-        let mut add = |symbol: &'static str, params: &[Kind], results: &[Kind]| {
-            let pointer = module.target_config().pointer_type();
-            let kind = |kind: &Kind| match kind {
-                Kind::Real => AbiParam::new(types::F64),
-                Kind::Address => AbiParam::new(pointer),
-            };
-            let mut signature = module.make_signature();
-            signature.params.extend(params.iter().map(kind));
-            signature.returns.extend(results.iter().map(kind));
-            let id = module
-                .declare_function(symbol, Linkage::Import, &signature)
-                .map_err(Error::backend)?;
-            named.push((symbol, id));
-            Ok::<FuncId, Error>(id)
+        let mut add = |symbol, params: &[Kind], results: &[Kind]| {
+            import(module, named, symbol, params, results)
         };
-        let heap = Self {
+        Ok(Self {
             retain: add("math_rt_retain", &[A], &[])?,
             release: add("math_rt_release", &[A], &[])?,
             unique: add("math_rt_unique", &[A], &[A])?,
@@ -84,15 +97,14 @@ impl Heap {
             at: add("math_rt_at", &[A, R], &[A])?,
             push: add("math_rt_push", &[A], &[A])?,
             join: add("math_rt_join", &[A, A], &[A])?,
-            dict_new: add("math_rt_dict_new", &[A, A, A, A, A], &[A])?,
+            dict_new: add("math_rt_dict_new", &[A, A, A, A, A, A, A, A, A], &[A])?,
             dict_slot: add("math_rt_dict_slot", &[A, A], &[A])?,
             dict_put: add("math_rt_dict_put", &[A, A, A], &[])?,
             dict_find: add("math_rt_dict_find", &[A, A], &[A])?,
             dict_at: add("math_rt_dict_at", &[A, A], &[A])?,
             dict_remove: add("math_rt_dict_remove", &[A, A], &[])?,
             dict_keys: add("math_rt_dict_keys", &[A], &[A])?,
-        };
-        Ok((heap, named))
+        })
     }
 }
 
@@ -117,26 +129,27 @@ impl Helpers {
 const BYTES: i64 = 8;
 
 impl Generator<'_> {
-    /// A value of the type holds a list somewhere.
-    pub(super) fn holds_list(&self, ty: Type) -> bool {
+    /// A value of the type holds a list or a text somewhere, which counts
+    /// the values that use it.
+    pub(super) fn counted(&self, ty: Type) -> bool {
         let program = self.program;
         match ty {
-            Type::Array(_) | Type::Dict(_) => true,
+            Type::Array(_) | Type::Dict(_) | Type::Text => true,
             Type::Struct(index) => {
                 let item = &program.structs[index];
                 let fields = item.fields.iter().map(|field| field.ty);
                 let cases = item.cases.iter().flat_map(|case| case.data.iter().copied());
-                fields.chain(cases).any(|inner| self.holds_list(inner))
+                fields.chain(cases).any(|inner| self.counted(inner))
             }
             Type::Real | Type::Bool | Type::Unit | Type::Unknown => false,
         }
     }
 
-    fn address(&self) -> types::Type {
+    pub(super) fn address(&self) -> types::Type {
         self.module.target_config().pointer_type()
     }
 
-    /// The address a list value holds.
+    /// The address a list value or a text holds.
     pub(super) fn pointer(&self, real: Value, frame: &mut Frame) -> Value {
         let address = self.address();
         frame
@@ -188,35 +201,37 @@ impl Generator<'_> {
         address
     }
 
-    /// Counts up the lists of a value of the type: the value is read from
-    /// a place and kept in a second one.
+    /// Counts up the lists and texts of a value of the type: the value is
+    /// read from a place and kept in a second one.
     pub(super) fn retain(&mut self, ty: Type, values: &[Value], frame: &mut Frame) {
-        if self.holds_list(ty) {
+        if self.counted(ty) {
             self.walk(ty, values, true, frame);
         }
     }
 
-    /// Counts down the lists of a value of the type: the value is dropped.
+    /// Counts down the lists and texts of a value of the type: the value
+    /// is dropped.
     pub(super) fn release(&mut self, ty: Type, values: &[Value], frame: &mut Frame) {
-        if self.holds_list(ty) {
+        if self.counted(ty) {
             self.walk(ty, values, false, frame);
         }
     }
 
-    /// Calls the runtime for each list in a value. The lists of an enum
-    /// depend on its case, which shows only when the program runs.
+    /// Calls the runtime for each list and text in a value. The ones of an
+    /// enum depend on its case, which shows only when the program runs.
     fn walk(&mut self, ty: Type, values: &[Value], up: bool, frame: &mut Frame) {
         let program = self.program;
         match ty {
-            Type::Array(_) | Type::Dict(_) => {
+            Type::Array(_) | Type::Dict(_) | Type::Text => {
                 let Some(&real) = values.first() else {
                     return;
                 };
                 let pointer = self.pointer(real, frame);
-                let function = if up {
-                    self.heap.retain
-                } else {
-                    self.heap.release
+                let function = match (ty, up) {
+                    (Type::Text, true) => self.text.retain,
+                    (Type::Text, false) => self.text.release,
+                    (_, true) => self.heap.retain,
+                    (_, false) => self.heap.release,
                 };
                 self.call(function, &[pointer], frame);
             }
@@ -224,7 +239,7 @@ impl Generator<'_> {
                 let mut at = 0;
                 for field in &program.structs[index].fields {
                     let reals = size(&program.structs, field.ty);
-                    if self.holds_list(field.ty) {
+                    if self.counted(field.ty) {
                         self.walk(field.ty, &values[at..at + reals], up, frame);
                     }
                     at += reals;
@@ -236,7 +251,7 @@ impl Generator<'_> {
                 };
                 let after = frame.builder.create_block();
                 for (case_at, case) in program.structs[index].cases.iter().enumerate() {
-                    if !case.data.iter().any(|ty| self.holds_list(*ty)) {
+                    if !case.data.iter().any(|ty| self.counted(*ty)) {
                         continue;
                     }
                     let here = frame.builder.create_block();
@@ -249,7 +264,7 @@ impl Generator<'_> {
                     let mut at = 1;
                     for data in &case.data {
                         let reals = size(&program.structs, *data);
-                        if self.holds_list(*data) {
+                        if self.counted(*data) {
                             self.walk(*data, &values[at..at + reals], up, frame);
                         }
                         at += reals;
@@ -267,10 +282,14 @@ impl Generator<'_> {
     }
 
     /// The addresses of the 2 helpers of an element type, or 2 zeros when
-    /// an element holds no list.
-    fn helper_addresses(&mut self, ty: Type, frame: &mut Frame) -> Result<[Value; 2], Error> {
+    /// an element holds no list and no text.
+    pub(super) fn helper_addresses(
+        &mut self,
+        ty: Type,
+        frame: &mut Frame,
+    ) -> Result<[Value; 2], Error> {
         let address = self.address();
-        if !self.holds_list(ty) {
+        if !self.counted(ty) {
             let zero = frame.builder.ins().iconst(address, 0);
             return Ok([zero, zero]);
         }
@@ -433,18 +452,32 @@ impl Generator<'_> {
             computed.push((self.value(key, frame)?, self.value(value, frame)?));
         }
         let [retain, release] = self.helper_addresses(value, frame)?;
+        let [key_retain, key_release] = self.helper_addresses(key, frame)?;
+        let [hash, same] = self.key_addresses(key, frame)?;
         let address = self.address();
         let numbers = [key_width, value_width, computed.len()]
             .map(|number| frame.builder.ins().iconst(address, number as i64));
         let list = self.call(
             self.heap.dict_new,
-            &[numbers[0], numbers[1], numbers[2], retain, release],
+            &[
+                numbers[0],
+                numbers[1],
+                numbers[2],
+                retain,
+                release,
+                key_retain,
+                key_release,
+                hash,
+                same,
+            ],
             frame,
         )[0];
-        for (key, value) in computed {
-            let key = self.in_memory(&key, frame);
+        for (key_values, value) in computed {
+            let place = self.in_memory(&key_values, frame);
             let value = self.in_memory(&value, frame);
-            self.call(self.heap.dict_put, &[list, key, value], frame);
+            self.call(self.heap.dict_put, &[list, place, value], frame);
+            // The dictionary keeps a copy of its own of a new key.
+            self.release(key, &key_values, frame);
         }
         Ok(vec![self.real_of(list, frame)])
     }
@@ -467,8 +500,10 @@ impl Generator<'_> {
             }
             _ => {
                 let key = self.value(index, frame)?;
-                let key = self.in_memory(&key, frame);
-                self.call(self.heap.dict_at, &[pointer, key], frame)[0]
+                let place = self.in_memory(&key, frame);
+                let found = self.call(self.heap.dict_at, &[pointer, place], frame)[0];
+                self.release(index.ty, &key, frame);
+                found
             }
         };
         let values = self.load(found, size(&self.program.structs, ty), frame);
@@ -504,6 +539,9 @@ impl Generator<'_> {
             } else {
                 let key = self.in_memory(&value, frame);
                 self.call(self.heap.dict_remove, &[list, key], frame);
+                if let Some(key) = rest.first() {
+                    self.release(key.ty, &value, frame);
+                }
             }
             let real = self.real_of(list, frame);
             self.write_spot(&spot, &[real], frame);
@@ -535,22 +573,26 @@ impl Generator<'_> {
                 vec![self.real_of(joined, frame)]
             }
             Builtin::Contains | Builtin::Get => {
-                let Some(key) = rest.first() else {
+                let Some(key_expr) = rest.first() else {
                     return Err(refused());
                 };
-                let key = self.value(key, frame)?;
-                let key = self.in_memory(&key, frame);
-                let found = self.call(self.heap.dict_find, &[pointer, key], frame)[0];
+                let key = self.value(key_expr, frame)?;
+                let place = self.in_memory(&key, frame);
+                let found = self.call(self.heap.dict_find, &[pointer, place], frame)[0];
                 let missing = frame.builder.ins().icmp_imm_s(IntCC::Equal, found, 0);
-                if op == Builtin::Contains {
+                let result = if op == Builtin::Contains {
                     let one = frame.builder.ins().f64const(1.0);
                     let zero = frame.builder.ins().f64const(0.0);
                     vec![frame.builder.ins().select(missing, zero, one)]
                 } else {
                     self.optional(found, missing, list_expr.ty, ty, frame)?
-                }
+                };
+                self.release(key_expr.ty, &key, frame);
+                result
             }
-            Builtin::Append | Builtin::Remove => return Err(refused()),
+            Builtin::Append | Builtin::Remove | Builtin::Text(_) | Builtin::File(_) => {
+                return Err(refused());
+            }
         };
         self.done_with(list_expr.ty, &list, owned, frame);
         Ok(result)

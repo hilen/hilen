@@ -70,7 +70,7 @@ impl Tables<'_> {
                 let cases = item.cases.iter().flat_map(|case| case.data.iter().copied());
                 fields.chain(cases).any(|inner| self.holds_list(inner))
             }
-            Type::Real | Type::Bool | Type::Unit | Type::Unknown => false,
+            Type::Real | Type::Bool | Type::Text | Type::Unit | Type::Unknown => false,
         }
     }
 
@@ -86,7 +86,9 @@ impl Tables<'_> {
                 }
                 self.keys_fit(value, pos)
             }
-            Type::Real | Type::Bool | Type::Unit | Type::Struct(_) | Type::Unknown => Ok(()),
+            Type::Real | Type::Bool | Type::Text | Type::Unit | Type::Struct(_) | Type::Unknown => {
+                Ok(())
+            }
         }
     }
 
@@ -234,7 +236,7 @@ impl<'a> Scope<'a> {
                 };
                 (kind, Type::Unknown)
             }
-            Type::Real | Type::Bool | Type::Unit | Type::Struct(_) => {
+            Type::Real | Type::Bool | Type::Text | Type::Unit | Type::Struct(_) => {
                 return Err(Error::at(
                     pos,
                     format!(

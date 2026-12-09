@@ -1,0 +1,21 @@
+square T = a * a
+
+Pair {
+    first: T
+    second: T
+}
+
+Pair {
+    swapped = Pair { first: second second: first }
+}
+
+total Pair<R> = a.first + a.second
+
+main {
+    print(square(3))
+    print(square(1.5))
+    pair = Pair { first: 1 second: 2 }
+    print(pair.swapped)
+    print(total(pair))
+    print(Pair { first: true second: false })
+}

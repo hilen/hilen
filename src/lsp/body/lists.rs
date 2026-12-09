@@ -80,7 +80,7 @@ impl Body<'_> {
     /// this token. None when the value is no array and no dictionary.
     /// Gives what the method gives, when the tokens tell it.
     pub(super) fn list_member(&mut self, name: &str, ty: Option<&Ty>) -> Option<Option<Ty>> {
-        let members = ty?.list_members();
+        let members = ty?.members();
         if members.is_empty() {
             return None;
         }

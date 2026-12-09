@@ -1,0 +1,14 @@
+main {
+    corner = geo.Point { x: 1 y: 2 }
+    print(corner)
+    print(corner.length)
+    print(geo.origin)
+    print(corner + geo.origin)
+    shape = geo.Shape.Rect(3 -4)
+    print(shape)
+    print(shape.area)
+    shape {
+        Circle(r) print(r)
+        Rect(_ h) print(h)
+    }
+}

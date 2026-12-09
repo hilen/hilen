@@ -9,13 +9,14 @@ use std::{mem::replace, ops::Range};
 
 use super::{
     index::{Dot, Index, Local, LocalKind, Role, Symbol, Ty},
-    known::Known,
+    known::{Known, file_gives},
     shelf::Book,
 };
 use crate::{
     ast::{BinaryOp, COMPLEX},
     lexer::{Token, TokenKind},
     names::starts_capital,
+    typed::FileOp,
 };
 
 pub struct Body<'a> {
@@ -343,13 +344,42 @@ impl<'a> Body<'a> {
         Some(self.result(BinaryOp::Power, base, exponent))
     }
 
-    /// The type a sign gives for 2 values: `R` for 2 numbers, else what
-    /// the method of the sign gives.
+    /// The type a sign gives for 2 values: `R` for 2 numbers, a text for
+    /// `+` of 2 texts, else what the method of the sign gives.
     fn result(&self, op: BinaryOp, left: Option<Ty>, right: Option<Ty>) -> Option<Ty> {
         match (left?, right?) {
             (Ty::Real, Ty::Real) => Some(Ty::Real),
+            (Ty::Text, Ty::Text) if op == BinaryOp::Add => Some(Ty::Text),
             (left, right) => self.known().sign(&left, op, Some(&right)),
         }
+    }
+
+    /// A text with values in braces, from its start on. Each value is
+    /// read like one in `( )`.
+    fn format_value(&mut self) -> Option<Ty> {
+        let line = self.tokens[self.at].pos.line;
+        self.mark(Role::Text);
+        // A text ends on its line. One that is typed now may not have its
+        // end yet, the code on the next lines is no part of it.
+        while self.at < self.end && self.tokens[self.at].pos.line == line {
+            let condition = replace(&mut self.condition, false);
+            let spaced = replace(&mut self.spaced, false);
+            let before = self.at;
+            self.expr();
+            self.condition = condition;
+            self.spaced = spaced;
+            match self.kind(self.at) {
+                Some(TokenKind::TextMiddle(_)) => self.mark(Role::Text),
+                Some(TokenKind::TextEnd(_)) => {
+                    self.mark(Role::Text);
+                    break;
+                }
+                // A value that is typed now and not done yet.
+                _ if self.at == before => break,
+                _ => self.at += 1,
+            }
+        }
+        Some(Ty::Text)
     }
 
     /// A value with the fields and the method calls behind it, like
@@ -366,8 +396,9 @@ impl<'a> Body<'a> {
             }
             TokenKind::Text(_) => {
                 self.mark(Role::Text);
-                None
+                Some(Ty::Text)
             }
+            TokenKind::TextStart(_) => self.format_value(),
             TokenKind::True | TokenKind::False => {
                 self.mark(Role::Keyword);
                 Some(Ty::Bool)
@@ -548,6 +579,9 @@ impl<'a> Body<'a> {
                 known.gives(method, receiver.as_ref(), &args)
             }
             None => {
+                if let Some(op) = FileOp::named(name) {
+                    return Some(file_gives(op));
+                }
                 let (_, function) = known.free(name)?;
                 known.gives(function, None, &args)
             }

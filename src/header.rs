@@ -166,6 +166,7 @@ impl Writer<'_> {
         let index = match ty {
             Type::Struct(index) => index,
             Type::Bool => return ast::BOOL.to_string(),
+            Type::Text => return ast::TEXT.to_string(),
             Type::Array(at) => return format!("[{}]", self.written(self.checked.arrays[at])),
             Type::Dict(at) => {
                 let (key, value) = self.checked.dicts[at];
@@ -179,6 +180,8 @@ impl Writer<'_> {
             Some(of) if item.name == ast::OPTION && item.unit == Unit::Std => {
                 return format!("{}?", self.written(of));
             }
+            // A bare `Result` is the one whose `Ok` holds no value.
+            Some(Type::Unit) => item.name.clone(),
             Some(of) => format!("{}<{}>", item.name, self.written(of)),
             None => item.name.clone(),
         };

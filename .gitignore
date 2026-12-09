@@ -1,6 +1,5 @@
 /target
-# What `math` builds in the example: its programs in the `target` folders,
-# and the library file of its library.
-/examples/target
-/examples/geo/target
-/examples/geo/geo.mathlib
+# What `math` builds in the examples: their programs in the `target`
+# folders, and the library file of their library.
+/examples/**/target
+/examples/libraries/geo/geo.mathlib

@@ -580,6 +580,8 @@ impl<'a> Scope<'a> {
         match pattern {
             Pattern::Real => Some(Type::Real),
             Pattern::Bool => Some(Type::Bool),
+            Pattern::Text => Some(Type::Text),
+            Pattern::Unit => Some(Type::Unit),
             Pattern::Struct(index) => Some(Type::Struct(*index)),
             Pattern::Any => of,
             Pattern::Of(template, inner) => {

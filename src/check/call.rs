@@ -10,6 +10,7 @@ use super::{
     expr::{real, unknown},
     names::Seen,
     template::{Callee, Want},
+    texts::file_op,
 };
 use crate::{
     ast::{self, BOOL, BinaryOp},
@@ -59,6 +60,9 @@ impl<'a> Scope<'a> {
                 let receiver = self.local(0);
                 return self.invoke(method, Some(receiver), args, pos);
             }
+        }
+        if let Some(op) = file_op(name) {
+            return self.file_call(op, name, args, pos);
         }
         match self.tables.function(self.unit, name) {
             Seen::One(function) => self.invoke(function, None, args, pos),
@@ -125,6 +129,7 @@ impl<'a> Scope<'a> {
             Type::Struct(owner) => owner,
             Type::Real => return Err(Error::at(pos, "a number has no methods")),
             Type::Bool => return Err(Error::at(pos, format!("a `{BOOL}` has no methods"))),
+            Type::Text => return self.text_method(value, name, args, pos),
             Type::Array(_) | Type::Dict(_) => return self.list_method(value, name, args, pos),
             Type::Unit => {
                 return Err(Error::at(
@@ -166,6 +171,9 @@ impl<'a> Scope<'a> {
                 left: Box::new(left),
                 right: Box::new(right),
             }));
+        }
+        if op == BinaryOp::Add && left.ty == Type::Text && right.ty == Type::Text {
+            return Ok(self.join_texts(left, right));
         }
         if op == BinaryOp::Add
             && matches!(left.ty, Type::Array(_))
@@ -223,6 +231,7 @@ impl<'a> Scope<'a> {
         match found.ty {
             Type::Real
             | Type::Bool
+            | Type::Text
             | Type::Struct(_)
             | Type::Array(_)
             | Type::Dict(_)

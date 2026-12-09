@@ -1,0 +1,12 @@
+main {
+    ages: [R: R] = [1: 10 2: 20]
+    ages[3] = 30
+    ages[1] = 11
+    print(ages[1] + ages[3])
+    print(ages.count)
+    print(ages.contains(2))
+    ages.remove(2)
+    print(ages.contains(2))
+    print(ages.keys.count)
+    print(ages)
+}

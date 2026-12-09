@@ -14,8 +14,10 @@ use crate::cache::store;
 /// The name of the folder, next to the project file, or next to a file
 /// that stands alone.
 pub const TARGET: &str = "target";
-/// The folder of the machine code of the functions, inside `target`.
-const FUNCTIONS: &str = "functions";
+/// The folder of the machine code of the functions, inside `target`. A
+/// program there has the name of its file or its project, and no project
+/// name starts with a dot, so `functions.math` builds too.
+const FUNCTIONS: &str = ".functions";
 
 /// A program in a `target` folder.
 pub struct Program {

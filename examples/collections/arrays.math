@@ -1,0 +1,22 @@
+main {
+    primes: [R] = [2 3 5]
+    primes.append(7)
+    print(primes)
+    print(primes[0])
+    print(primes.count)
+    all = primes + [11 13]
+    print(all)
+    copy = all
+    copy[0] = 100
+    print(all[0])
+    total = 0
+    for prime in all {
+        total += prime
+    }
+    print(total)
+    grid: [[R]] = [[1 0] [0 1]]
+    grid[0][1] = 2
+    print(grid)
+    empty: [R] = []
+    print(empty.is_empty)
+}

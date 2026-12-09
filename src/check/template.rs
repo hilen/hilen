@@ -5,7 +5,7 @@
 
 use super::{Signature, Tables, names::Seen};
 use crate::{
-    ast::{self, ANY, BOOL, BinaryOp, List, OPTION, REAL, TypeName},
+    ast::{self, ANY, BOOL, BinaryOp, List, OPTION, REAL, RESULT, TEXT, TypeName},
     error::{Error, Pos, Unit},
     typed::{Case, Field, Struct, Type},
 };
@@ -20,6 +20,9 @@ const DEEPEST: usize = 8;
 pub(super) enum Pattern {
     Real,
     Bool,
+    Text,
+    /// No value, the `T` of a bare `Result`.
+    Unit,
     /// `T`.
     Any,
     /// A struct that is no template, by its place in the list of structs.
@@ -40,7 +43,7 @@ impl Pattern {
             Self::Any => true,
             Self::Of(_, inner) | Self::Array(inner) => inner.any(),
             Self::Dict(key, value) => key.any() || value.any(),
-            Self::Real | Self::Bool | Self::Struct(_) => false,
+            Self::Real | Self::Bool | Self::Text | Self::Unit | Self::Struct(_) => false,
         }
     }
 }
@@ -128,6 +131,13 @@ pub(super) enum Callee {
     Template(usize),
 }
 
+/// A bare name of the template means the copy whose `T` is no value: the
+/// `Result` of the standard library, which a call with nothing to give
+/// gives. Any other bare template name means the one of `T`.
+pub(super) fn holds_nothing(source: &ast::Struct) -> bool {
+    source.name == RESULT && source.pos.origin.unit() == Unit::Std
+}
+
 /// The type that stands innermost in a written type: the `R` of
 /// `Pair<Pair<R>>`.
 fn innermost(ty: &TypeName) -> &TypeName {
@@ -176,6 +186,9 @@ impl<'a> Tables<'a> {
         if ty.library.is_none() && ty.name == BOOL {
             return plain(Pattern::Bool);
         }
+        if ty.library.is_none() && ty.name == TEXT {
+            return plain(Pattern::Text);
+        }
         if ty.library.is_none() && ty.name == ANY {
             return plain(Pattern::Any);
         }
@@ -184,6 +197,7 @@ impl<'a> Tables<'a> {
             Some(Named::Template(template)) => {
                 let inner = match &ty.of {
                     Some(of) => self.pattern(of)?,
+                    None if holds_nothing(self.struct_templates[template].source) => Pattern::Unit,
                     None => Pattern::Any,
                 };
                 Ok(Pattern::Of(template, Box::new(inner)))
@@ -239,6 +253,8 @@ impl<'a> Tables<'a> {
         Ok(match pattern {
             Pattern::Real => Type::Real,
             Pattern::Bool => Type::Bool,
+            Pattern::Text => Type::Text,
+            Pattern::Unit => Type::Unit,
             Pattern::Struct(index) => Type::Struct(*index),
             // A pattern with a `T` is made only for a copy, which has one.
             Pattern::Any => of.unwrap_or(Type::Unknown),
@@ -294,7 +310,12 @@ impl<'a> Tables<'a> {
         for (case, patterns) in source.cases.iter().zip(&case_patterns) {
             let mut data = Vec::with_capacity(patterns.len());
             for pattern in patterns {
-                data.push(self.make(pattern, Some(of), pos)?);
+                // A case of the copy whose `T` is no value holds nothing
+                // there, like the `Ok` of a bare `Result`.
+                let ty = self.make(pattern, Some(of), pos)?;
+                if ty != Type::Unit {
+                    data.push(ty);
+                }
             }
             cases.push(Case {
                 name: case.name.clone(),
@@ -302,7 +323,7 @@ impl<'a> Tables<'a> {
             });
         }
         // With no `T` known the copy stands for every one of them.
-        let label = if of == Type::Unknown {
+        let label = if matches!(of, Type::Unknown | Type::Unit) {
             source.name.clone()
         } else if self.is_option(template) {
             format!("{}?", self.type_name(of))
@@ -335,7 +356,7 @@ impl<'a> Tables<'a> {
                 let (key, value) = self.entry(at);
                 self.depth(key).max(self.depth(value))
             }
-            Type::Real | Type::Bool | Type::Unit | Type::Unknown => 0,
+            Type::Real | Type::Bool | Type::Text | Type::Unit | Type::Unknown => 0,
         }
     }
 
@@ -360,7 +381,7 @@ impl<'a> Tables<'a> {
                 let (key, value) = self.entry(at);
                 self.settled(key) && self.settled(value)
             }
-            Type::Real | Type::Bool | Type::Unit => true,
+            Type::Real | Type::Bool | Type::Text | Type::Unit => true,
         }
     }
 
@@ -380,7 +401,12 @@ impl<'a> Tables<'a> {
         match pattern {
             Pattern::Real => ty == Type::Real,
             Pattern::Bool => ty == Type::Bool,
+            Pattern::Text => ty == Type::Text,
+            Pattern::Unit => ty == Type::Unit,
             Pattern::Struct(index) => ty == Type::Struct(*index),
+            // `T` is a value, so a bare `Result` is no `Result<T>`: its
+            // `Ok` holds nothing a `Ok(x)` could name.
+            Pattern::Any if ty == Type::Unit => false,
             Pattern::Any => match *of {
                 Some(known) => known == ty,
                 None => {
@@ -424,12 +450,16 @@ impl<'a> Tables<'a> {
         match pattern {
             Pattern::Real => REAL.to_string(),
             Pattern::Bool => BOOL.to_string(),
+            Pattern::Text => TEXT.to_string(),
+            Pattern::Unit => "no value".to_string(),
             Pattern::Any => of.map_or_else(|| ANY.to_string(), |of| self.type_name(of)),
             Pattern::Struct(index) => self.labels[*index].clone(),
             Pattern::Of(template, inner) => {
-                let name = &self.struct_templates[*template].source.name;
+                let source = self.struct_templates[*template].source;
+                let name = &source.name;
                 match (&**inner, of) {
-                    (Pattern::Any, None) => name.clone(),
+                    (Pattern::Unit, _) => name.clone(),
+                    (Pattern::Any, None) if !holds_nothing(source) => name.clone(),
                     _ if self.is_option(*template) => format!("{}?", self.shown(inner, of)),
                     _ => format!("{name}<{}>", self.shown(inner, of)),
                 }
@@ -553,7 +583,8 @@ impl<'a> Tables<'a> {
                     self.symbol_name(value)
                 );
             }
-            Type::Real | Type::Bool | Type::Unit | Type::Unknown => return self.type_name(ty),
+            Type::Unit => return "Unit".to_string(),
+            Type::Real | Type::Bool | Type::Text | Type::Unknown => return self.type_name(ty),
         };
         let name = &self.structs[index].name;
         let bare = match self.copied[index] {

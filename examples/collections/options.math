@@ -1,0 +1,13 @@
+half_root R -> R? = if a >= 0 { Some(sqrt(a) / 2) } else { None }
+
+main {
+    print(half_root(16))
+    print(half_root(-1))
+    print(half_root(-1).value_or(0))
+    found: R? = half_root(9)
+    found {
+        Some(root) print(root)
+        None print(0)
+    }
+    print([1: 5].get(1))
+}

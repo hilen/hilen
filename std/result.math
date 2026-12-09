@@ -1,0 +1,7 @@
+// The value of a call that can fail: `Ok` with what it gives, or `Err`
+// with the reason it failed. A bare `Result` is the one whose `Ok` holds
+// no value.
+Result {
+    Ok(T)
+    Err(Text)
+}

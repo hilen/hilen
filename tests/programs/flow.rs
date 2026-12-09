@@ -277,7 +277,7 @@ fn a_wrong_bool_is_refused() {
     );
     assert_eq!(
         main("    p = Point { x: 1 y: 2 }\n    print(p == p)\n"),
-        "main.math:5:11: `==` compares 2 numbers or 2 `Bool` values, but this is a `Point`"
+        "main.math:5:11: `==` compares 2 numbers, 2 `Bool` values or 2 texts, but this is a `Point`"
     );
     assert_eq!(
         main("    print(not 1)\n"),

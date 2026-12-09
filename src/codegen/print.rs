@@ -1,5 +1,7 @@
 //! `print`: a value as text, in the form the source has for it, like
-//! `Point { x: 3 y: 4 }` or `Rect(3 4)`.
+//! `Point { x: 3 y: 4 }` or `Rect(3 4)`. A text alone is written as it
+//! is, and a text inside another value in quotes. A text with values in
+//! braces is made the same way, into the text in place of the screen.
 
 use std::iter::once;
 
@@ -9,7 +11,7 @@ use cranelift_module::{DataDescription, DataId, Module};
 use super::{Frame, Generator};
 use crate::{
     error::Error,
-    typed::{Type, size},
+    typed::{Piece, Type, size},
 };
 
 impl Generator<'_> {
@@ -24,10 +26,56 @@ impl Generator<'_> {
             self.call(self.print_real, values, frame);
             return Ok(());
         }
+        self.write_alone(ty, values, frame)?;
+        self.text("\n", frame)
+    }
+
+    /// Writes a value that stands alone: a text as it is, any other value
+    /// the way `print` writes it.
+    fn write_alone(&mut self, ty: Type, values: &[Value], frame: &mut Frame) -> Result<(), Error> {
+        if ty == Type::Text {
+            let Some(&real) = values.first() else {
+                return Ok(());
+            };
+            let pointer = self.pointer(real, frame);
+            self.call(self.text.write, &[pointer], frame);
+            return Ok(());
+        }
         let mut text = String::new();
         self.write(ty, &mut values.iter().copied(), &mut text, frame)?;
-        text.push('\n');
         self.text(&text, frame)
+    }
+
+    /// A text with values in braces. Each value is computed first, and
+    /// then the pieces are written into the new text.
+    pub(super) fn format(
+        &mut self,
+        pieces: &[Piece],
+        frame: &mut Frame,
+    ) -> Result<Vec<Value>, Error> {
+        let mut computed = Vec::with_capacity(pieces.len());
+        for piece in pieces {
+            if let Piece::Value(expr) = piece {
+                computed.push((expr.ty, self.operand(expr, frame)?));
+            }
+        }
+        self.call(self.text.begin, &[], frame);
+        let mut values = computed.iter();
+        for piece in pieces {
+            match piece {
+                Piece::Letters(letters) => self.text(letters, frame)?,
+                Piece::Value(_) => {
+                    if let Some((ty, (reals, _))) = values.next() {
+                        self.write_alone(*ty, reals, frame)?;
+                    }
+                }
+            }
+        }
+        let made = self.call(self.text.end, &[], frame)[0];
+        for (ty, (reals, owned)) in computed {
+            self.done_with(ty, &reals, owned, frame);
+        }
+        Ok(vec![self.real_of(made, frame)])
     }
 
     /// Prints a text and ends the line.
@@ -59,6 +107,14 @@ impl Generator<'_> {
                 text.clear();
                 if let Some(real) = reals.next() {
                     self.write_bool(real, frame)?;
+                }
+            }
+            Type::Text => {
+                self.text(text, frame)?;
+                text.clear();
+                if let Some(real) = reals.next() {
+                    let pointer = self.pointer(real, frame);
+                    self.call(self.text.quoted, &[pointer], frame);
                 }
             }
             Type::Array(_) | Type::Dict(_) => {
@@ -256,15 +312,20 @@ impl Generator<'_> {
         Ok(id)
     }
 
+    /// The address of the piece of data that holds a text.
+    pub(super) fn data_address(&mut self, text: &str, frame: &mut Frame) -> Result<Value, Error> {
+        let id = self.text_id(text)?;
+        let global = self.module.declare_data_in_func(id, frame.builder.func);
+        let pointer = self.module.target_config().pointer_type();
+        Ok(frame.builder.ins().symbol_value(pointer, global))
+    }
+
     /// Writes a piece of text.
     fn text(&mut self, text: &str, frame: &mut Frame) -> Result<(), Error> {
         if text.is_empty() {
             return Ok(());
         }
-        let id = self.text_id(text)?;
-        let global = self.module.declare_data_in_func(id, frame.builder.func);
-        let pointer = self.module.target_config().pointer_type();
-        let address = frame.builder.ins().symbol_value(pointer, global);
+        let address = self.data_address(text, frame)?;
         self.call(self.write_text, &[address], frame);
         Ok(())
     }

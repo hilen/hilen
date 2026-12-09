@@ -1,0 +1,34 @@
+Shape {
+    Circle(R)
+    Rect(R R)
+}
+
+Shape {
+    area = self {
+        Circle(r) PI * r^2
+        Rect(w h) w * h
+    }
+}
+
+kind Shape = a {
+    Circle(_) 1
+    _ 2
+}
+
+main {
+    shape = Shape.Rect(3 4)
+    print(shape.area)
+    print(kind(shape))
+    shape {
+        Circle(r) print(r)
+        Rect(_ h) print(h)
+    }
+    round = Shape.Circle(1) {
+        Circle(r) {
+            print(r)
+            r * 2
+        }
+        _ 0
+    }
+    print(round)
+}

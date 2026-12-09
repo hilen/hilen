@@ -1,0 +1,21 @@
+Point {
+    x: R
+    y: R
+}
+
+Point {
+    + Point = Point { x: x + a.x y: y + a.y }
+
+    - = Point { x: -x y: -y }
+}
+
+R {
+    * Point = Point { x: self * a.x y: self * a.y }
+}
+
+main {
+    p = Point { x: 1 y: 2 }
+    print(p + p)
+    print(-p)
+    print(2 * p + -p)
+}

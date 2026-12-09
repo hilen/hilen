@@ -9,7 +9,7 @@ use cranelift::codegen::{
     ir,
 };
 
-use crate::typed::{Block, Expr, ExprKind, Inside, Place, Program, Statement};
+use crate::typed::{Block, Expr, ExprKind, Inside, Piece, Place, Program, Statement};
 
 /// The most instructions a function can have and still be taken into its
 /// callers. A bigger one stays a call. Every sign and small method of the
@@ -130,7 +130,14 @@ fn block_calls(block: &Block, called: &mut Vec<usize>) {
 /// The functions an expression calls, by their place in the program.
 fn calls(expr: &Expr, called: &mut Vec<usize>) {
     match &expr.kind {
-        ExprKind::Number(_) | ExprKind::Local(_) | ExprKind::PrintText(_) => {}
+        ExprKind::Number(_) | ExprKind::Local(_) | ExprKind::PrintText(_) | ExprKind::Text(_) => {}
+        ExprKind::Format(pieces) => {
+            for piece in pieces {
+                if let Piece::Value(value) = piece {
+                    calls(value, called);
+                }
+            }
+        }
         ExprKind::Part { base: inner, .. }
         | ExprKind::Negate(inner)
         | ExprKind::Print(inner)

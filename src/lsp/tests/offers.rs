@@ -3,6 +3,42 @@
 
 use super::*;
 
+/// The names every place of a body offers first: the built in functions,
+/// the words of the language and the built in types.
+const BUILT_IN: [&str; 26] = [
+    "print",
+    "read_file",
+    "write_file",
+    "append_file",
+    "file_exists",
+    "remove_file",
+    "read_folder",
+    "make_folder",
+    "remove_folder",
+    "folder_exists",
+    "rename",
+    "copy_file",
+    "if",
+    "else",
+    "while",
+    "for",
+    "break",
+    "continue",
+    "true",
+    "false",
+    "and",
+    "or",
+    "not",
+    "R",
+    "Bool",
+    "Text",
+];
+
+/// The built in names, then `rest`.
+fn after_built_in<'a>(rest: &[&'a str]) -> Vec<&'a str> {
+    BUILT_IN.iter().chain(rest).copied().collect()
+}
+
 #[test]
 fn a_source_that_does_not_parse_still_has_its_names() {
     let source = "area(width: R, height: R) {\n    wid\n}\n\nmain {\n    print(ar\n";
@@ -10,10 +46,7 @@ fn a_source_that_does_not_parse_still_has_its_names() {
     let in_area = alone(&index).offers(byte(source, "wid\n", 0) + 3, source);
     assert_eq!(
         labels(&in_area),
-        [
-            "print", "if", "else", "while", "for", "break", "continue", "true", "false", "and",
-            "or", "not", "R", "Bool", "area", "main", "width", "height"
-        ]
+        after_built_in(&["area", "main", "width", "height"])
     );
     let in_main = alone(&index).offers(source.len(), source);
     assert!(in_main.iter().all(|offer| offer.label != "width"));
@@ -33,11 +66,9 @@ fn a_method_offers_what_it_can_name_by_itself() {
     let inside = alone(&index).offers(byte(POINT, "x + y", 0), POINT);
     assert_eq!(
         labels(&inside),
-        [
-            "print", "if", "else", "while", "for", "break", "continue", "true", "false", "and",
-            "or", "not", "R", "Bool", "Point", "Line", "corner", "main", "self", "x", "y", "sum",
-            "grow", "with_x"
-        ]
+        after_built_in(&[
+            "Point", "Line", "corner", "main", "self", "x", "y", "sum", "grow", "with_x"
+        ])
     );
     // In `main` a `let` counts only below its own line.
     let before = alone(&index).offers(byte(POINT, "p", 0), POINT);
@@ -110,10 +141,9 @@ fn a_name_of_the_standard_library_is_known() {
     let anywhere = known.offers(byte(COMPLEX, "print", 0), COMPLEX);
     assert_eq!(
         labels(&anywhere),
-        [
-            "print", "if", "else", "while", "for", "break", "continue", "true", "false", "and",
-            "or", "not", "R", "Bool", "PI", "sin", "cos", "exp", "log", "atan2", "sqrt", "floor",
-            "C", "I", "Option", "main", "z", "w"
-        ]
+        after_built_in(&[
+            "PI", "sin", "cos", "exp", "log", "atan2", "sqrt", "floor", "C", "I", "Option",
+            "Result", "main", "z", "w"
+        ])
     );
 }

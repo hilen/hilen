@@ -1,8 +1,12 @@
-use std::{fs::write, process::Command};
+use std::{
+    fs::{read_dir, write},
+    path::Path,
+    process::Command,
+};
 
 use tempfile::tempdir;
 
-use super::{error, run, values};
+use super::{error, folder, run, run_in, values};
 
 /// A formula, and a number with more digits than a real holds.
 const FORMULA: &str = r"f R = a^2 + 3*a
@@ -16,16 +20,105 @@ main {
 /// What `FORMULA` prints.
 const FORMULA_PRINTS: &str = "14\n5.344535435783466e+69\n";
 
-/// The example of the repo has every feature of the language in 1 small
-/// project: a program of 3 source files and the library it uses.
+/// What each example prints, by its path in the folder `examples`. Each
+/// file is a program that shows 1 feature, and `libraries` is a project
+/// that uses the library `geo`.
+const EXAMPLES: [(&str, &str); 22] = [
+    (
+        "basics/constants.math",
+        "3.141592653589793\n6.283185307179586\n0.25\n",
+    ),
+    ("basics/functions.math", "8\n12\n120\n42\n1\n84\n"),
+    (
+        "basics/numbers.math",
+        "7\n9\n3.5\n1024\n-2\n1000\n0.30000000000000004\n4\n2\n0\n",
+    ),
+    ("basics/variables.math", "11\n21\n"),
+    (
+        "collections/arrays.math",
+        "[2 3 5 7]\n2\n4\n[2 3 5 7 11 13]\n2\n41\n[[1 2] [0 1]]\ntrue\n",
+    ),
+    (
+        "collections/dictionaries.math",
+        "41\n3\ntrue\nfalse\n2\n[1: 11 3: 30]\n",
+    ),
+    (
+        "collections/options.math",
+        "Some(2)\nNone\n0\n1.5\nSome(5)\n",
+    ),
+    ("enums/enums.math", "V4\nV6\nStep(1 2)\nTurn(90)\nStop\n"),
+    ("enums/match.math", "12\n2\n4\n1\n2\n"),
+    (
+        "flow/bools.math",
+        "true\nfalse\nfalse\ntrue\ntrue\nfalse\ntrue\n",
+    ),
+    ("flow/if.math", "-1\n0\n1\n40\n"),
+    ("flow/loops.math", "17\n97\n"),
+    (
+        "libraries/main.math",
+        "Point { x: 1 y: 2 }\n2.23606797749979\nPoint { x: 0 y: 0 }\nPoint { x: 1 y: 2 }\nRect(3 -4)\n-12\n-4\n",
+    ),
+    (
+        "text/braces.math",
+        "Vilnius has 7 letters\n[1 2] and Point { x: 1 y: 2 } and true\na { is a brace\n7\n",
+    ),
+    (
+        "text/files.math",
+        "made files_example\n[\"one\" \"two\"]\nOk([\"kept.txt\" \"notes.txt\"])\ntrue\nErr(\"cannot read files_example/missing.txt: no such file or directory\")\nOk\nfalse\n",
+    ),
+    (
+        "text/results.math",
+        "Ok(4)\nErr(\"-2 is below 0\")\n4\nsaved\ndisk full\nNote { text: \"a\" saved: Ok }\n",
+    ),
+    (
+        "text/texts.math",
+        "labas Vilnius!\ntrue\n7\n2\n[\"a b\" \"c\"]\n[\"3.5\" \"2\" \"x\"]\n5.5\n[\"one two\" \"three\"]\n[\"the\" \"cat\" \"sat\"]\ntrue\ntrue\n2\n",
+    ),
+    (
+        "types/complex.math",
+        "C { r: 3 i: 4 }\n5\nC { r: -7 i: 24 }\nC { r: -1 i: 0 }\nC { r: 3 i: -4 }\n",
+    ),
+    ("types/methods.math", "5\n5\nPoint { x: 0 y: 0 }\n"),
+    (
+        "types/signs.math",
+        "Point { x: 2 y: 4 }\nPoint { x: -1 y: -2 }\nPoint { x: 1 y: 2 }\n",
+    ),
+    (
+        "types/structs.math",
+        "Point { x: 3 y: 4 }\n3\nPoint { x: 3 y: 0 }\n1\nLine { from: Point { x: 3 y: 0 } to: Point { x: 1 y: 1 } }\n",
+    ),
+    (
+        "types/templates.math",
+        "9\n2.25\nPair { first: 2 second: 1 }\n3\nPair { first: true second: false }\n",
+    ),
+];
+
+/// The programs under `folder`, as paths from `root` on. A folder with a
+/// project file and no `main.math` holds a library, which is no program.
+fn programs(root: &Path, folder: &Path, found: &mut Vec<String>) {
+    let library = folder.join("math.toml").is_file() && !folder.join("main.math").is_file();
+    for entry in read_dir(folder).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_dir() {
+            programs(root, &path, found);
+        } else if !library && path.extension().is_some_and(|ending| ending == "math") {
+            let from_root = path.strip_prefix(root).unwrap();
+            found.push(from_root.to_string_lossy().into_owned());
+        }
+    }
+}
+
+/// Every example runs and prints what it shows.
 #[test]
-fn the_example_runs() {
-    let example = concat!(env!("CARGO_MANIFEST_DIR"), "/examples");
-    // What the compiler keeps goes into a folder of the test.
+fn every_example_runs() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples");
+    // What the compiler keeps goes into a folder of the test, and so do
+    // the files an example makes.
     let kept = tempdir().unwrap();
     let math = |words: &[&str]| {
         let output = Command::new(env!("CARGO_BIN_EXE_math"))
             .args(words)
+            .current_dir(kept.path())
             .env("XDG_CACHE_HOME", kept.path())
             .output()
             .unwrap();
@@ -36,18 +129,33 @@ fn the_example_runs() {
         );
         String::from_utf8(output.stdout).unwrap()
     };
-    let prints = "20\n2\n120\n-1\n6\n5\nPoint { x: 3 y: 0 }\nPoint { x: 0 y: 0 }\n5\nC { r: -7 i: 24 }\n9\nPair { first: 2 second: 1 }\n3\nPoint { x: 0.25 y: 0 }\nV4\n32\nV6\nV6\nV6\n6\n4\n6\n1\n4\nStep(Point { x: 3 y: 6 })\n3\n1\nSome(2)\n0\n1.5\nRect(3 -4)\n-12\n-4\n17\n97\ntrue\n[2 3 5 7 11 13 17 19]\n77\n[[1 2] [0 1]]\n96\n32\n";
-    assert_eq!(math(&["run", example]), prints);
-    // A source file of the project names the project too.
-    let file = concat!(env!("CARGO_MANIFEST_DIR"), "/examples/features.math");
-    assert_eq!(math(&["run", file]), prints);
+    // A new example needs what it prints in the list.
+    let mut found = Vec::new();
+    programs(&root, &root, &mut found);
+    found.sort();
+    let listed: Vec<&str> = EXAMPLES.iter().map(|(path, _)| *path).collect();
+    assert_eq!(found, listed);
+    for (path, prints) in EXAMPLES {
+        let file = root.join(path);
+        assert_eq!(math(&["run", file.to_str().unwrap()]), prints, "{path}");
+    }
     // The library of the example gives its header.
-    let library = concat!(env!("CARGO_MANIFEST_DIR"), "/examples/geo");
-    let header = math(&["header", library]);
+    let library = root.join("libraries").join("geo");
+    let header = math(&["header", library.to_str().unwrap()]);
     assert!(
         header.contains("\norigin -> Point = Point { x: 0 y: 0 }\n"),
         "{header}"
     );
+}
+
+/// A program in `target` has the name of its file, and the kept machine
+/// code of its functions is in a folder there. A file named like that
+/// folder builds and runs, also a second time, from the kept code.
+#[test]
+fn a_file_named_functions_runs() {
+    let dir = folder(&[("functions.math", "main {\n    print(1)\n}\n")]);
+    assert_eq!(run_in(&dir, "functions.math"), "1\n");
+    assert_eq!(run_in(&dir, "functions.math"), "1\n");
 }
 
 #[test]
@@ -289,15 +397,11 @@ fn print_writes_a_text() {
 "#;
     assert_eq!(run(source), "Ip V4\nsay \"hi\"\tand \\ go\nnext\n\n");
     assert_eq!(
-        error("main {\n    x = \"a\"\n}\n"),
-        "main.math:2:9: a text stands only as the value of `print`, like `print(\"V4\")`"
-    );
-    assert_eq!(
         error("main {\n    print(\"abc\n}\n"),
         "main.math:2:11: this text has no `\"` at its end, a text ends on its line"
     );
     assert_eq!(
         error("main {\n    print(\"a\\q\")\n}\n"),
-        "main.math:2:13: a text knows the escapes `\\\"`, `\\\\`, `\\n` and `\\t`"
+        "main.math:2:13: a text knows the escapes `\\\"`, `\\\\`, `\\{`, `\\n` and `\\t`"
     );
 }

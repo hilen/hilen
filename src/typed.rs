@@ -8,8 +8,8 @@
 //! as its biggest case needs. Each case starts at the same place, so the
 //! values of 1 case lie where the values of another lie in another value.
 //!
-//! An array and a dictionary are 1 real each: the bits of the address of
-//! their memory, which counts the values that use it.
+//! An array, a dictionary and a text are 1 real each: the bits of the
+//! address of their memory, which counts the values that use it.
 
 use std::ops::Range;
 
@@ -23,6 +23,8 @@ pub enum Type {
     Real,
     /// `true` or `false`, 1 real that is 1 or 0.
     Bool,
+    /// A text, which never changes.
+    Text,
     /// What a call gives that gives no value.
     Unit,
     /// A struct by its place in the list of structs.
@@ -212,8 +214,14 @@ pub enum ExprKind {
         changed: Option<Place>,
     },
     Print(Box<Expr>),
-    /// `print` of a text, which ends the line too.
+    /// `print` of a text in quotes with no value in braces, which ends
+    /// the line too.
     PrintText(String),
+    /// A text in quotes with no value in braces.
+    Text(String),
+    /// A text in quotes with values in braces, like `"total {sum}"`. Each
+    /// value is written the way `print` writes it.
+    Format(Vec<Piece>),
     /// Statements and the value they end with, as 1 value.
     Block(Block),
     /// Only 1 of the 2 blocks runs, and its value is the value of the
@@ -253,8 +261,8 @@ pub enum ExprKind {
         base: Box<Expr>,
         key: Box<Expr>,
     },
-    /// A built in method of an array or a dictionary. The array or the
-    /// dictionary is the first value.
+    /// A built in method of an array, a dictionary or a text, which is
+    /// the first value, or a file function.
     Builtin {
         op: Builtin,
         args: Vec<Expr>,
@@ -282,12 +290,175 @@ pub enum Builtin {
     Get,
     /// `remove(k)` of a dictionary, which changes it.
     Remove,
+    Text(TextOp),
+    File(FileOp),
+}
+
+/// A piece of a text with values in braces.
+#[derive(Clone)]
+pub enum Piece {
+    Letters(String),
+    Value(Expr),
+}
+
+/// A built in method of a text, or a sign between 2 texts.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum TextOp {
+    /// How many letters: `count`.
+    Count,
+    /// `is_empty`.
+    Empty,
+    /// The number the text is, as an `R?`: `number`.
+    Number,
+    Lines,
+    Words,
+    Trim,
+    /// `split(sep)`.
+    Split,
+    Contains,
+    StartsWith,
+    EndsWith,
+    /// `+` of 2 texts.
+    Join,
+}
+
+impl TextOp {
+    /// The methods a program calls with no `()`.
+    pub const MEMBERS: [Self; 6] = [
+        Self::Count,
+        Self::Empty,
+        Self::Number,
+        Self::Lines,
+        Self::Words,
+        Self::Trim,
+    ];
+    /// The methods that take 1 text in `()`.
+    pub const METHODS: [Self; 4] = [
+        Self::Split,
+        Self::Contains,
+        Self::StartsWith,
+        Self::EndsWith,
+    ];
+
+    /// The name a program calls it by.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Count => "count",
+            Self::Empty => "is_empty",
+            Self::Number => "number",
+            Self::Lines => "lines",
+            Self::Words => "words",
+            Self::Trim => "trim",
+            Self::Split => "split",
+            Self::Contains => "contains",
+            Self::StartsWith => "starts_with",
+            Self::EndsWith => "ends_with",
+            Self::Join => "+",
+        }
+    }
+}
+
+/// A file function of the standard library. Its values are texts: paths,
+/// and the text that goes into a file.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum FileOp {
+    Read,
+    Write,
+    Append,
+    Exists,
+    Remove,
+    ReadFolder,
+    MakeFolder,
+    RemoveFolder,
+    FolderExists,
+    Rename,
+    Copy,
+}
+
+/// What a file function gives.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Gives {
+    Bool,
+    /// A bare `Result`, whose `Ok` holds no value.
+    Done,
+    /// A `Result<Text>`.
+    Text,
+    /// A `Result<[Text]>`.
+    Texts,
+}
+
+impl FileOp {
+    pub const ALL: [Self; 11] = [
+        Self::Read,
+        Self::Write,
+        Self::Append,
+        Self::Exists,
+        Self::Remove,
+        Self::ReadFolder,
+        Self::MakeFolder,
+        Self::RemoveFolder,
+        Self::FolderExists,
+        Self::Rename,
+        Self::Copy,
+    ];
+
+    /// The function a name means, None for any other name.
+    pub fn named(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|op| op.name() == name)
+    }
+
+    /// The name a program calls it by.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Read => "read_file",
+            Self::Write => "write_file",
+            Self::Append => "append_file",
+            Self::Exists => "file_exists",
+            Self::Remove => "remove_file",
+            Self::ReadFolder => "read_folder",
+            Self::MakeFolder => "make_folder",
+            Self::RemoveFolder => "remove_folder",
+            Self::FolderExists => "folder_exists",
+            Self::Rename => "rename",
+            Self::Copy => "copy_file",
+        }
+    }
+
+    /// The names of the values it takes, each a `Text`.
+    pub fn params(self) -> &'static [&'static str] {
+        match self {
+            Self::Write | Self::Append => &["path", "text"],
+            Self::Rename | Self::Copy => &["from", "to"],
+            Self::Read
+            | Self::Exists
+            | Self::Remove
+            | Self::ReadFolder
+            | Self::MakeFolder
+            | Self::RemoveFolder
+            | Self::FolderExists => &["path"],
+        }
+    }
+
+    pub fn gives(self) -> Gives {
+        match self {
+            Self::Exists | Self::FolderExists => Gives::Bool,
+            Self::Read => Gives::Text,
+            Self::ReadFolder => Gives::Texts,
+            Self::Write
+            | Self::Append
+            | Self::Remove
+            | Self::MakeFolder
+            | Self::RemoveFolder
+            | Self::Rename
+            | Self::Copy => Gives::Done,
+        }
+    }
 }
 
 /// How many reals a value of a type holds.
 pub fn size(structs: &[Struct], ty: Type) -> usize {
     match ty {
-        Type::Real | Type::Bool | Type::Array(_) | Type::Dict(_) => 1,
+        Type::Real | Type::Bool | Type::Text | Type::Array(_) | Type::Dict(_) => 1,
         Type::Unit | Type::Unknown => 0,
         Type::Struct(index) => {
             let item = &structs[index];

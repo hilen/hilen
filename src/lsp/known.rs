@@ -10,8 +10,9 @@ use super::{
     shelf::{Book, Part},
 };
 use crate::{
-    ast::{BOOL, BinaryOp, REAL},
+    ast::{BOOL, BinaryOp, REAL, RESULT, TEXT},
     check::PRINT,
+    typed::{FileOp, Gives},
 };
 
 /// How deep a struct is looked into for a `T`. A struct of code that is
@@ -241,7 +242,7 @@ impl<'a> Known<'a> {
     fn names_any(self, ty: &Ty, depth: usize) -> bool {
         match ty {
             Ty::Any => true,
-            Ty::Real | Ty::Bool => false,
+            Ty::Real | Ty::Bool | Ty::Text => false,
             Ty::Of(_, of) | Ty::Array(of) => self.names_any(of, depth),
             Ty::Dict(key, value) => self.names_any(key, depth) || self.names_any(value, depth),
             Ty::Struct(name) => self.template_within(name, depth),
@@ -260,7 +261,7 @@ impl<'a> Known<'a> {
                     true
                 }
             },
-            (Ty::Real, Ty::Real) | (Ty::Bool, Ty::Bool) => true,
+            (Ty::Real, Ty::Real) | (Ty::Bool, Ty::Bool) | (Ty::Text, Ty::Text) => true,
             // A template struct with no `< >` is the one of `T`.
             (Ty::Struct(name), Ty::Of(other, arg)) => {
                 name == other && self.template(name) && self.fits(&Ty::Any, arg, of)
@@ -289,6 +290,7 @@ impl<'a> Known<'a> {
         match ty {
             Ty::Real => Some(Ty::Real),
             Ty::Bool => Some(Ty::Bool),
+            Ty::Text => Some(Ty::Text),
             Ty::Any => of.cloned(),
             Ty::Of(name, inner) => Some(match self.filled(inner, of) {
                 Some(inner) => Ty::Of(name.clone(), Box::new(inner)),
@@ -312,7 +314,13 @@ impl<'a> Known<'a> {
         let of = match receiver {
             Ty::Of(_, of) => Some(&**of),
             Ty::Struct(name) if self.template(name) => Some(&Ty::Any),
-            Ty::Struct(_) | Ty::Real | Ty::Bool | Ty::Any | Ty::Array(_) | Ty::Dict(..) => None,
+            Ty::Struct(_)
+            | Ty::Real
+            | Ty::Bool
+            | Ty::Text
+            | Ty::Any
+            | Ty::Array(_)
+            | Ty::Dict(..) => None,
         };
         self.filled(field, of)
     }
@@ -419,7 +427,7 @@ impl<'a> Known<'a> {
             // A type that is built in has no place in a source, and a
             // name is never a type with a `< >`.
             Symbol::Type(
-                Ty::Real | Ty::Bool | Ty::Any | Ty::Of(..) | Ty::Array(_) | Ty::Dict(..),
+                Ty::Real | Ty::Bool | Ty::Text | Ty::Any | Ty::Of(..) | Ty::Array(_) | Ty::Dict(..),
             ) => {
                 return None;
             }
@@ -470,9 +478,12 @@ impl<'a> Known<'a> {
             |home: Home, bytes: &Range<usize>| self.text(home, source)[bytes.clone()].to_string();
         match symbol {
             Symbol::Function(name) if name == PRINT => Some(PRINT_HEADER.to_string()),
-            Symbol::Function(name) => self
-                .free(name)
-                .map(|(home, function)| self.head(home, function, source)),
+            Symbol::Function(name) => match FileOp::named(name) {
+                Some(op) => Some(file_header(op)),
+                None => self
+                    .free(name)
+                    .map(|(home, function)| self.head(home, function, source)),
+            },
             Symbol::Method { owner, name } => self
                 .method(owner, name)
                 .map(|(home, function)| self.head(home, function, source)),
@@ -522,9 +533,10 @@ impl<'a> Known<'a> {
         if let Some(dot) = dot_before(source, byte) {
             let known = self.index.dots.iter().find(|(at, _)| *at == dot);
             return match known {
-                // Behind an array or a dictionary stand its built in methods.
-                Some((_, Dot::Value(Some(ty @ (Ty::Array(_) | Ty::Dict(..)))))) => ty
-                    .list_members()
+                // Behind an array, a dictionary or a text stand its built in
+                // methods.
+                Some((_, Dot::Value(Some(ty @ (Ty::Array(_) | Ty::Dict(..) | Ty::Text))))) => ty
+                    .members()
                     .into_iter()
                     .map(|(name, gives)| {
                         let detail = gives.map(|ty| ty.written()).unwrap_or_default();
@@ -552,9 +564,12 @@ impl<'a> Known<'a> {
             };
         }
         let mut offers = vec![offer(PRINT, PRINT_HEADER, OfferKind::Function)];
+        offers
+            .extend(FileOp::ALL.map(|op| offer(op.name(), &file_header(op), OfferKind::Function)));
         offers.extend(WORDS.map(|word| offer(word, "", OfferKind::Keyword)));
         offers.push(offer(REAL, "", OfferKind::Type));
         offers.push(offer(BOOL, "", OfferKind::Type));
+        offers.push(offer(TEXT, "", OfferKind::Type));
         self.list(self.listed(), source, &mut offers);
         // The function a byte is in is the last one that starts before it.
         let around = self
@@ -677,4 +692,31 @@ pub fn offer(label: &str, detail: &str, kind: OfferKind) -> Offer {
         detail: detail.to_string(),
         kind,
     }
+}
+
+/// What a file function gives, as the tokens write a type.
+pub fn file_gives(op: FileOp) -> Ty {
+    let result = |of: Ty| Ty::Of(RESULT.to_string(), Box::new(of));
+    match op.gives() {
+        Gives::Bool => Ty::Bool,
+        Gives::Done => Ty::Struct(RESULT.to_string()),
+        Gives::Text => result(Ty::Text),
+        Gives::Texts => result(Ty::Array(Box::new(Ty::Text))),
+    }
+}
+
+/// The head of a file function as a line of code, like
+/// `read_file(path: Text) -> Result<Text>`.
+fn file_header(op: FileOp) -> String {
+    let params: Vec<String> = op
+        .params()
+        .iter()
+        .map(|name| format!("{name}: {TEXT}"))
+        .collect();
+    format!(
+        "{}({}) -> {}",
+        op.name(),
+        params.join(", "),
+        file_gives(op).written()
+    )
 }

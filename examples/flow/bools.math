@@ -1,0 +1,12 @@
+in_unit R = 0 <= a < 1
+
+main {
+    ready: Bool = true
+    print(ready)
+    print(not ready)
+    print(ready and 1 > 2)
+    print(ready or 1 > 2)
+    print(in_unit(0.5))
+    print(in_unit(2))
+    print(3 == 3 and 3 != 4)
+}

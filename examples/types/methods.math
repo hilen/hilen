@@ -1,0 +1,26 @@
+Point {
+    x: R
+    y: R
+}
+
+Point {
+    length = sqrt(x^2 + y^2)
+
+    move_by(dx: R, dy: R) {
+        x += dx
+        y += dy
+        length
+    }
+
+    reset {
+        move_by(-x, -y);
+    }
+}
+
+main {
+    p = Point { x: 0 y: 0 }
+    print(p.move_by(3, 4))
+    print(p.length)
+    p.reset()
+    print(p)
+}

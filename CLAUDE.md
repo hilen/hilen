@@ -2,12 +2,14 @@
 
 Rules for an agent that works in this repo.
 
-- The folder `examples` is the only example. It is 1 small project that shows
-  the features of the language: a program in `features.math`, `numbers.math`
-  and `enums.math`, and the library `geo` it uses, in `examples/geo`. Every
-  new feature of the language or of the standard library is added to it, and
-  no other example is made.
-- A part of it that does by hand what a new feature does is changed to use the
+- The folder `examples` holds the examples, 1 file for each feature of the
+  language, in a folder for its topic, like `flow/loops.math`. Each file is a
+  program of its own with a `main`, so Cmd R in it runs only that feature. Only
+  `libraries` is a project, with `main.math` and the library `geo` it uses,
+  since only a project can use a library. A new feature of the language or of
+  the standard library gets a new file in the folder of its topic, and the
+  test `every_example_runs` gets what the file prints.
+- An example that does by hand what a new feature does is changed to use the
   feature. A method `minus` becomes the sign `-`, for example.
 - Every change of the compiler, of the language server or of the standard library
   is deployed at once, with no question: after the tests of the change pass, run

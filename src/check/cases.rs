@@ -293,7 +293,7 @@ impl<'a> Scope<'a> {
                     ),
                 ));
             }
-            Type::Array(_) | Type::Dict(_) => {
+            Type::Text | Type::Array(_) | Type::Dict(_) => {
                 return Err(Error::at(
                     open,
                     format!(

@@ -1,0 +1,266 @@
+//! Texts. A text is 1 real that holds the bits of the address of a text of
+//! the C runtime, which counts the values that use it. A text never
+//! changes, so 2 values share one with no copy. And the file functions,
+//! which take texts.
+
+use cranelift::prelude::{FloatCC, InstBuilder, Value};
+use cranelift_module::FuncId;
+use cranelift_object::ObjectModule;
+
+use super::{
+    Frame, Generator,
+    heap::{Kind, Named, import},
+    refused,
+};
+use crate::{
+    error::Error,
+    typed::{Expr, FileOp, Gives, TextOp, Type, size},
+};
+
+/// The functions of the C runtime for texts and files.
+pub(super) struct TextCalls {
+    pub(super) retain: FuncId,
+    pub(super) release: FuncId,
+    new: FuncId,
+    pub(super) begin: FuncId,
+    pub(super) end: FuncId,
+    /// Writes a text as it is.
+    pub(super) write: FuncId,
+    /// Writes a text in quotes, the way the source writes it.
+    pub(super) quoted: FuncId,
+    /// 1 when 2 texts have the same letters, else 0.
+    pub(super) same: FuncId,
+    count: FuncId,
+    empty: FuncId,
+    join: FuncId,
+    number: FuncId,
+    lines: FuncId,
+    words: FuncId,
+    split: FuncId,
+    trim: FuncId,
+    contains: FuncId,
+    starts_with: FuncId,
+    ends_with: FuncId,
+    pub(super) mix_real: FuncId,
+    pub(super) mix_text: FuncId,
+    pub(super) same_real: FuncId,
+    pub(super) same_text: FuncId,
+    /// The file functions in the order of `FileOp::ALL`.
+    files: Vec<FuncId>,
+}
+
+impl TextCalls {
+    /// Declares the runtime functions for texts and files in the module,
+    /// and notes them in `named`.
+    pub(super) fn declare(module: &mut ObjectModule, named: &mut Named) -> Result<Self, Error> {
+        use Kind::{Address as A, Real as R, Whole as W};
+        let mut add = |symbol, params: &[Kind], results: &[Kind]| {
+            import(module, named, symbol, params, results)
+        };
+        let mut calls = Self {
+            retain: add("math_rt_text_retain", &[A], &[])?,
+            release: add("math_rt_text_release", &[A], &[])?,
+            new: add("math_rt_text_new", &[A, A], &[A])?,
+            begin: add("math_rt_begin", &[], &[])?,
+            end: add("math_rt_end", &[], &[A])?,
+            write: add("math_rt_write_string", &[A], &[])?,
+            quoted: add("math_rt_write_quoted", &[A], &[])?,
+            same: add("math_rt_text_same", &[A, A], &[R])?,
+            count: add("math_rt_text_count", &[A], &[R])?,
+            empty: add("math_rt_text_empty", &[A], &[R])?,
+            join: add("math_rt_text_join", &[A, A], &[A])?,
+            number: add("math_rt_text_number", &[A, A], &[])?,
+            lines: add("math_rt_text_lines", &[A], &[A])?,
+            words: add("math_rt_text_words", &[A], &[A])?,
+            split: add("math_rt_text_split", &[A, A], &[A])?,
+            trim: add("math_rt_text_trim", &[A], &[A])?,
+            contains: add("math_rt_text_contains", &[A, A], &[R])?,
+            starts_with: add("math_rt_text_starts_with", &[A, A], &[R])?,
+            ends_with: add("math_rt_text_ends_with", &[A, A], &[R])?,
+            mix_real: add("math_rt_mix_real", &[W, R], &[W])?,
+            mix_text: add("math_rt_mix_text", &[W, A], &[W])?,
+            same_real: add("math_rt_same_real", &[R, R], &[W])?,
+            same_text: add("math_rt_same_text", &[A, A], &[W])?,
+            files: Vec::with_capacity(FileOp::ALL.len()),
+        };
+        for op in FileOp::ALL {
+            // Each value is a text, and a call that can fail writes its
+            // `Result` at 1 address more.
+            let mut params = vec![A; op.params().len()];
+            let results: &[Kind] = if op.gives() == Gives::Bool {
+                &[R]
+            } else {
+                params.push(A);
+                &[]
+            };
+            calls.files.push(add(file_symbol(op), &params, results)?);
+        }
+        Ok(calls)
+    }
+}
+
+/// The reals of a value a call takes, and whether it is a copy of its own.
+type Operand = (Vec<Value>, bool);
+
+/// The symbol of the runtime function of a file function.
+fn file_symbol(op: FileOp) -> &'static str {
+    match op {
+        FileOp::Read => "math_rt_read_file",
+        FileOp::Write => "math_rt_write_file",
+        FileOp::Append => "math_rt_append_file",
+        FileOp::Exists => "math_rt_file_exists",
+        FileOp::Remove => "math_rt_remove_file",
+        FileOp::ReadFolder => "math_rt_read_folder",
+        FileOp::MakeFolder => "math_rt_make_folder",
+        FileOp::RemoveFolder => "math_rt_remove_folder",
+        FileOp::FolderExists => "math_rt_folder_exists",
+        FileOp::Rename => "math_rt_rename",
+        FileOp::Copy => "math_rt_copy_file",
+    }
+}
+
+impl Generator<'_> {
+    /// A text in quotes: a new text with the letters of the piece of data
+    /// that holds them.
+    pub(super) fn text_value(
+        &mut self,
+        text: &str,
+        frame: &mut Frame,
+    ) -> Result<Vec<Value>, Error> {
+        let letters = self.data_address(text, frame)?;
+        let length = frame.builder.ins().iconst(
+            self.address(),
+            i64::try_from(text.len()).unwrap_or(i64::MAX),
+        );
+        let made = self.call(self.text.new, &[letters, length], frame)[0];
+        Ok(vec![self.real_of(made, frame)])
+    }
+
+    /// The values a built in call takes, each with whether it is a copy of
+    /// its own, and the address each holds.
+    fn texts_of(
+        &mut self,
+        args: &[Expr],
+        frame: &mut Frame,
+    ) -> Result<(Vec<Operand>, Vec<Value>), Error> {
+        let mut operands = Vec::with_capacity(args.len());
+        let mut pointers = Vec::with_capacity(args.len());
+        for arg in args {
+            let (values, owned) = self.operand(arg, frame)?;
+            let Some(&real) = values.first() else {
+                return Err(refused());
+            };
+            pointers.push(self.pointer(real, frame));
+            operands.push((values, owned));
+        }
+        Ok((operands, pointers))
+    }
+
+    /// Drops the values a built in call took that were copies of their own.
+    fn done_with_all(&mut self, args: &[Expr], operands: Vec<Operand>, frame: &mut Frame) {
+        for (arg, (values, owned)) in args.iter().zip(operands) {
+            self.done_with(arg.ty, &values, owned, frame);
+        }
+    }
+
+    /// The `Result` a runtime function writes at an address: the reals of
+    /// a value of the type `ty`.
+    fn written(
+        &mut self,
+        function: FuncId,
+        pointers: &[Value],
+        ty: Type,
+        frame: &mut Frame,
+    ) -> Vec<Value> {
+        let reals = size(&self.program.structs, ty);
+        let zero = frame.builder.ins().f64const(0.0);
+        let out = self.in_memory(&vec![zero; reals], frame);
+        let mut args = pointers.to_vec();
+        args.push(out);
+        self.call(function, &args, frame);
+        self.load(out, reals, frame)
+    }
+
+    /// A built in method of a text, or `+` of 2 texts. The text is the
+    /// first value.
+    pub(super) fn text_builtin(
+        &mut self,
+        op: TextOp,
+        args: &[Expr],
+        ty: Type,
+        frame: &mut Frame,
+    ) -> Result<Vec<Value>, Error> {
+        let (operands, pointers) = self.texts_of(args, frame)?;
+        let calls = &self.text;
+        let function = match op {
+            TextOp::Count => calls.count,
+            TextOp::Empty => calls.empty,
+            TextOp::Number => calls.number,
+            TextOp::Lines => calls.lines,
+            TextOp::Words => calls.words,
+            TextOp::Trim => calls.trim,
+            TextOp::Split => calls.split,
+            TextOp::Contains => calls.contains,
+            TextOp::StartsWith => calls.starts_with,
+            TextOp::EndsWith => calls.ends_with,
+            TextOp::Join => calls.join,
+        };
+        let result = match op {
+            TextOp::Count
+            | TextOp::Empty
+            | TextOp::Contains
+            | TextOp::StartsWith
+            | TextOp::EndsWith => self.call(function, &pointers, frame),
+            TextOp::Number => self.written(function, &pointers, ty, frame),
+            TextOp::Lines | TextOp::Words | TextOp::Trim | TextOp::Split | TextOp::Join => {
+                let made = self.call(function, &pointers, frame)[0];
+                vec![self.real_of(made, frame)]
+            }
+        };
+        self.done_with_all(args, operands, frame);
+        Ok(result)
+    }
+
+    /// A call of a file function.
+    pub(super) fn file_call(
+        &mut self,
+        op: FileOp,
+        args: &[Expr],
+        ty: Type,
+        frame: &mut Frame,
+    ) -> Result<Vec<Value>, Error> {
+        let (operands, pointers) = self.texts_of(args, frame)?;
+        let at = FileOp::ALL
+            .iter()
+            .position(|known| *known == op)
+            .ok_or_else(refused)?;
+        let function = self.text.files[at];
+        let result = if op.gives() == Gives::Bool {
+            self.call(function, &pointers, frame)
+        } else {
+            self.written(function, &pointers, ty, frame)
+        };
+        self.done_with_all(args, operands, frame);
+        Ok(result)
+    }
+
+    /// Whether 2 texts are the same, or with `differ` whether they are not,
+    /// as a flag of the machine.
+    pub(super) fn same_texts(
+        &mut self,
+        left: Value,
+        right: Value,
+        differ: bool,
+        frame: &mut Frame,
+    ) -> Value {
+        let pointers = [self.pointer(left, frame), self.pointer(right, frame)];
+        let same = self.call(self.text.same, &pointers, frame)[0];
+        let one = frame.builder.ins().f64const(1.0);
+        let code = if differ {
+            FloatCC::NotEqual
+        } else {
+            FloatCC::Equal
+        };
+        frame.builder.ins().fcmp(code, same, one)
+    }
+}

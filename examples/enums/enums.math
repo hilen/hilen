@@ -1,0 +1,22 @@
+Ip {
+    V4
+    V6
+}
+
+Move {
+    Step(R R)
+    Turn(R)
+    Stop
+}
+
+main {
+    ip = Ip.V4
+    other: Ip = V6
+    print(ip)
+    print(other)
+    step = Move.Step(1 2)
+    print(step)
+    turn: Move = Turn(90)
+    print(turn)
+    print(Move.Stop)
+}

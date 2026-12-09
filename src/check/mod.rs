@@ -12,6 +12,7 @@ mod names;
 mod start;
 mod structs;
 mod template;
+mod texts;
 
 use std::{cell::RefCell, collections::HashMap};
 
@@ -19,9 +20,10 @@ pub use self::names::{Used, World};
 use self::{
     names::{Names, Taken},
     template::{Callee, CopyOf, Named, Owner, Pattern, StructTemplate, Template, no_any},
+    texts::file_op,
 };
 use crate::{
-    ast::{self, ANY, BOOL, BinaryOp, Body, REAL, TypeName},
+    ast::{self, ANY, BOOL, BinaryOp, Body, REAL, TEXT, TypeName},
     error::{Error, Pos, Unit},
     names::{capital_case, is_capital_case, is_small_case, small_case},
     typed::{Program, Struct, Type},
@@ -298,10 +300,10 @@ impl<'a> Tables<'a> {
         function: &'a ast::Function,
         owner: Option<Pattern>,
     ) -> Result<Template<'a>, Error> {
-        if function.name == PRINT {
+        if function.name == PRINT || (owner.is_none() && file_op(&function.name).is_some()) {
             return Err(Error::at(
                 function.pos,
-                "`print` is built in and cannot be defined",
+                format!("`{}` is built in and cannot be defined", function.name),
             ));
         }
         let mut params = Vec::with_capacity(function.params.len());
@@ -421,10 +423,10 @@ impl<'a> Tables<'a> {
         if target.library.is_none() && target.name == REAL {
             return Ok(Pattern::Real);
         }
-        if target.library.is_none() && target.name == BOOL {
+        if target.library.is_none() && (target.name == BOOL || target.name == TEXT) {
             return Err(Error::at(
                 target.pos,
-                format!("`{BOOL}` is built in and gets no methods"),
+                format!("`{}` is built in and gets no methods", target.name),
             ));
         }
         match self.named(target)? {
@@ -505,6 +507,8 @@ impl<'a> Tables<'a> {
                     ),
                     Pattern::Real
                     | Pattern::Bool
+                    | Pattern::Text
+                    | Pattern::Unit
                     | Pattern::Any
                     | Pattern::Array(_)
                     | Pattern::Dict(..) => return Ok(()),
@@ -714,6 +718,7 @@ impl<'a> Tables<'a> {
         match ty {
             Type::Real => REAL.to_string(),
             Type::Bool => BOOL.to_string(),
+            Type::Text => TEXT.to_string(),
             Type::Struct(index) => self.labels[index].clone(),
             Type::Array(at) => format!("[{}]", self.type_name(self.element(at))),
             Type::Dict(at) => {

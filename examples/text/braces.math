@@ -1,0 +1,13 @@
+Point {
+    x: R
+    y: R
+}
+
+main {
+    city = "Vilnius"
+    print("{city} has {city.count} letters")
+    print("{[1 2]} and {Point { x: 1 y: 2 }} and {1 < 2}")
+    print("a \{ is a brace")
+    line = "total {2 + 3}"
+    print(line.count)
+}

@@ -4,6 +4,7 @@
 mod basics;
 mod calls;
 mod enums;
+mod files;
 mod flow;
 mod language;
 mod library;
@@ -12,6 +13,7 @@ mod names;
 mod projects;
 mod structs;
 mod templates;
+mod texts;
 
 use std::{
     fs::{create_dir_all, write},

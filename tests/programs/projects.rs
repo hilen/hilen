@@ -553,7 +553,7 @@ fn a_run_with_no_change_starts_the_kept_program() {
     assert!(program.is_file());
     assert!(dir.path().join("app/target/app-hello").is_file());
     // The machine code of each function is kept in the `target` too.
-    assert!(dir.path().join("app/target/functions").is_dir());
+    assert!(dir.path().join("app/target/.functions").is_dir());
     #[cfg(unix)]
     let file = {
         use std::os::unix::fs::MetadataExt;

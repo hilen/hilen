@@ -6,6 +6,8 @@ use crate::error::Pos;
 pub const REAL: &str = "R";
 /// The name of the type of `true` and `false`.
 pub const BOOL: &str = "Bool";
+/// The name of the type of a text.
+pub const TEXT: &str = "Text";
 /// The struct of the standard library that a number like `4i` is.
 pub const COMPLEX: &str = "C";
 /// The name of the parameter of a function that takes 1 value. Its head
@@ -134,6 +136,10 @@ pub enum List {
 /// that a type like `R?` is.
 pub const OPTION: &str = "Option";
 
+/// The enum of the standard library that a call that can fail gives. A
+/// bare `Result` is the one whose `Ok` holds no value.
+pub const RESULT: &str = "Result";
+
 pub struct Block {
     pub statements: Vec<Statement>,
     pub tail: Option<Box<Expr>>,
@@ -196,8 +202,10 @@ pub enum ExprKind {
     Number(f64),
     /// A number with `i` right behind it, like `4i`.
     Imaginary(f64),
-    /// A text in quotes. It stands only as the value of `print`.
+    /// A text in quotes with no value in braces.
     Text(String),
+    /// A text in quotes with values in braces, like `"total {sum}"`.
+    Format(Vec<Piece>),
     /// `true` or `false`.
     Bool(bool),
     Variable(String),
@@ -278,6 +286,12 @@ pub enum ExprKind {
         arms: Vec<Arm>,
         open: Pos,
     },
+}
+
+/// A piece of a text with values in braces: letters, or a value.
+pub enum Piece {
+    Letters(String),
+    Value(Expr),
 }
 
 /// 1 arm of a match: a case with names for its values, or `_` for every
