@@ -163,8 +163,10 @@ impl Writer<'_> {
     /// its library in front of it, so the name means the same struct in
     /// every build that reads the header.
     fn written(&self, ty: Type) -> String {
-        let Type::Struct(index) = ty else {
-            return ast::REAL.to_string();
+        let index = match ty {
+            Type::Struct(index) => index,
+            Type::Bool => return ast::BOOL.to_string(),
+            Type::Real | Type::Unit | Type::Unknown => return ast::REAL.to_string(),
         };
         let item = &self.checked.structs[index];
         let bare = match item.of {

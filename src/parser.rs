@@ -1,13 +1,14 @@
 mod cases;
 mod expr;
+mod flow;
 mod types;
 
 use std::mem::replace;
 
 use crate::{
     ast::{
-        ANY, BinaryOp, Binding, Block, Body, Comparison, Condition, Constant, Expr, ExprKind,
-        Function, Impl, PARAM, Program, Statement, Struct, TypeName,
+        ANY, BinaryOp, Binding, Block, Body, Constant, Expr, ExprKind, Function, Impl, PARAM,
+        Program, Statement, Struct, TypeName,
     },
     error::{Error, Pos},
     lexer::{Token, TokenKind},
@@ -522,16 +523,14 @@ impl Parser {
     /// holds.
     fn hidden_body(&mut self) -> Option<bool> {
         let dots = |at: usize| {
-            self.peek_at(at) == &TokenKind::Dot
-                && self.peek_at(at + 1) == &TokenKind::Dot
-                && self.peek_at(at + 2) == &TokenKind::RightBrace
+            self.peek_at(at) == &TokenKind::DotDot && self.peek_at(at + 1) == &TokenKind::RightBrace
         };
         let assigns =
             self.peek_at(1) == &TokenKind::SelfValue && self.peek_at(2) == &TokenKind::Equals;
         let (changes, length) = if dots(1) {
-            (false, 4)
+            (false, 3)
         } else if assigns && dots(3) {
-            (true, 6)
+            (true, 5)
         } else {
             return None;
         };
@@ -553,6 +552,10 @@ impl Parser {
             // written.
             if matches!(self.peek(), TokenKind::Ident(_)) && self.peek_at(1) == &TokenKind::Colon {
                 statements.push(self.declaration()?);
+                continue;
+            }
+            if let Some(statement) = self.flow()? {
+                statements.push(statement);
                 continue;
             }
             let expr = if self.peek() == &TokenKind::If {
@@ -653,59 +656,6 @@ impl Parser {
             value,
             whole: start..self.read_to(),
         })
-    }
-
-    /// An `if` behind its first word, which stands at `pos`.
-    fn branch(&mut self, pos: Pos) -> Result<Expr, Error> {
-        let condition = Box::new(self.condition()?);
-        let then = self.block()?;
-        let otherwise = if self.eat(&TokenKind::Else) {
-            Some(self.otherwise()?)
-        } else {
-            None
-        };
-        Ok(Expr {
-            kind: ExprKind::If {
-                condition,
-                then,
-                otherwise,
-            },
-            pos,
-        })
-    }
-
-    /// What stands behind an `else`: a block, or the next `if` of a chain.
-    fn otherwise(&mut self) -> Result<Block, Error> {
-        if self.peek() != &TokenKind::If {
-            return self.block();
-        }
-        let pos = self.advance().pos;
-        let inner = self.branch(pos)?;
-        Ok(Block {
-            statements: Vec::new(),
-            tail: Some(Box::new(inner)),
-            end: pos,
-        })
-    }
-
-    fn condition(&mut self) -> Result<Condition, Error> {
-        let outer = replace(&mut self.bare, true);
-        let left = self.expr()?;
-        let Token { kind, pos, .. } = self.advance();
-        let op = match kind {
-            TokenKind::EqualEqual => Comparison::Equal,
-            TokenKind::NotEqual => Comparison::NotEqual,
-            TokenKind::Less => Comparison::Less,
-            TokenKind::LessEqual => Comparison::LessEqual,
-            TokenKind::Greater => Comparison::Greater,
-            TokenKind::GreaterEqual => Comparison::GreaterEqual,
-            other => {
-                return Err(unexpected("a comparison like `<` or `==`", &other, pos));
-            }
-        };
-        let right = self.expr()?;
-        self.bare = outer;
-        Ok(Condition { left, op, right })
     }
 }
 

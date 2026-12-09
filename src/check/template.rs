@@ -5,7 +5,7 @@
 
 use super::{Signature, Tables, names::Seen};
 use crate::{
-    ast::{self, ANY, BinaryOp, REAL, TypeName},
+    ast::{self, ANY, BOOL, BinaryOp, REAL, TypeName},
     error::{Error, Pos, Unit},
     typed::{Case, Field, Struct, Type},
 };
@@ -19,6 +19,7 @@ const DEEPEST: usize = 8;
 #[derive(Clone, PartialEq, Eq)]
 pub(super) enum Pattern {
     Real,
+    Bool,
     /// `T`.
     Any,
     /// A struct that is no template, by its place in the list of structs.
@@ -34,7 +35,7 @@ impl Pattern {
         match self {
             Self::Any => true,
             Self::Of(_, inner) => inner.any(),
-            Self::Real | Self::Struct(_) => false,
+            Self::Real | Self::Bool | Self::Struct(_) => false,
         }
     }
 }
@@ -159,6 +160,9 @@ impl<'a> Tables<'a> {
         if ty.library.is_none() && ty.name == REAL {
             return plain(Pattern::Real);
         }
+        if ty.library.is_none() && ty.name == BOOL {
+            return plain(Pattern::Bool);
+        }
         if ty.library.is_none() && ty.name == ANY {
             return plain(Pattern::Any);
         }
@@ -221,6 +225,7 @@ impl<'a> Tables<'a> {
     ) -> Result<Type, Error> {
         Ok(match pattern {
             Pattern::Real => Type::Real,
+            Pattern::Bool => Type::Bool,
             Pattern::Struct(index) => Type::Struct(*index),
             // A pattern with a `T` is made only for a copy, which has one.
             Pattern::Any => of.unwrap_or(Type::Unknown),
@@ -299,7 +304,7 @@ impl<'a> Tables<'a> {
                 Some((_, of)) => 1 + self.depth(of),
                 None => 0,
             },
-            Type::Real | Type::Unit | Type::Unknown => 0,
+            Type::Real | Type::Bool | Type::Unit | Type::Unknown => 0,
         }
     }
 
@@ -312,7 +317,7 @@ impl<'a> Tables<'a> {
                 Some((_, of)) => self.settled(of),
                 None => true,
             },
-            Type::Real | Type::Unit => true,
+            Type::Real | Type::Bool | Type::Unit => true,
         }
     }
 
@@ -331,6 +336,7 @@ impl<'a> Tables<'a> {
         }
         match pattern {
             Pattern::Real => ty == Type::Real,
+            Pattern::Bool => ty == Type::Bool,
             Pattern::Struct(index) => ty == Type::Struct(*index),
             Pattern::Any => match *of {
                 Some(known) => known == ty,
@@ -363,6 +369,7 @@ impl<'a> Tables<'a> {
     fn shown(&self, pattern: &Pattern, of: Option<Type>) -> String {
         match pattern {
             Pattern::Real => REAL.to_string(),
+            Pattern::Bool => BOOL.to_string(),
             Pattern::Any => of.map_or(ANY, |of| self.type_name(of)).to_string(),
             Pattern::Struct(index) => self.labels[*index].clone(),
             Pattern::Of(template, inner) => {

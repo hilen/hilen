@@ -11,7 +11,7 @@ use super::{
     template::{Named, Want},
 };
 use crate::{
-    ast::{self, Bind, Comparison, TypeName},
+    ast::{self, BOOL, Bind, Comparison, TypeName},
     error::{Error, Pos},
     names::starts_capital,
     typed::{self, Expr, ExprKind, Place, Statement as Step, Type},
@@ -276,6 +276,14 @@ impl<'a> Scope<'a> {
                     "a number has no cases, only the value of an enum has arms",
                 ));
             }
+            Type::Bool => {
+                return Err(Error::at(
+                    open,
+                    format!(
+                        "a `{BOOL}` has no cases, only the value of an enum has arms, an `if` asks a `{BOOL}`"
+                    ),
+                ));
+            }
             Type::Struct(_) => {
                 return Err(Error::at(
                     open,
@@ -409,10 +417,16 @@ impl<'a> Scope<'a> {
                         },
                         ty: Type::Real,
                     };
+                    let wanted = real(ExprKind::Number(number(case, open)?));
+                    let condition = Expr {
+                        kind: ExprKind::Compare {
+                            first: Box::new(held_number),
+                            links: vec![(Comparison::Equal, wanted)],
+                        },
+                        ty: Type::Bool,
+                    };
                     ExprKind::If {
-                        left: Box::new(held_number),
-                        op: Comparison::Equal,
-                        right: Box::new(real(ExprKind::Number(number(case, open)?))),
+                        condition: Box::new(condition),
                         then: block,
                         otherwise: typed::Block {
                             steps: Vec::new(),

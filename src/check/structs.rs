@@ -8,7 +8,7 @@ use super::{
     template::{Named, StructTemplate},
 };
 use crate::{
-    ast::{self, ANY, REAL, TypeName},
+    ast::{self, ANY, BOOL, REAL, TypeName},
     error::{Error, Unit},
     names::is_small_case,
     typed::{Case, Field, Struct, Type},
@@ -21,10 +21,10 @@ impl<'a> Tables<'a> {
         let mut places: Names<usize> = Names::default();
         for (index, item) in program.structs.iter().enumerate() {
             let name = item.name.as_str();
-            if name == REAL {
+            if name == REAL || name == BOOL {
                 return Err(Error::at(
                     item.pos,
-                    format!("`{REAL}` is built in and cannot be defined"),
+                    format!("`{name}` is built in and cannot be defined"),
                 ));
             }
             if name == ANY {

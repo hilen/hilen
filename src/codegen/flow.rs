@@ -1,0 +1,229 @@
+//! The code that picks what runs: an `if`, a value that is `true` or
+//! `false`, and the 2 loops.
+
+use cranelift::prelude::{Block as Label, FloatCC, InstBuilder, Value, types};
+
+use super::{Frame, Generator, float_code, refused};
+use crate::{
+    ast::{Comparison, Logic},
+    error::Error,
+    typed::{Block, Expr, ExprKind, Type, size},
+};
+
+/// The 2 places the code of a loop can jump to.
+#[derive(Clone, Copy)]
+pub(super) struct Loop {
+    /// Where `continue` goes: the test of a `while`, the step of a `for`.
+    next: Label,
+    /// Where `break` goes, right behind the loop.
+    exit: Label,
+}
+
+impl Generator<'_> {
+    /// A `Bool` as a flag of the machine, 1 when it holds, for a branch to
+    /// ask.
+    fn truth(&mut self, expr: &Expr, frame: &mut Frame) -> Result<Value, Error> {
+        match &expr.kind {
+            ExprKind::Compare { first, links } => self.compare(first, links, frame),
+            ExprKind::Not(inner) => {
+                let inner = self.truth(inner, frame)?;
+                Ok(frame.builder.ins().bxor_imm_u(inner, 1))
+            }
+            ExprKind::Logic { op, left, right } => {
+                let left = self.truth(left, frame)?;
+                let answer = frame.builder.declare_var(types::I8);
+                frame.builder.def_var(answer, left);
+                let rest = frame.builder.create_block();
+                let after = frame.builder.create_block();
+                // `and` stops at false, `or` stops at true.
+                match op {
+                    Logic::And => frame.builder.ins().brif(left, rest, &[], after, &[]),
+                    Logic::Or => frame.builder.ins().brif(left, after, &[], rest, &[]),
+                };
+                frame.builder.switch_to_block(rest);
+                frame.builder.seal_block(rest);
+                let right = self.truth(right, frame)?;
+                frame.builder.def_var(answer, right);
+                frame.builder.ins().jump(after, &[]);
+                frame.builder.switch_to_block(after);
+                frame.builder.seal_block(after);
+                Ok(frame.builder.use_var(answer))
+            }
+            // A `Bool` that a local, a field or a call holds is 1 or 0.
+            _ => {
+                let real = self.real(expr, frame)?;
+                let zero = frame.builder.ins().f64const(0.0);
+                Ok(frame.builder.ins().fcmp(FloatCC::NotEqual, real, zero))
+            }
+        }
+    }
+
+    /// A chain of comparisons. Each value is computed once, and the chain
+    /// stops at the first pair that does not hold.
+    fn compare(
+        &mut self,
+        first: &Expr,
+        links: &[(Comparison, Expr)],
+        frame: &mut Frame,
+    ) -> Result<Value, Error> {
+        let mut left = self.real(first, frame)?;
+        let Some(((last_op, last), before)) = links.split_last() else {
+            return Err(refused());
+        };
+        let stop = if before.is_empty() {
+            None
+        } else {
+            let answer = frame.builder.declare_var(types::I8);
+            Some((answer, frame.builder.create_block()))
+        };
+        for (op, right) in before {
+            let right = self.real(right, frame)?;
+            let holds = frame.builder.ins().fcmp(float_code(*op), left, right);
+            if let Some((answer, after)) = stop {
+                frame.builder.def_var(answer, holds);
+                let next = frame.builder.create_block();
+                frame.builder.ins().brif(holds, next, &[], after, &[]);
+                frame.builder.switch_to_block(next);
+                frame.builder.seal_block(next);
+            }
+            left = right;
+        }
+        let right = self.real(last, frame)?;
+        let holds = frame.builder.ins().fcmp(float_code(*last_op), left, right);
+        let Some((answer, after)) = stop else {
+            return Ok(holds);
+        };
+        frame.builder.def_var(answer, holds);
+        frame.builder.ins().jump(after, &[]);
+        frame.builder.switch_to_block(after);
+        frame.builder.seal_block(after);
+        Ok(frame.builder.use_var(answer))
+    }
+
+    /// The real of a `Bool` that a comparison, `not`, `and` or `or` gives:
+    /// 1 or 0.
+    pub(super) fn boolean(&mut self, expr: &Expr, frame: &mut Frame) -> Result<Vec<Value>, Error> {
+        let holds = self.truth(expr, frame)?;
+        let one = frame.builder.ins().f64const(1.0);
+        let zero = frame.builder.ins().f64const(0.0);
+        Ok(vec![frame.builder.ins().select(holds, one, zero)])
+    }
+
+    /// An `if`, which gives a value of the type `ty`.
+    pub(super) fn branch(
+        &mut self,
+        condition: &Expr,
+        then: &Block,
+        otherwise: &Block,
+        ty: Type,
+        frame: &mut Frame,
+    ) -> Result<Vec<Value>, Error> {
+        let holds = self.truth(condition, frame)?;
+        // Each block leaves its value in these, and the code after the
+        // `if` reads it from them.
+        let result = frame.variables(size(&self.program.structs, ty));
+        let first = frame.builder.create_block();
+        let second = frame.builder.create_block();
+        let after = frame.builder.create_block();
+        frame.builder.ins().brif(holds, first, &[], second, &[]);
+        for (start, block) in [(first, then), (second, otherwise)] {
+            frame.builder.switch_to_block(start);
+            frame.builder.seal_block(start);
+            let values = self.block(block, frame)?;
+            frame.write(&result, &values);
+            frame.builder.ins().jump(after, &[]);
+        }
+        frame.builder.switch_to_block(after);
+        frame.builder.seal_block(after);
+        Ok(frame.read(&result))
+    }
+
+    /// A `while`. The test runs in front of each step.
+    pub(super) fn repeat(
+        &mut self,
+        condition: &Expr,
+        body: &Block,
+        frame: &mut Frame,
+    ) -> Result<(), Error> {
+        let test = frame.builder.create_block();
+        let inside = frame.builder.create_block();
+        let exit = frame.builder.create_block();
+        frame.builder.ins().jump(test, &[]);
+        frame.builder.switch_to_block(test);
+        let holds = self.truth(condition, frame)?;
+        frame.builder.ins().brif(holds, inside, &[], exit, &[]);
+        frame.builder.switch_to_block(inside);
+        frame.builder.seal_block(inside);
+        self.looped(body, Loop { next: test, exit }, frame)?;
+        frame.builder.ins().jump(test, &[]);
+        // Only now every jump back to the test is known.
+        frame.builder.seal_block(test);
+        frame.builder.switch_to_block(exit);
+        frame.builder.seal_block(exit);
+        Ok(())
+    }
+
+    /// A `for`. The counter is the local `counter`, and `to` is computed
+    /// once, in front of the first step.
+    pub(super) fn count(
+        &mut self,
+        counter: usize,
+        (from, to): (&Expr, &Expr),
+        body: &Block,
+        frame: &mut Frame,
+    ) -> Result<(), Error> {
+        let from = self.real(from, frame)?;
+        let to = self.real(to, frame)?;
+        let Some(&variable) = frame.locals[counter].first() else {
+            return Err(refused());
+        };
+        frame.builder.def_var(variable, from);
+        let test = frame.builder.create_block();
+        let inside = frame.builder.create_block();
+        let step = frame.builder.create_block();
+        let exit = frame.builder.create_block();
+        frame.builder.ins().jump(test, &[]);
+        frame.builder.switch_to_block(test);
+        let at = frame.builder.use_var(variable);
+        let holds = frame.builder.ins().fcmp(FloatCC::LessThanOrEqual, at, to);
+        frame.builder.ins().brif(holds, inside, &[], exit, &[]);
+        frame.builder.switch_to_block(inside);
+        frame.builder.seal_block(inside);
+        self.looped(body, Loop { next: step, exit }, frame)?;
+        frame.builder.ins().jump(step, &[]);
+        frame.builder.switch_to_block(step);
+        frame.builder.seal_block(step);
+        let at = frame.builder.use_var(variable);
+        let one = frame.builder.ins().f64const(1.0);
+        let next = frame.builder.ins().fadd(at, one);
+        frame.builder.def_var(variable, next);
+        frame.builder.ins().jump(test, &[]);
+        frame.builder.seal_block(test);
+        frame.builder.switch_to_block(exit);
+        frame.builder.seal_block(exit);
+        Ok(())
+    }
+
+    fn looped(&mut self, body: &Block, around: Loop, frame: &mut Frame) -> Result<(), Error> {
+        frame.loops.push(around);
+        self.block(body, frame)?;
+        frame.loops.pop();
+        Ok(())
+    }
+
+    /// `break`, which jumps behind the innermost loop, or with `exit`
+    /// false `continue`, which jumps to its next step.
+    pub(super) fn leave(&mut self, exit: bool, frame: &mut Frame) -> Result<(), Error> {
+        let Some(around) = frame.loops.last().copied() else {
+            return Err(refused());
+        };
+        let target = if exit { around.exit } else { around.next };
+        frame.builder.ins().jump(target, &[]);
+        // The code behind the jump never runs. It goes into a block that
+        // no jump leads to, which the compiler drops.
+        let dead = frame.builder.create_block();
+        frame.builder.switch_to_block(dead);
+        frame.builder.seal_block(dead);
+        Ok(())
+    }
+}

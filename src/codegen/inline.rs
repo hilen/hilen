@@ -102,6 +102,16 @@ fn block_calls(block: &Block, called: &mut Vec<usize>) {
     for step in &block.steps {
         match step {
             Statement::Set { value, .. } | Statement::Run(value) => calls(value, called),
+            Statement::While { condition, body } => {
+                calls(condition, called);
+                block_calls(body, called);
+            }
+            Statement::For { from, to, body, .. } => {
+                calls(from, called);
+                calls(to, called);
+                block_calls(body, called);
+            }
+            Statement::Break | Statement::Continue => {}
         }
     }
     if let Some(tail) = &block.tail {
@@ -113,10 +123,13 @@ fn block_calls(block: &Block, called: &mut Vec<usize>) {
 fn calls(expr: &Expr, called: &mut Vec<usize>) {
     match &expr.kind {
         ExprKind::Number(_) | ExprKind::Local(_) | ExprKind::PrintText(_) => {}
-        ExprKind::Part { base: inner, .. } | ExprKind::Negate(inner) | ExprKind::Print(inner) => {
+        ExprKind::Part { base: inner, .. }
+        | ExprKind::Negate(inner)
+        | ExprKind::Print(inner)
+        | ExprKind::Not(inner) => {
             calls(inner, called);
         }
-        ExprKind::Binary { left, right, .. } => {
+        ExprKind::Binary { left, right, .. } | ExprKind::Logic { left, right, .. } => {
             calls(left, called);
             calls(right, called);
         }
@@ -133,16 +146,19 @@ fn calls(expr: &Expr, called: &mut Vec<usize>) {
         }
         ExprKind::Block(block) => block_calls(block, called),
         ExprKind::If {
-            left,
-            right,
+            condition,
             then,
             otherwise,
-            ..
         } => {
-            calls(left, called);
-            calls(right, called);
+            calls(condition, called);
             block_calls(then, called);
             block_calls(otherwise, called);
+        }
+        ExprKind::Compare { first, links } => {
+            calls(first, called);
+            for (_, right) in links {
+                calls(right, called);
+            }
         }
     }
 }

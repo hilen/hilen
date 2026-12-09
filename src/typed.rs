@@ -11,13 +11,15 @@
 use std::ops::Range;
 
 use crate::{
-    ast::{BinaryOp, Comparison},
+    ast::{BinaryOp, Comparison, Logic},
     error::{Pos, Unit},
 };
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Type {
     Real,
+    /// `true` or `false`, 1 real that is 1 or 0.
+    Bool,
     /// What a call gives that gives no value.
     Unit,
     /// A struct by its place in the list of structs.
@@ -106,6 +108,24 @@ pub enum Statement {
         value: Expr,
     },
     Run(Expr),
+    /// The body runs again and again while the condition, a `Bool`, holds.
+    While {
+        condition: Expr,
+        body: Block,
+    },
+    /// The body runs once for each value of the local `counter`, from
+    /// `from` up to `to` in steps of 1. Both ends are computed once,
+    /// before the first step.
+    For {
+        counter: usize,
+        from: Expr,
+        to: Expr,
+        body: Block,
+    },
+    /// Leaves the innermost loop.
+    Break,
+    /// Goes on with the next step of the innermost loop.
+    Continue,
 }
 
 /// A local, or a field inside it: some of the reals of the local.
@@ -149,20 +169,34 @@ pub enum ExprKind {
     /// Statements and the value they end with, as 1 value.
     Block(Block),
     /// Only 1 of the 2 blocks runs, and its value is the value of the
-    /// whole. `left` and `right` are numbers.
+    /// whole. The condition is a `Bool`.
     If {
-        left: Box<Expr>,
-        op: Comparison,
-        right: Box<Expr>,
+        condition: Box<Expr>,
         then: Block,
         otherwise: Block,
+    },
+    /// A chain of comparisons, which holds when each pair of neighbors
+    /// does. Each value is computed once, and the chain stops at the first
+    /// pair that does not hold. The values are numbers, or `Bool` values
+    /// for `==` and `!=`.
+    Compare {
+        first: Box<Expr>,
+        links: Vec<(Comparison, Expr)>,
+    },
+    Not(Box<Expr>),
+    /// The right value is computed only when the left one does not tell
+    /// the answer.
+    Logic {
+        op: Logic,
+        left: Box<Expr>,
+        right: Box<Expr>,
     },
 }
 
 /// How many reals a value of a type holds.
 pub fn size(structs: &[Struct], ty: Type) -> usize {
     match ty {
-        Type::Real => 1,
+        Type::Real | Type::Bool => 1,
         Type::Unit | Type::Unknown => 0,
         Type::Struct(index) => {
             let item = &structs[index];

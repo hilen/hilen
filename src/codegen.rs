@@ -1,3 +1,4 @@
+mod flow;
 mod inline;
 mod kept;
 mod print;
@@ -17,8 +18,11 @@ use cranelift::{
 use cranelift_module::{DataId, FuncId, Linkage, Module, default_libcall_names};
 use cranelift_object::{ObjectBuilder, ObjectModule};
 
-use self::inline::{Inliner, callees_first, is_small};
 pub use self::kept::{ENDING as KEPT_ENDING, Kept};
+use self::{
+    flow::Loop,
+    inline::{Inliner, callees_first, is_small},
+};
 use crate::{
     ast::{BinaryOp, Comparison},
     error::Error,
@@ -194,12 +198,18 @@ fn float_code(op: Comparison) -> FloatCC {
     }
 }
 
+fn refused() -> Error {
+    Error::new("the code generator met code that the checker should have refused")
+}
+
 /// The function that is being built: its instructions, and a variable for
 /// each real of each of its locals. A variable and not a fixed value, so
 /// a local that 1 block of an `if` changes is read right after the `if`.
 struct Frame<'a> {
     builder: FunctionBuilder<'a>,
     locals: Vec<Vec<Variable>>,
+    /// The loops around the code that is being built, the innermost last.
+    loops: Vec<Loop>,
 }
 
 impl Frame<'_> {
@@ -266,6 +276,7 @@ impl Generator<'_> {
         let mut frame = Frame {
             builder,
             locals: Vec::with_capacity(function.locals.len()),
+            loops: Vec::new(),
         };
         for (at, ty) in function.locals.iter().enumerate() {
             let variables = frame.variables(size(&self.program.structs, *ty));
@@ -397,6 +408,15 @@ impl Generator<'_> {
                 Statement::Run(expr) => {
                     self.value(expr, frame)?;
                 }
+                Statement::While { condition, body } => self.repeat(condition, body, frame)?,
+                Statement::For {
+                    counter,
+                    from,
+                    to,
+                    body,
+                } => self.count(*counter, (from, to), body, frame)?,
+                Statement::Break => self.leave(true, frame)?,
+                Statement::Continue => self.leave(false, frame)?,
             }
         }
         match &block.tail {
@@ -468,40 +488,21 @@ impl Generator<'_> {
             }
             ExprKind::Block(block) => self.block(block, frame)?,
             ExprKind::If {
-                left,
-                op,
-                right,
+                condition,
                 then,
                 otherwise,
-            } => {
-                let left = self.real(left, frame)?;
-                let right = self.real(right, frame)?;
-                let holds = frame.builder.ins().fcmp(float_code(*op), left, right);
-                // Each block leaves its value in these, and the code after
-                // the `if` reads it from them.
-                let result = frame.variables(size(&self.program.structs, expr.ty));
-                let first = frame.builder.create_block();
-                let second = frame.builder.create_block();
-                let after = frame.builder.create_block();
-                frame.builder.ins().brif(holds, first, &[], second, &[]);
-                for (start, block) in [(first, then), (second, otherwise)] {
-                    frame.builder.switch_to_block(start);
-                    frame.builder.seal_block(start);
-                    let values = self.block(block, frame)?;
-                    frame.write(&result, &values);
-                    frame.builder.ins().jump(after, &[]);
-                }
-                frame.builder.switch_to_block(after);
-                frame.builder.seal_block(after);
-                frame.read(&result)
+            } => self.branch(condition, then, otherwise, expr.ty, frame)?,
+            ExprKind::Compare { .. } | ExprKind::Not(_) | ExprKind::Logic { .. } => {
+                self.boolean(expr, frame)?
             }
         })
     }
 
     fn real(&mut self, expr: &Expr, frame: &mut Frame) -> Result<Value, Error> {
-        self.value(expr, frame)?.first().copied().ok_or_else(|| {
-            Error::new("the code generator met code that the checker should have refused")
-        })
+        self.value(expr, frame)?
+            .first()
+            .copied()
+            .ok_or_else(refused)
     }
 
     fn call(&mut self, id: FuncId, args: &[Value], frame: &mut Frame) -> Vec<Value> {

@@ -6,7 +6,7 @@ use std::ops::Range;
 
 use super::{shelf::Book, walk::read};
 use crate::{
-    ast::{ANY, REAL},
+    ast::{ANY, BOOL, REAL},
     lexer::{Token, TokenKind},
     names::starts_capital,
 };
@@ -23,7 +23,8 @@ pub enum Role {
     Variable,
     Field,
     Constant,
-    /// `if` and `else`, the keywords that pick what runs.
+    /// The keywords that pick what runs: `if`, `else`, the 2 loops,
+    /// `break` and `continue`.
     Control,
     /// `T`, the type a template stands for.
     TypeParameter,
@@ -91,6 +92,7 @@ pub enum Dot {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Ty {
     Real,
+    Bool,
     /// `T`: the type a template is used with.
     Any,
     /// A struct by its name. A template struct with no `< >` is the one
@@ -105,6 +107,7 @@ impl Ty {
     pub fn name(&self) -> &str {
         match self {
             Self::Real => REAL,
+            Self::Bool => BOOL,
             Self::Any => ANY,
             Self::Struct(name) | Self::Of(name, _) => name,
         }
@@ -123,7 +126,7 @@ impl Ty {
     pub fn owner(&self) -> Option<&str> {
         match self {
             Self::Struct(name) | Self::Of(name, _) => Some(name),
-            Self::Real | Self::Any => None,
+            Self::Real | Self::Bool | Self::Any => None,
         }
     }
 
@@ -132,6 +135,7 @@ impl Ty {
     pub fn about(&self) -> Option<&'static str> {
         match self {
             Self::Real => Some("A built in real number, a 64 bit float."),
+            Self::Bool => Some("A built in truth value, `true` or `false`."),
             Self::Any => Some(
                 "The type of a template. A struct or a function that names it works for every type, and each use says which one it is.",
             ),
@@ -300,6 +304,7 @@ impl Index {
     fn type_at(&mut self, name: &str, range: Range<usize>, library: Option<&str>) -> Ty {
         let (ty, role) = match name {
             REAL => (Ty::Real, Role::Type),
+            BOOL => (Ty::Bool, Role::Type),
             ANY => (Ty::Any, Role::TypeParameter),
             _ => (Ty::Struct(name.to_string()), Role::Type),
         };

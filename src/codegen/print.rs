@@ -54,6 +54,13 @@ impl Generator<'_> {
                     self.call(self.write_real, &[real], frame);
                 }
             }
+            Type::Bool => {
+                self.text(text, frame)?;
+                text.clear();
+                if let Some(real) = reals.next() {
+                    self.write_bool(real, frame)?;
+                }
+            }
             Type::Struct(index) if !program.structs[index].cases.is_empty() => {
                 let row: Vec<Value> = reals.take(size(&program.structs, ty)).collect();
                 self.text(text, frame)?;
@@ -127,6 +134,26 @@ impl Generator<'_> {
                 frame.builder.switch_to_block(next);
                 frame.builder.seal_block(next);
             }
+        }
+        frame.builder.switch_to_block(after);
+        frame.builder.seal_block(after);
+        Ok(())
+    }
+
+    /// Writes `true` or `false`. Which one shows only when the program
+    /// runs, so each has a block of its own.
+    fn write_bool(&mut self, real: Value, frame: &mut Frame) -> Result<(), Error> {
+        let zero = frame.builder.ins().f64const(0.0);
+        let holds = frame.builder.ins().fcmp(FloatCC::NotEqual, real, zero);
+        let yes = frame.builder.create_block();
+        let no = frame.builder.create_block();
+        let after = frame.builder.create_block();
+        frame.builder.ins().brif(holds, yes, &[], no, &[]);
+        for (block, word) in [(yes, "true"), (no, "false")] {
+            frame.builder.switch_to_block(block);
+            frame.builder.seal_block(block);
+            self.text(word, frame)?;
+            frame.builder.ins().jump(after, &[]);
         }
         frame.builder.switch_to_block(after);
         frame.builder.seal_block(after);

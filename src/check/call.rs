@@ -12,7 +12,7 @@ use super::{
     template::{Callee, Want},
 };
 use crate::{
-    ast::{self, BinaryOp},
+    ast::{self, BOOL, BinaryOp},
     error::{Error, Pos, Unit},
     typed::{Expr, ExprKind, Type},
 };
@@ -124,6 +124,7 @@ impl<'a> Scope<'a> {
         let owner = match value.ty {
             Type::Struct(owner) => owner,
             Type::Real => return Err(Error::at(pos, "a number has no methods")),
+            Type::Bool => return Err(Error::at(pos, format!("a `{BOOL}` has no methods"))),
             Type::Unit => {
                 return Err(Error::at(
                     pos,
@@ -213,7 +214,7 @@ impl<'a> Scope<'a> {
     fn operand(&mut self, source: &'a ast::Expr) -> Result<Expr, Error> {
         let found = self.expr(source)?;
         match found.ty {
-            Type::Real | Type::Struct(_) | Type::Unknown => Ok(found),
+            Type::Real | Type::Bool | Type::Struct(_) | Type::Unknown => Ok(found),
             Type::Unit => Err(Error::at(
                 source.pos,
                 "this call gives no value, but a number is needed here",
@@ -255,7 +256,7 @@ impl<'a> Scope<'a> {
             }
         };
         let gives = tables.signatures[function].result;
-        if args.is_empty() && matches!(gives, Type::Real | Type::Struct(_)) {
+        if args.is_empty() && matches!(gives, Type::Real | Type::Bool | Type::Struct(_)) {
             return Err(Error::at(
                 pos,
                 format!("`{name}` gives a value, so it is called with no `()`"),
@@ -352,10 +353,10 @@ impl<'a> Scope<'a> {
                         format!("{why} and can only be called on a variable"),
                     ));
                 };
-                if let Some(fixed) = self.fixed(&place, pos) {
+                if let Some(what) = self.fixed(&place, pos) {
                     return Err(Error::at(
                         pos,
-                        format!("{why}, and `{fixed}` is a parameter, which cannot change"),
+                        format!("{why}, and {what}, which cannot change"),
                     ));
                 }
                 changed = Some(place);

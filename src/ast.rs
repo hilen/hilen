@@ -4,6 +4,8 @@ use crate::error::Pos;
 
 /// The name of the type of a real number.
 pub const REAL: &str = "R";
+/// The name of the type of `true` and `false`.
+pub const BOOL: &str = "Bool";
 /// The struct of the standard library that a number like `4i` is.
 pub const COMPLEX: &str = "C";
 /// The name of the parameter of a function that takes 1 value. Its head
@@ -144,6 +146,23 @@ pub enum Statement {
     /// The last value of a block with a `;` behind it, which stands at
     /// `pos`: the block does not give that value.
     Drop { value: Expr, pos: Pos },
+    /// `while not done { .. }`: the block runs again and again while the
+    /// condition holds.
+    While { condition: Expr, body: Block },
+    /// `for i = 1..n { .. }`: the block runs once for each whole step from
+    /// `from` up to `to`, both ends in. The counter `name` is new by it.
+    For {
+        name: String,
+        pos: Pos,
+        from: Expr,
+        to: Expr,
+        body: Block,
+    },
+    /// `break`, which leaves the innermost loop around it.
+    Break(Pos),
+    /// `continue`, which goes on with the next step of the innermost loop
+    /// around it.
+    Continue(Pos),
 }
 
 pub struct Expr {
@@ -157,6 +176,8 @@ pub enum ExprKind {
     Imaginary(f64),
     /// A text in quotes. It stands only as the value of `print`.
     Text(String),
+    /// `true` or `false`.
+    Bool(bool),
     Variable(String),
     /// The value a method is called on, as a whole.
     SelfValue,
@@ -165,6 +186,22 @@ pub enum ExprKind {
         op: BinaryOp,
         left: Box<Expr>,
         right: Box<Expr>,
+    },
+    /// `not done`.
+    Not(Box<Expr>),
+    /// `a and b` or `a or b`. The right value is read only when the left
+    /// one does not tell the answer.
+    Logic {
+        op: Logic,
+        left: Box<Expr>,
+        right: Box<Expr>,
+    },
+    /// 1 comparison, like `a < b`, or a chain of them, like `0 <= x < 1`,
+    /// which holds when each pair of neighbors holds. Each value is
+    /// computed once.
+    Compare {
+        first: Box<Expr>,
+        links: Vec<Link>,
     },
     Call {
         name: String,
@@ -189,7 +226,7 @@ pub enum ExprKind {
     /// `if a < b { .. } else { .. }`. An `else if` is an `else` whose block
     /// holds only that `if`.
     If {
-        condition: Box<Condition>,
+        condition: Box<Expr>,
         then: Block,
         otherwise: Option<Block>,
     },
@@ -234,14 +271,15 @@ pub struct FieldInit {
     pub value: Expr,
 }
 
-/// What an `if` asks: how 2 numbers compare.
-pub struct Condition {
-    pub left: Expr,
+/// 1 comparison of a chain: the sign, which stands at `pos`, and the value
+/// right of it. The value left of it is the one of the link before.
+pub struct Link {
     pub op: Comparison,
+    pub pos: Pos,
     pub right: Expr,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Comparison {
     Equal,
     NotEqual,
@@ -249,6 +287,33 @@ pub enum Comparison {
     LessEqual,
     Greater,
     GreaterEqual,
+}
+
+impl Comparison {
+    /// The sign as the source writes it.
+    pub fn sign(self) -> &'static str {
+        match self {
+            Self::Equal => "==",
+            Self::NotEqual => "!=",
+            Self::Less => "<",
+            Self::LessEqual => "<=",
+            Self::Greater => ">",
+            Self::GreaterEqual => ">=",
+        }
+    }
+
+    /// `==` and `!=`, which also compare 2 `Bool` values. The others
+    /// compare only numbers.
+    pub fn equality(self) -> bool {
+        matches!(self, Self::Equal | Self::NotEqual)
+    }
+}
+
+/// The word between the 2 values of `a and b` and `a or b`.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Logic {
+    And,
+    Or,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]

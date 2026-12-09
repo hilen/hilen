@@ -6,6 +6,7 @@ mod body;
 mod call;
 mod cases;
 mod expr;
+mod logic;
 mod names;
 mod start;
 mod structs;
@@ -19,7 +20,7 @@ use self::{
     template::{Callee, CopyOf, Named, Owner, Pattern, StructTemplate, Template, no_any},
 };
 use crate::{
-    ast::{self, ANY, BinaryOp, Body, REAL, TypeName},
+    ast::{self, ANY, BOOL, BinaryOp, Body, REAL, TypeName},
     error::{Error, Pos, Unit},
     names::{capital_case, is_capital_case, is_small_case, small_case},
     typed::{Program, Struct, Type},
@@ -409,6 +410,12 @@ impl<'a> Tables<'a> {
         if target.library.is_none() && target.name == REAL {
             return Ok(Pattern::Real);
         }
+        if target.library.is_none() && target.name == BOOL {
+            return Err(Error::at(
+                target.pos,
+                format!("`{BOOL}` is built in and gets no methods"),
+            ));
+        }
         match self.named(target)? {
             Some(Named::Struct(index)) => Ok(Pattern::Struct(index)),
             Some(Named::Template(template)) => Ok(Pattern::Of(template, Box::new(Pattern::Any))),
@@ -485,7 +492,7 @@ impl<'a> Tables<'a> {
                             .get(&(*owner, name))
                             .map(|at| self.sources[*at]),
                     ),
-                    Pattern::Real | Pattern::Any => return Ok(()),
+                    Pattern::Real | Pattern::Bool | Pattern::Any => return Ok(()),
                 };
                 let template = self.method_templates.get(&(key, name));
                 let first = template.map(|at| self.templates[*at].source).or(plain);
@@ -672,7 +679,7 @@ impl<'a> Tables<'a> {
                 continue;
             };
             let read = signature.params.is_empty()
-                && matches!(signature.result, Type::Real | Type::Struct(_));
+                && matches!(signature.result, Type::Real | Type::Bool | Type::Struct(_));
             let item = &self.structs[owner];
             if read && item.fields.iter().any(|field| field.name == signature.name) {
                 return Err(Error::at(
@@ -691,6 +698,7 @@ impl<'a> Tables<'a> {
     fn type_name(&self, ty: Type) -> &str {
         match ty {
             Type::Real => REAL,
+            Type::Bool => BOOL,
             Type::Struct(index) => &self.labels[index],
             Type::Unit => "no value",
             Type::Unknown => "a value",

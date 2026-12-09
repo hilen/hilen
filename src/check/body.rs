@@ -20,6 +20,8 @@ pub(super) enum Kind {
     Parameter,
     /// The struct of a method.
     SelfValue,
+    /// The counter of a `for`, which only the loop steps.
+    Counter,
 }
 
 pub(super) struct Local<'a> {
@@ -56,6 +58,9 @@ pub(super) struct Scope<'a> {
     /// type of a parameter, a field or a name with its type written. A case
     /// with no enum in front of it, like `V4`, is a case of it.
     pub(super) hint: Option<Type>,
+    /// How many loops stand around the code, which `break` and `continue`
+    /// need 1 of.
+    loops: usize,
 }
 
 /// What the checker read from 1 function.
@@ -90,7 +95,7 @@ pub(super) fn read<'a>(
         // a parameter.
         let kind = match owner {
             Type::Struct(_) => Kind::SelfValue,
-            Type::Real | Type::Unit | Type::Unknown => Kind::Parameter,
+            Type::Real | Type::Bool | Type::Unit | Type::Unknown => Kind::Parameter,
         };
         scope.declare("self", owner, kind);
     }
@@ -215,6 +220,7 @@ impl<'a> Scope<'a> {
             valued,
             expanding: valued.into_iter().collect(),
             hint: None,
+            loops: 0,
         }
     }
 
@@ -335,7 +341,69 @@ impl<'a> Scope<'a> {
                 }
                 Ok(Step::Run(value))
             }
+            Statement::While { condition, body } => {
+                let condition = self.typed(condition, Type::Bool)?;
+                let body = self.looped(body)?;
+                Ok(Step::While { condition, body })
+            }
+            Statement::For {
+                name,
+                pos,
+                from,
+                to,
+                body,
+            } => {
+                let from = self.typed(from, Type::Real)?;
+                let to = self.typed(to, Type::Real)?;
+                self.can_declare(name, *pos)?;
+                if self.find(name).is_some() {
+                    return Err(Error::at(
+                        *pos,
+                        format!("`{name}` is already defined in this function"),
+                    ));
+                }
+                // The counter is known only inside its loop.
+                let outer = self.visible.len();
+                let counter = self.declare(name, Type::Real, Kind::Counter);
+                let body = self.looped(body)?;
+                self.visible.truncate(outer);
+                Ok(Step::For {
+                    counter,
+                    from,
+                    to,
+                    body,
+                })
+            }
+            Statement::Break(pos) => self.in_loop("break", *pos).map(|()| Step::Break),
+            Statement::Continue(pos) => self.in_loop("continue", *pos).map(|()| Step::Continue),
         }
+    }
+
+    /// The body of a loop. A loop gives no value, so its body gives none.
+    fn looped(&mut self, body: &'a Block) -> Result<typed::Block, Error> {
+        self.loops += 1;
+        let block = self.block(body, None)?;
+        self.loops -= 1;
+        if let Some(tail) = &body.tail
+            && !matches!(block.ty(), Type::Unit | Type::Unknown)
+        {
+            return Err(Error::at(
+                tail.pos,
+                "a loop gives no value, end this line with `;`",
+            ));
+        }
+        Ok(block)
+    }
+
+    /// Refuses `break` or `continue`, the word, with no loop around it.
+    fn in_loop(&self, word: &str, pos: Pos) -> Result<(), Error> {
+        if self.loops == 0 {
+            return Err(Error::at(
+                pos,
+                format!("`{word}` stands only inside a loop"),
+            ));
+        }
+        Ok(())
     }
 
     /// The place a statement gives a new value, with the type of the value
@@ -348,11 +416,8 @@ impl<'a> Scope<'a> {
                 "only a variable or a field of it can get a new value",
             ));
         };
-        if let Some(name) = self.fixed(&place, target.pos) {
-            return Err(Error::at(
-                target.pos,
-                format!("`{name}` is a parameter and cannot change"),
-            ));
+        if let Some(what) = self.fixed(&place, target.pos) {
+            return Err(Error::at(target.pos, format!("{what} and cannot change")));
         }
         Ok((place, old.ty))
     }
@@ -469,6 +534,7 @@ impl<'a> Scope<'a> {
     fn filled(&mut self, pattern: &Pattern, of: Option<Type>, pos: Pos) -> Option<Type> {
         match pattern {
             Pattern::Real => Some(Type::Real),
+            Pattern::Bool => Some(Type::Bool),
             Pattern::Struct(index) => Some(Type::Struct(*index)),
             Pattern::Any => of,
             Pattern::Of(template, inner) => {

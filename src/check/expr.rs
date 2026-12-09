@@ -2,11 +2,12 @@
 
 use super::{
     body::{Kind, Scope},
+    logic::truth,
     names::Seen,
     template::{Named, Pattern, Want},
 };
 use crate::{
-    ast::{self, ANY, COMPLEX, Condition, ExprKind as Source, FieldInit},
+    ast::{self, ANY, BOOL, COMPLEX, ExprKind as Source, FieldInit},
     error::{Error, Pos, Unit},
     typed::{self, Expr, ExprKind, Place, Type, part, size},
 };
@@ -38,6 +39,7 @@ impl<'a> Scope<'a> {
         let hint = self.hint.take();
         match &source.kind {
             Source::Number(number) => Ok(real(ExprKind::Number(*number))),
+            Source::Bool(value) => Ok(truth(*value)),
             Source::Imaginary(number) => self.imaginary(*number, pos),
             Source::Text(_) => Err(Error::at(
                 pos,
@@ -54,6 +56,9 @@ impl<'a> Scope<'a> {
             },
             Source::Negate(inner) => self.negate(inner, pos),
             Source::Binary { op, left, right } => self.binary(*op, left, right, pos),
+            Source::Not(inner) => self.not(inner),
+            Source::Logic { op, left, right } => self.logic(*op, left, right),
+            Source::Compare { first, links } => self.compare(first, links),
             Source::Call { name, args } => self.call(name, args, pos),
             Source::Field { base, name } => {
                 if let Some(library) = self.library_of(base) {
@@ -94,7 +99,7 @@ impl<'a> Scope<'a> {
         let wanted = self.a(wanted);
         let problem = match found.ty {
             Type::Unit => format!("this call gives no value, but {wanted} is needed here"),
-            Type::Real | Type::Struct(_) | Type::Unknown => {
+            Type::Real | Type::Bool | Type::Struct(_) | Type::Unknown => {
                 format!("{wanted} is needed here, but this is {}", self.a(found.ty))
             }
         };
@@ -105,7 +110,7 @@ impl<'a> Scope<'a> {
     pub(super) fn value(&mut self, source: &'a ast::Expr) -> Result<Expr, Error> {
         let found = self.expr(source)?;
         match found.ty {
-            Type::Real | Type::Struct(_) | Type::Unknown => Ok(found),
+            Type::Real | Type::Bool | Type::Struct(_) | Type::Unknown => Ok(found),
             Type::Unit => Err(Error::at(
                 source.pos,
                 "this call gives no value, but a value is needed here",
@@ -294,13 +299,12 @@ impl<'a> Scope<'a> {
     /// of the first block.
     fn branch(
         &mut self,
-        condition: &'a Condition,
+        condition: &'a ast::Expr,
         then: &'a ast::Block,
         otherwise: Option<&'a ast::Block>,
         hint: Option<Type>,
     ) -> Result<Expr, Error> {
-        let left = Box::new(self.typed(&condition.left, Type::Real)?);
-        let right = Box::new(self.typed(&condition.right, Type::Real)?);
+        let condition = Box::new(self.typed(condition, Type::Bool)?);
         let first = self.block(then, hint)?;
         let given = first.ty();
         let (second, ty) = match otherwise {
@@ -335,9 +339,7 @@ impl<'a> Scope<'a> {
         };
         Ok(Expr {
             kind: ExprKind::If {
-                left,
-                op: condition.op,
-                right,
+                condition,
                 then: first,
                 otherwise: second,
             },
@@ -352,6 +354,7 @@ impl<'a> Scope<'a> {
         let owner = match base.ty {
             Type::Struct(owner) => owner,
             Type::Real => return Err(Error::at(pos, "a number has no fields")),
+            Type::Bool => return Err(Error::at(pos, format!("a `{BOOL}` has no fields"))),
             Type::Unit => {
                 return Err(Error::at(
                     pos,
@@ -556,10 +559,11 @@ impl<'a> Scope<'a> {
         }
     }
 
-    /// The name of the local of a place, when that local is a parameter:
-    /// it must stay as it is. A change of `self` is allowed and noted: it
-    /// makes the method a changing one.
-    pub(super) fn fixed(&mut self, place: &Place, pos: Pos) -> Option<&'a str> {
+    /// What the local of a place is, like ``` `x` is a parameter ```, when
+    /// it must stay as it is: a parameter, or the counter of a loop. A
+    /// change of `self` is allowed and noted: it makes the method a
+    /// changing one.
+    pub(super) fn fixed(&mut self, place: &Place, pos: Pos) -> Option<String> {
         let local = &self.locals[place.local];
         match local.kind {
             Kind::Variable => None,
@@ -569,7 +573,8 @@ impl<'a> Scope<'a> {
                 }
                 None
             }
-            Kind::Parameter => Some(local.name),
+            Kind::Parameter => Some(format!("`{}` is a parameter", local.name)),
+            Kind::Counter => Some(format!("`{}` is the counter of its loop", local.name)),
         }
     }
 
@@ -585,7 +590,7 @@ impl<'a> Scope<'a> {
     pub(super) fn a(&self, ty: Type) -> String {
         match ty {
             Type::Real => "a number".to_string(),
-            Type::Struct(_) => format!("a `{}`", self.type_name(ty)),
+            Type::Bool | Type::Struct(_) => format!("a `{}`", self.type_name(ty)),
             Type::Unit => "no value".to_string(),
             Type::Unknown => "a value".to_string(),
         }

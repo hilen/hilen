@@ -45,4 +45,5 @@ main {
     case_values()
     template_enum()
     library_enum()
+    loops()
 }

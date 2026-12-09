@@ -2,6 +2,7 @@
 //! or the value of a constant.
 
 mod cases;
+mod flow;
 
 use std::{mem::replace, ops::Range};
 
@@ -26,9 +27,16 @@ pub struct Body<'a> {
     function: Option<usize>,
     index: &'a mut Index,
     library: &'a [Book],
-    /// The code is the condition of an `if`. There a `{` behind a name
-    /// starts the block of the `if`, not a struct value.
+    /// The code is the condition of an `if` or the head of a loop. There a
+    /// `{` behind a name starts the block, not a struct value.
     condition: bool,
+    /// The head of a loop is being read, so the next `{` opens the block
+    /// of a loop.
+    looping: bool,
+    /// The number of open blocks, `tails.len()`, inside each open loop.
+    /// A loop gives no value, so the value its block ends with is no value
+    /// of the block around it.
+    loops: Vec<usize>,
     /// The type of the value each open block ends with so far, the body
     /// itself first. None while its last piece is no value, or one whose
     /// type the tokens do not tell.
@@ -59,6 +67,8 @@ impl<'a> Body<'a> {
             index,
             library,
             condition: false,
+            looping: false,
+            loops: Vec::new(),
             tails: vec![None],
             kept: Vec::new(),
             spaced: false,
@@ -128,7 +138,10 @@ impl<'a> Body<'a> {
                 self.condition = true;
             }
             Some(TokenKind::Else) => self.mark(Role::Control),
-            // The block of an `if` starts, its condition is over.
+            Some(TokenKind::While | TokenKind::For | TokenKind::Break | TokenKind::Continue) => {
+                self.flow()
+            }
+            // The block of an `if` or a loop starts, its condition is over.
             Some(TokenKind::LeftBrace) => {
                 if self.condition
                     && let Some(chain) = self.kept.pop()
@@ -138,13 +151,23 @@ impl<'a> Body<'a> {
                 self.condition = false;
                 self.at += 1;
                 self.tails.push(None);
+                if replace(&mut self.looping, false) {
+                    self.loops.push(self.tails.len());
+                }
             }
             // The block of an `if` ends. The first block of a chain whose
             // value is known says what the chain gives: a function that
-            // calls itself has it from the block that does not.
+            // calls itself has it from the block that does not. A loop
+            // gives nothing.
             Some(TokenKind::RightBrace) => {
                 self.at += 1;
                 if self.tails.len() > 1 {
+                    if self.loops.last() == Some(&self.tails.len()) {
+                        self.loops.pop();
+                        self.tails.pop();
+                        self.set_tail(None);
+                        return;
+                    }
                     let inner = self.tails.pop().flatten();
                     if let Some(outer) = self.tails.last_mut()
                         && outer.is_none()
@@ -263,7 +286,7 @@ impl<'a> Body<'a> {
     /// The type of an expression, None when it is not known or no value
     /// starts here.
     fn expr(&mut self) -> Option<Ty> {
-        self.sum().flatten()
+        self.logic().flatten()
     }
 
     /// `a + b - c`. The outer None says that no value starts here.
@@ -343,6 +366,10 @@ impl<'a> Body<'a> {
             TokenKind::Text(_) => {
                 self.mark(Role::Text);
                 None
+            }
+            TokenKind::True | TokenKind::False => {
+                self.mark(Role::Keyword);
+                Some(Ty::Bool)
             }
             TokenKind::SelfValue => {
                 self.mark(Role::Keyword);

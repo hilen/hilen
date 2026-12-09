@@ -176,7 +176,7 @@ fn a_template_enum_takes_its_t_from_its_values_or_its_place() {
 }
 
 Option {
-    or T = self {
+    value_or T = self {
         Some(v) v
         None a
         Kukareku(_) a
@@ -197,9 +197,9 @@ main {
     print(describe(some, 1))
     print(describe(None, 1))
     print(describe(Kukareku(2), 1))
-    print(some.or(0))
+    print(some.value_or(0))
     nothing: Option<C> = None
-    print(nothing.or(2i))
+    print(nothing.value_or(2i))
     print(nothing)
     print(Option.Some(3 + 4i))
 }

@@ -5,14 +5,81 @@ use std::mem::replace;
 
 use super::{Parser, binary, unexpected};
 use crate::{
-    ast::{ANY, BinaryOp, Expr, ExprKind, FieldInit, TypeName},
-    error::Error,
+    ast::{ANY, BinaryOp, Comparison, Expr, ExprKind, FieldInit, Link, Logic, TypeName},
+    error::{Error, Pos},
     lexer::{Token, TokenKind},
     names::starts_capital,
 };
 
 impl Parser {
+    /// A whole value, with `or` binding loosest: `a or b and c` is
+    /// `a or (b and c)`.
     pub(super) fn expr(&mut self) -> Result<Expr, Error> {
+        let mut left = self.conjunction()?;
+        while self.peek() == &TokenKind::Or && !self.line_ends() {
+            let pos = self.advance().pos;
+            let right = self.conjunction()?;
+            left = logic(Logic::Or, pos, left, right);
+        }
+        Ok(left)
+    }
+
+    fn conjunction(&mut self) -> Result<Expr, Error> {
+        let mut left = self.negation()?;
+        while self.peek() == &TokenKind::And && !self.line_ends() {
+            let pos = self.advance().pos;
+            let right = self.negation()?;
+            left = logic(Logic::And, pos, left, right);
+        }
+        Ok(left)
+    }
+
+    /// `not` binds tighter than `and`, and looser than a comparison:
+    /// `not a < b` is `not (a < b)`.
+    fn negation(&mut self) -> Result<Expr, Error> {
+        if self.peek() != &TokenKind::Not {
+            return self.comparison();
+        }
+        let pos = self.advance().pos;
+        let inner = self.negation()?;
+        Ok(Expr {
+            kind: ExprKind::Not(Box::new(inner)),
+            pos,
+        })
+    }
+
+    /// A sum, or a chain of comparisons between sums, like `0 <= x < 1`.
+    /// The value is at the first sign.
+    fn comparison(&mut self) -> Result<Expr, Error> {
+        let first = self.sum()?;
+        let mut links = Vec::new();
+        while !self.line_ends() {
+            let op = match self.peek() {
+                TokenKind::EqualEqual => Comparison::Equal,
+                TokenKind::NotEqual => Comparison::NotEqual,
+                TokenKind::Less => Comparison::Less,
+                TokenKind::LessEqual => Comparison::LessEqual,
+                TokenKind::Greater => Comparison::Greater,
+                TokenKind::GreaterEqual => Comparison::GreaterEqual,
+                _ => break,
+            };
+            let pos = self.advance().pos;
+            let right = self.sum()?;
+            links.push(Link { op, pos, right });
+        }
+        let Some(pos) = links.first().map(|link| link.pos) else {
+            return Ok(first);
+        };
+        Ok(Expr {
+            kind: ExprKind::Compare {
+                first: Box::new(first),
+                links,
+            },
+            pos,
+        })
+    }
+
+    fn sum(&mut self) -> Result<Expr, Error> {
         let mut left = self.product()?;
         loop {
             let op = match self.peek() {
@@ -158,6 +225,8 @@ impl Parser {
             TokenKind::Number(number) => ExprKind::Number(number),
             TokenKind::Imaginary(number) => ExprKind::Imaginary(number),
             TokenKind::Text(text) => ExprKind::Text(text),
+            TokenKind::True => ExprKind::Bool(true),
+            TokenKind::False => ExprKind::Bool(false),
             TokenKind::SelfValue => ExprKind::SelfValue,
             TokenKind::If => return self.branch(pos),
             TokenKind::Ident(name) => {
@@ -260,5 +329,16 @@ impl Parser {
         self.lines = line;
         self.spaced = spaced;
         Ok(fields)
+    }
+}
+
+fn logic(op: Logic, pos: Pos, left: Expr, right: Expr) -> Expr {
+    Expr {
+        kind: ExprKind::Logic {
+            op,
+            left: Box::new(left),
+            right: Box::new(right),
+        },
+        pos,
     }
 }

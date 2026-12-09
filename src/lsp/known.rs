@@ -10,7 +10,7 @@ use super::{
     shelf::{Book, Part},
 };
 use crate::{
-    ast::{BinaryOp, REAL},
+    ast::{BOOL, BinaryOp, REAL},
     check::PRINT,
 };
 
@@ -21,8 +21,10 @@ const DEEPEST: usize = 8;
 /// The head of `print` as a line of code. It takes a number or a struct,
 /// so its 1 value is a `T`.
 const PRINT_HEADER: &str = "print T";
-/// The words a piece of code can start with.
-const WORDS: [&str; 2] = ["if", "else"];
+/// The words of the language a body can hold.
+const WORDS: [&str; 11] = [
+    "if", "else", "while", "for", "break", "continue", "true", "false", "and", "or", "not",
+];
 const SELF: &str = "self";
 
 /// The text a thing is defined in.
@@ -239,7 +241,7 @@ impl<'a> Known<'a> {
     fn names_any(self, ty: &Ty, depth: usize) -> bool {
         match ty {
             Ty::Any => true,
-            Ty::Real => false,
+            Ty::Real | Ty::Bool => false,
             Ty::Of(_, of) => self.names_any(of, depth),
             Ty::Struct(name) => self.template_within(name, depth),
         }
@@ -257,7 +259,7 @@ impl<'a> Known<'a> {
                     true
                 }
             },
-            (Ty::Real, Ty::Real) => true,
+            (Ty::Real, Ty::Real) | (Ty::Bool, Ty::Bool) => true,
             // A template struct with no `< >` is the one of `T`.
             (Ty::Struct(name), Ty::Of(other, arg)) => {
                 name == other && self.template(name) && self.fits(&Ty::Any, arg, of)
@@ -281,6 +283,7 @@ impl<'a> Known<'a> {
         let bare = |name: &String| Ty::Struct(name.clone());
         match ty {
             Ty::Real => Some(Ty::Real),
+            Ty::Bool => Some(Ty::Bool),
             Ty::Any => of.cloned(),
             Ty::Of(name, inner) => Some(match self.filled(inner, of) {
                 Some(inner) => Ty::Of(name.clone(), Box::new(inner)),
@@ -299,7 +302,7 @@ impl<'a> Known<'a> {
         let of = match receiver {
             Ty::Of(_, of) => Some(&**of),
             Ty::Struct(name) if self.template(name) => Some(&Ty::Any),
-            Ty::Struct(_) | Ty::Real | Ty::Any => None,
+            Ty::Struct(_) | Ty::Real | Ty::Bool | Ty::Any => None,
         };
         self.filled(field, of)
     }
@@ -405,7 +408,7 @@ impl<'a> Known<'a> {
             }
             // A type that is built in has no place in a source, and a
             // name is never a type with a `< >`.
-            Symbol::Type(Ty::Real | Ty::Any | Ty::Of(..)) => return None,
+            Symbol::Type(Ty::Real | Ty::Bool | Ty::Any | Ty::Of(..)) => return None,
             Symbol::Field { owner, name } => {
                 let (home, field) = self.field(owner, name)?;
                 (home, &field.range)
@@ -462,7 +465,7 @@ impl<'a> Known<'a> {
             Symbol::Type(Ty::Struct(name)) => self
                 .structure(name)
                 .map(|(home, item)| cut(home, &item.whole)),
-            Symbol::Type(ty @ (Ty::Real | Ty::Any | Ty::Of(..))) => Some(ty.written()),
+            Symbol::Type(ty @ (Ty::Real | Ty::Bool | Ty::Any | Ty::Of(..))) => Some(ty.written()),
             Symbol::Field { owner, name } => self
                 .field(owner, name)
                 .map(|(_, field)| declared(name, field.ty.as_ref())),
@@ -528,6 +531,7 @@ impl<'a> Known<'a> {
         let mut offers = vec![offer(PRINT, PRINT_HEADER, OfferKind::Function)];
         offers.extend(WORDS.map(|word| offer(word, "", OfferKind::Keyword)));
         offers.push(offer(REAL, "", OfferKind::Type));
+        offers.push(offer(BOOL, "", OfferKind::Type));
         self.list(self.listed(), source, &mut offers);
         // The function a byte is in is the last one that starts before it.
         let around = self

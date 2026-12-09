@@ -1,4 +1,5 @@
 mod enums;
+mod flow;
 mod projects;
 mod templates;
 mod updates;
@@ -191,7 +192,8 @@ fn a_source_that_does_not_parse_still_has_its_names() {
     assert_eq!(
         labels(&in_area),
         [
-            "print", "if", "else", "R", "area", "main", "width", "height"
+            "print", "if", "else", "while", "for", "break", "continue", "true", "false", "and",
+            "or", "not", "R", "Bool", "area", "main", "width", "height"
         ]
     );
     let in_main = alone(&index).offers(source.len(), source);
@@ -435,7 +437,8 @@ fn a_method_offers_what_it_can_name_by_itself() {
     assert_eq!(
         labels(&inside),
         [
-            "print", "if", "else", "R", "Point", "Line", "corner", "main", "self", "x", "y", "sum",
+            "print", "if", "else", "while", "for", "break", "continue", "true", "false", "and",
+            "or", "not", "R", "Bool", "Point", "Line", "corner", "main", "self", "x", "y", "sum",
             "grow", "with_x"
         ]
     );
@@ -866,7 +869,8 @@ fn a_name_of_the_standard_library_is_known() {
     assert_eq!(
         labels(&anywhere),
         [
-            "print", "if", "else", "R", "PI", "sin", "cos", "exp", "log", "atan2", "sqrt", "floor",
+            "print", "if", "else", "while", "for", "break", "continue", "true", "false", "and",
+            "or", "not", "R", "Bool", "PI", "sin", "cos", "exp", "log", "atan2", "sqrt", "floor",
             "C", "I", "main", "z", "w"
         ]
     );

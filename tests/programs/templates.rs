@@ -488,9 +488,9 @@ main {
         error("double T = a + a\n\nmain {\n    double(1)\n}\n"),
         "main.math:4:5: `main` gives no value, end this line with `;`"
     );
-    // 2 values compared outside a condition are no type in `< >`.
+    // 2 capital names compared are no type in `< >`.
     assert_eq!(
-        error("LOW = 1\nHIGH = 2\n\nmain {\n    print(LOW < HIGH)\n}\n"),
-        "main.math:5:15: expected `,` or `)`, found `<`"
+        run("LOW = 1\nHIGH = 2\n\nmain {\n    print(LOW < HIGH)\n}\n"),
+        "true\n"
     );
 }

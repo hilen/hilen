@@ -111,6 +111,10 @@ fn continues(kind: &TokenKind) -> bool {
             | TokenKind::GreaterEqual
             | TokenKind::Arrow
             | TokenKind::Dot
+            | TokenKind::DotDot
+            | TokenKind::And
+            | TokenKind::Or
+            | TokenKind::Not
     )
 }
 
@@ -224,9 +228,10 @@ impl Layout<'_> {
         }
         match (&self.tokens[left].kind, &self.tokens[right].kind) {
             // The `..` of a hidden body in a header, `{ .. }` and
-            // `{ self = .. }`. No other code has a dot at these places.
-            (TokenKind::LeftBrace | TokenKind::Equals, TokenKind::Dot)
-            | (TokenKind::Dot, TokenKind::RightBrace) => true,
+            // `{ self = .. }`. The `..` of a range stands right at its 2
+            // ends, like `1..n`, and never at these places.
+            (TokenKind::LeftBrace | TokenKind::Equals, TokenKind::DotDot)
+            | (TokenKind::DotDot, TokenKind::RightBrace) => true,
             (
                 _,
                 TokenKind::RightParen
@@ -234,9 +239,10 @@ impl Layout<'_> {
                 | TokenKind::Semicolon
                 | TokenKind::Colon
                 | TokenKind::Dot
+                | TokenKind::DotDot
                 | TokenKind::PlusPlus,
             )
-            | (TokenKind::LeftParen | TokenKind::Dot, _)
+            | (TokenKind::LeftParen | TokenKind::Dot | TokenKind::DotDot, _)
             | (TokenKind::LeftBrace, TokenKind::RightBrace) => false,
             // A `(` right behind a name holds what a call or a function
             // takes. The `(` that starts the value of an arm keeps its
@@ -390,6 +396,25 @@ mod tests {
         assert_eq!(
             formatted("Line {\nfrom: Pair<R>\nto: Pair<R>\n}\nmain {\nif a >\nb { print(a) }\n}\n"),
             "Line {\n    from: Pair<R>\n    to: Pair<R>\n}\nmain {\n    if a >\n        b { print(a) }\n}\n"
+        );
+    }
+
+    #[test]
+    fn a_range_stands_at_its_ends_and_a_word_of_logic_has_spaces() {
+        assert_eq!(
+            formatted(
+                "main{for i=1 .. n-1{if not done and(i>0 or i<=-1){break}\ncontinue}\nwhile 0<=x<1{x+=1}\n}\n"
+            ),
+            "main { for i = 1..n - 1 { if not done and (i > 0 or i <= -1) { break }
+        continue }
+    while 0 <= x < 1 { x += 1 }
+}
+"
+        );
+        // A line that ends with a word of logic goes on in the next one.
+        assert_eq!(
+            formatted("main{\nok=a>0 and\nb<1\n}\n"),
+            "main {\n    ok = a > 0 and\n        b < 1\n}\n"
         );
     }
 

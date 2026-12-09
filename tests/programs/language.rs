@@ -196,7 +196,7 @@ fn a_wrong_if_is_refused() {
     let main = |lines: &str| point_error(&format!("main {{\n{lines}}}\n"));
     assert_eq!(
         main("    x = 1\n    if x { print(1) }\n"),
-        "main.math:5:10: expected a comparison like `<` or `==`, found `{`"
+        "main.math:5:8: a `Bool` is needed here, but this is a number"
     );
     assert_eq!(
         point_error("f -> R {\n    if 1 < 2 { 1 }\n}\n"),

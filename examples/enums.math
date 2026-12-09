@@ -43,7 +43,7 @@ Option {
 }
 
 Option {
-    or T = self {
+    value_or T = self {
         Some(value) value
         None a
     }
@@ -121,7 +121,7 @@ case_values {
 
 template_enum {
     print(half_root(16))
-    print(half_root(-1).or(0))
+    print(half_root(-1).value_or(0))
     half_root(9) {
         Some(root) print(root)
         None print(0)

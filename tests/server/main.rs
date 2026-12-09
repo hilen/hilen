@@ -264,7 +264,8 @@ fn an_editor_gets_problems_names_and_colors() {
     assert_eq!(
         labels,
         [
-            "print", "if", "else", "R", "PI", "sin", "cos", "exp", "log", "atan2", "sqrt", "floor",
+            "print", "if", "else", "while", "for", "break", "continue", "true", "false", "and",
+            "or", "not", "R", "Bool", "PI", "sin", "cos", "exp", "log", "atan2", "sqrt", "floor",
             "C", "I", "area", "main"
         ]
     );
