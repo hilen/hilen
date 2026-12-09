@@ -7,7 +7,7 @@ use super::{Signature, Tables, names::Seen};
 use crate::{
     ast::{self, ANY, BinaryOp, REAL, TypeName},
     error::{Error, Pos, Unit},
-    typed::{Field, Struct, Type},
+    typed::{Case, Field, Struct, Type},
 };
 
 /// How many template structs can stand inside each other in 1 type, like
@@ -62,6 +62,9 @@ pub(super) struct StructTemplate<'a> {
     pub(super) source: &'a ast::Struct,
     /// The type of each field, in the order of the source.
     pub(super) fields: Vec<Pattern>,
+    /// The types of the values of each case of an enum, in the order of
+    /// the source.
+    pub(super) cases: Vec<Vec<Pattern>>,
 }
 
 /// A function that names `T` in what it takes, or a method of a template
@@ -257,6 +260,18 @@ impl<'a> Tables<'a> {
                 ty: self.make(pattern, Some(of), pos)?,
             });
         }
+        let case_patterns = self.struct_templates[template].cases.clone();
+        let mut cases = Vec::with_capacity(case_patterns.len());
+        for (case, patterns) in source.cases.iter().zip(&case_patterns) {
+            let mut data = Vec::with_capacity(patterns.len());
+            for pattern in patterns {
+                data.push(self.make(pattern, Some(of), pos)?);
+            }
+            cases.push(Case {
+                name: case.name.clone(),
+                data,
+            });
+        }
         // With no `T` known the copy stands for every one of them.
         let label = if of == Type::Unknown {
             source.name.clone()
@@ -267,6 +282,7 @@ impl<'a> Tables<'a> {
         self.structs.push(Struct {
             name: source.name.clone(),
             fields,
+            cases,
             unit: source.pos.origin.unit(),
             of: Some(of),
         });

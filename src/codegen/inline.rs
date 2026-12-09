@@ -112,7 +112,7 @@ fn block_calls(block: &Block, called: &mut Vec<usize>) {
 /// The functions an expression calls, by their place in the program.
 fn calls(expr: &Expr, called: &mut Vec<usize>) {
     match &expr.kind {
-        ExprKind::Number(_) | ExprKind::Local(_) => {}
+        ExprKind::Number(_) | ExprKind::Local(_) | ExprKind::PrintText(_) => {}
         ExprKind::Part { base: inner, .. } | ExprKind::Negate(inner) | ExprKind::Print(inner) => {
             calls(inner, called);
         }
@@ -131,6 +131,7 @@ fn calls(expr: &Expr, called: &mut Vec<usize>) {
                 calls(arg, called);
             }
         }
+        ExprKind::Block(block) => block_calls(block, called),
         ExprKind::If {
             left,
             right,

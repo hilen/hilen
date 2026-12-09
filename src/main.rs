@@ -16,20 +16,19 @@ mod parser;
 mod project;
 #[cfg(unix)]
 mod slot;
+mod target;
 mod typed;
 
 use std::{
     env::args,
     io::{Read, Write, stdin, stdout},
     path::Path,
-    process::{Command, ExitCode},
+    process::{Command, ExitCode, ExitStatus},
     time::{Duration, Instant},
 };
 
-use tempfile::tempdir;
-
 use crate::{
-    build::{Failed, Made, build, header_of},
+    build::{Failed, Made, Place, build, header_of},
     error::Error,
     format::{Refused, format},
     lsp::serve,
@@ -60,7 +59,10 @@ fn main() -> ExitCode {
             .map(|()| ExitCode::SUCCESS)
             .map_err(|error| error.describe("math lsp")),
         [word] if word == FORMAT => fmt(),
-        [word, file] if word == RUN => run(Path::new(file)).map_err(told(file)),
+        [word, file] if word == RUN => run(Path::new(file), None).map_err(told(file)),
+        [word, file, function] if word == RUN => {
+            run(Path::new(file), Some(function)).map_err(told(file))
+        }
         [word, file] if word == HEADER => header_of(Path::new(file))
             .map_err(told(file))
             .and_then(|text| print(&text, "math header")),
@@ -69,7 +71,7 @@ fn main() -> ExitCode {
             .map_err(told(file)),
         _ => {
             eprintln!(
-                "usage: math <file.math or project folder>\n       math run <file.math or project folder>\n       math header <library file or project folder>\n       math fmt < file.math\n       math lsp"
+                "usage: math <file.math or project folder>\n       math run <file.math or project folder> [function that takes no value]\n       math header <library file or project folder>\n       math fmt < file.math\n       math lsp"
             );
             return ExitCode::from(2);
         }
@@ -145,36 +147,65 @@ fn fmt() -> Result<ExitCode, String> {
     print(&text, "math fmt")
 }
 
-/// Builds the program in a temp folder, so nothing lands next to the
-/// source, starts it and gives its exit code. When the program has ended,
-/// 1 line says how long the build took and how long the program ran. It
-/// goes to stderr, so what the program printed stays as it is.
-fn run(source: &Path) -> Result<ExitCode, Failed> {
-    let dir = tempdir().map_err(Error::backend)?;
-    let program = dir.path().join("program");
+/// Builds the program into its `target` folder, starts it and gives its
+/// exit code. A program whose sources did not change is not built again.
+/// `start` is the function it starts in, `main` with none. A function that
+/// gives a value prints it. When the program has ended, 1 line says how
+/// long the build took and how long the program ran. It goes to stderr, so
+/// what the program printed stays as it is.
+fn run(source: &Path, start: Option<&str>) -> Result<ExitCode, Failed> {
     let started = Instant::now();
-    if let Made::Library = build(source, Some(&program))? {
-        let problem = "this project has no `main`, so it is a library and cannot run";
-        return Err(Error::new(problem).into());
-    }
-    #[cfg(unix)]
-    let held = kept_program(&program);
-    #[cfg(unix)]
-    let program = held.as_ref().map_or(program, |held| held.program.clone());
+    let (place, fresh) = match build(source, start)? {
+        Made::Program { place, fresh } => (place, fresh),
+        Made::Library => {
+            let problem = "this project has no `main`, so it is a library and cannot run";
+            return Err(Error::new(problem).into());
+        }
+    };
     let built = started.elapsed();
-    let started = Instant::now();
-    let status = Command::new(&program)
-        .status()
-        .map_err(|error| Error::new(format!("cannot start the program: {error}")))?;
-    let ran = started.elapsed();
-    #[cfg(unix)]
-    if let Some(held) = held
-        && let Err(error) = held.free()
-    {
-        eprintln!("math: the kept program file was not given back: {error}");
+    let (status, ran) = match place {
+        Place::Target(program) => {
+            let held = program
+                .hold()
+                .map_err(|error| Error::new(format!("cannot hold the program: {error}")))?;
+            let ran = started_program(&program.path)?;
+            if let Err(error) = held.unlock() {
+                eprintln!("math: the program was not given back to the next build: {error}");
+            }
+            ran
+        }
+        Place::Loose { path, folder } => {
+            #[cfg(unix)]
+            let held = kept_program(&path);
+            #[cfg(unix)]
+            let path = held.as_ref().map_or(path, |held| held.program.clone());
+            let ran = started_program(&path)?;
+            #[cfg(unix)]
+            if let Some(held) = held
+                && let Err(error) = held.free()
+            {
+                eprintln!("math: the kept program file was not given back: {error}");
+            }
+            drop(folder);
+            ran
+        }
+    };
+    if fresh {
+        eprintln!("no change since the last build, ran in {}", span(ran));
+    } else {
+        eprintln!("built in {}, ran in {}", span(built), span(ran));
     }
-    eprintln!("built in {}, ran in {}", span(built), span(ran));
     // A program that a signal ended has no code.
     let code = status.code().and_then(|code| u8::try_from(code).ok());
     Ok(code.map_or(ExitCode::FAILURE, ExitCode::from))
+}
+
+/// Starts the program at `path` and waits for its end. Gives how it ended
+/// and how long it ran.
+fn started_program(path: &Path) -> Result<(ExitStatus, Duration), Failed> {
+    let started = Instant::now();
+    let status = Command::new(path)
+        .status()
+        .map_err(|error| Error::new(format!("cannot start the program: {error}")))?;
+    Ok((status, started.elapsed()))
 }

@@ -29,6 +29,10 @@ pub enum Role {
     TypeParameter,
     /// The name of a library in front of a dot, like `geo` in `geo.area`.
     Library,
+    /// A case of an enum, like `V4`.
+    Case,
+    /// A text in quotes.
+    Text,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -42,6 +46,11 @@ pub enum Symbol {
         name: String,
     },
     Method {
+        owner: String,
+        name: String,
+    },
+    /// A case of the enum `owner`.
+    Case {
         owner: String,
         name: String,
     },
@@ -70,6 +79,12 @@ pub enum Dot {
     Value(Option<Ty>),
     /// A library, by its name.
     Library(String),
+    /// An enum, whose cases stand behind the dot, like the `Ip` of
+    /// `Ip.V4`. `library` is the library in front of it.
+    Enum {
+        library: Option<String>,
+        name: String,
+    },
 }
 
 /// The type of a value, as far as the tokens tell it.
@@ -149,6 +164,7 @@ pub struct Field {
     pub ty: Option<Ty>,
 }
 
+/// A struct, or an enum, which has cases and no fields.
 #[derive(Clone)]
 pub struct Struct {
     pub name: String,
@@ -157,6 +173,30 @@ pub struct Struct {
     /// The bytes from the name to the `}` that ends the struct.
     pub whole: Range<usize>,
     pub fields: Vec<Field>,
+    pub cases: Vec<Case>,
+}
+
+/// A case of an enum, with the type of each value it holds.
+#[derive(Clone)]
+pub struct Case {
+    pub name: String,
+    pub range: Range<usize>,
+    pub data: Vec<Option<Ty>>,
+}
+
+impl Case {
+    /// The case as the source writes it, like `Rect(R R)`.
+    pub fn describe(&self) -> String {
+        if self.data.is_empty() {
+            return self.name.clone();
+        }
+        let data: Vec<String> = self
+            .data
+            .iter()
+            .map(|ty| ty.as_ref().map_or_else(|| "?".to_string(), Ty::written))
+            .collect();
+        format!("{}({})", self.name, data.join(" "))
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -321,13 +361,6 @@ impl Index {
             },
             _ => plain(ty, inner.next),
         })
-    }
-
-    /// A function of this text that is no method.
-    pub fn free(&self, name: &str) -> Option<&Function> {
-        self.functions
-            .iter()
-            .find(|function| function.owner.is_none() && function.name == name)
     }
 
     pub fn local(&self, function: usize, name: &str) -> Option<&Local> {

@@ -17,7 +17,7 @@ main {
 const FORMULA_PRINTS: &str = "14\n5.344535435783466e+69\n";
 
 /// The example of the repo has every feature of the language in 1 small
-/// project: a program of 2 source files and the library it uses.
+/// project: a program of 3 source files and the library it uses.
 #[test]
 fn the_example_runs() {
     let example = concat!(env!("CARGO_MANIFEST_DIR"), "/examples");
@@ -36,7 +36,7 @@ fn the_example_runs() {
         );
         String::from_utf8(output.stdout).unwrap()
     };
-    let prints = "20\n2\n120\n-1\n6\n5\nPoint { x: 3 y: 0 }\nPoint { x: 0 y: 0 }\n5\nC { r: -7 i: 24 }\n9\nPair { first: 2 second: 1 }\n3\nPoint { x: 0.25 y: 0 }\n";
+    let prints = "20\n2\n120\n-1\n6\n5\nPoint { x: 3 y: 0 }\nPoint { x: 0 y: 0 }\n5\nC { r: -7 i: 24 }\n9\nPair { first: 2 second: 1 }\n3\nPoint { x: 0.25 y: 0 }\nV4\n32\nV6\nV6\nV6\n6\n4\n6\n1\n4\nStep(Point { x: 3 y: 6 })\n3\n1\nSome(2)\n0\n1.5\nRect(3 -4)\n-12\n-4\n";
     assert_eq!(math(&["run", example]), prints);
     // A source file of the project names the project too.
     let file = concat!(env!("CARGO_MANIFEST_DIR"), "/examples/features.math");
@@ -274,5 +274,30 @@ fn main_gives_no_value() {
     assert_eq!(
         error("main -> R {\n    1\n}\n"),
         "main.math:1:1: `main` gives no value, remove `-> R`"
+    );
+}
+
+/// A text in quotes stands only as the value of `print`. Math has no text
+/// values.
+#[test]
+fn print_writes_a_text() {
+    let source = r#"main {
+    print("Ip V4")
+    print("say \"hi\"\tand \\ go\nnext")
+    print("")
+}
+"#;
+    assert_eq!(run(source), "Ip V4\nsay \"hi\"\tand \\ go\nnext\n\n");
+    assert_eq!(
+        error("main {\n    x = \"a\"\n}\n"),
+        "main.math:2:9: a text stands only as the value of `print`, like `print(\"V4\")`"
+    );
+    assert_eq!(
+        error("main {\n    print(\"abc\n}\n"),
+        "main.math:2:11: this text has no `\"` at its end, a text ends on its line"
+    );
+    assert_eq!(
+        error("main {\n    print(\"a\\q\")\n}\n"),
+        "main.math:2:13: a text knows the escapes `\\\"`, `\\\\`, `\\n` and `\\t`"
     );
 }

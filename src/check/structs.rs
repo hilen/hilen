@@ -11,7 +11,7 @@ use crate::{
     ast::{self, ANY, REAL, TypeName},
     error::{Error, Unit},
     names::is_small_case,
-    typed::{Field, Struct, Type},
+    typed::{Case, Field, Struct, Type},
 };
 
 impl<'a> Tables<'a> {
@@ -46,12 +46,14 @@ impl<'a> Tables<'a> {
                 self.struct_templates.push(StructTemplate {
                     source: item,
                     fields: Vec::new(),
+                    cases: Vec::new(),
                 });
                 Named::Template(self.struct_templates.len() - 1)
             } else {
                 self.structs.push(Struct {
                     name: item.name.clone(),
                     fields: Vec::new(),
+                    cases: Vec::new(),
                     unit,
                     of: None,
                 });
@@ -79,29 +81,60 @@ impl<'a> Tables<'a> {
                 }
                 fields.push(self.pattern(&field.ty)?);
             }
-            patterns.push(fields);
+            let mut cases = Vec::with_capacity(item.cases.len());
+            for (at, case) in item.cases.iter().enumerate() {
+                if item.cases[..at].iter().any(|known| known.name == case.name) {
+                    return Err(Error::at(
+                        case.pos,
+                        format!("case `{}` is defined twice", case.name),
+                    ));
+                }
+                let mut data = Vec::with_capacity(case.data.len());
+                for ty in &case.data {
+                    data.push(self.pattern(ty)?);
+                }
+                cases.push(data);
+            }
+            patterns.push((fields, cases));
         }
         holds_itself(program, &place)?;
         // A field can be the copy of a template struct, like `Pair<R>`,
         // and a copy needs the fields of its template. So every template
         // gets its fields first.
         let mut plain = Vec::new();
-        for (item, fields) in program.structs.iter().zip(patterns) {
+        for (item, (fields, cases)) in program.structs.iter().zip(patterns) {
             match self.struct_names.of(item.pos.origin.unit(), &item.name) {
-                Some(Named::Template(template)) => self.struct_templates[template].fields = fields,
-                Some(Named::Struct(index)) => plain.push((index, item, fields)),
+                Some(Named::Template(template)) => {
+                    let found = &mut self.struct_templates[template];
+                    found.fields = fields;
+                    found.cases = cases;
+                }
+                Some(Named::Struct(index)) => plain.push((index, item, fields, cases)),
                 None => {}
             }
         }
-        for (index, item, patterns) in plain {
-            let mut fields = Vec::with_capacity(patterns.len());
-            for (field, pattern) in item.fields.iter().zip(&patterns) {
+        for (index, item, field_patterns, case_patterns) in plain {
+            let mut fields = Vec::with_capacity(field_patterns.len());
+            for (field, pattern) in item.fields.iter().zip(&field_patterns) {
                 fields.push(Field {
                     name: field.name.clone(),
                     ty: self.make(pattern, None, field.ty.pos)?,
                 });
             }
-            self.structs[index].fields = fields;
+            let mut cases = Vec::with_capacity(case_patterns.len());
+            for (case, patterns) in item.cases.iter().zip(&case_patterns) {
+                let mut data = Vec::with_capacity(patterns.len());
+                for pattern in patterns {
+                    data.push(self.make(pattern, None, case.pos)?);
+                }
+                cases.push(Case {
+                    name: case.name.clone(),
+                    data,
+                });
+            }
+            let made = &mut self.structs[index];
+            made.fields = fields;
+            made.cases = cases;
         }
         // The copy with a `T` that is not known. The try of a template
         // works with it.
@@ -130,16 +163,24 @@ fn struct_place(world: &World, places: &Names<usize>, ty: &TypeName) -> Option<u
     }
 }
 
-/// Which structs are templates: one that names `T` in a field, or that
-/// holds a template struct with no type in `< >`, which then has the `T`
-/// of the struct around it. `place` gives the struct a written type names.
+/// The types a struct names: the ones of its fields, and the ones of the
+/// values of its cases.
+fn types_in(item: &ast::Struct) -> impl Iterator<Item = &TypeName> {
+    let fields = item.fields.iter().map(|field| &field.ty);
+    fields.chain(item.cases.iter().flat_map(|case| &case.data))
+}
+
+/// Which structs are templates: one that names `T` in a field or in a
+/// case, or that holds a template struct with no type in `< >`, which then
+/// has the `T` of the struct around it. `place` gives the struct a written
+/// type names.
 fn templates(program: &ast::Program, place: &impl Fn(&TypeName) -> Option<usize>) -> Vec<bool> {
     let mut found = vec![false; program.structs.len()];
     loop {
         let mut grew = false;
         for (index, item) in program.structs.iter().enumerate() {
-            let names = |field: &ast::Binding| names_any(&field.ty, place, &found);
-            if !found[index] && item.fields.iter().any(names) {
+            let names = |ty: &TypeName| names_any(ty, place, &found);
+            if !found[index] && types_in(item).any(names) {
                 found[index] = true;
                 grew = true;
             }
@@ -166,8 +207,9 @@ fn names_any(
     }
 }
 
-/// A struct that holds itself would be a row of reals with no end. A type
-/// in `< >` counts too: a template struct holds a value of its `T`.
+/// A struct that holds itself would be a row of reals with no end, and so
+/// would an enum. A type in `< >` counts too: a template struct holds a
+/// value of its `T`.
 fn holds_itself(
     program: &ast::Program,
     place: &impl Fn(&TypeName) -> Option<usize>,
@@ -180,27 +222,33 @@ fn holds_itself(
     let inside: Vec<Vec<usize>> = program
         .structs
         .iter()
-        .map(|item| {
-            item.fields
-                .iter()
-                .flat_map(|field| named(&field.ty))
-                .collect()
-        })
+        .map(|item| types_in(item).flat_map(named).collect())
         .collect();
     for (index, item) in program.structs.iter().enumerate() {
-        for field in &item.fields {
+        let fields = item.fields.iter().map(|field| (field.pos, vec![&field.ty]));
+        let cases = item
+            .cases
+            .iter()
+            .map(|case| (case.pos, case.data.iter().collect()));
+        for (pos, types) in fields.chain(cases) {
             let mut seen = vec![false; program.structs.len()];
-            let holds = named(&field.ty)
+            let holds = types
                 .into_iter()
+                .flat_map(named)
                 .any(|inner| inner == index || holds(&inside, inner, index, &mut seen));
             if holds {
-                return Err(Error::at(
-                    field.pos,
+                let message = if item.cases.is_empty() {
                     format!(
                         "a struct cannot hold itself, but `{}` holds itself through this field",
                         item.name
-                    ),
-                ));
+                    )
+                } else {
+                    format!(
+                        "an enum cannot hold itself, its value would never end, but `{}` holds itself through this case",
+                        item.name
+                    )
+                };
+                return Err(Error::at(pos, message));
             }
         }
     }

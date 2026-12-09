@@ -10,6 +10,8 @@ use std::{
     process::Command,
 };
 
+use tempfile::TempDir;
+
 use super::{error_in, folder, math, run_in};
 
 const GEO: &str = "[package]\nname = \"geo\"\n";
@@ -93,9 +95,10 @@ fn every_source_file_of_a_project_is_a_part_of_it() {
     assert_eq!(run_in(&dir, "app"), "1\n");
     // A source file of the project names the project too.
     assert_eq!(run_in(&dir, "app/a.math"), "1\n");
-    // A build with no `run` puts the program into the folder, by its name.
+    // A build with no `run` puts the program into the `target` folder of
+    // the project, by its name.
     assert!(math(&dir, &["app"]).status.success());
-    assert!(dir.path().join("app").join("app").is_file());
+    assert!(dir.path().join("app/target/app").is_file());
 }
 
 #[test]
@@ -474,4 +477,107 @@ fn a_second_build_links_with_no_cc() {
     let said = String::from_utf8_lossy(&output.stderr);
     assert!(output.status.success(), "{said}");
     assert_eq!(String::from_utf8_lossy(&output.stdout), "4\n");
+}
+
+/// `math run` with a function behind the path starts the program in that
+/// function. It takes no value, and what it gives is printed. A project
+/// with no `main` runs a function that way too.
+#[test]
+fn run_starts_the_function_it_names() {
+    let dir = folder(&[
+        (
+            "one.math",
+            "main {\n    print(1)\n}\n\nhello {\n    print(\"hello\")\n}\n\nanswer = 6 * 7\n\nsquare R = a * a\n",
+        ),
+        ("geo/math.toml", GEO),
+        ("geo/shapes.math", "area = 3 * 4\n"),
+    ]);
+    assert_eq!(run_in(&dir, "one.math"), "1\n");
+    let started = |words: &[&str]| {
+        let output = math(&dir, words);
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        String::from_utf8(output.stdout).unwrap()
+    };
+    assert_eq!(started(&["run", "one.math", "hello"]), "hello\n");
+    assert_eq!(started(&["run", "one.math", "answer"]), "42\n");
+    assert_eq!(started(&["run", "geo", "area"]), "12\n");
+    assert_eq!(
+        error_in(&dir, &["run", "one.math", "square"]),
+        "one.math:11:1: `square` takes values, only a function that takes none can run"
+    );
+    assert_eq!(
+        error_in(&dir, &["run", "one.math", "nope"]),
+        "one.math: no function `nope` to run, the program has none of that name"
+    );
+}
+
+/// What `math run` says on stderr after the program ended.
+fn told_after_run(dir: &TempDir, words: &[&str]) -> String {
+    let output = math(dir, words);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    String::from_utf8(output.stderr).unwrap()
+}
+
+/// A program stays in the `target` folder of its project. A run whose
+/// sources, libraries and start did not change starts it and builds
+/// nothing. A change of any of them builds it again, written over the same
+/// file.
+#[test]
+fn a_run_with_no_change_starts_the_kept_program() {
+    let dir = folder(&[
+        ("geo/math.toml", GEO),
+        ("geo/shapes.math", &shapes()),
+        ("app/math.toml", BY_PATH),
+        (
+            "app/main.math",
+            "main {\n    print(big(1))\n}\n\nhello {\n    print(2)\n}\n",
+        ),
+    ]);
+    let built = |told: &str| told.starts_with("built in ");
+    let kept = |told: &str| told.starts_with("no change since the last build, ran in ");
+    assert!(built(&told_after_run(&dir, &["run", "app"])));
+    assert!(kept(&told_after_run(&dir, &["run", "app"])));
+    // Another start function is another program, kept beside the first.
+    assert!(built(&told_after_run(&dir, &["run", "app", "hello"])));
+    assert!(kept(&told_after_run(&dir, &["run", "app", "hello"])));
+    assert!(kept(&told_after_run(&dir, &["run", "app"])));
+    let program = dir.path().join("app/target/app");
+    assert!(program.is_file());
+    assert!(dir.path().join("app/target/app-hello").is_file());
+    // The machine code of each function is kept in the `target` too.
+    assert!(dir.path().join("app/target/functions").is_dir());
+    #[cfg(unix)]
+    let file = {
+        use std::os::unix::fs::MetadataExt;
+        program.metadata().unwrap().ino()
+    };
+    // A change behind the header of the library changes the program.
+    write(
+        dir.path().join("geo/shapes.math"),
+        shapes().replace("a * 30", "a * 31"),
+    )
+    .unwrap();
+    assert!(built(&told_after_run(&dir, &["run", "app"])));
+    assert_eq!(run_in(&dir, "app"), "466\n");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        assert_eq!(program.metadata().unwrap().ino(), file);
+    }
+    // So does a change of the program itself.
+    write(
+        dir.path().join("app/main.math"),
+        "main {\n    print(3)\n}\n",
+    )
+    .unwrap();
+    assert!(built(&told_after_run(&dir, &["run", "app"])));
+    assert!(kept(&told_after_run(&dir, &["run", "app"])));
 }

@@ -1,0 +1,514 @@
+//! The enums of a body: a case as a value, and a match, which runs the arm
+//! of the case a value is.
+//!
+//! A match keeps its value in a local no name can mean, and asks for its
+//! case number with an `if` for each arm. So the code generator needs
+//! nothing new for it.
+
+use super::{
+    body::{Kind, Local, Scope},
+    expr::{real, unknown},
+    template::{Named, Want},
+};
+use crate::{
+    ast::{self, Bind, Comparison, TypeName},
+    error::{Error, Pos},
+    names::starts_capital,
+    typed::{self, Expr, ExprKind, Place, Statement as Step, Type},
+};
+
+/// The case a value names.
+#[derive(Clone, Copy)]
+pub(super) enum Found {
+    /// A case of an enum that is no template, or of a copy of a template.
+    Case { owner: usize, case: usize },
+    /// A case of a template enum, whose values say what `T` is.
+    Template { template: usize, case: usize },
+}
+
+impl<'a> Scope<'a> {
+    /// The case a capital name with no enum in front of it means: one of
+    /// the type the place of the value has, or inside a method of an enum
+    /// one of that enum.
+    pub(super) fn bare_case(&self, name: &str, hint: Option<Type>) -> Option<Found> {
+        if !starts_capital(name) {
+            return None;
+        }
+        let tables = self.tables;
+        let case_of = |ty: Option<Type>| {
+            let Some(Type::Struct(owner)) = ty else {
+                return None;
+            };
+            let cases = &tables.structs[owner].cases;
+            let case = cases.iter().position(|case| case.name == name)?;
+            Some(Found::Case { owner, case })
+        };
+        case_of(hint).or_else(|| case_of(self.signature.owner))
+    }
+
+    /// The case a value names, with its enum in front of it, like `Ip.V4`,
+    /// or with none. None while the type of its place is not known yet,
+    /// which a later pass knows.
+    pub(super) fn find_case(
+        &self,
+        ty: Option<&TypeName>,
+        name: &str,
+        pos: Pos,
+        hint: Option<Type>,
+    ) -> Result<Option<Found>, Error> {
+        let tables = self.tables;
+        let Some(ty) = ty else {
+            if let Some(found) = self.bare_case(name, hint) {
+                return Ok(Some(found));
+            }
+            if self.later_case(name, hint) {
+                return Ok(None);
+            }
+            return Err(self
+                .unknown_case(name, pos)
+                .unwrap_or_else(|| Error::at(pos, format!("unknown case `{name}`"))));
+        };
+        let no_case = || Error::at(pos, format!("`{}` has no case `{name}`", ty.name));
+        let no_enum = || {
+            Error::at(
+                ty.pos,
+                format!("`{}` is a struct, only an enum has cases", ty.name),
+            )
+        };
+        match tables.named(ty)? {
+            Some(Named::Struct(owner)) => {
+                let cases = &tables.structs[owner].cases;
+                if cases.is_empty() {
+                    return Err(no_enum());
+                }
+                let case = cases
+                    .iter()
+                    .position(|case| case.name == name)
+                    .ok_or_else(no_case)?;
+                Ok(Some(Found::Case { owner, case }))
+            }
+            Some(Named::Template(template)) => {
+                let cases = &tables.struct_templates[template].source.cases;
+                if cases.is_empty() {
+                    return Err(no_enum());
+                }
+                let case = cases
+                    .iter()
+                    .position(|case| case.name == name)
+                    .ok_or_else(no_case)?;
+                // A place whose type is known says what `T` is.
+                match hint {
+                    Some(Type::Struct(owner))
+                        if tables.copied[owner].is_some_and(|(made, _)| made == template) =>
+                    {
+                        Ok(Some(Found::Case { owner, case }))
+                    }
+                    Some(Type::Unknown) => Ok(None),
+                    _ => Ok(Some(Found::Template { template, case })),
+                }
+            }
+            None => Err(Error::at(ty.pos, format!("unknown enum `{}`", ty.name))),
+        }
+    }
+
+    /// A name that is a case of some enum stands where the type is not
+    /// known yet: the copy of a template enum its place names is not made
+    /// so far. The pass after the copy is made reads it.
+    pub(super) fn later_case(&self, name: &str, hint: Option<Type>) -> bool {
+        hint == Some(Type::Unknown) && !self.names_value(name) && !self.case_owners(name).is_empty()
+    }
+
+    /// The error for a capital name that no value has, when it is a case
+    /// of an enum: the case needs its enum in front of it there.
+    pub(super) fn unknown_case(&self, name: &str, pos: Pos) -> Option<Error> {
+        let message = match self.case_owners(name).as_slice() {
+            [] => return None,
+            [owner] => format!(
+                "`{name}` is a case of `{owner}`, write `{owner}.{name}` where the type is not known"
+            ),
+            many => {
+                let quoted: Vec<String> = many.iter().map(|owner| format!("`{owner}`")).collect();
+                format!(
+                    "`{name}` is a case of {}, write its enum in front of it",
+                    quoted.join(" and ")
+                )
+            }
+        };
+        Some(Error::at(pos, message))
+    }
+
+    /// The enums with a case of this name, as a message names them.
+    fn case_owners(&self, name: &str) -> Vec<&'a str> {
+        if !starts_capital(name) {
+            return Vec::new();
+        }
+        let tables = self.tables;
+        // A template enum is named by its copy with a `T` that is not
+        // known, which has the name of the template.
+        tables
+            .structs
+            .iter()
+            .enumerate()
+            .filter(|(at, item)| {
+                let template = tables.copied[*at].is_none_or(|(_, of)| of == Type::Unknown);
+                template && item.cases.iter().any(|case| case.name == name)
+            })
+            .map(|(at, _)| tables.labels[at].as_str())
+            .collect()
+    }
+
+    /// The error for a value of an enum written like the value of a
+    /// struct, with its name and `{ }`.
+    pub(super) fn enum_literal(&self, case: &str, name: &str, pos: Pos) -> Error {
+        Error::at(
+            pos,
+            format!("`{name}` is an enum, a value of it is 1 of its cases, like `{name}.{case}`"),
+        )
+    }
+
+    /// A case as a value. `args` are its values in `()`, None with no `()`.
+    pub(super) fn case_value(
+        &mut self,
+        found: Found,
+        name: &str,
+        args: Option<&'a [ast::Expr]>,
+        pos: Pos,
+    ) -> Result<Expr, Error> {
+        let tables = self.tables;
+        match found {
+            Found::Case { owner, case } => {
+                let data = &tables.structs[owner].cases[case].data;
+                let args = given(name, data.len(), args, pos)?;
+                let mut values = Vec::with_capacity(args.len());
+                for (arg, ty) in args.iter().zip(data) {
+                    values.push(self.typed(arg, *ty)?);
+                }
+                self.tagged(owner, case, values, pos)
+            }
+            Found::Template { template, case } => {
+                let patterns = &tables.struct_templates[template].cases[case];
+                let args = given(name, patterns.len(), args, pos)?;
+                let mut values = Vec::with_capacity(args.len());
+                let mut of = None;
+                for (arg, pattern) in args.iter().zip(patterns) {
+                    let value = self.value(arg)?;
+                    if !tables.fits(pattern, value.ty, &mut of) {
+                        let problem = self.misfit(pattern, of, value.ty, &format!("this `{name}`"));
+                        return Err(Error::at(arg.pos, problem));
+                    }
+                    values.push(value);
+                }
+                let Some(of) = of else {
+                    // A value whose type is not known yet can tell it later.
+                    if values.iter().any(|value| !tables.settled(value.ty)) {
+                        return Ok(unknown());
+                    }
+                    let source = tables.struct_templates[template].source;
+                    return Err(Error::at(
+                        pos,
+                        format!(
+                            "nothing here says what `T` of `{}` is for `{name}`. It needs a place whose type is known, like a parameter or a name with its type written",
+                            source.name
+                        ),
+                    ));
+                };
+                let Some(&owner) = tables.struct_copies.get(&(template, of)) else {
+                    self.wants.push(Want::Struct { template, of, pos });
+                    return Ok(unknown());
+                };
+                self.tagged(owner, case, values, pos)
+            }
+        }
+    }
+
+    /// The value of the case at `case` of the enum `owner`: its number,
+    /// its values, and a 0 for each real of a bigger case.
+    fn tagged(
+        &self,
+        owner: usize,
+        case: usize,
+        values: Vec<Expr>,
+        pos: Pos,
+    ) -> Result<Expr, Error> {
+        let data = &self.tables.structs[owner].cases[case].data;
+        let mut parts = Vec::with_capacity(values.len() + 2);
+        parts.push((0, real(ExprKind::Number(number(case, pos)?))));
+        let mut at = 1;
+        for (value, ty) in values.into_iter().zip(data) {
+            parts.push((at, value));
+            at += self.size(*ty);
+        }
+        for slot in at..self.size(Type::Struct(owner)) {
+            parts.push((slot, real(ExprKind::Number(0.0))));
+        }
+        Ok(Expr {
+            kind: ExprKind::Literal(parts),
+            ty: Type::Struct(owner),
+        })
+    }
+
+    /// A match: the value, and an arm for each case of it, or `_` for the
+    /// cases that have none. `open` is the place of its `{` and `hint` the
+    /// type the place of its value has, when it is known.
+    pub(super) fn matching(
+        &mut self,
+        source: &'a ast::Expr,
+        arms: &'a [ast::Arm],
+        open: Pos,
+        hint: Option<Type>,
+    ) -> Result<Expr, Error> {
+        if self.valued.is_some() {
+            return Err(Error::at(
+                open,
+                "the value of a constant has no arms, a function can have them",
+            ));
+        }
+        let value = self.value(source)?;
+        let tables = self.tables;
+        let owner = match value.ty {
+            Type::Struct(owner) if !tables.structs[owner].cases.is_empty() => owner,
+            // Its case is not known yet, the pass that knows it reads the
+            // arms.
+            Type::Unknown => return Ok(unknown()),
+            Type::Real => {
+                return Err(Error::at(
+                    open,
+                    "a number has no cases, only the value of an enum has arms",
+                ));
+            }
+            Type::Struct(_) => {
+                return Err(Error::at(
+                    open,
+                    format!(
+                        "`{}` is a struct and has no cases, only the value of an enum has arms",
+                        self.type_name(value.ty)
+                    ),
+                ));
+            }
+            Type::Unit => {
+                return Err(Error::at(
+                    source.pos,
+                    "this call gives no value, so it has no case",
+                ));
+            }
+        };
+        let cases = &tables.structs[owner].cases;
+        let held = self.locals.len();
+        self.locals.push(Local {
+            name: "",
+            ty: value.ty,
+            kind: Kind::Variable,
+        });
+        let mut seen = vec![false; cases.len()];
+        let mut rest = false;
+        let mut branches = Vec::with_capacity(arms.len());
+        // What the arms give, as far as it is known.
+        let mut given: Option<Type> = None;
+        for arm in arms {
+            if rest {
+                return Err(Error::at(
+                    arm.pos,
+                    "`_` stands for every case that is left, so no arm stands behind it",
+                ));
+            }
+            let case = match &arm.case {
+                None => {
+                    rest = true;
+                    None
+                }
+                Some(name) => {
+                    let Some(at) = cases.iter().position(|case| case.name == *name) else {
+                        return Err(Error::at(
+                            arm.pos,
+                            format!("`{}` has no case `{name}`", self.type_name(value.ty)),
+                        ));
+                    };
+                    if seen[at] {
+                        return Err(Error::at(arm.pos, format!("`{name}` has an arm already")));
+                    }
+                    seen[at] = true;
+                    Some(at)
+                }
+            };
+            let outer = self.visible.len();
+            let mut steps = Vec::new();
+            if let Some(at) = case {
+                let data = &cases[at].data;
+                fits_binds(&cases[at].name, data.len(), &arm.binds, arm.pos)?;
+                let mut start = 1;
+                for (bind, ty) in arm.binds.iter().zip(data) {
+                    let reals = start..start + self.size(*ty);
+                    start = reals.end;
+                    let Some(name) = &bind.name else {
+                        continue;
+                    };
+                    self.can_declare(name, bind.pos)?;
+                    if self.find(name).is_some() {
+                        return Err(Error::at(
+                            bind.pos,
+                            format!("`{name}` is already defined in this function"),
+                        ));
+                    }
+                    let local = self.declare(name, *ty, Kind::Variable);
+                    let part = Expr {
+                        kind: ExprKind::Part {
+                            base: Box::new(self.local(held)),
+                            reals: reals.clone(),
+                        },
+                        ty: *ty,
+                    };
+                    let place = Place {
+                        local,
+                        reals: 0..reals.len(),
+                    };
+                    steps.push(Step::Set { place, value: part });
+                }
+            }
+            let mut block = self.block(&arm.body, hint.or(given))?;
+            self.visible.truncate(outer);
+            let ty = block.ty();
+            if let Some(known) = given
+                && !tables.same(known, ty)
+            {
+                let pos = arm.body.tail.as_ref().map_or(arm.pos, |tail| tail.pos);
+                return Err(Error::at(
+                    pos,
+                    format!(
+                        "this arm gives {}, but the arm before it gives {}",
+                        self.a(ty),
+                        self.a(known)
+                    ),
+                ));
+            }
+            if given.is_none_or(|known| known == Type::Unknown) {
+                given = Some(ty);
+            }
+            steps.append(&mut block.steps);
+            block.steps = steps;
+            branches.push((case, block));
+        }
+        if !rest && let Some(missing) = seen.iter().position(|seen| !seen) {
+            return Err(Error::at(
+                open,
+                format!(
+                    "this match has no arm for `{}`, add one, or `_` for every case that is left",
+                    cases[missing].name
+                ),
+            ));
+        }
+        let ty = given.unwrap_or(Type::Unit);
+        // The last arm runs when no arm before it did, so it asks nothing.
+        let mut chain = None;
+        for (case, block) in branches.into_iter().rev() {
+            let kind = match (chain, case) {
+                (Some(next), Some(case)) => {
+                    let held_number = Expr {
+                        kind: ExprKind::Part {
+                            base: Box::new(self.local(held)),
+                            reals: 0..1,
+                        },
+                        ty: Type::Real,
+                    };
+                    ExprKind::If {
+                        left: Box::new(held_number),
+                        op: Comparison::Equal,
+                        right: Box::new(real(ExprKind::Number(number(case, open)?))),
+                        then: block,
+                        otherwise: typed::Block {
+                            steps: Vec::new(),
+                            tail: Some(Box::new(next)),
+                        },
+                    }
+                }
+                _ => ExprKind::Block(block),
+            };
+            chain = Some(Expr { kind, ty });
+        }
+        let place = Place {
+            local: held,
+            reals: 0..self.size(value.ty),
+        };
+        Ok(Expr {
+            kind: ExprKind::Block(typed::Block {
+                steps: vec![Step::Set { place, value }],
+                tail: chain.map(Box::new),
+            }),
+            ty,
+        })
+    }
+}
+
+/// The values a case is given in `()`, when they are as many as it holds.
+fn given<'e>(
+    name: &str,
+    holds: usize,
+    args: Option<&'e [ast::Expr]>,
+    pos: Pos,
+) -> Result<&'e [ast::Expr], Error> {
+    match args {
+        None if holds == 0 => Ok(&[]),
+        None => Err(Error::at(
+            pos,
+            format!(
+                "`{name}` holds {}, write {} in `()` behind it, like `{name}(..)`",
+                values(holds),
+                if holds == 1 { "it" } else { "them" }
+            ),
+        )),
+        Some(_) if holds == 0 => Err(Error::at(
+            pos,
+            format!("`{name}` holds no value, so it has no `()`"),
+        )),
+        Some(args) if args.len() == holds => Ok(args),
+        Some(args) => Err(Error::at(
+            pos,
+            format!(
+                "`{name}` holds {}, but {} given",
+                values(holds),
+                match args.len() {
+                    1 => "1 is".to_string(),
+                    count => format!("{count} are"),
+                }
+            ),
+        )),
+    }
+}
+
+/// Refuses an arm that does not name as many values as its case holds.
+fn fits_binds(name: &str, holds: usize, binds: &[Bind], pos: Pos) -> Result<(), Error> {
+    if binds.len() == holds {
+        return Ok(());
+    }
+    let message = if holds == 0 {
+        format!("`{name}` holds no value, so its arm has no `()`")
+    } else if binds.is_empty() {
+        format!(
+            "`{name}` holds {}, so its arm has a name for each right behind it, like `{name}({})`, with `_` for one it does not use",
+            values(holds),
+            vec!["x"; holds].join(" ")
+        )
+    } else {
+        format!(
+            "`{name}` holds {}, but this arm names {}",
+            values(holds),
+            binds.len()
+        )
+    };
+    Err(Error::at(pos, message))
+}
+
+/// The number of the case at `case` of its enum, which is the first real
+/// of its value.
+fn number(case: usize, pos: Pos) -> Result<f64, Error> {
+    u32::try_from(case)
+        .map(f64::from)
+        .map_err(|_| Error::at(pos, "an enum has more cases than a value can tell apart"))
+}
+
+/// A count of values as a message says it.
+fn values(count: usize) -> String {
+    match count {
+        1 => "1 value".to_string(),
+        count => format!("{count} values"),
+    }
+}

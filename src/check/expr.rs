@@ -34,10 +34,20 @@ pub(super) fn unknown() -> Expr {
 impl<'a> Scope<'a> {
     pub(super) fn expr(&mut self, source: &'a ast::Expr) -> Result<Expr, Error> {
         let pos = source.pos;
+        // The hint is for this value alone, not for the values inside it.
+        let hint = self.hint.take();
         match &source.kind {
             Source::Number(number) => Ok(real(ExprKind::Number(*number))),
             Source::Imaginary(number) => self.imaginary(*number, pos),
-            Source::Variable(name) => self.variable(name, pos),
+            Source::Text(_) => Err(Error::at(
+                pos,
+                "a text stands only as the value of `print`, like `print(\"V4\")`",
+            )),
+            Source::Variable(name) => match self.bare_case(name, hint) {
+                Some(found) => self.case_value(found, name, None, pos),
+                None if self.later_case(name, hint) => Ok(unknown()),
+                None => self.variable(name, pos),
+            },
             Source::SelfValue => match self.signature.owner {
                 Some(_) => Ok(self.local(0)),
                 None => Err(Error::at(pos, "`self` is only known inside a method")),
@@ -62,13 +72,21 @@ impl<'a> Scope<'a> {
                 condition,
                 then,
                 otherwise,
-            } => self.branch(condition, then, otherwise.as_ref()),
+            } => self.branch(condition, then, otherwise.as_ref(), hint),
+            Source::Case { ty, name, args } => {
+                match self.find_case(ty.as_ref(), name, pos, hint)? {
+                    Some(found) => self.case_value(found, name, args.as_deref(), pos),
+                    None => Ok(unknown()),
+                }
+            }
+            Source::Match { value, arms, open } => self.matching(value, arms, *open, hint),
         }
     }
 
     /// A value of 1 given type. A value whose type is not known yet
     /// passes, the pass that knows it checks it.
     pub(super) fn typed(&mut self, source: &'a ast::Expr, wanted: Type) -> Result<Expr, Error> {
+        self.hint = Some(wanted);
         let found = self.expr(source)?;
         if self.tables.same(found.ty, wanted) {
             return Ok(found);
@@ -134,7 +152,9 @@ impl<'a> Scope<'a> {
         match tables.function(self.unit, name) {
             Seen::One(function) => self.read(function, None, pos),
             Seen::Many(libraries) => Err(tables.in_many(name, &libraries, pos)),
-            Seen::None => Err(Error::at(pos, format!("unknown name `{name}`"))),
+            Seen::None => Err(self
+                .unknown_case(name, pos)
+                .unwrap_or_else(|| Error::at(pos, format!("unknown name `{name}`")))),
         }
     }
 
@@ -153,7 +173,7 @@ impl<'a> Scope<'a> {
 
     /// The name means a value here: a local, a field or a method of the
     /// struct of the method, a constant or a function.
-    fn names_value(&self, name: &str) -> bool {
+    pub(super) fn names_value(&self, name: &str) -> bool {
         if self.find(name).is_some() {
             return true;
         }
@@ -217,6 +237,9 @@ impl<'a> Scope<'a> {
         let mut scope = Scope::new(self.tables, &constant.signature, Some(index), unit);
         scope.expanding.clone_from(&self.expanding);
         scope.expanding.push(index);
+        if let Some(ty) = &constant.source.ty {
+            scope.hint = Some(scope.written(ty)?);
+        }
         let value = scope.value(&constant.source.value)?;
         self.waits.append(&mut scope.waits);
         self.wants.append(&mut scope.wants);
@@ -266,20 +289,23 @@ impl<'a> Scope<'a> {
     /// An `if`. Both blocks have to give the same, and with no `else` that
     /// is no value. A block whose value is not known yet leaves the value
     /// of the other one, so a function that calls itself gets what it
-    /// gives from the block that does not.
+    /// gives from the block that does not. `hint` is the type the place of
+    /// its value has, when it is known, and else the `else` gets the type
+    /// of the first block.
     fn branch(
         &mut self,
         condition: &'a Condition,
         then: &'a ast::Block,
         otherwise: Option<&'a ast::Block>,
+        hint: Option<Type>,
     ) -> Result<Expr, Error> {
         let left = Box::new(self.typed(&condition.left, Type::Real)?);
         let right = Box::new(self.typed(&condition.right, Type::Real)?);
-        let first = self.block(then)?;
+        let first = self.block(then, hint)?;
         let given = first.ty();
         let (second, ty) = match otherwise {
             Some(block) => {
-                let second = self.block(block)?;
+                let second = self.block(block, hint.or(Some(given)))?;
                 let other = second.ty();
                 if !self.tables.same(other, given) {
                     let pos = block.tail.as_ref().map_or(block.end, |tail| tail.pos);
@@ -381,6 +407,9 @@ impl<'a> Scope<'a> {
     ) -> Result<Expr, Error> {
         let structs = &self.tables.structs;
         let owner = match self.tables.named_at(library, name, pos)? {
+            Some(Named::Struct(owner)) if !structs[owner].cases.is_empty() => {
+                return Err(self.enum_literal(&structs[owner].cases[0].name, name, pos));
+            }
             Some(Named::Struct(owner)) => owner,
             Some(Named::Template(template)) => {
                 return self.template_literal(template, name, inits, pos);
@@ -431,6 +460,9 @@ impl<'a> Scope<'a> {
     ) -> Result<Expr, Error> {
         let tables = self.tables;
         let found = &tables.struct_templates[template];
+        if let Some(case) = found.source.cases.first() {
+            return Err(self.enum_literal(&case.name, name, pos));
+        }
         let fields = &found.source.fields;
         let mut given = vec![false; fields.len()];
         let mut values = Vec::with_capacity(inits.len());

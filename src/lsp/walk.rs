@@ -7,7 +7,7 @@ use std::ops::Range;
 use super::{
     body::Body,
     index::{
-        Constant, Field, Function, Index, Local, LocalKind, Role, Struct, Symbol, Ty, Written,
+        Case, Constant, Field, Function, Index, Local, LocalKind, Role, Struct, Symbol, Ty, Written,
     },
     shelf::Book,
 };
@@ -388,6 +388,7 @@ impl<'a> Items<'a> {
             whole: range.clone(),
             range,
             fields: Vec::new(),
+            cases: Vec::new(),
         };
         if self.kind(self.at) == Some(&TokenKind::LeftBrace) {
             self.at += 1;
@@ -417,11 +418,56 @@ impl<'a> Items<'a> {
                     // A struct with no `}` yet ends in front of the next
                     // function, struct or block of methods.
                     _ if self.heads_function(self.at, false) || self.heads_block(self.at) => break,
+                    // A capital name with no `=` behind it is a case of an
+                    // enum. A constant below an enum with no `}` yet has one.
+                    (Some(TokenKind::Ident(case)), next)
+                        if starts_capital(case) && next != Some(&TokenKind::Equals) =>
+                    {
+                        let case = self.case(name);
+                        item.cases.push(case);
+                    }
                     _ => self.at += 1,
                 }
             }
         }
         self.index.structs.push(item);
+    }
+
+    /// A case of the enum `owner`, from its name on, with the types of its
+    /// values in `()`.
+    fn case(&mut self, owner: &str) -> Case {
+        let range = self.range(self.at);
+        let name = match self.kind(self.at) {
+            Some(TokenKind::Ident(name)) => name.clone(),
+            _ => String::new(),
+        };
+        self.at += 1;
+        let symbol = Symbol::Case {
+            owner: owner.to_string(),
+            name: name.clone(),
+        };
+        self.index.name(&range, symbol, Role::Case);
+        let mut data = Vec::new();
+        if self.kind(self.at) == Some(&TokenKind::LeftParen) {
+            self.at += 1;
+            loop {
+                match self.kind(self.at) {
+                    Some(TokenKind::RightParen) => {
+                        self.at += 1;
+                        break;
+                    }
+                    Some(TokenKind::Ident(_)) => {
+                        let before = self.at;
+                        data.push(self.type_name());
+                        if self.at == before {
+                            break;
+                        }
+                    }
+                    _ => break,
+                }
+            }
+        }
+        Case { name, range, data }
     }
 
     /// The methods of a struct, from its name on. `heads_block` saw the

@@ -36,6 +36,12 @@ impl<'a> Scope<'a> {
             let [arg] = args else {
                 return Err(wrong_count(name, 1, args.len(), pos));
             };
+            if let ast::ExprKind::Text(text) = &arg.kind {
+                return Ok(Expr {
+                    kind: ExprKind::PrintText(text.clone()),
+                    ty: Type::Unit,
+                });
+            }
             return Ok(Expr {
                 kind: ExprKind::Print(Box::new(self.value(arg)?)),
                 ty: Type::Unit,

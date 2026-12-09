@@ -5,7 +5,7 @@ use std::{iter::once, ops::Range};
 
 use super::{
     index::{
-        Constant, Dot, Field, Function, Index, Local, LocalKind, Struct, Symbol, Ty, declared,
+        Case, Constant, Dot, Field, Function, Index, Local, LocalKind, Struct, Symbol, Ty, declared,
     },
     shelf::{Book, Part},
 };
@@ -44,6 +44,8 @@ pub enum OfferKind {
     Keyword,
     Type,
     Constant,
+    Enum,
+    Case,
 }
 
 /// A name the list of completions offers.
@@ -163,8 +165,56 @@ impl<'a> Known<'a> {
             .find(|(_, function)| function.name == name && owned_by(function, owner))
     }
 
-    /// The struct is a template: a field of it names `T`, or holds a
-    /// template struct with no `< >`.
+    /// A case of the enum `owner` by its name.
+    pub fn case(self, owner: &str, name: &str) -> Option<(Home, &'a Case)> {
+        let (home, item) = self.structure(owner)?;
+        let case = item.cases.iter().find(|case| case.name == name)?;
+        Some((home, case))
+    }
+
+    /// The enum that has a case of this name, the first one the compiler
+    /// would look in.
+    pub fn case_owner(self, name: &str) -> Option<&'a str> {
+        self.indexes().find_map(|(_, index)| {
+            let has = |item: &&Struct| item.cases.iter().any(|case| case.name == name);
+            index
+                .structs
+                .iter()
+                .find(has)
+                .map(|item| item.name.as_str())
+        })
+    }
+
+    /// The struct with this name is an enum: it has cases.
+    pub fn is_enum(self, name: &str) -> bool {
+        self.structure(name)
+            .is_some_and(|(_, item)| !item.cases.is_empty())
+    }
+
+    /// The type of a value of a case of the enum `owner`. The values of a
+    /// case of a template enum say what its `T` is. `values` are the types
+    /// of the values in its `()`.
+    pub fn case_type(self, owner: &str, name: &str, values: &[Option<Ty>]) -> Ty {
+        let bare = Ty::Struct(owner.to_string());
+        let Some((_, case)) = self.case(owner, name).filter(|_| self.template(owner)) else {
+            return bare;
+        };
+        let mut of = None;
+        for (pattern, value) in case.data.iter().zip(values) {
+            if let (Some(pattern), Some(value)) = (pattern, value)
+                && !self.fits(pattern, value, &mut of)
+            {
+                break;
+            }
+        }
+        match of {
+            Some(of) => Ty::Of(owner.to_string(), Box::new(of)),
+            None => bare,
+        }
+    }
+
+    /// The struct is a template: a field or a case of it names `T`, or
+    /// holds a template struct with no `< >`.
     pub fn template(self, name: &str) -> bool {
         self.template_within(name, 0)
     }
@@ -173,9 +223,14 @@ impl<'a> Known<'a> {
         let Some((_, item)) = self.structure(name).filter(|_| depth < DEEPEST) else {
             return false;
         };
-        item.fields
+        let fields = item.fields.iter().map(|field| field.ty.as_ref());
+        let cases = item
+            .cases
             .iter()
-            .filter_map(|field| field.ty.as_ref())
+            .flat_map(|case| case.data.iter().map(Option::as_ref));
+        fields
+            .chain(cases)
+            .flatten()
             .any(|ty| self.names_any(ty, depth + 1))
     }
 
@@ -359,6 +414,10 @@ impl<'a> Known<'a> {
                 let (home, function) = self.method(owner, name)?;
                 (home, &function.range)
             }
+            Symbol::Case { owner, name } => {
+                let (home, case) = self.case(owner, name)?;
+                (home, &case.range)
+            }
             Symbol::Local { function, name } => {
                 (Home::Here, &self.index.local(*function, name)?.range)
             }
@@ -407,6 +466,9 @@ impl<'a> Known<'a> {
             Symbol::Field { owner, name } => self
                 .field(owner, name)
                 .map(|(_, field)| declared(name, field.ty.as_ref())),
+            Symbol::Case { owner, name } => self
+                .case(owner, name)
+                .map(|(_, case)| format!("{owner}.{}", case.describe())),
             Symbol::Local { function, name } => {
                 self.index.local(*function, name).map(Local::describe)
             }
@@ -428,6 +490,7 @@ impl<'a> Known<'a> {
             Symbol::Function(_)
             | Symbol::Field { .. }
             | Symbol::Method { .. }
+            | Symbol::Case { .. }
             | Symbol::Local { .. }
             | Symbol::Constant(_)
             | Symbol::Library(_) => None,
@@ -452,6 +515,11 @@ impl<'a> Known<'a> {
                     only.list(only.indexes(), source, &mut offers);
                     offers
                 }
+                // Behind an enum stand its cases.
+                Some((_, Dot::Enum { library, name })) => match library {
+                    Some(library) => self.within(library).cases(name),
+                    None => self.cases(name),
+                },
                 // No struct stands at a dot inside a number or behind a
                 // value that is none.
                 Some((_, Dot::Value(None))) | None => Vec::new(),
@@ -474,6 +542,8 @@ impl<'a> Known<'a> {
         if let Some(owner) = around.owner.as_ref().and_then(Ty::owner) {
             offers.push(offer(SELF, owner, OfferKind::Keyword));
             offers.extend(self.members(owner, source));
+            // A method of an enum names its cases with no enum in front.
+            offers.extend(self.cases(owner));
         }
         for local in &around.locals {
             // A name the body declares counts from the end of its name on.
@@ -495,8 +565,16 @@ impl<'a> Known<'a> {
         for (home, index) in texts {
             let text = self.text(home, source);
             for item in &index.structs {
-                let detail = format!("struct {}", item.name);
-                push_new(offers, offer(&item.name, &detail, OfferKind::Struct));
+                let found = if item.cases.is_empty() {
+                    offer(
+                        &item.name,
+                        &format!("struct {}", item.name),
+                        OfferKind::Struct,
+                    )
+                } else {
+                    offer(&item.name, &format!("enum {}", item.name), OfferKind::Enum)
+                };
+                push_new(offers, found);
             }
             for function in &index.functions {
                 if function.owner.is_none() {
@@ -509,6 +587,17 @@ impl<'a> Known<'a> {
                 push_new(offers, offer(&constant.name, whole, OfferKind::Constant));
             }
         }
+    }
+
+    /// The cases of an enum.
+    fn cases(self, owner: &str) -> Vec<Offer> {
+        let Some((_, item)) = self.structure(owner) else {
+            return Vec::new();
+        };
+        item.cases
+            .iter()
+            .map(|case| offer(&case.name, &case.describe(), OfferKind::Case))
+            .collect()
     }
 
     /// The fields of a struct and its methods with a name.

@@ -38,7 +38,7 @@ use serde_json::{Value, from_value, to_value};
 use url::Url;
 
 use self::{
-    index::{Index, Role, Symbol},
+    index::{Function, Index, Role, Symbol},
     known::{Home, Known, OfferKind},
     problems::clean,
     shelf::{Book, Part, book, book_of, books, file_uri, header_copy, sources, write_copies},
@@ -65,7 +65,7 @@ const RUN_COMMAND: &str = "math.run";
 const CONSTANT: &str = "const";
 const CONTROL_FLOW: &str = "controlFlow";
 /// The roles in the order the legend numbers them.
-const ROLES: [Role; 11] = [
+const ROLES: [Role; 13] = [
     Role::Keyword,
     Role::Number,
     Role::Type,
@@ -77,6 +77,8 @@ const ROLES: [Role; 11] = [
     Role::Constant,
     Role::TypeParameter,
     Role::Library,
+    Role::Case,
+    Role::Text,
 ];
 
 pub fn serve() -> Result<(), Error> {
@@ -185,6 +187,8 @@ fn token_type(role: Role) -> SemanticTokenType {
         Role::Constant => SemanticTokenType::new(CONSTANT),
         Role::TypeParameter => SemanticTokenType::TYPE_PARAMETER,
         Role::Library => SemanticTokenType::NAMESPACE,
+        Role::Case => SemanticTokenType::ENUM_MEMBER,
+        Role::Text => SemanticTokenType::STRING,
     }
 }
 
@@ -532,6 +536,8 @@ impl Server {
                     OfferKind::Keyword => CompletionItemKind::KEYWORD,
                     OfferKind::Type => CompletionItemKind::TYPE_PARAMETER,
                     OfferKind::Constant => CompletionItemKind::CONSTANT,
+                    OfferKind::Enum => CompletionItemKind::ENUM,
+                    OfferKind::Case => CompletionItemKind::ENUM_MEMBER,
                 }),
                 detail: Some(offer.detail).filter(|detail| !detail.is_empty()),
                 ..CompletionItem::default()
@@ -579,26 +585,40 @@ impl Server {
         uses
     }
 
-    /// A lens on the name of `main`, where an editor shows its run button.
-    /// A file with no `main` is no program and has none.
+    /// A lens on the name of each function that takes no value, where an
+    /// editor shows its run button. The command of the lens has the file,
+    /// and the name of the function when it is not `main`: `math run`
+    /// takes the same words.
     fn lenses(&self, params: &CodeLensParams) -> Result<Option<Vec<CodeLens>>, String> {
         let uri = &params.text_document.uri;
         let Some(view) = self.view(uri) else {
             return Ok(None);
         };
-        let Some(main) = view.index.free(MAIN) else {
-            return Ok(Some(Vec::new()));
-        };
         let file = to_value(uri).map_err(|error| error.to_string())?;
-        Ok(Some(vec![CodeLens {
-            range: view.lines.range(&main.range),
-            command: Some(Command::new(
-                "Run".to_string(),
-                RUN_COMMAND.to_string(),
-                Some(vec![file]),
-            )),
-            data: None,
-        }]))
+        let runs =
+            |function: &&Function| function.owner.is_none() && function.params().next().is_none();
+        let lenses = view
+            .index
+            .functions
+            .iter()
+            .filter(runs)
+            .map(|function| {
+                let mut arguments = vec![file.clone()];
+                if function.name != MAIN {
+                    arguments.push(Value::String(function.name.clone()));
+                }
+                CodeLens {
+                    range: view.lines.range(&function.range),
+                    command: Some(Command::new(
+                        "Run".to_string(),
+                        RUN_COMMAND.to_string(),
+                        Some(arguments),
+                    )),
+                    data: None,
+                }
+            })
+            .collect();
+        Ok(Some(lenses))
     }
 
     /// What each function gives that leaves that to its body, as a hint

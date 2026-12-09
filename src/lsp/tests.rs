@@ -1,3 +1,4 @@
+mod enums;
 mod projects;
 mod templates;
 mod updates;

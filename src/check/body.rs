@@ -48,10 +48,14 @@ pub(super) struct Scope<'a> {
     /// The constant whose value the code is, by its place in the list. The
     /// value is put in at every use of the constant, so it has no locals of
     /// its own. None for the body of a function.
-    valued: Option<usize>,
+    pub(super) valued: Option<usize>,
     /// The constants whose values are read around this code, the outermost
     /// first. A value that needs one of them needs itself.
     pub(super) expanding: Vec<usize>,
+    /// The type the place of the next value has, when it is known: the
+    /// type of a parameter, a field or a name with its type written. A case
+    /// with no enum in front of it, like `V4`, is a case of it.
+    pub(super) hint: Option<Type>,
 }
 
 /// What the checker read from 1 function.
@@ -96,7 +100,7 @@ pub(super) fn read<'a>(
     let params = scope.locals.len();
     let (body, gives) = match source.body.code() {
         Some(block) => {
-            let body = scope.block(block)?;
+            let body = scope.block(block, signature.written)?;
             let gives = scope.result(&body, block)?;
             (Some(body), gives)
         }
@@ -140,12 +144,16 @@ pub(super) fn constant<'a>(tables: &'a Tables<'a>, index: usize) -> Result<Vec<W
     let source = constant.source;
     let unit = source.pos.origin.unit();
     let mut scope = Scope::new(tables, &constant.signature, Some(index), unit);
+    let wanted = match &source.ty {
+        Some(ty) => Some(scope.written(ty)?),
+        None => None,
+    };
+    scope.hint = wanted;
     let found = scope.value(&source.value)?;
-    if let Some(ty) = &source.ty {
-        let wanted = scope.written(ty)?;
-        if !tables.same(wanted, found.ty) {
-            return Err(scope.declared_as(&source.name, wanted, found.ty, source.value.pos));
-        }
+    if let Some(wanted) = wanted
+        && !tables.same(wanted, found.ty)
+    {
+        return Err(scope.declared_as(&source.name, wanted, found.ty, source.value.pos));
     }
     Ok(scope.wants)
 }
@@ -206,11 +214,12 @@ impl<'a> Scope<'a> {
             unit,
             valued,
             expanding: valued.into_iter().collect(),
+            hint: None,
         }
     }
 
     /// A new local, which a name can mean from here on.
-    fn declare(&mut self, name: &'a str, ty: Type, kind: Kind) -> usize {
+    pub(super) fn declare(&mut self, name: &'a str, ty: Type, kind: Kind) -> usize {
         let index = self.locals.len();
         self.locals.push(Local { name, ty, kind });
         self.visible.push(index);
@@ -237,15 +246,23 @@ impl<'a> Scope<'a> {
     }
 
     /// The statements of a `{ }` and the value it ends with. What the
-    /// block declares is known only inside it.
-    pub(super) fn block(&mut self, block: &'a Block) -> Result<typed::Block, Error> {
+    /// block declares is known only inside it. `hint` is the type the place
+    /// of its value has, when it is known.
+    pub(super) fn block(
+        &mut self,
+        block: &'a Block,
+        hint: Option<Type>,
+    ) -> Result<typed::Block, Error> {
         let outer = self.visible.len();
         let mut steps = Vec::with_capacity(block.statements.len());
         for statement in &block.statements {
             steps.push(self.statement(statement)?);
         }
         let tail = match &block.tail {
-            Some(tail) => Some(Box::new(self.expr(tail)?)),
+            Some(tail) => {
+                self.hint = hint;
+                Some(Box::new(self.expr(tail)?))
+            }
             None => None,
         };
         self.visible.truncate(outer);
@@ -261,8 +278,9 @@ impl<'a> Scope<'a> {
                 value,
             } => {
                 self.can_declare(name, *pos)?;
-                let found = self.value(value)?;
                 let wanted = self.written(ty)?;
+                self.hint = Some(wanted);
+                let found = self.value(value)?;
                 if !self.tables.same(wanted, found.ty) {
                     return Err(self.declared_as(name, wanted, found.ty, value.pos));
                 }
@@ -367,7 +385,7 @@ impl<'a> Scope<'a> {
     }
 
     /// Refuses a name that cannot be declared here.
-    fn can_declare(&self, name: &str, pos: Pos) -> Result<(), Error> {
+    pub(super) fn can_declare(&self, name: &str, pos: Pos) -> Result<(), Error> {
         if self.valued.is_some() {
             return Err(Error::at(
                 pos,
@@ -418,6 +436,7 @@ impl<'a> Scope<'a> {
         let problem = if found == Type::Unit {
             let what = match tail.kind {
                 Source::If { .. } => "`if`",
+                Source::Match { .. } => "match",
                 _ => "call",
             };
             format!(

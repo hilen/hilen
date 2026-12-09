@@ -14,6 +14,8 @@ pub enum TokenKind {
     Number(f64),
     /// A number with `i` right behind it, like `4i`.
     Imaginary(f64),
+    /// A text in quotes, like `"V4"`, with its escapes read.
+    Text(String),
     LeftParen,
     RightParen,
     LeftBrace,
@@ -48,6 +50,7 @@ impl Display for TokenKind {
             Self::Ident(name) => return write!(f, "`{name}`"),
             Self::Number(number) => return write!(f, "`{number}`"),
             Self::Imaginary(number) => return write!(f, "`{number}i`"),
+            Self::Text(_) => return f.write_str("a text"),
             Self::End => return f.write_str("the end of the file"),
             Self::If => "if",
             Self::Else => "else",
@@ -139,6 +142,8 @@ pub fn scan(source: &str, origin: Origin) -> Scan {
         };
         let kind = if first.is_ascii_digit() {
             lexer.number(pos)
+        } else if first == '"' {
+            lexer.text(pos)
         } else if first.is_ascii_alphabetic() || first == '_' {
             Ok(lexer.word())
         } else {
@@ -279,6 +284,49 @@ impl Lexer {
                 .is_some_and(char::is_ascii_digit),
             Some(c) => c.is_ascii_digit(),
             None => false,
+        }
+    }
+
+    /// A text in quotes, from its `"` on. It ends on its line. A `\`
+    /// starts an escape: `\"`, `\\`, `\n` or `\t`.
+    fn text(&mut self, pos: Pos) -> Result<TokenKind, Error> {
+        self.bump();
+        let mut text = String::new();
+        loop {
+            let at = self.pos;
+            match self.peek() {
+                None | Some('\n') => {
+                    return Err(Error::at(
+                        pos,
+                        "this text has no `\"` at its end, a text ends on its line",
+                    ));
+                }
+                Some('"') => {
+                    self.bump();
+                    return Ok(TokenKind::Text(text));
+                }
+                Some('\\') => {
+                    self.bump();
+                    let escaped = match self.peek() {
+                        Some('"') => '"',
+                        Some('\\') => '\\',
+                        Some('n') => '\n',
+                        Some('t') => '\t',
+                        _ => {
+                            return Err(Error::at(
+                                at,
+                                "a text knows the escapes `\\\"`, `\\\\`, `\\n` and `\\t`",
+                            ));
+                        }
+                    };
+                    self.bump();
+                    text.push(escaped);
+                }
+                Some(c) => {
+                    self.bump();
+                    text.push(c);
+                }
+            }
         }
     }
 

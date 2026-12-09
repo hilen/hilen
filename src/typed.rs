@@ -3,7 +3,10 @@
 //!
 //! A value is a row of reals. An `R` is 1 of them, a struct is the reals
 //! of its fields one after another, and a call that gives no value has
-//! none. So a field of a value is a part of its row.
+//! none. So a field of a value is a part of its row. An enum is the number
+//! of its case, then the reals of the values of the case, and as many more
+//! as its biggest case needs. Each case starts at the same place, so the
+//! values of 1 case lie where the values of another lie in another value.
 
 use std::ops::Range;
 
@@ -33,9 +36,11 @@ pub struct Program {
     pub main: Option<usize>,
 }
 
+/// A struct, or an enum, which has cases and no fields.
 pub struct Struct {
     pub name: String,
     pub fields: Vec<Field>,
+    pub cases: Vec<Case>,
     /// Whose struct it is. A copy of a template struct is of the unit of
     /// its template.
     pub unit: Unit,
@@ -47,6 +52,12 @@ pub struct Struct {
 pub struct Field {
     pub name: String,
     pub ty: Type,
+}
+
+/// A case of an enum. Its number in the value is its place in the list.
+pub struct Case {
+    pub name: String,
+    pub data: Vec<Type>,
 }
 
 pub struct Function {
@@ -133,6 +144,10 @@ pub enum ExprKind {
         changed: Option<Place>,
     },
     Print(Box<Expr>),
+    /// `print` of a text, which ends the line too.
+    PrintText(String),
+    /// Statements and the value they end with, as 1 value.
+    Block(Block),
     /// Only 1 of the 2 blocks runs, and its value is the value of the
     /// whole. `left` and `right` are numbers.
     If {
@@ -149,11 +164,22 @@ pub fn size(structs: &[Struct], ty: Type) -> usize {
     match ty {
         Type::Real => 1,
         Type::Unit | Type::Unknown => 0,
-        Type::Struct(index) => structs[index]
-            .fields
-            .iter()
-            .map(|field| size(structs, field.ty))
-            .sum(),
+        Type::Struct(index) => {
+            let item = &structs[index];
+            if item.cases.is_empty() {
+                return item
+                    .fields
+                    .iter()
+                    .map(|field| size(structs, field.ty))
+                    .sum();
+            }
+            let biggest = item
+                .cases
+                .iter()
+                .map(|case| case.data.iter().map(|ty| size(structs, *ty)).sum())
+                .max();
+            1 + biggest.unwrap_or(0)
+        }
     }
 }
 

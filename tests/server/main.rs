@@ -312,8 +312,10 @@ fn lenses(editor: &mut Editor, file: &TextDocumentIdentifier) -> Vec<CodeLens> {
         .unwrap()
 }
 
+/// `main` runs with the file alone, any other function that takes no
+/// value with its name behind the file, the words of `math run`.
 #[test]
-fn main_has_a_lens_that_runs_the_file() {
+fn each_function_that_takes_no_value_has_a_lens_that_runs_it() {
     let mut editor = Editor::start();
     let uri = Uri::from_str("file:///project/main.math").unwrap();
     let file = TextDocumentIdentifier::new(uri.clone());
@@ -339,9 +341,10 @@ fn main_has_a_lens_that_runs_the_file() {
     let [argument] = command.arguments.unwrap().try_into().unwrap();
     assert_eq!(from_value::<Uri>(argument).unwrap(), uri);
 
-    // With `main` renamed the file is no program.
+    // `area` takes values, so it has none. A function renamed from
+    // `main` runs by its name.
     editor.tell::<DidChangeTextDocument>(DidChangeTextDocumentParams {
-        text_document: VersionedTextDocumentIdentifier::new(uri, 2),
+        text_document: VersionedTextDocumentIdentifier::new(uri.clone(), 2),
         content_changes: vec![TextDocumentContentChangeEvent {
             range: Some(lens.range),
             range_length: None,
@@ -349,7 +352,10 @@ fn main_has_a_lens_that_runs_the_file() {
         }],
     });
     editor.problems();
-    assert!(lenses(&mut editor, &file).is_empty());
+    let [lens] = lenses(&mut editor, &file).try_into().unwrap();
+    let [file_argument, name] = lens.command.unwrap().arguments.unwrap().try_into().unwrap();
+    assert_eq!(from_value::<Uri>(file_argument).unwrap(), uri);
+    assert_eq!(from_value::<String>(name).unwrap(), "start");
     editor.end();
 }
 

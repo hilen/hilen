@@ -1,0 +1,139 @@
+Ip {
+    V4
+    V6
+}
+
+test_ip {
+    ip = Ip.V4
+
+    version_number = ip {
+        V4 4
+        V6 6
+    }
+
+    print(version_number)
+
+    ip {
+        V4 print("Ip V4")
+        V6 print("Ip V6")
+    }
+}
+
+Ip {
+    bits = self {
+        V4 32
+        V6 128
+    }
+
+    bigger Ip {
+        if bits > a.bits { self } else { a }
+    }
+
+    flip {
+        self = self {
+            V4 V6
+            V6 V4
+        }
+    }
+}
+
+Option {
+    Some(T)
+    None
+}
+
+Option {
+    or T = self {
+        Some(value) value
+        None a
+    }
+}
+
+Move {
+    Step(geo.Point)
+    Turn(R)
+    Stop
+}
+
+Move {
+    * R = self {
+        Step(p) Step(a * p)
+        Turn(angle) Turn(angle * a)
+        Stop Stop
+    }
+}
+
+half_root R = if a >= 0 { Option.Some(sqrt(a) / 2) } else { None }
+
+number Ip = a {
+    V4 4
+    V6 6
+}
+
+plain_enum {
+    ip = Ip.V4
+    other: Ip = V6
+    print(ip)
+    print(ip.bits)
+    print(ip.bigger(V6))
+    print(other)
+    ip.flip()
+    print(ip)
+}
+
+match_arms {
+    ip = Ip.V6
+    count: R = ip {
+        V4 4
+        V6 6
+    }
+    print(count)
+    print(number(V4))
+    ip {
+        V4 {
+            print(4)
+        }
+        V6 {
+            print(6)
+        }
+    }
+    print(Ip.V6 { V4 0 _ 1 })
+    doubled = Move.Stop {
+        Stop (1 + 1) * 2
+        _ 0
+    }
+    print(doubled)
+}
+
+case_values {
+    move = Move.Step(geo.Point { x: 1 y: 2 }) * 3
+    print(move)
+    move {
+        Step(p) print(p.x)
+        Turn(angle) print(angle)
+        Stop print(0)
+    }
+    Move.Turn(2) {
+        Turn(_) print(1)
+        _ print(0)
+    }
+}
+
+template_enum {
+    print(half_root(16))
+    print(half_root(-1).or(0))
+    half_root(9) {
+        Some(root) print(root)
+        None print(0)
+    }
+}
+
+library_enum {
+    shape = geo.Shape.Rect(3 -4)
+    print(shape)
+    print(shape.area)
+    shape {
+        Circle(r) print(r)
+        Rect(_ h) print(h)
+    }
+}

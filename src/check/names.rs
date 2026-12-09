@@ -7,6 +7,9 @@ use std::collections::HashMap;
 
 use crate::error::Unit;
 
+/// The function a program starts in, when no other one is named.
+pub const MAIN: &str = "main";
+
 /// A library of the build.
 pub struct Used {
     pub name: String,
@@ -26,8 +29,11 @@ pub struct World<'a> {
     pub libraries: &'a [Used],
     /// The libraries the own code uses, by their places in the list.
     pub uses: &'a [usize],
-    /// A program starts in its `main`. A library has none.
+    /// A program starts in its `main`, or in the function `math run`
+    /// names. A library has none.
     pub program: bool,
+    /// The function the program starts in.
+    pub start: &'a str,
     /// The functions of the standard library come from its ready object
     /// file. Without it the build makes them itself.
     pub ready_std: bool,
@@ -41,6 +47,7 @@ impl World<'static> {
         libraries: &[],
         uses: &[],
         program: true,
+        start: MAIN,
         ready_std: false,
     };
 }

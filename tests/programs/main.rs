@@ -3,6 +3,7 @@
 
 mod basics;
 mod calls;
+mod enums;
 mod language;
 mod library;
 mod names;
@@ -78,7 +79,9 @@ fn run(source: &str) -> String {
         "{}",
         String::from_utf8_lossy(&output.stderr)
     );
-    let program = Command::new(dir.path().join("main")).output().unwrap();
+    let program = Command::new(dir.path().join("target").join("main"))
+        .output()
+        .unwrap();
     assert!(program.status.success());
     String::from_utf8(program.stdout).unwrap()
 }

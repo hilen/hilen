@@ -1,6 +1,8 @@
 //! Reads the tokens of 1 body into the index: the statements of a function,
 //! or the value of a constant.
 
+mod cases;
+
 use std::{mem::replace, ops::Range};
 
 use super::{
@@ -35,6 +37,10 @@ pub struct Body<'a> {
     /// condition is being read. The pieces of a condition are no value of
     /// the block, so its `{` puts this one back.
     kept: Vec<Option<Ty>>,
+    /// The code is a value of a case, like the `3 -4` of `Rect(3 -4)`.
+    /// A `-` with a space in front of it and none behind it starts the
+    /// next value there.
+    spaced: bool,
 }
 
 impl<'a> Body<'a> {
@@ -55,6 +61,7 @@ impl<'a> Body<'a> {
             condition: false,
             tails: vec![None],
             kept: Vec::new(),
+            spaced: false,
         }
     }
 
@@ -264,6 +271,7 @@ impl<'a> Body<'a> {
         let mut left = self.product()?;
         loop {
             let op = match self.kind(self.at) {
+                _ if self.next_value() => return Some(left),
                 Some(TokenKind::Plus) => BinaryOp::Add,
                 Some(TokenKind::Minus) => BinaryOp::Subtract,
                 _ => return Some(left),
@@ -332,6 +340,10 @@ impl<'a> Body<'a> {
                 self.mark(Role::Number);
                 Some(Ty::Struct(COMPLEX.to_string()))
             }
+            TokenKind::Text(_) => {
+                self.mark(Role::Text);
+                None
+            }
             TokenKind::SelfValue => {
                 self.mark(Role::Keyword);
                 self.owner()
@@ -339,34 +351,49 @@ impl<'a> Body<'a> {
             TokenKind::LeftParen => {
                 self.at += 1;
                 let outer = replace(&mut self.condition, false);
+                let spaced = replace(&mut self.spaced, false);
                 let inner = self.expr();
                 self.condition = outer;
+                self.spaced = spaced;
                 if self.kind(self.at) == Some(&TokenKind::RightParen) {
                     self.at += 1;
                 }
                 inner
             }
             TokenKind::Ident(name) => match self.kind(self.at + 1) {
+                // A capital name with `()` is a case that holds values.
+                Some(TokenKind::LeftParen) if starts_capital(name) => {
+                    self.case_value(name, None, None)
+                }
                 Some(TokenKind::LeftParen) => self.call(name),
-                // Only a struct has a name with a capital first letter.
-                Some(TokenKind::LeftBrace) if !self.condition && starts_capital(name) => {
+                // Only a struct has a name with a capital first letter. A
+                // case or a `_` behind the `{` starts the arms of a match.
+                Some(TokenKind::LeftBrace)
+                    if !self.condition && starts_capital(name) && !self.arms_at(self.at + 2) =>
+                {
                     self.literal(name, None)
                 }
                 Some(TokenKind::Dot) if self.names_library(name) => self.long(name),
+                Some(TokenKind::Dot) if self.names_enum(name) => self.qualified(name, None),
                 _ => self.variable(name),
             },
             _ => return None,
         };
-        while self.kind(self.at) == Some(&TokenKind::Dot) {
-            let dot = Dot::Value(ty.clone());
-            self.index.dots.push((self.range(self.at).start, dot));
-            self.at += 1;
-            ty = match self.kind(self.at) {
-                Some(TokenKind::Ident(name)) => self.member(name, ty),
-                _ => None,
-            };
+        loop {
+            match self.kind(self.at) {
+                Some(TokenKind::Dot) => {
+                    let dot = Dot::Value(ty.clone());
+                    self.index.dots.push((self.range(self.at).start, dot));
+                    self.at += 1;
+                    ty = match self.kind(self.at) {
+                        Some(TokenKind::Ident(name)) => self.member(name, ty),
+                        _ => None,
+                    };
+                }
+                Some(TokenKind::LeftBrace) if self.matches_here() => ty = self.arms(ty.as_ref()),
+                _ => return Some(ty),
+            }
         }
-        Some(ty)
     }
 
     /// The name in front of a dot is a library here: a library has the
@@ -405,6 +432,8 @@ impl<'a> Body<'a> {
             symbol: Box::new(symbol),
         };
         match self.kind(self.at + 1) {
+            // An enum of the library, with a case behind its dot.
+            Some(TokenKind::Dot) if starts_capital(name) => self.qualified(name, Some(library)),
             Some(TokenKind::LeftParen) => {
                 let symbol = of(Symbol::Function(name.clone()));
                 self.index.name(&range, symbol, Role::Function);
@@ -496,6 +525,7 @@ impl<'a> Body<'a> {
     /// as far as the tokens tell it.
     fn args(&mut self) -> Vec<Option<Ty>> {
         let outer = replace(&mut self.condition, false);
+        let spaced = replace(&mut self.spaced, false);
         let blocks = self.tails.len();
         let mut types = Vec::new();
         // The next piece is the first one of a value.
@@ -532,6 +562,7 @@ impl<'a> Body<'a> {
             }
         }
         self.condition = outer;
+        self.spaced = spaced;
         types
     }
 
@@ -549,6 +580,7 @@ impl<'a> Body<'a> {
         };
         self.index.name(&range, symbol, Role::Type);
         self.at += 2;
+        let spaced = replace(&mut self.spaced, false);
         let blocks = self.tails.len();
         let mut values = Vec::new();
         loop {
@@ -574,6 +606,7 @@ impl<'a> Body<'a> {
                 _ => self.step(),
             }
         }
+        self.spaced = spaced;
         // The values of a template struct say what its `T` is.
         Some(self.known().valued(name, &values))
     }
@@ -629,6 +662,13 @@ impl<'a> Body<'a> {
             self.index
                 .name(&range, Symbol::Constant(name.to_string()), Role::Constant);
             return ty;
+        }
+        if let Some(owner) = self.case_owner(name) {
+            let ty = self.known().case_type(&owner, name, &[]);
+            let name = name.to_string();
+            self.index
+                .name(&range, Symbol::Case { owner, name }, Role::Case);
+            return Some(ty);
         }
         let known = self.known();
         let (_, function) = known.free(name)?;

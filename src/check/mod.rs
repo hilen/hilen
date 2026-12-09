@@ -4,8 +4,10 @@
 
 mod body;
 mod call;
+mod cases;
 mod expr;
 mod names;
+mod start;
 mod structs;
 mod template;
 
@@ -24,7 +26,6 @@ use crate::{
 };
 
 pub const PRINT: &str = "print";
-const MAIN: &str = "main";
 
 /// What a sign does with the value left of it.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
@@ -139,7 +140,7 @@ pub fn check<'a>(program: &'a ast::Program, world: &'a World<'a>) -> Result<Prog
     tables.all_known(&waits)?;
     tables.getters_fit()?;
     let main = if world.program {
-        Some(main(&tables)?)
+        Some(start::start(&tables, &mut functions)?)
     } else {
         None
     };
@@ -198,41 +199,6 @@ fn bodiless(function: &ast::Function, numbers: bool) -> Result<(), Error> {
         }
     };
     Err(Error::at(function.pos, problem))
-}
-
-fn main(tables: &Tables) -> Result<usize, Error> {
-    let index = match tables.functions.of(tables.world.own, MAIN) {
-        Some(Callee::Function(index)) => index,
-        // A `main` that takes a value of a type with `T` is a template.
-        Some(Callee::Template(template)) => {
-            let pos = tables.templates[template].source.pos;
-            return Err(Error::at(pos, "`main` takes no parameters"));
-        }
-        None => {
-            return Err(Error::new(
-                "no `main` function, a program starts in `main { }`",
-            ));
-        }
-    };
-    let source = tables.sources[index];
-    if !source.params.is_empty() {
-        return Err(Error::at(source.pos, "`main` takes no parameters"));
-    }
-    if let Some(result) = &source.result {
-        return Err(Error::at(
-            source.pos,
-            format!("`main` gives no value, remove `-> {}`", result.name),
-        ));
-    }
-    if tables.signatures[index].result != Type::Unit {
-        let tail = source.body.code().and_then(|body| body.tail.as_ref());
-        let pos = tail.map_or(source.pos, |tail| tail.pos);
-        return Err(Error::at(
-            pos,
-            "`main` gives no value, end this line with `;`",
-        ));
-    }
-    Ok(index)
 }
 
 /// The error for a name that is not written in small letters. `what` says

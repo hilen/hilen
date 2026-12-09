@@ -21,12 +21,23 @@ pub struct Program {
     pub constants: Vec<Constant>,
 }
 
+/// A struct, or an enum: a type whose value is 1 of its cases. An enum has
+/// cases and no fields, a struct fields and no cases.
 pub struct Struct {
     pub name: String,
     pub pos: Pos,
     pub fields: Vec<Binding>,
+    pub cases: Vec<Case>,
     /// The bytes of the struct in its text, from its name to its `}`.
     pub whole: Range<usize>,
+}
+
+/// A case of an enum, with the types of the values it holds, like
+/// `Rect(R R)`.
+pub struct Case {
+    pub name: String,
+    pub pos: Pos,
+    pub data: Vec<TypeName>,
 }
 
 /// The methods of a type: a block with its name that holds functions,
@@ -144,6 +155,8 @@ pub enum ExprKind {
     Number(f64),
     /// A number with `i` right behind it, like `4i`.
     Imaginary(f64),
+    /// A text in quotes. It stands only as the value of `print`.
+    Text(String),
     Variable(String),
     /// The value a method is called on, as a whole.
     SelfValue,
@@ -180,6 +193,39 @@ pub enum ExprKind {
         then: Block,
         otherwise: Option<Block>,
     },
+    /// A case of an enum as a value, like `Shape.Rect(3 4)`, or `V4` with
+    /// no enum in front where the type is known. `args` is None with no
+    /// `()`.
+    Case {
+        ty: Option<TypeName>,
+        name: String,
+        args: Option<Vec<Expr>>,
+    },
+    /// A value of an enum with an arm for each case, like
+    /// `ip { V4 4 V6 6 }`. Only the arm of its case runs. `open` is the
+    /// place of the `{`.
+    Match {
+        value: Box<Expr>,
+        arms: Vec<Arm>,
+        open: Pos,
+    },
+}
+
+/// 1 arm of a match: a case with names for its values, or `_` for every
+/// case that has no arm, and the code that runs for it.
+pub struct Arm {
+    /// None for `_`.
+    pub case: Option<String>,
+    pub pos: Pos,
+    pub binds: Vec<Bind>,
+    pub body: Block,
+}
+
+/// The name an arm gives to a value of its case. None for `_`, which
+/// leaves the value out.
+pub struct Bind {
+    pub name: Option<String>,
+    pub pos: Pos,
 }
 
 pub struct FieldInit {

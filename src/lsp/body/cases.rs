@@ -1,0 +1,306 @@
+//! The enums of a body: a case as a value, like `Ip.V4` or `Circle(2)`,
+//! and the arms of a match, like `ip { V4 4 V6 6 }`.
+
+use std::mem::replace;
+
+use super::Body;
+use crate::{
+    lexer::TokenKind,
+    lsp::index::{Dot, Local, LocalKind, Role, Symbol, Ty},
+    names::starts_capital,
+};
+
+/// The arm for every case that has no arm of its own, and the name an arm
+/// gives to a value it leaves out.
+const ANY_CASE: &str = "_";
+
+impl Body<'_> {
+    /// The arms of a match start at `at`: a case or a `_`.
+    pub(super) fn arms_at(&self, at: usize) -> bool {
+        matches!(self.kind(at), Some(TokenKind::Ident(name)) if starts_capital(name) || name == ANY_CASE)
+    }
+
+    /// The `{` at this token holds the arms of a match on the value in
+    /// front of it: it stands on the line of the value, outside the
+    /// condition of an `if`, with a case or a `_` behind it.
+    pub(super) fn matches_here(&self) -> bool {
+        let line = |at: usize| self.tokens.get(at).map(|token| token.pos.line);
+        !self.condition
+            && self.at > 0
+            && line(self.at - 1) == line(self.at)
+            && self.arms_at(self.at + 1)
+    }
+
+    /// The name in front of a dot is an enum here, with a case behind the
+    /// dot, like the `Ip` of `Ip.V4`. A constant comes first, like the
+    /// compiler takes it.
+    pub(super) fn names_enum(&self, name: &str) -> bool {
+        let known = self.known();
+        starts_capital(name) && known.is_enum(name) && known.constant(name).is_none()
+    }
+
+    /// The enum a case with no enum in front of it belongs to: the enum of
+    /// the method the body is in, else the first enum with a case of the
+    /// name. The compiler takes the type of the place of the value, which
+    /// the tokens do not tell.
+    pub(super) fn case_owner(&self, name: &str) -> Option<String> {
+        if !starts_capital(name) {
+            return None;
+        }
+        let known = self.known();
+        if let Some(owner) = self.owner_name()
+            && known.case(&owner, name).is_some()
+        {
+            return Some(owner);
+        }
+        known.case_owner(name).map(str::to_string)
+    }
+
+    /// The next token is a `-` that starts the next value of a case: it
+    /// has a space in front of it and none behind it, like the one of
+    /// `Rect(3 -4)`.
+    pub(super) fn next_value(&self) -> bool {
+        let at = self.at;
+        let range = |at: usize| self.tokens.get(at).map(|token| token.range.clone());
+        let (Some(before), Some(minus), Some(after)) =
+            (range(at.wrapping_sub(1)), range(at), range(at + 1))
+        else {
+            return false;
+        };
+        self.spaced
+            && self.kind(at) == Some(&TokenKind::Minus)
+            && before.end < minus.start
+            && minus.end == after.start
+    }
+
+    /// A case with its enum in front of it, from the enum on, like
+    /// `Ip.V4`. `library` is the library written in front of the enum.
+    pub(super) fn qualified(&mut self, name: &str, library: Option<&str>) -> Option<Ty> {
+        let range = self.range(self.at);
+        let symbol = in_library(library, Symbol::Type(Ty::Struct(name.to_string())));
+        self.index.name(&range, symbol, Role::Type);
+        let dot = Dot::Enum {
+            library: library.map(str::to_string),
+            name: name.to_string(),
+        };
+        self.index.dots.push((self.range(self.at + 1).start, dot));
+        self.at += 2;
+        let Some(TokenKind::Ident(case)) = self.kind(self.at) else {
+            return None;
+        };
+        self.case_value(case, Some(name), library)
+    }
+
+    /// A case as a value, from its name on, with its values in `()` when
+    /// it has them. `owner` is the enum written in front of it, and
+    /// `library` the library in front of that.
+    pub(super) fn case_value(
+        &mut self,
+        name: &str,
+        owner: Option<&str>,
+        library: Option<&str>,
+    ) -> Option<Ty> {
+        let range = self.range(self.at);
+        let owner = match owner {
+            Some(owner) => Some(owner.to_string()),
+            None => self.case_owner(name),
+        };
+        self.at += 1;
+        let values = if self.kind(self.at) == Some(&TokenKind::LeftParen) {
+            self.at += 1;
+            self.case_args()
+        } else {
+            Vec::new()
+        };
+        let Some(owner) = owner else {
+            // The case keeps its color with no enum known for it.
+            self.index.marks.push((range, Role::Case));
+            return None;
+        };
+        let symbol = Symbol::Case {
+            owner: owner.clone(),
+            name: name.to_string(),
+        };
+        self.index
+            .name(&range, in_library(library, symbol), Role::Case);
+        let known = match library {
+            Some(library) => self.known().within(library),
+            None => self.known(),
+        };
+        Some(known.case_type(&owner, name, &values))
+    }
+
+    /// The values of a case, after its `(`. They have no `,` between them.
+    /// Gives the type of each value, as far as the tokens tell it.
+    fn case_args(&mut self) -> Vec<Option<Ty>> {
+        let outer = replace(&mut self.condition, false);
+        let spaced = replace(&mut self.spaced, true);
+        let mut types = Vec::new();
+        loop {
+            match self.kind(self.at) {
+                Some(TokenKind::RightParen) => {
+                    self.at += 1;
+                    break;
+                }
+                // A case with no `)` yet ends with its line of code.
+                None | Some(TokenKind::Semicolon | TokenKind::RightBrace) => break,
+                _ => {
+                    let before = self.at;
+                    let ty = self.expr();
+                    if self.at == before {
+                        self.at += 1;
+                    } else {
+                        types.push(ty);
+                    }
+                }
+            }
+        }
+        self.condition = outer;
+        self.spaced = spaced;
+        types
+    }
+
+    /// The arms of a match, from its `{` on. `value` is the type of the
+    /// value in front of the `{`. Gives the type of the value of the first
+    /// arm whose type the tokens tell.
+    pub(super) fn arms(&mut self, value: Option<&Ty>) -> Option<Ty> {
+        let owner = value.and_then(Ty::owner).map(str::to_string);
+        let of = match value {
+            Some(Ty::Of(_, of)) => Some((**of).clone()),
+            _ => None,
+        };
+        let outer = replace(&mut self.condition, false);
+        let spaced = replace(&mut self.spaced, false);
+        self.at += 1;
+        let mut gives = None;
+        loop {
+            match self.kind(self.at) {
+                Some(TokenKind::RightBrace) => {
+                    self.at += 1;
+                    break;
+                }
+                None => break,
+                Some(TokenKind::Ident(name)) if name == ANY_CASE => self.at += 1,
+                Some(TokenKind::Ident(name)) if starts_capital(name) => {
+                    self.arm(name, owner.as_deref(), of.as_ref());
+                }
+                // A piece that starts no arm, like one that is still typed.
+                _ => {
+                    self.at += 1;
+                    continue;
+                }
+            }
+            let ty = if self.kind(self.at) == Some(&TokenKind::LeftBrace) {
+                self.block()
+            } else {
+                self.expr()
+            };
+            if gives.is_none() {
+                gives = ty;
+            }
+        }
+        self.condition = outer;
+        self.spaced = spaced;
+        gives
+    }
+
+    /// The case of an arm, from its name on, with the names of its values
+    /// in `()` right behind it. Each name is a local of the type of its
+    /// value. `owner` is the enum of the value of the match, and `of` its
+    /// `T`.
+    fn arm(&mut self, name: &str, owner: Option<&str>, of: Option<&Ty>) {
+        let range = self.range(self.at);
+        self.at += 1;
+        let known = self.known();
+        let data = owner
+            .and_then(|owner| known.case(owner, name))
+            .map(|(_, case)| case.data.clone());
+        match (owner, &data) {
+            (Some(owner), Some(_)) => {
+                let symbol = Symbol::Case {
+                    owner: owner.to_string(),
+                    name: name.to_string(),
+                };
+                self.index.name(&range, symbol, Role::Case);
+            }
+            _ => self.index.marks.push((range, Role::Case)),
+        }
+        // A `(` with a space in front of it starts the value of the arm.
+        let touches = self.tokens[self.at - 1].range.end
+            == self
+                .tokens
+                .get(self.at)
+                .map_or(0, |token| token.range.start);
+        if self.kind(self.at) != Some(&TokenKind::LeftParen) || !touches {
+            return;
+        }
+        self.at += 1;
+        let mut place = 0;
+        while let Some(TokenKind::Ident(bind)) = self.kind(self.at) {
+            let written = data
+                .as_ref()
+                .and_then(|data| data.get(place))
+                .cloned()
+                .flatten();
+            let ty = written.and_then(|written| self.known().filled(&written, of));
+            if bind != ANY_CASE {
+                self.bind(bind, ty);
+            }
+            self.at += 1;
+            place += 1;
+        }
+        if self.kind(self.at) == Some(&TokenKind::RightParen) {
+            self.at += 1;
+        }
+    }
+
+    /// A name an arm gives to a value of its case, at this token.
+    fn bind(&mut self, name: &str, ty: Option<Ty>) {
+        let range = self.range(self.at);
+        // The value of a constant has no function to keep a local in.
+        let Some(function) = self.function else {
+            self.index.marks.push((range, Role::Variable));
+            return;
+        };
+        let symbol = Symbol::Local {
+            function,
+            name: name.to_string(),
+        };
+        self.index.name(&range, symbol, Role::Variable);
+        self.index.functions[function].locals.push(Local {
+            name: name.to_string(),
+            range,
+            ty,
+            kind: LocalKind::Variable,
+        });
+    }
+
+    /// The statements of a `{ }` of an arm, from its `{` on. Gives the type
+    /// of the value it ends with.
+    fn block(&mut self) -> Option<Ty> {
+        let depth = self.tails.len();
+        self.at += 1;
+        self.tails.push(None);
+        while self.at < self.end {
+            if self.kind(self.at) == Some(&TokenKind::RightBrace) && self.tails.len() == depth + 1 {
+                self.at += 1;
+                return self.tails.pop().flatten();
+            }
+            self.step();
+        }
+        // A block with no `}` yet ends with the body.
+        self.tails.truncate(depth);
+        None
+    }
+}
+
+/// A symbol with the library in front of it, when one is written.
+fn in_library(library: Option<&str>, symbol: Symbol) -> Symbol {
+    match library {
+        Some(library) => Symbol::Of {
+            library: library.to_string(),
+            symbol: Box::new(symbol),
+        },
+        None => symbol,
+    }
+}

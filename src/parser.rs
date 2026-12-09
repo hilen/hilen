@@ -1,3 +1,4 @@
+mod cases;
 mod expr;
 mod types;
 
@@ -33,6 +34,10 @@ pub struct Notes {
     /// of `Pair<R>`. A `>=` among them is that `>` with a `=` typed right
     /// behind it.
     pub type_brackets: Vec<usize>,
+    /// Each `(` that starts the value of an arm, like the one of
+    /// `V4 (a + b) * 2`. A `(` right at the case holds the names of its
+    /// values, so the space in front of this one stays.
+    pub arm_parens: Vec<usize>,
 }
 
 /// Reads the tokens of 1 text into `program`, after what it holds already.
@@ -42,6 +47,7 @@ pub fn parse(tokens: Vec<Token>, program: &mut Program) -> Result<Notes, Error> 
         at: 0,
         bare: false,
         lines: true,
+        spaced: false,
         notes: Notes::default(),
     };
     loop {
@@ -56,6 +62,16 @@ pub fn parse(tokens: Vec<Token>, program: &mut Program) -> Result<Notes, Error> 
                 && matches!(parser.peek_at(1), TokenKind::Equals | TokenKind::Colon) =>
             {
                 program.constants.push(parser.named_value()?);
+            }
+            // A block that starts with a capital name holds the cases of an
+            // enum. A field and a method start with a small letter, and a
+            // field has a `:` behind it.
+            _ if names_struct
+                && parser.peek_at(1) == &TokenKind::LeftBrace
+                && parser.capital_at(2)
+                && parser.peek_at(3) != &TokenKind::Colon =>
+            {
+                program.structs.push(parser.enumeration()?);
             }
             // The block of a struct holds its fields or its methods. The
             // struct of a library can have the library in front of it.
@@ -81,6 +97,10 @@ struct Parser {
     /// next statement or the next method. Inside a `( )` and in a struct
     /// value a line break ends nothing.
     lines: bool,
+    /// The code is a value of a case, like the `3 -4` of `Rect(3 -4)`.
+    /// The values there have no `,` between them, so a `-` with a space in
+    /// front of it and none behind it starts the next value.
+    spaced: bool,
     notes: Notes,
 }
 
@@ -280,6 +300,7 @@ impl Parser {
             name,
             pos,
             fields,
+            cases: Vec::new(),
             whole: start..self.read_to(),
         })
     }
@@ -304,6 +325,16 @@ impl Parser {
         self.expect(&TokenKind::LeftBrace, "`{`")?;
         let mut methods = Vec::new();
         while !self.eat(&TokenKind::RightBrace) {
+            if self.heads_case(0) {
+                let pos = self.advance().pos;
+                return Err(Error::at(
+                    pos,
+                    format!(
+                        "a case of `{0}` stands in the block of its cases, `{0} {{ .. }}` with no methods",
+                        target.name
+                    ),
+                ));
+            }
             if matches!(self.peek(), TokenKind::Ident(_)) && self.peek_at(1) == &TokenKind::Colon {
                 let pos = self.advance().pos;
                 return Err(Error::at(
@@ -514,6 +545,7 @@ impl Parser {
         self.expect(&TokenKind::LeftBrace, "`{`")?;
         let outer = replace(&mut self.bare, false);
         let line = replace(&mut self.lines, true);
+        let spaced = replace(&mut self.spaced, false);
         let mut statements = Vec::new();
         let mut tail = None;
         while self.peek() != &TokenKind::RightBrace {
@@ -576,6 +608,7 @@ impl Parser {
         let end = self.expect(&TokenKind::RightBrace, "`}`")?;
         self.bare = outer;
         self.lines = line;
+        self.spaced = spaced;
         Ok(Block {
             statements,
             tail,

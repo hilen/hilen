@@ -5,7 +5,7 @@ use std::mem::replace;
 
 use super::{Parser, binary, unexpected};
 use crate::{
-    ast::{ANY, BinaryOp, Expr, ExprKind, FieldInit},
+    ast::{ANY, BinaryOp, Expr, ExprKind, FieldInit, TypeName},
     error::Error,
     lexer::{Token, TokenKind},
     names::starts_capital,
@@ -16,7 +16,7 @@ impl Parser {
         let mut left = self.product()?;
         loop {
             let op = match self.peek() {
-                _ if self.line_ends() => return Ok(left),
+                _ if self.line_ends() || self.next_value() => return Ok(left),
                 TokenKind::Plus => BinaryOp::Add,
                 TokenKind::Minus => BinaryOp::Subtract,
                 _ => return Ok(left),
@@ -71,8 +71,56 @@ impl Parser {
     /// `line.from.length()`.
     fn postfix(&mut self) -> Result<Expr, Error> {
         let mut expr = self.atom()?;
-        while self.eat(&TokenKind::Dot) {
+        loop {
+            // A `{` behind a value on its line holds an arm for each case of
+            // the value, like `ip { V4 4 V6 6 }`. The `{` of an `if` that
+            // asks about the value is no such block.
+            if self.peek() == &TokenKind::LeftBrace
+                && !self.bare
+                && !self.line_ends()
+                && self.arms_at(1)
+                && !matches!(expr.kind, ExprKind::If { .. })
+            {
+                expr = self.matching(expr)?;
+                continue;
+            }
+            if !self.eat(&TokenKind::Dot) {
+                break;
+            }
             let (name, pos) = self.name("a field or a method name")?;
+            // A capital name behind the name of a type is a case of it,
+            // like `Ip.V4`, and behind a library and a type, like
+            // `geo.Ip.V4`. No field and no method has a capital first
+            // letter.
+            if let ExprKind::Variable(before) = &expr.kind
+                && starts_capital(&name)
+            {
+                let ty = if starts_capital(before) {
+                    Some(TypeName {
+                        library: None,
+                        name: before.clone(),
+                        pos: expr.pos,
+                        of: None,
+                    })
+                } else if self.peek() == &TokenKind::Dot && self.capital_at(1) {
+                    self.advance();
+                    let (case, case_pos) = self.name("a case")?;
+                    let ty = TypeName {
+                        library: Some(before.clone()),
+                        name,
+                        pos,
+                        of: None,
+                    };
+                    expr = self.case(Some(ty), case, case_pos)?;
+                    continue;
+                } else {
+                    None
+                };
+                if let Some(ty) = ty {
+                    expr = self.case(Some(ty), name, pos)?;
+                    continue;
+                }
+            }
             // A struct name behind a name and a dot is the struct of a
             // library, like `geo.Point { x: 1 y: 2 }`. No field has a
             // capital first letter.
@@ -109,13 +157,29 @@ impl Parser {
         let kind = match kind {
             TokenKind::Number(number) => ExprKind::Number(number),
             TokenKind::Imaginary(number) => ExprKind::Imaginary(number),
+            TokenKind::Text(text) => ExprKind::Text(text),
             TokenKind::SelfValue => ExprKind::SelfValue,
             TokenKind::If => return self.branch(pos),
             TokenKind::Ident(name) => {
+                // A capital name with `()` is a case that holds values,
+                // like `Circle(2)`. A function starts with a small letter.
+                if starts_capital(&name)
+                    && !self.line_ends()
+                    && self.peek() == &TokenKind::LeftParen
+                {
+                    return self.case(None, name, pos);
+                }
+                // The values of a struct start with a small name. A `{`
+                // with a case or a `_` behind it holds the arms of a match.
+                let arms = self.arms_at(1);
                 if !self.line_ends() && self.eat(&TokenKind::LeftParen) {
                     let args = self.args()?;
                     ExprKind::Call { name, args }
-                } else if !self.bare && starts_capital(&name) && self.eat(&TokenKind::LeftBrace) {
+                } else if !self.bare
+                    && starts_capital(&name)
+                    && !(arms && self.peek() == &TokenKind::LeftBrace)
+                    && self.eat(&TokenKind::LeftBrace)
+                {
                     let fields = self.inits()?;
                     ExprKind::Literal {
                         library: None,
@@ -142,10 +206,12 @@ impl Parser {
             TokenKind::LeftParen => {
                 let outer = replace(&mut self.bare, false);
                 let line = replace(&mut self.lines, false);
+                let spaced = replace(&mut self.spaced, false);
                 let inner = self.expr()?;
                 self.expect(&TokenKind::RightParen, "`)`")?;
                 self.bare = outer;
                 self.lines = line;
+                self.spaced = spaced;
                 return Ok(inner);
             }
             other => return Err(unexpected("a number, a name or `(`", &other, pos)),
@@ -157,6 +223,7 @@ impl Parser {
     fn args(&mut self) -> Result<Vec<Expr>, Error> {
         let outer = replace(&mut self.bare, false);
         let line = replace(&mut self.lines, false);
+        let spaced = replace(&mut self.spaced, false);
         let mut args = Vec::new();
         while self.peek() != &TokenKind::RightParen {
             args.push(self.expr()?);
@@ -167,6 +234,7 @@ impl Parser {
         self.expect(&TokenKind::RightParen, "`,` or `)`")?;
         self.bare = outer;
         self.lines = line;
+        self.spaced = spaced;
         Ok(args)
     }
 
@@ -174,6 +242,7 @@ impl Parser {
     /// have no `,` between them, each is known by its `:`.
     fn inits(&mut self) -> Result<Vec<FieldInit>, Error> {
         let line = replace(&mut self.lines, false);
+        let spaced = replace(&mut self.spaced, false);
         let mut fields = Vec::new();
         while self.peek() != &TokenKind::RightBrace {
             let wanted = if fields.is_empty() {
@@ -189,6 +258,7 @@ impl Parser {
         }
         self.expect(&TokenKind::RightBrace, "`}`")?;
         self.lines = line;
+        self.spaced = spaced;
         Ok(fields)
     }
 }

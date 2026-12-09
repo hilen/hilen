@@ -239,8 +239,11 @@ impl Layout<'_> {
             | (TokenKind::LeftParen | TokenKind::Dot, _)
             | (TokenKind::LeftBrace, TokenKind::RightBrace) => false,
             // A `(` right behind a name holds what a call or a function
-            // takes.
-            (before, TokenKind::LeftParen) => !matches!(before, TokenKind::Ident(_)),
+            // takes. The `(` that starts the value of an arm keeps its
+            // space, right at the case it would hold names.
+            (before, TokenKind::LeftParen) => {
+                !matches!(before, TokenKind::Ident(_)) || self.noted(&self.notes.arm_parens, right)
+            }
             _ => true,
         }
     }
@@ -432,6 +435,31 @@ V {
         );
     }
 
+    /// `Dot (1 + 1) * 2` is the case `Dot` with a value. With no space it
+    /// would be the case with a name for its value.
+    #[test]
+    fn an_arm_keeps_the_space_in_front_of_a_value_in_brackets() {
+        let source = "Shape {\nCircle( R )\nRect(R   R)\n  Dot\n}\n\nmain {\ns = Shape.Rect(3   -4)\nx = s {\nCircle(r)   r\nDot (1+1)*2\n_ 0\n}\n}\n";
+        assert_eq!(
+            formatted(source),
+            "Shape {
+    Circle(R)
+    Rect(R R)
+    Dot
+}
+
+main {
+    s = Shape.Rect(3 -4)
+    x = s {
+        Circle(r) r
+        Dot (1 + 1) * 2
+        _ 0
+    }
+}
+"
+        );
+    }
+
     #[test]
     fn the_brackets_set_the_indent_and_the_empty_lines_shrink() {
         let source = "\n\nmain {\n\nx = (1 +\n2)\n        if x > 1 {\nprint(x)\n\n}\n\n\n    y = x +\n    1\n\n}";
@@ -521,7 +549,7 @@ Counter {
                 read += 1;
             }
         }
-        // 3 files of the standard library and 3 of the example.
-        assert_eq!(read, 6);
+        // 3 files of the standard library and 5 of the example.
+        assert_eq!(read, 8);
     }
 }

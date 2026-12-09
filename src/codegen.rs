@@ -1,9 +1,10 @@
 mod inline;
 mod kept;
+mod print;
 
 use std::{
     collections::HashMap,
-    iter::{once, repeat_n, repeat_with},
+    iter::{repeat_n, repeat_with},
 };
 
 use cranelift::{
@@ -13,7 +14,7 @@ use cranelift::{
         Signature, Value, Variable, settings, types,
     },
 };
-use cranelift_module::{DataDescription, DataId, FuncId, Linkage, Module, default_libcall_names};
+use cranelift_module::{DataId, FuncId, Linkage, Module, default_libcall_names};
 use cranelift_object::{ObjectBuilder, ObjectModule};
 
 use self::inline::{Inliner, callees_first, is_small};
@@ -461,6 +462,11 @@ impl Generator<'_> {
                 self.print(inner.ty, &values, frame)?;
                 Vec::new()
             }
+            ExprKind::PrintText(text) => {
+                self.print_text(text, frame)?;
+                Vec::new()
+            }
+            ExprKind::Block(block) => self.block(block, frame)?,
             ExprKind::If {
                 left,
                 op,
@@ -502,93 +508,6 @@ impl Generator<'_> {
         let callee = self.module.declare_func_in_func(id, frame.builder.func);
         let call = frame.builder.ins().call(callee, args);
         frame.builder.inst_results(call).to_vec()
-    }
-
-    /// Prints a value and ends the line. A struct prints in the form the
-    /// source has for it, like `Point { x: 3 y: 4 }`.
-    fn print(&mut self, ty: Type, values: &[Value], frame: &mut Frame) -> Result<(), Error> {
-        if ty == Type::Real {
-            self.call(self.print_real, values, frame);
-            return Ok(());
-        }
-        let mut text = String::new();
-        self.write(ty, &mut values.iter().copied(), &mut text, frame)?;
-        text.push('\n');
-        self.text(&text, frame)
-    }
-
-    /// Writes a value with no end of line. The text between 2 reals waits
-    /// in `text` and goes out as 1 piece.
-    fn write(
-        &mut self,
-        ty: Type,
-        reals: &mut impl Iterator<Item = Value>,
-        text: &mut String,
-        frame: &mut Frame,
-    ) -> Result<(), Error> {
-        let program = self.program;
-        match ty {
-            Type::Unit | Type::Unknown => {}
-            Type::Real => {
-                self.text(text, frame)?;
-                text.clear();
-                if let Some(real) = reals.next() {
-                    self.call(self.write_real, &[real], frame);
-                }
-            }
-            Type::Struct(index) => {
-                let item = &program.structs[index];
-                let (open, close) = if item.fields.is_empty() {
-                    (" {", "}")
-                } else {
-                    (" { ", " }")
-                };
-                text.push_str(&item.name);
-                text.push_str(open);
-                for (at, field) in item.fields.iter().enumerate() {
-                    if at > 0 {
-                        text.push(' ');
-                    }
-                    text.push_str(&field.name);
-                    text.push_str(": ");
-                    self.write(field.ty, reals, text, frame)?;
-                }
-                text.push_str(close);
-            }
-        }
-        Ok(())
-    }
-
-    /// The piece of data that holds a text, made when the object file does
-    /// not have it yet.
-    fn text_id(&mut self, text: &str) -> Result<DataId, Error> {
-        if let Some(id) = self.texts.get(text) {
-            return Ok(*id);
-        }
-        let id = self
-            .module
-            .declare_anonymous_data(false, false)
-            .map_err(Error::backend)?;
-        let mut data = DataDescription::new();
-        // The C runtime reads a text up to its 0 byte.
-        data.define(text.bytes().chain(once(0)).collect());
-        self.module.define_data(id, &data).map_err(Error::backend)?;
-        self.texts.insert(text.to_string(), id);
-        self.text_of.insert(id.as_u32(), text.to_string());
-        Ok(id)
-    }
-
-    /// Writes a piece of text.
-    fn text(&mut self, text: &str, frame: &mut Frame) -> Result<(), Error> {
-        if text.is_empty() {
-            return Ok(());
-        }
-        let id = self.text_id(text)?;
-        let global = self.module.declare_data_in_func(id, frame.builder.func);
-        let pointer = self.module.target_config().pointer_type();
-        let address = frame.builder.ins().symbol_value(pointer, global);
-        self.call(self.write_text, &[address], frame);
-        Ok(())
     }
 }
 
