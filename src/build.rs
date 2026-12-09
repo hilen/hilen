@@ -380,8 +380,18 @@ impl Session {
         chain: &mut Vec<PathBuf>,
     ) -> Result<Vec<usize>, Failed> {
         let mut uses = Vec::with_capacity(project.dependencies.len());
-        for (name, source) in &project.dependencies {
-            uses.push(self.load(name, source, &project.dependencies, chain)?);
+        for (at, (name, source)) in project.dependencies.iter().enumerate() {
+            let loaded = self.load(name, source, &project.dependencies, chain);
+            // A mistake with no place of its own is about this library, so
+            // an editor shows it where the project file names it.
+            let placed = |failed: Failed| match project.place_of(at) {
+                Some(place) => Failed {
+                    error: failed.error.placed(place),
+                    texts: failed.texts,
+                },
+                None => failed,
+            };
+            uses.push(loaded.map_err(placed)?);
         }
         Ok(uses)
     }

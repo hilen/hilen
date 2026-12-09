@@ -14,13 +14,24 @@ use std::{
 use lsp_types::Uri;
 use url::Url;
 
-use super::index::Index;
+use super::{index::Index, walk::typed};
 use crate::{
     cache::{name_of, root},
     error::Origin,
     lexer::scan,
     library::FILES,
 };
+
+/// Whose text a book is.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Part {
+    /// A file of the standard library.
+    Standard,
+    /// A source file of the project.
+    Source,
+    /// The header of a library, by the name of the library.
+    Header(String),
+}
 
 /// A text a file can name things of: a file of the standard library,
 /// another source file of its project, or the header of a library.
@@ -30,6 +41,7 @@ pub struct Book {
     pub index: Index,
     /// Where an editor opens the text. None for a text with no file.
     pub uri: Option<Uri>,
+    pub part: Part,
 }
 
 static BOOKS: LazyLock<Vec<Book>> = LazyLock::new(|| {
@@ -54,20 +66,56 @@ fn read(library: &[Book]) -> Vec<Book> {
                 text: Cow::Borrowed(file.text),
                 index: Index::new(&scan.tokens, &scan.comments, library),
                 uri: uri(at),
+                part: Part::Standard,
             }
         })
         .collect()
 }
 
 /// A text of a project as a book. `library` is what the text can name.
-pub fn book(text: String, uri: Option<Uri>, library: &[Book]) -> Book {
+pub fn book(text: String, uri: Option<Uri>, part: Part, library: &[Book]) -> Book {
     let scan = scan(&text, Origin::Program);
     let index = Index::new(&scan.tokens, &scan.comments, library);
     Book {
         text: Cow::Owned(text),
         index,
         uri,
+        part,
     }
+}
+
+/// The source files of a project as books, each with its address.
+/// `around` is what all of them can name: the standard library and the
+/// headers of the libraries. What a function gives is read from its body,
+/// and that body can call a function of another file. So the files are
+/// read in rounds, each with the books of the round before around it,
+/// until a round finds no new type.
+pub fn sources(files: Vec<(String, Option<Uri>)>, around: &[Book]) -> Vec<Book> {
+    let read = |known: &[Book]| -> Vec<Book> {
+        let one = |(text, uri): &(String, Option<Uri>)| {
+            book(text.clone(), uri.clone(), Part::Source, known)
+        };
+        files.iter().map(one).collect()
+    };
+    let found = |books: &[Book]| -> usize { books.iter().map(|book| typed(&book.index)).sum() };
+    let mut books = read(around);
+    // Each round but the last finds the type of 1 function or constant at
+    // least, so there are no more rounds than those.
+    let items = |book: &Book| book.index.functions.len() + book.index.constants.len();
+    let most: usize = books.iter().map(items).sum();
+    for _ in 0..=most {
+        // A file finds its own names in itself first, so its own book of
+        // the round before changes nothing for it.
+        let mut known = books.clone();
+        known.extend_from_slice(around);
+        let next = read(&known);
+        let done = found(&next) == found(&books);
+        books = next;
+        if done {
+            break;
+        }
+    }
+    books
 }
 
 /// The file of the library a text is, when it is the copy of one. An

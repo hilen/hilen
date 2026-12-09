@@ -547,6 +547,7 @@ dependencies = [
  "cranelift-object",
  "lsp-server",
  "lsp-types",
+ "object",
  "serde",
  "serde_json",
  "tempfile",

@@ -2,6 +2,13 @@
 //! of it as 1 program, and the libraries it names.
 
 use std::fs::{remove_file, write};
+#[cfg(unix)]
+use std::{
+    env::var,
+    fs::{Permissions, set_permissions},
+    os::unix::fs::PermissionsExt,
+    process::Command,
+};
 
 use super::{error_in, folder, math, run_in};
 
@@ -421,4 +428,50 @@ fn a_second_build_takes_the_kept_code_and_makes_the_same_program() {
     // The second build compiles no function and keeps no new code.
     assert_eq!(run_in(&dir, "app"), USES_GEO_PRINTS);
     assert_eq!(entries(), first);
+}
+
+/// The first build of a folder asks `cc` how this system links. The next
+/// one starts the linker itself, and the runtime is kept, so it needs no
+/// `cc` at all.
+#[cfg(unix)]
+#[test]
+fn a_second_build_links_with_no_cc() {
+    let dir = folder(&[
+        ("one.math", "main {\n    print(2 ^ 3)\n}\n"),
+        ("bin/cc", "#!/bin/sh\nexit 1\n"),
+    ]);
+    assert_eq!(run_in(&dir, "one.math"), "8\n");
+    // A `cc` that always fails now stands first on the path.
+    let bin = dir.path().join("bin");
+    set_permissions(bin.join("cc"), Permissions::from_mode(0o755)).unwrap();
+    let path = format!("{}:{}", bin.display(), var("PATH").unwrap());
+    let output = Command::new(env!("CARGO_BIN_EXE_math"))
+        .args(["run", "one.math"])
+        .current_dir(dir.path())
+        .env("XDG_CACHE_HOME", dir.path().join(".cache"))
+        .env("PATH", path)
+        .output()
+        .unwrap();
+    let said = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{said}");
+    assert_eq!(String::from_utf8_lossy(&output.stdout), "8\n");
+    // Another program in the same folder links the same way.
+    write(
+        dir.path().join("one.math"),
+        "main {\n    print(sqrt(16))\n}\n",
+    )
+    .unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_math"))
+        .args(["run", "one.math"])
+        .current_dir(dir.path())
+        .env("XDG_CACHE_HOME", dir.path().join(".cache"))
+        .env(
+            "PATH",
+            format!("{}:{}", bin.display(), var("PATH").unwrap()),
+        )
+        .output()
+        .unwrap();
+    let said = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{said}");
+    assert_eq!(String::from_utf8_lossy(&output.stdout), "4\n");
 }

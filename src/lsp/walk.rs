@@ -74,7 +74,7 @@ pub fn read(tokens: &[Token], index: &mut Index, library: &[Book]) {
 }
 
 /// How many functions and constants have their type.
-fn typed(index: &Index) -> usize {
+pub fn typed(index: &Index) -> usize {
     let functions = index.functions.iter().filter(|item| item.result.is_some());
     let constants = index.constants.iter().filter(|item| item.ty.is_some());
     functions.count() + constants.count()
@@ -131,8 +131,15 @@ impl<'a> Items<'a> {
                     self.owner = None;
                     self.at += 1;
                 }
-                _ if self.heads_block(self.at) && self.holds_methods(self.at) => self.methods(),
+                _ if self.heads_block(self.at) && self.holds_methods(self.at, self.at + 2) => {
+                    self.methods();
+                }
                 _ if self.heads_block(self.at) => self.structure(),
+                _ if self.heads_library_block(self.at)
+                    && self.holds_methods(self.at, self.at + 4) =>
+                {
+                    self.methods();
+                }
                 _ if self.heads_function(self.at, self.owner.is_some()) => self.function(),
                 _ => self.at += 1,
             }
@@ -160,10 +167,28 @@ impl<'a> Items<'a> {
         matches!(self.kind(at), Some(TokenKind::Ident(name)) if starts_capital(name))
     }
 
+    /// How many tokens the name of the type at `at` takes: 1, or 3 with a
+    /// library in front of it, like `geo.Point`. None when no type starts
+    /// there.
+    fn type_len(&self, at: usize) -> Option<usize> {
+        if self.names_type(at) {
+            return Some(1);
+        }
+        let small = matches!(self.kind(at), Some(TokenKind::Ident(name)) if !starts_capital(name));
+        let dotted = small && self.kind(at + 1) == Some(&TokenKind::Dot) && self.names_type(at + 2);
+        dotted.then_some(3)
+    }
+
     /// A struct or the methods of one start at `at`: a name with a capital
     /// first letter and a `{`. No keyword marks either.
     fn heads_block(&self, at: usize) -> bool {
         self.names_type(at) && self.kind(at + 1) == Some(&TokenKind::LeftBrace)
+    }
+
+    /// The methods of a struct of a library can start at `at`: its name
+    /// with the library in front of it and a `{`, like `geo.Point {`.
+    fn heads_library_block(&self, at: usize) -> bool {
+        self.type_len(at) == Some(3) && self.kind(at + 3) == Some(&TokenKind::LeftBrace)
     }
 
     /// A constant starts at `at`: a name with a capital first letter and
@@ -179,10 +204,11 @@ impl<'a> Items<'a> {
     /// The block whose name stands at `name` holds methods: a function
     /// starts in it before a field does. A field is a name with a `:`
     /// behind it. A block with no `}` yet ends in front of the first line
-    /// that starts no further right than its name.
-    fn holds_methods(&self, name: usize) -> bool {
+    /// that starts no further right than its name. `inside` is the first
+    /// token behind its `{`.
+    fn holds_methods(&self, name: usize, inside: usize) -> bool {
         let column = self.tokens[name].pos.column;
-        let mut at = name + 2;
+        let mut at = inside;
         loop {
             let outside = self.starts_line(at)
                 && self
@@ -217,10 +243,7 @@ impl<'a> Items<'a> {
     /// type, which is its `>` and the `=` of a body. None when no type
     /// starts there.
     fn behind_type(&self, at: usize) -> Option<(usize, bool)> {
-        if !self.names_type(at) {
-            return None;
-        }
-        let mut end = at + 1;
+        let mut end = at + self.type_len(at)?;
         let mut open = 0_usize;
         loop {
             match self.kind(end) {
@@ -278,7 +301,8 @@ impl<'a> Items<'a> {
             return false;
         }
         let bare = self.starts_body(at + 1) || self.takes_one(at + 1);
-        (named && bare) || (!closed && (self.heads_block(at) || self.heads_constant(at)))
+        let block = self.heads_block(at) || self.heads_library_block(at);
+        (named && bare) || (!closed && (block || self.heads_constant(at)))
     }
 
     /// The type at this token, with what stands in its `< >`, if a name

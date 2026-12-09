@@ -4,6 +4,7 @@
 mod body;
 mod index;
 mod known;
+mod problems;
 mod shelf;
 #[cfg(test)]
 mod tests;
@@ -15,15 +16,15 @@ use std::{borrow::Cow, collections::HashMap, path::PathBuf};
 use lsp_server::{Connection, ErrorCode, Message, Notification, Request, Response};
 use lsp_types::{
     CodeLens, CodeLensOptions, CodeLensParams, Command, CompletionItem, CompletionItemKind,
-    CompletionOptions, CompletionParams, CompletionResponse, Diagnostic, DiagnosticSeverity,
-    GotoDefinitionParams, GotoDefinitionResponse, Hover, HoverContents, HoverParams,
-    HoverProviderCapability, InitializeParams, InitializeResult, InlayHint, InlayHintKind,
-    InlayHintLabel, InlayHintParams, Location, MarkupContent, MarkupKind, OneOf, Position,
-    PublishDiagnosticsParams, ReferenceParams, RenameParams, SemanticToken, SemanticTokenModifier,
-    SemanticTokenType, SemanticTokens, SemanticTokensFullOptions, SemanticTokensLegend,
-    SemanticTokensOptions, SemanticTokensParams, SemanticTokensResult,
-    SemanticTokensServerCapabilities, ServerCapabilities, ServerInfo, TextDocumentPositionParams,
-    TextDocumentSyncCapability, TextDocumentSyncKind, TextEdit, Uri, WorkspaceEdit,
+    CompletionOptions, CompletionParams, CompletionResponse, GotoDefinitionParams,
+    GotoDefinitionResponse, Hover, HoverContents, HoverParams, HoverProviderCapability,
+    InitializeParams, InitializeResult, InlayHint, InlayHintKind, InlayHintLabel, InlayHintParams,
+    Location, MarkupContent, MarkupKind, OneOf, Position, PublishDiagnosticsParams,
+    ReferenceParams, RenameParams, SemanticToken, SemanticTokenModifier, SemanticTokenType,
+    SemanticTokens, SemanticTokensFullOptions, SemanticTokensLegend, SemanticTokensOptions,
+    SemanticTokensParams, SemanticTokensResult, SemanticTokensServerCapabilities,
+    ServerCapabilities, ServerInfo, TextDocumentPositionParams, TextDocumentSyncCapability,
+    TextDocumentSyncKind, TextEdit, Uri, WorkspaceEdit,
     notification::{
         DidChangeTextDocument, DidCloseTextDocument, DidOpenTextDocument,
         Notification as NotificationKind, PublishDiagnostics,
@@ -39,21 +40,20 @@ use url::Url;
 use self::{
     index::{Index, Role, Symbol},
     known::{Home, Known, OfferKind},
-    shelf::{Book, book, book_of, books, file_uri, header_copy, write_copies},
+    problems::clean,
+    shelf::{Book, Part, book, book_of, books, file_uri, header_copy, sources, write_copies},
     text::{Encoding, Lines},
 };
 use crate::{
     ast::PARAM,
-    build::{Failed, look},
-    cache::root,
-    check::{World, check},
-    error::{Error, Origin, Pos},
+    error::{Error, Origin},
     lexer::{is_name, scan},
-    library,
     project::Project,
 };
 
 const NAME: &str = "math";
+/// The language of a project file, for a line of it in a hover.
+const TOML: &str = "toml";
 /// The name of the function a program starts in.
 const MAIN: &str = "main";
 /// The command of the lens on `main`. An editor that knows it runs the
@@ -65,7 +65,7 @@ const RUN_COMMAND: &str = "math.run";
 const CONSTANT: &str = "const";
 const CONTROL_FLOW: &str = "controlFlow";
 /// The roles in the order the legend numbers them.
-const ROLES: [Role; 10] = [
+const ROLES: [Role; 11] = [
     Role::Keyword,
     Role::Number,
     Role::Type,
@@ -76,6 +76,7 @@ const ROLES: [Role; 10] = [
     Role::Field,
     Role::Constant,
     Role::TypeParameter,
+    Role::Library,
 ];
 
 pub fn serve() -> Result<(), Error> {
@@ -99,6 +100,7 @@ fn run(connection: &Connection) -> Result<(), Error> {
         encoding: Encoding::picked(&params),
         docs: HashMap::new(),
         headers: HashMap::new(),
+        marked: HashMap::new(),
     };
     let result = InitializeResult {
         capabilities: server.capabilities(),
@@ -123,7 +125,7 @@ fn run(connection: &Connection) -> Result<(), Error> {
                 send(connection, Message::Response(server.answer(request)))?;
             }
             Message::Notification(notification) => {
-                if let Some(problems) = server.told(notification) {
+                for problems in server.told(notification) {
                     let method = PublishDiagnostics::METHOD.to_string();
                     let notice = Notification::new(method, problems);
                     send(connection, Message::Notification(notice))?;
@@ -182,6 +184,7 @@ fn token_type(role: Role) -> SemanticTokenType {
         Role::Field => SemanticTokenType::PROPERTY,
         Role::Constant => SemanticTokenType::new(CONSTANT),
         Role::TypeParameter => SemanticTokenType::TYPE_PARAMETER,
+        Role::Library => SemanticTokenType::NAMESPACE,
     }
 }
 
@@ -198,10 +201,7 @@ impl View<'_> {
     /// What the file can name: its own names, the standard library, and in
     /// a project the other source files and the libraries.
     fn known(&self) -> Known<'_> {
-        Known {
-            index: &self.index,
-            library: &self.shelf,
-        }
+        Known::new(&self.index, &self.shelf)
     }
 }
 
@@ -221,6 +221,10 @@ struct Server {
     /// folder of the project: each library with its name and its header.
     /// The check of a changed file reads them again.
     headers: HashMap<PathBuf, Vec<(String, String)>>,
+    /// The files that are not open and show a mistake of a project, by
+    /// the folder of the project. The next check of the project takes the
+    /// mistake away from the ones that have none any more.
+    marked: HashMap<PathBuf, Vec<Uri>>,
 }
 
 /// The file an address names.
@@ -260,19 +264,27 @@ impl Server {
     }
 
     /// A notice of the editor. Gives the problems to send back when the
-    /// text of a file changed.
-    fn told(&mut self, notification: Notification) -> Option<PublishDiagnosticsParams> {
+    /// text of a file changed: in a project the ones of every file the
+    /// change can touch.
+    fn told(&mut self, notification: Notification) -> Vec<PublishDiagnosticsParams> {
         let Notification { method, params } = notification;
         match method.as_str() {
             DidOpenTextDocument::METHOD => {
-                let file = read::<DidOpenTextDocument>(params)?.text_document;
+                let Some(opened) = read::<DidOpenTextDocument>(params) else {
+                    return Vec::new();
+                };
+                let file = opened.text_document;
                 self.docs.insert(file.uri.clone(), file.text);
-                Some(self.problems(file.uri, Some(file.version)))
+                self.problems(&file.uri, Some(file.version))
             }
             DidChangeTextDocument::METHOD => {
-                let changed = read::<DidChangeTextDocument>(params)?;
+                let Some(changed) = read::<DidChangeTextDocument>(params) else {
+                    return Vec::new();
+                };
                 let file = changed.text_document;
-                let text = self.docs.get_mut(&file.uri)?;
+                let Some(text) = self.docs.get_mut(&file.uri) else {
+                    return Vec::new();
+                };
                 for change in changed.content_changes {
                     let Some(range) = change.range else {
                         *text = change.text;
@@ -282,15 +294,20 @@ impl Server {
                     let bytes = lines.byte(range.start)..lines.byte(range.end);
                     text.replace_range(bytes, &change.text);
                 }
-                Some(self.problems(file.uri, Some(file.version)))
+                self.problems(&file.uri, Some(file.version))
             }
             DidCloseTextDocument::METHOD => {
-                let file = read::<DidCloseTextDocument>(params)?.text_document;
-                self.docs.remove(&file.uri);
+                let Some(closed) = read::<DidCloseTextDocument>(params) else {
+                    return Vec::new();
+                };
+                let uri = closed.text_document.uri;
+                self.docs.remove(&uri);
                 // The problems of a closed file leave the list of the editor.
-                Some(PublishDiagnosticsParams::new(file.uri, Vec::new(), None))
+                let mut sent = vec![clean(&uri, None)];
+                sent.extend(self.closed(&uri));
+                sent
             }
-            _ => None,
+            _ => Vec::new(),
         }
     }
 
@@ -339,12 +356,22 @@ impl Server {
     }
 
     /// The project an open file is a part of. None for a file that stands
-    /// alone, and for one the disk does not have yet.
+    /// alone, and for one the disk does not have yet. A project file that
+    /// does not read is told with the problems, a request shows the file
+    /// like one that stands alone.
     fn around(&self, uri: &Uri) -> Option<Around> {
-        let path = file_of(uri)?;
-        // A project file that does not read is told by the build, the
-        // editor shows the file like one that stands alone.
-        let mut project = Project::find(&path).ok()??;
+        self.project_of(uri).ok()?
+    }
+
+    /// The project an open file is a part of, or why its project file does
+    /// not read.
+    fn project_of(&self, uri: &Uri) -> Result<Option<Around>, Error> {
+        let Some(path) = file_of(uri) else {
+            return Ok(None);
+        };
+        let Some(mut project) = Project::find(&path)? else {
+            return Ok(None);
+        };
         let open: HashMap<PathBuf, &String> = self
             .docs
             .iter()
@@ -360,11 +387,11 @@ impl Server {
                 own = Some(at);
             }
         }
-        Some(Around { project, own: own? })
+        Ok(own.map(|own| Around { project, own }))
     }
 
     /// The texts a file can name things of: the standard library, and in a
-    /// project the other source files and the headers of the libraries.
+    /// project the headers of the libraries and the other source files.
     fn shelf(&self, uri: &Uri) -> Cow<'static, [Book]> {
         let Some(around) = self.around(uri) else {
             return Cow::Borrowed(books());
@@ -374,15 +401,18 @@ impl Server {
         if let Some(headers) = self.headers.get(&project.folder) {
             for (name, header) in headers {
                 let uri = header_copy(name, header);
-                shelf.push(book(header.clone(), uri, books()));
+                let part = Part::Header(name.clone());
+                shelf.push(book(header.clone(), uri, part, books()));
             }
         }
-        for (at, file) in project.files.into_iter().enumerate() {
-            if at != own {
-                let uri = file_uri(&project.folder.join(&file.name));
-                shelf.push(book(file.text, uri, books()));
-            }
-        }
+        let folder = &project.folder;
+        let address = |name: &str| file_uri(&folder.join(name));
+        let files = project.files.into_iter();
+        let files = files.map(|file| (file.text, address(&file.name)));
+        let mut files = sources(files.collect(), &shelf);
+        // The text itself is no book on its own shelf.
+        files.remove(own);
+        shelf.extend(files);
         Cow::Owned(shelf)
     }
 
@@ -392,87 +422,6 @@ impl Server {
         let byte = view.lines.byte(place.position);
         let symbol = view.index.name_at(byte)?.symbol.clone();
         Some((view, symbol))
-    }
-
-    /// The first mistake the compiler finds in the text of a file, or in
-    /// the project the file is a part of. A copy of a file of the standard
-    /// library or of the header of a library is no program and has none.
-    fn problems(&mut self, uri: Uri, version: Option<i32>) -> PublishDiagnosticsParams {
-        let found = self.problem_of(&uri).into_iter().collect();
-        PublishDiagnosticsParams::new(uri, found, version)
-    }
-
-    fn problem_of(&mut self, uri: &Uri) -> Option<Diagnostic> {
-        let kept = root().zip(file_of(uri));
-        if kept.is_some_and(|(root, path)| path.starts_with(root)) {
-            return None;
-        }
-        let Some(around) = self.around(uri) else {
-            let text = self.docs.get(uri)?;
-            if book_of(text).is_some() {
-                return None;
-            }
-            // A project file that does not read is the mistake to tell: the
-            // names of the project are not known without it.
-            if let Some(Err(error)) = file_of(uri).map(|path| Project::find(&path)) {
-                return Some(self.diagnostic(text, None, error.message().to_string()));
-            }
-            let scan = scan(text, Origin::Program);
-            let error = match scan.error {
-                Some(error) => error,
-                None => library::with(scan.tokens.clone())
-                    .and_then(|program| check(&program, &World::PROGRAM))
-                    .err()?,
-            };
-            let own = error.pos().filter(|pos| pos.origin == Origin::Program);
-            return Some(self.diagnostic(text, own, error.message().to_string()));
-        };
-        // The check of a project is a build of it with no program made, so
-        // the editor and `math run` tell the same mistake.
-        let looked = look(&around.project);
-        self.headers
-            .insert(around.project.folder.clone(), looked.headers);
-        let Failed { error, texts } = looked.failed?;
-        let text = self.docs.get(uri)?;
-        let own = error
-            .pos()
-            .filter(|pos| pos.origin == Origin::File(around.own));
-        // A mistake in another text names that text.
-        let message = match own {
-            Some(_) => error.message().to_string(),
-            None => error.describe_in(&around.project.name, &texts),
-        };
-        Some(self.diagnostic(text, own, message))
-    }
-
-    /// A mistake as the editor shows it in the text of a file. `own` is its
-    /// place in that text. With none it shows on the first line: a mistake
-    /// of the whole program, like a missing `main`, or one in another text.
-    fn diagnostic(&self, text: &str, own: Option<Pos>, message: String) -> Diagnostic {
-        let scan = scan(text, Origin::Program);
-        let lines = Lines::new(text, self.encoding);
-        let bytes = match own {
-            Some(pos) => {
-                let start = lines.byte_of(pos);
-                let token = scan
-                    .tokens
-                    .iter()
-                    .find(|token| token.range.start == start && !token.range.is_empty());
-                match token {
-                    Some(token) => token.range.clone(),
-                    // A char the lexer does not know is no token.
-                    None => start..start + text[start..].chars().next().map_or(0, char::len_utf8),
-                }
-            }
-            None => 0..text.find('\n').unwrap_or(text.len()),
-        };
-        Diagnostic {
-            range: lines.range(&bytes),
-            severity: Some(DiagnosticSeverity::ERROR),
-            source: Some(NAME.to_string()),
-            message,
-            ..Diagnostic::default()
-        }
     }
 
     fn tokens(&self, params: &SemanticTokensParams) -> Option<SemanticTokensResult> {
@@ -528,14 +477,23 @@ impl Server {
     }
 
     fn hover(&self, params: &HoverParams) -> Option<Hover> {
-        let (view, symbol) = self.symbol_at(&params.text_document_position_params)?;
-        let code = view.known().describe(&symbol, view.text)?;
-        let mut value = format!("```{NAME}\n{code}\n```");
-        // A built in type has no source to show, a sentence says what it is.
-        if let Some(about) = Known::about(&symbol) {
-            value.push_str("\n\n");
-            value.push_str(about);
-        }
+        let place = &params.text_document_position_params;
+        let (view, symbol) = self.symbol_at(place)?;
+        let value = if let Symbol::Library(library) = &symbol {
+            // What a library is stands in the project file.
+            let line = self.named_line(&place.text_document.uri, library)?;
+            format!("```{TOML}\n{line}\n```")
+        } else {
+            let code = view.known().describe(&symbol, view.text)?;
+            let mut value = format!("```{NAME}\n{code}\n```");
+            // A built in type has no source to show, a sentence says what
+            // it is.
+            if let Some(about) = Known::about(&symbol) {
+                value.push_str("\n\n");
+                value.push_str(about);
+            }
+            value
+        };
         Some(Hover {
             contents: HoverContents::Markup(MarkupContent {
                 kind: MarkupKind::Markdown,
@@ -543,6 +501,16 @@ impl Server {
             }),
             range: None,
         })
+    }
+
+    /// The line of the project file of an open file that names a library.
+    fn named_line(&self, uri: &Uri, library: &str) -> Option<String> {
+        let project = self.around(uri)?.project;
+        let named = project.named(library)?.bytes.start;
+        let text = &project.manifest;
+        let start = text.get(..named)?.rfind('\n').map_or(0, |at| at + 1);
+        let end = text[named..].find('\n').map_or(text.len(), |at| named + at);
+        Some(text[start..end].trim().to_string())
     }
 
     fn completion(&self, params: &CompletionParams) -> Option<CompletionResponse> {
@@ -575,14 +543,40 @@ impl Server {
     fn references(&self, params: &ReferenceParams) -> Option<Vec<Location>> {
         let place = &params.text_document_position;
         let (view, symbol) = self.symbol_at(place)?;
-        let uses = view.index.uses(&symbol);
-        Some(
-            uses.iter()
-                .map(|bytes| {
-                    Location::new(place.text_document.uri.clone(), view.lines.range(bytes))
-                })
-                .collect(),
-        )
+        let mut places = Vec::new();
+        for (uri, ranges) in self.uses(&view, &symbol, &place.text_document.uri) {
+            places.extend(
+                ranges
+                    .into_iter()
+                    .map(|range| Location::new(uri.clone(), range)),
+            );
+        }
+        Some(places)
+    }
+
+    /// Every place a symbol is written, the one that defines it too, by
+    /// file: in the text of the view, whose address is `uri`, and in the
+    /// other source files of its project. A parameter or a name a body
+    /// declares is known in its own text alone.
+    fn uses(&self, view: &View, symbol: &Symbol, uri: &Uri) -> Vec<(Uri, Vec<lsp_types::Range>)> {
+        let own = view.index.uses(symbol);
+        let own = own.iter().map(|bytes| view.lines.range(bytes)).collect();
+        let mut uses = vec![(uri.clone(), own)];
+        if matches!(symbol, Symbol::Local { .. }) {
+            return uses;
+        }
+        for book in view.shelf.iter().filter(|book| book.part == Part::Source) {
+            let Some(uri) = &book.uri else {
+                continue;
+            };
+            let lines = Lines::new(&book.text, self.encoding);
+            let found = book.index.uses(symbol);
+            if !found.is_empty() {
+                let found = found.iter().map(|bytes| lines.range(bytes)).collect();
+                uses.push((uri.clone(), found));
+            }
+        }
+        uses
     }
 
     /// A lens on the name of `main`, where an editor shows its run button.
@@ -646,24 +640,40 @@ impl Server {
         let Some((view, symbol)) = self.symbol_at(place) else {
             return Ok(None);
         };
-        // A name of the standard library is defined in another text.
-        let defined = match view.known().definition(&symbol) {
-            Some((Home::Here, bytes)) if book_of(view.text).is_none() => bytes,
-            _ => return Err("only a name this file defines can be renamed".to_string()),
+        // A name of the standard library or of a library is defined in a
+        // text that cannot change.
+        let known = view.known();
+        let defined = match known.definition(&symbol) {
+            Some((Home::Here, bytes)) if book_of(view.text).is_none() => Some(bytes),
+            // Another source file of the project defines it.
+            Some((Home::Library(at), _))
+                if view
+                    .shelf
+                    .get(at)
+                    .is_some_and(|book| book.part == Part::Source) =>
+            {
+                None
+            }
+            _ => {
+                return Err(
+                    "only a name this file or its project defines can be renamed".to_string(),
+                );
+            }
         };
-        let uses = view.index.uses(&symbol);
         // The parameter of a function that takes 1 value is defined by the
         // type in the head, where no name stands.
-        if !uses.contains(&defined) {
+        if let Some(defined) = &defined
+            && !view.index.uses(&symbol).contains(defined)
+        {
             return Err(format!(
                 "the parameter of a function that takes 1 value is always `{PARAM}`"
             ));
         }
+        let uses = self.uses(&view, &symbol, &place.text_document.uri);
+        let edit = |range| TextEdit::new(range, new_name.clone());
         let edits = uses
-            .iter()
-            .map(|bytes| TextEdit::new(view.lines.range(bytes), new_name.clone()))
-            .collect();
-        let uri = place.text_document.uri.clone();
-        Ok(Some(WorkspaceEdit::new(HashMap::from([(uri, edits)]))))
+            .into_iter()
+            .map(|(uri, ranges)| (uri, ranges.into_iter().map(edit).collect()));
+        Ok(Some(WorkspaceEdit::new(edits.collect())))
     }
 }

@@ -128,10 +128,7 @@ fn a_type_that_is_still_typed_is_read() {
     assert_eq!(index.functions[0].locals[0].ty, Some(pair.clone()));
     assert_eq!(index.functions[0].result, Some(pair.clone()));
     let total = Symbol::Function("total".to_string());
-    let alone = Known {
-        index: &index,
-        library: &[],
-    };
+    let alone = Known::new(&index, &[]);
     assert_eq!(
         alone.describe(&total, glued).unwrap(),
         "total Pair<R> -> Pair<R>"

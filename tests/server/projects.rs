@@ -1,0 +1,344 @@
+//! A file of a project: the other source files, the libraries, and the
+//! problems, the uses and the renames that go over more than 1 file.
+
+use std::{
+    fs::{create_dir_all, metadata, read_to_string, write},
+    path::Path,
+    str::FromStr,
+};
+
+use lsp_types::{
+    DidChangeTextDocumentParams, DidCloseTextDocumentParams, DidOpenTextDocumentParams,
+    GotoDefinitionParams, GotoDefinitionResponse, Location, Position, Range, ReferenceContext,
+    ReferenceParams, TextDocumentContentChangeEvent, TextDocumentIdentifier, TextDocumentItem,
+    TextDocumentPositionParams, Uri, VersionedTextDocumentIdentifier,
+    notification::{DidChangeTextDocument, DidCloseTextDocument, DidOpenTextDocument},
+    request::{GotoDefinition, References, Rename},
+};
+use tempfile::{TempDir, tempdir};
+use url::Url;
+
+use super::{Editor, hover, rename, target};
+
+/// The address of a file.
+fn address(path: &Path) -> Uri {
+    Uri::from_str(Url::from_file_path(path).unwrap().as_str()).unwrap()
+}
+
+fn open(editor: &mut Editor, uri: &Uri, text: &str) {
+    editor.tell::<DidOpenTextDocument>(DidOpenTextDocumentParams {
+        text_document: TextDocumentItem::new(uri.clone(), "math".to_string(), 1, text.to_string()),
+    });
+}
+
+/// Sends the whole text of a file as its new text.
+fn retype(editor: &mut Editor, uri: &Uri, version: i32, text: &str) {
+    editor.tell::<DidChangeTextDocument>(DidChangeTextDocumentParams {
+        text_document: VersionedTextDocumentIdentifier::new(uri.clone(), version),
+        content_changes: vec![TextDocumentContentChangeEvent {
+            range: None,
+            range_length: None,
+            text: text.to_string(),
+        }],
+    });
+}
+
+#[test]
+fn a_file_of_a_project_knows_the_other_files_and_the_libraries() {
+    let dir = tempdir().unwrap();
+    let files = [
+        ("geo/math.toml", "[package]\nname = \"geo\"\n"),
+        ("geo/a.math", "// Twice a number.\ndouble R = 2 * a\n"),
+        (
+            "app/math.toml",
+            "[package]\nname = \"app\"\n\n[dependencies]\ngeo = { path = \"../geo\" }\n",
+        ),
+        ("app/a.math", "half R = a / 2\n"),
+        ("app/b.math", "main {\n    print(half(double(3)))\n}\n"),
+    ];
+    for (path, text) in files {
+        let path = dir.path().join(path);
+        create_dir_all(path.parent().unwrap()).unwrap();
+        write(path, text).unwrap();
+    }
+    let mut editor = Editor::start();
+    let b = address(&dir.path().join("app/b.math"));
+    let file = TextDocumentIdentifier::new(b.clone());
+    let text = files[4].1;
+    open(&mut editor, &b, text);
+    // `half` is of the other source file and `double` of the library.
+    assert!(editor.problems().diagnostics.is_empty());
+    let at = |character| TextDocumentPositionParams::new(file.clone(), Position::new(1, character));
+
+    assert_eq!(hover(&mut editor, &at(11)), "```math\nhalf R -> R\n```");
+    let (other, name) = target(&mut editor, &at(11));
+    assert_eq!(name, "half");
+    assert_eq!(other, address(&dir.path().join("app/a.math")));
+
+    assert_eq!(hover(&mut editor, &at(16)), "```math\ndouble R -> R\n```");
+    let (header, name) = target(&mut editor, &at(16));
+    assert_eq!(name, "double");
+    let header_path = Url::parse(header.as_str()).unwrap().to_file_path().unwrap();
+    // The header of the library is a copy an editor can open and not
+    // change, in the folder of what the compiler keeps.
+    assert_eq!(header_path.file_name().unwrap(), "geo.math");
+    assert!(header_path.starts_with(editor.cache.path().join("math").join("headers")));
+    assert!(metadata(&header_path).unwrap().permissions().readonly());
+    assert!(
+        read_to_string(&header_path)
+            .unwrap()
+            .contains("double R -> R = 2 * a")
+    );
+
+    // A mistake in the other file shows in that file, at its place, also
+    // when the file is not open. The file that was edited has none.
+    let a = address(&dir.path().join("app/a.math"));
+    let wrong = "half R = nope\n";
+    let nope = Range::new(Position::new(0, 9), Position::new(0, 13));
+    write(dir.path().join("app/a.math"), wrong).unwrap();
+    retype(&mut editor, &b, 2, text);
+    let [own, other] = editor.problems_of(2).try_into().unwrap();
+    assert_eq!((&own.uri, own.version), (&b, Some(2)));
+    assert!(own.diagnostics.is_empty(), "{:?}", own.diagnostics);
+    assert_eq!((&other.uri, other.version), (&a, None));
+    let [problem] = other.diagnostics.as_slice() else {
+        panic!("1 problem was due: {:?}", other.diagnostics);
+    };
+    assert_eq!(problem.message, "unknown name `nope`");
+    assert_eq!(problem.range, nope);
+
+    // The text an editor has of a file counts, not the one on the disk.
+    // The file that changed comes first.
+    open(&mut editor, &a, "half R = a / 2\n");
+    let [first, second] = editor.problems_of(2).try_into().unwrap();
+    assert_eq!((&first.uri, &second.uri), (&a, &b));
+    assert!(first.diagnostics.is_empty() && second.diagnostics.is_empty());
+    retype(&mut editor, &b, 3, text);
+    for problems in editor.problems_of(2) {
+        assert!(problems.diagnostics.is_empty());
+    }
+
+    // A mistake in the file itself shows at its own place.
+    retype(
+        &mut editor,
+        &b,
+        4,
+        "main {\n    print(half(tripple(3)))\n}\n",
+    );
+    let [own, other] = editor.problems_of(2).try_into().unwrap();
+    let [problem] = own.diagnostics.as_slice() else {
+        panic!("1 problem was due: {:?}", own.diagnostics);
+    };
+    assert_eq!(problem.message, "unknown function `tripple`");
+    assert_eq!(problem.range.start, Position::new(1, 15));
+    assert_eq!(other.uri, a);
+    assert!(other.diagnostics.is_empty());
+    retype(&mut editor, &b, 5, text);
+    for problems in editor.problems_of(2) {
+        assert!(problems.diagnostics.is_empty());
+    }
+
+    // A mistake typed into the other open file shows there, and the file
+    // that has none gets its problems again.
+    retype(&mut editor, &a, 2, wrong);
+    let [first, second] = editor.problems_of(2).try_into().unwrap();
+    assert_eq!((&first.uri, first.version), (&a, Some(2)));
+    assert_eq!(first.diagnostics.len(), 1);
+    assert_eq!(first.diagnostics[0].range, nope);
+    assert_eq!(second.uri, b);
+    assert!(second.diagnostics.is_empty());
+
+    // A closed file counts as the disk has it, and the disk has the
+    // mistake too. So it leaves the list, the project is checked again,
+    // and the mistake shows in the file that is not open now.
+    editor.tell::<DidCloseTextDocument>(DidCloseTextDocumentParams {
+        text_document: TextDocumentIdentifier::new(a.clone()),
+    });
+    let [closed, own, other] = editor.problems_of(3).try_into().unwrap();
+    assert_eq!(closed.uri, a);
+    assert!(closed.diagnostics.is_empty());
+    assert_eq!(own.uri, b);
+    assert!(own.diagnostics.is_empty());
+    assert_eq!(other.uri, a);
+    assert_eq!(other.diagnostics.len(), 1);
+
+    // With the mistake gone from the disk it leaves the file that is not
+    // open.
+    write(dir.path().join("app/a.math"), "half R = a / 2\n").unwrap();
+    retype(&mut editor, &b, 6, text);
+    let [own, other] = editor.problems_of(2).try_into().unwrap();
+    assert_eq!(own.uri, b);
+    assert_eq!(other.uri, a);
+    assert!(own.diagnostics.is_empty() && other.diagnostics.is_empty());
+    editor.end();
+}
+
+/// Writes the files of a test, each by its path from the folder.
+fn write_files(dir: &TempDir, files: &[(&str, &str)]) {
+    for (path, text) in files {
+        let path = dir.path().join(path);
+        create_dir_all(path.parent().unwrap()).unwrap();
+        write(path, text).unwrap();
+    }
+}
+
+const ONE: &str = "main {\n    print(1)\n}\n";
+
+#[test]
+fn a_mistake_about_a_library_shows_in_the_project_file() {
+    let dir = tempdir().unwrap();
+    let by_file =
+        "[package]\nname = \"app\"\n\n[dependencies]\ngeo = { lib = \"../geo/geo.mathlib\" }\n";
+    write_files(&dir, &[("app/math.toml", by_file), ("app/b.math", ONE)]);
+    let mut editor = Editor::start();
+    let b = address(&dir.path().join("app/b.math"));
+    let project = address(&dir.path().join("app/math.toml"));
+
+    // The library file is not there. The mistake stands on the name of
+    // the library in the project file, and the source file has none.
+    open(&mut editor, &b, ONE);
+    let [own, other] = editor.problems_of(2).try_into().unwrap();
+    assert_eq!(own.uri, b);
+    assert!(own.diagnostics.is_empty(), "{:?}", own.diagnostics);
+    assert_eq!(other.uri, project);
+    let [problem] = other.diagnostics.as_slice() else {
+        panic!("1 problem was due: {:?}", other.diagnostics);
+    };
+    assert!(
+        problem.message.contains("geo.mathlib"),
+        "{}",
+        problem.message
+    );
+    let name = Range::new(Position::new(4, 0), Position::new(4, 3));
+    assert_eq!(problem.range, name);
+
+    // A project file that does not read has its mistake where it is.
+    let broken = "[package]\nname = \"app\"\n\n[dependencies]\ngeo = \n";
+    write(dir.path().join("app/math.toml"), broken).unwrap();
+    retype(&mut editor, &b, 2, ONE);
+    let [own, other] = editor.problems_of(2).try_into().unwrap();
+    assert!(own.diagnostics.is_empty(), "{:?}", own.diagnostics);
+    assert_eq!(other.uri, project);
+    let [problem] = other.diagnostics.as_slice() else {
+        panic!("1 problem was due: {:?}", other.diagnostics);
+    };
+    assert_eq!(problem.range.start.line, 4, "{}", problem.message);
+
+    // With the project file right again its mistake goes away.
+    write(
+        dir.path().join("app/math.toml"),
+        "[package]\nname = \"app\"\n",
+    )
+    .unwrap();
+    retype(&mut editor, &b, 3, ONE);
+    let [own, other] = editor.problems_of(2).try_into().unwrap();
+    assert_eq!((&own.uri, &other.uri), (&b, &project));
+    assert!(own.diagnostics.is_empty() && other.diagnostics.is_empty());
+    editor.end();
+}
+
+#[test]
+fn a_name_with_its_library_in_front_leads_to_the_library() {
+    let dir = tempdir().unwrap();
+    let text = "main {\n    print(geo.double(3))\n}\n";
+    let files = [
+        ("geo/math.toml", "[package]\nname = \"geo\"\n"),
+        ("geo/a.math", "// Twice a number.\ndouble R = 2 * a\n"),
+        (
+            "app/math.toml",
+            "[package]\nname = \"app\"\n\n[dependencies]\ngeo = { path = \"../geo\" }\n",
+        ),
+        ("app/b.math", text),
+    ];
+    write_files(&dir, &files);
+    let mut editor = Editor::start();
+    let b = address(&dir.path().join("app/b.math"));
+    let file = TextDocumentIdentifier::new(b.clone());
+    open(&mut editor, &b, text);
+    assert!(editor.problems().diagnostics.is_empty());
+    let at = |character| TextDocumentPositionParams::new(file.clone(), Position::new(1, character));
+
+    // The name behind the dot is the one of the library.
+    assert_eq!(hover(&mut editor, &at(15)), "```math\ndouble R -> R\n```");
+    let (header, name) = target(&mut editor, &at(15));
+    assert_eq!(name, "double");
+    let header_path = Url::parse(header.as_str()).unwrap().to_file_path().unwrap();
+    assert_eq!(header_path.file_name().unwrap(), "geo.math");
+
+    // The library itself shows the line of the project file that names
+    // it, and leads to the top of its header.
+    assert_eq!(
+        hover(&mut editor, &at(11)),
+        "```toml\ngeo = { path = \"../geo\" }\n```"
+    );
+    let defined = editor.ask::<GotoDefinition>(GotoDefinitionParams {
+        text_document_position_params: at(11),
+        work_done_progress_params: Default::default(),
+        partial_result_params: Default::default(),
+    });
+    let top = Range::new(Position::new(0, 0), Position::new(0, 0));
+    assert_eq!(
+        defined,
+        Some(GotoDefinitionResponse::Scalar(Location::new(header, top)))
+    );
+    editor.end();
+}
+
+#[test]
+fn a_rename_changes_every_file_of_the_project() {
+    let dir = tempdir().unwrap();
+    let text = "main {\n    print(half(4))\n}\n";
+    let files = [
+        ("app/math.toml", "[package]\nname = \"app\"\n"),
+        ("app/a.math", "half R = a / 2\n"),
+        ("app/b.math", text),
+        ("app/c.math", "quarter R = half(half(a))\n"),
+    ];
+    write_files(&dir, &files);
+    let mut editor = Editor::start();
+    let [a, b, c] =
+        ["a", "b", "c"].map(|name| address(&dir.path().join(format!("app/{name}.math"))));
+    open(&mut editor, &b, text);
+    assert!(editor.problems().diagnostics.is_empty());
+    // The call of `half` in `main`. The other 2 files are not open.
+    let call = TextDocumentPositionParams::new(
+        TextDocumentIdentifier::new(b.clone()),
+        Position::new(1, 11),
+    );
+
+    let uses = editor
+        .ask::<References>(ReferenceParams {
+            text_document_position: call.clone(),
+            context: ReferenceContext {
+                include_declaration: true,
+            },
+            work_done_progress_params: Default::default(),
+            partial_result_params: Default::default(),
+        })
+        .unwrap();
+    let places: Vec<_> = uses
+        .iter()
+        .map(|location| (&location.uri, location.range.start))
+        .collect();
+    assert_eq!(
+        places,
+        [
+            (&b, Position::new(1, 10)),
+            (&a, Position::new(0, 0)),
+            (&c, Position::new(0, 12)),
+            (&c, Position::new(0, 17)),
+        ]
+    );
+
+    let edit = editor.ask::<Rename>(rename(&call, "halve")).unwrap();
+    assert_eq!(edit.changes.as_ref().unwrap().len(), 3);
+    let starts = |uri: &Uri| -> Vec<Position> {
+        let edits = &edit.changes.as_ref().unwrap()[uri];
+        assert!(edits.iter().all(|edit| edit.new_text == "halve"));
+        edits.iter().map(|edit| edit.range.start).collect()
+    };
+    assert_eq!(starts(&b), [Position::new(1, 10)]);
+    assert_eq!(starts(&a), [Position::new(0, 0)]);
+    assert_eq!(starts(&c), [Position::new(0, 12), Position::new(0, 17)]);
+    editor.end();
+}

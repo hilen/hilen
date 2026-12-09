@@ -125,7 +125,7 @@ fn compile_watched(
 
 /// The functions every program can call that are no Math code: the power
 /// of the C library, and the runtime that prints.
-const POW: &str = "pow";
+pub const POW: &str = "pow";
 const PRINT_REAL: &str = "math_rt_print_real";
 const WRITE_REAL: &str = "math_rt_write_real";
 const WRITE_TEXT: &str = "math_rt_write_text";

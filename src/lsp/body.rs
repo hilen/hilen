@@ -4,7 +4,7 @@
 use std::{mem::replace, ops::Range};
 
 use super::{
-    index::{Index, Local, LocalKind, Role, Symbol, Ty},
+    index::{Dot, Index, Local, LocalKind, Role, Symbol, Ty},
     known::Known,
     shelf::Book,
 };
@@ -77,10 +77,7 @@ impl<'a> Body<'a> {
 
     /// What the body can name.
     fn known(&self) -> Known<'_> {
-        Known {
-            index: self.index,
-            library: self.library,
-        }
+        Known::new(self.index, self.library)
     }
 
     /// The type of the method this body belongs to.
@@ -353,16 +350,16 @@ impl<'a> Body<'a> {
                 Some(TokenKind::LeftParen) => self.call(name),
                 // Only a struct has a name with a capital first letter.
                 Some(TokenKind::LeftBrace) if !self.condition && starts_capital(name) => {
-                    self.literal(name)
+                    self.literal(name, None)
                 }
+                Some(TokenKind::Dot) if self.names_library(name) => self.long(name),
                 _ => self.variable(name),
             },
             _ => return None,
         };
         while self.kind(self.at) == Some(&TokenKind::Dot) {
-            self.index
-                .dots
-                .push((self.range(self.at).start, ty.clone()));
+            let dot = Dot::Value(ty.clone());
+            self.index.dots.push((self.range(self.at).start, dot));
             self.at += 1;
             ty = match self.kind(self.at) {
                 Some(TokenKind::Ident(name)) => self.member(name, ty),
@@ -370,6 +367,73 @@ impl<'a> Body<'a> {
             };
         }
         Some(ty)
+    }
+
+    /// The name in front of a dot is a library here: a library has the
+    /// name, and the name is no value. So a local name comes first, like
+    /// the compiler takes it.
+    fn names_library(&self, name: &str) -> bool {
+        let known = self.known();
+        if known.header(name).is_none() {
+            return false;
+        }
+        let local = self
+            .function
+            .is_some_and(|function| self.index.local(function, name).is_some());
+        let member = self.owner_name().is_some_and(|owner| {
+            known.field(&owner, name).is_some() || known.method(&owner, name).is_some()
+        });
+        !local && !member && known.constant(name).is_none() && known.free(name).is_none()
+    }
+
+    /// A name with its library in front of it, from the library on:
+    /// a call like `geo.area(2, 3)`, a struct value like
+    /// `geo.Point { x: 1 y: 2 }`, or a constant or a function that takes
+    /// no value, like `geo.TAU`.
+    fn long(&mut self, library: &str) -> Option<Ty> {
+        let symbol = Symbol::Library(library.to_string());
+        self.index.name(&self.range(self.at), symbol, Role::Library);
+        let dot = Dot::Library(library.to_string());
+        self.index.dots.push((self.range(self.at + 1).start, dot));
+        self.at += 2;
+        let Some(TokenKind::Ident(name)) = self.kind(self.at) else {
+            return None;
+        };
+        let range = self.range(self.at);
+        let of = |symbol: Symbol| Symbol::Of {
+            library: library.to_string(),
+            symbol: Box::new(symbol),
+        };
+        match self.kind(self.at + 1) {
+            Some(TokenKind::LeftParen) => {
+                let symbol = of(Symbol::Function(name.clone()));
+                self.index.name(&range, symbol, Role::Function);
+                self.at += 2;
+                let args = self.args();
+                let known = self.known();
+                let (_, function) = known.within(library).free(name)?;
+                known.gives(function, None, &args)
+            }
+            Some(TokenKind::LeftBrace) if !self.condition && starts_capital(name) => {
+                self.literal(name, Some(library))
+            }
+            _ => {
+                self.at += 1;
+                let known = self.known();
+                let only = known.within(library);
+                if let Some((_, constant)) = only.constant(name) {
+                    let ty = constant.ty.clone();
+                    let symbol = of(Symbol::Constant(name.clone()));
+                    self.index.name(&range, symbol, Role::Constant);
+                    return ty;
+                }
+                let (_, function) = only.free(name)?;
+                let result = known.gives(function, None, &[]);
+                let symbol = of(Symbol::Function(name.clone()));
+                self.index.name(&range, symbol, Role::Function);
+                result
+            }
+        }
     }
 
     /// How many values a call has, from the first token behind its `(`.
@@ -471,10 +535,18 @@ impl<'a> Body<'a> {
         types
     }
 
-    /// A struct value, like `Point { x: 3 y: 4 }`.
-    fn literal(&mut self, name: &str) -> Option<Ty> {
+    /// A struct value, like `Point { x: 3 y: 4 }`, from its name on.
+    /// `library` is the library written in front of the name.
+    fn literal(&mut self, name: &str, library: Option<&str>) -> Option<Ty> {
         let range = self.range(self.at);
         let symbol = Symbol::Type(Ty::Struct(name.to_string()));
+        let symbol = match library {
+            Some(library) => Symbol::Of {
+                library: library.to_string(),
+                symbol: Box::new(symbol),
+            },
+            None => symbol,
+        };
         self.index.name(&range, symbol, Role::Type);
         self.at += 2;
         let blocks = self.tails.len();

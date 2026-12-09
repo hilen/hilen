@@ -1,3 +1,4 @@
+mod projects;
 mod templates;
 mod updates;
 
@@ -37,10 +38,7 @@ fn index(source: &str) -> Index {
 }
 
 fn alone(index: &Index) -> Known<'_> {
-    Known {
-        index,
-        library: &[],
-    }
+    Known::new(index, &[])
 }
 
 /// The index of a text as the server reads it, with the standard library.
@@ -50,10 +48,7 @@ fn full(source: &str) -> Index {
 }
 
 fn known(index: &Index) -> Known<'_> {
-    Known {
-        index,
-        library: books(),
-    }
+    Known::new(index, books())
 }
 
 /// The byte where the `nth` find of `word` starts, counted from 0.
@@ -884,21 +879,15 @@ fn the_standard_library_reads_its_own_names() {
     let complex = &books()[2];
     let call = symbol(&complex.index, &complex.text, "exp(r)", 0);
     assert_eq!(call, Symbol::Function("exp".to_string()));
-    let (home, _) = Known {
-        index: &complex.index,
-        library: books(),
-    }
-    .definition(&call)
-    .unwrap();
+    let (home, _) = Known::new(&complex.index, books())
+        .definition(&call)
+        .unwrap();
     assert_eq!(home, Home::Library(1));
     assert_eq!(
         symbol(&complex.index, &complex.text, "whole(a) }", 0),
         method("C", "whole")
     );
-    let known = Known {
-        index: &complex.index,
-        library: books(),
-    };
+    let known = Known::new(&complex.index, books());
     let describe = |name: &str| known.describe(&method("C", name), &complex.text).unwrap();
     assert_eq!(describe("conj"), "conj -> C");
     assert_eq!(describe("arg"), "arg -> R");

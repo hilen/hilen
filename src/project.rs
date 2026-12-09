@@ -6,12 +6,18 @@ use std::{
     collections::BTreeMap,
     fs::{read_dir, read_to_string},
     io,
+    ops::Range,
     path::{Path, PathBuf},
 };
 
 use serde::Deserialize;
+use toml::Spanned;
 
-use crate::{error::Error, lexer::is_name, names::is_small_case};
+use crate::{
+    error::{Error, Place},
+    lexer::is_name,
+    names::is_small_case,
+};
 
 /// The name of the project file.
 pub const MANIFEST: &str = "math.toml";
@@ -25,13 +31,13 @@ const STANDARD: &str = "std";
 struct Manifest {
     package: Package,
     #[serde(default)]
-    dependencies: BTreeMap<String, Dependency>,
+    dependencies: BTreeMap<Spanned<String>, Dependency>,
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Package {
-    name: String,
+    name: Spanned<String>,
 }
 
 #[derive(Deserialize)]
@@ -63,6 +69,9 @@ pub struct Project {
     pub manifest: String,
     /// The libraries the project uses, in the order of their names.
     pub dependencies: Vec<(String, Source)>,
+    /// The bytes of the name of each library in the project file, in the
+    /// order of `dependencies`.
+    named_at: Vec<Range<usize>>,
     /// The source files, in the order of their names.
     pub files: Vec<File>,
 }
@@ -106,40 +115,83 @@ impl Project {
     pub fn read(folder: &Path) -> Result<Self, Error> {
         let path = folder.join(MANIFEST);
         let told = |problem: String| Error::new(format!("{}: {problem}", path.display()));
+        // A mistake of the project file, with the bytes it is about.
+        let told_at = |bytes: Range<usize>, problem: String| {
+            let file = path.clone();
+            told(problem).placed(Place { file, bytes })
+        };
         let manifest = read_to_string(&path).map_err(|error| told(format!("{error}")))?;
         let Manifest {
             package,
             dependencies,
-        } = toml::from_str(&manifest).map_err(|error| told(error.message().to_string()))?;
-        if !is_project_name(&package.name) {
-            return Err(told(format!(
-                "`{}` is no name for a project, a name is written in small letters, digits and `_` behind a letter",
-                package.name
-            )));
+        } = toml::from_str(&manifest).map_err(|error| {
+            let problem = error.message().to_string();
+            match error.span() {
+                Some(bytes) => told_at(bytes, problem),
+                None => told(problem),
+            }
+        })?;
+        let named = package.name.span();
+        let package = package.name.into_inner();
+        if !is_project_name(&package) {
+            return Err(told_at(
+                named,
+                format!(
+                    "`{package}` is no name for a project, a name is written in small letters, digits and `_` behind a letter"
+                ),
+            ));
         }
         let mut found = Vec::with_capacity(dependencies.len());
+        let mut named_at = Vec::with_capacity(dependencies.len());
         for (name, dependency) in dependencies {
+            let bytes = name.span();
+            let name = name.into_inner();
             let source = match (dependency.path, dependency.lib) {
                 (Some(path), None) => Source::Folder(folder.join(path)),
                 (None, Some(file)) => Source::File(folder.join(file)),
                 _ => {
-                    return Err(told(format!(
-                        "the library `{name}` needs 1 of `path`, the folder of its project, and `lib`, its library file"
-                    )));
+                    return Err(told_at(
+                        bytes,
+                        format!(
+                            "the library `{name}` needs 1 of `path`, the folder of its project, and `lib`, its library file"
+                        ),
+                    ));
                 }
             };
-            if name == package.name {
-                return Err(told(format!("`{name}` cannot use itself as a library")));
+            if name == package {
+                return Err(told_at(
+                    bytes,
+                    format!("`{name}` cannot use itself as a library"),
+                ));
             }
             found.push((name, source));
+            named_at.push(bytes);
         }
         Ok(Self {
             files: sources(folder)?,
             folder: folder.to_path_buf(),
-            name: package.name,
+            name: package,
             manifest,
             dependencies: found,
+            named_at,
         })
+    }
+
+    /// Where the project file names a library: the library at this place
+    /// of `dependencies`.
+    pub fn place_of(&self, at: usize) -> Option<Place> {
+        let bytes = self.named_at.get(at)?.clone();
+        let file = self.folder.join(MANIFEST);
+        Some(Place { file, bytes })
+    }
+
+    /// Where the project file names the library with this name.
+    pub fn named(&self, library: &str) -> Option<Place> {
+        let at = self
+            .dependencies
+            .iter()
+            .position(|(name, _)| name == library)?;
+        self.place_of(at)
     }
 }
 
@@ -220,6 +272,12 @@ geo = { path = "../geo" }
                 ),
             ]
         );
+        // The project file says where it names each library.
+        let named = |library: &str| project.named(library).map(|place| &manifest[place.bytes]);
+        assert_eq!(named("geo"), Some("geo"));
+        assert_eq!(named("shapes"), Some("shapes"));
+        assert_eq!(named("other"), None);
+        assert!(manifest[project.named("geo").unwrap().bytes.start..].starts_with("geo = { path"));
         // A source file next to the project file is a part of the project.
         let found = Project::find(&dir.path().join("a.math")).unwrap();
         assert_eq!(found.map(|project| project.name), Some("orbit".to_string()));
@@ -251,6 +309,21 @@ geo = { path = "../geo" }
             "`orbit` cannot use itself as a library"
         );
         assert!(told("[package]\nname = \"orbit\"\nversion = 1\n").contains("unknown field"));
+        // An editor gets the bytes of what is wrong.
+        let placed = |manifest: &str| {
+            write(dir.path().join(MANIFEST), manifest).unwrap();
+            let error = Project::read(dir.path()).err().unwrap();
+            let place = error.place().unwrap().clone();
+            assert_eq!(place.file, dir.path().join(MANIFEST));
+            manifest[place.bytes].to_string()
+        };
+        assert_eq!(placed("[package]\nname = \"Orbit\"\n"), "\"Orbit\"");
+        let no_source = "[package]\nname = \"orbit\"\n[dependencies]\ngeo = {}\n";
+        assert_eq!(placed(no_source), "geo");
+        assert_eq!(
+            placed("[package]\nname = \"orbit\"\nversion = 1\n"),
+            "version"
+        );
         // A folder with no project file is no project.
         let empty = tempdir().unwrap();
         let error = Project::find(empty.path()).err().unwrap();

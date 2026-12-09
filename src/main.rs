@@ -14,6 +14,8 @@ mod lsp;
 mod names;
 mod parser;
 mod project;
+#[cfg(unix)]
+mod slot;
 mod typed;
 
 use std::{
@@ -31,6 +33,11 @@ use crate::{
     error::Error,
     format::{Refused, format},
     lsp::serve,
+};
+#[cfg(unix)]
+use crate::{
+    cache::root,
+    slot::{Held, take},
 };
 
 /// The word after `math` that starts the language server.
@@ -97,6 +104,27 @@ fn span(time: Duration) -> String {
     }
 }
 
+/// The program at `built` in a kept program file, on a mac, where the
+/// first start of a new program file is slow. None on other systems, when
+/// every kept file is held, and when none can be written: the program then
+/// starts from the file it was built into.
+#[cfg(unix)]
+fn kept_program(built: &Path) -> Option<Held> {
+    if !cfg!(target_os = "macos") {
+        return None;
+    }
+    let folder = root()?.join("run");
+    match take(&folder, built) {
+        Ok(held) => held,
+        Err(error) => {
+            eprintln!(
+                "math: the program starts from a new file, no kept one could be written: {error}"
+            );
+            None
+        }
+    }
+}
+
 /// Reads a program on stdin and prints it formatted. A text that does not
 /// parse prints nothing, the error names the place of the mistake.
 fn fmt() -> Result<ExitCode, String> {
@@ -129,12 +157,22 @@ fn run(source: &Path) -> Result<ExitCode, Failed> {
         let problem = "this project has no `main`, so it is a library and cannot run";
         return Err(Error::new(problem).into());
     }
+    #[cfg(unix)]
+    let held = kept_program(&program);
+    #[cfg(unix)]
+    let program = held.as_ref().map_or(program, |held| held.program.clone());
     let built = started.elapsed();
     let started = Instant::now();
     let status = Command::new(&program)
         .status()
         .map_err(|error| Error::new(format!("cannot start the program: {error}")))?;
     let ran = started.elapsed();
+    #[cfg(unix)]
+    if let Some(held) = held
+        && let Err(error) = held.free()
+    {
+        eprintln!("math: the kept program file was not given back: {error}");
+    }
     eprintln!("built in {}, ran in {}", span(built), span(ran));
     // A program that a signal ended has no code.
     let code = status.code().and_then(|code| u8::try_from(code).ok());

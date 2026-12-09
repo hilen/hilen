@@ -1,4 +1,4 @@
-use std::fmt::Display;
+use std::{fmt::Display, ops::Range, path::PathBuf};
 
 use crate::library::FILES;
 
@@ -55,9 +55,20 @@ pub struct Texts {
     pub libraries: Vec<String>,
 }
 
+/// A place in a project file: the bytes of what a mistake is about.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Place {
+    pub file: PathBuf,
+    pub bytes: Range<usize>,
+}
+
 #[derive(Debug)]
 pub struct Error {
     pos: Option<Pos>,
+    /// Where in a project file the mistake is, for an editor. The line
+    /// for a person names only the file. Few mistakes have one, so it is
+    /// kept apart and the error stays small.
+    place: Option<Box<Place>>,
     message: String,
 }
 
@@ -65,6 +76,7 @@ impl Error {
     pub fn at(pos: Pos, message: impl Into<String>) -> Self {
         Self {
             pos: Some(pos),
+            place: None,
             message: message.into(),
         }
     }
@@ -72,6 +84,7 @@ impl Error {
     pub fn new(message: impl Into<String>) -> Self {
         Self {
             pos: None,
+            place: None,
             message: message.into(),
         }
     }
@@ -80,8 +93,21 @@ impl Error {
         Self::new(error.to_string())
     }
 
+    /// The same mistake with its place in a project file. One that has a
+    /// place already, in a source or in a project file, keeps it.
+    pub fn placed(mut self, place: Place) -> Self {
+        if self.pos.is_none() && self.place.is_none() {
+            self.place = Some(Box::new(place));
+        }
+        self
+    }
+
     pub fn pos(&self) -> Option<Pos> {
         self.pos
+    }
+
+    pub fn place(&self) -> Option<&Place> {
+        self.place.as_deref()
     }
 
     pub fn message(&self) -> &str {

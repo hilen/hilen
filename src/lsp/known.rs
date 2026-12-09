@@ -4,8 +4,10 @@
 use std::{iter::once, ops::Range};
 
 use super::{
-    index::{Constant, Field, Function, Index, Local, LocalKind, Struct, Symbol, Ty, declared},
-    shelf::Book,
+    index::{
+        Constant, Dot, Field, Function, Index, Local, LocalKind, Struct, Symbol, Ty, declared,
+    },
+    shelf::{Book, Part},
 };
 use crate::{
     ast::{BinaryOp, REAL},
@@ -56,11 +58,71 @@ pub struct Offer {
 pub struct Known<'a> {
     pub index: &'a Index,
     pub library: &'a [Book],
+    /// The library whose names alone count: the one in front of the dot
+    /// of a long name, like `geo` in `geo.area`.
+    only: Option<&'a str>,
 }
 
 impl<'a> Known<'a> {
-    /// The files of the library, then the text itself.
+    pub fn new(index: &'a Index, library: &'a [Book]) -> Self {
+        Self {
+            index,
+            library,
+            only: None,
+        }
+    }
+
+    /// What the library with this name defines, and nothing else.
+    pub fn within<'b>(self, library: &'b str) -> Known<'b>
+    where
+        'a: 'b,
+    {
+        Known {
+            index: self.index,
+            library: self.library,
+            only: Some(library),
+        }
+    }
+
+    /// The header of the library with this name, with its place among the
+    /// texts around.
+    pub fn header(self, library: &str) -> Option<(usize, &'a Book)> {
+        let named = |book: &Book| matches!(&book.part, Part::Header(name) if name == library);
+        self.library
+            .iter()
+            .enumerate()
+            .find(|(_, book)| named(book))
+    }
+
+    /// The texts a name is looked up in, in the order the compiler takes
+    /// them: the text itself, the other source files of its project, the
+    /// standard library, then the headers of the libraries. With 1 library
+    /// named, only its header.
     fn indexes(self) -> impl Iterator<Item = (Home, &'a Index)> {
+        let takes = move |book: &Book, rank: usize| match (&book.part, self.only) {
+            (Part::Header(name), Some(only)) => rank == 2 && name == only,
+            (Part::Standard | Part::Source, Some(_)) => false,
+            (Part::Source, None) => rank == 0,
+            (Part::Standard, None) => rank == 1,
+            (Part::Header(_), None) => rank == 2,
+        };
+        let books = move |rank: usize| {
+            self.library
+                .iter()
+                .enumerate()
+                .filter(move |(_, book)| takes(book, rank))
+                .map(|(at, book)| (Home::Library(at), &book.index))
+        };
+        let here = self.only.is_none().then_some((Home::Here, self.index));
+        here.into_iter()
+            .chain(books(0))
+            .chain(books(1))
+            .chain(books(2))
+    }
+
+    /// Every text in the order a list of names shows them: the texts
+    /// around, then the text itself.
+    fn listed(self) -> impl Iterator<Item = (Home, &'a Index)> {
         let library = self
             .library
             .iter()
@@ -304,6 +366,12 @@ impl<'a> Known<'a> {
                 let (home, constant) = self.constant(name)?;
                 (home, &constant.range)
             }
+            // The top of the header of the library.
+            Symbol::Library(name) => {
+                let (at, _) = self.header(name)?;
+                return Some((Home::Library(at), 0..0));
+            }
+            Symbol::Of { library, symbol } => return self.within(library).definition(symbol),
         };
         Some((home, range.clone()))
     }
@@ -311,7 +379,7 @@ impl<'a> Known<'a> {
     /// The head of a function as a line of code. What the function gives
     /// stands behind a `->`, also when the source leaves that to the body.
     /// `source` is the text of the index.
-    fn header(self, home: Home, function: &Function, source: &'a str) -> String {
+    fn head(self, home: Home, function: &Function, source: &'a str) -> String {
         let written = &self.text(home, source)[function.header.clone()];
         match &function.result {
             Some(ty) if !function.written => format!("{written} -> {}", ty.written()),
@@ -328,10 +396,10 @@ impl<'a> Known<'a> {
             Symbol::Function(name) if name == PRINT => Some(PRINT_HEADER.to_string()),
             Symbol::Function(name) => self
                 .free(name)
-                .map(|(home, function)| self.header(home, function, source)),
+                .map(|(home, function)| self.head(home, function, source)),
             Symbol::Method { owner, name } => self
                 .method(owner, name)
-                .map(|(home, function)| self.header(home, function, source)),
+                .map(|(home, function)| self.head(home, function, source)),
             Symbol::Type(Ty::Struct(name)) => self
                 .structure(name)
                 .map(|(home, item)| cut(home, &item.whole)),
@@ -345,6 +413,9 @@ impl<'a> Known<'a> {
             Symbol::Constant(name) => self
                 .constant(name)
                 .map(|(home, constant)| cut(home, &constant.whole)),
+            // The project file says what a library is, not a text here.
+            Symbol::Library(_) => None,
+            Symbol::Of { library, symbol } => self.within(library).describe(symbol, source),
         }
     }
 
@@ -353,11 +424,13 @@ impl<'a> Known<'a> {
     pub fn about(symbol: &Symbol) -> Option<&'static str> {
         match symbol {
             Symbol::Type(ty) => ty.about(),
+            Symbol::Of { symbol, .. } => Self::about(symbol),
             Symbol::Function(_)
             | Symbol::Field { .. }
             | Symbol::Method { .. }
             | Symbol::Local { .. }
-            | Symbol::Constant(_) => None,
+            | Symbol::Constant(_)
+            | Symbol::Library(_) => None,
         }
     }
 
@@ -368,37 +441,26 @@ impl<'a> Known<'a> {
     pub fn offers(self, byte: usize, source: &'a str) -> Vec<Offer> {
         if let Some(dot) = dot_before(source, byte) {
             let known = self.index.dots.iter().find(|(at, _)| *at == dot);
-            let owner = known.and_then(|(_, ty)| ty.as_ref()?.owner());
-            // No struct stands at a dot inside a number or behind a value
-            // that is none.
-            return owner.map_or_else(Vec::new, |owner| self.members(owner, source));
+            return match known {
+                Some((_, Dot::Value(Some(ty)))) => ty
+                    .owner()
+                    .map_or_else(Vec::new, |owner| self.members(owner, source)),
+                // Behind a library stand the names it defines.
+                Some((_, Dot::Library(library))) => {
+                    let only = self.within(library);
+                    let mut offers = Vec::new();
+                    only.list(only.indexes(), source, &mut offers);
+                    offers
+                }
+                // No struct stands at a dot inside a number or behind a
+                // value that is none.
+                Some((_, Dot::Value(None))) | None => Vec::new(),
+            };
         }
         let mut offers = vec![offer(PRINT, PRINT_HEADER, OfferKind::Function)];
         offers.extend(WORDS.map(|word| offer(word, "", OfferKind::Keyword)));
         offers.push(offer(REAL, "", OfferKind::Type));
-        for (home, index) in self.indexes() {
-            let text = self.text(home, source);
-            for item in &index.structs {
-                let detail = format!("struct {}", item.name);
-                push_new(&mut offers, offer(&item.name, &detail, OfferKind::Struct));
-            }
-            for function in &index.functions {
-                if function.owner.is_none() {
-                    let header = self.header(home, function, source);
-                    push_new(
-                        &mut offers,
-                        offer(&function.name, &header, OfferKind::Function),
-                    );
-                }
-            }
-            for constant in &index.constants {
-                let whole = &text[constant.whole.clone()];
-                push_new(
-                    &mut offers,
-                    offer(&constant.name, whole, OfferKind::Constant),
-                );
-            }
-        }
+        self.list(self.listed(), source, &mut offers);
         // The function a byte is in is the last one that starts before it.
         let around = self
             .index
@@ -422,6 +484,33 @@ impl<'a> Known<'a> {
         offers
     }
 
+    /// Adds the structs, the functions and the constants of some texts to
+    /// a list of names. A name the list has already stays as it is.
+    fn list(
+        self,
+        texts: impl Iterator<Item = (Home, &'a Index)>,
+        source: &'a str,
+        offers: &mut Vec<Offer>,
+    ) {
+        for (home, index) in texts {
+            let text = self.text(home, source);
+            for item in &index.structs {
+                let detail = format!("struct {}", item.name);
+                push_new(offers, offer(&item.name, &detail, OfferKind::Struct));
+            }
+            for function in &index.functions {
+                if function.owner.is_none() {
+                    let header = self.head(home, function, source);
+                    push_new(offers, offer(&function.name, &header, OfferKind::Function));
+                }
+            }
+            for constant in &index.constants {
+                let whole = &text[constant.whole.clone()];
+                push_new(offers, offer(&constant.name, whole, OfferKind::Constant));
+            }
+        }
+    }
+
     /// The fields of a struct and its methods with a name.
     fn members(self, owner: &str, source: &'a str) -> Vec<Offer> {
         let fields = self
@@ -435,9 +524,12 @@ impl<'a> Known<'a> {
                 offer(&field.name, &detail, OfferKind::Field)
             })
             .collect();
-        for (home, function) in self.functions() {
+        let functions = self
+            .listed()
+            .flat_map(|(home, index)| index.functions.iter().map(move |function| (home, function)));
+        for (home, function) in functions {
             if owned_by(function, owner) && BinaryOp::of_sign(&function.name).is_none() {
-                let header = self.header(home, function, source);
+                let header = self.head(home, function, source);
                 offers.push(offer(&function.name, &header, OfferKind::Method));
             }
         }

@@ -8,6 +8,7 @@ use super::{shelf::Book, walk::read};
 use crate::{
     ast::{ANY, REAL},
     lexer::{Token, TokenKind},
+    names::starts_capital,
 };
 
 /// What a piece of the source is, each with its own color.
@@ -26,6 +27,8 @@ pub enum Role {
     Control,
     /// `T`, the type a template stands for.
     TypeParameter,
+    /// The name of a library in front of a dot, like `geo` in `geo.area`.
+    Library,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -50,6 +53,23 @@ pub enum Symbol {
     },
     /// A name outside every function with its value.
     Constant(String),
+    /// The name of a library in front of a dot, like `geo` in `geo.area`.
+    Library(String),
+    /// A function, a type or a constant of a library, named with the
+    /// library in front of it: the name behind the dot of `geo.area`.
+    Of {
+        library: String,
+        symbol: Box<Symbol>,
+    },
+}
+
+/// What stands in front of a `.` of a body.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Dot {
+    /// A value, with its type as far as the tokens tell it.
+    Value(Option<Ty>),
+    /// A library, by its name.
+    Library(String),
 }
 
 /// The type of a value, as far as the tokens tell it.
@@ -210,8 +230,8 @@ pub struct Index {
     pub names: Vec<Name>,
     /// The colored pieces in the order of the source.
     pub marks: Vec<(Range<usize>, Role)>,
-    /// The type in front of each `.` of a body, by the byte of the dot.
-    pub dots: Vec<(usize, Option<Ty>)>,
+    /// What stands in front of each `.` of a body, by the byte of the dot.
+    pub dots: Vec<(usize, Dot)>,
 }
 
 impl Index {
@@ -235,27 +255,50 @@ impl Index {
         self.marks.push((range.clone(), role));
     }
 
-    /// A name that stands where a type is due.
-    pub fn type_at(&mut self, name: &str, range: Range<usize>) -> Ty {
+    /// A name that stands where a type is due. `library` is the library
+    /// written in front of it.
+    fn type_at(&mut self, name: &str, range: Range<usize>, library: Option<&str>) -> Ty {
         let (ty, role) = match name {
             REAL => (Ty::Real, Role::Type),
             ANY => (Ty::Any, Role::TypeParameter),
             _ => (Ty::Struct(name.to_string()), Role::Type),
         };
-        self.name(&range, Symbol::Type(ty.clone()), role);
+        let symbol = Symbol::Type(ty.clone());
+        let symbol = match library {
+            Some(library) => Symbol::Of {
+                library: library.to_string(),
+                symbol: Box::new(symbol),
+            },
+            None => symbol,
+        };
+        self.name(&range, symbol, role);
         ty
     }
 
     /// Reads the type that starts at the token `at`: a name, and behind
     /// the name of a template struct the type of its `T` in `< >`, like
-    /// `Pair<R>`. No token from `end` on is read. None when no name
+    /// `Pair<R>`. A library can stand in front of the name, like
+    /// `geo.Point`. No token from `end` on is read. None when no name
     /// stands there.
     pub fn written_type(&mut self, tokens: &[Token], at: usize, end: usize) -> Option<Written> {
         let kind = |at: usize| tokens.get(at).filter(|_| at < end).map(|token| &token.kind);
+        let Some(TokenKind::Ident(first)) = kind(at) else {
+            return None;
+        };
+        let (library, at) = match (kind(at + 1), kind(at + 2)) {
+            (Some(TokenKind::Dot), Some(TokenKind::Ident(name)))
+                if !starts_capital(first) && starts_capital(name) =>
+            {
+                let symbol = Symbol::Library(first.clone());
+                self.name(&tokens[at].range, symbol, Role::Library);
+                (Some(first.as_str()), at + 2)
+            }
+            _ => (None, at),
+        };
         let Some(TokenKind::Ident(name)) = kind(at) else {
             return None;
         };
-        let ty = self.type_at(name, tokens[at].range.clone());
+        let ty = self.type_at(name, tokens[at].range.clone(), library);
         let plain = |ty: Ty, next: usize| Written {
             ty,
             next,
