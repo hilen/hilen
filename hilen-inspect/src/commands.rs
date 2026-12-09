@@ -314,6 +314,14 @@ pub(super) enum Command {
         /// lost or back
         state: String,
     },
+    /// Play a click on the tray icon of the app, the way the system reports
+    /// one, so its panel opens or closes. A headless app has no system tray
+    /// to click. `windows` then lists the panel and `--window` drives it
+    Tray {
+        /// The id of the icon, needed only when the app has several
+        #[arg(long)]
+        icon: Option<u64>,
+    },
     /// Measure the link to the app: the time of a round trip, then raw
     /// bytes to the app and from it, like iperf
     Speed {
@@ -382,6 +390,7 @@ pub(super) async fn run(client: &Client, command: Command) -> Result<()> {
         Command::RenderInfo => render_info(client, InspectorCommand::RenderInfo).await?,
         Command::Damage { state } => damage(client, &state).await?,
         Command::Focus { state } => focus(client, &state).await?,
+        Command::Tray { icon } => tray(client, icon).await?,
         Command::Speed { seconds } => speed(client, seconds).await?,
         Command::Quit { timeout } => quit(client, timeout).await?,
         answer @ (Command::App { .. } | Command::DevLogin { .. } | Command::Edits) => {
@@ -445,6 +454,14 @@ async fn focus(client: &Client, state: &str) -> Result<()> {
     };
     send(client, InspectorCommand::SetFocus { focused }).await?;
     println!("ok");
+    Ok(())
+}
+
+async fn tray(client: &Client, icon: Option<u64>) -> Result<()> {
+    let AppCommand::Answer(text) = send(client, InspectorCommand::TrayClick { icon }).await? else {
+        bail!("Unexpected response to tray");
+    };
+    println!("{text}");
     Ok(())
 }
 

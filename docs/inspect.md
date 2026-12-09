@@ -55,7 +55,7 @@ Two clients exist:
   `unknown field 'fit_text'` from any command means the installed CLI is older than the
   app's protocol, reinstall and retry. Commands: `apps`, `windows`,
   `tree`, `view`, `find`, `wait`, `ui`, `screenshot`, `tap`, `hover`, `keys`, `hold`, `drag`, `scroll`, `scroll-to`,
-  `resize`, `record`, `record-start`, `record-stop`, `frames`, `pause`, `step`, `resume`, `edit-rule`, `set-text`, `set-color`, `set-scale`,
+  `resize`, `record`, `record-start`, `record-stop`, `frames`, `pause`, `step`, `resume`, `tray`, `edit-rule`, `set-text`, `set-color`, `set-scale`,
   `edits`, `play-sound`, `run-tests`, `build-time`, `quit`, `dev-login`, `app`, `devices`, `web-bridge`, and `hot-status` and `hot-send`
   for the loader on a device, see [hot-reload.md](hot-reload.md). The last discovery is cached in the temp dir, so repeat calls
   connect instantly and fall back to a fresh mDNS browse when the cached address is dead.
@@ -139,6 +139,13 @@ them, the focused text field and the app keymap.
 switch to another app and back, so `AppActivity::changed` fires as with a real window.
 A headless app has no window to lose the focus, this is how a test of what an app does
 then, like a save, runs there.
+
+`tray [--icon <id>]` plays a click on the tray icon of the app the way the system
+reports one, so its panel opens, or closes when it is open. A headless app has no
+system tray to click. The icon counts as 24 points wide at the top of the first screen,
+and the panel opens under it there. `windows` then lists the panel and `--window` reads
+and drives it. `--icon` is needed only when the app has several icons, the answer names
+the id of the icon that got the click. The code is `tray/play.rs`.
 
 `hold <keys>... [--ms 500]` holds physical keys down for a while, then releases them, for
 input read every frame through `Keys::held` like a walking player. `keys` presses and
@@ -317,6 +324,9 @@ Lives in `hilen/src/inspect/protocol/`. Length-prefixed JSON frames over TCP
   center with no view, then injects a wheel scroll, so it lands on the deepest scroll
   view under that point like a real wheel.
 - `Resize { width, height }` — resizes the window, points, desktop only.
+- `TrayClick { icon }` — plays a click on a tray icon through the path a click of the
+  system takes, see `tray` above. Answers `Answer` with the id of the icon, an app with
+  no `tray` feature answers with an error.
 - `Keys { keys, modifiers }` — plays a list of `Key::Char` and `Key::Named(NamedKey)`
   through `Input::on_char` and `Input::on_key` in one main thread trip, the same entry
   points the winit key handler uses, so a named key also fires its text char like a real

@@ -31,6 +31,8 @@ use crate::inspect::{
     MARKER,
     protocol::{FIXED_PORT, serve},
 };
+#[cfg(feature = "tray")]
+use crate::tray::play::play_click;
 #[cfg(not_wasm)]
 use crate::ui::UIManager;
 use crate::{
@@ -237,6 +239,18 @@ impl InspectService {
         AppCommand::Ok
     }
 
+    /// A click on a tray icon as the system gives it, see `tray::play`.
+    #[cfg(feature = "tray")]
+    fn tray_click(icon: Option<u64>) -> AppCommand {
+        match from_main(move || play_click(icon)) {
+            Ok(id) => {
+                log::info!("The inspector played a click on tray icon {id}");
+                AppCommand::Answer(format!("clicked tray icon {id}"))
+            }
+            Err(err) => AppCommand::Error(format!("{err:#}")),
+        }
+    }
+
     pub fn process_command(command: InspectorCommand) -> AppCommand {
         match command {
             #[cfg(sound)]
@@ -274,6 +288,12 @@ impl InspectService {
             }
             InspectorCommand::Quit => Self::quit(),
             InspectorCommand::SetFocus { focused } => Self::set_focus(focused),
+            #[cfg(feature = "tray")]
+            InspectorCommand::TrayClick { icon } => Self::tray_click(icon),
+            #[cfg(not(feature = "tray"))]
+            InspectorCommand::TrayClick { .. } => {
+                AppCommand::Error("App built without the tray feature".into())
+            }
             #[cfg(feature = "login")]
             InspectorCommand::DevLogin { email } => Self::dev_login(email),
             #[cfg(not(feature = "login"))]

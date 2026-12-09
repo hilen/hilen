@@ -44,6 +44,13 @@ pub enum InspectorCommand {
     SetFocus {
         focused: bool,
     },
+    /// Plays a click on a tray icon of the app, the way the system reports
+    /// one, so its panel opens. `icon` names 1 when the app has several. A
+    /// headless run has no system tray to click. The answer names the icon.
+    TrayClick {
+        #[serde(default)]
+        icon: Option<u64>,
+    },
     /// Saves every frame the app draws after an input, `frames` of them,
     /// the first one is the frame that holds what the input did. With an
     /// input, a tap, keys, a hover, a scroll or a drag, the app plays it

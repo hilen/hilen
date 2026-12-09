@@ -8,6 +8,7 @@ mod linux;
 mod mac;
 mod panel;
 mod place;
+pub(crate) mod play;
 #[cfg(windows)]
 mod windows;
 

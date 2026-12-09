@@ -149,3 +149,7 @@ panel never had leaves it open, and that a focus it had and lost closes it. `sav
 run. `place.rs` and `surface.rs` have unit tests. A headless run has no system tray, no
 blur and no Dock, so the icons of the 3 systems, the blur, the hidden main window and the
 watch of the clicks in other apps on a Mac are checked only by running an app.
+
+`hilen-inspect tray` plays a click on the icon of a headless app, so the panel of an
+app opens there too, and `hilen-inspect --window <n>` reads and drives it, see
+[inspect.md](inspect.md).
