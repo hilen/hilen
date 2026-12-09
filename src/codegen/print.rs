@@ -61,6 +61,13 @@ impl Generator<'_> {
                     self.write_bool(real, frame)?;
                 }
             }
+            Type::Array(_) | Type::Dict(_) => {
+                self.text(text, frame)?;
+                text.clear();
+                if let Some(real) = reals.next() {
+                    self.write_list(ty, real, frame)?;
+                }
+            }
             Type::Struct(index) if !program.structs[index].cases.is_empty() => {
                 let row: Vec<Value> = reals.take(size(&program.structs, ty)).collect();
                 self.text(text, frame)?;
@@ -135,6 +142,76 @@ impl Generator<'_> {
                 frame.builder.seal_block(next);
             }
         }
+        frame.builder.switch_to_block(after);
+        frame.builder.seal_block(after);
+        Ok(())
+    }
+
+    /// Writes an array like `[3 1 4]`, or a dictionary like
+    /// `[V4: 32 V6: 128]`, and `[:]` when it is empty. A loop of the
+    /// program writes the elements, so each one goes out as it comes.
+    fn write_list(&mut self, ty: Type, real: Value, frame: &mut Frame) -> Result<(), Error> {
+        let program = self.program;
+        let list = self.pointer(real, frame);
+        self.text("[", frame)?;
+        match ty {
+            Type::Array(at) => {
+                let element = program.arrays[at];
+                let reals = size(&program.structs, element);
+                self.over(list, frame, |generator, address, index, frame| {
+                    generator.gap(index, frame)?;
+                    let values = generator.load(address, reals, frame);
+                    let mut piece = String::new();
+                    generator.write(element, &mut values.into_iter(), &mut piece, frame)?;
+                    generator.text(&piece, frame)
+                })?;
+            }
+            Type::Dict(at) => {
+                let (key, value) = program.dicts[at];
+                let structs = &program.structs;
+                let (key_reals, value_reals) = (size(structs, key), size(structs, value));
+                let keys = self.call(self.heap.dict_keys, &[list], frame)[0];
+                let count = self.call(self.heap.count, &[keys], frame)[0];
+                let zero = frame.builder.ins().f64const(0.0);
+                let empty = frame.builder.ins().fcmp(FloatCC::Equal, count, zero);
+                self.text_if(empty, ":", frame)?;
+                self.over(keys, frame, |generator, address, index, frame| {
+                    generator.gap(index, frame)?;
+                    let values = generator.load(address, key_reals, frame);
+                    let mut piece = String::new();
+                    generator.write(key, &mut values.into_iter(), &mut piece, frame)?;
+                    piece.push_str(": ");
+                    generator.text(&piece, frame)?;
+                    let found = generator.call(generator.heap.dict_at, &[list, address], frame)[0];
+                    let values = generator.load(found, value_reals, frame);
+                    let mut piece = String::new();
+                    generator.write(value, &mut values.into_iter(), &mut piece, frame)?;
+                    generator.text(&piece, frame)
+                })?;
+                self.call(self.heap.release, &[keys], frame);
+            }
+            _ => {}
+        }
+        self.text("]", frame)
+    }
+
+    /// The space in front of every element but the first one, the one at
+    /// index 0.
+    fn gap(&mut self, index: Value, frame: &mut Frame) -> Result<(), Error> {
+        let zero = frame.builder.ins().f64const(0.0);
+        let later = frame.builder.ins().fcmp(FloatCC::GreaterThan, index, zero);
+        self.text_if(later, " ", frame)
+    }
+
+    /// Writes a piece of text when `holds`, a flag of the machine, is 1.
+    fn text_if(&mut self, holds: Value, piece: &str, frame: &mut Frame) -> Result<(), Error> {
+        let yes = frame.builder.create_block();
+        let after = frame.builder.create_block();
+        frame.builder.ins().brif(holds, yes, &[], after, &[]);
+        frame.builder.switch_to_block(yes);
+        frame.builder.seal_block(yes);
+        self.text(piece, frame)?;
+        frame.builder.ins().jump(after, &[]);
         frame.builder.switch_to_block(after);
         frame.builder.seal_block(after);
         Ok(())

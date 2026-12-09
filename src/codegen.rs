@@ -1,6 +1,8 @@
 mod flow;
+mod heap;
 mod inline;
 mod kept;
+mod place;
 mod print;
 
 use std::{
@@ -21,12 +23,13 @@ use cranelift_object::{ObjectBuilder, ObjectModule};
 pub use self::kept::{ENDING as KEPT_ENDING, Kept};
 use self::{
     flow::Loop,
+    heap::{Heap, Helpers},
     inline::{Inliner, callees_first, is_small},
 };
 use crate::{
     ast::{BinaryOp, Comparison},
     error::Error,
-    typed::{Block, Expr, ExprKind, Function, Program, Statement, Type, size},
+    typed::{Block, Expr, ExprKind, Function, Place, Program, Statement, Type, size},
 };
 
 /// What the code generator made of a build.
@@ -68,12 +71,15 @@ fn compile_watched(
     let write_text = module
         .declare_function(WRITE_TEXT, Linkage::Import, &takes_text)
         .map_err(Error::backend)?;
+    let (heap, lists) = Heap::declare(&mut module)?;
     let runtime = [
         (POW, pow),
         (PRINT_REAL, print_real),
         (WRITE_REAL, write_real),
         (WRITE_TEXT, write_text),
-    ];
+    ]
+    .into_iter()
+    .chain(lists);
     let mut functions = Vec::with_capacity(program.functions.len());
     for function in &program.functions {
         let (params, results) = shape(program, function);
@@ -113,9 +119,12 @@ fn compile_watched(
         symbols,
         kept,
         stored: false,
+        heap,
+        helpers: Helpers::new(),
     };
     let mut builder_context = FunctionBuilderContext::new();
     let small = generator.define_all(&mut builder_context, watch)?;
+    generator.define_helpers(&mut builder_context)?;
     if let Some(main) = program.main {
         generator.define_entry(main, &mut builder_context)?;
     }
@@ -254,6 +263,10 @@ struct Generator<'a> {
     kept: Option<&'a Kept<'a>>,
     /// The build compiled a function and kept its code.
     stored: bool,
+    /// The functions of the runtime for arrays and dictionaries.
+    heap: Heap,
+    /// The functions that count the lists inside 1 element of a list.
+    helpers: Helpers,
 }
 
 impl Generator<'_> {
@@ -284,6 +297,15 @@ impl Generator<'_> {
             if at < function.params {
                 let values: Vec<Value> = given.by_ref().take(variables.len()).collect();
                 frame.write(&variables, &values);
+            } else if self.holds_list(*ty) {
+                // A local that holds a list is dropped at the end, also on
+                // a way that never gave it a value. A list of address 0 is
+                // none.
+                let zeros: Vec<Value> = variables
+                    .iter()
+                    .map(|_| frame.builder.ins().f64const(0.0))
+                    .collect();
+                frame.write(&variables, &zeros);
             }
             frame.locals.push(variables);
         }
@@ -297,6 +319,14 @@ impl Generator<'_> {
             results = frame.read(&changed);
         }
         results.extend(tail);
+        // The parameters belong to the caller. Every other local is dropped.
+        for (at, ty) in function.locals.iter().enumerate().skip(function.params) {
+            if self.holds_list(*ty) {
+                let variables = frame.locals[at].clone();
+                let values = frame.read(&variables);
+                self.release(*ty, &values, &mut frame);
+            }
+        }
         frame.builder.ins().return_(&results);
         frame.builder.finalize(self.module.target_config());
         Ok(code)
@@ -402,12 +432,17 @@ impl Generator<'_> {
             match statement {
                 Statement::Set { place, value } => {
                     let values = self.value(value, frame)?;
-                    let variables = frame.locals[place.local][place.reals.clone()].to_vec();
-                    frame.write(&variables, &values);
+                    self.set(place, &values, frame)?;
                 }
                 Statement::Run(expr) => {
-                    self.value(expr, frame)?;
+                    let values = self.value(expr, frame)?;
+                    self.release(expr.ty, &values, frame);
                 }
+                Statement::Each {
+                    element,
+                    list,
+                    body,
+                } => self.each(*element, list, body, frame)?,
                 Statement::While { condition, body } => self.repeat(condition, body, frame)?,
                 Statement::For {
                     counter,
@@ -425,15 +460,32 @@ impl Generator<'_> {
         }
     }
 
-    /// The reals of a value. A call that gives no value has none.
+    /// The reals of a value. A call that gives no value has none. A value
+    /// that holds a list is a copy of its own, which the caller drops or
+    /// gives to a place.
     fn value(&mut self, expr: &Expr, frame: &mut Frame) -> Result<Vec<Value>, Error> {
         Ok(match &expr.kind {
             ExprKind::Number(number) => vec![frame.builder.ins().f64const(*number)],
-            ExprKind::Local(local) => {
-                let variables = frame.locals[*local].clone();
-                frame.read(&variables)
+            ExprKind::Local(_) => {
+                let values = self.borrowed(expr, frame).ok_or_else(refused)?;
+                self.retain(expr.ty, &values, frame);
+                values
             }
-            ExprKind::Part { base, reals } => self.value(base, frame)?[reals.clone()].to_vec(),
+            ExprKind::Part { base, reals } => match self.borrowed(expr, frame) {
+                Some(values) => {
+                    self.retain(expr.ty, &values, frame);
+                    values
+                }
+                None => {
+                    let whole = self.value(base, frame)?;
+                    let part = whole[reals.clone()].to_vec();
+                    if self.holds_list(base.ty) {
+                        self.retain(expr.ty, &part, frame);
+                        self.release(base.ty, &whole, frame);
+                    }
+                    part
+                }
+            },
             ExprKind::Negate(inner) => {
                 let inner = self.real(inner, frame)?;
                 vec![frame.builder.ins().fneg(inner)]
@@ -463,23 +515,11 @@ impl Generator<'_> {
                 function,
                 args,
                 changed,
-            } => {
-                let mut values = Vec::new();
-                for arg in args {
-                    values.extend(self.value(arg, frame)?);
-                }
-                let mut results = self.call(self.functions[*function], &values, frame);
-                if let Some(place) = changed {
-                    let rest = results.split_off(place.reals.len());
-                    let variables = frame.locals[place.local][place.reals.clone()].to_vec();
-                    frame.write(&variables, &results);
-                    results = rest;
-                }
-                results
-            }
+            } => self.invoke(*function, args, changed.as_ref(), frame)?,
             ExprKind::Print(inner) => {
-                let values = self.value(inner, frame)?;
+                let (values, owned) = self.operand(inner, frame)?;
                 self.print(inner.ty, &values, frame)?;
+                self.done_with(inner.ty, &values, owned, frame);
                 Vec::new()
             }
             ExprKind::PrintText(text) => {
@@ -495,7 +535,67 @@ impl Generator<'_> {
             ExprKind::Compare { .. } | ExprKind::Not(_) | ExprKind::Logic { .. } => {
                 self.boolean(expr, frame)?
             }
+            ExprKind::Array(elements) => self.array(elements, expr.ty, frame)?,
+            ExprKind::Dict(entries) => self.dict(entries, expr.ty, frame)?,
+            ExprKind::Element { base, index } => self.item(base, index, expr.ty, frame)?,
+            ExprKind::Value { base, key } => self.item(base, key, expr.ty, frame)?,
+            ExprKind::Builtin { op, args, changed } => {
+                self.builtin(*op, args, changed.as_ref(), expr.ty, frame)?
+            }
         })
+    }
+
+    /// A call of a function of the program. A value it takes from a local
+    /// is lent to it, any other one is dropped after the call. The struct
+    /// of a changing method goes in and comes back changed, so it is moved
+    /// out of its place and back.
+    fn invoke(
+        &mut self,
+        function: usize,
+        args: &[Expr],
+        changed: Option<&Place>,
+        frame: &mut Frame,
+    ) -> Result<Vec<Value>, Error> {
+        let given = if changed.is_some() {
+            args.get(1..).unwrap_or_default()
+        } else {
+            args
+        };
+        let mut values = Vec::new();
+        let mut taken = Vec::new();
+        for arg in given {
+            // Beside a struct that changes, every value is a copy, so the
+            // change cannot reach it.
+            let (reals, owned) = if changed.is_some() {
+                (self.value(arg, frame)?, true)
+            } else {
+                self.operand(arg, frame)?
+            };
+            values.extend(reals.iter().copied());
+            if owned {
+                taken.push((arg.ty, reals));
+            }
+        }
+        let spot = match changed {
+            Some(place) => {
+                let spot = self.reach(place, false, frame)?;
+                let mut receiver = self.read_spot(&spot, frame);
+                receiver.extend(values);
+                values = receiver;
+                Some((spot, size(&self.program.structs, place.ty)))
+            }
+            None => None,
+        };
+        let mut results = self.call(self.functions[function], &values, frame);
+        if let Some((spot, reals)) = spot {
+            let rest = results.split_off(reals);
+            self.write_spot(&spot, &results, frame);
+            results = rest;
+        }
+        for (ty, reals) in taken {
+            self.release(ty, &reals, frame);
+        }
+        Ok(results)
     }
 
     fn real(&mut self, expr: &Expr, frame: &mut Frame) -> Result<Value, Error> {

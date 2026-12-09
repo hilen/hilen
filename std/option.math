@@ -1,0 +1,14 @@
+// A value that can be missing: `Some` with the value, or `None`. A type
+// like `R?` is `Option<R>`.
+Option {
+    Some(T)
+    None
+}
+
+Option {
+    // The value, or `a` when there is none.
+    value_or T = self {
+        Some(value) value
+        None a
+    }
+}

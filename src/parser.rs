@@ -39,6 +39,9 @@ pub struct Notes {
     /// `V4 (a + b) * 2`. A `(` right at the case holds the names of its
     /// values, so the space in front of this one stays.
     pub arm_parens: Vec<usize>,
+    /// Each `[` of an index, like the one of `xs[0]`. It stands right at
+    /// its value, where any other `[` starts a new value.
+    pub index_brackets: Vec<usize>,
 }
 
 /// Reads the tokens of 1 text into `program`, after what it holds already.
@@ -221,10 +224,12 @@ impl Parser {
     }
 
     /// A type starts `ahead` tokens after the next one: a name with a
-    /// capital first letter, or one with a library in front of it, like
-    /// `geo.Point`.
+    /// capital first letter, one with a library in front of it, like
+    /// `geo.Point`, or an array or a dictionary type, like `[R]`.
     fn type_at(&self, ahead: usize) -> bool {
-        self.capital_at(ahead) || self.library_at(ahead)
+        self.capital_at(ahead)
+            || self.library_at(ahead)
+            || self.peek_at(ahead) == &TokenKind::LeftBracket
     }
 
     /// The token `ahead` tokens after the next one is a name with a
@@ -322,6 +327,7 @@ impl Parser {
             name,
             pos,
             of: None,
+            list: None,
         };
         self.expect(&TokenKind::LeftBrace, "`{`")?;
         let mut methods = Vec::new();

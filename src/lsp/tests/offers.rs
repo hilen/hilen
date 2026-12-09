@@ -1,0 +1,119 @@
+//! The names the list of completions offers: the words of the language, the
+//! names of the standard library, and what a function can name by itself.
+
+use super::*;
+
+#[test]
+fn a_source_that_does_not_parse_still_has_its_names() {
+    let source = "area(width: R, height: R) {\n    wid\n}\n\nmain {\n    print(ar\n";
+    let index = index(source);
+    let in_area = alone(&index).offers(byte(source, "wid\n", 0) + 3, source);
+    assert_eq!(
+        labels(&in_area),
+        [
+            "print", "if", "else", "while", "for", "break", "continue", "true", "false", "and",
+            "or", "not", "R", "Bool", "area", "main", "width", "height"
+        ]
+    );
+    let in_main = alone(&index).offers(source.len(), source);
+    assert!(in_main.iter().all(|offer| offer.label != "width"));
+    assert_eq!(
+        in_main.iter().find(|offer| offer.label == "area"),
+        Some(&offer(
+            "area",
+            "area(width: R, height: R)",
+            OfferKind::Function
+        ))
+    );
+}
+
+#[test]
+fn a_method_offers_what_it_can_name_by_itself() {
+    let index = index(POINT);
+    let inside = alone(&index).offers(byte(POINT, "x + y", 0), POINT);
+    assert_eq!(
+        labels(&inside),
+        [
+            "print", "if", "else", "while", "for", "break", "continue", "true", "false", "and",
+            "or", "not", "R", "Bool", "Point", "Line", "corner", "main", "self", "x", "y", "sum",
+            "grow", "with_x"
+        ]
+    );
+    // In `main` a `let` counts only below its own line.
+    let before = alone(&index).offers(byte(POINT, "p", 0), POINT);
+    let before = labels(&before).join(" ");
+    assert!(before.ends_with("corner main line"), "{before}");
+    let after = alone(&index).offers(byte(POINT, "print(corner", 0), POINT);
+    let after = labels(&after).join(" ");
+    assert!(after.ends_with("corner main line p"), "{after}");
+}
+
+const COMPLEX: &str = "main {
+    z = 3 + 4i
+    w = z^2 / (1 - 2i) + I
+    print(z.abs + 2 * PI)
+    print(sin(1) + w.r)
+}
+";
+
+#[test]
+fn a_name_of_the_standard_library_is_known() {
+    let index = full(COMPLEX);
+    let known = known(&index);
+    let text_of = |home: Home| match home {
+        Home::Here => COMPLEX,
+        Home::Library(at) => &*books()[at].text,
+    };
+    // Where a symbol is defined, as the text of its name there.
+    let defined = |symbol: &Symbol| {
+        let (home, bytes) = known.definition(symbol).unwrap();
+        (home, &text_of(home)[bytes])
+    };
+
+    let pi = symbol(&index, COMPLEX, "PI", 0);
+    assert_eq!(pi, Symbol::Constant("PI".to_string()));
+    assert_eq!(defined(&pi), (Home::Library(0), "PI"));
+    assert_eq!(
+        known.describe(&pi, COMPLEX).unwrap(),
+        "PI = 3.141592653589793"
+    );
+    let unit = symbol(&index, COMPLEX, "I", 0);
+    assert_eq!(defined(&unit), (Home::Library(2), "I"));
+    assert_eq!(known.describe(&unit, COMPLEX).unwrap(), "I = 1i");
+    assert_eq!(marked(&index, COMPLEX, Role::Constant), ["I", "PI"]);
+    assert_eq!(
+        marked(&index, COMPLEX, Role::Number),
+        ["3", "4i", "2", "1", "2i", "2", "1"]
+    );
+
+    // A sign of the library gives its type to the `let`.
+    assert_eq!(known.describe(&local(0, "z"), COMPLEX).unwrap(), "z: C");
+    assert_eq!(known.describe(&local(0, "w"), COMPLEX).unwrap(), "w: C");
+    let abs = symbol(&index, COMPLEX, "abs", 0);
+    assert_eq!(abs, method("C", "abs"));
+    assert_eq!(defined(&abs), (Home::Library(2), "abs"));
+    assert_eq!(known.describe(&abs, COMPLEX).unwrap(), "abs -> R");
+    let part = symbol(&index, COMPLEX, "r)", 0);
+    assert_eq!(part, field("C", "r"));
+    assert_eq!(defined(&part), (Home::Library(2), "r"));
+    let sin = symbol(&index, COMPLEX, "sin", 0);
+    assert_eq!(defined(&sin), (Home::Library(1), "sin"));
+    assert_eq!(known.describe(&sin, COMPLEX).unwrap(), "sin R -> R");
+
+    let behind = known.offers(byte(COMPLEX, "z.", 0) + 2, COMPLEX);
+    assert_eq!(
+        labels(&behind),
+        [
+            "r", "i", "conj", "abs", "arg", "exp", "log", "whole", "formula"
+        ]
+    );
+    let anywhere = known.offers(byte(COMPLEX, "print", 0), COMPLEX);
+    assert_eq!(
+        labels(&anywhere),
+        [
+            "print", "if", "else", "while", "for", "break", "continue", "true", "false", "and",
+            "or", "not", "R", "Bool", "PI", "sin", "cos", "exp", "log", "atan2", "sqrt", "floor",
+            "C", "I", "Option", "main", "z", "w"
+        ]
+    );
+}

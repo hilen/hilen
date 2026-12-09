@@ -169,13 +169,13 @@ fn a_minus_right_at_a_value_of_a_case_starts_it() {
 
 #[test]
 fn a_template_enum_takes_its_t_from_its_values_or_its_place() {
-    let source = r"Option {
+    let source = r"Maybe {
     Some(T)
     None
     Kukareku(R)
 }
 
-Option {
+Maybe {
     value_or T = self {
         Some(v) v
         None a
@@ -183,7 +183,7 @@ Option {
     }
 }
 
-describe(o: Option<R>, base: R) {
+describe(o: Maybe<R>, base: R) {
     o {
         Some(v) v + base
         None base
@@ -192,16 +192,16 @@ describe(o: Option<R>, base: R) {
 }
 
 main {
-    some = Option.Some(5)
+    some = Maybe.Some(5)
     print(some)
     print(describe(some, 1))
     print(describe(None, 1))
     print(describe(Kukareku(2), 1))
     print(some.value_or(0))
-    nothing: Option<C> = None
+    nothing: Maybe<C> = None
     print(nothing.value_or(2i))
     print(nothing)
-    print(Option.Some(3 + 4i))
+    print(Maybe.Some(3 + 4i))
 }
 ";
     assert_eq!(

@@ -167,12 +167,26 @@ impl<'a> Items<'a> {
         matches!(self.kind(at), Some(TokenKind::Ident(name)) if starts_capital(name))
     }
 
-    /// How many tokens the name of the type at `at` takes: 1, or 3 with a
-    /// library in front of it, like `geo.Point`. None when no type starts
+    /// How many tokens the name of the type at `at` takes: 1, 3 with a
+    /// library in front of it, like `geo.Point`, or up to the `]` of an
+    /// array or a dictionary type, like `[R]`. None when no type starts
     /// there.
     fn type_len(&self, at: usize) -> Option<usize> {
         if self.names_type(at) {
             return Some(1);
+        }
+        if self.kind(at) == Some(&TokenKind::LeftBracket) {
+            let mut depth = 0_usize;
+            let mut end = at;
+            loop {
+                match self.kind(end)? {
+                    TokenKind::LeftBracket => depth += 1,
+                    TokenKind::RightBracket if depth == 1 => return Some(end - at + 1),
+                    TokenKind::RightBracket => depth -= 1,
+                    _ => {}
+                }
+                end += 1;
+            }
         }
         let small = matches!(self.kind(at), Some(TokenKind::Ident(name)) if !starts_capital(name));
         let dotted = small && self.kind(at + 1) == Some(&TokenKind::Dot) && self.names_type(at + 2);
@@ -188,7 +202,9 @@ impl<'a> Items<'a> {
     /// The methods of a struct of a library can start at `at`: its name
     /// with the library in front of it and a `{`, like `geo.Point {`.
     fn heads_library_block(&self, at: usize) -> bool {
-        self.type_len(at) == Some(3) && self.kind(at + 3) == Some(&TokenKind::LeftBrace)
+        matches!(self.kind(at), Some(TokenKind::Ident(_)))
+            && self.type_len(at) == Some(3)
+            && self.kind(at + 3) == Some(&TokenKind::LeftBrace)
     }
 
     /// A constant starts at `at`: a name with a capital first letter and
@@ -251,6 +267,8 @@ impl<'a> Items<'a> {
                 Some(TokenKind::Greater) if open > 0 => open -= 1,
                 Some(TokenKind::GreaterEqual) if open == 1 => return Some((end + 1, true)),
                 Some(TokenKind::Ident(_)) if open > 0 => {}
+                // The `?` of an optional type, like `R?`, belongs to it.
+                Some(TokenKind::Question) => {}
                 // The type ends here, also one with no `>` yet.
                 _ => return Some((end, false)),
             }

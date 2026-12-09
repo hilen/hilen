@@ -66,7 +66,18 @@ impl Parser {
             TokenKind::For => {
                 self.advance();
                 let (name, pos) = self.name("the name of the counter")?;
-                self.expect(&TokenKind::Equals, "`=`")?;
+                if self.eat(&TokenKind::In) {
+                    let list = self.condition()?;
+                    let body = self.block()?;
+                    self.no_semicolon()?;
+                    return Ok(Some(Statement::Each {
+                        name,
+                        pos,
+                        list,
+                        body,
+                    }));
+                }
+                self.expect(&TokenKind::Equals, "`=` or `in`")?;
                 let from = self.condition()?;
                 self.expect(&TokenKind::DotDot, "`..`")?;
                 let to = self.condition()?;

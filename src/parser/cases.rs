@@ -162,7 +162,7 @@ impl Parser {
     }
 
     /// The next token stands right at the one before it, with no space.
-    fn touches(&self) -> bool {
+    pub(super) fn touches(&self) -> bool {
         self.at > 0 && self.tokens[self.at - 1].range.end == self.tokens[self.at].range.start
     }
 

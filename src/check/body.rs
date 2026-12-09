@@ -22,6 +22,8 @@ pub(super) enum Kind {
     SelfValue,
     /// The counter of a `for`, which only the loop steps.
     Counter,
+    /// The element of a `for .. in`, which only the loop sets.
+    Element,
 }
 
 pub(super) struct Local<'a> {
@@ -95,7 +97,7 @@ pub(super) fn read<'a>(
         // a parameter.
         let kind = match owner {
             Type::Struct(_) => Kind::SelfValue,
-            Type::Real | Type::Bool | Type::Unit | Type::Unknown => Kind::Parameter,
+            _ => Kind::Parameter,
         };
         scope.declare("self", owner, kind);
     }
@@ -374,6 +376,45 @@ impl<'a> Scope<'a> {
                     body,
                 })
             }
+            Statement::Each {
+                name,
+                pos,
+                list,
+                body,
+            } => {
+                let list_pos = list.pos;
+                let list = self.value(list)?;
+                let element = match list.ty {
+                    Type::Array(at) => self.tables.element(at),
+                    Type::Unknown => Type::Unknown,
+                    _ => {
+                        return Err(Error::at(
+                            list_pos,
+                            format!(
+                                "`for .. in` walks the elements of an array, but this is {}",
+                                self.a(list.ty)
+                            ),
+                        ));
+                    }
+                };
+                self.can_declare(name, *pos)?;
+                if self.find(name).is_some() {
+                    return Err(Error::at(
+                        *pos,
+                        format!("`{name}` is already defined in this function"),
+                    ));
+                }
+                // The element is known only inside its loop.
+                let outer = self.visible.len();
+                let element = self.declare(name, element, Kind::Element);
+                let body = self.looped(body)?;
+                self.visible.truncate(outer);
+                Ok(Step::Each {
+                    element,
+                    list,
+                    body,
+                })
+            }
             Statement::Break(pos) => self.in_loop("break", *pos).map(|()| Step::Break),
             Statement::Continue(pos) => self.in_loop("continue", *pos).map(|()| Step::Continue),
         }
@@ -474,6 +515,8 @@ impl<'a> Scope<'a> {
         let place = Place {
             local: self.declare(name, ty, Kind::Variable),
             reals: 0..self.size(ty),
+            hops: Vec::new(),
+            ty,
         };
         Step::Set { place, value }
     }
@@ -526,7 +569,9 @@ impl<'a> Scope<'a> {
         if of.is_none() && pattern.any() {
             return Err(no_any(ty, "this code is in none"));
         }
-        Ok(self.filled(&pattern, of, ty.pos).unwrap_or(Type::Unknown))
+        let found = self.filled(&pattern, of, ty.pos).unwrap_or(Type::Unknown);
+        self.tables.keys_fit(found, ty.pos)?;
+        Ok(found)
     }
 
     /// The type a pattern is with `of` as its `T`. None while a struct of
@@ -545,6 +590,15 @@ impl<'a> Scope<'a> {
                     self.wants.push(Want::Struct { template, of, pos });
                 }
                 made.map(Type::Struct)
+            }
+            Pattern::Array(inner) => {
+                let inner = self.filled(inner, of, pos)?;
+                Some(self.tables.array_of(inner))
+            }
+            Pattern::Dict(key, value) => {
+                let key = self.filled(key, of, pos)?;
+                let value = self.filled(value, of, pos)?;
+                Some(self.tables.dict_of(key, value))
             }
         }
     }

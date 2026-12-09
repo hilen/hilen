@@ -242,7 +242,8 @@ impl<'a> Known<'a> {
         match ty {
             Ty::Any => true,
             Ty::Real | Ty::Bool => false,
-            Ty::Of(_, of) => self.names_any(of, depth),
+            Ty::Of(_, of) | Ty::Array(of) => self.names_any(of, depth),
+            Ty::Dict(key, value) => self.names_any(key, depth) || self.names_any(value, depth),
             Ty::Struct(name) => self.template_within(name, depth),
         }
     }
@@ -273,6 +274,10 @@ impl<'a> Known<'a> {
             (Ty::Of(name, inner), Ty::Of(other, arg)) => name == other && self.fits(inner, arg, of),
             // The tokens did not tell the `T` of this value.
             (Ty::Of(name, _), Ty::Struct(other)) => name == other,
+            (Ty::Array(inner), Ty::Array(element)) => self.fits(inner, element, of),
+            (Ty::Dict(key, value), Ty::Dict(key_type, value_type)) => {
+                self.fits(key, key_type, of) && self.fits(value, value_type, of)
+            }
             _ => false,
         }
     }
@@ -293,6 +298,11 @@ impl<'a> Known<'a> {
                 Some(of) => Ty::Of(name.clone(), Box::new(of.clone())),
                 None => bare(name),
             }),
+            Ty::Array(inner) => Some(Ty::Array(Box::new(self.filled(inner, of)?))),
+            Ty::Dict(key, value) => Some(Ty::Dict(
+                Box::new(self.filled(key, of)?),
+                Box::new(self.filled(value, of)?),
+            )),
         }
     }
 
@@ -302,7 +312,7 @@ impl<'a> Known<'a> {
         let of = match receiver {
             Ty::Of(_, of) => Some(&**of),
             Ty::Struct(name) if self.template(name) => Some(&Ty::Any),
-            Ty::Struct(_) | Ty::Real | Ty::Bool | Ty::Any => None,
+            Ty::Struct(_) | Ty::Real | Ty::Bool | Ty::Any | Ty::Array(_) | Ty::Dict(..) => None,
         };
         self.filled(field, of)
     }
@@ -408,7 +418,11 @@ impl<'a> Known<'a> {
             }
             // A type that is built in has no place in a source, and a
             // name is never a type with a `< >`.
-            Symbol::Type(Ty::Real | Ty::Bool | Ty::Any | Ty::Of(..)) => return None,
+            Symbol::Type(
+                Ty::Real | Ty::Bool | Ty::Any | Ty::Of(..) | Ty::Array(_) | Ty::Dict(..),
+            ) => {
+                return None;
+            }
             Symbol::Field { owner, name } => {
                 let (home, field) = self.field(owner, name)?;
                 (home, &field.range)
@@ -465,7 +479,7 @@ impl<'a> Known<'a> {
             Symbol::Type(Ty::Struct(name)) => self
                 .structure(name)
                 .map(|(home, item)| cut(home, &item.whole)),
-            Symbol::Type(ty @ (Ty::Real | Ty::Bool | Ty::Any | Ty::Of(..))) => Some(ty.written()),
+            Symbol::Type(ty) => Some(ty.written()),
             Symbol::Field { owner, name } => self
                 .field(owner, name)
                 .map(|(_, field)| declared(name, field.ty.as_ref())),
@@ -508,6 +522,15 @@ impl<'a> Known<'a> {
         if let Some(dot) = dot_before(source, byte) {
             let known = self.index.dots.iter().find(|(at, _)| *at == dot);
             return match known {
+                // Behind an array or a dictionary stand its built in methods.
+                Some((_, Dot::Value(Some(ty @ (Ty::Array(_) | Ty::Dict(..)))))) => ty
+                    .list_members()
+                    .into_iter()
+                    .map(|(name, gives)| {
+                        let detail = gives.map(|ty| ty.written()).unwrap_or_default();
+                        offer(name, &detail, OfferKind::Method)
+                    })
+                    .collect(),
                 Some((_, Dot::Value(Some(ty)))) => ty
                     .owner()
                     .map_or_else(Vec::new, |owner| self.members(owner, source)),

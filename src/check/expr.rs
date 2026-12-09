@@ -9,7 +9,7 @@ use super::{
 use crate::{
     ast::{self, ANY, BOOL, COMPLEX, ExprKind as Source, FieldInit},
     error::{Error, Pos, Unit},
-    typed::{self, Expr, ExprKind, Place, Type, part, size},
+    typed::{self, Expr, ExprKind, Hop, Inside, Place, Type, part, size},
 };
 
 /// The 2 fields of the struct that a number like `4i` is.
@@ -60,6 +60,9 @@ impl<'a> Scope<'a> {
             Source::Logic { op, left, right } => self.logic(*op, left, right),
             Source::Compare { first, links } => self.compare(first, links),
             Source::Call { name, args } => self.call(name, args, pos),
+            Source::Array(elements) => self.array(elements, hint, pos),
+            Source::Dict(entries) => self.dict(entries, hint, pos),
+            Source::Index { base, index } => self.index(base, index, pos),
             Source::Field { base, name } => {
                 if let Some(library) = self.library_of(base) {
                     return self.library_value(library, name, pos);
@@ -99,9 +102,7 @@ impl<'a> Scope<'a> {
         let wanted = self.a(wanted);
         let problem = match found.ty {
             Type::Unit => format!("this call gives no value, but {wanted} is needed here"),
-            Type::Real | Type::Bool | Type::Struct(_) | Type::Unknown => {
-                format!("{wanted} is needed here, but this is {}", self.a(found.ty))
-            }
+            _ => format!("{wanted} is needed here, but this is {}", self.a(found.ty)),
         };
         Err(Error::at(source.pos, problem))
     }
@@ -110,11 +111,11 @@ impl<'a> Scope<'a> {
     pub(super) fn value(&mut self, source: &'a ast::Expr) -> Result<Expr, Error> {
         let found = self.expr(source)?;
         match found.ty {
-            Type::Real | Type::Bool | Type::Struct(_) | Type::Unknown => Ok(found),
             Type::Unit => Err(Error::at(
                 source.pos,
                 "this call gives no value, but a value is needed here",
             )),
+            _ => Ok(found),
         }
     }
 
@@ -355,6 +356,16 @@ impl<'a> Scope<'a> {
             Type::Struct(owner) => owner,
             Type::Real => return Err(Error::at(pos, "a number has no fields")),
             Type::Bool => return Err(Error::at(pos, format!("a `{BOOL}` has no fields"))),
+            Type::Array(_) | Type::Dict(_) => {
+                let what = self.a(base.ty);
+                return match self.list_member(base, name) {
+                    Some(found) => Ok(found),
+                    None => Err(Error::at(
+                        pos,
+                        format!("{what} has no field and no method `{name}` with no `()`"),
+                    )),
+                };
+            }
             Type::Unit => {
                 return Err(Error::at(
                     pos,
@@ -540,23 +551,44 @@ impl<'a> Scope<'a> {
         }
     }
 
-    /// Where a value lives, when it is a local or a field inside one.
+    /// Where a value lives, when it is a local, a field inside one, or an
+    /// element or a value of a key of an array or a dictionary there.
     pub(super) fn place(&self, expr: &Expr) -> Option<Place> {
-        match &expr.kind {
-            ExprKind::Local(local) => Some(Place {
-                local: *local,
-                reals: 0..self.size(expr.ty),
-            }),
-            ExprKind::Part { base, reals } => {
-                let outer = self.place(base)?;
-                let start = outer.reals.start;
-                Some(Place {
-                    local: outer.local,
-                    reals: start + reals.start..start + reals.end,
-                })
+        let (base, into) = match &expr.kind {
+            ExprKind::Local(local) => {
+                return Some(Place {
+                    local: *local,
+                    reals: 0..self.size(expr.ty),
+                    hops: Vec::new(),
+                    ty: expr.ty,
+                });
             }
-            _ => None,
-        }
+            ExprKind::Part { base, reals } => {
+                let mut outer = self.place(base)?;
+                let span = match outer.hops.last_mut() {
+                    Some(hop) => {
+                        hop.whole = false;
+                        &mut hop.reals
+                    }
+                    None => &mut outer.reals,
+                };
+                let start = span.start;
+                *span = start + reals.start..start + reals.end;
+                outer.ty = expr.ty;
+                return Some(outer);
+            }
+            ExprKind::Element { base, index } => (base, Inside::Element((**index).clone())),
+            ExprKind::Value { base, key } => (base, Inside::Value((**key).clone())),
+            _ => return None,
+        };
+        let mut outer = self.place(base)?;
+        outer.hops.push(Hop {
+            into,
+            reals: 0..self.size(expr.ty),
+            whole: true,
+        });
+        outer.ty = expr.ty;
+        Some(outer)
     }
 
     /// What the local of a place is, like ``` `x` is a parameter ```, when
@@ -575,6 +607,7 @@ impl<'a> Scope<'a> {
             }
             Kind::Parameter => Some(format!("`{}` is a parameter", local.name)),
             Kind::Counter => Some(format!("`{}` is the counter of its loop", local.name)),
+            Kind::Element => Some(format!("`{}` is the element of its loop", local.name)),
         }
     }
 
@@ -582,7 +615,7 @@ impl<'a> Scope<'a> {
         size(&self.tables.structs, ty)
     }
 
-    pub(super) fn type_name(&self, ty: Type) -> &'a str {
+    pub(super) fn type_name(&self, ty: Type) -> String {
         self.tables.type_name(ty)
     }
 
@@ -590,7 +623,9 @@ impl<'a> Scope<'a> {
     pub(super) fn a(&self, ty: Type) -> String {
         match ty {
             Type::Real => "a number".to_string(),
-            Type::Bool | Type::Struct(_) => format!("a `{}`", self.type_name(ty)),
+            Type::Bool | Type::Struct(_) | Type::Array(_) | Type::Dict(_) => {
+                format!("a `{}`", self.type_name(ty))
+            }
             Type::Unit => "no value".to_string(),
             Type::Unknown => "a value".to_string(),
         }

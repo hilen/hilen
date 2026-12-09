@@ -110,7 +110,9 @@ pub struct Binding {
 }
 
 /// A type as the source names it: `R`, `T` or a struct. A template struct
-/// can have the type of its `T` in `< >` behind it, like `Pair<R>`.
+/// can have the type of its `T` in `< >` behind it, like `Pair<R>`. An
+/// array or a dictionary, like `[R]`, has `list`, and its name is the type
+/// as written, for a message.
 pub struct TypeName {
     /// The library in front of the name, like the `geo` of `geo.Point`.
     pub library: Option<String>,
@@ -118,7 +120,19 @@ pub struct TypeName {
     pub pos: Pos,
     /// The type in `< >`.
     pub of: Option<Box<TypeName>>,
+    pub list: Option<List>,
 }
+
+/// What an array type holds, like the `R` of `[R]`, or the keys and the
+/// values of a dictionary type, like `[Ip: R]`.
+pub enum List {
+    Array(Box<TypeName>),
+    Dict(Box<TypeName>, Box<TypeName>),
+}
+
+/// The enum of the standard library that `get` of a dictionary gives, and
+/// that a type like `R?` is.
+pub const OPTION: &str = "Option";
 
 pub struct Block {
     pub statements: Vec<Statement>,
@@ -156,6 +170,14 @@ pub enum Statement {
         pos: Pos,
         from: Expr,
         to: Expr,
+        body: Block,
+    },
+    /// `for x in xs { .. }`: the block runs once for each element of the
+    /// array, in its order. The name `name` is new by it.
+    Each {
+        name: String,
+        pos: Pos,
+        list: Expr,
         body: Block,
     },
     /// `break`, which leaves the innermost loop around it.
@@ -206,6 +228,16 @@ pub enum ExprKind {
     Call {
         name: String,
         args: Vec<Expr>,
+    },
+    /// An array value, like `[3 1 4]`, or `[]` with no elements.
+    Array(Vec<Expr>),
+    /// A dictionary value, like `[V4: 32 V6: 128]`, or `[:]` with no keys.
+    Dict(Vec<(Expr, Expr)>),
+    /// An element of an array, like `xs[0]`, or the value of a key of a
+    /// dictionary, like `bits[V4]`.
+    Index {
+        base: Box<Expr>,
+        index: Box<Expr>,
     },
     Field {
         base: Box<Expr>,

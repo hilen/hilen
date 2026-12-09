@@ -293,6 +293,15 @@ impl<'a> Scope<'a> {
                     ),
                 ));
             }
+            Type::Array(_) | Type::Dict(_) => {
+                return Err(Error::at(
+                    open,
+                    format!(
+                        "{} has no cases, only the value of an enum has arms",
+                        self.a(value.ty)
+                    ),
+                ));
+            }
             Type::Unit => {
                 return Err(Error::at(
                     source.pos,
@@ -368,6 +377,8 @@ impl<'a> Scope<'a> {
                     let place = Place {
                         local,
                         reals: 0..reals.len(),
+                        hops: Vec::new(),
+                        ty: *ty,
                     };
                     steps.push(Step::Set { place, value: part });
                 }
@@ -441,6 +452,8 @@ impl<'a> Scope<'a> {
         let place = Place {
             local: held,
             reals: 0..self.size(value.ty),
+            hops: Vec::new(),
+            ty: value.ty,
         };
         Ok(Expr {
             kind: ExprKind::Block(typed::Block {

@@ -84,11 +84,17 @@ fn lines(source: &str, tokens: &[Token], comments: &[Range<usize>]) -> Vec<Line>
 }
 
 fn opens(kind: &TokenKind) -> bool {
-    matches!(kind, TokenKind::LeftBrace | TokenKind::LeftParen)
+    matches!(
+        kind,
+        TokenKind::LeftBrace | TokenKind::LeftParen | TokenKind::LeftBracket
+    )
 }
 
 fn closes(kind: &TokenKind) -> bool {
-    matches!(kind, TokenKind::RightBrace | TokenKind::RightParen)
+    matches!(
+        kind,
+        TokenKind::RightBrace | TokenKind::RightParen | TokenKind::RightBracket
+    )
 }
 
 /// A value goes on behind this token, so the line after it starts nothing
@@ -226,6 +232,11 @@ impl Layout<'_> {
         if opens_type || self.bracket(right) {
             return false;
         }
+        // The `[` of an index stands right at its value, like `xs[0]`. Any
+        // other `[` starts a value of its own.
+        if self.noted(&self.notes.index_brackets, right) {
+            return false;
+        }
         match (&self.tokens[left].kind, &self.tokens[right].kind) {
             // The `..` of a hidden body in a header, `{ .. }` and
             // `{ self = .. }`. The `..` of a range stands right at its 2
@@ -240,9 +251,14 @@ impl Layout<'_> {
                 | TokenKind::Colon
                 | TokenKind::Dot
                 | TokenKind::DotDot
-                | TokenKind::PlusPlus,
+                | TokenKind::PlusPlus
+                | TokenKind::RightBracket
+                | TokenKind::Question,
             )
-            | (TokenKind::LeftParen | TokenKind::Dot | TokenKind::DotDot, _)
+            | (
+                TokenKind::LeftParen | TokenKind::LeftBracket | TokenKind::Dot | TokenKind::DotDot,
+                _,
+            )
             | (TokenKind::LeftBrace, TokenKind::RightBrace) => false,
             // A `(` right behind a name holds what a call or a function
             // takes. The `(` that starts the value of an arm keeps its
@@ -396,6 +412,26 @@ mod tests {
         assert_eq!(
             formatted("Line {\nfrom: Pair<R>\nto: Pair<R>\n}\nmain {\nif a >\nb { print(a) }\n}\n"),
             "Line {\n    from: Pair<R>\n    to: Pair<R>\n}\nmain {\n    if a >\n        b { print(a) }\n}\n"
+        );
+    }
+
+    #[test]
+    fn a_list_stands_in_its_brackets_and_an_index_at_its_value() {
+        assert_eq!(
+            formatted(
+                "main{xs:[R]=[ 3 1  -4 ]\nd:[Ip:R?]=[ : ]\nprint(xs[0]+xs[ 1 ])\nfor x in xs{print(x)}\n}\n"
+            ),
+            "main { xs: [R] = [3 1 -4]
+    d: [Ip: R?] = [:]
+    print(xs[0] + xs[1])
+    for x in xs { print(x) }
+}
+"
+        );
+        // A list that goes over lines is indented by its `[`.
+        assert_eq!(
+            formatted("main{\ngrid=[\n[1 0]\n[0 1]\n]\n}\n"),
+            "main {\n    grid = [\n        [1 0]\n        [0 1]\n    ]\n}\n"
         );
     }
 
@@ -574,7 +610,7 @@ Counter {
                 read += 1;
             }
         }
-        // 3 files of the standard library and 5 of the example.
-        assert_eq!(read, 8);
+        // 4 files of the standard library and 5 of the example.
+        assert_eq!(read, 9);
     }
 }

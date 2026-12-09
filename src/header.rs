@@ -166,10 +166,19 @@ impl Writer<'_> {
         let index = match ty {
             Type::Struct(index) => index,
             Type::Bool => return ast::BOOL.to_string(),
+            Type::Array(at) => return format!("[{}]", self.written(self.checked.arrays[at])),
+            Type::Dict(at) => {
+                let (key, value) = self.checked.dicts[at];
+                return format!("[{}: {}]", self.written(key), self.written(value));
+            }
             Type::Real | Type::Unit | Type::Unknown => return ast::REAL.to_string(),
         };
         let item = &self.checked.structs[index];
         let bare = match item.of {
+            // The `Option` of the standard library has its short form.
+            Some(of) if item.name == ast::OPTION && item.unit == Unit::Std => {
+                return format!("{}?", self.written(of));
+            }
             Some(of) => format!("{}<{}>", item.name, self.written(of)),
             None => item.name.clone(),
         };

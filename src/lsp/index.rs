@@ -6,7 +6,7 @@ use std::ops::Range;
 
 use super::{shelf::Book, walk::read};
 use crate::{
-    ast::{ANY, BOOL, REAL},
+    ast::{ANY, BOOL, OPTION, REAL},
     lexer::{Token, TokenKind},
     names::starts_capital,
 };
@@ -100,25 +100,25 @@ pub enum Ty {
     Struct(String),
     /// A template struct with the type of its `T`, like `Pair<R>`.
     Of(String, Box<Ty>),
+    /// An array of the type, like `[R]`.
+    Array(Box<Ty>),
+    /// A dictionary from the first type to the second one, like `[Ip: R]`.
+    Dict(Box<Ty>, Box<Ty>),
 }
 
 impl Ty {
-    /// The name of the type, with no `< >`.
-    pub fn name(&self) -> &str {
-        match self {
-            Self::Real => REAL,
-            Self::Bool => BOOL,
-            Self::Any => ANY,
-            Self::Struct(name) | Self::Of(name, _) => name,
-        }
-    }
-
     /// The type as the source writes it, like `Pair<R>`. A `Pair<T>` is a
-    /// bare `Pair` there.
+    /// bare `Pair` there, and an `Option<R>` is `R?`.
     pub fn written(&self) -> String {
         match self {
+            Self::Real => REAL.to_string(),
+            Self::Bool => BOOL.to_string(),
+            Self::Any => ANY.to_string(),
+            Self::Of(name, of) if name == OPTION => format!("{}?", of.written()),
             Self::Of(name, of) if **of != Self::Any => format!("{name}<{}>", of.written()),
-            other => other.name().to_string(),
+            Self::Struct(name) | Self::Of(name, _) => name.clone(),
+            Self::Array(of) => format!("[{}]", of.written()),
+            Self::Dict(key, value) => format!("[{}: {}]", key.written(), value.written()),
         }
     }
 
@@ -126,7 +126,28 @@ impl Ty {
     pub fn owner(&self) -> Option<&str> {
         match self {
             Self::Struct(name) | Self::Of(name, _) => Some(name),
-            Self::Real | Self::Bool | Self::Any => None,
+            Self::Real | Self::Bool | Self::Any | Self::Array(_) | Self::Dict(..) => None,
+        }
+    }
+
+    /// The built in methods of an array or a dictionary by their names,
+    /// with what each gives when the tokens tell it.
+    pub fn list_members(&self) -> Vec<(&'static str, Option<Ty>)> {
+        match self {
+            Self::Array(_) => vec![
+                ("count", Some(Self::Real)),
+                ("is_empty", Some(Self::Bool)),
+                ("append", None),
+            ],
+            Self::Dict(key, value) => vec![
+                ("count", Some(Self::Real)),
+                ("is_empty", Some(Self::Bool)),
+                ("keys", Some(Self::Array(key.clone()))),
+                ("contains", Some(Self::Bool)),
+                ("get", Some(Self::Of(OPTION.to_string(), value.clone()))),
+                ("remove", None),
+            ],
+            _ => Vec::new(),
         }
     }
 
@@ -140,6 +161,8 @@ impl Ty {
                 "The type of a template. A struct or a function that names it works for every type, and each use says which one it is.",
             ),
             Self::Struct(_) | Self::Of(..) => None,
+            Self::Array(_) => Some("A built in array: its elements, from index 0 on."),
+            Self::Dict(..) => Some("A built in dictionary: a value for each of its keys."),
         }
     }
 }
@@ -320,12 +343,43 @@ impl Index {
         ty
     }
 
-    /// Reads the type that starts at the token `at`: a name, and behind
-    /// the name of a template struct the type of its `T` in `< >`, like
-    /// `Pair<R>`. A library can stand in front of the name, like
-    /// `geo.Point`. No token from `end` on is read. None when no name
-    /// stands there.
+    /// Reads the type that starts at the token `at`: a name, an array
+    /// type like `[R]` or a dictionary type like `[Ip: R]`, and a `?`
+    /// behind it makes it an `Option`. No token from `end` on is read. None
+    /// when no type stands there.
     pub fn written_type(&mut self, tokens: &[Token], at: usize, end: usize) -> Option<Written> {
+        let kind = |at: usize| tokens.get(at).filter(|_| at < end).map(|token| &token.kind);
+        let found = if kind(at) == Some(&TokenKind::LeftBracket) {
+            let first = self.written_type(tokens, at + 1, end)?;
+            let (ty, next) = if kind(first.next) == Some(&TokenKind::Colon) {
+                let value = self.written_type(tokens, first.next + 1, end)?;
+                (Ty::Dict(Box::new(first.ty), Box::new(value.ty)), value.next)
+            } else {
+                (Ty::Array(Box::new(first.ty)), first.next)
+            };
+            let closed = kind(next) == Some(&TokenKind::RightBracket);
+            Written {
+                ty,
+                next: next + usize::from(closed),
+                equals: false,
+            }
+        } else {
+            self.named_type(tokens, at, end)?
+        };
+        if found.equals || kind(found.next) != Some(&TokenKind::Question) {
+            return Some(found);
+        }
+        Some(Written {
+            ty: Ty::Of(OPTION.to_string(), Box::new(found.ty)),
+            next: found.next + 1,
+            equals: false,
+        })
+    }
+
+    /// A type by its name, and behind the name of a template struct the
+    /// type of its `T` in `< >`, like `Pair<R>`. A library can stand in
+    /// front of the name, like `geo.Point`.
+    fn named_type(&mut self, tokens: &[Token], at: usize, end: usize) -> Option<Written> {
         let kind = |at: usize| tokens.get(at).filter(|_| at < end).map(|token| &token.kind);
         let Some(TokenKind::Ident(first)) = kind(at) else {
             return None;

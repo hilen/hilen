@@ -7,7 +7,7 @@ use super::{Frame, Generator, float_code, refused};
 use crate::{
     ast::{Comparison, Logic},
     error::Error,
-    typed::{Block, Expr, ExprKind, Type, size},
+    typed::{Block, Expr, ExprKind, Place, Type, size},
 };
 
 /// The 2 places the code of a loop can jump to.
@@ -201,6 +201,66 @@ impl Generator<'_> {
         frame.builder.seal_block(test);
         frame.builder.switch_to_block(exit);
         frame.builder.seal_block(exit);
+        Ok(())
+    }
+
+    /// A `for .. in`. The array is computed once, and the local `element`
+    /// gets a copy of each of its elements in turn.
+    pub(super) fn each(
+        &mut self,
+        element: usize,
+        list: &Expr,
+        body: &Block,
+        frame: &mut Frame,
+    ) -> Result<(), Error> {
+        let Type::Array(at) = list.ty else {
+            return Err(refused());
+        };
+        let element_type = self.program.arrays[at];
+        let reals = size(&self.program.structs, element_type);
+        let values = self.value(list, frame)?;
+        let Some(&real) = values.first() else {
+            return Err(refused());
+        };
+        let pointer = self.pointer(real, frame);
+        let count = self.call(self.heap.count, &[pointer], frame)[0];
+        let index = frame.builder.declare_var(types::F64);
+        let zero = frame.builder.ins().f64const(0.0);
+        frame.builder.def_var(index, zero);
+        let test = frame.builder.create_block();
+        let inside = frame.builder.create_block();
+        let step = frame.builder.create_block();
+        let exit = frame.builder.create_block();
+        frame.builder.ins().jump(test, &[]);
+        frame.builder.switch_to_block(test);
+        let at = frame.builder.use_var(index);
+        let holds = frame.builder.ins().fcmp(FloatCC::LessThan, at, count);
+        frame.builder.ins().brif(holds, inside, &[], exit, &[]);
+        frame.builder.switch_to_block(inside);
+        frame.builder.seal_block(inside);
+        let address = self.call(self.heap.at, &[pointer, at], frame)[0];
+        let item = self.load(address, reals, frame);
+        self.retain(element_type, &item, frame);
+        let place = Place {
+            local: element,
+            reals: 0..reals,
+            hops: Vec::new(),
+            ty: element_type,
+        };
+        self.set(&place, &item, frame)?;
+        self.looped(body, Loop { next: step, exit }, frame)?;
+        frame.builder.ins().jump(step, &[]);
+        frame.builder.switch_to_block(step);
+        frame.builder.seal_block(step);
+        let at = frame.builder.use_var(index);
+        let one = frame.builder.ins().f64const(1.0);
+        let next = frame.builder.ins().fadd(at, one);
+        frame.builder.def_var(index, next);
+        frame.builder.ins().jump(test, &[]);
+        frame.builder.seal_block(test);
+        frame.builder.switch_to_block(exit);
+        frame.builder.seal_block(exit);
+        self.release(list.ty, &values, frame);
         Ok(())
     }
 

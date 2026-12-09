@@ -17,7 +17,7 @@ use crate::{
     typed::{Expr, ExprKind, Type},
 };
 
-fn wrong_count(name: &str, needed: usize, given: usize, pos: Pos) -> Error {
+pub(super) fn wrong_count(name: &str, needed: usize, given: usize, pos: Pos) -> Error {
     Error::at(
         pos,
         format!("wrong number of arguments for `{name}`: {needed} needed, {given} given"),
@@ -125,6 +125,7 @@ impl<'a> Scope<'a> {
             Type::Struct(owner) => owner,
             Type::Real => return Err(Error::at(pos, "a number has no methods")),
             Type::Bool => return Err(Error::at(pos, format!("a `{BOOL}` has no methods"))),
+            Type::Array(_) | Type::Dict(_) => return self.list_method(value, name, args, pos),
             Type::Unit => {
                 return Err(Error::at(
                     pos,
@@ -165,6 +166,12 @@ impl<'a> Scope<'a> {
                 left: Box::new(left),
                 right: Box::new(right),
             }));
+        }
+        if op == BinaryOp::Add
+            && matches!(left.ty, Type::Array(_))
+            && matches!(right.ty, Type::Array(_))
+        {
+            return self.join(left, right, pos);
         }
         let tables = self.tables;
         // The method of a sign is found by both types.
@@ -214,7 +221,12 @@ impl<'a> Scope<'a> {
     fn operand(&mut self, source: &'a ast::Expr) -> Result<Expr, Error> {
         let found = self.expr(source)?;
         match found.ty {
-            Type::Real | Type::Bool | Type::Struct(_) | Type::Unknown => Ok(found),
+            Type::Real
+            | Type::Bool
+            | Type::Struct(_)
+            | Type::Array(_)
+            | Type::Dict(_)
+            | Type::Unknown => Ok(found),
             Type::Unit => Err(Error::at(
                 source.pos,
                 "this call gives no value, but a number is needed here",
@@ -256,7 +268,7 @@ impl<'a> Scope<'a> {
             }
         };
         let gives = tables.signatures[function].result;
-        if args.is_empty() && matches!(gives, Type::Real | Type::Bool | Type::Struct(_)) {
+        if args.is_empty() && !matches!(gives, Type::Unit | Type::Unknown) {
             return Err(Error::at(
                 pos,
                 format!("`{name}` gives a value, so it is called with no `()`"),

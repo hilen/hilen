@@ -7,6 +7,9 @@
 //! of its case, then the reals of the values of the case, and as many more
 //! as its biggest case needs. Each case starts at the same place, so the
 //! values of 1 case lie where the values of another lie in another value.
+//!
+//! An array and a dictionary are 1 real each: the bits of the address of
+//! their memory, which counts the values that use it.
 
 use std::ops::Range;
 
@@ -24,6 +27,11 @@ pub enum Type {
     Unit,
     /// A struct by its place in the list of structs.
     Struct(usize),
+    /// An array by the place of its element type in `Program::arrays`.
+    Array(usize),
+    /// A dictionary by the place of its key and value types in
+    /// `Program::dicts`.
+    Dict(usize),
     /// What a value is while the checker has not found it yet, like what a
     /// function gives whose body it did not read so far. No checked
     /// program holds one.
@@ -36,6 +44,10 @@ pub struct Program {
     /// The place of `main` in the list of functions. None for a library,
     /// which has no `main`.
     pub main: Option<usize>,
+    /// The element type of each array type.
+    pub arrays: Vec<Type>,
+    /// The key type and the value type of each dictionary type.
+    pub dicts: Vec<(Type, Type)>,
 }
 
 /// A struct, or an enum, which has cases and no fields.
@@ -88,7 +100,7 @@ pub struct Function {
 }
 
 /// The statements of a `{ }` and the value it ends with.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Block {
     pub steps: Vec<Statement>,
     pub tail: Option<Box<Expr>>,
@@ -101,6 +113,7 @@ impl Block {
     }
 }
 
+#[derive(Clone)]
 pub enum Statement {
     /// A new value for a local or for a part of it.
     Set {
@@ -122,23 +135,58 @@ pub enum Statement {
         to: Expr,
         body: Block,
     },
+    /// The body runs once for each element of the array `list`, which is
+    /// computed once. The local `element` holds the element of the step.
+    Each {
+        element: usize,
+        list: Expr,
+        body: Block,
+    },
     /// Leaves the innermost loop.
     Break,
     /// Goes on with the next step of the innermost loop.
     Continue,
 }
 
-/// A local, or a field inside it: some of the reals of the local.
+/// A local, or a part inside it: some of the reals of the local. With
+/// `hops` the reals hold an array or a dictionary, and the place is an
+/// element or a value inside it, maybe deeper still.
+#[derive(Clone)]
 pub struct Place {
     pub local: usize,
     pub reals: Range<usize>,
+    pub hops: Vec<Hop>,
+    /// The type of the value at the place.
+    pub ty: Type,
 }
 
+/// 1 step of a place into the memory of an array or a dictionary: to the
+/// element at an index, or to the value of a key, then to some of its
+/// reals.
+#[derive(Clone)]
+pub struct Hop {
+    pub into: Inside,
+    pub reals: Range<usize>,
+    /// The reals are the whole element or value. A new value for the
+    /// whole value of a key adds the key when the dictionary has none.
+    pub whole: bool,
+}
+
+#[derive(Clone)]
+pub enum Inside {
+    /// An element of an array, by its index.
+    Element(Expr),
+    /// The value of a key of a dictionary.
+    Value(Expr),
+}
+
+#[derive(Clone)]
 pub struct Expr {
     pub kind: ExprKind,
     pub ty: Type,
 }
 
+#[derive(Clone)]
 pub enum ExprKind {
     Number(f64),
     Local(usize),
@@ -191,12 +239,55 @@ pub enum ExprKind {
         left: Box<Expr>,
         right: Box<Expr>,
     },
+    /// An array value with these elements.
+    Array(Vec<Expr>),
+    /// A dictionary value with these keys and values.
+    Dict(Vec<(Expr, Expr)>),
+    /// The element of an array at an index.
+    Element {
+        base: Box<Expr>,
+        index: Box<Expr>,
+    },
+    /// The value of a key of a dictionary.
+    Value {
+        base: Box<Expr>,
+        key: Box<Expr>,
+    },
+    /// A built in method of an array or a dictionary. The array or the
+    /// dictionary is the first value.
+    Builtin {
+        op: Builtin,
+        args: Vec<Expr>,
+        /// Where the changed array or dictionary goes after a method that
+        /// changes it.
+        changed: Option<Place>,
+    },
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Builtin {
+    /// How many elements or keys: `count`.
+    Count,
+    /// `is_empty`.
+    Empty,
+    /// `append(v)` of an array, which changes it.
+    Append,
+    /// `+` of 2 arrays: the elements of both.
+    Join,
+    /// `keys` of a dictionary: an array of its keys.
+    Keys,
+    /// `contains(k)` of a dictionary.
+    Contains,
+    /// `get(k)` of a dictionary: the value as an `Option`.
+    Get,
+    /// `remove(k)` of a dictionary, which changes it.
+    Remove,
 }
 
 /// How many reals a value of a type holds.
 pub fn size(structs: &[Struct], ty: Type) -> usize {
     match ty {
-        Type::Real | Type::Bool => 1,
+        Type::Real | Type::Bool | Type::Array(_) | Type::Dict(_) => 1,
         Type::Unit | Type::Unknown => 0,
         Type::Struct(index) => {
             let item = &structs[index];

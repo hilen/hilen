@@ -46,4 +46,5 @@ main {
     template_enum()
     library_enum()
     loops()
+    lists()
 }

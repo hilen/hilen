@@ -36,7 +36,7 @@ fn the_example_runs() {
         );
         String::from_utf8(output.stdout).unwrap()
     };
-    let prints = "20\n2\n120\n-1\n6\n5\nPoint { x: 3 y: 0 }\nPoint { x: 0 y: 0 }\n5\nC { r: -7 i: 24 }\n9\nPair { first: 2 second: 1 }\n3\nPoint { x: 0.25 y: 0 }\nV4\n32\nV6\nV6\nV6\n6\n4\n6\n1\n4\nStep(Point { x: 3 y: 6 })\n3\n1\nSome(2)\n0\n1.5\nRect(3 -4)\n-12\n-4\n17\n97\ntrue\n";
+    let prints = "20\n2\n120\n-1\n6\n5\nPoint { x: 3 y: 0 }\nPoint { x: 0 y: 0 }\n5\nC { r: -7 i: 24 }\n9\nPair { first: 2 second: 1 }\n3\nPoint { x: 0.25 y: 0 }\nV4\n32\nV6\nV6\nV6\n6\n4\n6\n1\n4\nStep(Point { x: 3 y: 6 })\n3\n1\nSome(2)\n0\n1.5\nRect(3 -4)\n-12\n-4\n17\n97\ntrue\n[2 3 5 7 11 13 17 19]\n77\n[[1 2] [0 1]]\n96\n32\n";
     assert_eq!(math(&["run", example]), prints);
     // A source file of the project names the project too.
     let file = concat!(env!("CARGO_MANIFEST_DIR"), "/examples/features.math");

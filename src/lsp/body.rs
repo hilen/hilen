@@ -3,6 +3,7 @@
 
 mod cases;
 mod flow;
+mod lists;
 
 use std::{mem::replace, ops::Range};
 
@@ -387,6 +388,7 @@ impl<'a> Body<'a> {
                 }
                 inner
             }
+            TokenKind::LeftBracket => self.list_value(),
             TokenKind::Ident(name) => match self.kind(self.at + 1) {
                 // A capital name with `()` is a case that holds values.
                 Some(TokenKind::LeftParen) if starts_capital(name) => {
@@ -413,10 +415,14 @@ impl<'a> Body<'a> {
                     self.index.dots.push((self.range(self.at).start, dot));
                     self.at += 1;
                     ty = match self.kind(self.at) {
-                        Some(TokenKind::Ident(name)) => self.member(name, ty),
+                        Some(TokenKind::Ident(name)) => match self.list_member(name, ty.as_ref()) {
+                            Some(gives) => gives,
+                            None => self.member(name, ty),
+                        },
                         _ => None,
                     };
                 }
+                Some(TokenKind::LeftBracket) if self.indexes() => ty = self.element(ty.as_ref()),
                 Some(TokenKind::LeftBrace) if self.matches_here() => ty = self.arms(ty.as_ref()),
                 _ => return Some(ty),
             }

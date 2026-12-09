@@ -17,8 +17,28 @@ impl Body<'_> {
             }
             Some(TokenKind::For) => {
                 self.mark(Role::Control);
-                if let Some(TokenKind::Ident(name)) = self.kind(self.at) {
-                    self.counter(name);
+                let counter = match self.kind(self.at) {
+                    Some(TokenKind::Ident(name)) => {
+                        self.at += 1;
+                        Some((name, self.at - 1))
+                    }
+                    _ => None,
+                };
+                // `for x in xs`: the name is an element of the array.
+                if self.kind(self.at) == Some(&TokenKind::In) {
+                    self.mark(Role::Control);
+                    self.loop_head();
+                    let element = match self.expr() {
+                        Some(Ty::Array(element)) => Some(*element),
+                        _ => None,
+                    };
+                    if let Some((name, at)) = counter {
+                        self.counter(name, at, element);
+                    }
+                    return;
+                }
+                if let Some((name, at)) = counter {
+                    self.counter(name, at, Some(Ty::Real));
                 }
                 if self.kind(self.at) == Some(&TokenKind::Equals) {
                     self.at += 1;
@@ -42,10 +62,10 @@ impl Body<'_> {
         self.looping = true;
     }
 
-    /// The counter of a `for`, at this token. It is a number.
-    fn counter(&mut self, name: &str) {
-        let range = self.range(self.at);
-        self.at += 1;
+    /// The name a `for` gives, at the token `at`: its counter, a number, or
+    /// an element of its array.
+    fn counter(&mut self, name: &str, at: usize, ty: Option<Ty>) {
+        let range = self.range(at);
         // The value of a constant has no function to keep a local in.
         let Some(function) = self.function else {
             self.index.marks.push((range, Role::Variable));
@@ -59,7 +79,7 @@ impl Body<'_> {
         self.index.functions[function].locals.push(Local {
             name: name.to_string(),
             range,
-            ty: Some(Ty::Real),
+            ty,
             kind: LocalKind::Variable,
         });
     }

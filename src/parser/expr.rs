@@ -151,6 +151,22 @@ impl Parser {
                 expr = self.matching(expr)?;
                 continue;
             }
+            // A `[` right at a value is an index, like `xs[0]`. With a
+            // space in front of it, it starts the next value of a list.
+            if self.peek() == &TokenKind::LeftBracket && self.touches() {
+                self.notes.index_brackets.push(self.at);
+                let pos = self.advance().pos;
+                let index = self.inside(|parser| parser.expr())?;
+                self.expect(&TokenKind::RightBracket, "`]`")?;
+                expr = Expr {
+                    kind: ExprKind::Index {
+                        base: Box::new(expr),
+                        index: Box::new(index),
+                    },
+                    pos,
+                };
+                continue;
+            }
             if !self.eat(&TokenKind::Dot) {
                 break;
             }
@@ -168,6 +184,7 @@ impl Parser {
                         name: before.clone(),
                         pos: expr.pos,
                         of: None,
+                        list: None,
                     })
                 } else if self.peek() == &TokenKind::Dot && self.capital_at(1) {
                     self.advance();
@@ -177,6 +194,7 @@ impl Parser {
                         name,
                         pos,
                         of: None,
+                        list: None,
                     };
                     expr = self.case(Some(ty), case, case_pos)?;
                     continue;
@@ -229,6 +247,7 @@ impl Parser {
             TokenKind::False => ExprKind::Bool(false),
             TokenKind::SelfValue => ExprKind::SelfValue,
             TokenKind::If => return self.branch(pos),
+            TokenKind::LeftBracket => return self.list(pos),
             TokenKind::Ident(name) => {
                 // A capital name with `()` is a case that holds values,
                 // like `Circle(2)`. A function starts with a small letter.
@@ -329,6 +348,56 @@ impl Parser {
         self.lines = line;
         self.spaced = spaced;
         Ok(fields)
+    }
+}
+
+impl Parser {
+    /// Reads a piece that a bracket holds: there a line break ends no
+    /// value, and a `{` behind a name starts a struct value.
+    fn inside<T>(&mut self, read: impl FnOnce(&mut Self) -> Result<T, Error>) -> Result<T, Error> {
+        let outer = replace(&mut self.bare, false);
+        let line = replace(&mut self.lines, false);
+        let spaced = replace(&mut self.spaced, false);
+        let found = read(self);
+        self.bare = outer;
+        self.lines = line;
+        self.spaced = spaced;
+        found
+    }
+
+    /// An array value, like `[3 1 4]`, or a dictionary value, like
+    /// `[V4: 32 V6: 128]`, behind its `[`, which stands at `pos`. Like the
+    /// values of a case they have no `,` between them, so a `-` with a
+    /// space in front of it and none behind it starts the next value.
+    fn list(&mut self, pos: Pos) -> Result<Expr, Error> {
+        let kind = self.inside(|parser| {
+            parser.spaced = true;
+            if parser.eat(&TokenKind::Colon) {
+                parser.expect(&TokenKind::RightBracket, "`]`")?;
+                return Ok(ExprKind::Dict(Vec::new()));
+            }
+            if parser.eat(&TokenKind::RightBracket) {
+                return Ok(ExprKind::Array(Vec::new()));
+            }
+            let first = parser.expr()?;
+            if !parser.eat(&TokenKind::Colon) {
+                let mut elements = vec![first];
+                while !parser.eat(&TokenKind::RightBracket) {
+                    parser.no_comma("the values of an array have no `,` between them")?;
+                    elements.push(parser.expr()?);
+                }
+                return Ok(ExprKind::Array(elements));
+            }
+            let mut entries = vec![(first, parser.expr()?)];
+            while !parser.eat(&TokenKind::RightBracket) {
+                parser.no_comma("the values of a dictionary have no `,` between them")?;
+                let key = parser.expr()?;
+                parser.expect(&TokenKind::Colon, "`:`")?;
+                entries.push((key, parser.expr()?));
+            }
+            Ok(ExprKind::Dict(entries))
+        })?;
+        Ok(Expr { kind, pos })
     }
 }
 

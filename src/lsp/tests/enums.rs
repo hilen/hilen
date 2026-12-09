@@ -149,7 +149,7 @@ fn a_match_gives_the_type_of_its_arms() {
     assert_eq!(describe("r"), "r: R");
     assert_eq!(describe("w"), "w: R");
     // The values of a case of a template enum say what its `T` is.
-    assert_eq!(describe("some"), "some: Option<R>");
+    assert_eq!(describe("some"), "some: R?");
     assert_eq!(describe("v"), "v: R");
     assert_eq!(describe("value"), "value: R");
     // So a function that ends with a match gets its `-> R` hint.

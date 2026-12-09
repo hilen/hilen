@@ -37,18 +37,6 @@ Ip {
     }
 }
 
-Option {
-    Some(T)
-    None
-}
-
-Option {
-    value_or T = self {
-        Some(value) value
-        None a
-    }
-}
-
 Move {
     Step(geo.Point)
     Turn(R)

@@ -9,7 +9,7 @@ use cranelift::codegen::{
     ir,
 };
 
-use crate::typed::{Block, Expr, ExprKind, Program, Statement};
+use crate::typed::{Block, Expr, ExprKind, Inside, Place, Program, Statement};
 
 /// The most instructions a function can have and still be taken into its
 /// callers. A bigger one stays a call. Every sign and small method of the
@@ -101,7 +101,15 @@ fn visit(program: &Program, at: usize, seen: &mut [bool], order: &mut Vec<usize>
 fn block_calls(block: &Block, called: &mut Vec<usize>) {
     for step in &block.steps {
         match step {
-            Statement::Set { value, .. } | Statement::Run(value) => calls(value, called),
+            Statement::Set { place, value } => {
+                place_calls(place, called);
+                calls(value, called);
+            }
+            Statement::Run(value) => calls(value, called),
+            Statement::Each { list, body, .. } => {
+                calls(list, called);
+                block_calls(body, called);
+            }
             Statement::While { condition, body } => {
                 calls(condition, called);
                 block_calls(body, called);
@@ -138,11 +146,41 @@ fn calls(expr: &Expr, called: &mut Vec<usize>) {
                 calls(field, called);
             }
         }
-        ExprKind::Call { function, args, .. } => {
+        ExprKind::Call {
+            function,
+            args,
+            changed,
+        } => {
             called.push(*function);
             for arg in args {
                 calls(arg, called);
             }
+            if let Some(place) = changed {
+                place_calls(place, called);
+            }
+        }
+        ExprKind::Builtin { args, changed, .. } => {
+            for arg in args {
+                calls(arg, called);
+            }
+            if let Some(place) = changed {
+                place_calls(place, called);
+            }
+        }
+        ExprKind::Array(elements) => {
+            for element in elements {
+                calls(element, called);
+            }
+        }
+        ExprKind::Dict(entries) => {
+            for (key, value) in entries {
+                calls(key, called);
+                calls(value, called);
+            }
+        }
+        ExprKind::Element { base, index } | ExprKind::Value { base, key: index } => {
+            calls(base, called);
+            calls(index, called);
         }
         ExprKind::Block(block) => block_calls(block, called),
         ExprKind::If {
@@ -159,6 +197,15 @@ fn calls(expr: &Expr, called: &mut Vec<usize>) {
             for (_, right) in links {
                 calls(right, called);
             }
+        }
+    }
+}
+
+/// The functions the indexes and the keys of a place call.
+fn place_calls(place: &Place, called: &mut Vec<usize>) {
+    for hop in &place.hops {
+        match &hop.into {
+            Inside::Element(expr) | Inside::Value(expr) => calls(expr, called),
         }
     }
 }

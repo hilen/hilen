@@ -1,5 +1,7 @@
 mod enums;
 mod flow;
+mod lists;
+mod offers;
 mod projects;
 mod templates;
 mod updates;
@@ -182,30 +184,6 @@ fn a_parameter_belongs_to_its_own_function() {
     let in_g = index.name_at(byte(source, "a", 1)).unwrap();
     assert_eq!(index.uses(&in_f.symbol).len(), 1);
     assert_eq!(index.uses(&in_g.symbol).len(), 2);
-}
-
-#[test]
-fn a_source_that_does_not_parse_still_has_its_names() {
-    let source = "area(width: R, height: R) {\n    wid\n}\n\nmain {\n    print(ar\n";
-    let index = index(source);
-    let in_area = alone(&index).offers(byte(source, "wid\n", 0) + 3, source);
-    assert_eq!(
-        labels(&in_area),
-        [
-            "print", "if", "else", "while", "for", "break", "continue", "true", "false", "and",
-            "or", "not", "R", "Bool", "area", "main", "width", "height"
-        ]
-    );
-    let in_main = alone(&index).offers(source.len(), source);
-    assert!(in_main.iter().all(|offer| offer.label != "width"));
-    assert_eq!(
-        in_main.iter().find(|offer| offer.label == "area"),
-        Some(&offer(
-            "area",
-            "area(width: R, height: R)",
-            OfferKind::Function
-        ))
-    );
 }
 
 /// No keyword marks the next function. A body with no `}` yet ends in
@@ -430,27 +408,6 @@ fn a_dot_offers_the_fields_and_the_methods() {
     );
 }
 
-#[test]
-fn a_method_offers_what_it_can_name_by_itself() {
-    let index = index(POINT);
-    let inside = alone(&index).offers(byte(POINT, "x + y", 0), POINT);
-    assert_eq!(
-        labels(&inside),
-        [
-            "print", "if", "else", "while", "for", "break", "continue", "true", "false", "and",
-            "or", "not", "R", "Bool", "Point", "Line", "corner", "main", "self", "x", "y", "sum",
-            "grow", "with_x"
-        ]
-    );
-    // In `main` a `let` counts only below its own line.
-    let before = alone(&index).offers(byte(POINT, "p", 0), POINT);
-    let before = labels(&before).join(" ");
-    assert!(before.ends_with("corner main line"), "{before}");
-    let after = alone(&index).offers(byte(POINT, "print(corner", 0), POINT);
-    let after = labels(&after).join(" ");
-    assert!(after.ends_with("corner main line p"), "{after}");
-}
-
 /// A function that takes 1 value has only the type in its head. The value
 /// is `a`, and it is defined where the type stands.
 const PAIR: &str = "double R { 2 * a }
@@ -555,7 +512,7 @@ fn a_body_behind_an_equals_sign_ends_with_its_line() {
             .functions
             .iter()
             .map(|item| {
-                let result = item.result.as_ref().map(|ty| ty.name().to_string());
+                let result = item.result.as_ref().map(|ty| ty.written());
                 (item.name.clone(), item.owner.is_some(), result)
             })
             .collect::<Vec<_>>()
@@ -614,11 +571,15 @@ fn a_statement_ends_with_its_line() {
     let results: Vec<_> = index
         .functions
         .iter()
-        .map(|item| (item.name.as_str(), item.result.as_ref().map(Ty::name)))
+        .map(|item| (item.name.as_str(), item.result.as_ref().map(Ty::written)))
         .collect();
     assert_eq!(
         results,
-        [("move_by", None), ("moved", Some("Point")), ("sum", None)]
+        [
+            ("move_by", None),
+            ("moved", Some("Point".to_string())),
+            ("sum", None)
+        ]
     );
     let one = Symbol::Constant("ONE".to_string());
     assert_eq!(
@@ -806,76 +767,6 @@ fn a_bare_call_in_a_method_is_the_function_when_only_its_count_fits() {
     );
 }
 
-const COMPLEX: &str = "main {
-    z = 3 + 4i
-    w = z^2 / (1 - 2i) + I
-    print(z.abs + 2 * PI)
-    print(sin(1) + w.r)
-}
-";
-
-#[test]
-fn a_name_of_the_standard_library_is_known() {
-    let index = full(COMPLEX);
-    let known = known(&index);
-    let text_of = |home: Home| match home {
-        Home::Here => COMPLEX,
-        Home::Library(at) => &*books()[at].text,
-    };
-    // Where a symbol is defined, as the text of its name there.
-    let defined = |symbol: &Symbol| {
-        let (home, bytes) = known.definition(symbol).unwrap();
-        (home, &text_of(home)[bytes])
-    };
-
-    let pi = symbol(&index, COMPLEX, "PI", 0);
-    assert_eq!(pi, Symbol::Constant("PI".to_string()));
-    assert_eq!(defined(&pi), (Home::Library(0), "PI"));
-    assert_eq!(
-        known.describe(&pi, COMPLEX).unwrap(),
-        "PI = 3.141592653589793"
-    );
-    let unit = symbol(&index, COMPLEX, "I", 0);
-    assert_eq!(defined(&unit), (Home::Library(2), "I"));
-    assert_eq!(known.describe(&unit, COMPLEX).unwrap(), "I = 1i");
-    assert_eq!(marked(&index, COMPLEX, Role::Constant), ["I", "PI"]);
-    assert_eq!(
-        marked(&index, COMPLEX, Role::Number),
-        ["3", "4i", "2", "1", "2i", "2", "1"]
-    );
-
-    // A sign of the library gives its type to the `let`.
-    assert_eq!(known.describe(&local(0, "z"), COMPLEX).unwrap(), "z: C");
-    assert_eq!(known.describe(&local(0, "w"), COMPLEX).unwrap(), "w: C");
-    let abs = symbol(&index, COMPLEX, "abs", 0);
-    assert_eq!(abs, method("C", "abs"));
-    assert_eq!(defined(&abs), (Home::Library(2), "abs"));
-    assert_eq!(known.describe(&abs, COMPLEX).unwrap(), "abs -> R");
-    let part = symbol(&index, COMPLEX, "r)", 0);
-    assert_eq!(part, field("C", "r"));
-    assert_eq!(defined(&part), (Home::Library(2), "r"));
-    let sin = symbol(&index, COMPLEX, "sin", 0);
-    assert_eq!(defined(&sin), (Home::Library(1), "sin"));
-    assert_eq!(known.describe(&sin, COMPLEX).unwrap(), "sin R -> R");
-
-    let behind = known.offers(byte(COMPLEX, "z.", 0) + 2, COMPLEX);
-    assert_eq!(
-        labels(&behind),
-        [
-            "r", "i", "conj", "abs", "arg", "exp", "log", "whole", "formula"
-        ]
-    );
-    let anywhere = known.offers(byte(COMPLEX, "print", 0), COMPLEX);
-    assert_eq!(
-        labels(&anywhere),
-        [
-            "print", "if", "else", "while", "for", "break", "continue", "true", "false", "and",
-            "or", "not", "R", "Bool", "PI", "sin", "cos", "exp", "log", "atan2", "sqrt", "floor",
-            "C", "I", "main", "z", "w"
-        ]
-    );
-}
-
 /// Inside the method `exp` of `C` the call `exp(r)` is the function of the
 /// C library: the method takes no value. No method of the library has its
 /// result written, each is read from its body.
@@ -907,8 +798,11 @@ fn the_standard_library_reads_its_own_names() {
         .functions
         .iter()
         .filter(|item| item.name.len() == 1)
-        .map(|item| item.result.as_ref().map(Ty::name))
+        .map(|item| item.result.as_ref().map(Ty::written))
         .collect::<Vec<_>>();
     assert_eq!(signs.len(), 16);
-    assert!(signs.iter().all(|result| *result == Some("C")), "{signs:?}");
+    assert!(
+        signs.iter().all(|result| result.as_deref() == Some("C")),
+        "{signs:?}"
+    );
 }

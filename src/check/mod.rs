@@ -6,13 +6,14 @@ mod body;
 mod call;
 mod cases;
 mod expr;
+mod lists;
 mod logic;
 mod names;
 mod start;
 mod structs;
 mod template;
 
-use std::collections::HashMap;
+use std::{cell::RefCell, collections::HashMap};
 
 pub use self::names::{Used, World};
 use self::{
@@ -106,6 +107,12 @@ struct Tables<'a> {
     /// ones in front of it, so none is defined through itself.
     constants: Vec<Constant<'a>>,
     constant_names: Names<'a, usize>,
+    /// The element type of each array type, by the place `Type::Array`
+    /// names. A body makes new ones while the tables are shared, so they
+    /// are in a cell.
+    arrays: RefCell<Vec<Type>>,
+    /// The key type and the value type of each dictionary type.
+    dicts: RefCell<Vec<(Type, Type)>>,
 }
 
 /// Checks the code of a build. `program` holds every text of it: the
@@ -149,6 +156,8 @@ pub fn check<'a>(program: &'a ast::Program, world: &'a World<'a>) -> Result<Prog
         structs: tables.structs,
         functions,
         main,
+        arrays: tables.arrays.into_inner(),
+        dicts: tables.dicts.into_inner(),
     })
 }
 
@@ -235,6 +244,8 @@ impl<'a> Tables<'a> {
             function_copies: HashMap::new(),
             constants: Vec::new(),
             constant_names: Names::default(),
+            arrays: RefCell::new(Vec::new()),
+            dicts: RefCell::new(Vec::new()),
         }
     }
 
@@ -492,7 +503,11 @@ impl<'a> Tables<'a> {
                             .get(&(*owner, name))
                             .map(|at| self.sources[*at]),
                     ),
-                    Pattern::Real | Pattern::Bool | Pattern::Any => return Ok(()),
+                    Pattern::Real
+                    | Pattern::Bool
+                    | Pattern::Any
+                    | Pattern::Array(_)
+                    | Pattern::Dict(..) => return Ok(()),
                 };
                 let template = self.method_templates.get(&(key, name));
                 let first = template.map(|at| self.templates[*at].source).or(plain);
@@ -679,7 +694,7 @@ impl<'a> Tables<'a> {
                 continue;
             };
             let read = signature.params.is_empty()
-                && matches!(signature.result, Type::Real | Type::Bool | Type::Struct(_));
+                && !matches!(signature.result, Type::Unit | Type::Unknown);
             let item = &self.structs[owner];
             if read && item.fields.iter().any(|field| field.name == signature.name) {
                 return Err(Error::at(
@@ -695,13 +710,18 @@ impl<'a> Tables<'a> {
     }
 
     /// A type as the source names it.
-    fn type_name(&self, ty: Type) -> &str {
+    fn type_name(&self, ty: Type) -> String {
         match ty {
-            Type::Real => REAL,
-            Type::Bool => BOOL,
-            Type::Struct(index) => &self.labels[index],
-            Type::Unit => "no value",
-            Type::Unknown => "a value",
+            Type::Real => REAL.to_string(),
+            Type::Bool => BOOL.to_string(),
+            Type::Struct(index) => self.labels[index].clone(),
+            Type::Array(at) => format!("[{}]", self.type_name(self.element(at))),
+            Type::Dict(at) => {
+                let (key, value) = self.entry(at);
+                format!("[{}: {}]", self.type_name(key), self.type_name(value))
+            }
+            Type::Unit => "no value".to_string(),
+            Type::Unknown => "a value".to_string(),
         }
     }
 }

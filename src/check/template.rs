@@ -5,7 +5,7 @@
 
 use super::{Signature, Tables, names::Seen};
 use crate::{
-    ast::{self, ANY, BOOL, BinaryOp, REAL, TypeName},
+    ast::{self, ANY, BOOL, BinaryOp, List, OPTION, REAL, TypeName},
     error::{Error, Pos, Unit},
     typed::{Case, Field, Struct, Type},
 };
@@ -27,6 +27,10 @@ pub(super) enum Pattern {
     /// A template struct, by its place in the list of them, with the type
     /// of its `T`: `Pair<R>`, or `Pair<T>`, which a bare `Pair` means too.
     Of(usize, Box<Pattern>),
+    /// An array of the type, like `[T]`.
+    Array(Box<Pattern>),
+    /// A dictionary from the first type to the second one.
+    Dict(Box<Pattern>, Box<Pattern>),
 }
 
 impl Pattern {
@@ -34,7 +38,8 @@ impl Pattern {
     pub(super) fn any(&self) -> bool {
         match self {
             Self::Any => true,
-            Self::Of(_, inner) => inner.any(),
+            Self::Of(_, inner) | Self::Array(inner) => inner.any(),
+            Self::Dict(key, value) => key.any() || value.any(),
             Self::Real | Self::Bool | Self::Struct(_) => false,
         }
     }
@@ -157,6 +162,14 @@ impl<'a> Tables<'a> {
             )),
             None => Ok(pattern),
         };
+        match &ty.list {
+            Some(List::Array(of)) => return Ok(Pattern::Array(Box::new(self.pattern(of)?))),
+            Some(List::Dict(key, value)) => {
+                let key = Box::new(self.pattern(key)?);
+                return Ok(Pattern::Dict(key, Box::new(self.pattern(value)?)));
+            }
+            None => {}
+        }
         if ty.library.is_none() && ty.name == REAL {
             return plain(Pattern::Real);
         }
@@ -233,6 +246,17 @@ impl<'a> Tables<'a> {
                 let inner = self.make(inner, of, pos)?;
                 Type::Struct(self.struct_copy(*template, inner, pos)?)
             }
+            Pattern::Array(inner) => {
+                let inner = self.make(inner, of, pos)?;
+                self.array_of(inner)
+            }
+            Pattern::Dict(key, value) => {
+                let key = self.make(key, of, pos)?;
+                let value = self.make(value, of, pos)?;
+                let made = self.dict_of(key, value);
+                self.keys_fit(made, pos)?;
+                made
+            }
         })
     }
 
@@ -280,6 +304,8 @@ impl<'a> Tables<'a> {
         // With no `T` known the copy stands for every one of them.
         let label = if of == Type::Unknown {
             source.name.clone()
+        } else if self.is_option(template) {
+            format!("{}?", self.type_name(of))
         } else {
             format!("{}<{}>", source.name, self.type_name(of))
         };
@@ -304,8 +330,20 @@ impl<'a> Tables<'a> {
                 Some((_, of)) => 1 + self.depth(of),
                 None => 0,
             },
+            Type::Array(at) => self.depth(self.element(at)),
+            Type::Dict(at) => {
+                let (key, value) = self.entry(at);
+                self.depth(key).max(self.depth(value))
+            }
             Type::Real | Type::Bool | Type::Unit | Type::Unknown => 0,
         }
+    }
+
+    /// The template struct is the `Option` of the standard library, which
+    /// a type like `R?` names.
+    pub(super) fn is_option(&self, template: usize) -> bool {
+        let source = self.struct_templates[template].source;
+        source.name == OPTION && source.pos.origin.unit() == Unit::Std
     }
 
     /// The whole type is known. It is not while the checker has not found
@@ -317,6 +355,11 @@ impl<'a> Tables<'a> {
                 Some((_, of)) => self.settled(of),
                 None => true,
             },
+            Type::Array(at) => self.settled(self.element(at)),
+            Type::Dict(at) => {
+                let (key, value) = self.entry(at);
+                self.settled(key) && self.settled(value)
+            }
             Type::Real | Type::Bool | Type::Unit => true,
         }
     }
@@ -354,6 +397,17 @@ impl<'a> Tables<'a> {
                     _ => false,
                 }
             }
+            Pattern::Array(inner) => match ty {
+                Type::Array(at) => self.fits(inner, self.element(at), of),
+                _ => false,
+            },
+            Pattern::Dict(key, value) => match ty {
+                Type::Dict(at) => {
+                    let (key_type, value_type) = self.entry(at);
+                    self.fits(key, key_type, of) && self.fits(value, value_type, of)
+                }
+                _ => false,
+            },
         }
     }
 
@@ -370,14 +424,19 @@ impl<'a> Tables<'a> {
         match pattern {
             Pattern::Real => REAL.to_string(),
             Pattern::Bool => BOOL.to_string(),
-            Pattern::Any => of.map_or(ANY, |of| self.type_name(of)).to_string(),
+            Pattern::Any => of.map_or_else(|| ANY.to_string(), |of| self.type_name(of)),
             Pattern::Struct(index) => self.labels[*index].clone(),
             Pattern::Of(template, inner) => {
                 let name = &self.struct_templates[*template].source.name;
                 match (&**inner, of) {
                     (Pattern::Any, None) => name.clone(),
+                    _ if self.is_option(*template) => format!("{}?", self.shown(inner, of)),
                     _ => format!("{name}<{}>", self.shown(inner, of)),
                 }
+            }
+            Pattern::Array(inner) => format!("[{}]", self.shown(inner, of)),
+            Pattern::Dict(key, value) => {
+                format!("[{}: {}]", self.shown(key, of), self.shown(value, of))
             }
         }
     }
@@ -482,8 +541,19 @@ impl<'a> Tables<'a> {
     /// The struct of a library has the library in front of it, like
     /// `geo.Point`, so 2 libraries can have a struct of the same name.
     pub(super) fn symbol_name(&self, ty: Type) -> String {
-        let Type::Struct(index) = ty else {
-            return self.type_name(ty).to_string();
+        let index = match ty {
+            Type::Struct(index) => index,
+            // A symbol holds no `[`, so `[R]` is `Array..R` there.
+            Type::Array(at) => return format!("Array..{}", self.symbol_name(self.element(at))),
+            Type::Dict(at) => {
+                let (key, value) = self.entry(at);
+                return format!(
+                    "Dict..{}..{}",
+                    self.symbol_name(key),
+                    self.symbol_name(value)
+                );
+            }
+            Type::Real | Type::Bool | Type::Unit | Type::Unknown => return self.type_name(ty),
         };
         let name = &self.structs[index].name;
         let bare = match self.copied[index] {

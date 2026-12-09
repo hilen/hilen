@@ -266,7 +266,7 @@ fn an_editor_gets_problems_names_and_colors() {
         [
             "print", "if", "else", "while", "for", "break", "continue", "true", "false", "and",
             "or", "not", "R", "Bool", "PI", "sin", "cos", "exp", "log", "atan2", "sqrt", "floor",
-            "C", "I", "area", "main"
+            "C", "I", "Option", "area", "main"
         ]
     );
 
