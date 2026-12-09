@@ -61,7 +61,7 @@ const RUN_COMMAND: &str = "math.run";
 const CONSTANT: &str = "const";
 const CONTROL_FLOW: &str = "controlFlow";
 /// The roles in the order the legend numbers them.
-const ROLES: [Role; 9] = [
+const ROLES: [Role; 10] = [
     Role::Keyword,
     Role::Number,
     Role::Type,
@@ -71,6 +71,7 @@ const ROLES: [Role; 9] = [
     Role::Variable,
     Role::Field,
     Role::Constant,
+    Role::TypeParameter,
 ];
 
 pub fn serve() -> Result<(), Error> {
@@ -175,6 +176,7 @@ fn token_type(role: Role) -> SemanticTokenType {
         Role::Variable => SemanticTokenType::VARIABLE,
         Role::Field => SemanticTokenType::PROPERTY,
         Role::Constant => SemanticTokenType::new(CONSTANT),
+        Role::TypeParameter => SemanticTokenType::TYPE_PARAMETER,
     }
 }
 
@@ -513,7 +515,7 @@ impl Server {
                 let inside = asked.start <= position && position <= asked.end;
                 inside.then(|| InlayHint {
                     position,
-                    label: InlayHintLabel::String(format!("-> {}", ty.name())),
+                    label: InlayHintLabel::String(format!("-> {}", ty.written())),
                     kind: Some(InlayHintKind::TYPE),
                     text_edits: None,
                     tooltip: None,

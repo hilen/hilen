@@ -1,11 +1,14 @@
 //! The calls of a body: a function, a method, and a sign that a method
 //! gives its meaning to. A call that takes no value and gives one is
 //! written with no `()`, like `end.length`. Any other call has them.
+//!
+//! A call of a template is a call of its copy for the types of the call.
 
 use super::{
     Operator, PRINT,
     body::Scope,
     expr::{real, unknown},
+    template::{Callee, Want},
 };
 use crate::{
     ast::{self, BinaryOp},
@@ -42,16 +45,16 @@ impl<'a> Scope<'a> {
         // when only its count of values fits, so `exp(r)` inside a method
         // `exp` is the function.
         if let Some(Type::Struct(owner)) = self.signature.owner
-            && let Some(&function) = self.tables.methods.get(&(owner, name))
+            && let Some(method) = self.tables.method(owner, name)
         {
-            let fits = self.tables.signatures[function].params.len() == args.len();
-            if fits || !self.tables.functions.contains_key(name) {
+            let fits = self.tables.takes(method) == args.len();
+            if fits || self.tables.function(name).is_none() {
                 let receiver = self.local(0);
-                return self.invoke(function, Some(receiver), args, pos);
+                return self.invoke(method, Some(receiver), args, pos);
             }
         }
-        match self.tables.functions.get(name) {
-            Some(&function) => self.invoke(function, None, args, pos),
+        match self.tables.function(name) {
+            Some(function) => self.invoke(function, None, args, pos),
             None => Err(Error::at(pos, format!("unknown function `{name}`"))),
         }
     }
@@ -60,16 +63,25 @@ impl<'a> Scope<'a> {
     /// method behind a dot. `receiver` is the value a method is called on.
     pub(super) fn read(
         &mut self,
-        function: usize,
+        callee: Callee,
         receiver: Option<Expr>,
         pos: Pos,
     ) -> Result<Expr, Error> {
-        let signature = &self.tables.signatures[function];
-        let name = signature.name;
-        if !signature.params.is_empty() {
-            return Err(wrong_count(name, signature.params.len(), 0, pos));
+        let name = self.tables.name_of(callee);
+        let needed = self.tables.takes(callee);
+        if needed != 0 {
+            return Err(wrong_count(name, needed, 0, pos));
         }
-        if signature.result == Type::Unit {
+        let function = match callee {
+            Callee::Function(function) => function,
+            Callee::Template(template) => {
+                match self.copy_of(template, receiver.as_ref(), &[], &[], pos)? {
+                    Some(function) => function,
+                    None => return Ok(unknown()),
+                }
+            }
+        };
+        if self.tables.signatures[function].result == Type::Unit {
             return Err(Error::at(
                 pos,
                 format!("`{name}` gives no value, so it is called with `()`"),
@@ -104,16 +116,13 @@ impl<'a> Scope<'a> {
                 return Ok(unknown());
             }
         };
-        let Some(&function) = self.tables.methods.get(&(owner, name)) else {
+        let Some(method) = self.tables.method(owner, name) else {
             return Err(Error::at(
                 pos,
-                format!(
-                    "`{}` has no method `{name}`",
-                    self.tables.structs[owner].name
-                ),
+                format!("`{}` has no method `{name}`", self.type_name(value.ty)),
             ));
         };
-        self.invoke(function, Some(value), args, pos)
+        self.invoke(method, Some(value), args, pos)
     }
 
     /// A sign between 2 values. 2 numbers are computed at once, any other
@@ -134,21 +143,25 @@ impl<'a> Scope<'a> {
                 right: Box::new(right),
             }));
         }
+        let tables = self.tables;
         // The method of a sign is found by both types.
-        if left.ty == Type::Unknown || right.ty == Type::Unknown {
+        if !tables.settled(left.ty) || !tables.settled(right.ty) {
             return Ok(unknown());
         }
         let key = (left.ty, Operator::Binary(op, right.ty));
-        match self.tables.operators.get(&key) {
-            Some(&function) => self.invoke_values(function, Some(left), vec![right], pos),
-            None => Err(Error::at(
+        if let Some(&function) = tables.operators.get(&key) {
+            return self.invoke_values(function, Some(left), vec![right], pos);
+        }
+        let types = format!("{} and {}", self.a(left.ty), self.a(right.ty));
+        match tables.signs(op, left.ty, Some(right.ty)).as_slice() {
+            [] => Err(Error::at(
                 pos,
-                format!(
-                    "`{}` is not defined for {} and {}",
-                    op.sign(),
-                    self.a(left.ty),
-                    self.a(right.ty)
-                ),
+                format!("`{}` is not defined for {types}", op.sign()),
+            )),
+            [template] => self.sign_copy(*template, left, vec![right], pos),
+            _ => Err(Error::at(
+                pos,
+                format!("`{}` is defined twice for {types}", op.sign()),
             )),
         }
     }
@@ -156,17 +169,21 @@ impl<'a> Scope<'a> {
     /// A minus in front of a value.
     pub(super) fn negate(&mut self, inner: &'a ast::Expr, pos: Pos) -> Result<Expr, Error> {
         let value = self.operand(inner)?;
-        match value.ty {
-            Type::Real => return Ok(real(ExprKind::Negate(Box::new(value)))),
-            Type::Unknown => return Ok(unknown()),
-            Type::Struct(_) | Type::Unit => {}
+        if value.ty == Type::Real {
+            return Ok(real(ExprKind::Negate(Box::new(value))));
         }
-        match self.tables.operators.get(&(value.ty, Operator::Negate)) {
-            Some(&function) => self.invoke_values(function, Some(value), Vec::new(), pos),
-            None => Err(Error::at(
-                pos,
-                format!("`-` is not defined for {}", self.a(value.ty)),
-            )),
+        let tables = self.tables;
+        if !tables.settled(value.ty) {
+            return Ok(unknown());
+        }
+        if let Some(&function) = tables.operators.get(&(value.ty, Operator::Negate)) {
+            return self.invoke_values(function, Some(value), Vec::new(), pos);
+        }
+        let ty = self.a(value.ty);
+        match tables.signs(BinaryOp::Subtract, value.ty, None).as_slice() {
+            [] => Err(Error::at(pos, format!("`-` is not defined for {ty}"))),
+            [template] => self.sign_copy(*template, value, Vec::new(), pos),
+            _ => Err(Error::at(pos, format!("`-` is defined twice for {ty}"))),
         }
     }
 
@@ -182,38 +199,109 @@ impl<'a> Scope<'a> {
         }
     }
 
-    /// A call with `()` of a function this program defines. `receiver` is
-    /// the value a method is called on.
+    /// A call with `()`. `receiver` is the value a method is called on.
     pub(super) fn invoke(
         &mut self,
-        function: usize,
+        callee: Callee,
         receiver: Option<Expr>,
         args: &'a [ast::Expr],
         pos: Pos,
     ) -> Result<Expr, Error> {
-        let signature = &self.tables.signatures[function];
-        if args.len() != signature.params.len() {
-            return Err(wrong_count(
-                signature.name,
-                signature.params.len(),
-                args.len(),
-                pos,
-            ));
-        }
-        if args.is_empty() && matches!(signature.result, Type::Real | Type::Struct(_)) {
-            return Err(Error::at(
-                pos,
-                format!(
-                    "`{}` gives a value, so it is called with no `()`",
-                    signature.name
-                ),
-            ));
+        let tables = self.tables;
+        let name = tables.name_of(callee);
+        let needed = tables.takes(callee);
+        if args.len() != needed {
+            return Err(wrong_count(name, needed, args.len(), pos));
         }
         let mut values = Vec::with_capacity(args.len());
-        for (arg, wanted) in args.iter().zip(&signature.params) {
-            values.push(self.typed(arg, *wanted)?);
+        let function = match callee {
+            Callee::Function(function) => {
+                for (arg, wanted) in args.iter().zip(&tables.signatures[function].params) {
+                    values.push(self.typed(arg, *wanted)?);
+                }
+                function
+            }
+            Callee::Template(template) => {
+                for arg in args {
+                    values.push(self.value(arg)?);
+                }
+                let places: Vec<Pos> = args.iter().map(|arg| arg.pos).collect();
+                match self.copy_of(template, receiver.as_ref(), &values, &places, pos)? {
+                    Some(function) => function,
+                    None => return Ok(unknown()),
+                }
+            }
+        };
+        let gives = tables.signatures[function].result;
+        if args.is_empty() && matches!(gives, Type::Real | Type::Struct(_)) {
+            return Err(Error::at(
+                pos,
+                format!("`{name}` gives a value, so it is called with no `()`"),
+            ));
         }
         self.invoke_values(function, receiver, values, pos)
+    }
+
+    /// A sign that a template gives its meaning to: a call of its copy for
+    /// the types around the sign. `receiver` is the value left of the sign
+    /// and `values` the one right of it, if there is one.
+    fn sign_copy(
+        &mut self,
+        template: usize,
+        receiver: Expr,
+        values: Vec<Expr>,
+        pos: Pos,
+    ) -> Result<Expr, Error> {
+        let places = vec![pos; values.len()];
+        match self.copy_of(template, Some(&receiver), &values, &places, pos)? {
+            Some(function) => self.invoke_values(function, Some(receiver), values, pos),
+            None => Ok(unknown()),
+        }
+    }
+
+    /// The copy of a template that a call means. `values` are the values
+    /// of the call, and `places` where each of them stands. None while the
+    /// copy is not made yet, which asks for it, and while no type that
+    /// says what `T` is is known.
+    fn copy_of(
+        &mut self,
+        template: usize,
+        receiver: Option<&Expr>,
+        values: &[Expr],
+        places: &[Pos],
+        pos: Pos,
+    ) -> Result<Option<usize>, Error> {
+        let tables = self.tables;
+        let found = &tables.templates[template];
+        let mut of = None;
+        // The method was found by the type of this value, so the value
+        // fits. This only takes the `T` from it.
+        if let (Some(owner), Some(receiver)) = (&found.owner, receiver)
+            && !tables.fits(owner, receiver.ty, &mut of)
+        {
+            return Ok(None);
+        }
+        for ((pattern, value), place) in found.params.iter().zip(values).zip(places) {
+            if !tables.fits(pattern, value.ty, &mut of) {
+                let problem = self.misfit(pattern, of, value.ty, "this call");
+                return Err(Error::at(*place, problem));
+            }
+        }
+        let Some(of) = of else {
+            return Ok(None);
+        };
+        let made = tables.function_copies.get(&(template, of)).copied();
+        if made.is_none() {
+            // A copy that the body of a copy asks for is told at the use
+            // that started it all.
+            let asked = self.signature.copy.map_or(pos, |copy| copy.asked);
+            self.wants.push(Want::Function {
+                template,
+                of,
+                asked,
+            });
+        }
+        Ok(made)
     }
 
     /// A call whose values have their types already.

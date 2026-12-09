@@ -1,3 +1,4 @@
+mod templates;
 mod updates;
 
 use super::{

@@ -7,6 +7,7 @@ mod language;
 mod library;
 mod names;
 mod structs;
+mod templates;
 
 use std::{
     fs::write,

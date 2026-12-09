@@ -52,7 +52,7 @@ pub fn format(source: &str) -> Result<String, Refused> {
         notes: &notes,
     };
     let text = layout.text(&lines(source, &tokens, &comments));
-    if reads_the_same(source, &tokens, &comments, &text) {
+    if reads_the_same(source, &tokens, &notes.type_brackets, &comments, &text) {
         Ok(text)
     } else {
         Err(Refused::Changed)
@@ -171,8 +171,11 @@ impl Layout<'_> {
                 }
             }
             opened = opens(&last.kind);
+            // The `>` of a type ends it, where the one of `a > b` has a
+            // value behind it.
+            let ends_type = last.kind == TokenKind::Greater && self.bracket(line.tokens.end - 1);
             // A line that opens a bracket is indented by it already.
-            goes_on = depth <= before && continues(&last.kind);
+            goes_on = depth <= before && continues(&last.kind) && !ends_type;
         }
         text
     }
@@ -183,7 +186,13 @@ impl Layout<'_> {
             if at > line.tokens.start && self.gap(at - 1, at) {
                 text.push(' ');
             }
-            text.push_str(&self.source[self.tokens[at].range.clone()]);
+            let token = &self.tokens[at];
+            // A `>=` that ends a type is its `>` and a `=`.
+            if token.kind == TokenKind::GreaterEqual && self.bracket(at) {
+                text.push_str("> =");
+            } else {
+                text.push_str(&self.source[token.range.clone()]);
+            }
         }
     }
 
@@ -206,6 +215,11 @@ impl Layout<'_> {
     /// list, which are neighbors on a line.
     fn gap(&self, left: usize, right: usize) -> bool {
         if self.power(left) || self.power(right) || self.noted(&self.notes.negations, left) {
+            return false;
+        }
+        // The `< >` of a type stands right at the 2 names it is between.
+        let opens_type = self.tokens[left].kind == TokenKind::Less && self.bracket(left);
+        if opens_type || self.bracket(right) {
             return false;
         }
         match (&self.tokens[left].kind, &self.tokens[right].kind) {
@@ -237,6 +251,12 @@ impl Layout<'_> {
             && (at == 0 || self.tokens[at - 1].kind != TokenKind::RightBrace)
     }
 
+    /// The token is a `<` or a `>` around the type of a template struct,
+    /// like the 2 of `Pair<R>`.
+    fn bracket(&self, at: usize) -> bool {
+        self.noted(&self.notes.type_brackets, at)
+    }
+
     /// The parser noted the token at `at`. It notes them in their order.
     fn noted(&self, places: &[usize], at: usize) -> bool {
         places.binary_search(&at).is_ok()
@@ -245,17 +265,45 @@ impl Layout<'_> {
 
 /// The formatted text has the tokens and the comments of the source, with
 /// a line break between the same tokens. So it parses to the same program.
-fn reads_the_same(source: &str, tokens: &[Token], comments: &[Range<usize>], text: &str) -> bool {
+fn reads_the_same(
+    source: &str,
+    tokens: &[Token],
+    brackets: &[usize],
+    comments: &[Range<usize>],
+    text: &str,
+) -> bool {
     let after = scan(text, Origin::Program);
+    // Each token with its line. A `>=` that ends a type stands in the
+    // formatted text as its `>` and a `=`.
+    let split = |at: usize, token: &Token| {
+        let glued = token.kind == TokenKind::GreaterEqual && brackets.binary_search(&at).is_ok();
+        let kinds = if glued {
+            vec![TokenKind::Greater, TokenKind::Equals]
+        } else {
+            vec![token.kind.clone()]
+        };
+        let line = token.pos.line;
+        kinds.into_iter().map(move |kind| (kind, line))
+    };
+    let before: Vec<(TokenKind, usize)> = tokens
+        .iter()
+        .enumerate()
+        .flat_map(|(at, token)| split(at, token))
+        .collect();
+    let after_tokens: Vec<(TokenKind, usize)> = after
+        .tokens
+        .iter()
+        .map(|token| (token.kind.clone(), token.pos.line))
+        .collect();
     // The parser reads the end of the file as a line break of its own.
-    let new_line = |tokens: &[Token], at: usize| {
-        at > 0 && tokens[at].kind != TokenKind::End && tokens[at - 1].pos.line < tokens[at].pos.line
+    let new_line = |tokens: &[(TokenKind, usize)], at: usize| {
+        at > 0 && tokens[at].0 != TokenKind::End && tokens[at - 1].1 < tokens[at].1
     };
     after.error.is_none()
-        && tokens.len() == after.tokens.len()
-        && (0..tokens.len()).all(|at| {
-            tokens[at].kind == after.tokens[at].kind
-                && new_line(tokens, at) == new_line(&after.tokens, at)
+        && before.len() == after_tokens.len()
+        && (0..before.len()).all(|at| {
+            before[at].0 == after_tokens[at].0
+                && new_line(&before, at) == new_line(&after_tokens, at)
         })
         && comments.len() == after.comments.len()
         && comments
@@ -312,6 +360,29 @@ mod tests {
         assert_eq!(
             formatted("main{print(C{r:1 i:0}^a)}\n"),
             "main { print(C { r: 1 i: 0 } ^ a) }\n"
+        );
+    }
+
+    #[test]
+    fn the_angle_brackets_of_a_type_stand_at_its_names() {
+        assert_eq!(
+            formatted("Line{from:Pair< Pair <R> > to:Pair}\n"),
+            "Line { from: Pair<Pair<R>> to: Pair }\n"
+        );
+        assert_eq!(
+            formatted("scale( p:Pair < T > ,k:R )->Pair<T>{p}\n"),
+            "scale(p: Pair<T>, k: R) -> Pair<T> { p }\n"
+        );
+        // A `>=` behind a type is its `>` and a `=`.
+        assert_eq!(
+            formatted("total Pair<R>=a.first\nmain{x:Pair<Pair<R>>=p\n}\n"),
+            "total Pair<R> = a.first\nmain { x: Pair<Pair<R>> = p\n}\n"
+        );
+        // The `>` of a type ends its line, the one of a condition has a
+        // value behind it.
+        assert_eq!(
+            formatted("Line {\nfrom: Pair<R>\nto: Pair<R>\n}\nmain {\nif a >\nb { print(a) }\n}\n"),
+            "Line {\n    from: Pair<R>\n    to: Pair<R>\n}\nmain {\n    if a >\n        b { print(a) }\n}\n"
         );
     }
 

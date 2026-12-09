@@ -287,17 +287,51 @@ main {
 }
 
 #[test]
-fn the_circle_example_runs() {
+fn the_circle_program_runs() {
     assert_eq!(
-        run(include_str!("../../examples/circle.math")),
+        run(r"TAU = 2 * PI
+
+area R = PI * a^2
+
+around R = TAU * a
+
+main {
+    print(area(1))
+    print(around(1))
+    print(area(2) / around(2))
+}
+"),
         "3.141592653589793\n6.283185307179586\n1\n"
     );
 }
 
 #[test]
-fn the_factorial_example_runs() {
+fn the_factorial_program_runs() {
     assert_eq!(
-        run(include_str!("../../examples/factorial.math")),
+        run(
+            r"factorial R = if a <= 1 { 1 } else { a * factorial(a - 1) }
+
+sign R {
+    if a < 0 {
+        -1
+    } else if a == 0 {
+        0
+    } else {
+        1
+    }
+}
+
+main {
+    print(factorial(5))
+    print(sign(-3))
+    count = 0
+    if sign(7) == 1 {
+        count++
+    }
+    print(count)
+}
+"
+        ),
         "120\n-1\n1\n"
     );
 }

@@ -1,8 +1,11 @@
 //! The type of every value of a body.
 
-use super::body::{Kind, Scope};
+use super::{
+    body::{Kind, Scope},
+    template::{Named, Pattern, Want},
+};
 use crate::{
-    ast::{self, COMPLEX, Condition, ExprKind as Source, FieldInit},
+    ast::{self, ANY, COMPLEX, Condition, ExprKind as Source, FieldInit},
     error::{Error, Pos},
     typed::{self, Expr, ExprKind, Place, Type, part, size},
 };
@@ -59,7 +62,7 @@ impl<'a> Scope<'a> {
     /// passes, the pass that knows it checks it.
     pub(super) fn typed(&mut self, source: &'a ast::Expr, wanted: Type) -> Result<Expr, Error> {
         let found = self.expr(source)?;
-        if found.ty == wanted || found.ty == Type::Unknown || wanted == Type::Unknown {
+        if self.tables.same(found.ty, wanted) {
             return Ok(found);
         }
         let wanted = self.a(wanted);
@@ -107,9 +110,9 @@ impl<'a> Scope<'a> {
             }
             // A function of the same name takes the name when only the
             // function takes no value.
-            if let Some(&method) = tables.methods.get(&(owner, name)) {
-                let fits = tables.signatures[method].params.is_empty();
-                if fits || !tables.functions.contains_key(name) {
+            if let Some(method) = tables.method(owner, name) {
+                let fits = tables.takes(method) == 0;
+                if fits || tables.function(name).is_none() {
                     let receiver = self.local(0);
                     return self.read(method, Some(receiver), pos);
                 }
@@ -120,8 +123,8 @@ impl<'a> Scope<'a> {
         {
             return self.constant_value(index);
         }
-        match tables.functions.get(name) {
-            Some(&function) => self.read(function, None, pos),
+        match tables.function(name) {
+            Some(function) => self.read(function, None, pos),
             None => Err(Error::at(pos, format!("unknown name `{name}`"))),
         }
     }
@@ -132,6 +135,7 @@ impl<'a> Scope<'a> {
         let mut scope = Scope::new(self.tables, &constant.signature, Some(index));
         let value = scope.value(&constant.source.value)?;
         self.waits.append(&mut scope.waits);
+        self.wants.append(&mut scope.wants);
         Ok(value)
     }
 
@@ -139,7 +143,11 @@ impl<'a> Scope<'a> {
     /// with no real part.
     fn imaginary(&self, number: f64, pos: Pos) -> Result<Expr, Error> {
         let structs = &self.tables.structs;
-        let found = self.tables.struct_names.get(COMPLEX).and_then(|&owner| {
+        let complex = match self.tables.struct_names.get(COMPLEX) {
+            Some(Named::Struct(owner)) => Some(*owner),
+            Some(Named::Template(_)) | None => None,
+        };
+        let found = complex.and_then(|owner| {
             let fields = &structs[owner].fields;
             let at = |name: &str| {
                 fields
@@ -189,7 +197,7 @@ impl<'a> Scope<'a> {
             Some(block) => {
                 let second = self.block(block)?;
                 let other = second.ty();
-                if other != given && given != Type::Unknown && other != Type::Unknown {
+                if !self.tables.same(other, given) {
                     let pos = block.tail.as_ref().map_or(block.end, |tail| tail.pos);
                     return Err(Error::at(
                         pos,
@@ -252,15 +260,18 @@ impl<'a> Scope<'a> {
                 });
             }
         };
-        let item = &tables.structs[owner];
-        if let Some(index) = item.fields.iter().position(|field| field.name == name) {
+        let fields = &tables.structs[owner].fields;
+        if let Some(index) = fields.iter().position(|field| field.name == name) {
             return Ok(self.field_of(base, owner, index));
         }
-        match tables.methods.get(&(owner, name)) {
-            Some(&method) => self.read(method, Some(base), pos),
+        match tables.method(owner, name) {
+            Some(method) => self.read(method, Some(base), pos),
             None => Err(Error::at(
                 pos,
-                format!("`{}` has no field and no method `{name}`", item.name),
+                format!(
+                    "`{}` has no field and no method `{name}`",
+                    self.type_name(base.ty)
+                ),
             )),
         }
     }
@@ -279,8 +290,12 @@ impl<'a> Scope<'a> {
 
     fn literal(&mut self, name: &str, inits: &'a [FieldInit], pos: Pos) -> Result<Expr, Error> {
         let structs = &self.tables.structs;
-        let Some(&owner) = self.tables.struct_names.get(name) else {
-            return Err(Error::at(pos, format!("unknown struct `{name}`")));
+        let owner = match self.tables.struct_names.get(name) {
+            Some(Named::Struct(owner)) => *owner,
+            Some(Named::Template(template)) => {
+                return self.template_literal(*template, name, inits, pos);
+            }
+            None => return Err(Error::at(pos, format!("unknown struct `{name}`"))),
         };
         let fields = &structs[owner].fields;
         let mut given = vec![false; fields.len()];
@@ -312,6 +327,92 @@ impl<'a> Scope<'a> {
             kind: ExprKind::Literal(values),
             ty: Type::Struct(owner),
         })
+    }
+
+    /// A value of a template struct, like `Pair { first: 1 second: 2 }`.
+    /// Its values say what `T` is, and it is a value of the copy of the
+    /// struct for that type.
+    fn template_literal(
+        &mut self,
+        template: usize,
+        name: &str,
+        inits: &'a [FieldInit],
+        pos: Pos,
+    ) -> Result<Expr, Error> {
+        let tables = self.tables;
+        let found = &tables.struct_templates[template];
+        let fields = &found.source.fields;
+        let mut given = vec![false; fields.len()];
+        let mut values = Vec::with_capacity(inits.len());
+        let mut of = None;
+        for init in inits {
+            let Some(index) = fields.iter().position(|field| field.name == init.name) else {
+                return Err(Error::at(
+                    init.pos,
+                    format!("`{name}` has no field `{}`", init.name),
+                ));
+            };
+            if given[index] {
+                return Err(Error::at(
+                    init.pos,
+                    format!("field `{}` is given twice", init.name),
+                ));
+            }
+            given[index] = true;
+            let value = self.value(&init.value)?;
+            let pattern = &found.fields[index];
+            if !tables.fits(pattern, value.ty, &mut of) {
+                let problem = self.misfit(pattern, of, value.ty, &format!("this `{name}`"));
+                return Err(Error::at(init.value.pos, problem));
+            }
+            values.push((index, value));
+        }
+        if let Some(missing) = given.iter().position(|given| !given) {
+            return Err(Error::at(
+                pos,
+                format!("missing field `{}` of `{name}`", fields[missing].name),
+            ));
+        }
+        // No value says what `T` is while the type of each is not known.
+        let Some(of) = of else {
+            return Ok(unknown());
+        };
+        let Some(&owner) = tables.struct_copies.get(&(template, of)) else {
+            self.wants.push(Want::Struct { template, of, pos });
+            return Ok(unknown());
+        };
+        let values = values
+            .into_iter()
+            .map(|(index, value)| (part(&tables.structs, owner, index).start, value))
+            .collect();
+        Ok(Expr {
+            kind: ExprKind::Literal(values),
+            ty: Type::Struct(owner),
+        })
+    }
+
+    /// The error text for a value that does not fit a type with a `T` in
+    /// it. `of` is the `T` the values before gave, and `around` names
+    /// what they stand in, like `this call`.
+    pub(super) fn misfit(
+        &self,
+        pattern: &Pattern,
+        of: Option<Type>,
+        found: Type,
+        around: &str,
+    ) -> String {
+        match (pattern, of) {
+            (Pattern::Any, Some(known)) => format!(
+                "`{ANY}` is {} in {around}, but this is {}",
+                self.a(known),
+                self.a(found)
+            ),
+            _ => format!(
+                "{} is needed here, but this is {}",
+                self.tables.wanted(pattern, of),
+                self.a(found)
+            ),
+        }
     }
 
     /// Where a value lives, when it is a local or a field inside one.

@@ -4,7 +4,7 @@
 use std::{mem::replace, ops::Range};
 
 use super::{
-    index::{Function, Index, Local, LocalKind, Role, Symbol, Ty},
+    index::{Index, Local, LocalKind, Role, Symbol, Ty},
     known::Known,
     shelf::Book,
 };
@@ -86,6 +86,12 @@ impl<'a> Body<'a> {
     /// The type of the method this body belongs to.
     fn owner(&self) -> Option<Ty> {
         self.index.functions.get(self.function?)?.owner.clone()
+    }
+
+    /// The struct of the method this body belongs to.
+    fn owner_name(&self) -> Option<String> {
+        let owner = self.owner();
+        owner.as_ref().and_then(Ty::owner).map(str::to_string)
     }
 
     /// The last piece of the open block is a value of this type, or with
@@ -201,10 +207,8 @@ impl<'a> Body<'a> {
                     return false;
                 };
                 let known = self.known();
-                let field = matches!(
-                    self.owner(),
-                    Some(Ty::Struct(owner)) if known.field(&owner, name).is_some()
-                );
+                let owner = self.owner_name();
+                let field = owner.is_some_and(|owner| known.field(&owner, name).is_some());
                 self.index.local(function, name).is_none()
                     && !field
                     && known.constant(name).is_none()
@@ -220,15 +224,18 @@ impl<'a> Body<'a> {
         let range = self.range(self.at);
         self.at += 1;
         let mut ty = None;
+        // A `>=` ended the type: it holds the `=` of the value.
+        let mut equals = false;
         if self.kind(self.at) == Some(&TokenKind::Colon) {
             self.at += 1;
-            if let Some(TokenKind::Ident(written)) = self.kind(self.at) {
-                ty = Some(self.index.type_at(written, self.range(self.at)));
-                self.at += 1;
+            if let Some(written) = self.index.written_type(self.tokens, self.at, self.end) {
+                self.at = written.next;
+                equals = written.equals;
+                ty = Some(written.ty);
             }
         }
-        if self.kind(self.at) == Some(&TokenKind::Equals) {
-            self.at += 1;
+        if equals || self.kind(self.at) == Some(&TokenKind::Equals) {
+            self.at += usize::from(!equals);
             let value = self.expr();
             ty = ty.or(value);
         }
@@ -291,10 +298,7 @@ impl<'a> Body<'a> {
         self.at += 1;
         let ty = match self.unary().flatten() {
             Some(Ty::Real) => Some(Ty::Real),
-            Some(inner) => self
-                .known()
-                .operator(&inner, BinaryOp::Subtract, None)
-                .and_then(result_of),
+            Some(inner) => self.known().sign(&inner, BinaryOp::Subtract, None),
             None => None,
         };
         Some(ty)
@@ -315,10 +319,7 @@ impl<'a> Body<'a> {
     fn result(&self, op: BinaryOp, left: Option<Ty>, right: Option<Ty>) -> Option<Ty> {
         match (left?, right?) {
             (Ty::Real, Ty::Real) => Some(Ty::Real),
-            (left, right) => self
-                .known()
-                .operator(&left, op, Some(&right))
-                .and_then(result_of),
+            (left, right) => self.known().sign(&left, op, Some(&right)),
         }
     }
 
@@ -395,49 +396,79 @@ impl<'a> Body<'a> {
     fn call(&mut self, name: &str) -> Option<Ty> {
         let range = self.range(self.at);
         let count = self.count_args(self.at + 2);
+        let receiver = self.owner();
         let known = self.known();
-        let function = known.free(name).map(|(_, function)| function);
-        let method = match self.owner() {
-            Some(Ty::Struct(owner)) => known
-                .method(&owner, name)
-                .filter(|(_, method)| method.params().count() == count || function.is_none())
-                .map(|(_, method)| (owner, method)),
-            Some(Ty::Real) | None => None,
-        };
-        let (symbol, result) = match method {
-            Some((owner, method)) => {
-                let name = name.to_string();
-                (Symbol::Method { owner, name }, result_of(method))
-            }
-            None => (
-                Symbol::Function(name.to_string()),
-                function.and_then(result_of),
-            ),
+        let function = known.free(name).is_some();
+        // The struct whose method the call means.
+        let owner = self.owner_name().filter(|owner| {
+            let method = known.method(owner, name);
+            method.is_some_and(|(_, method)| method.params().count() == count || !function)
+        });
+        let symbol = match &owner {
+            Some(owner) => Symbol::Method {
+                owner: owner.clone(),
+                name: name.to_string(),
+            },
+            None => Symbol::Function(name.to_string()),
         };
         self.index.name(&range, symbol, Role::Function);
         self.at += 2;
-        self.args();
-        result
+        let args = self.args();
+        // The types of the values say what a template gives.
+        let known = self.known();
+        match owner {
+            Some(owner) => {
+                let (_, method) = known.method(&owner, name)?;
+                known.gives(method, receiver.as_ref(), &args)
+            }
+            None => {
+                let (_, function) = known.free(name)?;
+                known.gives(function, None, &args)
+            }
+        }
     }
 
-    /// The values of a call, after its `(`.
-    fn args(&mut self) {
+    /// The values of a call, after its `(`. Gives the type of each value,
+    /// as far as the tokens tell it.
+    fn args(&mut self) -> Vec<Option<Ty>> {
         let outer = replace(&mut self.condition, false);
         let blocks = self.tails.len();
+        let mut types = Vec::new();
+        // The next piece is the first one of a value.
+        let mut starts = true;
         loop {
+            // A `,` or a piece inside the block of an `if` belongs to a
+            // value that started before.
+            let among = self.tails.len() == blocks;
             match self.kind(self.at) {
                 Some(TokenKind::RightParen) => {
                     self.at += 1;
                     break;
                 }
                 // The `}` of an `if` that stands among the values.
-                Some(TokenKind::RightBrace) if self.tails.len() > blocks => self.step(),
+                Some(TokenKind::RightBrace) if !among => self.step(),
                 // A call with no `)` yet ends with its line of code.
                 None | Some(TokenKind::Semicolon | TokenKind::RightBrace) => break,
+                Some(TokenKind::Comma) if among => {
+                    self.at += 1;
+                    starts = true;
+                }
+                Some(_) if among && starts => {
+                    starts = false;
+                    let before = self.at;
+                    let ty = self.expr();
+                    types.push(ty);
+                    // A value that starts with a word like `if` has no
+                    // type the tokens tell.
+                    if self.at == before {
+                        self.step();
+                    }
+                }
                 Some(_) => self.step(),
             }
         }
         self.condition = outer;
+        types
     }
 
     /// A struct value, like `Point { x: 3 y: 4 }`.
@@ -447,6 +478,7 @@ impl<'a> Body<'a> {
         self.index.name(&range, symbol, Role::Type);
         self.at += 2;
         let blocks = self.tails.len();
+        let mut values = Vec::new();
         loop {
             match (self.kind(self.at), self.kind(self.at + 1)) {
                 // The `}` of an `if` that stands in the value of a field.
@@ -464,12 +496,14 @@ impl<'a> Body<'a> {
                     };
                     self.index.name(&range, symbol, Role::Field);
                     self.at += 2;
-                    self.expr();
+                    let ty = self.expr();
+                    values.push((field.clone(), ty));
                 }
                 _ => self.step(),
             }
         }
-        Some(Ty::Struct(name.to_string()))
+        // The values of a template struct say what its `T` is.
+        Some(self.known().valued(name, &values))
     }
 
     /// A bare name: a local, inside a method a field of its struct or a
@@ -495,7 +529,8 @@ impl<'a> Body<'a> {
             self.index.name(&range, symbol, role);
             return ty;
         }
-        if let Some(Ty::Struct(owner)) = self.owner() {
+        let receiver = self.owner();
+        if let Some(owner) = self.owner_name() {
             if let Some((_, field)) = self.known().field(&owner, name) {
                 let ty = field.ty.clone();
                 let name = name.to_string();
@@ -510,7 +545,7 @@ impl<'a> Body<'a> {
                 .method(&owner, name)
                 .filter(|(_, method)| method.params().count() == 0 || known.free(name).is_none());
             if let Some((_, method)) = method {
-                let result = result_of(method);
+                let result = known.gives(method, receiver.as_ref(), &[]);
                 let name = name.to_string();
                 self.index
                     .name(&range, Symbol::Method { owner, name }, Role::Function);
@@ -523,8 +558,9 @@ impl<'a> Body<'a> {
                 .name(&range, Symbol::Constant(name.to_string()), Role::Constant);
             return ty;
         }
-        let (_, function) = self.known().free(name)?;
-        let result = result_of(function);
+        let known = self.known();
+        let (_, function) = known.free(name)?;
+        let result = known.gives(function, None, &[]);
         self.index
             .name(&range, Symbol::Function(name.to_string()), Role::Function);
         result
@@ -537,7 +573,7 @@ impl<'a> Body<'a> {
         let range = self.range(self.at);
         let call = self.kind(self.at + 1) == Some(&TokenKind::LeftParen);
         let role = if call { Role::Function } else { Role::Field };
-        let Some(Ty::Struct(owner)) = ty else {
+        let Some(owner) = ty.as_ref().and_then(Ty::owner).map(str::to_string) else {
             // The name keeps its color with no struct known for it.
             self.index.marks.push((range, role));
             self.at += 1;
@@ -549,32 +585,34 @@ impl<'a> Body<'a> {
         };
         let name = name.to_string();
         if call {
-            let method = self.known().method(&owner, &name);
-            let result = method.and_then(|(_, method)| result_of(method));
-            self.index
-                .name(&range, Symbol::Method { owner, name }, role);
+            let symbol = Symbol::Method {
+                owner: owner.clone(),
+                name: name.clone(),
+            };
+            self.index.name(&range, symbol, role);
             self.at += 2;
-            self.args();
-            return result;
+            let args = self.args();
+            let known = self.known();
+            let (_, method) = known.method(&owner, &name)?;
+            return known.gives(method, ty.as_ref(), &args);
         }
         self.at += 1;
         let known = self.known();
         if known.field(&owner, &name).is_none()
             && let Some((_, method)) = known.method(&owner, &name)
         {
-            let result = result_of(method);
+            let result = known.gives(method, ty.as_ref(), &[]);
             self.index
                 .name(&range, Symbol::Method { owner, name }, Role::Function);
             return result;
         }
         // A name the struct does not have yet reads as a field.
         let field = known.field(&owner, &name);
-        let result = field.and_then(|(_, field)| field.ty.clone());
+        let written = field.and_then(|(_, field)| field.ty.as_ref());
+        let result = written
+            .zip(ty.as_ref())
+            .and_then(|(written, receiver)| known.field_type(written, receiver));
         self.index.name(&range, Symbol::Field { owner, name }, role);
         result
     }
-}
-
-fn result_of(function: &Function) -> Option<Ty> {
-    function.result.clone()
 }

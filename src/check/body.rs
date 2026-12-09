@@ -1,8 +1,11 @@
 //! The body of 1 function: its locals and the statements of its blocks.
 
-use super::{Signature, Tables, resolve};
+use super::{
+    Signature, Tables,
+    template::{Pattern, Want, no_any},
+};
 use crate::{
-    ast::{self, BinaryOp, Block, ExprKind as Source, Statement},
+    ast::{self, BinaryOp, Block, ExprKind as Source, Statement, TypeName},
     error::{Error, Pos},
     names::{is_small_case, small_case},
     typed::{self, Function, Place, Statement as Step, Type},
@@ -37,6 +40,8 @@ pub(super) struct Scope<'a> {
     pub(super) changes: Option<Pos>,
     /// The functions this code calls whose result is not known yet.
     pub(super) waits: Vec<usize>,
+    /// The copies of templates this code needs that are not made yet.
+    pub(super) wants: Vec<Want>,
     /// How many of the constants a name can mean. A function sees all of
     /// them, the value of a constant only the ones in front of it.
     seen: usize,
@@ -55,14 +60,21 @@ pub(super) struct Read {
     pub(super) changes: Option<Pos>,
     /// The functions the body calls whose result is not known yet.
     pub(super) waits: Vec<usize>,
+    /// The copies of templates the body needs that are not made yet.
+    pub(super) wants: Vec<Want>,
 }
 
-pub(super) fn function<'a>(
+/// Reads the function at `index` of the list.
+pub(super) fn function<'a>(tables: &'a Tables<'a>, index: usize) -> Result<Read, Error> {
+    read(tables, &tables.signatures[index], tables.sources[index])
+}
+
+/// Reads the body of a function with the head `signature`.
+pub(super) fn read<'a>(
     tables: &'a Tables<'a>,
-    index: usize,
+    signature: &'a Signature<'a>,
     source: &'a ast::Function,
 ) -> Result<Read, Error> {
-    let signature = &tables.signatures[index];
     let mut scope = Scope::new(tables, signature, None);
     if let Some(owner) = signature.owner {
         // A number is no place a method can change, so its `self` is like
@@ -98,22 +110,24 @@ pub(super) fn function<'a>(
         gives,
         changes: scope.changes,
         waits: scope.waits,
+        wants: scope.wants,
     })
 }
 
-/// The type of the value of the constant at `index` of the list.
-pub(super) fn constant<'a>(tables: &'a Tables<'a>, index: usize) -> Result<Type, Error> {
+/// Checks the value of the constant at `index` of the list. Gives the
+/// copies of templates the value needs that are not made yet.
+pub(super) fn constant<'a>(tables: &'a Tables<'a>, index: usize) -> Result<Vec<Want>, Error> {
     let constant = &tables.constants[index];
     let source = constant.source;
     let mut scope = Scope::new(tables, &constant.signature, Some(index));
     let found = scope.value(&source.value)?;
     if let Some(ty) = &source.ty {
-        let wanted = resolve(&tables.struct_names, ty)?;
-        if wanted != found.ty && found.ty != Type::Unknown {
+        let wanted = scope.written(ty)?;
+        if !tables.same(wanted, found.ty) {
             return Err(scope.declared_as(&source.name, wanted, found.ty, source.value.pos));
         }
     }
-    Ok(found.ty)
+    Ok(scope.wants)
 }
 
 /// The name of a function in the object file.
@@ -122,19 +136,26 @@ fn symbol(tables: &Tables, signature: &Signature, source: &ast::Function) -> Str
     if source.body.is_none() {
         return name.clone();
     }
+    // Each copy of a template is a function of its own, so the type of
+    // its `T` is a part of its symbol.
+    let of = match signature.copy {
+        Some(copy) => format!("..{}", tables.symbol_name(copy.of)),
+        None => String::new(),
+    };
     let Some(owner) = signature.owner else {
         // The prefix keeps a function named like a C library one, `exit` or `pow`,
         // from taking the place of that one at link time.
-        return format!("math_fn_{name}");
+        return format!("math_fn_{name}{of}");
     };
-    let owner = tables.type_name(owner);
+    let owner = tables.symbol_name(owner);
     // No name of a program has a `.`, so no function can take these symbols.
     match (BinaryOp::of_sign(name), signature.params.first()) {
         (Some(op), Some(right)) => {
-            format!("math_op_{owner}.{}.{}", op.word(), tables.type_name(*right))
+            let right = tables.symbol_name(*right);
+            format!("math_op_{owner}.{}.{right}{of}", op.word())
         }
-        (Some(_), None) => format!("math_op_{owner}.neg"),
-        (None, _) => format!("math_fn_{owner}.{name}"),
+        (Some(_), None) => format!("math_op_{owner}.neg{of}"),
+        (None, _) => format!("math_fn_{owner}.{name}{of}"),
     }
 }
 
@@ -153,6 +174,7 @@ impl<'a> Scope<'a> {
             visible: Vec::new(),
             changes: None,
             waits: Vec::new(),
+            wants: Vec::new(),
             seen: constant.unwrap_or(tables.constants.len()),
             constant: constant.is_some(),
         }
@@ -205,8 +227,8 @@ impl<'a> Scope<'a> {
             } => {
                 self.can_declare(name, *pos)?;
                 let found = self.value(value)?;
-                let wanted = resolve(&self.tables.struct_names, ty)?;
-                if wanted != found.ty && found.ty != Type::Unknown {
+                let wanted = self.written(ty)?;
+                if !self.tables.same(wanted, found.ty) {
                     return Err(self.declared_as(name, wanted, found.ty, value.pos));
                 }
                 if self.find(name).is_some() {
@@ -237,7 +259,7 @@ impl<'a> Scope<'a> {
                 }
                 let (place, ty) = self.target(target, *pos)?;
                 let sum = self.binary(BinaryOp::Add, target, value, *pos)?;
-                if sum.ty != ty && sum.ty != Type::Unknown && ty != Type::Unknown {
+                if !self.tables.same(sum.ty, ty) {
                     return Err(Error::at(
                         *pos,
                         format!(
@@ -345,7 +367,7 @@ impl<'a> Scope<'a> {
         let Some(wanted) = self.signature.written else {
             return Ok(found);
         };
-        if wanted == found || found == Type::Unknown {
+        if self.tables.same(wanted, found) {
             return Ok(wanted);
         }
         let name = self.signature.name;
@@ -375,6 +397,36 @@ impl<'a> Scope<'a> {
             )
         };
         Err(Error::at(tail.pos, problem))
+    }
+
+    /// The type the source names at `ty`. It is not known while a struct of
+    /// a template in it is not made yet: this asks for the struct then.
+    pub(super) fn written(&mut self, ty: &TypeName) -> Result<Type, Error> {
+        let pattern = self.tables.pattern(ty)?;
+        let of = self.signature.copy.map(|copy| copy.of);
+        if of.is_none() && pattern.any() {
+            return Err(no_any(ty, "this code is in none"));
+        }
+        Ok(self.filled(&pattern, of, ty.pos).unwrap_or(Type::Unknown))
+    }
+
+    /// The type a pattern is with `of` as its `T`. None while a struct of
+    /// a template in it is not made yet.
+    fn filled(&mut self, pattern: &Pattern, of: Option<Type>, pos: Pos) -> Option<Type> {
+        match pattern {
+            Pattern::Real => Some(Type::Real),
+            Pattern::Struct(index) => Some(Type::Struct(*index)),
+            Pattern::Any => of,
+            Pattern::Of(template, inner) => {
+                let of = self.filled(inner, of, pos)?;
+                let template = *template;
+                let made = self.tables.struct_copies.get(&(template, of)).copied();
+                if made.is_none() {
+                    self.wants.push(Want::Struct { template, of, pos });
+                }
+                made.map(Type::Struct)
+            }
+        }
     }
 
     /// The error for a value that is not of the type its name is declared as.

@@ -5,14 +5,17 @@
 mod body;
 mod call;
 mod expr;
+mod structs;
+mod template;
 
 use std::collections::HashMap;
 
+use self::template::{CopyOf, Named, Owner, Pattern, StructTemplate, Template, no_any};
 use crate::{
-    ast::{self, BinaryOp, REAL, TypeName},
+    ast::{self, ANY, BinaryOp, REAL, TypeName},
     error::{Error, Origin, Pos},
     names::{capital_case, is_capital_case, is_small_case, small_case},
-    typed::{Field, Program, Struct, Type},
+    typed::{Program, Struct, Type},
 };
 
 pub const PRINT: &str = "print";
@@ -43,6 +46,9 @@ struct Signature<'a> {
     result: Type,
     /// The type behind a `->`, which the body has to give then.
     written: Option<Type>,
+    /// What makes the function a copy of a template. None for a function
+    /// that is no template.
+    copy: Option<CopyOf>,
 }
 
 /// A name outside every function with its value.
@@ -54,15 +60,40 @@ struct Constant<'a> {
 }
 
 /// Everything the body of a function can name.
+#[derive(Default)]
 struct Tables<'a> {
+    /// The structs that are no templates, then the copies of the template
+    /// structs.
     structs: Vec<Struct>,
-    struct_names: HashMap<&'a str, usize>,
-    /// The functions that are no methods, then the methods.
+    /// Each struct as a message names it. A copy has the type of its `T`
+    /// there, like `Pair<R>`, where its name is the `Pair` a value prints
+    /// with.
+    labels: Vec<String>,
+    /// The template struct and the type of its `T` that each struct is a
+    /// copy of. None for a struct that is no template.
+    copied: Vec<Option<(usize, Type)>>,
+    struct_names: HashMap<&'a str, Named>,
+    struct_templates: Vec<StructTemplate<'a>>,
+    /// The copy of each template struct for a type of its `T`.
+    struct_copies: HashMap<(usize, Type), usize>,
+    /// The functions that are no methods, then the methods, then the
+    /// copies of the templates.
     signatures: Vec<Signature<'a>>,
+    /// The source of each function of `signatures`.
+    sources: Vec<&'a ast::Function>,
     functions: HashMap<&'a str, usize>,
     methods: HashMap<(usize, &'a str), usize>,
     /// The method a sign calls, by the type left of the sign.
     operators: HashMap<(Type, Operator), usize>,
+    /// The functions and the methods that are templates. None of them is
+    /// in `signatures`, each use with a new type of `T` puts a copy there.
+    templates: Vec<Template<'a>>,
+    function_templates: HashMap<&'a str, usize>,
+    method_templates: HashMap<(Owner, &'a str), usize>,
+    /// The templates that say what a sign does.
+    sign_templates: Vec<usize>,
+    /// The copy of each template for a type of its `T`.
+    function_copies: HashMap<(usize, Type), usize>,
     /// In the order of the source. The value of a constant sees only the
     /// ones in front of it, so none is defined through itself.
     constants: Vec<Constant<'a>>,
@@ -70,55 +101,35 @@ struct Tables<'a> {
 }
 
 pub fn check(program: &ast::Program) -> Result<Program, Error> {
-    let (structs, struct_names) = structs(program)?;
-    let mut tables = Tables {
-        structs,
-        struct_names,
-        signatures: Vec::new(),
-        functions: HashMap::new(),
-        methods: HashMap::new(),
-        operators: HashMap::new(),
-        constants: Vec::new(),
-        constant_names: HashMap::new(),
-    };
-    let mut sources = Vec::new();
+    let mut tables = Tables::default();
+    tables.read_structs(program)?;
     for function in &program.functions {
-        let signature = tables.signature(function, None)?;
-        if function.body.is_none() {
-            external(function, &signature)?;
-        }
-        let name = function.name.as_str();
-        if let Some(&known) = tables.functions.get(name) {
-            let plain = format!("function `{name}` is defined twice");
-            return Err(twice(sources[known], function, &format!("`{name}`"), plain));
-        }
-        tables.functions.insert(name, tables.signatures.len());
-        tables.signatures.push(signature);
-        sources.push(function);
+        tables.add_function(function)?;
     }
     for block in &program.impls {
         let owner = tables.owner(&block.target)?;
         for method in &block.methods {
-            tables.method(owner, &block.target, method, &mut sources)?;
+            tables.add_method(&owner, &block.target, method)?;
         }
     }
     tables.read_constants(program)?;
-    tables.infer(&sources);
+    tables.infer()?;
     // The value of a constant can call a function, and only now is it
     // known what each function gives and which methods change their struct.
     for index in 0..tables.constants.len() {
         body::constant(&tables, index)?;
     }
-    let mut functions = Vec::with_capacity(sources.len());
-    let mut waits = Vec::with_capacity(sources.len());
-    for (index, source) in sources.iter().enumerate() {
-        let read = body::function(&tables, index, source)?;
+    tables.try_templates()?;
+    let mut functions = Vec::with_capacity(tables.signatures.len());
+    let mut waits = Vec::with_capacity(tables.signatures.len());
+    for index in 0..tables.signatures.len() {
+        let read = body::function(&tables, index).map_err(|error| tables.at_use(index, error))?;
         functions.push(read.function);
         waits.push(read.waits);
     }
-    tables.all_known(&sources, &waits)?;
-    tables.getters_fit(&sources)?;
-    let main = main(&tables, &sources)?;
+    tables.all_known(&waits)?;
+    tables.getters_fit()?;
+    let main = main(&tables)?;
     Ok(Program {
         structs: tables.structs,
         functions,
@@ -144,16 +155,15 @@ fn defined_twice(first: Pos, second: Pos, what: &str, plain: String) -> Error {
 }
 
 /// A function with no body is one of the C library. Only the standard
-/// library names one, and C takes and gives numbers.
-fn external(function: &ast::Function, signature: &Signature) -> Result<(), Error> {
+/// library names one, and C takes and gives numbers. `numbers` says that
+/// this one does.
+fn external(function: &ast::Function, numbers: bool) -> Result<(), Error> {
     if function.pos.origin == Origin::Program {
         return Err(Error::at(
             function.pos,
             format!("`{}` needs a body", function.name),
         ));
     }
-    let numbers =
-        signature.result == Type::Real && signature.params.iter().all(|ty| *ty == Type::Real);
     if numbers {
         Ok(())
     } else {
@@ -164,13 +174,18 @@ fn external(function: &ast::Function, signature: &Signature) -> Result<(), Error
     }
 }
 
-fn main(tables: &Tables, sources: &[&ast::Function]) -> Result<usize, Error> {
+fn main(tables: &Tables) -> Result<usize, Error> {
     let Some(&index) = tables.functions.get(MAIN) else {
+        // A `main` that takes a value of a type with `T` is a template.
+        if let Some(&template) = tables.function_templates.get(MAIN) {
+            let pos = tables.templates[template].source.pos;
+            return Err(Error::at(pos, "`main` takes no parameters"));
+        }
         return Err(Error::new(
             "no `main` function, a program starts in `main { }`",
         ));
     };
-    let source = sources[index];
+    let source = tables.sources[index];
     if !source.params.is_empty() {
         return Err(Error::at(source.pos, "`main` takes no parameters"));
     }
@@ -203,95 +218,14 @@ fn not_small(what: &str, name: &str, pos: Pos) -> Error {
     )
 }
 
-fn structs(program: &ast::Program) -> Result<(Vec<Struct>, HashMap<&str, usize>), Error> {
-    let mut names: HashMap<&str, usize> = HashMap::new();
-    for (index, item) in program.structs.iter().enumerate() {
-        let name = item.name.as_str();
-        if name == REAL {
-            return Err(Error::at(
-                item.pos,
-                format!("`{REAL}` is built in and cannot be defined"),
-            ));
-        }
-        if let Some(&known) = names.get(name) {
-            let first = program.structs[known].pos;
-            let plain = format!("struct `{name}` is defined twice");
-            return Err(defined_twice(first, item.pos, &format!("`{name}`"), plain));
-        }
-        names.insert(name, index);
-    }
-    let mut structs = Vec::with_capacity(program.structs.len());
-    for item in &program.structs {
-        let mut fields: Vec<Field> = Vec::with_capacity(item.fields.len());
-        for field in &item.fields {
-            if !is_small_case(&field.name) {
-                return Err(not_small("field", &field.name, field.pos));
-            }
-            if fields.iter().any(|known| known.name == field.name) {
-                return Err(Error::at(
-                    field.pos,
-                    format!("field `{}` is used twice", field.name),
-                ));
-            }
-            fields.push(Field {
-                name: field.name.clone(),
-                ty: resolve(&names, &field.ty)?,
-            });
-        }
-        structs.push(Struct {
-            name: item.name.clone(),
-            fields,
-        });
-    }
-    // A struct that holds itself would be a row of reals with no end.
-    for (index, item) in program.structs.iter().enumerate() {
-        for (field, source) in structs[index].fields.iter().zip(&item.fields) {
-            let Type::Struct(inner) = field.ty else {
-                continue;
-            };
-            let mut seen = vec![false; structs.len()];
-            if inner == index || holds(&structs, inner, index, &mut seen) {
-                return Err(Error::at(
-                    source.pos,
-                    format!(
-                        "a struct cannot hold itself, but `{}` holds itself through this field",
-                        item.name
-                    ),
-                ));
-            }
-        }
-    }
-    Ok((structs, names))
-}
-
-/// The struct `from` has the struct `wanted` somewhere inside it.
-fn holds(structs: &[Struct], from: usize, wanted: usize, seen: &mut [bool]) -> bool {
-    if seen[from] {
-        return false;
-    }
-    seen[from] = true;
-    structs[from].fields.iter().any(|field| match field.ty {
-        Type::Struct(inner) => inner == wanted || holds(structs, inner, wanted, seen),
-        Type::Real | Type::Unit | Type::Unknown => false,
-    })
-}
-
-fn resolve(names: &HashMap<&str, usize>, ty: &TypeName) -> Result<Type, Error> {
-    if ty.name == REAL {
-        return Ok(Type::Real);
-    }
-    names
-        .get(ty.name.as_str())
-        .map(|index| Type::Struct(*index))
-        .ok_or_else(|| Error::at(ty.pos, format!("unknown type `{}`", ty.name)))
-}
-
 impl<'a> Tables<'a> {
-    fn signature(
+    /// What the head of a function says, with a `T` where the head has
+    /// one. `owner` is the type of a method.
+    fn template(
         &self,
         function: &'a ast::Function,
-        owner: Option<Type>,
-    ) -> Result<Signature<'a>, Error> {
+        owner: Option<Pattern>,
+    ) -> Result<Template<'a>, Error> {
         if function.name == PRINT {
             return Err(Error::at(
                 function.pos,
@@ -310,83 +244,215 @@ impl<'a> Tables<'a> {
                     format!("parameter `{}` is used twice", param.name),
                 ));
             }
-            params.push(resolve(&self.struct_names, &param.ty)?);
+            params.push(self.pattern(&param.ty)?);
         }
         let written = match &function.result {
-            Some(ty) => Some(resolve(&self.struct_names, ty)?),
+            Some(ty) => Some(self.pattern(ty)?),
+            None => None,
+        };
+        let found = Template {
+            source: function,
+            owner,
+            params,
+            written,
+        };
+        if let (false, Some(written), Some(ty)) = (found.any(), &found.written, &function.result)
+            && written.any()
+        {
+            let why = format!(
+                "`{}` takes no value that says what `{ANY}` is",
+                function.name
+            );
+            return Err(no_any(ty, &why));
+        }
+        Ok(found)
+    }
+
+    /// The head of a function with every type of it. `copy` says which
+    /// copy of a template it is, None for a function that is no template.
+    fn signature(
+        &mut self,
+        found: &Template<'a>,
+        copy: Option<CopyOf>,
+    ) -> Result<Signature<'a>, Error> {
+        let source = found.source;
+        let of = copy.map(|copy| copy.of);
+        let pos = copy.map_or(source.pos, |copy| copy.asked);
+        let owner = match &found.owner {
+            Some(owner) => Some(self.make(owner, of, pos)?),
+            None => None,
+        };
+        let mut params = Vec::with_capacity(found.params.len());
+        for pattern in &found.params {
+            params.push(self.make(pattern, of, pos)?);
+        }
+        let written = match &found.written {
+            Some(written) => Some(self.make(written, of, pos)?),
             None => None,
         };
         // A function of the C library has no body to read. It gives a
         // number.
-        let unread = if function.body.is_some() {
+        let unread = if source.body.is_some() {
             Type::Unknown
         } else {
             Type::Real
         };
         Ok(Signature {
-            name: &function.name,
+            name: &source.name,
             owner,
             changes: None,
             params,
             result: written.unwrap_or(unread),
             written,
+            copy,
         })
     }
 
-    /// The type a block of methods is for.
-    fn owner(&self, target: &TypeName) -> Result<Type, Error> {
-        if target.name == REAL {
-            return Ok(Type::Real);
+    /// The source of the function with this name that is no method.
+    fn function_source(&self, name: &str) -> Option<&'a ast::Function> {
+        let template = || self.function_templates.get(name);
+        self.functions
+            .get(name)
+            .map(|index| self.sources[*index])
+            .or_else(|| template().map(|index| self.templates[*index].source))
+    }
+
+    /// Takes a function that is no method into the tables.
+    fn add_function(&mut self, function: &'a ast::Function) -> Result<(), Error> {
+        let found = self.template(function, None)?;
+        let name = function.name.as_str();
+        if let Some(first) = self.function_source(name) {
+            let plain = format!("function `{name}` is defined twice");
+            return Err(twice(first, function, &format!("`{name}`"), plain));
         }
-        self.struct_names
-            .get(target.name.as_str())
-            .map(|index| Type::Struct(*index))
-            .ok_or_else(|| Error::at(target.pos, format!("unknown struct `{}`", target.name)))
+        if found.any() {
+            if function.body.is_none() {
+                external(function, false)?;
+            }
+            self.function_templates.insert(name, self.templates.len());
+            self.templates.push(found);
+            return Ok(());
+        }
+        let signature = self.signature(&found, None)?;
+        if function.body.is_none() {
+            let real = |ty: &Type| *ty == Type::Real;
+            external(
+                function,
+                real(&signature.result) && signature.params.iter().all(real),
+            )?;
+        }
+        self.functions.insert(name, self.signatures.len());
+        self.signatures.push(signature);
+        self.sources.push(function);
+        Ok(())
+    }
+
+    /// The type a block of methods is for.
+    fn owner(&self, target: &TypeName) -> Result<Pattern, Error> {
+        if target.name == REAL {
+            return Ok(Pattern::Real);
+        }
+        match self.struct_names.get(target.name.as_str()) {
+            Some(Named::Struct(index)) => Ok(Pattern::Struct(*index)),
+            Some(Named::Template(template)) => Ok(Pattern::Of(*template, Box::new(Pattern::Any))),
+            None => Err(Error::at(
+                target.pos,
+                format!("unknown struct `{}`", target.name),
+            )),
+        }
     }
 
     /// Takes a method into the tables: one with a name, or one that says
     /// what a sign does.
-    fn method(
+    fn add_method(
         &mut self,
-        owner: Type,
+        owner: &Pattern,
         target: &TypeName,
         method: &'a ast::Function,
-        sources: &mut Vec<&'a ast::Function>,
     ) -> Result<(), Error> {
-        let signature = self.signature(method, Some(owner))?;
+        let found = self.template(method, Some(owner.clone()))?;
         let name = method.name.as_str();
         if method.body.is_none() {
             return Err(Error::at(method.pos, format!("`{name}` needs a body")));
         }
-        let index = self.signatures.len();
-        let (known, what, plain) = match (BinaryOp::of_sign(name), owner) {
-            (Some(op), _) => {
-                let operator = operator(op, owner, method, &signature)?;
-                (
-                    self.operators.insert((owner, operator), index),
-                    format!("`{name}` for these types"),
-                    format!("`{name}` is defined twice for these types"),
-                )
-            }
-            (None, Type::Struct(owner)) => (
-                self.methods.insert((owner, name), index),
-                format!("the method `{name}` of `{}`", target.name),
-                format!("method `{name}` is defined twice for `{}`", target.name),
-            ),
-            (None, Type::Real | Type::Unit | Type::Unknown) => {
-                return Err(Error::at(
-                    method.pos,
-                    format!(
-                        "`{REAL}` is built in and gets only signs, like `+ C {{ .. }}`, no method with a name"
-                    ),
-                ));
-            }
+        let sign = BinaryOp::of_sign(name);
+        if sign.is_none() && *owner == Pattern::Real {
+            return Err(Error::at(
+                method.pos,
+                format!(
+                    "`{REAL}` is built in and gets only signs, like `+ C {{ .. }}`, no method with a name"
+                ),
+            ));
+        }
+        let twice_named = |first: &ast::Function| {
+            let what = format!("the method `{name}` of `{}`", target.name);
+            let plain = format!("method `{name}` is defined twice for `{}`", target.name);
+            twice(first, method, &what, plain)
         };
-        if let Some(known) = known {
-            return Err(twice(sources[known], method, &what, plain));
+        let twice_sign = |first: &ast::Function| {
+            let what = format!("`{name}` for these types");
+            let plain = format!("`{name}` is defined twice for these types");
+            twice(first, method, &what, plain)
+        };
+        if found.any() {
+            let index = self.templates.len();
+            if let Some(op) = sign {
+                sign_takes(op, method, found.params.len())?;
+                let same = |known: &&Template| {
+                    known.source.name == name
+                        && known.owner == found.owner
+                        && known.params == found.params
+                };
+                let mut signs = self.sign_templates.iter().map(|at| &self.templates[*at]);
+                if let Some(known) = signs.find(same) {
+                    return Err(twice_sign(known.source));
+                }
+                self.sign_templates.push(index);
+            } else {
+                let (key, plain) = match owner {
+                    Pattern::Of(template, _) => (Owner::Template(*template), None),
+                    Pattern::Struct(owner) => (
+                        Owner::Struct(*owner),
+                        self.methods
+                            .get(&(*owner, name))
+                            .map(|at| self.sources[*at]),
+                    ),
+                    Pattern::Real | Pattern::Any => return Ok(()),
+                };
+                let template = self.method_templates.get(&(key, name));
+                let first = template.map(|at| self.templates[*at].source).or(plain);
+                if let Some(first) = first {
+                    return Err(twice_named(first));
+                }
+                self.method_templates.insert((key, name), index);
+            }
+            self.templates.push(found);
+            return Ok(());
+        }
+        let signature = self.signature(&found, None)?;
+        let index = self.signatures.len();
+        let known = match (sign, signature.owner) {
+            (Some(op), Some(owner)) => {
+                let operator = operator(op, owner, method, &signature)?;
+                let known = self.operators.insert((owner, operator), index);
+                known.map(|known| twice_sign(self.sources[known]))
+            }
+            (None, Some(Type::Struct(owner))) => {
+                let template = self.method_templates.get(&(Owner::Struct(owner), name));
+                let template = template.map(|at| self.templates[*at].source);
+                let known = self.methods.insert((owner, name), index);
+                known
+                    .map(|known| self.sources[known])
+                    .or(template)
+                    .map(twice_named)
+            }
+            _ => None,
+        };
+        if let Some(error) = known {
+            return Err(error);
         }
         self.signatures.push(signature);
-        sources.push(method);
+        self.sources.push(method);
         Ok(())
     }
 
@@ -426,6 +492,7 @@ impl<'a> Tables<'a> {
                 params: Vec::new(),
                 result: Type::Unknown,
                 written: None,
+                copy: None,
             };
             self.constant_names.insert(name, self.constants.len());
             self.constants.push(Constant { source, signature });
@@ -434,21 +501,26 @@ impl<'a> Tables<'a> {
     }
 
     /// Reads the bodies until a whole round finds nothing new. A round
-    /// finds what a function gives when no `->` says it, and which methods
-    /// change their struct. A body can call a function below it, and a
-    /// method that calls a changing method on its own struct changes it
-    /// too, so 1 round is not enough. A function that calls itself gets
-    /// what it gives from the block that does not.
-    fn infer(&mut self, sources: &[&'a ast::Function]) {
+    /// finds what a function gives when no `->` says it, which methods
+    /// change their struct, and which copies of the templates the code
+    /// needs. A body can call a function below it, a method that calls a
+    /// changing method on its own struct changes it too, and a copy has a
+    /// body of its own that can need more copies. So 1 round is not
+    /// enough. A function that calls itself gets what it gives from the
+    /// block that does not.
+    fn infer(&mut self) -> Result<(), Error> {
         loop {
             let mut grew = false;
-            for (index, source) in sources.iter().enumerate() {
-                let known = &self.signatures[index];
-                if known.result != Type::Unknown && known.changes.is_some() {
-                    continue;
+            let mut wants = Vec::new();
+            // A value or a body with a mistake is refused by the pass
+            // after this one.
+            for index in 0..self.constants.len() {
+                if let Ok(mut found) = body::constant(self, index) {
+                    wants.append(&mut found);
                 }
-                // A body with a mistake is refused by the pass after this one.
-                let Ok(read) = body::function(self, index, source) else {
+            }
+            for index in 0..self.signatures.len() {
+                let Ok(mut read) = body::function(self, index) else {
                     continue;
                 };
                 let signature = &mut self.signatures[index];
@@ -460,24 +532,62 @@ impl<'a> Tables<'a> {
                     signature.changes = read.changes;
                     grew = true;
                 }
+                wants.append(&mut read.wants);
+            }
+            for want in wants {
+                grew |= self.grant(want)?;
             }
             if !grew {
-                break;
+                return Ok(());
             }
         }
+    }
+
+    /// Reads the body of each template once with a `T` that is not known.
+    /// A mistake that no type of `T` could mend, like a name nothing has,
+    /// shows this way with no use of the template.
+    fn try_templates(&mut self) -> Result<(), Error> {
+        for template in 0..self.templates.len() {
+            let source = self.templates[template].source;
+            let signature = self.copy(template, Type::Unknown, source.pos)?;
+            body::read(self, &signature, source)?;
+        }
+        Ok(())
+    }
+
+    /// A mistake in the copy of a template, told at the use that asked for
+    /// the copy, with the line of the template it is in.
+    fn at_use(&self, index: usize, error: Error) -> Error {
+        let signature = &self.signatures[index];
+        let Some(copy) = signature.copy else {
+            return error;
+        };
+        let place = match error.pos() {
+            Some(pos) => format!("in line {} of", pos.line),
+            None => "in".to_string(),
+        };
+        Error::at(
+            copy.asked,
+            format!(
+                "{}, {place} `{}` with `{ANY}` as `{}`",
+                error.message(),
+                signature.name,
+                self.type_name(copy.of)
+            ),
+        )
     }
 
     /// Every function has what it gives. One that has not needs its own
     /// result to tell it, like a function that calls itself in every block.
     /// `waits` are the calls of each function whose result is not known.
-    fn all_known(&self, sources: &[&ast::Function], waits: &[Vec<usize>]) -> Result<(), Error> {
+    fn all_known(&self, waits: &[Vec<usize>]) -> Result<(), Error> {
         let unknown = |index: &usize| self.signatures[*index].result == Type::Unknown;
-        let Some(mut at) = (0..sources.len()).find(unknown) else {
+        let Some(mut at) = (0..self.signatures.len()).find(unknown) else {
             return Ok(());
         };
         // The first one can be a function that only calls the one to
         // blame. The calls lead to a function that waits for itself.
-        let mut seen = vec![false; sources.len()];
+        let mut seen = vec![false; self.signatures.len()];
         while !seen[at] {
             seen[at] = true;
             match waits[at].iter().copied().find(unknown) {
@@ -487,7 +597,7 @@ impl<'a> Tables<'a> {
         }
         let name = self.signatures[at].name;
         Err(Error::at(
-            sources[at].pos,
+            self.sources[at].pos,
             format!(
                 "cannot tell what `{name}` gives, every way through it needs what `{name}` gives. Write its type behind a `->`"
             ),
@@ -496,8 +606,8 @@ impl<'a> Tables<'a> {
 
     /// A method that takes no value and gives one is called with no `()`,
     /// like a field is read. So it cannot have the name of a field.
-    fn getters_fit(&self, sources: &[&ast::Function]) -> Result<(), Error> {
-        for (signature, source) in self.signatures.iter().zip(sources) {
+    fn getters_fit(&self) -> Result<(), Error> {
+        for (signature, source) in self.signatures.iter().zip(&self.sources) {
             let Some(Type::Struct(owner)) = signature.owner else {
                 continue;
             };
@@ -521,7 +631,7 @@ impl<'a> Tables<'a> {
     fn type_name(&self, ty: Type) -> &str {
         match ty {
             Type::Real => REAL,
-            Type::Struct(index) => &self.structs[index].name,
+            Type::Struct(index) => &self.labels[index],
             Type::Unit => "no value",
             Type::Unknown => "a value",
         }
@@ -537,17 +647,10 @@ fn operator(
     signature: &Signature,
 ) -> Result<Operator, Error> {
     let sign = op.sign();
-    let operator = match signature.params.as_slice() {
-        [] if op == BinaryOp::Subtract => Operator::Negate,
-        [right] => Operator::Binary(op, *right),
-        _ => {
-            return Err(Error::at(
-                method.pos,
-                format!(
-                    "`{sign}` stands between 2 values, so it takes the right one as its 1 parameter"
-                ),
-            ));
-        }
+    sign_takes(op, method, signature.params.len())?;
+    let operator = match signature.params.first() {
+        Some(right) => Operator::Binary(op, *right),
+        None => Operator::Negate,
     };
     let built_in = owner == Type::Real
         && matches!(operator, Operator::Negate | Operator::Binary(_, Type::Real));
@@ -558,4 +661,19 @@ fn operator(
         ));
     }
     Ok(operator)
+}
+
+/// A sign stands between 2 values, so its method takes the right one. Only
+/// the minus stands in front of 1 value too, and takes none then.
+fn sign_takes(op: BinaryOp, method: &ast::Function, params: usize) -> Result<(), Error> {
+    if params == 1 || (params == 0 && op == BinaryOp::Subtract) {
+        return Ok(());
+    }
+    Err(Error::at(
+        method.pos,
+        format!(
+            "`{}` stands between 2 values, so it takes the right one as its 1 parameter",
+            op.sign()
+        ),
+    ))
 }

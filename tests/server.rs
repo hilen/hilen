@@ -666,7 +666,7 @@ fn a_name_of_the_standard_library_leads_to_its_copy_on_the_disk() {
         panic!("the whole list of tokens was due");
     };
     // `if` and `else` are keywords with the mark of the legend, and `PI`
-    // has the last type of the legend, the one of a constant.
+    // is the 1 token with the type of a constant.
     let marked = tokens
         .data
         .iter()

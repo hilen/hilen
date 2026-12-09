@@ -5,7 +5,10 @@
 use std::ops::Range;
 
 use super::{shelf::Book, walk::read};
-use crate::{ast::REAL, lexer::Token};
+use crate::{
+    ast::{ANY, REAL},
+    lexer::{Token, TokenKind},
+};
 
 /// What a piece of the source is, each with its own color.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -21,6 +24,8 @@ pub enum Role {
     Constant,
     /// `if` and `else`, the keywords that pick what runs.
     Control,
+    /// `T`, the type a template stands for.
+    TypeParameter,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -51,14 +56,39 @@ pub enum Symbol {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Ty {
     Real,
+    /// `T`: the type a template is used with.
+    Any,
+    /// A struct by its name. A template struct with no `< >` is the one
+    /// of `T`, or one whose `T` the tokens do not tell.
     Struct(String),
+    /// A template struct with the type of its `T`, like `Pair<R>`.
+    Of(String, Box<Ty>),
 }
 
 impl Ty {
+    /// The name of the type, with no `< >`.
     pub fn name(&self) -> &str {
         match self {
             Self::Real => REAL,
-            Self::Struct(name) => name,
+            Self::Any => ANY,
+            Self::Struct(name) | Self::Of(name, _) => name,
+        }
+    }
+
+    /// The type as the source writes it, like `Pair<R>`. A `Pair<T>` is a
+    /// bare `Pair` there.
+    pub fn written(&self) -> String {
+        match self {
+            Self::Of(name, of) if **of != Self::Any => format!("{name}<{}>", of.written()),
+            other => other.name().to_string(),
+        }
+    }
+
+    /// The struct whose fields and methods a value of the type has.
+    pub fn owner(&self) -> Option<&str> {
+        match self {
+            Self::Struct(name) | Self::Of(name, _) => Some(name),
+            Self::Real | Self::Any => None,
         }
     }
 
@@ -67,9 +97,22 @@ impl Ty {
     pub fn about(&self) -> Option<&'static str> {
         match self {
             Self::Real => Some("A built in real number, a 64 bit float."),
-            Self::Struct(_) => None,
+            Self::Any => Some(
+                "The type of a template. A struct or a function that names it works for every type, and each use says which one it is.",
+            ),
+            Self::Struct(_) | Self::Of(..) => None,
         }
     }
+}
+
+/// A type as the tokens write it, with where it ends.
+pub struct Written {
+    pub ty: Ty,
+    /// The token behind the type.
+    pub next: usize,
+    /// A `>=` ended the type: its `>` with a `=` typed right behind it.
+    /// `next` stands behind both.
+    pub equals: bool,
 }
 
 /// A place where a symbol is written.
@@ -194,13 +237,47 @@ impl Index {
 
     /// A name that stands where a type is due.
     pub fn type_at(&mut self, name: &str, range: Range<usize>) -> Ty {
-        let ty = if name == REAL {
-            Ty::Real
-        } else {
-            Ty::Struct(name.to_string())
+        let (ty, role) = match name {
+            REAL => (Ty::Real, Role::Type),
+            ANY => (Ty::Any, Role::TypeParameter),
+            _ => (Ty::Struct(name.to_string()), Role::Type),
         };
-        self.name(&range, Symbol::Type(ty.clone()), Role::Type);
+        self.name(&range, Symbol::Type(ty.clone()), role);
         ty
+    }
+
+    /// Reads the type that starts at the token `at`: a name, and behind
+    /// the name of a template struct the type of its `T` in `< >`, like
+    /// `Pair<R>`. No token from `end` on is read. None when no name
+    /// stands there.
+    pub fn written_type(&mut self, tokens: &[Token], at: usize, end: usize) -> Option<Written> {
+        let kind = |at: usize| tokens.get(at).filter(|_| at < end).map(|token| &token.kind);
+        let Some(TokenKind::Ident(name)) = kind(at) else {
+            return None;
+        };
+        let ty = self.type_at(name, tokens[at].range.clone());
+        let plain = |ty: Ty, next: usize| Written {
+            ty,
+            next,
+            equals: false,
+        };
+        if kind(at + 1) != Some(&TokenKind::Less) {
+            return Some(plain(ty, at + 1));
+        }
+        // A `<` with no type behind it yet.
+        let Some(inner) = self.written_type(tokens, at + 2, end) else {
+            return Some(plain(ty, at + 2));
+        };
+        let ty = Ty::Of(name.clone(), Box::new(inner.ty));
+        Some(match kind(inner.next) {
+            Some(TokenKind::Greater) => plain(ty, inner.next + 1),
+            Some(TokenKind::GreaterEqual) => Written {
+                ty,
+                next: inner.next + 1,
+                equals: true,
+            },
+            _ => plain(ty, inner.next),
+        })
     }
 
     /// A function of this text that is no method.
@@ -236,7 +313,7 @@ impl Index {
 /// A name with its type, when the type is known.
 pub fn declared(name: &str, ty: Option<&Ty>) -> String {
     match ty {
-        Some(ty) => format!("{name}: {}", ty.name()),
+        Some(ty) => format!("{name}: {}", ty.written()),
         None => name.to_string(),
     }
 }

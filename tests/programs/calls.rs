@@ -4,9 +4,41 @@
 use super::{error, run};
 
 #[test]
-fn the_counter_example_runs() {
+fn the_counter_program_runs() {
     assert_eq!(
-        run(include_str!("../../examples/counter.math")),
+        run(r"Counter {
+    count: R
+    step: R
+}
+
+Counter {
+    stepped {
+        count += step
+        count
+    }
+
+    bump {
+        stepped;
+    }
+
+    doubled = 2 * count
+
+    next -> Counter {
+        copy = self
+        copy.bump()
+        copy
+    }
+}
+
+main {
+    c = Counter { count: 0 step: 5 }
+    c.bump()
+    print(c.count)
+    print(c.doubled)
+    print(c.next.count)
+    print(c.count)
+}
+"),
         "5\n10\n10\n5\n"
     );
 }

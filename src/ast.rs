@@ -7,6 +7,9 @@ pub const COMPLEX: &str = "C";
 /// The name of the parameter of a function that takes 1 value. Its head
 /// has only the type, like `double R { 2 * a }`.
 pub const PARAM: &str = "a";
+/// The type that stands for any type. A struct or a function that names
+/// it is a template, and no struct can have the name.
+pub const ANY: &str = "T";
 
 #[derive(Default)]
 pub struct Program {
@@ -59,10 +62,13 @@ pub struct Binding {
     pub ty: TypeName,
 }
 
-/// A type as the source names it, `R` or a struct.
+/// A type as the source names it: `R`, `T` or a struct. A template struct
+/// can have the type of its `T` in `< >` behind it, like `Pair<R>`.
 pub struct TypeName {
     pub name: String,
     pub pos: Pos,
+    /// The type in `< >`.
+    pub of: Option<Box<TypeName>>,
 }
 
 pub struct Block {

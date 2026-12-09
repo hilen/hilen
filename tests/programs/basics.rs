@@ -4,14 +4,33 @@ use tempfile::tempdir;
 
 use super::{error, run, values};
 
-/// What `examples/formula.math` prints.
-const FORMULA: &str = "14\n5.344535435783466e+69\n";
+/// A formula, and a number with more digits than a real holds.
+const FORMULA: &str = r"f R = a^2 + 3*a
+
+main {
+    print(f(4) / 2)
+    print(5344535435783465346875643584368954369853469854365983476534987564398756)
+}
+";
+
+/// What `FORMULA` prints.
+const FORMULA_PRINTS: &str = "14\n5.344535435783466e+69\n";
+
+/// The example of the repo has every feature of the language in 1 small
+/// program.
+#[test]
+fn the_example_runs() {
+    assert_eq!(
+        run(include_str!("../../examples/features.math")),
+        "20\n2\n120\n-1\n6\n5\nPoint { x: 3 y: 0 }\nPoint { x: 0 y: 0 }\n5\nC { r: -7 i: 24 }\n9\nPair { first: 2 second: 1 }\n3\n"
+    );
+}
 
 #[test]
 fn run_builds_the_program_and_starts_it() {
     let dir = tempdir().unwrap();
     let file = dir.path().join("main.math");
-    write(&file, include_str!("../../examples/formula.math")).unwrap();
+    write(&file, FORMULA).unwrap();
     let output = Command::new(env!("CARGO_BIN_EXE_math"))
         .arg("run")
         .arg(&file)
@@ -22,7 +41,7 @@ fn run_builds_the_program_and_starts_it() {
         "{}",
         String::from_utf8_lossy(&output.stderr)
     );
-    assert_eq!(String::from_utf8(output.stdout).unwrap(), FORMULA);
+    assert_eq!(String::from_utf8(output.stdout).unwrap(), FORMULA_PRINTS);
     // The program is built in a temp folder, not next to the source.
     assert!(!dir.path().join("main").exists());
     // When the program has ended, 1 line of stderr says how long the
@@ -59,12 +78,23 @@ fn run_of_a_source_with_a_mistake_starts_nothing() {
 
 #[test]
 fn a_formula_calls_another_function() {
-    assert_eq!(run(include_str!("../../examples/formula.math")), FORMULA);
+    assert_eq!(run(FORMULA), FORMULA_PRINTS);
 }
 
 #[test]
 fn functions_take_several_values() {
-    assert_eq!(run(include_str!("../../examples/area.math")), "24\n3\n");
+    let source = r"area(width: R, height: R) {
+    width * height
+}
+
+double R = 2 * a
+
+main {
+    print(double(area(3, 4)))
+    print(area(1.5, 2))
+}
+";
+    assert_eq!(run(source), "24\n3\n");
 }
 
 #[test]

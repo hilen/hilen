@@ -1,8 +1,10 @@
+mod types;
+
 use std::mem::replace;
 
 use crate::{
     ast::{
-        BinaryOp, Binding, Block, Comparison, Condition, Constant, Expr, ExprKind, FieldInit,
+        ANY, BinaryOp, Binding, Block, Comparison, Condition, Constant, Expr, ExprKind, FieldInit,
         Function, Impl, PARAM, Program, Statement, Struct, TypeName,
     },
     error::{Error, Pos},
@@ -26,6 +28,10 @@ pub struct Notes {
     /// Each sign that is the name of a method, like the `+` of
     /// `+ C { .. }`.
     pub sign_names: Vec<usize>,
+    /// Each `<` and `>` around the type of a template struct, like the 2
+    /// of `Pair<R>`. A `>=` among them is that `>` with a `=` typed right
+    /// behind it.
+    pub type_brackets: Vec<usize>,
 }
 
 /// Reads the tokens of 1 text into `program`, after what it holds already.
@@ -122,11 +128,6 @@ impl Parser {
         }
     }
 
-    fn type_name(&mut self, wanted: &str) -> Result<TypeName, Error> {
-        let (name, pos) = self.name(wanted)?;
-        Ok(TypeName { name, pos })
-    }
-
     /// The `name: Type` pieces of a list, up to `close`. `owner` is the
     /// struct whose fields they are, None for the parameters of a function.
     /// The parameters have a `,` between them. The fields have none, each
@@ -205,7 +206,9 @@ impl Parser {
         match self.peek_at(ahead) {
             TokenKind::Ident(_) => {
                 let next = self.peek_at(ahead + 1);
-                let typed = self.type_at(ahead + 1) && body(self.peek_at(ahead + 2));
+                let typed = self
+                    .behind_type(ahead + 1)
+                    .is_some_and(|behind| body(&behind));
                 next == &TokenKind::LeftParen || body(next) || typed
             }
             other => sign(other).is_some(),
@@ -228,6 +231,14 @@ impl Parser {
                 ),
             ));
         }
+        if self.peek() == &TokenKind::Less {
+            return Err(Error::at(
+                self.advance().pos,
+                format!(
+                    "`{name}` has no `< >` here: a field of the type `{ANY}` makes a struct a template, and its methods are for every `{name}`"
+                ),
+            ));
+        }
         self.expect(&TokenKind::LeftBrace, "`{`")?;
         let fields = self.bindings(&TokenKind::RightBrace, "a field name", Some(&name))?;
         self.expect(&TokenKind::RightBrace, "`}`")?;
@@ -237,7 +248,12 @@ impl Parser {
     /// The methods of a struct, like `Point { length { .. } }`. No word
     /// marks the block: it holds functions where a struct holds fields.
     fn methods(&mut self) -> Result<Impl, Error> {
-        let target = self.type_name("a struct name")?;
+        let (name, pos) = self.name("a struct name")?;
+        let target = TypeName {
+            name,
+            pos,
+            of: None,
+        };
         self.expect(&TokenKind::LeftBrace, "`{`")?;
         let mut methods = Vec::new();
         while !self.eat(&TokenKind::RightBrace) {
@@ -384,7 +400,7 @@ impl Parser {
         // field, but has a `=` behind its type.
         let fields = matches!(self.peek_at(1), TokenKind::Ident(_))
             && self.peek_at(2) == &TokenKind::Colon
-            && self.peek_at(4) != &TokenKind::Equals;
+            && self.behind_type(3) != Some(TokenKind::Equals);
         if fields && !method && params.is_empty() && result.is_none() {
             return Err(Error::at(
                 pos,
@@ -653,6 +669,19 @@ impl Parser {
                 } else if !self.bare && starts_capital(&name) && self.eat(&TokenKind::LeftBrace) {
                     let fields = self.inits()?;
                     ExprKind::Literal { name, fields }
+                } else if !self.bare
+                    && starts_capital(&name)
+                    && self.peek() == &TokenKind::Less
+                    && self.behind_brackets(0) == Some(TokenKind::LeftBrace)
+                {
+                    // A type in `< >` with a `{` behind it was meant to
+                    // say the type of a struct value.
+                    return Err(Error::at(
+                        self.advance().pos,
+                        format!(
+                            "a struct value has no `< >`, its values say what `{ANY}` is, like `{name} {{ .. }}`"
+                        ),
+                    ));
                 } else {
                     ExprKind::Variable(name)
                 }

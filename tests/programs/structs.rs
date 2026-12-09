@@ -1,9 +1,51 @@
 use super::{POINT, error, point_error, run};
 
 #[test]
-fn the_point_example_runs() {
+fn the_point_program_runs() {
     assert_eq!(
-        run(include_str!("../../examples/point.math")),
+        run(r"Point {
+    x: R
+    y: R
+}
+
+Line {
+    from: Point
+    to: Point
+}
+
+Point {
+    length = sqrt(x^2 + y^2)
+
+    move_by(dx: R, dy: R) {
+        x += dx
+        y += dy
+    }
+}
+
+Point {
+    + Point = Point { x: x + a.x y: y + a.y }
+    - Point = Point { x: x - a.x y: y - a.y }
+}
+
+Line {
+    length = (to - from).length
+}
+
+origin = Point { x: 0 y: 0 }
+
+ORIGIN = Point { x: 0 y: 0.4324234 }
+
+main {
+    start = origin
+    end = Point { x: 3 y: 4 }
+    print(end.length)
+    end.move_by(3, 4)
+    line = Line { from: start to: end }
+    print(line.length)
+    print(line)
+    print(ORIGIN)
+}
+"),
         "5\n10\nLine { from: Point { x: 0 y: 0 } to: Point { x: 6 y: 8 } }\nPoint { x: 0 y: 0.4324234 }\n"
     );
 }

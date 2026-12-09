@@ -1,0 +1,428 @@
+//! Templates. A struct or a function that names `T` works for every type.
+//! Each type it is used with gives 1 copy of it: a struct or a function
+//! with that type in the place of `T`. A copy is checked and compiled like
+//! any other code, so a template costs nothing when the program runs.
+
+use super::{Signature, Tables};
+use crate::{
+    ast::{self, ANY, BinaryOp, REAL, TypeName},
+    error::{Error, Pos},
+    typed::{Field, Struct, Type},
+};
+
+/// How many template structs can stand inside each other in 1 type, like
+/// the 2 of `Pair<Pair<R>>`. A template that uses itself with a bigger type
+/// each time would never end, this stops it.
+const DEEPEST: usize = 8;
+
+/// A type as a head writes it, where `T` stands for the type each use has.
+#[derive(Clone, PartialEq, Eq)]
+pub(super) enum Pattern {
+    Real,
+    /// `T`.
+    Any,
+    /// A struct that is no template, by its place in the list of structs.
+    Struct(usize),
+    /// A template struct, by its place in the list of them, with the type
+    /// of its `T`: `Pair<R>`, or `Pair<T>`, which a bare `Pair` means too.
+    Of(usize, Box<Pattern>),
+}
+
+impl Pattern {
+    /// `T` stands somewhere in the type.
+    pub(super) fn any(&self) -> bool {
+        match self {
+            Self::Any => true,
+            Self::Of(_, inner) => inner.any(),
+            Self::Real | Self::Struct(_) => false,
+        }
+    }
+}
+
+/// What the name of a struct means.
+#[derive(Clone, Copy)]
+pub(super) enum Named {
+    /// A struct that is no template, by its place in the list of structs.
+    Struct(usize),
+    /// A template struct, by its place in the list of them.
+    Template(usize),
+}
+
+/// The struct a template method belongs to.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub(super) enum Owner {
+    /// A struct that is no template. Its method is a template by what it
+    /// takes.
+    Struct(usize),
+    /// A template struct, whose every method is a template.
+    Template(usize),
+}
+
+pub(super) struct StructTemplate<'a> {
+    pub(super) source: &'a ast::Struct,
+    /// The type of each field, in the order of the source.
+    pub(super) fields: Vec<Pattern>,
+}
+
+/// A function that names `T` in what it takes, or a method of a template
+/// struct.
+#[derive(Clone)]
+pub(super) struct Template<'a> {
+    pub(super) source: &'a ast::Function,
+    /// The type of a method.
+    pub(super) owner: Option<Pattern>,
+    /// Without the `self` of a method.
+    pub(super) params: Vec<Pattern>,
+    /// The type behind a `->`.
+    pub(super) written: Option<Pattern>,
+}
+
+impl Template<'_> {
+    /// A call can tell what `T` is: it stands in the type of the method or
+    /// in what the function takes.
+    pub(super) fn any(&self) -> bool {
+        self.owner.as_ref().is_some_and(Pattern::any) || self.params.iter().any(Pattern::any)
+    }
+}
+
+/// What makes a function a copy of a template.
+#[derive(Clone, Copy)]
+pub(super) struct CopyOf {
+    /// The type of `T`. It is not known in the copy that only tries the
+    /// body of a template.
+    pub(super) of: Type,
+    /// The use outside every template that asked for the copy. A mistake
+    /// in the copy is told there: the template can be right, and the type
+    /// of this use does not fit it.
+    pub(super) asked: Pos,
+}
+
+/// A copy of a template that a body needs and that is not made yet.
+pub(super) enum Want {
+    Struct {
+        template: usize,
+        of: Type,
+        pos: Pos,
+    },
+    Function {
+        template: usize,
+        of: Type,
+        asked: Pos,
+    },
+}
+
+/// What a call can mean: a function of the list, or a template that gives
+/// the copy for the types of the call.
+#[derive(Clone, Copy)]
+pub(super) enum Callee {
+    Function(usize),
+    Template(usize),
+}
+
+/// The type that stands innermost in a written type: the `R` of
+/// `Pair<Pair<R>>`.
+fn innermost(ty: &TypeName) -> &TypeName {
+    match &ty.of {
+        Some(of) => innermost(of),
+        None => ty,
+    }
+}
+
+/// The error for a `T` where no template is around it. `ty` is the type
+/// that names it, with the word `T` or as a template struct with no `< >`.
+pub(super) fn no_any(ty: &TypeName, why: &str) -> Error {
+    let inner = innermost(ty);
+    let message = if inner.name == ANY {
+        format!("`{ANY}` is known only in a template, and {why}")
+    } else {
+        format!(
+            "`{0}` with no `< >` is a `{0}` of `{ANY}`, which is known only in a template, and {why}. Write the type in full, like `{0}<{REAL}>`",
+            inner.name
+        )
+    };
+    Error::at(inner.pos, message)
+}
+
+impl<'a> Tables<'a> {
+    /// A type as the source names it.
+    pub(super) fn pattern(&self, ty: &TypeName) -> Result<Pattern, Error> {
+        let plain = |pattern: Pattern| match &ty.of {
+            Some(of) => Err(Error::at(
+                of.pos,
+                format!("`{}` is no template, so no `< >` stands behind it", ty.name),
+            )),
+            None => Ok(pattern),
+        };
+        if ty.name == REAL {
+            return plain(Pattern::Real);
+        }
+        if ty.name == ANY {
+            return plain(Pattern::Any);
+        }
+        match self.struct_names.get(ty.name.as_str()) {
+            Some(Named::Struct(index)) => plain(Pattern::Struct(*index)),
+            Some(Named::Template(template)) => {
+                let inner = match &ty.of {
+                    Some(of) => self.pattern(of)?,
+                    None => Pattern::Any,
+                };
+                Ok(Pattern::Of(*template, Box::new(inner)))
+            }
+            None => Err(Error::at(ty.pos, format!("unknown type `{}`", ty.name))),
+        }
+    }
+
+    /// The type a pattern is with `of` as its `T`. It makes the copy of
+    /// each template struct in it that is not there yet. `pos` is where a
+    /// type that goes too deep is told.
+    pub(super) fn make(
+        &mut self,
+        pattern: &Pattern,
+        of: Option<Type>,
+        pos: Pos,
+    ) -> Result<Type, Error> {
+        Ok(match pattern {
+            Pattern::Real => Type::Real,
+            Pattern::Struct(index) => Type::Struct(*index),
+            // A pattern with a `T` is made only for a copy, which has one.
+            Pattern::Any => of.unwrap_or(Type::Unknown),
+            Pattern::Of(template, inner) => {
+                let inner = self.make(inner, of, pos)?;
+                Type::Struct(self.struct_copy(*template, inner, pos)?)
+            }
+        })
+    }
+
+    /// The copy of a template struct for `of` as its `T`, by its place in
+    /// the list of structs.
+    pub(super) fn struct_copy(
+        &mut self,
+        template: usize,
+        of: Type,
+        pos: Pos,
+    ) -> Result<usize, Error> {
+        if let Some(&index) = self.struct_copies.get(&(template, of)) {
+            return Ok(index);
+        }
+        let source = self.struct_templates[template].source;
+        if self.depth(of) >= DEEPEST {
+            return Err(Error::at(
+                pos,
+                format!(
+                    "this needs a `{}` with more than {DEEPEST} templates inside each other. A template that uses itself with a bigger type each time never ends",
+                    source.name
+                ),
+            ));
+        }
+        let patterns = self.struct_templates[template].fields.clone();
+        let mut fields = Vec::with_capacity(patterns.len());
+        for (field, pattern) in source.fields.iter().zip(&patterns) {
+            fields.push(Field {
+                name: field.name.clone(),
+                ty: self.make(pattern, Some(of), pos)?,
+            });
+        }
+        // With no `T` known the copy stands for every one of them.
+        let label = if of == Type::Unknown {
+            source.name.clone()
+        } else {
+            format!("{}<{}>", source.name, self.type_name(of))
+        };
+        let index = self.structs.len();
+        self.structs.push(Struct {
+            name: source.name.clone(),
+            fields,
+        });
+        self.labels.push(label);
+        self.copied.push(Some((template, of)));
+        self.struct_copies.insert((template, of), index);
+        Ok(index)
+    }
+
+    /// How many template structs stand inside each other in a type.
+    fn depth(&self, ty: Type) -> usize {
+        match ty {
+            Type::Struct(index) => match self.copied[index] {
+                Some((_, of)) => 1 + self.depth(of),
+                None => 0,
+            },
+            Type::Real | Type::Unit | Type::Unknown => 0,
+        }
+    }
+
+    /// The whole type is known. It is not while the checker has not found
+    /// it yet, and in the try of a template, where `T` has no type.
+    pub(super) fn settled(&self, ty: Type) -> bool {
+        match ty {
+            Type::Unknown => false,
+            Type::Struct(index) => match self.copied[index] {
+                Some((_, of)) => self.settled(of),
+                None => true,
+            },
+            Type::Real | Type::Unit => true,
+        }
+    }
+
+    /// 2 types are the same, as far as both are known. A type that is not
+    /// known yet passes, the pass that knows it checks it.
+    pub(super) fn same(&self, one: Type, other: Type) -> bool {
+        one == other || !self.settled(one) || !self.settled(other)
+    }
+
+    /// A value of the type `ty` can stand where the pattern is written.
+    /// `of` is the `T` of the call as far as the values before told it,
+    /// and a `T` in the pattern that has no type yet takes this one.
+    pub(super) fn fits(&self, pattern: &Pattern, ty: Type, of: &mut Option<Type>) -> bool {
+        if !self.settled(ty) {
+            return true;
+        }
+        match pattern {
+            Pattern::Real => ty == Type::Real,
+            Pattern::Struct(index) => ty == Type::Struct(*index),
+            Pattern::Any => match *of {
+                Some(known) => known == ty,
+                None => {
+                    *of = Some(ty);
+                    true
+                }
+            },
+            Pattern::Of(template, inner) => {
+                let Type::Struct(index) = ty else {
+                    return false;
+                };
+                match self.copied[index] {
+                    Some((made, arg)) if made == *template => self.fits(inner, arg, of),
+                    _ => false,
+                }
+            }
+        }
+    }
+
+    /// A pattern as a message names a value of it, like ``a `Pair<R>` ``.
+    /// `of` is the `T` of the call, when it is known.
+    pub(super) fn wanted(&self, pattern: &Pattern, of: Option<Type>) -> String {
+        match pattern {
+            Pattern::Real => "a number".to_string(),
+            other => format!("a `{}`", self.shown(other, of)),
+        }
+    }
+
+    fn shown(&self, pattern: &Pattern, of: Option<Type>) -> String {
+        match pattern {
+            Pattern::Real => REAL.to_string(),
+            Pattern::Any => of.map_or(ANY, |of| self.type_name(of)).to_string(),
+            Pattern::Struct(index) => self.labels[*index].clone(),
+            Pattern::Of(template, inner) => {
+                let name = &self.struct_templates[*template].source.name;
+                match (&**inner, of) {
+                    (Pattern::Any, None) => name.clone(),
+                    _ => format!("{name}<{}>", self.shown(inner, of)),
+                }
+            }
+        }
+    }
+
+    /// The function with this name that is no method.
+    pub(super) fn function(&self, name: &str) -> Option<Callee> {
+        let template = || self.function_templates.get(name).copied();
+        self.functions
+            .get(name)
+            .map(|function| Callee::Function(*function))
+            .or_else(|| template().map(Callee::Template))
+    }
+
+    /// The method with this name of the struct at `owner` of the list.
+    pub(super) fn method(&self, owner: usize, name: &str) -> Option<Callee> {
+        if let Some(&function) = self.methods.get(&(owner, name)) {
+            return Some(Callee::Function(function));
+        }
+        let key = match self.copied[owner] {
+            Some((template, _)) => Owner::Template(template),
+            None => Owner::Struct(owner),
+        };
+        self.method_templates
+            .get(&(key, name))
+            .map(|template| Callee::Template(*template))
+    }
+
+    /// How many values a call gives it.
+    pub(super) fn takes(&self, callee: Callee) -> usize {
+        match callee {
+            Callee::Function(function) => self.signatures[function].params.len(),
+            Callee::Template(template) => self.templates[template].params.len(),
+        }
+    }
+
+    pub(super) fn name_of(&self, callee: Callee) -> &'a str {
+        match callee {
+            Callee::Function(function) => self.signatures[function].name,
+            Callee::Template(template) => &self.templates[template].source.name,
+        }
+    }
+
+    /// The templates that say what a sign does with a value of the type
+    /// `left` in front of it and one of `right` behind it. `right` is None
+    /// for the minus in front of a value.
+    pub(super) fn signs(&self, op: BinaryOp, left: Type, right: Option<Type>) -> Vec<usize> {
+        let fits = |at: &usize| {
+            let found = &self.templates[*at];
+            let mut of = None;
+            found.source.name == op.sign()
+                && found.params.len() == usize::from(right.is_some())
+                && found
+                    .owner
+                    .as_ref()
+                    .is_some_and(|owner| self.fits(owner, left, &mut of))
+                && found
+                    .params
+                    .iter()
+                    .zip(right)
+                    .all(|(pattern, right)| self.fits(pattern, right, &mut of))
+        };
+        self.sign_templates.iter().copied().filter(fits).collect()
+    }
+
+    /// The head of the copy of a template for `of` as its `T`.
+    pub(super) fn copy(
+        &mut self,
+        template: usize,
+        of: Type,
+        asked: Pos,
+    ) -> Result<Signature<'a>, Error> {
+        let found = self.templates[template].clone();
+        self.signature(&found, Some(CopyOf { of, asked }))
+    }
+
+    /// Makes the copy a body asked for. False when it is there already.
+    pub(super) fn grant(&mut self, want: Want) -> Result<bool, Error> {
+        match want {
+            Want::Struct { template, of, pos } => {
+                if self.struct_copies.contains_key(&(template, of)) {
+                    return Ok(false);
+                }
+                self.struct_copy(template, of, pos)?;
+            }
+            Want::Function {
+                template,
+                of,
+                asked,
+            } => {
+                if self.function_copies.contains_key(&(template, of)) {
+                    return Ok(false);
+                }
+                let signature = self.copy(template, of, asked)?;
+                self.function_copies
+                    .insert((template, of), self.signatures.len());
+                self.signatures.push(signature);
+                self.sources.push(self.templates[template].source);
+            }
+        }
+        Ok(true)
+    }
+
+    /// A type as a part of a name in the object file. A symbol holds no
+    /// `<`, so `Pair<R>` is `Pair..R` there, which no name of a program is.
+    pub(super) fn symbol_name(&self, ty: Type) -> String {
+        self.type_name(ty).replace('<', "..").replace('>', "")
+    }
+}

@@ -161,17 +161,46 @@ C { r: nan i: nan }
 }
 
 #[test]
-fn the_triangle_example_runs() {
+fn the_triangle_program_runs() {
     assert_eq!(
-        run(include_str!("../../examples/triangle.math")),
+        run(r"degrees R = a * 180 / PI
+
+round R = floor(a * 100 + 0.5) / 100
+
+main {
+    a = 3
+    b = 4
+    print(sqrt(a^2 + b^2))
+    print(round(degrees(atan2(a, b))))
+    print(round(sin(PI / 6)))
+    print(round(cos(PI / 3)))
+    print(round(exp(1)))
+    print(round(log(exp(2))))
+}
+"),
         "5\n36.87\n0.5\n0.5\n2.72\n2\n"
     );
 }
 
 #[test]
-fn the_complex_example_runs() {
+fn the_complex_program_runs() {
     assert_eq!(
-        run(include_str!("../../examples/complex.math")),
+        run(r"square T = a * a
+
+main {
+    z = 3 + 4i
+    print(z)
+    print(z.r)
+    print(z.abs)
+    print(z.conj)
+    print(z * z.conj)
+    print((1 + 2i) / (3 - 4i))
+    print(2 * z - 1)
+    print(I^2)
+    print(z^2)
+    print(square(I))
+}
+"),
         "C { r: 3 i: 4 }
 3
 5

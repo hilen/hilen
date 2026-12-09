@@ -6,7 +6,9 @@ use std::ops::Range;
 
 use super::{
     body::Body,
-    index::{Constant, Field, Function, Index, Local, LocalKind, Role, Struct, Symbol, Ty},
+    index::{
+        Constant, Field, Function, Index, Local, LocalKind, Role, Struct, Symbol, Ty, Written,
+    },
     shelf::Book,
 };
 use crate::{
@@ -210,11 +212,35 @@ impl<'a> Items<'a> {
         ends_text(self.kind(at + 1)) || self.starts_line(at + 1)
     }
 
+    /// The token behind the type that starts at `at`: behind its name, or
+    /// behind the `>` of its `< >`. The flag says that a `>=` ended the
+    /// type, which is its `>` and the `=` of a body. None when no type
+    /// starts there.
+    fn behind_type(&self, at: usize) -> Option<(usize, bool)> {
+        if !self.names_type(at) {
+            return None;
+        }
+        let mut end = at + 1;
+        let mut open = 0_usize;
+        loop {
+            match self.kind(end) {
+                Some(TokenKind::Less) => open += 1,
+                Some(TokenKind::Greater) if open > 0 => open -= 1,
+                Some(TokenKind::GreaterEqual) if open == 1 => return Some((end + 1, true)),
+                Some(TokenKind::Ident(_)) if open > 0 => {}
+                // The type ends here, also one with no `>` yet.
+                _ => return Some((end, false)),
+            }
+            end += 1;
+        }
+    }
+
     /// The head of a function that takes 1 value goes on at `at`: the type
     /// of the value, then a `->` or the body. A function of the C library
     /// has no body, its head ends with its line.
     fn takes_one(&self, at: usize) -> bool {
-        self.names_type(at) && (self.starts_body(at + 1) || self.ends_line(at))
+        self.behind_type(at)
+            .is_some_and(|(end, body)| body || self.starts_body(end) || self.ends_line(end - 1))
     }
 
     /// A function starts at `at`, where no body is open: its name, then
@@ -255,14 +281,18 @@ impl<'a> Items<'a> {
         (named && bare) || (!closed && (self.heads_block(at) || self.heads_constant(at)))
     }
 
-    /// The name at this token as a type, if a name stands here.
+    /// The type at this token, with what stands in its `< >`, if a name
+    /// stands here.
+    fn written(&mut self) -> Option<Written> {
+        let written = self
+            .index
+            .written_type(self.tokens, self.at, self.tokens.len())?;
+        self.at = written.next;
+        Some(written)
+    }
+
     fn type_name(&mut self) -> Option<Ty> {
-        let Some(TokenKind::Ident(name)) = self.kind(self.at) else {
-            return None;
-        };
-        let range = self.range(self.at);
-        self.at += 1;
-        Some(self.index.type_at(name, range))
+        self.written().map(|written| written.ty)
     }
 
     /// The token behind the last one of a body in `{ }` whose first token
@@ -390,13 +420,17 @@ impl<'a> Items<'a> {
         self.index
             .name(&range, Symbol::Constant(name.clone()), Role::Constant);
         let mut ty = None;
+        // A `>=` ended the type: it holds the `=` of the value.
+        let mut equals = false;
         if self.kind(self.at) == Some(&TokenKind::Colon) {
             self.at += 1;
-            ty = self.type_name();
+            let written = self.written();
+            equals = written.as_ref().is_some_and(|written| written.equals);
+            ty = written.map(|written| written.ty);
         }
-        let mut whole = start..self.range(self.at - 1).end;
-        if self.kind(self.at) == Some(&TokenKind::Equals) {
-            let first = self.at + 1;
+        let mut whole = start..self.range(self.at - 1).end - usize::from(equals);
+        if equals || self.kind(self.at) == Some(&TokenKind::Equals) {
+            let first = if equals { self.at } else { self.at + 1 };
             let end = self.line_end(first, column);
             self.values.push((self.index.constants.len(), first..end));
             whole.end = self.range(end - 1).end;
@@ -418,12 +452,12 @@ impl<'a> Items<'a> {
         let number = self.index.functions.len();
         let name = match self.kind(self.at) {
             Some(TokenKind::Ident(name)) => {
-                let symbol = match &self.owner {
-                    Some(Ty::Struct(owner)) => Symbol::Method {
-                        owner: owner.clone(),
+                let symbol = match self.owner.as_ref().and_then(Ty::owner) {
+                    Some(owner) => Symbol::Method {
+                        owner: owner.to_string(),
                         name: name.clone(),
                     },
-                    Some(Ty::Real) | None => Symbol::Function(name.clone()),
+                    None => Symbol::Function(name.clone()),
                 };
                 self.index.name(&range, symbol, Role::Function);
                 name.clone()
@@ -444,6 +478,9 @@ impl<'a> Items<'a> {
             written: false,
             locals: Vec::new(),
         };
+        // A `>=` ended the last type of the head: it holds the `=` of a
+        // body.
+        let mut equals = false;
         if self.kind(self.at) == Some(&TokenKind::LeftParen) {
             self.at += 1;
             loop {
@@ -476,22 +513,25 @@ impl<'a> Items<'a> {
             // The parameter has no name in the head, so it is defined
             // where its type stands.
             let range = self.range(self.at);
-            let ty = self.type_name();
+            let written = self.written();
+            equals = written.as_ref().is_some_and(|written| written.equals);
             function.locals.push(Local {
                 name: PARAM.to_string(),
                 range,
-                ty,
+                ty: written.map(|written| written.ty),
                 kind: LocalKind::Parameter,
             });
         }
-        if self.kind(self.at) == Some(&TokenKind::Arrow) {
+        if !equals && self.kind(self.at) == Some(&TokenKind::Arrow) {
             self.at += 1;
-            function.result = self.type_name();
+            let written = self.written();
+            equals = written.as_ref().is_some_and(|written| written.equals);
+            function.result = written.map(|written| written.ty);
             function.written = true;
         }
-        function.header.end = self.range(self.at - 1).end;
-        let body = self.kind(self.at) == Some(&TokenKind::LeftBrace);
-        let value = self.kind(self.at) == Some(&TokenKind::Equals);
+        function.header.end = self.range(self.at - 1).end - usize::from(equals);
+        let body = !equals && self.kind(self.at) == Some(&TokenKind::LeftBrace);
+        let value = equals || self.kind(self.at) == Some(&TokenKind::Equals);
         // A function of the C library has no body. It gives a number.
         if !function.written && !body && !value {
             function.result = Some(Ty::Real);
@@ -499,7 +539,7 @@ impl<'a> Items<'a> {
         self.index.functions.push(function);
         // A body behind a `=` is 1 value, and ends with its line.
         if value {
-            let first = self.at + 1;
+            let first = if equals { self.at } else { self.at + 1 };
             let end = self.line_end(first, column);
             self.bodies.push((number, first..end));
             self.at = end;
