@@ -148,11 +148,16 @@ impl<'a> Body<'a> {
                 self.at += 1;
                 self.set_tail(None);
             }
-            // The `=` of a new value for what stands in front of it. Such
-            // a statement gives nothing.
-            Some(TokenKind::Equals) => {
+            // The `=` or the `+=` of a new value for what stands in front
+            // of it. Such a statement gives nothing.
+            Some(TokenKind::Equals | TokenKind::PlusEquals) => {
                 self.at += 1;
                 self.expr();
+                self.set_tail(None);
+            }
+            // The `++` behind what it adds 1 to. It gives nothing either.
+            Some(TokenKind::PlusPlus) => {
+                self.at += 1;
                 self.set_tail(None);
             }
             _ => {

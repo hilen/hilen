@@ -31,6 +31,10 @@ pub enum TokenKind {
     Greater,
     GreaterEqual,
     Plus,
+    /// `+=`, which adds a value to what stands in front of it.
+    PlusEquals,
+    /// `++`, which adds 1 to what stands in front of it.
+    PlusPlus,
     Minus,
     Star,
     Slash,
@@ -65,6 +69,8 @@ impl Display for TokenKind {
             Self::Greater => ">",
             Self::GreaterEqual => ">=",
             Self::Plus => "+",
+            Self::PlusEquals => "+=",
+            Self::PlusPlus => "++",
             Self::Minus => "-",
             Self::Star => "*",
             Self::Slash => "/",
@@ -306,6 +312,8 @@ impl Lexer {
             '<' => TokenKind::Less,
             '>' if self.eat('=') => TokenKind::GreaterEqual,
             '>' => TokenKind::Greater,
+            '+' if self.eat('=') => TokenKind::PlusEquals,
+            '+' if self.eat('+') => TokenKind::PlusPlus,
             '+' => TokenKind::Plus,
             '*' => TokenKind::Star,
             '/' => TokenKind::Slash,

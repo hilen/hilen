@@ -1,0 +1,49 @@
+//! `math fmt` reads a program on stdin and prints it formatted.
+
+use std::{
+    io::Write,
+    process::{Command, Output, Stdio},
+};
+
+fn fmt(source: &str) -> Output {
+    let mut child = Command::new(env!("CARGO_BIN_EXE_math"))
+        .arg("fmt")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut pipe = child.stdin.take().unwrap();
+    pipe.write_all(source.as_bytes()).unwrap();
+    // The program reads to the end of its input.
+    drop(pipe);
+    child.wait_with_output().unwrap()
+}
+
+#[test]
+fn fmt_prints_the_formatted_program() {
+    let output = fmt("f R=a^2+3*a\n\n\nmain{\nprint(f(4)/2)   // 14\n}\n");
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "f R = a^2 + 3 * a\n\nmain {\n    print(f(4) / 2)   // 14\n}\n"
+    );
+    assert!(output.stderr.is_empty());
+}
+
+/// The place has the name `<stdin>`, by which an editor tells code that
+/// does not parse yet from a formatter that failed.
+#[test]
+fn fmt_of_a_text_that_does_not_parse_prints_only_the_mistake() {
+    let output = fmt("main {\n    print(1 +)\n}\n");
+    assert_eq!(output.status.code(), Some(1));
+    assert!(output.stdout.is_empty());
+    assert_eq!(
+        String::from_utf8(output.stderr).unwrap(),
+        "<stdin>:2:14: expected a number, a name or `(`, found `)`\n"
+    );
+}

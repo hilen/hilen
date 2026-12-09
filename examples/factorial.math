@@ -1,9 +1,5 @@
-// An `if` runs 1 of its blocks, and the value of that block is its value.
-// A function that calls itself gets what it gives from the block that does
-// not: here the `1`.
 factorial R = if a <= 1 { 1 } else { a * factorial(a - 1) }
 
-// -1 for a number left of 0, 0 for 0 and 1 for a number right of 0.
 sign R {
     if a < 0 {
         -1
@@ -15,13 +11,11 @@ sign R {
 }
 
 main {
-    print(factorial(5)) // 120
-    print(sign(-3))     // -1
-    // A name of a function gets its first value with `=`, and a new one
-    // the same way.
+    print(factorial(5))
+    print(sign(-3))
     count = 0
     if sign(7) == 1 {
-        count = count + 1
+        count++
     }
-    print(count) // 1
+    print(count)
 }

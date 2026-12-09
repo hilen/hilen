@@ -2,6 +2,7 @@ mod ast;
 mod check;
 mod codegen;
 mod error;
+mod format;
 mod lexer;
 mod library;
 mod link;
@@ -13,6 +14,7 @@ mod typed;
 use std::{
     env::args,
     fs::read_to_string,
+    io::{Read, Write, stdin, stdout},
     path::Path,
     process::{Command, ExitCode},
     time::{Duration, Instant},
@@ -24,6 +26,7 @@ use crate::{
     check::check,
     codegen::compile,
     error::{Error, Origin},
+    format::{Refused, format},
     lexer::lex,
     link::link,
     lsp::serve,
@@ -33,6 +36,12 @@ use crate::{
 const SERVER: &str = "lsp";
 /// The word after `math` that builds a program and starts it.
 const RUN: &str = "run";
+/// The word after `math` that formats the program on stdin.
+const FORMAT: &str = "fmt";
+/// The name of the text on stdin in the place of a mistake, like
+/// `<stdin>:2:5`. An editor knows by it that the code only does not parse
+/// yet.
+const STDIN: &str = "<stdin>";
 
 fn main() -> ExitCode {
     let arguments: Vec<String> = args().skip(1).collect();
@@ -40,6 +49,7 @@ fn main() -> ExitCode {
         [word] if word == SERVER => serve()
             .map(|()| ExitCode::SUCCESS)
             .map_err(|error| error.describe("math lsp")),
+        [word] if word == FORMAT => fmt(),
         [word, file] if word == RUN => run(Path::new(file)).map_err(|error| error.describe(file)),
         [file] => {
             let source = Path::new(file);
@@ -48,7 +58,9 @@ fn main() -> ExitCode {
                 .map_err(|error| error.describe(file))
         }
         _ => {
-            eprintln!("usage: math <file.math>\n       math run <file.math>\n       math lsp");
+            eprintln!(
+                "usage: math <file.math>\n       math run <file.math>\n       math fmt < file.math\n       math lsp"
+            );
             return ExitCode::from(2);
         }
     };
@@ -77,6 +89,29 @@ fn build(source: &Path, program: &Path) -> Result<(), Error> {
     let checked = check(&library::with(lex(&text, Origin::Program)?)?)?;
     let object = compile(&checked)?;
     link(&object, program)
+}
+
+/// Reads a program on stdin and prints it formatted. A text that does not
+/// parse prints nothing, the error names the place of the mistake.
+fn fmt() -> Result<ExitCode, String> {
+    let mut source = String::new();
+    stdin()
+        .read_to_string(&mut source)
+        .map_err(|error| format!("math fmt: cannot read the text: {error}"))?;
+    let text = match format(&source) {
+        Ok(text) => text,
+        Err(Refused::Unparsed(error)) => return Err(error.describe(STDIN)),
+        Err(Refused::Changed) => {
+            return Err(
+                "math fmt: the formatted text would not read as the same code, so it is not given"
+                    .to_string(),
+            );
+        }
+    };
+    stdout()
+        .write_all(text.as_bytes())
+        .map_err(|error| format!("math fmt: cannot write the text: {error}"))?;
+    Ok(ExitCode::SUCCESS)
 }
 
 /// Builds the program in a temp folder, so nothing lands next to the

@@ -82,6 +82,10 @@ pub enum Statement {
     /// A value for what stands in front of the `=`. A bare name that the
     /// function does not know yet is new by it, like `total = 0`.
     Assign { target: Expr, pos: Pos, value: Expr },
+    /// A new value for what stands in front of the sign, made from its
+    /// old one: `total += 2` adds the value, and `total++` adds 1. `pos`
+    /// is the place of the sign.
+    Update { target: Expr, pos: Pos, value: Expr },
     /// A value in the middle of a block. Nothing takes it.
     Expr(Expr),
     /// The last value of a block with a `;` behind it, which stands at

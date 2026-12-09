@@ -225,21 +225,29 @@ impl<'a> Scope<'a> {
                     let found = self.value(value)?;
                     return Ok(self.first_value(name, found.ty, found));
                 }
-                let old = self.expr(target)?;
-                let Some(place) = self.place(&old) else {
+                let (place, ty) = self.target(target, *pos)?;
+                let value = self.typed(value, ty)?;
+                Ok(Step::Set { place, value })
+            }
+            Statement::Update { target, pos, value } => {
+                // Only the refusal counts here: a constant cannot change.
+                // A name that is not there yet is unknown, `+=` starts none.
+                if let Source::Variable(name) = &target.kind {
+                    self.is_new(name, target.pos)?;
+                }
+                let (place, ty) = self.target(target, *pos)?;
+                let sum = self.binary(BinaryOp::Add, target, value, *pos)?;
+                if sum.ty != ty && sum.ty != Type::Unknown && ty != Type::Unknown {
                     return Err(Error::at(
                         *pos,
-                        "only a variable or a field of it can get a new value",
-                    ));
-                };
-                if let Some(name) = self.fixed(&place, target.pos) {
-                    return Err(Error::at(
-                        target.pos,
-                        format!("`{name}` is a parameter and cannot change"),
+                        format!(
+                            "{} is needed here, but `+` gives {}",
+                            self.a(ty),
+                            self.a(sum.ty)
+                        ),
                     ));
                 }
-                let value = self.typed(value, old.ty)?;
-                Ok(Step::Set { place, value })
+                Ok(Step::Set { place, value: sum })
             }
             Statement::Expr(expr) => Ok(Step::Run(self.expr(expr)?)),
             Statement::Drop { value, pos } => {
@@ -253,6 +261,25 @@ impl<'a> Scope<'a> {
                 Ok(Step::Run(value))
             }
         }
+    }
+
+    /// The place a statement gives a new value, with the type of the value
+    /// it holds now. `pos` is the place of the sign of the statement.
+    fn target(&mut self, target: &'a ast::Expr, pos: Pos) -> Result<(Place, Type), Error> {
+        let old = self.expr(target)?;
+        let Some(place) = self.place(&old) else {
+            return Err(Error::at(
+                pos,
+                "only a variable or a field of it can get a new value",
+            ));
+        };
+        if let Some(name) = self.fixed(&place, target.pos) {
+            return Err(Error::at(
+                target.pos,
+                format!("`{name}` is a parameter and cannot change"),
+            ));
+        }
+        Ok((place, old.ty))
     }
 
     /// A bare name in front of a `=` is new by it: no local has the name,

@@ -1,0 +1,412 @@
+//! The formatter. `math fmt` reads a program on stdin and prints it in the
+//! form the language has for it.
+//!
+//! A line break ends a value in Math, so the formatter keeps every line
+//! break and every token as typed. It sets the spaces inside a line, the
+//! indent of a line and the empty lines between the lines.
+
+use std::{iter::once, ops::Range};
+
+use crate::{
+    ast::Program,
+    error::{Error, Origin},
+    lexer::{Scan, Token, TokenKind, scan},
+    parser::{Notes, parse},
+};
+
+/// 1 step of the indent.
+const INDENT: &str = "    ";
+
+/// Why a text got no format.
+#[derive(Debug)]
+pub enum Refused {
+    /// The text does not parse.
+    Unparsed(Error),
+    /// The formatted text would not read as the same code. That is a fault
+    /// of the formatter, which gives no text then.
+    Changed,
+}
+
+/// The code and the comment of 1 line of the source.
+#[derive(Clone, Default)]
+struct Line {
+    /// The tokens of the line, by their place in the list.
+    tokens: Range<usize>,
+    /// The bytes of the `//` comment the line ends with.
+    comment: Option<Range<usize>>,
+}
+
+pub fn format(source: &str) -> Result<String, Refused> {
+    let Scan {
+        tokens,
+        comments,
+        error,
+    } = scan(source, Origin::Program);
+    if let Some(error) = error {
+        return Err(Refused::Unparsed(error));
+    }
+    let notes = parse(tokens.clone(), &mut Program::default()).map_err(Refused::Unparsed)?;
+    let layout = Layout {
+        source,
+        tokens: &tokens,
+        notes: &notes,
+    };
+    let text = layout.text(&lines(source, &tokens, &comments));
+    if reads_the_same(source, &tokens, &comments, &text) {
+        Ok(text)
+    } else {
+        Err(Refused::Changed)
+    }
+}
+
+/// The tokens and the comment of every line of the source, also of the
+/// empty ones.
+fn lines(source: &str, tokens: &[Token], comments: &[Range<usize>]) -> Vec<Line> {
+    let starts: Vec<usize> = once(0)
+        .chain(source.match_indices('\n').map(|(at, _)| at + 1))
+        .collect();
+    let mut lines = vec![Line::default(); starts.len()];
+    for (at, token) in tokens.iter().enumerate() {
+        if token.kind == TokenKind::End {
+            continue;
+        }
+        let line = &mut lines[token.pos.line - 1];
+        if line.tokens.is_empty() {
+            line.tokens.start = at;
+        }
+        line.tokens.end = at + 1;
+    }
+    for comment in comments {
+        let line = starts.partition_point(|start| *start <= comment.start) - 1;
+        lines[line].comment = Some(comment.clone());
+    }
+    lines
+}
+
+fn opens(kind: &TokenKind) -> bool {
+    matches!(kind, TokenKind::LeftBrace | TokenKind::LeftParen)
+}
+
+fn closes(kind: &TokenKind) -> bool {
+    matches!(kind, TokenKind::RightBrace | TokenKind::RightParen)
+}
+
+/// A value goes on behind this token, so the line after it starts nothing
+/// new.
+fn continues(kind: &TokenKind) -> bool {
+    matches!(
+        kind,
+        TokenKind::Plus
+            | TokenKind::Minus
+            | TokenKind::Star
+            | TokenKind::Slash
+            | TokenKind::Caret
+            | TokenKind::Equals
+            | TokenKind::PlusEquals
+            | TokenKind::EqualEqual
+            | TokenKind::NotEqual
+            | TokenKind::Less
+            | TokenKind::LessEqual
+            | TokenKind::Greater
+            | TokenKind::GreaterEqual
+            | TokenKind::Arrow
+            | TokenKind::Dot
+    )
+}
+
+/// At most 1 empty line stands between 2 lines, and none at the start of
+/// the file.
+fn empty_line(wanted: bool, text: &mut String) {
+    if wanted && !text.is_empty() {
+        text.push('\n');
+    }
+}
+
+struct Layout<'a> {
+    source: &'a str,
+    tokens: &'a [Token],
+    notes: &'a Notes,
+}
+
+impl Layout<'_> {
+    fn text(&self, lines: &[Line]) -> String {
+        let mut text = String::new();
+        // How many brackets are open in front of the line.
+        let mut depth = 0_usize;
+        // An empty line stands in front of the line.
+        let mut empty = false;
+        // The line before ends with a bracket that opens.
+        let mut opened = false;
+        // The line before ends in the middle of a value.
+        let mut goes_on = false;
+        for line in lines {
+            let code = &self.tokens[line.tokens.clone()];
+            let Some(last) = code.last() else {
+                if line.comment.is_none() {
+                    empty = true;
+                    continue;
+                }
+                empty_line(empty && !opened, &mut text);
+                empty = false;
+                opened = false;
+                text.push_str(&INDENT.repeat(depth));
+                self.comment(line, &mut text);
+                text.push('\n');
+                continue;
+            };
+            let closers = code.iter().take_while(|token| closes(&token.kind)).count();
+            empty_line(empty && !opened && closers == 0, &mut text);
+            empty = false;
+            let level = depth.saturating_sub(closers) + usize::from(goes_on && closers == 0);
+            text.push_str(&INDENT.repeat(level));
+            self.code(line, &mut text);
+            self.comment(line, &mut text);
+            text.push('\n');
+            let before = depth;
+            for token in code {
+                if opens(&token.kind) {
+                    depth += 1;
+                } else if closes(&token.kind) {
+                    depth = depth.saturating_sub(1);
+                }
+            }
+            opened = opens(&last.kind);
+            // A line that opens a bracket is indented by it already.
+            goes_on = depth <= before && continues(&last.kind);
+        }
+        text
+    }
+
+    /// The tokens of a line with the spaces between them.
+    fn code(&self, line: &Line, text: &mut String) {
+        for at in line.tokens.clone() {
+            if at > line.tokens.start && self.gap(at - 1, at) {
+                text.push(' ');
+            }
+            text.push_str(&self.source[self.tokens[at].range.clone()]);
+        }
+    }
+
+    /// The comment of a line. Behind code it keeps the spaces in front of
+    /// it as typed, so a row of comments that stand under each other stays
+    /// one.
+    fn comment(&self, line: &Line, text: &mut String) {
+        let Some(comment) = &line.comment else {
+            return;
+        };
+        if let Some(last) = line.tokens.clone().last() {
+            let end = self.tokens[last].range.end;
+            let typed = self.source[end..comment.start].chars().count();
+            text.push_str(&" ".repeat(typed.max(1)));
+        }
+        text.push_str(self.source[comment.clone()].trim_end());
+    }
+
+    /// A space stands between the tokens at `left` and `right` of the
+    /// list, which are neighbors on a line.
+    fn gap(&self, left: usize, right: usize) -> bool {
+        if self.power(left) || self.power(right) || self.noted(&self.notes.negations, left) {
+            return false;
+        }
+        match (&self.tokens[left].kind, &self.tokens[right].kind) {
+            (
+                _,
+                TokenKind::RightParen
+                | TokenKind::Comma
+                | TokenKind::Semicolon
+                | TokenKind::Colon
+                | TokenKind::Dot
+                | TokenKind::PlusPlus,
+            )
+            | (TokenKind::LeftParen | TokenKind::Dot, _)
+            | (TokenKind::LeftBrace, TokenKind::RightBrace) => false,
+            // A `(` right behind a name holds what a call or a function
+            // takes.
+            (before, TokenKind::LeftParen) => !matches!(before, TokenKind::Ident(_)),
+            _ => true,
+        }
+    }
+
+    /// The token is a `^` that stands right at its 2 values, like the one
+    /// of `a^2`. As the name of a method it is a word like any other. And
+    /// behind a `}` it has a space on both sides, `C { r: 1 i: 0 }^a` is
+    /// hard to read.
+    fn power(&self, at: usize) -> bool {
+        self.tokens[at].kind == TokenKind::Caret
+            && !self.noted(&self.notes.sign_names, at)
+            && (at == 0 || self.tokens[at - 1].kind != TokenKind::RightBrace)
+    }
+
+    /// The parser noted the token at `at`. It notes them in their order.
+    fn noted(&self, places: &[usize], at: usize) -> bool {
+        places.binary_search(&at).is_ok()
+    }
+}
+
+/// The formatted text has the tokens and the comments of the source, with
+/// a line break between the same tokens. So it parses to the same program.
+fn reads_the_same(source: &str, tokens: &[Token], comments: &[Range<usize>], text: &str) -> bool {
+    let after = scan(text, Origin::Program);
+    // The parser reads the end of the file as a line break of its own.
+    let new_line = |tokens: &[Token], at: usize| {
+        at > 0 && tokens[at].kind != TokenKind::End && tokens[at - 1].pos.line < tokens[at].pos.line
+    };
+    after.error.is_none()
+        && tokens.len() == after.tokens.len()
+        && (0..tokens.len()).all(|at| {
+            tokens[at].kind == after.tokens[at].kind
+                && new_line(tokens, at) == new_line(&after.tokens, at)
+        })
+        && comments.len() == after.comments.len()
+        && comments
+            .iter()
+            .zip(&after.comments)
+            .all(|(old, new)| source[old.clone()].trim_end() == text[new.clone()].trim_end())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{
+        fs::{read_dir, read_to_string},
+        path::Path,
+    };
+
+    use super::*;
+
+    fn formatted(source: &str) -> String {
+        format(source).unwrap()
+    }
+
+    #[test]
+    fn the_spaces_of_a_line_follow_its_signs() {
+        assert_eq!(formatted("f R=a^2+3*a\n"), "f R = a^2 + 3 * a\n");
+        assert_eq!(
+            formatted("area( width:R ,height :R )->R{width*height}\n"),
+            "area(width: R, height: R) -> R { width * height }\n"
+        );
+        assert_eq!(
+            formatted("main{print (f( 1,2 ) . x)}\n"),
+            "main { print(f(1, 2).x) }\n"
+        );
+        assert_eq!(
+            formatted("main{p=Point{x:1 y:2}\nq=Empty{ }\n}\n"),
+            "main { p = Point { x: 1 y: 2 }\n    q = Empty {}\n}\n"
+        );
+        assert_eq!(
+            formatted("main{if a<=1{stepped ;}else{print(1)}}\n"),
+            "main { if a <= 1 { stepped; } else { print(1) } }\n"
+        );
+        assert_eq!(
+            formatted("main{x=1\nx+=2\nx ++\n}\n"),
+            "main { x = 1\n    x += 2\n    x++\n}\n"
+        );
+    }
+
+    #[test]
+    fn a_power_has_no_spaces_and_a_minus_in_front_of_a_value_none_behind_it() {
+        assert_eq!(
+            formatted("main{x= - a - - b\nprint(2 ^ - 1 + (1+2) ^ (3))}\n"),
+            "main { x = -a - -b\n    print(2^-1 + (1 + 2)^(3)) }\n"
+        );
+        // Behind a `}` a power keeps its spaces.
+        assert_eq!(
+            formatted("main{print(C{r:1 i:0}^a)}\n"),
+            "main { print(C { r: 1 i: 0 } ^ a) }\n"
+        );
+    }
+
+    #[test]
+    fn a_sign_that_names_a_method_is_a_word() {
+        let source = "V{x:R y:R}\nV{\n+V=V{x:x+a.x y:y+a.y}\n-=V{x:-x y:-y}\n^R=self\n}\n";
+        assert_eq!(
+            formatted(source),
+            "V { x: R y: R }
+V {
+    + V = V { x: x + a.x y: y + a.y }
+    - = V { x: -x y: -y }
+    ^ R = self
+}
+"
+        );
+    }
+
+    #[test]
+    fn the_brackets_set_the_indent_and_the_empty_lines_shrink() {
+        let source = "\n\nmain {\n\nx = (1 +\n2)\n        if x > 1 {\nprint(x)\n\n}\n\n\n    y = x +\n    1\n\n}";
+        assert_eq!(
+            formatted(source),
+            "main {
+    x = (1 +
+        2)
+    if x > 1 {
+        print(x)
+    }
+
+    y = x +
+        1
+}
+"
+        );
+    }
+
+    #[test]
+    fn a_comment_stays_with_the_spaces_in_front_of_it() {
+        let source = "// top  \nmain { // start\n  x = 1   // one\n        // alone\n\n  print(x)// out\n}\n";
+        assert_eq!(
+            formatted(source),
+            "// top
+main { // start
+    x = 1   // one
+    // alone
+
+    print(x) // out
+}
+"
+        );
+    }
+
+    #[test]
+    fn the_lines_stay_as_typed() {
+        let source = "Counter { count: R }
+
+Counter {
+    bump { count = count + 1 }
+    next { count = count + 1 count }
+}
+";
+        assert_eq!(formatted(source), source);
+        assert_eq!(formatted(""), "");
+    }
+
+    #[test]
+    fn a_text_that_does_not_parse_gets_no_format() {
+        let Err(Refused::Unparsed(error)) = format("main {\n    print(1 +)\n}\n") else {
+            panic!("a broken formula was formatted");
+        };
+        assert_eq!(
+            error.describe("<stdin>"),
+            "<stdin>:2:14: expected a number, a name or `(`, found `)`"
+        );
+        let Err(Refused::Unparsed(error)) = format("main {\n    x = 1 $\n}\n") else {
+            panic!("an unknown character was formatted");
+        };
+        assert_eq!(
+            error.describe("<stdin>"),
+            "<stdin>:2:11: unexpected character `$`"
+        );
+    }
+
+    /// A second format changes nothing, in every file of Math this repo
+    /// has.
+    #[test]
+    fn the_standard_library_and_the_examples_format_and_stay_so() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+        for folder in ["std", "examples"] {
+            for entry in read_dir(root.join(folder)).unwrap() {
+                let path = entry.unwrap().path();
+                let once = formatted(&read_to_string(&path).unwrap());
+                assert_eq!(formatted(&once), once, "{}", path.display());
+            }
+        }
+    }
+}

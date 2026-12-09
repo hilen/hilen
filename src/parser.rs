@@ -17,20 +17,32 @@ const ITEM: &str = "a struct, a function or a constant";
 const SEMICOLON: &str =
     "a `;` stands only behind the last value of a block, which the block then does not give";
 
+/// What only the parser knows of some tokens, by their place in the list.
+/// The formatter sets its spaces by it.
+#[derive(Default)]
+pub struct Notes {
+    /// Each `-` that stands in front of a value, like the one of `-x`.
+    pub negations: Vec<usize>,
+    /// Each sign that is the name of a method, like the `+` of
+    /// `+ C { .. }`.
+    pub sign_names: Vec<usize>,
+}
+
 /// Reads the tokens of 1 text into `program`, after what it holds already.
-pub fn parse(tokens: Vec<Token>, program: &mut Program) -> Result<(), Error> {
+pub fn parse(tokens: Vec<Token>, program: &mut Program) -> Result<Notes, Error> {
     let mut parser = Parser {
         tokens,
         at: 0,
         bare: false,
         lines: true,
+        notes: Notes::default(),
     };
     loop {
         // A name with a capital first letter is a struct, any other name is
         // a function.
         let names_struct = matches!(parser.peek(), TokenKind::Ident(name) if starts_capital(name));
         match parser.peek() {
-            TokenKind::End => return Ok(()),
+            TokenKind::End => break,
             // A name with a value is a constant. No word marks it, it
             // stands in capitals.
             _ if names_struct
@@ -46,6 +58,7 @@ pub fn parse(tokens: Vec<Token>, program: &mut Program) -> Result<(), Error> {
             _ => program.functions.push(parser.function(ITEM, false)?),
         }
     }
+    Ok(parser.notes)
 }
 
 struct Parser {
@@ -60,6 +73,7 @@ struct Parser {
     /// next statement or the next method. Inside a `( )` and in a struct
     /// value a line break ends nothing.
     lines: bool,
+    notes: Notes,
 }
 
 impl Parser {
@@ -251,6 +265,7 @@ impl Parser {
     /// with nothing behind it on its line has no body: a function of the
     /// C library.
     fn function(&mut self, wanted: &str, method: bool) -> Result<Function, Error> {
+        let at = self.at;
         let Token { kind, pos, .. } = self.advance();
         let name = match kind {
             TokenKind::Ident(name) if starts_capital(&name) => {
@@ -263,7 +278,10 @@ impl Parser {
             }
             TokenKind::Ident(name) => name,
             other => match sign(&other) {
-                Some(op) if method => op.sign().to_string(),
+                Some(op) if method => {
+                    self.notes.sign_names.push(at);
+                    op.sign().to_string()
+                }
                 Some(op) => {
                     return Err(Error::at(
                         pos,
@@ -409,6 +427,26 @@ impl Parser {
                 let value = self.expr()?;
                 self.no_semicolon()?;
                 statements.push(Statement::Assign {
+                    target: expr,
+                    pos,
+                    value,
+                });
+                continue;
+            }
+            // `total += 2` and `total++` make the new value from the old
+            // one. Like a `=` they are statements and give no value.
+            if matches!(self.peek(), TokenKind::PlusEquals | TokenKind::PlusPlus) {
+                let Token { kind, pos, .. } = self.advance();
+                let value = if kind == TokenKind::PlusPlus {
+                    Expr {
+                        kind: ExprKind::Number(1.0),
+                        pos,
+                    }
+                } else {
+                    self.expr()?
+                };
+                self.no_semicolon()?;
+                statements.push(Statement::Update {
                     target: expr,
                     pos,
                     value,
@@ -562,6 +600,7 @@ impl Parser {
         if self.peek() != &TokenKind::Minus {
             return self.power();
         }
+        self.notes.negations.push(self.at);
         let pos = self.advance().pos;
         let inner = self.unary()?;
         Ok(Expr {

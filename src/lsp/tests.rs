@@ -1,3 +1,5 @@
+mod updates;
+
 use super::{
     index::{Index, Role, Symbol, Ty},
     known::{Home, Known, Offer, OfferKind, offer},

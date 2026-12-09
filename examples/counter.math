@@ -1,45 +1,32 @@
-// A call that takes no value is written by what it gives. One that gives a
-// value has no `()`, like a field. One that gives nothing keeps them.
-// The fields of a struct have no `,` between them, and the values of a
-// struct value have none.
 Counter {
     count: R
     step: R
 }
 
-// The methods of a struct stand in a second block with its name.
 Counter {
-    // Adds the step and gives the new count: `c.stepped`. No line ends
-    // with a `;`, a line break ends it.
     stepped {
-        count = count + step
+        count += step
         count
     }
 
-    // A `;` behind the last value of a block drops that value, so `bump`
-    // gives nothing: `c.bump()`.
     bump {
         stepped;
     }
 
-    // Gives a value: `c.doubled`.
     doubled = 2 * count
-    
-    // A `->` says what a function gives. It is an option, and the compiler
-    // checks the body against it.
+
     next -> Counter {
         copy = self
         copy.bump()
         copy
-        
     }
 }
 
 main {
     c = Counter { count: 0 step: 5 }
     c.bump()
-    print(c.count)      // 5
-    print(c.doubled)    // 10
-    print(c.next.count) // 10
-    print(c.count)      // 5
+    print(c.count)
+    print(c.doubled)
+    print(c.next.count)
+    print(c.count)
 }

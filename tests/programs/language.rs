@@ -301,3 +301,93 @@ fn the_factorial_example_runs() {
         "120\n-1\n1\n"
     );
 }
+
+/// `total += 2` is `total = total + 2`, and `total++` adds 1. Both are
+/// statements like a `=`, so a block that ends with one gives nothing.
+#[test]
+fn a_name_gets_a_new_value_from_its_old_one() {
+    let source = r"Counter { count: R step: R }
+
+Counter {
+    bump { count += step }
+    tick { count++ }
+    next { count++ count }
+}
+
+main {
+    total = 1
+    total += 2 * 3
+    total++
+    print(total)
+    c = Counter { count: 0 step: 5 }
+    c.bump()
+    c.tick()
+    c.count += 10
+    c.step++
+    print(c)
+    print(c.next)
+    z = 1 + 2i
+    z += 1
+    z++
+    z += 3i
+    print(z)
+}
+";
+    assert_eq!(
+        run(source),
+        "8\nCounter { count: 16 step: 6 }\n17\nC { r: 3 i: 5 }\n"
+    );
+}
+
+#[test]
+fn a_wrong_new_value_from_the_old_one_is_refused() {
+    let main = |line: &str| error(&format!("main {{\n    x = 1\n    {line}\n}}\n"));
+    // The name has to be there, `+=` and `++` start none.
+    assert_eq!(
+        error("main {\n    total += 1\n}\n"),
+        "main.math:2:5: unknown name `total`"
+    );
+    assert_eq!(
+        error("main {\n    total++\n}\n"),
+        "main.math:2:5: unknown name `total`"
+    );
+    assert_eq!(
+        error("A = 1\n\nmain {\n    A += 1\n}\n"),
+        "main.math:4:5: `A` is a constant and cannot change"
+    );
+    assert_eq!(
+        error("f R {\n    a++\n}\n"),
+        "main.math:2:5: `a` is a parameter and cannot change"
+    );
+    assert_eq!(
+        main("1++"),
+        "main.math:3:6: only a variable or a field of it can get a new value"
+    );
+    // The sum has to be of the type the name holds.
+    assert_eq!(
+        point_error("main {\n    p = Point { x: 1 y: 2 }\n    p++\n}\n"),
+        "main.math:5:6: `+` is not defined for a `Point` and a number"
+    );
+    assert_eq!(
+        error("V { x: R }\nV {\n    + R = x + a\n}\n\nmain {\n    v = V { x: 1 }\n    v += 1\n}\n"),
+        "main.math:8:7: a `V` is needed here, but `+` gives a number"
+    );
+    // Both are statements and give no value, and `++` stands only behind
+    // what it changes.
+    assert_eq!(
+        main("print(x++)"),
+        "main.math:3:12: expected `,` or `)`, found `++`"
+    );
+    assert_eq!(
+        main("y = x += 1"),
+        "main.math:3:11: expected a number, a name or `(`, found `+=`"
+    );
+    assert_eq!(
+        main("++x"),
+        "main.math:3:5: expected a number, a name or `(`, found `++`"
+    );
+    assert_eq!(
+        main("x++;"),
+        "main.math:3:8: a `;` stands only behind the last value of a block, which the block then does not give"
+    );
+}

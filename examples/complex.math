@@ -1,17 +1,15 @@
-// Complex numbers. A number with `i` right behind it is imaginary, and
-// `I` is the imaginary unit. `C` is their type, with the fields `r` and `i`.
 square C = a * a
 
 main {
     z = 3 + 4i
-    print(z)                   // C { r: 3 i: 4 }
-    print(z.r)                 // 3
-    print(z.abs)               // 5
-    print(z.conj)              // C { r: 3 i: -4 }
-    print(z * z.conj)          // C { r: 25 i: 0 }
-    print((1 + 2i) / (3 - 4i)) // C { r: -0.2 i: 0.4 }
-    print(2 * z - 1)           // C { r: 5 i: 8 }
-    print(I^2)                 // C { r: -1 i: 0 }
-    print(z^2)                 // C { r: -7 i: 24 }
-    print(square(I))           // C { r: -1 i: 0 }
+    print(z)
+    print(z.r)
+    print(z.abs)
+    print(z.conj)
+    print(z * z.conj)
+    print((1 + 2i) / (3 - 4i))
+    print(2 * z - 1)
+    print(I^2)
+    print(z^2)
+    print(square(I))
 }
