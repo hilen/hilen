@@ -70,6 +70,18 @@ impl UIImages {
         tint_svg(include_bytes!("images/copy.svg"), "copy.svg", tint)
     }
 
+    /// The Lucide minus, drawn in `tint`.
+    #[cfg(feature = "gpu")]
+    pub(crate) fn minus(tint: Color) -> Weak<Image> {
+        tint_svg(include_bytes!("images/minus.svg"), "minus.svg", tint)
+    }
+
+    /// The Lucide square, drawn in `tint`.
+    #[cfg(feature = "gpu")]
+    pub(crate) fn square(tint: Color) -> Weak<Image> {
+        tint_svg(include_bytes!("images/square.svg"), "square.svg", tint)
+    }
+
     /// The Lucide arrow up, drawn in `tint`. The same file as the one of
     /// the file browser, so the same name.
     pub(crate) fn arrow_up(tint: Color) -> Weak<Image> {

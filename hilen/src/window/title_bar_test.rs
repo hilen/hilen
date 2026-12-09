@@ -1,6 +1,7 @@
 //! A window with its own title bar: a row of tabs right of the 3 buttons of
-//! macOS, a strip behind it that moves the window, and buttons that
-//! minimize and maximize it. `--present` shows it in a real window to try,
+//! macOS, or left of the own window buttons on Windows and Linux, a strip
+//! behind it that moves the window, and buttons that minimize and maximize
+//! it. `--present` shows it in a real window to try,
 //! a run of the suite checks the state only and gives the title bar of the
 //! system back, so no later test has the own one.
 
@@ -12,7 +13,7 @@ use crate::{
     gm::flat::Rect,
     ui::{
         Button, Container, Label, RowTab, Setup, TabRow, TabRowColors, ViewData, ViewFrame, ViewTest,
-        ViewTouch, view,
+        ViewTouch, WindowButtons, view,
     },
     window::Window,
 };
@@ -31,6 +32,7 @@ struct OwnTitleBar {
     /// Behind the row, a press on it moves the window.
     strip:    Container,
     row:      TabRow,
+    buttons:  WindowButtons,
     state:    Label,
     minimize: Button,
     maximize: Button,
@@ -43,9 +45,15 @@ impl Setup for OwnTitleBar {
         self.strip.place().t(0).lr(0).h(BAR);
         self.strip.enable_touch();
         self.strip.touch().began.sub(Window::start_drag);
+        self.buttons.place().t(0).r(0).h(BAR).w(WindowButtons::WIDTH);
         self.row.place().custom(move |frame: &mut Rect| {
             let left = Window::title_bar_buttons().map_or(0.0, |buttons| buttons.max_x() + AFTER_BUTTONS);
-            *frame = Rect::new(left, 0.0, (self.width() - left).max(0.0), BAR);
+            let right = if WindowButtons::needed() {
+                self.width() - WindowButtons::WIDTH
+            } else {
+                self.width()
+            };
+            *frame = Rect::new(left, 0.0, (right - left).max(0.0), BAR);
         });
         self.tabs = vec![
             RowTab::open("zsh"),
