@@ -1,10 +1,13 @@
+mod inline;
+mod kept;
+
 use std::{
     collections::HashMap,
-    iter::{once, repeat_n},
+    iter::{once, repeat_n, repeat_with},
 };
 
 use cranelift::{
-    codegen::Context,
+    codegen::{control::ControlPlane, ir},
     prelude::{
         AbiParam, Configurable, FloatCC, FunctionBuilder, FunctionBuilderContext, InstBuilder,
         Signature, Value, Variable, settings, types,
@@ -13,35 +16,84 @@ use cranelift::{
 use cranelift_module::{DataDescription, DataId, FuncId, Linkage, Module, default_libcall_names};
 use cranelift_object::{ObjectBuilder, ObjectModule};
 
+use self::inline::{Inliner, callees_first, is_small};
+pub use self::kept::{ENDING as KEPT_ENDING, Kept};
 use crate::{
     ast::{BinaryOp, Comparison},
     error::Error,
     typed::{Block, Expr, ExprKind, Function, Program, Statement, Type, size},
 };
 
-pub fn compile(program: &Program) -> Result<Vec<u8>, Error> {
+/// What the code generator made of a build.
+pub struct Compiled {
+    /// The object file.
+    pub object: Vec<u8>,
+    /// Which functions are small enough to be taken into their callers, by
+    /// their places in the program. A library ships the body of each of
+    /// them.
+    pub small: Vec<bool>,
+    /// The build compiled a function and kept its code. A build that
+    /// found the code of every function kept compiled none.
+    pub stored: bool,
+}
+
+/// The object file of a build. `library` says a library is built: its
+/// functions get symbols the programs that use it can call. `kept` is
+/// where the code of each function is kept for the next build.
+pub fn compile(program: &Program, library: bool, kept: Option<&Kept>) -> Result<Compiled, Error> {
+    compile_watched(program, library, kept, |_, _| {})
+}
+
+/// Compiles a program and shows `watch` each function as it goes into the
+/// object file, with the calls of small functions already replaced by their
+/// bodies.
+fn compile_watched(
+    program: &Program,
+    library: bool,
+    kept: Option<&Kept>,
+    watch: impl FnMut(&Function, &ir::Function),
+) -> Result<Compiled, Error> {
     let mut module = new_module()?;
-    let pow = declare(&mut module, "pow", Linkage::Import, 2, 1)?;
-    let print_real = declare(&mut module, "math_rt_print_real", Linkage::Import, 1, 0)?;
-    let write_real = declare(&mut module, "math_rt_write_real", Linkage::Import, 1, 0)?;
+    let pow = declare(&mut module, POW, Linkage::Import, 2, 1)?;
+    let print_real = declare(&mut module, PRINT_REAL, Linkage::Import, 1, 0)?;
+    let write_real = declare(&mut module, WRITE_REAL, Linkage::Import, 1, 0)?;
     let mut takes_text = module.make_signature();
     let pointer = module.target_config().pointer_type();
     takes_text.params.push(AbiParam::new(pointer));
     let write_text = module
-        .declare_function("math_rt_write_text", Linkage::Import, &takes_text)
+        .declare_function(WRITE_TEXT, Linkage::Import, &takes_text)
         .map_err(Error::backend)?;
+    let runtime = [
+        (POW, pow),
+        (PRINT_REAL, print_real),
+        (WRITE_REAL, write_real),
+        (WRITE_TEXT, write_text),
+    ];
     let mut functions = Vec::with_capacity(program.functions.len());
     for function in &program.functions {
         let (params, results) = shape(program, function);
-        // A function with no body is one of the C library.
-        let linkage = if function.body.is_some() {
-            Linkage::Local
-        } else {
+        let linkage = if function.ready {
             Linkage::Import
+        } else if library && function.shared {
+            Linkage::Export
+        } else {
+            Linkage::Local
         };
         let id = declare(&mut module, &function.symbol, linkage, params, results)?;
         functions.push(id);
     }
+    let named = functions
+        .iter()
+        .zip(&program.functions)
+        .map(|(id, function)| (function.symbol.as_str(), *id));
+    let ids: HashMap<String, FuncId> = named
+        .chain(runtime)
+        .map(|(symbol, id)| (symbol.to_string(), id))
+        .collect();
+    let symbols = ids
+        .iter()
+        .map(|(symbol, id)| (id.as_u32(), symbol.clone()))
+        .collect();
     let mut generator = Generator {
         module,
         program,
@@ -51,17 +103,32 @@ pub fn compile(program: &Program) -> Result<Vec<u8>, Error> {
         write_real,
         write_text,
         texts: HashMap::new(),
+        text_of: HashMap::new(),
+        ids,
+        symbols,
+        kept,
+        stored: false,
     };
-    let mut context = generator.module.make_context();
     let mut builder_context = FunctionBuilderContext::new();
-    for (index, function) in program.functions.iter().enumerate() {
-        if let Some(body) = &function.body {
-            generator.define(function, body, index, &mut context, &mut builder_context)?;
-        }
+    let small = generator.define_all(&mut builder_context, watch)?;
+    if let Some(main) = program.main {
+        generator.define_entry(main, &mut builder_context)?;
     }
-    generator.define_entry(&mut context, &mut builder_context)?;
-    generator.module.finish().emit().map_err(Error::backend)
+    let stored = generator.stored;
+    let object = generator.module.finish().emit().map_err(Error::backend)?;
+    Ok(Compiled {
+        object,
+        small,
+        stored,
+    })
 }
+
+/// The functions every program can call that are no Math code: the power
+/// of the C library, and the runtime that prints.
+const POW: &str = "pow";
+const PRINT_REAL: &str = "math_rt_print_real";
+const WRITE_REAL: &str = "math_rt_write_real";
+const WRITE_TEXT: &str = "math_rt_write_text";
 
 fn new_module() -> Result<ObjectModule, Error> {
     let mut flags = settings::builder();
@@ -166,20 +233,30 @@ struct Generator<'a> {
     write_text: FuncId,
     /// The pieces of text the object file holds, each of them once.
     texts: HashMap<String, DataId>,
+    /// Each piece of text by the number the module gave it.
+    text_of: HashMap<u32, String>,
+    /// Every function the object file can name, by its symbol.
+    ids: HashMap<String, FuncId>,
+    /// The symbol of each of them, by the number the module gave it.
+    symbols: HashMap<u32, String>,
+    /// Where the code of each function is kept for the next build.
+    kept: Option<&'a Kept<'a>>,
+    /// The build compiled a function and kept its code.
+    stored: bool,
 }
 
 impl Generator<'_> {
-    fn define(
+    /// The code of a function, with every call in it still a call.
+    fn build(
         &mut self,
         function: &Function,
         body: &Block,
-        index: usize,
-        context: &mut Context,
         builder_context: &mut FunctionBuilderContext,
-    ) -> Result<(), Error> {
+    ) -> Result<ir::Function, Error> {
         let (params, results) = shape(self.program, function);
-        context.func.signature = real_signature(&self.module, params, results);
-        let mut builder = FunctionBuilder::new(&mut context.func, builder_context);
+        let mut code = ir::Function::new();
+        code.signature = real_signature(&self.module, params, results);
+        let mut builder = FunctionBuilder::new(&mut code, builder_context);
         let entry = builder.create_block();
         builder.append_block_params_for_function_params(entry);
         builder.switch_to_block(entry);
@@ -210,21 +287,81 @@ impl Generator<'_> {
         results.extend(tail);
         frame.builder.ins().return_(&results);
         frame.builder.finalize(self.module.target_config());
-        self.module
-            .define_function(self.functions[index], context)
-            .map_err(Error::backend)?;
-        self.module.clear_context(context);
-        Ok(())
+        Ok(code)
+    }
+
+    /// Puts every function the build makes into the object file. A call of
+    /// a small function becomes the body of that function first, so a small
+    /// function costs nothing at its calls. That holds for a small function
+    /// of a library too: its body comes with the library, and only a call
+    /// that stays a call goes to the code in the library file.
+    fn define_all(
+        &mut self,
+        builder_context: &mut FunctionBuilderContext,
+        mut watch: impl FnMut(&Function, &ir::Function),
+    ) -> Result<Vec<bool>, Error> {
+        let program = self.program;
+        let places: HashMap<u32, usize> = self
+            .functions
+            .iter()
+            .enumerate()
+            .map(|(place, id)| (id.as_u32(), place))
+            .collect();
+        // The body of each small function that is done, as its callers
+        // take it in.
+        let mut small: Vec<Option<ir::Function>> =
+            repeat_with(|| None).take(program.functions.len()).collect();
+        let mut context = self.module.make_context();
+        for index in callees_first(program) {
+            let function = &program.functions[index];
+            let Some(body) = &function.body else {
+                continue;
+            };
+            context.func = self.build(function, body, builder_context)?;
+            let inliner = Inliner {
+                small: &small,
+                places: &places,
+            };
+            context.inline(inliner).map_err(Error::backend)?;
+            if is_small(&context.func) {
+                // A body that stands in the place of a call has to be legal
+                // code for the machine, and only this pass makes it so.
+                context
+                    .optimize(self.module.isa(), &mut ControlPlane::default())
+                    .map_err(Error::backend)?;
+                small[index] = Some(context.func.clone());
+            }
+            if !function.ready {
+                watch(function, &context.func);
+                let id = self.functions[index];
+                let kept = self.kept_at(&context);
+                let taken = match &kept {
+                    Some(path) => self.take(id, path)?,
+                    None => false,
+                };
+                if !taken {
+                    self.module
+                        .define_function(id, &mut context)
+                        .map_err(Error::backend)?;
+                    if let Some(path) = &kept {
+                        self.keep(id, &context, path);
+                    }
+                }
+            }
+            self.module.clear_context(&mut context);
+        }
+        Ok(small.iter().map(Option::is_some).collect())
     }
 
     /// The `main` that the C runtime starts. It runs the `main` of the program
     /// and ends with the exit code 0.
     fn define_entry(
         &mut self,
-        context: &mut Context,
+        main: usize,
         builder_context: &mut FunctionBuilderContext,
     ) -> Result<(), Error> {
-        let main = self.functions[self.program.main];
+        let main = self.functions[main];
+        let mut context = self.module.make_context();
         let mut signature = self.module.make_signature();
         signature.returns.push(AbiParam::new(types::I32));
         let id = self
@@ -242,9 +379,8 @@ impl Generator<'_> {
         builder.ins().return_(&[status]);
         builder.finalize(self.module.target_config());
         self.module
-            .define_function(id, context)
+            .define_function(id, &mut context)
             .map_err(Error::backend)?;
-        self.module.clear_context(context);
         Ok(())
     }
 
@@ -423,30 +559,221 @@ impl Generator<'_> {
         Ok(())
     }
 
+    /// The piece of data that holds a text, made when the object file does
+    /// not have it yet.
+    fn text_id(&mut self, text: &str) -> Result<DataId, Error> {
+        if let Some(id) = self.texts.get(text) {
+            return Ok(*id);
+        }
+        let id = self
+            .module
+            .declare_anonymous_data(false, false)
+            .map_err(Error::backend)?;
+        let mut data = DataDescription::new();
+        // The C runtime reads a text up to its 0 byte.
+        data.define(text.bytes().chain(once(0)).collect());
+        self.module.define_data(id, &data).map_err(Error::backend)?;
+        self.texts.insert(text.to_string(), id);
+        self.text_of.insert(id.as_u32(), text.to_string());
+        Ok(id)
+    }
+
     /// Writes a piece of text.
     fn text(&mut self, text: &str, frame: &mut Frame) -> Result<(), Error> {
         if text.is_empty() {
             return Ok(());
         }
-        let id = match self.texts.get(text) {
-            Some(id) => *id,
-            None => {
-                let id = self
-                    .module
-                    .declare_anonymous_data(false, false)
-                    .map_err(Error::backend)?;
-                let mut data = DataDescription::new();
-                // The C runtime reads a text up to its 0 byte.
-                data.define(text.bytes().chain(once(0)).collect());
-                self.module.define_data(id, &data).map_err(Error::backend)?;
-                self.texts.insert(text.to_string(), id);
-                id
-            }
-        };
+        let id = self.text_id(text)?;
         let global = self.module.declare_data_in_func(id, frame.builder.func);
         let pointer = self.module.target_config().pointer_type();
         let address = frame.builder.ins().symbol_value(pointer, global);
         self.call(self.write_text, &[address], frame);
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use tempfile::tempdir;
+
+    use super::*;
+    use crate::{
+        ast,
+        check::{Used, World, check},
+        error::Origin,
+        lexer::lex,
+        library::standard,
+        parser::parse,
+    };
+
+    /// How many calls each function a build makes has when it goes into
+    /// the object file, by its symbol. `header` is the header of a library
+    /// `geo` the program uses, and `ready_std` says the standard library
+    /// comes from its object file.
+    fn checked(source: &str, header: Option<&str>, ready_std: bool) -> Program {
+        let mut program = ast::Program::default();
+        standard(&mut program).unwrap();
+        if let Some(header) = header {
+            parse(lex(header, Origin::Header(0)).unwrap(), &mut program).unwrap();
+        }
+        parse(lex(source, Origin::Program).unwrap(), &mut program).unwrap();
+        let libraries = [Used {
+            name: "geo".to_string(),
+            uses: Vec::new(),
+        }];
+        let world = World {
+            libraries: &libraries,
+            uses: if header.is_some() { &[0] } else { &[] },
+            ready_std,
+            ..World::PROGRAM
+        };
+        check(&program, &world).unwrap()
+    }
+
+    fn calls_of(source: &str, header: Option<&str>, ready_std: bool) -> HashMap<String, usize> {
+        let program = checked(source, header, ready_std);
+        let mut found = HashMap::new();
+        compile_watched(&program, false, None, |function, code| {
+            let count = code
+                .layout
+                .blocks()
+                .flat_map(|block| code.layout.block_insts(block))
+                .filter(|inst| code.dfg.insts[*inst].opcode().is_call())
+                .count();
+            found.insert(function.symbol.clone(), count);
+        })
+        .unwrap();
+        found
+    }
+
+    /// A program of 3 functions, the last one too big to be taken into
+    /// `main`. `factor` is a number in the big one.
+    fn three(factor: u32) -> String {
+        let terms: Vec<String> = (1..=30).map(|at| format!("a * {at}")).collect();
+        format!(
+            "one R = a + 1\nbig R = {factor} * a + {}\nmain {{\n    print(one(1))\n    print(big(1))\n    print(3 + 4i)\n}}\n",
+            terms.join(" + ")
+        )
+    }
+
+    #[test]
+    fn a_function_is_compiled_once_and_then_taken_from_its_kept_code() {
+        let dir = tempdir().unwrap();
+        let kept = Kept {
+            folder: dir.path(),
+            stamp: "test",
+        };
+        let entries = || dir.path().read_dir().unwrap().count();
+        let build =
+            |source: &str| compile(&checked(source, None, true), false, Some(&kept)).unwrap();
+        let first = build(&three(2));
+        // The build compiled its 3 functions and kept the code of each.
+        assert!(first.stored);
+        assert_eq!(entries(), 3);
+        // The same program again: nothing is compiled, and the object file
+        // from the kept code is the same, byte for byte.
+        let second = build(&three(2));
+        assert!(!second.stored);
+        assert_eq!(entries(), 3);
+        assert_eq!(second.object, first.object);
+        // A change in the big function compiles that 1 function. `main`
+        // calls it and did not take its body in, so `main` is not new.
+        let changed = build(&three(5));
+        assert!(changed.stored);
+        assert_eq!(entries(), 4);
+        assert_ne!(changed.object, first.object);
+        // A change in the small function compiles it and `main`, which
+        // has its body in it.
+        let small = build(&three(5).replace("one R = a + 1", "one R = a + 7"));
+        assert!(small.stored);
+        assert_eq!(entries(), 6);
+        // Another compiler takes nothing of this one.
+        let other = Kept {
+            folder: dir.path(),
+            stamp: "other",
+        };
+        assert!(
+            compile(&checked(&three(2), None, true), false, Some(&other))
+                .unwrap()
+                .stored
+        );
+        assert_eq!(entries(), 9);
+    }
+
+    fn calls(source: &str) -> HashMap<String, usize> {
+        calls_of(source, None, false)
+    }
+
+    #[test]
+    fn a_small_function_of_a_library_costs_no_call() {
+        let header = "Point { x: R y: R }
+Point {
+    + Point -> Point = Point { x: x + a.x y: y + a.y }
+    far R -> R { self = .. }
+}
+double R -> R = 2 * a
+big R -> R { .. }
+";
+        let small =
+            "main {\n    p = Point { x: 1 y: 2 }\n    q = p + p\n    print(double(q.x))\n}\n";
+        let calls = calls_of(small, Some(header), true);
+        // Only the call that prints is left: the `+` and `double` of the
+        // library are in `main` as their bodies.
+        assert_eq!(calls["math_fn_main"], 1);
+        // The build makes `main` and nothing of the library.
+        assert_eq!(calls.len(), 1);
+        // A function whose code only the library file holds stays a call.
+        let hidden =
+            "main {\n    print(big(1))\n    p = Point { x: 1 y: 2 }\n    print(p.far(1))\n}\n";
+        let calls = calls_of(hidden, Some(header), true);
+        assert_eq!(calls["math_fn_main"], 4);
+        assert_eq!(calls.len(), 1);
+    }
+
+    #[test]
+    fn the_standard_library_is_not_made_again_when_its_object_file_is_ready() {
+        let source = "main {\n    z = 3 + 4i\n    w = z + z\n    print(w.r)\n}\n";
+        let ready = calls_of(source, None, true);
+        assert_eq!(ready["math_fn_main"], 1);
+        assert_eq!(ready.len(), 1);
+        // Without the object file the build makes the standard library too.
+        assert!(calls_of(source, None, false).len() > 10);
+    }
+
+    #[test]
+    fn a_sign_of_a_struct_costs_no_call() {
+        let calls = calls("main {\n    z = 3 + 4i\n    w = z + z\n    print(w.r)\n}\n");
+        // Only the call that prints is left.
+        assert_eq!(calls["math_fn_main"], 1);
+    }
+
+    #[test]
+    fn a_small_function_goes_into_a_small_function() {
+        let source =
+            "double R = 2 * a\nfour R = double(double(a))\nmain {\n    print(four(3))\n}\n";
+        let calls = calls(source);
+        assert_eq!(calls["math_fn_four"], 0);
+        assert_eq!(calls["math_fn_main"], 1);
+    }
+
+    #[test]
+    fn a_function_that_calls_itself_keeps_that_call() {
+        let source = "factorial R = if a <= 1 { 1 } else { a * factorial(a - 1) }\nmain {\n    print(factorial(5))\n}\n";
+        let calls = calls(source);
+        assert_eq!(calls["math_fn_factorial"], 1);
+        // The first step of the function is in `main`, the next one is the
+        // call, and the other call prints.
+        assert_eq!(calls["math_fn_main"], 2);
+    }
+
+    #[test]
+    fn a_big_function_stays_a_call() {
+        let terms: Vec<String> = (1..=30).map(|at| format!("a * {at}")).collect();
+        let source = format!(
+            "big R = {}\nmain {{\n    print(big(2))\n}}\n",
+            terms.join(" + ")
+        );
+        let calls = calls(&source);
+        assert_eq!(calls["math_fn_main"], 2);
     }
 }

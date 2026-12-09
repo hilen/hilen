@@ -16,7 +16,9 @@ use crate::{
 /// still typed can hold itself, and the look would never end.
 const DEEPEST: usize = 8;
 
-const PRINT_HEADER: &str = "print(value: R)";
+/// The head of `print` as a line of code. It takes a number or a struct,
+/// so its 1 value is a `T`.
+const PRINT_HEADER: &str = "print T";
 /// The words a piece of code can start with.
 const WORDS: [&str; 2] = ["if", "else"];
 const SELF: &str = "self";
@@ -76,7 +78,7 @@ impl<'a> Known<'a> {
     fn text(self, home: Home, source: &'a str) -> &'a str {
         match home {
             Home::Here => source,
-            Home::Library(at) => self.library[at].text,
+            Home::Library(at) => &self.library[at].text,
         }
     }
 

@@ -1,4 +1,5 @@
 /target
-# The programs that `math` builds next to the samples.
-/examples/*
-!/examples/*.math
+# What `math` builds in the example: its program, and the library file of
+# its library.
+/examples/features
+/examples/geo/geo.mathlib

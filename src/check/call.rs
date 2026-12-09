@@ -8,11 +8,12 @@ use super::{
     Operator, PRINT,
     body::Scope,
     expr::{real, unknown},
+    names::Seen,
     template::{Callee, Want},
 };
 use crate::{
     ast::{self, BinaryOp},
-    error::{Error, Pos},
+    error::{Error, Pos, Unit},
     typed::{Expr, ExprKind, Type},
 };
 
@@ -48,14 +49,15 @@ impl<'a> Scope<'a> {
             && let Some(method) = self.tables.method(owner, name)
         {
             let fits = self.tables.takes(method) == args.len();
-            if fits || self.tables.function(name).is_none() {
+            if fits || matches!(self.tables.function(self.unit, name), Seen::None) {
                 let receiver = self.local(0);
                 return self.invoke(method, Some(receiver), args, pos);
             }
         }
-        match self.tables.function(name) {
-            Some(function) => self.invoke(function, None, args, pos),
-            None => Err(Error::at(pos, format!("unknown function `{name}`"))),
+        match self.tables.function(self.unit, name) {
+            Seen::One(function) => self.invoke(function, None, args, pos),
+            Seen::Many(libraries) => Err(self.tables.in_many(name, &libraries, pos)),
+            Seen::None => Err(Error::at(pos, format!("unknown function `{name}`"))),
         }
     }
 
@@ -98,6 +100,20 @@ impl<'a> Scope<'a> {
         args: &'a [ast::Expr],
         pos: Pos,
     ) -> Result<Expr, Error> {
+        // A function with its library in front of it, like `geo.area(3, 4)`.
+        if let Some(library) = self.library_of(base) {
+            let tables = self.tables;
+            let Some(function) = tables.functions.of(Unit::Library(library), name) else {
+                return Err(Error::at(
+                    pos,
+                    format!(
+                        "the library `{}` has no function `{name}`",
+                        tables.world.library_name(library)
+                    ),
+                ));
+            };
+            return self.invoke(function, None, args, pos);
+        }
         let value = self.expr(base)?;
         let owner = match value.ty {
             Type::Struct(owner) => owner,

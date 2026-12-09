@@ -1,0 +1,612 @@
+//! Builds what a path names: a program of 1 file, or a project with the
+//! libraries it uses. A library is built 1 time and kept as a library file,
+//! and the standard library the same way as an object file, so a build of a
+//! program makes only the code of the program.
+
+use std::{
+    env::current_exe,
+    fs::read_to_string,
+    path::{Path, PathBuf},
+    sync::LazyLock,
+    time::UNIX_EPOCH,
+};
+
+use tempfile::{TempDir, tempdir};
+
+use crate::{
+    ast,
+    cache::{name_of, root, store, trim},
+    check::{Used, World, check},
+    codegen::{Compiled, KEPT_ENDING, Kept, compile},
+    error::{Error, Origin, Texts, Unit},
+    header,
+    lexer::lex,
+    libfile::{About, ENDING, Library, Needs},
+    library::{FILES, standard},
+    link::link,
+    parser::parse,
+    project::{File, Project, SOURCE, Source},
+    typed,
+};
+
+/// How many object files of the standard library the compiler keeps: the
+/// one of each of the last compilers.
+const STANDARD_KEPT: usize = 4;
+/// How many object files of libraries the compiler keeps for the linker.
+const OBJECTS_KEPT: usize = 64;
+
+/// How many functions the compiler keeps the machine code of.
+const FUNCTIONS_KEPT: usize = 4096;
+/// The ending of an object file.
+const OBJECT: &str = "o";
+
+/// The name of the function a program starts in. A project with one is a
+/// program, a project with none is a library.
+const MAIN: &str = "main";
+
+/// The compiler, as a part of the name of everything it keeps. A compiler
+/// that was built again keeps nothing of the one before it: its code can
+/// differ in ways no source of a library shows.
+static COMPILER: LazyLock<String> = LazyLock::new(|| {
+    let version = env!("CARGO_PKG_VERSION");
+    let Some(file) = current_exe().ok().and_then(|path| path.metadata().ok()) else {
+        return version.to_string();
+    };
+    let age = file
+        .modified()
+        .ok()
+        .and_then(|at| at.duration_since(UNIX_EPOCH).ok());
+    let nanos = age.map_or(0, |age| age.as_nanos());
+    format!("{version}-{}-{nanos}", file.len())
+});
+
+/// A build that failed, with the texts of the build to name the place.
+pub struct Failed {
+    pub error: Error,
+    pub texts: Texts,
+}
+
+impl From<Error> for Failed {
+    fn from(error: Error) -> Self {
+        Self {
+            error,
+            texts: Texts::default(),
+        }
+    }
+}
+
+/// What a build made.
+pub enum Made {
+    Program,
+    Library,
+}
+
+/// A library of the build.
+struct Loaded {
+    about: About,
+    header: String,
+    /// The object file of its machine code, for the linker.
+    object: PathBuf,
+    /// The libraries it uses itself, by their places in the list.
+    uses: Vec<usize>,
+}
+
+/// The code a build checks.
+enum Code<'a> {
+    /// A program of 1 file.
+    Single(&'a str),
+    /// The source files of a project.
+    Project(&'a Project),
+    /// The standard library itself.
+    Standard,
+}
+
+/// The code of a build after the checker.
+struct Front {
+    source: ast::Program,
+    checked: typed::Program,
+    used: Vec<Used>,
+    /// The code has a `main`.
+    program: bool,
+}
+
+struct Session {
+    /// A folder for what cannot be kept, gone with the build.
+    scratch: TempDir,
+    /// Every library of the build. A place in a `Unit::Library` is a place
+    /// in this list.
+    libraries: Vec<Loaded>,
+    /// The object file of the standard library. None when it cannot be
+    /// kept: each build makes the code of the standard library then.
+    std: Option<PathBuf>,
+}
+
+/// Builds the program or the library at `path`: a source file, or a
+/// project by its folder or by a source file in it. `output` is the file
+/// that is made. With none a program stands next to its source and a
+/// library in the folder of its project.
+pub fn build(path: &Path, output: Option<&Path>) -> Result<Made, Failed> {
+    let mut session = Session::new()?;
+    let Some(project) = Project::find(path)? else {
+        if path.extension().is_none_or(|ending| ending != SOURCE) {
+            return Err(Error::new("a source file must end in `.math`").into());
+        }
+        let text = read_to_string(path)
+            .map_err(|error| Error::new(format!("cannot read the file: {error}")))?;
+        let front = session.front(&Code::Single(&text), None, &[])?;
+        let object = generate(&front.checked, false)?.object;
+        let output = output.map_or_else(|| path.with_extension(""), Path::to_path_buf);
+        link(&object, &session.objects(), &output)?;
+        return Ok(Made::Program);
+    };
+    let uses = session.load_all(&project, &mut Vec::new())?;
+    let front = session.front(&Code::Project(&project), Some(&project.name), &uses)?;
+    if front.program {
+        let object = generate(&front.checked, false)
+            .map_err(|error| session.failed(error, &project))?
+            .object;
+        let output = output.map_or_else(|| project.folder.join(&project.name), Path::to_path_buf);
+        link(&object, &session.objects(), &output)?;
+        return Ok(Made::Program);
+    }
+    let library = session.library(&project, &uses, &front)?;
+    let name = format!("{}.{ENDING}", project.name);
+    let output = output.map_or_else(|| project.folder.join(name), Path::to_path_buf);
+    library.write(&output)?;
+    Ok(Made::Library)
+}
+
+/// The header of a library: of a library file, or of a project by its
+/// folder or by a source file in it.
+pub fn header_of(path: &Path) -> Result<String, Failed> {
+    if path.extension().is_some_and(|ending| ending == ENDING) {
+        return Ok(Library::read(path)?.header);
+    }
+    let Some(project) = Project::find(path)? else {
+        return Err(Error::new(format!(
+            "{} is no library, a library is a project or a `.{ENDING}` file",
+            path.display()
+        ))
+        .into());
+    };
+    let mut session = Session::new()?;
+    let uses = session.load_all(&project, &mut Vec::new())?;
+    let front = session.front(&Code::Project(&project), Some(&project.name), &uses)?;
+    Ok(session.library(&project, &uses, &front)?.header)
+}
+
+/// Trims a folder of kept files. A folder that cannot be trimmed only
+/// grows, so the build goes on and says so.
+fn tidy(folder: &Path, most: usize) {
+    tidy_of(folder, OBJECT, most);
+}
+
+fn tidy_of(folder: &Path, ending: &str, most: usize) {
+    if let Err(error) = trim(folder, ending, most) {
+        eprintln!("math: {} was not trimmed: {error}", folder.display());
+    }
+}
+
+/// What an editor needs of a project.
+pub struct Looked {
+    /// The first mistake of the project and of the libraries it uses.
+    pub failed: Option<Failed>,
+    /// The libraries of the project that could be loaded, each with its
+    /// name and its header.
+    pub headers: Vec<(String, String)>,
+}
+
+/// Looks at a project the way a build does, and makes no program.
+pub fn look(project: &Project) -> Looked {
+    let mut headers = Vec::new();
+    let failed = looked(project, &mut headers).err();
+    Looked { failed, headers }
+}
+
+fn looked(project: &Project, headers: &mut Vec<(String, String)>) -> Result<(), Failed> {
+    let mut session = Session::new()?;
+    let uses = session.load_all(project, &mut Vec::new());
+    // The libraries that did load have their headers, also when another
+    // one did not.
+    let header = |loaded: &Loaded| (loaded.about.name.clone(), loaded.header.clone());
+    *headers = session.libraries.iter().map(header).collect();
+    session.front(&Code::Project(project), Some(&project.name), &uses?)?;
+    Ok(())
+}
+
+/// Makes the object file of checked code. The machine code of each
+/// function is kept, so the next build compiles only what changed.
+fn generate(checked: &typed::Program, library: bool) -> Result<Compiled, Error> {
+    let Some(folder) = root().map(|root| root.join("functions")) else {
+        return compile(checked, library, None);
+    };
+    let kept = Kept {
+        folder: &folder,
+        stamp: &COMPILER,
+    };
+    let compiled = compile(checked, library, Some(&kept))?;
+    if compiled.stored {
+        tidy_of(&folder, KEPT_ENDING, FUNCTIONS_KEPT);
+    }
+    Ok(compiled)
+}
+
+impl Session {
+    fn new() -> Result<Self, Failed> {
+        let mut session = Self {
+            scratch: tempdir().map_err(Error::backend)?,
+            libraries: Vec::new(),
+            std: None,
+        };
+        session.std = session.standard()?;
+        Ok(session)
+    }
+
+    /// The object file of the standard library, built when the compiler
+    /// has not kept it yet. None with no folder to keep it in.
+    fn standard(&self) -> Result<Option<PathBuf>, Failed> {
+        let Some(root) = root() else {
+            return Ok(None);
+        };
+        let mut parts = vec![COMPILER.as_bytes()];
+        for file in &FILES {
+            parts.push(file.name.as_bytes());
+            parts.push(file.text.as_bytes());
+        }
+        let folder = root.join("standard");
+        let kept = folder.join(format!("{}.o", name_of(&parts)));
+        if !kept.is_file() {
+            let front = self.front(&Code::Standard, None, &[])?;
+            let object = generate(&front.checked, true)?.object;
+            store(&object, &kept).map_err(|error| {
+                Error::new(format!(
+                    "cannot keep the standard library at {}: {error}",
+                    kept.display()
+                ))
+            })?;
+            tidy(&folder, STANDARD_KEPT);
+        }
+        Ok(Some(kept))
+    }
+
+    /// Reads and checks the code of a build. `name` is the name of the
+    /// project, and `uses` are the libraries its code uses, by their
+    /// places in the list.
+    fn front(&self, code: &Code, name: Option<&str>, uses: &[usize]) -> Result<Front, Failed> {
+        let fail = |error: Error| match code {
+            Code::Project(project) => self.failed(error, project),
+            Code::Single(_) | Code::Standard => Failed::from(error),
+        };
+        let mut source = ast::Program::default();
+        standard(&mut source).map_err(fail)?;
+        // Only the headers the code can reach, so 2 libraries that do not
+        // know of each other never meet.
+        for at in self.reached(uses) {
+            let tokens = lex(&self.libraries[at].header, Origin::Header(at)).map_err(fail)?;
+            parse(tokens, &mut source).map_err(fail)?;
+        }
+        match code {
+            Code::Single(text) => {
+                parse(lex(text, Origin::Program).map_err(fail)?, &mut source).map_err(fail)?;
+            }
+            Code::Project(project) => {
+                for (at, file) in project.files.iter().enumerate() {
+                    let tokens = lex(&file.text, Origin::File(at)).map_err(fail)?;
+                    parse(tokens, &mut source).map_err(fail)?;
+                }
+            }
+            Code::Standard => {}
+        }
+        let own = match code {
+            Code::Single(_) | Code::Project(_) => Unit::Own,
+            Code::Standard => Unit::Std,
+        };
+        let has_main = source
+            .functions
+            .iter()
+            .any(|function| function.name == MAIN && function.pos.origin.unit() == Unit::Own);
+        // A file that stands alone is a program, and says so when it has
+        // no `main`.
+        let program = has_main || matches!(code, Code::Single(_));
+        let used = self.used();
+        let world = World {
+            own,
+            name: name.filter(|_| !program),
+            libraries: &used,
+            uses,
+            program,
+            ready_std: self.std.is_some() && own != Unit::Std,
+        };
+        let checked = check(&source, &world).map_err(fail)?;
+        Ok(Front {
+            source,
+            checked,
+            used,
+            program,
+        })
+    }
+
+    /// The libraries of the build as the checker sees them.
+    fn used(&self) -> Vec<Used> {
+        let used = |loaded: &Loaded| Used {
+            name: loaded.about.name.clone(),
+            uses: loaded.uses.clone(),
+        };
+        self.libraries.iter().map(used).collect()
+    }
+
+    /// The libraries some code reaches: the ones it uses, the ones those
+    /// use, and so on, in the order of the list.
+    fn reached(&self, uses: &[usize]) -> Vec<usize> {
+        let mut reached = vec![false; self.libraries.len()];
+        let mut open = uses.to_vec();
+        while let Some(at) = open.pop() {
+            if !reached[at] {
+                reached[at] = true;
+                open.extend(&self.libraries[at].uses);
+            }
+        }
+        (0..reached.len()).filter(|at| reached[*at]).collect()
+    }
+
+    /// The error of a build of a project, with the names of its texts.
+    fn failed(&self, error: Error, project: &Project) -> Failed {
+        let path = |file: &File| project.folder.join(&file.name).display().to_string();
+        Failed {
+            error,
+            texts: Texts {
+                files: project.files.iter().map(path).collect(),
+                libraries: self
+                    .libraries
+                    .iter()
+                    .map(|loaded| loaded.about.name.clone())
+                    .collect(),
+            },
+        }
+    }
+
+    /// The object files a program is linked with.
+    fn objects(&self) -> Vec<PathBuf> {
+        let libraries = self.libraries.iter().map(|loaded| loaded.object.clone());
+        libraries.chain(self.std.clone()).collect()
+    }
+
+    /// Loads every library a project uses. Gives their places in the list,
+    /// in the order of the project file. `chain` are the folders of the
+    /// projects whose libraries are being loaded around this one.
+    fn load_all(
+        &mut self,
+        project: &Project,
+        chain: &mut Vec<PathBuf>,
+    ) -> Result<Vec<usize>, Failed> {
+        let mut uses = Vec::with_capacity(project.dependencies.len());
+        for (name, source) in &project.dependencies {
+            uses.push(self.load(name, source, &project.dependencies, chain)?);
+        }
+        Ok(uses)
+    }
+
+    /// Loads a library and the ones it uses. `siblings` are the libraries
+    /// the same project file names: a library file finds the ones it uses
+    /// among them.
+    fn load(
+        &mut self,
+        name: &str,
+        source: &Source,
+        siblings: &[(String, Source)],
+        chain: &mut Vec<PathBuf>,
+    ) -> Result<usize, Failed> {
+        match source {
+            Source::File(path) => {
+                let library = Library::read(path)?;
+                let told = |problem: String| Error::new(format!("{}: {problem}", path.display()));
+                if library.about.name != name {
+                    return Err(told(format!(
+                        "this is the library `{}`, the project file calls it `{name}`",
+                        library.about.name
+                    ))
+                    .into());
+                }
+                if library.about.compiler != *COMPILER {
+                    return Err(told(
+                        "another compiler made this library file, build the library again"
+                            .to_string(),
+                    )
+                    .into());
+                }
+                let mut uses = Vec::with_capacity(library.about.uses.len());
+                for needs in &library.about.uses {
+                    let found = siblings.iter().find(|(sibling, _)| *sibling == needs.name);
+                    let Some((_, source)) = found else {
+                        return Err(told(format!(
+                            "`{name}` uses the library `{}`, name it in the project file too",
+                            needs.name
+                        ))
+                        .into());
+                    };
+                    let at = self.load(&needs.name, source, siblings, chain)?;
+                    if self.libraries[at].about.header != needs.header {
+                        return Err(told(format!(
+                            "`{name}` was built with another `{}`, build `{name}` again",
+                            needs.name
+                        ))
+                        .into());
+                    }
+                    uses.push(at);
+                }
+                self.add(library, uses)
+            }
+            Source::Folder(folder) => {
+                let project = Project::read(folder)?;
+                let told = |problem: String| Error::new(format!("{}: {problem}", folder.display()));
+                if project.name != name {
+                    return Err(told(format!(
+                        "this is the project `{}`, the project file calls it `{name}`",
+                        project.name
+                    ))
+                    .into());
+                }
+                let place = folder
+                    .canonicalize()
+                    .map_err(|error| told(error.to_string()))?;
+                if chain.contains(&place) {
+                    return Err(told(format!(
+                        "`{name}` uses itself through the libraries it uses"
+                    ))
+                    .into());
+                }
+                chain.push(place.clone());
+                let uses = self.load_all(&project, chain)?;
+                chain.pop();
+                let built_from = self.built_from(&project, &uses);
+                let loaded = |known: &Loaded| known.about.built_from == built_from;
+                if let Some(at) = self.libraries.iter().position(loaded) {
+                    return Ok(at);
+                }
+                let file = format!("{name}.{ENDING}");
+                let folder_name = name_of(&[place.to_string_lossy().as_bytes()]);
+                let kept = root().map(|root| root.join("libs").join(folder_name).join(file));
+                let ready = match &kept {
+                    Some(kept) if kept.is_file() => match Library::read(kept) {
+                        Ok(library) => {
+                            Some(library).filter(|library| library.about.built_from == built_from)
+                        }
+                        Err(error) => {
+                            eprintln!("math: {}, it is built again", error.message());
+                            None
+                        }
+                    },
+                    _ => None,
+                };
+                let library = match ready {
+                    Some(library) => library,
+                    None => {
+                        let front =
+                            self.front(&Code::Project(&project), Some(&project.name), &uses)?;
+                        if front.program {
+                            return Err(told(format!(
+                                "`{name}` has a `main`, so it is a program and no library"
+                            ))
+                            .into());
+                        }
+                        let library = self.library(&project, &uses, &front)?;
+                        if let Some(kept) = &kept
+                            && let Err(error) = store(&library.to_bytes()?, kept)
+                        {
+                            eprintln!("math: `{name}` was not kept for the next build: {error}");
+                        }
+                        library
+                    }
+                };
+                self.add(library, uses)
+            }
+        }
+    }
+
+    /// Takes a library into the list and puts its object file where the
+    /// linker finds it. Gives its place in the list.
+    fn add(&mut self, library: Library, uses: Vec<usize>) -> Result<usize, Failed> {
+        let Library {
+            about,
+            header,
+            object,
+        } = library;
+        let same = |known: &Loaded| known.about.name == about.name;
+        if let Some(at) = self.libraries.iter().position(same) {
+            if self.libraries[at].about.built_from == about.built_from {
+                return Ok(at);
+            }
+            return Err(Error::new(format!(
+                "2 different libraries of this build have the name `{}`",
+                about.name
+            ))
+            .into());
+        }
+        let name = format!("{}-{}.o", about.name, about.built_from);
+        let kept = root().map(|root| root.join("objects"));
+        let folder = kept
+            .clone()
+            .unwrap_or_else(|| self.scratch.path().to_path_buf());
+        let path = folder.join(name);
+        if !path.is_file() {
+            store(&object, &path)
+                .map_err(|error| Error::new(format!("cannot write {}: {error}", path.display())))?;
+            if let Some(kept) = &kept {
+                tidy(kept, OBJECTS_KEPT);
+            }
+        }
+        self.libraries.push(Loaded {
+            about,
+            header,
+            object: path,
+            uses,
+        });
+        Ok(self.libraries.len() - 1)
+    }
+
+    /// A name for everything a library is built from: the compiler, the
+    /// project file, the sources and the headers of the libraries it uses.
+    /// A change behind the header of a library it uses does not change the
+    /// name, so the library is not built again for it.
+    fn built_from(&self, project: &Project, uses: &[usize]) -> String {
+        let mut parts = vec![COMPILER.as_bytes(), project.manifest.as_bytes()];
+        for file in &project.files {
+            parts.push(file.name.as_bytes());
+            parts.push(file.text.as_bytes());
+        }
+        for at in uses {
+            let about = &self.libraries[*at].about;
+            parts.push(about.name.as_bytes());
+            parts.push(about.header.as_bytes());
+        }
+        name_of(&parts)
+    }
+
+    /// Makes the library of a project from its checked code.
+    fn library(&self, project: &Project, uses: &[usize], front: &Front) -> Result<Library, Failed> {
+        let fail = |error: Error| self.failed(error, project);
+        if front.program {
+            return Err(Error::new(format!(
+                "`{}` has a `main`, so it is a program and no library",
+                project.name
+            ))
+            .into());
+        }
+        let compiled = generate(&front.checked, true).map_err(fail)?;
+        let world = World {
+            own: Unit::Own,
+            name: Some(&project.name),
+            libraries: &front.used,
+            uses,
+            program: false,
+            ready_std: self.std.is_some(),
+        };
+        let header = header::write(
+            &project.name,
+            &front.source,
+            &front.checked,
+            &compiled.small,
+            &world,
+            &project.files,
+        )
+        .map_err(fail)?;
+        let needs = |at: &usize| {
+            let about = &self.libraries[*at].about;
+            Needs {
+                name: about.name.clone(),
+                header: about.header.clone(),
+            }
+        };
+        Ok(Library {
+            about: About {
+                name: project.name.clone(),
+                compiler: COMPILER.clone(),
+                built_from: self.built_from(project, uses),
+                header: name_of(&[header.as_bytes()]),
+                uses: uses.iter().map(needs).collect(),
+            },
+            header,
+            object: compiled.object,
+        })
+    }
+}

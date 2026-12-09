@@ -17,12 +17,36 @@ main {
 const FORMULA_PRINTS: &str = "14\n5.344535435783466e+69\n";
 
 /// The example of the repo has every feature of the language in 1 small
-/// program.
+/// project: a program of 2 source files and the library it uses.
 #[test]
 fn the_example_runs() {
-    assert_eq!(
-        run(include_str!("../../examples/features.math")),
-        "20\n2\n120\n-1\n6\n5\nPoint { x: 3 y: 0 }\nPoint { x: 0 y: 0 }\n5\nC { r: -7 i: 24 }\n9\nPair { first: 2 second: 1 }\n3\n"
+    let example = concat!(env!("CARGO_MANIFEST_DIR"), "/examples");
+    // What the compiler keeps goes into a folder of the test.
+    let kept = tempdir().unwrap();
+    let math = |words: &[&str]| {
+        let output = Command::new(env!("CARGO_BIN_EXE_math"))
+            .args(words)
+            .env("XDG_CACHE_HOME", kept.path())
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        String::from_utf8(output.stdout).unwrap()
+    };
+    let prints = "20\n2\n120\n-1\n6\n5\nPoint { x: 3 y: 0 }\nPoint { x: 0 y: 0 }\n5\nC { r: -7 i: 24 }\n9\nPair { first: 2 second: 1 }\n3\nPoint { x: 0.25 y: 0 }\n";
+    assert_eq!(math(&["run", example]), prints);
+    // A source file of the project names the project too.
+    let file = concat!(env!("CARGO_MANIFEST_DIR"), "/examples/features.math");
+    assert_eq!(math(&["run", file]), prints);
+    // The library of the example gives its header.
+    let library = concat!(env!("CARGO_MANIFEST_DIR"), "/examples/geo");
+    let header = math(&["header", library]);
+    assert!(
+        header.contains("\norigin -> Point = Point { x: 0 y: 0 }\n"),
+        "{header}"
     );
 }
 

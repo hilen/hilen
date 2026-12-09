@@ -1,0 +1,238 @@
+//! The header of a library: what the library gives to the code that uses
+//! it, as Math code the compiler writes from the source. A struct, a
+//! constant, a template and a small function stand in it as the source has
+//! them. A bigger function has only its head, with a body of `..`: its code
+//! is in the library file.
+
+use std::collections::HashMap;
+
+use crate::{
+    ast::{self, Function},
+    check::World,
+    error::{Error, Origin, Pos, Unit},
+    format::{Refused, format},
+    project::File,
+    typed::{Program, Type},
+};
+
+/// 1 step of the indent, the one the formatter sets.
+const INDENT: &str = "    ";
+
+/// Where a thing stands: its file, its line and its column.
+type Place = (usize, usize, usize);
+
+struct Writer<'a> {
+    checked: &'a Program,
+    /// Which functions of `checked` are small, by their places.
+    small: &'a [bool],
+    world: &'a World<'a>,
+    files: &'a [File],
+    /// The functions the library gives to its users, by where the source
+    /// names them. A template is not among them.
+    shared: HashMap<Place, usize>,
+}
+
+/// Writes the header of the library `name`. `source` is the code of the
+/// build and `checked` what the checker made of it, `small` says which
+/// functions the code generator found small, and `files` are the source
+/// files of the library.
+pub fn write(
+    name: &str,
+    source: &ast::Program,
+    checked: &Program,
+    small: &[bool],
+    world: &World,
+    files: &[File],
+) -> Result<String, Error> {
+    let shared = checked
+        .functions
+        .iter()
+        .enumerate()
+        .filter(|(_, function)| function.shared)
+        .filter_map(|(index, function)| Some((place(function.pos)?, index)))
+        .collect();
+    let writer = Writer {
+        checked,
+        small,
+        world,
+        files,
+        shared,
+    };
+    let mut pieces: Vec<(Place, String)> = Vec::new();
+    for item in &source.structs {
+        if let Some((place, text)) = writer.own(item.pos) {
+            let whole = &text[item.whole.clone()];
+            pieces.push((place, with_comments(text, item.whole.start, "", whole)));
+        }
+    }
+    for item in &source.constants {
+        if let Some((place, text)) = writer.own(item.pos) {
+            let whole = &text[item.whole.clone()];
+            pieces.push((place, with_comments(text, item.whole.start, "", whole)));
+        }
+    }
+    for function in &source.functions {
+        if let Some((place, _)) = writer.own(function.pos) {
+            pieces.push((place, writer.function(function, "")));
+        }
+    }
+    for block in &source.impls {
+        let Some((place, _)) = writer.own(block.target.pos) else {
+            continue;
+        };
+        let target = match &block.target.library {
+            Some(library) => format!("{library}.{}", block.target.name),
+            None => block.target.name.clone(),
+        };
+        let methods: Vec<String> = block
+            .methods
+            .iter()
+            .map(|method| writer.function(method, INDENT))
+            .collect();
+        pieces.push((place, format!("{target} {{\n{}\n}}", methods.join("\n\n"))));
+    }
+    pieces.sort_by_key(|(place, _)| *place);
+    let mut text =
+        format!("// The header of the library `{name}`. The compiler writes it from the source.\n");
+    for (_, piece) in pieces {
+        text.push('\n');
+        text.push_str(&piece);
+        text.push('\n');
+    }
+    // A header that the formatter refuses is a fault of this writer.
+    format(&text).map_err(|refused| {
+        let why = match refused {
+            Refused::Unparsed(error) => error.describe("the header"),
+            Refused::Changed => "the formatter changed its code".to_string(),
+        };
+        Error::new(format!("the header of `{name}` is no Math code: {why}"))
+    })
+}
+
+/// Where a place of a source file of the library stands. None for a place
+/// in another text.
+fn place(pos: Pos) -> Option<Place> {
+    match pos.origin {
+        Origin::File(file) => Some((file, pos.line, pos.column)),
+        Origin::Program | Origin::Library(_) | Origin::Header(_) => None,
+    }
+}
+
+impl Writer<'_> {
+    /// The place of a thing of the library itself and the text it stands
+    /// in. None for a thing of another unit.
+    fn own(&self, pos: Pos) -> Option<(Place, &str)> {
+        let place = place(pos)?;
+        Some((place, &self.files.get(place.0)?.text))
+    }
+
+    /// A function as the header has it, with the comment above it. Each
+    /// line of the comment and the first line of the function start with
+    /// `indent`.
+    fn function(&self, function: &Function, indent: &str) -> String {
+        let Some((place, text)) = self.own(function.pos) else {
+            return String::new();
+        };
+        let head = &text[function.head.clone()];
+        let body = &text[function.head.end..function.whole.end];
+        let shown = match self.shared.get(&place) {
+            // A template: each use makes its own copy from the body.
+            None => format!("{head}{body}"),
+            Some(&index) => {
+                let made = &self.checked.functions[index];
+                // The header says what a function gives, also where the
+                // source leaves that to the body.
+                let gives = if function.result.is_none() && made.result != Type::Unit {
+                    format!(" -> {}", self.written(made.result))
+                } else {
+                    String::new()
+                };
+                if self.small.get(index) == Some(&true) {
+                    format!("{head}{gives}{body}")
+                } else if made.changing {
+                    format!("{head}{gives} {{ self = .. }}")
+                } else {
+                    format!("{head}{gives} {{ .. }}")
+                }
+            }
+        };
+        with_comments(text, function.whole.start, indent, &shown)
+    }
+
+    /// A type as the header writes it. The struct of another library has
+    /// its library in front of it, so the name means the same struct in
+    /// every build that reads the header.
+    fn written(&self, ty: Type) -> String {
+        let Type::Struct(index) = ty else {
+            return ast::REAL.to_string();
+        };
+        let item = &self.checked.structs[index];
+        let bare = match item.of {
+            Some(of) => format!("{}<{}>", item.name, self.written(of)),
+            None => item.name.clone(),
+        };
+        match item.unit {
+            Unit::Library(at) => format!("{}.{bare}", self.world.library_name(at)),
+            Unit::Own | Unit::Std => bare,
+        }
+    }
+}
+
+/// A piece of the header with the lines of comment that stand right above
+/// it in the source. `start` is the byte of `text` the piece starts at, and
+/// each line of the comment and the first line of the piece start with
+/// `indent`.
+fn with_comments(text: &str, start: usize, indent: &str, piece: &str) -> String {
+    let mut shown = String::new();
+    for comment in comments_above(text, start) {
+        shown.push_str(indent);
+        shown.push_str(comment);
+        shown.push('\n');
+    }
+    shown.push_str(indent);
+    shown.push_str(piece);
+    shown
+}
+
+/// The lines of comment right above the line the byte `start` is on, from
+/// the top one down. An empty line ends them.
+fn comments_above(text: &str, start: usize) -> Vec<&str> {
+    let line_start = |end: usize| text[..end].rfind('\n').map_or(0, |at| at + 1);
+    let mut found = Vec::new();
+    let mut top = line_start(start);
+    // A thing that does not start its line has no comment of its own.
+    if !text[top..start].trim().is_empty() {
+        return found;
+    }
+    while top > 0 {
+        let above = line_start(top - 1);
+        let line = text[above..top - 1].trim();
+        if !line.starts_with("//") {
+            break;
+        }
+        found.push(line);
+        top = above;
+    }
+    found.reverse();
+    found
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_comment_above_a_thing_is_the_lines_right_above_it() {
+        let text =
+            "// far\n\n// one\n  // two\nthing\n    // inner\n    method\nlast // tail\nsame line";
+        let at = |word: &str| text.find(word).unwrap();
+        assert_eq!(comments_above(text, at("thing")), ["// one", "// two"]);
+        assert_eq!(comments_above(text, at("method")), ["// inner"]);
+        assert!(comments_above(text, at("last")).is_empty());
+        // The comment on the line above ends that line, it is not above.
+        assert!(comments_above(text, at("same")).is_empty());
+        assert!(comments_above(text, at("line")).is_empty());
+        assert!(comments_above("// top\nx", 7) == ["// top"]);
+        assert!(comments_above("x", 0).is_empty());
+    }
+}

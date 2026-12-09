@@ -2,11 +2,12 @@
 
 use super::{
     body::{Kind, Scope},
+    names::Seen,
     template::{Named, Pattern, Want},
 };
 use crate::{
     ast::{self, ANY, COMPLEX, Condition, ExprKind as Source, FieldInit},
-    error::{Error, Pos},
+    error::{Error, Pos, Unit},
     typed::{self, Expr, ExprKind, Place, Type, part, size},
 };
 
@@ -45,11 +46,18 @@ impl<'a> Scope<'a> {
             Source::Binary { op, left, right } => self.binary(*op, left, right, pos),
             Source::Call { name, args } => self.call(name, args, pos),
             Source::Field { base, name } => {
+                if let Some(library) = self.library_of(base) {
+                    return self.library_value(library, name, pos);
+                }
                 let base = self.expr(base)?;
                 self.member(base, name, pos)
             }
             Source::MethodCall { base, name, args } => self.method_call(base, name, args, pos),
-            Source::Literal { name, fields } => self.literal(name, fields, pos),
+            Source::Literal {
+                library,
+                name,
+                fields,
+            } => self.literal(library.as_deref(), name, fields, pos),
             Source::If {
                 condition,
                 then,
@@ -112,27 +120,103 @@ impl<'a> Scope<'a> {
             // function takes no value.
             if let Some(method) = tables.method(owner, name) {
                 let fits = tables.takes(method) == 0;
-                if fits || tables.function(name).is_none() {
+                if fits || matches!(tables.function(self.unit, name), Seen::None) {
                     let receiver = self.local(0);
                     return self.read(method, Some(receiver), pos);
                 }
             }
         }
-        if let Some(&index) = tables.constant_names.get(name)
-            && self.sees(index)
-        {
-            return self.constant_value(index);
+        match tables.constant_names.seen(tables.world, self.unit, name) {
+            Seen::One(index) if self.sees(index) => return self.constant_value(index, pos),
+            Seen::Many(libraries) => return Err(tables.in_many(name, &libraries, pos)),
+            Seen::One(_) | Seen::None => {}
         }
-        match tables.function(name) {
-            Some(function) => self.read(function, None, pos),
-            None => Err(Error::at(pos, format!("unknown name `{name}`"))),
+        match tables.function(self.unit, name) {
+            Seen::One(function) => self.read(function, None, pos),
+            Seen::Many(libraries) => Err(tables.in_many(name, &libraries, pos)),
+            Seen::None => Err(Error::at(pos, format!("unknown name `{name}`"))),
         }
     }
 
-    /// The value of a constant, put in where its name stands.
-    fn constant_value(&mut self, index: usize) -> Result<Expr, Error> {
-        let constant = &self.tables.constants[index];
-        let mut scope = Scope::new(self.tables, &constant.signature, Some(index));
+    /// The library a name in front of a dot means, by its place in the
+    /// list: a library the code uses has the name, and the name is no value
+    /// here. So a local name comes first.
+    pub(super) fn library_of(&self, base: &ast::Expr) -> Option<usize> {
+        let Source::Variable(name) = &base.kind else {
+            return None;
+        };
+        if self.names_value(name) {
+            return None;
+        }
+        self.tables.world.library(self.unit, name)
+    }
+
+    /// The name means a value here: a local, a field or a method of the
+    /// struct of the method, a constant or a function.
+    fn names_value(&self, name: &str) -> bool {
+        if self.find(name).is_some() {
+            return true;
+        }
+        let tables = self.tables;
+        if let Some(Type::Struct(owner)) = self.signature.owner {
+            let fields = &tables.structs[owner].fields;
+            if fields.iter().any(|field| field.name == name) || tables.method(owner, name).is_some()
+            {
+                return true;
+            }
+        }
+        !matches!(
+            tables.constant_names.seen(tables.world, self.unit, name),
+            Seen::None
+        ) || !matches!(tables.function(self.unit, name), Seen::None)
+    }
+
+    /// A name with its library in front of it and no `()`, like `geo.TAU`:
+    /// a constant, or a function that takes no value, which is called here.
+    fn library_value(&mut self, library: usize, name: &str, pos: Pos) -> Result<Expr, Error> {
+        let tables = self.tables;
+        let unit = Unit::Library(library);
+        if let Some(index) = tables.constant_names.of(unit, name) {
+            return self.constant_value(index, pos);
+        }
+        match tables.functions.of(unit, name) {
+            Some(function) => self.read(function, None, pos),
+            None => Err(Error::at(
+                pos,
+                format!(
+                    "the library `{}` has no `{name}`",
+                    tables.world.library_name(library)
+                ),
+            )),
+        }
+    }
+
+    /// The value of a constant, put in where its name stands at `pos`.
+    fn constant_value(&mut self, index: usize, pos: Pos) -> Result<Expr, Error> {
+        let constants = &self.tables.constants;
+        if let Some(start) = self.expanding.iter().position(|known| *known == index) {
+            // Each constant of the ring needs the one behind it, and the
+            // last one needs the first.
+            let ring = &self.expanding[start..];
+            let name = |at: usize| constants[at].source.name.as_str();
+            let needs: Vec<String> = ring
+                .iter()
+                .zip(ring.iter().skip(1).chain(ring.first()))
+                .map(|(one, next)| format!("`{}` needs `{}`", name(*one), name(*next)))
+                .collect();
+            return Err(Error::at(
+                pos,
+                format!(
+                    "{}, a constant cannot be defined through itself",
+                    needs.join(" and ")
+                ),
+            ));
+        }
+        let constant = &constants[index];
+        let unit = constant.source.pos.origin.unit();
+        let mut scope = Scope::new(self.tables, &constant.signature, Some(index), unit);
+        scope.expanding.clone_from(&self.expanding);
+        scope.expanding.push(index);
         let value = scope.value(&constant.source.value)?;
         self.waits.append(&mut scope.waits);
         self.wants.append(&mut scope.wants);
@@ -143,8 +227,8 @@ impl<'a> Scope<'a> {
     /// with no real part.
     fn imaginary(&self, number: f64, pos: Pos) -> Result<Expr, Error> {
         let structs = &self.tables.structs;
-        let complex = match self.tables.struct_names.get(COMPLEX) {
-            Some(Named::Struct(owner)) => Some(*owner),
+        let complex = match self.tables.struct_names.of(Unit::Std, COMPLEX) {
+            Some(Named::Struct(owner)) => Some(owner),
             Some(Named::Template(_)) | None => None,
         };
         let found = complex.and_then(|owner| {
@@ -288,12 +372,18 @@ impl<'a> Scope<'a> {
         }
     }
 
-    fn literal(&mut self, name: &str, inits: &'a [FieldInit], pos: Pos) -> Result<Expr, Error> {
+    fn literal(
+        &mut self,
+        library: Option<&str>,
+        name: &str,
+        inits: &'a [FieldInit],
+        pos: Pos,
+    ) -> Result<Expr, Error> {
         let structs = &self.tables.structs;
-        let owner = match self.tables.struct_names.get(name) {
-            Some(Named::Struct(owner)) => *owner,
+        let owner = match self.tables.named_at(library, name, pos)? {
+            Some(Named::Struct(owner)) => owner,
             Some(Named::Template(template)) => {
-                return self.template_literal(*template, name, inits, pos);
+                return self.template_literal(template, name, inits, pos);
             }
             None => return Err(Error::at(pos, format!("unknown struct `{name}`"))),
         };

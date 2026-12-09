@@ -12,6 +12,13 @@ impl Parser {
     /// A type: a name, and behind the name of a template struct the type
     /// of its `T` in `< >`, like `Pair<R>`.
     pub(super) fn type_name(&mut self, wanted: &str) -> Result<TypeName, Error> {
+        let library = if self.library_at(0) {
+            let (library, _) = self.name(wanted)?;
+            self.expect(&TokenKind::Dot, "`.`")?;
+            Some(library)
+        } else {
+            None
+        };
         let (name, pos) = self.name(wanted)?;
         let mut of = None;
         if self.peek() == &TokenKind::Less {
@@ -20,7 +27,12 @@ impl Parser {
             of = Some(Box::new(self.type_name("a type")?));
             self.close_type()?;
         }
-        Ok(TypeName { name, pos, of })
+        Ok(TypeName {
+            library,
+            name,
+            pos,
+            of,
+        })
     }
 
     /// The `>` that ends the type in `< >`. A `>=` here is that `>` with a
@@ -55,7 +67,13 @@ impl Parser {
         if !self.type_at(ahead) {
             return None;
         }
-        self.behind_brackets(ahead + 1)
+        // A library in front of the name is 2 more tokens, it and its dot.
+        let name = if self.library_at(ahead) {
+            ahead + 2
+        } else {
+            ahead
+        };
+        self.behind_brackets(name + 1)
     }
 
     /// The token behind the `< >` of a type that can start `ahead` tokens

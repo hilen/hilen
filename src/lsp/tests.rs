@@ -165,7 +165,7 @@ fn print_is_built_in_and_has_no_place() {
     assert_eq!(alone(&index).definition(&print.symbol), None);
     assert_eq!(
         alone(&index).describe(&print.symbol, SOURCE).unwrap(),
-        "print(value: R)"
+        "print T"
     );
 }
 
@@ -821,7 +821,7 @@ fn a_name_of_the_standard_library_is_known() {
     let known = known(&index);
     let text_of = |home: Home| match home {
         Home::Here => COMPLEX,
-        Home::Library(at) => books()[at].text,
+        Home::Library(at) => &*books()[at].text,
     };
     // Where a symbol is defined, as the text of its name there.
     let defined = |symbol: &Symbol| {
@@ -882,7 +882,7 @@ fn a_name_of_the_standard_library_is_known() {
 #[test]
 fn the_standard_library_reads_its_own_names() {
     let complex = &books()[2];
-    let call = symbol(&complex.index, complex.text, "exp(r)", 0);
+    let call = symbol(&complex.index, &complex.text, "exp(r)", 0);
     assert_eq!(call, Symbol::Function("exp".to_string()));
     let (home, _) = Known {
         index: &complex.index,
@@ -892,14 +892,14 @@ fn the_standard_library_reads_its_own_names() {
     .unwrap();
     assert_eq!(home, Home::Library(1));
     assert_eq!(
-        symbol(&complex.index, complex.text, "whole(a) }", 0),
+        symbol(&complex.index, &complex.text, "whole(a) }", 0),
         method("C", "whole")
     );
     let known = Known {
         index: &complex.index,
         library: books(),
     };
-    let describe = |name: &str| known.describe(&method("C", name), complex.text).unwrap();
+    let describe = |name: &str| known.describe(&method("C", name), &complex.text).unwrap();
     assert_eq!(describe("conj"), "conj -> C");
     assert_eq!(describe("arg"), "arg -> R");
     assert_eq!(describe("exp"), "exp -> C");

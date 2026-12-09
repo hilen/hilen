@@ -1,0 +1,147 @@
+//! Which calls become the body of the function they call. A small function
+//! is taken into each of its callers, so a sign like the `+` of 2 complex
+//! numbers costs the same as the additions written out by hand.
+
+use std::{borrow::Cow, collections::HashMap};
+
+use cranelift::codegen::{
+    inline::{Inline, InlineCommand},
+    ir,
+};
+
+use crate::typed::{Block, Expr, ExprKind, Program, Statement};
+
+/// The most instructions a function can have and still be taken into its
+/// callers. A bigger one stays a call. Every sign and small method of the
+/// standard library has 28 or less, and timed programs got no faster with
+/// a limit above 40.
+const SMALL: usize = 40;
+
+/// The function is small enough to be taken into its callers.
+pub(super) fn is_small(code: &ir::Function) -> bool {
+    let instructions: usize = code
+        .layout
+        .blocks()
+        .map(|block| code.layout.block_insts(block).count())
+        .sum();
+    instructions <= SMALL
+}
+
+/// Tells Cranelift at each call if the body of the called function goes
+/// there.
+pub(super) struct Inliner<'a> {
+    /// The body of each small function that is done, by its place in the
+    /// program. A function that is not done yet stays a call, so a function
+    /// that calls itself never takes itself in.
+    pub(super) small: &'a [Option<ir::Function>],
+    /// The place of each function in the program, by the number the module
+    /// gave it.
+    pub(super) places: &'a HashMap<u32, usize>,
+}
+
+impl Inline for Inliner<'_> {
+    fn inline(
+        &mut self,
+        caller: &ir::Function,
+        _: ir::Inst,
+        _: ir::Opcode,
+        callee: ir::FuncRef,
+        _: &[ir::Value],
+    ) -> InlineCommand<'_> {
+        let ir::ExternalName::User(name) = caller.dfg.ext_funcs[callee].name else {
+            return InlineCommand::KeepCall;
+        };
+        let name = &caller.params.user_named_funcs()[name];
+        // The module names a function by the namespace 0 and its number.
+        let place = (name.namespace == 0)
+            .then(|| self.places.get(&name.index))
+            .flatten();
+        match place.and_then(|place| self.small[*place].as_ref()) {
+            Some(body) => InlineCommand::Inline {
+                callee: Cow::Borrowed(body),
+                // The calls left in a body that is done are the ones that
+                // stay calls.
+                visit_callee: false,
+            },
+            None => InlineCommand::KeepCall,
+        }
+    }
+}
+
+/// The functions a build needs, in an order where each one stands behind
+/// the functions it calls, as far as no ring of calls forbids that. A
+/// function whose code is in a library is in the list only when the code
+/// the build makes calls it.
+pub(super) fn callees_first(program: &Program) -> Vec<usize> {
+    let mut order = Vec::with_capacity(program.functions.len());
+    let mut seen = vec![false; program.functions.len()];
+    for (start, function) in program.functions.iter().enumerate() {
+        if !function.ready {
+            visit(program, start, &mut seen, &mut order);
+        }
+    }
+    order
+}
+
+fn visit(program: &Program, at: usize, seen: &mut [bool], order: &mut Vec<usize>) {
+    if seen[at] {
+        return;
+    }
+    seen[at] = true;
+    if let Some(body) = &program.functions[at].body {
+        let mut called = Vec::new();
+        block_calls(body, &mut called);
+        for callee in called {
+            visit(program, callee, seen, order);
+        }
+    }
+    order.push(at);
+}
+
+fn block_calls(block: &Block, called: &mut Vec<usize>) {
+    for step in &block.steps {
+        match step {
+            Statement::Set { value, .. } | Statement::Run(value) => calls(value, called),
+        }
+    }
+    if let Some(tail) = &block.tail {
+        calls(tail, called);
+    }
+}
+
+/// The functions an expression calls, by their place in the program.
+fn calls(expr: &Expr, called: &mut Vec<usize>) {
+    match &expr.kind {
+        ExprKind::Number(_) | ExprKind::Local(_) => {}
+        ExprKind::Part { base: inner, .. } | ExprKind::Negate(inner) | ExprKind::Print(inner) => {
+            calls(inner, called);
+        }
+        ExprKind::Binary { left, right, .. } => {
+            calls(left, called);
+            calls(right, called);
+        }
+        ExprKind::Literal(fields) => {
+            for (_, field) in fields {
+                calls(field, called);
+            }
+        }
+        ExprKind::Call { function, args, .. } => {
+            called.push(*function);
+            for arg in args {
+                calls(arg, called);
+            }
+        }
+        ExprKind::If {
+            left,
+            right,
+            then,
+            otherwise,
+            ..
+        } => {
+            calls(left, called);
+            calls(right, called);
+            block_calls(then, called);
+            block_calls(otherwise, called);
+        }
+    }
+}

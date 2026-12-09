@@ -1,3 +1,5 @@
+use std::ops::Range;
+
 use crate::error::Pos;
 
 /// The name of the type of a real number.
@@ -23,6 +25,8 @@ pub struct Struct {
     pub name: String,
     pub pos: Pos,
     pub fields: Vec<Binding>,
+    /// The bytes of the struct in its text, from its name to its `}`.
+    pub whole: Range<usize>,
 }
 
 /// The methods of a type: a block with its name that holds functions,
@@ -41,9 +45,36 @@ pub struct Function {
     /// The type behind a `->`. With none the body says what the function
     /// gives.
     pub result: Option<TypeName>,
-    /// None for a function of the C library, which the standard library
+    pub body: Body,
+    /// The bytes of the head in its text: from the name to the last piece
+    /// in front of the body.
+    pub head: Range<usize>,
+    /// The bytes of the function in its text, from its name to the end of
+    /// its body.
+    pub whole: Range<usize>,
+}
+
+/// What stands behind the head of a function.
+pub enum Body {
+    /// The code of the function.
+    Code(Block),
+    /// Nothing: a function of the C library, which the standard library
     /// names with no body.
-    pub body: Option<Block>,
+    External,
+    /// A body of `..`, in the header of a library: the code is in the
+    /// library file. `changes` says the body is `self = ..`, which marks a
+    /// method that changes its struct.
+    Hidden { changes: bool },
+}
+
+impl Body {
+    /// The code of the body, None for a function that has none here.
+    pub fn code(&self) -> Option<&Block> {
+        match self {
+            Self::Code(block) => Some(block),
+            Self::External | Self::Hidden { .. } => None,
+        }
+    }
 }
 
 /// A name outside every function with its value, like `TAU = 2 * PI`. It
@@ -53,6 +84,9 @@ pub struct Constant {
     pub pos: Pos,
     pub ty: Option<TypeName>,
     pub value: Expr,
+    /// The bytes of the constant in its text, from its name to the end of
+    /// its value.
+    pub whole: Range<usize>,
 }
 
 /// A name with its type: a field of a struct or a parameter of a function.
@@ -65,6 +99,8 @@ pub struct Binding {
 /// A type as the source names it: `R`, `T` or a struct. A template struct
 /// can have the type of its `T` in `< >` behind it, like `Pair<R>`.
 pub struct TypeName {
+    /// The library in front of the name, like the `geo` of `geo.Point`.
+    pub library: Option<String>,
     pub name: String,
     pub pos: Pos,
     /// The type in `< >`.
@@ -130,8 +166,10 @@ pub enum ExprKind {
         name: String,
         args: Vec<Expr>,
     },
-    /// A struct value, like `Point { x: 3 y: 4 }`.
+    /// A struct value, like `Point { x: 3 y: 4 }`. `library` is the
+    /// library in front of the name, like the `geo` of `geo.Point { .. }`.
     Literal {
+        library: Option<String>,
         name: String,
         fields: Vec<FieldInit>,
     },

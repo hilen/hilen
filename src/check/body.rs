@@ -2,11 +2,12 @@
 
 use super::{
     Signature, Tables,
+    names::Seen,
     template::{Pattern, Want, no_any},
 };
 use crate::{
-    ast::{self, BinaryOp, Block, ExprKind as Source, Statement, TypeName},
-    error::{Error, Pos},
+    ast::{self, BinaryOp, Block, Body, ExprKind as Source, Statement, TypeName},
+    error::{Error, Pos, Unit},
     names::{is_small_case, small_case},
     typed::{self, Function, Place, Statement as Step, Type},
 };
@@ -42,12 +43,15 @@ pub(super) struct Scope<'a> {
     pub(super) waits: Vec<usize>,
     /// The copies of templates this code needs that are not made yet.
     pub(super) wants: Vec<Want>,
-    /// How many of the constants a name can mean. A function sees all of
-    /// them, the value of a constant only the ones in front of it.
-    seen: usize,
-    /// The code is the value of a constant. It is put in at every use of
-    /// the constant, so it has no locals of its own.
-    constant: bool,
+    /// The unit whose names the code sees: the one of its text.
+    pub(super) unit: Unit,
+    /// The constant whose value the code is, by its place in the list. The
+    /// value is put in at every use of the constant, so it has no locals of
+    /// its own. None for the body of a function.
+    valued: Option<usize>,
+    /// The constants whose values are read around this code, the outermost
+    /// first. A value that needs one of them needs itself.
+    pub(super) expanding: Vec<usize>,
 }
 
 /// What the checker read from 1 function.
@@ -75,7 +79,8 @@ pub(super) fn read<'a>(
     signature: &'a Signature<'a>,
     source: &'a ast::Function,
 ) -> Result<Read, Error> {
-    let mut scope = Scope::new(tables, signature, None);
+    let unit = source.pos.origin.unit();
+    let mut scope = Scope::new(tables, signature, None, unit);
     if let Some(owner) = signature.owner {
         // A number is no place a method can change, so its `self` is like
         // a parameter.
@@ -89,7 +94,7 @@ pub(super) fn read<'a>(
         scope.declare(&param.name, *ty, Kind::Parameter);
     }
     let params = scope.locals.len();
-    let (body, gives) = match &source.body {
+    let (body, gives) = match source.body.code() {
         Some(block) => {
             let body = scope.block(block)?;
             let gives = scope.result(&body, block)?;
@@ -97,18 +102,32 @@ pub(super) fn read<'a>(
         }
         None => (None, signature.result),
     };
+    // With no code to read, the head says if the method changes its struct.
+    let changes = match source.body {
+        Body::Code(_) => scope.changes,
+        Body::External | Body::Hidden { .. } => signature.changes,
+    };
+    // The code of the standard library and of the other libraries is in
+    // their object files. Only a copy of a template is made by each build
+    // that uses it.
+    let world = tables.world;
+    let here = unit == world.own || (unit == Unit::Std && !world.ready_std);
+    let made = body.is_some() && (here || signature.copy.is_some());
     let function = Function {
         symbol: symbol(tables, signature, source),
+        pos: source.pos,
         locals: scope.locals.iter().map(|local| local.ty).collect(),
         params,
         result: gives,
-        changing: scope.changes.is_some(),
+        changing: changes.is_some(),
         body,
+        ready: !made,
+        shared: made && signature.copy.is_none(),
     };
     Ok(Read {
         function,
         gives,
-        changes: scope.changes,
+        changes,
         waits: scope.waits,
         wants: scope.wants,
     })
@@ -119,7 +138,8 @@ pub(super) fn read<'a>(
 pub(super) fn constant<'a>(tables: &'a Tables<'a>, index: usize) -> Result<Vec<Want>, Error> {
     let constant = &tables.constants[index];
     let source = constant.source;
-    let mut scope = Scope::new(tables, &constant.signature, Some(index));
+    let unit = source.pos.origin.unit();
+    let mut scope = Scope::new(tables, &constant.signature, Some(index), unit);
     let found = scope.value(&source.value)?;
     if let Some(ty) = &source.ty {
         let wanted = scope.written(ty)?;
@@ -133,9 +153,15 @@ pub(super) fn constant<'a>(tables: &'a Tables<'a>, index: usize) -> Result<Vec<W
 /// The name of a function in the object file.
 fn symbol(tables: &Tables, signature: &Signature, source: &ast::Function) -> String {
     let name = &source.name;
-    if source.body.is_none() {
+    if matches!(source.body, Body::External) {
         return name.clone();
     }
+    // A library has its name in front of each of its symbols, so 2
+    // libraries can have a function of the same name.
+    let library = match tables.world.prefix(source.pos.origin.unit()) {
+        Some(library) => format!("{library}."),
+        None => String::new(),
+    };
     // Each copy of a template is a function of its own, so the type of
     // its `T` is a part of its symbol.
     let of = match signature.copy {
@@ -145,27 +171,29 @@ fn symbol(tables: &Tables, signature: &Signature, source: &ast::Function) -> Str
     let Some(owner) = signature.owner else {
         // The prefix keeps a function named like a C library one, `exit` or `pow`,
         // from taking the place of that one at link time.
-        return format!("math_fn_{name}{of}");
+        return format!("math_fn_{library}{name}{of}");
     };
     let owner = tables.symbol_name(owner);
     // No name of a program has a `.`, so no function can take these symbols.
     match (BinaryOp::of_sign(name), signature.params.first()) {
         (Some(op), Some(right)) => {
             let right = tables.symbol_name(*right);
-            format!("math_op_{owner}.{}.{right}{of}", op.word())
+            format!("math_op_{library}{owner}.{}.{right}{of}", op.word())
         }
-        (Some(_), None) => format!("math_op_{owner}.neg{of}"),
-        (None, _) => format!("math_fn_{owner}.{name}{of}"),
+        (Some(_), None) => format!("math_op_{library}{owner}.neg{of}"),
+        (None, _) => format!("math_fn_{library}{owner}.{name}{of}"),
     }
 }
 
 impl<'a> Scope<'a> {
-    /// `constant` is the place of the constant whose value the code is,
-    /// None for the body of a function.
+    /// `valued` is the place of the constant whose value the code is, None
+    /// for the body of a function. `unit` is the unit of the text the code
+    /// stands in.
     pub(super) fn new(
         tables: &'a Tables<'a>,
         signature: &'a Signature<'a>,
-        constant: Option<usize>,
+        valued: Option<usize>,
+        unit: Unit,
     ) -> Self {
         Self {
             tables,
@@ -175,8 +203,9 @@ impl<'a> Scope<'a> {
             changes: None,
             waits: Vec::new(),
             wants: Vec::new(),
-            seen: constant.unwrap_or(tables.constants.len()),
-            constant: constant.is_some(),
+            unit,
+            valued,
+            expanding: valued.into_iter().collect(),
         }
     }
 
@@ -196,9 +225,15 @@ impl<'a> Scope<'a> {
             .find(|index| self.locals[*index].name == name)
     }
 
-    /// A name can mean the constant at `index` of the list here.
+    /// A name can mean the constant at `index` of the list here. A
+    /// function sees every constant. The value of a constant sees the ones
+    /// in front of it in its own text, and every constant of another text.
     pub(super) fn sees(&self, index: usize) -> bool {
-        index < self.seen
+        let Some(valued) = self.valued else {
+            return true;
+        };
+        let text = |at: usize| self.tables.constants[at].source.pos.origin;
+        text(index) != text(valued) || index < valued
     }
 
     /// The statements of a `{ }` and the value it ends with. What the
@@ -320,7 +355,7 @@ impl<'a> Scope<'a> {
         {
             return Ok(false);
         }
-        if let Some(&index) = tables.constant_names.get(name)
+        if let Seen::One(index) = tables.constant_names.seen(tables.world, self.unit, name)
             && self.sees(index)
         {
             return Err(Error::at(
@@ -333,7 +368,7 @@ impl<'a> Scope<'a> {
 
     /// Refuses a name that cannot be declared here.
     fn can_declare(&self, name: &str, pos: Pos) -> Result<(), Error> {
-        if self.constant {
+        if self.valued.is_some() {
             return Err(Error::at(
                 pos,
                 "the value of a constant cannot declare a name",

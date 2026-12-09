@@ -1,10 +1,11 @@
+mod expr;
 mod types;
 
 use std::mem::replace;
 
 use crate::{
     ast::{
-        ANY, BinaryOp, Binding, Block, Comparison, Condition, Constant, Expr, ExprKind, FieldInit,
+        ANY, BinaryOp, Binding, Block, Body, Comparison, Condition, Constant, Expr, ExprKind,
         Function, Impl, PARAM, Program, Statement, Struct, TypeName,
     },
     error::{Error, Pos},
@@ -56,8 +57,9 @@ pub fn parse(tokens: Vec<Token>, program: &mut Program) -> Result<Notes, Error> 
             {
                 program.constants.push(parser.named_value()?);
             }
-            // The block of a struct holds its fields or its methods.
-            _ if names_struct && parser.heads_methods() => {
+            // The block of a struct holds its fields or its methods. The
+            // struct of a library can have the library in front of it.
+            _ if (names_struct && parser.heads_methods()) || parser.heads_library_methods() => {
                 program.impls.push(parser.methods()?);
             }
             _ if names_struct => program.structs.push(parser.structure()?),
@@ -118,6 +120,16 @@ impl Parser {
         } else {
             Err(unexpected(wanted, &token.kind, token.pos))
         }
+    }
+
+    /// The byte of the text the next token starts at.
+    fn start(&self) -> usize {
+        self.tokens[self.at].range.start
+    }
+
+    /// The byte of the text behind the token that was read last.
+    fn read_to(&self) -> usize {
+        self.tokens[self.at.saturating_sub(1)].range.end
     }
 
     fn name(&mut self, wanted: &str) -> Result<(String, Pos), Error> {
@@ -187,10 +199,25 @@ impl Parser {
             && self.tokens[self.at - 1].pos.line < self.tokens[self.at].pos.line
     }
 
-    /// The token `ahead` tokens after the next one is a type, a name with
-    /// a capital first letter.
+    /// A type starts `ahead` tokens after the next one: a name with a
+    /// capital first letter, or one with a library in front of it, like
+    /// `geo.Point`.
     fn type_at(&self, ahead: usize) -> bool {
+        self.capital_at(ahead) || self.library_at(ahead)
+    }
+
+    /// The token `ahead` tokens after the next one is a name with a
+    /// capital first letter.
+    fn capital_at(&self, ahead: usize) -> bool {
         matches!(self.peek_at(ahead), TokenKind::Ident(name) if starts_capital(name))
+    }
+
+    /// A type with a library in front of it starts `ahead` tokens after
+    /// the next one, like `geo.Point`.
+    pub(super) fn library_at(&self, ahead: usize) -> bool {
+        matches!(self.peek_at(ahead), TokenKind::Ident(name) if !starts_capital(name))
+            && self.peek_at(ahead + 1) == &TokenKind::Dot
+            && self.capital_at(ahead + 2)
     }
 
     /// A method starts `ahead` tokens after the next one: a sign, or a
@@ -220,8 +247,15 @@ impl Parser {
         self.peek_at(1) == &TokenKind::LeftBrace && self.heads_method(2)
     }
 
+    /// A block of methods starts here for a struct with its library in
+    /// front of it, like `geo.Point { length { .. } }`.
+    fn heads_library_methods(&self) -> bool {
+        self.library_at(0) && self.peek_at(3) == &TokenKind::LeftBrace && self.heads_method(4)
+    }
+
     /// A struct, like `Point { x: R y: R }`.
     fn structure(&mut self) -> Result<Struct, Error> {
+        let start = self.start();
         let (name, pos) = self.name("a struct name")?;
         if self.peek() == &TokenKind::LeftParen {
             return Err(Error::at(
@@ -242,14 +276,27 @@ impl Parser {
         self.expect(&TokenKind::LeftBrace, "`{`")?;
         let fields = self.bindings(&TokenKind::RightBrace, "a field name", Some(&name))?;
         self.expect(&TokenKind::RightBrace, "`}`")?;
-        Ok(Struct { name, pos, fields })
+        Ok(Struct {
+            name,
+            pos,
+            fields,
+            whole: start..self.read_to(),
+        })
     }
 
     /// The methods of a struct, like `Point { length { .. } }`. No word
     /// marks the block: it holds functions where a struct holds fields.
     fn methods(&mut self) -> Result<Impl, Error> {
+        let library = if self.library_at(0) {
+            let (library, _) = self.name("a library name")?;
+            self.expect(&TokenKind::Dot, "`.`")?;
+            Some(library)
+        } else {
+            None
+        };
         let (name, pos) = self.name("a struct name")?;
         let target = TypeName {
+            library,
             name,
             pos,
             of: None,
@@ -282,6 +329,7 @@ impl Parser {
     /// C library.
     fn function(&mut self, wanted: &str, method: bool) -> Result<Function, Error> {
         let at = self.at;
+        let start = self.start();
         let Token { kind, pos, .. } = self.advance();
         let name = match kind {
             TokenKind::Ident(name) if starts_capital(&name) => {
@@ -348,6 +396,7 @@ impl Parser {
             None
         };
         self.no_semicolon()?;
+        let head = start..self.read_to();
         if self.peek() == &TokenKind::Equals {
             let end = self.advance().pos;
             if self.line_ends() || self.peek() == &TokenKind::End {
@@ -364,7 +413,7 @@ impl Parser {
                 let Token { kind, pos, .. } = self.advance();
                 return Err(unexpected("the end of the line", &kind, pos));
             }
-            let body = Some(Block {
+            let body = Body::Code(Block {
                 statements: Vec::new(),
                 tail: Some(Box::new(value)),
                 end,
@@ -375,6 +424,8 @@ impl Parser {
                 params,
                 result,
                 body,
+                head,
+                whole: start..self.read_to(),
             });
         }
         if self.peek() != &TokenKind::LeftBrace {
@@ -384,7 +435,9 @@ impl Parser {
                     pos,
                     params,
                     result,
-                    body: None,
+                    body: Body::External,
+                    whole: head.clone(),
+                    head,
                 });
             }
             let wanted = match (params.is_empty(), &result) {
@@ -394,6 +447,17 @@ impl Parser {
             };
             let Token { kind, pos, .. } = self.advance();
             return Err(unexpected(wanted, &kind, pos));
+        }
+        if let Some(changes) = self.hidden_body() {
+            return Ok(Function {
+                name,
+                pos,
+                params,
+                result,
+                body: Body::Hidden { changes },
+                head,
+                whole: start..self.read_to(),
+            });
         }
         // Fields behind a name with a small first letter: a struct that
         // was named like a function. A new name of a body reads like a
@@ -409,14 +473,41 @@ impl Parser {
                 ),
             ));
         }
-        let body = Some(self.block()?);
+        let body = Body::Code(self.block()?);
         Ok(Function {
             name,
             pos,
             params,
             result,
             body,
+            head,
+            whole: start..self.read_to(),
         })
+    }
+
+    /// Steps over a body of `{ .. }` or of `{ self = .. }` when one starts
+    /// here, and says if it is the one with `self`. Such a body stands in
+    /// the header of a library, in the place of code the library file
+    /// holds.
+    fn hidden_body(&mut self) -> Option<bool> {
+        let dots = |at: usize| {
+            self.peek_at(at) == &TokenKind::Dot
+                && self.peek_at(at + 1) == &TokenKind::Dot
+                && self.peek_at(at + 2) == &TokenKind::RightBrace
+        };
+        let assigns =
+            self.peek_at(1) == &TokenKind::SelfValue && self.peek_at(2) == &TokenKind::Equals;
+        let (changes, length) = if dots(1) {
+            (false, 4)
+        } else if assigns && dots(3) {
+            (true, 6)
+        } else {
+            return None;
+        };
+        for _ in 0..length {
+            self.advance();
+        }
+        Some(changes)
     }
 
     fn block(&mut self) -> Result<Block, Error> {
@@ -512,6 +603,7 @@ impl Parser {
     /// A constant, like `TAU = 2 * PI` or `HALF: R = 0.5`. Its value
     /// ends with its line.
     fn named_value(&mut self) -> Result<Constant, Error> {
+        let start = self.start();
         let (name, pos) = self.name("a name")?;
         let ty = if self.eat(&TokenKind::Colon) {
             Some(self.type_name("a type")?)
@@ -526,6 +618,7 @@ impl Parser {
             pos,
             ty,
             value,
+            whole: start..self.read_to(),
         })
     }
 
@@ -580,163 +673,6 @@ impl Parser {
         let right = self.expr()?;
         self.bare = outer;
         Ok(Condition { left, op, right })
-    }
-
-    fn expr(&mut self) -> Result<Expr, Error> {
-        let mut left = self.product()?;
-        loop {
-            let op = match self.peek() {
-                _ if self.line_ends() => return Ok(left),
-                TokenKind::Plus => BinaryOp::Add,
-                TokenKind::Minus => BinaryOp::Subtract,
-                _ => return Ok(left),
-            };
-            let pos = self.advance().pos;
-            let right = self.product()?;
-            left = binary(op, pos, left, right);
-        }
-    }
-
-    fn product(&mut self) -> Result<Expr, Error> {
-        let mut left = self.unary()?;
-        loop {
-            let op = match self.peek() {
-                _ if self.line_ends() => return Ok(left),
-                TokenKind::Star => BinaryOp::Multiply,
-                TokenKind::Slash => BinaryOp::Divide,
-                _ => return Ok(left),
-            };
-            let pos = self.advance().pos;
-            let right = self.unary()?;
-            left = binary(op, pos, left, right);
-        }
-    }
-
-    fn unary(&mut self) -> Result<Expr, Error> {
-        if self.peek() != &TokenKind::Minus {
-            return self.power();
-        }
-        self.notes.negations.push(self.at);
-        let pos = self.advance().pos;
-        let inner = self.unary()?;
-        Ok(Expr {
-            kind: ExprKind::Negate(Box::new(inner)),
-            pos,
-        })
-    }
-
-    fn power(&mut self) -> Result<Expr, Error> {
-        let base = self.postfix()?;
-        if self.peek() != &TokenKind::Caret || self.line_ends() {
-            return Ok(base);
-        }
-        let pos = self.advance().pos;
-        // The exponent is a unary, so `2^-x` works, `2^3^2` groups from the right,
-        // and `-x^2` is the negative of `x^2` like on paper.
-        let exponent = self.unary()?;
-        Ok(binary(BinaryOp::Power, pos, base, exponent))
-    }
-
-    /// An atom with the fields and the method calls behind it, like
-    /// `line.from.length()`.
-    fn postfix(&mut self) -> Result<Expr, Error> {
-        let mut expr = self.atom()?;
-        while self.eat(&TokenKind::Dot) {
-            let (name, pos) = self.name("a field or a method name")?;
-            let base = Box::new(expr);
-            let kind = if self.eat(&TokenKind::LeftParen) {
-                let args = self.args()?;
-                ExprKind::MethodCall { base, name, args }
-            } else {
-                ExprKind::Field { base, name }
-            };
-            expr = Expr { kind, pos };
-        }
-        Ok(expr)
-    }
-
-    fn atom(&mut self) -> Result<Expr, Error> {
-        let Token { kind, pos, .. } = self.advance();
-        let kind = match kind {
-            TokenKind::Number(number) => ExprKind::Number(number),
-            TokenKind::Imaginary(number) => ExprKind::Imaginary(number),
-            TokenKind::SelfValue => ExprKind::SelfValue,
-            TokenKind::If => return self.branch(pos),
-            TokenKind::Ident(name) => {
-                if !self.line_ends() && self.eat(&TokenKind::LeftParen) {
-                    let args = self.args()?;
-                    ExprKind::Call { name, args }
-                } else if !self.bare && starts_capital(&name) && self.eat(&TokenKind::LeftBrace) {
-                    let fields = self.inits()?;
-                    ExprKind::Literal { name, fields }
-                } else if !self.bare
-                    && starts_capital(&name)
-                    && self.peek() == &TokenKind::Less
-                    && self.behind_brackets(0) == Some(TokenKind::LeftBrace)
-                {
-                    // A type in `< >` with a `{` behind it was meant to
-                    // say the type of a struct value.
-                    return Err(Error::at(
-                        self.advance().pos,
-                        format!(
-                            "a struct value has no `< >`, its values say what `{ANY}` is, like `{name} {{ .. }}`"
-                        ),
-                    ));
-                } else {
-                    ExprKind::Variable(name)
-                }
-            }
-            TokenKind::LeftParen => {
-                let outer = replace(&mut self.bare, false);
-                let line = replace(&mut self.lines, false);
-                let inner = self.expr()?;
-                self.expect(&TokenKind::RightParen, "`)`")?;
-                self.bare = outer;
-                self.lines = line;
-                return Ok(inner);
-            }
-            other => return Err(unexpected("a number, a name or `(`", &other, pos)),
-        };
-        Ok(Expr { kind, pos })
-    }
-
-    /// The values of a call, behind its `(`.
-    fn args(&mut self) -> Result<Vec<Expr>, Error> {
-        let outer = replace(&mut self.bare, false);
-        let line = replace(&mut self.lines, false);
-        let mut args = Vec::new();
-        while self.peek() != &TokenKind::RightParen {
-            args.push(self.expr()?);
-            if !self.eat(&TokenKind::Comma) {
-                break;
-            }
-        }
-        self.expect(&TokenKind::RightParen, "`,` or `)`")?;
-        self.bare = outer;
-        self.lines = line;
-        Ok(args)
-    }
-
-    /// The `field: value` pieces of a struct value, after its `{`. They
-    /// have no `,` between them, each is known by its `:`.
-    fn inits(&mut self) -> Result<Vec<FieldInit>, Error> {
-        let line = replace(&mut self.lines, false);
-        let mut fields = Vec::new();
-        while self.peek() != &TokenKind::RightBrace {
-            let wanted = if fields.is_empty() {
-                "a field name"
-            } else {
-                "a field name or `}`"
-            };
-            let (name, pos) = self.name(wanted)?;
-            self.expect(&TokenKind::Colon, "`:`")?;
-            let value = self.expr()?;
-            fields.push(FieldInit { name, pos, value });
-            self.no_comma("the values of a struct have no `,` between them")?;
-        }
-        self.expect(&TokenKind::RightBrace, "`}`")?;
-        self.lines = line;
-        Ok(fields)
     }
 }
 

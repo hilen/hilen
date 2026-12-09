@@ -1,44 +1,6 @@
-TAU = 2 * PI
-HALF: R = 0.5
-
-double R = 2 * a
-
-area(width: R, height: R) -> R {
-    width * height
-}
-
-factorial R = if a <= 1 { 1 } else { a * factorial(a - 1) }
-
-sign R = if a < 0 { -1 } else if a == 0 { 0 } else { 1 }
+QUARTER = HALF / 2
 
 square T = a * a
-
-Point {
-    x: R
-    y: R
-}
-
-Point {
-    length = sqrt(x^2 + y^2)
-
-    move_by(dx: R, dy: R) {
-        x += dx
-        y += dy
-        length
-    }
-
-    reset {
-        move_by(-x, -y);
-    }
-
-    + Point = Point { x: x + a.x y: y + a.y }
-
-    - = Point { x: -x y: -y }
-}
-
-R {
-    * Point = Point { x: self * a.x y: self * a.y }
-}
 
 Pair {
     first: T
@@ -50,8 +12,6 @@ Pair {
 }
 
 total Pair<R> = a.first + a.second
-
-origin = Point { x: 0 y: 0 }
 
 main {
     count: R = 0
@@ -78,4 +38,6 @@ main {
     pair = Pair { first: 1 second: 2 }
     print(pair.swapped)
     print(total(pair))
+    corner = geo.Point { x: QUARTER y: geo.origin.y }
+    print(corner)
 }

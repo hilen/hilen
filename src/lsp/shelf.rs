@@ -3,11 +3,10 @@
 //! name of the library is defined in.
 
 use std::{
-    env::var_os,
+    borrow::Cow,
     fs::{create_dir_all, metadata, read_to_string, remove_file, set_permissions, write},
-    hash::{DefaultHasher, Hash, Hasher},
     io::{self, ErrorKind},
-    path::PathBuf,
+    path::{Path, PathBuf},
     str::FromStr,
     sync::LazyLock,
 };
@@ -16,12 +15,21 @@ use lsp_types::Uri;
 use url::Url;
 
 use super::index::Index;
-use crate::{error::Origin, lexer::scan, library::FILES};
+use crate::{
+    cache::{name_of, root},
+    error::Origin,
+    lexer::scan,
+    library::FILES,
+};
 
-/// A file of the standard library.
+/// A text a file can name things of: a file of the standard library,
+/// another source file of its project, or the header of a library.
+#[derive(Clone)]
 pub struct Book {
-    pub text: &'static str,
+    pub text: Cow<'static, str>,
     pub index: Index,
+    /// Where an editor opens the text. None for a text with no file.
+    pub uri: Option<Uri>,
 }
 
 static BOOKS: LazyLock<Vec<Book>> = LazyLock::new(|| {
@@ -43,11 +51,23 @@ fn read(library: &[Book]) -> Vec<Book> {
         .map(|(at, file)| {
             let scan = scan(file.text, Origin::Library(at));
             Book {
-                text: file.text,
+                text: Cow::Borrowed(file.text),
                 index: Index::new(&scan.tokens, &scan.comments, library),
+                uri: uri(at),
             }
         })
         .collect()
+}
+
+/// A text of a project as a book. `library` is what the text can name.
+pub fn book(text: String, uri: Option<Uri>, library: &[Book]) -> Book {
+    let scan = scan(&text, Origin::Program);
+    let index = Index::new(&scan.tokens, &scan.comments, library);
+    Book {
+        text: Cow::Owned(text),
+        index,
+        uri,
+    }
 }
 
 /// The file of the library a text is, when it is the copy of one. An
@@ -56,55 +76,74 @@ pub fn book_of(text: &str) -> Option<usize> {
     FILES.iter().position(|file| file.text == text)
 }
 
-/// The folder of the copies: `math/std` in the cache folder of the user,
+/// The folder of the copies: `std` in the cache folder of the compiler,
 /// then a folder named by the text of the library. A program that keeps
 /// its own copy of a file an editor opens, like far, takes a file at 1
 /// path for one that never changes. So another text gets another path.
 fn folder() -> Option<PathBuf> {
-    let cache = match var_os("XDG_CACHE_HOME") {
-        Some(cache) if !cache.is_empty() => PathBuf::from(cache),
-        _ => PathBuf::from(var_os("HOME")?).join(".cache"),
-    };
-    let mut hasher = DefaultHasher::new();
+    let mut parts = Vec::with_capacity(2 * FILES.len());
     for file in &FILES {
-        file.name.hash(&mut hasher);
-        file.text.hash(&mut hasher);
+        parts.push(file.name.as_bytes());
+        parts.push(file.text.as_bytes());
     }
-    let text = format!("{:016x}", hasher.finish());
-    Some(cache.join("math").join("std").join(text))
+    Some(root()?.join("std").join(name_of(&parts)))
 }
 
 /// Writes the copy of every file that is not on the disk as this binary
 /// has it.
 pub fn write_copies() -> io::Result<()> {
     let folder = folder().ok_or_else(|| io::Error::other("no home folder is known"))?;
-    create_dir_all(&folder)?;
     for file in &FILES {
-        let path = folder.join(file.name);
-        if read_to_string(&path).is_ok_and(|old| old == file.text) {
-            continue;
-        }
-        // A copy has no write permission, so one with another text is
-        // removed and not written over.
-        match remove_file(&path) {
-            Ok(()) => {}
-            Err(error) if error.kind() == ErrorKind::NotFound => {}
-            Err(error) => return Err(error),
-        }
-        write(&path, file.text)?;
-        // The copy is only for reading: a change of it would change
-        // nothing in the library. An editor shows a file with no write
-        // permission as one that cannot change.
-        let mut permissions = metadata(&path)?.permissions();
-        permissions.set_readonly(true);
-        set_permissions(&path, permissions)?;
+        write_copy(&folder.join(file.name), file.text)?;
     }
     Ok(())
 }
 
-/// The address of the copy of a file of the library.
-pub fn uri(at: usize) -> Option<Uri> {
-    let path = folder()?.join(FILES.get(at)?.name);
+/// Writes a text an editor can open but not change, when the file is not
+/// there with that text already.
+fn write_copy(path: &Path, text: &str) -> io::Result<()> {
+    if read_to_string(path).is_ok_and(|old| old == text) {
+        return Ok(());
+    }
+    if let Some(folder) = path.parent() {
+        create_dir_all(folder)?;
+    }
+    // A copy has no write permission, so one with another text is removed
+    // and not written over.
+    match remove_file(path) {
+        Ok(()) => {}
+        Err(error) if error.kind() == ErrorKind::NotFound => {}
+        Err(error) => return Err(error),
+    }
+    write(path, text)?;
+    // The copy is only for reading: a change of it would change nothing in
+    // the library. An editor shows a file with no write permission as one
+    // that cannot change.
+    let mut permissions = metadata(path)?.permissions();
+    permissions.set_readonly(true);
+    set_permissions(path, permissions)
+}
+
+/// The address of a copy of the header of a library, written when it is
+/// not on the disk yet. Another header gets another path, like the copies
+/// of the standard library. None when the copy cannot be written.
+pub fn header_copy(name: &str, header: &str) -> Option<Uri> {
+    let folder = root()?.join("headers").join(name_of(&[header.as_bytes()]));
+    let path = folder.join(format!("{name}.math"));
+    if let Err(error) = write_copy(&path, header) {
+        eprintln!("math lsp: the header of `{name}` was not written: {error}");
+        return None;
+    }
+    file_uri(&path)
+}
+
+/// The address of a file.
+pub fn file_uri(path: &Path) -> Option<Uri> {
     let url = Url::from_file_path(path).ok()?;
     Uri::from_str(url.as_str()).ok()
+}
+
+/// The address of the copy of a file of the library.
+fn uri(at: usize) -> Option<Uri> {
+    file_uri(&folder()?.join(FILES.get(at)?.name))
 }

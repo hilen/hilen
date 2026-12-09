@@ -1,19 +1,23 @@
 mod ast;
+mod build;
+mod cache;
 mod check;
 mod codegen;
 mod error;
 mod format;
+mod header;
 mod lexer;
+mod libfile;
 mod library;
 mod link;
 mod lsp;
 mod names;
 mod parser;
+mod project;
 mod typed;
 
 use std::{
     env::args,
-    fs::read_to_string,
     io::{Read, Write, stdin, stdout},
     path::Path,
     process::{Command, ExitCode},
@@ -23,12 +27,9 @@ use std::{
 use tempfile::tempdir;
 
 use crate::{
-    check::check,
-    codegen::compile,
-    error::{Error, Origin},
+    build::{Failed, Made, build, header_of},
+    error::Error,
     format::{Refused, format},
-    lexer::lex,
-    link::link,
     lsp::serve,
 };
 
@@ -38,6 +39,8 @@ const SERVER: &str = "lsp";
 const RUN: &str = "run";
 /// The word after `math` that formats the program on stdin.
 const FORMAT: &str = "fmt";
+/// The word after `math` that prints the header of a library.
+const HEADER: &str = "header";
 /// The name of the text on stdin in the place of a mistake, like
 /// `<stdin>:2:5`. An editor knows by it that the code only does not parse
 /// yet.
@@ -50,16 +53,16 @@ fn main() -> ExitCode {
             .map(|()| ExitCode::SUCCESS)
             .map_err(|error| error.describe("math lsp")),
         [word] if word == FORMAT => fmt(),
-        [word, file] if word == RUN => run(Path::new(file)).map_err(|error| error.describe(file)),
-        [file] => {
-            let source = Path::new(file);
-            build(source, &source.with_extension(""))
-                .map(|()| ExitCode::SUCCESS)
-                .map_err(|error| error.describe(file))
-        }
+        [word, file] if word == RUN => run(Path::new(file)).map_err(told(file)),
+        [word, file] if word == HEADER => header_of(Path::new(file))
+            .map_err(told(file))
+            .and_then(|text| print(&text, "math header")),
+        [file] => build(Path::new(file), None)
+            .map(|_| ExitCode::SUCCESS)
+            .map_err(told(file)),
         _ => {
             eprintln!(
-                "usage: math <file.math>\n       math run <file.math>\n       math fmt < file.math\n       math lsp"
+                "usage: math <file.math or project folder>\n       math run <file.math or project folder>\n       math header <library file or project folder>\n       math fmt < file.math\n       math lsp"
             );
             return ExitCode::from(2);
         }
@@ -70,6 +73,20 @@ fn main() -> ExitCode {
     })
 }
 
+/// Tells a failed build as a line for a person. `file` is the path the
+/// build was asked for.
+fn told(file: &str) -> impl Fn(Failed) -> String + '_ {
+    move |failed| failed.error.describe_in(file, &failed.texts)
+}
+
+/// Writes a text to stdout. `job` names the command in a message.
+fn print(text: &str, job: &str) -> Result<ExitCode, String> {
+    stdout()
+        .write_all(text.as_bytes())
+        .map_err(|error| format!("{job}: cannot write the text: {error}"))?;
+    Ok(ExitCode::SUCCESS)
+}
+
 /// A time as a person reads it: `12.3 ms` below a second, `1.25 s` from
 /// there on.
 fn span(time: Duration) -> String {
@@ -78,17 +95,6 @@ fn span(time: Duration) -> String {
     } else {
         format!("{:.2} s", time.as_secs_f64())
     }
-}
-
-fn build(source: &Path, program: &Path) -> Result<(), Error> {
-    if source.extension().is_none_or(|ending| ending != "math") {
-        return Err(Error::new("a source file must end in `.math`"));
-    }
-    let text = read_to_string(source)
-        .map_err(|error| Error::new(format!("cannot read the file: {error}")))?;
-    let checked = check(&library::with(lex(&text, Origin::Program)?)?)?;
-    let object = compile(&checked)?;
-    link(&object, program)
 }
 
 /// Reads a program on stdin and prints it formatted. A text that does not
@@ -108,21 +114,21 @@ fn fmt() -> Result<ExitCode, String> {
             );
         }
     };
-    stdout()
-        .write_all(text.as_bytes())
-        .map_err(|error| format!("math fmt: cannot write the text: {error}"))?;
-    Ok(ExitCode::SUCCESS)
+    print(&text, "math fmt")
 }
 
 /// Builds the program in a temp folder, so nothing lands next to the
 /// source, starts it and gives its exit code. When the program has ended,
 /// 1 line says how long the build took and how long the program ran. It
 /// goes to stderr, so what the program printed stays as it is.
-fn run(source: &Path) -> Result<ExitCode, Error> {
+fn run(source: &Path) -> Result<ExitCode, Failed> {
     let dir = tempdir().map_err(Error::backend)?;
     let program = dir.path().join("program");
     let started = Instant::now();
-    build(source, &program)?;
+    if let Made::Library = build(source, Some(&program))? {
+        let problem = "this project has no `main`, so it is a library and cannot run";
+        return Err(Error::new(problem).into());
+    }
     let built = started.elapsed();
     let started = Instant::now();
     let status = Command::new(&program)

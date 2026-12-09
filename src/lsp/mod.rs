@@ -10,7 +10,7 @@ mod tests;
 mod text;
 mod walk;
 
-use std::collections::HashMap;
+use std::{borrow::Cow, collections::HashMap, path::PathBuf};
 
 use lsp_server::{Connection, ErrorCode, Message, Notification, Request, Response};
 use lsp_types::{
@@ -34,19 +34,23 @@ use lsp_types::{
     },
 };
 use serde_json::{Value, from_value, to_value};
+use url::Url;
 
 use self::{
     index::{Index, Role, Symbol},
     known::{Home, Known, OfferKind},
-    shelf::{book_of, books, write_copies},
+    shelf::{Book, book, book_of, books, file_uri, header_copy, write_copies},
     text::{Encoding, Lines},
 };
 use crate::{
     ast::PARAM,
-    check::check,
-    error::{Error, Origin},
+    build::{Failed, look},
+    cache::root,
+    check::{World, check},
+    error::{Error, Origin, Pos},
     lexer::{is_name, scan},
     library,
+    project::Project,
 };
 
 const NAME: &str = "math";
@@ -94,6 +98,7 @@ fn run(connection: &Connection) -> Result<(), Error> {
     let mut server = Server {
         encoding: Encoding::picked(&params),
         docs: HashMap::new(),
+        headers: HashMap::new(),
     };
     let result = InitializeResult {
         capabilities: server.capabilities(),
@@ -185,22 +190,42 @@ struct View<'a> {
     text: &'a str,
     lines: Lines<'a>,
     index: Index,
+    /// The texts the file can name things of.
+    shelf: Cow<'static, [Book]>,
 }
 
 impl View<'_> {
-    /// What the file can name: its own names and the standard library.
+    /// What the file can name: its own names, the standard library, and in
+    /// a project the other source files and the libraries.
     fn known(&self) -> Known<'_> {
         Known {
             index: &self.index,
-            library: books(),
+            library: &self.shelf,
         }
     }
+}
+
+/// The project an open file is a part of.
+struct Around {
+    /// The project with the text of each open file as the editor has it.
+    project: Project,
+    /// The place of the file among the source files of the project.
+    own: usize,
 }
 
 struct Server {
     encoding: Encoding,
     /// The text of every open file, as the editor has it.
     docs: HashMap<Uri, String>,
+    /// The libraries of each project an open file is a part of, by the
+    /// folder of the project: each library with its name and its header.
+    /// The check of a changed file reads them again.
+    headers: HashMap<PathBuf, Vec<(String, String)>>,
+}
+
+/// The file an address names.
+fn file_of(uri: &Uri) -> Option<PathBuf> {
+    Url::parse(uri.as_str()).ok()?.to_file_path().ok()
 }
 
 impl Server {
@@ -304,11 +329,61 @@ impl Server {
     fn view(&self, uri: &Uri) -> Option<View<'_>> {
         let text = self.docs.get(uri)?;
         let scan = scan(text, Origin::Program);
+        let shelf = self.shelf(uri);
         Some(View {
             text,
             lines: Lines::new(text, self.encoding),
-            index: Index::new(&scan.tokens, &scan.comments, books()),
+            index: Index::new(&scan.tokens, &scan.comments, &shelf),
+            shelf,
         })
+    }
+
+    /// The project an open file is a part of. None for a file that stands
+    /// alone, and for one the disk does not have yet.
+    fn around(&self, uri: &Uri) -> Option<Around> {
+        let path = file_of(uri)?;
+        // A project file that does not read is told by the build, the
+        // editor shows the file like one that stands alone.
+        let mut project = Project::find(&path).ok()??;
+        let open: HashMap<PathBuf, &String> = self
+            .docs
+            .iter()
+            .filter_map(|(uri, text)| Some((file_of(uri)?, text)))
+            .collect();
+        let mut own = None;
+        for (at, file) in project.files.iter_mut().enumerate() {
+            let place = project.folder.join(&file.name);
+            if let Some(text) = open.get(&place) {
+                file.text.clone_from(text);
+            }
+            if place == path {
+                own = Some(at);
+            }
+        }
+        Some(Around { project, own: own? })
+    }
+
+    /// The texts a file can name things of: the standard library, and in a
+    /// project the other source files and the headers of the libraries.
+    fn shelf(&self, uri: &Uri) -> Cow<'static, [Book]> {
+        let Some(around) = self.around(uri) else {
+            return Cow::Borrowed(books());
+        };
+        let Around { project, own } = around;
+        let mut shelf = books().to_vec();
+        if let Some(headers) = self.headers.get(&project.folder) {
+            for (name, header) in headers {
+                let uri = header_copy(name, header);
+                shelf.push(book(header.clone(), uri, books()));
+            }
+        }
+        for (at, file) in project.files.into_iter().enumerate() {
+            if at != own {
+                let uri = file_uri(&project.folder.join(&file.name));
+                shelf.push(book(file.text, uri, books()));
+            }
+        }
+        Cow::Owned(shelf)
     }
 
     /// The symbol under the cursor of a request, with its file.
@@ -319,30 +394,64 @@ impl Server {
         Some((view, symbol))
     }
 
-    /// The first mistake the compiler finds in the text of a file. A copy
-    /// of a file of the standard library is no program and has none.
-    fn problems(&self, uri: Uri, version: Option<i32>) -> PublishDiagnosticsParams {
-        let found = self
-            .docs
-            .get(&uri)
-            .filter(|text| book_of(text).is_none())
-            .and_then(|text| self.problem(text))
-            .into_iter()
-            .collect();
+    /// The first mistake the compiler finds in the text of a file, or in
+    /// the project the file is a part of. A copy of a file of the standard
+    /// library or of the header of a library is no program and has none.
+    fn problems(&mut self, uri: Uri, version: Option<i32>) -> PublishDiagnosticsParams {
+        let found = self.problem_of(&uri).into_iter().collect();
         PublishDiagnosticsParams::new(uri, found, version)
     }
 
-    fn problem(&self, text: &str) -> Option<Diagnostic> {
-        let scan = scan(text, Origin::Program);
-        let error = match scan.error {
-            Some(error) => error,
-            None => library::with(scan.tokens.clone())
-                .and_then(|program| check(&program))
-                .err()?,
+    fn problem_of(&mut self, uri: &Uri) -> Option<Diagnostic> {
+        let kept = root().zip(file_of(uri));
+        if kept.is_some_and(|(root, path)| path.starts_with(root)) {
+            return None;
+        }
+        let Some(around) = self.around(uri) else {
+            let text = self.docs.get(uri)?;
+            if book_of(text).is_some() {
+                return None;
+            }
+            // A project file that does not read is the mistake to tell: the
+            // names of the project are not known without it.
+            if let Some(Err(error)) = file_of(uri).map(|path| Project::find(&path)) {
+                return Some(self.diagnostic(text, None, error.message().to_string()));
+            }
+            let scan = scan(text, Origin::Program);
+            let error = match scan.error {
+                Some(error) => error,
+                None => library::with(scan.tokens.clone())
+                    .and_then(|program| check(&program, &World::PROGRAM))
+                    .err()?,
+            };
+            let own = error.pos().filter(|pos| pos.origin == Origin::Program);
+            return Some(self.diagnostic(text, own, error.message().to_string()));
         };
+        // The check of a project is a build of it with no program made, so
+        // the editor and `math run` tell the same mistake.
+        let looked = look(&around.project);
+        self.headers
+            .insert(around.project.folder.clone(), looked.headers);
+        let Failed { error, texts } = looked.failed?;
+        let text = self.docs.get(uri)?;
+        let own = error
+            .pos()
+            .filter(|pos| pos.origin == Origin::File(around.own));
+        // A mistake in another text names that text.
+        let message = match own {
+            Some(_) => error.message().to_string(),
+            None => error.describe_in(&around.project.name, &texts),
+        };
+        Some(self.diagnostic(text, own, message))
+    }
+
+    /// A mistake as the editor shows it in the text of a file. `own` is its
+    /// place in that text. With none it shows on the first line: a mistake
+    /// of the whole program, like a missing `main`, or one in another text.
+    fn diagnostic(&self, text: &str, own: Option<Pos>, message: String) -> Diagnostic {
+        let scan = scan(text, Origin::Program);
         let lines = Lines::new(text, self.encoding);
-        // A place in the standard library is no place of this file.
-        let bytes = match error.pos().filter(|pos| pos.origin == Origin::Program) {
+        let bytes = match own {
             Some(pos) => {
                 let start = lines.byte_of(pos);
                 let token = scan
@@ -355,17 +464,15 @@ impl Server {
                     None => start..start + text[start..].chars().next().map_or(0, char::len_utf8),
                 }
             }
-            // A mistake of the whole program, like a missing `main`, shows
-            // on the first line.
             None => 0..text.find('\n').unwrap_or(text.len()),
         };
-        Some(Diagnostic {
+        Diagnostic {
             range: lines.range(&bytes),
             severity: Some(DiagnosticSeverity::ERROR),
             source: Some(NAME.to_string()),
-            message: error.message().to_string(),
+            message,
             ..Diagnostic::default()
-        })
+        }
     }
 
     fn tokens(&self, params: &SemanticTokensParams) -> Option<SemanticTokensResult> {
@@ -402,8 +509,9 @@ impl Server {
         }))
     }
 
-    /// Where the name under the cursor is defined: in its file, or in the
-    /// copy of a file of the standard library.
+    /// Where the name under the cursor is defined: in its file, in another
+    /// source file of its project, or in the copy of a file of the standard
+    /// library or of the header of a library.
     fn definition(&self, params: &GotoDefinitionParams) -> Option<GotoDefinitionResponse> {
         let place = &params.text_document_position_params;
         let (view, symbol) = self.symbol_at(place)?;
@@ -411,8 +519,9 @@ impl Server {
         let location = match home {
             Home::Here => Location::new(place.text_document.uri.clone(), view.lines.range(&bytes)),
             Home::Library(at) => {
-                let lines = Lines::new(books().get(at)?.text, self.encoding);
-                Location::new(shelf::uri(at)?, lines.range(&bytes))
+                let book = view.shelf.get(at)?;
+                let lines = Lines::new(&book.text, self.encoding);
+                Location::new(book.uri.clone()?, lines.range(&bytes))
             }
         };
         Some(GotoDefinitionResponse::Scalar(location))

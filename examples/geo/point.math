@@ -1,0 +1,28 @@
+Point {
+    x: R
+    y: R
+}
+
+Point {
+    length = sqrt(x^2 + y^2)
+
+    move_by(dx: R, dy: R) {
+        x += dx
+        y += dy
+        length
+    }
+
+    reset {
+        move_by(-x, -y);
+    }
+
+    + Point = Point { x: x + a.x y: y + a.y }
+
+    - = Point { x: -x y: -y }
+}
+
+R {
+    * Point = Point { x: self * a.x y: self * a.y }
+}
+
+origin = Point { x: 0 y: 0 }

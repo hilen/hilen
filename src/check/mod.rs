@@ -5,15 +5,20 @@
 mod body;
 mod call;
 mod expr;
+mod names;
 mod structs;
 mod template;
 
 use std::collections::HashMap;
 
-use self::template::{CopyOf, Named, Owner, Pattern, StructTemplate, Template, no_any};
+pub use self::names::{Used, World};
+use self::{
+    names::{Names, Taken},
+    template::{Callee, CopyOf, Named, Owner, Pattern, StructTemplate, Template, no_any},
+};
 use crate::{
-    ast::{self, ANY, BinaryOp, REAL, TypeName},
-    error::{Error, Origin, Pos},
+    ast::{self, ANY, BinaryOp, Body, REAL, TypeName},
+    error::{Error, Pos, Unit},
     names::{capital_case, is_capital_case, is_small_case, small_case},
     typed::{Program, Struct, Type},
 };
@@ -60,8 +65,8 @@ struct Constant<'a> {
 }
 
 /// Everything the body of a function can name.
-#[derive(Default)]
 struct Tables<'a> {
+    world: &'a World<'a>,
     /// The structs that are no templates, then the copies of the template
     /// structs.
     structs: Vec<Struct>,
@@ -72,7 +77,7 @@ struct Tables<'a> {
     /// The template struct and the type of its `T` that each struct is a
     /// copy of. None for a struct that is no template.
     copied: Vec<Option<(usize, Type)>>,
-    struct_names: HashMap<&'a str, Named>,
+    struct_names: Names<'a, Named>,
     struct_templates: Vec<StructTemplate<'a>>,
     /// The copy of each template struct for a type of its `T`.
     struct_copies: HashMap<(usize, Type), usize>,
@@ -81,14 +86,15 @@ struct Tables<'a> {
     signatures: Vec<Signature<'a>>,
     /// The source of each function of `signatures`.
     sources: Vec<&'a ast::Function>,
-    functions: HashMap<&'a str, usize>,
+    /// The functions that are no methods, by their names: one of
+    /// `signatures`, or a template.
+    functions: Names<'a, Callee>,
     methods: HashMap<(usize, &'a str), usize>,
     /// The method a sign calls, by the type left of the sign.
     operators: HashMap<(Type, Operator), usize>,
     /// The functions and the methods that are templates. None of them is
     /// in `signatures`, each use with a new type of `T` puts a copy there.
     templates: Vec<Template<'a>>,
-    function_templates: HashMap<&'a str, usize>,
     method_templates: HashMap<(Owner, &'a str), usize>,
     /// The templates that say what a sign does.
     sign_templates: Vec<usize>,
@@ -97,11 +103,14 @@ struct Tables<'a> {
     /// In the order of the source. The value of a constant sees only the
     /// ones in front of it, so none is defined through itself.
     constants: Vec<Constant<'a>>,
-    constant_names: HashMap<&'a str, usize>,
+    constant_names: Names<'a, usize>,
 }
 
-pub fn check(program: &ast::Program) -> Result<Program, Error> {
-    let mut tables = Tables::default();
+/// Checks the code of a build. `program` holds every text of it: the
+/// standard library, the headers of the libraries and the own code. `world`
+/// says what is built.
+pub fn check<'a>(program: &'a ast::Program, world: &'a World<'a>) -> Result<Program, Error> {
+    let mut tables = Tables::new(world);
     tables.read_structs(program)?;
     for function in &program.functions {
         tables.add_function(function)?;
@@ -129,7 +138,11 @@ pub fn check(program: &ast::Program) -> Result<Program, Error> {
     }
     tables.all_known(&waits)?;
     tables.getters_fit()?;
-    let main = main(&tables)?;
+    let main = if world.program {
+        Some(main(&tables)?)
+    } else {
+        None
+    };
     Ok(Program {
         structs: tables.structs,
         functions,
@@ -137,53 +150,69 @@ pub fn check(program: &ast::Program) -> Result<Program, Error> {
     })
 }
 
-/// The error for a name that is defined a second time. `what` is the name
-/// as a message quotes it, and `plain` the message when both definitions
-/// are in the same text.
-fn twice(first: &ast::Function, second: &ast::Function, what: &str, plain: String) -> Error {
-    defined_twice(first.pos, second.pos, what, plain)
-}
-
-fn defined_twice(first: Pos, second: Pos, what: &str, plain: String) -> Error {
-    let library = first.origin != Origin::Program && second.origin == Origin::Program;
-    let message = if library {
-        format!("{what} belongs to the standard library, a program cannot define it")
-    } else {
-        plain
+/// The error for a method or a sign that is defined a second time. `what`
+/// is the thing as a message quotes it, and `plain` the message when both
+/// definitions are of the same unit.
+fn twice(
+    world: &World,
+    first: &ast::Function,
+    second: &ast::Function,
+    what: &str,
+    plain: String,
+) -> Error {
+    let (before, after) = (first.pos.origin.unit(), second.pos.origin.unit());
+    let message = match before {
+        _ if before == after => plain,
+        Unit::Std => of_standard_library(what),
+        Unit::Library(at) => of_library(world, what, at),
+        Unit::Own => plain,
     };
-    Error::at(second, message)
+    Error::at(second.pos, message)
 }
 
-/// A function with no body is one of the C library. Only the standard
-/// library names one, and C takes and gives numbers. `numbers` says that
-/// this one does.
-fn external(function: &ast::Function, numbers: bool) -> Result<(), Error> {
-    if function.pos.origin == Origin::Program {
-        return Err(Error::at(
-            function.pos,
-            format!("`{}` needs a body", function.name),
-        ));
-    }
-    if numbers {
-        Ok(())
-    } else {
-        Err(Error::at(
-            function.pos,
-            "a function of the C library takes numbers and gives a number",
-        ))
-    }
+fn of_standard_library(what: &str) -> String {
+    format!("{what} belongs to the standard library, a program cannot define it")
+}
+
+fn of_library(world: &World, what: &str, library: usize) -> String {
+    format!(
+        "{what} belongs to the library `{}`, a program cannot define it",
+        world.library_name(library)
+    )
+}
+
+/// Refuses a function with no code where it cannot have none. A function
+/// with no body is one of the C library: only the standard library names
+/// one, and C takes and gives numbers. `numbers` says that this one does. A
+/// body of `..` stands for code a library file holds.
+fn bodiless(function: &ast::Function, numbers: bool) -> Result<(), Error> {
+    let unit = function.pos.origin.unit();
+    let problem = match function.body {
+        Body::Code(_) => return Ok(()),
+        Body::Hidden { .. } if matches!(unit, Unit::Library(_)) => return Ok(()),
+        Body::Hidden { .. } => "a body of `..` stands only in the header of a library".to_string(),
+        Body::External if unit != Unit::Std => format!("`{}` needs a body", function.name),
+        Body::External if numbers => return Ok(()),
+        Body::External => {
+            "a function of the C library takes numbers and gives a number".to_string()
+        }
+    };
+    Err(Error::at(function.pos, problem))
 }
 
 fn main(tables: &Tables) -> Result<usize, Error> {
-    let Some(&index) = tables.functions.get(MAIN) else {
+    let index = match tables.functions.of(tables.world.own, MAIN) {
+        Some(Callee::Function(index)) => index,
         // A `main` that takes a value of a type with `T` is a template.
-        if let Some(&template) = tables.function_templates.get(MAIN) {
+        Some(Callee::Template(template)) => {
             let pos = tables.templates[template].source.pos;
             return Err(Error::at(pos, "`main` takes no parameters"));
         }
-        return Err(Error::new(
-            "no `main` function, a program starts in `main { }`",
-        ));
+        None => {
+            return Err(Error::new(
+                "no `main` function, a program starts in `main { }`",
+            ));
+        }
     };
     let source = tables.sources[index];
     if !source.params.is_empty() {
@@ -196,7 +225,7 @@ fn main(tables: &Tables) -> Result<usize, Error> {
         ));
     }
     if tables.signatures[index].result != Type::Unit {
-        let tail = source.body.as_ref().and_then(|body| body.tail.as_ref());
+        let tail = source.body.code().and_then(|body| body.tail.as_ref());
         let pos = tail.map_or(source.pos, |tail| tail.pos);
         return Err(Error::at(
             pos,
@@ -219,6 +248,71 @@ fn not_small(what: &str, name: &str, pos: Pos) -> Error {
 }
 
 impl<'a> Tables<'a> {
+    fn new(world: &'a World<'a>) -> Self {
+        Self {
+            world,
+            structs: Vec::new(),
+            labels: Vec::new(),
+            copied: Vec::new(),
+            struct_names: Names::default(),
+            struct_templates: Vec::new(),
+            struct_copies: HashMap::new(),
+            signatures: Vec::new(),
+            sources: Vec::new(),
+            functions: Names::default(),
+            methods: HashMap::new(),
+            operators: HashMap::new(),
+            templates: Vec::new(),
+            method_templates: HashMap::new(),
+            sign_templates: Vec::new(),
+            function_copies: HashMap::new(),
+            constants: Vec::new(),
+            constant_names: Names::default(),
+        }
+    }
+
+    /// Refuses a name its unit cannot define: the unit has it already, or
+    /// the standard library, or a library the unit uses. `kind` says what
+    /// the name is, like `function`.
+    fn can_define<T: Copy>(
+        &self,
+        names: &Names<'a, T>,
+        kind: &str,
+        name: &str,
+        pos: Pos,
+    ) -> Result<(), Error> {
+        let what = format!("`{name}`");
+        let message = match names.taken(self.world, pos.origin.unit(), name) {
+            None => return Ok(()),
+            Some(Taken::Same(_)) => format!("{kind} `{name}` is defined twice"),
+            Some(Taken::Std) => of_standard_library(&what),
+            Some(Taken::Library(at)) => of_library(self.world, &what, at),
+        };
+        Err(Error::at(pos, message))
+    }
+
+    /// The error for a bare name that more than 1 of the libraries in use
+    /// have.
+    fn in_many(&self, name: &str, libraries: &[usize], pos: Pos) -> Error {
+        let names: Vec<&str> = libraries
+            .iter()
+            .map(|at| self.world.library_name(*at))
+            .collect();
+        let quoted: Vec<String> = names.iter().map(|library| format!("`{library}`")).collect();
+        let long: Vec<String> = names
+            .iter()
+            .map(|library| format!("`{library}.{name}`"))
+            .collect();
+        Error::at(
+            pos,
+            format!(
+                "`{name}` is in the libraries {}, write {}",
+                quoted.join(" and "),
+                long.join(" or ")
+            ),
+        )
+    }
+
     /// What the head of a function says, with a `T` where the head has
     /// one. `owner` is the type of a method.
     fn template(
@@ -290,17 +384,19 @@ impl<'a> Tables<'a> {
             Some(written) => Some(self.make(written, of, pos)?),
             None => None,
         };
-        // A function of the C library has no body to read. It gives a
-        // number.
-        let unread = if source.body.is_some() {
-            Type::Unknown
-        } else {
-            Type::Real
+        let (unread, changes) = match source.body {
+            Body::Code(_) => (Type::Unknown, None),
+            // A function of the C library has no body to read. It gives a
+            // number.
+            Body::External => (Type::Real, None),
+            // A header writes what a function gives, so one with nothing
+            // written gives no value.
+            Body::Hidden { changes } => (Type::Unit, changes.then_some(source.pos)),
         };
         Ok(Signature {
             name: &source.name,
             owner,
-            changes: None,
+            changes,
             params,
             result: written.unwrap_or(unread),
             written,
@@ -308,40 +404,35 @@ impl<'a> Tables<'a> {
         })
     }
 
-    /// The source of the function with this name that is no method.
-    fn function_source(&self, name: &str) -> Option<&'a ast::Function> {
-        let template = || self.function_templates.get(name);
-        self.functions
-            .get(name)
-            .map(|index| self.sources[*index])
-            .or_else(|| template().map(|index| self.templates[*index].source))
-    }
-
     /// Takes a function that is no method into the tables.
     fn add_function(&mut self, function: &'a ast::Function) -> Result<(), Error> {
         let found = self.template(function, None)?;
         let name = function.name.as_str();
-        if let Some(first) = self.function_source(name) {
-            let plain = format!("function `{name}` is defined twice");
-            return Err(twice(first, function, &format!("`{name}`"), plain));
-        }
+        let unit = function.pos.origin.unit();
+        self.can_define(&self.functions, "function", name, function.pos)?;
         if found.any() {
-            if function.body.is_none() {
-                external(function, false)?;
+            // A template has no numbers to take, so it is no function of
+            // the C library, and a header never hides its body.
+            if matches!(function.body, Body::Hidden { .. }) {
+                return Err(Error::at(
+                    function.pos,
+                    format!("the template `{name}` needs its body, a header has it too"),
+                ));
             }
-            self.function_templates.insert(name, self.templates.len());
+            bodiless(function, false)?;
+            let callee = Callee::Template(self.templates.len());
+            self.functions.insert(unit, name, callee);
             self.templates.push(found);
             return Ok(());
         }
         let signature = self.signature(&found, None)?;
-        if function.body.is_none() {
-            let real = |ty: &Type| *ty == Type::Real;
-            external(
-                function,
-                real(&signature.result) && signature.params.iter().all(real),
-            )?;
-        }
-        self.functions.insert(name, self.signatures.len());
+        let real = |ty: &Type| *ty == Type::Real;
+        bodiless(
+            function,
+            real(&signature.result) && signature.params.iter().all(real),
+        )?;
+        let callee = Callee::Function(self.signatures.len());
+        self.functions.insert(unit, name, callee);
         self.signatures.push(signature);
         self.sources.push(function);
         Ok(())
@@ -349,12 +440,12 @@ impl<'a> Tables<'a> {
 
     /// The type a block of methods is for.
     fn owner(&self, target: &TypeName) -> Result<Pattern, Error> {
-        if target.name == REAL {
+        if target.library.is_none() && target.name == REAL {
             return Ok(Pattern::Real);
         }
-        match self.struct_names.get(target.name.as_str()) {
-            Some(Named::Struct(index)) => Ok(Pattern::Struct(*index)),
-            Some(Named::Template(template)) => Ok(Pattern::Of(*template, Box::new(Pattern::Any))),
+        match self.named(target)? {
+            Some(Named::Struct(index)) => Ok(Pattern::Struct(index)),
+            Some(Named::Template(template)) => Ok(Pattern::Of(template, Box::new(Pattern::Any))),
             None => Err(Error::at(
                 target.pos,
                 format!("unknown struct `{}`", target.name),
@@ -372,9 +463,20 @@ impl<'a> Tables<'a> {
     ) -> Result<(), Error> {
         let found = self.template(method, Some(owner.clone()))?;
         let name = method.name.as_str();
-        if method.body.is_none() {
-            return Err(Error::at(method.pos, format!("`{name}` needs a body")));
+        match method.body {
+            Body::Code(_) => {}
+            Body::External => {
+                return Err(Error::at(method.pos, format!("`{name}` needs a body")));
+            }
+            Body::Hidden { .. } if found.any() => {
+                return Err(Error::at(
+                    method.pos,
+                    format!("the template `{name}` needs its body, a header has it too"),
+                ));
+            }
+            Body::Hidden { .. } => bodiless(method, false)?,
         }
+        let world = self.world;
         let sign = BinaryOp::of_sign(name);
         if sign.is_none() && *owner == Pattern::Real {
             return Err(Error::at(
@@ -387,12 +489,12 @@ impl<'a> Tables<'a> {
         let twice_named = |first: &ast::Function| {
             let what = format!("the method `{name}` of `{}`", target.name);
             let plain = format!("method `{name}` is defined twice for `{}`", target.name);
-            twice(first, method, &what, plain)
+            twice(world, first, method, &what, plain)
         };
         let twice_sign = |first: &ast::Function| {
             let what = format!("`{name}` for these types");
             let plain = format!("`{name}` is defined twice for these types");
-            twice(first, method, &what, plain)
+            twice(world, first, method, &what, plain)
         };
         if found.any() {
             let index = self.templates.len();
@@ -461,16 +563,7 @@ impl<'a> Tables<'a> {
     fn read_constants(&mut self, program: &'a ast::Program) -> Result<(), Error> {
         for source in &program.constants {
             let name = source.name.as_str();
-            if let Some(&known) = self.constant_names.get(name) {
-                let first = self.constants[known].source.pos;
-                let plain = format!("constant `{name}` is defined twice");
-                return Err(defined_twice(
-                    first,
-                    source.pos,
-                    &format!("`{name}`"),
-                    plain,
-                ));
-            }
+            self.can_define(&self.constant_names, "constant", name, source.pos)?;
             if !is_capital_case(name) {
                 let like = capital_case(name);
                 let example = if is_capital_case(&like) {
@@ -494,7 +587,8 @@ impl<'a> Tables<'a> {
                 written: None,
                 copy: None,
             };
-            self.constant_names.insert(name, self.constants.len());
+            let unit = source.pos.origin.unit();
+            self.constant_names.insert(unit, name, self.constants.len());
             self.constants.push(Constant { source, signature });
         }
         Ok(())

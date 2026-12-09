@@ -3,10 +3,10 @@
 //! with that type in the place of `T`. A copy is checked and compiled like
 //! any other code, so a template costs nothing when the program runs.
 
-use super::{Signature, Tables};
+use super::{Signature, Tables, names::Seen};
 use crate::{
     ast::{self, ANY, BinaryOp, REAL, TypeName},
-    error::{Error, Pos},
+    error::{Error, Pos, Unit},
     typed::{Field, Struct, Type},
 };
 
@@ -153,23 +153,58 @@ impl<'a> Tables<'a> {
             )),
             None => Ok(pattern),
         };
-        if ty.name == REAL {
+        if ty.library.is_none() && ty.name == REAL {
             return plain(Pattern::Real);
         }
-        if ty.name == ANY {
+        if ty.library.is_none() && ty.name == ANY {
             return plain(Pattern::Any);
         }
-        match self.struct_names.get(ty.name.as_str()) {
-            Some(Named::Struct(index)) => plain(Pattern::Struct(*index)),
+        match self.named(ty)? {
+            Some(Named::Struct(index)) => plain(Pattern::Struct(index)),
             Some(Named::Template(template)) => {
                 let inner = match &ty.of {
                     Some(of) => self.pattern(of)?,
                     None => Pattern::Any,
                 };
-                Ok(Pattern::Of(*template, Box::new(inner)))
+                Ok(Pattern::Of(template, Box::new(inner)))
             }
             None => Err(Error::at(ty.pos, format!("unknown type `{}`", ty.name))),
         }
+    }
+
+    /// The struct a written type names: the one of the library in front
+    /// of the name, else what the bare name means for the code it stands
+    /// in. None for a name no struct has.
+    pub(super) fn named(&self, ty: &TypeName) -> Result<Option<Named>, Error> {
+        self.named_at(ty.library.as_deref(), &ty.name, ty.pos)
+    }
+
+    /// The struct with this name where the name stands at `pos`, with
+    /// `library` in front of it when there is one.
+    pub(super) fn named_at(
+        &self,
+        library: Option<&str>,
+        name: &str,
+        pos: Pos,
+    ) -> Result<Option<Named>, Error> {
+        let viewer = pos.origin.unit();
+        if let Some(library) = library {
+            let at = self.library(viewer, library, pos)?;
+            return Ok(self.struct_names.of(Unit::Library(at), name));
+        }
+        match self.struct_names.seen(self.world, viewer, name) {
+            Seen::One(named) => Ok(Some(named)),
+            Seen::None => Ok(None),
+            Seen::Many(libraries) => Err(self.in_many(name, &libraries, pos)),
+        }
+    }
+
+    /// The library with this name among the ones the code of `viewer`
+    /// uses, by its place in the list.
+    pub(super) fn library(&self, viewer: Unit, name: &str, pos: Pos) -> Result<usize, Error> {
+        self.world
+            .library(viewer, name)
+            .ok_or_else(|| Error::at(pos, format!("unknown library `{name}`")))
     }
 
     /// The type a pattern is with `of` as its `T`. It makes the copy of
@@ -232,6 +267,8 @@ impl<'a> Tables<'a> {
         self.structs.push(Struct {
             name: source.name.clone(),
             fields,
+            unit: source.pos.origin.unit(),
+            of: Some(of),
         });
         self.labels.push(label);
         self.copied.push(Some((template, of)));
@@ -322,13 +359,10 @@ impl<'a> Tables<'a> {
         }
     }
 
-    /// The function with this name that is no method.
-    pub(super) fn function(&self, name: &str) -> Option<Callee> {
-        let template = || self.function_templates.get(name).copied();
-        self.functions
-            .get(name)
-            .map(|function| Callee::Function(*function))
-            .or_else(|| template().map(Callee::Template))
+    /// What the bare name of a function that is no method means for the
+    /// code of `viewer`.
+    pub(super) fn function(&self, viewer: Unit, name: &str) -> Seen<Callee> {
+        self.functions.seen(self.world, viewer, name)
     }
 
     /// The method with this name of the struct at `owner` of the list.
@@ -422,7 +456,20 @@ impl<'a> Tables<'a> {
 
     /// A type as a part of a name in the object file. A symbol holds no
     /// `<`, so `Pair<R>` is `Pair..R` there, which no name of a program is.
+    /// The struct of a library has the library in front of it, like
+    /// `geo.Point`, so 2 libraries can have a struct of the same name.
     pub(super) fn symbol_name(&self, ty: Type) -> String {
-        self.type_name(ty).replace('<', "..").replace('>', "")
+        let Type::Struct(index) = ty else {
+            return self.type_name(ty).to_string();
+        };
+        let name = &self.structs[index].name;
+        let bare = match self.copied[index] {
+            Some((_, of)) => format!("{name}..{}", self.symbol_name(of)),
+            None => name.clone(),
+        };
+        match self.world.prefix(self.structs[index].unit) {
+            Some(library) => format!("{library}.{bare}"),
+            None => bare,
+        }
     }
 }

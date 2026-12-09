@@ -9,8 +9,10 @@ cranelift-native = "0.138"
 cranelift-object = "0.138"
 lsp-server = "0.10"
 lsp-types = "0.97"
+serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 tempfile = "3.27"
+toml = "1.2"
 url = "2.5"
 
 [workspace.lints.clippy]
@@ -29,8 +31,10 @@ cranelift-native = { workspace = true }
 cranelift-object = { workspace = true }
 lsp-server = { workspace = true }
 lsp-types = { workspace = true }
+serde = { workspace = true }
 serde_json = { workspace = true }
 tempfile = { workspace = true }
+toml = { workspace = true }
 url = { workspace = true }
 
 [lints]

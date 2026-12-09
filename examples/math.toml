@@ -1,0 +1,5 @@
+[package]
+name = "features"
+
+[dependencies]
+geo = { path = "geo" }

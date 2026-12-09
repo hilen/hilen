@@ -223,6 +223,10 @@ impl Layout<'_> {
             return false;
         }
         match (&self.tokens[left].kind, &self.tokens[right].kind) {
+            // The `..` of a hidden body in a header, `{ .. }` and
+            // `{ self = .. }`. No other code has a dot at these places.
+            (TokenKind::LeftBrace | TokenKind::Equals, TokenKind::Dot)
+            | (TokenKind::Dot, TokenKind::RightBrace) => true,
             (
                 _,
                 TokenKind::RightParen
@@ -387,6 +391,33 @@ mod tests {
     }
 
     #[test]
+    fn a_hidden_body_of_a_header_keeps_its_spaces() {
+        assert_eq!(
+            formatted(
+                "area(w:R,h:R)->R{..}
+P{
+move R->R{self=..}
+}
+"
+            ),
+            "area(w: R, h: R) -> R { .. }
+P {
+    move R -> R { self = .. }
+}
+"
+        );
+        // A type and a struct value can have their library in front.
+        assert_eq!(
+            formatted(
+                "f(p:geo . Point,k:R)->geo.Point=geo.Point{x:k y:geo.TAU}
+"
+            ),
+            "f(p: geo.Point, k: R) -> geo.Point = geo.Point { x: k y: geo.TAU }
+"
+        );
+    }
+
+    #[test]
     fn a_sign_that_names_a_method_is_a_word() {
         let source = "V{x:R y:R}\nV{\n+V=V{x:x+a.x y:y+a.y}\n-=V{x:-x y:-y}\n^R=self\n}\n";
         assert_eq!(
@@ -467,17 +498,30 @@ Counter {
         );
     }
 
-    /// A second format changes nothing, in every file of Math this repo
-    /// has.
+    /// Every file of Math this repo has is formatted, and a second format
+    /// changes nothing.
     #[test]
-    fn the_standard_library_and_the_examples_format_and_stay_so() {
+    fn the_standard_library_and_the_example_are_formatted() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-        for folder in ["std", "examples"] {
+        let mut read = 0;
+        for folder in ["std", "examples", "examples/geo"] {
             for entry in read_dir(root.join(folder)).unwrap() {
                 let path = entry.unwrap().path();
-                let once = formatted(&read_to_string(&path).unwrap());
+                if path.extension().is_none_or(|ending| ending != "math") {
+                    continue;
+                }
+                let text = read_to_string(&path).unwrap();
+                let once = formatted(&text);
                 assert_eq!(formatted(&once), once, "{}", path.display());
+                // The example is as the formatter leaves it. The standard
+                // library keeps its comments in columns by hand.
+                if folder != "std" {
+                    assert_eq!(once, text, "{}", path.display());
+                }
+                read += 1;
             }
         }
+        // 3 files of the standard library and 3 of the example.
+        assert_eq!(read, 6);
     }
 }

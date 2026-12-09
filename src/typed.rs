@@ -7,7 +7,10 @@
 
 use std::ops::Range;
 
-use crate::ast::{BinaryOp, Comparison};
+use crate::{
+    ast::{BinaryOp, Comparison},
+    error::{Pos, Unit},
+};
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Type {
@@ -25,13 +28,20 @@ pub enum Type {
 pub struct Program {
     pub structs: Vec<Struct>,
     pub functions: Vec<Function>,
-    /// The place of `main` in the list of functions.
-    pub main: usize,
+    /// The place of `main` in the list of functions. None for a library,
+    /// which has no `main`.
+    pub main: Option<usize>,
 }
 
 pub struct Struct {
     pub name: String,
     pub fields: Vec<Field>,
+    /// Whose struct it is. A copy of a template struct is of the unit of
+    /// its template.
+    pub unit: Unit,
+    /// The type of the `T` of a copy of a template struct. None for a
+    /// struct that is no template.
+    pub of: Option<Type>,
 }
 
 pub struct Field {
@@ -42,6 +52,9 @@ pub struct Field {
 pub struct Function {
     /// The name of the function in the object file.
     pub symbol: String,
+    /// Where the source names the function. A copy of a template stands
+    /// at the place of its template.
+    pub pos: Pos,
     /// The type of each local. The parameters come first, and the first
     /// one of a method is its `self`.
     pub locals: Vec<Type>,
@@ -50,8 +63,15 @@ pub struct Function {
     /// A method that changes its struct. It gives the changed `self` back
     /// in front of its result.
     pub changing: bool,
-    /// None for a function of the C library, `symbol` is its C name then.
+    /// None for a function of the C library, `symbol` is its C name then,
+    /// and for a function whose code only a library file holds.
     pub body: Option<Block>,
+    /// The machine code of the function is in a library file or in the C
+    /// library. A build calls it there and does not make it again.
+    pub ready: bool,
+    /// The function is a part of the unit that is built, and no copy of a
+    /// template. A library gives it to its users under its symbol.
+    pub shared: bool,
 }
 
 /// The statements of a `{ }` and the value it ends with.

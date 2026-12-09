@@ -2,9 +2,11 @@
 
 Rules for an agent that works in this repo.
 
-- `examples/features.math` is the only example. It is 1 small program that shows
-  the features of the language. Every new feature of the language or of the
-  standard library is added to it, and no other example file is made.
+- The folder `examples` is the only example. It is 1 small project that shows
+  the features of the language: a program in `features.math` and
+  `numbers.math`, and the library `geo` it uses, in `examples/geo`. Every new
+  feature of the language or of the standard library is added to it, and no
+  other example is made.
 - A part of it that does by hand what a new feature does is changed to use the
   feature. A method `minus` becomes the sign `-`, for example.
 - Every change of the compiler, of the language server or of the standard library
