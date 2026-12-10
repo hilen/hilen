@@ -10,6 +10,8 @@ pub const BOOL: &str = "Bool";
 pub const TEXT: &str = "Text";
 /// The struct of the standard library that a number like `4i` is.
 pub const COMPLEX: &str = "C";
+/// The struct of the standard library that `now` and `time` give.
+pub const TIME: &str = "Time";
 /// The name of the parameter of a function that takes 1 value. Its head
 /// has only the type, like `double R { 2 * a }`. A function written in
 /// place takes its first value by this name too.

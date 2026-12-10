@@ -11,6 +11,7 @@ mod place;
 mod print;
 mod random;
 mod text;
+mod time;
 
 use std::{collections::HashMap, iter::repeat_n};
 
@@ -35,6 +36,7 @@ use self::{
     print::Writers,
     random::RandomCalls,
     text::TextCalls,
+    time::TimeCalls,
 };
 use crate::{
     ast::Comparison,
@@ -87,6 +89,7 @@ fn compile_watched(
     let closures = ClosureCalls::declare(&mut module, &mut runtime)?;
     let arrays = ArrayCalls::declare(&mut module, &mut runtime)?;
     let random = RandomCalls::declare(&mut module, &mut runtime)?;
+    let time = TimeCalls::declare(&mut module, &mut runtime)?;
     let mut functions = Vec::with_capacity(program.functions.len());
     for function in &program.functions {
         let (params, results) = shape(program, function);
@@ -132,6 +135,7 @@ fn compile_watched(
         closures,
         arrays,
         random,
+        time,
         helpers: Helpers::new(),
         keys: KeyHelpers::new(),
         drops: Drops::new(),
@@ -329,6 +333,8 @@ struct Generator<'a> {
     arrays: ArrayCalls,
     /// The functions of the runtime for numbers of chance.
     random: RandomCalls,
+    /// The functions of the runtime for time.
+    time: TimeCalls,
     /// The functions that count the lists and texts inside 1 element of a
     /// list.
     helpers: Helpers,
@@ -512,6 +518,11 @@ impl Generator<'_> {
                 args,
                 ..
             } => self.chance(args, frame)?,
+            ExprKind::Builtin {
+                op: Builtin::Time(op),
+                args,
+                ..
+            } => self.time_call(*op, args, frame)?,
             ExprKind::Builtin { op, args, changed } => {
                 self.builtin(*op, args, changed.as_ref(), expr.ty, frame)?
             }

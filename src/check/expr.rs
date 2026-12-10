@@ -13,7 +13,7 @@ use crate::{
     ast::{self, ANY, BOOL, COMPLEX, ExprKind as Source, FieldInit, PARAM, SECOND},
     error::{Error, Pos, Unit},
     number,
-    typed::{self, ArrayOp, Expr, ExprKind, Hop, Inside, Place, Type, part, size},
+    typed::{self, ArrayOp, Expr, ExprKind, Hop, Inside, Place, TimeOp, Type, part, size},
 };
 
 /// The 2 fields of the struct that a number like `4i` is.
@@ -197,6 +197,9 @@ impl<'a> Scope<'a> {
         }
         if name == SEED {
             return Err(wrong_count(SEED, 1, 0, pos));
+        }
+        if let Some(op) = TimeOp::named(name) {
+            return self.time_value(op, pos);
         }
         match tables.function(self.unit, name) {
             Seen::One(function) => self.read(function, None, pos),

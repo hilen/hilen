@@ -343,6 +343,7 @@ impl<'a> Tables<'a> {
             cases: Vec::new(),
             unit: source.pos.origin.unit(),
             of: Some(of),
+            text: None,
         });
         self.labels.push(label);
         self.copied.push(Some((template, of)));

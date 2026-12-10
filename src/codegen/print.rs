@@ -11,7 +11,7 @@ use cranelift::{
 };
 use cranelift_module::{DataDescription, DataId, FuncId, Linkage, Module};
 
-use super::{Frame, Generator};
+use super::{Frame, Generator, refused};
 use crate::{
     error::Error,
     typed::{Piece, Type, size},
@@ -161,6 +161,12 @@ impl Generator<'_> {
                     text.push_str(&program.written(ty));
                 }
             }
+            Type::Struct(index) if program.structs[index].text.is_some() => {
+                let row: Vec<Value> = reals.take(size(&program.structs, ty)).collect();
+                self.text(text, frame)?;
+                text.clear();
+                self.write_by_method(index, &row, frame)?;
+            }
             Type::Struct(index)
                 if self.writers.open.contains(&index)
                     || self.writers.by_struct.contains_key(&index) =>
@@ -216,6 +222,28 @@ impl Generator<'_> {
             self.write(field.ty, reals, text, frame)?;
         }
         text.push_str(close);
+        Ok(())
+    }
+
+    /// Writes a struct with its method `text`. The text is written as it
+    /// is, also inside another value, and freed then. While the method
+    /// runs, its writes go where they go outside a text that is made.
+    fn write_by_method(
+        &mut self,
+        index: usize,
+        row: &[Value],
+        frame: &mut Frame,
+    ) -> Result<(), Error> {
+        let function = self.program.structs[index].text.ok_or_else(refused)?;
+        self.call(self.text.pause, &[], frame);
+        let made = self.call(self.functions[function], row, frame);
+        self.call(self.text.resume, &[], frame);
+        let &[real] = made.as_slice() else {
+            return Err(refused());
+        };
+        let pointer = self.pointer(real, frame);
+        self.call(self.text.write, &[pointer], frame);
+        self.release(Type::Text, &[real], frame);
         Ok(())
     }
 

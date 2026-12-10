@@ -278,6 +278,10 @@ fn an_editor_gets_problems_names_and_colors() {
             "copy_file",
             "random",
             "seed",
+            "clock",
+            "sleep",
+            "now",
+            "time",
             "if",
             "else",
             "while",
@@ -337,6 +341,7 @@ fn an_editor_gets_problems_names_and_colors() {
             "I",
             "Option",
             "Result",
+            "Time",
             "area",
             "main"
         ]

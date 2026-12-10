@@ -20,6 +20,8 @@ mod start;
 mod structs;
 mod template;
 mod texts;
+mod time;
+mod written;
 
 use std::{cell::RefCell, collections::HashMap};
 
@@ -39,7 +41,7 @@ use crate::{
     error::{Error, Pos, Unit},
     names::{capital_case, is_capital_case, is_small_case, small_case},
     number,
-    typed::{Function, Program, Struct, Type},
+    typed::{Function, Program, Struct, TimeOp, Type},
 };
 
 pub const PRINT: &str = "print";
@@ -173,6 +175,7 @@ pub fn check<'a>(program: &'a ast::Program, world: &'a World<'a>) -> Result<Prog
     }
     tables.all_known(&waits)?;
     tables.getters_fit()?;
+    tables.note_texts();
     let main = if world.program {
         Some(start::start(&tables, &mut functions)?)
     } else {
@@ -329,7 +332,8 @@ impl<'a> Tables<'a> {
         owner: Option<Pattern>,
     ) -> Result<Template<'a>, Error> {
         let name = function.name.as_str();
-        if name == PRINT || (owner.is_none() && (file_op(name).is_some() || of_chance(name))) {
+        let built_in = file_op(name).is_some() || of_chance(name) || TimeOp::named(name).is_some();
+        if name == PRINT || (owner.is_none() && built_in) {
             return Err(Error::at(
                 function.pos,
                 format!("`{}` is built in and cannot be defined", function.name),

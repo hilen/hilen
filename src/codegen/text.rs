@@ -25,6 +25,8 @@ pub(super) struct TextCalls {
     new: FuncId,
     pub(super) begin: FuncId,
     pub(super) end: FuncId,
+    pub(super) pause: FuncId,
+    pub(super) resume: FuncId,
     /// Writes a text as it is.
     pub(super) write: FuncId,
     /// Writes a text in quotes, the way the source writes it.
@@ -67,6 +69,8 @@ impl TextCalls {
             new: add("math_rt_text_new", &[A, A], &[A])?,
             begin: add("math_rt_begin", &[], &[])?,
             end: add("math_rt_end", &[], &[A])?,
+            pause: add("math_rt_pause", &[], &[])?,
+            resume: add("math_rt_resume", &[], &[])?,
             write: add("math_rt_write_string", &[A], &[])?,
             quoted: add("math_rt_write_quoted", &[A], &[])?,
             same: add("math_rt_text_same", &[A, A], &[R])?,

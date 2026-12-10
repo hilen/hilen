@@ -10,9 +10,10 @@ use super::{
     shelf::{Book, Part},
 };
 use crate::{
-    ast::{BOOL, BinaryOp, RESULT, TEXT},
+    ast::{BOOL, BinaryOp, RESULT, TEXT, TIME},
     check::{PRINT, RANDOM, SEED},
-    typed::{FileOp, Gives},
+    number::name_of,
+    typed::{FileOp, Gives, TimeOp},
 };
 
 /// How deep a struct is looked into for a `T`. A struct of code that is
@@ -524,9 +525,10 @@ impl<'a> Known<'a> {
             Symbol::Function(name) if name == PRINT => Some(PRINT_HEADER.to_string()),
             Symbol::Function(name) if name == RANDOM => Some(RANDOM_HEADER.to_string()),
             Symbol::Function(name) if name == SEED => Some(SEED_HEADER.to_string()),
-            Symbol::Function(name) => match FileOp::named(name) {
-                Some(op) => Some(file_header(op)),
-                None => self
+            Symbol::Function(name) => match (FileOp::named(name), TimeOp::named(name)) {
+                (Some(op), _) => Some(file_header(op)),
+                (None, Some(op)) => Some(time_header(op)),
+                (None, None) => self
                     .free(name)
                     .map(|(home, function)| self.head(home, function, source)),
             },
@@ -614,6 +616,8 @@ impl<'a> Known<'a> {
             .extend(FileOp::ALL.map(|op| offer(op.name(), &file_header(op), OfferKind::Function)));
         offers.push(offer(RANDOM, RANDOM_HEADER, OfferKind::Function));
         offers.push(offer(SEED, SEED_HEADER, OfferKind::Function));
+        offers
+            .extend(TimeOp::ALL.map(|op| offer(op.name(), &time_header(op), OfferKind::Function)));
         offers.extend(WORDS.map(|word| offer(word, "", OfferKind::Keyword)));
         for name in NUMBERS {
             offers.push(offer(name, "", OfferKind::Type));
@@ -769,4 +773,30 @@ fn file_header(op: FileOp) -> String {
         params.join(", "),
         file_gives(op).written()
     )
+}
+
+/// What a function of time gives, as the tokens write a type. None for
+/// `sleep`, which gives nothing.
+pub fn time_gives(op: TimeOp) -> Option<Ty> {
+    match op {
+        TimeOp::Clock => Some(Ty::Real),
+        TimeOp::Sleep => None,
+        TimeOp::Now | TimeOp::Local => Some(Ty::Struct(TIME.to_string())),
+    }
+}
+
+/// The head of a function of time as a line of code, like
+/// `sleep(seconds: R)`.
+fn time_header(op: TimeOp) -> String {
+    let gives = time_gives(op).map_or_else(String::new, |ty| format!(" -> {}", ty.written()));
+    if op.params().is_empty() {
+        return format!("{}{gives}", op.name());
+    }
+    let takes = name_of(op.takes()).unwrap_or_default();
+    let params: Vec<String> = op
+        .params()
+        .iter()
+        .map(|name| format!("{name}: {takes}"))
+        .collect();
+    format!("{}({}){gives}", op.name(), params.join(", "))
 }

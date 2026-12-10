@@ -177,6 +177,7 @@ impl Tables<'_> {
             for want in wants {
                 grew |= self.grant(want)?;
             }
+            grew |= self.grant_texts()?;
             if !grew {
                 return Ok(());
             }

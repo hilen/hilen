@@ -128,6 +128,10 @@ pub struct Struct {
     /// The type of the `T` of a copy of a template struct. None for a
     /// struct that is no template.
     pub of: Option<Type>,
+    /// Its method `text`, by its place in the list of functions, when it
+    /// takes no value and gives a `Text`. `print` and a text with values
+    /// in braces write the struct with it.
+    pub text: Option<usize>,
 }
 
 pub struct Field {
@@ -407,6 +411,59 @@ pub enum Builtin {
     Random,
     /// `seed(n)`: the numbers of `random` start again from a whole number.
     Seed,
+    Time(TimeOp),
+}
+
+/// A built in function of time.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum TimeOp {
+    /// `clock`: the seconds of a clock that only goes on, as an `R`. It
+    /// is good for the time between 2 points alone.
+    Clock,
+    /// `sleep(seconds)`: waits.
+    Sleep,
+    /// `now`: the `Time` of now, on the clock of this place.
+    Now,
+    /// `time(year, month, day, hour, minute, second)`: the `Time` of a
+    /// date, on the clock of this place.
+    Local,
+}
+
+impl TimeOp {
+    pub const ALL: [Self; 4] = [Self::Clock, Self::Sleep, Self::Now, Self::Local];
+
+    /// The function a name means, None for any other name.
+    pub fn named(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|op| op.name() == name)
+    }
+
+    /// The name a program calls it by.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Clock => "clock",
+            Self::Sleep => "sleep",
+            Self::Now => "now",
+            Self::Local => "time",
+        }
+    }
+
+    /// The names of the values it takes. One that takes none is called
+    /// with no `()`.
+    pub fn params(self) -> &'static [&'static str] {
+        match self {
+            Self::Clock | Self::Now => &[],
+            Self::Sleep => &["seconds"],
+            Self::Local => &["year", "month", "day", "hour", "minute", "second"],
+        }
+    }
+
+    /// The type of each value it takes.
+    pub fn takes(self) -> Type {
+        match self {
+            Self::Sleep => Type::Real,
+            Self::Clock | Self::Now | Self::Local => Type::Whole(Whole::Z),
+        }
+    }
 }
 
 /// A built in method of an array, which is the first value.

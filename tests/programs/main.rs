@@ -18,6 +18,8 @@ mod projects;
 mod structs;
 mod templates;
 mod texts;
+mod time;
+mod written;
 
 use std::{
     fs::{create_dir_all, write},

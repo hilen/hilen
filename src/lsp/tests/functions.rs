@@ -68,3 +68,22 @@ fn the_values_of_a_function_in_place_have_the_color_of_a_parameter() {
         ["a", "f", "x", "f", "x", "test", "a", "a", "a", "a", "b"]
     );
 }
+
+#[test]
+fn the_functions_of_time_have_heads_and_types() {
+    let source = "main {\n    start = clock\n    today = now\n    christmas = time(2026, 12, 24, 18, 0, 0)\n}\n";
+    let index = index(source);
+    let known = alone(&index);
+    let describe = |symbol: &Symbol| known.describe(symbol, source).unwrap();
+    let function = |name: &str| Symbol::Function(name.to_string());
+    assert_eq!(describe(&function("clock")), "clock -> R");
+    assert_eq!(describe(&function("sleep")), "sleep(seconds: R)");
+    assert_eq!(describe(&function("now")), "now -> Time");
+    assert_eq!(
+        describe(&function("time")),
+        "time(year: Z, month: Z, day: Z, hour: Z, minute: Z, second: Z) -> Time"
+    );
+    assert_eq!(describe(&local(0, "start")), "start: R");
+    assert_eq!(describe(&local(0, "today")), "today: Time");
+    assert_eq!(describe(&local(0, "christmas")), "christmas: Time");
+}

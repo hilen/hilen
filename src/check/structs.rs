@@ -57,6 +57,7 @@ impl<'a> Tables<'a> {
                     cases: Vec::new(),
                     unit,
                     of: None,
+                    text: None,
                 });
                 self.labels.push(item.name.clone());
                 self.copied.push(None);

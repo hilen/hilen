@@ -1,0 +1,83 @@
+// A moment. `stamp` is the milliseconds since 1970-01-01 00:00 in UTC, and
+// `zone` the seconds the clock of a place is ahead of UTC. `now` gives the
+// time of now, and `time` the time of a date, both on the clock of this
+// place.
+Time {
+    stamp: Z
+    zone: Z
+}
+
+Time {
+    // Seconds later.
+    + R = Time { stamp: stamp + Z(round(a * 1000)) zone: zone }
+
+    // Seconds earlier.
+    - R = Time { stamp: stamp - Z(round(a * 1000)) zone: zone }
+
+    // The seconds from `a` to this time.
+    - Time = R(stamp - a.stamp) / 1000
+
+    // The same moment on the clock of UTC.
+    utc = Time { stamp: stamp zone: 0 }
+
+    // The days from 1970-01-01 to the day of this time, on its own clock.
+    days {
+        local = stamp + zone * 1000
+        (local - (local % 86400000 + 86400000) % 86400000) / 86400000
+    }
+
+    // The calendar counts its years from March here, so the day a leap
+    // year adds is the last one. A count of 400 years has 146097 days.
+    year {
+        shifted = days + 719468
+        era = (if shifted >= 0 { shifted } else { shifted - 146096 }) / 146097
+        of_era = shifted - era * 146097
+        years = (of_era - of_era / 1460 + of_era / 36524 - of_era / 146096) / 365
+        of_year = of_era - (365 * years + years / 4 - years / 100)
+        march = (5 * of_year + 2) / 153
+        years + era * 400 + if march >= 10 { 1 } else { 0 }
+    }
+
+    // 1 for January up to 12 for December.
+    month {
+        shifted = days + 719468
+        era = (if shifted >= 0 { shifted } else { shifted - 146096 }) / 146097
+        of_era = shifted - era * 146097
+        years = (of_era - of_era / 1460 + of_era / 36524 - of_era / 146096) / 365
+        of_year = of_era - (365 * years + years / 4 - years / 100)
+        march = (5 * of_year + 2) / 153
+        if march < 10 { march + 3 } else { march - 9 }
+    }
+
+    // The day of the month, from 1.
+    day {
+        shifted = days + 719468
+        era = (if shifted >= 0 { shifted } else { shifted - 146096 }) / 146097
+        of_era = shifted - era * 146097
+        years = (of_era - of_era / 1460 + of_era / 36524 - of_era / 146096) / 365
+        of_year = of_era - (365 * years + years / 4 - years / 100)
+        march = (5 * of_year + 2) / 153
+        of_year - (153 * march + 2) / 5 + 1
+    }
+
+    hour = (stamp + zone * 1000 - days * 86400000) / 3600000
+
+    minute = (stamp + zone * 1000 - days * 86400000) / 60000 % 60
+
+    second = (stamp + zone * 1000 - days * 86400000) / 1000 % 60
+
+    // 1 for Monday up to 7 for Sunday. 1970-01-01 was a Thursday.
+    weekday = ((days + 3) % 7 + 7) % 7 + 1
+
+    // Like 2026-12-10 10:42:07, on its own clock. A year from 0 up to 9999
+    // has 4 digits, and every other part 2.
+    text {
+        number = year
+        digits = if 0 <= number < 10000 {
+            "{number / 1000}{number / 100 % 10}{number / 10 % 10}{number % 10}"
+        } else {
+            "{number}"
+        }
+        "{digits}-{month / 10}{month % 10}-{day / 10}{day % 10} {hour / 10}{hour % 10}:{minute / 10}{minute % 10}:{second / 10}{second % 10}"
+    }
+}

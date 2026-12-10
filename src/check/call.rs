@@ -18,7 +18,7 @@ use super::{
 use crate::{
     ast::{self, BOOL, BinaryOp},
     error::{Error, Pos, Unit},
-    typed::{Expr, ExprKind, Field, Type},
+    typed::{Expr, ExprKind, Field, TimeOp, Type},
 };
 
 pub(super) fn wrong_count(name: &str, needed: usize, given: usize, pos: Pos) -> Error {
@@ -81,6 +81,9 @@ impl<'a> Scope<'a> {
                 pos,
                 format!("`{RANDOM}` gives a value, so it is called with no `()`"),
             ));
+        }
+        if let Some(op) = TimeOp::named(name) {
+            return self.time_call(op, args, pos);
         }
         match self.tables.function(self.unit, name) {
             Seen::One(function) => self.invoke(function, None, args, pos),

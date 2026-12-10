@@ -5,7 +5,7 @@ use super::*;
 
 /// The names every place of a body offers first: the built in functions,
 /// the words of the language and the built in types.
-const BUILT_IN: [&str; 46] = [
+const BUILT_IN: [&str; 50] = [
     "print",
     "read_file",
     "write_file",
@@ -20,6 +20,10 @@ const BUILT_IN: [&str; 46] = [
     "copy_file",
     "random",
     "seed",
+    "clock",
+    "sleep",
+    "now",
+    "time",
     "if",
     "else",
     "while",
@@ -164,7 +168,7 @@ fn a_name_of_the_standard_library_is_known() {
         after_built_in(&[
             "PI", "sin", "cos", "tan", "asin", "acos", "atan", "atan2", "sinh", "cosh", "tanh",
             "exp", "log", "log2", "log10", "sqrt", "floor", "ceil", "round", "trunc", "abs", "min",
-            "max", "C", "I", "Option", "Result", "main", "z", "w"
+            "max", "C", "I", "Option", "Result", "Time", "main", "z", "w"
         ])
     );
 }

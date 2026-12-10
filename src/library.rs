@@ -16,7 +16,7 @@ pub struct File {
 
 /// The files in the order the compiler reads them. A constant sees only
 /// the constants above it, so a file that uses one comes after its file.
-pub const FILES: [File; 5] = [
+pub const FILES: [File; 6] = [
     File {
         name: "consts.math",
         text: include_str!("../std/consts.math"),
@@ -36,6 +36,10 @@ pub const FILES: [File; 5] = [
     File {
         name: "result.math",
         text: include_str!("../std/result.math"),
+    },
+    File {
+        name: "time.math",
+        text: include_str!("../std/time.math"),
     },
 ];
 

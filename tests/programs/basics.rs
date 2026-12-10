@@ -23,7 +23,7 @@ const FORMULA_PRINTS: &str = "14\n5.344535435783466e+69\n";
 /// What each example prints, by its path in the folder `examples`. Each
 /// file is a program that shows 1 feature, and `libraries` is a project
 /// that uses the library `geo`.
-const EXAMPLES: [(&str, &str); 32] = [
+const EXAMPLES: [(&str, &str); 35] = [
     (
         "basics/constants.math",
         "3.141592653589793\n6.283185307179586\n0.25\n",
@@ -108,6 +108,11 @@ const EXAMPLES: [(&str, &str); 32] = [
         "text/texts.math",
         "labas Vilnius!\ntrue\ntrue\n7\n2\n[\"a b\" \"c\"]\n[\"3.5\" \"2\" \"x\"]\n5.5\n[\"one two\" \"three\"]\n[\"the\" \"cat\" \"sat\"]\ntrue\ntrue\n2\n",
     ),
+    ("time/clock.math", "true\ntrue\ntrue\ntrue\n"),
+    (
+        "time/dates.math",
+        "1969-07-20 20:17:40\n7\n21\n3600\n16\nin Vilnius it was 1969-07-20 23:17:40\n1969-07-20 20:17:40\n2\n29\n2026-12-24 18:00:00\n21600\n",
+    ),
     (
         "types/complex.math",
         "C { r: 3 i: 4 }\n5\nC { r: -7 i: 24 }\nC { r: -1 i: 0 }\nC { r: 3 i: -4 }\n",
@@ -125,6 +130,7 @@ const EXAMPLES: [(&str, &str); 32] = [
         "types/templates.math",
         "9\n2.25\nPair { first: 2 second: 1 }\n3\nPair { first: true second: false }\n",
     ),
+    ("types/text.math", "(1, 2)\np is (1, 2)\n[(1, 2) (3, 4)]\n"),
 ];
 
 /// The programs under `folder`, as paths from `root` on. A folder with a

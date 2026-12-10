@@ -10,7 +10,7 @@ use std::{mem::replace, ops::Range};
 
 use super::{
     index::{Dot, Index, Local, LocalKind, Role, Symbol, Ty},
-    known::Known,
+    known::{Known, time_gives},
     shelf::Book,
 };
 use crate::{
@@ -19,6 +19,7 @@ use crate::{
     lexer::{Token, TokenKind},
     names::starts_capital,
     number,
+    typed::TimeOp,
 };
 
 pub struct Body<'a> {
@@ -689,6 +690,11 @@ impl<'a> Body<'a> {
             self.index
                 .name(&range, Symbol::Function(name.to_string()), Role::Function);
             return Some(Ty::Real);
+        }
+        if let Some(op) = TimeOp::named(name) {
+            self.index
+                .name(&range, Symbol::Function(name.to_string()), Role::Function);
+            return time_gives(op);
         }
         // The values of a function written in place.
         if name == PARAM || name == SECOND {

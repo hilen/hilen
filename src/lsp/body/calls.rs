@@ -8,9 +8,9 @@ use crate::{
     lexer::TokenKind,
     lsp::{
         index::{Role, Symbol, Ty},
-        known::file_gives,
+        known::{file_gives, time_gives},
     },
-    typed::FileOp,
+    typed::{FileOp, TimeOp},
 };
 
 impl Body<'_> {
@@ -89,6 +89,9 @@ impl Body<'_> {
             None => {
                 if let Some(op) = FileOp::named(name) {
                     return Some(file_gives(op));
+                }
+                if let Some(op) = TimeOp::named(name) {
+                    return time_gives(op);
                 }
                 let (_, function) = known.free(name)?;
                 known.gives(function, None, &args)
