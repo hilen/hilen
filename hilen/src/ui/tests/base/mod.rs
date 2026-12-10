@@ -54,6 +54,7 @@ mod tray_panel;
 /// Mac watches the clicks instead and a page has no second window.
 #[cfg(all(feature = "tray", not_wasm, not(macos)))]
 mod tray_panel_focus;
+mod two_samples;
 /// A phone and a page fill the screen, only a desktop window has an
 /// initial size.
 #[cfg(desktop)]

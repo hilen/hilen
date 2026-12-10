@@ -32,7 +32,7 @@ use crate::{
     window::{
         Screenshot, UserEvent,
         app_handler::AppHandler,
-        msaa::set_adapter,
+        msaa::{set_adapter, set_device},
         screen::Screen,
         state::{State, surface_texture_format},
         surface::Surface,
@@ -259,6 +259,11 @@ impl Window {
         #[cfg(not(feature = "bench"))]
         let required_features = Features::empty();
 
+        // Without it wgpu allows only the sample counts of the WebGPU spec,
+        // 1 and 4, also where the GPU draws 2, see `msaa_sample_counts`.
+        let required_features =
+            required_features | (adapter.features() & Features::TEXTURE_ADAPTER_SPECIFIC_FORMAT_FEATURES);
+
         adapter
             .request_device(&DeviceDescriptor {
                 required_features,
@@ -267,7 +272,10 @@ impl Window {
                 // Features::POLYGON_MODE_POINT,
                 required_limits,
                 label: None,
-                memory_hints: MemoryHints::Performance,
+                // Vulkan and DX12 take memory in blocks. Performance makes
+                // them 128 to 256 MiB, and a 4K window leaves hundreds of
+                // MiB of them unused.
+                memory_hints: MemoryHints::MemoryUsage,
                 trace: Trace::default(),
                 experimental_features: ExperimentalFeatures::default(),
             })
@@ -435,6 +443,8 @@ impl Window {
         #[cfg(wasm)]
         crate::web_visit::step("device");
 
+        set_device(&adapter, &device);
+
         #[cfg(all(windows, feature = "xr"))]
         if let Some(xr) = xr {
             crate::xr::start(xr, &device);
@@ -540,6 +550,7 @@ impl Window {
 
         let info = adapter.get_info();
         set_adapter(&info);
+        set_device(&adapter, &device);
 
         info!("Backend: {} (headless)", info.backend);
 
@@ -895,5 +906,66 @@ mod test {
         assert!(required.max_texture_dimension_3d <= adapter.max_texture_dimension_3d);
         assert!(required.max_buffer_size <= adapter.max_buffer_size);
         assert!(required.max_color_attachments <= adapter.max_color_attachments);
+    }
+
+    // Guards the memory hint. Blocks of 128 to 256 MiB around the frame
+    // textures of a 4K window keep hundreds of MiB reserved and unused.
+    #[cfg(not_wasm)]
+    #[test]
+    fn the_frame_textures_of_a_4k_window_leave_little_memory_unused() {
+        use pollster::block_on;
+        use wgpu::{
+            Extent3d, RequestAdapterOptions, TextureDescriptor, TextureDimension, TextureFormat,
+            TextureUsages,
+        };
+
+        use crate::{gm::flat::Size, image::Texture};
+
+        const MIB: u64 = 1024 * 1024;
+        const SAMPLES: u32 = 4;
+        let size = Size::<u32> {
+            width:  3840,
+            height: 2096,
+        };
+
+        let adapter = block_on(Window::instance().request_adapter(&RequestAdapterOptions::default()))
+            .expect("a GPU adapter");
+        let (device, _queue) = block_on(Window::request_device(&adapter)).expect("a GPU device");
+
+        let color = |label, sample_count, usage| {
+            device.create_texture(&TextureDescriptor {
+                label: Some(label),
+                size: Extent3d {
+                    width:                 size.width,
+                    height:                size.height,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count,
+                dimension: TextureDimension::D2,
+                format: TextureFormat::Bgra8UnormSrgb,
+                usage,
+                view_formats: &[],
+            })
+        };
+        let _depth = Texture::create_depth_texture(&device, size, SAMPLES, "depth");
+        let _msaa = color("msaa", SAMPLES, TextureUsages::RENDER_ATTACHMENT);
+        let _scene = color(
+            "scene",
+            1,
+            TextureUsages::RENDER_ATTACHMENT | TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_SRC,
+        );
+
+        // Metal and GL give no report, and they ignore the hint.
+        let Some(report) = device.generate_allocator_report() else {
+            return;
+        };
+        let unused = report.total_reserved_bytes - report.total_allocated_bytes;
+        assert!(
+            unused < 64 * MIB,
+            "{} MiB reserved, {} MiB of it unused",
+            report.total_reserved_bytes / MIB,
+            unused / MIB
+        );
     }
 }

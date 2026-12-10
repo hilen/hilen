@@ -97,7 +97,7 @@ pub use self::{
     app_handler::AppHandler,
     extra::{AppWindow, Display, WindowLevel, WindowPlace, WindowSpec},
     gpu_capture::GpuCapture,
-    msaa::{msaa_sample_count, set_msaa_sample_count},
+    msaa::{msaa_sample_count, msaa_sample_counts, set_msaa_sample_count},
     render_frame::RenderFrame,
     state::surface_texture_format,
     vertex_buffer::VertexBuffer,

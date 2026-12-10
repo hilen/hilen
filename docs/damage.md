@@ -88,6 +88,14 @@ textures of the frame, and each is made again for the new count. The test
 `Sample count switch` goes from 4 to 1 and back. A scene drawn under a render scale has its own
 count, `SceneManager::set_scene_samples`, see [scene.md](scene.md).
 
+`msaa_sample_counts()` lists the counts the device draws. Every device draws 1 and 4,
+only some draw 2. The device asks wgpu for `TEXTURE_ADAPTER_SPECIFIC_FORMAT_FEATURES`
+when the GPU has it. Without it wgpu allows only the counts of the WebGPU spec, 1 and 4,
+and ends the app at the first pass with 2. A count the device cannot draw, set by the app
+or by `HILEN_MSAA`, goes down to the highest one it can, with a warning in the log. A
+setting of an app offers the counts of this list. The test `Two samples` asks for 2 on
+any device.
+
 - Rects, text and images are smoothed in the shader or in the glyph picture. They
   look the same with 1 sample.
 - Vector paths, polygons and sprite cutouts get rougher edges with 1 sample.
