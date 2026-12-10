@@ -22,6 +22,10 @@ use crate::{
 /// How close to an edge a press resizes a window with no frame, in pixels
 /// of the screen.
 const EDGE: f64 = 6.0;
+/// How close to the bottom right corner a press resizes a window with no
+/// frame, in pixels of the screen. People aim for that corner, and 6 pixels
+/// are a small target there. `ResizeGrip` marks it.
+const CORNER: f64 = 40.0;
 
 #[derive(Default)]
 struct TitleBarState {
@@ -221,8 +225,12 @@ fn edge_direction(window: &winit::window::Window) -> Option<ResizeDirection> {
 }
 
 /// The edge or the corner within `EDGE` of `x y` in a window of `width` by
-/// `height`, all in pixels.
+/// `height`, all in pixels. The bottom right corner reaches `CORNER` into
+/// the window both ways.
 fn direction_at(x: f64, y: f64, width: f64, height: f64) -> Option<ResizeDirection> {
+    if x + CORNER >= width && y + CORNER >= height {
+        return Some(ResizeDirection::SouthEast);
+    }
     let left = x <= EDGE;
     let right = x + EDGE >= width;
     let top = y <= EDGE;
@@ -348,5 +356,22 @@ mod test {
         );
         assert_eq!(direction_at(400.0, 300.0, 800.0, 600.0), None);
         assert_eq!(direction_at(7.0, 7.0, 800.0, 600.0), None);
+    }
+
+    #[test]
+    fn the_bottom_right_corner_takes_a_bigger_square() {
+        assert_eq!(
+            direction_at(770.0, 570.0, 800.0, 600.0),
+            Some(ResizeDirection::SouthEast)
+        );
+        assert_eq!(
+            direction_at(770.0, 598.0, 800.0, 600.0),
+            Some(ResizeDirection::SouthEast)
+        );
+        assert_eq!(
+            direction_at(700.0, 598.0, 800.0, 600.0),
+            Some(ResizeDirection::South)
+        );
+        assert_eq!(direction_at(755.0, 570.0, 800.0, 600.0), None);
     }
 }

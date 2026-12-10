@@ -36,5 +36,6 @@ neighbor once its middle passes the middle of that neighbor. Escape puts it back
 
 ## Tests
 
-`Tab row test`, `Tab row hover`, `Tab row drag` and `Tab row full`, next to the code,
+`Tab row test`, `Tab row hover`, `Tab row drag`, `Tab row full` and `Tab row over strip`,
+the press on the `+` in front of a strip that moves the window, next to the code,
 and unit tests of the shrink and of the index after a move.

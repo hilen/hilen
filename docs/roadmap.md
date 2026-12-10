@@ -21,13 +21,15 @@ original is the acceptance bar. Their ports drove the gaps below.
 
 ## The own title bar on Windows and Linux in a real window
 
-- Current: `Window::set_own_title_bar`, `start_drag`, the edge resize and
-  `WindowButtons` are in `window/title_bar.rs` and `views/complex/window_buttons/`, see
-  [title-bar.md](title-bar.md). On macOS term proves them. On Windows and Linux they
-  build, and the test of the buttons passes headless, but none ran in a window.
-- Needed: a run in a real window on Windows and on Linux, X11 and Wayland: no title bar
-  of the system, a resize from every edge and corner, the drag of the window, and the
-  window buttons minimize, maximize, restore and close.
+- Current: `Window::set_own_title_bar`, `start_drag`, the edge resize with its 40 pixel
+  corner, `WindowButtons` and `ResizeGrip` are in `window/title_bar.rs` and
+  `views/complex/`, see [title-bar.md](title-bar.md). On macOS term proves them. On
+  Linux with GNOME on Wayland term proves the edge resize, maximize, restore and close,
+  and a press on minimize reaches winit. Windows and X11 ran none of them in a window.
+- Needed: a run in a real window on Windows and on Linux X11: no title bar of the
+  system, a resize from every edge and corner, the drag of the window, and the window
+  buttons minimize, maximize, restore and close. On GNOME Wayland: the drag of the
+  window, a press in the 40 pixel corner, and a look that minimize hides the window.
 - Blocks: nothing. term ships on Windows and Linux without this proof.
 
 ## A tray icon on GNOME that opens its panel on 1 click, under the icon

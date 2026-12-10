@@ -18,6 +18,8 @@ mod hover_test;
 #[cfg(feature = "ui-tests")]
 mod row_test;
 #[cfg(feature = "ui-tests")]
+mod strip_test;
+#[cfg(feature = "ui-tests")]
 mod test_points;
 
 use log::debug;

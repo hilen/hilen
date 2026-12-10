@@ -21,6 +21,10 @@ mod number_view;
 mod plot_view;
 mod point_view;
 mod question;
+/// The grip hints at the resize of the window of the system, a build with
+/// no `gpu` has none.
+#[cfg(feature = "gpu")]
+mod resize_grip;
 mod tab_row;
 mod tab_shell;
 /// The buttons act on the window of the system, a build with no `gpu` has none.
@@ -58,6 +62,8 @@ pub use number_view::*;
 pub use plot_view::PlotView;
 pub use point_view::PointView;
 pub use question::Question;
+#[cfg(feature = "gpu")]
+pub use resize_grip::ResizeGrip;
 pub use tab_row::{RowTab, TabRow, TabRowColors, TabRowStyle};
 pub use tab_shell::{TAB_BAR_HEIGHT, Tab, TabBar, TabColors, TabShell};
 #[cfg(feature = "gpu")]

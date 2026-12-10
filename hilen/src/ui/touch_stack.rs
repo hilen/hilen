@@ -331,17 +331,20 @@ impl TouchStack {
     }
 
     /// True when a began touch at `point` must not go to `view`, because
-    /// `view` is inside a flat layer and another touch view lies over that
-    /// layer there. Touch views are asked in the order they were added,
-    /// which knows nothing of a button placed over a map.
+    /// another touch view is drawn in front of it there. Touch views are
+    /// asked in the order they were added, which knows nothing of a button
+    /// placed over a map, or of a strip that turned its touch on after the
+    /// buttons in front of it. A view inside `view` does not cover it, so
+    /// a row keeps the press over its own children as before. A view
+    /// inside a flat layer is covered by any touch view over that layer.
     pub(crate) fn covered(view: WeakView, point: Point) -> bool {
-        if !view.is_ok() {
+        // A view that is not under the point takes no began touch anyway.
+        if !view.is_ok() || view.is_hidden_in_tree() || !view.contains_visible(point) {
             return false;
         }
-        let (layer, own) = depth_key(view);
-        if layer.to_bits() == own.to_bits() {
-            return false;
-        }
+        let key = depth_key(view);
+        let (layer, own) = key;
+        let flat = layer.to_bits() != own.to_bits();
         // The backdrop lies behind everything of its layer and covers the
         // whole window, it covers no view, see `TouchLayer::add_backdrop`.
         let backdrop = Self::get().stack.last().backdrop();
@@ -350,7 +353,11 @@ impl TouchStack {
                 && backdrop.is_none_or(|backdrop| backdrop.raw() != other.raw())
                 && !other.is_hidden_in_tree()
                 && other.contains_visible(point)
-                && depth_key(other).0 < layer
+                && if flat {
+                    depth_key(other).0 < layer
+                } else {
+                    depth_key(other) < key && !is_inside(other, view)
+                }
         })
     }
 

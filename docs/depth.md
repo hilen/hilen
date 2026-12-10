@@ -52,8 +52,11 @@ later. The engine has 3 marks for its own controls, all in `depth_order`:
   like the picture of a label under its glyphs.
 
 Hover, the wheel and the pinch pick the view in front by its z, see `depth_key`. A touch
-does not, it follows the order the views turned their touch on, see
-[canvas.md](canvas.md).
+asks the views in the order they turned their touch on, see [canvas.md](canvas.md), and a
+press skips a view when a touch view that is not inside it lies in front of it at the
+point, see `TouchStack::covered`. Without that a strip behind a row of tabs, which turned
+its touch on last, took every press on the tabs and buttons in front of it. `Tab row over
+strip` tests it.
 
 A hover view gets no hover when a touch view that is not inside it lies in front of it
 at the pointer, see `TouchStack::hover_view_at`. The rows of an open drop down take

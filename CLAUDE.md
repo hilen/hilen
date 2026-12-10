@@ -230,8 +230,9 @@ Do not read these upfront. Read the matching file only when the task touches tha
   middle click. Read before touching `views/complex/tab_row/`.
 - [docs/title-bar.md](docs/title-bar.md) — `Window::set_own_title_bar`, a main window with
   no title bar of the system, the 3 buttons of macOS, the drag of the window, the edge
-  resize, and `WindowButtons`, the minimize, maximize and close of Windows and Linux.
-  Read before touching `window/title_bar.rs` or `views/complex/window_buttons/`.
+  resize, `WindowButtons`, the minimize, maximize and close of Windows and Linux, and
+  `ResizeGrip`, the triangle in the corner that resizes. Read before touching
+  `window/title_bar.rs`, `views/complex/window_buttons/` or `views/complex/resize_grip/`.
 - [docs/popover.md](docs/popover.md) — `Popover`, a panel with any view tied to the view
   that opened it, with an arrow on a wide window and a sheet from the bottom on a narrow
   one. Read before touching `popover.rs` or opening a panel from a button.
