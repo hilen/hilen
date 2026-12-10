@@ -7,6 +7,7 @@ mod heap;
 mod inline;
 mod kept;
 mod keys;
+mod known;
 mod number;
 mod place;
 mod print;
@@ -49,7 +50,9 @@ pub use self::{
 use crate::{
     ast::Comparison,
     error::Error,
-    typed::{Block, Builtin, Expr, ExprKind, Function, Place, Program, Statement, Type, size},
+    typed::{
+        Block, Builtin, Expr, ExprKind, Function, Place, Program, Statement, TextOp, Type, size,
+    },
 };
 
 /// What the code generator made of a build.
@@ -410,6 +413,7 @@ impl Generator<'_> {
                     body,
                 } => self.each(*element, list, body, frame)?,
                 Statement::While { condition, body } => self.repeat(condition, body, frame)?,
+                Statement::Unrolled(bodies) => self.unrolled(bodies, frame)?,
                 Statement::For {
                     counter,
                     from,
@@ -538,6 +542,11 @@ impl Generator<'_> {
                 self.expect(condition, message, frame)?;
                 Vec::new()
             }
+            ExprKind::Unwrap {
+                value,
+                option,
+                message,
+            } => self.unwrap(value, *option, message, expr.ty, frame)?,
             ExprKind::Text(text) => self.text_value(text, frame)?,
             ExprKind::Format(pieces) => self.format(pieces, frame)?,
             ExprKind::Block(block) => self.block(block, frame)?,
@@ -553,6 +562,11 @@ impl Generator<'_> {
             ExprKind::Dict(entries) => self.dict(entries, expr.ty, frame)?,
             ExprKind::Element { base, index } => self.item(base, index, expr.ty, frame)?,
             ExprKind::Value { base, key } => self.item(base, key, expr.ty, frame)?,
+            ExprKind::Builtin {
+                op: Builtin::Text(TextOp::Append),
+                args,
+                changed: Some(place),
+            } => self.text_append(args, place, frame)?,
             ExprKind::Builtin {
                 op: Builtin::Text(op),
                 args,
@@ -585,6 +599,10 @@ impl Generator<'_> {
             } => self.system_call(*op, args, expr.ty, frame)?,
             ExprKind::Builtin { op, args, changed } => {
                 self.builtin(*op, args, changed.as_ref(), expr.ty, frame)?
+            }
+            ExprKind::Known(known) => {
+                let constant = self.constant(known, expr.ty)?;
+                self.value(&constant, frame)?
             }
         })
     }

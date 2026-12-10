@@ -15,13 +15,16 @@ use super::{
     shelf::Book,
 };
 use crate::{
-    ast::{BinaryOp, COMPLEX, OPTION, PARAM, RESULT, SECOND},
+    ast::{ANY, BinaryOp, COMPLEX, OPTION, PARAM, RESULT, SECOND},
     builtins::{SystemOp, TimeOp},
     check::RANDOM,
     lexer::{Token, TokenKind},
     names::starts_capital,
     number,
 };
+
+/// The type of reflection a type is as a value.
+const META_TYPE: &str = "Type";
 
 pub struct Body<'a> {
     tokens: &'a [Token],
@@ -419,6 +422,13 @@ impl<'a> Body<'a> {
                 self.mark(Role::Number);
                 Some(Ty::Struct(COMPLEX.to_string()))
             }
+            TokenKind::Byte(_) => {
+                self.mark(Role::Number);
+                Some(Ty::Whole(number::Whole {
+                    bits: 8,
+                    signed: false,
+                }))
+            }
             TokenKind::Text(_) => {
                 self.mark(Role::Text);
                 Some(Ty::Text)
@@ -471,6 +481,7 @@ impl<'a> Body<'a> {
                     self.case_value(name, None, None)
                 }
                 Some(TokenKind::LeftParen) => self.call(name),
+                Some(TokenKind::Less) if self.typed_call_at(self.at) => self.typed_call(name),
                 // Only a struct has a name with a capital first letter. A
                 // case or a `_` behind the `{` starts the arms of a match.
                 Some(TokenKind::LeftBrace)
@@ -498,9 +509,9 @@ impl<'a> Body<'a> {
                         _ => None,
                     };
                 }
-                // A `?` gives what the `Ok` or the `Some` of the value
-                // holds.
-                Some(TokenKind::Question) => {
+                // A `?` or a `!` gives what the `Ok` or the `Some` of the
+                // value holds.
+                Some(TokenKind::Question | TokenKind::Exclamation) => {
                     self.at += 1;
                     ty = match ty {
                         Some(Ty::Of(name, of)) if name == OPTION || name == RESULT => Some(*of),
@@ -706,6 +717,16 @@ impl<'a> Body<'a> {
         if name == PARAM || name == SECOND {
             self.index.marks.push((range, Role::Parameter));
             return None;
+        }
+        // The name of a type is a value of reflection, a `Type`.
+        if let Some(ty) = self.type_named(name) {
+            let role = if name == ANY {
+                Role::TypeParameter
+            } else {
+                Role::Type
+            };
+            self.index.name(&range, Symbol::Type(ty), role);
+            return Some(Ty::Struct(META_TYPE.to_string()));
         }
         let known = self.known();
         let (_, function) = known.free(name)?;

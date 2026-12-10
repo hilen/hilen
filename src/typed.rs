@@ -23,6 +23,7 @@ use crate::{
     ast::{BOOL, BinaryOp, Comparison, Logic, OPTION, TEXT, function_type},
     builtins::{FileOp, SystemOp, TimeOp},
     error::{Pos, Unit},
+    meta::{Known, Meta},
     number::{Whole, name_of},
 };
 
@@ -63,6 +64,9 @@ pub enum Type {
     /// in the read that looks for the types of the written numbers. No
     /// checked program holds one.
     Open(u32),
+    /// A value that describes the code, like a field of a struct. The
+    /// checker knows each such value, and the program never holds one.
+    Meta(Meta),
 }
 
 impl Type {
@@ -124,6 +128,7 @@ impl Program {
                 function_type(&taken, one, &self.written(*gives))
             }
             Type::Handle(at) => self.handles[at].name.clone(),
+            Type::Meta(meta) => meta.name().to_string(),
             Type::Struct(index) => {
                 let item = &self.structs[index];
                 match item.of {
@@ -296,6 +301,9 @@ pub enum Statement {
         list: Expr,
         body: Block,
     },
+    /// A loop over an array the checker knows: 1 body for each element,
+    /// one after another. `break` and `continue` work as in any loop.
+    Unrolled(Vec<Block>),
     /// Leaves the innermost loop.
     Break,
     /// Goes on with the next step of the innermost loop.
@@ -426,6 +434,16 @@ pub enum ExprKind {
         condition: Box<Expr>,
         message: String,
     },
+    /// The `!` behind a value of an `Option` or a `Result`. The first
+    /// case, the `Some` or the `Ok`, gives what it holds. Any other case
+    /// writes `message` and then the value to stderr, and the program
+    /// ends. `option` says the value is an `Option`, whose `None` is
+    /// written in backticks.
+    Unwrap {
+        value: Box<Expr>,
+        option: bool,
+        message: String,
+    },
     /// A text in quotes with no value in braces.
     Text(String),
     /// A text in quotes with values in braces, like `"total {sum}"`. Each
@@ -479,6 +497,9 @@ pub enum ExprKind {
         /// changes it.
         changed: Option<Place>,
     },
+    /// A value the checker knows. Only a text, a whole number, a `Bool`
+    /// and an array of them reach the code generator.
+    Known(Known),
 }
 
 /// Where `print` and `eprint` write.
@@ -641,18 +662,34 @@ pub enum TextOp {
     EndsWith,
     /// `+` of 2 texts.
     Join,
+    /// How many bytes: `size`.
+    Size,
+    /// The byte at a place from 0, as a `U8`: `byte(at)`.
+    Byte,
+    /// A new text of the bytes from a place to a place, both in:
+    /// `part(from, to)`.
+    Part,
+    /// `letter(code)`, a function and no method: the text of the letter
+    /// with this number.
+    Letter,
+    /// `+=` of a text: its 1 value goes behind the text of the changed
+    /// place, which grows where it is when no other value holds it.
+    Append,
 }
 
 impl TextOp {
     /// The methods a program calls with no `()`.
-    pub const MEMBERS: [Self; 6] = [
+    pub const MEMBERS: [Self; 7] = [
         Self::Count,
         Self::Empty,
         Self::Number,
         Self::Lines,
         Self::Words,
         Self::Trim,
+        Self::Size,
     ];
+    /// The methods that take places of bytes in `()`.
+    pub const PLACES: [Self; 2] = [Self::Byte, Self::Part];
     /// The methods that take 1 text in `()`.
     pub const METHODS: [Self; 4] = [
         Self::Split,
@@ -675,6 +712,11 @@ impl TextOp {
             Self::StartsWith => "starts_with",
             Self::EndsWith => "ends_with",
             Self::Join => "+",
+            Self::Size => "size",
+            Self::Byte => "byte",
+            Self::Part => "part",
+            Self::Letter => "letter",
+            Self::Append => "+=",
         }
     }
 }
@@ -693,7 +735,7 @@ pub fn size(structs: &[Struct], ty: Type) -> usize {
         | Type::Function(_)
         | Type::Handle(_)
         | Type::Open(_) => 1,
-        Type::Unit | Type::Unknown => 0,
+        Type::Unit | Type::Unknown | Type::Meta(_) => 0,
         Type::Struct(index) => {
             let item = &structs[index];
             if item.cases.is_empty() {

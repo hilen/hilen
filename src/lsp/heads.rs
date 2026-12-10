@@ -6,9 +6,9 @@ use super::index::Ty;
 use crate::{
     ast::{EXPECT, OPTION, RESULT, TEXT, TIME},
     builtins::{FileOp, Gives, SystemGives, SystemOp, TimeOp},
-    check::{EPRINT, PRINT, RANDOM, SEED},
+    check::{EPRINT, PRINT, RANDOM, REFUSE, SEED},
     number::name_of,
-    typed::Type,
+    typed::{TextOp, Type},
 };
 
 /// The head of `print` as a line of code. It takes a number or a struct,
@@ -20,6 +20,10 @@ const SEED_HEADER: &str = "seed Z";
 /// The heads of `eprint`, which takes what `print` takes, and of `expect`.
 const EPRINT_HEADER: &str = "eprint T";
 const EXPECT_HEADER: &str = "expect Bool";
+/// The head of `refuse`, which stops the build with its text.
+const REFUSE_HEADER: &str = "refuse Text";
+/// The head of `letter`, which gives the text of the letter with a number.
+const LETTER_HEADER: &str = "letter(code: Z) -> Text";
 
 /// Every built in function that is no method, by its name, with its head
 /// as a line of code.
@@ -28,12 +32,14 @@ pub fn built_in_heads() -> Vec<(&'static str, String)> {
         (PRINT, PRINT_HEADER.to_string()),
         (EPRINT, EPRINT_HEADER.to_string()),
         (EXPECT, EXPECT_HEADER.to_string()),
+        (REFUSE, REFUSE_HEADER.to_string()),
     ];
     heads.extend(FileOp::ALL.map(|op| (op.name(), file_header(op))));
     heads.push((RANDOM, RANDOM_HEADER.to_string()));
     heads.push((SEED, SEED_HEADER.to_string()));
     heads.extend(TimeOp::ALL.map(|op| (op.name(), time_header(op))));
     heads.extend(SystemOp::ALL.map(|op| (op.name(), system_header(op))));
+    heads.push((TextOp::Letter.name(), LETTER_HEADER.to_string()));
     heads
 }
 

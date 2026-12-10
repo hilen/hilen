@@ -1,0 +1,33 @@
+Point {
+    x: R
+    y: R
+    name: Text
+}
+
+show T -> Text = T {
+    Text a
+    Number(_) "{a}"
+    Struct(info) {
+        parts: [Text] = []
+        for field in info.fields {
+            parts.append("{field.name} = {show(field.get(a))}")
+        }
+        parts.join(", ")
+    }
+    _ refuse("show cannot write {T}")
+}
+
+main {
+    print(show(Point { x: 1 y: 2 name: "corner" }))
+    Point {
+        Struct(info) {
+            print(info.fields.map(a.name))
+            print(info.fields.filter(a.type == R).count)
+            info.field("y") {
+                Some(y) print(y.index)
+                None print("no y")
+            }
+        }
+        _ {}
+    }
+}

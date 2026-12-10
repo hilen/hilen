@@ -193,14 +193,22 @@ impl Ty {
                 TextOp::MEMBERS
                     .into_iter()
                     .chain(TextOp::METHODS)
+                    .chain(TextOp::PLACES)
                     .map(|op| {
                         let gives = match op {
-                            TextOp::Count => Some(Self::Whole(Whole::Z)),
+                            TextOp::Count | TextOp::Size => Some(Self::Whole(Whole::Z)),
+                            TextOp::Byte => Some(Self::Whole(Whole {
+                                bits: 8,
+                                signed: false,
+                            })),
                             TextOp::Number => {
                                 Some(Self::Of(OPTION.to_string(), Box::new(Self::Real)))
                             }
                             TextOp::Lines | TextOp::Words | TextOp::Split => texts(),
-                            TextOp::Trim | TextOp::Join => Some(Self::Text),
+                            TextOp::Trim | TextOp::Join | TextOp::Part | TextOp::Letter => {
+                                Some(Self::Text)
+                            }
+                            TextOp::Append => None,
                             TextOp::Empty
                             | TextOp::Contains
                             | TextOp::StartsWith

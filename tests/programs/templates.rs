@@ -261,8 +261,8 @@ fn a_t_outside_a_template_is_refused() {
         "main.math:3:8: `Pair` with no `< >` is a `Pair` of `T`, which is known only in a template, and this code is in none. Write the type in full, like `Pair<R>`"
     );
     assert_eq!(
-        error("zero -> T = 0\n\nmain {\n}\n"),
-        "main.math:1:9: `T` is known only in a template, and `zero` takes no value that says what `T` is"
+        error("zero -> T = 0\n\nmain {\n    print(zero)\n}\n"),
+        "main.math:4:11: nothing here says what `T` of `zero` is. Give the place a type, like `p: Point = zero(..)`, or write it in the call, like `zero<Point>(..)`"
     );
     assert_eq!(
         error("T { x: R }\n"),

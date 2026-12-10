@@ -1,0 +1,759 @@
+use super::{error, freed, run, stops};
+
+/// A writer for any value, which the tests of the formats build on.
+const SHOW: &str = r#"show T -> Text = T {
+    Text "'{a}'"
+    Bool "{a}"
+    Number(_) "{a}"
+    Array(_) {
+        parts: [Text] = []
+        for item in a {
+            parts.append(show(item))
+        }
+        "[" + parts.join(", ") + "]"
+    }
+    Option(_) a {
+        Some(inner) show(inner)
+        None "null"
+    }
+    Struct(info) {
+        parts: [Text] = []
+        for field in info.fields {
+            parts.append("{field.name}: {show(field.get(a))}")
+        }
+        "\{" + parts.join(", ") + "}"
+    }
+    _ refuse("show cannot write {T}")
+}
+"#;
+
+#[test]
+fn a_loop_over_the_fields_of_a_struct_runs_while_the_program_is_built() {
+    let source = r#"Point {
+    x: R
+    y: R
+    name: Text
+}
+
+main {
+    Point {
+        Struct(info) {
+            print(info.name)
+            print(info.fields.count)
+            for field in info.fields {
+                print("{field.index} {field.name} {field.type}")
+            }
+        }
+        _ print("no struct")
+    }
+}
+"#;
+    assert_eq!(run(source), "Point\n3\n0 x R\n1 y R\n2 name Text\n");
+}
+
+#[test]
+fn a_template_writes_any_struct_by_its_fields() {
+    let source = format!(
+        r#"{SHOW}
+Point {{
+    x: R
+    y: R
+    name: Text
+}}
+
+Line {{
+    from: Point
+    to: Point
+    nick: Text?
+}}
+
+main {{
+    p = Point {{ x: 1 y: 2 name: "a" }}
+    print(show(p))
+    print(show([1 2]))
+    print(show(Line {{ from: p to: p nick: None }}))
+}}
+"#
+    );
+    assert_eq!(
+        freed(&source),
+        "{x: 1, y: 2, name: 'a'}\n[1, 2]\n{from: {x: 1, y: 2, name: 'a'}, to: {x: 1, y: 2, name: 'a'}, nick: null}\n"
+    );
+}
+
+#[test]
+fn refuse_stops_the_build_at_the_use_of_the_template() {
+    let source = format!(
+        r#"{SHOW}
+main {{
+    double: R -> R = 2 * a
+    print(show(double))
+}}
+"#
+    );
+    assert_eq!(
+        error(&source),
+        "main.math:28:11: show cannot write R -> R, in line 23 of `show` with `T` as `R -> R`"
+    );
+}
+
+#[test]
+fn a_builder_makes_a_struct_from_fields_in_any_order() {
+    let source = r#"Point {
+    x: R
+    y: R
+    nick: Text?
+}
+
+zeroed T -> T? = T {
+    Struct(info) {
+        draft = info.builder
+        for field in info.fields {
+            if field.type == R {
+                draft.set(field, 0)
+            } else {
+                draft.set(field, field.get(a))
+            }
+        }
+        draft.build
+    }
+    _ None
+}
+
+main {
+    print(zeroed(Point { x: 3 y: 4 nick: Some("p") }))
+    Point {
+        Struct(info) {
+            draft = info.builder
+            draft.set(info.fields[1], 5)
+            print(draft.build)
+            draft.set(info.fields[0], 6)
+            print(draft.build)
+            print(draft.get(info.fields[2]))
+        }
+        _ {}
+    }
+}
+"#;
+    assert_eq!(
+        freed(source),
+        "Some(Point { x: 0 y: 0 nick: Some(\"p\") })\nNone\nSome(Point { x: 6 y: 5 nick: None })\nNone\n"
+    );
+}
+
+#[test]
+fn methods_are_found_and_called_by_reflection() {
+    let source = r#"Point {
+    x: R
+    y: R
+}
+
+Point {
+    length = sqrt(x^2 + y^2)
+    scale R = Point { x: x * a y: y * a }
+    + Point = Point { x: x + a.x y: y + a.y }
+}
+
+main {
+    p = Point { x: 3 y: 4 }
+    Point {
+        Struct(info) {
+            for method in info.methods {
+                print("{method.name} {method.params.count}")
+            }
+            info.method("length") {
+                Some(length) print(length.call(p))
+                None print("none")
+            }
+            info.method("scale") {
+                Some(scale) print(scale.call(p, 2))
+                None print("none")
+            }
+            info.method("nope") {
+                Some(_) print("found")
+                None print("none")
+            }
+        }
+        _ {}
+    }
+}
+"#;
+    assert_eq!(
+        run(source),
+        "length 0\nscale 1\n+ 1\n5\nPoint { x: 6 y: 8 }\nnone\n"
+    );
+}
+
+#[test]
+fn the_methods_of_an_array_run_on_the_fields() {
+    let source = r#"Point {
+    x: R
+    y: R
+    name: Text
+}
+
+main {
+    Point {
+        Struct(info) {
+            print(info.fields.map(a.name))
+            print(info.fields.filter(a.type == R).count)
+            print(info.fields.any(a.type == Text))
+            print(info.fields.all(a.type == R))
+            print(info.fields.map(a.name).join("-"))
+            print(info.fields.sorted_by(a.name < b.name).map(a.name))
+            print(info.fields.fold(0, a + b.index))
+            info.field("y") {
+                Some(y) print(y.index)
+                None print("none")
+            }
+        }
+        _ {}
+    }
+}
+"#;
+    assert_eq!(
+        run(source),
+        "[\"x\" \"y\" \"name\"]\n2\ntrue\nfalse\nx-y-name\n[\"name\" \"x\" \"y\"]\n3\n1\n"
+    );
+}
+
+#[test]
+fn a_number_type_tells_its_bits_and_its_sign() {
+    let source = r#"describe T -> Text = T {
+    Number(number) "{number.bits} {number.signed} {number.real}"
+    _ "no number"
+}
+
+main {
+    print(describe(U8(3)))
+    print(describe(2.5))
+    print(describe(-4))
+    print(describe("x"))
+}
+"#;
+    assert_eq!(
+        run(source),
+        "8 false false\n64 true true\n64 true false\nno number\n"
+    );
+}
+
+#[test]
+fn a_break_in_a_loop_over_the_fields_leaves_the_whole_loop() {
+    let source = r#"Point {
+    x: R
+    y: R
+    z: R
+}
+
+main {
+    Point {
+        Struct(info) {
+            for field in info.fields {
+                if field.name == "x" {
+                    continue
+                }
+                print(field.name)
+                if field.name == "y" {
+                    break
+                }
+            }
+        }
+        _ {}
+    }
+}
+"#;
+    assert_eq!(run(source), "y\n");
+}
+
+#[test]
+fn a_field_has_no_text() {
+    let source = r#"Point {
+    x: R
+}
+
+main {
+    Point {
+        Struct(info) print(info.fields[0])
+        _ {}
+    }
+}
+"#;
+    assert_eq!(
+        error(source),
+        "main.math:7:39: a `Field` exists only while the program is built, so it has no text. Write a part of it, like `field.name`"
+    );
+}
+
+#[test]
+fn a_struct_cannot_hold_a_value_of_reflection() {
+    assert_eq!(
+        error("Holder {\n    field: Field\n}\n"),
+        "main.math:2:12: a struct cannot hold a `Field`, which exists only while the program is built"
+    );
+    assert_eq!(
+        error("Field {\n    x: R\n}\n"),
+        "main.math:1:1: `Field` is built in and cannot be defined"
+    );
+}
+
+#[test]
+fn a_name_for_a_known_value_cannot_change() {
+    let source = r#"Point {
+    x: R
+    y: R
+}
+
+main {
+    Point {
+        Struct(info) {
+            field = info.fields[0]
+            field = info.fields[1]
+        }
+        _ {}
+    }
+}
+"#;
+    assert_eq!(
+        error(source),
+        "main.math:10:13: `field` holds a value known while the program is built, so it cannot change"
+    );
+}
+
+#[test]
+fn a_mistake_in_a_loop_over_fields_names_the_field() {
+    let source = r#"Point {
+    x: R
+    name: Text
+}
+
+main {
+    p = Point { x: 1 name: "a" }
+    Point {
+        Struct(info) {
+            for field in info.fields {
+                print(field.get(p) + 1)
+            }
+        }
+        _ {}
+    }
+}
+"#;
+    assert_eq!(
+        error(source),
+        "main.math:11:36: `+` is not defined for a `Text` and an `R`, for the field `name`"
+    );
+}
+
+#[test]
+fn a_function_takes_a_field_and_gets_a_copy_for_each_one() {
+    let source = r#"Point {
+    x: R
+    y: R
+    name: Text
+}
+
+labeled(field: Field, value: Point) -> Text = "{field.name}={field.get(value)}"
+
+is_number Field = a.type == R
+
+first_number StructType -> Field = a.fields.find(is_number(a)) {
+    Some(found) found
+    None a.fields[0]
+}
+
+main {
+    p = Point { x: 1 y: 2 name: "a" }
+    Point {
+        Struct(info) {
+            for field in info.fields {
+                if is_number(field) {
+                    print(labeled(field, p))
+                }
+            }
+            print(first_number(info).name)
+        }
+        _ {}
+    }
+}
+"#;
+    assert_eq!(run(source), "x=1\ny=2\nx\n");
+}
+
+#[test]
+fn a_template_takes_its_t_from_the_place_of_the_call_or_from_the_call() {
+    let source = r#"Point {
+    x: R
+    y: R
+}
+
+zero -> T? = T {
+    Number(_) Some(0)
+    Text Some("")
+    Bool Some(false)
+    Struct(info) {
+        draft = info.builder
+        for field in info.fields {
+            draft.set(field, zero?)
+        }
+        draft.build
+    }
+    _ None
+}
+
+only_text -> Result<T> = T {
+    Text Ok("x")
+    _ Err("only a text")
+}
+
+twice Text -> Result<Text> {
+    first: Text = only_text?
+    Ok(first + a)
+}
+
+main {
+    p: Point? = zero
+    print(p)
+    print(zero<R>())
+    print(zero<[R]>())
+    print(twice("y"))
+}
+"#;
+    assert_eq!(
+        run(source),
+        "Some(Point { x: 0 y: 0 })\nSome(0)\nNone\nOk(\"xy\")\n"
+    );
+}
+
+#[test]
+fn a_template_method_takes_its_t_from_the_place_or_from_the_call() {
+    let source = r#"Point {
+    x: R
+    y: R
+}
+
+Reader {
+    items: [R]
+    at: Z
+}
+
+Reader {
+    next -> Result<T> = T {
+        Number(_) {
+            if at >= items.count {
+                return Err("no item at {at}")
+            }
+            value = items[at]
+            at += 1
+            Ok(value)
+        }
+        Struct(info) {
+            draft = info.builder
+            for field in info.fields {
+                draft.set(field, next?)
+            }
+            draft.build {
+                Some(done) Ok(done)
+                None Err("a field is missing")
+            }
+        }
+        _ refuse("next cannot read {T}")
+    }
+
+    pair -> Result<[Point]> {
+        first: Point = next?
+        Ok([first next<Point>()?])
+    }
+}
+
+main {
+    reader = Reader { items: [1 2 3 4 5 6 7] at: 0 }
+    whole: Result<Point> = reader.next
+    print(whole)
+    print(reader.next<R>())
+    print(reader.pair)
+    print(reader.next<Point>())
+}
+"#;
+    assert_eq!(
+        run(source),
+        "Ok(Point { x: 1 y: 2 })\nOk(3)\nOk([Point { x: 4 y: 5 } Point { x: 6 y: 7 }])\nErr(\"no item at 7\")\n"
+    );
+}
+
+#[test]
+fn a_type_in_a_method_call_needs_a_template_method() {
+    let source = r#"Point {
+    x: R
+}
+
+Point {
+    twice = x * 2
+}
+
+main {
+    p = Point { x: 1 }
+    print(p.twice<R>())
+}
+"#;
+    assert_eq!(
+        error(source),
+        "main.math:11:19: `twice` is no template method, so no `< >` stands behind it"
+    );
+}
+
+#[test]
+fn the_try_of_a_template_finds_a_wrong_name_with_no_use() {
+    let source = r#"show T -> Text = T {
+    Struct(info) {
+        for field in info.fields {
+            print(feld.name)
+        }
+        ""
+    }
+    _ ""
+}
+
+main {
+}
+"#;
+    assert_eq!(error(source), "main.math:4:19: unknown name `feld`");
+}
+
+#[test]
+fn a_branch_for_another_type_of_field_is_not_checked() {
+    let source = r#"Point {
+    x: R
+    name: Text
+}
+
+main {
+    p = Point { x: 1 name: "a" }
+    Point {
+        Struct(info) {
+            for field in info.fields {
+                if field.type == R {
+                    print(field.get(p) + 1)
+                } else {
+                    print(field.get(p) + "!")
+                }
+            }
+        }
+        _ {}
+    }
+}
+"#;
+    assert_eq!(run(source), "2\na!\n");
+}
+
+#[test]
+fn a_field_is_picked_only_by_a_known_index() {
+    let source = r#"Point {
+    x: R
+}
+
+pick(info: StructType, at: Z) -> Field = info.fields[at]
+
+main {
+    Point {
+        Struct(info) print(pick(info, 0).name)
+        _ {}
+    }
+}
+"#;
+    assert_eq!(
+        error(source),
+        "main.math:9:28: `pick` gives a `Field`, which exists only while the program is built, so its body has to give a value known then"
+    );
+}
+
+#[test]
+fn a_type_in_a_call_needs_a_template() {
+    assert_eq!(
+        error("main {\n    print(sqrt<R>(2))\n}\n"),
+        "main.math:2:16: `sqrt` is no template, so no `< >` stands behind it"
+    );
+}
+
+#[test]
+fn a_template_struct_has_the_methods_of_its_copy() {
+    let source = r#"Pair {
+    first: T
+    second: T
+}
+
+Pair {
+    swapped = Pair { first: second second: first }
+}
+
+names T -> [Text] = T {
+    Struct(info) info.methods.map(a.name)
+    _ []
+}
+
+main {
+    print(names(Pair { first: 1 second: 2 }))
+}
+"#;
+    assert_eq!(run(source), "[\"swapped\"]\n");
+}
+
+/// An enum with cases that hold 2 values, 1 value and none.
+const MOVE: &str = r#"Move {
+    Step(R R)
+    Turn(R)
+    Stop
+}
+"#;
+
+#[test]
+fn an_enum_gives_its_cases_and_the_fields_of_each() {
+    let source = format!(
+        r#"{MOVE}
+describe T -> Text = T {{
+    Enum(info) {{
+        parts: [Text] = []
+        for case in info.cases {{
+            parts.append("{{case.index}} {{case.name}} {{case.fields.map(a.name)}}")
+        }}
+        "{{info.name}}: " + parts.join(", ")
+    }}
+    _ ""
+}}
+
+main {{
+    print(describe(Move.Stop))
+    Move {{
+        Enum(info) {{
+            info.case("Turn") {{
+                Some(turn) print(turn.fields[0].type)
+                None print("no Turn")
+            }}
+            info.case("Jump") {{
+                Some(_) print("Jump")
+                None print("no Jump")
+            }}
+        }}
+        _ {{}}
+    }}
+}}
+"#
+    );
+    assert_eq!(
+        run(&source),
+        "Move: 0 Step [\"0\" \"1\"], 1 Turn [\"0\"], 2 Stop []\nR\nno Jump\n"
+    );
+}
+
+#[test]
+fn a_template_writes_and_makes_any_case_of_an_enum() {
+    let source = format!(
+        r#"{MOVE}
+show T -> Text = T {{
+    Number(_) "{{a}}"
+    Enum(info) {{
+        out = ""
+        for case in info.cases {{
+            if case.is(a) {{
+                out += case.name
+                if not case.fields.is_empty {{
+                    parts: [Text] = []
+                    for field in case.fields {{
+                        parts.append(show(field.get(a)))
+                    }}
+                    out += "(" + parts.join(" ") + ")"
+                }}
+            }}
+        }}
+        out
+    }}
+    _ refuse("show cannot write {{T}}")
+}}
+
+by_name(name: Text, value: R) -> T? = T {{
+    Enum(info) {{
+        for case in info.cases {{
+            if case.name == name {{
+                draft = case.builder
+                for field in case.fields {{
+                    draft.set(field, value)
+                }}
+                return draft.build
+            }}
+        }}
+        None
+    }}
+    _ None
+}}
+
+main {{
+    for step in [Move.Step(1 2) Move.Turn(90) Move.Stop] {{
+        print(show(step))
+    }}
+    turn: Move? = by_name("Turn", 45)
+    print(turn)
+    stop: Move? = by_name("Stop", 0)
+    print(stop)
+    jump: Move? = by_name("Jump", 0)
+    print(jump)
+}}
+"#
+    );
+    assert_eq!(
+        freed(&source),
+        "Step(1 2)\nTurn(90)\nStop\nSome(Turn(45))\nSome(Stop)\nNone\n"
+    );
+}
+
+#[test]
+fn a_field_of_a_case_reads_only_a_value_of_that_case() {
+    let source = format!(
+        r#"{MOVE}
+main {{
+    Move {{
+        Enum(info) {{
+            info.case("Turn") {{
+                Some(turn) {{
+                    print(turn.fields[0].get(Move.Turn(30)))
+                    print(turn.fields[0].get(Move.Stop))
+                }}
+                None {{}}
+            }}
+        }}
+        _ {{}}
+    }}
+}}
+"#
+    );
+    let (printed, told) = stops(&source);
+    assert_eq!(printed, "30\n");
+    assert_eq!(
+        told,
+        "main.math:13:51: `get` reads the field `0` of `Move.Turn`, but the value is another case\n"
+    );
+}
+
+#[test]
+fn a_template_is_checked_for_each_t_and_not_for_one_it_does_not_know() {
+    let source = r#"convert R -> T = if T == F32 { F32(a) } else { a }
+
+total T -> R = T {
+    Array(_) {
+        sum = 0.0
+        for index = 0..a.count - 1 {
+            sum += a[index]
+        }
+        sum
+    }
+    _ 0
+}
+
+main {
+    x: F32 = convert(0.5)
+    y: R = convert(1.5)
+    print(x + 1)
+    print(y)
+    print(total([1.5 2 3]))
+}
+"#;
+    assert_eq!(run(source), "1.5\n1.5\n6.5\n");
+}

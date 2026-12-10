@@ -457,28 +457,32 @@ impl Server {
         let mut data = Vec::with_capacity(view.index.marks.len());
         let mut last = Position::new(0, 0);
         for (bytes, role) in &view.index.marks {
-            let range = view.lines.range(bytes);
-            let (start, end) = (range.start, range.end);
             // `if` is a keyword with the mark of the legend, its first bit.
             let (role, marks) = match role {
                 Role::Control => (Role::Keyword, 1),
                 other => (*other, 0),
             };
             let number = ROLES.iter().position(|known| *known == role)?;
-            // Each token says how far it starts after the one before, on
-            // the same line in units, else in lines.
-            data.push(SemanticToken {
-                delta_line: start.line.saturating_sub(last.line),
-                delta_start: if start.line == last.line {
-                    start.character.saturating_sub(last.character)
-                } else {
-                    start.character
-                },
-                length: end.character.saturating_sub(start.character),
-                token_type: u32::try_from(number).ok()?,
-                token_modifiers_bitset: marks,
-            });
-            last = start;
+            // A token of the editor stays on 1 line, so a raw text over
+            // lines is 1 token for each of them.
+            for piece in view.lines.pieces(bytes) {
+                let range = view.lines.range(&piece);
+                let (start, end) = (range.start, range.end);
+                // Each token says how far it starts after the one before,
+                // on the same line in units, else in lines.
+                data.push(SemanticToken {
+                    delta_line: start.line.saturating_sub(last.line),
+                    delta_start: if start.line == last.line {
+                        start.character.saturating_sub(last.character)
+                    } else {
+                        start.character
+                    },
+                    length: end.character.saturating_sub(start.character),
+                    token_type: u32::try_from(number).ok()?,
+                    token_modifiers_bitset: marks,
+                });
+                last = start;
+            }
         }
         Some(SemanticTokensResult::Tokens(SemanticTokens {
             result_id: None,

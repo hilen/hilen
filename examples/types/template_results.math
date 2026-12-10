@@ -1,0 +1,24 @@
+Point {
+    x: R
+    y: R
+}
+
+zero -> T? = T {
+    Number(_) Some(0)
+    Text Some("")
+    Struct(info) {
+        draft = info.builder
+        for field in info.fields {
+            draft.set(field, zero?)
+        }
+        draft.build
+    }
+    _ None
+}
+
+main {
+    p: Point? = zero
+    print(p)
+    print(zero<R>())
+    print(zero<Text>())
+}

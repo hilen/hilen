@@ -281,6 +281,7 @@ impl<'g> Generator<'g> {
             Type::Unit
             | Type::Unknown
             | Type::Open(_)
+            | Type::Meta(_)
             | Type::Array(_)
             | Type::Dict(_)
             | Type::Function(_) => {}

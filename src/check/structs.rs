@@ -5,15 +5,31 @@ use super::{
     Tables, World,
     names::{Names, Seen},
     not_small,
-    template::{Named, StructTemplate, holds_nothing},
+    template::{Named, Pattern, StructTemplate, holds_nothing},
 };
 use crate::{
     ast::{self, ANY, BOOL, List, TEXT, TypeName},
     error::{Error, Unit},
+    meta::{BUILDER, Meta},
     names::is_small_case,
     number,
     typed::{Case, Field, Struct, Type},
 };
+
+/// Refuses a field or a value of a case with a reflection type, which
+/// exists only while the program is built.
+fn only_built(pattern: &Pattern, ty: &TypeName) -> Result<(), Error> {
+    match pattern.meta() {
+        Some(meta) => Err(Error::at(
+            ty.pos,
+            format!(
+                "a struct cannot hold a `{}`, which exists only while the program is built",
+                meta.name()
+            ),
+        )),
+        None => Ok(()),
+    }
+}
 
 impl<'a> Tables<'a> {
     pub(super) fn read_structs(&mut self, program: &'a ast::Program) -> Result<(), Error> {
@@ -22,7 +38,8 @@ impl<'a> Tables<'a> {
         let mut places: Names<usize> = Names::default();
         for (index, item) in program.structs.iter().enumerate() {
             let name = item.name.as_str();
-            if number::named(name).is_some() || name == BOOL || name == TEXT {
+            let reflection = Meta::named(name).is_some() || name == BUILDER;
+            if number::named(name).is_some() || name == BOOL || name == TEXT || reflection {
                 return Err(Error::at(
                     item.pos,
                     format!("`{name}` is built in and cannot be defined"),
@@ -81,7 +98,9 @@ impl<'a> Tables<'a> {
                         format!("field `{}` is used twice", field.name),
                     ));
                 }
-                fields.push(self.pattern(&field.ty)?);
+                let pattern = self.pattern(&field.ty)?;
+                only_built(&pattern, &field.ty)?;
+                fields.push(pattern);
             }
             let mut cases = Vec::with_capacity(item.cases.len());
             for (at, case) in item.cases.iter().enumerate() {
@@ -93,7 +112,9 @@ impl<'a> Tables<'a> {
                 }
                 let mut data = Vec::with_capacity(case.data.len());
                 for ty in &case.data {
-                    data.push(self.pattern(ty)?);
+                    let pattern = self.pattern(ty)?;
+                    only_built(&pattern, ty)?;
+                    data.push(pattern);
                 }
                 cases.push(data);
             }

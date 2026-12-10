@@ -5,7 +5,8 @@
 use cranelift::{
     codegen::ir::TrapCode,
     prelude::{
-        AbiParam, FunctionBuilder, FunctionBuilderContext, InstBuilder, IntCC, Value, types,
+        AbiParam, FloatCC, FunctionBuilder, FunctionBuilderContext, InstBuilder, IntCC, Value,
+        types,
     },
 };
 use cranelift_module::{FuncId, Linkage, Module};
@@ -193,6 +194,57 @@ impl Generator<'_> {
         } else {
             frame.builder.ins().fcmp(float_code(op), one, other)
         })
+    }
+
+    /// The `!` behind a value: the reals of what its `Some` or its `Ok`
+    /// holds, a value of the type `ty`. Any other case writes `message`
+    /// and the value to stderr and ends the program.
+    pub(super) fn unwrap(
+        &mut self,
+        value: &Expr,
+        option: bool,
+        message: &str,
+        ty: Type,
+        frame: &mut Frame,
+    ) -> Result<Vec<Value>, Error> {
+        // A local or a field of it is read in place. Any other value is a
+        // copy of its own, which is dropped once its part is taken.
+        let borrowed = self.borrowed(value, frame);
+        let owned = borrowed.is_none();
+        let whole = match borrowed {
+            Some(whole) => whole,
+            None => self.value(value, frame)?,
+        };
+        let Some(&case) = whole.first() else {
+            return Err(refused());
+        };
+        let zero = frame.builder.ins().f64const(0.0);
+        let first = frame.builder.ins().fcmp(FloatCC::Equal, case, zero);
+        let fail = frame.builder.create_block();
+        let fine = frame.builder.create_block();
+        frame.builder.ins().brif(first, fine, &[], fail, &[]);
+        frame.builder.switch_to_block(fail);
+        frame.builder.seal_block(fail);
+        frame.builder.set_cold_block(fail);
+        self.call(self.system.error_begin, &[], frame);
+        self.text(message, frame)?;
+        if option {
+            self.text("`None`", frame)?;
+        } else {
+            self.write_inside(value.ty, &whole, frame)?;
+        }
+        self.text("\n", frame)?;
+        self.call(self.system.expect_failed, &[], frame);
+        // The runtime ends the program, so nothing runs behind the call.
+        frame.builder.ins().trap(TrapCode::unwrap_user(1));
+        frame.builder.switch_to_block(fine);
+        frame.builder.seal_block(fine);
+        let part = whole[1..1 + size(&self.program.structs, ty)].to_vec();
+        self.retain(ty, &part, frame);
+        if owned {
+            self.release(value.ty, &whole, frame);
+        }
+        Ok(part)
     }
 
     /// Ends the program when the flag does not hold, with the message of an

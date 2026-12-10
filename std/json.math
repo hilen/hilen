@@ -1,0 +1,976 @@
+// JSON, https://www.json.org. `json` writes a value of any type as JSON
+// text, `pretty_json` writes it with each value on its own line, and
+// `from_json` reads a value of any type from JSON text.
+//
+// A struct is an object with a key for each field. A field that is `None`
+// is left out, and a struct with a method `json` writes itself by it. A
+// case of an enum with no value is the text of its name, like "V4", and a
+// case with values is an object with its name as the key, like
+// {"Step":[1,2]}. A key of a dictionary is a text, a number or a case with
+// no value.
+
+// Writes a value as JSON on 1 line, like {"x":1,"y":2}.
+json T -> Text {
+    writer = JsonWriter { out: "" pretty: false depth: 0 }
+    writer.value(a)
+    writer.out
+}
+
+// Writes a value as JSON with each value on its own line and 2 spaces for
+// each level.
+pretty_json T -> Text {
+    writer = JsonWriter { out: "" pretty: true depth: 0 }
+    writer.value(a)
+    writer.out
+}
+
+// Reads a value of the type `T`, like `p: Point = from_json(text)?` or
+// `from_json<Point>(text)`. A key that no field has is skipped, and a
+// missing key or `null` gives `None` to an optional field. An `Err` names
+// the path of the value and its line and column, like
+// `points[0].x at 1:15: expected a number, found "a"`.
+from_json Text -> Result<T> {
+    reader = JsonReader { text: a at: 0 }
+    reader.space()
+    result: Result<T> = reader.value
+    result {
+        Ok(done) {
+            reader.space()
+            if reader.at < a.size {
+                return Err(json_error(a, reader.at, "expected the end of the text, found {reader.found}"))
+            }
+            Ok(done)
+        }
+        Err(why) Err(json_error(a, reader.at, why))
+    }
+}
+
+// The text `json` and `pretty_json` write a value into.
+JsonWriter {
+    out: Text
+    pretty: Bool
+    // How many arrays and objects stand around the next value.
+    depth: Z
+}
+
+JsonWriter {
+    value T {
+        T {
+            Bool {
+                if a {
+                    out += "true"
+                } else {
+                    out += "false"
+                }
+            }
+            Text quoted(a)
+            Number(number) {
+                // Only an infinite number and NaN minus itself is no 0.
+                if number.real {
+                    if a - a != 0 {
+                        json_stop("json cannot write {a}", out)
+                    }
+                }
+                out += "{a}"
+            }
+            Array(_) {
+                out += "["
+                depth++
+                for index = 0..a.count - 1 {
+                    item(index == 0)
+                    value(a[index])
+                }
+                close(a.is_empty)
+                out += "]"
+            }
+            Dict(key _) {
+                key {
+                    Text {}
+                    Number(_) {}
+                    Enum(info) {
+                        if info.cases.any(not a.fields.is_empty) {
+                            refuse("json writes a key of an enum only when no case holds a value, and a case of {info.name} holds one")
+                        }
+                    }
+                    _ refuse("json cannot write a key of the type {key}")
+                }
+                out += "\{"
+                depth++
+                first = true
+                for name in a.keys {
+                    item(first)
+                    first = false
+                    key {
+                        Number(_) {
+                            out += "\"{name}\""
+                        }
+                        _ value(name)
+                    }
+                    colon()
+                    value(a[name])
+                }
+                close(first)
+                out += "}"
+            }
+            Option(inner) {
+                inner {
+                    Option(_) refuse("json cannot write an option inside an option, {T}")
+                    _ {}
+                }
+                a {
+                    Some(held) value(held)
+                    None {
+                        out += "null"
+                    }
+                }
+            }
+            Struct(info) info.method("json") {
+                Some(own) {
+                    out += own.call(a)
+                }
+                None {
+                    out += "\{"
+                    depth++
+                    first = true
+                    for field in info.fields {
+                        field.type {
+                            Option(_) field.get(a) {
+                                Some(held) {
+                                    item(first)
+                                    first = false
+                                    out += "\"{field.name}\""
+                                    colon()
+                                    value(held)
+                                }
+                                None {}
+                            }
+                            _ {
+                                item(first)
+                                first = false
+                                out += "\"{field.name}\""
+                                colon()
+                                value(field.get(a))
+                            }
+                        }
+                    }
+                    close(first)
+                    out += "}"
+                }
+            }
+            Enum(info) {
+                for case in info.cases {
+                    if case.is(a) {
+                        if case.fields.is_empty {
+                            out += "\"{case.name}\""
+                        } else {
+                            out += "\{"
+                            depth++
+                            line()
+                            out += "\"{case.name}\""
+                            colon()
+                            if case.fields.count == 1 {
+                                value(case.fields[0].get(a))
+                            } else {
+                                out += "["
+                                depth++
+                                for field in case.fields {
+                                    item(field.index == 0)
+                                    value(field.get(a))
+                                }
+                                close(false)
+                                out += "]"
+                            }
+                            close(false)
+                            out += "}"
+                        }
+                    }
+                }
+            }
+            _ refuse("json cannot write {T}")
+        }
+    }
+
+    // A text in quotes, with an escape for `"`, `\` and each byte below 32.
+    quoted Text {
+        out += "\""
+        start = 0
+        for at = 0..a.size - 1 {
+            byte = a.byte(at)
+            if byte == '"' or byte == '\\' or byte < 32 {
+                out += a.part(start, at - 1)
+                out += json_escape(byte)
+                start = at + 1
+            }
+        }
+        if start == 0 {
+            out += a
+        } else {
+            out += a.part(start, a.size - 1)
+        }
+        out += "\""
+    }
+
+    // The start of an item of an array or an object.
+    item Bool {
+        if not a {
+            out += ","
+        }
+        line()
+    }
+
+    // The `:` between a key and its value.
+    colon {
+        out += ":"
+        if pretty {
+            out += " "
+        }
+    }
+
+    // The end of the items of an array or an object.
+    close Bool {
+        depth = depth - 1
+        if not a {
+            line()
+        }
+    }
+
+    // A new line in front of an item, in `pretty_json`.
+    line {
+        if pretty {
+            out += "\n"
+            for level = 1..depth {
+                out += "  "
+            }
+        }
+    }
+}
+
+// The place `from_json` reads JSON text at.
+JsonReader {
+    text: Text
+    at: Z
+}
+
+JsonReader {
+    value -> Result<T> = T {
+        Bool {
+            if four('t', 'r', 'u', 'e') {
+                at += 4
+                return Ok(true)
+            }
+            if peek == 'f' {
+                at++
+                if four('a', 'l', 's', 'e') {
+                    at += 4
+                    return Ok(false)
+                }
+                at = at - 1
+            }
+            Err("expected true or false, found {found}")
+        }
+        Text quoted
+        Number(_) number
+        Array(_) {
+            if peek != '[' {
+                return Err("expected an array, found {found}")
+            }
+            at++
+            items: T = []
+            space()
+            if peek == ']' {
+                at++
+                return Ok(items)
+            }
+            done = false
+            while not done {
+                space()
+                items.append(value?)
+                space()
+                if peek == ']' {
+                    done = true
+                } else if peek != ',' {
+                    return Err("expected `,` or `]`, found {found}")
+                }
+                at++
+            }
+            Ok(items)
+        }
+        Dict(key _) {
+            if peek != '{' {
+                return Err("expected an object, found {found}")
+            }
+            at++
+            entries: T = [:]
+            space()
+            if peek == '}' {
+                at++
+                return Ok(entries)
+            }
+            done = false
+            while not done {
+                space()
+                start = at
+                name = quoted?
+                space()
+                if peek != ':' {
+                    return Err("expected `:`, found {found}")
+                }
+                at++
+                space()
+                entries[key_of(name, start)?] = value?
+                space()
+                if peek == '}' {
+                    done = true
+                } else if peek != ',' {
+                    return Err("expected `,` or `}`, found {found}")
+                }
+                at++
+            }
+            Ok(entries)
+        }
+        Option(inner) {
+            inner {
+                Option(_) refuse("from_json cannot read an option inside an option, {T}")
+                _ {}
+            }
+            if four('n', 'u', 'l', 'l') {
+                at += 4
+                return Ok(None)
+            }
+            Ok(Some(value?))
+        }
+        Struct(info) {
+            if peek != '{' {
+                return Err("expected an object, found {found}")
+            }
+            opened = at
+            at++
+            draft = info.builder
+            space()
+            if peek == '}' {
+                at++
+            } else {
+                done = false
+                while not done {
+                    space()
+                    name = quoted?
+                    space()
+                    if peek != ':' {
+                        return Err("expected `:`, found {found}")
+                    }
+                    at++
+                    space()
+                    taken = false
+                    for field in info.fields {
+                        if name == field.name {
+                            draft.set(field, value?)
+                            taken = true
+                        }
+                    }
+                    if not taken {
+                        skip?
+                    }
+                    space()
+                    if peek == '}' {
+                        done = true
+                    } else if peek != ',' {
+                        return Err("expected `,` or `}`, found {found}")
+                    }
+                    at++
+                }
+            }
+            for field in info.fields {
+                field.type {
+                    Option(_) {}
+                    _ draft.get(field) {
+                        Some(_) {}
+                        None {
+                            at = opened
+                            return Err("the key \"{field.name}\" is missing")
+                        }
+                    }
+                }
+            }
+            draft.build {
+                Some(made) Ok(made)
+                None Err("the object misses a key")
+            }
+        }
+        Enum(info) {
+            start = at
+            if peek == '"' {
+                name = quoted?
+                for case in info.cases {
+                    if case.fields.is_empty {
+                        if name == case.name {
+                            case.builder.build {
+                                Some(made) {
+                                    return Ok(made)
+                                }
+                                None {}
+                            }
+                        }
+                    }
+                }
+                at = start
+                return Err("expected a case of {info.name} with no value, found {found}")
+            }
+            if peek != '{' {
+                return Err("expected a text or an object for {info.name}, found {found}")
+            }
+            at++
+            space()
+            start = at
+            name = quoted?
+            space()
+            if peek != ':' {
+                return Err("expected `:`, found {found}")
+            }
+            at++
+            space()
+            for case in info.cases {
+                if not case.fields.is_empty {
+                    if name == case.name {
+                        draft = case.builder
+                        if case.fields.count == 1 {
+                            draft.set(case.fields[0], value?)
+                        } else {
+                            if peek != '[' {
+                                return Err("expected an array of {case.fields.count} values, found {found}")
+                            }
+                            at++
+                            for field in case.fields {
+                                space()
+                                if field.index > 0 {
+                                    if peek != ',' {
+                                        return Err("expected `,`, found {found}")
+                                    }
+                                    at++
+                                    space()
+                                }
+                                draft.set(field, value?)
+                            }
+                            space()
+                            if peek != ']' {
+                                return Err("expected `]` behind {case.fields.count} values, found {found}")
+                            }
+                            at++
+                        }
+                        space()
+                        if peek != '}' {
+                            return Err("expected `}`, found {found}")
+                        }
+                        at++
+                        draft.build {
+                            Some(made) {
+                                return Ok(made)
+                            }
+                            None {}
+                        }
+                    }
+                }
+            }
+            at = start
+            Err("expected a case of {info.name} with a value, found {found}")
+        }
+        _ refuse("from_json cannot read {T}")
+    }
+
+    // The key of a dictionary of the type `T` from the text of a key of
+    // an object, which starts at `start`.
+    key_of(name: Text, start: Z) -> Result<T> = T {
+        Text Ok(name)
+        Number(_) {
+            inner = JsonReader { text: name at: 0 }
+            got: Result<T> = inner.number
+            got {
+                Ok(done) {
+                    if inner.at == name.size {
+                        return Ok(done)
+                    }
+                }
+                Err(_) {}
+            }
+            at = start
+            Err("expected a key that is a number of the type {T}, found \"{name}\"")
+        }
+        Enum(info) {
+            for case in info.cases {
+                if case.fields.is_empty {
+                    if name == case.name {
+                        case.builder.build {
+                            Some(made) {
+                                return Ok(made)
+                            }
+                            None {}
+                        }
+                    }
+                }
+            }
+            at = start
+            Err("expected a key that is a case of {info.name}, found \"{name}\"")
+        }
+        _ refuse("from_json cannot read a key of the type {T}")
+    }
+
+    // A number of the type `T`. A whole number type takes only a whole
+    // number in its range.
+    number -> Result<T> = T {
+        Number(kind) {
+            start = at
+            whole = scan?
+            written = text.part(start, at - 1)
+            if kind.real {
+                Ok(json_real(written.number.value_or(0)))
+            } else {
+                negative = text.byte(start) == '-'
+                size: U128 = 0
+                if whole {
+                    first = if negative { start + 1 } else { start }
+                    biggest = not U128(0)
+                    for place = first..at - 1 {
+                        digit = U128(text.byte(place) - '0')
+                        if size > (biggest - digit) / 10 {
+                            at = start
+                            return Err("expected a number that fits in {T}, found {written}")
+                        }
+                        size = size * 10 + digit
+                    }
+                } else {
+                    real = abs(written.number.value_or(0))
+                    if real != floor(real) {
+                        at = start
+                        return Err("expected a whole number, found {written}")
+                    }
+                    if real >= 1.7014118346046923e38 {
+                        at = start
+                        return Err("expected a number that fits in {T}, found {written}")
+                    }
+                    size = U128(real)
+                }
+                fits = true
+                if kind.signed {
+                    limit: U128 = 1 shl (kind.bits - 1)
+                    fits = if negative { size <= limit } else { size < limit }
+                } else {
+                    fits = not negative or size == 0
+                    if kind.bits < 128 {
+                        limit: U128 = 1 shl kind.bits
+                        fits = fits and size < limit
+                    }
+                }
+                if not fits {
+                    at = start
+                    return Err("expected a number that fits in {T}, found {written}")
+                }
+                Ok(json_whole(size, negative))
+            }
+        }
+        _ refuse("number reads only a number type")
+    }
+
+    // Steps over a number. True when it has no `.` and no exponent.
+    scan -> Result<Bool> {
+        start = at
+        if peek == '-' {
+            at++
+        }
+        if peek == '0' {
+            at++
+        } else if '1' <= peek <= '9' {
+            while '0' <= peek <= '9' {
+                at++
+            }
+        } else {
+            at = start
+            return Err("expected a number, found {found}")
+        }
+        whole = true
+        if peek == '.' {
+            whole = false
+            at++
+            if not ('0' <= peek <= '9') {
+                return Err("expected a digit, found {found}")
+            }
+            while '0' <= peek <= '9' {
+                at++
+            }
+        }
+        if peek == 'e' or peek == 'E' {
+            whole = false
+            at++
+            if peek == '+' or peek == '-' {
+                at++
+            }
+            if not ('0' <= peek <= '9') {
+                return Err("expected a digit, found {found}")
+            }
+            while '0' <= peek <= '9' {
+                at++
+            }
+        }
+        Ok(whole)
+    }
+
+    // A text in quotes, with its escapes read.
+    quoted -> Result<Text> {
+        if peek != '"' {
+            return Err("expected a text, found {found}")
+        }
+        at++
+        start = at
+        while at < text.size and json_plain(text.byte(at)) {
+            at++
+        }
+        if peek == '"' {
+            at++
+            return Ok(text.part(start, at - 2))
+        }
+        made = text.part(start, at - 1)
+        while at < text.size {
+            byte = text.byte(at)
+            if byte == '"' {
+                at++
+                return Ok(made)
+            }
+            if byte < 32 {
+                return Err("a text holds a byte below 32 only as an escape, found the byte {byte}")
+            }
+            if byte == '\\' {
+                at++
+                made += escape?
+            } else {
+                piece = at
+                while at < text.size and json_plain(text.byte(at)) {
+                    at++
+                }
+                made += text.part(piece, at - 1)
+            }
+        }
+        Err("a text has no `\"` at its end")
+    }
+
+    // The letter of an escape, from the letter behind its `\`.
+    escape -> Result<Text> {
+        byte = peek
+        at++
+        if byte == '"' {
+            return Ok("\"")
+        }
+        if byte == '\\' {
+            return Ok("\\")
+        }
+        if byte == '/' {
+            return Ok("/")
+        }
+        if byte == 'n' {
+            return Ok("\n")
+        }
+        if byte == 't' {
+            return Ok("\t")
+        }
+        // A carriage return, a backspace and a form feed.
+        if byte == 'r' {
+            return Ok(letter(13))
+        }
+        if byte == 'b' {
+            return Ok(letter(8))
+        }
+        if byte == 'f' {
+            return Ok(letter(12))
+        }
+        if byte != 'u' {
+            at = at - 1
+            return Err("expected an escape, found {found}")
+        }
+        code = hex?
+        // A letter above 65535 is a pair of 2 escapes: a high half from
+        // 55296 and a low half from 56320.
+        if 56320 <= code < 57344 {
+            return Err("a low half of a pair of escapes stands with no high half in front of it")
+        }
+        if not (55296 <= code < 56320) {
+            return Ok(letter(code))
+        }
+        if not (peek == '\\' and at + 1 < text.size and text.byte(at + 1) == 'u') {
+            return Err("a high half of a pair of escapes has no low half behind it")
+        }
+        at += 2
+        low = hex?
+        if not (56320 <= low < 57344) {
+            return Err("a high half of a pair of escapes has no low half behind it")
+        }
+        Ok(letter(65536 + (code - 55296) * 1024 + (low - 56320)))
+    }
+
+    // The number of 4 hex digits.
+    hex -> Result<Z> {
+        code: Z = 0
+        for index = 1..4 {
+            byte = peek
+            digit: Z = 0
+            if '0' <= byte <= '9' {
+                digit = Z(byte - '0')
+            } else if 'a' <= byte <= 'f' {
+                digit = Z(byte - 'a') + 10
+            } else if 'A' <= byte <= 'F' {
+                digit = Z(byte - 'A') + 10
+            } else {
+                return Err("expected a hex digit, found {found}")
+            }
+            code = code * 16 + digit
+            at++
+        }
+        Ok(code)
+    }
+
+    // Steps over a value of any type, which no field takes.
+    skip -> Result {
+        byte = peek
+        if byte == '"' {
+            quoted?
+            return Ok
+        }
+        if four('t', 'r', 'u', 'e') or four('n', 'u', 'l', 'l') {
+            at += 4
+            return Ok
+        }
+        if byte == 'f' {
+            at++
+            if four('a', 'l', 's', 'e') {
+                at += 4
+                return Ok
+            }
+            at = at - 1
+            return Err("expected a value, found {found}")
+        }
+        if byte != '{' and byte != '[' {
+            scan?
+            return Ok
+        }
+        close: U8 = if byte == '{' { '}' } else { ']' }
+        at++
+        space()
+        if peek == close {
+            at++
+            return Ok
+        }
+        done = false
+        while not done {
+            space()
+            if byte == '{' {
+                quoted?
+                space()
+                if peek != ':' {
+                    return Err("expected `:`, found {found}")
+                }
+                at++
+                space()
+            }
+            skip?
+            space()
+            if peek == close {
+                done = true
+            } else if peek != ',' {
+                return Err("expected `,` or `{letter(close)}`, found {found}")
+            }
+            at++
+        }
+        Ok
+    }
+
+    // Steps over spaces, tabs and line ends.
+    space {
+        while at < text.size and json_blank(text.byte(at)) {
+            at++
+        }
+    }
+
+    // The byte at the place, or 0 at the end of the text.
+    peek -> U8 = if at < text.size { text.byte(at) } else { 0 }
+
+    // The 4 bytes from the place on are these.
+    four(first: U8, second: U8, third: U8, fourth: U8) -> Bool {
+        at + 3 < text.size and text.byte(at) == first and text.byte(at + 1) == second and text.byte(at + 2) == third and text.byte(at + 3) == fourth
+    }
+
+    // What stands at the place, for a message, like `"a"`.
+    found -> Text {
+        if at >= text.size {
+            return "the end of the text"
+        }
+        byte = text.byte(at)
+        size = if byte < 128 { 1 } else if byte < 224 { 2 } else if byte < 240 { 3 } else { 4 }
+        end = at + size - 1
+        if end >= text.size {
+            end = text.size - 1
+        }
+        "\"" + text.part(at, end) + "\""
+    }
+}
+
+// A space, a tab, a line end or a carriage return, which stand between
+// the parts of JSON.
+json_blank U8 -> Bool = a == ' ' or a == '\n' or a == '\t' or a == 13
+
+// A byte that a text in quotes holds as it is.
+json_plain U8 -> Bool = a != '"' and a != '\\' and a >= 32
+
+// The escape of a byte in a text in quotes.
+json_escape U8 -> Text {
+    if a == '"' {
+        return "\\\""
+    }
+    if a == '\\' {
+        return "\\\\"
+    }
+    if a == '\n' {
+        return "\\n"
+    }
+    if a == '\t' {
+        return "\\t"
+    }
+    if a == 13 {
+        return "\\r"
+    }
+    if a == 8 {
+        return "\\b"
+    }
+    if a == 12 {
+        return "\\f"
+    }
+    hex = "0123456789abcdef"
+    "\\u00{hex.part(a / 16, a / 16)}{hex.part(a % 16, a % 16)}"
+}
+
+// A real number in the type `T`, which is `R` or `F32`.
+json_real R -> T = if T == F32 { F32(a) } else { a }
+
+// A whole number in the type `T`, from its size and its sign, which fit
+// in it. The smallest number of a signed type is 1 further from 0 than the
+// biggest one, so a number below 0 is made from a size 1 smaller.
+json_whole(size: U128, negative: Bool) -> T {
+    if T == U8 {
+        U8(size)
+    } else if T == U16 {
+        U16(size)
+    } else if T == U32 {
+        U32(size)
+    } else if T == U64 {
+        U64(size)
+    } else if T == U128 {
+        size
+    } else if not negative or size == 0 {
+        if T == I8 {
+            I8(size)
+        } else if T == I16 {
+            I16(size)
+        } else if T == I32 {
+            I32(size)
+        } else if T == I64 {
+            I64(size)
+        } else {
+            I128(size)
+        }
+    } else {
+        if T == I8 {
+            -I8(size - 1) - 1
+        } else if T == I16 {
+            -I16(size - 1) - 1
+        } else if T == I32 {
+            -I32(size - 1) - 1
+        } else if T == I64 {
+            -I64(size - 1) - 1
+        } else {
+            -I128(size - 1) - 1
+        }
+    }
+}
+
+// The message of a fault of `from_json` at the byte `at` of `text`.
+json_error(text: Text, at: Z, why: Text) -> Text {
+    line = 1
+    column = 1
+    for place = 0..at - 1 {
+        byte = text.byte(place)
+        if byte == '\n' {
+            line++
+            column = 1
+        } else if byte < 128 or byte >= 192 {
+            column++
+        }
+    }
+    path = json_path(text, at)
+    if path.is_empty {
+        "{line}:{column}: {why}"
+    } else {
+        "{path} at {line}:{column}: {why}"
+    }
+}
+
+// Stops the program, since `json` cannot write the value whose place is
+// the end of the JSON text `out`.
+json_stop(why: Text, out: Text) {
+    path = json_path(out, out.size)
+    if path.is_empty {
+        eprint("error: {why}")
+    } else {
+        eprint("error: {why}, at {path}")
+    }
+    exit(1)
+}
+
+// The path of the value at the byte `end` of JSON text, like
+// `points[0].x`, from the arrays and the objects that are open there.
+json_path(text: Text, end: Z) -> Text {
+    // For each open one: the key of an object, and the index in an array
+    // or -1 for an object.
+    keys: [Text] = []
+    places: [Z] = []
+    at = 0
+    while at < end {
+        byte = text.byte(at)
+        if byte == '"' {
+            start = at + 1
+            at++
+            while at < end and text.byte(at) != '"' {
+                if text.byte(at) == '\\' {
+                    at++
+                }
+                at++
+            }
+            after = at + 1
+            while after < end and json_blank(text.byte(after)) {
+                after++
+            }
+            if at < end and after < end and text.byte(after) == ':' and not keys.is_empty {
+                keys[keys.count - 1] = text.part(start, at - 1)
+            }
+        } else if byte == '{' or byte == '[' {
+            keys.append("")
+            places.append(if byte == '{' { -1 } else { 0 })
+        } else if byte == '}' or byte == ']' {
+            keys.pop()
+            places.pop();
+        } else if byte == ',' and not places.is_empty {
+            if places[places.count - 1] >= 0 {
+                places[places.count - 1] += 1
+            } else {
+                keys[keys.count - 1] = ""
+            }
+        }
+        at++
+    }
+    path = ""
+    for level = 0..keys.count - 1 {
+        if places[level] >= 0 {
+            path += "[{places[level]}]"
+        } else if not keys[level].is_empty {
+            if not path.is_empty {
+                path += "."
+            }
+            path += keys[level]
+        }
+    }
+    path
+}

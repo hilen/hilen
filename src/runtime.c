@@ -397,14 +397,17 @@ void math_rt_real_to_wide(double value, int64_t is_signed, uint64_t *out, const 
     out[1] = (uint64_t)(result >> 64);
 }
 
-/* Texts. A value of Math holds the address of a Text. A text never
-   changes, so 2 values share one with no copy. It counts the values that
-   use it and is freed at a count of 0. The bytes are UTF-8 with a 0 byte
-   behind them, so a C call can take them as a path. */
+/* Texts. A value of Math holds the address of a Text. 2 values share a
+   text with no copy, and only `+=` on a text that 1 value holds changes it.
+   It counts the values that use it and is freed at a count of 0. The bytes
+   are UTF-8 with a 0 byte behind them, so a C call can take them as a
+   path. */
 
 typedef struct {
     int64_t refs;
     int64_t length;
+    /* How many bytes fit in front of the 0 byte, which `+=` fills. */
+    int64_t room;
     char bytes[];
 } math_rt_text;
 
@@ -412,6 +415,7 @@ static math_rt_text *math_rt_text_make(int64_t length) {
     math_rt_text *text = math_rt_alloc(sizeof(math_rt_text) + (size_t)length + 1);
     text->refs = 1;
     text->length = length;
+    text->room = length;
     text->bytes[length] = 0;
     math_rt_live++;
     return text;
@@ -1489,6 +1493,54 @@ double math_rt_text_same(const math_rt_text *first, const math_rt_text *second) 
     return math_rt_same_text(first, second) ? 1.0 : 0.0;
 }
 
+/* `+=`: `added` bytes at `bytes` behind the ones of `text`, which the
+   place of `text` gives up. A text that only this place holds grows where
+   it is, into room that doubles when it is full, so a text that grows
+   piece by piece is copied only a few times. The bytes may be the ones of
+   `text` itself. */
+math_rt_text *math_rt_text_append_bytes(math_rt_text *text, const char *bytes, int64_t added) {
+    if (added == 0) {
+        return text;
+    }
+    int64_t length = text->length + added;
+    int64_t before = text->length;
+    if (text->refs == 1 && length <= text->room) {
+        memcpy(text->bytes + before, bytes, (size_t)added);
+    } else if (text->refs == 1) {
+        int64_t room = text->room < 16 ? 32 : text->room * 2;
+        if (room < length) {
+            room = length;
+        }
+        int same = bytes == text->bytes;
+        math_rt_text *grown = realloc(text, sizeof(math_rt_text) + (size_t)room + 1);
+        if (grown == NULL) {
+            math_rt_stop("out of memory");
+        }
+        grown->room = room;
+        memcpy(grown->bytes + before, same ? grown->bytes : bytes, (size_t)added);
+        text = grown;
+    } else {
+        math_rt_text *made = math_rt_text_make(length);
+        memcpy(made->bytes, text->bytes, (size_t)before);
+        memcpy(made->bytes + before, bytes, (size_t)added);
+        text->refs--;
+        return made;
+    }
+    text->length = length;
+    text->bytes[length] = 0;
+    return text;
+}
+
+math_rt_text *math_rt_text_append(math_rt_text *text, const math_rt_text *piece) {
+    return math_rt_text_append_bytes(text, piece->bytes, piece->length);
+}
+
+/* 1 when the text holds exactly the `length` bytes at `bytes`. */
+double math_rt_text_is(const math_rt_text *text, const char *bytes, int64_t length) {
+    int same = text->length == length && memcmp(text->bytes, bytes, (size_t)length) == 0;
+    return same ? 1.0 : 0.0;
+}
+
 math_rt_text *math_rt_text_join(const math_rt_text *first, const math_rt_text *second) {
     math_rt_text *text = math_rt_text_make(first->length + second->length);
     memcpy(text->bytes, first->bytes, (size_t)first->length);
@@ -1674,6 +1726,88 @@ double math_rt_text_ends_with(const math_rt_text *text, const math_rt_text *part
     int64_t from = text->length - part->length;
     int ends = from >= 0 && memcmp(text->bytes + from, part->bytes, (size_t)part->length) == 0;
     return ends ? 1.0 : 0.0;
+}
+
+/* Bytes. A place comes as a real number from the program, so each
+   function checks that it is whole and in range. */
+
+double math_rt_text_size(const math_rt_text *text) {
+    return (double)text->length;
+}
+
+static int math_rt_whole(double number) {
+    return (double)(int64_t)number == number;
+}
+
+double math_rt_text_byte(const math_rt_text *text, double at) {
+    if (!(at >= 0 && at < (double)text->length) || !math_rt_whole(at)) {
+        char message[128];
+        snprintf(message, sizeof message, "the byte %g is out of range of a text of %lld bytes",
+                 at, (long long)text->length);
+        math_rt_stop(message);
+    }
+    return (double)(unsigned char)text->bytes[(int64_t)at];
+}
+
+/* A byte in the middle of a letter, which is no first byte of one. */
+static int math_rt_inside_letter(const math_rt_text *text, int64_t at) {
+    return at < text->length && ((unsigned char)text->bytes[at] & 0xC0) == 0x80;
+}
+
+/* The bytes from `from` to `to`, both in. With `to` below `from` there are
+   none. A part that cuts a letter stops the program, so every text stays
+   UTF-8. */
+math_rt_text *math_rt_text_part(const math_rt_text *text, double from, double to) {
+    if (to < from) {
+        return math_rt_text_make(0);
+    }
+    char message[160];
+    if (!(from >= 0 && to < (double)text->length) || !math_rt_whole(from) || !math_rt_whole(to)) {
+        snprintf(message, sizeof message,
+                 "the part %g to %g is out of range of a text of %lld bytes", from, to,
+                 (long long)text->length);
+        math_rt_stop(message);
+    }
+    int64_t start = (int64_t)from;
+    int64_t end = (int64_t)to + 1;
+    if (math_rt_inside_letter(text, start) || math_rt_inside_letter(text, end)) {
+        snprintf(message, sizeof message, "the part %g to %g of a text cuts a letter", from, to);
+        math_rt_stop(message);
+    }
+    return math_rt_text_new(text->bytes + start, end - start);
+}
+
+/* The text of the letter with the number `code`, in UTF-8. */
+math_rt_text *math_rt_text_letter(double code) {
+    if (!(code >= 0 && code <= 0x10FFFF) || !math_rt_whole(code) ||
+        (code >= 0xD800 && code <= 0xDFFF)) {
+        char message[96];
+        snprintf(message, sizeof message, "%g is the number of no letter", code);
+        math_rt_stop(message);
+    }
+    uint32_t number = (uint32_t)code;
+    char bytes[4];
+    int64_t length;
+    if (number < 0x80) {
+        bytes[0] = (char)number;
+        length = 1;
+    } else if (number < 0x800) {
+        bytes[0] = (char)(0xC0 | (number >> 6));
+        bytes[1] = (char)(0x80 | (number & 0x3F));
+        length = 2;
+    } else if (number < 0x10000) {
+        bytes[0] = (char)(0xE0 | (number >> 12));
+        bytes[1] = (char)(0x80 | ((number >> 6) & 0x3F));
+        bytes[2] = (char)(0x80 | (number & 0x3F));
+        length = 3;
+    } else {
+        bytes[0] = (char)(0xF0 | (number >> 18));
+        bytes[1] = (char)(0x80 | ((number >> 12) & 0x3F));
+        bytes[2] = (char)(0x80 | ((number >> 6) & 0x3F));
+        bytes[3] = (char)(0x80 | (number & 0x3F));
+        length = 4;
+    }
+    return math_rt_text_new(bytes, length);
 }
 
 /* Files. A call that can fail writes a `Result` at `out`: 0 for `Ok`

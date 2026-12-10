@@ -180,7 +180,7 @@ fn a_wrong_question_mark_is_refused() {
     );
     assert_eq!(
         error("main {\n    x: Z? = Some(5)\n    print(x?)\n}\n"),
-        "main.math:3:12: a `?` in `main` stands behind a `Result`, whose `Err` says why the program ends"
+        "main.math:3:12: a `?` in `main` stands behind a `Result`, whose `Err` says why the program ends, use `!` to stop the program on a `None`"
     );
 }
 

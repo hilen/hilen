@@ -3,6 +3,7 @@
 use super::{
     Signature, Tables,
     functions::free_name,
+    known::nothing,
     names::Seen,
     numbers::{Reading, changed, to},
     template::{Pattern, Want, no_any},
@@ -10,9 +11,10 @@ use super::{
 use crate::{
     ast::{self, BinaryOp, Block, Body, ExprKind as Source, Statement, TypeName},
     error::{Error, Pos, Unit},
+    meta::Known,
     names::{is_small_case, small_case},
     number::{common, fits},
-    typed::{self, Expr, Function, Place, Statement as Step, Type},
+    typed::{self, Builtin, Expr, ExprKind, Function, Place, Statement as Step, TextOp, Type},
 };
 
 /// How a local came to be, which says if it may change.
@@ -27,6 +29,9 @@ pub(super) enum Kind {
     Counter,
     /// The element of a `for .. in`, which only the loop sets.
     Element,
+    /// A name for a value the checker knows, like the field of a loop
+    /// over `info.fields`. The program holds nothing for it.
+    Known,
 }
 
 pub(super) struct Local<'a> {
@@ -36,6 +41,17 @@ pub(super) struct Local<'a> {
     /// Where the name stands in the line that gave it its first value,
     /// for a name whose type that value alone told.
     pub(super) declared: Option<Pos>,
+    /// The value of a name the checker knows.
+    pub(super) known: Option<Known>,
+}
+
+/// The type the place of a call has.
+#[derive(Clone, Copy)]
+pub(super) struct Expected {
+    pub(super) ty: Type,
+    /// The place takes what the `Some` or the `Ok` of the call holds, the
+    /// place of a value with a `?` behind it.
+    pub(super) wrapped: bool,
 }
 
 pub(super) struct Scope<'a> {
@@ -66,6 +82,14 @@ pub(super) struct Scope<'a> {
     /// type of a parameter, a field or a name with its type written. A case
     /// with no enum in front of it, like `V4`, is a case of it.
     pub(super) hint: Option<Type>,
+    /// The type a `?` wants of the value in front of it: what the `Some`
+    /// or the `Ok` of that value holds.
+    pub(super) wrapped: Option<Type>,
+    /// What the place of the call that is read wants, which a template that
+    /// has `T` only in what it gives takes its `T` from.
+    pub(super) expected: Option<Expected>,
+    /// The `T` the call that is read writes in `< >`.
+    pub(super) explicit: Option<Type>,
     /// How many loops stand around the code, which `break` and `continue`
     /// need 1 of.
     pub(super) loops: usize,
@@ -90,6 +114,15 @@ pub(super) struct Scope<'a> {
     pub(super) tries: Vec<(Pos, bool)>,
 }
 
+/// A statement that runs a value. A value the checker knows did its work
+/// while the program was built.
+fn ran(value: Expr) -> Step {
+    match value.kind {
+        ExprKind::Known(_) => nothing(),
+        _ => Step::Run(value),
+    }
+}
+
 /// The name of a function in the object file.
 pub(super) fn symbol(tables: &Tables, signature: &Signature, source: &ast::Function) -> String {
     let name = &source.name;
@@ -109,6 +142,9 @@ pub(super) fn symbol(tables: &Tables, signature: &Signature, source: &ast::Funct
     // Each copy of a template is a function of its own, so the type of
     // its `T` is a part of its symbol.
     let of = match signature.copy {
+        Some(copy) if copy.knowns != 0 => {
+            format!("..{}.k{}", tables.symbol_name(copy.of), copy.knowns)
+        }
         Some(copy) => format!("..{}", tables.symbol_name(copy.of)),
         None => String::new(),
     };
@@ -168,6 +204,9 @@ impl<'a> Scope<'a> {
             valued,
             expanding: valued.into_iter().collect(),
             hint: None,
+            wrapped: None,
+            expected: None,
+            explicit: None,
             loops: 0,
         }
     }
@@ -188,10 +227,30 @@ impl<'a> Scope<'a> {
             };
             self.declare("self", owner, kind);
         }
+        // A copy for values of reflection holds them as names the checker
+        // knows, which no call passes.
+        let knowns = match signature.copy {
+            Some(copy) if copy.knowns != 0 => self.tables.known_values(copy.knowns),
+            _ => Vec::new(),
+        };
+        let mut values = knowns.into_iter();
+        let mut known_params = Vec::new();
         for (param, ty) in source.params.iter().zip(&signature.params) {
+            if signature.copy.is_some_and(|copy| copy.knowns != 0)
+                && self.tables.meta_in(*ty).is_some()
+            {
+                known_params.push((param.name.as_str(), *ty, values.next()));
+                continue;
+            }
             self.declare(&param.name, *ty, Kind::Parameter);
         }
         let params = self.locals.len();
+        for (name, ty, value) in known_params {
+            match value {
+                Some(value) => self.declare_known(name, value, ty),
+                None => self.declare(name, ty, Kind::Parameter),
+            };
+        }
         let (body, gives) = match source.body.code() {
             Some(block) => {
                 let mut body = self.block(block, signature.written)?;
@@ -232,8 +291,16 @@ impl<'a> Scope<'a> {
             ty,
             kind,
             declared: None,
+            known: None,
         });
         self.visible.push(index);
+        index
+    }
+
+    /// A new name for a value the checker knows, of the type `ty`.
+    pub(super) fn declare_known(&mut self, name: &'a str, value: Known, ty: Type) -> usize {
+        let index = self.declare(name, ty, Kind::Known);
+        self.locals[index].known = Some(value);
         index
     }
 
@@ -302,7 +369,7 @@ impl<'a> Scope<'a> {
                         format!("`{name}` is already defined in this function"),
                     ));
                 }
-                Ok(self.first_value(name, wanted, found, None))
+                self.first_value(name, wanted, found, None, value.pos)
             }
             Statement::Assign { target, pos, value } => {
                 if let Source::Variable(name) = &target.kind
@@ -317,8 +384,10 @@ impl<'a> Scope<'a> {
                     if let Some(wanted) = wished {
                         found = self.coerce(found, wanted).0;
                     }
-                    return Ok(self.first_value(name, found.ty, found, Some(target.pos)));
+                    let ty = found.ty;
+                    return self.first_value(name, ty, found, Some(target.pos), value.pos);
                 }
+                self.changes_known(target)?;
                 let (place, ty) = self.target(target, *pos)?;
                 let value = self.typed(value, ty)?;
                 Ok(Step::Set { place, value })
@@ -329,7 +398,19 @@ impl<'a> Scope<'a> {
                 if let Source::Variable(name) = &target.kind {
                     self.is_new(name, target.pos)?;
                 }
+                self.changes_known(target)?;
                 let (place, ty) = self.target(target, *pos)?;
+                if self.now(ty) == Type::Text {
+                    let piece = self.typed(value, Type::Text)?;
+                    return Ok(ran(Expr {
+                        kind: ExprKind::Builtin {
+                            op: Builtin::Text(TextOp::Append),
+                            args: vec![piece],
+                            changed: Some(place),
+                        },
+                        ty: Type::Unit,
+                    }));
+                }
                 let sum = self.binary(BinaryOp::Add, target, value, *pos)?;
                 if !self.meet(sum.ty, ty) {
                     return Err(Error::at(
@@ -343,7 +424,7 @@ impl<'a> Scope<'a> {
                 }
                 Ok(Step::Set { place, value: sum })
             }
-            Statement::Expr(expr) => Ok(Step::Run(self.expr(expr)?)),
+            Statement::Expr(expr) => Ok(ran(self.expr(expr)?)),
             Statement::Drop { value, pos } => {
                 let value = self.expr(value)?;
                 if value.ty == Type::Unit {
@@ -352,7 +433,7 @@ impl<'a> Scope<'a> {
                         "this gives no value, so no `;` stands behind it",
                     ));
                 }
-                Ok(Step::Run(value))
+                Ok(ran(value))
             }
             Statement::While { condition, body } => {
                 let condition = self.typed(condition, Type::Bool)?;
@@ -378,7 +459,11 @@ impl<'a> Scope<'a> {
                         ));
                     }
                 }
-                if !self.paired(start.ty, end.ty) {
+                // An end that is not known yet, like in the try of a
+                // template, is no mistake.
+                let settled =
+                    self.now(start.ty) != Type::Unknown && self.now(end.ty) != Type::Unknown;
+                if settled && !self.paired(start.ty, end.ty) {
                     return Err(Error::at(
                         to.pos,
                         format!(
@@ -419,6 +504,9 @@ impl<'a> Scope<'a> {
             } => {
                 let list_pos = list.pos;
                 let list = self.value(list)?;
+                if let ExprKind::Known(Known::List(items)) = &list.kind {
+                    return self.unrolled(name, *pos, items.clone(), list.ty, body);
+                }
                 let element = match list.ty {
                     Type::Array(at) => self.tables.element(at),
                     Type::Unknown => Type::Unknown,
@@ -457,7 +545,7 @@ impl<'a> Scope<'a> {
     }
 
     /// The body of a loop. A loop gives no value, so its body gives none.
-    fn looped(&mut self, body: &'a Block) -> Result<typed::Block, Error> {
+    pub(super) fn looped(&mut self, body: &'a Block) -> Result<typed::Block, Error> {
         self.loops += 1;
         let block = self.block(body, None)?;
         self.loops -= 1;
@@ -552,14 +640,31 @@ impl<'a> Scope<'a> {
     }
 
     /// A new local of type `ty` with its first value. `declared` is the
-    /// place of its name when that value alone told its type.
+    /// place of its name when that value alone told its type. A value the
+    /// checker knows gives a name the program holds nothing for.
     fn first_value(
         &mut self,
         name: &'a str,
         ty: Type,
         value: typed::Expr,
         declared: Option<Pos>,
-    ) -> Step {
+        pos: Pos,
+    ) -> Result<Step, Error> {
+        if let ExprKind::Known(known) = value.kind {
+            self.declare_known(name, known, ty);
+            return Ok(nothing());
+        }
+        if let Some(meta) = self.tables.meta_in(ty)
+            && self.tables.settled(ty)
+        {
+            return Err(Error::at(
+                pos,
+                format!(
+                    "a `{}` exists only while the program is built, so `{name}` needs a value known then",
+                    meta.name()
+                ),
+            ));
+        }
         let local = self.declare(name, ty, Kind::Variable);
         self.locals[local].declared = declared;
         let place = Place {
@@ -568,7 +673,7 @@ impl<'a> Scope<'a> {
             hops: Vec::new(),
             ty,
         };
-        Step::Set { place, value }
+        Ok(Step::Set { place, value })
     }
 
     /// What the body gives: the value it ends with. With a `->` in the
@@ -661,6 +766,7 @@ impl<'a> Scope<'a> {
             Pattern::Unit => Some(Type::Unit),
             Pattern::Struct(index) => Some(Type::Struct(*index)),
             Pattern::Handle(index) => Some(Type::Handle(*index)),
+            Pattern::Meta(meta) => Some(Type::Meta(*meta)),
             Pattern::Any => of,
             Pattern::Of(template, inner) => {
                 let of = self.filled(inner, of, pos)?;

@@ -142,3 +142,27 @@ main {
     assert_eq!(describe("half"), "half: F32");
     assert_eq!(marked(&index, source, Role::Number).len(), 7);
 }
+
+#[test]
+fn a_value_behind_an_exclamation_has_the_type_its_some_or_its_ok_holds() {
+    let source = "half R -> Result<R> = Ok(a / 2)
+
+main {
+    whole = half(4)!
+    home = env(\"HOME\")!
+    letters = env(\"HOME\")!.count
+}
+";
+    let index = full(source);
+    let known = Known::new(&index, books());
+    let describe = |name: &str| {
+        let local = Symbol::Local {
+            function: 1,
+            name: name.to_string(),
+        };
+        known.describe(&local, source).unwrap()
+    };
+    assert_eq!(describe("whole"), "whole: R");
+    assert_eq!(describe("home"), "home: Text");
+    assert_eq!(describe("letters"), "letters: Z");
+}

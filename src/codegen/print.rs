@@ -139,7 +139,7 @@ impl Generator<'_> {
     ) -> Result<(), Error> {
         let program = self.program;
         match ty {
-            Type::Unit | Type::Unknown | Type::Open(_) => {}
+            Type::Unit | Type::Unknown | Type::Open(_) | Type::Meta(_) => {}
             Type::Real | Type::Float32 | Type::Whole(_) => {
                 self.text(text, frame)?;
                 text.clear();

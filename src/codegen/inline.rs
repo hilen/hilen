@@ -119,6 +119,11 @@ fn block_calls(block: &Block, called: &mut Vec<usize>) {
                 calls(to, called);
                 block_calls(body, called);
             }
+            Statement::Unrolled(bodies) => {
+                for body in bodies {
+                    block_calls(body, called);
+                }
+            }
             Statement::Return(Some(value)) => calls(value, called),
             Statement::Break
             | Statement::Continue
@@ -137,6 +142,7 @@ fn calls(expr: &Expr, called: &mut Vec<usize>) {
         ExprKind::Number(_)
         | ExprKind::Whole(_)
         | ExprKind::Local(_)
+        | ExprKind::Known(_)
         | ExprKind::PrintText(..)
         | ExprKind::Text(_) => {}
         ExprKind::Format(pieces) => {
@@ -154,6 +160,7 @@ fn calls(expr: &Expr, called: &mut Vec<usize>) {
         | ExprKind::Expect {
             condition: inner, ..
         }
+        | ExprKind::Unwrap { value: inner, .. }
         | ExprKind::Not(inner) => {
             calls(inner, called);
         }

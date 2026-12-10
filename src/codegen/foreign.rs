@@ -246,8 +246,8 @@ impl Generator<'_> {
                 };
                 let mut pointer = Self::bits(held, frame);
                 if text {
-                    // The bytes stand behind 2 counts of 8 bytes.
-                    pointer = frame.builder.ins().iadd_imm_s(pointer, 16);
+                    // The bytes stand behind 3 counts of 8 bytes.
+                    pointer = frame.builder.ins().iadd_imm_s(pointer, 24);
                 }
                 if optional {
                     // `Some` is the case 0.

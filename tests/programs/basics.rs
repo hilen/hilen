@@ -23,7 +23,7 @@ const FORMULA_PRINTS: &str = "14\n5.344535435783466e+69\n";
 /// What each example prints, by its path in the folder `examples`. Each
 /// file is a program that shows 1 feature, and `libraries` is a project
 /// that uses the library `geo`.
-const EXAMPLES: [(&str, &str); 43] = [
+const EXAMPLES: [(&str, &str); 58] = [
     (
         "basics/constants.math",
         "3.141592653589793\n6.283185307179586\n0.25\n",
@@ -68,6 +68,18 @@ const EXAMPLES: [(&str, &str); 43] = [
         "Some(8)\nNone\n-1\n0\n1\nnobody is here\nlabas Vilnius\n",
     ),
     (
+        "json/pretty.math",
+        "{\n  \"from\": {\n    \"x\": 1,\n    \"y\": 2\n  },\n  \"to\": {\n    \"x\": 3,\n    \"y\": 4\n  }\n}\n",
+    ),
+    (
+        "json/read.math",
+        "Point { x: 1 y: 2 nick: None }\n[Point { x: 3 y: 4 nick: Some(\"far\") }]\nErr(\"y at 1:15: expected a number, found \\\"t\\\"\")\n",
+    ),
+    (
+        "json/write.math",
+        "{\"name\":\"web \\\"one\\\"\",\"ip\":\"V4\",\"ports\":[80,443],\"owner\":{\"firstName\":\"Ona\",\"age\":30}}\n[1.5,2]\n{\"a\":true}\n",
+    ),
+    (
         "libraries/main.math",
         "Point { x: 1 y: 2 }\n2.23606797749979\nPoint { x: 0 y: 0 }\nPoint { x: 1 y: 2 }\nRect(3 -4)\n-12\n-4\n",
     ),
@@ -93,6 +105,27 @@ const EXAMPLES: [(&str, &str); 43] = [
     ),
     ("numbers/written.math", "3\n3.5\n0.5\n10\n6\n[1 2.5]\n"),
     (
+        "reflection/builder.math",
+        "None\nSome(Point { x: 3 y: 4 nick: None })\n",
+    ),
+    (
+        "reflection/enums.math",
+        "Step 1 2\nStop\n[\"Step\" \"Turn\" \"Stop\"]\nSome(Turn(90))\n",
+    ),
+    (
+        "reflection/fields.math",
+        "x = 1, y = 2, name = corner\n[\"x\" \"y\" \"name\"]\n2\n1\n",
+    ),
+    ("reflection/functions.math", "x = 1\ny = 2\n"),
+    (
+        "reflection/methods.math",
+        "length takes 0\nscale takes 1\nPoint { x: 6 y: 8 }\n",
+    ),
+    (
+        "reflection/types.math",
+        "a Bool\na number of 8 bits\nan array of Z\nan optional Text\nthe struct Point\nR\nfalse\n",
+    ),
+    (
         "sqlite/database.math",
         "3\n[[Some(\"apple\") Some(\"3\")] [Some(\"pear\") Some(\"5\")] [Some(\"plum\") None]]\nErr(\"no such column: nope\")\nErr(\"the SQL has more `?` than the 1 values\")\nErr(\"NOT NULL constraint failed: fruit.name, in `insert into fruit (count) values ('7')`\")\n",
     ),
@@ -106,13 +139,20 @@ const EXAMPLES: [(&str, &str); 43] = [
         "text/braces.math",
         "Vilnius has 7 letters\n[1 2] and Point { x: 1 y: 2 } and true\na { is a brace\n7\n",
     ),
+    ("text/bytes.math", "2\n3\n97\nė\né😀\n"),
+    ("text/exclamation.math", "4\n5\nlabas\n7\n"),
     (
         "text/files.math",
         "made files_example\n[\"one\" \"two\"]\nOk([\"kept.txt\" \"notes.txt\"])\ntrue\nErr(\"cannot read files_example/missing.txt: no such file or directory\")\nOk\nfalse\n",
     ),
+    ("text/letters.math", "key\n97\n10\n"),
     (
         "text/question.math",
         "Ok(2)\nErr(\"-8 is below 0\")\nSome(\"labas!\")\nNone\n[\"one\"]\n",
+    ),
+    (
+        "text/raw.math",
+        "C:\\Users\\ona\n{\n  \"name\": \"Ona\",\n  \"tags\": [\"a\", \"b\"]\n}\n",
     ),
     (
         "text/results.math",
@@ -139,6 +179,14 @@ const EXAMPLES: [(&str, &str); 43] = [
     (
         "types/structs.math",
         "Point { x: 3 y: 4 }\n3\nPoint { x: 3 y: 0 }\n1\nLine { from: Point { x: 3 y: 0 } to: Point { x: 1 y: 1 } }\n",
+    ),
+    (
+        "types/template_methods.math",
+        "Some(1)\nSome(\"2\")\nSome(3)\nNone\n",
+    ),
+    (
+        "types/template_results.math",
+        "Some(Point { x: 0 y: 0 })\nSome(0)\nSome(\"\")\n",
     ),
     (
         "types/templates.math",

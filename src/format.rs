@@ -34,6 +34,9 @@ struct Line {
     tokens: Range<usize>,
     /// The bytes of the `//` comment the line ends with.
     comment: Option<Range<usize>>,
+    /// A raw text of a line above goes over this line, so its code and
+    /// its comment belong to the line the raw text starts on.
+    inside: bool,
 }
 
 pub fn format(source: &str) -> Result<String, Refused> {
@@ -67,11 +70,19 @@ fn lines(source: &str, tokens: &[Token], comments: &[Range<usize>]) -> Vec<Line>
         .chain(source.match_indices('\n').map(|(at, _)| at + 1))
         .collect();
     let mut lines = vec![Line::default(); starts.len()];
+    // The line each line of the source belongs to.
+    let mut home: Vec<usize> = (0..starts.len()).collect();
+    for token in tokens {
+        for line in token.pos.line..token.last_line {
+            home[line] = home[token.pos.line - 1];
+            lines[line].inside = true;
+        }
+    }
     for (at, token) in tokens.iter().enumerate() {
         if token.kind == TokenKind::End {
             continue;
         }
-        let line = &mut lines[token.pos.line - 1];
+        let line = &mut lines[home[token.pos.line - 1]];
         if line.tokens.is_empty() {
             line.tokens.start = at;
         }
@@ -79,7 +90,7 @@ fn lines(source: &str, tokens: &[Token], comments: &[Range<usize>]) -> Vec<Line>
     }
     for comment in comments {
         let line = starts.partition_point(|start| *start <= comment.start) - 1;
-        lines[line].comment = Some(comment.clone());
+        lines[home[line]].comment = Some(comment.clone());
     }
     lines
 }
@@ -129,6 +140,25 @@ fn continues(kind: &TokenKind) -> bool {
     )
 }
 
+/// A raw text over lines, with the indent of the line it starts on in
+/// place of the spaces in front of its last line. That indent is cut from
+/// its lines, so the text stays the same.
+fn raw(source: &str, indent: &str, text: &mut String) {
+    let lines: Vec<&str> = source.split('\n').collect();
+    let last = lines[lines.len() - 1];
+    let cut = last.len() - last.trim_start_matches([' ', '\t']).len();
+    text.push_str(lines[0]);
+    for (at, line) in lines.iter().enumerate().skip(1) {
+        text.push('\n');
+        let blank = line.trim_start_matches([' ', '\t']).is_empty();
+        if blank && at + 1 < lines.len() {
+            continue;
+        }
+        text.push_str(indent);
+        text.push_str(line.get(cut..).unwrap_or_default());
+    }
+}
+
 /// At most 1 empty line stands between 2 lines, and none at the start of
 /// the file.
 fn empty_line(wanted: bool, text: &mut String) {
@@ -155,6 +185,9 @@ impl Layout<'_> {
         // The line before ends in the middle of a value.
         let mut goes_on = false;
         for line in lines {
+            if line.inside {
+                continue;
+            }
             let code = &self.tokens[line.tokens.clone()];
             let Some(last) = code.last() else {
                 if line.comment.is_none() {
@@ -174,7 +207,7 @@ impl Layout<'_> {
             empty = false;
             let level = depth.saturating_sub(closers) + usize::from(goes_on && closers == 0);
             text.push_str(&INDENT.repeat(level));
-            self.code(line, &mut text);
+            self.code(line, level, &mut text);
             self.comment(line, &mut text);
             text.push('\n');
             let before = depth;
@@ -195,8 +228,9 @@ impl Layout<'_> {
         text
     }
 
-    /// The tokens of a line with the spaces between them.
-    fn code(&self, line: &Line, text: &mut String) {
+    /// The tokens of a line with the spaces between them. `level` is the
+    /// indent of the line.
+    fn code(&self, line: &Line, level: usize, text: &mut String) {
         for at in line.tokens.clone() {
             if at > line.tokens.start && self.gap(at - 1, at) {
                 text.push(' ');
@@ -205,6 +239,12 @@ impl Layout<'_> {
             // A `>=` that ends a type is its `>` and a `=`.
             if token.kind == TokenKind::GreaterEqual && self.bracket(at) {
                 text.push_str("> =");
+            } else if token.last_line > token.pos.line {
+                raw(
+                    &self.source[token.range.clone()],
+                    &INDENT.repeat(level),
+                    text,
+                );
             } else {
                 text.push_str(&self.source[token.range.clone()]);
             }
@@ -237,6 +277,11 @@ impl Layout<'_> {
         if opens_type || self.bracket(right) {
             return false;
         }
+        // The `(` of a call with its `T` written stands right at the `>`,
+        // like `zero<R>()`.
+        if self.bracket(left) && self.tokens[right].kind == TokenKind::LeftParen {
+            return false;
+        }
         // The `[` of an index stands right at its value, like `xs[0]`. Any
         // other `[` starts a value of its own.
         if self.noted(&self.notes.index_brackets, right) {
@@ -262,7 +307,8 @@ impl Layout<'_> {
                 | TokenKind::DotDot
                 | TokenKind::PlusPlus
                 | TokenKind::RightBracket
-                | TokenKind::Question,
+                | TokenKind::Question
+                | TokenKind::Exclamation,
             )
             | (
                 TokenKind::LeftParen | TokenKind::LeftBracket | TokenKind::Dot | TokenKind::DotDot,
@@ -301,6 +347,9 @@ impl Layout<'_> {
     }
 }
 
+/// The first and the last line of a token.
+type Lines = (usize, usize);
+
 /// The formatted text has the tokens and the comments of the source, with
 /// a line break between the same tokens. So it parses to the same program.
 fn reads_the_same(
@@ -320,22 +369,22 @@ fn reads_the_same(
         } else {
             vec![token.kind.clone()]
         };
-        let line = token.pos.line;
-        kinds.into_iter().map(move |kind| (kind, line))
+        let lines = (token.pos.line, token.last_line);
+        kinds.into_iter().map(move |kind| (kind, lines))
     };
-    let before: Vec<(TokenKind, usize)> = tokens
+    let before: Vec<(TokenKind, Lines)> = tokens
         .iter()
         .enumerate()
         .flat_map(|(at, token)| split(at, token))
         .collect();
-    let after_tokens: Vec<(TokenKind, usize)> = after
+    let after_tokens: Vec<(TokenKind, Lines)> = after
         .tokens
         .iter()
-        .map(|token| (token.kind.clone(), token.pos.line))
+        .map(|token| (token.kind.clone(), (token.pos.line, token.last_line)))
         .collect();
     // The parser reads the end of the file as a line break of its own.
-    let new_line = |tokens: &[(TokenKind, usize)], at: usize| {
-        at > 0 && tokens[at].0 != TokenKind::End && tokens[at - 1].1 < tokens[at].1
+    let new_line = |tokens: &[(TokenKind, Lines)], at: usize| {
+        at > 0 && tokens[at].0 != TokenKind::End && tokens[at - 1].1.1 < tokens[at].1.0
     };
     after.error.is_none()
         && before.len() == after_tokens.len()
@@ -453,6 +502,14 @@ mod tests {
         assert_eq!(
             formatted("main{\ngrid=[\n[1 0]\n[0 1]\n]\n}\n"),
             "main {\n    grid = [\n        [1 0]\n        [0 1]\n    ]\n}\n"
+        );
+    }
+
+    #[test]
+    fn a_question_mark_and_an_exclamation_stand_at_their_value() {
+        assert_eq!(
+            formatted("main{x=f(1)!\ny=g(x)? +1\nprint(xs![0].count ==x! ,y)}\n"),
+            "main { x = f(1)!\n    y = g(x)? + 1\n    print(xs![0].count == x!, y) }\n"
         );
     }
 
@@ -641,7 +698,7 @@ Counter {
                 read += 1;
             }
         }
-        // 7 files of the standard library and 45 of the examples.
-        assert_eq!(read, 52);
+        // 8 files of the standard library and 60 of the examples.
+        assert_eq!(read, 68);
     }
 }

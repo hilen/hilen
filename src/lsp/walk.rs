@@ -163,7 +163,8 @@ impl<'a> Items<'a> {
     /// The token at `at` is the first one of its line.
     fn starts_line(&self, at: usize) -> bool {
         let line = |at: usize| self.tokens.get(at).map(|token| token.pos.line);
-        at == 0 || line(at - 1) < line(at)
+        let last = |at: usize| self.tokens.get(at).map(|token| token.last_line);
+        at == 0 || last(at - 1) < line(at)
     }
 
     /// The token at `at` stands alone on its line, or with the `}` of its

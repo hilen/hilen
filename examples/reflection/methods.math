@@ -1,0 +1,25 @@
+Point {
+    x: R
+    y: R
+}
+
+Point {
+    length = sqrt(x^2 + y^2)
+    scale R = Point { x: x * a y: y * a }
+}
+
+main {
+    p = Point { x: 3 y: 4 }
+    Point {
+        Struct(info) {
+            for method in info.methods {
+                print("{method.name} takes {method.params.count}")
+            }
+            info.method("scale") {
+                Some(scale) print(scale.call(p, 2))
+                None print("no scale")
+            }
+        }
+        _ {}
+    }
+}

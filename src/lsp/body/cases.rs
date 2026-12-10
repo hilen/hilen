@@ -25,9 +25,10 @@ impl Body<'_> {
     /// condition of an `if`, with a case or a `_` behind it.
     pub(super) fn matches_here(&self) -> bool {
         let line = |at: usize| self.tokens.get(at).map(|token| token.pos.line);
+        let last = |at: usize| self.tokens.get(at).map(|token| token.last_line);
         !self.condition
             && self.at > 0
-            && line(self.at - 1) == line(self.at)
+            && last(self.at - 1) == line(self.at)
             && self.arms_at(self.at + 1)
     }
 

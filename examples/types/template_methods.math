@@ -1,0 +1,30 @@
+Reader {
+    numbers: [R]
+    at: Z
+}
+
+Reader {
+    next -> T? = T {
+        Number(_) {
+            if at >= numbers.count {
+                return None
+            }
+            at++
+            Some(numbers[at - 1])
+        }
+        Text {
+            value = next<R>()?
+            Some("{value}")
+        }
+        _ None
+    }
+}
+
+main {
+    reader = Reader { numbers: [1 2 3] at: 0 }
+    first: R? = reader.next
+    print(first)
+    print(reader.next<Text>())
+    print(reader.next<R>())
+    print(reader.next<R>())
+}

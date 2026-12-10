@@ -9,6 +9,7 @@ mod enums;
 mod files;
 mod flow;
 mod functions;
+mod json;
 mod language;
 mod leave;
 mod library;
@@ -16,12 +17,14 @@ mod lists;
 mod names;
 mod numbers;
 mod projects;
+mod reflection;
 mod structs;
 mod system;
 mod templates;
 mod testing;
 mod texts;
 mod time;
+mod unwrap;
 mod written;
 
 use std::{
@@ -93,6 +96,7 @@ fn run(source: &str) -> String {
         String::from_utf8_lossy(&output.stderr)
     );
     let program = Command::new(dir.path().join("target").join("main"))
+        .current_dir(dir.path())
         .output()
         .unwrap();
     assert!(program.status.success());
@@ -128,6 +132,7 @@ fn freed(source: &str) -> String {
         String::from_utf8_lossy(&output.stderr)
     );
     let program = Command::new(dir.path().join("target").join("main"))
+        .current_dir(dir.path())
         .env("MATH_LISTS", "1")
         .output()
         .unwrap();
@@ -159,6 +164,7 @@ fn stops(source: &str) -> (String, String) {
         String::from_utf8_lossy(&output.stderr)
     );
     let program = Command::new(dir.path().join("target").join("main"))
+        .current_dir(dir.path())
         .output()
         .unwrap();
     assert_eq!(program.status.code(), Some(1));

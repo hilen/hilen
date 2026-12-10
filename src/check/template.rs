@@ -3,10 +3,11 @@
 //! with that type in the place of `T`. A copy is checked and compiled like
 //! any other code, so a template costs nothing when the program runs.
 
-use super::{Signature, Tables, names::Seen};
+use super::{Signature, Tables, builder::Made, names::Seen};
 use crate::{
     ast::{self, ANY, BOOL, BinaryOp, List, OPTION, REAL, RESULT, TEXT, TypeName, function_type},
     error::{Error, Pos, Unit},
+    meta::{BUILDER, Meta},
     number,
     typed::{Case, Field, Struct, Type},
 };
@@ -40,6 +41,8 @@ pub(super) enum Pattern {
     /// A function that takes values of the first types and gives one of
     /// the second, like `T -> Bool`.
     Function(Vec<Pattern>, Box<Pattern>),
+    /// A type of reflection, like `Field`.
+    Meta(Meta),
 }
 
 impl Pattern {
@@ -55,7 +58,26 @@ impl Pattern {
             | Self::Text
             | Self::Unit
             | Self::Struct(_)
-            | Self::Handle(_) => false,
+            | Self::Handle(_)
+            | Self::Meta(_) => false,
+        }
+    }
+
+    /// The type of reflection somewhere in the type, like the `Field` of
+    /// `[Field]`.
+    pub(super) fn meta(&self) -> Option<Meta> {
+        match self {
+            Self::Meta(meta) => Some(*meta),
+            Self::Of(_, inner) | Self::Array(inner) => inner.meta(),
+            Self::Dict(key, value) => key.meta().or_else(|| value.meta()),
+            Self::Function(takes, gives) => takes.iter().find_map(Self::meta).or(gives.meta()),
+            Self::Number(_)
+            | Self::Bool
+            | Self::Text
+            | Self::Unit
+            | Self::Any
+            | Self::Struct(_)
+            | Self::Handle(_) => None,
         }
     }
 }
@@ -109,6 +131,18 @@ impl Template<'_> {
     pub(super) fn any(&self) -> bool {
         self.owner.as_ref().is_some_and(Pattern::any) || self.params.iter().any(Pattern::any)
     }
+
+    /// The function has a copy for each use: it names `T`, or takes a
+    /// value of reflection.
+    pub(super) fn generic(&self) -> bool {
+        self.any() || self.by_value() || self.written.as_ref().is_some_and(Pattern::any)
+    }
+
+    /// The function takes a value of reflection, so each value it is
+    /// called with gives a copy of its own.
+    pub(super) fn by_value(&self) -> bool {
+        self.params.iter().any(|param| param.meta().is_some())
+    }
 }
 
 /// What makes a function a copy of a template.
@@ -121,6 +155,9 @@ pub(super) struct CopyOf {
     /// in the copy is told there: the template can be right, and the type
     /// of this use does not fit it.
     pub(super) asked: Pos,
+    /// The values of reflection the copy takes, by their place in
+    /// `Tables::known_sets`. 0 is the set with none.
+    pub(super) knowns: usize,
 }
 
 /// A copy of a template that a body needs and that is not made yet.
@@ -133,7 +170,13 @@ pub(super) enum Want {
     Function {
         template: usize,
         of: Type,
+        knowns: usize,
         asked: Pos,
+    },
+    /// The builder of a struct or of a case of an enum.
+    Builder {
+        made: Made,
+        pos: Pos,
     },
 }
 
@@ -221,6 +264,19 @@ impl<'a> Tables<'a> {
         if ty.library.is_none() && ty.name == ANY {
             return plain(Pattern::Any);
         }
+        if ty.library.is_none()
+            && let Some(meta) = Meta::named(&ty.name)
+        {
+            return plain(Pattern::Meta(meta));
+        }
+        if ty.library.is_none() && ty.name == BUILDER {
+            return Err(Error::at(
+                ty.pos,
+                format!(
+                    "a `{BUILDER}` is made by the `builder` of a struct type, its type is never written"
+                ),
+            ));
+        }
         match self.named(ty)? {
             Some(Named::Struct(index)) => plain(Pattern::Struct(index)),
             Some(Named::Handle(index)) => plain(Pattern::Handle(index)),
@@ -287,6 +343,7 @@ impl<'a> Tables<'a> {
             Pattern::Unit => Type::Unit,
             Pattern::Struct(index) => Type::Struct(*index),
             Pattern::Handle(index) => Type::Handle(*index),
+            Pattern::Meta(meta) => Type::Meta(*meta),
             // A pattern with a `T` is made only for a copy, which has one.
             Pattern::Any => of.unwrap_or(Type::Unknown),
             Pattern::Of(template, inner) => {
@@ -423,7 +480,8 @@ impl<'a> Tables<'a> {
             | Type::Handle(_)
             | Type::Unit
             | Type::Unknown
-            | Type::Open(_) => 0,
+            | Type::Open(_)
+            | Type::Meta(_) => 0,
         }
     }
 
@@ -464,7 +522,8 @@ impl<'a> Tables<'a> {
             | Type::Bool
             | Type::Text
             | Type::Handle(_)
-            | Type::Unit => true,
+            | Type::Unit
+            | Type::Meta(_) => true,
         }
     }
 
@@ -488,6 +547,7 @@ impl<'a> Tables<'a> {
             Pattern::Unit => ty == Type::Unit,
             Pattern::Struct(index) => ty == Type::Struct(*index),
             Pattern::Handle(index) => ty == Type::Handle(*index),
+            Pattern::Meta(meta) => ty == Type::Meta(*meta),
             // `T` is a value, so a bare `Result` is no `Result<T>`: its
             // `Ok` holds nothing a `Ok(x)` could name.
             Pattern::Any if ty == Type::Unit => false,
@@ -551,6 +611,7 @@ impl<'a> Tables<'a> {
             Pattern::Any => of.map_or_else(|| ANY.to_string(), |of| self.type_name(of)),
             Pattern::Struct(index) => self.labels[*index].clone(),
             Pattern::Handle(index) => self.handles[*index].name.clone(),
+            Pattern::Meta(meta) => meta.name().to_string(),
             Pattern::Of(template, inner) => {
                 let source = self.struct_templates[*template].source;
                 let name = &source.name;
@@ -631,15 +692,17 @@ impl<'a> Tables<'a> {
         self.sign_templates.iter().copied().filter(fits).collect()
     }
 
-    /// The head of the copy of a template for `of` as its `T`.
+    /// The head of the copy of a template for `of` as its `T`, and the
+    /// values of reflection of the set `knowns`.
     pub(super) fn copy(
         &mut self,
         template: usize,
         of: Type,
+        knowns: usize,
         asked: Pos,
     ) -> Result<Signature<'a>, Error> {
         let found = self.templates[template].clone();
-        self.signature(&found, Some(CopyOf { of, asked }))
+        self.signature(&found, Some(CopyOf { of, asked, knowns }))
     }
 
     /// Makes the copy a body asked for. False when it is there already.
@@ -654,19 +717,27 @@ impl<'a> Tables<'a> {
             Want::Function {
                 template,
                 of,
+                knowns,
                 asked,
             } => {
-                if self.function_copies.contains_key(&(template, of)) {
+                if self.function_copies.contains_key(&(template, of, knowns)) {
                     return Ok(false);
                 }
-                let signature = self.copy(template, of, asked)?;
+                let signature = self.copy(template, of, knowns, asked)?;
                 self.function_copies
-                    .insert((template, of), self.signatures.len());
+                    .insert((template, of, knowns), self.signatures.len());
                 self.signatures.push(signature);
                 self.sources.push(self.templates[template].source);
             }
+            Want::Builder { made, pos } => return self.grant_builder(made, pos),
         }
         Ok(true)
+    }
+
+    /// The copy of the template at `template` for `of` as its `T`, when it
+    /// is made.
+    pub(super) fn copy_made(&self, template: usize, of: Type) -> Option<usize> {
+        self.function_copies.get(&(template, of, 0)).copied()
     }
 
     /// A type as a part of a name in the object file. A symbol holds no
@@ -697,6 +768,7 @@ impl<'a> Tables<'a> {
                 return name;
             }
             Type::Unit => return "Unit".to_string(),
+            Type::Meta(meta) => return meta.name().to_string(),
             Type::Handle(at) => {
                 let handle = &self.handles[at];
                 return match self.world.prefix(handle.unit) {
@@ -712,6 +784,16 @@ impl<'a> Tables<'a> {
             | Type::Unknown
             | Type::Open(_) => return self.type_name(ty),
         };
+        if let Some(made) = self.built.get(&index) {
+            let owner = self.symbol_name(Type::Struct(made.owner));
+            return match made.case {
+                None => format!("{BUILDER}..{owner}"),
+                Some(case) => format!(
+                    "{BUILDER}..{owner}..{}",
+                    self.structs[made.owner].cases[case].name
+                ),
+            };
+        }
         let name = &self.structs[index].name;
         let bare = match self.copied[index] {
             Some((_, of)) => format!("{name}..{}", self.symbol_name(of)),

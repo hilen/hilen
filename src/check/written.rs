@@ -33,6 +33,7 @@ impl Tables<'_> {
             grew |= self.grant(Want::Function {
                 template: method,
                 of,
+                knowns: 0,
                 asked,
             })?;
         }
@@ -44,8 +45,9 @@ impl Tables<'_> {
         for index in 0..self.structs.len() {
             let function = match self.method(index, TEXT) {
                 Some(Callee::Function(function)) => Some(function),
-                Some(Callee::Template(template)) => self.copied[index]
-                    .and_then(|(_, of)| self.function_copies.get(&(template, of)).copied()),
+                Some(Callee::Template(template)) => {
+                    self.copied[index].and_then(|(_, of)| self.copy_made(template, of))
+                }
                 None => None,
             };
             let writes = |at: &usize| {

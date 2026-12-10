@@ -3,7 +3,7 @@
 
 use cranelift::prelude::{Block as Label, FloatCC, InstBuilder, Value, types};
 
-use super::{Frame, Generator, float_code, refused};
+use super::{Frame, Generator, float_code, refused, text::letters_of};
 use crate::{
     ast::{BinaryOp, Comparison, Logic},
     error::Error,
@@ -69,6 +69,18 @@ impl Generator<'_> {
         links: &[(Comparison, Expr)],
         frame: &mut Frame,
     ) -> Result<Value, Error> {
+        // A text and a text in quotes need no text made for the quotes.
+        if let [(op, right)] = links
+            && op.equality()
+            && first.ty == Type::Text
+        {
+            let differ = *op == Comparison::NotEqual;
+            match (letters_of(first), letters_of(right)) {
+                (None, Some(letters)) => return self.text_is(first, letters, differ, frame),
+                (Some(letters), None) => return self.text_is(right, letters, differ, frame),
+                _ => {}
+            }
+        }
         let mut left = (self.value(first, frame)?, first.ty);
         let waiting = frame.waiting.len();
         self.wait(left.1, &left.0, frame);
@@ -206,6 +218,23 @@ impl Generator<'_> {
         frame.builder.ins().jump(test, &[]);
         // Only now every jump back to the test is known.
         frame.builder.seal_block(test);
+        frame.builder.switch_to_block(exit);
+        frame.builder.seal_block(exit);
+        Ok(())
+    }
+
+    /// A loop the checker wrote out, 1 body for each element. `continue`
+    /// goes to the next body and `break` behind the last one.
+    pub(super) fn unrolled(&mut self, bodies: &[Block], frame: &mut Frame) -> Result<(), Error> {
+        let exit = frame.builder.create_block();
+        for body in bodies {
+            let next = frame.builder.create_block();
+            self.looped(body, Loop { next, exit }, frame)?;
+            frame.builder.ins().jump(next, &[]);
+            frame.builder.switch_to_block(next);
+            frame.builder.seal_block(next);
+        }
+        frame.builder.ins().jump(exit, &[]);
         frame.builder.switch_to_block(exit);
         frame.builder.seal_block(exit);
         Ok(())

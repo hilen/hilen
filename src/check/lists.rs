@@ -6,11 +6,13 @@ use super::{
     body::Scope,
     call::wrong_count,
     expr::unknown,
+    known::{constant, known},
     template::{Named, Want},
 };
 use crate::{
     ast::{self, OPTION},
     error::{Error, Pos, Unit},
+    meta::{Known, Meta},
     number::Whole,
     typed::{ArrayOp, Builtin, Expr, ExprKind, Place, Type},
 };
@@ -81,7 +83,23 @@ impl Tables<'_> {
             | Type::Handle(_)
             | Type::Unit
             | Type::Unknown
-            | Type::Open(_) => false,
+            | Type::Open(_)
+            | Type::Meta(_) => false,
+        }
+    }
+
+    /// The type of reflection a value of the type holds somewhere, like
+    /// the `Field` of `[Field]`. The program never holds one.
+    pub(super) fn meta_in(&self, ty: Type) -> Option<Meta> {
+        match ty {
+            Type::Meta(meta) => Some(meta),
+            Type::Array(at) => self.meta_in(self.element(at)),
+            Type::Dict(at) => {
+                let (key, value) = self.entry(at);
+                self.meta_in(key).or_else(|| self.meta_in(value))
+            }
+            Type::Struct(index) => self.copied[index].and_then(|(_, of)| self.meta_in(of)),
+            _ => None,
         }
     }
 
@@ -113,12 +131,13 @@ impl Tables<'_> {
             | Type::Unit
             | Type::Struct(_)
             | Type::Unknown
-            | Type::Open(_) => Ok(()),
+            | Type::Open(_)
+            | Type::Meta(_) => Ok(()),
         }
     }
 
     /// The template of `Option` of the standard library.
-    fn option(&self) -> Option<usize> {
+    pub(super) fn option(&self) -> Option<usize> {
         match self.struct_names.of(Unit::Std, OPTION) {
             Some(Named::Template(template)) => Some(template),
             Some(Named::Struct(_) | Named::Handle(_)) | None => None,
@@ -254,6 +273,35 @@ impl<'a> Scope<'a> {
         let (kind, ty) = match base.ty {
             Type::Array(at) => {
                 let index = self.place_in_array(index)?;
+                if let ExprKind::Known(Known::List(items)) = &base.kind {
+                    let element = tables.element(at);
+                    let at = match constant(&index) {
+                        Some(Known::Whole(at)) => usize::try_from(at).ok(),
+                        _ => None,
+                    };
+                    match at.and_then(|at| items.get(at)) {
+                        Some(item) => return Ok(known(item.clone(), element)),
+                        None if at.is_some() => {
+                            return Err(Error::at(
+                                pos,
+                                format!(
+                                    "this index is not in the {} elements of the array",
+                                    items.len()
+                                ),
+                            ));
+                        }
+                        None if tables.meta_in(element).is_some() => {
+                            return Err(Error::at(
+                                pos,
+                                format!(
+                                    "a `{}` is picked only by an index known while the program is built",
+                                    self.type_name(element)
+                                ),
+                            ));
+                        }
+                        None => {}
+                    }
+                }
                 let kind = ExprKind::Element {
                     base: Box::new(base),
                     index: Box::new(index),
@@ -288,7 +336,8 @@ impl<'a> Scope<'a> {
             | Type::Unit
             | Type::Function(_)
             | Type::Handle(_)
-            | Type::Struct(_) => {
+            | Type::Struct(_)
+            | Type::Meta(_) => {
                 return Err(Error::at(
                     pos,
                     format!(

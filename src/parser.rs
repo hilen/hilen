@@ -233,7 +233,7 @@ impl Parser<'_> {
     fn line_ends(&self) -> bool {
         self.lines
             && self.at > 0
-            && self.tokens[self.at - 1].pos.line < self.tokens[self.at].pos.line
+            && self.tokens[self.at - 1].last_line < self.tokens[self.at].pos.line
     }
 
     /// A type starts `ahead` tokens after the next one: a name with a

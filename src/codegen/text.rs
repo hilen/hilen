@@ -1,7 +1,7 @@
 //! Texts. A text is 1 real that holds the bits of the address of a text of
-//! the C runtime, which counts the values that use it. A text never
-//! changes, so 2 values share one with no copy. And the file functions,
-//! which take texts.
+//! the C runtime, which counts the values that use it. 2 values share a
+//! text with no copy, and only `+=` on a text that 1 value holds changes
+//! it. And the file functions, which take texts.
 
 use cranelift::prelude::{FloatCC, InstBuilder, Value};
 use cranelift_module::FuncId;
@@ -16,7 +16,8 @@ use crate::{
     ast::Comparison,
     builtins::{FileOp, Gives},
     error::Error,
-    typed::{Expr, TextOp, Type, size},
+    meta::Known,
+    typed::{Expr, ExprKind, Place, TextOp, Type, size},
 };
 
 /// The functions of the C runtime for texts and files.
@@ -48,6 +49,13 @@ pub(super) struct TextCalls {
     contains: FuncId,
     starts_with: FuncId,
     ends_with: FuncId,
+    size: FuncId,
+    byte: FuncId,
+    part: FuncId,
+    letter: FuncId,
+    append: FuncId,
+    append_bytes: FuncId,
+    is: FuncId,
     pub(super) mix_real: FuncId,
     pub(super) mix_text: FuncId,
     pub(super) same_real: FuncId,
@@ -89,6 +97,13 @@ impl TextCalls {
             contains: add("math_rt_text_contains", &[A, A], &[R])?,
             starts_with: add("math_rt_text_starts_with", &[A, A], &[R])?,
             ends_with: add("math_rt_text_ends_with", &[A, A], &[R])?,
+            size: add("math_rt_text_size", &[A], &[R])?,
+            byte: add("math_rt_text_byte", &[A, R], &[R])?,
+            part: add("math_rt_text_part", &[A, R, R], &[A])?,
+            letter: add("math_rt_text_letter", &[R], &[A])?,
+            append: add("math_rt_text_append", &[A, A], &[A])?,
+            append_bytes: add("math_rt_text_append_bytes", &[A, A, A], &[A])?,
+            is: add("math_rt_text_is", &[A, A, A], &[R])?,
             mix_real: add("math_rt_mix_real", &[W, R], &[W])?,
             mix_text: add("math_rt_mix_text", &[W, A], &[W])?,
             same_real: add("math_rt_same_real", &[R, R], &[W])?,
@@ -114,6 +129,14 @@ impl TextCalls {
 
 /// The reals of a value a call takes, and whether it is a copy of its own.
 type Operand = (Vec<Value>, bool);
+
+/// The letters of a text in quotes, or of a text the checker knows.
+pub(super) fn letters_of(expr: &Expr) -> Option<&str> {
+    match &expr.kind {
+        ExprKind::Text(letters) | ExprKind::Known(Known::Text(letters)) => Some(letters),
+        _ => None,
+    }
+}
 
 /// The symbol of the runtime function of a file function.
 fn file_symbol(op: FileOp) -> &'static str {
@@ -208,6 +231,9 @@ impl Generator<'_> {
         ty: Type,
         frame: &mut Frame,
     ) -> Result<Vec<Value>, Error> {
+        if matches!(op, TextOp::Byte | TextOp::Part | TextOp::Letter) {
+            return self.text_places(op, args, frame);
+        }
         let (operands, pointers) = self.texts_of(args, frame)?;
         let calls = &self.text;
         let function = match op {
@@ -222,9 +248,13 @@ impl Generator<'_> {
             TextOp::StartsWith => calls.starts_with,
             TextOp::EndsWith => calls.ends_with,
             TextOp::Join => calls.join,
+            TextOp::Size => calls.size,
+            TextOp::Byte | TextOp::Part | TextOp::Letter | TextOp::Append => {
+                return Err(refused());
+            }
         };
         let result = match op {
-            TextOp::Count => {
+            TextOp::Count | TextOp::Size => {
                 let count = self.call(function, &pointers, frame)[0];
                 vec![Self::counted_whole(count, frame)]
             }
@@ -236,8 +266,96 @@ impl Generator<'_> {
                 let made = self.call(function, &pointers, frame)[0];
                 vec![self.real_of(made, frame)]
             }
+            TextOp::Byte | TextOp::Part | TextOp::Letter | TextOp::Append => {
+                return Err(refused());
+            }
         };
         self.done_with_all(args, operands, frame);
+        Ok(result)
+    }
+
+    /// `+=` of a text: the runtime takes the text of the place over and
+    /// gives the text the place holds from then on. A text in quotes adds
+    /// its bytes from the data of the program, with no text made for it.
+    pub(super) fn text_append(
+        &mut self,
+        args: &[Expr],
+        place: &Place,
+        frame: &mut Frame,
+    ) -> Result<Vec<Value>, Error> {
+        let [piece] = args else {
+            return Err(refused());
+        };
+        if let Some(letters) = letters_of(piece) {
+            let length = i64::try_from(letters.len()).map_err(|_| refused())?;
+            let bytes = if letters.is_empty() {
+                frame.builder.ins().iconst(self.address(), 0)
+            } else {
+                self.data_address(letters, frame)?
+            };
+            let length = frame.builder.ins().iconst(self.address(), length);
+            let spot = self.reach(place, false, frame)?;
+            let old = self.read_spot(&spot, frame);
+            let text = self.pointer(old[0], frame);
+            let grown = self.call(self.text.append_bytes, &[text, bytes, length], frame)[0];
+            let real = self.real_of(grown, frame);
+            self.write_spot(&spot, &[real], frame);
+            return Ok(Vec::new());
+        }
+        let (held, owned) = self.operand(piece, frame)?;
+        let waiting = frame.waiting.len();
+        if owned {
+            self.wait(piece.ty, &held, frame);
+        }
+        let added = self.pointer(held[0], frame);
+        let spot = self.reach(place, false, frame)?;
+        let old = self.read_spot(&spot, frame);
+        let text = self.pointer(old[0], frame);
+        let grown = self.call(self.text.append, &[text, added], frame)[0];
+        let real = self.real_of(grown, frame);
+        self.write_spot(&spot, &[real], frame);
+        frame.waiting.truncate(waiting);
+        self.done_with(piece.ty, &held, owned, frame);
+        Ok(Vec::new())
+    }
+
+    /// `byte(at)` and `part(from, to)` of a text, and `letter(code)`. Each
+    /// number goes to the runtime as a real, which checks it.
+    fn text_places(
+        &mut self,
+        op: TextOp,
+        args: &[Expr],
+        frame: &mut Frame,
+    ) -> Result<Vec<Value>, Error> {
+        if op == TextOp::Letter {
+            let [code] = args else {
+                return Err(refused());
+            };
+            let code = self.index(code, frame)?;
+            let made = self.call(self.text.letter, &[code], frame)[0];
+            return Ok(vec![self.real_of(made, frame)]);
+        }
+        let [text, places @ ..] = args else {
+            return Err(refused());
+        };
+        let (held, owned) = self.operand(text, frame)?;
+        let waiting = frame.waiting.len();
+        if owned {
+            self.wait(text.ty, &held, frame);
+        }
+        let mut values = vec![self.pointer(held[0], frame)];
+        for place in places {
+            values.push(self.index(place, frame)?);
+        }
+        let result = if op == TextOp::Byte {
+            let byte = self.call(self.text.byte, &values, frame)[0];
+            vec![Self::counted_whole(byte, frame)]
+        } else {
+            let made = self.call(self.text.part, &values, frame)[0];
+            vec![self.real_of(made, frame)]
+        };
+        frame.waiting.truncate(waiting);
+        self.done_with(text.ty, &held, owned, frame);
         Ok(result)
     }
 
@@ -280,6 +398,36 @@ impl Generator<'_> {
         let order = self.call(self.text.order, &pointers, frame)[0];
         let zero = frame.builder.ins().f64const(0.0);
         frame.builder.ins().fcmp(float_code(op), order, zero)
+    }
+
+    /// `==` or `!=` of a text and a text in quotes, as a flag of the
+    /// machine. The text in quotes is compared from the data of the
+    /// program, with no text made for it.
+    pub(super) fn text_is(
+        &mut self,
+        value: &Expr,
+        letters: &str,
+        differ: bool,
+        frame: &mut Frame,
+    ) -> Result<Value, Error> {
+        let (held, owned) = self.operand(value, frame)?;
+        let text = self.pointer(held[0], frame);
+        let length = i64::try_from(letters.len()).map_err(|_| refused())?;
+        let bytes = if letters.is_empty() {
+            frame.builder.ins().iconst(self.address(), 0)
+        } else {
+            self.data_address(letters, frame)?
+        };
+        let length = frame.builder.ins().iconst(self.address(), length);
+        let same = self.call(self.text.is, &[text, bytes, length], frame)[0];
+        self.done_with(value.ty, &held, owned, frame);
+        let one = frame.builder.ins().f64const(1.0);
+        let code = if differ {
+            FloatCC::NotEqual
+        } else {
+            FloatCC::Equal
+        };
+        Ok(frame.builder.ins().fcmp(code, same, one))
     }
 
     /// Whether 2 texts are the same, or with `differ` whether they are not,

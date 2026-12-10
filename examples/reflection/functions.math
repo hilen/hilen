@@ -1,0 +1,23 @@
+Point {
+    x: R
+    y: R
+    name: Text
+}
+
+is_number Field = a.type == R
+
+labeled(field: Field, value: Point) -> Text = "{field.name} = {field.get(value)}"
+
+main {
+    p = Point { x: 1 y: 2 name: "corner" }
+    Point {
+        Struct(info) {
+            for field in info.fields {
+                if is_number(field) {
+                    print(labeled(field, p))
+                }
+            }
+        }
+        _ {}
+    }
+}

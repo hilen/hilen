@@ -148,7 +148,8 @@ impl Generator<'_> {
             | Type::Handle(_)
             | Type::Unit
             | Type::Unknown
-            | Type::Open(_) => false,
+            | Type::Open(_)
+            | Type::Meta(_) => false,
         }
     }
 
@@ -293,7 +294,8 @@ impl Generator<'_> {
             | Type::Handle(_)
             | Type::Unit
             | Type::Unknown
-            | Type::Open(_) => {}
+            | Type::Open(_)
+            | Type::Meta(_) => {}
         }
     }
 

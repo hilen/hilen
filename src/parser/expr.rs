@@ -204,6 +204,16 @@ impl Parser<'_> {
                 };
                 continue;
             }
+            // A `!` right at a value gives what its `Ok` or its `Some`
+            // holds, or stops the program.
+            if self.peek() == &TokenKind::Exclamation && self.touches() {
+                let pos = self.advance().pos;
+                expr = Expr {
+                    kind: ExprKind::Unwrap(Box::new(expr)),
+                    pos,
+                };
+                continue;
+            }
             if !self.eat(&TokenKind::Dot) {
                 break;
             }
@@ -263,9 +273,19 @@ impl Parser<'_> {
                 continue;
             }
             let base = Box::new(expr);
+            let of = if self.typed_call() {
+                Some(self.call_type()?)
+            } else {
+                None
+            };
             let kind = if self.eat(&TokenKind::LeftParen) {
                 let args = self.args()?;
-                ExprKind::MethodCall { base, name, args }
+                ExprKind::MethodCall {
+                    base,
+                    name,
+                    args,
+                    of,
+                }
             } else {
                 ExprKind::Field { base, name }
             };
@@ -280,6 +300,7 @@ impl Parser<'_> {
             TokenKind::Number(number) => ExprKind::Number(number),
             TokenKind::Whole(number) => ExprKind::Whole(number),
             TokenKind::Imaginary(number) => ExprKind::Imaginary(number),
+            TokenKind::Byte(byte) => ExprKind::Byte(byte),
             TokenKind::Text(text) => ExprKind::Text(text),
             TokenKind::True => ExprKind::Bool(true),
             TokenKind::False => ExprKind::Bool(false),
@@ -298,6 +319,11 @@ impl Parser<'_> {
                 // The values of a struct start with a small name. A `{`
                 // with a case or a `_` behind it holds the arms of a match.
                 let arms = self.arms_at(1);
+                let of = if self.typed_call() {
+                    Some(self.call_type()?)
+                } else {
+                    None
+                };
                 if !self.line_ends() && self.eat(&TokenKind::LeftParen) {
                     let start = self.start();
                     let mut args = self.args()?;
@@ -312,7 +338,7 @@ impl Parser<'_> {
                         }
                         last => {
                             args.extend(last);
-                            ExprKind::Call { name, args }
+                            ExprKind::Call { name, args, of }
                         }
                     }
                 } else if !self.bare
@@ -358,6 +384,46 @@ impl Parser<'_> {
             other => return Err(unexpected("a number, a name or `(`", &other, pos)),
         };
         Ok(Expr { kind, pos })
+    }
+
+    /// A `<` right at the name of a function or a method starts the type
+    /// of its `T`, like `from_json<Point>(text)`, when a `(` stands behind
+    /// its `>`. A
+    /// `<` with a space in front of it compares.
+    fn typed_call(&self) -> bool {
+        if self.peek() != &TokenKind::Less || !self.touches() {
+            return false;
+        }
+        let mut depth = 0_usize;
+        let mut ahead = 0;
+        loop {
+            match self.peek_at(ahead) {
+                TokenKind::Less => depth += 1,
+                TokenKind::Greater => {
+                    depth -= 1;
+                    if depth == 0 {
+                        return self.peek_at(ahead + 1) == &TokenKind::LeftParen;
+                    }
+                }
+                TokenKind::Ident(_)
+                | TokenKind::LeftBracket
+                | TokenKind::RightBracket
+                | TokenKind::Colon
+                | TokenKind::Question => {}
+                _ => return false,
+            }
+            ahead += 1;
+        }
+    }
+
+    /// The type in `< >` of a call, which `typed_call` found.
+    fn call_type(&mut self) -> Result<TypeName, Error> {
+        self.notes.type_brackets.push(self.at);
+        self.advance();
+        let ty = self.type_name("a type")?;
+        self.notes.type_brackets.push(self.at);
+        self.expect(&TokenKind::Greater, "`>`")?;
+        Ok(ty)
     }
 
     /// The pieces of a text with values in braces, behind its start, whose

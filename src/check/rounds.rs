@@ -12,8 +12,26 @@ use super::{
 use crate::{
     ast::{self, ANY, Body},
     error::{Error, Pos, Unit},
-    typed::{Function, Type},
+    meta::Known,
+    typed::{Block, Expr, ExprKind, Function, Statement, Type},
 };
+
+/// The value a block gives when the checker knows it and the block does
+/// nothing else.
+pub(super) fn known_block(block: &Block) -> Option<Known> {
+    let idle = block.steps.iter().all(|step| {
+        matches!(step, Statement::Run(Expr { kind: ExprKind::Block(inner), .. })
+            if inner.steps.is_empty() && inner.tail.is_none())
+    });
+    if !idle {
+        return None;
+    }
+    match &block.tail.as_deref()?.kind {
+        ExprKind::Known(value) => Some(value.clone()),
+        ExprKind::Block(inner) => known_block(inner),
+        _ => None,
+    }
+}
 
 /// What a read of a body leaves when it stops at a mistake: the mistake,
 /// and the copies of templates the body asked for in front of it. The
@@ -94,7 +112,15 @@ pub(super) fn read<'a>(
     let function = Function {
         symbol: name,
         pos: source.pos,
-        locals: scope.locals.iter().map(|local| local.ty).collect(),
+        // A name the checker knows has no place in the program.
+        locals: scope
+            .locals
+            .iter()
+            .map(|local| match local.known {
+                Some(_) => Type::Unit,
+                None => local.ty,
+            })
+            .collect(),
         params,
         result: gives,
         changing: changes.is_some(),
@@ -181,6 +207,11 @@ impl Tables<'_> {
                     signature.changes = read.changes;
                     grew = true;
                 }
+                let known = read.function.body.as_ref().and_then(known_block);
+                if signature.known != known {
+                    signature.known = known;
+                    grew = true;
+                }
                 wants.append(&mut read.wants);
             }
             for want in wants {
@@ -199,7 +230,7 @@ impl Tables<'_> {
     pub(super) fn try_templates(&mut self) -> Result<(), Error> {
         for template in 0..self.templates.len() {
             let source = self.templates[template].source;
-            let signature = self.copy(template, Type::Unknown, source.pos)?;
+            let signature = self.copy(template, Type::Unknown, 0, source.pos)?;
             read(self, &signature, source).map_err(|stopped| stopped.error)?;
         }
         Ok(())
@@ -216,14 +247,14 @@ impl Tables<'_> {
             Some(pos) => format!("in line {} of", pos.line),
             None => "in".to_string(),
         };
+        // A copy for values of reflection alone has no `T`.
+        let with = match copy.of {
+            Type::Unit => String::new(),
+            of => format!(" with `{ANY}` as `{}`", self.type_name(of)),
+        };
         Error::at(
             copy.asked,
-            format!(
-                "{}, {place} `{}` with `{ANY}` as `{}`",
-                error.message(),
-                signature.name,
-                self.type_name(copy.of)
-            ),
+            format!("{}, {place} `{}`{with}", error.message(), signature.name),
         )
     }
 
@@ -252,6 +283,32 @@ impl Tables<'_> {
                 "cannot tell what `{name}` gives, every way through it needs what `{name}` gives. Write its type behind a `->`"
             ),
         ))
+    }
+
+    /// A function that gives a value of reflection runs only while the
+    /// program is built: each call of it is its known value. So the program
+    /// holds no code for it, and its body has to give a known value.
+    pub(super) fn only_built(&self, functions: &mut [Function]) -> Result<(), Error> {
+        for (index, function) in functions.iter_mut().enumerate() {
+            let signature = &self.signatures[index];
+            let Some(meta) = self.meta_in(signature.result) else {
+                continue;
+            };
+            if signature.known.is_none() {
+                return Err(Error::at(
+                    self.sources[index].pos,
+                    format!(
+                        "`{}` gives a `{}`, which exists only while the program is built, so its body has to give a value known then",
+                        signature.name,
+                        meta.name()
+                    ),
+                ));
+            }
+            function.body = None;
+            function.ready = true;
+            function.shared = false;
+        }
+        Ok(())
     }
 
     /// A method that takes no value and gives one is called with no `()`,

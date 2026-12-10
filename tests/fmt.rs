@@ -61,3 +61,34 @@ fn fmt_lays_out_a_test_like_a_function() {
         "test adds {\n    expect(1 + 1 == 2)\n}\n"
     );
 }
+
+#[test]
+fn fmt_keeps_a_type_written_in_a_call_at_its_name() {
+    let source = "main {\n    p: Point? = zero<Point>()\n    print(zero<[R]>( ))\n    print(reader.next<Point>( ))\n    print(1<2)\n}\n";
+    let output = fmt(source);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "main {\n    p: Point? = zero<Point>()\n    print(zero<[R]>())\n    print(reader.next<Point>())\n    print(1 < 2)\n}\n"
+    );
+}
+
+#[test]
+fn fmt_moves_the_lines_of_a_raw_text_with_its_code() {
+    let source =
+        "main {\nif true {\ntext = `{\n  \"x\": 1,\n\n  \"y\": 2\n}`\nprint(`a\n  b`.size)\n}\n}\n";
+    let output = fmt(source);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "main {\n    if true {\n        text = `{\n          \"x\": 1,\n\n          \"y\": 2\n        }`\n        print(`a\n        b`.size)\n    }\n}\n"
+    );
+}

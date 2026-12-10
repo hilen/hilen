@@ -237,7 +237,7 @@ impl<'a> Scope<'a> {
 
     /// The value of the case at `case` of the enum `owner`: its number,
     /// its values, and a 0 for each real of a bigger case.
-    fn tagged(
+    pub(super) fn tagged(
         &self,
         owner: usize,
         case: usize,
@@ -261,6 +261,23 @@ impl<'a> Scope<'a> {
         })
     }
 
+    /// Reads each arm of a match on a value that is not known, with a
+    /// value that is not known for each name an arm gives.
+    fn unknown_arms(&mut self, arms: &'a [ast::Arm], hint: Option<Type>) -> Result<(), Error> {
+        for arm in arms {
+            let outer = self.visible.len();
+            for bind in &arm.binds {
+                if let Some(name) = &bind.name {
+                    self.can_declare(name, bind.pos)?;
+                    self.declare(name, Type::Unknown, Kind::Variable);
+                }
+            }
+            self.block(&arm.body, hint)?;
+            self.visible.truncate(outer);
+        }
+        Ok(())
+    }
+
     /// A match: the value, and an arm for each case of it, or `_` for the
     /// cases that have none. `open` is the place of its `{` and `hint` the
     /// type the place of its value has, when it is known.
@@ -278,12 +295,30 @@ impl<'a> Scope<'a> {
             ));
         }
         let value = self.value(source)?;
+        if let Some(found) = self.known_match(&value, arms, open, hint)? {
+            return Ok(found);
+        }
         let tables = self.tables;
         let owner = match value.ty {
             Type::Struct(owner) if !tables.structs[owner].cases.is_empty() => owner,
             // Its case is not known yet, the pass that knows it reads the
-            // arms.
-            Type::Unknown => return Ok(unknown()),
+            // arms. The try of a template reads each of them here, with
+            // values that are not known.
+            Type::Unknown => {
+                if self.trying() {
+                    self.unknown_arms(arms, hint)?;
+                }
+                return Ok(unknown());
+            }
+            Type::Meta(_) => {
+                return Err(Error::at(
+                    open,
+                    format!(
+                        "{} has no cases, only the value of an enum has arms",
+                        self.a(value.ty)
+                    ),
+                ));
+            }
             Type::Real | Type::Float32 | Type::Whole(_) | Type::Open(_) => {
                 return Err(Error::at(
                     open,
@@ -330,6 +365,7 @@ impl<'a> Scope<'a> {
             ty: value.ty,
             kind: Kind::Variable,
             declared: None,
+            known: None,
         });
         let mut seen = vec![false; cases.len()];
         let mut rest = false;
@@ -521,7 +557,7 @@ fn given<'e>(
 }
 
 /// Refuses an arm that does not name as many values as its case holds.
-fn fits_binds(name: &str, holds: usize, binds: &[Bind], pos: Pos) -> Result<(), Error> {
+pub(super) fn fits_binds(name: &str, holds: usize, binds: &[Bind], pos: Pos) -> Result<(), Error> {
     if binds.len() == holds {
         return Ok(());
     }
@@ -545,7 +581,7 @@ fn fits_binds(name: &str, holds: usize, binds: &[Bind], pos: Pos) -> Result<(), 
 
 /// The number of the case at `case` of its enum, which is the first real
 /// of its value.
-fn number(case: usize, pos: Pos) -> Result<f64, Error> {
+pub(super) fn number(case: usize, pos: Pos) -> Result<f64, Error> {
     u32::try_from(case)
         .map(f64::from)
         .map_err(|_| Error::at(pos, "an enum has more cases than a value can tell apart"))

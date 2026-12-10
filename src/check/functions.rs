@@ -22,7 +22,7 @@ use crate::{
 };
 
 /// The names a function written in place takes its values by.
-const VALUES: [&str; 2] = [PARAM, SECOND];
+pub(super) const VALUES: [&str; 2] = [PARAM, SECOND];
 
 /// Refuses `a` and `b` as a name that code declares.
 pub(super) fn free_name(name: &str, pos: Pos) -> Result<(), Error> {

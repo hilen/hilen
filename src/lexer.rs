@@ -36,6 +36,8 @@ pub enum TokenKind {
     Whole(u128),
     /// A number with `i` right behind it, like `4i`.
     Imaginary(f64),
+    /// A letter of 1 byte in `'`, like `'{'`, as its byte.
+    Byte(u8),
     /// A text in quotes, like `"V4"`, with its escapes read.
     Text(String),
     /// The start of a text with values in braces, from its `"` to its
@@ -54,6 +56,9 @@ pub enum TokenKind {
     RightBracket,
     /// `?` behind a type, which makes `R?` the `Option<R>`.
     Question,
+    /// `!` right behind a value, which gives what its `Some` or its `Ok`
+    /// holds and stops the program on any other case.
+    Exclamation,
     Comma,
     Colon,
     Semicolon,
@@ -89,6 +94,9 @@ impl Display for TokenKind {
             Self::Number(number) => return write!(f, "`{number}`"),
             Self::Whole(number) => return write!(f, "`{number}`"),
             Self::Imaginary(number) => return write!(f, "`{number}i`"),
+            Self::Byte(byte) => {
+                return write!(f, "`'{}'`", char::from(*byte).escape_default());
+            }
             Self::Text(_) | Self::TextStart(_) | Self::TextMiddle(_) | Self::TextEnd(_) => {
                 return f.write_str("a text");
             }
@@ -118,6 +126,7 @@ impl Display for TokenKind {
             Self::LeftBracket => "[",
             Self::RightBracket => "]",
             Self::Question => "?",
+            Self::Exclamation => "!",
             Self::Comma => ",",
             Self::Colon => ":",
             Self::Semicolon => ";",
@@ -150,6 +159,8 @@ pub struct Token {
     pub pos: Pos,
     /// The bytes of the token in the source.
     pub range: Range<usize>,
+    /// The line the token ends on. Only a raw text goes over lines.
+    pub last_line: usize,
 }
 
 /// What a source holds, also one with a mistake in it. The scan goes on
@@ -206,6 +217,7 @@ pub fn scan(source: &str, origin: Origin) -> Scan {
                 kind: TokenKind::End,
                 pos,
                 range: start..start,
+                last_line: pos.line,
             });
             return Scan {
                 tokens,
@@ -217,6 +229,10 @@ pub fn scan(source: &str, origin: Origin) -> Scan {
             lexer.number(pos)
         } else if first == '"' {
             lexer.text(pos)
+        } else if first == '\'' {
+            lexer.byte(pos)
+        } else if first == '`' {
+            lexer.raw(pos)
         } else if first.is_ascii_alphabetic() || first == '_' {
             Ok(lexer.word())
         } else if let Some((text, 0)) = open.last()
@@ -249,6 +265,7 @@ pub fn scan(source: &str, origin: Origin) -> Scan {
                     kind,
                     pos,
                     range: start..lexer.offset,
+                    last_line: lexer.pos.line,
                 });
             }
             Err(found) => {
@@ -429,6 +446,99 @@ impl Lexer {
         })
     }
 
+    /// A raw text in backticks, from its first backtick on. It has no
+    /// escapes and no values, and it can go over lines. The spaces in
+    /// front of the line of its closing backtick are cut from each line
+    /// after the first, and a line of spaces alone is empty.
+    fn raw(&mut self, pos: Pos) -> Result<TokenKind, Error> {
+        self.bump();
+        let mut letters = String::new();
+        loop {
+            match self.peek() {
+                None => {
+                    return Err(Error::at(pos, "this raw text has no backtick at its end"));
+                }
+                Some('`') => break,
+                Some(c) => {
+                    letters.push(c);
+                    self.bump();
+                }
+            }
+        }
+        self.bump();
+        let lines: Vec<&str> = letters.split('\n').collect();
+        let count = lines.len();
+        if count == 1 {
+            return Ok(TokenKind::Text(letters));
+        }
+        let last = lines[count - 1];
+        let cut = &last[..last.len() - last.trim_start_matches([' ', '\t']).len()];
+        let mut text = lines[0].to_string();
+        for (at, line) in lines.iter().enumerate().skip(1) {
+            text.push('\n');
+            let blank = line.trim_start_matches([' ', '\t']).is_empty();
+            if blank && at + 1 < count {
+                continue;
+            }
+            let Some(kept) = line.strip_prefix(cut) else {
+                let pos = Pos {
+                    line: pos.line + at,
+                    column: 1,
+                    ..pos
+                };
+                return Err(Error::at(
+                    pos,
+                    "this line of a raw text has less in front of it than the line of its closing backtick",
+                ));
+            };
+            text.push_str(kept);
+        }
+        Ok(TokenKind::Text(text))
+    }
+
+    /// A letter of 1 byte in `'`, like `'{'`, which is its byte. A `\`
+    /// starts an escape: `\'` or one of a text.
+    fn byte(&mut self, pos: Pos) -> Result<TokenKind, Error> {
+        const HOLDS: &str = "a `'` holds 1 letter and ends with `'` on its line";
+        self.bump();
+        let letter = match self.peek() {
+            None | Some('\n' | '\'') => return Err(Error::at(pos, HOLDS)),
+            Some('\\') => {
+                let at = self.pos;
+                self.bump();
+                match self.peek() {
+                    Some('\'') => '\'',
+                    Some('"') => '"',
+                    Some('\\') => '\\',
+                    Some('{') => '{',
+                    Some('n') => '\n',
+                    Some('t') => '\t',
+                    _ => {
+                        return Err(Error::at(
+                            at,
+                            "a letter in `'` knows the escapes `\\'`, `\\\"`, `\\\\`, `\\{`, `\\n` and `\\t`",
+                        ));
+                    }
+                }
+            }
+            Some(letter) => letter,
+        };
+        self.bump();
+        if !self.eat('\'') {
+            return Err(Error::at(pos, HOLDS));
+        }
+        let Some(byte) = u8::try_from(letter).ok().filter(u8::is_ascii) else {
+            return Err(Error::at(
+                pos,
+                format!(
+                    "a letter in `'` is 1 byte, but `{letter}` has {} bytes",
+                    letter.len_utf8()
+                ),
+            ));
+        };
+        Ok(TokenKind::Byte(byte))
+    }
+
     /// The piece of a text from the `}` behind a value on, up to its end or
     /// to the `{` of its next value. `pos` is where the text starts.
     fn text_rest(&mut self, pos: Pos) -> Result<TokenKind, Error> {
@@ -511,6 +621,7 @@ impl Lexer {
             '=' if self.eat('=') => TokenKind::EqualEqual,
             '=' => TokenKind::Equals,
             '!' if self.eat('=') => TokenKind::NotEqual,
+            '!' => TokenKind::Exclamation,
             '<' if self.eat('=') => TokenKind::LessEqual,
             '<' => TokenKind::Less,
             '>' if self.eat('=') => TokenKind::GreaterEqual,

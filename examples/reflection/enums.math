@@ -1,0 +1,41 @@
+Move {
+    Step(R R)
+    Turn(R)
+    Stop
+}
+
+show T -> Text = T {
+    Number(_) "{a}"
+    Enum(info) {
+        out = ""
+        for case in info.cases {
+            if case.is(a) {
+                out += case.name
+                for field in case.fields {
+                    out += " {show(field.get(a))}"
+                }
+            }
+        }
+        out
+    }
+    _ refuse("show cannot write {T}")
+}
+
+main {
+    print(show(Move.Step(1 2)))
+    print(show(Move.Stop))
+    Move {
+        Enum(info) {
+            print(info.cases.map(a.name))
+            info.case("Turn") {
+                Some(turn) {
+                    draft = turn.builder
+                    draft.set(turn.fields[0], 90)
+                    print(draft.build)
+                }
+                None {}
+            }
+        }
+        _ {}
+    }
+}

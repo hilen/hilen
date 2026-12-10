@@ -1,0 +1,9 @@
+main {
+    path = `C:\Users\ona`
+    print(path)
+    text = `{
+      "name": "Ona",
+      "tags": ["a", "b"]
+    }`
+    print(text)
+}

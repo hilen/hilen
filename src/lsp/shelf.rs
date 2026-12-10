@@ -44,6 +44,21 @@ pub struct Book {
     pub part: Part,
 }
 
+/// The types reflection gives, as an editor sees them. The compiler knows
+/// them by itself, so only the editor reads this text.
+const REFLECTION: &str = include_str!("reflection.math");
+/// The name of the copy of `REFLECTION` on the disk.
+const REFLECTION_NAME: &str = "reflection.math";
+
+/// The name and the text of each book of the standard library: its files,
+/// then the types of reflection.
+fn texts() -> impl Iterator<Item = (&'static str, &'static str)> {
+    FILES
+        .iter()
+        .map(|file| (file.name, file.text))
+        .chain([(REFLECTION_NAME, REFLECTION)])
+}
+
 static BOOKS: LazyLock<Vec<Book>> = LazyLock::new(|| {
     // A file can name what another one defines, so each is read 2 times:
     // alone, then with all of the first round around it.
@@ -57,13 +72,12 @@ pub fn books() -> &'static [Book] {
 }
 
 fn read(library: &[Book]) -> Vec<Book> {
-    FILES
-        .iter()
+    texts()
         .enumerate()
-        .map(|(at, file)| {
-            let scan = scan(file.text, Origin::Library(at));
+        .map(|(at, (_, text))| {
+            let scan = scan(text, Origin::Library(at));
             Book {
-                text: Cow::Borrowed(file.text),
+                text: Cow::Borrowed(text),
                 index: Index::new(&scan.tokens, &scan.comments, library),
                 uri: uri(at),
                 part: Part::Standard,
@@ -121,7 +135,7 @@ pub fn sources(files: Vec<(String, Option<Uri>)>, around: &[Book]) -> Vec<Book> 
 /// The file of the library a text is, when it is the copy of one. An
 /// editor that opened a copy sends its text like the text of any file.
 pub fn book_of(text: &str) -> Option<usize> {
-    FILES.iter().position(|file| file.text == text)
+    texts().position(|(_, known)| known == text)
 }
 
 /// The folder of the copies: `std` in the cache folder of the compiler,
@@ -129,10 +143,10 @@ pub fn book_of(text: &str) -> Option<usize> {
 /// its own copy of a file an editor opens, like far, takes a file at 1
 /// path for one that never changes. So another text gets another path.
 fn folder() -> Option<PathBuf> {
-    let mut parts = Vec::with_capacity(2 * FILES.len());
-    for file in &FILES {
-        parts.push(file.name.as_bytes());
-        parts.push(file.text.as_bytes());
+    let mut parts = Vec::with_capacity(2 * FILES.len() + 2);
+    for (name, text) in texts() {
+        parts.push(name.as_bytes());
+        parts.push(text.as_bytes());
     }
     Some(root()?.join("std").join(name_of(&parts)))
 }
@@ -141,8 +155,8 @@ fn folder() -> Option<PathBuf> {
 /// has it.
 pub fn write_copies() -> io::Result<()> {
     let folder = folder().ok_or_else(|| io::Error::other("no home folder is known"))?;
-    for file in &FILES {
-        write_copy(&folder.join(file.name), file.text)?;
+    for (name, text) in texts() {
+        write_copy(&folder.join(name), text)?;
     }
     Ok(())
 }
@@ -193,5 +207,6 @@ pub fn file_uri(path: &Path) -> Option<Uri> {
 
 /// The address of the copy of a file of the library.
 fn uri(at: usize) -> Option<Uri> {
-    file_uri(&folder()?.join(FILES.get(at)?.name))
+    let (name, _) = texts().nth(at)?;
+    file_uri(&folder()?.join(name))
 }

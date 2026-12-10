@@ -5,10 +5,10 @@ use std::str::FromStr;
 
 use lsp_types::{
     CodeLens, CodeLensParams, DidChangeTextDocumentParams, DidOpenTextDocumentParams, Position,
-    Range, TextDocumentContentChangeEvent, TextDocumentIdentifier, TextDocumentItem, Uri,
-    VersionedTextDocumentIdentifier,
+    Range, SemanticTokensParams, SemanticTokensResult, TextDocumentContentChangeEvent,
+    TextDocumentIdentifier, TextDocumentItem, Uri, VersionedTextDocumentIdentifier,
     notification::{DidChangeTextDocument, DidOpenTextDocument},
-    request::CodeLensRequest,
+    request::{CodeLensRequest, SemanticTokensFullRequest},
 };
 use serde_json::from_value;
 
@@ -111,5 +111,48 @@ fn each_test_has_a_lens_that_runs_it() {
             ),
         ]
     );
+    editor.end();
+}
+
+/// A raw text is read like any text, so the function it stands in keeps
+/// its lens and each of its lines gets colors.
+#[test]
+fn a_file_with_raw_texts_keeps_its_lens_and_its_colors() {
+    let source = "Point {\n    x: R\n}\n\nmain {\n    text = `{\"x\": 1}`\n    long = `[\n      1\n    ]`\n    p: Point = from_json(text)?\n    print(p)\n}\n";
+    let mut editor = Editor::start();
+    let uri = Uri::from_str("file:///project/main.math").unwrap();
+    let file = TextDocumentIdentifier::new(uri.clone());
+    editor.tell::<DidOpenTextDocument>(DidOpenTextDocumentParams {
+        text_document: TextDocumentItem::new(uri, "math".to_string(), 1, source.to_string()),
+    });
+    let problems = editor.problems();
+    assert!(
+        problems.diagnostics.is_empty(),
+        "{:?}",
+        problems.diagnostics
+    );
+    let [lens] = lenses(&mut editor, &file).try_into().unwrap();
+    assert_eq!(
+        lens.range,
+        Range::new(Position::new(4, 0), Position::new(4, 4))
+    );
+    let tokens = editor
+        .ask::<SemanticTokensFullRequest>(SemanticTokensParams {
+            text_document: file,
+            work_done_progress_params: Default::default(),
+            partial_result_params: Default::default(),
+        })
+        .unwrap();
+    let SemanticTokensResult::Tokens(tokens) = tokens else {
+        panic!("the whole list of tokens was due");
+    };
+    let mut line = 0;
+    let mut colored = Vec::new();
+    for token in &tokens.data {
+        line += token.delta_line;
+        colored.push(line);
+    }
+    colored.dedup();
+    assert_eq!(colored, [0, 1, 4, 5, 6, 7, 8, 9, 10]);
     editor.end();
 }

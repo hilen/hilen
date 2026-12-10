@@ -1,0 +1,18 @@
+Point {
+    x: R
+    y: R
+    nick: Text?
+}
+
+main {
+    Point {
+        Struct(info) {
+            draft = info.builder
+            draft.set(info.fields[1], 4)
+            print(draft.build)
+            draft.set(info.fields[0], 3)
+            print(draft.build)
+        }
+        _ {}
+    }
+}

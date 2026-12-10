@@ -271,7 +271,7 @@ impl Block {
 impl Expr {
     /// A call of `exit`, which ends the program.
     fn exits(&self) -> bool {
-        let ExprKind::Call { name, args } = &self.kind else {
+        let ExprKind::Call { name, args, .. } = &self.kind else {
             return false;
         };
         SystemOp::named(name) == Some(SystemOp::Exit) && args.len() == 1
@@ -290,6 +290,8 @@ pub enum ExprKind {
     Whole(u128),
     /// A number with `i` right behind it, like `4i`.
     Imaginary(f64),
+    /// A letter of 1 byte in `'`, like `'{'`, as its byte.
+    Byte(u8),
     /// A text in quotes with no value in braces.
     Text(String),
     /// A text in quotes with values in braces, like `"total {sum}"`.
@@ -329,9 +331,12 @@ pub enum ExprKind {
         first: Box<Expr>,
         links: Vec<Link>,
     },
+    /// A call of a function. `of` is the `T` of a template written in the
+    /// call, like the `Point` of `from_json<Point>(text)`.
     Call {
         name: String,
         args: Vec<Expr>,
+        of: Option<TypeName>,
     },
     /// An array value, like `[3 1 4]`, or `[]` with no elements.
     Array(Vec<Expr>),
@@ -347,10 +352,13 @@ pub enum ExprKind {
         base: Box<Expr>,
         name: String,
     },
+    /// A call of a method. `of` is the `T` of a template written in the
+    /// call, like the `Point` of `reader.next<Point>()`.
     MethodCall {
         base: Box<Expr>,
         name: String,
         args: Vec<Expr>,
+        of: Option<TypeName>,
     },
     /// A struct value, like `Point { x: 3 y: 4 }`. `library` is the
     /// library in front of the name, like the `geo` of `geo.Point { .. }`.
@@ -384,6 +392,10 @@ pub enum ExprKind {
     /// `Err` or a `None` leaves the function with it at once, any other
     /// value gives what its `Ok` or its `Some` holds.
     Try(Box<Expr>),
+    /// A value with a `!` right behind it, like `from_json(text)!`. It
+    /// gives what its `Ok` or its `Some` holds, any other case stops the
+    /// program.
+    Unwrap(Box<Expr>),
     /// A value of an enum with an arm for each case, like
     /// `ip { V4 4 V6 6 }`. Only the arm of its case runs. `open` is the
     /// place of the `{`.

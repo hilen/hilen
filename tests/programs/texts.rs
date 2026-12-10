@@ -3,7 +3,7 @@
 
 use std::process::Command;
 
-use super::{build, error, run, values};
+use super::{build, error, freed, run, stops, values};
 
 #[test]
 fn a_text_is_a_value_that_prints_and_joins() {
@@ -94,6 +94,172 @@ None
 Some(inf)
 6.5
 "#
+    );
+}
+
+#[test]
+fn a_text_gives_its_bytes_by_their_places() {
+    let source = r#"main {
+    text = "aė\{"
+    print(text.size)
+    print(text.count)
+    print(text.byte(0))
+    print(text.byte(3) == 123)
+    print(text.part(1, 2))
+    print(text.part(2, 1).is_empty)
+    at: U8 = 3
+    print(text.part(at, at))
+    print(letter(233) + letter(65) + letter(128512))
+    print(letter(0).size)
+    print(text.part(0, 0) == "a" and "ė" != text.part(1, 2))
+}
+"#;
+    assert_eq!(
+        freed(source),
+        "4\n3\n97\ntrue\nė\ntrue\n{\néA😀\n1\nfalse\n"
+    );
+}
+
+#[test]
+fn a_letter_in_single_quotes_is_its_byte() {
+    let source = r#"main {
+    text = "\{\"a\\b'"
+    print(text.byte(0) == '{')
+    print(text.byte(1) == '"' and text.byte(1) == '\"')
+    print(text.byte(3) == '\\')
+    print(text.byte(5) == '\'')
+    print('a')
+    print('\n' + '\t')
+    print(text.byte(2) - 'a' + 'A')
+}
+"#;
+    assert_eq!(run(source), "true\ntrue\ntrue\ntrue\n97\n19\n65\n");
+}
+
+#[test]
+fn a_letter_in_single_quotes_has_1_byte() {
+    assert_eq!(
+        error("main {\n    print('ė')\n}\n"),
+        "main.math:2:11: a letter in `'` is 1 byte, but `ė` has 2 bytes"
+    );
+    assert_eq!(
+        error("main {\n    print('ab')\n}\n"),
+        "main.math:2:11: a `'` holds 1 letter and ends with `'` on its line"
+    );
+    assert_eq!(
+        error("main {\n    print('')\n}\n"),
+        "main.math:2:11: a `'` holds 1 letter and ends with `'` on its line"
+    );
+    assert_eq!(
+        error("main {\n    print('\\r')\n}\n"),
+        "main.math:2:12: a letter in `'` knows the escapes `\\'`, `\\\"`, `\\\\`, `\\{`, `\\n` and `\\t`"
+    );
+}
+
+#[test]
+fn a_text_grows_by_plus_equals_and_a_shared_one_stays() {
+    let source = r#"Log {
+    lines: Text
+}
+
+Log {
+    add Text {
+        lines += a + "\n"
+    }
+}
+
+main {
+    out = ""
+    for index = 1..1000 {
+        out += "ab"
+    }
+    print(out.size)
+    kept = out
+    out += "!"
+    print(kept.size)
+    print(out.size)
+    twice = "xy"
+    twice += twice
+    twice += twice
+    print(twice)
+    words = ["a" "b"]
+    words[1] += "c"
+    print(words)
+    log = Log { lines: "" }
+    log.add("one")
+    log.add("two")
+    print(log.lines)
+}
+"#;
+    assert_eq!(
+        freed(source),
+        "2000\n2000\n2001\nxyxyxyxy\n[\"a\" \"bc\"]\none\ntwo\n\n"
+    );
+}
+
+#[test]
+fn a_raw_text_in_backticks_holds_every_letter_as_typed() {
+    let source = "main {
+    print(`{\"x\": \\n {y}}`)
+    text = `{
+      \"x\": 1,
+
+      \"y\": [1, 2]
+    }`
+    print(text)
+    print(`a
+    b`.size + 1)
+    print(`` == \"\")
+}
+";
+    assert_eq!(
+        freed(source),
+        "{\"x\": \\n {y}}\n{\n  \"x\": 1,\n\n  \"y\": [1, 2]\n}\n4\ntrue\n"
+    );
+}
+
+#[test]
+fn a_raw_text_needs_its_end_and_the_indent_of_its_last_line() {
+    assert_eq!(
+        error("main {\n    text = `a\n  b\n    c`\n}\n"),
+        "main.math:3:1: this line of a raw text has less in front of it than the line of its closing backtick"
+    );
+    assert_eq!(
+        error("main {\n    print(`a)\n}\n"),
+        "main.math:2:11: this raw text has no backtick at its end"
+    );
+}
+
+#[test]
+fn a_place_out_of_a_text_stops_the_program() {
+    let told = |line: &str| stops(&format!("main {{\n    print({line})\n}}\n")).1;
+    assert_eq!(
+        told("\"ab\".byte(2)"),
+        "error: the byte 2 is out of range of a text of 2 bytes\n"
+    );
+    assert_eq!(
+        told("\"ab\".part(1, 2)"),
+        "error: the part 1 to 2 is out of range of a text of 2 bytes\n"
+    );
+    assert_eq!(
+        told("\"aė\".part(0, 1)"),
+        "error: the part 0 to 1 of a text cuts a letter\n"
+    );
+    assert_eq!(
+        told("letter(55296)"),
+        "error: 55296 is the number of no letter\n"
+    );
+}
+
+#[test]
+fn a_place_in_a_text_is_a_whole_number() {
+    assert_eq!(
+        error("main {\n    print(\"ab\".byte(\"a\"))\n}\n"),
+        "main.math:2:21: a whole number is needed here, but this is a `Text`"
+    );
+    assert_eq!(
+        error("main {\n    print(\"ab\".byte)\n}\n"),
+        "main.math:2:16: `byte` takes a value, so it is called with `()`"
     );
 }
 
@@ -233,8 +399,8 @@ Some(4)
 #[test]
 fn a_text_refuses_what_it_does_not_have() {
     assert_eq!(
-        error("main {\n    x = \"a\".size\n}\n"),
-        "main.math:2:13: a `Text` has no method `size`"
+        error("main {\n    x = \"a\".length\n}\n"),
+        "main.math:2:13: a `Text` has no method `length`"
     );
     assert_eq!(
         error("main {\n    x = \"a\".split\n}\n"),

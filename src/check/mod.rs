@@ -4,18 +4,22 @@
 
 mod arrays;
 mod body;
+mod branch;
+mod builder;
 mod call;
 mod captures;
 mod cases;
 mod expr;
 mod foreign;
 mod functions;
+mod known;
 mod leave;
 mod lists;
 mod logic;
 mod names;
 mod numbers;
 mod random;
+mod reflect;
 mod rounds;
 mod start;
 mod structs;
@@ -23,15 +27,18 @@ mod system;
 mod template;
 mod texts;
 mod time;
+mod unrolled;
+mod unwrap;
 mod written;
 
 use std::{cell::RefCell, collections::HashMap};
 
 use self::{
+    builder::Made,
     functions::{add_values, free_name},
     names::{Names, Taken},
     random::of_chance,
-    template::{Callee, CopyOf, Named, Owner, Pattern, StructTemplate, Template, no_any},
+    template::{Callee, CopyOf, Named, Owner, Pattern, StructTemplate, Template},
     texts::file_op,
 };
 pub use self::{
@@ -42,14 +49,17 @@ use crate::{
     ast::{self, ANY, BOOL, BinaryOp, Body, EXPECT, TEXT, TypeName},
     builtins::{SystemOp, TimeOp},
     error::{Error, Pos, Unit},
+    meta::Known,
     names::{capital_case, is_capital_case, is_small_case, small_case},
     number,
-    typed::{Function, Handle, Program, Struct, Type},
+    typed::{Function, Handle, Program, Struct, TextOp, Type},
 };
 
 pub const PRINT: &str = "print";
 /// `print` to stderr.
 pub const EPRINT: &str = "eprint";
+/// Stops the build with a text, like `refuse("JSON has no form for a function")`.
+pub const REFUSE: &str = "refuse";
 
 /// What a sign does with the value left of it.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
@@ -81,6 +91,9 @@ struct Signature<'a> {
     copy: Option<CopyOf>,
     /// The function is a `test` block, which no code can call.
     test: bool,
+    /// The value the body gives when the checker knows it. A call whose
+    /// values the checker knows gives this value with no call.
+    known: Option<Known>,
 }
 
 /// A name outside every function with its value.
@@ -127,8 +140,12 @@ struct Tables<'a> {
     method_templates: HashMap<(Owner, &'a str), usize>,
     /// The templates that say what a sign does.
     sign_templates: Vec<usize>,
-    /// The copy of each template for a type of its `T`.
-    function_copies: HashMap<(usize, Type), usize>,
+    /// The copy of each template for a type of its `T` and a set of
+    /// values of reflection.
+    function_copies: HashMap<(usize, Type, usize), usize>,
+    /// Each set of values of reflection a copy of a template takes. The
+    /// first one is the set with none.
+    known_sets: RefCell<Vec<Vec<Known>>>,
     /// In the order of the source. The value of a constant sees only the
     /// ones in front of it, so none is defined through itself.
     constants: Vec<Constant<'a>>,
@@ -144,6 +161,10 @@ struct Tables<'a> {
     callables: RefCell<Vec<(Vec<Type>, Type)>>,
     handles: Vec<Handle>,
     imports: &'a [ast::Import],
+    /// The builder of each struct or case that has one.
+    builders: HashMap<Made, usize>,
+    /// What each builder makes, by the place of the builder.
+    built: HashMap<usize, Made>,
 }
 
 /// Checks the code of a build. `program` holds every text of it: the
@@ -192,6 +213,7 @@ pub fn check<'a>(program: &'a ast::Program, world: &'a World<'a>) -> Result<Prog
         }
     }
     tables.all_known(&waits)?;
+    tables.only_built(&mut functions)?;
     tables.getters_fit()?;
     tables.note_texts();
     let main = if world.program && world.tests != Tests::Run {
@@ -291,6 +313,7 @@ impl<'a> Tables<'a> {
             method_templates: HashMap::new(),
             sign_templates: Vec::new(),
             function_copies: HashMap::new(),
+            known_sets: RefCell::new(vec![Vec::new()]),
             constants: Vec::new(),
             constant_names: Names::default(),
             arrays: RefCell::new(Vec::new()),
@@ -298,6 +321,8 @@ impl<'a> Tables<'a> {
             callables: RefCell::new(Vec::new()),
             handles: Vec::new(),
             imports: &[],
+            builders: HashMap::new(),
+            built: HashMap::new(),
         }
     }
 
@@ -354,8 +379,9 @@ impl<'a> Tables<'a> {
         let built_in = file_op(name).is_some()
             || of_chance(name)
             || TimeOp::named(name).is_some()
-            || SystemOp::named(name).is_some();
-        if [PRINT, EPRINT, EXPECT].contains(&name) || (owner.is_none() && built_in) {
+            || SystemOp::named(name).is_some()
+            || name == TextOp::Letter.name();
+        if [PRINT, EPRINT, EXPECT, REFUSE].contains(&name) || (owner.is_none() && built_in) {
             return Err(Error::at(
                 function.pos,
                 format!("`{}` is built in and cannot be defined", function.name),
@@ -398,15 +424,6 @@ impl<'a> Tables<'a> {
             params,
             written,
         };
-        if let (false, Some(written), Some(ty)) = (found.any(), &found.written, &function.result)
-            && written.any()
-        {
-            let why = format!(
-                "`{}` takes no value that says what `{ANY}` is",
-                function.name
-            );
-            return Err(no_any(ty, &why));
-        }
         Ok(found)
     }
 
@@ -448,6 +465,7 @@ impl<'a> Tables<'a> {
             written,
             copy,
             test: false,
+            known: None,
         })
     }
 
@@ -457,7 +475,7 @@ impl<'a> Tables<'a> {
         let name = function.name.as_str();
         let unit = function.pos.origin.unit();
         self.can_define(&self.functions, "function", name, function.pos)?;
-        if found.any() {
+        if found.generic() {
             match function.body {
                 Body::Hidden { .. } => {
                     return Err(Error::at(
@@ -574,7 +592,7 @@ impl<'a> Tables<'a> {
             Body::Foreign(_) => {
                 return Err(Error::at(method.pos, format!("`{name}` needs a body")));
             }
-            Body::Hidden { .. } if found.any() => {
+            Body::Hidden { .. } if found.generic() => {
                 return Err(Error::at(
                     method.pos,
                     format!("the template `{name}` needs its body, a header has it too"),
@@ -603,7 +621,7 @@ impl<'a> Tables<'a> {
             let plain = format!("`{name}` is defined twice for these types");
             twice(world, first, method, &what, plain)
         };
-        if found.any() {
+        if found.generic() {
             let index = self.templates.len();
             if let Some(op) = sign {
                 sign_takes(op, method, found.params.len())?;
@@ -630,6 +648,7 @@ impl<'a> Tables<'a> {
                     | Pattern::Bool
                     | Pattern::Text
                     | Pattern::Handle(_)
+                    | Pattern::Meta(_)
                     | Pattern::Unit
                     | Pattern::Any
                     | Pattern::Array(_)
@@ -702,6 +721,7 @@ impl<'a> Tables<'a> {
                 written: None,
                 copy: None,
                 test: false,
+                known: None,
             };
             let unit = source.pos.origin.unit();
             self.constant_names.insert(unit, name, self.constants.len());
@@ -724,6 +744,7 @@ impl<'a> Tables<'a> {
             }
             Type::Function(at) => self.function_name(at),
             Type::Handle(at) => self.handles[at].name.clone(),
+            Type::Meta(meta) => meta.name().to_string(),
             Type::Unit => "no value".to_string(),
             Type::Unknown | Type::Open(_) => "a value".to_string(),
         }

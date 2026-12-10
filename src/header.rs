@@ -210,6 +210,7 @@ impl Writer<'_> {
                     Unit::Own | Unit::Std => handle.name.clone(),
                 };
             }
+            Type::Meta(meta) => return meta.name().to_string(),
             Type::Real | Type::Unit | Type::Unknown | Type::Open(_) => {
                 return ast::REAL.to_string();
             }

@@ -95,7 +95,9 @@ impl<'a> Scope<'a> {
             return Ok(());
         }
         let equal = |ty: Type| {
-            !tables.settled(ty) || ty.is_number() || matches!(ty, Type::Bool | Type::Text)
+            !tables.settled(ty)
+                || ty.is_number()
+                || matches!(ty, Type::Bool | Type::Text | Type::Meta(_))
         };
         if !equal(left) {
             return Err(Error::at(

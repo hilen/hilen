@@ -12,6 +12,7 @@ mod libfile;
 mod library;
 mod link;
 mod lsp;
+mod meta;
 mod names;
 mod number;
 mod parser;

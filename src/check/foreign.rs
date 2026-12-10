@@ -9,6 +9,7 @@ use crate::{
     ast::{self, ANY, BOOL, Body, CTEXT, OPTION, TEXT, TypeName},
     error::{Error, Origin, Pos, Unit},
     library::FILES,
+    meta::{BUILDER, Meta},
     number,
     typed::{CKind, Expr, ExprKind, Foreign, Handle, Place, Type, c_kind},
 };
@@ -45,7 +46,8 @@ impl<'a> Tables<'a> {
             for handle in &block.handles {
                 let name = handle.name.as_str();
                 let unit = handle.pos.origin.unit();
-                let built_in = [BOOL, TEXT, ANY, CTEXT].contains(&name);
+                let built_in = [BOOL, TEXT, ANY, CTEXT, BUILDER].contains(&name)
+                    || Meta::named(name).is_some();
                 if built_in || number::named(name).is_some() {
                     return Err(Error::at(
                         handle.pos,

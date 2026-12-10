@@ -1,0 +1,25 @@
+describe T -> Text = T {
+    Bool "a Bool"
+    Text "a text"
+    Number(number) "a number of {number.bits} bits"
+    Array(element) "an array of {element}"
+    Option(inner) "an optional {inner}"
+    Struct(info) "the struct {info.name}"
+    _ "another type"
+}
+
+Point {
+    x: R
+    y: R
+}
+
+main {
+    print(describe(true))
+    print(describe(U8(7)))
+    print(describe([1 2]))
+    maybe: Text? = Some("a")
+    print(describe(maybe))
+    print(describe(Point { x: 1 y: 2 }))
+    print(R)
+    print(R == Z)
+}

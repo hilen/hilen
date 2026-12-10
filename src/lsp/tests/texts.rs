@@ -65,10 +65,40 @@ fn a_dot_behind_a_text_offers_its_methods() {
             "lines",
             "words",
             "trim",
+            "size",
             "split",
             "contains",
             "starts_with",
-            "ends_with"
+            "ends_with",
+            "byte",
+            "part"
         ]
     );
+}
+
+const RAW: &str = "Point { x: R }
+
+main {
+    text = `{\"x\": 1}`
+    long = `[
+      1
+    ]`
+    print(text + long)
+}
+";
+
+#[test]
+fn a_raw_text_is_a_text_and_the_code_around_it_is_read() {
+    let index = index(RAW);
+    assert_eq!(
+        marked(&index, RAW, Role::Text),
+        ["`{\"x\": 1}`", "`[\n      1\n    ]`"]
+    );
+    assert_eq!(marked(&index, RAW, Role::Function), ["main", "print"]);
+    let main = index
+        .functions
+        .iter()
+        .find(|function| function.name == "main")
+        .unwrap();
+    assert_eq!(&RAW[main.range.clone()], "main");
 }

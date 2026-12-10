@@ -1,20 +1,22 @@
 //! The type of every value of a body.
 
 use super::{
-    body::{Kind, Scope},
+    body::{Expected, Kind, Scope},
     call::wrong_count,
     logic::truth,
     names::Seen,
     numbers::decide,
     random::{RANDOM, SEED, random},
     template::{Named, Pattern, Want},
+    texts::BYTE,
 };
 use crate::{
     ast::{self, ANY, BOOL, COMPLEX, ExprKind as Source, FieldInit, PARAM, SECOND},
     builtins::{SystemOp, TimeOp},
     error::{Error, Pos, Unit},
+    meta::Known,
     number,
-    typed::{self, ArrayOp, Expr, ExprKind, Hop, Inside, Place, Type, part, size},
+    typed::{ArrayOp, Expr, ExprKind, Hop, Inside, Place, Type, part, size},
 };
 
 /// The 2 fields of the struct that a number like `4i` is.
@@ -39,9 +41,20 @@ pub(super) fn unknown() -> Expr {
 
 impl<'a> Scope<'a> {
     pub(super) fn expr(&mut self, source: &'a ast::Expr) -> Result<Expr, Error> {
+        let found = self.expr_kind(source)?;
+        Ok(self.fold(found))
+    }
+
+    fn expr_kind(&mut self, source: &'a ast::Expr) -> Result<Expr, Error> {
         let pos = source.pos;
         // The hint is for this value alone, not for the values inside it.
         let hint = self.hint.take();
+        let wrapped = self.wrapped.take();
+        self.expected = match (hint, wrapped) {
+            (Some(ty), _) => Some(Expected { ty, wrapped: false }),
+            (None, Some(ty)) => Some(Expected { ty, wrapped: true }),
+            (None, None) => None,
+        };
         if let Some(Type::Function(wanted)) = hint {
             let (takes, gives) = self.tables.callable(wanted);
             if let Some(found) = self.function_value(source, &takes, Some(gives))? {
@@ -54,6 +67,10 @@ impl<'a> Scope<'a> {
             }
             Source::Bool(value) => Ok(truth(*value)),
             Source::Imaginary(number) => self.imaginary(*number, pos),
+            Source::Byte(byte) => Ok(Expr {
+                kind: ExprKind::Whole(u128::from(*byte)),
+                ty: BYTE,
+            }),
             Source::Text(text) => Ok(Expr {
                 kind: ExprKind::Text(text.clone()),
                 ty: Type::Text,
@@ -77,7 +94,7 @@ impl<'a> Scope<'a> {
             Source::Logic { op, left, right } => self.logic(*op, left, right, pos),
             Source::Shift { up, value, by } => self.shift(*up, value, by),
             Source::Compare { first, links } => self.compare(first, links),
-            Source::Call { name, args } => self.call(name, args, pos),
+            Source::Call { name, args, of } => self.call(name, args, of.as_ref(), pos),
             Source::Array(elements) => self.array(elements, hint, pos),
             Source::Dict(entries) => self.dict(entries, hint, pos),
             Source::Index { base, index } => self.index(base, index, pos),
@@ -85,10 +102,19 @@ impl<'a> Scope<'a> {
                 if let Some(library) = self.library_of(base) {
                     return self.library_value(library, name, pos);
                 }
+                // The place of the whole is for the member, which can be a
+                // template method that takes its `T` from it.
+                let expected = self.expected.take();
                 let base = self.expr(base)?;
+                self.expected = expected;
                 self.member(base, name, pos)
             }
-            Source::MethodCall { base, name, args } => self.method_call(base, name, args, pos),
+            Source::MethodCall {
+                base,
+                name,
+                args,
+                of,
+            } => self.method_call(base, name, args, of.as_ref(), pos),
             Source::Literal {
                 library,
                 name,
@@ -117,7 +143,8 @@ impl<'a> Scope<'a> {
                     None => Ok(unknown()),
                 }
             }
-            Source::Try(inner) => self.try_value(inner, pos),
+            Source::Try(inner) => self.try_value(inner, hint, pos),
+            Source::Unwrap(inner) => self.unwrapped(inner, hint, pos),
             Source::Expect { condition, code } => self.expect(condition, code, pos),
             Source::Match { value, arms, open } => self.matching(value, arms, *open, hint),
         }
@@ -159,6 +186,13 @@ impl<'a> Scope<'a> {
     }
 
     pub(super) fn local(&self, index: usize) -> Expr {
+        let local = &self.locals[index];
+        if let Some(value) = &local.known {
+            return Expr {
+                kind: ExprKind::Known(value.clone()),
+                ty: local.ty,
+            };
+        }
         Expr {
             kind: ExprKind::Local(index),
             ty: self.now(self.locals[index].ty),
@@ -215,9 +249,14 @@ impl<'a> Scope<'a> {
                     "`{name}` is a value of a function written in place, and no function is needed here. A name that holds one has its type written, like `f: R -> R = 2 * {PARAM}`"
                 ),
             )),
-            Seen::None => Err(self
-                .unknown_case(name, pos)
-                .unwrap_or_else(|| Error::at(pos, format!("unknown name `{name}`")))),
+            Seen::None => {
+                if let Some(value) = self.type_name_value(name, pos)? {
+                    return Ok(value);
+                }
+                Err(self
+                    .unknown_case(name, pos)
+                    .unwrap_or_else(|| Error::at(pos, format!("unknown name `{name}`"))))
+            }
         }
     }
 
@@ -371,69 +410,6 @@ impl<'a> Scope<'a> {
         })
     }
 
-    /// An `if`. Both blocks have to give the same, and with no `else` that
-    /// is no value. A block whose value is not known yet leaves the value
-    /// of the other one, so a function that calls itself gets what it
-    /// gives from the block that does not. `hint` is the type the place of
-    /// its value has, when it is known, and else the `else` gets the type
-    /// of the first block.
-    fn branch(
-        &mut self,
-        condition: &'a ast::Expr,
-        then: &'a ast::Block,
-        otherwise: Option<&'a ast::Block>,
-        hint: Option<Type>,
-    ) -> Result<Expr, Error> {
-        let condition = Box::new(self.typed(condition, Type::Bool)?);
-        let first = self.block(then, hint)?;
-        let given = first.ty();
-        let (second, ty) = match otherwise {
-            Some(block) => {
-                let second = self.block(block, hint.or(Some(given)))?;
-                let other = second.ty();
-                // A block that ends with `return` or leaves its loop gives
-                // no value that could differ from the other one.
-                if then.leaves() {
-                    (second, other)
-                } else if block.leaves() {
-                    (second, given)
-                } else if !self.meet(other, given) {
-                    let pos = block.tail.as_ref().map_or(block.end, |tail| tail.pos);
-                    return Err(Error::at(
-                        pos,
-                        format!(
-                            "this `else` gives {}, but its `if` gives {}",
-                            self.a(other),
-                            self.a(given)
-                        ),
-                    ));
-                } else {
-                    let ty = if given == Type::Unknown { other } else { given };
-                    (second, ty)
-                }
-            }
-            None => {
-                if let Some(tail) = &then.tail
-                    && !matches!(given, Type::Unit | Type::Unknown)
-                {
-                    return Err(Error::at(
-                        tail.pos,
-                        "an `if` with no `else` gives no value, end this line with `;` or add an `else`",
-                    ));
-                }
-                (typed::Block::default(), Type::Unit)
-            }
-        };
-        Ok(Expr {
-            kind: ExprKind::If {
-                condition,
-                then: first,
-                otherwise: second,
-            },
-            ty,
-        })
-    }
-
     /// The name behind a dot with no `(` after it: a field, or a method
     /// that takes no value, which is called here.
     fn member(&mut self, base: Expr, name: &str, pos: Pos) -> Result<Expr, Error> {
@@ -447,7 +423,13 @@ impl<'a> Scope<'a> {
             Type::Text => return self.text_member(base, name, pos),
             Type::Function(_) => return Err(Error::at(pos, "a function has no fields")),
             Type::Handle(_) => return Err(Error::at(pos, "a handle of C has no fields")),
+            Type::Meta(meta) => return self.meta_member(base, meta, name, pos),
             Type::Array(_) | Type::Dict(_) => {
+                if let ExprKind::Known(Known::List(items)) = &base.kind
+                    && let Some(found) = self.known_list_member(&base, items.clone(), name, pos)?
+                {
+                    return Ok(found);
+                }
                 let array = matches!(base.ty, Type::Array(_));
                 if array && let Some(op) = ArrayOp::named(&ArrayOp::MEMBERS, name) {
                     return self.array_member(base, op, pos);
@@ -481,6 +463,9 @@ impl<'a> Scope<'a> {
                 });
             }
         };
+        if tables.built.contains_key(&owner) && name == "build" {
+            return self.build(base, owner, pos);
+        }
         let fields = &tables.structs[owner].fields;
         if let Some(index) = fields.iter().position(|field| field.name == name) {
             return Ok(self.field_of(base, owner, index));
@@ -768,6 +753,10 @@ impl<'a> Scope<'a> {
             Kind::Parameter => Some(format!("`{}` is a parameter", local.name)),
             Kind::Counter => Some(format!("`{}` is the counter of its loop", local.name)),
             Kind::Element => Some(format!("`{}` is the element of its loop", local.name)),
+            Kind::Known => Some(format!(
+                "`{}` holds a value known while the program is built",
+                local.name
+            )),
         }
     }
 
@@ -790,7 +779,8 @@ impl<'a> Scope<'a> {
             | Type::Array(_)
             | Type::Dict(_)
             | Type::Function(_)
-            | Type::Handle(_) => {
+            | Type::Handle(_)
+            | Type::Meta(_) => {
                 format!("a `{}`", self.type_name(ty))
             }
             Type::Unit => "no value".to_string(),

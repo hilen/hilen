@@ -110,6 +110,19 @@ impl<'a> Lines<'a> {
         )
     }
 
+    /// The parts of a range of bytes on each of its lines, without the
+    /// line breaks. Only a raw text goes over lines.
+    pub fn pieces(&self, bytes: &Range<usize>) -> Vec<Range<usize>> {
+        let mut pieces = Vec::new();
+        let mut start = bytes.start;
+        for (at, _) in self.text[bytes.clone()].match_indices('\n') {
+            pieces.push(start..bytes.start + at);
+            start = bytes.start + at + 1;
+        }
+        pieces.push(start..bytes.end);
+        pieces
+    }
+
     pub fn range(&self, bytes: &Range<usize>) -> lsp_types::Range {
         lsp_types::Range::new(self.position(bytes.start), self.position(bytes.end))
     }
@@ -140,6 +153,8 @@ impl<'a> Lines<'a> {
 
 #[cfg(test)]
 mod tests {
+    use std::slice::from_ref;
+
     use super::*;
     use crate::error::Origin;
 
@@ -156,6 +171,16 @@ mod tests {
         assert_eq!(units.position(end_of_comment), Position::new(0, 8));
         assert_eq!(bytes.byte(Position::new(0, 12)), end_of_comment);
         assert_eq!(units.byte(Position::new(0, 8)), end_of_comment);
+    }
+
+    #[test]
+    fn a_range_over_lines_is_1_piece_for_each_line() {
+        let text = "x = `a\n  bc\n`";
+        let lines = Lines::new(text, Encoding::Utf16);
+        let raw = text.find('`').unwrap()..text.len();
+        assert_eq!(lines.pieces(&raw), [4..6, 7..11, 12..13]);
+        let short = 0..1;
+        assert_eq!(lines.pieces(&short), from_ref(&short));
     }
 
     #[test]

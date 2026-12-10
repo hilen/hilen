@@ -73,7 +73,14 @@ impl<'a> Scope<'a> {
     /// A value with a `?` behind it, which stands at `pos`. The value is
     /// kept in a local no name can mean. The `Ok` or the `Some` of it
     /// gives what it holds, any other case leaves the function.
-    pub(super) fn try_value(&mut self, inner: &'a ast::Expr, pos: Pos) -> Result<Expr, Error> {
+    /// `hint` is the type the place of the whole has, which the `Some` or
+    /// the `Ok` of the value holds.
+    pub(super) fn try_value(
+        &mut self,
+        inner: &'a ast::Expr,
+        hint: Option<Type>,
+        pos: Pos,
+    ) -> Result<Expr, Error> {
         if self.valued.is_some() {
             return Err(Error::at(pos, "a `?` stands only in a function"));
         }
@@ -83,6 +90,7 @@ impl<'a> Scope<'a> {
                 "a `?` leaves a named function, a function written in place has none",
             ));
         }
+        self.wrapped = hint;
         let value = self.value(inner)?;
         let tables = self.tables;
         let found = self.now(value.ty);
@@ -112,7 +120,7 @@ impl<'a> Scope<'a> {
         if stops && option {
             return Err(Error::at(
                 pos,
-                "a `?` in `main` stands behind a `Result`, whose `Err` says why the program ends",
+                "a `?` in `main` stands behind a `Result`, whose `Err` says why the program ends, use `!` to stop the program on a `None`",
             ));
         }
         self.tries.push((pos, option));
@@ -122,6 +130,7 @@ impl<'a> Scope<'a> {
             ty: found,
             kind: Kind::Variable,
             declared: None,
+            known: None,
         });
         let place = Place {
             local: held,

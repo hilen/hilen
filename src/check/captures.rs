@@ -16,6 +16,7 @@ pub(super) fn names(expr: &ast::Expr, second: bool) -> bool {
         Source::Number(_)
         | Source::Whole(_)
         | Source::Imaginary(_)
+        | Source::Byte(_)
         | Source::Text(_)
         | Source::Bool(_)
         | Source::SelfValue => false,
@@ -26,6 +27,7 @@ pub(super) fn names(expr: &ast::Expr, second: bool) -> bool {
         Source::Negate(inner)
         | Source::Not(inner)
         | Source::Try(inner)
+        | Source::Unwrap(inner)
         | Source::Expect {
             condition: inner, ..
         } => names(inner, second),
@@ -36,7 +38,7 @@ pub(super) fn names(expr: &ast::Expr, second: bool) -> bool {
         Source::Compare { first, links } => {
             names(first, second) || links.iter().any(|link| names(&link.right, second))
         }
-        Source::Call { name, args } => named(name) || any(args),
+        Source::Call { name, args, .. } => named(name) || any(args),
         Source::Array(elements) => any(elements),
         Source::Dict(entries) => entries
             .iter()
@@ -98,7 +100,11 @@ fn statement_names(statement: &ast::Statement, second: bool) -> bool {
 /// Gives each local a value names the place `new` says for it.
 pub(super) fn renumber(expr: &mut Expr, new: &mut dyn FnMut(usize) -> usize) {
     match &mut expr.kind {
-        ExprKind::Number(_) | ExprKind::Whole(_) | ExprKind::PrintText(..) | ExprKind::Text(_) => {}
+        ExprKind::Number(_)
+        | ExprKind::Whole(_)
+        | ExprKind::PrintText(..)
+        | ExprKind::Text(_)
+        | ExprKind::Known(_) => {}
         ExprKind::Local(local) => *local = new(*local),
         ExprKind::Convert(inner)
         | ExprKind::Flip(inner)
@@ -108,6 +114,7 @@ pub(super) fn renumber(expr: &mut Expr, new: &mut dyn FnMut(usize) -> usize) {
             condition: inner, ..
         }
         | ExprKind::Not(inner)
+        | ExprKind::Unwrap { value: inner, .. }
         | ExprKind::Part { base: inner, .. } => renumber(inner, new),
         ExprKind::Bits { left, right, .. }
         | ExprKind::Binary { left, right, .. }
@@ -224,6 +231,11 @@ fn in_block(block: &mut Block, new: &mut dyn FnMut(usize) -> usize) {
                 *element = new(*element);
                 renumber(list, new);
                 in_block(body, new);
+            }
+            Statement::Unrolled(bodies) => {
+                for body in bodies {
+                    in_block(body, new);
+                }
             }
             Statement::Return(value) => {
                 if let Some(value) = value {
