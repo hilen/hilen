@@ -87,7 +87,7 @@ V {
 }
 
 double R = 2 * a
-sign R = if a < 0 { -1 } else { 1 }
+sign R -> R = if a < 0 { -1 } else { 1 }
 hello = print(7)
 
 main {
@@ -256,6 +256,6 @@ fn a_written_result_is_checked_against_the_body() {
     // The blocks of a function that calls itself have to give the same.
     assert_eq!(
         point_error("g R {\n    if a < 1 { 1 } else { Point { x: g(a - 1) y: 0 } }\n}\n"),
-        "main.math:4:27: this `else` gives a `Point`, but its `if` gives a number"
+        "main.math:4:27: this `else` gives a `Point`, but its `if` gives an `R`"
     );
 }

@@ -28,10 +28,10 @@ pub(super) struct Heap {
     pub(super) release: FuncId,
     pub(super) unique: FuncId,
     pub(super) count: FuncId,
-    array_new: FuncId,
+    pub(super) array_new: FuncId,
     data: FuncId,
     pub(super) at: FuncId,
-    push: FuncId,
+    pub(super) push: FuncId,
     join: FuncId,
     dict_new: FuncId,
     pub(super) dict_slot: FuncId,
@@ -129,19 +129,25 @@ impl Helpers {
 const BYTES: i64 = 8;
 
 impl Generator<'_> {
-    /// A value of the type holds a list or a text somewhere, which counts
-    /// the values that use it.
+    /// A value of the type holds a list, a text or a function somewhere,
+    /// which counts the values that use it.
     pub(super) fn counted(&self, ty: Type) -> bool {
         let program = self.program;
         match ty {
-            Type::Array(_) | Type::Dict(_) | Type::Text => true,
+            Type::Array(_) | Type::Dict(_) | Type::Text | Type::Function(_) => true,
             Type::Struct(index) => {
                 let item = &program.structs[index];
                 let fields = item.fields.iter().map(|field| field.ty);
                 let cases = item.cases.iter().flat_map(|case| case.data.iter().copied());
                 fields.chain(cases).any(|inner| self.counted(inner))
             }
-            Type::Real | Type::Bool | Type::Unit | Type::Unknown => false,
+            Type::Real
+            | Type::Float32
+            | Type::Whole(_)
+            | Type::Bool
+            | Type::Unit
+            | Type::Unknown
+            | Type::Open(_) => false,
         }
     }
 
@@ -222,7 +228,7 @@ impl Generator<'_> {
     fn walk(&mut self, ty: Type, values: &[Value], up: bool, frame: &mut Frame) {
         let program = self.program;
         match ty {
-            Type::Array(_) | Type::Dict(_) | Type::Text => {
+            Type::Array(_) | Type::Dict(_) | Type::Text | Type::Function(_) => {
                 let Some(&real) = values.first() else {
                     return;
                 };
@@ -230,6 +236,8 @@ impl Generator<'_> {
                 let function = match (ty, up) {
                     (Type::Text, true) => self.text.retain,
                     (Type::Text, false) => self.text.release,
+                    (Type::Function(_), true) => self.closures.retain,
+                    (Type::Function(_), false) => self.closures.release,
                     (_, true) => self.heap.retain,
                     (_, false) => self.heap.release,
                 };
@@ -277,7 +285,13 @@ impl Generator<'_> {
                 frame.builder.switch_to_block(after);
                 frame.builder.seal_block(after);
             }
-            Type::Real | Type::Bool | Type::Unit | Type::Unknown => {}
+            Type::Real
+            | Type::Float32
+            | Type::Whole(_)
+            | Type::Bool
+            | Type::Unit
+            | Type::Unknown
+            | Type::Open(_) => {}
         }
     }
 
@@ -365,11 +379,7 @@ impl Generator<'_> {
         builder.switch_to_block(entry);
         builder.seal_block(entry);
         let address = builder.block_params(entry)[0];
-        let mut frame = Frame {
-            builder,
-            locals: Vec::new(),
-            loops: Vec::new(),
-        };
+        let mut frame = Frame::plain(builder);
         let values = self.load(address, size(&self.program.structs, ty), &mut frame);
         self.walk(ty, &values, up, &mut frame);
         frame.builder.ins().return_(&[]);
@@ -410,9 +420,13 @@ impl Generator<'_> {
         let element = self.program.arrays[at];
         let width = size(&self.program.structs, element);
         let mut values = Vec::with_capacity(elements.len());
+        let waiting = frame.waiting.len();
         for expr in elements {
-            values.push(self.value(expr, frame)?);
+            let reals = self.value(expr, frame)?;
+            self.wait(element, &reals, frame);
+            values.push(reals);
         }
+        frame.waiting.truncate(waiting);
         let [retain, release] = self.helper_addresses(element, frame)?;
         let address = self.address();
         let width_value = frame.builder.ins().iconst(address, width as i64);
@@ -448,9 +462,15 @@ impl Generator<'_> {
         let structs = &self.program.structs;
         let (key_width, value_width) = (size(structs, key), size(structs, value));
         let mut computed = Vec::with_capacity(entries.len());
-        for (key, value) in entries {
-            computed.push((self.value(key, frame)?, self.value(value, frame)?));
+        let waiting = frame.waiting.len();
+        for (key_expr, value_expr) in entries {
+            let key_reals = self.value(key_expr, frame)?;
+            self.wait(key, &key_reals, frame);
+            let value_reals = self.value(value_expr, frame)?;
+            self.wait(value, &value_reals, frame);
+            computed.push((key_reals, value_reals));
         }
+        frame.waiting.truncate(waiting);
         let [retain, release] = self.helper_addresses(value, frame)?;
         let [key_retain, key_release] = self.helper_addresses(key, frame)?;
         let [hash, same] = self.key_addresses(key, frame)?;
@@ -492,10 +512,14 @@ impl Generator<'_> {
         frame: &mut Frame,
     ) -> Result<Vec<Value>, Error> {
         let (list, owned) = self.operand(base, frame)?;
+        let waiting = frame.waiting.len();
+        if owned {
+            self.wait(base.ty, &list, frame);
+        }
         let pointer = self.pointer(list[0], frame);
         let found = match base.ty {
             Type::Array(_) => {
-                let index = self.real(index, frame)?;
+                let index = self.index(index, frame)?;
                 self.call(self.heap.at, &[pointer, index], frame)[0]
             }
             _ => {
@@ -506,6 +530,7 @@ impl Generator<'_> {
                 found
             }
         };
+        frame.waiting.truncate(waiting);
         let values = self.load(found, size(&self.program.structs, ty), frame);
         self.retain(ty, &values, frame);
         self.done_with(base.ty, &list, owned, frame);
@@ -548,9 +573,16 @@ impl Generator<'_> {
             return Ok(Vec::new());
         }
         let (list, owned) = self.operand(list_expr, frame)?;
+        let waiting = frame.waiting.len();
+        if owned {
+            self.wait(list_expr.ty, &list, frame);
+        }
         let pointer = self.pointer(list[0], frame);
         let result = match op {
-            Builtin::Count => self.call(self.heap.count, &[pointer], frame),
+            Builtin::Count => {
+                let count = self.call(self.heap.count, &[pointer], frame)[0];
+                vec![Self::counted_whole(count, frame)]
+            }
             Builtin::Empty => {
                 let count = self.call(self.heap.count, &[pointer], frame)[0];
                 let zero = frame.builder.ins().f64const(0.0);
@@ -585,34 +617,43 @@ impl Generator<'_> {
                     let zero = frame.builder.ins().f64const(0.0);
                     vec![frame.builder.ins().select(missing, zero, one)]
                 } else {
-                    self.optional(found, missing, list_expr.ty, ty, frame)?
+                    let Type::Dict(at) = list_expr.ty else {
+                        return Err(refused());
+                    };
+                    let value = self.program.dicts[at].1;
+                    self.optional(found, missing, value, ty, true, frame)
                 };
                 self.release(key_expr.ty, &key, frame);
                 result
             }
-            Builtin::Append | Builtin::Remove | Builtin::Text(_) | Builtin::File(_) => {
+            Builtin::Append
+            | Builtin::Remove
+            | Builtin::Text(_)
+            | Builtin::File(_)
+            | Builtin::Array(_)
+            | Builtin::Random
+            | Builtin::Seed => {
                 return Err(refused());
             }
         };
+        frame.waiting.truncate(waiting);
         self.done_with(list_expr.ty, &list, owned, frame);
         Ok(result)
     }
 
-    /// `get` of a dictionary: `Some` with a copy of the value at `found`,
-    /// or `None` when `missing` holds. `Some` is case 0 of `Option` and
-    /// `None` case 1.
-    fn optional(
+    /// An `Option` of the type `ty`: `Some` with the value at `found`, or
+    /// `None` when `missing` holds. `value` is the type of the value. With
+    /// `copy` the value stays where it is too, so it is counted up. `Some`
+    /// is case 0 of `Option` and `None` case 1.
+    pub(super) fn optional(
         &mut self,
         found: Value,
         missing: Value,
-        dict: Type,
+        value: Type,
         ty: Type,
+        copy: bool,
         frame: &mut Frame,
-    ) -> Result<Vec<Value>, Error> {
-        let Type::Dict(at) = dict else {
-            return Err(refused());
-        };
-        let value = self.program.dicts[at].1;
+    ) -> Vec<Value> {
         let structs = &self.program.structs;
         let (reals, value_reals) = (size(structs, ty), size(structs, value));
         let result = frame.variables(reals);
@@ -624,7 +665,9 @@ impl Generator<'_> {
         frame.builder.seal_block(some);
         let mut row = vec![frame.builder.ins().f64const(0.0)];
         let loaded = self.load(found, value_reals, frame);
-        self.retain(value, &loaded, frame);
+        if copy {
+            self.retain(value, &loaded, frame);
+        }
         row.extend(loaded);
         while row.len() < reals {
             row.push(frame.builder.ins().f64const(0.0));
@@ -641,7 +684,7 @@ impl Generator<'_> {
         frame.builder.ins().jump(after, &[]);
         frame.builder.switch_to_block(after);
         frame.builder.seal_block(after);
-        Ok(frame.read(&result))
+        frame.read(&result)
     }
 
     /// A loop over the elements of the array at `list`. `each` makes the

@@ -18,12 +18,12 @@ fn a_name_of_the_standard_library_cannot_be_defined() {
         format!("main.math:2:5: `+` for these types {taken}")
     );
     // Only the standard library names a function of the C library.
-    assert_eq!(error("tan R\n"), "main.math:1:1: `tan` needs a body");
+    assert_eq!(error("cot R\n"), "main.math:1:1: `cot` needs a body");
 }
 
 /// 6 digits behind the point, so the last digits of a C library that
 /// rounds another way do not show.
-const ROUND: &str = "round R { floor(a * 1000000 + 0.5) / 1000000 }
+const ROUND: &str = "near R { floor(a * 1000000 + 0.5) / 1000000 }
 ";
 
 #[test]
@@ -32,17 +32,119 @@ fn the_functions_of_the_c_library_are_there() {
     print(sqrt(16))
     print(floor(2.7))
     print(floor(-2.5))
-    print(round(sin(PI / 2)))
+    print(near(sin(PI / 2)))
     print(cos(0))
     print(exp(0))
     print(log(1))
     print(atan2(0, 1))
-    print(round(atan2(1, 1) * 4 / PI))
+    print(near(atan2(1, 1) * 4 / PI))
 }
 ";
     assert_eq!(
         run(&format!("{ROUND}{source}")),
         "4\n2\n-3\n1\n1\n1\n0\n0\n1\n"
+    );
+}
+
+#[test]
+fn the_number_functions_are_there() {
+    let source = r"main {
+    print(round(2.5))
+    print(round(-2.5))
+    print(round(2.4))
+    print(ceil(2.1))
+    print(ceil(-2.1))
+    print(trunc(2.7))
+    print(trunc(-2.7))
+    print(near(tan(PI / 4)))
+    print(near(asin(1) * 2 / PI))
+    print(near(acos(0) * 2 / PI))
+    print(near(atan(1) * 4 / PI))
+    print(sinh(0))
+    print(cosh(0))
+    print(near(tanh(100)))
+    print(near(log2(1024)))
+    print(near(log10(0.001)))
+}
+";
+    assert_eq!(
+        run(&format!("{ROUND}{source}")),
+        "3\n-3\n2\n3\n-2\n2\n-2\n1\n1\n1\n1\n0\n1\n1\n10\n-3\n"
+    );
+}
+
+#[test]
+fn abs_min_and_max_work_for_each_number_type() {
+    let source = r"main {
+    print(abs(-3))
+    print(abs(2.5))
+    print(abs(-2.5))
+    i: I8 = -5
+    print(abs(i))
+    print(min(3, 8))
+    print(max(3, 8))
+    print(min(-1.5, 2))
+    print(max(2.5, 1.5))
+    u: U8 = 200
+    print(max(u, 7))
+    print([4 5 3].fold(0, max(a, b)))
+}
+";
+    assert_eq!(run(source), "3\n2.5\n2.5\n5\n3\n8\n-1.5\n2.5\n200\n5\n");
+}
+
+#[test]
+fn random_gives_numbers_that_seed_repeats() {
+    let source = r"main {
+    seed(1)
+    x = random
+    y = random
+    seed(1)
+    print(x == random and y == random)
+    print(x != y)
+    print(0 <= x < 1 and 0 <= y < 1)
+    seed(2)
+    print(x != random)
+    total = 0.0
+    for i = 1..1000 {
+        total += random
+    }
+    print(400 < total < 600)
+}
+";
+    assert_eq!(run(source), "true\ntrue\ntrue\ntrue\ntrue\n");
+    // With no `seed` each run has other numbers.
+    let unseeded = "main {\n    print(random)\n}\n";
+    assert_ne!(run(unseeded), run(unseeded));
+}
+
+#[test]
+fn a_wrong_use_of_a_number_function_is_refused() {
+    // A mistake in a copy of the standard library is told at the call,
+    // with the line of the standard library it is in.
+    let unsigned = error("main {\n    u: U8 = 3\n    print(abs(u))\n}\n");
+    let start =
+        "main.math:3:11: `-` is not defined for a `U8`, which holds no number below 0, in line ";
+    assert!(unsigned.starts_with(start), "{unsigned}");
+    assert!(
+        unsigned.ends_with(" of `abs` with `T` as `U8`"),
+        "{unsigned}"
+    );
+    let truths = error("main {\n    print(min(true, false))\n}\n");
+    let start = "main.math:2:11: a number is needed here, but this is a `Bool`, in line ";
+    assert!(truths.starts_with(start), "{truths}");
+    assert!(truths.ends_with(" of `min` with `T` as `Bool`"), "{truths}");
+    assert_eq!(
+        error("main {\n    print(random())\n}\n"),
+        "main.math:2:11: `random` gives a value, so it is called with no `()`"
+    );
+    assert_eq!(
+        error("main {\n    seed\n}\n"),
+        "main.math:2:5: wrong number of arguments for `seed`: 1 needed, 0 given"
+    );
+    assert_eq!(
+        error("random R = a\n\nmain {\n    print(1)\n}\n"),
+        "main.math:1:1: `random` is built in and cannot be defined"
     );
 }
 
@@ -123,8 +225,8 @@ C { r: 8 i: 0 }
 #[test]
 fn a_power_that_is_not_whole_goes_through_the_logarithm() {
     let source = r"show C {
-    print(round(a.r))
-    print(round(a.i))
+    print(near(a.r))
+    print(near(a.i))
 }
 
 main {
@@ -134,7 +236,7 @@ main {
     show(I^I)
     show((1 + 1i).exp)
     show((1 + 1i).log)
-    print(round((1 + 1i).arg * 4 / PI))
+    print(near((1 + 1i).arg * 4 / PI))
     print((0 * I)^0.5)
     print(I^(1 / 0))
 }
@@ -165,17 +267,17 @@ fn the_triangle_program_runs() {
     assert_eq!(
         run(r"degrees R = a * 180 / PI
 
-round R = floor(a * 100 + 0.5) / 100
+near R = floor(a * 100 + 0.5) / 100
 
 main {
-    a = 3
-    b = 4
-    print(sqrt(a^2 + b^2))
-    print(round(degrees(atan2(a, b))))
-    print(round(sin(PI / 6)))
-    print(round(cos(PI / 3)))
-    print(round(exp(1)))
-    print(round(log(exp(2))))
+    x = 3
+    y = 4
+    print(sqrt(x^2 + y^2))
+    print(near(degrees(atan2(x, y))))
+    print(near(sin(PI / 6)))
+    print(near(cos(PI / 3)))
+    print(near(exp(1)))
+    print(near(log(exp(2))))
 }
 "),
         "5\n36.87\n0.5\n0.5\n2.72\n2\n"

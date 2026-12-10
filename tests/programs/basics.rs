@@ -23,17 +23,22 @@ const FORMULA_PRINTS: &str = "14\n5.344535435783466e+69\n";
 /// What each example prints, by its path in the folder `examples`. Each
 /// file is a program that shows 1 feature, and `libraries` is a project
 /// that uses the library `geo`.
-const EXAMPLES: [(&str, &str); 22] = [
+const EXAMPLES: [(&str, &str); 32] = [
     (
         "basics/constants.math",
         "3.141592653589793\n6.283185307179586\n0.25\n",
     ),
+    ("basics/function_values.math", "2.5\n12\n5\n13\nR -> R\n"),
     ("basics/functions.math", "8\n12\n120\n42\n1\n84\n"),
     (
         "basics/numbers.math",
-        "7\n9\n3.5\n1024\n-2\n1000\n0.30000000000000004\n4\n2\n0\n",
+        "7\n9\n3\n1024\n-2\n1000\n0.30000000000000004\n4\n2\n0\n",
     ),
     ("basics/variables.math", "11\n21\n"),
+    (
+        "collections/array_methods.math",
+        "[1 1 3 4 5]\n[5 1 4 1 3]\nSome(3)\nSome(5)\ntrue\nSome(1)\n[1 4 1]\n[9 1 16 1 25]\n[3 4 5]\n[5 4 3 1 1]\nSome(4)\ntrue\nfalse\n14\nSome(5)\n[9 1 4 1]\na-b-c\n",
+    ),
     (
         "collections/arrays.math",
         "[2 3 5 7]\n2\n4\n[2 3 5 7 11 13]\n2\n41\n[[1 2] [0 1]]\ntrue\n",
@@ -55,9 +60,34 @@ const EXAMPLES: [(&str, &str); 22] = [
     ("flow/if.math", "-1\n0\n1\n40\n"),
     ("flow/loops.math", "17\n97\n"),
     (
+        "flow/return.math",
+        "Some(8)\nNone\n-1\n0\n1\nnobody is here\nlabas Vilnius\n",
+    ),
+    (
         "libraries/main.math",
         "Point { x: 1 y: 2 }\n2.23606797749979\nPoint { x: 0 y: 0 }\nPoint { x: 1 y: 2 }\nRect(3 -4)\n-12\n-4\n",
     ),
+    (
+        "numbers/bits.math",
+        "5\ntrue\nfalse\n1\n250\n1024\n-64\n255\ntrue\n",
+    ),
+    (
+        "numbers/changes.math",
+        "200000\n25\n2\n-2\n255\n0.33333334\n2.3333333333333335\n",
+    ),
+    (
+        "numbers/division.math",
+        "3\n1\n-3\n-1\n3.5\n1.5\n3.5\ntrue\nfalse\n",
+    ),
+    (
+        "numbers/functions.math",
+        "3\n2.5\n3\n2.5\n3\n3\n-2\n0\n1\n0\n1\n0\n1\n0\n3\n3\ntrue\ntrue\n",
+    ),
+    (
+        "numbers/whole.math",
+        "42\n255\n-128\n18446744073709551615\n340282366920938463463374607431768211455\n113427455640312821154458202477256070485\n43\n4611686018427387904\n",
+    ),
+    ("numbers/written.math", "3\n3.5\n0.5\n10\n6\n[1 2.5]\n"),
     (
         "text/braces.math",
         "Vilnius has 7 letters\n[1 2] and Point { x: 1 y: 2 } and true\na { is a brace\n7\n",
@@ -67,12 +97,16 @@ const EXAMPLES: [(&str, &str); 22] = [
         "made files_example\n[\"one\" \"two\"]\nOk([\"kept.txt\" \"notes.txt\"])\ntrue\nErr(\"cannot read files_example/missing.txt: no such file or directory\")\nOk\nfalse\n",
     ),
     (
+        "text/question.math",
+        "Ok(2)\nErr(\"-8 is below 0\")\nSome(\"labas!\")\nNone\n[\"one\"]\n",
+    ),
+    (
         "text/results.math",
         "Ok(4)\nErr(\"-2 is below 0\")\n4\nsaved\ndisk full\nNote { text: \"a\" saved: Ok }\n",
     ),
     (
         "text/texts.math",
-        "labas Vilnius!\ntrue\n7\n2\n[\"a b\" \"c\"]\n[\"3.5\" \"2\" \"x\"]\n5.5\n[\"one two\" \"three\"]\n[\"the\" \"cat\" \"sat\"]\ntrue\ntrue\n2\n",
+        "labas Vilnius!\ntrue\ntrue\n7\n2\n[\"a b\" \"c\"]\n[\"3.5\" \"2\" \"x\"]\n5.5\n[\"one two\" \"three\"]\n[\"the\" \"cat\" \"sat\"]\ntrue\ntrue\n2\n",
     ),
     (
         "types/complex.math",
@@ -238,7 +272,7 @@ fn operators_follow_the_order_of_math() {
         "8 / 4 / 2",
         "-2^2",
         "2^3^2",
-        "2^-1",
+        "2.0^-1",
         "2^10",
     ]);
     assert_eq!(found, ["7", "9", "4", "1", "-4", "512", "0.5", "1024"]);
@@ -249,15 +283,15 @@ fn numbers_print_in_their_shortest_form() {
     let found = values(&[
         "100",
         "1500",
-        "-0",
-        "0 * -1",
-        "1 / 3",
+        "-0.0",
+        "0.0 * -1",
+        "1.0 / 3",
         "0.1 + 0.2",
         "1e20",
         "1.5e-7",
-        "1 / 0",
-        "-1 / 0",
-        "0 / 0 - 0 / 0",
+        "1.0 / 0",
+        "-1.0 / 0",
+        "0.0 / 0 - 0.0 / 0",
     ]);
     assert_eq!(
         found,

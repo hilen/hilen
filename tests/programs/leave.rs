@@ -1,0 +1,244 @@
+//! The ways out of a function before its end: `return`, and a `?` behind
+//! a value, which passes an `Err` or a `None` up to the caller.
+
+use std::process::Command;
+
+use super::{build, error, run, stops};
+
+#[test]
+fn a_return_leaves_its_function_at_once() {
+    let source = "first_big(xs: [Z], limit: Z) -> Z? {
+    for x in xs {
+        if x > limit {
+            return Some(x)
+        }
+    }
+    None
+}
+
+sign Z {
+    if a < 0 {
+        return -1
+    }
+    if a == 0 {
+        return 0
+    }
+    1
+}
+
+kind Z = if a > 100 {
+    return \"big\"
+} else {
+    \"small\"
+}
+
+greet Text {
+    if a.is_empty {
+        print(\"nobody\")
+        return
+    }
+    print(a)
+}
+
+only_returns Z {
+    return a * 2
+}
+
+main {
+    print(first_big([3 8 15], 5))
+    print(first_big([3 8 15], 20))
+    print(sign(-7))
+    print(sign(0))
+    print(sign(7))
+    print(kind(500))
+    print(kind(5))
+    greet(\"\")
+    greet(\"Vilnius\")
+    print(only_returns(21))
+    i = 0
+    while true {
+        i++
+        if i > 3 {
+            return
+        }
+        print(i)
+    }
+    print(\"never\")
+}
+";
+    assert_eq!(
+        run(source),
+        "Some(8)\nNone\n-1\n0\n1\nbig\nsmall\nnobody\nVilnius\n42\n1\n2\n3\n"
+    );
+}
+
+#[test]
+fn a_wrong_return_is_refused() {
+    assert_eq!(
+        error("f Z -> Z {\n    return\n}\n\nmain {\n}\n"),
+        "main.math:2:5: `f` must give a `Z`, so this `return` needs a value"
+    );
+    assert_eq!(
+        error("f Z -> Z {\n    return true\n}\n\nmain {\n}\n"),
+        "main.math:2:12: a `Z` is needed here, but this is a `Bool`"
+    );
+    assert_eq!(
+        error("f Z {\n    if a > 0 {\n        return 1\n    }\n    return true\n}\n\nmain {\n}\n"),
+        "main.math:5:5: this `return` gives a `Bool`, but the one before it gives a `Z`"
+    );
+    assert_eq!(
+        error("f Z {\n    if a > 0 {\n        return 1\n    }\n    true\n}\n\nmain {\n}\n"),
+        "main.math:5:5: `f` ends with a `Bool`, but a `return` above gives a `Z`"
+    );
+    assert_eq!(
+        error("main {\n    return 5\n}\n"),
+        "main.math:1:1: `main` gives no value, end this line with `;`"
+    );
+    assert_eq!(
+        error("X = 1\nY = return\n\nmain {\n}\n"),
+        "main.math:2:5: expected a number, a name or `(`, found `return`"
+    );
+    assert_eq!(
+        error("main {\n    return = 1\n}\n"),
+        "main.math:2:12: expected a number, a name or `(`, found `=`"
+    );
+}
+
+#[test]
+fn a_question_mark_passes_an_err_or_a_none_up() {
+    let source = "half R -> Result<R> = if a >= 0 { Ok(a / 2) } else { Err(\"{a} is below 0\") }
+
+quarter R -> Result<R> {
+    first = half(a)?
+    Ok(half(first)?)
+}
+
+eighth R -> Result<R> {
+    Ok(half(quarter(a)?)?)
+}
+
+first_word Text -> Text? {
+    words = a.words
+    if words.is_empty {
+        return None
+    }
+    Some(words[0])
+}
+
+shout Text -> Text? = Some(first_word(a)? + \"!\")
+
+check R -> Result {
+    half(a)?
+    Ok
+}
+
+main {
+    print(quarter(8))
+    print(quarter(-8))
+    print(eighth(16))
+    print(eighth(-1))
+    print(shout(\"labas rytas\"))
+    print(shout(\"\"))
+    print(check(1))
+    print(check(-1))
+    print(half(5)? + 1)
+    check(2)?
+    print(half(-3)?)
+    print(\"never\")
+}
+";
+    let (printed, told) = stops(source);
+    assert_eq!(
+        printed,
+        "Ok(2)\nErr(\"-8 is below 0\")\nOk(2)\nErr(\"-1 is below 0\")\nSome(\"labas!\")\nNone\nOk\nErr(\"-1 is below 0\")\n3.5\n"
+    );
+    assert_eq!(told, "error: -3 is below 0\n");
+}
+
+#[test]
+fn a_wrong_question_mark_is_refused() {
+    let half = "half R -> Result<R> = if a >= 0 { Ok(a / 2) } else { Err(\"low\") }\n\n";
+    assert_eq!(
+        error(&format!(
+            "{half}f R -> R {{\n    half(a)?\n}}\n\nmain {{\n}}\n"
+        )),
+        "main.math:4:12: this `?` passes an `Err` up, so `f` has to give a `Result`, but it gives an `R`"
+    );
+    assert_eq!(
+        error(&format!(
+            "{half}f R -> R? {{\n    Some(half(a)?)\n}}\n\nmain {{\n}}\n"
+        )),
+        "main.math:4:17: this `?` passes an `Err` up, so `f` has to give a `Result`, but it gives a `R?`"
+    );
+    assert_eq!(
+        error("f Z -> Result<Z> {\n    x: Z? = Some(a)\n    Ok(x?)\n}\n\nmain {\n}\n"),
+        "main.math:3:9: this `?` passes a `None` up, so `f` has to give an optional value, but it gives a `Result<Z>`"
+    );
+    assert_eq!(
+        error("main {\n    x = 5\n    print(x?)\n}\n"),
+        "main.math:3:12: a `?` stands behind a `Result` or an optional value, but this is a `Z`"
+    );
+    assert_eq!(
+        error("main {\n    x: Z? = Some(5)\n    print(x?)\n}\n"),
+        "main.math:3:12: a `?` in `main` stands behind a `Result`, whose `Err` says why the program ends"
+    );
+}
+
+/// A way out in the middle of a value drops the values that were
+/// computed already, and every local of the function.
+#[test]
+fn a_way_out_frees_every_list() {
+    let source = "make Z -> [Z] = [a a]
+
+low Z -> Result<[Z]> = if a > 0 { Ok([a]) } else { Err(\"low {a}\") }
+
+both(x: [Z], y: [Z]) = x.count + y.count
+
+sum Z -> Result<Z> {
+    kept = make(a)
+    names = [\"a\" \"b\"]
+    for name in names {
+        if name == \"b\" {
+            print(both(make(1), low(a)?) + kept.count + [make(2) low(a)?].count)
+        }
+    }
+    Ok(both(make(1), low(a)?) + \"{make(3)} {low(a)?}\".count)
+}
+
+find [Text] -> Text? {
+    for name in a + [\"z\"] {
+        copy = [name name]
+        if name == \"b\" {
+            return Some(copy[0] + \"!\")
+        }
+    }
+    None
+}
+
+main {
+    print(sum(2))
+    print(sum(0))
+    print(find([\"a\" \"b\" \"c\"]))
+    print(find([\"a\"]))
+}
+";
+    let (dir, output) = build(source);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let program = Command::new(dir.path().join("target").join("main"))
+        .env("MATH_LISTS", "1")
+        .output()
+        .unwrap();
+    assert!(program.status.success());
+    assert_eq!(
+        String::from_utf8(program.stdout).unwrap(),
+        "7\nOk(12)\nErr(\"low 0\")\nSome(\"b!\")\nNone\n"
+    );
+    assert_eq!(
+        String::from_utf8(program.stderr).unwrap(),
+        "lists left: 0\n"
+    );
+}

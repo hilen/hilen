@@ -333,6 +333,15 @@ impl<'a> Items<'a> {
         Some(written)
     }
 
+    /// The type at this token that is no function, if one stands here.
+    fn plain(&mut self) -> Option<Written> {
+        let written = self
+            .index
+            .plain_type(self.tokens, self.at, self.tokens.len())?;
+        self.at = written.next;
+        Some(written)
+    }
+
     fn type_name(&mut self) -> Option<Ty> {
         self.written().map(|written| written.ty)
     }
@@ -601,7 +610,7 @@ impl<'a> Items<'a> {
             // The parameter has no name in the head, so it is defined
             // where its type stands.
             let range = self.range(self.at);
-            let written = self.written();
+            let written = self.plain();
             equals = written.as_ref().is_some_and(|written| written.equals);
             function.locals.push(Local {
                 name: PARAM.to_string(),

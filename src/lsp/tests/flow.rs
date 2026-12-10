@@ -50,7 +50,7 @@ fn the_counter_of_a_for_is_a_number_of_its_function() {
     let counter = symbol(&index, LOOPS, "i = 1", 0);
     assert_eq!(counter, local(0, "i"));
     assert_eq!(symbol(&index, LOOPS, "i > 3", 0), counter);
-    assert_eq!(alone(&index).describe(&counter, LOOPS).unwrap(), "i: R");
+    assert_eq!(alone(&index).describe(&counter, LOOPS).unwrap(), "i: Z");
     // The `n` in front of the `{` of the loop is a name, not the start of
     // a struct value.
     assert_eq!(symbol(&index, LOOPS, "n {", 0), local(0, "n"));
@@ -63,7 +63,7 @@ fn a_comparison_gives_a_bool_and_a_loop_gives_nothing() {
         let function = Symbol::Function(name.to_string());
         alone(&index).describe(&function, LOOPS).unwrap()
     };
-    assert_eq!(describe("count"), "count(n: R, stop: Bool) -> R");
+    assert_eq!(describe("count"), "count(n: R, stop: Bool) -> Z");
     assert_eq!(describe("positive"), "positive R -> Bool");
     // The value the block of a loop ends with is no value of the function.
     assert_eq!(describe("spin"), "spin R");

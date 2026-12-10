@@ -12,14 +12,19 @@ use crate::{
 };
 
 impl Parser {
-    /// A whole value, with `or` binding loosest: `a or b and c` is
-    /// `a or (b and c)`.
+    /// A whole value, with `or` and `xor` binding loosest: `a or b and c`
+    /// is `a or (b and c)`.
     pub(super) fn expr(&mut self) -> Result<Expr, Error> {
         let mut left = self.conjunction()?;
-        while self.peek() == &TokenKind::Or && !self.line_ends() {
+        while !self.line_ends() {
+            let op = match self.peek() {
+                TokenKind::Or => Logic::Or,
+                TokenKind::Xor => Logic::Xor,
+                _ => break,
+            };
             let pos = self.advance().pos;
             let right = self.conjunction()?;
-            left = logic(Logic::Or, pos, left, right);
+            left = logic(op, pos, left, right);
         }
         Ok(left)
     }
@@ -97,10 +102,31 @@ impl Parser {
     fn product(&mut self) -> Result<Expr, Error> {
         let mut left = self.unary()?;
         loop {
-            let op = match self.peek() {
+            // A shift binds like `*` and `/`: it multiplies or divides
+            // by a power of 2.
+            let up = match self.peek() {
                 _ if self.line_ends() => return Ok(left),
+                TokenKind::Shl => Some(true),
+                TokenKind::Shr => Some(false),
+                _ => None,
+            };
+            if let Some(up) = up {
+                let pos = self.advance().pos;
+                let by = self.unary()?;
+                left = Expr {
+                    kind: ExprKind::Shift {
+                        up,
+                        value: Box::new(left),
+                        by: Box::new(by),
+                    },
+                    pos,
+                };
+                continue;
+            }
+            let op = match self.peek() {
                 TokenKind::Star => BinaryOp::Multiply,
                 TokenKind::Slash => BinaryOp::Divide,
+                TokenKind::Percent => BinaryOp::Remainder,
                 _ => return Ok(left),
             };
             let pos = self.advance().pos;
@@ -163,6 +189,15 @@ impl Parser {
                         base: Box::new(expr),
                         index: Box::new(index),
                     },
+                    pos,
+                };
+                continue;
+            }
+            // A `?` right at a value passes its `Err` or its `None` up.
+            if self.peek() == &TokenKind::Question && self.touches() {
+                let pos = self.advance().pos;
+                expr = Expr {
+                    kind: ExprKind::Try(Box::new(expr)),
                     pos,
                 };
                 continue;
@@ -241,6 +276,7 @@ impl Parser {
         let Token { kind, pos, .. } = self.advance();
         let kind = match kind {
             TokenKind::Number(number) => ExprKind::Number(number),
+            TokenKind::Whole(number) => ExprKind::Whole(number),
             TokenKind::Imaginary(number) => ExprKind::Imaginary(number),
             TokenKind::Text(text) => ExprKind::Text(text),
             TokenKind::True => ExprKind::Bool(true),

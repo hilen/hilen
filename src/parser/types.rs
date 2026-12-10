@@ -3,13 +3,31 @@
 
 use super::{Parser, unexpected};
 use crate::{
-    ast::{List, OPTION, TypeName},
-    error::Error,
+    ast::{self, List, OPTION, TypeName},
+    error::{Error, Pos},
     lexer::{Token, TokenKind},
 };
 
+/// The type of a function that takes values of the types `takes` and
+/// gives one of the type `gives`.
+fn function_type(takes: Vec<TypeName>, gives: TypeName, pos: Pos) -> TypeName {
+    let taken: Vec<String> = takes.iter().map(shown).collect();
+    let one = matches!(takes.as_slice(), [only] if !matches!(only.list, Some(List::Function(..))));
+    let name = ast::function_type(&taken, one, &shown(&gives));
+    TypeName {
+        library: None,
+        name,
+        pos,
+        of: None,
+        list: Some(List::Function(takes, Box::new(gives))),
+    }
+}
+
 /// A type as a message writes it, like `Pair<R>`.
 fn shown(ty: &TypeName) -> String {
+    if ty.list.is_some() {
+        return ty.name.clone();
+    }
     match &ty.of {
         Some(of) => format!("{}<{}>", ty.name, shown(of)),
         None => ty.name.clone(),
@@ -22,6 +40,34 @@ impl Parser {
     /// dictionary type `[Ip: R]`. A `?` behind a type makes it optional:
     /// `R?` is `Option<R>`.
     pub(super) fn type_name(&mut self, wanted: &str) -> Result<TypeName, Error> {
+        // The types of several values of a function stand in `( )`.
+        if self.peek() == &TokenKind::LeftParen {
+            let pos = self.advance().pos;
+            let mut takes = Vec::new();
+            while self.peek() != &TokenKind::RightParen {
+                takes.push(self.type_name("a type")?);
+                if !self.eat(&TokenKind::Comma) {
+                    break;
+                }
+            }
+            self.expect(&TokenKind::RightParen, "`,` or `)`")?;
+            self.expect(&TokenKind::Arrow, "`->`")?;
+            let gives = self.type_name("a type")?;
+            return Ok(function_type(takes, gives, pos));
+        }
+        let ty = self.plain_type(wanted)?;
+        if self.peek() != &TokenKind::Arrow {
+            return Ok(ty);
+        }
+        self.advance();
+        let gives = self.type_name("a type")?;
+        let pos = ty.pos;
+        Ok(function_type(vec![ty], gives, pos))
+    }
+
+    /// A type that is no function: in the head of a function the `->`
+    /// behind the type of its 1 value starts what the function gives.
+    pub(super) fn plain_type(&mut self, wanted: &str) -> Result<TypeName, Error> {
         let ty = if self.peek() == &TokenKind::LeftBracket {
             self.list_type()?
         } else {
@@ -79,6 +125,7 @@ impl Parser {
         let name = match &list {
             List::Array(of) => format!("[{}]", shown(of)),
             List::Dict(key, value) => format!("[{}: {}]", shown(key), shown(value)),
+            List::Function(..) => String::new(),
         };
         Ok(TypeName {
             library: None,

@@ -104,8 +104,8 @@ corner {
 #[test]
 fn a_name_of_a_function_can_get_a_new_value() {
     let source = r"main {
-    a = 2
-    total: R = a * 10
+    n = 2
+    total: R = n * 10
     total = total + 1
     print(total)
     p = Point { x: 1 y: 2 }
@@ -335,15 +335,15 @@ fn a_wrong_struct_is_refused() {
 fn a_value_of_the_wrong_type_is_refused() {
     assert_eq!(
         point_error("f Point {\n    a + 1\n}\n"),
-        "main.math:4:7: `+` is not defined for a `Point` and a number"
+        "main.math:4:7: `+` is not defined for a `Point` and a `Z`"
     );
     assert_eq!(
         point_error("f Point {\n    1\n}\n\nmain {\n    print(f(2))\n}\n"),
-        "main.math:8:13: a `Point` is needed here, but this is a number"
+        "main.math:8:13: a `Point` is needed here, but this is a `Z`"
     );
     assert_eq!(
         point_error("f -> Point {\n    1\n}\n"),
-        "main.math:4:5: `f` must give a `Point`, but this is a number"
+        "main.math:4:5: `f` must give a `Point`, but this is a `Z`"
     );
     assert_eq!(
         point_error("f -> Point {\n}\n"),
@@ -355,14 +355,14 @@ fn a_value_of_the_wrong_type_is_refused() {
     );
     assert_eq!(
         point_error("main {\n    p: Point = 3\n}\n"),
-        "main.math:4:16: `p` is declared as a `Point`, but this is a number"
+        "main.math:4:16: `p` is declared as a `Point`, but this is a `Z`"
     );
     assert_eq!(
         point_error("main {\n    p = Point { x: 1 y: 2 }\n    p.x = p\n}\n"),
-        "main.math:5:11: a number is needed here, but this is a `Point`"
+        "main.math:5:11: an `R` is needed here, but this is a `Point`"
     );
     assert_eq!(
-        error("main {\n    a = print(1)\n}\n"),
+        error("main {\n    x = print(1)\n}\n"),
         "main.math:2:9: this call gives no value, but a value is needed here"
     );
 }
@@ -372,7 +372,7 @@ fn a_name_that_must_not_change_is_refused() {
     // A name gets its first value with `=` and no word in front, and a
     // new one the same way. A function of its name is hidden by it.
     assert_eq!(
-        run("f {\n    1\n}\n\nmain {\n    a = 1\n    a = a + f\n    f = 5\n    print(a + f)\n}\n"),
+        run("f {\n    1\n}\n\nmain {\n    x = 1\n    x = x + f\n    f = 5\n    print(x + f)\n}\n"),
         "7\n"
     );
     assert_eq!(
@@ -384,16 +384,16 @@ fn a_name_that_must_not_change_is_refused() {
         "main.math:6:14: only a variable or a field of it can get a new value"
     );
     assert_eq!(
-        error("main {\n    a = 1\n    a: R = 2\n}\n"),
-        "main.math:3:5: `a` is already defined in this function"
+        error("main {\n    x = 1\n    x: R = 2\n}\n"),
+        "main.math:3:5: `x` is already defined in this function"
     );
     assert_eq!(
-        error("main {\n    a = 1\n    a = Empty {}\n}\n\nEmpty {}\n"),
-        "main.math:3:9: a number is needed here, but this is a `Empty`"
+        error("main {\n    x = 1\n    x = Empty {}\n}\n\nEmpty {}\n"),
+        "main.math:3:9: a `Z` is needed here, but this is a `Empty`"
     );
     assert_eq!(
-        error("main {\n    print(a)\n    a = 1\n}\n"),
-        "main.math:2:11: unknown name `a`"
+        error("main {\n    print(x)\n    x = 1\n}\n"),
+        "main.math:2:11: unknown name `x`"
     );
 }
 

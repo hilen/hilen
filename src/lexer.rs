@@ -14,14 +14,25 @@ pub enum TokenKind {
     For,
     Break,
     Continue,
+    /// `return`, which leaves the function at once.
+    Return,
     True,
     False,
     And,
     Or,
     Not,
+    /// `xor`: 1 of 2 values holds and not both, bit by bit for 2 whole
+    /// numbers.
+    Xor,
+    /// `shl` and `shr`, which move the bits of a whole number up or down.
+    Shl,
+    Shr,
     In,
     Ident(String),
+    /// A number with a `.` or an exponent, like `0.5` or `1e3`.
     Number(f64),
+    /// A number of digits alone, like `42`.
+    Whole(u128),
     /// A number with `i` right behind it, like `4i`.
     Imaginary(f64),
     /// A text in quotes, like `"V4"`, with its escapes read.
@@ -64,6 +75,8 @@ pub enum TokenKind {
     Minus,
     Star,
     Slash,
+    /// `%`, the rest of a division.
+    Percent,
     Caret,
     End,
 }
@@ -73,6 +86,7 @@ impl Display for TokenKind {
         let symbol = match self {
             Self::Ident(name) => return write!(f, "`{name}`"),
             Self::Number(number) => return write!(f, "`{number}`"),
+            Self::Whole(number) => return write!(f, "`{number}`"),
             Self::Imaginary(number) => return write!(f, "`{number}i`"),
             Self::Text(_) | Self::TextStart(_) | Self::TextMiddle(_) | Self::TextEnd(_) => {
                 return f.write_str("a text");
@@ -85,11 +99,15 @@ impl Display for TokenKind {
             Self::For => "for",
             Self::Break => "break",
             Self::Continue => "continue",
+            Self::Return => "return",
             Self::True => "true",
             Self::False => "false",
             Self::And => "and",
             Self::Or => "or",
             Self::Not => "not",
+            Self::Xor => "xor",
+            Self::Shl => "shl",
+            Self::Shr => "shr",
             Self::In => "in",
             Self::LeftParen => "(",
             Self::RightParen => ")",
@@ -117,6 +135,7 @@ impl Display for TokenKind {
             Self::Minus => "-",
             Self::Star => "*",
             Self::Slash => "/",
+            Self::Percent => "%",
             Self::Caret => "^",
         };
         write!(f, "`{symbol}`")
@@ -258,11 +277,15 @@ fn keyword(text: &str) -> Option<TokenKind> {
         "for" => TokenKind::For,
         "break" => TokenKind::Break,
         "continue" => TokenKind::Continue,
+        "return" => TokenKind::Return,
         "true" => TokenKind::True,
         "false" => TokenKind::False,
         "and" => TokenKind::And,
         "or" => TokenKind::Or,
         "not" => TokenKind::Not,
+        "xor" => TokenKind::Xor,
+        "shl" => TokenKind::Shl,
+        "shr" => TokenKind::Shr,
         "in" => TokenKind::In,
         _ => return None,
     })
@@ -344,12 +367,16 @@ impl Lexer {
     fn number(&mut self, pos: Pos) -> Result<TokenKind, Error> {
         let mut text = String::new();
         self.digits(&mut text);
+        // Digits alone are a whole number.
+        let mut whole = true;
         if self.peek() == Some('.') && self.peek_next().is_some_and(|c| c.is_ascii_digit()) {
+            whole = false;
             text.push('.');
             self.bump();
             self.digits(&mut text);
         }
         if matches!(self.peek(), Some('e' | 'E')) && self.exponent_follows() {
+            whole = false;
             text.push('e');
             self.bump();
             if let Some(sign @ ('+' | '-')) = self.peek() {
@@ -367,7 +394,13 @@ impl Lexer {
             self.bump();
             return Ok(TokenKind::Imaginary(number));
         }
-        Ok(TokenKind::Number(number))
+        if !whole {
+            return Ok(TokenKind::Number(number));
+        }
+        // Digits that no whole number type holds are a real number.
+        Ok(text
+            .parse()
+            .map_or(TokenKind::Number(number), TokenKind::Whole))
     }
 
     fn exponent_follows(&self) -> bool {
@@ -484,6 +517,7 @@ impl Lexer {
             '+' => TokenKind::Plus,
             '*' => TokenKind::Star,
             '/' => TokenKind::Slash,
+            '%' => TokenKind::Percent,
             '^' => TokenKind::Caret,
             '-' if self.eat('>') => TokenKind::Arrow,
             '-' => TokenKind::Minus,

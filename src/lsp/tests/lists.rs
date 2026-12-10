@@ -33,7 +33,7 @@ fn a_list_has_its_type_and_its_elements_have_theirs() {
     assert_eq!(describe(&local(1, "first")), "first: R");
     assert_eq!(describe(&local(1, "bits")), "bits: [R: Bool]");
     assert_eq!(describe(&local(1, "found")), "found: Bool?");
-    assert_eq!(describe(&local(1, "n")), "n: R");
+    assert_eq!(describe(&local(1, "n")), "n: Z");
     assert_eq!(describe(&local(1, "ys")), "ys: [[R]]");
     let total = Symbol::Function("total".to_string());
     assert_eq!(describe(&total), "total [R] -> R");
@@ -44,7 +44,32 @@ fn a_list_has_its_type_and_its_elements_have_theirs() {
 fn a_dot_behind_a_list_offers_its_methods() {
     let index = index(LISTS);
     let offers = alone(&index).offers(byte(LISTS, "xs.count", 0) + 3, LISTS);
-    assert_eq!(labels(&offers), ["count", "is_empty", "append"]);
+    assert_eq!(
+        labels(&offers),
+        [
+            "count",
+            "is_empty",
+            "append",
+            "sorted",
+            "reversed",
+            "first",
+            "last",
+            "remove",
+            "insert",
+            "pop",
+            "contains",
+            "index_of",
+            "slice",
+            "map",
+            "filter",
+            "sorted_by",
+            "find",
+            "any",
+            "all",
+            "fold",
+            "join"
+        ]
+    );
     let offers = alone(&index).offers(byte(LISTS, "bits.get", 0) + 5, LISTS);
     assert_eq!(
         labels(&offers),

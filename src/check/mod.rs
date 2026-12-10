@@ -2,13 +2,20 @@
 //! a program with a mistake. What it gives is the program as the code
 //! generator needs it.
 
+mod arrays;
 mod body;
 mod call;
+mod captures;
 mod cases;
 mod expr;
+mod functions;
+mod leave;
 mod lists;
 mod logic;
 mod names;
+mod numbers;
+mod random;
+mod rounds;
 mod start;
 mod structs;
 mod template;
@@ -16,17 +23,23 @@ mod texts;
 
 use std::{cell::RefCell, collections::HashMap};
 
-pub use self::names::{Used, World};
 use self::{
+    functions::{add_values, free_name},
     names::{Names, Taken},
+    random::of_chance,
     template::{Callee, CopyOf, Named, Owner, Pattern, StructTemplate, Template, no_any},
     texts::file_op,
 };
+pub use self::{
+    names::{Used, World},
+    random::{RANDOM, SEED},
+};
 use crate::{
-    ast::{self, ANY, BOOL, BinaryOp, Body, REAL, TEXT, TypeName},
+    ast::{self, ANY, BOOL, BinaryOp, Body, TEXT, TypeName},
     error::{Error, Pos, Unit},
     names::{capital_case, is_capital_case, is_small_case, small_case},
-    typed::{Program, Struct, Type},
+    number,
+    typed::{Function, Program, Struct, Type},
 };
 
 pub const PRINT: &str = "print";
@@ -43,8 +56,8 @@ enum Operator {
 /// What a call has to know of a function.
 struct Signature<'a> {
     name: &'a str,
-    /// The type of a method: a struct, or `R` for a sign with a number
-    /// left of it.
+    /// The type of a method: a struct, or a number type for a sign with
+    /// a number left of it.
     owner: Option<Type>,
     /// Where a method first changes its struct, if it does. No mark in
     /// the source says it, the checker reads it from the body.
@@ -115,6 +128,9 @@ struct Tables<'a> {
     arrays: RefCell<Vec<Type>>,
     /// The key type and the value type of each dictionary type.
     dicts: RefCell<Vec<(Type, Type)>>,
+    /// What each function type takes and gives, by the place
+    /// `Type::Function` names.
+    callables: RefCell<Vec<(Vec<Type>, Type)>>,
 }
 
 /// Checks the code of a build. `program` holds every text of it: the
@@ -137,15 +153,23 @@ pub fn check<'a>(program: &'a ast::Program, world: &'a World<'a>) -> Result<Prog
     // The value of a constant can call a function, and only now is it
     // known what each function gives and which methods change their struct.
     for index in 0..tables.constants.len() {
-        body::constant(&tables, index)?;
+        rounds::constant(&tables, index).map_err(|stopped| stopped.error)?;
     }
     tables.try_templates()?;
     let mut functions = Vec::with_capacity(tables.signatures.len());
     let mut waits = Vec::with_capacity(tables.signatures.len());
+    let mut numbers = Vec::new();
+    let mut values: Vec<Function> = Vec::new();
     for index in 0..tables.signatures.len() {
-        let read = body::function(&tables, index).map_err(|error| tables.at_use(index, error))?;
+        let mut read = rounds::function(&tables, index)
+            .map_err(|stopped| tables.at_use(index, stopped.error))?;
         functions.push(read.function);
+        values.append(&mut read.closures);
         waits.push(read.waits);
+        // A copy of a template has its own types for the same numbers.
+        if tables.signatures[index].copy.is_none() {
+            numbers.append(&mut read.numbers);
+        }
     }
     tables.all_known(&waits)?;
     tables.getters_fit()?;
@@ -154,12 +178,15 @@ pub fn check<'a>(program: &'a ast::Program, world: &'a World<'a>) -> Result<Prog
     } else {
         None
     };
+    add_values(values, &mut functions);
     Ok(Program {
         structs: tables.structs,
         functions,
         main,
         arrays: tables.arrays.into_inner(),
         dicts: tables.dicts.into_inner(),
+        numbers,
+        callables: tables.callables.into_inner(),
     })
 }
 
@@ -248,6 +275,7 @@ impl<'a> Tables<'a> {
             constant_names: Names::default(),
             arrays: RefCell::new(Vec::new()),
             dicts: RefCell::new(Vec::new()),
+            callables: RefCell::new(Vec::new()),
         }
     }
 
@@ -300,7 +328,8 @@ impl<'a> Tables<'a> {
         function: &'a ast::Function,
         owner: Option<Pattern>,
     ) -> Result<Template<'a>, Error> {
-        if function.name == PRINT || (owner.is_none() && file_op(&function.name).is_some()) {
+        let name = function.name.as_str();
+        if name == PRINT || (owner.is_none() && (file_op(name).is_some() || of_chance(name))) {
             return Err(Error::at(
                 function.pos,
                 format!("`{}` is built in and cannot be defined", function.name),
@@ -310,6 +339,11 @@ impl<'a> Tables<'a> {
         for (at, param) in function.params.iter().enumerate() {
             if !is_small_case(&param.name) {
                 return Err(not_small("parameter", &param.name, param.pos));
+            }
+            // A head with only a type gives its parameter the name `a`
+            // itself, and that one stands at its type.
+            if param.pos != param.ty.pos {
+                free_name(&param.name, param.pos)?;
             }
             let before = &function.params[..at];
             if before.iter().any(|known| known.name == param.name) {
@@ -420,8 +454,10 @@ impl<'a> Tables<'a> {
 
     /// The type a block of methods is for.
     fn owner(&self, target: &TypeName) -> Result<Pattern, Error> {
-        if target.library.is_none() && target.name == REAL {
-            return Ok(Pattern::Real);
+        if target.library.is_none()
+            && let Some(ty) = number::named(&target.name)
+        {
+            return Ok(Pattern::Number(ty));
         }
         if target.library.is_none() && (target.name == BOOL || target.name == TEXT) {
             return Err(Error::at(
@@ -464,11 +500,12 @@ impl<'a> Tables<'a> {
         }
         let world = self.world;
         let sign = BinaryOp::of_sign(name);
-        if sign.is_none() && *owner == Pattern::Real {
+        if sign.is_none() && matches!(owner, Pattern::Number(_)) {
             return Err(Error::at(
                 method.pos,
                 format!(
-                    "`{REAL}` is built in and gets only signs, like `+ C {{ .. }}`, no method with a name"
+                    "`{}` is built in and gets only signs, like `+ C {{ .. }}`, no method with a name",
+                    target.name
                 ),
             ));
         }
@@ -505,13 +542,14 @@ impl<'a> Tables<'a> {
                             .get(&(*owner, name))
                             .map(|at| self.sources[*at]),
                     ),
-                    Pattern::Real
+                    Pattern::Number(_)
                     | Pattern::Bool
                     | Pattern::Text
                     | Pattern::Unit
                     | Pattern::Any
                     | Pattern::Array(_)
-                    | Pattern::Dict(..) => return Ok(()),
+                    | Pattern::Dict(..)
+                    | Pattern::Function(..) => return Ok(()),
                 };
                 let template = self.method_templates.get(&(key, name));
                 let first = template.map(|at| self.templates[*at].source).or(plain);
@@ -586,137 +624,10 @@ impl<'a> Tables<'a> {
         Ok(())
     }
 
-    /// Reads the bodies until a whole round finds nothing new. A round
-    /// finds what a function gives when no `->` says it, which methods
-    /// change their struct, and which copies of the templates the code
-    /// needs. A body can call a function below it, a method that calls a
-    /// changing method on its own struct changes it too, and a copy has a
-    /// body of its own that can need more copies. So 1 round is not
-    /// enough. A function that calls itself gets what it gives from the
-    /// block that does not.
-    fn infer(&mut self) -> Result<(), Error> {
-        loop {
-            let mut grew = false;
-            let mut wants = Vec::new();
-            // A value or a body with a mistake is refused by the pass
-            // after this one.
-            for index in 0..self.constants.len() {
-                if let Ok(mut found) = body::constant(self, index) {
-                    wants.append(&mut found);
-                }
-            }
-            for index in 0..self.signatures.len() {
-                let Ok(mut read) = body::function(self, index) else {
-                    continue;
-                };
-                let signature = &mut self.signatures[index];
-                if signature.result == Type::Unknown && read.gives != Type::Unknown {
-                    signature.result = read.gives;
-                    grew = true;
-                }
-                if signature.changes.is_none() && read.changes.is_some() {
-                    signature.changes = read.changes;
-                    grew = true;
-                }
-                wants.append(&mut read.wants);
-            }
-            for want in wants {
-                grew |= self.grant(want)?;
-            }
-            if !grew {
-                return Ok(());
-            }
-        }
-    }
-
-    /// Reads the body of each template once with a `T` that is not known.
-    /// A mistake that no type of `T` could mend, like a name nothing has,
-    /// shows this way with no use of the template.
-    fn try_templates(&mut self) -> Result<(), Error> {
-        for template in 0..self.templates.len() {
-            let source = self.templates[template].source;
-            let signature = self.copy(template, Type::Unknown, source.pos)?;
-            body::read(self, &signature, source)?;
-        }
-        Ok(())
-    }
-
-    /// A mistake in the copy of a template, told at the use that asked for
-    /// the copy, with the line of the template it is in.
-    fn at_use(&self, index: usize, error: Error) -> Error {
-        let signature = &self.signatures[index];
-        let Some(copy) = signature.copy else {
-            return error;
-        };
-        let place = match error.pos() {
-            Some(pos) => format!("in line {} of", pos.line),
-            None => "in".to_string(),
-        };
-        Error::at(
-            copy.asked,
-            format!(
-                "{}, {place} `{}` with `{ANY}` as `{}`",
-                error.message(),
-                signature.name,
-                self.type_name(copy.of)
-            ),
-        )
-    }
-
-    /// Every function has what it gives. One that has not needs its own
-    /// result to tell it, like a function that calls itself in every block.
-    /// `waits` are the calls of each function whose result is not known.
-    fn all_known(&self, waits: &[Vec<usize>]) -> Result<(), Error> {
-        let unknown = |index: &usize| self.signatures[*index].result == Type::Unknown;
-        let Some(mut at) = (0..self.signatures.len()).find(unknown) else {
-            return Ok(());
-        };
-        // The first one can be a function that only calls the one to
-        // blame. The calls lead to a function that waits for itself.
-        let mut seen = vec![false; self.signatures.len()];
-        while !seen[at] {
-            seen[at] = true;
-            match waits[at].iter().copied().find(unknown) {
-                Some(next) => at = next,
-                None => break,
-            }
-        }
-        let name = self.signatures[at].name;
-        Err(Error::at(
-            self.sources[at].pos,
-            format!(
-                "cannot tell what `{name}` gives, every way through it needs what `{name}` gives. Write its type behind a `->`"
-            ),
-        ))
-    }
-
-    /// A method that takes no value and gives one is called with no `()`,
-    /// like a field is read. So it cannot have the name of a field.
-    fn getters_fit(&self) -> Result<(), Error> {
-        for (signature, source) in self.signatures.iter().zip(&self.sources) {
-            let Some(Type::Struct(owner)) = signature.owner else {
-                continue;
-            };
-            let read = signature.params.is_empty()
-                && !matches!(signature.result, Type::Unit | Type::Unknown);
-            let item = &self.structs[owner];
-            if read && item.fields.iter().any(|field| field.name == signature.name) {
-                return Err(Error::at(
-                    source.pos,
-                    format!(
-                        "`{}` has a field `{}`, a method that is called with no `()` cannot have its name",
-                        item.name, signature.name
-                    ),
-                ));
-            }
-        }
-        Ok(())
-    }
-
     /// A type as the source names it.
     fn type_name(&self, ty: Type) -> String {
         match ty {
-            Type::Real => REAL.to_string(),
+            Type::Real | Type::Float32 | Type::Whole(_) => number::name_of(ty).unwrap_or_default(),
             Type::Bool => BOOL.to_string(),
             Type::Text => TEXT.to_string(),
             Type::Struct(index) => self.labels[index].clone(),
@@ -725,8 +636,9 @@ impl<'a> Tables<'a> {
                 let (key, value) = self.entry(at);
                 format!("[{}: {}]", self.type_name(key), self.type_name(value))
             }
+            Type::Function(at) => self.function_name(at),
             Type::Unit => "no value".to_string(),
-            Type::Unknown => "a value".to_string(),
+            Type::Unknown | Type::Open(_) => "a value".to_string(),
         }
     }
 }
@@ -745,8 +657,11 @@ fn operator(
         Some(right) => Operator::Binary(op, *right),
         None => Operator::Negate,
     };
-    let built_in = owner == Type::Real
-        && matches!(operator, Operator::Negate | Operator::Binary(_, Type::Real));
+    let built_in = owner.is_number()
+        && match operator {
+            Operator::Negate => true,
+            Operator::Binary(_, right) => right.is_number(),
+        };
     if built_in {
         return Err(Error::at(
             method.pos,

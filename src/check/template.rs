@@ -5,8 +5,9 @@
 
 use super::{Signature, Tables, names::Seen};
 use crate::{
-    ast::{self, ANY, BOOL, BinaryOp, List, OPTION, REAL, RESULT, TEXT, TypeName},
+    ast::{self, ANY, BOOL, BinaryOp, List, OPTION, REAL, RESULT, TEXT, TypeName, function_type},
     error::{Error, Pos, Unit},
+    number,
     typed::{Case, Field, Struct, Type},
 };
 
@@ -18,7 +19,8 @@ const DEEPEST: usize = 8;
 /// A type as a head writes it, where `T` stands for the type each use has.
 #[derive(Clone, PartialEq, Eq)]
 pub(super) enum Pattern {
-    Real,
+    /// A number type, like `R` or `U8`.
+    Number(Type),
     Bool,
     Text,
     /// No value, the `T` of a bare `Result`.
@@ -34,6 +36,9 @@ pub(super) enum Pattern {
     Array(Box<Pattern>),
     /// A dictionary from the first type to the second one.
     Dict(Box<Pattern>, Box<Pattern>),
+    /// A function that takes values of the first types and gives one of
+    /// the second, like `T -> Bool`.
+    Function(Vec<Pattern>, Box<Pattern>),
 }
 
 impl Pattern {
@@ -43,7 +48,8 @@ impl Pattern {
             Self::Any => true,
             Self::Of(_, inner) | Self::Array(inner) => inner.any(),
             Self::Dict(key, value) => key.any() || value.any(),
-            Self::Real | Self::Bool | Self::Text | Self::Unit | Self::Struct(_) => false,
+            Self::Function(takes, gives) => takes.iter().any(Self::any) || gives.any(),
+            Self::Number(_) | Self::Bool | Self::Text | Self::Unit | Self::Struct(_) => false,
         }
     }
 }
@@ -178,10 +184,25 @@ impl<'a> Tables<'a> {
                 let key = Box::new(self.pattern(key)?);
                 return Ok(Pattern::Dict(key, Box::new(self.pattern(value)?)));
             }
+            Some(List::Function(takes, gives)) => {
+                if takes.is_empty() {
+                    return Err(Error::at(
+                        ty.pos,
+                        "a function value takes a value, like `R -> R`",
+                    ));
+                }
+                let mut taken = Vec::with_capacity(takes.len());
+                for value in takes {
+                    taken.push(self.pattern(value)?);
+                }
+                return Ok(Pattern::Function(taken, Box::new(self.pattern(gives)?)));
+            }
             None => {}
         }
-        if ty.library.is_none() && ty.name == REAL {
-            return plain(Pattern::Real);
+        if ty.library.is_none()
+            && let Some(number) = number::named(&ty.name)
+        {
+            return plain(Pattern::Number(number));
         }
         if ty.library.is_none() && ty.name == BOOL {
             return plain(Pattern::Bool);
@@ -251,7 +272,7 @@ impl<'a> Tables<'a> {
         pos: Pos,
     ) -> Result<Type, Error> {
         Ok(match pattern {
-            Pattern::Real => Type::Real,
+            Pattern::Number(number) => *number,
             Pattern::Bool => Type::Bool,
             Pattern::Text => Type::Text,
             Pattern::Unit => Type::Unit,
@@ -272,6 +293,14 @@ impl<'a> Tables<'a> {
                 let made = self.dict_of(key, value);
                 self.keys_fit(made, pos)?;
                 made
+            }
+            Pattern::Function(takes, gives) => {
+                let mut taken = Vec::with_capacity(takes.len());
+                for value in takes {
+                    taken.push(self.make(value, of, pos)?);
+                }
+                let gives = self.make(gives, of, pos)?;
+                self.function_of(taken, gives)
             }
         })
     }
@@ -297,6 +326,27 @@ impl<'a> Tables<'a> {
                 ),
             ));
         }
+        // With no `T` known the copy stands for every one of them.
+        let label = if matches!(of, Type::Unknown | Type::Unit) {
+            source.name.clone()
+        } else if self.is_option(template) {
+            format!("{}?", self.type_name(of))
+        } else {
+            format!("{}<{}>", source.name, self.type_name(of))
+        };
+        // The copy is listed in front of its fields: one of them can name
+        // the copy itself, like an array of it.
+        let index = self.structs.len();
+        self.structs.push(Struct {
+            name: source.name.clone(),
+            fields: Vec::new(),
+            cases: Vec::new(),
+            unit: source.pos.origin.unit(),
+            of: Some(of),
+        });
+        self.labels.push(label);
+        self.copied.push(Some((template, of)));
+        self.struct_copies.insert((template, of), index);
         let patterns = self.struct_templates[template].fields.clone();
         let mut fields = Vec::with_capacity(patterns.len());
         for (field, pattern) in source.fields.iter().zip(&patterns) {
@@ -322,25 +372,18 @@ impl<'a> Tables<'a> {
                 data,
             });
         }
-        // With no `T` known the copy stands for every one of them.
-        let label = if matches!(of, Type::Unknown | Type::Unit) {
-            source.name.clone()
-        } else if self.is_option(template) {
-            format!("{}?", self.type_name(of))
-        } else {
-            format!("{}<{}>", source.name, self.type_name(of))
-        };
-        let index = self.structs.len();
-        self.structs.push(Struct {
-            name: source.name.clone(),
-            fields,
-            cases,
-            unit: source.pos.origin.unit(),
-            of: Some(of),
-        });
-        self.labels.push(label);
-        self.copied.push(Some((template, of)));
-        self.struct_copies.insert((template, of), index);
+        let made = &mut self.structs[index];
+        made.fields = fields;
+        made.cases = cases;
+        // A key that holds the copy was read while the copy had no fields.
+        let made = &self.structs[index];
+        let held = made.fields.iter().map(|field| field.ty);
+        let types: Vec<Type> = held
+            .chain(made.cases.iter().flat_map(|case| case.data.iter().copied()))
+            .collect();
+        for ty in types {
+            self.keys_fit(ty, pos)?;
+        }
         Ok(index)
     }
 
@@ -356,7 +399,19 @@ impl<'a> Tables<'a> {
                 let (key, value) = self.entry(at);
                 self.depth(key).max(self.depth(value))
             }
-            Type::Real | Type::Bool | Type::Text | Type::Unit | Type::Unknown => 0,
+            Type::Function(at) => {
+                let (takes, gives) = self.callable(at);
+                let deepest = takes.into_iter().map(|ty| self.depth(ty)).max();
+                deepest.unwrap_or(0).max(self.depth(gives))
+            }
+            Type::Real
+            | Type::Float32
+            | Type::Whole(_)
+            | Type::Bool
+            | Type::Text
+            | Type::Unit
+            | Type::Unknown
+            | Type::Open(_) => 0,
         }
     }
 
@@ -367,11 +422,17 @@ impl<'a> Tables<'a> {
         source.name == OPTION && source.pos.origin.unit() == Unit::Std
     }
 
+    /// The template struct is the `Result` of the standard library.
+    pub(super) fn is_result(&self, template: usize) -> bool {
+        let source = self.struct_templates[template].source;
+        source.name == RESULT && source.pos.origin.unit() == Unit::Std
+    }
+
     /// The whole type is known. It is not while the checker has not found
     /// it yet, and in the try of a template, where `T` has no type.
     pub(super) fn settled(&self, ty: Type) -> bool {
         match ty {
-            Type::Unknown => false,
+            Type::Unknown | Type::Open(_) => false,
             Type::Struct(index) => match self.copied[index] {
                 Some((_, of)) => self.settled(of),
                 None => true,
@@ -381,7 +442,13 @@ impl<'a> Tables<'a> {
                 let (key, value) = self.entry(at);
                 self.settled(key) && self.settled(value)
             }
-            Type::Real | Type::Bool | Type::Text | Type::Unit => true,
+            Type::Function(at) => {
+                let (takes, gives) = self.callable(at);
+                takes.into_iter().all(|ty| self.settled(ty)) && self.settled(gives)
+            }
+            Type::Real | Type::Float32 | Type::Whole(_) | Type::Bool | Type::Text | Type::Unit => {
+                true
+            }
         }
     }
 
@@ -399,7 +466,7 @@ impl<'a> Tables<'a> {
             return true;
         }
         match pattern {
-            Pattern::Real => ty == Type::Real,
+            Pattern::Number(number) => ty == *number,
             Pattern::Bool => ty == Type::Bool,
             Pattern::Text => ty == Type::Text,
             Pattern::Unit => ty == Type::Unit,
@@ -434,6 +501,18 @@ impl<'a> Tables<'a> {
                 }
                 _ => false,
             },
+            Pattern::Function(takes, gives) => {
+                let Type::Function(at) = ty else {
+                    return false;
+                };
+                let (taken, given) = self.callable(at);
+                takes.len() == taken.len()
+                    && takes
+                        .iter()
+                        .zip(taken)
+                        .all(|(pattern, ty)| self.fits(pattern, ty, of))
+                    && self.fits(gives, given, of)
+            }
         }
     }
 
@@ -441,14 +520,14 @@ impl<'a> Tables<'a> {
     /// `of` is the `T` of the call, when it is known.
     pub(super) fn wanted(&self, pattern: &Pattern, of: Option<Type>) -> String {
         match pattern {
-            Pattern::Real => "a number".to_string(),
+            Pattern::Number(number) => number::a(&self.type_name(*number)),
             other => format!("a `{}`", self.shown(other, of)),
         }
     }
 
     fn shown(&self, pattern: &Pattern, of: Option<Type>) -> String {
         match pattern {
-            Pattern::Real => REAL.to_string(),
+            Pattern::Number(number) => self.type_name(*number),
             Pattern::Bool => BOOL.to_string(),
             Pattern::Text => TEXT.to_string(),
             Pattern::Unit => "no value".to_string(),
@@ -467,6 +546,12 @@ impl<'a> Tables<'a> {
             Pattern::Array(inner) => format!("[{}]", self.shown(inner, of)),
             Pattern::Dict(key, value) => {
                 format!("[{}: {}]", self.shown(key, of), self.shown(value, of))
+            }
+            Pattern::Function(takes, gives) => {
+                let taken: Vec<String> = takes.iter().map(|ty| self.shown(ty, of)).collect();
+                let one =
+                    matches!(takes.as_slice(), [only] if !matches!(only, Pattern::Function(..)));
+                function_type(&taken, one, &self.shown(gives, of))
             }
         }
     }
@@ -583,8 +668,24 @@ impl<'a> Tables<'a> {
                     self.symbol_name(value)
                 );
             }
+            // The count of the values it takes says where each type ends.
+            Type::Function(at) => {
+                let (takes, gives) = self.callable(at);
+                let mut name = format!("Fn{}", takes.len());
+                for ty in takes.into_iter().chain([gives]) {
+                    name.push_str("..");
+                    name.push_str(&self.symbol_name(ty));
+                }
+                return name;
+            }
             Type::Unit => return "Unit".to_string(),
-            Type::Real | Type::Bool | Type::Text | Type::Unknown => return self.type_name(ty),
+            Type::Real
+            | Type::Float32
+            | Type::Whole(_)
+            | Type::Bool
+            | Type::Text
+            | Type::Unknown
+            | Type::Open(_) => return self.type_name(ty),
         };
         let name = &self.structs[index].name;
         let bare = match self.copied[index] {

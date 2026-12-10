@@ -10,6 +10,7 @@ use super::{
 use crate::{
     ast::{self, OPTION, RESULT, TEXT},
     error::{Error, Pos, Unit},
+    number::Whole,
     typed::{Builtin, Expr, ExprKind, FileOp, Gives, Piece, TextOp, Type},
 };
 
@@ -68,7 +69,7 @@ impl<'a> Scope<'a> {
         };
         let texts = self.tables.array_of(Type::Text);
         let ty = match op {
-            TextOp::Count => Type::Real,
+            TextOp::Count => Type::Whole(Whole::Z),
             TextOp::Empty => Type::Bool,
             TextOp::Number => match self.std_copy(OPTION, Type::Real, pos)? {
                 Some(ty) => ty,
@@ -143,7 +144,12 @@ impl<'a> Scope<'a> {
 
     /// The copy of the template enum `name` of the standard library for
     /// `of` as its `T`. None while it is not made yet, which asks for it.
-    fn std_copy(&mut self, name: &str, of: Type, pos: Pos) -> Result<Option<Type>, Error> {
+    pub(super) fn std_copy(
+        &mut self,
+        name: &str,
+        of: Type,
+        pos: Pos,
+    ) -> Result<Option<Type>, Error> {
         let tables = self.tables;
         let Some(Named::Template(template)) = tables.struct_names.of(Unit::Std, name) else {
             return Err(Error::at(

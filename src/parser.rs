@@ -7,7 +7,7 @@ use std::mem::replace;
 
 use crate::{
     ast::{
-        ANY, BinaryOp, Binding, Block, Body, Constant, Expr, ExprKind, Function, Impl, PARAM,
+        ANY, BinaryOp, Binding, Block, Body, Constant, Expr, ExprKind, Function, Impl, List, PARAM,
         Program, Statement, Struct, TypeName,
     },
     error::{Error, Pos},
@@ -407,7 +407,9 @@ impl Parser {
                         format!("`{name}` takes no parameters, so it has no `()`"),
                     ));
                 }
-                [only] => {
+                // A function type needs the `( )` to end, so a function
+                // that takes 1 function has them.
+                [only] if !matches!(only.ty.list, Some(List::Function(..))) => {
                     return Err(Error::at(
                         only.pos,
                         format!(
@@ -419,7 +421,7 @@ impl Parser {
                 _ => params,
             }
         } else if self.type_at(0) {
-            let ty = self.type_name("a type")?;
+            let ty = self.plain_type("a type")?;
             vec![Binding {
                 name: PARAM.to_string(),
                 pos: ty.pos,
@@ -502,7 +504,8 @@ impl Parser {
         // field, but has a `=` behind its type.
         let fields = matches!(self.peek_at(1), TokenKind::Ident(_))
             && self.peek_at(2) == &TokenKind::Colon
-            && self.behind_type(3) != Some(TokenKind::Equals);
+            && self.behind_type(3) != Some(TokenKind::Equals)
+            && !self.line_assigns(3);
         if fields && !method && params.is_empty() && result.is_none() {
             return Err(Error::at(
                 pos,
@@ -521,6 +524,18 @@ impl Parser {
             head,
             whole: start..self.read_to(),
         })
+    }
+
+    /// A `=` stands on the line of the token `ahead` tokens after the
+    /// next one. A new name with a function type has it behind the type,
+    /// like `f: R -> R = 2 * a`, where a field has none.
+    fn line_assigns(&self, ahead: usize) -> bool {
+        let start = (self.at + ahead).min(self.tokens.len() - 1);
+        let line = self.tokens[start].pos.line;
+        self.tokens[start..]
+            .iter()
+            .take_while(|token| token.pos.line == line)
+            .any(|token| token.kind == TokenKind::Equals)
     }
 
     /// Steps over a body of `{ .. }` or of `{ self = .. }` when one starts
@@ -587,7 +602,7 @@ impl Parser {
                 let Token { kind, pos, .. } = self.advance();
                 let value = if kind == TokenKind::PlusPlus {
                     Expr {
-                        kind: ExprKind::Number(1.0),
+                        kind: ExprKind::Whole(1),
                         pos,
                     }
                 } else {
@@ -672,6 +687,7 @@ fn sign(kind: &TokenKind) -> Option<BinaryOp> {
         TokenKind::Minus => BinaryOp::Subtract,
         TokenKind::Star => BinaryOp::Multiply,
         TokenKind::Slash => BinaryOp::Divide,
+        TokenKind::Percent => BinaryOp::Remainder,
         TokenKind::Caret => BinaryOp::Power,
         _ => return None,
     })

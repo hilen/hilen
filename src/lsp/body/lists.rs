@@ -7,6 +7,7 @@ use super::Body;
 use crate::{
     lexer::TokenKind,
     lsp::index::{Role, Ty},
+    typed::ArrayOp,
 };
 
 impl Body<'_> {
@@ -88,9 +89,14 @@ impl Body<'_> {
         let role = if call { Role::Function } else { Role::Field };
         self.index.marks.push((self.range(self.at), role));
         self.at += 1;
+        let mut first = None;
         if call {
             self.at += 1;
-            self.args();
+            first = self.args().into_iter().next().flatten();
+        }
+        // `fold` gives a value of the type of the one it starts with.
+        if name == ArrayOp::Fold.name() && matches!(ty, Some(Ty::Array(_))) {
+            return Some(first);
         }
         let found = members.into_iter().find(|(member, _)| *member == name);
         Some(found.and_then(|(_, gives)| gives))

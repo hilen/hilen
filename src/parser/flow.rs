@@ -90,6 +90,14 @@ impl Parser {
                     body,
                 }
             }
+            TokenKind::Return => {
+                let pos = self.advance().pos;
+                // The value stands on the line of the word.
+                let alone = self.line_ends()
+                    || matches!(self.peek(), TokenKind::RightBrace | TokenKind::End);
+                let value = if alone { None } else { Some(self.expr()?) };
+                Statement::Return { value, pos }
+            }
             TokenKind::Break => Statement::Break(self.advance().pos),
             TokenKind::Continue => Statement::Continue(self.advance().pos),
             _ => return Ok(None),

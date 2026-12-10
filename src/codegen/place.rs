@@ -46,7 +46,7 @@ impl Generator<'_> {
             let last = at + 1 == place.hops.len();
             let found = match &hop.into {
                 Inside::Element(index) => {
-                    let index = self.real(index, frame)?;
+                    let index = self.index(index, frame)?;
                     self.call(self.heap.at, &[list, index], frame)[0]
                 }
                 Inside::Value(key_expr) => {

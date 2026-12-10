@@ -1,19 +1,21 @@
+mod arrays;
+mod closure;
+mod define;
 mod flow;
 mod heap;
 mod inline;
 mod kept;
 mod keys;
+mod number;
 mod place;
 mod print;
+mod random;
 mod text;
 
-use std::{
-    collections::HashMap,
-    iter::{repeat_n, repeat_with},
-};
+use std::{collections::HashMap, iter::repeat_n};
 
 use cranelift::{
-    codegen::{control::ControlPlane, ir},
+    codegen::ir,
     prelude::{
         AbiParam, Configurable, FloatCC, FunctionBuilder, FunctionBuilderContext, InstBuilder,
         Signature, Value, Variable, settings, types,
@@ -24,14 +26,18 @@ use cranelift_object::{ObjectBuilder, ObjectModule};
 
 pub use self::kept::{ENDING as KEPT_ENDING, Kept};
 use self::{
+    arrays::{ArrayCalls, Lesses},
+    closure::{ClosureCalls, Drops},
     flow::Loop,
     heap::{Heap, Helpers, Kind, import},
-    inline::{Inliner, callees_first, is_small},
     keys::KeyHelpers,
+    number::NumberCalls,
+    print::Writers,
+    random::RandomCalls,
     text::TextCalls,
 };
 use crate::{
-    ast::{BinaryOp, Comparison},
+    ast::Comparison,
     error::Error,
     typed::{Block, Builtin, Expr, ExprKind, Function, Place, Program, Statement, Type, size},
 };
@@ -77,6 +83,10 @@ fn compile_watched(
     let write_text = import(&mut module, &mut runtime, WRITE_TEXT, &[Kind::Address], &[])?;
     let heap = Heap::declare(&mut module, &mut runtime)?;
     let text = TextCalls::declare(&mut module, &mut runtime)?;
+    let number = NumberCalls::declare(&mut module, &mut runtime)?;
+    let closures = ClosureCalls::declare(&mut module, &mut runtime)?;
+    let arrays = ArrayCalls::declare(&mut module, &mut runtime)?;
+    let random = RandomCalls::declare(&mut module, &mut runtime)?;
     let mut functions = Vec::with_capacity(program.functions.len());
     for function in &program.functions {
         let (params, results) = shape(program, function);
@@ -118,13 +128,23 @@ fn compile_watched(
         stored: false,
         heap,
         text,
+        number,
+        closures,
+        arrays,
+        random,
         helpers: Helpers::new(),
         keys: KeyHelpers::new(),
+        drops: Drops::new(),
+        lesses: Lesses::new(),
+        writers: Writers::new(),
     };
     let mut builder_context = FunctionBuilderContext::new();
     let small = generator.define_all(&mut builder_context, watch)?;
+    generator.define_writers(&mut builder_context)?;
     generator.define_helpers(&mut builder_context)?;
     generator.define_key_helpers(&mut builder_context)?;
+    generator.define_drops(&mut builder_context)?;
+    generator.define_lesses(&mut builder_context)?;
     if let Some(main) = program.main {
         generator.define_entry(main, &mut builder_context)?;
     }
@@ -175,6 +195,11 @@ fn shape(program: &Program, function: &Function) -> (usize, usize) {
     (params, changed + reals(&function.result))
 }
 
+/// How many reals a function gives back.
+fn code_results(program: &Program, function: &Function) -> usize {
+    shape(program, function).1
+}
+
 fn real_signature(module: &ObjectModule, params: usize, results: usize) -> Signature {
     let mut signature = module.make_signature();
     let real = AbiParam::new(types::F64);
@@ -219,9 +244,38 @@ struct Frame<'a> {
     locals: Vec<Vec<Variable>>,
     /// The loops around the code that is being built, the innermost last.
     loops: Vec<Loop>,
+    /// The values that are computed and wait for the code that uses
+    /// them, like the first value of a call while the second one is
+    /// computed. A way out of the function in between drops them.
+    waiting: Vec<(Type, Vec<Value>)>,
+    /// What a way out of the function has to know of it. None for a
+    /// helper, which has no such way.
+    exit: Option<Exit>,
+}
+
+/// What a `return` has to know of its function.
+#[derive(Clone)]
+struct Exit {
+    /// The type of each local, the parameters first.
+    locals: Vec<Type>,
+    params: usize,
+    /// The method gives its changed struct back in front of its result.
+    changing: bool,
+    result: Type,
 }
 
 impl Frame<'_> {
+    /// A frame for code that never leaves its function early.
+    fn plain(builder: FunctionBuilder<'_>) -> Frame<'_> {
+        Frame {
+            builder,
+            locals: Vec::new(),
+            loops: Vec::new(),
+            waiting: Vec::new(),
+            exit: None,
+        }
+    }
+
     fn variables(&mut self, count: usize) -> Vec<Variable> {
         (0..count)
             .map(|_| self.builder.declare_var(types::F64))
@@ -267,170 +321,29 @@ struct Generator<'a> {
     heap: Heap,
     /// The functions of the runtime for texts and files.
     text: TextCalls,
+    /// The functions of the runtime for numbers.
+    number: NumberCalls,
+    /// The functions of the runtime for function values.
+    closures: ClosureCalls,
+    /// The functions of the runtime for the methods of an array.
+    arrays: ArrayCalls,
+    /// The functions of the runtime for numbers of chance.
+    random: RandomCalls,
     /// The functions that count the lists and texts inside 1 element of a
     /// list.
     helpers: Helpers,
     /// The functions that hash and compare the keys that hold a text.
     keys: KeyHelpers,
+    /// The functions that drop the copies a function value holds.
+    drops: Drops,
+    /// The functions the runtime asks while it sorts by a function of the
+    /// program.
+    lesses: Lesses,
+    /// The functions that write a struct which holds itself.
+    writers: Writers,
 }
 
 impl Generator<'_> {
-    /// The code of a function, with every call in it still a call.
-    fn build(
-        &mut self,
-        function: &Function,
-        body: &Block,
-        builder_context: &mut FunctionBuilderContext,
-    ) -> Result<ir::Function, Error> {
-        let (params, results) = shape(self.program, function);
-        let mut code = ir::Function::new();
-        code.signature = real_signature(&self.module, params, results);
-        let mut builder = FunctionBuilder::new(&mut code, builder_context);
-        let entry = builder.create_block();
-        builder.append_block_params_for_function_params(entry);
-        builder.switch_to_block(entry);
-        builder.seal_block(entry);
-        let mut given = builder.block_params(entry).to_vec().into_iter();
-        let mut frame = Frame {
-            builder,
-            locals: Vec::with_capacity(function.locals.len()),
-            loops: Vec::new(),
-        };
-        for (at, ty) in function.locals.iter().enumerate() {
-            let variables = frame.variables(size(&self.program.structs, *ty));
-            // A name of the body gets its value when the body reaches it.
-            if at < function.params {
-                let values: Vec<Value> = given.by_ref().take(variables.len()).collect();
-                frame.write(&variables, &values);
-            } else if self.counted(*ty) {
-                // A local that holds a list is dropped at the end, also on
-                // a way that never gave it a value. A list of address 0 is
-                // none.
-                let zeros: Vec<Value> = variables
-                    .iter()
-                    .map(|_| frame.builder.ins().f64const(0.0))
-                    .collect();
-                frame.write(&variables, &zeros);
-            }
-            frame.locals.push(variables);
-        }
-        let tail = self.block(body, &mut frame)?;
-        // The struct of a changing method is read after the last value of
-        // the body, which can change it too.
-        let mut results = Vec::new();
-        if function.changing
-            && let Some(changed) = frame.locals.first().cloned()
-        {
-            results = frame.read(&changed);
-        }
-        results.extend(tail);
-        // The parameters belong to the caller. Every other local is dropped.
-        for (at, ty) in function.locals.iter().enumerate().skip(function.params) {
-            if self.counted(*ty) {
-                let variables = frame.locals[at].clone();
-                let values = frame.read(&variables);
-                self.release(*ty, &values, &mut frame);
-            }
-        }
-        frame.builder.ins().return_(&results);
-        frame.builder.finalize(self.module.target_config());
-        Ok(code)
-    }
-
-    /// Puts every function the build makes into the object file. A call of
-    /// a small function becomes the body of that function first, so a small
-    /// function costs nothing at its calls. That holds for a small function
-    /// of a library too: its body comes with the library, and only a call
-    /// that stays a call goes to the code in the library file.
-    fn define_all(
-        &mut self,
-        builder_context: &mut FunctionBuilderContext,
-        mut watch: impl FnMut(&Function, &ir::Function),
-    ) -> Result<Vec<bool>, Error> {
-        let program = self.program;
-        let places: HashMap<u32, usize> = self
-            .functions
-            .iter()
-            .enumerate()
-            .map(|(place, id)| (id.as_u32(), place))
-            .collect();
-        // The body of each small function that is done, as its callers
-        // take it in.
-        let mut small: Vec<Option<ir::Function>> =
-            repeat_with(|| None).take(program.functions.len()).collect();
-        let mut context = self.module.make_context();
-        for index in callees_first(program) {
-            let function = &program.functions[index];
-            let Some(body) = &function.body else {
-                continue;
-            };
-            context.func = self.build(function, body, builder_context)?;
-            let inliner = Inliner {
-                small: &small,
-                places: &places,
-            };
-            context.inline(inliner).map_err(Error::backend)?;
-            if is_small(&context.func) {
-                // A body that stands in the place of a call has to be legal
-                // code for the machine, and only this pass makes it so.
-                context
-                    .optimize(self.module.isa(), &mut ControlPlane::default())
-                    .map_err(Error::backend)?;
-                small[index] = Some(context.func.clone());
-            }
-            if !function.ready {
-                watch(function, &context.func);
-                let id = self.functions[index];
-                let kept = self.kept_at(&context);
-                let taken = match &kept {
-                    Some(path) => self.take(id, path)?,
-                    None => false,
-                };
-                if !taken {
-                    self.module
-                        .define_function(id, &mut context)
-                        .map_err(Error::backend)?;
-                    if let Some(path) = &kept {
-                        self.keep(id, &context, path);
-                    }
-                }
-            }
-            self.module.clear_context(&mut context);
-        }
-        Ok(small.iter().map(Option::is_some).collect())
-    }
-
-    /// The `main` that the C runtime starts. It runs the `main` of the program
-    /// and ends with the exit code 0.
-    fn define_entry(
-        &mut self,
-        main: usize,
-        builder_context: &mut FunctionBuilderContext,
-    ) -> Result<(), Error> {
-        let main = self.functions[main];
-        let mut context = self.module.make_context();
-        let mut signature = self.module.make_signature();
-        signature.returns.push(AbiParam::new(types::I32));
-        let id = self
-            .module
-            .declare_function("main", Linkage::Export, &signature)
-            .map_err(Error::backend)?;
-        context.func.signature = signature;
-        let mut builder = FunctionBuilder::new(&mut context.func, builder_context);
-        let entry = builder.create_block();
-        builder.switch_to_block(entry);
-        builder.seal_block(entry);
-        let callee = self.module.declare_func_in_func(main, builder.func);
-        builder.ins().call(callee, &[]);
-        let status = builder.ins().iconst(types::I32, 0);
-        builder.ins().return_(&[status]);
-        builder.finalize(self.module.target_config());
-        self.module
-            .define_function(id, &mut context)
-            .map_err(Error::backend)?;
-        Ok(())
-    }
-
     /// Runs the statements of a block and gives the reals of its value.
     fn block(&mut self, block: &Block, frame: &mut Frame) -> Result<Vec<Value>, Error> {
         for statement in &block.steps {
@@ -457,6 +370,23 @@ impl Generator<'_> {
                 } => self.count(*counter, (from, to), body, frame)?,
                 Statement::Break => self.leave(true, frame)?,
                 Statement::Continue => self.leave(false, frame)?,
+                Statement::Return(value) => {
+                    let values = match value {
+                        Some(value) => self.value(value, frame)?,
+                        None => Vec::new(),
+                    };
+                    self.leave_function(values, frame)?;
+                    // The code behind a `return` never runs. It goes into
+                    // a block that no jump leads to.
+                    let dead = frame.builder.create_block();
+                    frame.builder.switch_to_block(dead);
+                    frame.builder.seal_block(dead);
+                }
+                Statement::Bail {
+                    held,
+                    option,
+                    stops,
+                } => self.bail(*held, *option, *stops, frame)?,
             }
         }
         match &block.tail {
@@ -470,7 +400,25 @@ impl Generator<'_> {
     /// gives to a place.
     fn value(&mut self, expr: &Expr, frame: &mut Frame) -> Result<Vec<Value>, Error> {
         Ok(match &expr.kind {
-            ExprKind::Number(number) => vec![frame.builder.ins().f64const(*number)],
+            ExprKind::Number(number) => Self::real_value(*number, expr.ty, frame),
+            ExprKind::Closure { symbol, captures } => self.closure(symbol, captures, frame)?,
+            ExprKind::CallValue { function, args } => {
+                self.call_value(function, args, expr.ty, frame)?
+            }
+            ExprKind::Whole(bits) => Self::whole_value(*bits, expr.ty, frame),
+            ExprKind::Convert(inner) => {
+                let values = self.value(inner, frame)?;
+                self.convert(inner.ty, expr.ty, &values, frame)?
+            }
+            ExprKind::Bits { op, left, right } => {
+                let first = self.value(left, frame)?;
+                let second = self.value(right, frame)?;
+                self.bit_sign(*op, expr.ty, &first, (&second, right.ty), frame)?
+            }
+            ExprKind::Flip(inner) => {
+                let values = self.value(inner, frame)?;
+                Self::flipped(expr.ty, &values, frame)?
+            }
             ExprKind::Local(_) => {
                 let values = self.borrowed(expr, frame).ok_or_else(refused)?;
                 self.retain(expr.ty, &values, frame);
@@ -492,25 +440,23 @@ impl Generator<'_> {
                 }
             },
             ExprKind::Negate(inner) => {
-                let inner = self.real(inner, frame)?;
-                vec![frame.builder.ins().fneg(inner)]
+                let values = self.value(inner, frame)?;
+                self.negated(expr.ty, &values, frame)?
             }
             ExprKind::Binary { op, left, right } => {
-                let left = self.real(left, frame)?;
-                let right = self.real(right, frame)?;
-                match op {
-                    BinaryOp::Add => vec![frame.builder.ins().fadd(left, right)],
-                    BinaryOp::Subtract => vec![frame.builder.ins().fsub(left, right)],
-                    BinaryOp::Multiply => vec![frame.builder.ins().fmul(left, right)],
-                    BinaryOp::Divide => vec![frame.builder.ins().fdiv(left, right)],
-                    BinaryOp::Power => self.call(self.pow, &[left, right], frame),
-                }
+                let left = self.value(left, frame)?;
+                let right = self.value(right, frame)?;
+                self.arithmetic(*op, expr.ty, &left, &right, frame)?
             }
             ExprKind::Literal(fields) => {
                 let mut parts = Vec::with_capacity(fields.len());
+                let waiting = frame.waiting.len();
                 for (start, field) in fields {
-                    parts.push((*start, self.value(field, frame)?));
+                    let values = self.value(field, frame)?;
+                    self.wait(field.ty, &values, frame);
+                    parts.push((*start, values));
                 }
+                frame.waiting.truncate(waiting);
                 // The fields ran in the order of the source, and the struct
                 // holds them in its own order.
                 parts.sort_by_key(|(start, _)| *start);
@@ -556,6 +502,16 @@ impl Generator<'_> {
                 args,
                 ..
             } => self.file_call(*op, args, expr.ty, frame)?,
+            ExprKind::Builtin {
+                op: Builtin::Array(op),
+                args,
+                changed,
+            } => self.array_builtin(*op, args, changed.as_ref(), expr.ty, frame)?,
+            ExprKind::Builtin {
+                op: Builtin::Random | Builtin::Seed,
+                args,
+                ..
+            } => self.chance(args, frame)?,
             ExprKind::Builtin { op, args, changed } => {
                 self.builtin(*op, args, changed.as_ref(), expr.ty, frame)?
             }
@@ -580,6 +536,7 @@ impl Generator<'_> {
         };
         let mut values = Vec::new();
         let mut taken = Vec::new();
+        let waiting = frame.waiting.len();
         for arg in given {
             // Beside a struct that changes, every value is a copy, so the
             // change cannot reach it.
@@ -590,9 +547,11 @@ impl Generator<'_> {
             };
             values.extend(reals.iter().copied());
             if owned {
+                self.wait(arg.ty, &reals, frame);
                 taken.push((arg.ty, reals));
             }
         }
+        frame.waiting.truncate(waiting);
         let spot = match changed {
             Some(place) => {
                 let spot = self.reach(place, false, frame)?;
@@ -613,6 +572,90 @@ impl Generator<'_> {
             self.release(ty, &reals, frame);
         }
         Ok(results)
+    }
+
+    /// Notes a value that is computed and waits for the code that uses
+    /// it. The code that computed it takes the note away again.
+    fn wait(&self, ty: Type, values: &[Value], frame: &mut Frame) {
+        if self.counted(ty) {
+            frame.waiting.push((ty, values.to_vec()));
+        }
+    }
+
+    /// Leaves the function with the reals of what it gives. The values
+    /// that wait and every local that is no parameter are dropped first,
+    /// as at the end of the body.
+    fn leave_function(&mut self, values: Vec<Value>, frame: &mut Frame) -> Result<(), Error> {
+        let Some(exit) = frame.exit.clone() else {
+            return Err(refused());
+        };
+        let mut results = Vec::new();
+        if exit.changing
+            && let Some(changed) = frame.locals.first().cloned()
+        {
+            results = frame.read(&changed);
+        }
+        results.extend(values);
+        for (ty, waiting) in frame.waiting.clone() {
+            self.release(ty, &waiting, frame);
+        }
+        for (at, ty) in exit.locals.iter().enumerate().skip(exit.params) {
+            if self.counted(*ty) {
+                let variables = frame.locals[at].clone();
+                let held = frame.read(&variables);
+                self.release(*ty, &held, frame);
+            }
+        }
+        frame.builder.ins().return_(&results);
+        Ok(())
+    }
+
+    /// The `?` behind a value that the local `held` keeps. A value that
+    /// is not the first case of its enum leaves the function: with the
+    /// `Err` of a `Result` and its reason, or with `None`. In `main`,
+    /// which `stops` says, the program tells the reason and ends.
+    fn bail(
+        &mut self,
+        held: usize,
+        option: bool,
+        stops: bool,
+        frame: &mut Frame,
+    ) -> Result<(), Error> {
+        let variables = frame.locals[held].clone();
+        let row = frame.read(&variables);
+        let (Some(&case), Some(exit)) = (row.first(), frame.exit.clone()) else {
+            return Err(refused());
+        };
+        let zero = frame.builder.ins().f64const(0.0);
+        let fine = frame.builder.ins().fcmp(FloatCC::Equal, case, zero);
+        let out = frame.builder.create_block();
+        let on = frame.builder.create_block();
+        frame.builder.ins().brif(fine, on, &[], out, &[]);
+        frame.builder.switch_to_block(out);
+        frame.builder.seal_block(out);
+        // The reason of an `Err` is the real behind the number of its case.
+        let reason = row.get(1).copied().filter(|_| !option);
+        if stops {
+            let Some(reason) = reason else {
+                return Err(refused());
+            };
+            self.fail_with(reason, frame);
+        } else {
+            // `Err` and `None` are the second case of their enums.
+            let mut values = vec![frame.builder.ins().f64const(1.0)];
+            if let Some(reason) = reason {
+                self.retain(Type::Text, &[reason], frame);
+                values.push(reason);
+            }
+            let reals = size(&self.program.structs, exit.result);
+            while values.len() < reals {
+                values.push(zero);
+            }
+            self.leave_function(values, frame)?;
+        }
+        frame.builder.switch_to_block(on);
+        frame.builder.seal_block(on);
+        Ok(())
     }
 
     fn real(&mut self, expr: &Expr, frame: &mut Frame) -> Result<Value, Error> {

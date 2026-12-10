@@ -8,11 +8,12 @@ use cranelift_module::FuncId;
 use cranelift_object::ObjectModule;
 
 use super::{
-    Frame, Generator,
+    Frame, Generator, float_code,
     heap::{Kind, Named, import},
     refused,
 };
 use crate::{
+    ast::Comparison,
     error::Error,
     typed::{Expr, FileOp, Gives, TextOp, Type, size},
 };
@@ -30,6 +31,9 @@ pub(super) struct TextCalls {
     pub(super) quoted: FuncId,
     /// 1 when 2 texts have the same letters, else 0.
     pub(super) same: FuncId,
+    /// The order of 2 texts: -1 when the first goes in front, 0 when they
+    /// are the same, else 1.
+    order: FuncId,
     count: FuncId,
     empty: FuncId,
     join: FuncId,
@@ -66,6 +70,7 @@ impl TextCalls {
             write: add("math_rt_write_string", &[A], &[])?,
             quoted: add("math_rt_write_quoted", &[A], &[])?,
             same: add("math_rt_text_same", &[A, A], &[R])?,
+            order: add("math_rt_text_order", &[A, A], &[R])?,
             count: add("math_rt_text_count", &[A], &[R])?,
             empty: add("math_rt_text_empty", &[A], &[R])?,
             join: add("math_rt_text_join", &[A, A], &[A])?,
@@ -145,14 +150,19 @@ impl Generator<'_> {
     ) -> Result<(Vec<Operand>, Vec<Value>), Error> {
         let mut operands = Vec::with_capacity(args.len());
         let mut pointers = Vec::with_capacity(args.len());
+        let waiting = frame.waiting.len();
         for arg in args {
             let (values, owned) = self.operand(arg, frame)?;
             let Some(&real) = values.first() else {
                 return Err(refused());
             };
+            if owned {
+                self.wait(arg.ty, &values, frame);
+            }
             pointers.push(self.pointer(real, frame));
             operands.push((values, owned));
         }
+        frame.waiting.truncate(waiting);
         Ok((operands, pointers))
     }
 
@@ -206,11 +216,13 @@ impl Generator<'_> {
             TextOp::Join => calls.join,
         };
         let result = match op {
-            TextOp::Count
-            | TextOp::Empty
-            | TextOp::Contains
-            | TextOp::StartsWith
-            | TextOp::EndsWith => self.call(function, &pointers, frame),
+            TextOp::Count => {
+                let count = self.call(function, &pointers, frame)[0];
+                vec![Self::counted_whole(count, frame)]
+            }
+            TextOp::Empty | TextOp::Contains | TextOp::StartsWith | TextOp::EndsWith => {
+                self.call(function, &pointers, frame)
+            }
             TextOp::Number => self.written(function, &pointers, ty, frame),
             TextOp::Lines | TextOp::Words | TextOp::Trim | TextOp::Split | TextOp::Join => {
                 let made = self.call(function, &pointers, frame)[0];
@@ -244,15 +256,27 @@ impl Generator<'_> {
         Ok(result)
     }
 
-    /// Whether 2 texts are the same, or with `differ` whether they are not,
-    /// as a flag of the machine.
-    pub(super) fn same_texts(
+    /// Whether 2 texts hold a sign of a comparison, as a flag of the
+    /// machine. A sign like `<` asks for the order of their bytes.
+    pub(super) fn texts_hold(
         &mut self,
+        op: Comparison,
         left: Value,
         right: Value,
-        differ: bool,
         frame: &mut Frame,
     ) -> Value {
+        if op.equality() {
+            return self.same_texts(left, right, op == Comparison::NotEqual, frame);
+        }
+        let pointers = [self.pointer(left, frame), self.pointer(right, frame)];
+        let order = self.call(self.text.order, &pointers, frame)[0];
+        let zero = frame.builder.ins().f64const(0.0);
+        frame.builder.ins().fcmp(float_code(op), order, zero)
+    }
+
+    /// Whether 2 texts are the same, or with `differ` whether they are not,
+    /// as a flag of the machine.
+    fn same_texts(&mut self, left: Value, right: Value, differ: bool, frame: &mut Frame) -> Value {
         let pointers = [self.pointer(left, frame), self.pointer(right, frame)];
         let same = self.call(self.text.same, &pointers, frame)[0];
         let one = frame.builder.ins().f64const(1.0);

@@ -7,10 +7,11 @@
 use std::collections::HashMap;
 
 use crate::{
-    ast::{self, Function},
+    ast::{self, Function, function_type},
     check::World,
     error::{Error, Origin, Pos, Unit},
     format::{Refused, format},
+    number::name_of,
     project::File,
     typed::{Program, Type},
 };
@@ -172,7 +173,16 @@ impl Writer<'_> {
                 let (key, value) = self.checked.dicts[at];
                 return format!("[{}: {}]", self.written(key), self.written(value));
             }
-            Type::Real | Type::Unit | Type::Unknown => return ast::REAL.to_string(),
+            Type::Function(at) => {
+                let (takes, gives) = &self.checked.callables[at];
+                let one = matches!(takes.as_slice(), [only] if !matches!(only, Type::Function(_)));
+                let taken: Vec<String> = takes.iter().map(|ty| self.written(*ty)).collect();
+                return function_type(&taken, one, &self.written(*gives));
+            }
+            Type::Float32 | Type::Whole(_) => return name_of(ty).unwrap_or_default(),
+            Type::Real | Type::Unit | Type::Unknown | Type::Open(_) => {
+                return ast::REAL.to_string();
+            }
         };
         let item = &self.checked.structs[index];
         let bare = match item.of {

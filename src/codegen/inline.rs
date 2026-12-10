@@ -119,7 +119,11 @@ fn block_calls(block: &Block, called: &mut Vec<usize>) {
                 calls(to, called);
                 block_calls(body, called);
             }
-            Statement::Break | Statement::Continue => {}
+            Statement::Return(Some(value)) => calls(value, called),
+            Statement::Break
+            | Statement::Continue
+            | Statement::Return(None)
+            | Statement::Bail { .. } => {}
         }
     }
     if let Some(tail) = &block.tail {
@@ -130,7 +134,11 @@ fn block_calls(block: &Block, called: &mut Vec<usize>) {
 /// The functions an expression calls, by their place in the program.
 fn calls(expr: &Expr, called: &mut Vec<usize>) {
     match &expr.kind {
-        ExprKind::Number(_) | ExprKind::Local(_) | ExprKind::PrintText(_) | ExprKind::Text(_) => {}
+        ExprKind::Number(_)
+        | ExprKind::Whole(_)
+        | ExprKind::Local(_)
+        | ExprKind::PrintText(_)
+        | ExprKind::Text(_) => {}
         ExprKind::Format(pieces) => {
             for piece in pieces {
                 if let Piece::Value(value) = piece {
@@ -139,12 +147,16 @@ fn calls(expr: &Expr, called: &mut Vec<usize>) {
             }
         }
         ExprKind::Part { base: inner, .. }
+        | ExprKind::Convert(inner)
+        | ExprKind::Flip(inner)
         | ExprKind::Negate(inner)
         | ExprKind::Print(inner)
         | ExprKind::Not(inner) => {
             calls(inner, called);
         }
-        ExprKind::Binary { left, right, .. } | ExprKind::Logic { left, right, .. } => {
+        ExprKind::Binary { left, right, .. }
+        | ExprKind::Bits { left, right, .. }
+        | ExprKind::Logic { left, right, .. } => {
             calls(left, called);
             calls(right, called);
         }
@@ -174,9 +186,18 @@ fn calls(expr: &Expr, called: &mut Vec<usize>) {
                 place_calls(place, called);
             }
         }
-        ExprKind::Array(elements) => {
+        ExprKind::Array(elements)
+        | ExprKind::Closure {
+            captures: elements, ..
+        } => {
             for element in elements {
                 calls(element, called);
+            }
+        }
+        ExprKind::CallValue { function, args } => {
+            calls(function, called);
+            for arg in args {
+                calls(arg, called);
             }
         }
         ExprKind::Dict(entries) => {

@@ -4,26 +4,7 @@
 
 use std::process::Command;
 
-use super::{build, error, folder, math, run, run_in};
-
-/// What a program prints to stderr when it stops with a mistake while it
-/// runs, after what it printed to stdout.
-fn stops(source: &str) -> (String, String) {
-    let (dir, output) = build(source);
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    let program = Command::new(dir.path().join("target").join("main"))
-        .output()
-        .unwrap();
-    assert_eq!(program.status.code(), Some(1));
-    (
-        String::from_utf8(program.stdout).unwrap(),
-        String::from_utf8(program.stderr).unwrap(),
-    )
-}
+use super::{build, error, folder, math, run, run_in, stops};
 
 #[test]
 fn an_array_holds_values_and_acts_as_its_own_copy() {
@@ -325,10 +306,9 @@ fn a_wrong_index_or_key_stops_the_program() {
         told,
         "error: the index 3 is out of range of an array of 3 elements\n"
     );
-    let (_, told) = stops("main {\n    xs: [R] = [1 2 3]\n    print(xs[0.5])\n}\n");
     assert_eq!(
-        told,
-        "error: the index 0.5 of an array is no whole number\n"
+        error("main {\n    xs: [R] = [1 2 3]\n    print(xs[0.5])\n}\n"),
+        "main.math:3:14: the index of an array is a whole number, but this is an `R`"
     );
     let (_, told) = stops("main {\n    d: [R: R] = [1: 2]\n    print(d[2])\n}\n");
     assert_eq!(told, "error: the dictionary has no such key\n");
@@ -343,19 +323,19 @@ fn a_wrong_list_is_refused() {
     );
     assert_eq!(
         main("    print([1 true])\n"),
-        "main.math:2:14: a number is needed here, but this is a `Bool`"
+        "main.math:2:14: a `Z` is needed here, but this is a `Bool`"
     );
     assert_eq!(
         main("    xs: [R] = [1]\n    print(xs[true])\n"),
-        "main.math:3:14: a number is needed here, but this is a `Bool`"
+        "main.math:3:14: the index of an array is a whole number, but this is a `Bool`"
     );
     assert_eq!(
         main("    d: [[R]: R] = [:]\n"),
-        "main.math:2:8: the key of a dictionary cannot hold an array or a dictionary"
+        "main.math:2:8: the key of a dictionary cannot hold an array, a dictionary or a function"
     );
     assert_eq!(
         main("    for x in 5 {\n        print(x)\n    }\n"),
-        "main.math:2:14: `for .. in` walks the elements of an array, but this is a number"
+        "main.math:2:14: `for .. in` walks the elements of an array, but this is a `Z`"
     );
     assert_eq!(
         main("    xs: [R] = [1]\n    for x in xs {\n        x = 2\n    }\n"),
@@ -371,10 +351,108 @@ fn a_wrong_list_is_refused() {
     );
     assert_eq!(
         main("    print(5[0])\n"),
-        "main.math:2:12: a number has no elements, only an array or a dictionary has `[ ]`"
+        "main.math:2:12: a `Z` has no elements, only an array or a dictionary has `[ ]`"
     );
     assert_eq!(
         error("add [R] {\n    a.append(1)\n}\n\nmain {\n    add([1])\n}\n"),
         "main.math:2:7: `append` changes an array, and `a` is a parameter, which cannot change"
     );
+}
+
+/// An array is 1 address, so a struct and an enum can hold an array of
+/// themselves, and a dictionary too. Such a value is written by a function
+/// that calls itself.
+#[test]
+fn a_struct_holds_an_array_of_itself() {
+    let source = r#"Tree { value: Z kids: [Tree] }
+
+Json {
+    Num(R)
+    Word(Text)
+    List([Json])
+    Map([Text: Json])
+}
+
+main {
+    leaf = Tree { value: 1 kids: [] }
+    root = Tree { value: 2 kids: [leaf Tree { value: 3 kids: [leaf] }] }
+    print(root.kids.map(a.value))
+    print(leaf)
+    print(root)
+    print([leaf])
+    print("tree {leaf} here")
+    print(Json.List([Json.Num(1) Json.Word("a") Json.List([]) Json.Map(["k": Json.Num(2)])]))
+}
+"#;
+    assert_eq!(
+        run(source),
+        "[1 3]
+Tree { value: 1 kids: [] }
+Tree { value: 2 kids: [Tree { value: 1 kids: [] } Tree { value: 3 kids: [Tree { value: 1 kids: [] }] }] }
+[Tree { value: 1 kids: [] }]
+tree Tree { value: 1 kids: [] } here
+List([Num(1) Word(\"a\") List([]) Map([\"k\": Num(2)])])
+"
+    );
+}
+
+/// A library takes a function, gives one, and holds one written in place
+/// inside a function whose code stays in the library file.
+#[test]
+fn a_library_gives_and_takes_functions() {
+    let values = "apply(f: R -> R, x: R) = f(x)
+
+folded(f: (R, R) -> R, x: R) -> R {
+    f(x, 1) + f(x, 2) + f(x, 3) + f(x, 4) + f(x, 5) + f(x, 6) + f(x, 7) + f(x, 8) + f(x, 9) + f(x, 10) + f(x, 11) + f(x, 12)
+}
+
+adder R -> R -> R {
+    k = a
+    a + k
+}
+
+maker R {
+    k = a
+    g: R -> R = a * k
+    g
+}
+
+scaled [R] -> [R] {
+    k = a.count * 1 + a.count * 2 + a.count * 3 + a.count * 4 + a.count * 5 + a.count * 6 + a.count * 7 + a.count * 8
+    a.map(a * R(k))
+}
+";
+    let app = "main {
+    print(apply(a + 1, 2))
+    print(geo.apply(sqrt, 16))
+    print(folded(a * b, 2))
+    add = adder(10)
+    print(add(5))
+    m = maker(3)
+    print(m(4))
+    print(scaled([1 2]))
+}
+";
+    let dir = folder(&[
+        ("geo/math.toml", "[package]\nname = \"geo\"\n"),
+        ("geo/values.math", values),
+        (
+            "app/math.toml",
+            "[package]\nname = \"app\"\n\n[dependencies]\ngeo = { path = \"../geo\" }\n",
+        ),
+        ("app/main.math", app),
+    ]);
+    assert_eq!(run_in(&dir, "app"), "3\n4\n156\n15\n12\n[72 144]\n");
+    let output = math(&dir, &["header", "geo"]);
+    let header = String::from_utf8(output.stdout).unwrap();
+    assert!(
+        header.contains("\napply(f: R -> R, x: R) -> R = f(x)\n"),
+        "{header}"
+    );
+    assert!(
+        header.contains("\nfolded(f: (R, R) -> R, x: R) -> R { .. }\n"),
+        "{header}"
+    );
+    // The header writes the type of a function that a function gives.
+    assert!(header.contains("\nmaker R -> R -> R {\n"), "{header}");
 }

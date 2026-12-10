@@ -1,8 +1,8 @@
-is_prime R {
+is_prime Z {
     prime = a >= 2
     d = 2
     while d * d <= a and prime {
-        if a / d == floor(a / d) {
+        if a % d == 0 {
             prime = false
         }
         d++

@@ -3,16 +3,42 @@
 //! is, and a text inside another value in quotes. A text with values in
 //! braces is made the same way, into the text in place of the screen.
 
-use std::iter::once;
+use std::{collections::HashMap, iter::once};
 
-use cranelift::prelude::{FloatCC, InstBuilder, Value};
-use cranelift_module::{DataDescription, DataId, Module};
+use cranelift::{
+    codegen::ir,
+    prelude::{AbiParam, FloatCC, FunctionBuilder, FunctionBuilderContext, InstBuilder, Value},
+};
+use cranelift_module::{DataDescription, DataId, FuncId, Linkage, Module};
 
 use super::{Frame, Generator};
 use crate::{
     error::Error,
     typed::{Piece, Type, size},
 };
+
+/// The functions that write a struct which holds itself, like one with an
+/// array of itself. The code that writes a value stands in place, and for
+/// such a struct it would never end, so the struct inside itself is
+/// written by a call.
+pub(super) struct Writers {
+    by_struct: HashMap<usize, FuncId>,
+    /// The structs in the order their functions were declared. Each
+    /// still needs its code.
+    order: Vec<usize>,
+    /// The structs whose code in place is being made, the outermost first.
+    open: Vec<usize>,
+}
+
+impl Writers {
+    pub(super) fn new() -> Self {
+        Self {
+            by_struct: HashMap::new(),
+            order: Vec::new(),
+            open: Vec::new(),
+        }
+    }
+}
 
 impl Generator<'_> {
     /// Prints a value and ends the line.
@@ -54,11 +80,17 @@ impl Generator<'_> {
         frame: &mut Frame,
     ) -> Result<Vec<Value>, Error> {
         let mut computed = Vec::with_capacity(pieces.len());
+        let waiting = frame.waiting.len();
         for piece in pieces {
             if let Piece::Value(expr) = piece {
-                computed.push((expr.ty, self.operand(expr, frame)?));
+                let (reals, owned) = self.operand(expr, frame)?;
+                if owned {
+                    self.wait(expr.ty, &reals, frame);
+                }
+                computed.push((expr.ty, (reals, owned)));
             }
         }
+        frame.waiting.truncate(waiting);
         self.call(self.text.begin, &[], frame);
         let mut values = computed.iter();
         for piece in pieces {
@@ -94,13 +126,11 @@ impl Generator<'_> {
     ) -> Result<(), Error> {
         let program = self.program;
         match ty {
-            Type::Unit | Type::Unknown => {}
-            Type::Real => {
+            Type::Unit | Type::Unknown | Type::Open(_) => {}
+            Type::Real | Type::Float32 | Type::Whole(_) => {
                 self.text(text, frame)?;
                 text.clear();
-                if let Some(real) = reals.next() {
-                    self.call(self.write_real, &[real], frame);
-                }
+                self.write_number(ty, reals, frame);
             }
             Type::Bool => {
                 self.text(text, frame)?;
@@ -124,32 +154,137 @@ impl Generator<'_> {
                     self.write_list(ty, real, frame)?;
                 }
             }
-            Type::Struct(index) if !program.structs[index].cases.is_empty() => {
+            // A function has no form a program could write again, so its
+            // type stands for it.
+            Type::Function(_) => {
+                if reals.next().is_some() {
+                    text.push_str(&program.written(ty));
+                }
+            }
+            Type::Struct(index)
+                if self.writers.open.contains(&index)
+                    || self.writers.by_struct.contains_key(&index) =>
+            {
                 let row: Vec<Value> = reals.take(size(&program.structs, ty)).collect();
                 self.text(text, frame)?;
                 text.clear();
-                self.write_case(index, &row, frame)?;
+                let place = self.in_memory(&row, frame);
+                let writer = self.writer(index)?;
+                self.call(writer, &[place], frame);
             }
             Type::Struct(index) => {
-                let item = &program.structs[index];
-                let (open, close) = if item.fields.is_empty() {
-                    (" {", "}")
-                } else {
-                    (" { ", " }")
-                };
-                text.push_str(&item.name);
-                text.push_str(open);
-                for (at, field) in item.fields.iter().enumerate() {
-                    if at > 0 {
-                        text.push(' ');
-                    }
-                    text.push_str(&field.name);
-                    text.push_str(": ");
-                    self.write(field.ty, reals, text, frame)?;
-                }
-                text.push_str(close);
+                self.writers.open.push(index);
+                let written = self.write_struct(index, reals, text, frame);
+                self.writers.open.pop();
+                written?;
             }
         }
+        Ok(())
+    }
+
+    /// Writes a struct or the value of an enum in place.
+    fn write_struct(
+        &mut self,
+        index: usize,
+        reals: &mut impl Iterator<Item = Value>,
+        text: &mut String,
+        frame: &mut Frame,
+    ) -> Result<(), Error> {
+        let program = self.program;
+        let item = &program.structs[index];
+        if !item.cases.is_empty() {
+            let row: Vec<Value> = reals
+                .take(size(&program.structs, Type::Struct(index)))
+                .collect();
+            self.text(text, frame)?;
+            text.clear();
+            return self.write_case(index, &row, frame);
+        }
+        let (open, close) = if item.fields.is_empty() {
+            (" {", "}")
+        } else {
+            (" { ", " }")
+        };
+        text.push_str(&item.name);
+        text.push_str(open);
+        for (at, field) in item.fields.iter().enumerate() {
+            if at > 0 {
+                text.push(' ');
+            }
+            text.push_str(&field.name);
+            text.push_str(": ");
+            self.write(field.ty, reals, text, frame)?;
+        }
+        text.push_str(close);
+        Ok(())
+    }
+
+    /// The function that writes the struct at `index` of the list, which
+    /// takes the address of its reals.
+    fn writer(&mut self, index: usize) -> Result<FuncId, Error> {
+        if let Some(id) = self.writers.by_struct.get(&index) {
+            return Ok(*id);
+        }
+        let symbol = format!("math_write_{}", self.writers.order.len());
+        let mut signature = self.module.make_signature();
+        signature.params.push(AbiParam::new(self.address()));
+        let id = self
+            .module
+            .declare_function(&symbol, Linkage::Local, &signature)
+            .map_err(Error::backend)?;
+        self.ids.insert(symbol.clone(), id);
+        self.symbols.insert(id.as_u32(), symbol);
+        self.writers.by_struct.insert(index, id);
+        self.writers.order.push(index);
+        Ok(id)
+    }
+
+    /// Makes the code of every function that writes a struct. The code of
+    /// one can ask for another, so the list is read by its places.
+    pub(super) fn define_writers(
+        &mut self,
+        builder_context: &mut FunctionBuilderContext,
+    ) -> Result<(), Error> {
+        let mut done = 0;
+        while done < self.writers.order.len() {
+            let index = self.writers.order[done];
+            let id = self.writers.by_struct[&index];
+            let mut context = self.module.make_context();
+            context.func.signature = self.module.make_signature();
+            context
+                .func
+                .signature
+                .params
+                .push(AbiParam::new(self.address()));
+            self.writer_code(&mut context.func, index, builder_context)?;
+            self.module
+                .define_function(id, &mut context)
+                .map_err(Error::backend)?;
+            done += 1;
+        }
+        Ok(())
+    }
+
+    fn writer_code(
+        &mut self,
+        code: &mut ir::Function,
+        index: usize,
+        builder_context: &mut FunctionBuilderContext,
+    ) -> Result<(), Error> {
+        let mut builder = FunctionBuilder::new(code, builder_context);
+        let entry = builder.create_block();
+        builder.append_block_params_for_function_params(entry);
+        builder.switch_to_block(entry);
+        builder.seal_block(entry);
+        let address = builder.block_params(entry)[0];
+        let mut frame = Frame::plain(builder);
+        let reals = size(&self.program.structs, Type::Struct(index));
+        let values = self.load(address, reals, &mut frame);
+        let mut text = String::new();
+        self.write_struct(index, &mut values.into_iter(), &mut text, &mut frame)?;
+        self.text(&text, &mut frame)?;
+        frame.builder.ins().return_(&[]);
+        frame.builder.finalize(self.module.target_config());
         Ok(())
     }
 

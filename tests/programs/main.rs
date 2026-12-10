@@ -1,15 +1,19 @@
 //! The programs the compiler builds and the mistakes it refuses. Each test
 //! goes through the `math` binary.
 
+mod arrays;
 mod basics;
 mod calls;
 mod enums;
 mod files;
 mod flow;
+mod functions;
 mod language;
+mod leave;
 mod library;
 mod lists;
 mod names;
+mod numbers;
 mod projects;
 mod structs;
 mod templates;
@@ -109,6 +113,27 @@ fn error(source: &str) -> String {
     text.trim_end().strip_prefix(&folder).unwrap().to_owned()
 }
 
+/// What a program prints, when it frees every list, text and function
+/// value it made.
+fn freed(source: &str) -> String {
+    let (dir, output) = build(source);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let program = Command::new(dir.path().join("target").join("main"))
+        .env("MATH_LISTS", "1")
+        .output()
+        .unwrap();
+    assert!(program.status.success());
+    assert_eq!(
+        String::from_utf8(program.stderr).unwrap(),
+        "lists left: 0\n"
+    );
+    String::from_utf8(program.stdout).unwrap()
+}
+
 /// The structs most of the tests on structs work with.
 const POINT: &str = "Point { x: R y: R }
 Line { from: Point to: Point }
@@ -117,4 +142,23 @@ Line { from: Point to: Point }
 /// The error of a program that starts with `POINT`, which takes 2 lines.
 fn point_error(rest: &str) -> String {
     error(&format!("{POINT}{rest}"))
+}
+
+/// What a program prints to stderr when it stops with a mistake while it
+/// runs, after what it printed to stdout.
+fn stops(source: &str) -> (String, String) {
+    let (dir, output) = build(source);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let program = Command::new(dir.path().join("target").join("main"))
+        .output()
+        .unwrap();
+    assert_eq!(program.status.code(), Some(1));
+    (
+        String::from_utf8(program.stdout).unwrap(),
+        String::from_utf8(program.stderr).unwrap(),
+    )
 }

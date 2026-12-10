@@ -39,7 +39,7 @@ impl Origin {
     }
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Pos {
     pub origin: Origin,
     pub line: usize,

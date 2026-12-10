@@ -1,6 +1,7 @@
 //! Reads the tokens of 1 body into the index: the statements of a function,
 //! or the value of a constant.
 
+mod calls;
 mod cases;
 mod flow;
 mod lists;
@@ -9,14 +10,15 @@ use std::{mem::replace, ops::Range};
 
 use super::{
     index::{Dot, Index, Local, LocalKind, Role, Symbol, Ty},
-    known::{Known, file_gives},
+    known::Known,
     shelf::Book,
 };
 use crate::{
-    ast::{BinaryOp, COMPLEX},
+    ast::{BinaryOp, COMPLEX, OPTION, PARAM, RESULT, SECOND},
+    check::RANDOM,
     lexer::{Token, TokenKind},
     names::starts_capital,
-    typed::FileOp,
+    number,
 };
 
 pub struct Body<'a> {
@@ -140,9 +142,13 @@ impl<'a> Body<'a> {
                 self.condition = true;
             }
             Some(TokenKind::Else) => self.mark(Role::Control),
-            Some(TokenKind::While | TokenKind::For | TokenKind::Break | TokenKind::Continue) => {
-                self.flow()
-            }
+            Some(
+                TokenKind::While
+                | TokenKind::For
+                | TokenKind::Break
+                | TokenKind::Continue
+                | TokenKind::Return,
+            ) => self.flow(),
             // The block of an `if` or a loop starts, its condition is over.
             Some(TokenKind::LeftBrace) => {
                 if self.condition
@@ -310,9 +316,16 @@ impl<'a> Body<'a> {
     fn product(&mut self) -> Option<Option<Ty>> {
         let mut left = self.unary()?;
         loop {
+            // A shift gives a number of the type left of it.
+            if matches!(self.kind(self.at), Some(TokenKind::Shl | TokenKind::Shr)) {
+                self.mark(Role::Keyword);
+                self.unary();
+                continue;
+            }
             let op = match self.kind(self.at) {
                 Some(TokenKind::Star) => BinaryOp::Multiply,
                 Some(TokenKind::Slash) => BinaryOp::Divide,
+                Some(TokenKind::Percent) => BinaryOp::Remainder,
                 _ => return Some(left),
             };
             self.at += 1;
@@ -327,7 +340,7 @@ impl<'a> Body<'a> {
         }
         self.at += 1;
         let ty = match self.unary().flatten() {
-            Some(Ty::Real) => Some(Ty::Real),
+            Some(inner) if inner.is_number() => Some(inner),
             Some(inner) => self.known().sign(&inner, BinaryOp::Subtract, None),
             None => None,
         };
@@ -344,11 +357,17 @@ impl<'a> Body<'a> {
         Some(self.result(BinaryOp::Power, base, exponent))
     }
 
-    /// The type a sign gives for 2 values: `R` for 2 numbers, a text for
-    /// `+` of 2 texts, else what the method of the sign gives.
+    /// The type a sign gives for 2 values: for 2 numbers the type that
+    /// holds every value of both, a text for `+` of 2 texts, else what the
+    /// method of the sign gives.
     fn result(&self, op: BinaryOp, left: Option<Ty>, right: Option<Ty>) -> Option<Ty> {
         match (left?, right?) {
-            (Ty::Real, Ty::Real) => Some(Ty::Real),
+            // A written number takes the type of the number it meets.
+            (Ty::Open(first), Ty::Open(second)) => Some(Ty::Open(first || second)),
+            (Ty::Open(_), other) | (other, Ty::Open(_)) if other.is_number() => Some(other),
+            (left, right) if left.is_number() && right.is_number() => {
+                Some(if wider(&left, &right) { right } else { left })
+            }
             (Ty::Text, Ty::Text) if op == BinaryOp::Add => Some(Ty::Text),
             (left, right) => self.known().sign(&left, op, Some(&right)),
         }
@@ -386,9 +405,13 @@ impl<'a> Body<'a> {
     /// `line.from.length()`. None when no value starts here.
     fn chain(&mut self) -> Option<Option<Ty>> {
         let mut ty = match self.kind(self.at)? {
-            TokenKind::Number(_) => {
+            TokenKind::Number(_) | TokenKind::Whole(_) => {
+                let token = &self.tokens[self.at];
+                let whole = matches!(token.kind, TokenKind::Whole(_));
+                let place = (token.pos.line, token.pos.column);
+                let settled = self.index.numbers.get(&place).cloned();
                 self.mark(Role::Number);
-                Some(Ty::Real)
+                Some(settled.unwrap_or(Ty::Open(!whole)))
             }
             TokenKind::Imaginary(_) => {
                 self.mark(Role::Number);
@@ -421,8 +444,28 @@ impl<'a> Body<'a> {
             }
             TokenKind::LeftBracket => self.list_value(),
             TokenKind::Ident(name) => match self.kind(self.at + 1) {
-                // A capital name with `()` is a case that holds values.
-                Some(TokenKind::LeftParen) if starts_capital(name) => {
+                // A number type with `()` gives its value as a number of
+                // that type, like `Z(x)`.
+                Some(TokenKind::LeftParen) if number::named(name).is_some() => {
+                    let ty = number::named(name).and_then(Ty::number);
+                    let range = self.range(self.at);
+                    self.index.marks.push((range, Role::Type));
+                    self.at += 2;
+                    let outer = replace(&mut self.condition, false);
+                    let spaced = replace(&mut self.spaced, false);
+                    self.expr();
+                    self.condition = outer;
+                    self.spaced = spaced;
+                    if self.kind(self.at) == Some(&TokenKind::RightParen) {
+                        self.at += 1;
+                    }
+                    ty
+                }
+                // A capital name with `()` is a case that holds values, or
+                // a constant that holds a function.
+                Some(TokenKind::LeftParen)
+                    if starts_capital(name) && self.constant_gives(name).is_none() =>
+                {
                     self.case_value(name, None, None)
                 }
                 Some(TokenKind::LeftParen) => self.call(name),
@@ -450,6 +493,15 @@ impl<'a> Body<'a> {
                             Some(gives) => gives,
                             None => self.member(name, ty),
                         },
+                        _ => None,
+                    };
+                }
+                // A `?` gives what the `Ok` or the `Some` of the value
+                // holds.
+                Some(TokenKind::Question) => {
+                    self.at += 1;
+                    ty = match ty {
+                        Some(Ty::Of(name, of)) if name == OPTION || name == RESULT => Some(*of),
                         _ => None,
                     };
                 }
@@ -527,110 +579,6 @@ impl<'a> Body<'a> {
                 result
             }
         }
-    }
-
-    /// How many values a call has, from the first token behind its `(`.
-    fn count_args(&self, first: usize) -> usize {
-        let mut depth = 0_usize;
-        let mut commas = 0;
-        let mut at = first;
-        while let Some(kind) = self.kind(at) {
-            match kind {
-                TokenKind::RightParen | TokenKind::Semicolon if depth == 0 => break,
-                TokenKind::LeftParen | TokenKind::LeftBrace => depth += 1,
-                TokenKind::RightParen | TokenKind::RightBrace => depth = depth.saturating_sub(1),
-                TokenKind::Comma if depth == 0 => commas += 1,
-                _ => {}
-            }
-            at += 1;
-        }
-        if at == first { 0 } else { commas + 1 }
-    }
-
-    /// A call with no value in front of it. Inside a method it is first a
-    /// method of the same struct, like in C++. A function of the same name
-    /// takes the call when only its count of values fits.
-    fn call(&mut self, name: &str) -> Option<Ty> {
-        let range = self.range(self.at);
-        let count = self.count_args(self.at + 2);
-        let receiver = self.owner();
-        let known = self.known();
-        let function = known.free(name).is_some();
-        // The struct whose method the call means.
-        let owner = self.owner_name().filter(|owner| {
-            let method = known.method(owner, name);
-            method.is_some_and(|(_, method)| method.params().count() == count || !function)
-        });
-        let symbol = match &owner {
-            Some(owner) => Symbol::Method {
-                owner: owner.clone(),
-                name: name.to_string(),
-            },
-            None => Symbol::Function(name.to_string()),
-        };
-        self.index.name(&range, symbol, Role::Function);
-        self.at += 2;
-        let args = self.args();
-        // The types of the values say what a template gives.
-        let known = self.known();
-        match owner {
-            Some(owner) => {
-                let (_, method) = known.method(&owner, name)?;
-                known.gives(method, receiver.as_ref(), &args)
-            }
-            None => {
-                if let Some(op) = FileOp::named(name) {
-                    return Some(file_gives(op));
-                }
-                let (_, function) = known.free(name)?;
-                known.gives(function, None, &args)
-            }
-        }
-    }
-
-    /// The values of a call, after its `(`. Gives the type of each value,
-    /// as far as the tokens tell it.
-    fn args(&mut self) -> Vec<Option<Ty>> {
-        let outer = replace(&mut self.condition, false);
-        let spaced = replace(&mut self.spaced, false);
-        let blocks = self.tails.len();
-        let mut types = Vec::new();
-        // The next piece is the first one of a value.
-        let mut starts = true;
-        loop {
-            // A `,` or a piece inside the block of an `if` belongs to a
-            // value that started before.
-            let among = self.tails.len() == blocks;
-            match self.kind(self.at) {
-                Some(TokenKind::RightParen) => {
-                    self.at += 1;
-                    break;
-                }
-                // The `}` of an `if` that stands among the values.
-                Some(TokenKind::RightBrace) if !among => self.step(),
-                // A call with no `)` yet ends with its line of code.
-                None | Some(TokenKind::Semicolon | TokenKind::RightBrace) => break,
-                Some(TokenKind::Comma) if among => {
-                    self.at += 1;
-                    starts = true;
-                }
-                Some(_) if among && starts => {
-                    starts = false;
-                    let before = self.at;
-                    let ty = self.expr();
-                    types.push(ty);
-                    // A value that starts with a word like `if` has no
-                    // type the tokens tell.
-                    if self.at == before {
-                        self.step();
-                    }
-                }
-                Some(_) => self.step(),
-            }
-        }
-        self.condition = outer;
-        self.spaced = spaced;
-        types
     }
 
     /// A struct value, like `Point { x: 3 y: 4 }`, from its name on.
@@ -737,6 +685,16 @@ impl<'a> Body<'a> {
                 .name(&range, Symbol::Case { owner, name }, Role::Case);
             return Some(ty);
         }
+        if name == RANDOM {
+            self.index
+                .name(&range, Symbol::Function(name.to_string()), Role::Function);
+            return Some(Ty::Real);
+        }
+        // The values of a function written in place.
+        if name == PARAM || name == SECOND {
+            self.index.marks.push((range, Role::Parameter));
+            return None;
+        }
         let known = self.known();
         let (_, function) = known.free(name)?;
         let result = known.gives(function, None, &[]);
@@ -793,5 +751,20 @@ impl<'a> Body<'a> {
             .and_then(|(written, receiver)| known.field_type(written, receiver));
         self.index.name(&range, Symbol::Field { owner, name }, role);
         result
+    }
+}
+
+/// Every value of the number type `one` is a value of `other` too, and
+/// they are 2 types.
+fn wider(one: &Ty, other: &Ty) -> bool {
+    let compiler = |ty: &Ty| match ty {
+        Ty::Real => Some(crate::typed::Type::Real),
+        Ty::Float32 => Some(crate::typed::Type::Float32),
+        Ty::Whole(whole) => Some(crate::typed::Type::Whole(*whole)),
+        _ => None,
+    };
+    match (compiler(one), compiler(other)) {
+        (Some(one), Some(other)) => one != other && number::fits(one, other),
+        _ => false,
     }
 }

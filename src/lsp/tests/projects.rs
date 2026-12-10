@@ -191,13 +191,16 @@ fn a_file_knows_what_a_function_of_a_third_file_gives() {
     for book in &books[1..] {
         assert_eq!(
             book.index.functions[0].result,
-            Some(Ty::Real),
+            Some(Ty::Open(false)),
             "{}",
             book.text
         );
         assert_eq!(book.part, Part::Source);
     }
-    assert_eq!(books[0].index.functions[0].locals[0].ty, Some(Ty::Real));
+    assert_eq!(
+        books[0].index.functions[0].locals[0].ty,
+        Some(Ty::Open(false))
+    );
     // 2 files that call each other back and forth take a round per call.
     let texts = [
         "a1 { 1 }\na2 { b1 }\na3 { b2 }\n",
@@ -214,10 +217,18 @@ fn a_file_knows_what_a_function_of_a_third_file_gives() {
     };
     assert_eq!(
         results(&books[0]),
-        [Some(Ty::Real), Some(Ty::Real), Some(Ty::Real)]
+        [
+            Some(Ty::Open(false)),
+            Some(Ty::Open(false)),
+            Some(Ty::Open(false))
+        ]
     );
     assert_eq!(
         results(&books[1]),
-        [Some(Ty::Real), Some(Ty::Real), Some(Ty::Real)]
+        [
+            Some(Ty::Open(false)),
+            Some(Ty::Open(false)),
+            Some(Ty::Open(false))
+        ]
     );
 }

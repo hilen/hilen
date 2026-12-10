@@ -10,8 +10,8 @@ use super::{
     shelf::{Book, Part},
 };
 use crate::{
-    ast::{BOOL, BinaryOp, REAL, RESULT, TEXT},
-    check::PRINT,
+    ast::{BOOL, BinaryOp, RESULT, TEXT},
+    check::{PRINT, RANDOM, SEED},
     typed::{FileOp, Gives},
 };
 
@@ -22,11 +22,20 @@ const DEEPEST: usize = 8;
 /// The head of `print` as a line of code. It takes a number or a struct,
 /// so its 1 value is a `T`.
 const PRINT_HEADER: &str = "print T";
+/// The heads of `random` and `seed` as lines of code.
+const RANDOM_HEADER: &str = "random -> R";
+const SEED_HEADER: &str = "seed Z";
 /// The words of the language a body can hold.
-const WORDS: [&str; 11] = [
-    "if", "else", "while", "for", "break", "continue", "true", "false", "and", "or", "not",
+const WORDS: [&str; 15] = [
+    "if", "else", "while", "for", "break", "continue", "return", "true", "false", "and", "or",
+    "not", "xor", "shl", "shr",
 ];
 const SELF: &str = "self";
+/// The names of the number types, the ones of math first.
+const NUMBERS: [&str; 15] = [
+    "R", "Z", "N", "F32", "F64", "I8", "I16", "I32", "I64", "I128", "U8", "U16", "U32", "U64",
+    "U128",
+];
 
 /// The text a thing is defined in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -242,9 +251,12 @@ impl<'a> Known<'a> {
     fn names_any(self, ty: &Ty, depth: usize) -> bool {
         match ty {
             Ty::Any => true,
-            Ty::Real | Ty::Bool | Ty::Text => false,
+            Ty::Real | Ty::Float32 | Ty::Whole(_) | Ty::Open(_) | Ty::Bool | Ty::Text => false,
             Ty::Of(_, of) | Ty::Array(of) => self.names_any(of, depth),
             Ty::Dict(key, value) => self.names_any(key, depth) || self.names_any(value, depth),
+            Ty::Function(takes, gives) => {
+                takes.iter().any(|ty| self.names_any(ty, depth)) || self.names_any(gives, depth)
+            }
             Ty::Struct(name) => self.template_within(name, depth),
         }
     }
@@ -261,7 +273,13 @@ impl<'a> Known<'a> {
                     true
                 }
             },
-            (Ty::Real, Ty::Real) | (Ty::Bool, Ty::Bool) | (Ty::Text, Ty::Text) => true,
+            (Ty::Real, Ty::Real)
+            | (Ty::Float32, Ty::Float32)
+            | (Ty::Bool, Ty::Bool)
+            | (Ty::Text, Ty::Text) => true,
+            (Ty::Whole(wanted), Ty::Whole(found)) => wanted == found,
+            // A written number is of the number type its place names.
+            (Ty::Real | Ty::Float32 | Ty::Whole(_), Ty::Open(_)) => true,
             // A template struct with no `< >` is the one of `T`.
             (Ty::Struct(name), Ty::Of(other, arg)) => {
                 name == other && self.template(name) && self.fits(&Ty::Any, arg, of)
@@ -279,6 +297,14 @@ impl<'a> Known<'a> {
             (Ty::Dict(key, value), Ty::Dict(key_type, value_type)) => {
                 self.fits(key, key_type, of) && self.fits(value, value_type, of)
             }
+            (Ty::Function(takes, gives), Ty::Function(taken, given)) => {
+                takes.len() == taken.len()
+                    && takes
+                        .iter()
+                        .zip(taken)
+                        .all(|(pattern, ty)| self.fits(pattern, ty, of))
+                    && self.fits(gives, given, of)
+            }
             _ => false,
         }
     }
@@ -288,7 +314,7 @@ impl<'a> Known<'a> {
     pub fn filled(self, ty: &Ty, of: Option<&Ty>) -> Option<Ty> {
         let bare = |name: &String| Ty::Struct(name.clone());
         match ty {
-            Ty::Real => Some(Ty::Real),
+            Ty::Real | Ty::Float32 | Ty::Whole(_) | Ty::Open(_) => Some(ty.clone()),
             Ty::Bool => Some(Ty::Bool),
             Ty::Text => Some(Ty::Text),
             Ty::Any => of.cloned(),
@@ -305,6 +331,10 @@ impl<'a> Known<'a> {
                 Box::new(self.filled(key, of)?),
                 Box::new(self.filled(value, of)?),
             )),
+            Ty::Function(takes, gives) => {
+                let taken: Option<Vec<Ty>> = takes.iter().map(|ty| self.filled(ty, of)).collect();
+                Some(Ty::Function(taken?, Box::new(self.filled(gives, of)?)))
+            }
         }
     }
 
@@ -316,11 +346,15 @@ impl<'a> Known<'a> {
             Ty::Struct(name) if self.template(name) => Some(&Ty::Any),
             Ty::Struct(_)
             | Ty::Real
+            | Ty::Float32
+            | Ty::Whole(_)
+            | Ty::Open(_)
             | Ty::Bool
             | Ty::Text
             | Ty::Any
             | Ty::Array(_)
-            | Ty::Dict(..) => None,
+            | Ty::Dict(..)
+            | Ty::Function(..) => None,
         };
         self.filled(field, of)
     }
@@ -427,7 +461,17 @@ impl<'a> Known<'a> {
             // A type that is built in has no place in a source, and a
             // name is never a type with a `< >`.
             Symbol::Type(
-                Ty::Real | Ty::Bool | Ty::Text | Ty::Any | Ty::Of(..) | Ty::Array(_) | Ty::Dict(..),
+                Ty::Real
+                | Ty::Float32
+                | Ty::Whole(_)
+                | Ty::Open(_)
+                | Ty::Bool
+                | Ty::Text
+                | Ty::Any
+                | Ty::Of(..)
+                | Ty::Array(_)
+                | Ty::Dict(..)
+                | Ty::Function(..),
             ) => {
                 return None;
             }
@@ -478,6 +522,8 @@ impl<'a> Known<'a> {
             |home: Home, bytes: &Range<usize>| self.text(home, source)[bytes.clone()].to_string();
         match symbol {
             Symbol::Function(name) if name == PRINT => Some(PRINT_HEADER.to_string()),
+            Symbol::Function(name) if name == RANDOM => Some(RANDOM_HEADER.to_string()),
+            Symbol::Function(name) if name == SEED => Some(SEED_HEADER.to_string()),
             Symbol::Function(name) => match FileOp::named(name) {
                 Some(op) => Some(file_header(op)),
                 None => self
@@ -566,8 +612,12 @@ impl<'a> Known<'a> {
         let mut offers = vec![offer(PRINT, PRINT_HEADER, OfferKind::Function)];
         offers
             .extend(FileOp::ALL.map(|op| offer(op.name(), &file_header(op), OfferKind::Function)));
+        offers.push(offer(RANDOM, RANDOM_HEADER, OfferKind::Function));
+        offers.push(offer(SEED, SEED_HEADER, OfferKind::Function));
         offers.extend(WORDS.map(|word| offer(word, "", OfferKind::Keyword)));
-        offers.push(offer(REAL, "", OfferKind::Type));
+        for name in NUMBERS {
+            offers.push(offer(name, "", OfferKind::Type));
+        }
         offers.push(offer(BOOL, "", OfferKind::Type));
         offers.push(offer(TEXT, "", OfferKind::Type));
         self.list(self.listed(), source, &mut offers);

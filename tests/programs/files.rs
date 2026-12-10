@@ -90,7 +90,7 @@ fn every_text_of_a_file_is_freed() {
 fn a_file_function_takes_texts_and_has_its_name() {
     assert_eq!(
         error("main {\n    print(read_file(1))\n}\n"),
-        "main.math:2:21: a `Text` is needed here, but this is a number"
+        "main.math:2:21: a `Text` is needed here, but this is a `Z`"
     );
     assert_eq!(
         error("main {\n    print(rename(\"a\"))\n}\n"),

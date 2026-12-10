@@ -1,0 +1,269 @@
+//! The rounds of the checker over the bodies: what each function gives,
+//! which copies of the templates the code needs, and what has to hold
+//! when every body is read.
+
+use super::{
+    Signature, Tables,
+    body::{Scope, symbol},
+    numbers::decide,
+    template::Want,
+};
+use crate::{
+    ast::{self, ANY, Body},
+    error::{Error, Pos, Unit},
+    typed::{Function, Type},
+};
+
+/// What a read of a body leaves when it stops at a mistake: the mistake,
+/// and the copies of templates the body asked for in front of it. The
+/// mistake can come from a copy that is not made yet, so those are still
+/// made.
+pub(super) struct Stopped {
+    pub(super) error: Error,
+    pub(super) wants: Vec<Want>,
+}
+
+/// What the checker read from 1 function.
+pub(super) struct Read {
+    pub(super) function: Function,
+    /// What the body gives, `Type::Unknown` while a call it needs for that
+    /// is not known yet.
+    pub(super) gives: Type,
+    /// Where the body first changes the struct of its method, if it does.
+    pub(super) changes: Option<Pos>,
+    /// The functions the body calls whose result is not known yet.
+    pub(super) waits: Vec<usize>,
+    /// The copies of templates the body needs that are not made yet.
+    pub(super) wants: Vec<Want>,
+    /// The type of each number the body writes, with its place.
+    pub(super) numbers: Vec<(Pos, Type)>,
+    /// The functions made for the function values of the body.
+    pub(super) closures: Vec<Function>,
+}
+
+/// Reads the function at `index` of the list.
+pub(super) fn function<'a>(tables: &'a Tables<'a>, index: usize) -> Result<Read, Stopped> {
+    read(tables, &tables.signatures[index], tables.sources[index])
+}
+
+/// Reads the body of a function with the head `signature`.
+pub(super) fn read<'a>(
+    tables: &'a Tables<'a>,
+    signature: &'a Signature<'a>,
+    source: &'a ast::Function,
+) -> Result<Read, Stopped> {
+    let unit = source.pos.origin.unit();
+    let name = symbol(tables, signature, source);
+    let reading = decide(|reading| {
+        let mut first = Scope::new(tables, signature, None, unit, reading);
+        first.symbol.clone_from(&name);
+        // A mistake stops the first read where it stands. The second
+        // read meets it again and tells it.
+        drop(first.body(source));
+        first.reading
+    });
+    let mut scope = Scope::new(tables, signature, None, unit, reading);
+    scope.symbol.clone_from(&name);
+    let (params, body, gives) = match scope.body(source) {
+        Ok(found) => found,
+        Err(error) => {
+            return Err(Stopped {
+                error,
+                wants: scope.wants,
+            });
+        }
+    };
+    // With no code to read, the head says if the method changes its struct.
+    let changes = match source.body {
+        Body::Code(_) => scope.changes,
+        Body::External | Body::Hidden { .. } => signature.changes,
+    };
+    // The code of the standard library and of the other libraries is in
+    // their object files. Only a copy of a template is made by each build
+    // that uses it.
+    let world = tables.world;
+    let here = unit == world.own || (unit == Unit::Std && !world.ready_std);
+    let made = body.is_some() && (here || signature.copy.is_some());
+    let function = Function {
+        symbol: name,
+        pos: source.pos,
+        locals: scope.locals.iter().map(|local| local.ty).collect(),
+        params,
+        result: gives,
+        changing: changes.is_some(),
+        body,
+        ready: !made,
+        shared: made && signature.copy.is_none(),
+        captures: None,
+    };
+    Ok(Read {
+        function,
+        gives,
+        changes,
+        numbers: scope.reading.known(),
+        waits: scope.waits,
+        wants: scope.wants,
+        closures: scope.closures,
+    })
+}
+
+/// Checks the value of the constant at `index` of the list. Gives the
+/// copies of templates the value needs that are not made yet.
+pub(super) fn constant<'a>(tables: &'a Tables<'a>, index: usize) -> Result<Vec<Want>, Stopped> {
+    let constant = &tables.constants[index];
+    let source = constant.source;
+    let unit = source.pos.origin.unit();
+    let signature = &constant.signature;
+    let reading = decide(|reading| {
+        let mut first = Scope::new(tables, signature, Some(index), unit, reading);
+        // The second read tells a mistake that stops the first one.
+        drop(first.constant(source));
+        first.reading
+    });
+    let mut scope = Scope::new(tables, signature, Some(index), unit, reading);
+    match scope.constant(source) {
+        Ok(_) => Ok(scope.wants),
+        Err(error) => Err(Stopped {
+            error,
+            wants: scope.wants,
+        }),
+    }
+}
+
+impl Tables<'_> {
+    /// Reads the bodies until a whole round finds nothing new. A round
+    /// finds what a function gives when no `->` says it, which methods
+    /// change their struct, and which copies of the templates the code
+    /// needs. A body can call a function below it, a method that calls a
+    /// changing method on its own struct changes it too, and a copy has a
+    /// body of its own that can need more copies. So 1 round is not
+    /// enough. A function that calls itself gets what it gives from the
+    /// block that does not.
+    pub(super) fn infer(&mut self) -> Result<(), Error> {
+        loop {
+            let mut grew = false;
+            let mut wants = Vec::new();
+            // A value or a body with a mistake is refused by the pass
+            // after this one.
+            for index in 0..self.constants.len() {
+                match constant(self, index) {
+                    Ok(mut found)
+                    | Err(Stopped {
+                        wants: mut found, ..
+                    }) => {
+                        wants.append(&mut found);
+                    }
+                }
+            }
+            for index in 0..self.signatures.len() {
+                let mut read = match function(self, index) {
+                    Ok(read) => read,
+                    Err(mut stopped) => {
+                        wants.append(&mut stopped.wants);
+                        continue;
+                    }
+                };
+                let signature = &mut self.signatures[index];
+                if signature.result == Type::Unknown && read.gives != Type::Unknown {
+                    signature.result = read.gives;
+                    grew = true;
+                }
+                if signature.changes.is_none() && read.changes.is_some() {
+                    signature.changes = read.changes;
+                    grew = true;
+                }
+                wants.append(&mut read.wants);
+            }
+            for want in wants {
+                grew |= self.grant(want)?;
+            }
+            if !grew {
+                return Ok(());
+            }
+        }
+    }
+
+    /// Reads the body of each template once with a `T` that is not known.
+    /// A mistake that no type of `T` could mend, like a name nothing has,
+    /// shows this way with no use of the template.
+    pub(super) fn try_templates(&mut self) -> Result<(), Error> {
+        for template in 0..self.templates.len() {
+            let source = self.templates[template].source;
+            let signature = self.copy(template, Type::Unknown, source.pos)?;
+            read(self, &signature, source).map_err(|stopped| stopped.error)?;
+        }
+        Ok(())
+    }
+
+    /// A mistake in the copy of a template, told at the use that asked for
+    /// the copy, with the line of the template it is in.
+    pub(super) fn at_use(&self, index: usize, error: Error) -> Error {
+        let signature = &self.signatures[index];
+        let Some(copy) = signature.copy else {
+            return error;
+        };
+        let place = match error.pos() {
+            Some(pos) => format!("in line {} of", pos.line),
+            None => "in".to_string(),
+        };
+        Error::at(
+            copy.asked,
+            format!(
+                "{}, {place} `{}` with `{ANY}` as `{}`",
+                error.message(),
+                signature.name,
+                self.type_name(copy.of)
+            ),
+        )
+    }
+
+    /// Every function has what it gives. One that has not needs its own
+    /// result to tell it, like a function that calls itself in every block.
+    /// `waits` are the calls of each function whose result is not known.
+    pub(super) fn all_known(&self, waits: &[Vec<usize>]) -> Result<(), Error> {
+        let unknown = |index: &usize| self.signatures[*index].result == Type::Unknown;
+        let Some(mut at) = (0..self.signatures.len()).find(unknown) else {
+            return Ok(());
+        };
+        // The first one can be a function that only calls the one to
+        // blame. The calls lead to a function that waits for itself.
+        let mut seen = vec![false; self.signatures.len()];
+        while !seen[at] {
+            seen[at] = true;
+            match waits[at].iter().copied().find(unknown) {
+                Some(next) => at = next,
+                None => break,
+            }
+        }
+        let name = self.signatures[at].name;
+        Err(Error::at(
+            self.sources[at].pos,
+            format!(
+                "cannot tell what `{name}` gives, every way through it needs what `{name}` gives. Write its type behind a `->`"
+            ),
+        ))
+    }
+
+    /// A method that takes no value and gives one is called with no `()`,
+    /// like a field is read. So it cannot have the name of a field.
+    pub(super) fn getters_fit(&self) -> Result<(), Error> {
+        for (signature, source) in self.signatures.iter().zip(&self.sources) {
+            let Some(Type::Struct(owner)) = signature.owner else {
+                continue;
+            };
+            let read = signature.params.is_empty()
+                && !matches!(signature.result, Type::Unit | Type::Unknown);
+            let item = &self.structs[owner];
+            if read && item.fields.iter().any(|field| field.name == signature.name) {
+                return Err(Error::at(
+                    source.pos,
+                    format!(
+                        "`{}` has a field `{}`, a method that is called with no `()` cannot have its name",
+                        item.name, signature.name
+                    ),
+                ));
+            }
+        }
+        Ok(())
+    }
+}

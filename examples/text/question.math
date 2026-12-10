@@ -1,0 +1,29 @@
+half R -> Result<R> = if a >= 0 { Ok(a / 2) } else { Err("{a} is below 0") }
+
+quarter R -> Result<R> {
+    first = half(a)?
+    Ok(half(first)?)
+}
+
+first_word Text -> Text? {
+    words = a.words
+    if words.is_empty {
+        return None
+    }
+    Some(words[0])
+}
+
+shout Text -> Text? = Some(first_word(a)? + "!")
+
+main {
+    print(quarter(8))
+    print(quarter(-8))
+    print(shout("labas rytas"))
+    print(shout(""))
+    folder = "question_example"
+    make_folder(folder)?
+    write_file("{folder}/a.txt", "one\n")?
+    print(read_file("{folder}/a.txt")?.lines)
+    remove_file("{folder}/a.txt")?
+    remove_folder(folder)?
+}

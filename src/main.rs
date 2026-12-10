@@ -12,6 +12,7 @@ mod library;
 mod link;
 mod lsp;
 mod names;
+mod number;
 mod parser;
 mod project;
 #[cfg(unix)]

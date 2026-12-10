@@ -4,16 +4,13 @@ main {
     greeting += "!"
     print(greeting)
     print(city == "Vilnius" and city != "Kaunas")
+    print("Kaunas" < city)
     print(city.count)
     print("ėė".count)
     print(["a b" "c"])
     parts = "  3.5, 2, x  ".trim.split(", ")
     print(parts)
-    total = 0
-    for part in parts {
-        total += part.number.value_or(0)
-    }
-    print(total)
+    print(parts.fold(0, a + b.number.value_or(0)))
     print("one two\nthree".lines)
     print("the cat sat".words)
     print(greeting.starts_with("labas") and greeting.ends_with("!") and greeting.contains("Vil"))

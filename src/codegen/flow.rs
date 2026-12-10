@@ -5,7 +5,7 @@ use cranelift::prelude::{Block as Label, FloatCC, InstBuilder, Value, types};
 
 use super::{Frame, Generator, float_code, refused};
 use crate::{
-    ast::{Comparison, Logic},
+    ast::{BinaryOp, Comparison, Logic},
     error::Error,
     typed::{Block, Expr, ExprKind, Place, Type, size},
 };
@@ -35,10 +35,12 @@ impl Generator<'_> {
                 frame.builder.def_var(answer, left);
                 let rest = frame.builder.create_block();
                 let after = frame.builder.create_block();
-                // `and` stops at false, `or` stops at true.
+                // `and` stops at false, `or` stops at true. The checker
+                // makes a comparison of an `xor` of 2 `Bool` values.
                 match op {
                     Logic::And => frame.builder.ins().brif(left, rest, &[], after, &[]),
                     Logic::Or => frame.builder.ins().brif(left, after, &[], rest, &[]),
+                    Logic::Xor => return Err(refused()),
                 };
                 frame.builder.switch_to_block(rest);
                 frame.builder.seal_block(rest);
@@ -67,7 +69,9 @@ impl Generator<'_> {
         links: &[(Comparison, Expr)],
         frame: &mut Frame,
     ) -> Result<Value, Error> {
-        let mut left = (self.real(first, frame)?, first.ty);
+        let mut left = (self.value(first, frame)?, first.ty);
+        let waiting = frame.waiting.len();
+        self.wait(left.1, &left.0, frame);
         let Some(((last_op, last), before)) = links.split_last() else {
             return Err(refused());
         };
@@ -78,8 +82,10 @@ impl Generator<'_> {
             Some((answer, frame.builder.create_block()))
         };
         for (op, right) in before {
-            let right = (self.real(right, frame)?, right.ty);
-            let holds = self.holds(*op, left, right.0, frame);
+            let right = (self.value(right, frame)?, right.ty);
+            frame.waiting.truncate(waiting);
+            self.wait(right.1, &right.0, frame);
+            let holds = self.holds(*op, left, (&right.0, right.1), frame)?;
             if let Some((answer, after)) = stop {
                 frame.builder.def_var(answer, holds);
                 let next = frame.builder.create_block();
@@ -90,7 +96,7 @@ impl Generator<'_> {
                     frame.builder.ins().brif(holds, next, &[], out, &[]);
                     frame.builder.switch_to_block(out);
                     frame.builder.seal_block(out);
-                    self.release(right.1, &[right.0], frame);
+                    self.release(right.1, &right.0, frame);
                     frame.builder.ins().jump(after, &[]);
                 } else {
                     frame.builder.ins().brif(holds, next, &[], after, &[]);
@@ -100,9 +106,10 @@ impl Generator<'_> {
             }
             left = right;
         }
-        let right = (self.real(last, frame)?, last.ty);
-        let holds = self.holds(*last_op, left, right.0, frame);
-        self.release(right.1, &[right.0], frame);
+        let right = (self.value(last, frame)?, last.ty);
+        frame.waiting.truncate(waiting);
+        let holds = self.holds(*last_op, left, (&right.0, right.1), frame)?;
+        self.release(right.1, &right.0, frame);
         let Some((answer, after)) = stop else {
             return Ok(holds);
         };
@@ -118,16 +125,22 @@ impl Generator<'_> {
     fn holds(
         &mut self,
         op: Comparison,
-        (left, ty): (Value, Type),
-        right: Value,
+        (left, ty): (Vec<Value>, Type),
+        (right, right_type): (&[Value], Type),
         frame: &mut Frame,
-    ) -> Value {
-        if ty != Type::Text {
-            return frame.builder.ins().fcmp(float_code(op), left, right);
+    ) -> Result<Value, Error> {
+        if ty.is_number() {
+            return self.number_holds(op, (&left, ty), (right, right_type), frame);
         }
-        let holds = self.same_texts(left, right, op == Comparison::NotEqual, frame);
-        self.release(ty, &[left], frame);
-        holds
+        let (Some(&first), Some(&second)) = (left.first(), right.first()) else {
+            return Err(refused());
+        };
+        if ty != Type::Text {
+            return Ok(frame.builder.ins().fcmp(float_code(op), first, second));
+        }
+        let holds = self.texts_hold(op, first, second, frame);
+        self.release(ty, &left, frame);
+        Ok(holds)
     }
 
     /// The real of a `Bool` that a comparison, `not`, `and` or `or` gives:
@@ -159,7 +172,12 @@ impl Generator<'_> {
         for (start, block) in [(first, then), (second, otherwise)] {
             frame.builder.switch_to_block(start);
             frame.builder.seal_block(start);
-            let values = self.block(block, frame)?;
+            let mut values = self.block(block, frame)?;
+            // A block that leaves its function or its loop gives no
+            // value, and the code behind it never runs.
+            while values.len() < result.len() {
+                values.push(frame.builder.ins().f64const(0.0));
+            }
             frame.write(&result, &values);
             frame.builder.ins().jump(after, &[]);
         }
@@ -202,20 +220,21 @@ impl Generator<'_> {
         body: &Block,
         frame: &mut Frame,
     ) -> Result<(), Error> {
-        let from = self.real(from, frame)?;
-        let to = self.real(to, frame)?;
-        let Some(&variable) = frame.locals[counter].first() else {
-            return Err(refused());
-        };
-        frame.builder.def_var(variable, from);
+        // Both ends are of the type of the counter.
+        let ty = from.ty;
+        let from = self.value(from, frame)?;
+        let to = self.value(to, frame)?;
+        let variables = frame.locals[counter].clone();
+        frame.write(&variables, &from);
         let test = frame.builder.create_block();
         let inside = frame.builder.create_block();
         let step = frame.builder.create_block();
+        let more = frame.builder.create_block();
         let exit = frame.builder.create_block();
         frame.builder.ins().jump(test, &[]);
         frame.builder.switch_to_block(test);
-        let at = frame.builder.use_var(variable);
-        let holds = frame.builder.ins().fcmp(FloatCC::LessThanOrEqual, at, to);
+        let at = frame.read(&variables);
+        let holds = self.number_holds(Comparison::LessEqual, (&at, ty), (&to, ty), frame)?;
         frame.builder.ins().brif(holds, inside, &[], exit, &[]);
         frame.builder.switch_to_block(inside);
         frame.builder.seal_block(inside);
@@ -223,10 +242,16 @@ impl Generator<'_> {
         frame.builder.ins().jump(step, &[]);
         frame.builder.switch_to_block(step);
         frame.builder.seal_block(step);
-        let at = frame.builder.use_var(variable);
-        let one = frame.builder.ins().f64const(1.0);
-        let next = frame.builder.ins().fadd(at, one);
-        frame.builder.def_var(variable, next);
+        // The step at the end is the last one. A step more could leave
+        // the type of the counter, like the one behind 255 of a `U8`.
+        let at = frame.read(&variables);
+        let last = self.number_holds(Comparison::Equal, (&at, ty), (&to, ty), frame)?;
+        frame.builder.ins().brif(last, exit, &[], more, &[]);
+        frame.builder.switch_to_block(more);
+        frame.builder.seal_block(more);
+        let one = Self::one(ty, frame);
+        let next = self.arithmetic(BinaryOp::Add, ty, &at, &one, frame)?;
+        frame.write(&variables, &next);
         frame.builder.ins().jump(test, &[]);
         frame.builder.seal_block(test);
         frame.builder.switch_to_block(exit);
@@ -278,7 +303,12 @@ impl Generator<'_> {
             ty: element_type,
         };
         self.set(&place, &item, frame)?;
+        // The array waits while the body runs, which can leave the
+        // function.
+        let waiting = frame.waiting.len();
+        self.wait(list.ty, &values, frame);
         self.looped(body, Loop { next: step, exit }, frame)?;
+        frame.waiting.truncate(waiting);
         frame.builder.ins().jump(step, &[]);
         frame.builder.switch_to_block(step);
         frame.builder.seal_block(step);

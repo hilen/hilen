@@ -38,7 +38,7 @@ use serde_json::{Value, from_value, to_value};
 use url::Url;
 
 use self::{
-    index::{Function, Index, Role, Symbol},
+    index::{Function, Index, Numbers, Role, Symbol, Ty},
     known::{Home, Known, OfferKind},
     problems::clean,
     shelf::{Book, Part, book, book_of, books, file_uri, header_copy, sources, write_copies},
@@ -46,12 +46,35 @@ use self::{
 };
 use crate::{
     ast::PARAM,
+    check::{World, check},
     error::{Error, Origin},
-    lexer::{is_name, scan},
+    lexer::{Scan, is_name, scan},
+    library,
     project::Project,
 };
 
 const NAME: &str = "math";
+
+/// The type of each written number of a text, as the compiler settles it
+/// from the function the number stands in. None for a text with a
+/// mistake, and for a file that needs the other files of its project: a
+/// number is shown as a `Z` there, or as an `R` when it has a `.`.
+fn settled(scan: &Scan) -> Numbers {
+    if scan.error.is_some() {
+        return Numbers::new();
+    }
+    let checked =
+        library::with(scan.tokens.clone()).and_then(|program| check(&program, &World::PROGRAM));
+    let Ok(checked) = checked else {
+        return Numbers::new();
+    };
+    checked
+        .numbers
+        .into_iter()
+        .filter(|(pos, _)| pos.origin == Origin::Program)
+        .filter_map(|(pos, ty)| Some(((pos.line, pos.column), Ty::number(ty)?)))
+        .collect()
+}
 /// The language of a project file, for a line of it in a hover.
 const TOML: &str = "toml";
 /// The name of the function a program starts in.
@@ -354,7 +377,7 @@ impl Server {
         Some(View {
             text,
             lines: Lines::new(text, self.encoding),
-            index: Index::new(&scan.tokens, &scan.comments, &shelf),
+            index: Index::with_numbers(&scan.tokens, &scan.comments, &shelf, settled(&scan)),
             shelf,
         })
     }

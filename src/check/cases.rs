@@ -8,7 +8,7 @@
 use super::{
     body::{Kind, Local, Scope},
     expr::{real, unknown},
-    template::{Named, Want},
+    template::{Named, Pattern, Want},
 };
 use crate::{
     ast::{self, BOOL, Bind, Comparison, TypeName},
@@ -189,14 +189,24 @@ impl<'a> Scope<'a> {
                 let patterns = &tables.struct_templates[template].cases[case];
                 let args = given(name, patterns.len(), args, pos)?;
                 let mut values = Vec::with_capacity(args.len());
+                for arg in args {
+                    values.push(self.value(arg)?);
+                }
+                let pairs: Vec<(&Pattern, Type)> = patterns
+                    .iter()
+                    .zip(values.iter().map(|value| value.ty))
+                    .collect();
+                self.settle_for(&pairs, None);
                 let mut of = None;
-                for (arg, pattern) in args.iter().zip(patterns) {
-                    let value = self.value(arg)?;
-                    if !tables.fits(pattern, value.ty, &mut of) {
-                        let problem = self.misfit(pattern, of, value.ty, &format!("this `{name}`"));
+                for ((arg, pattern), value) in args.iter().zip(patterns).zip(&values) {
+                    let ty = self.now(value.ty);
+                    if !tables.fits(pattern, ty, &mut of) {
+                        if let Some(wanted) = self.filled(pattern, of, arg.pos) {
+                            self.wish(value, wanted);
+                        }
+                        let problem = self.misfit(pattern, of, ty, &format!("this `{name}`"));
                         return Err(Error::at(arg.pos, problem));
                     }
-                    values.push(value);
                 }
                 let Some(of) = of else {
                     // A value whose type is not known yet can tell it later.
@@ -270,7 +280,7 @@ impl<'a> Scope<'a> {
             // Its case is not known yet, the pass that knows it reads the
             // arms.
             Type::Unknown => return Ok(unknown()),
-            Type::Real => {
+            Type::Real | Type::Float32 | Type::Whole(_) | Type::Open(_) => {
                 return Err(Error::at(
                     open,
                     "a number has no cases, only the value of an enum has arms",
@@ -293,7 +303,7 @@ impl<'a> Scope<'a> {
                     ),
                 ));
             }
-            Type::Text | Type::Array(_) | Type::Dict(_) => {
+            Type::Text | Type::Array(_) | Type::Dict(_) | Type::Function(_) => {
                 return Err(Error::at(
                     open,
                     format!(
@@ -315,6 +325,7 @@ impl<'a> Scope<'a> {
             name: "",
             ty: value.ty,
             kind: Kind::Variable,
+            declared: None,
         });
         let mut seen = vec![false; cases.len()];
         let mut rest = false;
@@ -386,8 +397,12 @@ impl<'a> Scope<'a> {
             let mut block = self.block(&arm.body, hint.or(given))?;
             self.visible.truncate(outer);
             let ty = block.ty();
+            // An arm that ends with `return` or leaves its loop gives no
+            // value that could differ from the other arms.
+            let leaves = arm.body.leaves();
             if let Some(known) = given
-                && !tables.same(known, ty)
+                && !leaves
+                && !self.meet(known, ty)
             {
                 let pos = arm.body.tail.as_ref().map_or(arm.pos, |tail| tail.pos);
                 return Err(Error::at(
@@ -399,7 +414,7 @@ impl<'a> Scope<'a> {
                     ),
                 ));
             }
-            if given.is_none_or(|known| known == Type::Unknown) {
+            if !leaves && given.is_none_or(|known| known == Type::Unknown) {
                 given = Some(ty);
             }
             steps.append(&mut block.steps);

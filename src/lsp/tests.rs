@@ -1,5 +1,6 @@
 mod enums;
 mod flow;
+mod functions;
 mod lists;
 mod offers;
 mod projects;
@@ -10,6 +11,7 @@ mod updates;
 use super::{
     index::{Index, Role, Symbol, Ty},
     known::{Home, Known, Offer, OfferKind, offer},
+    settled,
     shelf::books,
 };
 use crate::{error::Origin, lexer::scan};
@@ -39,7 +41,7 @@ main {
 /// The index of a text with no standard library around it.
 fn index(source: &str) -> Index {
     let scan = scan(source, Origin::Program);
-    Index::new(&scan.tokens, &scan.comments, &[])
+    Index::with_numbers(&scan.tokens, &scan.comments, &[], settled(&scan))
 }
 
 fn alone(index: &Index) -> Known<'_> {
@@ -49,7 +51,7 @@ fn alone(index: &Index) -> Known<'_> {
 /// The index of a text as the server reads it, with the standard library.
 fn full(source: &str) -> Index {
     let scan = scan(source, Origin::Program);
-    Index::new(&scan.tokens, &scan.comments, books())
+    Index::with_numbers(&scan.tokens, &scan.comments, books(), settled(&scan))
 }
 
 fn known(index: &Index) -> Known<'_> {
@@ -243,7 +245,7 @@ shout R { print(if a < 0 { 0 } else { a }) }
     assert_eq!(describe("far"), "far R -> R");
     assert_eq!(describe("near"), "near R -> R");
     // The block that does not call the function again says what it gives.
-    assert_eq!(describe("count_down"), "count_down R -> R");
+    assert_eq!(describe("count_down"), "count_down R -> Z");
     assert_eq!(describe("nothing"), "nothing R");
     assert_eq!(describe("written"), "written R -> R");
     // The `if` is a value of the call, and `print` gives nothing.
@@ -357,7 +359,7 @@ fn a_built_in_type_says_what_it_is() {
     assert_eq!(alone(&index).describe(&real, POINT).unwrap(), "R");
     assert_eq!(
         Known::about(&real),
-        Some("A built in real number, a 64 bit float.")
+        Some("A built in real number, a 64 bit float. `F64` is another name of it.")
     );
     // It has no place in the source, so no jump and no rename.
     assert_eq!(alone(&index).definition(&real), None);
@@ -591,7 +593,7 @@ fn a_statement_ends_with_its_line() {
         marked(&index, source, Role::Constant),
         ["HALF", "ONE", "HALF"]
     );
-    assert_eq!(index.constants[1].ty, Some(Ty::Real));
+    assert_eq!(index.constants[1].ty, Some(Ty::Open(true)));
 }
 
 /// A name gets its first value with `=` and no word in front, and a new
@@ -618,7 +620,7 @@ fn a_name_is_declared_by_its_first_value() {
     );
     assert_eq!(symbol(&index, source, "x = x + a", 0), field("Point", "x"));
     let describe = |name: &str| alone(&index).describe(&local(1, name), source).unwrap();
-    assert_eq!(describe("total"), "total: R");
+    assert_eq!(describe("total"), "total: Z");
     assert_eq!(describe("p"), "p: Point");
     assert_eq!(index.uses(&local(1, "total")).len(), 4);
     // A name outside every function is a constant.
@@ -806,4 +808,39 @@ fn the_standard_library_reads_its_own_names() {
         signs.iter().all(|result| result.as_deref() == Some("C")),
         "{signs:?}"
     );
+}
+
+/// A written number has the type its function settles for it, so a name
+/// that starts as `0` and gets a real later is a real.
+#[test]
+fn a_written_number_has_the_type_its_function_gives_it() {
+    let source = "takes U8 = a
+
+main {
+    total = 0
+    total += 0.5
+    count = 0
+    count++
+    byte = 7
+    print(takes(byte))
+    reals = [1 2.5]
+    half: F32 = 0.5
+    print(half)
+}
+";
+    let index = full(source);
+    let known = Known::new(&index, books());
+    let describe = |name: &str| {
+        let local = Symbol::Local {
+            function: 1,
+            name: name.to_string(),
+        };
+        known.describe(&local, source).unwrap()
+    };
+    assert_eq!(describe("total"), "total: R");
+    assert_eq!(describe("count"), "count: Z");
+    assert_eq!(describe("byte"), "byte: U8");
+    assert_eq!(describe("reals"), "reals: [R]");
+    assert_eq!(describe("half"), "half: F32");
+    assert_eq!(marked(&index, source, Role::Number).len(), 7);
 }

@@ -44,8 +44,10 @@ impl KeyHelpers {
 /// A real of a key that says what the key is.
 #[derive(Clone, Copy)]
 enum Leaf {
-    /// A number or a `Bool`.
+    /// A real number or a `Bool`.
     Real,
+    /// A real that holds bits of a whole number.
+    Bits,
     Text,
     /// The number of the case of an enum.
     Case,
@@ -65,7 +67,7 @@ impl<'g> Generator<'g> {
         frame: &mut Frame,
     ) -> Result<[Value; 2], Error> {
         let address = self.address();
-        if !self.counted(ty) {
+        if !self.counted(ty) && !self.holds_whole(ty) {
             let zero = frame.builder.ins().iconst(address, 0);
             return Ok([zero, zero]);
         }
@@ -142,11 +144,7 @@ impl<'g> Generator<'g> {
         builder.switch_to_block(entry);
         builder.seal_block(entry);
         let addresses = builder.block_params(entry).to_vec();
-        let mut frame = Frame {
-            builder,
-            locals: Vec::new(),
-            loops: Vec::new(),
-        };
+        let mut frame = Frame::plain(builder);
         let reals = size(&self.program.structs, ty);
         let rows: Vec<Vec<Value>> = addresses
             .iter()
@@ -159,25 +157,42 @@ impl<'g> Generator<'g> {
         let calls = &self.text;
         let (mix_real, mix_text) = (calls.mix_real, calls.mix_text);
         let (same_real, same_text) = (calls.same_real, calls.same_text);
+        let (mix_bits, same_bits) = (self.number.mix_bits, self.number.same_bits);
         let first = &rows[0];
         let mut visit =
             |generator: &mut Generator<'g>, leaf: Leaf, at: usize, frame: &mut Frame| {
                 let before = frame.builder.use_var(answer);
-                let text = matches!(leaf, Leaf::Text);
                 let mut taken: Vec<Value> = rows.iter().map(|row| row[at]).collect();
-                if text {
-                    taken = taken
-                        .into_iter()
-                        .map(|real| generator.pointer(real, frame))
-                        .collect();
+                match leaf {
+                    Leaf::Text => {
+                        taken = taken
+                            .into_iter()
+                            .map(|real| generator.pointer(real, frame))
+                            .collect();
+                    }
+                    Leaf::Bits => {
+                        taken = taken
+                            .into_iter()
+                            .map(|real| Generator::bits(real, frame))
+                            .collect();
+                    }
+                    Leaf::Real | Leaf::Case => {}
                 }
                 if !same {
-                    let function = if text { mix_text } else { mix_real };
+                    let function = match leaf {
+                        Leaf::Text => mix_text,
+                        Leaf::Bits => mix_bits,
+                        Leaf::Real | Leaf::Case => mix_real,
+                    };
                     let after = generator.call(function, &[before, taken[0]], frame)[0];
                     frame.builder.def_var(answer, after);
                     return None;
                 }
-                let function = if text { same_text } else { same_real };
+                let function = match leaf {
+                    Leaf::Text => same_text,
+                    Leaf::Bits => same_bits,
+                    Leaf::Real | Leaf::Case => same_real,
+                };
                 let both = generator.call(function, &taken, frame)[0];
                 let after = frame.builder.ins().band(before, both);
                 frame.builder.def_var(answer, after);
@@ -207,8 +222,14 @@ impl<'g> Generator<'g> {
     ) {
         let program = self.program;
         match ty {
-            Type::Real | Type::Bool => {
+            Type::Real | Type::Float32 | Type::Bool => {
                 visit(self, Leaf::Real, at, frame);
+            }
+            Type::Whole(whole) => {
+                visit(self, Leaf::Bits, at, frame);
+                if whole.wide() {
+                    visit(self, Leaf::Bits, at + 1, frame);
+                }
             }
             Type::Text => {
                 visit(self, Leaf::Text, at, frame);
@@ -254,7 +275,28 @@ impl<'g> Generator<'g> {
                 frame.builder.switch_to_block(after);
                 frame.builder.seal_block(after);
             }
-            Type::Unit | Type::Unknown | Type::Array(_) | Type::Dict(_) => {}
+            Type::Unit
+            | Type::Unknown
+            | Type::Open(_)
+            | Type::Array(_)
+            | Type::Dict(_)
+            | Type::Function(_) => {}
+        }
+    }
+
+    /// A value of the type holds a whole number somewhere. The runtime
+    /// compares a key as a real, where a zero with a sign is the zero
+    /// without one, so such a key needs helpers that take its bits.
+    fn holds_whole(&self, ty: Type) -> bool {
+        match ty {
+            Type::Whole(_) => true,
+            Type::Struct(index) => {
+                let item = &self.program.structs[index];
+                let fields = item.fields.iter().map(|field| field.ty);
+                let cases = item.cases.iter().flat_map(|case| case.data.iter().copied());
+                fields.chain(cases).any(|inner| self.holds_whole(inner))
+            }
+            _ => false,
         }
     }
 }

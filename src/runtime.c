@@ -11,6 +11,7 @@
 #include <string.h>
 #include <sys/stat.h>
 #include <sys/types.h>
+#include <time.h>
 #include <unistd.h>
 
 /* How many lists and texts are not freed yet. With the variable MATH_LISTS
@@ -127,6 +128,248 @@ void math_rt_print_real(double value) {
     math_rt_emit("\n", 1);
 }
 
+/* An `F32`, which a value of Math holds as the double of the same value.
+   It is written with the fewest digits that read back as the same float,
+   so 0.1 prints as 0.1. */
+void math_rt_write_single(double value) {
+    float single = (float)value;
+    if (isnan(single) || isinf(single) || single == 0) {
+        math_rt_write_real(value);
+        return;
+    }
+    char text[64];
+    int digits = 1;
+    for (; digits < 9; digits++) {
+        snprintf(text, sizeof text, "%.*e", digits - 1, (double)single);
+        if (strtof(text, NULL) == single) {
+            break;
+        }
+    }
+    snprintf(text, sizeof text, "%.*e", digits - 1, (double)single);
+    int exponent = atoi(strchr(text, 'e') + 1);
+    if (exponent >= -5 && exponent < 9) {
+        int decimals = digits - 1 - exponent;
+        snprintf(text, sizeof text, "%.*f", decimals > 0 ? decimals : 0, (double)single);
+    }
+    math_rt_write_text(text);
+}
+
+/* Whole numbers. A value of Math holds one of up to 64 bits as 1 real
+   with its bits, and one of 128 bits as 2 reals, the low half first. */
+
+typedef unsigned __int128 math_rt_wide;
+
+/* Stops the program with a message the compiler wrote, like the one for
+   a sum that left the range of its type. */
+void math_rt_fail(const char *message) {
+    math_rt_stop(message);
+}
+
+/* Writes a whole number of 128 bits. With `is_signed` its top bit says
+   it is below 0. */
+void math_rt_write_whole(uint64_t low, uint64_t high, int64_t is_signed) {
+    math_rt_wide value = ((math_rt_wide)high << 64) | low;
+    char text[48];
+    size_t at = sizeof text;
+    int negative = is_signed && (high >> 63) != 0;
+    if (negative) {
+        value = -value;
+    }
+    do {
+        text[--at] = (char)('0' + (int)(value % 10));
+        value /= 10;
+    } while (value != 0);
+    if (negative) {
+        text[--at] = '-';
+    }
+    math_rt_emit(text + at, sizeof text - at);
+}
+
+/* The rest of a division of 2 reals, with the sign of the first one. */
+double math_rt_rest(double value, double by) {
+    return fmod(value, by);
+}
+
+/* The biggest value of a whole number type of `bits` bits. */
+static math_rt_wide math_rt_most(int64_t is_signed, int64_t bits) {
+    if (is_signed) {
+        return ((math_rt_wide)1 << (bits - 1)) - 1;
+    }
+    return bits == 128 ? ~(math_rt_wide)0 : (((math_rt_wide)1 << bits) - 1);
+}
+
+/* A whole number to the power `power`, in a type of `bits` bits. It
+   squares the base for each bit of the power, so a big power takes few
+   steps. A result that leaves the type stops the program with
+   `message`. */
+static math_rt_wide math_rt_power_wide(math_rt_wide base, math_rt_wide power, int64_t is_signed,
+                                       int64_t bits, const char *message) {
+    int negative = is_signed && (__int128)base < 0;
+    math_rt_wide size = negative ? -base : base;
+    int odd = (int)(power & 1);
+    /* The biggest size the result can have. A type with a sign holds 1
+       more below 0 than above, and the result is below 0 for a base
+       below 0 with an odd power. */
+    math_rt_wide limit = math_rt_most(is_signed, bits) + (negative && odd ? 1 : 0);
+    math_rt_wide result = 1;
+    /* The squared base left the limit, so every use of it does too. */
+    int high = size > limit;
+    while (power != 0) {
+        if (power & 1) {
+            if (high || (size != 0 && result > limit / size)) {
+                math_rt_stop(message);
+            }
+            result *= size;
+        }
+        power >>= 1;
+        if (power != 0 && !high) {
+            if (size != 0 && size > limit / size) {
+                high = 1;
+            } else {
+                size *= size;
+            }
+        }
+    }
+    return negative && odd ? -result : result;
+}
+
+/* `base` to the power `power` for whole numbers of up to 64 bits. */
+int64_t math_rt_power(int64_t base, int64_t power, int64_t is_signed, int64_t bits,
+                      const char *message) {
+    if (is_signed && power < 0) {
+        math_rt_stop("a whole number has no power below 0");
+    }
+    math_rt_wide wide_base = is_signed ? (math_rt_wide)(__int128)base : (math_rt_wide)(uint64_t)base;
+    return (int64_t)math_rt_power_wide(wide_base, (math_rt_wide)(uint64_t)power, is_signed, bits,
+                                       message);
+}
+
+/* The product of 2 whole numbers of 128 bits with no sign at `out`, and 1
+   when it does not fit 128 bits. The check is written out, the helper the
+   C compiler has for it is not in the system library of every machine. */
+static int math_rt_times(math_rt_wide first, math_rt_wide second, math_rt_wide *out) {
+    *out = first * second;
+    return first != 0 && second > ~(math_rt_wide)0 / first;
+}
+
+enum { WIDE_ADD = 0, WIDE_SUBTRACT = 1, WIDE_MULTIPLY = 2, WIDE_DIVIDE = 3, WIDE_REST = 4, WIDE_POWER = 5 };
+
+/* A sign between 2 whole numbers of 128 bits. The result goes to `out`.
+   One that leaves the type stops the program with `message`. */
+void math_rt_wide_sign(int64_t op, int64_t is_signed, const uint64_t *left, const uint64_t *right,
+                       uint64_t *out, const char *message) {
+    math_rt_wide first = ((math_rt_wide)left[1] << 64) | left[0];
+    math_rt_wide second = ((math_rt_wide)right[1] << 64) | right[0];
+    math_rt_wide result = 0;
+    int over = 0;
+    if ((op == WIDE_DIVIDE || op == WIDE_REST) && second == 0) {
+        math_rt_stop("division by 0");
+    }
+    if (is_signed) {
+        __int128 a = (__int128)first;
+        __int128 b = (__int128)second;
+        __int128 made = 0;
+        __int128 least = (__int128)((math_rt_wide)1 << 127);
+        switch (op) {
+        case WIDE_ADD:
+            over = __builtin_add_overflow(a, b, &made);
+            break;
+        case WIDE_SUBTRACT:
+            over = __builtin_sub_overflow(a, b, &made);
+            break;
+        case WIDE_MULTIPLY: {
+            /* The sizes are multiplied, and the product gets the sign.
+               Below 0 the type holds 1 more than above. */
+            int negative = (a < 0) != (b < 0);
+            math_rt_wide size = 0;
+            over = math_rt_times(a < 0 ? -first : first, b < 0 ? -second : second, &size);
+            over = over || size > ((math_rt_wide)1 << 127) - (negative ? 0 : 1);
+            made = (__int128)(negative ? -size : size);
+            break;
+        }
+        case WIDE_DIVIDE:
+            over = a == least && b == -1;
+            made = over ? 0 : a / b;
+            break;
+        case WIDE_REST:
+            made = b == -1 ? 0 : a % b;
+            break;
+        default:
+            if (b < 0) {
+                math_rt_stop("a whole number has no power below 0");
+            }
+            made = (__int128)math_rt_power_wide(first, second, 1, 128, message);
+            break;
+        }
+        result = (math_rt_wide)made;
+    } else {
+        switch (op) {
+        case WIDE_ADD:
+            over = __builtin_add_overflow(first, second, &result);
+            break;
+        case WIDE_SUBTRACT:
+            over = __builtin_sub_overflow(first, second, &result);
+            break;
+        case WIDE_MULTIPLY:
+            over = math_rt_times(first, second, &result);
+            break;
+        case WIDE_DIVIDE:
+            result = first / second;
+            break;
+        case WIDE_REST:
+            result = first % second;
+            break;
+        default:
+            result = math_rt_power_wide(first, second, 0, 128, message);
+            break;
+        }
+    }
+    if (over) {
+        math_rt_stop(message);
+    }
+    out[0] = (uint64_t)result;
+    out[1] = (uint64_t)(result >> 64);
+}
+
+/* A whole number of 128 bits with its bits moved up or down by `by`,
+   which is below 128. With a sign the bits that come in from the top are
+   the sign. */
+void math_rt_wide_shift(int64_t up, int64_t is_signed, const uint64_t *value, uint64_t by,
+                        uint64_t *out) {
+    math_rt_wide moved = ((math_rt_wide)value[1] << 64) | value[0];
+    if (up) {
+        moved <<= by;
+    } else if (is_signed) {
+        moved = (math_rt_wide)((__int128)moved >> by);
+    } else {
+        moved >>= by;
+    }
+    out[0] = (uint64_t)moved;
+    out[1] = (uint64_t)(moved >> 64);
+}
+
+/* A whole number of 128 bits as the nearest real. */
+double math_rt_wide_to_real(uint64_t low, uint64_t high, int64_t is_signed) {
+    math_rt_wide value = ((math_rt_wide)high << 64) | low;
+    return is_signed ? (double)(__int128)value : (double)value;
+}
+
+/* A real as a whole number of 128 bits at `out`, with what stands behind
+   its dot dropped. One that does not fit stops the program with
+   `message`. */
+void math_rt_real_to_wide(double value, int64_t is_signed, uint64_t *out, const char *message) {
+    double whole = trunc(value);
+    /* 2 to the power 127 and 128, which a double holds exactly. */
+    double top = is_signed ? 0x1p127 : 0x1p128;
+    double bottom = is_signed ? -0x1p127 : 0.0;
+    if (!(whole >= bottom && whole < top)) {
+        math_rt_stop(message);
+    }
+    math_rt_wide result = is_signed ? (math_rt_wide)(__int128)whole : (math_rt_wide)whole;
+    out[0] = (uint64_t)result;
+    out[1] = (uint64_t)(result >> 64);
+}
+
 /* Texts. A value of Math holds the address of a Text. A text never
    changes, so 2 values share one with no copy. It counts the values that
    use it and is freed at a count of 0. The bytes are UTF-8 with a 0 byte
@@ -231,6 +474,14 @@ void math_rt_write_quoted(const math_rt_text *text) {
     }
     math_rt_emit(text->bytes + start, (size_t)(text->length - start));
     math_rt_emit("\"", 1);
+}
+
+/* Stops the program with the letters of a text as the message, like the
+   reason of an `Err` that reached `main`. */
+void math_rt_fail_text(const math_rt_text *text) {
+    fflush(stdout);
+    fprintf(stderr, "error: %.*s\n", (int)text->length, text->bytes);
+    exit(1);
 }
 
 /* Arrays and dictionaries. A value of Math holds the address of a List.
@@ -483,9 +734,36 @@ int64_t math_rt_same_real(double first, double second) {
     return memcmp(&first, &second, sizeof first) == 0;
 }
 
+/* The same for a real that holds the bits of a whole number. Each bit
+   counts there, so 2 keys are the same only when all their bits are. */
+uint64_t math_rt_mix_bits(uint64_t hash, uint64_t bits) {
+    return math_rt_mix(hash, bits);
+}
+
+int64_t math_rt_same_bits(uint64_t first, uint64_t second) {
+    return first == second;
+}
+
 int64_t math_rt_same_text(const math_rt_text *first, const math_rt_text *second) {
     return first == second || (first->length == second->length &&
                                 memcmp(first->bytes, second->bytes, (size_t)first->length) == 0);
+}
+
+/* The order of 2 texts by their bytes: below 0 when the first goes in
+   front, 0 when they are the same. A text that starts another one goes
+   in front of it. */
+static int math_rt_text_compare(const math_rt_text *first, const math_rt_text *second) {
+    int64_t shared = first->length < second->length ? first->length : second->length;
+    int found = memcmp(first->bytes, second->bytes, (size_t)shared);
+    if (found != 0) {
+        return found;
+    }
+    return (first->length > second->length) - (first->length < second->length);
+}
+
+double math_rt_text_order(const math_rt_text *first, const math_rt_text *second) {
+    int found = math_rt_text_compare(first, second);
+    return (double)((found > 0) - (found < 0));
 }
 
 static uint64_t math_rt_hash(const math_rt_list *list, const double *key) {
@@ -592,8 +870,14 @@ double *math_rt_dict_slot(math_rt_list *list, const double *key) {
     }
     double *slot = list->data + at * width;
     slot[0] = SLOT_FULL;
-    for (int64_t real = 0; real < list->key_width; real++) {
-        slot[1 + real] = math_rt_plain(key[real]);
+    if (list->key_same != NULL) {
+        /* The helpers of the key know what each real holds, and a real
+           with the bits of a whole number or an address stays as it is. */
+        memcpy(slot + 1, key, (size_t)list->key_width * sizeof(double));
+    } else {
+        for (int64_t real = 0; real < list->key_width; real++) {
+            slot[1 + real] = math_rt_plain(key[real]);
+        }
     }
     if (list->key_retain != NULL) {
         list->key_retain(slot + 1);
@@ -660,6 +944,341 @@ math_rt_list *math_rt_dict_keys(const math_rt_list *list) {
         next++;
     }
     return keys;
+}
+
+/* Functions as values. A value of Math holds the address of a Closure:
+   the code of the function, and a copy of each name of the code around it
+   that the function uses. It counts the values that use it and is freed
+   at a count of 0. */
+
+typedef struct {
+    int64_t refs;
+    /* The code, which takes the value itself as its first real. */
+    void *code;
+    /* Drops the copies. NULL when none of them holds a list, a text or a
+       function. */
+    math_rt_each drop;
+    double copies[];
+} math_rt_closure;
+
+/* A new function value with room for `count` reals of copies, which the
+   caller fills. */
+math_rt_closure *math_rt_closure_new(void *code, math_rt_each drop, int64_t count) {
+    math_rt_closure *closure =
+        math_rt_alloc(sizeof(math_rt_closure) + (size_t)count * sizeof(double));
+    closure->refs = 1;
+    closure->code = code;
+    closure->drop = drop;
+    math_rt_live++;
+    return closure;
+}
+
+void math_rt_closure_retain(math_rt_closure *closure) {
+    if (closure != NULL) {
+        closure->refs++;
+    }
+}
+
+void math_rt_closure_release(math_rt_closure *closure) {
+    if (closure == NULL || --closure->refs > 0) {
+        return;
+    }
+    if (closure->drop != NULL) {
+        closure->drop(closure->copies);
+    }
+    free(closure);
+    math_rt_live--;
+}
+
+/* Numbers of chance. Each number is made from a state of 64 bits, which
+   a step moves on. A program that never calls `seed` starts from the
+   clock, so each run gets other numbers. */
+
+static uint64_t math_rt_chance = 0;
+static int math_rt_chance_set = 0;
+
+/* Makes the numbers of `random` start again from the bits of `start`. */
+void math_rt_seed(uint64_t start) {
+    math_rt_chance = start;
+    math_rt_chance_set = 1;
+}
+
+/* A real number from 0 up to 1, never 1 itself. */
+double math_rt_random(void) {
+    if (!math_rt_chance_set) {
+        struct timespec now;
+        clock_gettime(CLOCK_REALTIME, &now);
+        uint64_t nanos = (uint64_t)now.tv_sec * 1000000000u + (uint64_t)now.tv_nsec;
+        math_rt_seed(nanos ^ ((uint64_t)getpid() << 32));
+    }
+    math_rt_chance += 0x9e3779b97f4a7c15u;
+    uint64_t value = math_rt_chance;
+    value = (value ^ (value >> 30)) * 0xbf58476d1ce4e5b9u;
+    value = (value ^ (value >> 27)) * 0x94d049bb133111ebu;
+    value ^= value >> 31;
+    /* The top 53 bits, as many as a real holds exactly. */
+    return (double)(value >> 11) * 0x1p-53;
+}
+
+/* The methods of an array. */
+
+/* An index a method takes, which has to be from 0 to `most`. */
+static int64_t math_rt_place(const math_rt_list *list, double index, int64_t most) {
+    if (!(index >= 0 && index <= (double)most)) {
+        char message[96];
+        snprintf(message, sizeof message,
+                 "the index %g is out of range of an array of %lld elements", index,
+                 (long long)list->count);
+        math_rt_stop(message);
+    }
+    return (int64_t)index;
+}
+
+/* Takes the element at an index out of an array that only 1 value uses. */
+void math_rt_remove_at(math_rt_list *list, double index) {
+    int64_t at = math_rt_place(list, index, list->count - 1);
+    double *slot = list->data + at * list->width;
+    if (list->release != NULL) {
+        list->release(slot);
+    }
+    size_t behind = (size_t)((list->count - at - 1) * list->width);
+    memmove(slot, slot + list->width, behind * sizeof(double));
+    list->count--;
+}
+
+/* Room for a new element at an index of an array that only 1 value uses,
+   which the caller fills. The elements from there on move up by 1. */
+double *math_rt_insert_at(math_rt_list *list, double index) {
+    int64_t at = math_rt_place(list, index, list->count);
+    math_rt_push(list);
+    double *slot = list->data + at * list->width;
+    size_t behind = (size_t)((list->count - at - 1) * list->width);
+    memmove(slot + list->width, slot, behind * sizeof(double));
+    return slot;
+}
+
+/* Takes the last element off an array that only 1 value uses. Gives its
+   place, whose value the caller takes over, or NULL for an empty array. */
+double *math_rt_pop(math_rt_list *list) {
+    if (list->count == 0) {
+        return NULL;
+    }
+    list->count--;
+    return list->data + list->count * list->width;
+}
+
+/* The first element of an array, or with `last` its last one. NULL for
+   an empty array. */
+double *math_rt_edge(const math_rt_list *list, int64_t last) {
+    if (list->count == 0) {
+        return NULL;
+    }
+    return list->data + (last ? list->count - 1 : 0) * list->width;
+}
+
+/* The index of the first element that is the same as the one at `value`,
+   or -1. `same` compares 2 elements that hold a text or a whole number,
+   NULL for an element whose bits say all. */
+double math_rt_index_of(const math_rt_list *list, const double *value, math_rt_key_same same) {
+    for (int64_t at = 0; at < list->count; at++) {
+        const double *element = list->data + at * list->width;
+        if (same != NULL) {
+            if (same(element, value) != 0) {
+                return (double)at;
+            }
+            continue;
+        }
+        int64_t real = 0;
+        while (real < list->width && math_rt_same_real(element[real], value[real])) {
+            real++;
+        }
+        if (real == list->width) {
+            return (double)at;
+        }
+    }
+    return -1;
+}
+
+/* A new array with `count` elements of an array, from the element `from`
+   on. Each is counted up. */
+static math_rt_list *math_rt_part(const math_rt_list *list, int64_t from, int64_t count) {
+    math_rt_list *part = math_rt_array_new(list->width, count, list->retain, list->release);
+    size_t reals = (size_t)(count * list->width);
+    if (reals > 0) {
+        memcpy(part->data, list->data + from * list->width, reals * sizeof(double));
+    }
+    if (part->retain != NULL) {
+        for (int64_t at = 0; at < count; at++) {
+            part->retain(part->data + at * part->width);
+        }
+    }
+    return part;
+}
+
+/* The elements from the index `from` to the index `to`, both in. With
+   `to` below `from` there are none. */
+math_rt_list *math_rt_slice(const math_rt_list *list, double from, double to) {
+    if (to < from) {
+        return math_rt_part(list, 0, 0);
+    }
+    if (!(from >= 0 && to < (double)list->count)) {
+        char message[128];
+        snprintf(message, sizeof message,
+                 "the slice %g to %g is out of range of an array of %lld elements", from, to,
+                 (long long)list->count);
+        math_rt_stop(message);
+    }
+    return math_rt_part(list, (int64_t)from, (int64_t)to - (int64_t)from + 1);
+}
+
+math_rt_list *math_rt_reversed(const math_rt_list *list) {
+    math_rt_list *made = math_rt_part(list, 0, list->count);
+    size_t bytes = (size_t)list->width * sizeof(double);
+    for (int64_t at = 0; at < list->count; at++) {
+        const double *from = list->data + (list->count - 1 - at) * list->width;
+        memcpy(made->data + at * list->width, from, bytes);
+    }
+    return made;
+}
+
+/* The function the compiler makes for `sorted_by`: it gives 2 elements to
+   a function value of the program and says if the first goes in front. */
+typedef int64_t (*math_rt_less)(const void *, const double *, const double *);
+
+/* The orders `sorted` knows, by what an element is. */
+enum {
+    ORDER_REAL = 0,
+    ORDER_SIGNED = 1,
+    ORDER_UNSIGNED = 2,
+    ORDER_WIDE_SIGNED = 3,
+    ORDER_WIDE_UNSIGNED = 4,
+    ORDER_TEXT = 5
+};
+
+/* What a sort asks to put 2 elements in order: a function of the program,
+   or with none an order `sorted` knows. */
+typedef struct {
+    int64_t kind;
+    math_rt_less less;
+    const void *closure;
+} math_rt_order;
+
+static math_rt_wide math_rt_wide_in(const double *reals) {
+    uint64_t halves[2];
+    memcpy(halves, reals, sizeof halves);
+    return ((math_rt_wide)halves[1] << 64) | halves[0];
+}
+
+/* The element at `first` goes in front of the one at `second`. */
+static int math_rt_before(const math_rt_order *order, const double *first, const double *second) {
+    if (order->less != NULL) {
+        return order->less(order->closure, first, second) != 0;
+    }
+    switch (order->kind) {
+    case ORDER_REAL:
+        return first[0] < second[0];
+    case ORDER_SIGNED: {
+        int64_t one;
+        int64_t other;
+        memcpy(&one, first, sizeof one);
+        memcpy(&other, second, sizeof other);
+        return one < other;
+    }
+    case ORDER_UNSIGNED: {
+        uint64_t one;
+        uint64_t other;
+        memcpy(&one, first, sizeof one);
+        memcpy(&other, second, sizeof other);
+        return one < other;
+    }
+    case ORDER_WIDE_SIGNED:
+        return (__int128)math_rt_wide_in(first) < (__int128)math_rt_wide_in(second);
+    case ORDER_WIDE_UNSIGNED:
+        return math_rt_wide_in(first) < math_rt_wide_in(second);
+    default:
+        return math_rt_text_compare(math_rt_text_in(first), math_rt_text_in(second)) < 0;
+    }
+}
+
+/* Sorts `count` elements of `width` reals at `data`, with `spare` as room
+   for half of them. 2 elements that neither goes in front of the other
+   keep their order. */
+static void math_rt_merge_sort(double *data, double *spare, int64_t count, int64_t width,
+                               const math_rt_order *order) {
+    if (count < 2) {
+        return;
+    }
+    int64_t half = count / 2;
+    math_rt_merge_sort(data, spare, half, width, order);
+    math_rt_merge_sort(data + half * width, spare, count - half, width, order);
+    size_t bytes = (size_t)width * sizeof(double);
+    memcpy(spare, data, (size_t)half * bytes);
+    int64_t left = 0;
+    int64_t right = half;
+    int64_t to = 0;
+    /* The left half waits in the spare room, so a write never reaches an
+       element of the right half that is not read yet. */
+    while (left < half && right < count) {
+        if (math_rt_before(order, data + right * width, spare + left * width)) {
+            memmove(data + to * width, data + right * width, bytes);
+            right++;
+        } else {
+            memcpy(data + to * width, spare + left * width, bytes);
+            left++;
+        }
+        to++;
+    }
+    while (left < half) {
+        memcpy(data + to * width, spare + left * width, bytes);
+        left++;
+        to++;
+    }
+}
+
+static math_rt_list *math_rt_sort(const math_rt_list *list, const math_rt_order *order) {
+    math_rt_list *sorted = math_rt_part(list, 0, list->count);
+    double *spare = math_rt_alloc((size_t)(list->count * list->width) * sizeof(double));
+    math_rt_merge_sort(sorted->data, spare, sorted->count, sorted->width, order);
+    free(spare);
+    return sorted;
+}
+
+/* A new array with the elements in the order `kind` names. */
+math_rt_list *math_rt_sorted(const math_rt_list *list, int64_t kind) {
+    math_rt_order order = {kind, NULL, NULL};
+    return math_rt_sort(list, &order);
+}
+
+/* A new array with the elements in the order of a function value. */
+math_rt_list *math_rt_sorted_by(const math_rt_list *list, math_rt_less less,
+                                const void *closure) {
+    math_rt_order order = {0, less, closure};
+    return math_rt_sort(list, &order);
+}
+
+/* 1 text of the texts of an array, with `separator` between each 2. */
+math_rt_text *math_rt_texts_join(const math_rt_list *list, const math_rt_text *separator) {
+    int64_t length = 0;
+    for (int64_t at = 0; at < list->count; at++) {
+        length += math_rt_text_in(list->data + at)->length;
+    }
+    if (list->count > 1) {
+        length += (list->count - 1) * separator->length;
+    }
+    math_rt_text *joined = math_rt_text_make(length);
+    char *to = joined->bytes;
+    for (int64_t at = 0; at < list->count; at++) {
+        if (at > 0 && separator->length > 0) {
+            memcpy(to, separator->bytes, (size_t)separator->length);
+            to += separator->length;
+        }
+        const math_rt_text *piece = math_rt_text_in(list->data + at);
+        if (piece->length > 0) {
+            memcpy(to, piece->bytes, (size_t)piece->length);
+            to += piece->length;
+        }
+    }
+    return joined;
 }
 
 /* The methods of a text. */

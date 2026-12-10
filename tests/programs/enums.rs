@@ -234,9 +234,9 @@ Event {
 }
 
 main {
-    b = Body { shape: Circle(1) at: Point { x: 2 y: 3 } }
-    print(b)
-    e = Event.Hit(b 10)
+    ball = Body { shape: Circle(1) at: Point { x: 2 y: 3 } }
+    print(ball)
+    e = Event.Hit(ball 10)
     print(e)
     e {
         Moved(p) print(p)
@@ -317,7 +317,7 @@ fn a_match_has_1_arm_for_each_case() {
         error(&format!(
             "{IP}main {{\n    ip = Ip.V4\n    x = ip {{\n        V4 1\n        V6 print(1)\n    }}\n}}\n"
         )),
-        "main.math:10:12: this arm gives no value, but the arm before it gives a number"
+        "main.math:10:12: this arm gives no value, but the arm before it gives a `Z`"
     );
     assert_eq!(
         error(&format!(

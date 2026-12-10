@@ -160,7 +160,7 @@ R {
 }
 
 main {
-    p = Pair { first: 1 second: 2 }
+    p = Pair { first: 1.0 second: 2.0 }
     print(p + p)
     print(-p)
     print(p * 10)
@@ -199,25 +199,25 @@ fn a_use_that_does_not_fit_a_template_is_refused() {
     );
     assert_eq!(
         error("mid(x: T, y: T) = x\n\nmain {\n    print(mid(1, 2i))\n}\n"),
-        "main.math:4:18: `T` is a number in this call, but this is a `C`"
+        "main.math:4:18: `T` is a `Z` in this call, but this is a `C`"
     );
     assert_eq!(
         pair_error("main {\n    print(Pair { first: 1 second: 2i })\n}\n"),
-        "main.math:3:35: `T` is a number in this `Pair`, but this is a `C`"
+        "main.math:3:35: `T` is a `Z` in this `Pair`, but this is a `C`"
     );
     assert_eq!(
         pair_error("main {\n    x: Pair<C> = Pair { first: 1 second: 2 }\n}\n"),
-        "main.math:3:18: `x` is declared as a `Pair<C>`, but this is a `Pair<R>`"
+        "main.math:3:32: `T` is a `C` in this `Pair`, but this is a `Z`"
     );
     assert_eq!(
         pair_error(
             "total Pair<R> = a.first\n\nmain {\n    print(total(Pair { first: I second: I }))\n}\n"
         ),
-        "main.math:5:17: a `Pair<R>` is needed here, but this is a `Pair<C>`"
+        "main.math:5:31: `T` is an `R` in this `Pair`, but this is a `C`"
     );
     assert_eq!(
         pair_error("main {\n    p = Pair { first: 1 second: 2 }\n    print(p.nope)\n}\n"),
-        "main.math:4:13: `Pair<R>` has no field and no method `nope`"
+        "main.math:4:13: `Pair<Z>` has no field and no method `nope`"
     );
     assert_eq!(
         error("square T = a * a\n\nmain {\n    print(square(1, 2))\n}\n"),
@@ -226,9 +226,9 @@ fn a_use_that_does_not_fit_a_template_is_refused() {
     // 2 signs of a template can mean the same for 1 type of `T`.
     assert_eq!(
         pair_error(
-            "Pair {\n    * R = first * a\n    * T = second * a\n}\n\nmain {\n    p = Pair { first: I second: I }\n    print(p * 2)\n    print(p * I)\n    print(Pair { first: 1 second: 2 } * 2)\n}\n"
+            "Pair {\n    * R = first * a\n    * T = second * a\n}\n\nmain {\n    p = Pair { first: I second: I }\n    print(p * 2)\n    print(p * I)\n    print(Pair { first: 1.0 second: 2.0 } * 2.0)\n}\n"
         ),
-        "main.math:11:39: `*` is defined twice for a `Pair<R>` and a number"
+        "main.math:11:43: `*` is defined twice for a `Pair<R>` and an `R`"
     );
 }
 
@@ -341,7 +341,7 @@ fn a_constant_can_use_a_template() {
 
 ORIGIN = Pair { first: 0 second: 0 }
 UNIT: Pair<R> = Pair { first: 1 second: 1 }
-FOUR = double(2)
+FOUR = double(2.0)
 
 main {
     print(ORIGIN)
@@ -368,7 +368,7 @@ Point {
 
 main {
     p = Point { x: 1 y: 2 }
-    print(p.shifted(1))
+    print(p.shifted(1.0))
     print(p.shifted(I))
     print(p.from(Pair { first: p second: p }))
     print(p.of(Pair { first: 5 second: 6 }))
@@ -416,11 +416,11 @@ main {
     assert_eq!(run(&format!("{bad}2))\n}}\n")), "1\n");
     assert_eq!(
         error(&format!("{bad}I))\n}}\n")),
-        "main.math:4:11: `bad` must give a `C`, but this is a number, in line 1 of `bad` with `T` as `C`"
+        "main.math:4:11: `bad` must give a `C`, but this is a `Z`, in line 1 of `bad` with `T` as `C`"
     );
     assert_eq!(
         error("Tagged { tag: R value: T }\n\nmain {\n    print(Tagged { tag: I value: 1 })\n}\n"),
-        "main.math:4:25: a number is needed here, but this is a `C`"
+        "main.math:4:25: an `R` is needed here, but this is a `C`"
     );
 }
 
@@ -492,5 +492,53 @@ main {
     assert_eq!(
         run("LOW = 1\nHIGH = 2\n\nmain {\n    print(LOW < HIGH)\n}\n"),
         "true\n"
+    );
+}
+
+/// A struct is a template too when `T` stands inside the type of a field,
+/// like in an array.
+#[test]
+fn a_struct_with_an_array_of_t_is_a_template() {
+    let source = r#"Stack { items: [T] }
+
+main {
+    s = Stack { items: [1 2] }
+    print(s.items.count)
+    print(s)
+    t: Stack<Text> = Stack { items: [] }
+    t.items.append("x")
+    print(t)
+}
+"#;
+    assert_eq!(
+        run(source),
+        "2\nStack { items: [1 2] }\nStack { items: [\"x\"] }\n"
+    );
+}
+
+/// A copy of a template struct can hold an array of itself. The values in
+/// front of a field say what `T` is for it, so an empty array there needs
+/// no type written.
+#[test]
+fn a_template_struct_holds_an_array_of_itself() {
+    let source = r#"Node { value: T kids: [Node] }
+
+Pair { first: T second: T }
+
+main {
+    small = Node { value: "x" kids: [] }
+    top = Node { value: "y" kids: [small small] }
+    print(top)
+    print(top.kids.map(a.value))
+    print(Pair { first: [1 2] second: [] })
+}
+"#;
+    assert_eq!(
+        run(source),
+        "Node { value: \"y\" kids: [Node { value: \"x\" kids: [] } Node { value: \"x\" kids: [] }] }\n[\"x\" \"x\"]\nPair { first: [1 2] second: [] }\n"
+    );
+    assert_eq!(
+        error("Node { value: T by: [Node: R] }\n\nmain {\n    print(1)\n}\n"),
+        "main.math:1:1: the key of a dictionary cannot hold an array, a dictionary or a function"
     );
 }

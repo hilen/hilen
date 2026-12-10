@@ -53,7 +53,7 @@ Counter {
     bump_and_peek { bump() peek }
 }
 
-zero { 0 }
+zero { 0.0 }
 hello { print(7) }
 
 main {
@@ -74,7 +74,7 @@ Counter {
     bump { count = count + 1 }
     peek { count }
 }
-zero { 0 }
+zero { 0.0 }
 hello { print(7) }
 ";
 

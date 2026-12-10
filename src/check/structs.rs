@@ -8,9 +8,10 @@ use super::{
     template::{Named, StructTemplate, holds_nothing},
 };
 use crate::{
-    ast::{self, ANY, BOOL, REAL, TEXT, TypeName},
+    ast::{self, ANY, BOOL, List, TEXT, TypeName},
     error::{Error, Unit},
     names::is_small_case,
+    number,
     typed::{Case, Field, Struct, Type},
 };
 
@@ -21,7 +22,7 @@ impl<'a> Tables<'a> {
         let mut places: Names<usize> = Names::default();
         for (index, item) in program.structs.iter().enumerate() {
             let name = item.name.as_str();
-            if name == REAL || name == BOOL || name == TEXT {
+            if number::named(name).is_some() || name == BOOL || name == TEXT {
                 return Err(Error::at(
                     item.pos,
                     format!("`{name}` is built in and cannot be defined"),
@@ -192,7 +193,8 @@ fn templates(program: &ast::Program, place: &impl Fn(&TypeName) -> Option<usize>
 }
 
 /// A written type has a `T` in it: the word itself, or a template struct
-/// with no type in `< >` but a bare `Result`.
+/// with no type in `< >` but a bare `Result`. An array, a dictionary and
+/// a function have it when a type they name has it.
 fn names_any(
     ty: &TypeName,
     place: &impl Fn(&TypeName) -> Option<usize>,
@@ -201,6 +203,13 @@ fn names_any(
 ) -> bool {
     if ty.library.is_none() && ty.name == ANY {
         return true;
+    }
+    let inner = |ty: &TypeName| names_any(ty, place, templates, program);
+    match &ty.list {
+        Some(List::Array(of)) => return inner(of),
+        Some(List::Dict(key, value)) => return inner(key) || inner(value),
+        Some(List::Function(takes, gives)) => return takes.iter().any(inner) || inner(gives),
+        None => {}
     }
     match &ty.of {
         Some(of) => names_any(of, place, templates, program),

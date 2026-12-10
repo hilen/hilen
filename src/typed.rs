@@ -10,17 +10,28 @@
 //!
 //! An array, a dictionary and a text are 1 real each: the bits of the
 //! address of their memory, which counts the values that use it.
+//!
+//! A whole number is 1 real too, which holds its 64 bits. One of fewer
+//! bits is kept as the same number of 64 bits, and one of 128 bits takes
+//! 2 reals, the low half first. An `F32` is kept as the `R` of the same
+//! value.
 
 use std::ops::Range;
 
 use crate::{
-    ast::{BinaryOp, Comparison, Logic},
+    ast::{BOOL, BinaryOp, Comparison, Logic, OPTION, TEXT, function_type},
     error::{Pos, Unit},
+    number::{Whole, name_of},
 };
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Type {
+    /// A real number of 64 bits, `R`.
     Real,
+    /// A real number of 32 bits, `F32`.
+    Float32,
+    /// A whole number, like `Z` or `U8`.
+    Whole(Whole),
     /// `true` or `false`, 1 real that is 1 or 0.
     Bool,
     /// A text, which never changes.
@@ -34,10 +45,25 @@ pub enum Type {
     /// A dictionary by the place of its key and value types in
     /// `Program::dicts`.
     Dict(usize),
+    /// A function as a value, by the place of what it takes and gives in
+    /// `Program::callables`. It is 1 real: the bits of the address of
+    /// its memory, which holds its code and a copy of each name of the
+    /// code around it that it uses, and counts the values that use it.
+    Function(usize),
     /// What a value is while the checker has not found it yet, like what a
     /// function gives whose body it did not read so far. No checked
     /// program holds one.
     Unknown,
+    /// A written number whose type no use has settled yet, by its number
+    /// in the read that looks for the types of the written numbers. No
+    /// checked program holds one.
+    Open(u32),
+}
+
+impl Type {
+    pub fn is_number(self) -> bool {
+        matches!(self, Self::Real | Self::Float32 | Self::Whole(_))
+    }
 }
 
 pub struct Program {
@@ -50,6 +76,45 @@ pub struct Program {
     pub arrays: Vec<Type>,
     /// The key type and the value type of each dictionary type.
     pub dicts: Vec<(Type, Type)>,
+    /// The type of each number a function writes, with its place. An
+    /// editor shows the types of the names by it.
+    pub numbers: Vec<(Pos, Type)>,
+    /// The types of the values each function type takes, and the type of
+    /// what it gives.
+    pub callables: Vec<(Vec<Type>, Type)>,
+}
+
+impl Program {
+    /// A type as the source writes it, like `[R]`, `Pair<R>` or `R -> R`.
+    pub fn written(&self, ty: Type) -> String {
+        match ty {
+            Type::Real | Type::Float32 | Type::Whole(_) => name_of(ty).unwrap_or_default(),
+            Type::Bool => BOOL.to_string(),
+            Type::Text => TEXT.to_string(),
+            Type::Array(at) => format!("[{}]", self.written(self.arrays[at])),
+            Type::Dict(at) => {
+                let (key, value) = self.dicts[at];
+                format!("[{}: {}]", self.written(key), self.written(value))
+            }
+            Type::Function(at) => {
+                let (takes, gives) = &self.callables[at];
+                let one = matches!(takes.as_slice(), [only] if !matches!(only, Type::Function(_)));
+                let taken: Vec<String> = takes.iter().map(|ty| self.written(*ty)).collect();
+                function_type(&taken, one, &self.written(*gives))
+            }
+            Type::Struct(index) => {
+                let item = &self.structs[index];
+                match item.of {
+                    Some(of) if item.name == OPTION && item.unit == Unit::Std => {
+                        format!("{}?", self.written(of))
+                    }
+                    Some(Type::Unit | Type::Unknown) | None => item.name.clone(),
+                    Some(of) => format!("{}<{}>", item.name, self.written(of)),
+                }
+            }
+            Type::Unit | Type::Unknown | Type::Open(_) => String::new(),
+        }
+    }
 }
 
 /// A struct, or an enum, which has cases and no fields.
@@ -99,6 +164,11 @@ pub struct Function {
     /// The function is a part of the unit that is built, and no copy of a
     /// template. A library gives it to its users under its symbol.
     pub shared: bool,
+    /// The function is a value: its first local is the value itself, and
+    /// these locals are the names of the code around it that it uses.
+    /// They get their values from the memory of the value, in this order.
+    /// None for a function that is called by its name.
+    pub captures: Option<Vec<usize>>,
 }
 
 /// The statements of a `{ }` and the value it ends with.
@@ -148,6 +218,19 @@ pub enum Statement {
     Break,
     /// Goes on with the next step of the innermost loop.
     Continue,
+    /// Leaves the function at once, with this value when it gives one.
+    Return(Option<Expr>),
+    /// The `?` behind a value, which the local `held` keeps: a value that
+    /// is not the first case of its enum, an `Err` or a `None`, leaves
+    /// the function. The function gives that `Err` or a `None` then.
+    /// `option` says the value is an `Option`. With `stops` the function
+    /// is `main`, which has no caller: the program tells the reason of
+    /// the `Err` and ends.
+    Bail {
+        held: usize,
+        option: bool,
+        stops: bool,
+    },
 }
 
 /// A local, or a part inside it: some of the reals of the local. With
@@ -190,7 +273,34 @@ pub struct Expr {
 
 #[derive(Clone)]
 pub enum ExprKind {
+    /// A real number, a `Bool` as 1 or 0, or the number of a case.
     Number(f64),
+    /// A whole number by its bits, in as many bits as its type has.
+    Whole(u128),
+    /// The same number in another number type, the one of this value. A
+    /// change that can lose something stops the program when it does.
+    Convert(Box<Expr>),
+    /// A function as a value: the function with this symbol, and a copy
+    /// of each name of the code around it that it uses.
+    Closure {
+        symbol: String,
+        captures: Vec<Expr>,
+    },
+    /// A call of a function that a value holds.
+    CallValue {
+        function: Box<Expr>,
+        args: Vec<Expr>,
+    },
+    /// A bit operation of 2 whole numbers. The 2 sides of `and`, `or` and
+    /// `xor` are of the type of this value. A shift moves the left one
+    /// by the right one, a whole number of any type.
+    Bits {
+        op: BitOp,
+        left: Box<Expr>,
+        right: Box<Expr>,
+    },
+    /// `not` of a whole number: each of its bits turned around.
+    Flip(Box<Expr>),
     Local(usize),
     /// A field: some of the reals of the value it is read from.
     Part {
@@ -292,6 +402,109 @@ pub enum Builtin {
     Remove,
     Text(TextOp),
     File(FileOp),
+    Array(ArrayOp),
+    /// `random`: a real number from 0 up to 1. It takes no value.
+    Random,
+    /// `seed(n)`: the numbers of `random` start again from a whole number.
+    Seed,
+}
+
+/// A built in method of an array, which is the first value.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum ArrayOp {
+    /// `remove(index)`, which changes the array.
+    Remove,
+    /// `insert(index, value)`, which changes the array.
+    Insert,
+    /// `pop()`: takes the last element off the array and gives it as an
+    /// `Option`.
+    Pop,
+    Contains,
+    /// `index_of(value)`: the index of the first such element, as a `Z?`.
+    IndexOf,
+    /// `slice(from, to)`: the elements from an index to another, both in.
+    Slice,
+    /// A new array with the elements in their order, the smallest first.
+    Sorted,
+    Reversed,
+    First,
+    Last,
+    /// `map(f)`: an array of what a function gives for each element.
+    Map,
+    /// `filter(f)`: the elements a function says `true` for.
+    Filter,
+    /// `sorted_by(f)`: a new array in the order of a function, which says
+    /// if its first value goes in front of its second.
+    SortedBy,
+    /// `find(f)`: the first element a function says `true` for.
+    Find,
+    Any,
+    All,
+    /// `fold(start, f)`: 1 value made from all elements. The function
+    /// takes the value so far and an element and gives the next value.
+    Fold,
+    /// `join(sep)` of an array of texts: 1 text.
+    Join,
+}
+
+impl ArrayOp {
+    /// The methods a program calls with no `()`.
+    pub const MEMBERS: [Self; 4] = [Self::Sorted, Self::Reversed, Self::First, Self::Last];
+    /// The methods a program calls with `()`.
+    pub const METHODS: [Self; 14] = [
+        Self::Remove,
+        Self::Insert,
+        Self::Pop,
+        Self::Contains,
+        Self::IndexOf,
+        Self::Slice,
+        Self::Map,
+        Self::Filter,
+        Self::SortedBy,
+        Self::Find,
+        Self::Any,
+        Self::All,
+        Self::Fold,
+        Self::Join,
+    ];
+
+    /// The method a name means among `ops`.
+    pub fn named(ops: &[Self], name: &str) -> Option<Self> {
+        ops.iter().copied().find(|op| op.name() == name)
+    }
+
+    /// The name a program calls it by.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Remove => "remove",
+            Self::Insert => "insert",
+            Self::Pop => "pop",
+            Self::Contains => "contains",
+            Self::IndexOf => "index_of",
+            Self::Slice => "slice",
+            Self::Sorted => "sorted",
+            Self::Reversed => "reversed",
+            Self::First => "first",
+            Self::Last => "last",
+            Self::Map => "map",
+            Self::Filter => "filter",
+            Self::SortedBy => "sorted_by",
+            Self::Find => "find",
+            Self::Any => "any",
+            Self::All => "all",
+            Self::Fold => "fold",
+            Self::Join => "join",
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum BitOp {
+    And,
+    Or,
+    Xor,
+    ShiftLeft,
+    ShiftRight,
 }
 
 /// A piece of a text with values in braces.
@@ -458,7 +671,16 @@ impl FileOp {
 /// How many reals a value of a type holds.
 pub fn size(structs: &[Struct], ty: Type) -> usize {
     match ty {
-        Type::Real | Type::Bool | Type::Text | Type::Array(_) | Type::Dict(_) => 1,
+        Type::Whole(whole) if whole.wide() => 2,
+        Type::Real
+        | Type::Float32
+        | Type::Whole(_)
+        | Type::Bool
+        | Type::Text
+        | Type::Array(_)
+        | Type::Dict(_)
+        | Type::Function(_)
+        | Type::Open(_) => 1,
         Type::Unit | Type::Unknown => 0,
         Type::Struct(index) => {
             let item = &structs[index];

@@ -2,15 +2,20 @@
 //! that does not parse yet, like a line the user is typing, still has its
 //! colors, its completions and its jumps this way.
 
-use std::ops::Range;
+use std::{collections::HashMap, ops::Range};
 
 use super::{shelf::Book, walk::read};
 use crate::{
-    ast::{ANY, BOOL, OPTION, REAL, TEXT},
+    ast::{ANY, BOOL, OPTION, REAL, TEXT, function_type},
     lexer::{Token, TokenKind},
     names::starts_capital,
-    typed::TextOp,
+    number::{self, Whole},
+    typed::{ArrayOp, TextOp, Type},
 };
+
+/// The type of each written number of a text, by its line and its column,
+/// as the compiler settled it.
+pub type Numbers = HashMap<(usize, usize), Ty>;
 
 /// What a piece of the source is, each with its own color.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -93,6 +98,14 @@ pub enum Dot {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Ty {
     Real,
+    /// `F32`.
+    Float32,
+    /// A whole number type, like `Z` or `U8`.
+    Whole(Whole),
+    /// A written number whose type the compiler did not tell. It takes
+    /// the type of a number it meets. Alone it is a `Z`, or an `R` when
+    /// it is written with a `.`, which the value says.
+    Open(bool),
     Bool,
     Text,
     /// `T`: the type a template is used with.
@@ -106,14 +119,38 @@ pub enum Ty {
     Array(Box<Ty>),
     /// A dictionary from the first type to the second one, like `[Ip: R]`.
     Dict(Box<Ty>, Box<Ty>),
+    /// A function that takes values of the first types and gives one of
+    /// the second, like `R -> R`.
+    Function(Vec<Ty>, Box<Ty>),
 }
 
 impl Ty {
+    /// A number type of the compiler as a type of the index.
+    pub fn number(ty: Type) -> Option<Self> {
+        match ty {
+            Type::Real => Some(Self::Real),
+            Type::Float32 => Some(Self::Float32),
+            Type::Whole(whole) => Some(Self::Whole(whole)),
+            _ => None,
+        }
+    }
+
+    pub fn is_number(&self) -> bool {
+        matches!(
+            self,
+            Self::Real | Self::Float32 | Self::Whole(_) | Self::Open(_)
+        )
+    }
+
     /// The type as the source writes it, like `Pair<R>`. A `Pair<T>` is a
     /// bare `Pair` there, and an `Option<R>` is `R?`.
     pub fn written(&self) -> String {
         match self {
             Self::Real => REAL.to_string(),
+            Self::Float32 => "F32".to_string(),
+            Self::Whole(whole) => whole.name(),
+            Self::Open(false) => Whole::Z.name(),
+            Self::Open(true) => REAL.to_string(),
             Self::Bool => BOOL.to_string(),
             Self::Text => TEXT.to_string(),
             Self::Any => ANY.to_string(),
@@ -122,6 +159,11 @@ impl Ty {
             Self::Struct(name) | Self::Of(name, _) => name.clone(),
             Self::Array(of) => format!("[{}]", of.written()),
             Self::Dict(key, value) => format!("[{}: {}]", key.written(), value.written()),
+            Self::Function(takes, gives) => {
+                let one = matches!(takes.as_slice(), [only] if !matches!(only, Self::Function(..)));
+                let taken: Vec<String> = takes.iter().map(Self::written).collect();
+                function_type(&taken, one, &gives.written())
+            }
         }
     }
 
@@ -129,9 +171,16 @@ impl Ty {
     pub fn owner(&self) -> Option<&str> {
         match self {
             Self::Struct(name) | Self::Of(name, _) => Some(name),
-            Self::Real | Self::Bool | Self::Text | Self::Any | Self::Array(_) | Self::Dict(..) => {
-                None
-            }
+            Self::Real
+            | Self::Float32
+            | Self::Whole(_)
+            | Self::Open(_)
+            | Self::Bool
+            | Self::Text
+            | Self::Any
+            | Self::Array(_)
+            | Self::Dict(..)
+            | Self::Function(..) => None,
         }
     }
 
@@ -146,7 +195,7 @@ impl Ty {
                     .chain(TextOp::METHODS)
                     .map(|op| {
                         let gives = match op {
-                            TextOp::Count => Some(Self::Real),
+                            TextOp::Count => Some(Self::Whole(Whole::Z)),
                             TextOp::Number => {
                                 Some(Self::Of(OPTION.to_string(), Box::new(Self::Real)))
                             }
@@ -161,13 +210,33 @@ impl Ty {
                     })
                     .collect()
             }
-            Self::Array(_) => vec![
-                ("count", Some(Self::Real)),
-                ("is_empty", Some(Self::Bool)),
-                ("append", None),
-            ],
+            Self::Array(element) => {
+                let option = |of: Self| Some(Self::Of(OPTION.to_string(), Box::new(of)));
+                let held = || option((**element).clone());
+                let same = || Some(self.clone());
+                let gives = |op: ArrayOp| match op {
+                    ArrayOp::Remove | ArrayOp::Insert | ArrayOp::Map | ArrayOp::Fold => None,
+                    ArrayOp::Pop | ArrayOp::First | ArrayOp::Last | ArrayOp::Find => held(),
+                    ArrayOp::Contains | ArrayOp::Any | ArrayOp::All => Some(Self::Bool),
+                    ArrayOp::IndexOf => option(Self::Whole(Whole::Z)),
+                    ArrayOp::Slice
+                    | ArrayOp::Sorted
+                    | ArrayOp::Reversed
+                    | ArrayOp::Filter
+                    | ArrayOp::SortedBy => same(),
+                    ArrayOp::Join => Some(Self::Text),
+                };
+                let mut members = vec![
+                    ("count", Some(Self::Whole(Whole::Z))),
+                    ("is_empty", Some(Self::Bool)),
+                    ("append", None),
+                ];
+                let ops = ArrayOp::MEMBERS.into_iter().chain(ArrayOp::METHODS);
+                members.extend(ops.map(|op| (op.name(), gives(op))));
+                members
+            }
             Self::Dict(key, value) => vec![
-                ("count", Some(Self::Real)),
+                ("count", Some(Self::Whole(Whole::Z))),
                 ("is_empty", Some(Self::Bool)),
                 ("keys", Some(Self::Array(key.clone()))),
                 ("contains", Some(Self::Bool)),
@@ -182,7 +251,27 @@ impl Ty {
     /// A struct says what it is with its own source.
     pub fn about(&self) -> Option<&'static str> {
         match self {
-            Self::Real => Some("A built in real number, a 64 bit float."),
+            Self::Real | Self::Open(true) => {
+                Some("A built in real number, a 64 bit float. `F64` is another name of it.")
+            }
+            Self::Open(false) => {
+                Some("A built in whole number of 64 bits with a sign. `I64` is another name of it.")
+            }
+            Self::Float32 => Some("A built in real number, a 32 bit float."),
+            Self::Whole(whole) => Some(match (whole.signed, whole.bits) {
+                (true, 64) => {
+                    "A built in whole number of 64 bits with a sign. `I64` is another name of it."
+                }
+                (false, 64) => {
+                    "A built in whole number of 64 bits with no sign, from 0 up. `U64` is another name of it."
+                }
+                (true, _) => {
+                    "A built in whole number with a sign. Its name says how many bits it has."
+                }
+                (false, _) => {
+                    "A built in whole number with no sign, from 0 up. Its name says how many bits it has."
+                }
+            }),
             Self::Bool => Some("A built in truth value, `true` or `false`."),
             Self::Text => Some(
                 "A built in text: letters in quotes, like `\"total {sum}\"`. It never changes, `+` makes a new one.",
@@ -193,6 +282,9 @@ impl Ty {
             Self::Struct(_) | Self::Of(..) => None,
             Self::Array(_) => Some("A built in array: its elements, from index 0 on."),
             Self::Dict(..) => Some("A built in dictionary: a value for each of its keys."),
+            Self::Function(..) => Some(
+                "A function as a value: the types of the values it takes, then the type of what it gives.",
+            ),
         }
     }
 }
@@ -329,13 +421,30 @@ pub struct Index {
     pub marks: Vec<(Range<usize>, Role)>,
     /// What stands in front of each `.` of a body, by the byte of the dot.
     pub dots: Vec<(usize, Dot)>,
+    /// The types the compiler settled for the written numbers. With none
+    /// for a number it is a `Z`, or an `R` when it has a `.`.
+    pub numbers: Numbers,
 }
 
 impl Index {
     /// The index of 1 text. `library` is what the text can name on top of
     /// its own: the files of the standard library.
     pub fn new(tokens: &[Token], comments: &[Range<usize>], library: &[Book]) -> Self {
-        let mut index = Self::default();
+        Self::with_numbers(tokens, comments, library, Numbers::new())
+    }
+
+    /// The index of 1 text whose written numbers have the types the
+    /// compiler settled for them.
+    pub fn with_numbers(
+        tokens: &[Token],
+        comments: &[Range<usize>],
+        library: &[Book],
+        numbers: Numbers,
+    ) -> Self {
+        let mut index = Self {
+            numbers,
+            ..Self::default()
+        };
         read(tokens, &mut index, library);
         let comments = comments.iter().cloned().map(|range| (range, Role::Comment));
         index.marks.extend(comments);
@@ -355,8 +464,12 @@ impl Index {
     /// A name that stands where a type is due. `library` is the library
     /// written in front of it.
     fn type_at(&mut self, name: &str, range: Range<usize>, library: Option<&str>) -> Ty {
+        let numbered = library
+            .is_none()
+            .then(|| number::named(name).and_then(Ty::number))
+            .flatten();
         let (ty, role) = match name {
-            REAL => (Ty::Real, Role::Type),
+            _ if numbered.is_some() => (numbered.unwrap_or(Ty::Real), Role::Type),
             BOOL => (Ty::Bool, Role::Type),
             TEXT => (Ty::Text, Role::Type),
             ANY => (Ty::Any, Role::TypeParameter),
@@ -374,11 +487,56 @@ impl Index {
         ty
     }
 
-    /// Reads the type that starts at the token `at`: a name, an array
-    /// type like `[R]` or a dictionary type like `[Ip: R]`, and a `?`
-    /// behind it makes it an `Option`. No token from `end` on is read. None
-    /// when no type stands there.
+    /// Reads the type that starts at the token `at`. A `->` behind a type
+    /// makes it the type of a function, like `R -> R`, and the types of
+    /// several values of a function stand in `( )`, like `(R, Z) -> Bool`.
+    /// No token from `end` on is read. None when no type stands there.
     pub fn written_type(&mut self, tokens: &[Token], at: usize, end: usize) -> Option<Written> {
+        let kind = |at: usize| tokens.get(at).filter(|_| at < end).map(|token| &token.kind);
+        if kind(at) != Some(&TokenKind::LeftParen) {
+            let found = self.plain_type(tokens, at, end)?;
+            if found.equals || kind(found.next) != Some(&TokenKind::Arrow) {
+                return Some(found);
+            }
+            return Some(match self.written_type(tokens, found.next + 1, end) {
+                Some(gives) => Written {
+                    ty: Ty::Function(vec![found.ty], Box::new(gives.ty)),
+                    next: gives.next,
+                    equals: gives.equals,
+                },
+                // A `->` with no type behind it yet.
+                None => found,
+            });
+        }
+        let mut takes = Vec::new();
+        let mut next = at + 1;
+        while let Some(value) = self.written_type(tokens, next, end) {
+            takes.push(value.ty);
+            next = value.next;
+            if kind(next) != Some(&TokenKind::Comma) {
+                break;
+            }
+            next += 1;
+        }
+        if kind(next) == Some(&TokenKind::RightParen) {
+            next += 1;
+        }
+        if kind(next) != Some(&TokenKind::Arrow) {
+            return None;
+        }
+        let gives = self.written_type(tokens, next + 1, end)?;
+        Some(Written {
+            ty: Ty::Function(takes, Box::new(gives.ty)),
+            next: gives.next,
+            equals: gives.equals,
+        })
+    }
+
+    /// Reads a type that is no function: a name, an array type like `[R]`
+    /// or a dictionary type like `[Ip: R]`, and a `?` behind it makes it
+    /// an `Option`. In the head of a function the `->` behind the type of
+    /// its 1 value starts what the function gives.
+    pub fn plain_type(&mut self, tokens: &[Token], at: usize, end: usize) -> Option<Written> {
         let kind = |at: usize| tokens.get(at).filter(|_| at < end).map(|token| &token.kind);
         let found = if kind(at) == Some(&TokenKind::LeftBracket) {
             let first = self.written_type(tokens, at + 1, end)?;

@@ -1,0 +1,70 @@
+//! Functions as values in the index of a file: a type with `->`, a call
+//! of a local that holds a function, and the methods of an array.
+
+use super::{Role, Symbol, alone, index, local, marked};
+
+const VALUES: &str = "double R -> R = 2 * a
+
+apply(f: R -> R, x: R) = f(x)
+
+pick(test: (R, Z) -> Bool) -> R -> R {
+    step = 1
+    a + step
+}
+
+main {
+    half: R -> R = a / 2
+    y = half(5)
+    xs = [3 1 4]
+    big = xs.filter(a > 2)
+    top = xs.first
+    sum = xs.fold(0.5, a + b)
+    chance = random
+}
+";
+
+/// `main` is the 4th function, after `double`, `apply` and `pick`.
+const MAIN: usize = 3;
+
+#[test]
+fn a_function_type_is_read_in_a_head_and_in_a_body() {
+    let index = index(VALUES);
+    let known = alone(&index);
+    let describe = |symbol: &Symbol| known.describe(symbol, VALUES).unwrap();
+    let function = |name: &str| Symbol::Function(name.to_string());
+    // The `->` behind the type of 1 value starts what the function gives.
+    assert_eq!(describe(&function("double")), "double R -> R");
+    assert_eq!(describe(&local(0, "a")), "a: R");
+    assert_eq!(describe(&local(1, "f")), "f: R -> R");
+    assert_eq!(describe(&function("apply")), "apply(f: R -> R, x: R) -> R");
+    assert_eq!(describe(&local(2, "test")), "test: (R, Z) -> Bool");
+    assert_eq!(
+        describe(&function("pick")),
+        "pick(test: (R, Z) -> Bool) -> R -> R"
+    );
+    assert_eq!(describe(&local(MAIN, "half")), "half: R -> R");
+    // A call of a local that holds a function gives what the function gives.
+    assert_eq!(describe(&local(MAIN, "y")), "y: R");
+}
+
+#[test]
+fn a_method_of_an_array_says_what_it_gives() {
+    let index = index(VALUES);
+    let known = alone(&index);
+    let describe = |name: &str| known.describe(&local(MAIN, name), VALUES).unwrap();
+    assert_eq!(describe("xs"), "xs: [Z]");
+    assert_eq!(describe("big"), "big: [Z]");
+    assert_eq!(describe("top"), "top: Z?");
+    // `fold` gives a value of the type it starts with.
+    assert_eq!(describe("sum"), "sum: R");
+    assert_eq!(describe("chance"), "chance: R");
+}
+
+#[test]
+fn the_values_of_a_function_in_place_have_the_color_of_a_parameter() {
+    let index = index(VALUES);
+    assert_eq!(
+        marked(&index, VALUES, Role::Parameter),
+        ["a", "f", "x", "f", "x", "test", "a", "a", "a", "a", "b"]
+    );
+}

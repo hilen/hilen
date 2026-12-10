@@ -106,6 +106,7 @@ fn continues(kind: &TokenKind) -> bool {
             | TokenKind::Minus
             | TokenKind::Star
             | TokenKind::Slash
+            | TokenKind::Percent
             | TokenKind::Caret
             | TokenKind::Equals
             | TokenKind::PlusEquals
@@ -121,6 +122,9 @@ fn continues(kind: &TokenKind) -> bool {
             | TokenKind::And
             | TokenKind::Or
             | TokenKind::Not
+            | TokenKind::Xor
+            | TokenKind::Shl
+            | TokenKind::Shr
     )
 }
 
@@ -636,7 +640,7 @@ Counter {
                 read += 1;
             }
         }
-        // 5 files of the standard library and 24 of the examples.
-        assert_eq!(read, 29);
+        // 5 files of the standard library and 34 of the examples.
+        assert_eq!(read, 39);
     }
 }

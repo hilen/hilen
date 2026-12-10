@@ -5,6 +5,7 @@ use super::Body;
 use crate::{
     lexer::TokenKind,
     lsp::index::{Local, LocalKind, Role, Symbol, Ty},
+    number::Whole,
 };
 
 impl Body<'_> {
@@ -37,16 +38,36 @@ impl Body<'_> {
                     }
                     return;
                 }
-                if let Some((name, at)) = counter {
-                    self.counter(name, at, Some(Ty::Real));
-                }
                 if self.kind(self.at) == Some(&TokenKind::Equals) {
                     self.at += 1;
+                }
+                if let Some((name, at)) = counter {
+                    // The counter has the type of the ends of its range.
+                    // A written number tells it, any other end is taken
+                    // for a `Z`.
+                    let end = self.tokens.get(self.at).filter(|_| self.at < self.end);
+                    let place = end.map(|token| (token.pos.line, token.pos.column));
+                    let settled = place.and_then(|place| self.index.numbers.get(&place).cloned());
+                    let ty = match end.map(|token| &token.kind) {
+                        Some(TokenKind::Number(_)) => settled.unwrap_or(Ty::Open(true)),
+                        Some(TokenKind::Whole(_)) => settled.unwrap_or(Ty::Open(false)),
+                        _ => Ty::Whole(Whole::Z),
+                    };
+                    self.counter(name, at, Some(ty));
                 }
                 self.loop_head();
             }
             Some(TokenKind::Break | TokenKind::Continue) => {
                 self.mark(Role::Control);
+                self.set_tail(None);
+            }
+            Some(TokenKind::Return) => {
+                // The value of a `return` stands on the line of the word.
+                let line = self.tokens[self.at].pos.line;
+                self.mark(Role::Control);
+                if self.at < self.end && self.tokens[self.at].pos.line == line {
+                    self.expr();
+                }
                 self.set_tail(None);
             }
             _ => self.at += 1,
@@ -84,14 +105,23 @@ impl Body<'_> {
         });
     }
 
-    /// A value with `or` and `and` between its pieces. Each of the words
-    /// gives a `Bool`. The outer None says that no value starts here.
+    /// A value with `or`, `and` and `xor` between its pieces. Between 2
+    /// whole numbers a word works bit by bit and gives a number of their
+    /// type, else it gives a `Bool`. The outer None says that no value
+    /// starts here.
     pub(super) fn logic(&mut self) -> Option<Option<Ty>> {
         let mut left = self.negation()?;
-        while matches!(self.kind(self.at), Some(TokenKind::And | TokenKind::Or)) {
+        while matches!(
+            self.kind(self.at),
+            Some(TokenKind::And | TokenKind::Or | TokenKind::Xor)
+        ) {
             self.mark(Role::Keyword);
-            self.negation();
-            left = Some(Ty::Bool);
+            let right = self.negation().flatten();
+            left = Some(match (left, right) {
+                (Some(Ty::Open(false)), Some(other @ (Ty::Whole(_) | Ty::Open(false))))
+                | (Some(other @ Ty::Whole(_)), Some(Ty::Whole(_) | Ty::Open(false))) => other,
+                _ => Ty::Bool,
+            });
         }
         Some(left)
     }
@@ -101,8 +131,12 @@ impl Body<'_> {
     fn negation(&mut self) -> Option<Option<Ty>> {
         if self.kind(self.at) == Some(&TokenKind::Not) {
             self.mark(Role::Keyword);
-            self.negation();
-            return Some(Some(Ty::Bool));
+            // A whole number with its bits turned around stays one.
+            let ty = match self.negation().flatten() {
+                Some(whole @ (Ty::Whole(_) | Ty::Open(false))) => whole,
+                _ => Ty::Bool,
+            };
+            return Some(Some(ty));
         }
         let mut left = self.sum()?;
         while matches!(

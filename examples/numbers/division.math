@@ -1,0 +1,14 @@
+is_even Z = a % 2 == 0
+
+main {
+    print(7 / 2)
+    print(7 % 2)
+    print(-7 / 2)
+    print(-7 % 2)
+    print(7.0 / 2)
+    print(7.5 % 2)
+    half: R = 7 / 2
+    print(half)
+    print(is_even(10))
+    print(is_even(7))
+}

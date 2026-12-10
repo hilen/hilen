@@ -5,7 +5,7 @@ use super::*;
 
 /// The names every place of a body offers first: the built in functions,
 /// the words of the language and the built in types.
-const BUILT_IN: [&str; 26] = [
+const BUILT_IN: [&str; 46] = [
     "print",
     "read_file",
     "write_file",
@@ -18,18 +18,38 @@ const BUILT_IN: [&str; 26] = [
     "folder_exists",
     "rename",
     "copy_file",
+    "random",
+    "seed",
     "if",
     "else",
     "while",
     "for",
     "break",
     "continue",
+    "return",
     "true",
     "false",
     "and",
     "or",
     "not",
+    "xor",
+    "shl",
+    "shr",
     "R",
+    "Z",
+    "N",
+    "F32",
+    "F64",
+    "I8",
+    "I16",
+    "I32",
+    "I64",
+    "I128",
+    "U8",
+    "U16",
+    "U32",
+    "U64",
+    "U128",
     "Bool",
     "Text",
 ];
@@ -142,8 +162,9 @@ fn a_name_of_the_standard_library_is_known() {
     assert_eq!(
         labels(&anywhere),
         after_built_in(&[
-            "PI", "sin", "cos", "exp", "log", "atan2", "sqrt", "floor", "C", "I", "Option",
-            "Result", "main", "z", "w"
+            "PI", "sin", "cos", "tan", "asin", "acos", "atan", "atan2", "sinh", "cosh", "tanh",
+            "exp", "log", "log2", "log10", "sqrt", "floor", "ceil", "round", "trunc", "abs", "min",
+            "max", "C", "I", "Option", "Result", "main", "z", "w"
         ])
     );
 }

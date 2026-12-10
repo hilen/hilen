@@ -4,15 +4,60 @@
 
 sin R
 cos R
+tan R
+
+// The angle with this sine, from -PI / 2 to PI / 2.
+asin R
+
+// The angle with this cosine, from 0 to PI.
+acos R
+
+// The angle with this tangent, from -PI / 2 to PI / 2.
+atan R
+
+// The angle of the point with these 2 coordinates, from -PI to PI.
+atan2(y: R, x: R)
+
+sinh R
+cosh R
+tanh R
 exp R
 
 // The natural logarithm.
 log R
 
-// The angle of the point with these 2 coordinates, from -PI to PI.
-atan2(y: R, x: R)
+// The logarithm to the base 2.
+log2 R
+
+// The logarithm to the base 10.
+log10 R
 
 sqrt R
 
 // The whole number at the number it takes, or right below it.
 floor R
+
+// The whole number at the number it takes, or right above it.
+ceil R
+
+// The nearest whole number. A number right between 2 of them goes away
+// from 0.
+round R
+
+// The number with what stands behind its dot cut off.
+trunc R
+
+// The number with no sign.
+abs T {
+    if a < 0 { -a } else { a }
+}
+
+// The smaller one of 2 numbers.
+min(x: T, y: T) {
+    if y < x { y } else { x }
+}
+
+// The bigger one of 2 numbers.
+max(x: T, y: T) {
+    if y > x { y } else { x }
+}

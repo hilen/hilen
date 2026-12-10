@@ -36,7 +36,7 @@ fn a_wrong_constant_is_refused() {
     assert_eq!(error("A = B\nB = 1\n"), "main.math:1:5: unknown name `B`");
     assert_eq!(
         point_error("A: Point = 1\n"),
-        "main.math:3:12: `A` is declared as a `Point`, but this is a number"
+        "main.math:3:12: `A` is declared as a `Point`, but this is a `Z`"
     );
     assert_eq!(
         error("A = print(1)\n"),
@@ -93,13 +93,13 @@ R {
 #[test]
 fn a_sign_calls_the_method_of_its_2_types() {
     let source = r"main {
-    a = V { x: 1 y: 2 }
-    b = V { x: 3 y: 4 }
-    print(a + b)
-    print(a * 2)
-    print(2 * a)
-    print(a * b)
-    print(-a + b * 2)
+    u = V { x: 1 y: 2 }
+    v = V { x: 3 y: 4 }
+    print(u + v)
+    print(u * 2)
+    print(2 * u)
+    print(u * v)
+    print(-u + v * 2)
 }
 ";
     assert_eq!(
@@ -113,20 +113,20 @@ fn a_wrong_sign_is_refused() {
     let refused = |rest: &str| error(&format!("{VECTOR}{rest}"));
     let main = |line: &str| {
         refused(&format!(
-            "main {{\n    a = V {{ x: 1 y: 2 }}\n    {line}\n}}\n"
+            "main {{\n    v = V {{ x: 1 y: 2 }}\n    {line}\n}}\n"
         ))
     };
     assert_eq!(
-        main("print(a - a)"),
+        main("print(v - v)"),
         "main.math:15:13: `-` is not defined for a `V` and a `V`"
     );
     assert_eq!(
-        main("print(a + 1)"),
-        "main.math:15:13: `+` is not defined for a `V` and a number"
+        main("print(v + 1)"),
+        "main.math:15:13: `+` is not defined for a `V` and a `Z`"
     );
     assert_eq!(
-        main("print(1 + a)"),
-        "main.math:15:13: `+` is not defined for a number and a `V`"
+        main("print(1 + v)"),
+        "main.math:15:13: `+` is not defined for a `Z` and a `V`"
     );
     assert_eq!(
         main("print(-print(1))"),
@@ -196,7 +196,7 @@ fn a_wrong_if_is_refused() {
     let main = |lines: &str| point_error(&format!("main {{\n{lines}}}\n"));
     assert_eq!(
         main("    x = 1\n    if x { print(1) }\n"),
-        "main.math:5:8: a `Bool` is needed here, but this is a number"
+        "main.math:5:8: a `Bool` is needed here, but this is a `Z`"
     );
     assert_eq!(
         point_error("f -> R {\n    if 1 < 2 { 1 }\n}\n"),
@@ -204,7 +204,7 @@ fn a_wrong_if_is_refused() {
     );
     assert_eq!(
         main("    p = Point { x: 1 y: 2 }\n    print(if 1 < 2 { 1 } else { p })\n"),
-        "main.math:5:33: this `else` gives a `Point`, but its `if` gives a number"
+        "main.math:5:33: this `else` gives a `Point`, but its `if` gives a `Z`"
     );
     assert_eq!(
         main("    p = Point { x: 1 y: 2 }\n    if p < 1 { print(1) }\n"),
@@ -212,8 +212,8 @@ fn a_wrong_if_is_refused() {
     );
     // A name of a block ends with the block.
     assert_eq!(
-        main("    if 1 < 2 { a = 1 print(a) }\n    print(a)\n"),
-        "main.math:5:11: unknown name `a`"
+        main("    if 1 < 2 { x = 1 print(x) }\n    print(x)\n"),
+        "main.math:5:11: unknown name `x`"
     );
     // The value of an `if` with more code behind it is taken by nothing.
     assert_eq!(
@@ -400,11 +400,11 @@ fn a_wrong_new_value_from_the_old_one_is_refused() {
     // The sum has to be of the type the name holds.
     assert_eq!(
         point_error("main {\n    p = Point { x: 1 y: 2 }\n    p++\n}\n"),
-        "main.math:5:6: `+` is not defined for a `Point` and a number"
+        "main.math:5:6: `+` is not defined for a `Point` and a `Z`"
     );
     assert_eq!(
         error("V { x: R }\nV {\n    + R = x + a\n}\n\nmain {\n    v = V { x: 1 }\n    v += 1\n}\n"),
-        "main.math:8:7: a `V` is needed here, but `+` gives a number"
+        "main.math:8:7: a `V` is needed here, but `+` gives an `R`"
     );
     // Both are statements and give no value, and `++` stands only behind
     // what it changes.

@@ -11,8 +11,12 @@ pub const TEXT: &str = "Text";
 /// The struct of the standard library that a number like `4i` is.
 pub const COMPLEX: &str = "C";
 /// The name of the parameter of a function that takes 1 value. Its head
-/// has only the type, like `double R { 2 * a }`.
+/// has only the type, like `double R { 2 * a }`. A function written in
+/// place takes its first value by this name too.
 pub const PARAM: &str = "a";
+/// The name a function written in place takes its second value by, like
+/// the `b` of `a < b`.
+pub const SECOND: &str = "b";
 /// The type that stands for any type. A struct or a function that names
 /// it is a template, and no struct can have the name.
 pub const ANY: &str = "T";
@@ -130,6 +134,20 @@ pub struct TypeName {
 pub enum List {
     Array(Box<TypeName>),
     Dict(Box<TypeName>, Box<TypeName>),
+    /// The type of a function, like `R -> R` or `(R, Z) -> Bool`: the
+    /// types of the values it takes and the type of what it gives.
+    Function(Vec<TypeName>, Box<TypeName>),
+}
+
+/// The type of a function as the source writes it, like `R -> R` or
+/// `(R, Z) -> Bool`. `takes` are the types of its values as written. `one`
+/// says it takes 1 value that is no function, which needs no `( )`.
+pub fn function_type(takes: &[String], one: bool, gives: &str) -> String {
+    if one {
+        format!("{} -> {gives}", takes.join(", "))
+    } else {
+        format!("({}) -> {gives}", takes.join(", "))
+    }
 }
 
 /// The enum of the standard library that `get` of a dictionary gives, and
@@ -191,6 +209,21 @@ pub enum Statement {
     /// `continue`, which goes on with the next step of the innermost loop
     /// around it.
     Continue(Pos),
+    /// `return`, which leaves the function at once, with a value when
+    /// the function gives one.
+    Return { value: Option<Expr>, pos: Pos },
+}
+
+impl Block {
+    /// The block ends with a word that leaves it, so it gives no value
+    /// to the code around it.
+    pub fn leaves(&self) -> bool {
+        self.tail.is_none()
+            && matches!(
+                self.statements.last(),
+                Some(Statement::Return { .. } | Statement::Break(_) | Statement::Continue(_))
+            )
+    }
 }
 
 pub struct Expr {
@@ -199,7 +232,10 @@ pub struct Expr {
 }
 
 pub enum ExprKind {
+    /// A number with a `.` or an exponent, like `0.5`.
     Number(f64),
+    /// A number of digits alone, like `42`.
+    Whole(u128),
     /// A number with `i` right behind it, like `4i`.
     Imaginary(f64),
     /// A text in quotes with no value in braces.
@@ -219,12 +255,20 @@ pub enum ExprKind {
     },
     /// `not done`.
     Not(Box<Expr>),
-    /// `a and b` or `a or b`. The right value is read only when the left
-    /// one does not tell the answer.
+    /// `a and b`, `a or b` or `a xor b`. Between 2 `Bool` values the
+    /// right one of `and` and `or` is read only when the left one does
+    /// not tell the answer. Between 2 whole numbers each works bit by bit.
     Logic {
         op: Logic,
         left: Box<Expr>,
         right: Box<Expr>,
+    },
+    /// `value shl by` or `value shr by`: the bits of a whole number moved
+    /// up, which `up` says, or down.
+    Shift {
+        up: bool,
+        value: Box<Expr>,
+        by: Box<Expr>,
     },
     /// 1 comparison, like `a < b`, or a chain of them, like `0 <= x < 1`,
     /// which holds when each pair of neighbors holds. Each value is
@@ -278,6 +322,10 @@ pub enum ExprKind {
         name: String,
         args: Option<Vec<Expr>>,
     },
+    /// A value with a `?` right behind it, like `read_file(path)?`. An
+    /// `Err` or a `None` leaves the function with it at once, any other
+    /// value gives what its `Ok` or its `Some` holds.
+    Try(Box<Expr>),
     /// A value of an enum with an arm for each case, like
     /// `ip { V4 4 V6 6 }`. Only the arm of its case runs. `open` is the
     /// place of the `{`.
@@ -360,6 +408,18 @@ impl Comparison {
 pub enum Logic {
     And,
     Or,
+    Xor,
+}
+
+impl Logic {
+    /// The word as the source writes it.
+    pub fn word(self) -> &'static str {
+        match self {
+            Self::And => "and",
+            Self::Or => "or",
+            Self::Xor => "xor",
+        }
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
@@ -368,15 +428,18 @@ pub enum BinaryOp {
     Subtract,
     Multiply,
     Divide,
+    /// `%`, the rest of a division.
+    Remainder,
     Power,
 }
 
 impl BinaryOp {
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 6] = [
         Self::Add,
         Self::Subtract,
         Self::Multiply,
         Self::Divide,
+        Self::Remainder,
         Self::Power,
     ];
 
@@ -387,6 +450,7 @@ impl BinaryOp {
             Self::Subtract => "-",
             Self::Multiply => "*",
             Self::Divide => "/",
+            Self::Remainder => "%",
             Self::Power => "^",
         }
     }
@@ -398,6 +462,7 @@ impl BinaryOp {
             Self::Subtract => "sub",
             Self::Multiply => "mul",
             Self::Divide => "div",
+            Self::Remainder => "rem",
             Self::Power => "pow",
         }
     }

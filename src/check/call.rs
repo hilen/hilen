@@ -4,18 +4,21 @@
 //!
 //! A call of a template is a call of its copy for the types of the call.
 
+use std::ptr;
+
 use super::{
     Operator, PRINT,
     body::Scope,
-    expr::{real, unknown},
+    expr::unknown,
     names::Seen,
-    template::{Callee, Want},
+    random::{RANDOM, SEED},
+    template::{Callee, Pattern, Want},
     texts::file_op,
 };
 use crate::{
     ast::{self, BOOL, BinaryOp},
     error::{Error, Pos, Unit},
-    typed::{Expr, ExprKind, Type},
+    typed::{Expr, ExprKind, Field, Type},
 };
 
 pub(super) fn wrong_count(name: &str, needed: usize, given: usize, pos: Pos) -> Error {
@@ -48,6 +51,12 @@ impl<'a> Scope<'a> {
                 ty: Type::Unit,
             });
         }
+        // A local that holds a function comes first, like every local.
+        if let Some(local) = self.find(name)
+            && matches!(self.locals[local].ty, Type::Function(_))
+        {
+            return self.call_value(self.local(local), name, args, pos);
+        }
         // Inside a method a bare call is first a method of the same
         // struct, like in C++. A function of the same name takes the call
         // when only its count of values fits, so `exp(r)` inside a method
@@ -63,6 +72,15 @@ impl<'a> Scope<'a> {
         }
         if let Some(op) = file_op(name) {
             return self.file_call(op, name, args, pos);
+        }
+        if name == SEED {
+            return self.seed(args, pos);
+        }
+        if name == RANDOM {
+            return Err(Error::at(
+                pos,
+                format!("`{RANDOM}` gives a value, so it is called with no `()`"),
+            ));
         }
         match self.tables.function(self.unit, name) {
             Seen::One(function) => self.invoke(function, None, args, pos),
@@ -127,10 +145,13 @@ impl<'a> Scope<'a> {
         let value = self.expr(base)?;
         let owner = match value.ty {
             Type::Struct(owner) => owner,
-            Type::Real => return Err(Error::at(pos, "a number has no methods")),
+            Type::Real | Type::Float32 | Type::Whole(_) | Type::Open(_) => {
+                return Err(Error::at(pos, "a number has no methods"));
+            }
             Type::Bool => return Err(Error::at(pos, format!("a `{BOOL}` has no methods"))),
             Type::Text => return self.text_method(value, name, args, pos),
             Type::Array(_) | Type::Dict(_) => return self.list_method(value, name, args, pos),
+            Type::Function(_) => return Err(Error::at(pos, "a function has no methods")),
             Type::Unit => {
                 return Err(Error::at(
                     pos,
@@ -146,6 +167,13 @@ impl<'a> Scope<'a> {
             }
         };
         let Some(method) = self.tables.method(owner, name) else {
+            // A field that holds a function is called like a method.
+            let fields = &self.tables.structs[owner].fields;
+            let held = |field: &Field| field.name == name && matches!(field.ty, Type::Function(_));
+            if let Some(index) = fields.iter().position(held) {
+                let function = self.field_of(value, owner, index);
+                return self.call_value(function, name, args, pos);
+            }
             return Err(Error::at(
                 pos,
                 format!("`{}` has no method `{name}`", self.type_name(value.ty)),
@@ -163,14 +191,34 @@ impl<'a> Scope<'a> {
         right: &'a ast::Expr,
         pos: Pos,
     ) -> Result<Expr, Error> {
-        let left = self.operand(left)?;
-        let right = self.operand(right)?;
-        if left.ty == Type::Real && right.ty == Type::Real {
-            return Ok(real(ExprKind::Binary {
-                op,
-                left: Box::new(left),
-                right: Box::new(right),
-            }));
+        let mut left = self.operand(left)?;
+        // An array written right of an array has the type of that one.
+        if matches!(left.ty, Type::Array(_)) {
+            self.hint = Some(left.ty);
+        }
+        let mut right = self.operand(right)?;
+        left.ty = self.now(left.ty);
+        right.ty = self.now(right.ty);
+        if self.counts(left.ty) && self.counts(right.ty) {
+            return self.sum(op, left, right, pos);
+        }
+        // A written number next to a value that is no number is of the
+        // number type that has the sign with it, like the `2` of
+        // `2 * point`.
+        let tables = self.tables;
+        if matches!(left.ty, Type::Open(_))
+            && tables.settled(right.ty)
+            && let Some(ty) = self.sign_owner(op, right.ty, true)
+        {
+            self.meet(left.ty, ty);
+            left.ty = self.now(left.ty);
+        }
+        if matches!(right.ty, Type::Open(_))
+            && tables.settled(left.ty)
+            && let Some(ty) = self.sign_owner(op, left.ty, false)
+        {
+            self.meet(right.ty, ty);
+            right.ty = self.now(right.ty);
         }
         if op == BinaryOp::Add && left.ty == Type::Text && right.ty == Type::Text {
             return Ok(self.join_texts(left, right));
@@ -181,7 +229,6 @@ impl<'a> Scope<'a> {
         {
             return self.join(left, right, pos);
         }
-        let tables = self.tables;
         // The method of a sign is found by both types.
         if !tables.settled(left.ty) || !tables.settled(right.ty) {
             return Ok(unknown());
@@ -206,9 +253,26 @@ impl<'a> Scope<'a> {
 
     /// A minus in front of a value.
     pub(super) fn negate(&mut self, inner: &'a ast::Expr, pos: Pos) -> Result<Expr, Error> {
-        let value = self.operand(inner)?;
-        if value.ty == Type::Real {
-            return Ok(real(ExprKind::Negate(Box::new(value))));
+        let mut value = self.operand(inner)?;
+        value.ty = self.now(value.ty);
+        match value.ty {
+            Type::Whole(whole) if !whole.signed => {
+                return Err(Error::at(
+                    pos,
+                    format!(
+                        "`-` is not defined for {}, which holds no number below 0",
+                        self.a(value.ty)
+                    ),
+                ));
+            }
+            Type::Real | Type::Float32 | Type::Whole(_) | Type::Open(_) => {
+                let ty = value.ty;
+                return Ok(Expr {
+                    kind: ExprKind::Negate(Box::new(value)),
+                    ty,
+                });
+            }
+            _ => {}
         }
         let tables = self.tables;
         if !tables.settled(value.ty) {
@@ -230,12 +294,16 @@ impl<'a> Scope<'a> {
         let found = self.expr(source)?;
         match found.ty {
             Type::Real
+            | Type::Float32
+            | Type::Whole(_)
             | Type::Bool
             | Type::Text
             | Type::Struct(_)
             | Type::Array(_)
             | Type::Dict(_)
-            | Type::Unknown => Ok(found),
+            | Type::Function(_)
+            | Type::Unknown
+            | Type::Open(_) => Ok(found),
             Type::Unit => Err(Error::at(
                 source.pos,
                 "this call gives no value, but a number is needed here",
@@ -266,9 +334,33 @@ impl<'a> Scope<'a> {
                 function
             }
             Callee::Template(template) => {
-                for arg in args {
-                    values.push(self.value(arg)?);
+                // The place of a value has a type as soon as the values
+                // in front of it told what `T` is.
+                let found = &tables.templates[template];
+                let mut of = None;
+                if let (Some(owner), Some(receiver)) = (&found.owner, &receiver) {
+                    tables.fits(owner, self.now(receiver.ty), &mut of);
                 }
+                // A function whose type has a `T` is read last: the values
+                // around it say what `T` is, and its own values need that.
+                let late =
+                    |pattern: &Pattern| matches!(pattern, Pattern::Function(..)) && pattern.any();
+                let mut read: Vec<Option<Expr>> = Vec::with_capacity(args.len());
+                for (arg, pattern) in args.iter().zip(&found.params) {
+                    if late(pattern) {
+                        read.push(None);
+                        continue;
+                    }
+                    if of.is_some() || !pattern.any() {
+                        self.hint = self.filled(pattern, of, arg.pos);
+                    }
+                    let value = self.value(arg)?;
+                    tables.fits(pattern, self.now(value.ty), &mut of);
+                    read.push(Some(value));
+                }
+                let sources: Vec<(&ast::Expr, &Pattern)> = args.iter().zip(&found.params).collect();
+                self.late_functions(&sources, &mut read, &mut of)?;
+                values.extend(read.into_iter().flatten());
                 let places: Vec<Pos> = args.iter().map(|arg| arg.pos).collect();
                 match self.copy_of(template, receiver.as_ref(), &values, &places, pos)? {
                     Some(function) => function,
@@ -317,17 +409,27 @@ impl<'a> Scope<'a> {
     ) -> Result<Option<usize>, Error> {
         let tables = self.tables;
         let found = &tables.templates[template];
+        let mut pairs: Vec<(&Pattern, Type)> = Vec::with_capacity(values.len() + 1);
+        if let (Some(owner), Some(receiver)) = (&found.owner, receiver) {
+            pairs.push((owner, receiver.ty));
+        }
+        pairs.extend(found.params.iter().zip(values.iter().map(|value| value.ty)));
+        self.settle_for(&pairs, None);
         let mut of = None;
         // The method was found by the type of this value, so the value
         // fits. This only takes the `T` from it.
         if let (Some(owner), Some(receiver)) = (&found.owner, receiver)
-            && !tables.fits(owner, receiver.ty, &mut of)
+            && !tables.fits(owner, self.now(receiver.ty), &mut of)
         {
             return Ok(None);
         }
         for ((pattern, value), place) in found.params.iter().zip(values).zip(places) {
-            if !tables.fits(pattern, value.ty, &mut of) {
-                let problem = self.misfit(pattern, of, value.ty, "this call");
+            let ty = self.now(value.ty);
+            if !tables.fits(pattern, ty, &mut of) {
+                if let Some(wanted) = self.filled(pattern, of, *place) {
+                    self.wish(value, wanted);
+                }
+                let problem = self.misfit(pattern, of, ty, "this call");
                 return Err(Error::at(*place, problem));
             }
         }
@@ -358,8 +460,12 @@ impl<'a> Scope<'a> {
     ) -> Result<Expr, Error> {
         let signature = &self.tables.signatures[function];
         let name = signature.name;
-        if signature.result == Type::Unknown {
+        let mut gives = signature.result;
+        if gives == Type::Unknown {
             self.waits.push(function);
+            if ptr::eq(signature, self.signature) {
+                gives = self.own_result();
+            }
         }
         let mut args = Vec::with_capacity(values.len() + 1);
         let mut changed = None;
@@ -391,7 +497,7 @@ impl<'a> Scope<'a> {
                 args,
                 changed,
             },
-            ty: signature.result,
+            ty: gives,
         })
     }
 }

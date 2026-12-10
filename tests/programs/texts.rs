@@ -3,7 +3,7 @@
 
 use std::process::Command;
 
-use super::{build, error, run};
+use super::{build, error, run, values};
 
 #[test]
 fn a_text_is_a_value_that_prints_and_joins() {
@@ -246,15 +246,23 @@ fn a_text_refuses_what_it_does_not_have() {
     );
     assert_eq!(
         error("main {\n    x = \"a\" + 1\n}\n"),
-        "main.math:2:13: `+` is not defined for a `Text` and a number"
+        "main.math:2:13: `+` is not defined for a `Text` and a `Z`"
     );
     assert_eq!(
         error("main {\n    print(\"a\" == 1)\n}\n"),
-        "main.math:2:18: a `Text` is needed here, but this is a number"
+        "main.math:2:18: a `Text` is needed here, but this is a `Z`"
     );
     assert_eq!(
-        error("main {\n    print(\"a\" < \"b\")\n}\n"),
-        "main.math:2:11: a number is needed here, but this is a `Text`"
+        error("main {\n    print(\"a\" < 1)\n}\n"),
+        "main.math:2:17: a `Text` is needed here, but this is a `Z`"
+    );
+    assert_eq!(
+        error("main {\n    print(1 < \"a\")\n}\n"),
+        "main.math:2:15: a number is needed here, but this is a `Text`"
+    );
+    assert_eq!(
+        error("main {\n    print(\"a\" < true)\n}\n"),
+        "main.math:2:17: a `Text` is needed here, but this is a `Bool`"
     );
     assert_eq!(
         error("Text {\n    size: R\n}\n"),
@@ -341,5 +349,35 @@ main {
     assert_eq!(
         error(source),
         "main.math:8:17: a `Result<T>` is needed here, but this is a `Result`"
+    );
+}
+
+/// A sign like `<` puts 2 texts in the order of their bytes, the order
+/// `sorted` has for them.
+#[test]
+fn texts_have_an_order() {
+    assert_eq!(
+        values(&[
+            r#""apple" < "pear""#,
+            r#""pear" < "apple""#,
+            r#""app" < "apple""#,
+            r#""b" >= "b""#,
+            r#""b" > "a" > """#,
+            r#""a" <= "b" < "c""#,
+            r#"min("pear", "apple")"#,
+            r#"max("pear", "apple")"#,
+            r#"["b" "a" "c"].sorted_by(a > b)"#,
+        ]),
+        [
+            "true",
+            "false",
+            "true",
+            "true",
+            "true",
+            "true",
+            "apple",
+            "pear",
+            r#"["c" "b" "a"]"#
+        ]
     );
 }

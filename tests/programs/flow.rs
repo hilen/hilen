@@ -86,7 +86,7 @@ Light {
 
 positive R = a > 0
 
-both(a: Bool, b: Bool) -> Bool = a and b
+both(x: Bool, y: Bool) -> Bool = x and y
 
 DEBUG = false
 
@@ -273,23 +273,23 @@ fn a_wrong_bool_is_refused() {
     );
     assert_eq!(
         main("    print(true == 1)\n"),
-        "main.math:4:19: a `Bool` is needed here, but this is a number"
+        "main.math:4:19: a `Bool` is needed here, but this is a `Z`"
     );
     assert_eq!(
         main("    p = Point { x: 1 y: 2 }\n    print(p == p)\n"),
         "main.math:5:11: `==` compares 2 numbers, 2 `Bool` values or 2 texts, but this is a `Point`"
     );
     assert_eq!(
-        main("    print(not 1)\n"),
-        "main.math:4:15: a `Bool` is needed here, but this is a number"
+        main("    print(not 1.5)\n"),
+        "main.math:4:15: a `Bool` is needed here, but this is an `R`"
     );
     assert_eq!(
         main("    print(1 and true)\n"),
-        "main.math:4:11: a `Bool` is needed here, but this is a number"
+        "main.math:4:11: a `Bool` is needed here, but this is a `Z`"
     );
     assert_eq!(
         main("    print(true + 1)\n"),
-        "main.math:4:16: `+` is not defined for a `Bool` and a number"
+        "main.math:4:16: `+` is not defined for a `Bool` and a `Z`"
     );
     assert_eq!(
         main("    print(true.x)\n"),
@@ -318,11 +318,11 @@ fn a_wrong_loop_is_refused() {
     );
     assert_eq!(
         main("    while 1 {\n        print(1)\n    }\n"),
-        "main.math:2:11: a `Bool` is needed here, but this is a number"
+        "main.math:2:11: a `Bool` is needed here, but this is a `Z`"
     );
     assert_eq!(
         main("    for i = true..3 {\n        print(i)\n    }\n"),
-        "main.math:2:13: a number is needed here, but this is a `Bool`"
+        "main.math:2:13: the end of a range is a number, but this is a `Bool`"
     );
     assert_eq!(
         main("    for i = 1..3 {\n        i = 5\n    }\n"),

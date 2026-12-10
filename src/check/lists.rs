@@ -11,14 +11,16 @@ use super::{
 use crate::{
     ast::{self, OPTION},
     error::{Error, Pos, Unit},
-    typed::{Builtin, Expr, ExprKind, Type},
+    number::Whole,
+    typed::{ArrayOp, Builtin, Expr, ExprKind, Place, Type},
 };
 
-/// The error for a key type that holds an array or a dictionary.
+/// The error for a key type that holds an array, a dictionary or a
+/// function.
 fn listed_key(pos: Pos) -> Error {
     Error::at(
         pos,
-        "the key of a dictionary cannot hold an array or a dictionary",
+        "the key of a dictionary cannot hold an array, a dictionary or a function",
     )
 }
 
@@ -60,17 +62,25 @@ impl Tables<'_> {
         self.dicts.borrow()[at]
     }
 
-    /// A value of the type holds an array or a dictionary somewhere.
+    /// A value of the type holds an array, a dictionary or a function
+    /// somewhere. None of them can be a part of a key.
     pub(super) fn holds_list(&self, ty: Type) -> bool {
         match ty {
-            Type::Array(_) | Type::Dict(_) => true,
+            Type::Array(_) | Type::Dict(_) | Type::Function(_) => true,
             Type::Struct(index) => {
                 let item = &self.structs[index];
                 let fields = item.fields.iter().map(|field| field.ty);
                 let cases = item.cases.iter().flat_map(|case| case.data.iter().copied());
                 fields.chain(cases).any(|inner| self.holds_list(inner))
             }
-            Type::Real | Type::Bool | Type::Text | Type::Unit | Type::Unknown => false,
+            Type::Real
+            | Type::Float32
+            | Type::Whole(_)
+            | Type::Bool
+            | Type::Text
+            | Type::Unit
+            | Type::Unknown
+            | Type::Open(_) => false,
         }
     }
 
@@ -86,9 +96,22 @@ impl Tables<'_> {
                 }
                 self.keys_fit(value, pos)
             }
-            Type::Real | Type::Bool | Type::Text | Type::Unit | Type::Struct(_) | Type::Unknown => {
-                Ok(())
+            Type::Function(at) => {
+                let (takes, gives) = self.callable(at);
+                for ty in takes {
+                    self.keys_fit(ty, pos)?;
+                }
+                self.keys_fit(gives, pos)
             }
+            Type::Real
+            | Type::Float32
+            | Type::Whole(_)
+            | Type::Bool
+            | Type::Text
+            | Type::Unit
+            | Type::Struct(_)
+            | Type::Unknown
+            | Type::Open(_) => Ok(()),
         }
     }
 
@@ -139,6 +162,8 @@ impl<'a> Scope<'a> {
         for value in rest {
             values.push(self.typed(value, element)?);
         }
+        // Written numbers that nothing gave a type have their own now.
+        let element = self.pin(element);
         Ok(Expr {
             kind: ExprKind::Array(values),
             ty: tables.array_of(element),
@@ -193,6 +218,7 @@ impl<'a> Scope<'a> {
         for (key, value) in rest {
             values.push((self.typed(key, key_type)?, self.typed(value, value_type)?));
         }
+        let (key_type, value_type) = (self.pin(key_type), self.pin(value_type));
         Ok(Expr {
             kind: ExprKind::Dict(values),
             ty: tables.dict_of(key_type, value_type),
@@ -210,7 +236,7 @@ impl<'a> Scope<'a> {
         let tables = self.tables;
         let (kind, ty) = match base.ty {
             Type::Array(at) => {
-                let index = self.typed(index, Type::Real)?;
+                let index = self.place_in_array(index)?;
                 let kind = ExprKind::Element {
                     base: Box::new(base),
                     index: Box::new(index),
@@ -236,7 +262,15 @@ impl<'a> Scope<'a> {
                 };
                 (kind, Type::Unknown)
             }
-            Type::Real | Type::Bool | Type::Text | Type::Unit | Type::Struct(_) => {
+            Type::Real
+            | Type::Float32
+            | Type::Whole(_)
+            | Type::Open(_)
+            | Type::Bool
+            | Type::Text
+            | Type::Unit
+            | Type::Function(_)
+            | Type::Struct(_) => {
                 return Err(Error::at(
                     pos,
                     format!(
@@ -249,6 +283,21 @@ impl<'a> Scope<'a> {
         Ok(Expr { kind, ty })
     }
 
+    /// The index of an element of an array: a whole number of any type.
+    pub(super) fn place_in_array(&mut self, source: &'a ast::Expr) -> Result<Expr, Error> {
+        let found = self.value(source)?;
+        match self.now(found.ty) {
+            Type::Whole(_) | Type::Open(_) | Type::Unknown => Ok(found),
+            other => Err(Error::at(
+                source.pos,
+                format!(
+                    "the index of an array is a whole number, but this is {}",
+                    self.a(other)
+                ),
+            )),
+        }
+    }
+
     /// A built in method of an array or a dictionary called with no `()`,
     /// like `xs.count`. None when it has no such method.
     pub(super) fn list_member(&self, base: Expr, name: &str) -> Option<Expr> {
@@ -258,7 +307,7 @@ impl<'a> Scope<'a> {
             _ => None,
         };
         let (op, ty) = match name {
-            "count" => (Builtin::Count, Type::Real),
+            "count" => (Builtin::Count, Type::Whole(Whole::Z)),
             "is_empty" => (Builtin::Empty, Type::Bool),
             "keys" => (Builtin::Keys, keys?),
             _ => return None,
@@ -287,6 +336,17 @@ impl<'a> Scope<'a> {
             Type::Array(_) => "an array",
             _ => "a dictionary",
         };
+        if matches!(base.ty, Type::Array(_)) {
+            if let Some(op) = ArrayOp::named(&ArrayOp::METHODS, name) {
+                return self.array_method(base, op, args, pos);
+            }
+            if ArrayOp::named(&ArrayOp::MEMBERS, name).is_some() {
+                return Err(Error::at(
+                    pos,
+                    format!("`{name}` takes no value, so it is called with no `()`"),
+                ));
+            }
+        }
         let (op, needed) = match (base.ty, name) {
             (Type::Array(at), "append") => (Builtin::Append, tables.element(at)),
             (Type::Dict(at), "contains") => (Builtin::Contains, tables.entry(at).0),
@@ -328,20 +388,7 @@ impl<'a> Scope<'a> {
         };
         // `append` and `remove` change what they are called on.
         let changed = if matches!(op, Builtin::Append | Builtin::Remove) {
-            let why = format!("`{name}` changes {kind}");
-            let Some(place) = self.place(&base) else {
-                return Err(Error::at(
-                    pos,
-                    format!("{why} and can only be called on a variable"),
-                ));
-            };
-            if let Some(what) = self.fixed(&place, pos) {
-                return Err(Error::at(
-                    pos,
-                    format!("{why}, and {what}, which cannot change"),
-                ));
-            }
-            Some(place)
+            Some(self.changed_place(&base, name, kind, pos)?)
         } else {
             None
         };
@@ -353,6 +400,31 @@ impl<'a> Scope<'a> {
             },
             ty,
         })
+    }
+
+    /// The place of the array or the dictionary `base`, which the method
+    /// `name` changes. `kind` says which of the 2 it is, like `an array`.
+    pub(super) fn changed_place(
+        &mut self,
+        base: &Expr,
+        name: &str,
+        kind: &str,
+        pos: Pos,
+    ) -> Result<Place, Error> {
+        let why = format!("`{name}` changes {kind}");
+        let Some(place) = self.place(base) else {
+            return Err(Error::at(
+                pos,
+                format!("{why} and can only be called on a variable"),
+            ));
+        };
+        if let Some(what) = self.fixed(&place, pos) {
+            return Err(Error::at(
+                pos,
+                format!("{why}, and {what}, which cannot change"),
+            ));
+        }
+        Ok(place)
     }
 
     /// `+` of 2 arrays of the same type: an array of the elements of both.

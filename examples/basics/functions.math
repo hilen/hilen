@@ -6,7 +6,7 @@ area(width: R, height: R) -> R {
 
 factorial R = if a <= 1 { 1 } else { a * factorial(a - 1) }
 
-answer = 6 * 7
+answer = 6.0 * 7
 
 show(label: R, value: R) {
     print(label)

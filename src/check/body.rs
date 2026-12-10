@@ -2,14 +2,17 @@
 
 use super::{
     Signature, Tables,
+    functions::free_name,
     names::Seen,
+    numbers::{Reading, changed, to},
     template::{Pattern, Want, no_any},
 };
 use crate::{
     ast::{self, BinaryOp, Block, Body, ExprKind as Source, Statement, TypeName},
     error::{Error, Pos, Unit},
     names::{is_small_case, small_case},
-    typed::{self, Function, Place, Statement as Step, Type},
+    number::{common, fits},
+    typed::{self, Expr, Function, Place, Statement as Step, Type},
 };
 
 /// How a local came to be, which says if it may change.
@@ -30,6 +33,9 @@ pub(super) struct Local<'a> {
     pub(super) name: &'a str,
     pub(super) ty: Type,
     pub(super) kind: Kind,
+    /// Where the name stands in the line that gave it its first value,
+    /// for a name whose type that value alone told.
+    pub(super) declared: Option<Pos>,
 }
 
 pub(super) struct Scope<'a> {
@@ -62,111 +68,30 @@ pub(super) struct Scope<'a> {
     pub(super) hint: Option<Type>,
     /// How many loops stand around the code, which `break` and `continue`
     /// need 1 of.
-    loops: usize,
-}
-
-/// What the checker read from 1 function.
-pub(super) struct Read {
-    pub(super) function: Function,
-    /// What the body gives, `Type::Unknown` while a call it needs for that
-    /// is not known yet.
-    pub(super) gives: Type,
-    /// Where the body first changes the struct of its method, if it does.
-    pub(super) changes: Option<Pos>,
-    /// The functions the body calls whose result is not known yet.
-    pub(super) waits: Vec<usize>,
-    /// The copies of templates the body needs that are not made yet.
-    pub(super) wants: Vec<Want>,
-}
-
-/// Reads the function at `index` of the list.
-pub(super) fn function<'a>(tables: &'a Tables<'a>, index: usize) -> Result<Read, Error> {
-    read(tables, &tables.signatures[index], tables.sources[index])
-}
-
-/// Reads the body of a function with the head `signature`.
-pub(super) fn read<'a>(
-    tables: &'a Tables<'a>,
-    signature: &'a Signature<'a>,
-    source: &'a ast::Function,
-) -> Result<Read, Error> {
-    let unit = source.pos.origin.unit();
-    let mut scope = Scope::new(tables, signature, None, unit);
-    if let Some(owner) = signature.owner {
-        // A number is no place a method can change, so its `self` is like
-        // a parameter.
-        let kind = match owner {
-            Type::Struct(_) => Kind::SelfValue,
-            _ => Kind::Parameter,
-        };
-        scope.declare("self", owner, kind);
-    }
-    for (param, ty) in source.params.iter().zip(&signature.params) {
-        scope.declare(&param.name, *ty, Kind::Parameter);
-    }
-    let params = scope.locals.len();
-    let (body, gives) = match source.body.code() {
-        Some(block) => {
-            let body = scope.block(block, signature.written)?;
-            let gives = scope.result(&body, block)?;
-            (Some(body), gives)
-        }
-        None => (None, signature.result),
-    };
-    // With no code to read, the head says if the method changes its struct.
-    let changes = match source.body {
-        Body::Code(_) => scope.changes,
-        Body::External | Body::Hidden { .. } => signature.changes,
-    };
-    // The code of the standard library and of the other libraries is in
-    // their object files. Only a copy of a template is made by each build
-    // that uses it.
-    let world = tables.world;
-    let here = unit == world.own || (unit == Unit::Std && !world.ready_std);
-    let made = body.is_some() && (here || signature.copy.is_some());
-    let function = Function {
-        symbol: symbol(tables, signature, source),
-        pos: source.pos,
-        locals: scope.locals.iter().map(|local| local.ty).collect(),
-        params,
-        result: gives,
-        changing: changes.is_some(),
-        body,
-        ready: !made,
-        shared: made && signature.copy.is_none(),
-    };
-    Ok(Read {
-        function,
-        gives,
-        changes,
-        waits: scope.waits,
-        wants: scope.wants,
-    })
-}
-
-/// Checks the value of the constant at `index` of the list. Gives the
-/// copies of templates the value needs that are not made yet.
-pub(super) fn constant<'a>(tables: &'a Tables<'a>, index: usize) -> Result<Vec<Want>, Error> {
-    let constant = &tables.constants[index];
-    let source = constant.source;
-    let unit = source.pos.origin.unit();
-    let mut scope = Scope::new(tables, &constant.signature, Some(index), unit);
-    let wanted = match &source.ty {
-        Some(ty) => Some(scope.written(ty)?),
-        None => None,
-    };
-    scope.hint = wanted;
-    let found = scope.value(&source.value)?;
-    if let Some(wanted) = wanted
-        && !tables.same(wanted, found.ty)
-    {
-        return Err(scope.declared_as(&source.name, wanted, found.ty, source.value.pos));
-    }
-    Ok(scope.wants)
+    pub(super) loops: usize,
+    /// The code is the body of a function written in place, and the locals
+    /// below this place belong to the code around it. The function has a
+    /// copy of each one it uses, so it cannot change them.
+    pub(super) floor: Option<usize>,
+    /// The functions made for the function values of this code.
+    pub(super) closures: Vec<Function>,
+    /// The symbol of the function the code is the body of, or one for the
+    /// constant whose value it is.
+    pub(super) symbol: String,
+    /// How many functions written in place the code had so far.
+    pub(super) numbered: usize,
+    /// What this read does with the numbers the code writes.
+    pub(super) reading: Reading,
+    /// What the `return`s of the body gave so far, when the head writes
+    /// no type for them. None with no `return` yet.
+    pub(super) returns: Option<Type>,
+    /// Each `?` of the body, with its place and whether it stands behind
+    /// an optional value.
+    pub(super) tries: Vec<(Pos, bool)>,
 }
 
 /// The name of a function in the object file.
-fn symbol(tables: &Tables, signature: &Signature, source: &ast::Function) -> String {
+pub(super) fn symbol(tables: &Tables, signature: &Signature, source: &ast::Function) -> String {
     let name = &source.name;
     if matches!(source.body, Body::External) {
         return name.clone();
@@ -209,8 +134,25 @@ impl<'a> Scope<'a> {
         signature: &'a Signature<'a>,
         valued: Option<usize>,
         unit: Unit,
+        reading: Reading,
     ) -> Self {
+        // The value of a constant is no function, and a function written
+        // in place there still needs a symbol no other code has.
+        let symbol = valued.map_or_else(String::new, |index| {
+            let source = tables.constants[index].source;
+            match tables.world.prefix(source.pos.origin.unit()) {
+                Some(library) => format!("math_const_{library}.{}", source.name),
+                None => format!("math_const_{}", source.name),
+            }
+        });
         Self {
+            floor: None,
+            closures: Vec::new(),
+            symbol,
+            numbered: 0,
+            reading,
+            returns: None,
+            tries: Vec::new(),
             tables,
             signature,
             locals: Vec::new(),
@@ -226,10 +168,67 @@ impl<'a> Scope<'a> {
         }
     }
 
+    /// Reads the body of the function the scope is for. Gives how many
+    /// locals its parameters are, the body, and what it gives.
+    pub(super) fn body(
+        &mut self,
+        source: &'a ast::Function,
+    ) -> Result<(usize, Option<typed::Block>, Type), Error> {
+        let signature = self.signature;
+        if let Some(owner) = signature.owner {
+            // A number is no place a method can change, so its `self` is
+            // like a parameter.
+            let kind = match owner {
+                Type::Struct(_) => Kind::SelfValue,
+                _ => Kind::Parameter,
+            };
+            self.declare("self", owner, kind);
+        }
+        for (param, ty) in source.params.iter().zip(&signature.params) {
+            self.declare(&param.name, *ty, Kind::Parameter);
+        }
+        let params = self.locals.len();
+        let (body, gives) = match source.body.code() {
+            Some(block) => {
+                let mut body = self.block(block, signature.written)?;
+                let gives = self.result(&mut body, block)?;
+                self.close_own(gives);
+                self.tries_fit(gives)?;
+                (Some(body), gives)
+            }
+            None => (None, signature.result),
+        };
+        Ok((params, body, gives))
+    }
+
+    /// The value of a constant, of the type the source writes for it when
+    /// it writes one.
+    pub(super) fn constant(&mut self, source: &'a ast::Constant) -> Result<Expr, Error> {
+        let wanted = match &source.ty {
+            Some(ty) => Some(self.written(ty)?),
+            None => None,
+        };
+        self.hint = wanted;
+        let found = self.value(&source.value)?;
+        let Some(wanted) = wanted else {
+            return Ok(found);
+        };
+        let (found, fits) = self.coerce(found, wanted);
+        if fits {
+            return Ok(found);
+        }
+        Err(self.declared_as(&source.name, wanted, found.ty, source.value.pos))
+    }
+
     /// A new local, which a name can mean from here on.
     pub(super) fn declare(&mut self, name: &'a str, ty: Type, kind: Kind) -> usize {
         let index = self.locals.len();
-        self.locals.push(Local { name, ty, kind });
+        self.locals.push(Local {
+            name,
+            ty,
+            kind,
+            declared: None,
+        });
         self.visible.push(index);
         index
     }
@@ -289,7 +288,8 @@ impl<'a> Scope<'a> {
                 let wanted = self.written(ty)?;
                 self.hint = Some(wanted);
                 let found = self.value(value)?;
-                if !self.tables.same(wanted, found.ty) {
+                let (found, fits) = self.coerce(found, wanted);
+                if !fits {
                     return Err(self.declared_as(name, wanted, found.ty, value.pos));
                 }
                 if self.find(name).is_some() {
@@ -298,15 +298,22 @@ impl<'a> Scope<'a> {
                         format!("`{name}` is already defined in this function"),
                     ));
                 }
-                Ok(self.first_value(name, wanted, found))
+                Ok(self.first_value(name, wanted, found, None))
             }
             Statement::Assign { target, pos, value } => {
                 if let Source::Variable(name) = &target.kind
                     && self.is_new(name, target.pos)?
                 {
                     self.can_declare(name, target.pos)?;
-                    let found = self.value(value)?;
-                    return Ok(self.first_value(name, found.ty, found));
+                    // A later line that needs the name as another type
+                    // says what type the value has.
+                    let wished = self.wished(target.pos);
+                    self.hint = wished;
+                    let mut found = self.value(value)?;
+                    if let Some(wanted) = wished {
+                        found = self.coerce(found, wanted).0;
+                    }
+                    return Ok(self.first_value(name, found.ty, found, Some(target.pos)));
                 }
                 let (place, ty) = self.target(target, *pos)?;
                 let value = self.typed(value, ty)?;
@@ -320,7 +327,7 @@ impl<'a> Scope<'a> {
                 }
                 let (place, ty) = self.target(target, *pos)?;
                 let sum = self.binary(BinaryOp::Add, target, value, *pos)?;
-                if !self.tables.same(sum.ty, ty) {
+                if !self.meet(sum.ty, ty) {
                     return Err(Error::at(
                         *pos,
                         format!(
@@ -355,8 +362,32 @@ impl<'a> Scope<'a> {
                 to,
                 body,
             } => {
-                let from = self.typed(from, Type::Real)?;
-                let to = self.typed(to, Type::Real)?;
+                let (start, end) = (self.value(from)?, self.value(to)?);
+                for (side, value) in [(from, &start), (to, &end)] {
+                    if !self.counts(value.ty) && self.tables.settled(value.ty) {
+                        return Err(Error::at(
+                            side.pos,
+                            format!(
+                                "the end of a range is a number, but this is {}",
+                                self.a(value.ty)
+                            ),
+                        ));
+                    }
+                }
+                if !self.paired(start.ty, end.ty) {
+                    return Err(Error::at(
+                        to.pos,
+                        format!(
+                            "the 2 ends of a range are numbers of 1 type, but these are {} and {}",
+                            self.a(start.ty),
+                            self.a(end.ty)
+                        ),
+                    ));
+                }
+                // The counter is of the type that holds both ends.
+                let (first, last) = (self.now(start.ty), self.now(end.ty));
+                let counted = common(first, last).unwrap_or(first);
+                let (from, to) = (self::to(start, counted), self::to(end, counted));
                 self.can_declare(name, *pos)?;
                 if self.find(name).is_some() {
                     return Err(Error::at(
@@ -366,7 +397,7 @@ impl<'a> Scope<'a> {
                 }
                 // The counter is known only inside its loop.
                 let outer = self.visible.len();
-                let counter = self.declare(name, Type::Real, Kind::Counter);
+                let counter = self.declare(name, counted, Kind::Counter);
                 let body = self.looped(body)?;
                 self.visible.truncate(outer);
                 Ok(Step::For {
@@ -415,6 +446,7 @@ impl<'a> Scope<'a> {
                     body,
                 })
             }
+            Statement::Return { value, pos } => self.returned(value.as_ref(), *pos),
             Statement::Break(pos) => self.in_loop("break", *pos).map(|()| Step::Break),
             Statement::Continue(pos) => self.in_loop("continue", *pos).map(|()| Step::Continue),
         }
@@ -498,6 +530,7 @@ impl<'a> Scope<'a> {
                 "the value of a constant cannot declare a name",
             ));
         }
+        free_name(name, pos)?;
         if !is_small_case(name) {
             return Err(Error::at(
                 pos,
@@ -510,10 +543,19 @@ impl<'a> Scope<'a> {
         Ok(())
     }
 
-    /// A new local of type `ty` with its first value.
-    fn first_value(&mut self, name: &'a str, ty: Type, value: typed::Expr) -> Step {
+    /// A new local of type `ty` with its first value. `declared` is the
+    /// place of its name when that value alone told its type.
+    fn first_value(
+        &mut self,
+        name: &'a str,
+        ty: Type,
+        value: typed::Expr,
+        declared: Option<Pos>,
+    ) -> Step {
+        let local = self.declare(name, ty, Kind::Variable);
+        self.locals[local].declared = declared;
         let place = Place {
-            local: self.declare(name, ty, Kind::Variable),
+            local,
             reals: 0..self.size(ty),
             hops: Vec::new(),
             ty,
@@ -523,12 +565,39 @@ impl<'a> Scope<'a> {
 
     /// What the body gives: the value it ends with. With a `->` in the
     /// source the body has to give that type.
-    fn result(&self, body: &typed::Block, source: &Block) -> Result<Type, Error> {
+    fn result(&mut self, body: &mut typed::Block, source: &Block) -> Result<Type, Error> {
         let found = body.ty();
+        // A body that ends with a `return` gives what its `return`s give.
+        let returns = matches!(source.statements.last(), Some(Statement::Return { .. }))
+            && source.tail.is_none();
         let Some(wanted) = self.signature.written else {
-            return Ok(found);
+            let Some(returned) = self.returns else {
+                return Ok(found);
+            };
+            if returns || self.meet(found, returned) {
+                return Ok(self.now(returned));
+            }
+            let pos = source.tail.as_ref().map_or(source.end, |tail| tail.pos);
+            return Err(Error::at(
+                pos,
+                format!(
+                    "`{}` ends with {}, but a `return` above gives {}",
+                    self.signature.name,
+                    self.a(found),
+                    self.a(returned)
+                ),
+            ));
         };
-        if self.tables.same(wanted, found) {
+        if returns || self.meet(wanted, found) {
+            return Ok(wanted);
+        }
+        // A number that fits the written type with nothing lost becomes
+        // one of that type.
+        let from = self.now(found);
+        if from.is_number() && wanted.is_number() && fits(from, wanted) {
+            if let Some(tail) = body.tail.take() {
+                body.tail = Some(Box::new(changed(*tail, wanted)));
+            }
             return Ok(wanted);
         }
         let name = self.signature.name;
@@ -576,9 +645,9 @@ impl<'a> Scope<'a> {
 
     /// The type a pattern is with `of` as its `T`. None while a struct of
     /// a template in it is not made yet.
-    fn filled(&mut self, pattern: &Pattern, of: Option<Type>, pos: Pos) -> Option<Type> {
+    pub(super) fn filled(&mut self, pattern: &Pattern, of: Option<Type>, pos: Pos) -> Option<Type> {
         match pattern {
-            Pattern::Real => Some(Type::Real),
+            Pattern::Number(number) => Some(*number),
             Pattern::Bool => Some(Type::Bool),
             Pattern::Text => Some(Type::Text),
             Pattern::Unit => Some(Type::Unit),
@@ -592,6 +661,14 @@ impl<'a> Scope<'a> {
                     self.wants.push(Want::Struct { template, of, pos });
                 }
                 made.map(Type::Struct)
+            }
+            // A part that waits for a copy is not known yet. The type
+            // stands without it, so a function written for it is read.
+            Pattern::Function(takes, gives) => {
+                let mut part = |ty: &Pattern| self.filled(ty, of, pos).unwrap_or(Type::Unknown);
+                let taken = takes.iter().map(&mut part).collect();
+                let gives = part(gives);
+                Some(self.tables.function_of(taken, gives))
             }
             Pattern::Array(inner) => {
                 let inner = self.filled(inner, of, pos)?;

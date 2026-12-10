@@ -2,14 +2,18 @@
 
 use super::{
     body::{Kind, Scope},
+    call::wrong_count,
     logic::truth,
     names::Seen,
+    numbers::decide,
+    random::{RANDOM, SEED, random},
     template::{Named, Pattern, Want},
 };
 use crate::{
-    ast::{self, ANY, BOOL, COMPLEX, ExprKind as Source, FieldInit},
+    ast::{self, ANY, BOOL, COMPLEX, ExprKind as Source, FieldInit, PARAM, SECOND},
     error::{Error, Pos, Unit},
-    typed::{self, Expr, ExprKind, Hop, Inside, Place, Type, part, size},
+    number,
+    typed::{self, ArrayOp, Expr, ExprKind, Hop, Inside, Place, Type, part, size},
 };
 
 /// The 2 fields of the struct that a number like `4i` is.
@@ -37,8 +41,16 @@ impl<'a> Scope<'a> {
         let pos = source.pos;
         // The hint is for this value alone, not for the values inside it.
         let hint = self.hint.take();
+        if let Some(Type::Function(wanted)) = hint {
+            let (takes, gives) = self.tables.callable(wanted);
+            if let Some(found) = self.function_value(source, &takes, Some(gives))? {
+                return Ok(found);
+            }
+        }
         match &source.kind {
-            Source::Number(number) => Ok(real(ExprKind::Number(*number))),
+            Source::Number(_) | Source::Whole(_) => {
+                self.number_of(source).unwrap_or_else(|| Ok(unknown()))
+            }
             Source::Bool(value) => Ok(truth(*value)),
             Source::Imaginary(number) => self.imaginary(*number, pos),
             Source::Text(text) => Ok(Expr {
@@ -55,10 +67,14 @@ impl<'a> Scope<'a> {
                 Some(_) => Ok(self.local(0)),
                 None => Err(Error::at(pos, "`self` is only known inside a method")),
             },
-            Source::Negate(inner) => self.negate(inner, pos),
+            Source::Negate(inner) => match self.number_of(source) {
+                Some(written) => written,
+                None => self.negate(inner, pos),
+            },
             Source::Binary { op, left, right } => self.binary(*op, left, right, pos),
             Source::Not(inner) => self.not(inner),
-            Source::Logic { op, left, right } => self.logic(*op, left, right),
+            Source::Logic { op, left, right } => self.logic(*op, left, right, pos),
+            Source::Shift { up, value, by } => self.shift(*up, value, by),
             Source::Compare { first, links } => self.compare(first, links),
             Source::Call { name, args } => self.call(name, args, pos),
             Source::Array(elements) => self.array(elements, hint, pos),
@@ -76,18 +92,31 @@ impl<'a> Scope<'a> {
                 library,
                 name,
                 fields,
-            } => self.literal(library.as_deref(), name, fields, pos),
+            } => self.literal(library.as_deref(), name, fields, pos, hint),
             Source::If {
                 condition,
                 then,
                 otherwise,
             } => self.branch(condition, then, otherwise.as_ref(), hint),
             Source::Case { ty, name, args } => {
+                // A number type with a value in `()` gives the value as a
+                // number of that type, like `Z(x)`.
+                if let (None, Some(args), Some(target)) = (ty, args, number::named(name)) {
+                    return self.conversion(target, name, args, pos);
+                }
+                // A constant that holds a function is called by its name.
+                if let (None, Some(args)) = (ty, args)
+                    && self.bare_case(name, hint).is_none()
+                    && let Some(held) = self.held_function(name, pos)?
+                {
+                    return self.call_value(held, name, args, pos);
+                }
                 match self.find_case(ty.as_ref(), name, pos, hint)? {
                     Some(found) => self.case_value(found, name, args.as_deref(), pos),
                     None => Ok(unknown()),
                 }
             }
+            Source::Try(inner) => self.try_value(inner, pos),
             Source::Match { value, arms, open } => self.matching(value, arms, *open, hint),
         }
     }
@@ -97,7 +126,14 @@ impl<'a> Scope<'a> {
     pub(super) fn typed(&mut self, source: &'a ast::Expr, wanted: Type) -> Result<Expr, Error> {
         self.hint = Some(wanted);
         let found = self.expr(source)?;
-        if self.tables.same(found.ty, wanted) {
+        self.fitted(found, wanted, source.pos)
+    }
+
+    /// A value that is read already as one of the type `wanted`. `pos`
+    /// is where it stands.
+    pub(super) fn fitted(&mut self, found: Expr, wanted: Type, pos: Pos) -> Result<Expr, Error> {
+        let (found, fits) = self.coerce(found, wanted);
+        if fits {
             return Ok(found);
         }
         let wanted = self.a(wanted);
@@ -105,7 +141,7 @@ impl<'a> Scope<'a> {
             Type::Unit => format!("this call gives no value, but {wanted} is needed here"),
             _ => format!("{wanted} is needed here, but this is {}", self.a(found.ty)),
         };
-        Err(Error::at(source.pos, problem))
+        Err(Error::at(pos, problem))
     }
 
     /// A value of any type, where a call that gives none is a mistake.
@@ -123,7 +159,7 @@ impl<'a> Scope<'a> {
     pub(super) fn local(&self, index: usize) -> Expr {
         Expr {
             kind: ExprKind::Local(index),
-            ty: self.locals[index].ty,
+            ty: self.now(self.locals[index].ty),
         }
     }
 
@@ -156,9 +192,21 @@ impl<'a> Scope<'a> {
             Seen::Many(libraries) => return Err(tables.in_many(name, &libraries, pos)),
             Seen::One(_) | Seen::None => {}
         }
+        if name == RANDOM {
+            return Ok(random());
+        }
+        if name == SEED {
+            return Err(wrong_count(SEED, 1, 0, pos));
+        }
         match tables.function(self.unit, name) {
             Seen::One(function) => self.read(function, None, pos),
             Seen::Many(libraries) => Err(tables.in_many(name, &libraries, pos)),
+            Seen::None if name == PARAM || name == SECOND => Err(Error::at(
+                pos,
+                format!(
+                    "`{name}` is a value of a function written in place, and no function is needed here. A name that holds one has its type written, like `f: R -> R = 2 * {PARAM}`"
+                ),
+            )),
             Seen::None => Err(self
                 .unknown_case(name, pos)
                 .unwrap_or_else(|| Error::at(pos, format!("unknown name `{name}`")))),
@@ -241,16 +289,38 @@ impl<'a> Scope<'a> {
         }
         let constant = &constants[index];
         let unit = constant.source.pos.origin.unit();
-        let mut scope = Scope::new(self.tables, &constant.signature, Some(index), unit);
-        scope.expanding.clone_from(&self.expanding);
-        scope.expanding.push(index);
-        if let Some(ty) = &constant.source.ty {
-            scope.hint = Some(scope.written(ty)?);
-        }
-        let value = scope.value(&constant.source.value)?;
+        let signature = &constant.signature;
+        let mut expanding = self.expanding.clone();
+        expanding.push(index);
+        let tables = self.tables;
+        // The value has its own reads. The second one tells a mistake
+        // that stops the first one.
+        let reading = decide(|reading| {
+            let mut first = Scope::new(tables, signature, Some(index), unit, reading);
+            first.expanding.clone_from(&expanding);
+            drop(first.constant(constant.source));
+            first.reading
+        });
+        let mut scope = Scope::new(tables, signature, Some(index), unit, reading);
+        scope.expanding = expanding;
+        let value = scope.constant(constant.source);
         self.waits.append(&mut scope.waits);
         self.wants.append(&mut scope.wants);
-        Ok(value)
+        self.closures.append(&mut scope.closures);
+        value
+    }
+
+    /// The value of the constant `name`, when it holds a function.
+    fn held_function(&mut self, name: &str, pos: Pos) -> Result<Option<Expr>, Error> {
+        let tables = self.tables;
+        let Seen::One(index) = tables.constant_names.seen(tables.world, self.unit, name) else {
+            return Ok(None);
+        };
+        if !self.sees(index) {
+            return Ok(None);
+        }
+        let value = self.constant_value(index, pos)?;
+        Ok(matches!(value.ty, Type::Function(_)).then_some(value))
     }
 
     /// A number like `4i`: the complex number of the standard library
@@ -313,7 +383,13 @@ impl<'a> Scope<'a> {
             Some(block) => {
                 let second = self.block(block, hint.or(Some(given)))?;
                 let other = second.ty();
-                if !self.tables.same(other, given) {
+                // A block that ends with `return` or leaves its loop gives
+                // no value that could differ from the other one.
+                if then.leaves() {
+                    (second, other)
+                } else if block.leaves() {
+                    (second, given)
+                } else if !self.meet(other, given) {
                     let pos = block.tail.as_ref().map_or(block.end, |tail| tail.pos);
                     return Err(Error::at(
                         pos,
@@ -323,9 +399,10 @@ impl<'a> Scope<'a> {
                             self.a(given)
                         ),
                     ));
+                } else {
+                    let ty = if given == Type::Unknown { other } else { given };
+                    (second, ty)
                 }
-                let ty = if given == Type::Unknown { other } else { given };
-                (second, ty)
             }
             None => {
                 if let Some(tail) = &then.tail
@@ -355,17 +432,26 @@ impl<'a> Scope<'a> {
         let tables = self.tables;
         let owner = match base.ty {
             Type::Struct(owner) => owner,
-            Type::Real => return Err(Error::at(pos, "a number has no fields")),
+            Type::Real | Type::Float32 | Type::Whole(_) | Type::Open(_) => {
+                return Err(Error::at(pos, "a number has no fields"));
+            }
             Type::Bool => return Err(Error::at(pos, format!("a `{BOOL}` has no fields"))),
             Type::Text => return self.text_member(base, name, pos),
+            Type::Function(_) => return Err(Error::at(pos, "a function has no fields")),
             Type::Array(_) | Type::Dict(_) => {
+                let array = matches!(base.ty, Type::Array(_));
+                if array && let Some(op) = ArrayOp::named(&ArrayOp::MEMBERS, name) {
+                    return self.array_member(base, op, pos);
+                }
                 let what = self.a(base.ty);
+                let problem = if array && ArrayOp::named(&ArrayOp::METHODS, name).is_some() {
+                    format!("`{name}` of an array is called with `()`")
+                } else {
+                    format!("{what} has no field and no method `{name}` with no `()`")
+                };
                 return match self.list_member(base, name) {
                     Some(found) => Ok(found),
-                    None => Err(Error::at(
-                        pos,
-                        format!("{what} has no field and no method `{name}` with no `()`"),
-                    )),
+                    None => Err(Error::at(pos, problem)),
                 };
             }
             Type::Unit => {
@@ -403,7 +489,7 @@ impl<'a> Scope<'a> {
     }
 
     /// The field at `index` of the struct `owner`, read from `base`.
-    fn field_of(&self, base: Expr, owner: usize, index: usize) -> Expr {
+    pub(super) fn field_of(&self, base: Expr, owner: usize, index: usize) -> Expr {
         let structs = &self.tables.structs;
         Expr {
             kind: ExprKind::Part {
@@ -420,6 +506,7 @@ impl<'a> Scope<'a> {
         name: &str,
         inits: &'a [FieldInit],
         pos: Pos,
+        hint: Option<Type>,
     ) -> Result<Expr, Error> {
         let structs = &self.tables.structs;
         let owner = match self.tables.named_at(library, name, pos)? {
@@ -428,7 +515,7 @@ impl<'a> Scope<'a> {
             }
             Some(Named::Struct(owner)) => owner,
             Some(Named::Template(template)) => {
-                return self.template_literal(template, name, inits, pos);
+                return self.template_literal(template, name, inits, pos, hint);
             }
             None => return Err(Error::at(pos, format!("unknown struct `{name}`"))),
         };
@@ -466,23 +553,35 @@ impl<'a> Scope<'a> {
 
     /// A value of a template struct, like `Pair { first: 1 second: 2 }`.
     /// Its values say what `T` is, and it is a value of the copy of the
-    /// struct for that type.
+    /// struct for that type. `hint` is the type of its place, when it is
+    /// known: a copy of the same struct there says what `T` is first.
     fn template_literal(
         &mut self,
         template: usize,
         name: &str,
         inits: &'a [FieldInit],
         pos: Pos,
+        hint: Option<Type>,
     ) -> Result<Expr, Error> {
         let tables = self.tables;
         let found = &tables.struct_templates[template];
+        let known = match hint {
+            Some(Type::Struct(owner)) => tables.copied[owner]
+                .filter(|(made, of)| *made == template && tables.settled(*of))
+                .map(|(_, of)| of),
+            _ => None,
+        };
         if let Some(case) = found.source.cases.first() {
             return Err(self.enum_literal(&case.name, name, pos));
         }
         let fields = &found.source.fields;
         let mut given = vec![false; fields.len()];
-        let mut values = Vec::with_capacity(inits.len());
-        let mut of = None;
+        // What `T` is, as far as the place and the values read so far
+        // told it.
+        let mut told = known;
+        let mut sources = Vec::with_capacity(inits.len());
+        let mut places = Vec::with_capacity(inits.len());
+        let mut waiting: Vec<Option<Expr>> = Vec::with_capacity(inits.len());
         for init in inits {
             let Some(index) = fields.iter().position(|field| field.name == init.name) else {
                 return Err(Error::at(
@@ -497,11 +596,49 @@ impl<'a> Scope<'a> {
                 ));
             }
             given[index] = true;
-            let value = self.value(&init.value)?;
             let pattern = &found.fields[index];
-            if !tables.fits(pattern, value.ty, &mut of) {
-                let problem = self.misfit(pattern, of, value.ty, &format!("this `{name}`"));
-                return Err(Error::at(init.value.pos, problem));
+            sources.push((&init.value, pattern));
+            places.push((index, init.value.pos));
+            // A function whose type has a `T` that is not known yet is
+            // read behind the other values, which say what `T` is.
+            if told.is_none() && matches!(pattern, Pattern::Function(..)) && pattern.any() {
+                waiting.push(None);
+                continue;
+            }
+            if told.is_some() || !pattern.any() {
+                // A copy the type needs can be not made yet. The value
+                // waits for it then.
+                let wanted = self.filled(pattern, told, init.value.pos);
+                self.hint = Some(wanted.unwrap_or(Type::Unknown));
+            } else if hint == Some(Type::Unknown) {
+                self.hint = hint;
+            }
+            let value = self.value(&init.value)?;
+            tables.fits(pattern, self.now(value.ty), &mut told);
+            waiting.push(Some(value));
+        }
+        self.late_functions(&sources, &mut waiting, &mut told)?;
+        let read: Vec<(usize, Expr, Pos)> = places
+            .into_iter()
+            .zip(waiting)
+            .filter_map(|((index, place), value)| Some((index, value?, place)))
+            .collect();
+        let pairs: Vec<(&Pattern, Type)> = read
+            .iter()
+            .map(|(index, value, _)| (&found.fields[*index], value.ty))
+            .collect();
+        self.settle_for(&pairs, known);
+        let mut values = Vec::with_capacity(inits.len());
+        let mut of = known;
+        for (index, value, place) in read {
+            let pattern = &found.fields[index];
+            let ty = self.now(value.ty);
+            if !tables.fits(pattern, ty, &mut of) {
+                if let Some(wanted) = self.filled(pattern, of, place) {
+                    self.wish(&value, wanted);
+                }
+                let problem = self.misfit(pattern, of, ty, &format!("this `{name}`"));
+                return Err(Error::at(place, problem));
             }
             values.push((index, value));
         }
@@ -599,6 +736,12 @@ impl<'a> Scope<'a> {
     /// changing one.
     pub(super) fn fixed(&mut self, place: &Place, pos: Pos) -> Option<String> {
         let local = &self.locals[place.local];
+        if self.floor.is_some_and(|floor| place.local < floor) {
+            return Some(format!(
+                "`{}` is a copy of a name of the code around this function",
+                local.name
+            ));
+        }
         match local.kind {
             Kind::Variable => None,
             Kind::SelfValue => {
@@ -623,13 +766,20 @@ impl<'a> Scope<'a> {
 
     /// A type as a message names a value of it.
     pub(super) fn a(&self, ty: Type) -> String {
+        let ty = self.now(ty);
         match ty {
-            Type::Real => "a number".to_string(),
-            Type::Bool | Type::Text | Type::Struct(_) | Type::Array(_) | Type::Dict(_) => {
+            Type::Real | Type::Float32 | Type::Whole(_) => number::a(&self.type_name(ty)),
+            Type::Bool
+            | Type::Text
+            | Type::Struct(_)
+            | Type::Array(_)
+            | Type::Dict(_)
+            | Type::Function(_) => {
                 format!("a `{}`", self.type_name(ty))
             }
             Type::Unit => "no value".to_string(),
             Type::Unknown => "a value".to_string(),
+            Type::Open(_) => "a number".to_string(),
         }
     }
 }
