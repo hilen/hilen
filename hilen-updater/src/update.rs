@@ -15,7 +15,7 @@ use tokio::fs::{remove_file, write};
 use crate::{
     UpdateArtifact, UpdateInfo, UpdateManifest, UpdateSource,
     net::{download_with_progress, get_text},
-    platform::{appimage_path, dir_writable, platform_key, replace_keeping_permissions, swap_target},
+    platform::{dir_writable, platform_key, replace_keeping_permissions, swap_target},
     verify::{newer, verify_artifact},
 };
 
@@ -64,15 +64,19 @@ pub async fn install_with_progress(
     info: UpdateInfo,
     on_progress: impl FnMut(u64, Option<u64>) + Send,
 ) -> Result<()> {
+    // Read before the swap, the restart needs the path the swap replaced.
+    let target = swap_target()?;
     let bytes = download_with_progress(&info.artifact.url, on_progress).await?;
 
     // Nothing is written before every check passes.
     verify_artifact(&bytes, &info.artifact, &info.verify_key)?;
 
-    if let Some(target) = appimage_path() {
-        // The running executable is inside the AppImage's read-only mount,
-        // the file to swap is the AppImage itself. The temp lives next to it
-        // so the rename stays on one filesystem.
+    if cfg!(target_os = "linux") {
+        // The running executable of an AppImage is inside its read-only
+        // mount, the file to swap is the AppImage itself. A bare binary is
+        // swapped the same way, `self_replace` reads the path of the program
+        // again and fails after a first swap, see `swap_target`. The temp
+        // lives next to the target so the rename stays on one filesystem.
         let temp = target.with_file_name(format!(".hilen-update-{}", info.version));
         write(&temp, &bytes).await?;
         let swap = replace_keeping_permissions(&temp, &target);

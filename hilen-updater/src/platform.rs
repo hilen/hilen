@@ -10,10 +10,19 @@ use std::{
     fs::{OpenOptions, metadata, remove_file, rename, set_permissions},
     path::{Path, PathBuf},
     process,
+    sync::OnceLock,
 };
 
 use anyhow::Result;
 use log::warn;
+
+/// The text Linux puts after the path of a running program whose file was
+/// replaced.
+#[cfg(any(target_os = "linux", test))]
+const DELETED_MARK: &str = " (deleted)";
+
+/// The path of the running program, read once before any swap.
+static PROGRAM: OnceLock<PathBuf> = OnceLock::new();
 
 /// The manifest key of this binary, `std::env::consts::OS` plus `-` plus
 /// `ARCH`, like `macos-aarch64`, with `-appimage` added when it runs as an
@@ -49,7 +58,33 @@ pub(crate) fn swap_target() -> Result<PathBuf> {
     if let Some(image) = appimage_path() {
         return Ok(image);
     }
-    Ok(current_exe()?)
+    program()
+}
+
+/// Linux reads the path from `/proc/self/exe`, which names the file
+/// `<path> (deleted)` once a swap replaced it, so the restart after the swap
+/// and every later install would name no file.
+fn program() -> Result<PathBuf> {
+    if let Some(path) = PROGRAM.get() {
+        return Ok(path.clone());
+    }
+    let path = current_exe()?;
+    #[cfg(target_os = "linux")]
+    let path = without_deleted_mark(path);
+    Ok(PROGRAM.get_or_init(|| path).clone())
+}
+
+/// The path of a program whose file was replaced before the first read,
+/// where the new file is now.
+#[cfg(any(target_os = "linux", test))]
+fn without_deleted_mark(path: PathBuf) -> PathBuf {
+    let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
+        return path;
+    };
+    match name.strip_suffix(DELETED_MARK) {
+        Some(name) => path.with_file_name(name),
+        None => path,
+    }
 }
 
 // Both swap routes create a temp file in the dir and rename, so dir write
@@ -83,10 +118,58 @@ mod tests {
             temp_dir,
         },
         fs::{create_dir_all, read, remove_dir_all, write},
+        path::PathBuf,
         process,
     };
 
-    use super::{appimage_path, dir_writable, key, platform_key, replace_keeping_permissions};
+    use super::{
+        appimage_path, dir_writable, key, platform_key, replace_keeping_permissions, without_deleted_mark,
+    };
+
+    #[test]
+    fn the_deleted_mark_goes_from_the_name_only() {
+        assert_eq!(
+            without_deleted_mark("/home/me/.local/share/dimmer/dimmer (deleted)".into()),
+            PathBuf::from("/home/me/.local/share/dimmer/dimmer")
+        );
+        assert_eq!(
+            without_deleted_mark("/home/me/apps/dimmer".into()),
+            PathBuf::from("/home/me/apps/dimmer")
+        );
+        assert_eq!(
+            without_deleted_mark("/a (deleted)/dimmer".into()),
+            PathBuf::from("/a (deleted)/dimmer")
+        );
+    }
+
+    /// The restart after a swap failed with `No such file or directory`,
+    /// since the path of the running program got this mark.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_replaced_program_is_found_at_its_path_again() {
+        use std::{
+            fs::{copy, read_link, rename},
+            process::Command,
+        };
+
+        let dir = temp_dir().join(format!("hilen-deleted-{}", process::id()));
+        create_dir_all(&dir).unwrap();
+        let program = dir.join("program");
+        copy("/bin/sleep", &program).unwrap();
+        let mut child = Command::new(&program).arg("5").spawn().unwrap();
+        let new = dir.join(".hilen-update-2.0.0");
+        copy("/bin/sleep", &new).unwrap();
+        rename(&new, &program).unwrap();
+        let seen = read_link(format!("/proc/{}/exe", child.id())).unwrap();
+        child.kill().unwrap();
+        child.wait().unwrap();
+        assert_eq!(
+            seen.file_name().and_then(|name| name.to_str()),
+            Some("program (deleted)")
+        );
+        assert_eq!(without_deleted_mark(seen), program);
+        remove_dir_all(&dir).unwrap();
+    }
 
     #[test]
     fn platform_keys() {

@@ -111,7 +111,14 @@ itself. The AppImage runtime exports its path as `APPIMAGE`, and when that
 is set the platform key gets an `-appimage` suffix, `linux-x86_64-appimage`,
 and the manifest entry under it is the signed AppImage, not the bare binary.
 `install` writes the temp next to the image and renames over it keeping its
-permissions, so the swap stays on one filesystem.
+permissions, so the swap stays on one filesystem. A bare binary on Linux is
+swapped the same way.
+
+The path of the program is read once, before the swap, and the restart uses
+it. Linux reads it from `/proc/self/exe`, which names a replaced file
+`<path> (deleted)`, so a path read after the swap names no file. A mark found
+on the first read is cut off too. The code is `program` in
+`hilen-updater/src/platform.rs`.
 
 ## The calls
 
@@ -122,8 +129,9 @@ permissions, so the swap stays on one filesystem.
   user cannot swap, like a deb install in `/usr/bin`, gets no offer and
   updates through its package manager.
 - `Updater::install(info)` downloads, checks size, sha256 and signature,
-  then swaps the running executable through `self_replace`. Nothing is
-  written before every check passes.
+  then swaps the running executable, through `self_replace` on Mac and
+  Windows and by a rename on Linux. Nothing is written before every check
+  passes.
 - `Updater::install_with_progress(info, |done, total| ..)` is the same with
   the download reported as bytes so far and the Content-Length, `None`
   when the server sent no length. `install` is this with a no-op callback.
