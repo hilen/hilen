@@ -3510,6 +3510,7 @@ dependencies = [
  "windows",
  "windows-sys 0.61.2",
  "xcap",
+ "zbus",
  "zeroize",
 ]
 
@@ -3802,9 +3803,9 @@ dependencies = [
 
 [[package]]
 name = "hilen-winit"
-version = "0.30.18"
+version = "0.30.19"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "17ca565bf3e24bd0eba54fd6a8c8e304b53d221c5549d95fc0932e04563496b5"
+checksum = "e20efe4dd4ba8b7241ac92d131d72b04b43aa61d2bd65ef84d4b21c93e6047cc"
 dependencies = [
  "ahash",
  "android-activity",
@@ -9609,6 +9610,19 @@ dependencies = [
  "tracing-core",
  "tracing-log",
  "tracing-serde",
+]
+
+[[package]]
+name = "tray-test"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "hilen",
+ "log",
+ "serde",
+ "serde_json",
+ "tokio",
+ "zbus",
 ]
 
 [[package]]

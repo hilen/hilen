@@ -67,7 +67,10 @@ impl Theme {
             return;
         }
 
-        reapply_theme(UIManager::root_view().weak_view());
+        // Every window has views of its own, like the panel of a tray icon.
+        for slot in crate::window::open_slots() {
+            crate::window::slots::within(slot, || reapply_theme(UIManager::root_view().weak_view()));
+        }
         UIManager::reapply_clear_color();
         UIEvents::theme_changed().trigger(Self::current());
     }

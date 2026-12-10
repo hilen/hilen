@@ -364,6 +364,8 @@ impl AppHandler {
                 Self::window().state.render();
             }
             WindowEvent::RedrawRequested => crate::window::extra::frame(slot),
+            // The main window gets it too and changes the theme of the app.
+            WindowEvent::ThemeChanged(theme) => debug!("Window {slot} got the system theme {theme:?}"),
             _ => {}
         }
         if request_frame {
@@ -635,10 +637,21 @@ impl ApplicationHandler<UserEvent> for AppHandler {
 
     #[cfg(not_wasm)]
     fn window_event(&mut self, event_loop: &ActiveEventLoop, window_id: WindowId, event: WindowEvent) {
-        match crate::window::extra::slot_of_id(window_id) {
-            Some(slot) => crate::window::slots::within(slot, || self.extra_window_event(slot, event)),
-            None => self.main_window_event(event_loop, event),
+        if let Some(slot) = crate::window::extra::slot_of_id(window_id) {
+            crate::window::slots::within(slot, || self.extra_window_event(slot, event));
+            return;
         }
+        // An extra window that just closed can still get an event, like a
+        // close request, which would quit the app in the main window.
+        let main_id = match &self.state {
+            AppHandlerState::Ready(window) => window.screen.winit_window().map(winit::window::Window::id),
+            AppHandlerState::Init(_) => None,
+        };
+        if main_id.is_some_and(|main_id| main_id != window_id) {
+            debug!("An event of the closed window {window_id:?} is dropped: {event:?}");
+            return;
+        }
+        self.main_window_event(event_loop, event);
     }
 
     #[cfg(wasm)]

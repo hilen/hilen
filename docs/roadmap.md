@@ -32,18 +32,6 @@ original is the acceptance bar. Their ports drove the gaps below.
   window, a press in the 40 pixel corner, and a look that minimize hides the window.
 - Blocks: nothing. term ships on Windows and Linux without this proof.
 
-## A tray icon on GNOME that opens its panel on 1 click, under the icon
-
-- Current: on Linux the icon is a StatusNotifierItem through ksni, `tray/linux.rs`. The
-  AppIndicator extension of GNOME calls `Activate` only on a double click, and the panel
-  is a Wayland window that GNOME puts at the top left of the screen. The X11 tray of
-  GNOME 46 gets single clicks and keeps the place of the icon, but it crashed the
-  session in the 2 ways the GNOME section of [tray.md](tray.md) lists.
-- Needed: a single click on the icon opens the panel under it on GNOME, with no crash of
-  the shell, also across a screen lock. Tried in a nested GNOME Shell first, see
-  [tray.md](tray.md).
-- Blocks: the Dimmer panel on Ubuntu, `hilen/dimmer`.
-
 ## The blur behind the tray panel on Windows
 
 - Current: the tray panel of Windows is solid and square, `kde_blurs` and the `blurs`

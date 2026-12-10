@@ -345,7 +345,13 @@ impl State {
     /// a step or a record are drawn the same way.
     #[cfg(not_wasm)]
     fn frame_target(&self) -> RenderTarget {
-        let target = Self::acquire_render_target();
+        // Wayland cannot hide a window, it shows one as soon as it gets a
+        // picture. The main window of a tray app never gets one.
+        let target = if crate::window::tray_only() && super::slots::is_main() {
+            RenderTarget::Skip
+        } else {
+            Self::acquire_render_target()
+        };
 
         if matches!(target, RenderTarget::Skip)
             && (self.read_display_request.borrow().is_some() || frame_control::offscreen_wanted())

@@ -96,6 +96,8 @@ impl TrayPanel {
         let content = self.content.clone();
         self.window = Some(AppWindow::open_styled(
             WindowSpec {
+                // The GNOME extension finds the panel by this title, see
+                // `PANEL_TITLE` in `gnome/ts/extension/extension.ts`.
                 title:       "Tray panel".into(),
                 place:       WindowPlace::Frame(frame),
                 level:       WindowLevel::Normal,

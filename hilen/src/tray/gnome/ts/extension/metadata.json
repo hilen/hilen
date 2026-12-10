@@ -1,0 +1,8 @@
+{
+  "uuid": "hilen-tray@hilen.github.io",
+  "name": "Hilen Tray",
+  "description": "Shows the tray icons of hilen apps. A single click opens the panel of an app next to its icon, and the windows of a tray app stay out of the window list.",
+  "url": "https://github.com/hilen/hilen",
+  "shell-version": ["45", "46"],
+  "session-modes": ["user", "unlock-dialog"]
+}

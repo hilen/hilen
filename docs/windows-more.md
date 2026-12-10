@@ -39,7 +39,9 @@ current, everything else with the main one.
   value of a closed window is made again for the next one.
 - The GPU device, the pipelines, the fonts, the pictures, the theme and the keymap are
   shared. Each font sets the view matrix of its brush to the size of the window it
-  draws in, `Font::begin_frame`.
+  draws in, `Font::begin_frame`. A theme switch resolves the `DynamicColor` of the views
+  of every open window, `Theme::on_change`. The system theme comes as `ThemeChanged` to
+  the main window, an extra window drops its copy.
 - A view registers its touch in the stack of the window it is in, `TouchStack::in_window_of`,
   also when a timer of the main window adds it. A key binding answers only in the window
   that has the keys, so an Escape in an extra window does not reach the main one.

@@ -1,0 +1,22 @@
+[package]
+edition.workspace = true
+name = "tray-test"
+version.workspace = true
+
+[[bin]]
+name = "tray-test"
+path = "src/main.rs"
+
+[dependencies]
+anyhow = { workspace = true }
+hilen = { workspace = true, features = ["tray"] }
+log = { workspace = true }
+
+[dev-dependencies]
+serde = { workspace = true }
+serde_json = { workspace = true }
+tokio = { workspace = true }
+zbus = { workspace = true }
+
+[lints]
+workspace = true

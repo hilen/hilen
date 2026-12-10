@@ -1,0 +1,7 @@
+{
+  "uuid": "hilen-tray-probe@hilen.github.io",
+  "name": "Hilen Tray Probe",
+  "description": "Reads and clicks a test shell for the test of the hilen tray extension.",
+  "url": "https://github.com/hilen/hilen",
+  "shell-version": ["45", "46"]
+}

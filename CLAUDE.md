@@ -145,8 +145,9 @@ Do not read these upfront. Read the matching file only when the task touches tha
   `ScreenPicture` and the Screen Recording permission. Read before touching
   `hilen/src/screen_capture`.
 - [docs/tray.md](docs/tray.md) — the `tray` feature: `TrayIcon` on the 3 desktops,
-  `TrayPanel` and where it opens, the popup style of an extra window, where the panel
-  is see-through, and `App::tray_only`. Read before touching `hilen/src/tray`,
+  the hilen GNOME Shell extension and its test in a headless GNOME Shell, `TrayPanel`
+  and where it opens, the popup style of an extra window, where the panel is
+  see-through, and `App::tray_only`. Read before touching `hilen/src/tray`, `tray-test`,
   `ExtraStyle` in `window/extra` or the start of an app with no window.
 - [docs/start-at-login.md](docs/start-at-login.md): the `start-at-login` feature,
   `StartAtLogin` on the 3 desktops and what each system needs. Read before touching

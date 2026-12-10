@@ -123,7 +123,7 @@ dependency stay in the fork.
 ## winit
 
 Branch `tvos-0.30` at github.com/VladasZ/winit sits on the v0.30.13 tag, the newest
-0.30 release, with 9 commits on top: tvos in the cfg aliases and target sections, the
+0.30 release, with 10 commits on top: tvos in the cfg aliases and target sections, the
 5 view controller selectors guarded on tvos, the rename, the feature `ios-attach`, the
 presses of the remote of an Apple TV sent as key events, see [tvos.md](tvos.md),
 `latin_key` of a key event, the Latin letter of the key for a binding on a layout that
@@ -133,12 +133,14 @@ Linux, and an unload of a web page that never panics. `latin_key` is in the
 `Window::theme` reads `userInterfaceStyle` of the view and the view sends `ThemeChanged`
 from `traitCollectionDidChange:`, so an app follows the light or dark theme of the phone,
 fork only. On X11 and Wayland both read the `color-scheme` that the XDG desktop portal
-serves over D-Bus, through `zbus`, fork only. On the web `handle_unload` of the event
+serves over D-Bus, through `zbus`, fork only. GNOME keeps its light theme as `default`,
+which the portal serves as no preference, so a change to no preference comes as
+`ThemeChanged` with light, `changed_theme` in `common/theme.rs`. On the web `handle_unload` of the event
 loop runner returns when a handler still holds the runner. A JS exception thrown
 through a handler skips the drop of that borrow, and the `pagehide` of the page then
 panicked with `RefCell already borrowed`, see [web-visit.md](web-visit.md). Upstream
 master has the same line. The fork claims Rust 1.77 as its minimum, the code that
-`wasm_bindgen` makes needs it. crates.io has it as `hilen-winit` 0.30.18. The root `Cargo.toml` asks for that full
+`wasm_bindgen` makes needs it. crates.io has it as `hilen-winit` 0.30.19. The root `Cargo.toml` asks for that full
 version, not for `0.30`. An app that pins hilen by rev keeps the version of its own
 lock file while it fits the requirement, so with `0.30` an app stayed on a fork with no
 remote presses after a rev bump. Raise the requirement with every new fork version the

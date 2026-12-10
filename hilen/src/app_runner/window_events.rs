@@ -2,7 +2,7 @@
 
 use std::{path::PathBuf, sync::Once};
 
-use log::debug;
+use log::{debug, info};
 use plat::Platform;
 #[cfg(desktop)]
 use winit::platform::modifier_supplement::KeyEventExtModifierSupplement;
@@ -369,6 +369,7 @@ impl crate::window::WindowEvents for AppRunner {
     }
 
     fn theme_changed(&mut self, theme: OsTheme) {
+        info!("The system theme is {theme:?} now");
         Theme::set_system(theme.into());
     }
 }

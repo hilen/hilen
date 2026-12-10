@@ -1,112 +1,70 @@
-//! The icon in the tray of Linux, a `StatusNotifierItem` on D-Bus through
-//! [ksni](https://github.com/iovxw/ksni). The protocol tells where a click
-//! was, not where the icon is.
-
-use std::sync::Arc;
+//! The icon in the tray of Linux. On GNOME it goes through the hilen GNOME
+//! Shell extension, see `gnome/`, anywhere else and while that extension
+//! does not run it is a `StatusNotifierItem` through ksni, see `sni.rs`.
 
 use anyhow::Result;
-use ksni::TrayMethods;
-use log::{info, warn};
-use parking_lot::Mutex;
+use log::{debug, warn};
+use tokio::sync::oneshot;
 
-use super::{TrayClick, clicked, place::to_points, tinted_glyph};
-use crate::{
-    deps::hreads::{on_main, spawn},
-    gm::{LossyConvert, flat::Point},
-    window::Display,
-};
+use super::{gnome, sni::Sni, tinted_glyph};
+use crate::deps::hreads::spawn;
 
-struct Item {
-    id:      u64,
-    name:    String,
-    tooltip: String,
-    icon:    ksni::Icon,
+/// The glyph of an icon in white RGBA, the color of the icons in a bar of
+/// Linux.
+pub(super) struct Glyph {
+    pub(super) width:  u32,
+    pub(super) height: u32,
+    pub(super) pixels: Vec<u8>,
 }
 
-impl ksni::Tray for Item {
-    fn id(&self) -> String {
-        self.name.clone()
-    }
-
-    fn title(&self) -> String {
-        self.tooltip.clone()
-    }
-
-    fn icon_pixmap(&self) -> Vec<ksni::Icon> {
-        vec![self.icon.clone()]
-    }
-
-    fn tool_tip(&self) -> ksni::ToolTip {
-        ksni::ToolTip {
-            title: self.tooltip.clone(),
-            ..Default::default()
-        }
-    }
-
-    /// A click, on the thread of the D-Bus service, in physical pixels.
-    fn activate(&mut self, x: i32, y: i32) {
-        let id = self.id;
-        on_main(move || {
-            let point = to_points(Point::new(x.lossy_convert(), y.lossy_convert()), &Display::all());
-            clicked(id, TrayClick { icon: None, point });
-        });
-    }
+pub(super) struct LinuxIcon {
+    stop: Option<oneshot::Sender<()>>,
 }
 
-/// The service starts on a task, so the handle comes later. An icon dropped
-/// before that is shut down as soon as the handle comes.
-#[derive(Default)]
-struct Slot {
-    handle:  Option<ksni::Handle<Item>>,
-    removed: bool,
-}
-
-pub(super) struct Sni {
-    slot: Arc<Mutex<Slot>>,
-}
-
-impl Sni {
+impl LinuxIcon {
     pub(super) fn new(id: u64, png: &[u8], tooltip: &str) -> Result<Self> {
-        let (width, height, mut pixels) = tinted_glyph(png, [255, 255, 255])?;
-        // RGBA to the ARGB of the protocol.
-        for pixel in pixels.as_chunks_mut::<4>().0 {
-            pixel.rotate_right(1);
-        }
-        let item = Item {
-            id,
-            name: format!("hilen-tray-{}-{id}", std::process::id()),
-            tooltip: tooltip.to_string(),
-            icon: ksni::Icon {
-                width:  i32::try_from(width)?,
-                height: i32::try_from(height)?,
-                data:   pixels,
-            },
+        let (width, height, pixels) = tinted_glyph(png, [255, 255, 255])?;
+        let glyph = Glyph {
+            width,
+            height,
+            pixels,
         };
-
-        let slot = Arc::new(Mutex::new(Slot::default()));
-        let task_slot = slot.clone();
+        let (stop, stopped) = oneshot::channel();
+        let tooltip = tooltip.to_string();
         spawn(async move {
-            match item.spawn().await {
-                Ok(handle) => {
-                    let mut slot = task_slot.lock();
-                    if slot.removed {
-                        drop(handle.shutdown());
-                    } else {
-                        info!("Tray icon {id} is on D-Bus");
-                        slot.handle = Some(handle);
-                    }
+            let mut stopped = stopped;
+            if gnome::wanted() {
+                match gnome::serve(id, &glyph, &tooltip, &mut stopped).await {
+                    Ok(()) => return,
+                    Err(err) => warn!(
+                        "The hilen tray extension does not show tray icon {id}, it is an AppIndicator icon: {err:#}"
+                    ),
                 }
-                Err(err) => warn!("Tray icon {id} did not go up, no tray host on D-Bus: {err}"),
             }
+            serve_sni(id, &glyph, &tooltip, stopped).await;
         });
-        Ok(Self { slot })
+        Ok(Self { stop: Some(stop) })
     }
 
     pub(super) fn remove(&mut self) {
-        let mut slot = self.slot.lock();
-        slot.removed = true;
-        if let Some(handle) = slot.handle.take() {
-            drop(handle.shutdown());
+        if let Some(stop) = self.stop.take()
+            && stop.send(()).is_err()
+        {
+            debug!("The task of the tray icon ended before its removal");
         }
     }
+}
+
+async fn serve_sni(id: u64, glyph: &Glyph, tooltip: &str, stopped: oneshot::Receiver<()>) {
+    let sni = match Sni::new(id, glyph, tooltip) {
+        Ok(sni) => sni,
+        Err(err) => {
+            warn!("Tray icon {id} did not go up: {err:#}");
+            return;
+        }
+    };
+    if stopped.await.is_err() {
+        debug!("Tray icon {id} was dropped without a removal");
+    }
+    drop(sni);
 }

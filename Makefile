@@ -116,6 +116,18 @@ android-btleplug-dex:
 fix-lint:
 	cargo clippy --fix --allow-dirty --allow-staged --workspace --all-targets
 
+# Builds the hilen GNOME Shell extension and its test probe from TypeScript,
+# see docs/tray.md. The built extension.js files are in git, so a build of
+# the engine needs no Node.
+.PHONY: gnome-tray
+gnome-tray:
+	cd hilen/src/tray/gnome/ts && npm ci && npx tsc
+
+# The tray of GNOME end to end in a headless GNOME Shell, see docs/tray.md.
+.PHONY: gnome-tray-test
+gnome-tray-test:
+	cargo test -p tray-test -- --ignored
+
 .PHONY: ci
 ci:
 	typos

@@ -3,12 +3,17 @@
 //! have no tray and answer with an error.
 
 #[cfg(linux)]
+mod gnome;
+#[cfg(linux)]
 mod linux;
 #[cfg(macos)]
 mod mac;
 mod panel;
 mod place;
+#[cfg(feature = "inspect")]
 pub(crate) mod play;
+#[cfg(linux)]
+mod sni;
 #[cfg(windows)]
 mod windows;
 
@@ -23,6 +28,8 @@ use anyhow::Result;
 use anyhow::bail;
 use log::{debug, info};
 
+#[cfg(linux)]
+pub(crate) use self::gnome::hand_off;
 pub use self::panel::TrayPanel;
 use crate::{
     deps::{
@@ -65,7 +72,7 @@ enum Platform {
     #[cfg(windows)]
     Windows(windows::NotifyIcon),
     #[cfg(linux)]
-    Linux(linux::Sni),
+    Linux(linux::LinuxIcon),
 }
 
 impl Platform {
@@ -78,7 +85,7 @@ impl Platform {
             #[cfg(windows)]
             Self::Windows(icon) => icon.remove(),
             #[cfg(linux)]
-            Self::Linux(sni) => sni.remove(),
+            Self::Linux(icon) => icon.remove(),
         }
     }
 }
@@ -112,7 +119,7 @@ impl TrayIcon {
         #[cfg(windows)]
         return Ok(Platform::Windows(windows::NotifyIcon::new(id, icon, tooltip)?));
         #[cfg(linux)]
-        return Ok(Platform::Linux(linux::Sni::new(id, icon, tooltip)?));
+        return Ok(Platform::Linux(linux::LinuxIcon::new(id, icon, tooltip)?));
     }
 
     #[cfg(not(desktop))]

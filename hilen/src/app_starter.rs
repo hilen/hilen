@@ -164,74 +164,80 @@ fn desktop_event_loop(app: &dyn App) -> EventLoop<UserEvent> {
     EventLoop::<UserEvent>::with_user_event().build().unwrap()
 }
 
-fn start_with_app(app: Box<dyn App>, headless: bool) -> std::ffi::c_int {
-    fn start(app: Box<dyn App>, headless: bool) {
-        keep_ctor_linked();
-        crate::deps::hreads::set_current_thread_as_main();
+fn start(app: Box<dyn App>, headless: bool) {
+    keep_ctor_linked();
+    crate::deps::hreads::set_current_thread_as_main();
 
-        #[cfg(not_wasm)]
-        prepare_storage();
+    #[cfg(not_wasm)]
+    prepare_storage();
 
-        #[cfg(desktop)]
-        crate::window::placement_store::open(headless);
-
-        #[cfg(desktop)]
-        start_desktop_links(headless);
-
-        app.before_launch();
-
-        // After `before_launch`, so an app that turns the system fallback
-        // off never walks the font folders.
-        crate::ui::Font::prepare_system_fallback();
-
-        #[cfg(not_wasm)]
-        if headless {
-            use crate::gm::LossyConvert;
-
-            let size = app.initial_size().lossy_convert();
-            AppHandler::run_headless(AppRunner::new(app), size);
-            return;
-        }
-
-        #[cfg(wasm)]
-        let _ = headless;
-
-        #[cfg(not(target_os = "android"))]
-        let event_loop = desktop_event_loop(&*app);
-
-        #[cfg(target_os = "android")]
-        let event_loop = {
-            use winit::platform::android::EventLoopBuilderExtAndroid;
-            EventLoop::<UserEvent>::with_user_event()
-                .with_android_app(ANDROID_APP.lock().as_ref().expect("AndroidApp is not set").clone())
-                .build()
-                .unwrap()
-        };
-
-        // The loop sleeps until an event or a requested frame, so an idle
-        // screen costs no CPU. Background work wakes the loop through the
-        // dispatch waker. A page asks the browser for its frame the same way.
-        #[cfg(not_wasm)]
-        {
-            event_loop.set_control_flow(ControlFlow::Wait);
-            crate::window::set_wake_proxy(event_loop.create_proxy());
-        }
-        #[cfg(wasm)]
-        {
-            event_loop.set_control_flow(ControlFlow::Poll);
-            install_page_listeners();
-        }
-        crate::deps::hreads::set_dispatch_waker(crate::window::request_frame);
-
-        crate::system::install_platform_handlers();
-
-        let app = AppHandler::new(AppRunner::new(app), &event_loop);
-        run_app(event_loop, app);
-
-        #[cfg(linux)]
-        crate::window::wsl::theme::stop();
+    // Before anything of the app runs, this process may end here.
+    #[cfg(all(linux, feature = "tray"))]
+    if !headless && app.tray_only() {
+        crate::tray::hand_off();
     }
 
+    #[cfg(desktop)]
+    crate::window::placement_store::open(headless);
+
+    #[cfg(desktop)]
+    start_desktop_links(headless);
+
+    app.before_launch();
+
+    // After `before_launch`, so an app that turns the system fallback
+    // off never walks the font folders.
+    crate::ui::Font::prepare_system_fallback();
+
+    #[cfg(not_wasm)]
+    if headless {
+        use crate::gm::LossyConvert;
+
+        let size = app.initial_size().lossy_convert();
+        AppHandler::run_headless(AppRunner::new(app), size);
+        return;
+    }
+
+    #[cfg(wasm)]
+    let _ = headless;
+
+    #[cfg(not(target_os = "android"))]
+    let event_loop = desktop_event_loop(&*app);
+
+    #[cfg(target_os = "android")]
+    let event_loop = {
+        use winit::platform::android::EventLoopBuilderExtAndroid;
+        EventLoop::<UserEvent>::with_user_event()
+            .with_android_app(ANDROID_APP.lock().as_ref().expect("AndroidApp is not set").clone())
+            .build()
+            .unwrap()
+    };
+
+    // The loop sleeps until an event or a requested frame, so an idle
+    // screen costs no CPU. Background work wakes the loop through the
+    // dispatch waker. A page asks the browser for its frame the same way.
+    #[cfg(not_wasm)]
+    {
+        event_loop.set_control_flow(ControlFlow::Wait);
+        crate::window::set_wake_proxy(event_loop.create_proxy());
+    }
+    #[cfg(wasm)]
+    {
+        event_loop.set_control_flow(ControlFlow::Poll);
+        install_page_listeners();
+    }
+    crate::deps::hreads::set_dispatch_waker(crate::window::request_frame);
+
+    crate::system::install_platform_handlers();
+
+    let app = AppHandler::new(AppRunner::new(app), &event_loop);
+    run_app(event_loop, app);
+
+    #[cfg(linux)]
+    crate::window::wsl::theme::stop();
+}
+
+fn start_with_app(app: Box<dyn App>, headless: bool) -> std::ffi::c_int {
     #[cfg(feature = "inspect")]
     crate::inspect::InspectService::record_app_start();
 

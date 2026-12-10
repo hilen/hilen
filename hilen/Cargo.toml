@@ -170,11 +170,12 @@ biometric = ["dep:futures-channel", "dep:objc2-local-authentication"]
 global-keys = ["dep:global-hotkey"]
 # An icon in the menu bar of a Mac and in the tray of Windows and Linux, and
 # the panel a click on it opens, `hilen::tray`, through AppKit, the shell of
-# Windows and ksni on Linux. A phone and a page answer with an error, see
-# docs/tray.md. Off by default.
+# Windows, and on Linux the hilen GNOME Shell extension or ksni. A phone and
+# a page answer with an error, see docs/tray.md. Off by default.
 tray = [
   "gpu",
   "dep:ksni",
+  "dep:zbus",
   "objc2-app-kit/block2",
   "objc2-app-kit/NSButton",
   "objc2-app-kit/NSControl",
@@ -433,6 +434,7 @@ sherpa-onnx = { workspace = true, optional = true }
 ksni = { workspace = true, optional = true }
 libc = { workspace = true }
 linuxvideo = { workspace = true, optional = true }
+zbus = { workspace = true, optional = true }
 
 # tvOS has no camera and no biometric check, those modules answer with an
 # error there.
