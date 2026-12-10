@@ -106,6 +106,9 @@ impl<'a> Scope<'a> {
             return Err(wrong_count(name, needed, 0, pos));
         }
         let function = match callee {
+            Callee::Function(function) if self.tables.foreign(function) => {
+                return self.foreign_call(function, &[], true, pos);
+            }
             Callee::Function(function) => function,
             Callee::Template(template) => {
                 match self.copy_of(template, receiver.as_ref(), &[], &[], pos)? {
@@ -155,6 +158,7 @@ impl<'a> Scope<'a> {
             Type::Text => return self.text_method(value, name, args, pos),
             Type::Array(_) | Type::Dict(_) => return self.list_method(value, name, args, pos),
             Type::Function(_) => return Err(Error::at(pos, "a function has no methods")),
+            Type::Handle(_) => return Err(Error::at(pos, "a handle of C has no methods")),
             Type::Unit => {
                 return Err(Error::at(
                     pos,
@@ -305,6 +309,7 @@ impl<'a> Scope<'a> {
             | Type::Array(_)
             | Type::Dict(_)
             | Type::Function(_)
+            | Type::Handle(_)
             | Type::Unknown
             | Type::Open(_) => Ok(found),
             Type::Unit => Err(Error::at(
@@ -323,6 +328,11 @@ impl<'a> Scope<'a> {
         pos: Pos,
     ) -> Result<Expr, Error> {
         let tables = self.tables;
+        if let Callee::Function(function) = callee
+            && tables.foreign(function)
+        {
+            return self.foreign_call(function, args, false, pos);
+        }
         let name = tables.name_of(callee);
         let needed = tables.takes(callee);
         if args.len() != needed {

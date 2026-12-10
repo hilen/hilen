@@ -332,7 +332,7 @@ impl<'a> Scope<'a> {
         let structs = &self.tables.structs;
         let complex = match self.tables.struct_names.of(Unit::Std, COMPLEX) {
             Some(Named::Struct(owner)) => Some(owner),
-            Some(Named::Template(_)) | None => None,
+            Some(Named::Template(_) | Named::Handle(_)) | None => None,
         };
         let found = complex.and_then(|owner| {
             let fields = &structs[owner].fields;
@@ -441,6 +441,7 @@ impl<'a> Scope<'a> {
             Type::Bool => return Err(Error::at(pos, format!("a `{BOOL}` has no fields"))),
             Type::Text => return self.text_member(base, name, pos),
             Type::Function(_) => return Err(Error::at(pos, "a function has no fields")),
+            Type::Handle(_) => return Err(Error::at(pos, "a handle of C has no fields")),
             Type::Array(_) | Type::Dict(_) => {
                 let array = matches!(base.ty, Type::Array(_));
                 if array && let Some(op) = ArrayOp::named(&ArrayOp::MEMBERS, name) {
@@ -519,6 +520,12 @@ impl<'a> Scope<'a> {
             Some(Named::Struct(owner)) => owner,
             Some(Named::Template(template)) => {
                 return self.template_literal(template, name, inits, pos, hint);
+            }
+            Some(Named::Handle(_)) => {
+                return Err(Error::at(
+                    pos,
+                    format!("`{name}` is a handle of C, only a C function gives one"),
+                ));
             }
             None => return Err(Error::at(pos, format!("unknown struct `{name}`"))),
         };
@@ -777,7 +784,8 @@ impl<'a> Scope<'a> {
             | Type::Struct(_)
             | Type::Array(_)
             | Type::Dict(_)
-            | Type::Function(_) => {
+            | Type::Function(_)
+            | Type::Handle(_) => {
                 format!("a `{}`", self.type_name(ty))
             }
             Type::Unit => "no value".to_string(),

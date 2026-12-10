@@ -12,34 +12,48 @@ pub struct File {
     /// The name of the file, like `complex.math`.
     pub name: &'static str,
     pub text: &'static str,
+    /// Made only in a build that calls it, so only that build links its C
+    /// library.
+    pub on_use: bool,
 }
 
 /// The files in the order the compiler reads them. A constant sees only
 /// the constants above it, so a file that uses one comes after its file.
-pub const FILES: [File; 6] = [
+pub const FILES: [File; 7] = [
     File {
         name: "consts.math",
         text: include_str!("../std/consts.math"),
+        on_use: false,
     },
     File {
         name: "functions.math",
         text: include_str!("../std/functions.math"),
+        on_use: false,
     },
     File {
         name: "complex.math",
         text: include_str!("../std/complex.math"),
+        on_use: false,
     },
     File {
         name: "option.math",
         text: include_str!("../std/option.math"),
+        on_use: false,
     },
     File {
         name: "result.math",
         text: include_str!("../std/result.math"),
+        on_use: false,
     },
     File {
         name: "time.math",
         text: include_str!("../std/time.math"),
+        on_use: false,
+    },
+    File {
+        name: "sqlite.math",
+        text: include_str!("../std/sqlite.math"),
+        on_use: true,
     },
 ];
 

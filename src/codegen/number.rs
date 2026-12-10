@@ -168,7 +168,12 @@ impl Generator<'_> {
     }
 
     /// Stops the program with a message when the flag holds.
-    fn fail_if(&mut self, holds: Value, message: &str, frame: &mut Frame) -> Result<(), Error> {
+    pub(super) fn fail_if(
+        &mut self,
+        holds: Value,
+        message: &str,
+        frame: &mut Frame,
+    ) -> Result<(), Error> {
         let fail = frame.builder.create_block();
         let fine = frame.builder.create_block();
         frame.builder.ins().brif(holds, fail, &[], fine, &[]);

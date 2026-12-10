@@ -3,6 +3,7 @@
 
 mod arrays;
 mod basics;
+mod c;
 mod calls;
 mod enums;
 mod files;

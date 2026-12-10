@@ -78,6 +78,7 @@ impl Tables<'_> {
             | Type::Whole(_)
             | Type::Bool
             | Type::Text
+            | Type::Handle(_)
             | Type::Unit
             | Type::Unknown
             | Type::Open(_) => false,
@@ -108,6 +109,7 @@ impl Tables<'_> {
             | Type::Whole(_)
             | Type::Bool
             | Type::Text
+            | Type::Handle(_)
             | Type::Unit
             | Type::Struct(_)
             | Type::Unknown
@@ -119,7 +121,7 @@ impl Tables<'_> {
     fn option(&self) -> Option<usize> {
         match self.struct_names.of(Unit::Std, OPTION) {
             Some(Named::Template(template)) => Some(template),
-            Some(Named::Struct(_)) | None => None,
+            Some(Named::Struct(_) | Named::Handle(_)) | None => None,
         }
     }
 }
@@ -270,6 +272,7 @@ impl<'a> Scope<'a> {
             | Type::Text
             | Type::Unit
             | Type::Function(_)
+            | Type::Handle(_)
             | Type::Struct(_) => {
                 return Err(Error::at(
                     pos,

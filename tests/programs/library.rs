@@ -17,8 +17,10 @@ fn a_name_of_the_standard_library_cannot_be_defined() {
         error("C {\n    + C {\n        a\n    }\n}\n"),
         format!("main.math:2:5: `+` for these types {taken}")
     );
-    // Only the standard library names a function of the C library.
-    assert_eq!(error("cot R\n"), "main.math:1:1: `cot` needs a body");
+    assert_eq!(
+        error("cot R\n"),
+        "main.math:1:1: `cot` needs a body, a C function stands in a block like `import C { cot R -> R }`"
+    );
 }
 
 /// 6 digits behind the point, so the last digits of a C library that

@@ -70,13 +70,13 @@ impl Inline for Inliner<'_> {
 
 /// The functions a build needs, in an order where each one stands behind
 /// the functions it calls, as far as no ring of calls forbids that. A
-/// function whose code is in a library is in the list only when the code
-/// the build makes calls it.
+/// function whose code is in a library or in C, or that is made only on
+/// use, is in the list only when the code the build makes calls it.
 pub(super) fn callees_first(program: &Program) -> Vec<usize> {
     let mut order = Vec::with_capacity(program.functions.len());
     let mut seen = vec![false; program.functions.len()];
     for (start, function) in program.functions.iter().enumerate() {
-        if !function.ready {
+        if !function.ready && !function.on_use {
             visit(program, start, &mut seen, &mut order);
         }
     }
@@ -175,6 +175,19 @@ fn calls(expr: &Expr, called: &mut Vec<usize>) {
                 calls(arg, called);
             }
             if let Some(place) = changed {
+                place_calls(place, called);
+            }
+        }
+        ExprKind::Foreign {
+            function,
+            args,
+            outs,
+        } => {
+            called.push(*function);
+            for arg in args {
+                calls(arg, called);
+            }
+            for place in outs {
                 place_calls(place, called);
             }
         }

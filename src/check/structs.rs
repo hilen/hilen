@@ -112,7 +112,7 @@ impl<'a> Tables<'a> {
                     found.cases = cases;
                 }
                 Some(Named::Struct(index)) => plain.push((index, item, fields, cases)),
-                None => {}
+                Some(Named::Handle(_)) | None => {}
             }
         }
         for (index, item, field_patterns, case_patterns) in plain {

@@ -51,6 +51,8 @@ pub(super) struct TextCalls {
     pub(super) mix_text: FuncId,
     pub(super) same_real: FuncId,
     pub(super) same_text: FuncId,
+    /// A copy of a text of C, NULL for NULL.
+    pub(super) of_c: FuncId,
     /// The file functions in the order of `FileOp::ALL`.
     files: Vec<FuncId>,
 }
@@ -90,6 +92,7 @@ impl TextCalls {
             mix_text: add("math_rt_mix_text", &[W, A], &[W])?,
             same_real: add("math_rt_same_real", &[R, R], &[W])?,
             same_text: add("math_rt_same_text", &[A, A], &[W])?,
+            of_c: add("math_rt_text_of_c", &[A], &[A])?,
             files: Vec::with_capacity(FileOp::ALL.len()),
         };
         for op in FileOp::ALL {

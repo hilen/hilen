@@ -154,9 +154,9 @@ impl Generator<'_> {
                     self.write_list(ty, real, frame)?;
                 }
             }
-            // A function has no form a program could write again, so its
-            // type stands for it.
-            Type::Function(_) => {
+            // A function and a handle have no form a program could write
+            // again, so the type stands for them.
+            Type::Function(_) | Type::Handle(_) => {
                 if reals.next().is_some() {
                     text.push_str(&program.written(ty));
                 }
@@ -236,7 +236,8 @@ impl Generator<'_> {
     ) -> Result<(), Error> {
         let function = self.program.structs[index].text.ok_or_else(refused)?;
         self.call(self.text.pause, &[], frame);
-        let made = self.call(self.functions[function], row, frame);
+        let id = self.functions[function].ok_or_else(refused)?;
+        let made = self.call(id, row, frame);
         self.call(self.text.resume, &[], frame);
         let &[real] = made.as_slice() else {
             return Err(refused());

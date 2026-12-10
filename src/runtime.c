@@ -422,6 +422,13 @@ math_rt_text *math_rt_text_new(const char *bytes, int64_t length) {
     return text;
 }
 
+math_rt_text *math_rt_text_of_c(const char *bytes) {
+    if (bytes == NULL) {
+        return NULL;
+    }
+    return math_rt_text_new(bytes, (int64_t)strlen(bytes));
+}
+
 void math_rt_text_retain(math_rt_text *text) {
     if (text != NULL) {
         text->refs++;

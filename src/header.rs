@@ -1,13 +1,13 @@
 //! The header of a library: what the library gives to the code that uses
 //! it, as Math code the compiler writes from the source. A struct, a
-//! constant, a template and a small function stand in it as the source has
-//! them. A bigger function has only its head, with a body of `..`: its code
-//! is in the library file.
+//! constant, an `import C` block, a template and a small function stand in
+//! it as the source has them. A bigger function has only its head, with a
+//! body of `..`: its code is in the library file.
 
 use std::collections::HashMap;
 
 use crate::{
-    ast::{self, Function, function_type},
+    ast::{self, Body, Function, function_type},
     check::World,
     error::{Error, Origin, Pos, Unit},
     format::{Refused, format},
@@ -72,7 +72,18 @@ pub fn write(
             pieces.push((place, with_comments(text, item.whole.start, "", whole)));
         }
     }
-    for function in &source.functions {
+    for block in &source.imports {
+        if let Some((place, text)) = writer.own(block.pos) {
+            let whole = &text[block.whole.clone()];
+            pieces.push((place, with_comments(text, block.whole.start, "", whole)));
+        }
+    }
+    let foreign = |function: &&Function| matches!(function.body, Body::Foreign(_));
+    for function in source
+        .functions
+        .iter()
+        .filter(|function| !foreign(function))
+    {
         if let Some((place, _)) = writer.own(function.pos) {
             pieces.push((place, writer.function(function, "")));
         }
@@ -180,6 +191,13 @@ impl Writer<'_> {
                 return function_type(&taken, one, &self.written(*gives));
             }
             Type::Float32 | Type::Whole(_) => return name_of(ty).unwrap_or_default(),
+            Type::Handle(at) => {
+                let handle = &self.checked.handles[at];
+                return match handle.unit {
+                    Unit::Library(at) => format!("{}.{}", self.world.library_name(at), handle.name),
+                    Unit::Own | Unit::Std => handle.name.clone(),
+                };
+            }
             Type::Real | Type::Unit | Type::Unknown | Type::Open(_) => {
                 return ast::REAL.to_string();
             }

@@ -131,6 +131,12 @@ pub(super) fn renumber(expr: &mut Expr, new: &mut dyn FnMut(usize) -> usize) {
                 in_place(place, new);
             }
         }
+        ExprKind::Foreign { args, outs, .. } => {
+            all(args, new);
+            for place in outs {
+                in_place(place, new);
+            }
+        }
         ExprKind::Format(pieces) => {
             for piece in pieces {
                 if let Piece::Value(value) = piece {

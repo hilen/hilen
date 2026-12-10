@@ -12,7 +12,7 @@ use super::{
     shelf::Book,
 };
 use crate::{
-    ast::{BinaryOp, PARAM},
+    ast::{BinaryOp, FREES, PARAM},
     lexer::{Token, TokenKind},
     names::starts_capital,
 };
@@ -23,6 +23,7 @@ pub fn read(tokens: &[Token], index: &mut Index, library: &[Book]) {
         at: 0,
         index,
         owner: None,
+        import: false,
         bodies: Vec::new(),
         values: Vec::new(),
     };
@@ -104,6 +105,8 @@ struct Items<'a> {
     index: &'a mut Index,
     /// The type of the block of methods the walk is in.
     owner: Option<Ty>,
+    /// The walk is in an `import C` block.
+    import: bool,
     /// The tokens of the body of each function, by its place in the list.
     bodies: Vec<(usize, Range<usize>)>,
     /// The tokens of the value of each constant, by its place in the list.
@@ -122,6 +125,15 @@ impl<'a> Items<'a> {
     fn run(&mut self) {
         while let Some(kind) = self.kind(self.at) {
             match kind {
+                TokenKind::Import => self.import(),
+                _ if self.import && self.alone(self.at) && self.names_type(self.at) => {
+                    self.handle();
+                }
+                _ if self.import
+                    && matches!(self.kind(self.at + 1), Some(TokenKind::Ident(word)) if word == FREES) =>
+                {
+                    self.at += 3;
+                }
                 // Every body is stepped over as a whole, so this name
                 // with a value stands outside every function.
                 _ if self.heads_constant(self.at) => self.constant(),
@@ -129,6 +141,7 @@ impl<'a> Items<'a> {
                 // a block of methods.
                 TokenKind::RightBrace => {
                     self.owner = None;
+                    self.import = false;
                     self.at += 1;
                 }
                 _ if self.heads_block(self.at) && self.holds_methods(self.at, self.at + 2) => {
@@ -150,6 +163,47 @@ impl<'a> Items<'a> {
     fn starts_line(&self, at: usize) -> bool {
         let line = |at: usize| self.tokens.get(at).map(|token| token.pos.line);
         at == 0 || line(at - 1) < line(at)
+    }
+
+    /// The token at `at` stands alone on its line, or with the `}` of its
+    /// block behind it.
+    fn alone(&self, at: usize) -> bool {
+        let next = self.kind(at + 1);
+        self.starts_line(at)
+            && (self.starts_line(at + 1) || ends_text(next) || next == Some(&TokenKind::RightBrace))
+    }
+
+    /// The start of an `import C` block: `import`, `C`, maybe a C library
+    /// in quotes, and `{`.
+    fn import(&mut self) {
+        self.owner = None;
+        self.at += 1;
+        if matches!(self.kind(self.at), Some(TokenKind::Ident(_))) {
+            self.at += 1;
+        }
+        if matches!(self.kind(self.at), Some(TokenKind::Text(_))) {
+            self.at += 1;
+        }
+        if self.kind(self.at) == Some(&TokenKind::LeftBrace) {
+            self.at += 1;
+            self.import = true;
+        }
+    }
+
+    fn handle(&mut self) {
+        let range = self.range(self.at);
+        if let Some(TokenKind::Ident(name)) = self.kind(self.at) {
+            let symbol = Symbol::Type(Ty::Struct(name.clone()));
+            self.index.name(&range, symbol, Role::Type);
+            self.index.structs.push(Struct {
+                name: name.clone(),
+                whole: range.clone(),
+                range,
+                fields: Vec::new(),
+                cases: Vec::new(),
+            });
+        }
+        self.at += 1;
     }
 
     /// The token at `at` can be the name of a function: a name with a
@@ -277,8 +331,8 @@ impl<'a> Items<'a> {
     }
 
     /// The head of a function that takes 1 value goes on at `at`: the type
-    /// of the value, then a `->` or the body. A function of the C library
-    /// has no body, its head ends with its line.
+    /// of the value, then a `->` or the body. A C function has no body, its
+    /// head ends with its line.
     fn takes_one(&self, at: usize) -> bool {
         self.behind_type(at)
             .is_some_and(|(end, body)| body || self.starts_body(end) || self.ends_line(end - 1))
@@ -582,7 +636,8 @@ impl<'a> Items<'a> {
             self.at += 1;
             loop {
                 match (self.kind(self.at), self.kind(self.at + 1)) {
-                    (Some(TokenKind::Ident(param)), Some(TokenKind::Colon)) => {
+                    // C gives a value back through a parameter with a `->`.
+                    (Some(TokenKind::Ident(param)), Some(TokenKind::Colon | TokenKind::Arrow)) => {
                         let range = self.range(self.at);
                         self.at += 2;
                         let symbol = Symbol::Local {
@@ -629,10 +684,6 @@ impl<'a> Items<'a> {
         function.header.end = self.range(self.at - 1).end - usize::from(equals);
         let body = !equals && self.kind(self.at) == Some(&TokenKind::LeftBrace);
         let value = equals || self.kind(self.at) == Some(&TokenKind::Equals);
-        // A function of the C library has no body. It gives a number.
-        if !function.written && !body && !value {
-            function.result = Some(Ty::Real);
-        }
         self.index.functions.push(function);
         // A body behind a `=` is 1 value, and ends with its line.
         if value {

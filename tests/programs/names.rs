@@ -24,7 +24,7 @@ fn a_definition_has_no_keyword_and_no_empty_brackets() {
     );
     assert_eq!(
         error("1 + 2\n"),
-        "main.math:1:1: expected a struct, a function or a constant, found `1`"
+        "main.math:1:1: expected a struct, a function, a constant or `import`, found `1`"
     );
     assert_eq!(
         error("f R x\n"),

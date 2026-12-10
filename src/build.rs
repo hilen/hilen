@@ -166,8 +166,8 @@ pub fn build(path: &Path, start: Option<&str>) -> Result<Made, Failed> {
             return Ok(Made::Program { place, fresh: true });
         }
         let front = session.front(&Code::Single(&text), None, &[], start)?;
-        let object = generate(&front.checked, false, Some(functions(&target)))?.object;
-        let place = session.put(program, &object, &key)?;
+        let compiled = generate(&front.checked, false, Some(functions(&target)))?;
+        let place = session.put(program, &compiled, &key)?;
         return Ok(Made::Program {
             place,
             fresh: false,
@@ -183,10 +183,9 @@ pub fn build(path: &Path, start: Option<&str>) -> Result<Made, Failed> {
     }
     let front = session.front(&Code::Project(&project), Some(&project.name), &uses, start)?;
     if front.program {
-        let object = generate(&front.checked, false, Some(functions(&target)))
-            .map_err(|error| session.failed(error, &project))?
-            .object;
-        let place = session.put(program, &object, &key)?;
+        let compiled = generate(&front.checked, false, Some(functions(&target)))
+            .map_err(|error| session.failed(error, &project))?;
+        let place = session.put(program, &compiled, &key)?;
         return Ok(Made::Program {
             place,
             fresh: false,
@@ -432,12 +431,16 @@ impl Session {
     /// program in `target`, with `key` as the name of what it was built
     /// from. A run holds the one in `target`: the new program stays in a
     /// folder of its own then.
-    fn put(&self, program: Program, object: &[u8], key: &str) -> Result<Place, Failed> {
+    fn put(&self, program: Program, compiled: &Compiled, key: &str) -> Result<Place, Failed> {
         let folder = tempdir().map_err(Error::backend)?;
         let path = folder
             .path()
             .join(program.path.file_name().unwrap_or_default());
-        link(object, &self.objects(), &path)?;
+        let mut links = compiled.links.clone();
+        for loaded in &self.libraries {
+            links.add(&loaded.about.links);
+        }
+        link(&compiled.object, &self.objects(), &links, &path)?;
         let written = program.put(&path, key).map_err(|error| {
             Error::new(format!("cannot write {}: {error}", program.path.display()))
         })?;
@@ -725,6 +728,7 @@ impl Session {
                 built_from: self.built_from(project, uses),
                 header: name_of(&[header.as_bytes()]),
                 uses: uses.iter().map(needs).collect(),
+                links: compiled.links,
             },
             header,
             object: compiled.object,

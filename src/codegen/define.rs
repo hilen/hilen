@@ -12,7 +12,7 @@ use cranelift_module::{Linkage, Module};
 use super::{
     Exit, Frame, Generator, code_results,
     inline::{Inliner, callees_first, is_small},
-    real_signature, shape,
+    real_signature, refused, shape,
 };
 use crate::{
     error::Error,
@@ -111,7 +111,7 @@ impl Generator<'_> {
             .functions
             .iter()
             .enumerate()
-            .map(|(place, id)| (id.as_u32(), place))
+            .filter_map(|(place, id)| Some(((*id)?.as_u32(), place)))
             .collect();
         // The body of each small function that is done, as its callers
         // take it in.
@@ -139,7 +139,7 @@ impl Generator<'_> {
             }
             if !function.ready {
                 watch(function, &context.func);
-                let id = self.functions[index];
+                let id = self.functions[index].ok_or_else(refused)?;
                 let kept = self.kept_at(&context);
                 let taken = match &kept {
                     Some(path) => self.take(id, path)?,
@@ -166,7 +166,7 @@ impl Generator<'_> {
         main: usize,
         builder_context: &mut FunctionBuilderContext,
     ) -> Result<(), Error> {
-        let main = self.functions[main];
+        let main = self.functions[main].ok_or_else(refused)?;
         let mut context = self.module.make_context();
         let mut signature = self.module.make_signature();
         signature.returns.push(AbiParam::new(types::I32));

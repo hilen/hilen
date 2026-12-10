@@ -75,24 +75,37 @@ impl Learned {
 
     /// Links a program with the linker itself. False when the linker
     /// could not: the caller links through `cc` then, which also tells a
-    /// mistake of the program. `list` is the small list of C functions,
-    /// tried first.
-    pub fn link(&self, objects: &[PathBuf], output: &Path, list: Option<&Path>) -> bool {
+    /// mistake of the program. `flags` name the C libraries of the program,
+    /// and `list` is the small list of C functions, tried first.
+    pub fn link(
+        &self,
+        objects: &[PathBuf],
+        flags: &[String],
+        output: &Path,
+        list: Option<&Path>,
+    ) -> bool {
         if let (Some(small), Some(list)) = (&self.small, list)
-            && self.run(&small.line, objects, output, Some(list))
+            && self.run(&small.line, objects, flags, output, Some(list))
         {
             return true;
         }
-        self.run(&self.line, objects, output, None)
+        self.run(&self.line, objects, flags, output, None)
     }
 
-    fn run(&self, line: &[Part], objects: &[PathBuf], output: &Path, list: Option<&Path>) -> bool {
+    fn run(
+        &self,
+        line: &[Part],
+        objects: &[PathBuf],
+        flags: &[String],
+        output: &Path,
+        list: Option<&Path>,
+    ) -> bool {
         let mut command = Command::new(&self.linker);
         for part in line {
             match part {
                 Part::Word(word) => command.arg(word),
                 Part::Output => command.arg(output),
-                Part::Objects => command.args(objects),
+                Part::Objects => command.args(objects).args(flags),
                 Part::List => match list {
                     Some(list) => command.arg(list),
                     None => return false,
@@ -104,12 +117,14 @@ impl Learned {
 }
 
 /// Reads the line of the linker out of what `cc -v` printed for a link of
-/// `objects` into `output`. `mac` says the line is the one of the linker
+/// `objects` into `output`. `flags` name the C libraries of that program,
+/// which the line leaves out. `mac` says the line is the one of the linker
 /// of Apple. On other systems `linker` is the linker `cc` names. None when
 /// the line is not there or does not read.
 pub fn learn(
     said: &str,
     objects: &[String],
+    flags: &[String],
     output: &str,
     mac: bool,
     linker: Option<String>,
@@ -124,7 +139,7 @@ pub fn learn(
     if mac {
         mac_line(&words)
     } else {
-        plain_line(&words, objects, output, linker?)
+        plain_line(&words, objects, flags, output, linker?)
     }
 }
 
@@ -220,6 +235,7 @@ fn mac_line(words: &[String]) -> Option<Learned> {
 fn plain_line(
     words: &[String],
     objects: &[String],
+    flags: &[String],
     output: &str,
     linker: String,
 ) -> Option<Learned> {
@@ -240,6 +256,7 @@ fn plain_line(
                 made = true;
             }
             option if option.starts_with("-plugin-opt=") => {}
+            _ if flags.contains(text) => {}
             _ if objects.contains(text) => {
                 if !placed {
                     line.push(Part::Objects);
@@ -294,7 +311,7 @@ Target: arm64-apple-darwin24.6.0
  "/Xcode beta.app/usr/bin/ld" -demangle -lto_library /X/usr/lib/libLTO.dylib -dynamic -arch arm64 -platform_version macos 15.0.0 26.2 -syslibroot "/Xcode beta.app/MacOSX.sdk" -mllvm -enable-linkonceodr-outlining -o /t/out -L/usr/local/lib /t/program.o /c/geo.o /c/runtime.o -lm -lSystem /X/lib/darwin/libclang_rt.osx.a
 "#;
         let objects = texts(&["/t/program.o", "/c/geo.o", "/c/runtime.o"]);
-        let learned = learn(said, &objects, "/t/out", true, None).unwrap();
+        let learned = learn(said, &objects, &[], "/t/out", true, None).unwrap();
         assert_eq!(learned.linker, "/Xcode beta.app/usr/bin/ld");
         assert!(learned.works);
         assert_eq!(
@@ -310,6 +327,17 @@ Target: arm64-apple-darwin24.6.0
     }
 
     #[test]
+    fn a_line_leaves_out_the_c_libraries_of_the_program_it_was_read_from() {
+        let said =
+            " /nix/gcc/libexec/collect2 -o /t/out /t/program.o /c/runtime.o -lsqlite3 -lm -lc\n";
+        let objects = texts(&["/t/program.o", "/c/runtime.o"]);
+        let flags = texts(&["-lsqlite3"]);
+        let linker = Some("/nix/bin/ld".to_string());
+        let learned = learn(said, &objects, &flags, "/t/out", false, linker).unwrap();
+        assert_eq!(shown(&learned.line), "-o <out> <objects> -lm -lc");
+    }
+
+    #[test]
     fn the_line_of_another_system_stays_with_its_places_marked() {
         let said = "Using built-in specs.
 COLLECT_GCC=/nix/gcc/bin/gcc
@@ -317,7 +345,7 @@ COLLECT_GCC=/nix/gcc/bin/gcc
 ";
         let objects = texts(&["/t/program.o", "/c/std.o", "/c/runtime.o"]);
         let linker = Some("/nix/bin/ld".to_string());
-        let learned = learn(said, &objects, "/t/out", false, linker.clone()).unwrap();
+        let learned = learn(said, &objects, &[], "/t/out", false, linker.clone()).unwrap();
         assert_eq!(learned.linker, "/nix/bin/ld");
         assert_eq!(learned.small, None);
         assert_eq!(
@@ -326,31 +354,38 @@ COLLECT_GCC=/nix/gcc/bin/gcc
         );
         // With no linker named, or another output than the one asked for,
         // there is no line.
-        assert_eq!(learn(said, &objects, "/t/out", false, None), None);
-        assert_eq!(learn(said, &objects, "/t/other", false, linker), None);
+        assert_eq!(learn(said, &objects, &[], "/t/out", false, None), None);
+        assert_eq!(learn(said, &objects, &[], "/t/other", false, linker), None);
     }
 
     #[test]
     fn a_text_with_no_linker_line_gives_none() {
         let objects = texts(&["/t/program.o"]);
         assert_eq!(
-            learn("cc: error: no such file", &objects, "/t/out", true, None),
+            learn(
+                "cc: error: no such file",
+                &objects,
+                &[],
+                "/t/out",
+                true,
+                None
+            ),
             None
         );
         assert_eq!(
-            learn("", &objects, "/t/out", false, Some("ld".to_string())),
+            learn("", &objects, &[], "/t/out", false, Some("ld".to_string())),
             None
         );
         // The line of a mac with no SDK named.
         let said = r#" "/ld" -arch arm64 -o /t/out /t/program.o -lSystem"#;
-        assert_eq!(learn(said, &objects, "/t/out", true, None), None);
+        assert_eq!(learn(said, &objects, &[], "/t/out", true, None), None);
     }
 
     #[test]
     fn the_same_line_is_known_also_when_it_does_not_work() {
         let said = r#" "/ld" -arch arm64 -platform_version macos 15.0 26.2 -syslibroot /sdk -o /t/out /t/program.o"#;
         let objects = texts(&["/t/program.o"]);
-        let learned = learn(said, &objects, "/t/out", true, None).unwrap();
+        let learned = learn(said, &objects, &[], "/t/out", true, None).unwrap();
         let broken = Learned {
             works: false,
             ..learned.clone()

@@ -75,7 +75,7 @@ impl<'a> Scope<'a> {
         let tables = self.tables;
         let found = match tables.struct_names.of(Unit::Std, TIME) {
             Some(Named::Struct(owner)) => Some(owner),
-            Some(Named::Template(_)) | None => None,
+            Some(Named::Template(_) | Named::Handle(_)) | None => None,
         };
         let fits = |owner: &usize| {
             let fields = &tables.structs[*owner].fields;

@@ -2,6 +2,7 @@ mod arrays;
 mod closure;
 mod define;
 mod flow;
+mod foreign;
 mod heap;
 mod inline;
 mod kept;
@@ -25,18 +26,23 @@ use cranelift::{
 use cranelift_module::{DataId, FuncId, Linkage, Module, default_libcall_names};
 use cranelift_object::{ObjectBuilder, ObjectModule};
 
-pub use self::kept::{ENDING as KEPT_ENDING, Kept};
 use self::{
     arrays::{ArrayCalls, Lesses},
     closure::{ClosureCalls, Drops},
     flow::Loop,
+    foreign::ForeignIds,
     heap::{Heap, Helpers, Kind, import},
+    inline::callees_first,
     keys::KeyHelpers,
     number::NumberCalls,
     print::Writers,
     random::RandomCalls,
     text::TextCalls,
     time::TimeCalls,
+};
+pub use self::{
+    foreign::CLinks,
+    kept::{ENDING as KEPT_ENDING, Kept},
 };
 use crate::{
     ast::Comparison,
@@ -55,6 +61,7 @@ pub struct Compiled {
     /// The build compiled a function and kept its code. A build that
     /// found the code of every function kept compiled none.
     pub stored: bool,
+    pub links: CLinks,
 }
 
 /// The object file of a build. `library` says a library is built: its
@@ -90,8 +97,19 @@ fn compile_watched(
     let arrays = ArrayCalls::declare(&mut module, &mut runtime)?;
     let random = RandomCalls::declare(&mut module, &mut runtime)?;
     let time = TimeCalls::declare(&mut module, &mut runtime)?;
+    let needed = callees_first(program);
+    let mut reached = vec![false; program.functions.len()];
+    for index in &needed {
+        reached[*index] = true;
+    }
     let mut functions = Vec::with_capacity(program.functions.len());
-    for function in &program.functions {
+    for (function, reached) in program.functions.iter().zip(&reached) {
+        // A C function has a signature of C, and a function that is made
+        // only on use and is not used is no part of the object file.
+        if function.foreign.is_some() || (function.on_use && !reached) {
+            functions.push(None);
+            continue;
+        }
         let (params, results) = shape(program, function);
         let linkage = if function.ready {
             Linkage::Import
@@ -101,13 +119,25 @@ fn compile_watched(
             Linkage::Local
         };
         let id = declare(&mut module, &function.symbol, linkage, params, results)?;
-        functions.push(id);
+        functions.push(Some(id));
     }
+    let (foreign, links) = foreign::declare(&mut module, program, &needed)?;
     let named = functions
         .iter()
         .zip(&program.functions)
-        .map(|(id, function)| (function.symbol.as_str(), *id));
+        .filter_map(|(id, function)| Some((function.symbol.as_str(), (*id)?)));
+    let c_named = foreign
+        .functions
+        .iter()
+        .map(|(index, id)| (program.functions[*index].symbol.as_str(), *id))
+        .chain(
+            foreign
+                .frees
+                .iter()
+                .map(|(symbol, id)| (symbol.as_str(), *id)),
+        );
     let ids: HashMap<String, FuncId> = named
+        .chain(c_named)
         .chain(runtime)
         .map(|(symbol, id)| (symbol.to_string(), id))
         .collect();
@@ -119,6 +149,7 @@ fn compile_watched(
         module,
         program,
         functions,
+        foreign,
         pow,
         print_real,
         write_real,
@@ -158,6 +189,7 @@ fn compile_watched(
         object,
         small,
         stored,
+        links,
     })
 }
 
@@ -303,8 +335,10 @@ impl Frame<'_> {
 struct Generator<'a> {
     module: ObjectModule,
     program: &'a Program,
-    /// The functions of the program in its own order.
-    functions: Vec<FuncId>,
+    /// The functions of the program in its own order. None for a C
+    /// function and for one that is no part of the object file.
+    functions: Vec<Option<FuncId>>,
+    foreign: ForeignIds,
     pow: FuncId,
     print_real: FuncId,
     write_real: FuncId,
@@ -473,6 +507,11 @@ impl Generator<'_> {
                 args,
                 changed,
             } => self.invoke(*function, args, changed.as_ref(), frame)?,
+            ExprKind::Foreign {
+                function,
+                args,
+                outs,
+            } => self.foreign_call(*function, args, outs, frame)?,
             ExprKind::Print(inner) => {
                 let (values, owned) = self.operand(inner, frame)?;
                 self.print(inner.ty, &values, frame)?;
@@ -573,7 +612,8 @@ impl Generator<'_> {
             }
             None => None,
         };
-        let mut results = self.call(self.functions[function], &values, frame);
+        let id = self.functions[function].ok_or_else(refused)?;
+        let mut results = self.call(id, &values, frame);
         if let Some((spot, reals)) = spot {
             let rest = results.split_off(reals);
             self.write_spot(&spot, &results, frame);

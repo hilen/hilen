@@ -19,6 +19,7 @@ use self::{
 };
 use crate::{
     cache::{keep, name_of, root},
+    codegen::CLinks,
     error::Error,
 };
 
@@ -36,7 +37,8 @@ const LINE: &str = "line.json";
 
 /// Links a program. `object` is the object file of its own code, and
 /// `libraries` are the object files of the libraries it uses.
-pub fn link(object: &[u8], libraries: &[PathBuf], output: &Path) -> Result<(), Error> {
+pub fn link(object: &[u8], libraries: &[PathBuf], c: &CLinks, output: &Path) -> Result<(), Error> {
+    let flags = c.flags();
     let dir = tempdir().map_err(Error::backend)?;
     let object_path = dir.path().join("program.o");
     write(&object_path, object).map_err(Error::backend)?;
@@ -48,28 +50,31 @@ pub fn link(object: &[u8], libraries: &[PathBuf], output: &Path) -> Result<(), E
     objects.push(runtime.clone());
     let Some(folder) = kept.map(|root| root.join(LINKER)) else {
         // With no folder to keep the line in, every link goes through `cc`.
-        return through_cc(&objects, output, false).map(drop);
+        return through_cc(&objects, &flags, output, false).map(drop);
     };
     let state = folder.join(LINE);
     let known = Learned::read(&state);
     if let Some(known) = &known {
         if !known.works {
-            return through_cc(&objects, output, false).map(drop);
+            return through_cc(&objects, &flags, output, false).map(drop);
         }
-        let small = known.small.as_ref();
+        // The small list has only the C functions of the system that the
+        // standard library names.
+        let listed = c.libraries.is_empty() && !c.unlisted;
+        let small = known.small.as_ref().filter(|_| listed);
         let list = small.and_then(|small| small_list(&folder, &small.target, &runtime));
-        if known.link(&objects, output, list.as_deref()) {
+        if known.link(&objects, &flags, output, list.as_deref()) {
             return Ok(());
         }
     }
     // The first link with this folder, or a kept line that stopped
     // working, like after an update of the tools. `cc` links, and what it
     // prints says how.
-    let Ok(said) = through_cc(&objects, output, true) else {
+    let Ok(said) = through_cc(&objects, &flags, output, true) else {
         // A mistake is told by a `cc` that prints nothing else.
-        return through_cc(&objects, output, false).map(drop);
+        return through_cc(&objects, &flags, output, false).map(drop);
     };
-    let learned = match (read_line(&said, &objects, output), known) {
+    let learned = match (read_line(&said, &objects, &flags, output), known) {
         // `cc` links with the very line that failed here.
         (Some(new), Some(old)) if new.same_line(&old) => {
             eprintln!(
@@ -90,15 +95,17 @@ pub fn link(object: &[u8], libraries: &[PathBuf], output: &Path) -> Result<(), E
     Ok(())
 }
 
-/// The line of the linker in what `cc -v` printed for this link.
-fn read_line(said: &str, objects: &[PathBuf], output: &Path) -> Option<Learned> {
+/// The line of the linker in what `cc -v` printed for this link. `flags`
+/// are the ones of the C libraries of this program, which the line leaves
+/// out.
+fn read_line(said: &str, objects: &[PathBuf], flags: &[String], output: &Path) -> Option<Learned> {
     let text = |path: &Path| path.to_string_lossy().into_owned();
     let objects: Vec<String> = objects.iter().map(|path| text(path)).collect();
     let mac = cfg!(target_os = "macos");
     // The line of a mac names its linker. On other systems it names a
     // helper of `cc`, so `cc` is asked for the linker.
     let linker = if mac { None } else { linker_of_cc() };
-    learn(said, &objects, &text(output), mac, linker)
+    learn(said, &objects, flags, &text(output), mac, linker)
 }
 
 /// The linker `cc` starts, as `cc` names it.
@@ -111,12 +118,17 @@ fn linker_of_cc() -> Option<String> {
 
 /// Links through `cc`. With `verbose` it also prints the line it starts
 /// the linker with. Gives what `cc` printed.
-fn through_cc(objects: &[PathBuf], output: &Path, verbose: bool) -> Result<String, Error> {
+fn through_cc(
+    objects: &[PathBuf],
+    flags: &[String],
+    output: &Path,
+    verbose: bool,
+) -> Result<String, Error> {
     let mut command = Command::new(CC);
     if verbose {
         command.arg("-v");
     }
-    command.args(objects);
+    command.args(objects).args(flags);
     // On Linux `pow` and the functions the standard library names, like
     // `sqrt`, are in the math library of C, which `cc` links only when it
     // is asked to. It stands behind the object files that need it.

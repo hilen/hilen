@@ -93,7 +93,7 @@ pub(super) struct Scope<'a> {
 /// The name of a function in the object file.
 pub(super) fn symbol(tables: &Tables, signature: &Signature, source: &ast::Function) -> String {
     let name = &source.name;
-    if matches!(source.body, Body::External) {
+    if matches!(source.body, Body::Foreign(_)) {
         return name.clone();
     }
     // A library has its name in front of each of its symbols, so 2
@@ -481,7 +481,11 @@ impl<'a> Scope<'a> {
 
     /// The place a statement gives a new value, with the type of the value
     /// it holds now. `pos` is the place of the sign of the statement.
-    fn target(&mut self, target: &'a ast::Expr, pos: Pos) -> Result<(Place, Type), Error> {
+    pub(super) fn target(
+        &mut self,
+        target: &'a ast::Expr,
+        pos: Pos,
+    ) -> Result<(Place, Type), Error> {
         let old = self.expr(target)?;
         let Some(place) = self.place(&old) else {
             return Err(Error::at(
@@ -498,7 +502,7 @@ impl<'a> Scope<'a> {
     /// A bare name in front of a `=` is new by it: no local has the name,
     /// and in a method no field of its struct. A constant cannot get a
     /// new value.
-    fn is_new(&self, name: &str, pos: Pos) -> Result<bool, Error> {
+    pub(super) fn is_new(&self, name: &str, pos: Pos) -> Result<bool, Error> {
         if self.find(name).is_some() {
             return Ok(false);
         }
@@ -652,6 +656,7 @@ impl<'a> Scope<'a> {
             Pattern::Text => Some(Type::Text),
             Pattern::Unit => Some(Type::Unit),
             Pattern::Struct(index) => Some(Type::Struct(*index)),
+            Pattern::Handle(index) => Some(Type::Handle(*index)),
             Pattern::Any => of,
             Pattern::Of(template, inner) => {
                 let of = self.filled(inner, of, pos)?;

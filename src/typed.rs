@@ -9,7 +9,8 @@
 //! values of 1 case lie where the values of another lie in another value.
 //!
 //! An array, a dictionary and a text are 1 real each: the bits of the
-//! address of their memory, which counts the values that use it.
+//! address of their memory, which counts the values that use it. A handle
+//! is 1 real with the bits of a C pointer, which nothing counts.
 //!
 //! A whole number is 1 real too, which holds its 64 bits. One of fewer
 //! bits is kept as the same number of 64 bits, and one of 128 bits takes
@@ -50,6 +51,9 @@ pub enum Type {
     /// its memory, which holds its code and a copy of each name of the
     /// code around it that it uses, and counts the values that use it.
     Function(usize),
+    /// A handle type of an `import C` block, by its place in
+    /// `Program::handles`.
+    Handle(usize),
     /// What a value is while the checker has not found it yet, like what a
     /// function gives whose body it did not read so far. No checked
     /// program holds one.
@@ -82,6 +86,12 @@ pub struct Program {
     /// The types of the values each function type takes, and the type of
     /// what it gives.
     pub callables: Vec<(Vec<Type>, Type)>,
+    pub handles: Vec<Handle>,
+}
+
+pub struct Handle {
+    pub name: String,
+    pub unit: Unit,
 }
 
 impl Program {
@@ -102,6 +112,7 @@ impl Program {
                 let taken: Vec<String> = takes.iter().map(|ty| self.written(*ty)).collect();
                 function_type(&taken, one, &self.written(*gives))
             }
+            Type::Handle(at) => self.handles[at].name.clone(),
             Type::Struct(index) => {
                 let item = &self.structs[index];
                 match item.of {
@@ -115,6 +126,45 @@ impl Program {
             Type::Unit | Type::Unknown | Type::Open(_) => String::new(),
         }
     }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum CKind {
+    Real,
+    Single,
+    Whole(Whole),
+    Bool,
+    /// A `char *`, NULL for `None` when `optional`.
+    Text {
+        optional: bool,
+    },
+    Handle {
+        optional: bool,
+    },
+}
+
+/// None for a type C has no value for.
+pub fn c_kind(structs: &[Struct], ty: Type) -> Option<CKind> {
+    Some(match ty {
+        Type::Real => CKind::Real,
+        Type::Float32 => CKind::Single,
+        Type::Whole(whole) if !whole.wide() => CKind::Whole(whole),
+        Type::Bool => CKind::Bool,
+        Type::Text => CKind::Text { optional: false },
+        Type::Handle(_) => CKind::Handle { optional: false },
+        Type::Struct(index) => {
+            let item = &structs[index];
+            if item.name != OPTION || item.unit != Unit::Std {
+                return None;
+            }
+            match item.of? {
+                Type::Text => CKind::Text { optional: true },
+                Type::Handle(_) => CKind::Handle { optional: true },
+                _ => return None,
+            }
+        }
+        _ => return None,
+    })
 }
 
 /// A struct, or an enum, which has cases and no fields.
@@ -173,6 +223,23 @@ pub struct Function {
     /// They get their values from the memory of the value, in this order.
     /// None for a function that is called by its name.
     pub captures: Option<Vec<usize>>,
+    pub foreign: Option<Foreign>,
+    /// A function of a file of the standard library that a build makes
+    /// only when its code calls it.
+    pub on_use: bool,
+}
+
+#[derive(Clone)]
+pub struct Foreign {
+    /// None for the C library of the system.
+    pub library: Option<String>,
+    /// For each parameter, whether C gives a value back through it.
+    pub outs: Vec<bool>,
+    /// For each parameter, then for the result: a `CText`, which is never
+    /// freed.
+    pub kept: Vec<bool>,
+    /// What frees a `Text` the function gives. None for `free`.
+    pub frees: Option<String>,
 }
 
 /// The statements of a `{ }` and the value it ends with.
@@ -326,6 +393,14 @@ pub enum ExprKind {
         args: Vec<Expr>,
         /// Where the changed `self` of a changing method goes after the call.
         changed: Option<Place>,
+    },
+    /// A call of a C function. `args` are the values of the parameters
+    /// that C does not give back through, `outs` the places of the others,
+    /// each in their order.
+    Foreign {
+        function: usize,
+        args: Vec<Expr>,
+        outs: Vec<Place>,
     },
     Print(Box<Expr>),
     /// `print` of a text in quotes with no value in braces, which ends
@@ -737,6 +812,7 @@ pub fn size(structs: &[Struct], ty: Type) -> usize {
         | Type::Array(_)
         | Type::Dict(_)
         | Type::Function(_)
+        | Type::Handle(_)
         | Type::Open(_) => 1,
         Type::Unit | Type::Unknown => 0,
         Type::Struct(index) => {

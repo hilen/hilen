@@ -1,9 +1,9 @@
 //! The small list of C functions. The linker of Apple reads a list of
 //! every function of the system for each link, which is about half of its
-//! time. Only the standard library can name a C function, so the ones a
-//! Math program can need are known: the ones the standard library names,
-//! the power function, and what the C runtime calls. The compiler writes
-//! them as a list of its own, in the text form the linker reads.
+//! time. The list has the C functions of the system that the standard
+//! library names, the power function, and what the C runtime calls. The
+//! compiler writes them as a list of its own, in the text form the linker
+//! reads. A program that calls any other C function links without it.
 
 use std::{
     fs::read,
@@ -67,11 +67,17 @@ fn needed(runtime: &Path) -> Result<Vec<String>, Error> {
     }
     let mut library = Program::default();
     standard(&mut library)?;
-    let external = |body: &Body| matches!(body, Body::External);
+    let system = |body: &Body| match body {
+        Body::Foreign(foreign) => library
+            .imports
+            .get(foreign.block)
+            .is_some_and(|block| block.library.is_none()),
+        Body::Code(_) | Body::Hidden { .. } => false,
+    };
     let named = library
         .functions
         .iter()
-        .filter(|function| external(&function.body))
+        .filter(|function| system(&function.body))
         .map(|function| function.name.as_str());
     // The symbol of a C function has a `_` in front of its name on a mac.
     names.extend(named.chain([POW]).map(|name| format!("_{name}")));

@@ -145,6 +145,7 @@ impl Generator<'_> {
             | Type::Float32
             | Type::Whole(_)
             | Type::Bool
+            | Type::Handle(_)
             | Type::Unit
             | Type::Unknown
             | Type::Open(_) => false,
@@ -289,6 +290,7 @@ impl Generator<'_> {
             | Type::Float32
             | Type::Whole(_)
             | Type::Bool
+            | Type::Handle(_)
             | Type::Unit
             | Type::Unknown
             | Type::Open(_) => {}

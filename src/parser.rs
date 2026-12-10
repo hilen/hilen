@@ -1,6 +1,7 @@
 mod cases;
 mod expr;
 mod flow;
+mod import;
 mod types;
 
 use std::mem::replace;
@@ -16,7 +17,7 @@ use crate::{
 };
 
 /// What can stand outside every function.
-const ITEM: &str = "a struct, a function or a constant";
+const ITEM: &str = "a struct, a function, a constant or `import`";
 /// The error for a `;` in any other place than behind the last value of a
 /// block.
 const SEMICOLON: &str =
@@ -60,6 +61,7 @@ pub fn parse(tokens: Vec<Token>, program: &mut Program) -> Result<Notes, Error> 
         let names_struct = matches!(parser.peek(), TokenKind::Ident(name) if starts_capital(name));
         match parser.peek() {
             TokenKind::End => break,
+            TokenKind::Import => parser.import(program)?,
             // A name with a value is a constant. No word marks it, it
             // stands in capitals.
             _ if names_struct
@@ -362,9 +364,7 @@ impl Parser {
     /// takes no value has no `()`, like `main { .. }`. One that takes 1
     /// value has only the type of it, like `double R { .. }`, and the
     /// value is `a`. A body that is 1 value can stand behind a `=` with
-    /// no `{ }`, like `double R = 2 * a`, and ends with its line. A head
-    /// with nothing behind it on its line has no body: a function of the
-    /// C library.
+    /// no `{ }`, like `double R = 2 * a`, and ends with its line.
     fn function(&mut self, wanted: &str, method: bool) -> Result<Function, Error> {
         let at = self.at;
         let start = self.start();
@@ -470,15 +470,12 @@ impl Parser {
         }
         if self.peek() != &TokenKind::LeftBrace {
             if self.line_ends() || self.peek() == &TokenKind::End {
-                return Ok(Function {
-                    name,
+                return Err(Error::at(
                     pos,
-                    params,
-                    result,
-                    body: Body::External,
-                    whole: head.clone(),
-                    head,
-                });
+                    format!(
+                        "`{name}` needs a body, a C function stands in a block like `import C {{ {name} R -> R }}`"
+                    ),
+                ));
             }
             let wanted = match (params.is_empty(), &result) {
                 (true, None) => "`(`, a type, `->`, `=` or `{`",

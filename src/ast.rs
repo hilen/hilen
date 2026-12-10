@@ -12,6 +12,11 @@ pub const TEXT: &str = "Text";
 pub const COMPLEX: &str = "C";
 /// The struct of the standard library that `now` and `time` give.
 pub const TIME: &str = "Time";
+/// A text that C keeps. The call copies it and frees nothing.
+pub const CTEXT: &str = "CText";
+/// The word of the line of an `import C` block that names what frees its
+/// texts, like `sqlite3_free frees Text`.
+pub const FREES: &str = "frees";
 /// The name of the parameter of a function that takes 1 value. Its head
 /// has only the type, like `double R { 2 * a }`. A function written in
 /// place takes its first value by this name too.
@@ -29,6 +34,30 @@ pub struct Program {
     pub impls: Vec<Impl>,
     pub functions: Vec<Function>,
     pub constants: Vec<Constant>,
+    /// Their functions are in `functions`.
+    pub imports: Vec<Import>,
+}
+
+pub struct Import {
+    /// None for the C library of the system.
+    pub library: Option<String>,
+    pub pos: Pos,
+    pub handles: Vec<Named>,
+    /// None for `free`.
+    pub frees: Option<Named>,
+    pub whole: Range<usize>,
+}
+
+pub struct Named {
+    pub name: String,
+    pub pos: Pos,
+}
+
+pub struct Foreign {
+    /// The place of the block in `Program::imports`.
+    pub block: usize,
+    /// For each parameter, whether C gives a value back through it.
+    pub outs: Vec<bool>,
 }
 
 /// A struct, or an enum: a type whose value is 1 of its cases. An enum has
@@ -79,9 +108,8 @@ pub struct Function {
 pub enum Body {
     /// The code of the function.
     Code(Block),
-    /// Nothing: a function of the C library, which the standard library
-    /// names with no body.
-    External,
+    /// A function of an `import C` block.
+    Foreign(Foreign),
     /// A body of `..`, in the header of a library: the code is in the
     /// library file. `changes` says the body is `self = ..`, which marks a
     /// method that changes its struct.
@@ -93,7 +121,7 @@ impl Body {
     pub fn code(&self) -> Option<&Block> {
         match self {
             Self::Code(block) => Some(block),
-            Self::External | Self::Hidden { .. } => None,
+            Self::Foreign(_) | Self::Hidden { .. } => None,
         }
     }
 }

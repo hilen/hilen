@@ -85,6 +85,8 @@ pub(super) fn start(tables: &Tables, functions: &mut Vec<Function>) -> Result<us
         ready: false,
         shared: false,
         captures: None,
+        foreign: None,
+        on_use: false,
     });
     Ok(functions.len() - 1)
 }

@@ -8,6 +8,7 @@ mod call;
 mod captures;
 mod cases;
 mod expr;
+mod foreign;
 mod functions;
 mod leave;
 mod lists;
@@ -41,7 +42,7 @@ use crate::{
     error::{Error, Pos, Unit},
     names::{capital_case, is_capital_case, is_small_case, small_case},
     number,
-    typed::{Function, Program, Struct, TimeOp, Type},
+    typed::{Function, Handle, Program, Struct, TimeOp, Type},
 };
 
 pub const PRINT: &str = "print";
@@ -133,6 +134,8 @@ struct Tables<'a> {
     /// What each function type takes and gives, by the place
     /// `Type::Function` names.
     callables: RefCell<Vec<(Vec<Type>, Type)>>,
+    handles: Vec<Handle>,
+    imports: &'a [ast::Import],
 }
 
 /// Checks the code of a build. `program` holds every text of it: the
@@ -140,6 +143,8 @@ struct Tables<'a> {
 /// says what is built.
 pub fn check<'a>(program: &'a ast::Program, world: &'a World<'a>) -> Result<Program, Error> {
     let mut tables = Tables::new(world);
+    tables.imports = &program.imports;
+    tables.read_handles(program)?;
     tables.read_structs(program)?;
     for function in &program.functions {
         tables.add_function(function)?;
@@ -190,6 +195,7 @@ pub fn check<'a>(program: &'a ast::Program, world: &'a World<'a>) -> Result<Prog
         dicts: tables.dicts.into_inner(),
         numbers,
         callables: tables.callables.into_inner(),
+        handles: tables.handles,
     })
 }
 
@@ -224,23 +230,17 @@ fn of_library(world: &World, what: &str, library: usize) -> String {
     )
 }
 
-/// Refuses a function with no code where it cannot have none. A function
-/// with no body is one of the C library: only the standard library names
-/// one, and C takes and gives numbers. `numbers` says that this one does. A
-/// body of `..` stands for code a library file holds.
-fn bodiless(function: &ast::Function, numbers: bool) -> Result<(), Error> {
+/// Refuses a body of `..` outside the header of a library, which holds
+/// its code in the library file.
+fn bodiless(function: &ast::Function) -> Result<(), Error> {
     let unit = function.pos.origin.unit();
-    let problem = match function.body {
-        Body::Code(_) => return Ok(()),
-        Body::Hidden { .. } if matches!(unit, Unit::Library(_)) => return Ok(()),
-        Body::Hidden { .. } => "a body of `..` stands only in the header of a library".to_string(),
-        Body::External if unit != Unit::Std => format!("`{}` needs a body", function.name),
-        Body::External if numbers => return Ok(()),
-        Body::External => {
-            "a function of the C library takes numbers and gives a number".to_string()
-        }
-    };
-    Err(Error::at(function.pos, problem))
+    match function.body {
+        Body::Hidden { .. } if !matches!(unit, Unit::Library(_)) => Err(Error::at(
+            function.pos,
+            "a body of `..` stands only in the header of a library",
+        )),
+        Body::Code(_) | Body::Foreign(_) | Body::Hidden { .. } => Ok(()),
+    }
 }
 
 /// The error for a name that is not written in small letters. `what` says
@@ -279,6 +279,8 @@ impl<'a> Tables<'a> {
             arrays: RefCell::new(Vec::new()),
             dicts: RefCell::new(Vec::new()),
             callables: RefCell::new(Vec::new()),
+            handles: Vec::new(),
+            imports: &[],
         }
     }
 
@@ -339,6 +341,14 @@ impl<'a> Tables<'a> {
                 format!("`{}` is built in and cannot be defined", function.name),
             ));
         }
+        let foreign = matches!(function.body, Body::Foreign(_));
+        let pattern = |ty: &TypeName| {
+            if foreign {
+                self.foreign_pattern(ty)
+            } else {
+                self.pattern(ty)
+            }
+        };
         let mut params = Vec::with_capacity(function.params.len());
         for (at, param) in function.params.iter().enumerate() {
             if !is_small_case(&param.name) {
@@ -356,10 +366,10 @@ impl<'a> Tables<'a> {
                     format!("parameter `{}` is used twice", param.name),
                 ));
             }
-            params.push(self.pattern(&param.ty)?);
+            params.push(pattern(&param.ty)?);
         }
         let written = match &function.result {
-            Some(ty) => Some(self.pattern(ty)?),
+            Some(ty) => Some(pattern(ty)?),
             None => None,
         };
         let found = Template {
@@ -404,11 +414,9 @@ impl<'a> Tables<'a> {
         };
         let (unread, changes) = match source.body {
             Body::Code(_) => (Type::Unknown, None),
-            // A function of the C library has no body to read. It gives a
-            // number.
-            Body::External => (Type::Real, None),
-            // A header writes what a function gives, so one with nothing
-            // written gives no value.
+            // A head with no body writes what it gives, so one with
+            // nothing written gives no value.
+            Body::Foreign(_) => (Type::Unit, None),
             Body::Hidden { changes } => (Type::Unit, changes.then_some(source.pos)),
         };
         Ok(Signature {
@@ -429,26 +437,29 @@ impl<'a> Tables<'a> {
         let unit = function.pos.origin.unit();
         self.can_define(&self.functions, "function", name, function.pos)?;
         if found.any() {
-            // A template has no numbers to take, so it is no function of
-            // the C library, and a header never hides its body.
-            if matches!(function.body, Body::Hidden { .. }) {
-                return Err(Error::at(
-                    function.pos,
-                    format!("the template `{name}` needs its body, a header has it too"),
-                ));
+            match function.body {
+                Body::Hidden { .. } => {
+                    return Err(Error::at(
+                        function.pos,
+                        format!("the template `{name}` needs its body, a header has it too"),
+                    ));
+                }
+                Body::Foreign(_) => {
+                    return Err(Error::at(
+                        function.pos,
+                        format!("`{name}` is a C function, which takes no `{ANY}`"),
+                    ));
+                }
+                Body::Code(_) => {}
             }
-            bodiless(function, false)?;
             let callee = Callee::Template(self.templates.len());
             self.functions.insert(unit, name, callee);
             self.templates.push(found);
             return Ok(());
         }
         let signature = self.signature(&found, None)?;
-        let real = |ty: &Type| *ty == Type::Real;
-        bodiless(
-            function,
-            real(&signature.result) && signature.params.iter().all(real),
-        )?;
+        bodiless(function)?;
+        self.c_types_fit(&signature, function)?;
         let callee = Callee::Function(self.signatures.len());
         self.functions.insert(unit, name, callee);
         self.signatures.push(signature);
@@ -472,6 +483,10 @@ impl<'a> Tables<'a> {
         match self.named(target)? {
             Some(Named::Struct(index)) => Ok(Pattern::Struct(index)),
             Some(Named::Template(template)) => Ok(Pattern::Of(template, Box::new(Pattern::Any))),
+            Some(Named::Handle(_)) => Err(Error::at(
+                target.pos,
+                format!("`{}` is a handle of C and gets no methods", target.name),
+            )),
             None => Err(Error::at(
                 target.pos,
                 format!("unknown struct `{}`", target.name),
@@ -491,7 +506,7 @@ impl<'a> Tables<'a> {
         let name = method.name.as_str();
         match method.body {
             Body::Code(_) => {}
-            Body::External => {
+            Body::Foreign(_) => {
                 return Err(Error::at(method.pos, format!("`{name}` needs a body")));
             }
             Body::Hidden { .. } if found.any() => {
@@ -500,7 +515,7 @@ impl<'a> Tables<'a> {
                     format!("the template `{name}` needs its body, a header has it too"),
                 ));
             }
-            Body::Hidden { .. } => bodiless(method, false)?,
+            Body::Hidden { .. } => bodiless(method)?,
         }
         let world = self.world;
         let sign = BinaryOp::of_sign(name);
@@ -549,6 +564,7 @@ impl<'a> Tables<'a> {
                     Pattern::Number(_)
                     | Pattern::Bool
                     | Pattern::Text
+                    | Pattern::Handle(_)
                     | Pattern::Unit
                     | Pattern::Any
                     | Pattern::Array(_)
@@ -641,6 +657,7 @@ impl<'a> Tables<'a> {
                 format!("[{}: {}]", self.type_name(key), self.type_name(value))
             }
             Type::Function(at) => self.function_name(at),
+            Type::Handle(at) => self.handles[at].name.clone(),
             Type::Unit => "no value".to_string(),
             Type::Unknown | Type::Open(_) => "a value".to_string(),
         }

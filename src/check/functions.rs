@@ -227,6 +227,17 @@ impl<'a> Scope<'a> {
                 format!("`{name}` gives no value, so it is no function value"),
             ));
         }
+        let source_body = &tables.sources[function].body;
+        if let ast::Body::Foreign(foreign) = source_body
+            && foreign.outs.contains(&true)
+        {
+            return Err(Error::at(
+                source.pos,
+                format!(
+                    "C gives a value back through a parameter of `{name}`, so it is no function value"
+                ),
+            ));
+        }
         let ty = tables.function_of(signature.params.clone(), gives);
         let mut locals = vec![ty];
         locals.extend(signature.params.iter().copied());
@@ -239,14 +250,20 @@ impl<'a> Scope<'a> {
                 ty: *ty,
             })
             .collect();
-        let call = Expr {
-            kind: ExprKind::Call {
+        let kind = if matches!(source_body, ast::Body::Foreign(_)) {
+            ExprKind::Foreign {
+                function,
+                args,
+                outs: Vec::new(),
+            }
+        } else {
+            ExprKind::Call {
                 function,
                 args,
                 changed: None,
-            },
-            ty: gives,
+            }
         };
+        let call = Expr { kind, ty: gives };
         let called = symbol(tables, signature, tables.sources[function]);
         let symbol = format!("{called}.value");
         self.closures.push(Function {
@@ -263,6 +280,8 @@ impl<'a> Scope<'a> {
             ready: false,
             shared: false,
             captures: Some(Vec::new()),
+            foreign: None,
+            on_use: false,
         });
         Ok(Some(Expr {
             kind: ExprKind::Closure {
@@ -373,6 +392,8 @@ impl<'a> Scope<'a> {
             ready: false,
             shared: false,
             captures: Some((first..first + taken.len()).collect()),
+            foreign: None,
+            on_use: false,
         });
         Ok(Expr {
             kind: ExprKind::Closure { symbol, captures },

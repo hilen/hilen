@@ -23,7 +23,7 @@ const FORMULA_PRINTS: &str = "14\n5.344535435783466e+69\n";
 /// What each example prints, by its path in the folder `examples`. Each
 /// file is a program that shows 1 feature, and `libraries` is a project
 /// that uses the library `geo`.
-const EXAMPLES: [(&str, &str); 35] = [
+const EXAMPLES: [(&str, &str); 37] = [
     (
         "basics/constants.math",
         "3.141592653589793\n6.283185307179586\n0.25\n",
@@ -35,6 +35,10 @@ const EXAMPLES: [(&str, &str); 35] = [
         "7\n9\n3\n1024\n-2\n1000\n0.30000000000000004\n4\n2\n0\n",
     ),
     ("basics/variables.math", "11\n21\n"),
+    (
+        "c/import.math",
+        "5\n65\n1.4142135\nNone\na copy\nOk(\"written by C\")\n",
+    ),
     (
         "collections/array_methods.math",
         "[1 1 3 4 5]\n[5 1 4 1 3]\nSome(3)\nSome(5)\ntrue\nSome(1)\n[1 4 1]\n[9 1 16 1 25]\n[3 4 5]\n[5 4 3 1 1]\nSome(4)\ntrue\nfalse\n14\nSome(5)\n[9 1 4 1]\na-b-c\n",
@@ -88,6 +92,10 @@ const EXAMPLES: [(&str, &str); 35] = [
         "42\n255\n-128\n18446744073709551615\n340282366920938463463374607431768211455\n113427455640312821154458202477256070485\n43\n4611686018427387904\n",
     ),
     ("numbers/written.math", "3\n3.5\n0.5\n10\n6\n[1 2.5]\n"),
+    (
+        "sqlite/database.math",
+        "3\n[[Some(\"apple\") Some(\"3\")] [Some(\"pear\") Some(\"5\")] [Some(\"plum\") None]]\nErr(\"no such column: nope\")\nErr(\"the SQL has more `?` than the 1 values\")\nErr(\"NOT NULL constraint failed: fruit.name, in `insert into fruit (count) values ('7')`\")\n",
+    ),
     (
         "text/braces.math",
         "Vilnius has 7 letters\n[1 2] and Point { x: 1 y: 2 } and true\na { is a brace\n7\n",

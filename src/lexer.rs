@@ -28,6 +28,7 @@ pub enum TokenKind {
     Shl,
     Shr,
     In,
+    Import,
     Ident(String),
     /// A number with a `.` or an exponent, like `0.5` or `1e3`.
     Number(f64),
@@ -109,6 +110,7 @@ impl Display for TokenKind {
             Self::Shl => "shl",
             Self::Shr => "shr",
             Self::In => "in",
+            Self::Import => "import",
             Self::LeftParen => "(",
             Self::RightParen => ")",
             Self::LeftBrace => "{",
@@ -287,6 +289,7 @@ fn keyword(text: &str) -> Option<TokenKind> {
         "shl" => TokenKind::Shl,
         "shr" => TokenKind::Shr,
         "in" => TokenKind::In,
+        "import" => TokenKind::Import,
         _ => return None,
     })
 }

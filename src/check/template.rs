@@ -29,6 +29,7 @@ pub(super) enum Pattern {
     Any,
     /// A struct that is no template, by its place in the list of structs.
     Struct(usize),
+    Handle(usize),
     /// A template struct, by its place in the list of them, with the type
     /// of its `T`: `Pair<R>`, or `Pair<T>`, which a bare `Pair` means too.
     Of(usize, Box<Pattern>),
@@ -49,7 +50,12 @@ impl Pattern {
             Self::Of(_, inner) | Self::Array(inner) => inner.any(),
             Self::Dict(key, value) => key.any() || value.any(),
             Self::Function(takes, gives) => takes.iter().any(Self::any) || gives.any(),
-            Self::Number(_) | Self::Bool | Self::Text | Self::Unit | Self::Struct(_) => false,
+            Self::Number(_)
+            | Self::Bool
+            | Self::Text
+            | Self::Unit
+            | Self::Struct(_)
+            | Self::Handle(_) => false,
         }
     }
 }
@@ -61,6 +67,8 @@ pub(super) enum Named {
     Struct(usize),
     /// A template struct, by its place in the list of them.
     Template(usize),
+    /// A handle type of an `import C` block.
+    Handle(usize),
 }
 
 /// The struct a template method belongs to.
@@ -215,6 +223,7 @@ impl<'a> Tables<'a> {
         }
         match self.named(ty)? {
             Some(Named::Struct(index)) => plain(Pattern::Struct(index)),
+            Some(Named::Handle(index)) => plain(Pattern::Handle(index)),
             Some(Named::Template(template)) => {
                 let inner = match &ty.of {
                     Some(of) => self.pattern(of)?,
@@ -277,6 +286,7 @@ impl<'a> Tables<'a> {
             Pattern::Text => Type::Text,
             Pattern::Unit => Type::Unit,
             Pattern::Struct(index) => Type::Struct(*index),
+            Pattern::Handle(index) => Type::Handle(*index),
             // A pattern with a `T` is made only for a copy, which has one.
             Pattern::Any => of.unwrap_or(Type::Unknown),
             Pattern::Of(template, inner) => {
@@ -410,6 +420,7 @@ impl<'a> Tables<'a> {
             | Type::Whole(_)
             | Type::Bool
             | Type::Text
+            | Type::Handle(_)
             | Type::Unit
             | Type::Unknown
             | Type::Open(_) => 0,
@@ -447,9 +458,13 @@ impl<'a> Tables<'a> {
                 let (takes, gives) = self.callable(at);
                 takes.into_iter().all(|ty| self.settled(ty)) && self.settled(gives)
             }
-            Type::Real | Type::Float32 | Type::Whole(_) | Type::Bool | Type::Text | Type::Unit => {
-                true
-            }
+            Type::Real
+            | Type::Float32
+            | Type::Whole(_)
+            | Type::Bool
+            | Type::Text
+            | Type::Handle(_)
+            | Type::Unit => true,
         }
     }
 
@@ -472,6 +487,7 @@ impl<'a> Tables<'a> {
             Pattern::Text => ty == Type::Text,
             Pattern::Unit => ty == Type::Unit,
             Pattern::Struct(index) => ty == Type::Struct(*index),
+            Pattern::Handle(index) => ty == Type::Handle(*index),
             // `T` is a value, so a bare `Result` is no `Result<T>`: its
             // `Ok` holds nothing a `Ok(x)` could name.
             Pattern::Any if ty == Type::Unit => false,
@@ -534,6 +550,7 @@ impl<'a> Tables<'a> {
             Pattern::Unit => "no value".to_string(),
             Pattern::Any => of.map_or_else(|| ANY.to_string(), |of| self.type_name(of)),
             Pattern::Struct(index) => self.labels[*index].clone(),
+            Pattern::Handle(index) => self.handles[*index].name.clone(),
             Pattern::Of(template, inner) => {
                 let source = self.struct_templates[*template].source;
                 let name = &source.name;
@@ -680,6 +697,13 @@ impl<'a> Tables<'a> {
                 return name;
             }
             Type::Unit => return "Unit".to_string(),
+            Type::Handle(at) => {
+                let handle = &self.handles[at];
+                return match self.world.prefix(handle.unit) {
+                    Some(library) => format!("{library}.{}", handle.name),
+                    None => handle.name.clone(),
+                };
+            }
             Type::Real
             | Type::Float32
             | Type::Whole(_)

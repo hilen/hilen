@@ -76,6 +76,10 @@ impl<'a> Scope<'a> {
             )
         };
         match tables.named(ty)? {
+            Some(Named::Handle(_)) => Err(Error::at(
+                ty.pos,
+                format!("`{}` is a handle of C, only an enum has cases", ty.name),
+            )),
             Some(Named::Struct(owner)) => {
                 let cases = &tables.structs[owner].cases;
                 if cases.is_empty() {
@@ -303,7 +307,7 @@ impl<'a> Scope<'a> {
                     ),
                 ));
             }
-            Type::Text | Type::Array(_) | Type::Dict(_) | Type::Function(_) => {
+            Type::Text | Type::Array(_) | Type::Dict(_) | Type::Function(_) | Type::Handle(_) => {
                 return Err(Error::at(
                     open,
                     format!(

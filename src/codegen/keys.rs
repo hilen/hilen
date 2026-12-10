@@ -225,6 +225,9 @@ impl<'g> Generator<'g> {
             Type::Real | Type::Float32 | Type::Bool => {
                 visit(self, Leaf::Real, at, frame);
             }
+            Type::Handle(_) => {
+                visit(self, Leaf::Bits, at, frame);
+            }
             Type::Whole(whole) => {
                 visit(self, Leaf::Bits, at, frame);
                 if whole.wide() {
@@ -289,7 +292,7 @@ impl<'g> Generator<'g> {
     /// without one, so such a key needs helpers that take its bits.
     fn holds_whole(&self, ty: Type) -> bool {
         match ty {
-            Type::Whole(_) => true,
+            Type::Whole(_) | Type::Handle(_) => true,
             Type::Struct(index) => {
                 let item = &self.program.structs[index];
                 let fields = item.fields.iter().map(|field| field.ty);

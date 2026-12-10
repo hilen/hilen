@@ -1,0 +1,28 @@
+import C {
+    File
+    strlen Text -> U64
+    toupper I32 -> I32
+    sqrtf F32 -> F32
+    getenv Text -> CText?
+    strdup Text -> Text
+    fopen(path: Text, mode: Text) -> File?
+    fputs(text: Text, file: File) -> I32
+    fclose File -> I32
+}
+
+main {
+    print(strlen("hello"))
+    print(toupper(97))
+    print(sqrtf(2))
+    print(getenv("MATH_NO_SUCH_NAME"))
+    print(strdup("a copy"))
+    fopen("note.txt", "w") {
+        Some(file) {
+            fputs("written by C", file)
+            fclose(file);
+        }
+        None print("no file")
+    }
+    print(read_file("note.txt"))
+    remove_file("note.txt");
+}

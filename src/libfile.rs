@@ -10,7 +10,7 @@ use std::{
 
 use serde::{Deserialize, Serialize};
 
-use crate::error::Error;
+use crate::{codegen::CLinks, error::Error};
 
 /// The ending of a library file.
 pub const ENDING: &str = "mathlib";
@@ -43,6 +43,8 @@ pub struct About {
     pub header: String,
     /// The libraries it uses.
     pub uses: Vec<Needs>,
+    /// What a program that links it needs for its C functions.
+    pub links: CLinks,
 }
 
 pub struct Library {
@@ -116,6 +118,10 @@ mod tests {
                     name: "base".to_string(),
                     header: "89ab".to_string(),
                 }],
+                links: CLinks {
+                    libraries: vec!["sqlite3".to_string()],
+                    unlisted: true,
+                },
             },
             header: "area(width: R, height: R) -> R { .. }\n".to_string(),
             object: vec![0, 1, 2, 255],

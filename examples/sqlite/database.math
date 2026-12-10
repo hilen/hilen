@@ -1,0 +1,12 @@
+main {
+    db = open_database(":memory:")?
+    db.run("create table fruit (name text not null, count integer)", [])?
+    db.run("insert into fruit values (?, ?)", ["apple" "3"])?
+    db.run("insert into fruit values (?, ?), (?, null)", ["pear" "5" "plum"])?
+    print(db.last_id)
+    print(db.rows("select name, count from fruit order by name", [])?)
+    print(db.rows("select nope from fruit", []))
+    print(db.run("insert into fruit values (?, ?)", ["fig"]))
+    print(db.run("insert into fruit (count) values (?)", ["7"]))
+    db.close()
+}

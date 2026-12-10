@@ -1,0 +1,111 @@
+// SQLite, https://sqlite.org.
+
+import C "sqlite3" {
+    SQLite3
+    SQLite3Stmt
+    sqlite3_free frees Text
+
+    sqlite3_open(filename: Text, db -> SQLite3?) -> I32
+    sqlite3_close_v2 SQLite3 -> I32
+    sqlite3_errmsg SQLite3 -> CText
+    sqlite3_prepare_v2(db: SQLite3, sql: Text, bytes: I32, statement -> SQLite3Stmt?, rest -> CText?) -> I32
+    sqlite3_bind_parameter_count SQLite3Stmt -> I32
+
+    // A destructor of -1 is SQLITE_TRANSIENT: SQLite copies the text.
+    sqlite3_bind_text(statement: SQLite3Stmt, index: I32, text: Text, bytes: I32, destructor: I64) -> I32
+    sqlite3_step SQLite3Stmt -> I32
+    sqlite3_column_count SQLite3Stmt -> I32
+    sqlite3_column_text(statement: SQLite3Stmt, column: I32) -> CText?
+    sqlite3_expanded_sql SQLite3Stmt -> Text?
+    sqlite3_finalize SQLite3Stmt -> I32
+    sqlite3_last_insert_rowid SQLite3 -> I64
+}
+
+Database {
+    handle: SQLite3
+}
+
+// Opens or makes the database file. `:memory:` keeps it in memory.
+open_database Text -> Result<Database> {
+    code = sqlite3_open(a, found)
+    found {
+        Some(handle) {
+            if code == 0 {
+                Ok(Database { handle: handle })
+            } else {
+                why = sqlite3_errmsg(handle)
+                sqlite3_close_v2(handle)
+                Err(why)
+            }
+        }
+        None Err("SQLite has no memory to open {a}")
+    }
+}
+
+Database {
+    // Runs 1 or more statements. Each `?` takes the next text of `values`.
+    run(sql: Text, values: [Text]) -> Result {
+        rows(sql, values)?
+        Ok
+    }
+
+    // The rows the statements give, `None` for a column with no value.
+    rows(sql: Text, values: [Text]) -> Result<[[Text?]]> {
+        found: [[Text?]] = []
+        left = sql
+        given = 0
+        while not left.is_empty {
+            code = sqlite3_prepare_v2(handle, left, -1, made, rest)
+            if code != 0 {
+                return Err(sqlite3_errmsg(handle))
+            }
+            made {
+                Some(statement) {
+                    count = sqlite3_bind_parameter_count(statement)
+                    for index = 1..count {
+                        if given == values.count {
+                            sqlite3_finalize(statement)
+                            return Err("the SQL has more `?` than the {values.count} values")
+                        }
+                        sqlite3_bind_text(statement, index, values[given], -1, -1)
+                        given++
+                    }
+                    stepping = true
+                    while stepping {
+                        step = sqlite3_step(statement)
+                        if step == 100 {
+                            row: [Text?] = []
+                            columns = sqlite3_column_count(statement)
+                            for column = 0..columns - 1 {
+                                row.append(sqlite3_column_text(statement, column))
+                            }
+                            found.append(row)
+                        } else {
+                            stepping = false
+                            if step != 101 {
+                                why = sqlite3_errmsg(handle)
+                                ran = sqlite3_expanded_sql(statement).value_or(left)
+                                sqlite3_finalize(statement)
+                                return Err("{why}, in `{ran}`")
+                            }
+                        }
+                    }
+                    sqlite3_finalize(statement);
+                }
+                None {}
+            }
+            left = rest.value_or("")
+        }
+        if given != values.count {
+            return Err("the SQL has {given} `?`, and {values.count} values are given")
+        }
+        Ok(found)
+    }
+
+    // The id of the row the last `insert` made.
+    last_id = sqlite3_last_insert_rowid(handle)
+
+    close {
+        sqlite3_close_v2(handle);
+    }
+}

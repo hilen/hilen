@@ -1,0 +1,228 @@
+use std::{fs::read, process::Command};
+
+use super::{build, error, folder, freed, math, run, run_in};
+
+#[test]
+fn a_c_function_takes_and_gives_numbers_texts_and_handles() {
+    let source = r#"import C {
+    File
+    strlen Text -> U64
+    toupper I32 -> I32
+    labs I64 -> I64
+    sqrtf F32 -> F32
+    fabs R -> R
+    strdup Text -> Text
+    fopen(path: Text, mode: Text) -> File?
+    fputs(text: Text, file: File) -> I32
+    fclose File -> I32
+}
+
+main {
+    print(strlen("hello"))
+    print(toupper(97))
+    print(labs(-7))
+    print(sqrtf(2))
+    print(fabs(-1.5))
+    print(strdup("a copy"))
+    fopen("note.txt", "w") {
+        Some(file) {
+            fputs("written by C", file)
+            print(fclose(file))
+        }
+        None print("no file")
+    }
+    print(read_file("note.txt"))
+    print(fopen("no/such/folder/note.txt", "r"))
+}
+"#;
+    assert_eq!(
+        run(source),
+        "5\n65\n7\n1.4142135\n1.5\na copy\n0\nOk(\"written by C\")\nNone\n"
+    );
+}
+
+#[test]
+fn a_text_of_c_is_a_copy_and_every_text_is_freed() {
+    let source = r#"import C {
+    strlen Text -> U64
+    getenv Text -> CText?
+    strdup Text -> Text
+}
+
+main {
+    print(strlen("ab" + "cd"))
+    print(getenv("MATH_LISTS"))
+    print(getenv("MATH_NO_SUCH_NAME"))
+    copy = strdup("x" + "y")
+    print(copy + "!")
+}
+"#;
+    assert_eq!(freed(source), "4\nSome(\"1\")\nNone\nxy!\n");
+}
+
+#[test]
+fn a_parameter_gives_a_handle_back_into_a_new_name_or_a_variable() {
+    let source = r#"import C {
+    Memory
+    posix_memalign(memory -> Memory?, alignment: U64, size: U64) -> I32
+    free Memory
+}
+
+main {
+    print(posix_memalign(memory, 64, 128))
+    print(memory)
+    memory {
+        Some(block) free(block)
+        None print("no memory")
+    }
+    posix_memalign(memory, 64, 32)
+    memory {
+        Some(block) free(block)
+        None print("no memory")
+    }
+    print("freed")
+}
+"#;
+    assert_eq!(run(source), "0\nSome(Memory)\nfreed\n");
+}
+
+#[test]
+fn a_null_where_the_head_has_no_question_mark_stops_the_program() {
+    let (dir, output) = build(
+        "import C {\n    getenv Text -> CText\n}\n\nmain {\n    print(getenv(\"MATH_NO_SUCH_NAME\"))\n}\n",
+    );
+    assert!(output.status.success());
+    let program = Command::new(dir.path().join("target").join("main"))
+        .output()
+        .unwrap();
+    assert!(!program.status.success());
+    let told = String::from_utf8(program.stderr).unwrap();
+    assert!(
+        told.contains("the C function `getenv` gave NULL, and its head has no `?` for it"),
+        "{told}"
+    );
+}
+
+#[test]
+fn a_head_with_a_type_c_has_no_value_for_is_refused() {
+    let types = "a C function takes and gives numbers of up to 64 bits, `Bool`, `Text`, `CText` and handle types";
+    assert_eq!(
+        error("import C {\n    sum [R] -> R\n}\n"),
+        format!("main.math:2:9: C has no [R], {types}")
+    );
+    assert_eq!(
+        error("import C {\n    wide U128 -> R\n}\n"),
+        format!("main.math:2:10: C has no U128, {types}")
+    );
+    assert_eq!(
+        error("import C {\n    puts CText -> I32\n}\n"),
+        "main.math:2:10: a `CText` is a text that C gives, so a value `puts` takes is a `Text`"
+    );
+    assert_eq!(
+        error("import C {\n    frexp(value: R, exponent -> I32) -> R\n}\n"),
+        "main.math:2:21: C gives only a text or a handle back through a parameter, and `frexp` gives a `I32` back here"
+    );
+    assert_eq!(
+        error("import C {\n    abs I64 -> I64\n}\n"),
+        "main.math:2:5: `abs` belongs to the standard library, a program cannot define it"
+    );
+    assert_eq!(
+        error("import C {\n    Memory\n}\n\nMemory {\n    size: R\n}\n"),
+        "main.math:2:5: type `Memory` is defined twice"
+    );
+}
+
+#[test]
+fn a_call_that_gets_a_value_back_needs_a_name_there() {
+    let head = "import C {\n    Memory\n    posix_memalign(memory -> Memory?, alignment: U64, size: U64) -> I32\n}\n\n";
+    assert_eq!(
+        error(&format!(
+            "{head}main {{\n    print(posix_memalign(1, 64, 8))\n}}\n"
+        )),
+        "main.math:7:26: `posix_memalign` gives a value back here, so a name stands here"
+    );
+    assert_eq!(
+        error(&format!(
+            "{head}main {{\n    memory = 1\n    print(posix_memalign(memory, 64, 8))\n}}\n"
+        )),
+        "main.math:8:26: `posix_memalign` gives a `Memory?` back here, but this is a `Z`"
+    );
+    assert_eq!(
+        error(&format!(
+            "{head}main {{\n    print([64].map(posix_memalign))\n}}\n"
+        )),
+        "main.math:7:20: C gives a value back through a parameter of `posix_memalign`, so it is no function value"
+    );
+}
+
+#[test]
+fn the_standard_library_runs_sql_in_sqlite() {
+    let source = r#"main {
+    db = open_database(":memory:")?
+    db.run("create table fruit (name text not null, count integer)", [])?
+    db.run("insert into fruit values (?, ?), (?, null)", ["pear" "5" "plum"])?
+    print(db.last_id)
+    print(db.rows("select name, count from fruit order by name", [])?)
+    print(db.rows("select nope from fruit", []))
+    print(db.run("insert into fruit values (?, ?)", ["fig"]))
+    print(db.run("insert into fruit (count) values (?)", ["7"]))
+    db.close()
+}
+"#;
+    assert_eq!(
+        freed(source),
+        r#"2
+[[Some("pear") Some("5")] [Some("plum") None]]
+Err("no such column: nope")
+Err("the SQL has more `?` than the 1 values")
+Err("NOT NULL constraint failed: fruit.name, in `insert into fruit (count) values ('7')`")
+"#
+    );
+}
+
+/// The program names the C library of SQLite.
+fn links_sqlite(source: &str) -> bool {
+    let (dir, output) = build(source);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let program = read(dir.path().join("target").join("main")).unwrap();
+    program.windows(10).any(|bytes| bytes == b"libsqlite3")
+}
+
+#[test]
+fn only_a_program_that_calls_sqlite_links_it() {
+    assert!(!links_sqlite("main {\n    print(sqrt(4))\n}\n"));
+    assert!(links_sqlite(
+        "main {\n    open_database(\":memory:\") {\n        Ok(db) db.close()\n        Err(why) print(why)\n    }\n}\n"
+    ));
+}
+
+#[test]
+fn a_library_gives_its_c_functions_and_its_c_library_to_its_users() {
+    let dir = folder(&[
+        ("chars/math.toml", "[package]\nname = \"chars\"\n"),
+        (
+            "chars/chars.math",
+            "import C \"sqlite3\" {\n    sqlite3_libversion_number -> I32\n}\n\nimport C {\n    toupper I32 -> I32\n}\n\nupper I32 -> I32 = toupper(a)\n\nversion_above I32 -> Bool = sqlite3_libversion_number > a\n",
+        ),
+        (
+            "app/math.toml",
+            "[package]\nname = \"app\"\n\n[dependencies]\nchars = { path = \"../chars\" }\n",
+        ),
+        (
+            "app/main.math",
+            "main {\n    print(chars.upper(98))\n    print(chars.toupper(99))\n    print(chars.version_above(3000000))\n}\n",
+        ),
+    ]);
+    assert_eq!(run_in(&dir, "app"), "66\n67\ntrue\n");
+    let output = math(&dir, &["header", "chars"]);
+    let header = String::from_utf8(output.stdout).unwrap();
+    assert!(
+        header.contains("\nimport C {\n    toupper I32 -> I32\n}\n"),
+        "{header}"
+    );
+    assert!(header.contains("\nimport C \"sqlite3\" {\n"), "{header}");
+}

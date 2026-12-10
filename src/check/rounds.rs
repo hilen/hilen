@@ -5,6 +5,7 @@
 use super::{
     Signature, Tables,
     body::{Scope, symbol},
+    foreign::on_use,
     numbers::decide,
     template::Want,
 };
@@ -76,13 +77,19 @@ pub(super) fn read<'a>(
     // With no code to read, the head says if the method changes its struct.
     let changes = match source.body {
         Body::Code(_) => scope.changes,
-        Body::External | Body::Hidden { .. } => signature.changes,
+        Body::Foreign(_) | Body::Hidden { .. } => signature.changes,
     };
     // The code of the standard library and of the other libraries is in
     // their object files. Only a copy of a template is made by each build
     // that uses it.
     let world = tables.world;
-    let here = unit == world.own || (unit == Unit::Std && !world.ready_std);
+    // A copy of a template is made for the code that asked for it.
+    let on_use = on_use(signature.copy.map_or(source.pos, |copy| copy.asked));
+    let here = if on_use {
+        world.own != Unit::Std
+    } else {
+        unit == world.own || (unit == Unit::Std && !world.ready_std)
+    };
     let made = body.is_some() && (here || signature.copy.is_some());
     let function = Function {
         symbol: name,
@@ -93,8 +100,10 @@ pub(super) fn read<'a>(
         changing: changes.is_some(),
         body,
         ready: !made,
-        shared: made && signature.copy.is_none(),
+        shared: made && signature.copy.is_none() && !on_use,
         captures: None,
+        foreign: tables.foreign_of(source),
+        on_use,
     };
     Ok(Read {
         function,

@@ -1,51 +1,51 @@
-// The functions of the C library. A function with no body is the C function
-// of the same name. It takes numbers and gives a number. Only the standard
-// library can name one.
+// The functions of the C library that take and give numbers.
 
-sin R
-cos R
-tan R
+import C {
+    sin R -> R
+    cos R -> R
+    tan R -> R
 
-// The angle with this sine, from -PI / 2 to PI / 2.
-asin R
+    // The angle with this sine, from -PI / 2 to PI / 2.
+    asin R -> R
 
-// The angle with this cosine, from 0 to PI.
-acos R
+    // The angle with this cosine, from 0 to PI.
+    acos R -> R
 
-// The angle with this tangent, from -PI / 2 to PI / 2.
-atan R
+    // The angle with this tangent, from -PI / 2 to PI / 2.
+    atan R -> R
 
-// The angle of the point with these 2 coordinates, from -PI to PI.
-atan2(y: R, x: R)
+    // The angle of the point with these 2 coordinates, from -PI to PI.
+    atan2(y: R, x: R) -> R
 
-sinh R
-cosh R
-tanh R
-exp R
+    sinh R -> R
+    cosh R -> R
+    tanh R -> R
+    exp R -> R
 
-// The natural logarithm.
-log R
+    // The natural logarithm.
+    log R -> R
 
-// The logarithm to the base 2.
-log2 R
+    // The logarithm to the base 2.
+    log2 R -> R
 
-// The logarithm to the base 10.
-log10 R
+    // The logarithm to the base 10.
+    log10 R -> R
 
-sqrt R
+    sqrt R -> R
 
-// The whole number at the number it takes, or right below it.
-floor R
+    // The whole number at the number it takes, or right below it.
+    floor R -> R
 
-// The whole number at the number it takes, or right above it.
-ceil R
+    // The whole number at the number it takes, or right above it.
+    ceil R -> R
 
-// The nearest whole number. A number right between 2 of them goes away
-// from 0.
-round R
+    // The nearest whole number. A number right between 2 of them goes away
+    // from 0.
+    round R -> R
 
-// The number with what stands behind its dot cut off.
-trunc R
+    // The number with what stands behind its dot cut off.
+    trunc R -> R
+}
 
 // The number with no sign.
 abs T {
