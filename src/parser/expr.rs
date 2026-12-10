@@ -5,13 +5,15 @@ use std::mem::replace;
 
 use super::{Parser, binary, unexpected};
 use crate::{
-    ast::{ANY, BinaryOp, Comparison, Expr, ExprKind, FieldInit, Link, Logic, Piece, TypeName},
+    ast::{
+        ANY, BinaryOp, Comparison, EXPECT, Expr, ExprKind, FieldInit, Link, Logic, Piece, TypeName,
+    },
     error::{Error, Pos},
     lexer::{Token, TokenKind},
     names::starts_capital,
 };
 
-impl Parser {
+impl Parser<'_> {
     /// A whole value, with `or` and `xor` binding loosest: `a or b and c`
     /// is `a or (b and c)`.
     pub(super) fn expr(&mut self) -> Result<Expr, Error> {
@@ -297,8 +299,22 @@ impl Parser {
                 // with a case or a `_` behind it holds the arms of a match.
                 let arms = self.arms_at(1);
                 if !self.line_ends() && self.eat(&TokenKind::LeftParen) {
-                    let args = self.args()?;
-                    ExprKind::Call { name, args }
+                    let start = self.start();
+                    let mut args = self.args()?;
+                    match args.pop() {
+                        Some(condition) if name == EXPECT && args.is_empty() => {
+                            // The tokens end with the `)` of the call.
+                            let close = self.tokens[self.at - 1].range.start;
+                            ExprKind::Expect {
+                                condition: Box::new(condition),
+                                code: self.text[start..close].trim().to_string(),
+                            }
+                        }
+                        last => {
+                            args.extend(last);
+                            ExprKind::Call { name, args }
+                        }
+                    }
                 } else if !self.bare
                     && starts_capital(&name)
                     && !(arms && self.peek() == &TokenKind::LeftBrace)
@@ -419,7 +435,7 @@ impl Parser {
     }
 }
 
-impl Parser {
+impl Parser<'_> {
     /// Reads a piece that a bracket holds: there a line break ends no
     /// value, and a `{` behind a name starts a struct value.
     fn inside<T>(&mut self, read: impl FnOnce(&mut Self) -> Result<T, Error>) -> Result<T, Error> {

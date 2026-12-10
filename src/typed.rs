@@ -21,6 +21,7 @@ use std::ops::Range;
 
 use crate::{
     ast::{BOOL, BinaryOp, Comparison, Logic, OPTION, TEXT, function_type},
+    builtins::{FileOp, SystemOp, TimeOp},
     error::{Pos, Unit},
     number::{Whole, name_of},
 };
@@ -74,8 +75,11 @@ pub struct Program {
     pub structs: Vec<Struct>,
     pub functions: Vec<Function>,
     /// The place of `main` in the list of functions. None for a library,
-    /// which has no `main`.
+    /// which has no `main`, and for a build of the tests.
     pub main: Option<usize>,
+    /// The tests a build of the tests runs, in the order of the source.
+    /// None for any other build.
+    pub tests: Option<Vec<Test>>,
     /// The element type of each array type.
     pub arrays: Vec<Type>,
     /// The key type and the value type of each dictionary type.
@@ -87,6 +91,13 @@ pub struct Program {
     /// what it gives.
     pub callables: Vec<(Vec<Type>, Type)>,
     pub handles: Vec<Handle>,
+}
+
+/// A test of a build of the tests.
+pub struct Test {
+    pub name: String,
+    /// The place of its code in the list of functions.
+    pub function: usize,
 }
 
 pub struct Handle {
@@ -402,10 +413,19 @@ pub enum ExprKind {
         args: Vec<Expr>,
         outs: Vec<Place>,
     },
-    Print(Box<Expr>),
-    /// `print` of a text in quotes with no value in braces, which ends
-    /// the line too.
-    PrintText(String),
+    /// `print` or `eprint` of a value, which ends the line.
+    Print(Box<Expr>, Out),
+    /// `print` or `eprint` of a text in quotes with no value in braces,
+    /// which ends the line too.
+    PrintText(String, Out),
+    /// `expect(condition)`: when the condition does not hold, `message`
+    /// goes to stderr and the program ends. The message names the place
+    /// and the code of the condition. A comparison adds the values it
+    /// computed behind it.
+    Expect {
+        condition: Box<Expr>,
+        message: String,
+    },
     /// A text in quotes with no value in braces.
     Text(String),
     /// A text in quotes with values in braces, like `"total {sum}"`. Each
@@ -461,6 +481,13 @@ pub enum ExprKind {
     },
 }
 
+/// Where `print` and `eprint` write.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Out {
+    Stdout,
+    Stderr,
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Builtin {
     /// How many elements or keys: `count`.
@@ -487,58 +514,7 @@ pub enum Builtin {
     /// `seed(n)`: the numbers of `random` start again from a whole number.
     Seed,
     Time(TimeOp),
-}
-
-/// A built in function of time.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub enum TimeOp {
-    /// `clock`: the seconds of a clock that only goes on, as an `R`. It
-    /// is good for the time between 2 points alone.
-    Clock,
-    /// `sleep(seconds)`: waits.
-    Sleep,
-    /// `now`: the `Time` of now, on the clock of this place.
-    Now,
-    /// `time(year, month, day, hour, minute, second)`: the `Time` of a
-    /// date, on the clock of this place.
-    Local,
-}
-
-impl TimeOp {
-    pub const ALL: [Self; 4] = [Self::Clock, Self::Sleep, Self::Now, Self::Local];
-
-    /// The function a name means, None for any other name.
-    pub fn named(name: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|op| op.name() == name)
-    }
-
-    /// The name a program calls it by.
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::Clock => "clock",
-            Self::Sleep => "sleep",
-            Self::Now => "now",
-            Self::Local => "time",
-        }
-    }
-
-    /// The names of the values it takes. One that takes none is called
-    /// with no `()`.
-    pub fn params(self) -> &'static [&'static str] {
-        match self {
-            Self::Clock | Self::Now => &[],
-            Self::Sleep => &["seconds"],
-            Self::Local => &["year", "month", "day", "hour", "minute", "second"],
-        }
-    }
-
-    /// The type of each value it takes.
-    pub fn takes(self) -> Type {
-        match self {
-            Self::Sleep => Type::Real,
-            Self::Clock | Self::Now | Self::Local => Type::Whole(Whole::Z),
-        }
-    }
+    System(SystemOp),
 }
 
 /// A built in method of an array, which is the first value.
@@ -699,103 +675,6 @@ impl TextOp {
             Self::StartsWith => "starts_with",
             Self::EndsWith => "ends_with",
             Self::Join => "+",
-        }
-    }
-}
-
-/// A file function of the standard library. Its values are texts: paths,
-/// and the text that goes into a file.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub enum FileOp {
-    Read,
-    Write,
-    Append,
-    Exists,
-    Remove,
-    ReadFolder,
-    MakeFolder,
-    RemoveFolder,
-    FolderExists,
-    Rename,
-    Copy,
-}
-
-/// What a file function gives.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub enum Gives {
-    Bool,
-    /// A bare `Result`, whose `Ok` holds no value.
-    Done,
-    /// A `Result<Text>`.
-    Text,
-    /// A `Result<[Text]>`.
-    Texts,
-}
-
-impl FileOp {
-    pub const ALL: [Self; 11] = [
-        Self::Read,
-        Self::Write,
-        Self::Append,
-        Self::Exists,
-        Self::Remove,
-        Self::ReadFolder,
-        Self::MakeFolder,
-        Self::RemoveFolder,
-        Self::FolderExists,
-        Self::Rename,
-        Self::Copy,
-    ];
-
-    /// The function a name means, None for any other name.
-    pub fn named(name: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|op| op.name() == name)
-    }
-
-    /// The name a program calls it by.
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::Read => "read_file",
-            Self::Write => "write_file",
-            Self::Append => "append_file",
-            Self::Exists => "file_exists",
-            Self::Remove => "remove_file",
-            Self::ReadFolder => "read_folder",
-            Self::MakeFolder => "make_folder",
-            Self::RemoveFolder => "remove_folder",
-            Self::FolderExists => "folder_exists",
-            Self::Rename => "rename",
-            Self::Copy => "copy_file",
-        }
-    }
-
-    /// The names of the values it takes, each a `Text`.
-    pub fn params(self) -> &'static [&'static str] {
-        match self {
-            Self::Write | Self::Append => &["path", "text"],
-            Self::Rename | Self::Copy => &["from", "to"],
-            Self::Read
-            | Self::Exists
-            | Self::Remove
-            | Self::ReadFolder
-            | Self::MakeFolder
-            | Self::RemoveFolder
-            | Self::FolderExists => &["path"],
-        }
-    }
-
-    pub fn gives(self) -> Gives {
-        match self {
-            Self::Exists | Self::FolderExists => Gives::Bool,
-            Self::Read => Gives::Text,
-            Self::ReadFolder => Gives::Texts,
-            Self::Write
-            | Self::Append
-            | Self::Remove
-            | Self::MakeFolder
-            | Self::RemoveFolder
-            | Self::Rename
-            | Self::Copy => Gives::Done,
         }
     }
 }

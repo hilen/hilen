@@ -14,8 +14,9 @@ use super::{
 };
 use crate::{
     ast::Comparison,
+    builtins::{FileOp, Gives},
     error::Error,
-    typed::{Expr, FileOp, Gives, TextOp, Type, size},
+    typed::{Expr, TextOp, Type, size},
 };
 
 /// The functions of the C runtime for texts and files.

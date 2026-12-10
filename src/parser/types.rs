@@ -34,7 +34,7 @@ fn shown(ty: &TypeName) -> String {
     }
 }
 
-impl Parser {
+impl Parser<'_> {
     /// A type: a name, and behind the name of a template struct the type
     /// of its `T` in `< >`, like `Pair<R>`. An array type is `[R]` and a
     /// dictionary type `[Ip: R]`. A `?` behind a type makes it optional:

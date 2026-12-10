@@ -5,7 +5,10 @@
 
 use std::collections::HashMap;
 
-use crate::error::Unit;
+use crate::{
+    error::{Origin, Pos, Unit},
+    library::FILES,
+};
 
 /// The function a program starts in, when no other one is named.
 pub const MAIN: &str = "main";
@@ -15,6 +18,19 @@ pub struct Used {
     pub name: String,
     /// The libraries it uses itself, by their places in the list.
     pub uses: Vec<usize>,
+}
+
+/// What a build does with the `test` blocks of the own code.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Tests {
+    /// A build of the program or the library leaves them out.
+    Left,
+    /// An editor checks them, and the program starts as it does with no
+    /// tests.
+    Checked,
+    /// `math test` checks them, and the program runs the test that its
+    /// first argument names.
+    Run,
 }
 
 /// What is built, and the libraries around it.
@@ -37,6 +53,11 @@ pub struct World<'a> {
     /// The functions of the standard library come from its ready object
     /// file. Without it the build makes them itself.
     pub ready_std: bool,
+    pub tests: Tests,
+    /// The names of the files of the own code, as a failed `expect` names
+    /// them: the 1 file of a program that stands alone, or the files of a
+    /// project in their order.
+    pub files: &'a [String],
 }
 
 impl World<'static> {
@@ -49,6 +70,15 @@ impl World<'static> {
         program: true,
         start: MAIN,
         ready_std: false,
+        tests: Tests::Left,
+        files: &[],
+    };
+
+    /// A program that uses only the standard library, as an editor
+    /// checks it: with its tests.
+    pub const EDITOR: Self = Self {
+        tests: Tests::Checked,
+        ..Self::PROGRAM
     };
 }
 
@@ -71,6 +101,19 @@ impl World<'_> {
                 .is_some_and(|used| used.name == name)
         };
         self.uses(viewer).iter().find(named).copied()
+    }
+
+    /// A place of the own code or of a library as a failed `expect` names
+    /// it, like `orbit.math:12:5`.
+    pub fn place(&self, pos: Pos) -> String {
+        let named = |at: usize| self.files.get(at).map_or("?", String::as_str).to_string();
+        let file = match pos.origin {
+            Origin::Program => named(0),
+            Origin::File(at) => named(at),
+            Origin::Library(at) => format!("std/{}", FILES.get(at).map_or("?", |file| file.name)),
+            Origin::Header(at) => format!("the header of `{}`", self.library_name(at)),
+        };
+        format!("{file}:{}:{}", pos.line, pos.column)
     }
 
     /// The name of a library by its place in the list.

@@ -23,7 +23,12 @@ pub(super) fn names(expr: &ast::Expr, second: bool) -> bool {
             .iter()
             .any(|piece| matches!(piece, ast::Piece::Value(value) if names(value, second))),
         Source::Variable(name) => named(name),
-        Source::Negate(inner) | Source::Not(inner) | Source::Try(inner) => names(inner, second),
+        Source::Negate(inner)
+        | Source::Not(inner)
+        | Source::Try(inner)
+        | Source::Expect {
+            condition: inner, ..
+        } => names(inner, second),
         Source::Binary { left, right, .. } | Source::Logic { left, right, .. } => {
             names(left, second) || names(right, second)
         }
@@ -93,12 +98,15 @@ fn statement_names(statement: &ast::Statement, second: bool) -> bool {
 /// Gives each local a value names the place `new` says for it.
 pub(super) fn renumber(expr: &mut Expr, new: &mut dyn FnMut(usize) -> usize) {
     match &mut expr.kind {
-        ExprKind::Number(_) | ExprKind::Whole(_) | ExprKind::PrintText(_) | ExprKind::Text(_) => {}
+        ExprKind::Number(_) | ExprKind::Whole(_) | ExprKind::PrintText(..) | ExprKind::Text(_) => {}
         ExprKind::Local(local) => *local = new(*local),
         ExprKind::Convert(inner)
         | ExprKind::Flip(inner)
         | ExprKind::Negate(inner)
-        | ExprKind::Print(inner)
+        | ExprKind::Print(inner, _)
+        | ExprKind::Expect {
+            condition: inner, ..
+        }
         | ExprKind::Not(inner)
         | ExprKind::Part { base: inner, .. } => renumber(inner, new),
         ExprKind::Bits { left, right, .. }

@@ -389,6 +389,8 @@ pub struct Function {
     /// The parameters, then each name the body declares, in the order of
     /// the source.
     pub locals: Vec<Local>,
+    /// A `test` block, which no code can call.
+    pub test: bool,
 }
 
 impl Function {

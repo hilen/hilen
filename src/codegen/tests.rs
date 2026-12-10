@@ -18,9 +18,14 @@ fn checked(source: &str, header: Option<&str>, ready_std: bool) -> Program {
     let mut program = ast::Program::default();
     standard(&mut program).unwrap();
     if let Some(header) = header {
-        parse(lex(header, Origin::Header(0)).unwrap(), &mut program).unwrap();
+        parse(
+            header,
+            lex(header, Origin::Header(0)).unwrap(),
+            &mut program,
+        )
+        .unwrap();
     }
-    parse(lex(source, Origin::Program).unwrap(), &mut program).unwrap();
+    parse(source, lex(source, Origin::Program).unwrap(), &mut program).unwrap();
     let libraries = [Used {
         name: "geo".to_string(),
         uses: Vec::new(),

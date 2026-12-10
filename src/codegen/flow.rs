@@ -22,7 +22,7 @@ pub(super) struct Loop {
 impl Generator<'_> {
     /// A `Bool` as a flag of the machine, 1 when it holds, for a branch to
     /// ask.
-    fn truth(&mut self, expr: &Expr, frame: &mut Frame) -> Result<Value, Error> {
+    pub(super) fn truth(&mut self, expr: &Expr, frame: &mut Frame) -> Result<Value, Error> {
         match &expr.kind {
             ExprKind::Compare { first, links } => self.compare(first, links, frame),
             ExprKind::Not(inner) => {

@@ -1,5 +1,6 @@
 mod ast;
 mod build;
+mod builtins;
 mod cache;
 mod check;
 mod codegen;
@@ -18,6 +19,7 @@ mod project;
 #[cfg(unix)]
 mod slot;
 mod target;
+mod testing;
 mod typed;
 
 use std::{
@@ -29,10 +31,11 @@ use std::{
 };
 
 use crate::{
-    build::{Failed, Made, Place, build, header_of},
+    build::{Failed, Made, Place, Start, build, header_of},
     error::Error,
     format::{Refused, format},
     lsp::serve,
+    testing::test,
 };
 #[cfg(unix)]
 use crate::{
@@ -44,6 +47,11 @@ use crate::{
 const SERVER: &str = "lsp";
 /// The word after `math` that builds a program and starts it.
 const RUN: &str = "run";
+/// The word after `math` that builds the tests of a program and runs each.
+const TEST: &str = "test";
+/// The word in front of the arguments that `math run` passes on to the
+/// program.
+const ARGUMENTS: &str = "--";
 /// The word after `math` that formats the program on stdin.
 const FORMAT: &str = "fmt";
 /// The word after `math` that prints the header of a library.
@@ -60,27 +68,46 @@ fn main() -> ExitCode {
             .map(|()| ExitCode::SUCCESS)
             .map_err(|error| error.describe("math lsp")),
         [word] if word == FORMAT => fmt(),
-        [word, file] if word == RUN => run(Path::new(file), None).map_err(told(file)),
-        [word, file, function] if word == RUN => {
-            run(Path::new(file), Some(function)).map_err(told(file))
-        }
+        [word, file, rest @ ..] if word == RUN => match run_words(rest) {
+            Some((start, passed)) => run(Path::new(file), start, passed).map_err(told(file)),
+            None => return usage(),
+        },
+        [word, file] if word == TEST => test(Path::new(file)).map_err(told(file)),
         [word, file] if word == HEADER => header_of(Path::new(file))
             .map_err(told(file))
             .and_then(|text| print(&text, "math header")),
-        [file] => build(Path::new(file), None)
+        [file] => build(Path::new(file), Start::Main)
             .map(|_| ExitCode::SUCCESS)
             .map_err(told(file)),
-        _ => {
-            eprintln!(
-                "usage: math <file.math or project folder>\n       math run <file.math or project folder> [function that takes no value]\n       math header <library file or project folder>\n       math fmt < file.math\n       math lsp"
-            );
-            return ExitCode::from(2);
-        }
+        _ => return usage(),
     };
     outcome.unwrap_or_else(|message| {
         eprintln!("{message}");
         ExitCode::FAILURE
     })
+}
+
+/// Tells how to call `math`.
+fn usage() -> ExitCode {
+    eprintln!(
+        "usage: math <file.math or project folder>\n       math run <file.math or project folder> [function that takes no value] [-- arguments]\n       math test <file.math or project folder>\n       math header <library file or project folder>\n       math fmt < file.math\n       math lsp"
+    );
+    ExitCode::from(2)
+}
+
+/// Where `math run` starts the program and the arguments it passes on,
+/// from the words behind the file: a function or none, then `--` and the
+/// arguments or nothing. None for any other words.
+fn run_words(words: &[String]) -> Option<(Start<'_>, &[String])> {
+    let (start, rest) = match words {
+        [function, rest @ ..] if function != ARGUMENTS => (Start::Function(function), rest),
+        rest => (Start::Main, rest),
+    };
+    match rest {
+        [] => Some((start, &[])),
+        [word, passed @ ..] if word == ARGUMENTS => Some((start, passed)),
+        _ => None,
+    }
 }
 
 /// Tells a failed build as a line for a person. `file` is the path the
@@ -150,11 +177,12 @@ fn fmt() -> Result<ExitCode, String> {
 
 /// Builds the program into its `target` folder, starts it and gives its
 /// exit code. A program whose sources did not change is not built again.
-/// `start` is the function it starts in, `main` with none. A function that
-/// gives a value prints it. When the program has ended, 1 line says how
-/// long the build took and how long the program ran. It goes to stderr, so
-/// what the program printed stays as it is.
-fn run(source: &Path, start: Option<&str>) -> Result<ExitCode, Failed> {
+/// `start` says where it starts, and `passed` are its arguments. A function
+/// that gives a value prints it.
+/// When the program has ended, 1 line says how long the build took and how
+/// long the program ran. It goes to stderr, so what the program printed
+/// stays as it is.
+fn run(source: &Path, start: Start, passed: &[String]) -> Result<ExitCode, Failed> {
     let started = Instant::now();
     let (place, fresh) = match build(source, start)? {
         Made::Program { place, fresh } => (place, fresh),
@@ -164,23 +192,46 @@ fn run(source: &Path, start: Option<&str>) -> Result<ExitCode, Failed> {
         }
     };
     let built = started.elapsed();
-    let (status, ran) = match place {
+    let (status, ran) = with_program(place, |path| started_program(path, passed))?;
+    tell_times(fresh, built, ran);
+    // A program that a signal ended has no code.
+    let code = status.code().and_then(|code| u8::try_from(code).ok());
+    Ok(code.map_or(ExitCode::FAILURE, ExitCode::from))
+}
+
+/// Says on stderr how long the build took and how long the program ran.
+/// `fresh` says nothing changed since the last build.
+fn tell_times(fresh: bool, built: Duration, ran: Duration) {
+    if fresh {
+        eprintln!("no change since the last build, ran in {}", span(ran));
+    } else {
+        eprintln!("built in {}, ran in {}", span(built), span(ran));
+    }
+}
+
+/// Does `job` with the path of a built program. A program in `target` is
+/// held while the job runs, so no build writes over it.
+fn with_program<T>(
+    place: Place,
+    job: impl FnOnce(&Path) -> Result<T, Failed>,
+) -> Result<T, Failed> {
+    match place {
         Place::Target(program) => {
             let held = program
                 .hold()
                 .map_err(|error| Error::new(format!("cannot hold the program: {error}")))?;
-            let ran = started_program(&program.path)?;
+            let done = job(&program.path)?;
             if let Err(error) = held.unlock() {
                 eprintln!("math: the program was not given back to the next build: {error}");
             }
-            ran
+            Ok(done)
         }
         Place::Loose { path, folder } => {
             #[cfg(unix)]
             let held = kept_program(&path);
             #[cfg(unix)]
             let path = held.as_ref().map_or(path, |held| held.program.clone());
-            let ran = started_program(&path)?;
+            let done = job(&path)?;
             #[cfg(unix)]
             if let Some(held) = held
                 && let Err(error) = held.free()
@@ -188,24 +239,17 @@ fn run(source: &Path, start: Option<&str>) -> Result<ExitCode, Failed> {
                 eprintln!("math: the kept program file was not given back: {error}");
             }
             drop(folder);
-            ran
+            Ok(done)
         }
-    };
-    if fresh {
-        eprintln!("no change since the last build, ran in {}", span(ran));
-    } else {
-        eprintln!("built in {}, ran in {}", span(built), span(ran));
     }
-    // A program that a signal ended has no code.
-    let code = status.code().and_then(|code| u8::try_from(code).ok());
-    Ok(code.map_or(ExitCode::FAILURE, ExitCode::from))
 }
 
-/// Starts the program at `path` and waits for its end. Gives how it ended
-/// and how long it ran.
-fn started_program(path: &Path) -> Result<(ExitStatus, Duration), Failed> {
+/// Starts the program at `path` with the arguments `passed` and waits for
+/// its end. Gives how it ended and how long it ran.
+fn started_program(path: &Path, passed: &[String]) -> Result<(ExitStatus, Duration), Failed> {
     let started = Instant::now();
     let status = Command::new(path)
+        .args(passed)
         .status()
         .map_err(|error| Error::new(format!("cannot start the program: {error}")))?;
     Ok((status, started.elapsed()))

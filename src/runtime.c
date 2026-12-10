@@ -69,21 +69,23 @@ static void math_rt_add_bytes(math_rt_bytes *to, const char *bytes, size_t lengt
     to->length += length;
 }
 
-/* Where every write goes: to stdout, or into the text that a text in
-   quotes with values in braces is made into. A struct with a method
-   `text` is written by code of the program, which can make a text of its
-   own and print, so each level is a text that is made or stdout again,
-   and a write goes to the top level. */
+/* Where every write goes: to stdout, to stderr, or into the text that a
+   text in quotes with values in braces is made into. A struct with a
+   method `text` is written by code of the program, which can make a text
+   of its own and print, so each level is a text that is made or a stream
+   again, and a write goes to the top level. */
+enum { MATH_RT_STDOUT, MATH_RT_TEXT, MATH_RT_STDERR };
+
 typedef struct {
     math_rt_bytes bytes;
-    int sinking;
+    int to;
 } math_rt_level;
 
 static math_rt_level *math_rt_levels = NULL;
 static size_t math_rt_depth = 0;
 static size_t math_rt_room = 0;
 
-static void math_rt_level_push(int sinking) {
+static void math_rt_level_push(int to) {
     if (math_rt_depth == math_rt_room) {
         size_t room = math_rt_room < 4 ? 4 : math_rt_room * 2;
         math_rt_level *grown = realloc(math_rt_levels, room * sizeof *grown);
@@ -95,15 +97,16 @@ static void math_rt_level_push(int sinking) {
         math_rt_room = room;
     }
     math_rt_level *level = &math_rt_levels[math_rt_depth++];
-    level->sinking = sinking;
+    level->to = to;
     level->bytes.length = 0;
 }
 
 static void math_rt_emit(const char *bytes, size_t length) {
-    if (math_rt_depth > 0 && math_rt_levels[math_rt_depth - 1].sinking) {
+    int to = math_rt_depth > 0 ? math_rt_levels[math_rt_depth - 1].to : MATH_RT_STDOUT;
+    if (to == MATH_RT_TEXT) {
         math_rt_add_bytes(&math_rt_levels[math_rt_depth - 1].bytes, bytes, length);
     } else {
-        fwrite(bytes, 1, length, stdout);
+        fwrite(bytes, 1, length, to == MATH_RT_STDERR ? stderr : stdout);
     }
 }
 
@@ -457,7 +460,7 @@ static math_rt_text *math_rt_text_in(const double *real) {
 }
 
 void math_rt_begin(void) {
-    math_rt_level_push(1);
+    math_rt_level_push(MATH_RT_TEXT);
 }
 
 math_rt_text *math_rt_end(void) {
@@ -467,11 +470,76 @@ math_rt_text *math_rt_end(void) {
 
 /* The writes go to stdout until math_rt_resume. */
 void math_rt_pause(void) {
-    math_rt_level_push(0);
+    math_rt_level_push(MATH_RT_STDOUT);
 }
 
 void math_rt_resume(void) {
     math_rt_depth--;
+}
+
+/* The writes go to stderr until math_rt_error_end. What the program
+   printed to stdout comes out first, so the 2 keep their order. */
+void math_rt_error_begin(void) {
+    fflush(stdout);
+    math_rt_level_push(MATH_RT_STDERR);
+}
+
+void math_rt_error_end(void) {
+    math_rt_depth--;
+}
+
+/* Ends the program after the message of a failed `expect`, which went to
+   stderr. */
+void math_rt_expect_failed(void) {
+    exit(1);
+}
+
+/* The number of the test that a test program runs, from its first
+   argument. With no argument it gives -1, and the program lists the
+   names of its `count` tests. */
+int64_t math_rt_test_pick(int64_t count, int64_t argc, char **argv) {
+    if (argc < 2) {
+        return -1;
+    }
+    char *end = NULL;
+    errno = 0;
+    long long number = strtoll(argv[1], &end, 10);
+    if (errno != 0 || end == argv[1] || *end != 0 || number < 0 || number >= count) {
+        math_rt_stop("a test program takes the number of 1 of its tests");
+    }
+    return (int64_t)number;
+}
+
+/* The value of the environment variable `name`, NULL when it is not set.
+   No variable has a 0 byte in its name. */
+math_rt_text *math_rt_env(const math_rt_text *name) {
+    if (memchr(name->bytes, 0, (size_t)name->length) != NULL) {
+        return NULL;
+    }
+    return math_rt_text_of_c(getenv(name->bytes));
+}
+
+/* The next line of stdin without its `\n` or `\r\n`, NULL at the end of
+   the input. */
+math_rt_text *math_rt_read_line(void) {
+    fflush(stdout);
+    char *bytes = NULL;
+    size_t room = 0;
+    ssize_t got = getline(&bytes, &room, stdin);
+    if (got < 0) {
+        free(bytes);
+        return NULL;
+    }
+    size_t length = (size_t)got;
+    if (length > 0 && bytes[length - 1] == '\n') {
+        length--;
+        if (length > 0 && bytes[length - 1] == '\r') {
+            length--;
+        }
+    }
+    math_rt_text *text = math_rt_text_new(bytes, (int64_t)length);
+    free(bytes);
+    return text;
 }
 
 /* A text as it is, with no quotes. */
@@ -1717,6 +1785,44 @@ void math_rt_read_file(const math_rt_text *path, double *out) {
         math_rt_failed_with(out, "read", path, NULL, error);
     }
     free(content.bytes);
+}
+
+/* Every byte of stdin that is left. A fault of the read ends it like the
+   end of the input does. */
+math_rt_text *math_rt_read_input(void) {
+    fflush(stdout);
+    math_rt_bytes content = {NULL, 0, 0};
+    math_rt_read_all(stdin, &content);
+    math_rt_text *text = math_rt_text_new(content.bytes, (int64_t)content.length);
+    free(content.bytes);
+    return text;
+}
+
+/* The arguments the C `main` got. The first word is the path of the
+   program, and `skipped` more words in front are no arguments of it, like
+   the number of the test in a program of tests. */
+static int64_t math_rt_argc = 0;
+static char **math_rt_argv = NULL;
+static int64_t math_rt_skipped = 0;
+
+void math_rt_keep_args(int64_t argc, char **argv, int64_t skip) {
+    math_rt_argc = argc;
+    math_rt_argv = argv;
+    math_rt_skipped = skip;
+}
+
+/* The arguments of the program, each a text. */
+math_rt_list *math_rt_args(void) {
+    math_rt_list *args = math_rt_texts();
+    for (int64_t at = 1 + math_rt_skipped; at < math_rt_argc; at++) {
+        math_rt_add_text(args, math_rt_argv[at], (int64_t)strlen(math_rt_argv[at]));
+    }
+    return args;
+}
+
+/* Ends the program with an exit code. What it printed comes out first. */
+void math_rt_exit(int64_t code) {
+    exit((int)code);
 }
 
 /* Writes the bytes into the file at a path, which `mode` opens. */

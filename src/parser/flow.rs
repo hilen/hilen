@@ -10,7 +10,7 @@ use crate::{
     lexer::TokenKind,
 };
 
-impl Parser {
+impl Parser<'_> {
     /// An `if` behind its first word, which stands at `pos`.
     pub(super) fn branch(&mut self, pos: Pos) -> Result<Expr, Error> {
         let condition = Box::new(self.condition()?);

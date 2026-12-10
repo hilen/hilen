@@ -1,6 +1,7 @@
 //! The language server as an editor talks to it: each test starts
 //! `math lsp` and sends it what an editor sends.
 
+mod lenses;
 mod projects;
 
 use std::{
@@ -12,22 +13,22 @@ use std::{
 
 use lsp_server::{Message, Notification, Request, RequestId, Response};
 use lsp_types::{
-    ClientCapabilities, CodeLens, CodeLensParams, CompletionItemKind, CompletionParams,
-    CompletionResponse, DidChangeTextDocumentParams, DidCloseTextDocumentParams,
-    DidOpenTextDocumentParams, GeneralClientCapabilities, GotoDefinitionParams,
-    GotoDefinitionResponse, HoverContents, HoverParams, InitializeParams, InitializedParams,
-    InlayHint, InlayHintLabel, InlayHintParams, Location, MarkupContent, MarkupKind, OneOf,
-    Position, PositionEncodingKind, PublishDiagnosticsParams, Range, ReferenceContext,
-    ReferenceParams, RenameParams, SemanticTokensParams, SemanticTokensResult,
-    TextDocumentContentChangeEvent, TextDocumentIdentifier, TextDocumentItem,
-    TextDocumentPositionParams, Uri, VersionedTextDocumentIdentifier,
+    ClientCapabilities, CompletionItemKind, CompletionParams, CompletionResponse,
+    DidChangeTextDocumentParams, DidCloseTextDocumentParams, DidOpenTextDocumentParams,
+    GeneralClientCapabilities, GotoDefinitionParams, GotoDefinitionResponse, HoverContents,
+    HoverParams, InitializeParams, InitializedParams, InlayHint, InlayHintLabel, InlayHintParams,
+    Location, MarkupContent, MarkupKind, OneOf, Position, PositionEncodingKind,
+    PublishDiagnosticsParams, Range, ReferenceContext, ReferenceParams, RenameParams,
+    SemanticTokensParams, SemanticTokensResult, TextDocumentContentChangeEvent,
+    TextDocumentIdentifier, TextDocumentItem, TextDocumentPositionParams, Uri,
+    VersionedTextDocumentIdentifier,
     notification::{
         DidChangeTextDocument, DidCloseTextDocument, DidOpenTextDocument, Exit, Initialized,
         Notification as NotificationKind, PublishDiagnostics,
     },
     request::{
-        CodeLensRequest, Completion, GotoDefinition, HoverRequest, Initialize, InlayHintRequest,
-        References, Rename, Request as RequestKind, SemanticTokensFullRequest, Shutdown,
+        Completion, GotoDefinition, HoverRequest, Initialize, InlayHintRequest, References, Rename,
+        Request as RequestKind, SemanticTokensFullRequest, Shutdown,
     },
 };
 use serde_json::from_value;
@@ -265,6 +266,8 @@ fn an_editor_gets_problems_names_and_colors() {
         labels,
         [
             "print",
+            "eprint",
+            "expect",
             "read_file",
             "write_file",
             "append_file",
@@ -282,6 +285,11 @@ fn an_editor_gets_problems_names_and_colors() {
             "sleep",
             "now",
             "time",
+            "env",
+            "read_line",
+            "read_input",
+            "args",
+            "exit",
             "if",
             "else",
             "while",
@@ -393,63 +401,6 @@ fn an_editor_gets_problems_names_and_colors() {
         text_document: file,
     });
     assert!(editor.problems().diagnostics.is_empty());
-    editor.end();
-}
-
-fn lenses(editor: &mut Editor, file: &TextDocumentIdentifier) -> Vec<CodeLens> {
-    editor
-        .ask::<CodeLensRequest>(CodeLensParams {
-            text_document: file.clone(),
-            work_done_progress_params: Default::default(),
-            partial_result_params: Default::default(),
-        })
-        .unwrap()
-}
-
-/// `main` runs with the file alone, any other function that takes no
-/// value with its name behind the file, the words of `math run`.
-#[test]
-fn each_function_that_takes_no_value_has_a_lens_that_runs_it() {
-    let mut editor = Editor::start();
-    let uri = Uri::from_str("file:///project/main.math").unwrap();
-    let file = TextDocumentIdentifier::new(uri.clone());
-    editor.tell::<DidOpenTextDocument>(DidOpenTextDocumentParams {
-        text_document: TextDocumentItem::new(
-            uri.clone(),
-            "math".to_string(),
-            1,
-            SOURCE.to_string(),
-        ),
-    });
-    editor.problems();
-
-    let [lens] = lenses(&mut editor, &file).try_into().unwrap();
-    // The name of `main`, the first word of its line.
-    assert_eq!(
-        lens.range,
-        Range::new(Position::new(5, 0), Position::new(5, 4))
-    );
-    let command = lens.command.unwrap();
-    assert_eq!(command.command, "math.run");
-    assert_eq!(command.title, "Run");
-    let [argument] = command.arguments.unwrap().try_into().unwrap();
-    assert_eq!(from_value::<Uri>(argument).unwrap(), uri);
-
-    // `area` takes values, so it has none. A function renamed from
-    // `main` runs by its name.
-    editor.tell::<DidChangeTextDocument>(DidChangeTextDocumentParams {
-        text_document: VersionedTextDocumentIdentifier::new(uri.clone(), 2),
-        content_changes: vec![TextDocumentContentChangeEvent {
-            range: Some(lens.range),
-            range_length: None,
-            text: "start".to_string(),
-        }],
-    });
-    editor.problems();
-    let [lens] = lenses(&mut editor, &file).try_into().unwrap();
-    let [file_argument, name] = lens.command.unwrap().arguments.unwrap().try_into().unwrap();
-    assert_eq!(from_value::<Uri>(file_argument).unwrap(), uri);
-    assert_eq!(from_value::<String>(name).unwrap(), "start");
     editor.end();
 }
 

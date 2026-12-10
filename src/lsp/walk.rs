@@ -12,7 +12,7 @@ use super::{
     shelf::Book,
 };
 use crate::{
-    ast::{BinaryOp, FREES, PARAM},
+    ast::{BinaryOp, FREES, PARAM, TEST},
     lexer::{Token, TokenKind},
     names::starts_capital,
 };
@@ -153,6 +153,7 @@ impl<'a> Items<'a> {
                 {
                     self.methods();
                 }
+                _ if self.heads_test(self.at) => self.test(),
                 _ if self.heads_function(self.at, self.owner.is_some()) => self.function(),
                 _ => self.at += 1,
             }
@@ -346,6 +347,19 @@ impl<'a> Items<'a> {
         self.names_function(at, method) && (follows || self.takes_one(at + 1))
     }
 
+    /// A test starts at `at`: the word `test`, a small name and a `{`,
+    /// outside every block.
+    fn heads_test(&self, at: usize) -> bool {
+        let word = matches!(self.kind(at), Some(TokenKind::Ident(word)) if word == TEST);
+        let named =
+            matches!(self.kind(at + 1), Some(TokenKind::Ident(name)) if !starts_capital(name));
+        self.owner.is_none()
+            && !self.import
+            && word
+            && named
+            && self.kind(at + 2) == Some(&TokenKind::LeftBrace)
+    }
+
     /// A function starts at `at`, inside a piece that is open and whose
     /// head stands at `column`. A head with a typed parameter, like
     /// `area(width: R`, starts one anywhere: no call reads like that. A
@@ -374,7 +388,7 @@ impl<'a> Items<'a> {
         }
         let bare = self.starts_body(at + 1) || self.takes_one(at + 1);
         let block = self.heads_block(at) || self.heads_library_block(at);
-        (named && bare) || (!closed && (block || self.heads_constant(at)))
+        (named && bare) || self.heads_test(at) || (!closed && (block || self.heads_constant(at)))
     }
 
     /// The type at this token, with what stands in its `< >`, if a name
@@ -628,6 +642,7 @@ impl<'a> Items<'a> {
             result: None,
             written: false,
             locals: Vec::new(),
+            test: false,
         };
         // A `>=` ended the last type of the head: it holds the `=` of a
         // body.
@@ -700,6 +715,36 @@ impl<'a> Items<'a> {
         let end = self.body_end(first, column);
         self.bodies.push((number, first..end));
         // The `}` of a body that has its end is stepped over with it.
+        let closed = self.kind(end) == Some(&TokenKind::RightBrace);
+        self.at = if closed { end + 1 } else { end };
+    }
+
+    /// A test, from the word `test` on. `heads_test` saw that one starts
+    /// here. Its body is read like the one of a function that takes no
+    /// value, and no code can call it.
+    fn test(&mut self) {
+        let word = self.range(self.at);
+        let column = self.tokens[self.at].pos.column;
+        let Some(TokenKind::Ident(name)) = self.kind(self.at + 1) else {
+            return;
+        };
+        let range = self.range(self.at + 1);
+        self.index.marks.push((word.clone(), Role::Keyword));
+        self.index.marks.push((range.clone(), Role::Function));
+        let number = self.index.functions.len();
+        self.index.functions.push(Function {
+            name: name.clone(),
+            header: word.start..range.end,
+            range,
+            owner: None,
+            result: None,
+            written: false,
+            locals: Vec::new(),
+            test: true,
+        });
+        let first = self.at + 3;
+        let end = self.body_end(first, column);
+        self.bodies.push((number, first..end));
         let closed = self.kind(end) == Some(&TokenKind::RightBrace);
         self.at = if closed { end + 1 } else { end };
     }

@@ -9,9 +9,10 @@ use super::{
 };
 use crate::{
     ast::{self, OPTION, RESULT, TEXT},
+    builtins::{FileOp, Gives},
     error::{Error, Pos, Unit},
     number::Whole,
-    typed::{Builtin, Expr, ExprKind, FileOp, Gives, Piece, TextOp, Type},
+    typed::{Builtin, Expr, ExprKind, Piece, TextOp, Type},
 };
 
 /// The file function a name means, None for any other name.

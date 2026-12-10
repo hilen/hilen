@@ -635,7 +635,8 @@ impl Generator<'_> {
             | Builtin::Array(_)
             | Builtin::Random
             | Builtin::Seed
-            | Builtin::Time(_) => {
+            | Builtin::Time(_)
+            | Builtin::System(_) => {
                 return Err(refused());
             }
         };

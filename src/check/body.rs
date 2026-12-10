@@ -96,6 +96,10 @@ pub(super) fn symbol(tables: &Tables, signature: &Signature, source: &ast::Funct
     if matches!(source.body, Body::Foreign(_)) {
         return name.clone();
     }
+    // No name of a program has a `.`, so no function can take this symbol.
+    if signature.test {
+        return format!("math_test.{name}");
+    }
     // A library has its name in front of each of its symbols, so 2
     // libraries can have a function of the same name.
     let library = match tables.world.prefix(source.pos.origin.unit()) {
@@ -109,7 +113,7 @@ pub(super) fn symbol(tables: &Tables, signature: &Signature, source: &ast::Funct
         None => String::new(),
     };
     let Some(owner) = signature.owner else {
-        // The prefix keeps a function named like a C library one, `exit` or `pow`,
+        // The prefix keeps a function named like a C library one, `free` or `pow`,
         // from taking the place of that one at link time.
         return format!("math_fn_{library}{name}{of}");
     };

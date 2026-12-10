@@ -15,7 +15,7 @@ use crate::{
 /// name an arm gives to a value it leaves out.
 pub(super) const ANY_CASE: &str = "_";
 
-impl Parser {
+impl Parser<'_> {
     /// An enum, like `Ip { V4 V6 }`. Its block holds only its cases, its
     /// methods stand in a block of their own, like the ones of a struct.
     pub(super) fn enumeration(&mut self) -> Result<Struct, Error> {

@@ -11,6 +11,7 @@ mod number;
 mod place;
 mod print;
 mod random;
+mod system;
 mod text;
 mod time;
 
@@ -37,6 +38,7 @@ use self::{
     number::NumberCalls,
     print::Writers,
     random::RandomCalls,
+    system::SystemCalls,
     text::TextCalls,
     time::TimeCalls,
 };
@@ -97,6 +99,7 @@ fn compile_watched(
     let arrays = ArrayCalls::declare(&mut module, &mut runtime)?;
     let random = RandomCalls::declare(&mut module, &mut runtime)?;
     let time = TimeCalls::declare(&mut module, &mut runtime)?;
+    let system = SystemCalls::declare(&mut module, &mut runtime)?;
     let needed = callees_first(program);
     let mut reached = vec![false; program.functions.len()];
     for index in &needed {
@@ -167,6 +170,7 @@ fn compile_watched(
         arrays,
         random,
         time,
+        system,
         helpers: Helpers::new(),
         keys: KeyHelpers::new(),
         drops: Drops::new(),
@@ -182,6 +186,8 @@ fn compile_watched(
     generator.define_lesses(&mut builder_context)?;
     if let Some(main) = program.main {
         generator.define_entry(main, &mut builder_context)?;
+    } else if let Some(tests) = &program.tests {
+        generator.define_tests_entry(tests, &mut builder_context)?;
     }
     let stored = generator.stored;
     let object = generator.module.finish().emit().map_err(Error::backend)?;
@@ -369,6 +375,8 @@ struct Generator<'a> {
     random: RandomCalls,
     /// The functions of the runtime for time.
     time: TimeCalls,
+    /// The functions of the runtime for the system, stderr and tests.
+    system: SystemCalls,
     /// The functions that count the lists and texts inside 1 element of a
     /// list.
     helpers: Helpers,
@@ -512,14 +520,22 @@ impl Generator<'_> {
                 args,
                 outs,
             } => self.foreign_call(*function, args, outs, frame)?,
-            ExprKind::Print(inner) => {
+            ExprKind::Print(inner, out) => {
                 let (values, owned) = self.operand(inner, frame)?;
+                self.begin_out(*out, frame);
                 self.print(inner.ty, &values, frame)?;
+                self.end_out(*out, frame);
                 self.done_with(inner.ty, &values, owned, frame);
                 Vec::new()
             }
-            ExprKind::PrintText(text) => {
+            ExprKind::PrintText(text, out) => {
+                self.begin_out(*out, frame);
                 self.print_text(text, frame)?;
+                self.end_out(*out, frame);
+                Vec::new()
+            }
+            ExprKind::Expect { condition, message } => {
+                self.expect(condition, message, frame)?;
                 Vec::new()
             }
             ExprKind::Text(text) => self.text_value(text, frame)?,
@@ -562,6 +578,11 @@ impl Generator<'_> {
                 args,
                 ..
             } => self.time_call(*op, args, frame)?,
+            ExprKind::Builtin {
+                op: Builtin::System(op),
+                args,
+                ..
+            } => self.system_call(*op, args, expr.ty, frame)?,
             ExprKind::Builtin { op, args, changed } => {
                 self.builtin(*op, args, changed.as_ref(), expr.ty, frame)?
             }

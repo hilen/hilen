@@ -159,16 +159,19 @@ impl Generator<'_> {
         Ok(small.iter().map(Option::is_some).collect())
     }
 
-    /// The `main` that the C runtime starts. It runs the `main` of the program
-    /// and ends with the exit code 0.
+    /// The `main` that the C runtime starts. It keeps the arguments for
+    /// `args`, runs the `main` of the program and ends with the exit code 0.
     pub(super) fn define_entry(
         &mut self,
         main: usize,
         builder_context: &mut FunctionBuilderContext,
     ) -> Result<(), Error> {
         let main = self.functions[main].ok_or_else(refused)?;
+        let pointer = self.module.target_config().pointer_type();
         let mut context = self.module.make_context();
         let mut signature = self.module.make_signature();
+        signature.params.push(AbiParam::new(types::I32));
+        signature.params.push(AbiParam::new(pointer));
         signature.returns.push(AbiParam::new(types::I32));
         let id = self
             .module
@@ -177,8 +180,18 @@ impl Generator<'_> {
         context.func.signature = signature;
         let mut builder = FunctionBuilder::new(&mut context.func, builder_context);
         let entry = builder.create_block();
+        builder.append_block_params_for_function_params(entry);
         builder.switch_to_block(entry);
         builder.seal_block(entry);
+        let &[argc, argv] = builder.block_params(entry) else {
+            return Err(refused());
+        };
+        let argc = builder.ins().sextend(types::I64, argc);
+        let skip = builder.ins().iconst(types::I64, 0);
+        let keep = self
+            .module
+            .declare_func_in_func(self.system.keep_args, builder.func);
+        builder.ins().call(keep, &[argc, argv, skip]);
         let callee = self.module.declare_func_in_func(main, builder.func);
         builder.ins().call(callee, &[]);
         let status = builder.ins().iconst(types::I32, 0);

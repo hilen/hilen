@@ -60,15 +60,15 @@ pub const FILES: [File; 7] = [
 /// Reads the standard library into `program`.
 pub fn standard(program: &mut Program) -> Result<(), Error> {
     for (index, file) in FILES.iter().enumerate() {
-        parse(lex(file.text, Origin::Library(index))?, program)?;
+        parse(file.text, lex(file.text, Origin::Library(index))?, program)?;
     }
     Ok(())
 }
 
 /// The standard library with the code of a program after it, as 1 program.
-pub fn with(tokens: Vec<Token>) -> Result<Program, Error> {
+pub fn with(text: &str, tokens: Vec<Token>) -> Result<Program, Error> {
     let mut program = Program::default();
     standard(&mut program)?;
-    parse(tokens, &mut program)?;
+    parse(text, tokens, &mut program)?;
     Ok(program)
 }

@@ -19,6 +19,7 @@ mod random;
 mod rounds;
 mod start;
 mod structs;
+mod system;
 mod template;
 mod texts;
 mod time;
@@ -34,18 +35,21 @@ use self::{
     texts::file_op,
 };
 pub use self::{
-    names::{Used, World},
+    names::{Tests, Used, World},
     random::{RANDOM, SEED},
 };
 use crate::{
-    ast::{self, ANY, BOOL, BinaryOp, Body, TEXT, TypeName},
+    ast::{self, ANY, BOOL, BinaryOp, Body, EXPECT, TEXT, TypeName},
+    builtins::{SystemOp, TimeOp},
     error::{Error, Pos, Unit},
     names::{capital_case, is_capital_case, is_small_case, small_case},
     number,
-    typed::{Function, Handle, Program, Struct, TimeOp, Type},
+    typed::{Function, Handle, Program, Struct, Type},
 };
 
 pub const PRINT: &str = "print";
+/// `print` to stderr.
+pub const EPRINT: &str = "eprint";
 
 /// What a sign does with the value left of it.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
@@ -75,6 +79,8 @@ struct Signature<'a> {
     /// What makes the function a copy of a template. None for a function
     /// that is no template.
     copy: Option<CopyOf>,
+    /// The function is a `test` block, which no code can call.
+    test: bool,
 }
 
 /// A name outside every function with its value.
@@ -103,13 +109,15 @@ struct Tables<'a> {
     /// The copy of each template struct for a type of its `T`.
     struct_copies: HashMap<(usize, Type), usize>,
     /// The functions that are no methods, then the methods, then the
-    /// copies of the templates.
+    /// tests, then the copies of the templates.
     signatures: Vec<Signature<'a>>,
     /// The source of each function of `signatures`.
     sources: Vec<&'a ast::Function>,
     /// The functions that are no methods, by their names: one of
     /// `signatures`, or a template.
     functions: Names<'a, Callee>,
+    /// The `test` blocks, by their places in `signatures`.
+    tests: Vec<usize>,
     methods: HashMap<(usize, &'a str), usize>,
     /// The method a sign calls, by the type left of the sign.
     operators: HashMap<(Type, Operator), usize>,
@@ -155,6 +163,11 @@ pub fn check<'a>(program: &'a ast::Program, world: &'a World<'a>) -> Result<Prog
             tables.add_method(&owner, &block.target, method)?;
         }
     }
+    if world.tests != Tests::Left {
+        for test in &program.tests {
+            tables.add_test(test)?;
+        }
+    }
     tables.read_constants(program)?;
     tables.infer()?;
     // The value of a constant can call a function, and only now is it
@@ -181,16 +194,19 @@ pub fn check<'a>(program: &'a ast::Program, world: &'a World<'a>) -> Result<Prog
     tables.all_known(&waits)?;
     tables.getters_fit()?;
     tables.note_texts();
-    let main = if world.program {
+    let main = if world.program && world.tests != Tests::Run {
         Some(start::start(&tables, &mut functions)?)
     } else {
         None
     };
+    let tests = start::tests(&tables)?;
+    let tests = (world.tests == Tests::Run).then_some(tests);
     add_values(values, &mut functions);
     Ok(Program {
         structs: tables.structs,
         functions,
         main,
+        tests,
         arrays: tables.arrays.into_inner(),
         dicts: tables.dicts.into_inner(),
         numbers,
@@ -268,6 +284,7 @@ impl<'a> Tables<'a> {
             signatures: Vec::new(),
             sources: Vec::new(),
             functions: Names::default(),
+            tests: Vec::new(),
             methods: HashMap::new(),
             operators: HashMap::new(),
             templates: Vec::new(),
@@ -334,8 +351,11 @@ impl<'a> Tables<'a> {
         owner: Option<Pattern>,
     ) -> Result<Template<'a>, Error> {
         let name = function.name.as_str();
-        let built_in = file_op(name).is_some() || of_chance(name) || TimeOp::named(name).is_some();
-        if name == PRINT || (owner.is_none() && built_in) {
+        let built_in = file_op(name).is_some()
+            || of_chance(name)
+            || TimeOp::named(name).is_some()
+            || SystemOp::named(name).is_some();
+        if [PRINT, EPRINT, EXPECT].contains(&name) || (owner.is_none() && built_in) {
             return Err(Error::at(
                 function.pos,
                 format!("`{}` is built in and cannot be defined", function.name),
@@ -427,6 +447,7 @@ impl<'a> Tables<'a> {
             result: written.unwrap_or(unread),
             written,
             copy,
+            test: false,
         })
     }
 
@@ -464,6 +485,50 @@ impl<'a> Tables<'a> {
         self.functions.insert(unit, name, callee);
         self.signatures.push(signature);
         self.sources.push(function);
+        Ok(())
+    }
+
+    /// Takes a `test` block into the tables. No code can call a test, so
+    /// its name is in no list of names.
+    fn add_test(&mut self, test: &'a ast::Function) -> Result<(), Error> {
+        if !is_small_case(&test.name) {
+            return Err(not_small("test", &test.name, test.pos));
+        }
+        if self
+            .tests
+            .iter()
+            .any(|index| self.sources[*index].name == test.name)
+        {
+            return Err(Error::at(
+                test.pos,
+                format!("test `{}` is defined twice", test.name),
+            ));
+        }
+        // `math run` starts a function or a test by the name alone.
+        if self
+            .functions
+            .of(test.pos.origin.unit(), &test.name)
+            .is_some()
+        {
+            return Err(Error::at(
+                test.pos,
+                format!(
+                    "test `{}` has the name of a function, `math run` would start the function",
+                    test.name
+                ),
+            ));
+        }
+        let found = Template {
+            source: test,
+            owner: None,
+            params: Vec::new(),
+            written: None,
+        };
+        let mut signature = self.signature(&found, None)?;
+        signature.test = true;
+        self.tests.push(self.signatures.len());
+        self.signatures.push(signature);
+        self.sources.push(test);
         Ok(())
     }
 
@@ -636,6 +701,7 @@ impl<'a> Tables<'a> {
                 result: Type::Unknown,
                 written: None,
                 copy: None,
+                test: false,
             };
             let unit = source.pos.origin.unit();
             self.constant_names.insert(unit, name, self.constants.len());

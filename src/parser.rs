@@ -9,7 +9,7 @@ use std::mem::replace;
 use crate::{
     ast::{
         ANY, BinaryOp, Binding, Block, Body, Constant, Expr, ExprKind, Function, Impl, List, PARAM,
-        Program, Statement, Struct, TypeName,
+        Program, Statement, Struct, TEST, TypeName,
     },
     error::{Error, Pos},
     lexer::{Token, TokenKind},
@@ -46,8 +46,10 @@ pub struct Notes {
 }
 
 /// Reads the tokens of 1 text into `program`, after what it holds already.
-pub fn parse(tokens: Vec<Token>, program: &mut Program) -> Result<Notes, Error> {
+/// `text` is the text the tokens were read from.
+pub fn parse(text: &str, tokens: Vec<Token>, program: &mut Program) -> Result<Notes, Error> {
     let mut parser = Parser {
+        text,
         tokens,
         at: 0,
         bare: false,
@@ -62,6 +64,14 @@ pub fn parse(tokens: Vec<Token>, program: &mut Program) -> Result<Notes, Error> 
         match parser.peek() {
             TokenKind::End => break,
             TokenKind::Import => parser.import(program)?,
+            // A test has a small name behind the word. A function `test`
+            // has a type, a `(`, a `->`, a `=` or its body there.
+            TokenKind::Ident(word)
+                if word == TEST
+                    && matches!(parser.peek_at(1), TokenKind::Ident(name) if !starts_capital(name)) =>
+            {
+                program.tests.push(parser.test()?);
+            }
             // A name with a value is a constant. No word marks it, it
             // stands in capitals.
             _ if names_struct
@@ -91,7 +101,8 @@ pub fn parse(tokens: Vec<Token>, program: &mut Program) -> Result<Notes, Error> 
     Ok(parser.notes)
 }
 
-struct Parser {
+struct Parser<'a> {
+    text: &'a str,
     tokens: Vec<Token>,
     at: usize,
     /// The code is the condition of an `if`. There a `{` behind a name
@@ -110,7 +121,7 @@ struct Parser {
     notes: Notes,
 }
 
-impl Parser {
+impl Parser<'_> {
     fn peek(&self) -> &TokenKind {
         &self.tokens[self.at].kind
     }
@@ -365,6 +376,28 @@ impl Parser {
     /// value has only the type of it, like `double R { .. }`, and the
     /// value is `a`. A body that is 1 value can stand behind a `=` with
     /// no `{ }`, like `double R = 2 * a`, and ends with its line.
+    /// A test, from the word `test` on: its name and its body.
+    fn test(&mut self) -> Result<Function, Error> {
+        let start = self.start();
+        self.advance();
+        let (name, pos) = self.name("the name of the test")?;
+        let head = start..self.read_to();
+        if self.peek() != &TokenKind::LeftBrace {
+            let Token { kind, pos, .. } = self.advance();
+            return Err(unexpected("`{` and the body of the test", &kind, pos));
+        }
+        let body = Body::Code(self.block()?);
+        Ok(Function {
+            name,
+            pos,
+            params: Vec::new(),
+            result: None,
+            body,
+            head,
+            whole: start..self.read_to(),
+        })
+    }
+
     fn function(&mut self, wanted: &str, method: bool) -> Result<Function, Error> {
         let at = self.at;
         let start = self.start();

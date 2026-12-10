@@ -7,10 +7,11 @@
 use std::collections::HashMap;
 
 use crate::{
-    ast::{self, Body, Function, function_type},
+    ast::{self, Body, EXPECT, Function, function_type},
     check::World,
     error::{Error, Origin, Pos, Unit},
     format::{Refused, format},
+    lexer::{TokenKind, scan},
     number::name_of,
     project::File,
     typed::{Program, Type},
@@ -121,6 +122,15 @@ pub fn write(
     })
 }
 
+/// The code calls `expect`.
+fn expects(code: &str) -> bool {
+    let tokens = scan(code, Origin::Program).tokens;
+    tokens.windows(2).any(|pair| {
+        matches!(&pair[0].kind, TokenKind::Ident(name) if name == EXPECT)
+            && pair[1].kind == TokenKind::LeftParen
+    })
+}
+
 /// Where a place of a source file of the library stands. None for a place
 /// in another text.
 fn place(pos: Pos) -> Option<Place> {
@@ -159,7 +169,9 @@ impl Writer<'_> {
                 } else {
                     String::new()
                 };
-                if self.small.get(index) == Some(&true) {
+                // A failed `expect` names its place in the source of the
+                // library, which a copy in the header would not have.
+                if self.small.get(index) == Some(&true) && !expects(body) {
                     format!("{head}{gives}{body}")
                 } else if made.changing {
                     format!("{head}{gives} {{ self = .. }}")

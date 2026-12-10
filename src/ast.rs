@@ -1,6 +1,6 @@
 use std::ops::Range;
 
-use crate::error::Pos;
+use crate::{builtins::SystemOp, error::Pos};
 
 /// The name of the type of a real number.
 pub const REAL: &str = "R";
@@ -27,6 +27,11 @@ pub const SECOND: &str = "b";
 /// The type that stands for any type. A struct or a function that names
 /// it is a template, and no struct can have the name.
 pub const ANY: &str = "T";
+/// The word in front of the name of a test, like `test adds { .. }`. It
+/// is a word only there, so a name can still be `test`.
+pub const TEST: &str = "test";
+/// The built in check, like `expect(total == 4)`.
+pub const EXPECT: &str = "expect";
 
 #[derive(Default)]
 pub struct Program {
@@ -36,6 +41,9 @@ pub struct Program {
     pub constants: Vec<Constant>,
     /// Their functions are in `functions`.
     pub imports: Vec<Import>,
+    /// The `test` blocks, each as a function with the name of the test,
+    /// which takes no values.
+    pub tests: Vec<Function>,
 }
 
 pub struct Import {
@@ -245,14 +253,28 @@ pub enum Statement {
 }
 
 impl Block {
-    /// The block ends with a word that leaves it, so it gives no value
-    /// to the code around it.
+    /// The block ends with a word that leaves it, or with `exit`, which
+    /// ends the program. So it gives no value to the code around it.
     pub fn leaves(&self) -> bool {
-        self.tail.is_none()
-            && matches!(
-                self.statements.last(),
-                Some(Statement::Return { .. } | Statement::Break(_) | Statement::Continue(_))
-            )
+        match (&self.tail, self.statements.last()) {
+            (Some(tail), _) => tail.exits(),
+            (
+                None,
+                Some(Statement::Return { .. } | Statement::Break(_) | Statement::Continue(_)),
+            ) => true,
+            (None, Some(Statement::Expr(value) | Statement::Drop { value, .. })) => value.exits(),
+            (None, _) => false,
+        }
+    }
+}
+
+impl Expr {
+    /// A call of `exit`, which ends the program.
+    fn exits(&self) -> bool {
+        let ExprKind::Call { name, args } = &self.kind else {
+            return false;
+        };
+        SystemOp::named(name) == Some(SystemOp::Exit) && args.len() == 1
     }
 }
 
@@ -351,6 +373,12 @@ pub enum ExprKind {
         ty: Option<TypeName>,
         name: String,
         args: Option<Vec<Expr>>,
+    },
+    /// `expect(condition)`, with the code of the condition as the source
+    /// writes it.
+    Expect {
+        condition: Box<Expr>,
+        code: String,
     },
     /// A value with a `?` right behind it, like `read_file(path)?`. An
     /// `Err` or a `None` leaves the function with it at once, any other

@@ -5,7 +5,9 @@ mod lists;
 mod offers;
 mod projects;
 mod templates;
+mod testing;
 mod texts;
+mod types;
 mod updates;
 
 use super::{
@@ -41,7 +43,7 @@ main {
 /// The index of a text with no standard library around it.
 fn index(source: &str) -> Index {
     let scan = scan(source, Origin::Program);
-    Index::with_numbers(&scan.tokens, &scan.comments, &[], settled(&scan))
+    Index::with_numbers(&scan.tokens, &scan.comments, &[], settled(source, &scan))
 }
 
 fn alone(index: &Index) -> Known<'_> {
@@ -51,7 +53,12 @@ fn alone(index: &Index) -> Known<'_> {
 /// The index of a text as the server reads it, with the standard library.
 fn full(source: &str) -> Index {
     let scan = scan(source, Origin::Program);
-    Index::with_numbers(&scan.tokens, &scan.comments, books(), settled(&scan))
+    Index::with_numbers(
+        &scan.tokens,
+        &scan.comments,
+        books(),
+        settled(source, &scan),
+    )
 }
 
 fn known(index: &Index) -> Known<'_> {
@@ -708,139 +715,4 @@ fn an_if_is_read_for_its_names() {
         alone(&index).describe(&pick, source).unwrap(),
         "pick(a: R, b: R) -> Point"
     );
-}
-
-/// A struct with signs, and a number left of it.
-const VECTOR: &str = "V { x: R y: R }
-
-V {
-    + V { V { x: x + a.x y: y + a.y } }
-    * R { V { x: x * a y: y * a } }
-    * V { x * a.x + y * a.y }
-    - { V { x: -x y: -y } }
-    size { self * self }
-}
-
-R {
-    * V { a * self }
-}
-
-main {
-    a = V { x: 1 y: 2 }
-    sum = a + a
-    dot = a * a
-    scaled = a * 2
-    left = 2 * a
-    turned = -a
-    mixed = -a + a * 2 * (dot + 1)
-    print(sum.size)
-}
-";
-
-#[test]
-fn a_sign_gives_the_type_of_its_method() {
-    let index = index(VECTOR);
-    // `main` is the 7th function, after the 5 methods of `V` and the 1 of `R`.
-    let describe = |name: &str| alone(&index).describe(&local(6, name), VECTOR).unwrap();
-    assert_eq!(describe("sum"), "sum: V");
-    assert_eq!(describe("dot"), "dot: R");
-    assert_eq!(describe("scaled"), "scaled: V");
-    assert_eq!(describe("left"), "left: V");
-    assert_eq!(describe("turned"), "turned: V");
-    assert_eq!(describe("mixed"), "mixed: V");
-    assert_eq!(symbol(&index, VECTOR, "size)", 0), method("V", "size"));
-    // In a method of `R` the `self` is a number, and a sign is no name.
-    assert_eq!(
-        marked(&index, VECTOR, Role::Function),
-        ["size", "main", "print", "size"]
-    );
-}
-
-#[test]
-fn a_bare_call_in_a_method_is_the_function_when_only_its_count_fits() {
-    let source = "Wrap { v: R }\n\ndouble R { 2 * a }\n\nWrap {\n    double { double(v) }\n    twice { double }\n}\n";
-    let index = index(source);
-    assert_eq!(
-        symbol(&index, source, "double(v)", 0),
-        Symbol::Function("double".to_string())
-    );
-    assert_eq!(
-        symbol(&index, source, "double }", 0),
-        method("Wrap", "double")
-    );
-}
-
-/// Inside the method `exp` of `C` the call `exp(r)` is the function of the
-/// C library: the method takes no value. No method of the library has its
-/// result written, each is read from its body.
-#[test]
-fn the_standard_library_reads_its_own_names() {
-    let complex = &books()[2];
-    let call = symbol(&complex.index, &complex.text, "exp(r)", 0);
-    assert_eq!(call, Symbol::Function("exp".to_string()));
-    let (home, _) = Known::new(&complex.index, books())
-        .definition(&call)
-        .unwrap();
-    assert_eq!(home, Home::Library(1));
-    assert_eq!(
-        symbol(&complex.index, &complex.text, "whole(a) }", 0),
-        method("C", "whole")
-    );
-    let known = Known::new(&complex.index, books());
-    let describe = |name: &str| known.describe(&method("C", name), &complex.text).unwrap();
-    assert_eq!(describe("conj"), "conj -> C");
-    assert_eq!(describe("arg"), "arg -> R");
-    assert_eq!(describe("exp"), "exp -> C");
-    assert_eq!(describe("log"), "log -> C");
-    // `whole` calls itself, and `formula` calls methods below and above it.
-    assert_eq!(describe("whole"), "whole R -> C");
-    assert_eq!(describe("formula"), "formula C -> C");
-    // The signs too: every one of them gives a `C`.
-    let signs = complex
-        .index
-        .functions
-        .iter()
-        .filter(|item| item.name.len() == 1)
-        .map(|item| item.result.as_ref().map(Ty::written))
-        .collect::<Vec<_>>();
-    assert_eq!(signs.len(), 16);
-    assert!(
-        signs.iter().all(|result| result.as_deref() == Some("C")),
-        "{signs:?}"
-    );
-}
-
-/// A written number has the type its function settles for it, so a name
-/// that starts as `0` and gets a real later is a real.
-#[test]
-fn a_written_number_has_the_type_its_function_gives_it() {
-    let source = "takes U8 = a
-
-main {
-    total = 0
-    total += 0.5
-    count = 0
-    count++
-    byte = 7
-    print(takes(byte))
-    reals = [1 2.5]
-    half: F32 = 0.5
-    print(half)
-}
-";
-    let index = full(source);
-    let known = Known::new(&index, books());
-    let describe = |name: &str| {
-        let local = Symbol::Local {
-            function: 1,
-            name: name.to_string(),
-        };
-        known.describe(&local, source).unwrap()
-    };
-    assert_eq!(describe("total"), "total: R");
-    assert_eq!(describe("count"), "count: Z");
-    assert_eq!(describe("byte"), "byte: U8");
-    assert_eq!(describe("reals"), "reals: [R]");
-    assert_eq!(describe("half"), "half: F32");
-    assert_eq!(marked(&index, source, Role::Number).len(), 7);
 }

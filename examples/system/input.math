@@ -1,0 +1,8 @@
+main {
+    read_line {
+        Some(line) print("first line: {line}")
+        None print("no input")
+    }
+    rest = read_input
+    print("{rest.lines.count} more lines")
+}

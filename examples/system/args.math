@@ -1,0 +1,9 @@
+main {
+    names = args
+    if names.is_empty {
+        print("no arguments")
+    }
+    for name in names {
+        print("labas {name}")
+    }
+}

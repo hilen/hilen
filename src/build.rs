@@ -18,7 +18,7 @@ use tempfile::{TempDir, tempdir};
 use crate::{
     ast,
     cache::{name_of, root, store, trim},
-    check::{Used, World, check},
+    check::{Tests, Used, World, check},
     codegen::{Compiled, KEPT_ENDING, Kept, compile},
     error::{Error, Origin, Texts, Unit},
     header,
@@ -46,6 +46,40 @@ const OBJECT: &str = "o";
 /// The name of the function a program starts in. A project with one is a
 /// program, a project with none is a library.
 const MAIN: &str = "main";
+/// The word of a build of the tests in the name of its program file, like
+/// `orbit--tests`. No name of a function has a `-`.
+const TESTS: &str = "-tests";
+
+/// Where a program starts.
+#[derive(Clone, Copy)]
+pub enum Start<'a> {
+    /// In `main`.
+    Main,
+    /// In a function that takes no value, which `math run` names.
+    Function(&'a str),
+    /// In the test that its first argument names, for `math test`.
+    Tests,
+}
+
+impl<'a> Start<'a> {
+    /// The word the program file has behind the name of what it is built
+    /// from. None for `main`.
+    fn word(self) -> Option<&'a str> {
+        match self {
+            Self::Main => None,
+            Self::Function(name) => Some(name),
+            Self::Tests => Some(TESTS),
+        }
+    }
+
+    /// What the build does with the tests.
+    fn tests(self) -> Tests {
+        match self {
+            Self::Main | Self::Function(_) => Tests::Left,
+            Self::Tests => Tests::Run,
+        }
+    }
+}
 
 /// The compiler, as a part of the name of everything it keeps. A compiler
 /// that was built again keeps nothing of the one before it: its code can
@@ -110,8 +144,8 @@ struct Loaded {
 
 /// The code a build checks.
 enum Code<'a> {
-    /// A program of 1 file.
-    Single(&'a str),
+    /// A program of 1 file: its text and the name of the file.
+    Single { text: &'a str, file: &'a str },
     /// The source files of a project.
     Project(&'a Project),
     /// The standard library itself.
@@ -142,9 +176,9 @@ struct Session {
 /// project by its folder or by a source file in it. A program goes into
 /// the `target` folder next to the project file, or next to a file that
 /// stands alone. A library goes into the folder of its project. `start`
-/// names the function the program starts in. With one the code is a
-/// program, also a project that has no `main`.
-pub fn build(path: &Path, start: Option<&str>) -> Result<Made, Failed> {
+/// says where the program starts. With a function or the tests the code
+/// is a program, also a project that has no `main`.
+pub fn build(path: &Path, start: Start) -> Result<Made, Failed> {
     let mut session = Session::new()?;
     let Some(project) = Project::find(path)? else {
         if path.extension().is_none_or(|ending| ending != SOURCE) {
@@ -154,18 +188,25 @@ pub fn build(path: &Path, start: Option<&str>) -> Result<Made, Failed> {
             .map_err(|error| Error::new(format!("cannot read the file: {error}")))?;
         let folder = path.parent().unwrap_or(Path::new(""));
         let name = path.file_stem().unwrap_or_default().to_string_lossy();
+        let file = path.file_name().unwrap_or_default().to_string_lossy();
         let target = target_of(folder)?;
-        let program = Program::new(&target, &name, start);
+        let program = Program::new(&target, &name, start.word());
+        // A failed `expect` names the file, so the name is a part of the key.
         let key = name_of(&[
             COMPILER.as_bytes(),
             text.as_bytes(),
-            start.unwrap_or(MAIN).as_bytes(),
+            file.as_bytes(),
+            start.word().unwrap_or(MAIN).as_bytes(),
         ]);
         if program.fresh(&key) {
             let place = Place::Target(program);
             return Ok(Made::Program { place, fresh: true });
         }
-        let front = session.front(&Code::Single(&text), None, &[], start)?;
+        let code = Code::Single {
+            text: &text,
+            file: &file,
+        };
+        let front = session.front(&code, None, &[], start, start.tests())?;
         let compiled = generate(&front.checked, false, Some(functions(&target)))?;
         let place = session.put(program, &compiled, &key)?;
         return Ok(Made::Program {
@@ -175,13 +216,14 @@ pub fn build(path: &Path, start: Option<&str>) -> Result<Made, Failed> {
     };
     let uses = session.load_all(&project, &mut Vec::new())?;
     let target = target_of(&project.folder)?;
-    let program = Program::new(&target, &project.name, start);
+    let program = Program::new(&target, &project.name, start.word());
     let key = session.program_key(&project, &uses, start);
     if program.fresh(&key) {
         let place = Place::Target(program);
         return Ok(Made::Program { place, fresh: true });
     }
-    let front = session.front(&Code::Project(&project), Some(&project.name), &uses, start)?;
+    let code = Code::Project(&project);
+    let front = session.front(&code, Some(&project.name), &uses, start, start.tests())?;
     if front.program {
         let compiled = generate(&front.checked, false, Some(functions(&target)))
             .map_err(|error| session.failed(error, &project))?;
@@ -220,7 +262,8 @@ pub fn header_of(path: &Path) -> Result<String, Failed> {
     };
     let mut session = Session::new()?;
     let uses = session.load_all(&project, &mut Vec::new())?;
-    let front = session.front(&Code::Project(&project), Some(&project.name), &uses, None)?;
+    let code = Code::Project(&project);
+    let front = session.front(&code, Some(&project.name), &uses, Start::Main, Tests::Left)?;
     Ok(session.library(&project, &uses, &front)?.header)
 }
 
@@ -259,7 +302,15 @@ fn looked(project: &Project, headers: &mut Vec<(String, String)>) -> Result<(), 
     // one did not.
     let header = |loaded: &Loaded| (loaded.about.name.clone(), loaded.header.clone());
     *headers = session.libraries.iter().map(header).collect();
-    session.front(&Code::Project(project), Some(&project.name), &uses?, None)?;
+    // An editor shows the mistakes of the tests too.
+    let code = Code::Project(project);
+    session.front(
+        &code,
+        Some(&project.name),
+        &uses?,
+        Start::Main,
+        Tests::Checked,
+    )?;
     Ok(())
 }
 
@@ -310,7 +361,7 @@ impl Session {
         let folder = root.join("standard");
         let kept = folder.join(format!("{}.o", name_of(&parts)));
         if !kept.is_file() {
-            let front = self.front(&Code::Standard, None, &[], None)?;
+            let front = self.front(&Code::Standard, None, &[], Start::Main, Tests::Left)?;
             let object = generate(&front.checked, true, Some(root.join("functions")))?.object;
             store(&object, &kept).map_err(|error| {
                 Error::new(format!(
@@ -325,41 +376,44 @@ impl Session {
 
     /// Reads and checks the code of a build. `name` is the name of the
     /// project, `uses` are the libraries its code uses, by their places in
-    /// the list, and `start` the function a program starts in when it is
-    /// not `main`.
+    /// the list, `start` says where a program starts, and `tests` what the
+    /// build does with the tests.
     fn front(
         &self,
         code: &Code,
         name: Option<&str>,
         uses: &[usize],
-        start: Option<&str>,
+        start: Start,
+        tests: Tests,
     ) -> Result<Front, Failed> {
         let fail = |error: Error| match code {
             Code::Project(project) => self.failed(error, project),
-            Code::Single(_) | Code::Standard => Failed::from(error),
+            Code::Single { .. } | Code::Standard => Failed::from(error),
         };
         let mut source = ast::Program::default();
         standard(&mut source).map_err(fail)?;
         // Only the headers the code can reach, so 2 libraries that do not
         // know of each other never meet.
         for at in self.reached(uses) {
-            let tokens = lex(&self.libraries[at].header, Origin::Header(at)).map_err(fail)?;
-            parse(tokens, &mut source).map_err(fail)?;
+            let header = &self.libraries[at].header;
+            let tokens = lex(header, Origin::Header(at)).map_err(fail)?;
+            parse(header, tokens, &mut source).map_err(fail)?;
         }
         match code {
-            Code::Single(text) => {
-                parse(lex(text, Origin::Program).map_err(fail)?, &mut source).map_err(fail)?;
+            Code::Single { text, .. } => {
+                let tokens = lex(text, Origin::Program).map_err(fail)?;
+                parse(text, tokens, &mut source).map_err(fail)?;
             }
             Code::Project(project) => {
                 for (at, file) in project.files.iter().enumerate() {
                     let tokens = lex(&file.text, Origin::File(at)).map_err(fail)?;
-                    parse(tokens, &mut source).map_err(fail)?;
+                    parse(&file.text, tokens, &mut source).map_err(fail)?;
                 }
             }
             Code::Standard => {}
         }
         let own = match code {
-            Code::Single(_) | Code::Project(_) => Unit::Own,
+            Code::Single { .. } | Code::Project(_) => Unit::Own,
             Code::Standard => Unit::Std,
         };
         let has_main = source
@@ -367,8 +421,22 @@ impl Session {
             .iter()
             .any(|function| function.name == MAIN && function.pos.origin.unit() == Unit::Own);
         // A file that stands alone is a program, and says so when it has
-        // no `main`. So is a project with a function named to start in.
-        let program = has_main || matches!(code, Code::Single(_)) || start.is_some();
+        // no `main`. So is a project with a function named to start in,
+        // and one whose tests run.
+        let program = has_main || matches!(code, Code::Single { .. }) || start.word().is_some();
+        let files: Vec<String> = match code {
+            Code::Single { file, .. } => vec![(*file).to_string()],
+            Code::Project(project) => project.files.iter().map(|file| file.name.clone()).collect(),
+            Code::Standard => Vec::new(),
+        };
+        // `math run` starts a test by its name too, for the run button of
+        // an editor, so the tests are read then.
+        let tests = match start {
+            Start::Function(name) if source.tests.iter().any(|test| test.name == name) => {
+                Tests::Checked
+            }
+            Start::Main | Start::Function(_) | Start::Tests => tests,
+        };
         let used = self.used();
         let world = World {
             own,
@@ -376,8 +444,13 @@ impl Session {
             libraries: &used,
             uses,
             program,
-            start: start.unwrap_or(MAIN),
+            start: match start {
+                Start::Function(name) => name,
+                Start::Main | Start::Tests => MAIN,
+            },
             ready_std: self.std.is_some() && own != Unit::Std,
+            tests,
+            files: &files,
         };
         let checked = check(&source, &world).map_err(fail)?;
         Ok(Front {
@@ -455,9 +528,12 @@ impl Session {
     /// its library would be built from, the function it starts in, and
     /// what each library it links was built from. A change behind the
     /// header of a library changes the program, which links its code.
-    fn program_key(&self, project: &Project, uses: &[usize], start: Option<&str>) -> String {
+    fn program_key(&self, project: &Project, uses: &[usize], start: Start) -> String {
         let built_from = self.built_from(project, uses);
-        let mut parts = vec![built_from.as_bytes(), start.unwrap_or(MAIN).as_bytes()];
+        let mut parts = vec![
+            built_from.as_bytes(),
+            start.word().unwrap_or(MAIN).as_bytes(),
+        ];
         for at in self.reached(uses) {
             parts.push(self.libraries[at].about.built_from.as_bytes());
         }
@@ -590,8 +666,9 @@ impl Session {
                 let library = match ready {
                     Some(library) => library,
                     None => {
-                        let front =
-                            self.front(&Code::Project(&project), Some(&project.name), &uses, None)?;
+                        let code = Code::Project(&project);
+                        let named = Some(project.name.as_str());
+                        let front = self.front(&code, named, &uses, Start::Main, Tests::Left)?;
                         if front.program {
                             return Err(told(format!(
                                 "`{name}` has a `main`, so it is a program and no library"
@@ -704,6 +781,8 @@ impl Session {
             program: false,
             start: MAIN,
             ready_std: self.std.is_some(),
+            tests: Tests::Left,
+            files: &[],
         };
         let header = header::write(
             &project.name,

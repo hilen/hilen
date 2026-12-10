@@ -9,17 +9,18 @@ mod lists;
 use std::{mem::replace, ops::Range};
 
 use super::{
+    heads::{system_gives, time_gives},
     index::{Dot, Index, Local, LocalKind, Role, Symbol, Ty},
-    known::{Known, time_gives},
+    known::Known,
     shelf::Book,
 };
 use crate::{
     ast::{BinaryOp, COMPLEX, OPTION, PARAM, RESULT, SECOND},
+    builtins::{SystemOp, TimeOp},
     check::RANDOM,
     lexer::{Token, TokenKind},
     names::starts_capital,
     number,
-    typed::TimeOp,
 };
 
 pub struct Body<'a> {
@@ -695,6 +696,11 @@ impl<'a> Body<'a> {
             self.index
                 .name(&range, Symbol::Function(name.to_string()), Role::Function);
             return time_gives(op);
+        }
+        if let Some(op) = SystemOp::named(name) {
+            self.index
+                .name(&range, Symbol::Function(name.to_string()), Role::Function);
+            return system_gives(op);
         }
         // The values of a function written in place.
         if name == PARAM || name == SECOND {

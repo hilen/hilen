@@ -127,6 +127,21 @@ impl Tables<'_> {
 }
 
 impl<'a> Scope<'a> {
+    /// The type `Option` of a value of the type `of`. None while that copy
+    /// of `Option` is not made yet: the checker is asked for it, and reads
+    /// the body again once it is there.
+    pub(super) fn option_of(&mut self, of: Type, pos: Pos) -> Result<Option<Type>, Error> {
+        let tables = self.tables;
+        let Some(template) = tables.option() else {
+            return Err(Error::at(pos, "the standard library has no `Option`"));
+        };
+        if let Some(&owner) = tables.struct_copies.get(&(template, of)) {
+            return Ok(Some(Type::Struct(owner)));
+        }
+        self.wants.push(Want::Struct { template, of, pos });
+        Ok(None)
+    }
+
     /// An array value, like `[3 1 4]`. `hint` is the type of its place,
     /// when it is known.
     pub(super) fn array(
@@ -370,23 +385,10 @@ impl<'a> Scope<'a> {
         let value = self.typed(arg, needed)?;
         let ty = match (op, base.ty) {
             (Builtin::Contains, _) => Type::Bool,
-            (Builtin::Get, Type::Dict(at)) => {
-                let value_type = tables.entry(at).1;
-                let Some(template) = tables.option() else {
-                    return Err(Error::at(pos, "the standard library has no `Option`"));
-                };
-                match tables.struct_copies.get(&(template, value_type)) {
-                    Some(&owner) => Type::Struct(owner),
-                    None => {
-                        self.wants.push(Want::Struct {
-                            template,
-                            of: value_type,
-                            pos,
-                        });
-                        return Ok(unknown());
-                    }
-                }
-            }
+            (Builtin::Get, Type::Dict(at)) => match self.option_of(tables.entry(at).1, pos)? {
+                Some(ty) => ty,
+                None => return Ok(unknown()),
+            },
             _ => Type::Unit,
         };
         // `append` and `remove` change what they are called on.

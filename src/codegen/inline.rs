@@ -137,7 +137,7 @@ fn calls(expr: &Expr, called: &mut Vec<usize>) {
         ExprKind::Number(_)
         | ExprKind::Whole(_)
         | ExprKind::Local(_)
-        | ExprKind::PrintText(_)
+        | ExprKind::PrintText(..)
         | ExprKind::Text(_) => {}
         ExprKind::Format(pieces) => {
             for piece in pieces {
@@ -150,7 +150,10 @@ fn calls(expr: &Expr, called: &mut Vec<usize>) {
         | ExprKind::Convert(inner)
         | ExprKind::Flip(inner)
         | ExprKind::Negate(inner)
-        | ExprKind::Print(inner)
+        | ExprKind::Print(inner, _)
+        | ExprKind::Expect {
+            condition: inner, ..
+        }
         | ExprKind::Not(inner) => {
             calls(inner, called);
         }

@@ -4,28 +4,18 @@
 use std::{iter::once, ops::Range};
 
 use super::{
+    heads::{built_in_head, built_in_heads},
     index::{
         Case, Constant, Dot, Field, Function, Index, Local, LocalKind, Struct, Symbol, Ty, declared,
     },
     shelf::{Book, Part},
 };
-use crate::{
-    ast::{BOOL, BinaryOp, RESULT, TEXT, TIME},
-    check::{PRINT, RANDOM, SEED},
-    number::name_of,
-    typed::{FileOp, Gives, TimeOp},
-};
+use crate::ast::{BOOL, BinaryOp, TEXT};
 
 /// How deep a struct is looked into for a `T`. A struct of code that is
 /// still typed can hold itself, and the look would never end.
 const DEEPEST: usize = 8;
 
-/// The head of `print` as a line of code. It takes a number or a struct,
-/// so its 1 value is a `T`.
-const PRINT_HEADER: &str = "print T";
-/// The heads of `random` and `seed` as lines of code.
-const RANDOM_HEADER: &str = "random -> R";
-const SEED_HEADER: &str = "seed Z";
 /// The words of the language a body can hold.
 const WORDS: [&str; 15] = [
     "if", "else", "while", "for", "break", "continue", "return", "true", "false", "and", "or",
@@ -149,6 +139,7 @@ impl<'a> Known<'a> {
     fn functions(self) -> impl Iterator<Item = (Home, &'a Function)> {
         self.indexes()
             .flat_map(|(home, index)| index.functions.iter().map(move |function| (home, function)))
+            .filter(|(_, function)| !function.test)
     }
 
     /// The text a home is. `source` is the text of the index.
@@ -522,16 +513,10 @@ impl<'a> Known<'a> {
         let cut =
             |home: Home, bytes: &Range<usize>| self.text(home, source)[bytes.clone()].to_string();
         match symbol {
-            Symbol::Function(name) if name == PRINT => Some(PRINT_HEADER.to_string()),
-            Symbol::Function(name) if name == RANDOM => Some(RANDOM_HEADER.to_string()),
-            Symbol::Function(name) if name == SEED => Some(SEED_HEADER.to_string()),
-            Symbol::Function(name) => match (FileOp::named(name), TimeOp::named(name)) {
-                (Some(op), _) => Some(file_header(op)),
-                (None, Some(op)) => Some(time_header(op)),
-                (None, None) => self
-                    .free(name)
-                    .map(|(home, function)| self.head(home, function, source)),
-            },
+            Symbol::Function(name) => built_in_head(name).or_else(|| {
+                self.free(name)
+                    .map(|(home, function)| self.head(home, function, source))
+            }),
             Symbol::Method { owner, name } => self
                 .method(owner, name)
                 .map(|(home, function)| self.head(home, function, source)),
@@ -611,13 +596,10 @@ impl<'a> Known<'a> {
                 Some((_, Dot::Value(None))) | None => Vec::new(),
             };
         }
-        let mut offers = vec![offer(PRINT, PRINT_HEADER, OfferKind::Function)];
-        offers
-            .extend(FileOp::ALL.map(|op| offer(op.name(), &file_header(op), OfferKind::Function)));
-        offers.push(offer(RANDOM, RANDOM_HEADER, OfferKind::Function));
-        offers.push(offer(SEED, SEED_HEADER, OfferKind::Function));
-        offers
-            .extend(TimeOp::ALL.map(|op| offer(op.name(), &time_header(op), OfferKind::Function)));
+        let mut offers: Vec<Offer> = built_in_heads()
+            .iter()
+            .map(|(name, head)| offer(name, head, OfferKind::Function))
+            .collect();
         offers.extend(WORDS.map(|word| offer(word, "", OfferKind::Keyword)));
         for name in NUMBERS {
             offers.push(offer(name, "", OfferKind::Type));
@@ -673,7 +655,7 @@ impl<'a> Known<'a> {
                 push_new(offers, found);
             }
             for function in &index.functions {
-                if function.owner.is_none() {
+                if function.owner.is_none() && !function.test {
                     let header = self.head(home, function, source);
                     push_new(offers, offer(&function.name, &header, OfferKind::Function));
                 }
@@ -746,57 +728,4 @@ pub fn offer(label: &str, detail: &str, kind: OfferKind) -> Offer {
         detail: detail.to_string(),
         kind,
     }
-}
-
-/// What a file function gives, as the tokens write a type.
-pub fn file_gives(op: FileOp) -> Ty {
-    let result = |of: Ty| Ty::Of(RESULT.to_string(), Box::new(of));
-    match op.gives() {
-        Gives::Bool => Ty::Bool,
-        Gives::Done => Ty::Struct(RESULT.to_string()),
-        Gives::Text => result(Ty::Text),
-        Gives::Texts => result(Ty::Array(Box::new(Ty::Text))),
-    }
-}
-
-/// The head of a file function as a line of code, like
-/// `read_file(path: Text) -> Result<Text>`.
-fn file_header(op: FileOp) -> String {
-    let params: Vec<String> = op
-        .params()
-        .iter()
-        .map(|name| format!("{name}: {TEXT}"))
-        .collect();
-    format!(
-        "{}({}) -> {}",
-        op.name(),
-        params.join(", "),
-        file_gives(op).written()
-    )
-}
-
-/// What a function of time gives, as the tokens write a type. None for
-/// `sleep`, which gives nothing.
-pub fn time_gives(op: TimeOp) -> Option<Ty> {
-    match op {
-        TimeOp::Clock => Some(Ty::Real),
-        TimeOp::Sleep => None,
-        TimeOp::Now | TimeOp::Local => Some(Ty::Struct(TIME.to_string())),
-    }
-}
-
-/// The head of a function of time as a line of code, like
-/// `sleep(seconds: R)`.
-fn time_header(op: TimeOp) -> String {
-    let gives = time_gives(op).map_or_else(String::new, |ty| format!(" -> {}", ty.written()));
-    if op.params().is_empty() {
-        return format!("{}{gives}", op.name());
-    }
-    let takes = name_of(op.takes()).unwrap_or_default();
-    let params: Vec<String> = op
-        .params()
-        .iter()
-        .map(|name| format!("{name}: {takes}"))
-        .collect();
-    format!("{}({}){gives}", op.name(), params.join(", "))
 }

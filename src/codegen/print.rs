@@ -72,6 +72,19 @@ impl Generator<'_> {
         self.text(&text, frame)
     }
 
+    /// Writes a value the way `print` writes it inside another value: a
+    /// text in quotes.
+    pub(super) fn write_inside(
+        &mut self,
+        ty: Type,
+        values: &[Value],
+        frame: &mut Frame,
+    ) -> Result<(), Error> {
+        let mut text = String::new();
+        self.write(ty, &mut values.iter().copied(), &mut text, frame)?;
+        self.text(&text, frame)
+    }
+
     /// A text with values in braces. Each value is computed first, and
     /// then the pieces are written into the new text.
     pub(super) fn format(
@@ -485,7 +498,7 @@ impl Generator<'_> {
     }
 
     /// Writes a piece of text.
-    fn text(&mut self, text: &str, frame: &mut Frame) -> Result<(), Error> {
+    pub(super) fn text(&mut self, text: &str, frame: &mut Frame) -> Result<(), Error> {
         if text.is_empty() {
             return Ok(());
         }

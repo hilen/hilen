@@ -5,8 +5,10 @@ use super::*;
 
 /// The names every place of a body offers first: the built in functions,
 /// the words of the language and the built in types.
-const BUILT_IN: [&str; 50] = [
+const BUILT_IN: [&str; 57] = [
     "print",
+    "eprint",
+    "expect",
     "read_file",
     "write_file",
     "append_file",
@@ -24,6 +26,11 @@ const BUILT_IN: [&str; 50] = [
     "sleep",
     "now",
     "time",
+    "env",
+    "read_line",
+    "read_input",
+    "args",
+    "exit",
     "if",
     "else",
     "while",

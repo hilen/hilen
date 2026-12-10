@@ -23,7 +23,7 @@ const FORMULA_PRINTS: &str = "14\n5.344535435783466e+69\n";
 /// What each example prints, by its path in the folder `examples`. Each
 /// file is a program that shows 1 feature, and `libraries` is a project
 /// that uses the library `geo`.
-const EXAMPLES: [(&str, &str); 37] = [
+const EXAMPLES: [(&str, &str); 43] = [
     (
         "basics/constants.math",
         "3.141592653589793\n6.283185307179586\n0.25\n",
@@ -96,6 +96,12 @@ const EXAMPLES: [(&str, &str); 37] = [
         "sqlite/database.math",
         "3\n[[Some(\"apple\") Some(\"3\")] [Some(\"pear\") Some(\"5\")] [Some(\"plum\") None]]\nErr(\"no such column: nope\")\nErr(\"the SQL has more `?` than the 1 values\")\nErr(\"NOT NULL constraint failed: fruit.name, in `insert into fruit (count) values ('7')`\")\n",
     ),
+    ("system/args.math", "no arguments\n"),
+    ("system/env.math", "None\nnot set\ntrue\n"),
+    ("system/eprint.math", "this goes to stdout\n"),
+    ("system/exit.math", "42\ndone\n"),
+    ("system/input.math", "no input\n0 more lines\n"),
+    ("testing/tests.math", "5\n"),
     (
         "text/braces.math",
         "Vilnius has 7 letters\n[1 2] and Point { x: 1 y: 2 } and true\na { is a brace\n7\n",

@@ -2,6 +2,7 @@
 //! protocol on its stdin and stdout.
 
 mod body;
+mod heads;
 mod index;
 mod known;
 mod problems;
@@ -59,12 +60,12 @@ const NAME: &str = "math";
 /// from the function the number stands in. None for a text with a
 /// mistake, and for a file that needs the other files of its project: a
 /// number is shown as a `Z` there, or as an `R` when it has a `.`.
-fn settled(scan: &Scan) -> Numbers {
+fn settled(text: &str, scan: &Scan) -> Numbers {
     if scan.error.is_some() {
         return Numbers::new();
     }
-    let checked =
-        library::with(scan.tokens.clone()).and_then(|program| check(&program, &World::PROGRAM));
+    let checked = library::with(text, scan.tokens.clone())
+        .and_then(|program| check(&program, &World::EDITOR));
     let Ok(checked) = checked else {
         return Numbers::new();
     };
@@ -377,7 +378,7 @@ impl Server {
         Some(View {
             text,
             lines: Lines::new(text, self.encoding),
-            index: Index::with_numbers(&scan.tokens, &scan.comments, &shelf, settled(&scan)),
+            index: Index::with_numbers(&scan.tokens, &scan.comments, &shelf, settled(text, &scan)),
             shelf,
         })
     }
@@ -608,10 +609,10 @@ impl Server {
         uses
     }
 
-    /// A lens on the name of each function that takes no value, where an
-    /// editor shows its run button. The command of the lens has the file,
-    /// and the name of the function when it is not `main`: `math run`
-    /// takes the same words.
+    /// A lens on the name of each function that takes no value and of each
+    /// test, where an editor shows its run button. The command of the lens
+    /// has the file, and the name of the function when it is not `main` or
+    /// of the test: `math run` takes the same words.
     fn lenses(&self, params: &CodeLensParams) -> Result<Option<Vec<CodeLens>>, String> {
         let uri = &params.text_document.uri;
         let Some(view) = self.view(uri) else {
@@ -627,7 +628,7 @@ impl Server {
             .filter(runs)
             .map(|function| {
                 let mut arguments = vec![file.clone()];
-                if function.name != MAIN {
+                if function.test || function.name != MAIN {
                     arguments.push(Value::String(function.name.clone()));
                 }
                 CodeLens {

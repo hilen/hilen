@@ -8,7 +8,7 @@ use crate::{
 const C: &str = "C";
 const LINE: &str = "a C function, a handle type like `SQLite3` or `}`";
 
-impl Parser {
+impl Parser<'_> {
     pub(super) fn import(&mut self, program: &mut Program) -> Result<(), Error> {
         let start = self.start();
         let pos = self.expect(&TokenKind::Import, "`import`")?;
@@ -216,13 +216,13 @@ mod tests {
 
     fn read(text: &str) -> Program {
         let mut program = Program::default();
-        parse(lex(text, Origin::Program).unwrap(), &mut program).unwrap();
+        parse(text, lex(text, Origin::Program).unwrap(), &mut program).unwrap();
         program
     }
 
     fn refused(text: &str) -> String {
         let mut program = Program::default();
-        match parse(lex(text, Origin::Program).unwrap(), &mut program) {
+        match parse(text, lex(text, Origin::Program).unwrap(), &mut program) {
             Ok(_) => panic!("parsed: {text}"),
             Err(error) => error.message().to_string(),
         }

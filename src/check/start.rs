@@ -1,10 +1,11 @@
 //! The function a program starts in: `main`, or any function that takes
-//! no value, which `math run` names after the file.
+//! no value, which `math run` names after the file. And the tests, which
+//! `math test` runs.
 
 use super::{Tables, names::MAIN, template::Callee};
 use crate::{
     error::{Error, Pos},
-    typed::{Block, Expr, ExprKind, Function, Type},
+    typed::{Block, Expr, ExprKind, Function, Out, Statement, Test, Type},
 };
 
 /// The symbol of the function that prints what the function a program
@@ -13,7 +14,8 @@ const PRINTS: &str = "math_start";
 
 /// The place in `functions` of the function the program runs. A function
 /// that gives a value gets one that prints the value, put at the end of
-/// `functions`.
+/// `functions`. A test that `math run` names, for the run button of an
+/// editor, gets one that runs it and then prints `ok` and its name.
 pub(super) fn start(tables: &Tables, functions: &mut Vec<Function>) -> Result<usize, Error> {
     let name = tables.world.start;
     let index = match tables.functions.of(tables.world.own, name) {
@@ -23,12 +25,33 @@ pub(super) fn start(tables: &Tables, functions: &mut Vec<Function>) -> Result<us
             let pos = tables.templates[template].source.pos;
             return Err(takes_values(name, pos));
         }
-        None if name == MAIN => {
-            return Err(Error::new(
-                "no `main` function, a program starts in `main { }`",
-            ));
-        }
         None => {
+            let named = |at: &usize| tables.sources[*at].name == name;
+            if let Some(test) = tables.tests.iter().copied().find(named) {
+                let call = Statement::Run(Expr {
+                    kind: ExprKind::Call {
+                        function: test,
+                        args: Vec::new(),
+                        changed: None,
+                    },
+                    ty: Type::Unit,
+                });
+                let passed = Expr {
+                    kind: ExprKind::PrintText(format!("ok {name}"), Out::Stdout),
+                    ty: Type::Unit,
+                };
+                let body = Block {
+                    steps: vec![call],
+                    tail: Some(Box::new(passed)),
+                };
+                functions.push(starter(tables.sources[test].pos, body));
+                return Ok(functions.len() - 1);
+            }
+            if name == MAIN {
+                return Err(Error::new(
+                    "no `main` function, a program starts in `main { }`",
+                ));
+            }
             return Err(Error::new(format!(
                 "no function `{name}` to run, the program has none of that name"
             )));
@@ -68,27 +91,55 @@ pub(super) fn start(tables: &Tables, functions: &mut Vec<Function>) -> Result<us
         ty: gives,
     };
     let print = Expr {
-        kind: ExprKind::Print(Box::new(call)),
+        kind: ExprKind::Print(Box::new(call), Out::Stdout),
         ty: Type::Unit,
     };
-    functions.push(Function {
+    let body = Block {
+        steps: Vec::new(),
+        tail: Some(Box::new(print)),
+    };
+    functions.push(starter(source.pos, body));
+    Ok(functions.len() - 1)
+}
+
+/// The function a program starts in that is no function of the source.
+fn starter(pos: Pos, body: Block) -> Function {
+    Function {
         symbol: PRINTS.to_string(),
-        pos: source.pos,
+        pos,
         locals: Vec::new(),
         params: 0,
         result: Type::Unit,
         changing: false,
-        body: Some(Block {
-            steps: Vec::new(),
-            tail: Some(Box::new(print)),
-        }),
+        body: Some(body),
         ready: false,
         shared: false,
         captures: None,
         foreign: None,
         on_use: false,
-    });
-    Ok(functions.len() - 1)
+    }
+}
+
+/// The tests of the build in the order of the source, each with the place
+/// of its code. A test gives no value, like `main`.
+pub(super) fn tests(tables: &Tables) -> Result<Vec<Test>, Error> {
+    let mut tests = Vec::with_capacity(tables.tests.len());
+    for &index in &tables.tests {
+        let source = tables.sources[index];
+        if tables.signatures[index].result != Type::Unit {
+            let tail = source.body.code().and_then(|body| body.tail.as_ref());
+            let pos = tail.map_or(source.pos, |tail| tail.pos);
+            return Err(Error::at(
+                pos,
+                "a test gives no value, end this line with `;`",
+            ));
+        }
+        tests.push(Test {
+            name: source.name.clone(),
+            function: index,
+        });
+    }
+    Ok(tests)
 }
 
 /// The error for a function that takes values, which a program cannot

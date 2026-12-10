@@ -4,9 +4,10 @@
 use super::{body::Scope, call::wrong_count, template::Named};
 use crate::{
     ast::{self, TIME},
+    builtins::TimeOp,
     error::{Error, Pos, Unit},
     number::Whole,
-    typed::{Builtin, Expr, ExprKind, TimeOp, Type},
+    typed::{Builtin, Expr, ExprKind, Type},
 };
 
 /// The fields of `Time` in the order the runtime fills them: the

@@ -181,8 +181,8 @@ impl Server {
         let scan = scan(text, Origin::Program);
         let error = match scan.error {
             Some(error) => error,
-            None => library::with(scan.tokens.clone())
-                .and_then(|program| check(&program, &World::PROGRAM))
+            None => library::with(text, scan.tokens.clone())
+                .and_then(|program| check(&program, &World::EDITOR))
                 .err()?,
         };
         let own = error.pos().filter(|pos| pos.origin == Origin::Program);

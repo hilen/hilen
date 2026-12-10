@@ -7,7 +7,7 @@
 use std::ptr;
 
 use super::{
-    Operator, PRINT,
+    EPRINT, Operator, PRINT,
     body::Scope,
     expr::unknown,
     names::Seen,
@@ -16,9 +16,10 @@ use super::{
     texts::file_op,
 };
 use crate::{
-    ast::{self, BOOL, BinaryOp},
+    ast::{self, BOOL, BinaryOp, EXPECT},
+    builtins::{SystemOp, TimeOp},
     error::{Error, Pos, Unit},
-    typed::{Expr, ExprKind, Field, TimeOp, Type},
+    typed::{Expr, ExprKind, Field, Out, Type},
 };
 
 pub(super) fn wrong_count(name: &str, needed: usize, given: usize, pos: Pos) -> Error {
@@ -36,20 +37,29 @@ impl<'a> Scope<'a> {
         args: &'a [ast::Expr],
         pos: Pos,
     ) -> Result<Expr, Error> {
-        if name == PRINT {
+        if name == PRINT || name == EPRINT {
             let [arg] = args else {
                 return Err(wrong_count(name, 1, args.len(), pos));
             };
+            let out = if name == PRINT {
+                Out::Stdout
+            } else {
+                Out::Stderr
+            };
             if let ast::ExprKind::Text(text) = &arg.kind {
                 return Ok(Expr {
-                    kind: ExprKind::PrintText(text.clone()),
+                    kind: ExprKind::PrintText(text.clone(), out),
                     ty: Type::Unit,
                 });
             }
             return Ok(Expr {
-                kind: ExprKind::Print(Box::new(self.value(arg)?)),
+                kind: ExprKind::Print(Box::new(self.value(arg)?), out),
                 ty: Type::Unit,
             });
+        }
+        // `expect` with 1 value is read by the parser on its own.
+        if name == EXPECT {
+            return Err(wrong_count(name, 1, args.len(), pos));
         }
         // A local that holds a function comes first, like every local.
         if let Some(local) = self.find(name)
@@ -84,6 +94,9 @@ impl<'a> Scope<'a> {
         }
         if let Some(op) = TimeOp::named(name) {
             return self.time_call(op, args, pos);
+        }
+        if let Some(op) = SystemOp::named(name) {
+            return self.system_call(op, args, pos);
         }
         match self.tables.function(self.unit, name) {
             Seen::One(function) => self.invoke(function, None, args, pos),

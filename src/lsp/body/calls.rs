@@ -5,12 +5,12 @@ use std::mem::replace;
 
 use super::Body;
 use crate::{
+    builtins::{FileOp, SystemOp, TimeOp},
     lexer::TokenKind,
     lsp::{
+        heads::{file_gives, system_gives, time_gives},
         index::{Role, Symbol, Ty},
-        known::{file_gives, time_gives},
     },
-    typed::{FileOp, TimeOp},
 };
 
 impl Body<'_> {
@@ -92,6 +92,9 @@ impl Body<'_> {
                 }
                 if let Some(op) = TimeOp::named(name) {
                     return time_gives(op);
+                }
+                if let Some(op) = SystemOp::named(name) {
+                    return system_gives(op);
                 }
                 let (_, function) = known.free(name)?;
                 known.gives(function, None, &args)

@@ -1,0 +1,5 @@
+main {
+    print("this goes to stdout")
+    eprint("this goes to stderr")
+    eprint([1 2 3])
+}

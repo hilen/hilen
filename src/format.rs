@@ -45,7 +45,8 @@ pub fn format(source: &str) -> Result<String, Refused> {
     if let Some(error) = error {
         return Err(Refused::Unparsed(error));
     }
-    let notes = parse(tokens.clone(), &mut Program::default()).map_err(Refused::Unparsed)?;
+    let notes =
+        parse(source, tokens.clone(), &mut Program::default()).map_err(Refused::Unparsed)?;
     let layout = Layout {
         source,
         tokens: &tokens,
@@ -640,7 +641,7 @@ Counter {
                 read += 1;
             }
         }
-        // 7 files of the standard library and 39 of the examples.
-        assert_eq!(read, 46);
+        // 7 files of the standard library and 45 of the examples.
+        assert_eq!(read, 52);
     }
 }

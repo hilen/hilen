@@ -10,10 +10,7 @@ use super::{
     heap::{Kind, Named, import},
     refused,
 };
-use crate::{
-    error::Error,
-    typed::{Expr, TimeOp},
-};
+use crate::{builtins::TimeOp, error::Error, typed::Expr};
 
 /// The functions of the C runtime for time.
 pub(super) struct TimeCalls {

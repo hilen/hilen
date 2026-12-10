@@ -11,9 +11,10 @@ use super::{
 };
 use crate::{
     ast::{self, ANY, BOOL, COMPLEX, ExprKind as Source, FieldInit, PARAM, SECOND},
+    builtins::{SystemOp, TimeOp},
     error::{Error, Pos, Unit},
     number,
-    typed::{self, ArrayOp, Expr, ExprKind, Hop, Inside, Place, TimeOp, Type, part, size},
+    typed::{self, ArrayOp, Expr, ExprKind, Hop, Inside, Place, Type, part, size},
 };
 
 /// The 2 fields of the struct that a number like `4i` is.
@@ -117,6 +118,7 @@ impl<'a> Scope<'a> {
                 }
             }
             Source::Try(inner) => self.try_value(inner, pos),
+            Source::Expect { condition, code } => self.expect(condition, code, pos),
             Source::Match { value, arms, open } => self.matching(value, arms, *open, hint),
         }
     }
@@ -200,6 +202,9 @@ impl<'a> Scope<'a> {
         }
         if let Some(op) = TimeOp::named(name) {
             return self.time_value(op, pos);
+        }
+        if let Some(op) = SystemOp::named(name) {
+            return self.system_value(op, pos);
         }
         match tables.function(self.unit, name) {
             Seen::One(function) => self.read(function, None, pos),

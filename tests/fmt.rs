@@ -47,3 +47,17 @@ fn fmt_of_a_text_that_does_not_parse_prints_only_the_mistake() {
         "<stdin>:2:14: expected a number, a name or `(`, found `)`\n"
     );
 }
+
+#[test]
+fn fmt_lays_out_a_test_like_a_function() {
+    let output = fmt("test adds{\nexpect(1+1==2)\n}\n");
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "test adds {\n    expect(1 + 1 == 2)\n}\n"
+    );
+}
