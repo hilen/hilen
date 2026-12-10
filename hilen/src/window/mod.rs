@@ -13,6 +13,10 @@ pub(crate) mod winit_keys;
 mod app_handler;
 #[cfg(feature = "gpu")]
 mod display_change;
+#[cfg(all(linux, feature = "gpu"))]
+pub(crate) mod dock_entry;
+#[cfg(all(linux, feature = "gpu"))]
+mod dock_shape;
 #[cfg(feature = "gpu")]
 pub(crate) mod extra;
 #[cfg(all(macos, feature = "gpu"))]

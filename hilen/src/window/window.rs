@@ -622,8 +622,10 @@ impl Window {
     /// The icon the OS shows for the running process, from encoded image
     /// bytes such as a PNG. On macOS this is the Dock icon, which a bare
     /// binary outside an app bundle otherwise lacks. On Windows and Linux
-    /// it is the window and taskbar icon. Phones and the browser take
-    /// the icon from the bundle or the page, so the call does nothing there.
+    /// it is the window and taskbar icon. A Linux Dock on Wayland reads no
+    /// window icon, so on Linux it also writes a desktop entry with the icon,
+    /// see `dock_entry`. Phones and the browser take the icon from the bundle
+    /// or the page, so the call does nothing there.
     pub fn set_icon(data: &'static [u8]) {
         #[cfg(desktop)]
         set_icon(data);

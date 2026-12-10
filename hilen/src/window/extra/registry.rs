@@ -254,6 +254,11 @@ fn try_create(slot: usize, event_loop: &winit::event_loop::ActiveEventLoop) -> R
         .with_decorations(extra.spec.decorations)
         .with_position(LogicalPosition::new(frame.origin.x, frame.origin.y))
         .with_inner_size(LogicalSize::new(frame.size.width, frame.size.height));
+    // The same app id as the main window, so the Dock groups them.
+    #[cfg(linux)]
+    {
+        attributes = crate::window::dock_entry::attributes(attributes);
+    }
     if extra.spec.level == WindowLevel::AboveAll || extra.style.popup {
         // Hidden until it is on every desktop, see `extra_mac::show_here`.
         attributes = attributes

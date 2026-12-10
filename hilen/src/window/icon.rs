@@ -30,6 +30,8 @@ pub(super) fn set_icon(data: &'static [u8]) {
             }
             Err(err) => error!("Failed to prepare the app icon: {err}"),
         }
+        #[cfg(linux)]
+        crate::window::dock_entry::update(data);
     });
     if let Err(err) = spawned {
         error!("Failed to start the app icon thread: {err}");

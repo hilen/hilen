@@ -533,6 +533,10 @@ impl ApplicationHandler<UserEvent> for AppHandler {
                     win_attr = win_attr.with_visible(false);
                 }
                 win_attr = crate::window::title_bar::attributes(win_attr);
+                #[cfg(linux)]
+                {
+                    win_attr = crate::window::dock_entry::attributes(win_attr);
+                }
             }
 
             #[cfg(wasm)]
