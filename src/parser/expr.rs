@@ -6,7 +6,7 @@ use std::mem::replace;
 use super::{Parser, binary, unexpected};
 use crate::{
     ast::{
-        ANY, BinaryOp, Comparison, EXPECT, Expr, ExprKind, FieldInit, Link, Logic, Piece, TypeName,
+        BinaryOp, Comparison, EXPECT, Expr, ExprKind, FieldInit, Link, Logic, Piece, TOLD, TypeName,
     },
     error::{Error, Pos},
     lexer::{Token, TokenKind},
@@ -230,7 +230,7 @@ impl Parser<'_> {
                         library: None,
                         name: before.clone(),
                         pos: expr.pos,
-                        of: None,
+                        args: Vec::new(),
                         list: None,
                     })
                 } else if self.peek() == &TokenKind::Dot && self.capital_at(1) {
@@ -240,7 +240,7 @@ impl Parser<'_> {
                         library: Some(before.clone()),
                         name,
                         pos,
-                        of: None,
+                        args: Vec::new(),
                         list: None,
                     };
                     expr = self.case(Some(ty), case, case_pos)?;
@@ -273,10 +273,10 @@ impl Parser<'_> {
                 continue;
             }
             let base = Box::new(expr);
-            let of = if self.typed_call() {
-                Some(self.call_type()?)
+            let types = if self.typed_call() {
+                self.call_types()?
             } else {
-                None
+                Vec::new()
             };
             let kind = if self.eat(&TokenKind::LeftParen) {
                 let args = self.args()?;
@@ -284,7 +284,7 @@ impl Parser<'_> {
                     base,
                     name,
                     args,
-                    of,
+                    types,
                 }
             } else {
                 ExprKind::Field { base, name }
@@ -319,10 +319,10 @@ impl Parser<'_> {
                 // The values of a struct start with a small name. A `{`
                 // with a case or a `_` behind it holds the arms of a match.
                 let arms = self.arms_at(1);
-                let of = if self.typed_call() {
-                    Some(self.call_type()?)
+                let types = if self.typed_call() {
+                    self.call_types()?
                 } else {
-                    None
+                    Vec::new()
                 };
                 if !self.line_ends() && self.eat(&TokenKind::LeftParen) {
                     let start = self.start();
@@ -338,7 +338,7 @@ impl Parser<'_> {
                         }
                         last => {
                             args.extend(last);
-                            ExprKind::Call { name, args, of }
+                            ExprKind::Call { name, args, types }
                         }
                     }
                 } else if !self.bare
@@ -362,7 +362,7 @@ impl Parser<'_> {
                     return Err(Error::at(
                         self.advance().pos,
                         format!(
-                            "a struct value has no `< >`, its values say what `{ANY}` is, like `{name} {{ .. }}`"
+                            "a struct value has no `< >`, its values say its types, like `{name} {{ .. }}`"
                         ),
                     ));
                 } else {
@@ -386,10 +386,9 @@ impl Parser<'_> {
         Ok(Expr { kind, pos })
     }
 
-    /// A `<` right at the name of a function or a method starts the type
-    /// of its `T`, like `from_json<Point>(text)`, when a `(` stands behind
-    /// its `>`. A
-    /// `<` with a space in front of it compares.
+    /// A `<` right at the name of a function or a method starts the types
+    /// of a template, like `from_json<Point>(text)`, when a `(` stands
+    /// behind its `>`. A `<` with a space in front of it compares.
     fn typed_call(&self) -> bool {
         if self.peek() != &TokenKind::Less || !self.touches() {
             return false;
@@ -409,6 +408,7 @@ impl Parser<'_> {
                 | TokenKind::LeftBracket
                 | TokenKind::RightBracket
                 | TokenKind::Colon
+                | TokenKind::Comma
                 | TokenKind::Question => {}
                 _ => return false,
             }
@@ -416,14 +416,26 @@ impl Parser<'_> {
         }
     }
 
-    /// The type in `< >` of a call, which `typed_call` found.
-    fn call_type(&mut self) -> Result<TypeName, Error> {
+    /// The types in `< >` of a call, which `typed_call` found. A `_` is a
+    /// type the values of the call tell.
+    fn call_types(&mut self) -> Result<Vec<Option<TypeName>>, Error> {
         self.notes.type_brackets.push(self.at);
         self.advance();
-        let ty = self.type_name("a type")?;
+        let mut types = Vec::new();
+        loop {
+            if matches!(self.peek(), TokenKind::Ident(name) if name == TOLD) {
+                self.advance();
+                types.push(None);
+            } else {
+                types.push(Some(self.type_name("a type")?));
+            }
+            if !self.eat(&TokenKind::Comma) {
+                break;
+            }
+        }
         self.notes.type_brackets.push(self.at);
-        self.expect(&TokenKind::Greater, "`>`")?;
-        Ok(ty)
+        self.expect(&TokenKind::Greater, "`,` or `>`")?;
+        Ok(types)
     }
 
     /// The pieces of a text with values in braces, behind its start, whose

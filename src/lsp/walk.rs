@@ -144,7 +144,9 @@ impl<'a> Items<'a> {
                     self.import = false;
                     self.at += 1;
                 }
-                _ if self.heads_block(self.at) && self.holds_methods(self.at, self.at + 2) => {
+                _ if self.heads_block(self.at)
+                    && self.holds_methods(self.at, self.declared_end(self.at + 1) + 1) =>
+                {
                     self.methods();
                 }
                 _ if self.heads_block(self.at) => self.structure(),
@@ -201,6 +203,7 @@ impl<'a> Items<'a> {
                 name: name.clone(),
                 whole: range.clone(),
                 range,
+                types: Vec::new(),
                 fields: Vec::new(),
                 cases: Vec::new(),
             });
@@ -250,9 +253,46 @@ impl<'a> Items<'a> {
     }
 
     /// A struct or the methods of one start at `at`: a name with a capital
-    /// first letter and a `{`. No keyword marks either.
+    /// first letter, maybe its declared type names, and a `{`. No keyword
+    /// marks either.
     fn heads_block(&self, at: usize) -> bool {
-        self.names_type(at) && self.kind(at + 1) == Some(&TokenKind::LeftBrace)
+        self.names_type(at) && self.kind(self.declared_end(at + 1)) == Some(&TokenKind::LeftBrace)
+    }
+
+    /// The token behind the `< >` of declared type names that starts at
+    /// `at`, like the `<Key, Value>` of `Table<Key, Value>`. With no such
+    /// `< >` it is `at` itself.
+    fn declared_end(&self, at: usize) -> usize {
+        if self.kind(at) != Some(&TokenKind::Less) {
+            return at;
+        }
+        let mut end = at + 1;
+        loop {
+            if !matches!(self.kind(end), Some(TokenKind::Ident(_))) {
+                return at;
+            }
+            match self.kind(end + 1) {
+                Some(TokenKind::Comma) => end += 2,
+                Some(TokenKind::Greater) => return end + 2,
+                _ => return at,
+            }
+        }
+    }
+
+    /// Steps over the declared type names that start at the walk, each
+    /// marked as one, and gives them.
+    fn declare(&mut self) -> Vec<String> {
+        let end = self.declared_end(self.at);
+        let mut names = Vec::new();
+        while self.at < end {
+            if let Some(TokenKind::Ident(name)) = self.kind(self.at) {
+                let range = self.range(self.at);
+                self.index.declare_type_name(name, range);
+                names.push(name.clone());
+            }
+            self.at += 1;
+        }
+        names
     }
 
     /// The methods of a struct of a library can start at `at`: its name
@@ -322,7 +362,7 @@ impl<'a> Items<'a> {
                 Some(TokenKind::Less) => open += 1,
                 Some(TokenKind::Greater) if open > 0 => open -= 1,
                 Some(TokenKind::GreaterEqual) if open == 1 => return Some((end + 1, true)),
-                Some(TokenKind::Ident(_)) if open > 0 => {}
+                Some(TokenKind::Ident(_) | TokenKind::Comma) if open > 0 => {}
                 // The `?` of an optional type, like `R?`, belongs to it.
                 Some(TokenKind::Question) => {}
                 // The type ends here, also one with no `>` yet.
@@ -344,8 +384,9 @@ impl<'a> Items<'a> {
     /// its parameters, a `->` or its body. No keyword marks it. `method`
     /// says the name can be a sign.
     fn heads_function(&self, at: usize, method: bool) -> bool {
-        let follows = self.kind(at + 1) == Some(&TokenKind::LeftParen) || self.starts_body(at + 1);
-        self.names_function(at, method) && (follows || self.takes_one(at + 1))
+        let head = self.declared_end(at + 1);
+        let follows = self.kind(head) == Some(&TokenKind::LeftParen) || self.starts_body(head);
+        self.names_function(at, method) && (follows || self.takes_one(head))
     }
 
     /// A test starts at `at`: the word `test`, a small name and a `{`,
@@ -479,10 +520,12 @@ impl<'a> Items<'a> {
         self.at += 1;
         let symbol = Symbol::Type(Ty::Struct(name.clone()));
         self.index.name(&range, symbol, Role::Type);
+        let types = self.declare();
         let mut item = Struct {
             name: name.clone(),
             whole: range.clone(),
             range,
+            types,
             fields: Vec::new(),
             cases: Vec::new(),
         };
@@ -635,11 +678,13 @@ impl<'a> Items<'a> {
                 .map_or_else(String::new, |op| op.sign().to_string()),
         };
         self.at += 1;
+        let types = self.declare();
         let mut function = Function {
             name,
             header: range.clone(),
             range,
             owner: self.owner.clone(),
+            types,
             result: None,
             written: false,
             locals: Vec::new(),
@@ -738,6 +783,7 @@ impl<'a> Items<'a> {
             header: word.start..range.end,
             range,
             owner: None,
+            types: Vec::new(),
             result: None,
             written: false,
             locals: Vec::new(),

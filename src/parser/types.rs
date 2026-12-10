@@ -1,9 +1,9 @@
 //! The types of a source: a name, and behind the name of a template struct
-//! the type of its `T` in `< >`.
+//! its types in `< >`.
 
 use super::{Parser, unexpected};
 use crate::{
-    ast::{self, List, OPTION, TypeName},
+    ast::{self, List, Named, OPTION, TypeName},
     error::{Error, Pos},
     lexer::{Token, TokenKind},
 };
@@ -18,25 +18,72 @@ fn function_type(takes: Vec<TypeName>, gives: TypeName, pos: Pos) -> TypeName {
         library: None,
         name,
         pos,
-        of: None,
+        args: Vec::new(),
         list: Some(List::Function(takes, Box::new(gives))),
     }
 }
 
 /// A type as a message writes it, like `Pair<R>`.
 fn shown(ty: &TypeName) -> String {
-    if ty.list.is_some() {
+    if ty.list.is_some() || ty.args.is_empty() {
         return ty.name.clone();
     }
-    match &ty.of {
-        Some(of) => format!("{}<{}>", ty.name, shown(of)),
-        None => ty.name.clone(),
-    }
+    let args: Vec<String> = ty.args.iter().map(shown).collect();
+    format!("{}<{}>", ty.name, args.join(", "))
 }
 
 impl Parser<'_> {
-    /// A type: a name, and behind the name of a template struct the type
-    /// of its `T` in `< >`, like `Pair<R>`. An array type is `[R]` and a
+    /// How many tokens after the next one the token behind the `< >` of
+    /// declared type names stands, when they start `ahead` tokens after the
+    /// next one, like the `<Key, Value>` of `Table<Key, Value>`. With no
+    /// such `< >` it is `ahead` itself.
+    pub(super) fn behind_declared(&self, ahead: usize) -> usize {
+        if self.peek_at(ahead) != &TokenKind::Less {
+            return ahead;
+        }
+        let mut at = ahead + 1;
+        loop {
+            if !matches!(self.peek_at(at), TokenKind::Ident(_)) {
+                return ahead;
+            }
+            match self.peek_at(at + 1) {
+                TokenKind::Comma => at += 2,
+                TokenKind::Greater => return at + 2,
+                _ => return ahead,
+            }
+        }
+    }
+
+    /// The type names declared in `< >` behind the name of a struct or a
+    /// function, like the `<Key, Value>` of `Table<Key, Value>`. None are
+    /// there with no `<`.
+    pub(super) fn declared(&mut self) -> Result<Vec<Named>, Error> {
+        let mut types = Vec::new();
+        if self.peek() != &TokenKind::Less {
+            return Ok(types);
+        }
+        self.notes.type_brackets.push(self.at);
+        let open = self.advance().pos;
+        if self.peek() == &TokenKind::Greater {
+            return Err(Error::at(
+                open,
+                "a `< >` behind a name holds the names of its types, like `<Key, Value>`",
+            ));
+        }
+        loop {
+            let (name, pos) = self.name("a type name")?;
+            types.push(Named { name, pos });
+            if !self.eat(&TokenKind::Comma) {
+                break;
+            }
+        }
+        self.notes.type_brackets.push(self.at);
+        self.expect(&TokenKind::Greater, "`,` or `>`")?;
+        Ok(types)
+    }
+
+    /// A type: a name, and behind the name of a template struct its types
+    /// in `< >`, like `Pair<R>` or `Table<Text, R>`. An array type is `[R]` and a
     /// dictionary type `[Ip: R]`. A `?` behind a type makes it optional:
     /// `R?` is `Option<R>`.
     pub(super) fn type_name(&mut self, wanted: &str) -> Result<TypeName, Error> {
@@ -81,7 +128,7 @@ impl Parser<'_> {
             library: None,
             name: OPTION.to_string(),
             pos: ty.pos,
-            of: Some(Box::new(ty)),
+            args: vec![ty],
             list: None,
         })
     }
@@ -95,18 +142,23 @@ impl Parser<'_> {
             None
         };
         let (name, pos) = self.name(wanted)?;
-        let mut of = None;
+        let mut args = Vec::new();
         if self.peek() == &TokenKind::Less {
             self.notes.type_brackets.push(self.at);
             self.advance();
-            of = Some(Box::new(self.type_name("a type")?));
+            loop {
+                args.push(self.type_name("a type")?);
+                if !self.eat(&TokenKind::Comma) {
+                    break;
+                }
+            }
             self.close_type()?;
         }
         Ok(TypeName {
             library,
             name,
             pos,
-            of,
+            args,
             list: None,
         })
     }
@@ -131,7 +183,7 @@ impl Parser<'_> {
             library: None,
             name,
             pos,
-            of: None,
+            args: Vec::new(),
             list: Some(list),
         })
     }
@@ -204,7 +256,7 @@ impl Parser<'_> {
                 TokenKind::Less => open += 1,
                 TokenKind::Greater if open > 0 => open -= 1,
                 TokenKind::GreaterEqual if open == 1 => return Some(TokenKind::Equals),
-                TokenKind::Ident(_) if open > 0 => {}
+                TokenKind::Ident(_) | TokenKind::Comma if open > 0 => {}
                 // The `?` of an optional type, like `R?`, belongs to it.
                 TokenKind::Question => {}
                 other if open == 0 => return Some(other.clone()),

@@ -5,7 +5,7 @@ use std::mem::replace;
 
 use super::Body;
 use crate::{
-    ast::{ANY, BOOL, TEXT},
+    ast::{ANY, BOOL, TEXT, TOLD},
     builtins::{FileOp, SystemOp, TimeOp},
     lexer::TokenKind,
     lsp::{
@@ -88,7 +88,7 @@ impl Body<'_> {
         match owner {
             Some(owner) => {
                 let (_, method) = known.method(&owner, name)?;
-                known.gives(method, receiver.as_ref(), &args)
+                known.gives(method, receiver.as_ref(), &args, &[])
             }
             None => {
                 if let Some(op) = FileOp::named(name) {
@@ -104,7 +104,7 @@ impl Body<'_> {
                     return Some(Ty::Text);
                 }
                 let (_, function) = known.free(name)?;
-                known.gives(function, None, &args)
+                known.gives(function, None, &args, &[])
             }
         }
     }
@@ -132,6 +132,7 @@ impl Body<'_> {
                     | TokenKind::LeftBracket
                     | TokenKind::RightBracket
                     | TokenKind::Colon
+                    | TokenKind::Comma
                     | TokenKind::Question,
                 ) => {}
                 _ => return false,
@@ -140,48 +141,48 @@ impl Body<'_> {
         }
     }
 
-    /// A call with its `T` written, like `zero<Point>()`. A type of 1 name
-    /// in the `< >` says what the call gives.
+    /// A call with its types written, like `zero<Point>()` or
+    /// `apply<_, Text>(xs, f)`. The types in the `< >` and the values tell
+    /// what the call gives.
     pub(super) fn typed_call(&mut self, name: &str) -> Option<Ty> {
         let range = self.range(self.at);
         self.index
             .name(&range, Symbol::Function(name.to_string()), Role::Function);
-        self.at += 1;
-        let mut depth = 0_usize;
-        let mut names = Vec::new();
-        while let Some(kind) = self.kind(self.at) {
-            match kind {
-                TokenKind::Less => depth += 1,
-                TokenKind::Greater => depth -= 1,
-                TokenKind::Ident(written) => {
-                    names.push(written.clone());
-                    let range = self.range(self.at);
-                    self.index.marks.push((range, Role::Type));
-                }
-                _ => {}
+        // The `<`.
+        self.at += 2;
+        let mut written = Vec::new();
+        while self.at < self.end {
+            // A `_` is a type the values of the call tell.
+            if matches!(self.kind(self.at), Some(TokenKind::Ident(told)) if told == TOLD) {
+                written.push(None);
+                self.at += 1;
+            } else {
+                let found = self.index.written_type(self.tokens, self.at, self.end)?;
+                written.push(Some(found.ty));
+                self.at = found.next;
             }
-            self.at += 1;
-            if depth == 0 {
-                break;
+            match self.kind(self.at) {
+                Some(TokenKind::Comma) => self.at += 1,
+                Some(TokenKind::Greater) => {
+                    self.at += 1;
+                    break;
+                }
+                _ => return None,
             }
         }
         // The `(` of the values.
         self.at += 1;
-        self.args();
-        let written = match names.as_slice() {
-            [only] => self.type_named(only),
-            _ => None,
-        };
+        let args = self.args();
         let known = self.known();
         let (_, function) = known.free(name)?;
-        known.filled(function.result.as_ref()?, written.as_ref())
+        known.gives(function, None, &args, &written)
     }
 
     /// The type a name is, when it names one: `T`, a number type, `Bool`,
     /// `Text`, a type of reflection or a struct.
     pub(super) fn type_named(&self, name: &str) -> Option<Ty> {
         if name == ANY {
-            return Some(Ty::Any);
+            return Some(Ty::any());
         }
         if let Some(ty) = number::named(name).and_then(Ty::number) {
             return Some(ty);

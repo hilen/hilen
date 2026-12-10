@@ -1,0 +1,67 @@
+Table<Key, Value> {
+    keys: [Key]
+    values: [Value]
+}
+
+Table {
+    get Key -> Value? = keys.index_of(a) {
+        Some(at) Some(values[at])
+        None None
+    }
+
+    with_values<Other> [Other] -> Table<Key, Other> = Table { keys: keys values: a }
+}
+
+Either<First, Second> {
+    Left(First)
+    Right(Second)
+}
+
+Both<First, Second> {
+    first: First
+    second: Second
+}
+
+size Table -> Z = a.keys.count
+
+first_key<Key, Value> Table<Key, Value> -> Key? = a.keys.first
+
+zip<First, Second>(xs: [First], ys: [Second]) -> [Both<First, Second>] {
+    out: [Both<First, Second>] = []
+    for at = 0..min(xs.count, ys.count) - 1 {
+        out.append(Both { first: xs[at] second: ys[at] })
+    }
+    out
+}
+
+apply<From, To>(xs: [From], f: From -> To) -> [To] = xs.map(f(a))
+
+describe<First, Second> Both<First, Second> -> Text = "{First} and {Second}"
+
+empty<Value> -> Value? = Value {
+    Number(_) Some(0)
+    Text Some("")
+    _ None
+}
+
+side Either<Z, Text> -> Text = a {
+    Left(number) "the number {number}"
+    Right(text) "the text {text}"
+}
+
+main {
+    print(zip([1 2], ["a" "b"]))
+    t: Table<Text, R> = Table { keys: ["x" "y"] values: [1 2] }
+    print(t.get("y"))
+    print(size(t))
+    print(first_key(t))
+    print(t.with_values([true false]))
+    print(from_json<Table<Text, R>>(`{"keys": ["x"], "values": [1]}`)!)
+    print(apply<Z, Text>([1 2], "{a}"))
+    print(apply<_, Text>([1 2], "<{a}>"))
+    print(apply([1 2], a * 10))
+    print(describe(Both { first: 1 second: "a" }))
+    print(empty<Text>())
+    print(side(Left(4)))
+    print(side(Right("b")))
+}

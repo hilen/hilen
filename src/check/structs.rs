@@ -5,7 +5,7 @@ use super::{
     Tables, World,
     names::{Names, Seen},
     not_small,
-    template::{Named, Pattern, StructTemplate, holds_nothing},
+    template::{Generics, Named, Pattern, StructTemplate, Told, holds_nothing},
 };
 use crate::{
     ast::{self, ANY, BOOL, List, TEXT, TypeName},
@@ -61,8 +61,14 @@ impl<'a> Tables<'a> {
         for (item, template) in program.structs.iter().zip(templates(program, &place)) {
             let unit = item.pos.origin.unit();
             let named = if template {
+                let names = if item.types.is_empty() {
+                    vec![ANY]
+                } else {
+                    item.types.iter().map(|named| named.name.as_str()).collect()
+                };
                 self.struct_templates.push(StructTemplate {
                     source: item,
+                    names,
                     fields: Vec::new(),
                     cases: Vec::new(),
                 });
@@ -73,7 +79,7 @@ impl<'a> Tables<'a> {
                     fields: Vec::new(),
                     cases: Vec::new(),
                     unit,
-                    of: None,
+                    of: Vec::new(),
                     text: None,
                 });
                 self.labels.push(item.name.clone());
@@ -84,6 +90,7 @@ impl<'a> Tables<'a> {
         }
         let mut patterns = Vec::with_capacity(program.structs.len());
         for item in &program.structs {
+            let mut generics = self.struct_generics(item)?;
             let mut fields = Vec::with_capacity(item.fields.len());
             for (at, field) in item.fields.iter().enumerate() {
                 if !is_small_case(&field.name) {
@@ -98,7 +105,7 @@ impl<'a> Tables<'a> {
                         format!("field `{}` is used twice", field.name),
                     ));
                 }
-                let pattern = self.pattern(&field.ty)?;
+                let pattern = self.pattern(&field.ty, &mut generics)?;
                 only_built(&pattern, &field.ty)?;
                 fields.push(pattern);
             }
@@ -112,12 +119,13 @@ impl<'a> Tables<'a> {
                 }
                 let mut data = Vec::with_capacity(case.data.len());
                 for ty in &case.data {
-                    let pattern = self.pattern(ty)?;
+                    let pattern = self.pattern(ty, &mut generics)?;
                     only_built(&pattern, ty)?;
                     data.push(pattern);
                 }
                 cases.push(data);
             }
+            told_by_values(item, &fields, &cases)?;
             patterns.push((fields, cases));
         }
         holds_itself(program, &place)?;
@@ -141,14 +149,14 @@ impl<'a> Tables<'a> {
             for (field, pattern) in item.fields.iter().zip(&field_patterns) {
                 fields.push(Field {
                     name: field.name.clone(),
-                    ty: self.make(pattern, None, field.ty.pos)?,
+                    ty: self.make(pattern, &Told::default(), field.ty.pos)?,
                 });
             }
             let mut cases = Vec::with_capacity(case_patterns.len());
             for (case, patterns) in item.cases.iter().zip(&case_patterns) {
                 let mut data = Vec::with_capacity(patterns.len());
                 for pattern in patterns {
-                    data.push(self.make(pattern, None, case.pos)?);
+                    data.push(self.make(pattern, &Told::default(), case.pos)?);
                 }
                 cases.push(Case {
                     name: case.name.clone(),
@@ -159,7 +167,7 @@ impl<'a> Tables<'a> {
             made.fields = fields;
             made.cases = cases;
         }
-        // The copy with a `T` that is not known. The try of a template
+        // The copy with types that are not known. The try of a template
         // works with it.
         for template in 0..self.struct_templates.len() {
             let pos = self.struct_templates[template].source.pos;
@@ -167,6 +175,44 @@ impl<'a> Tables<'a> {
         }
         Ok(())
     }
+
+    /// The type names the fields and the cases of a struct can use.
+    fn struct_generics(&self, item: &'a ast::Struct) -> Result<Generics<'a>, Error> {
+        match self.struct_names.of(item.pos.origin.unit(), &item.name) {
+            Some(Named::Template(_)) if !item.types.is_empty() => {
+                let mut generics = Generics::default();
+                self.declare(&item.types, &mut generics)?;
+                Ok(generics.fixed())
+            }
+            Some(Named::Template(template)) => Ok(Generics::of_struct(
+                &self.struct_templates[template].names,
+                false,
+            )),
+            _ => Ok(Generics::default()),
+        }
+    }
+}
+
+/// Each type name a struct declares stands in a field or in a case, so
+/// the values of a struct value tell its type.
+fn told_by_values(
+    item: &ast::Struct,
+    fields: &[Pattern],
+    cases: &[Vec<Pattern>],
+) -> Result<(), Error> {
+    for (at, named) in item.types.iter().enumerate() {
+        let mut held = fields.iter().chain(cases.iter().flatten());
+        if !held.any(|pattern| pattern.holds(at)) {
+            return Err(Error::at(
+                named.pos,
+                format!(
+                    "the type name `{}` stands in no field and no case of `{}`, so no value could tell its type",
+                    named.name, item.name
+                ),
+            ));
+        }
+    }
+    Ok(())
 }
 
 /// The struct of the source a written type names, by its place in the list
@@ -193,12 +239,16 @@ fn types_in(item: &ast::Struct) -> impl Iterator<Item = &TypeName> {
     fields.chain(item.cases.iter().flat_map(|case| &case.data))
 }
 
-/// Which structs are templates: one that names `T` in a field or in a
-/// case, or that holds a template struct with no type in `< >`, which then
-/// has the `T` of the struct around it. `place` gives the struct a written
-/// type names.
+/// Which structs are templates: one that declares type names in `< >`,
+/// one that names `T` in a field or in a case, or one that holds a template
+/// struct with no type in `< >`, which then has the `T` of the struct
+/// around it. `place` gives the struct a written type names.
 fn templates(program: &ast::Program, place: &impl Fn(&TypeName) -> Option<usize>) -> Vec<bool> {
-    let mut found = vec![false; program.structs.len()];
+    let mut found: Vec<bool> = program
+        .structs
+        .iter()
+        .map(|item| !item.types.is_empty())
+        .collect();
     loop {
         let mut grew = false;
         for (index, item) in program.structs.iter().enumerate() {
@@ -233,11 +283,10 @@ fn names_any(
         Some(List::Function(takes, gives)) => return takes.iter().any(inner) || inner(gives),
         None => {}
     }
-    match &ty.of {
-        Some(of) => names_any(of, place, templates, program),
-        None => place(ty)
-            .is_some_and(|index| templates[index] && !holds_nothing(&program.structs[index])),
+    if !ty.args.is_empty() {
+        return ty.args.iter().any(inner);
     }
+    place(ty).is_some_and(|index| templates[index] && !holds_nothing(&program.structs[index]))
 }
 
 /// A struct that holds itself would be a row of reals with no end, and so
@@ -293,8 +342,8 @@ fn structs_in(ty: &TypeName, place: &impl Fn(&TypeName) -> Option<usize>, found:
     if let Some(index) = place(ty) {
         found.push(index);
     }
-    if let Some(of) = &ty.of {
-        structs_in(of, place, found);
+    for arg in &ty.args {
+        structs_in(arg, place, found);
     }
 }
 

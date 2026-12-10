@@ -23,7 +23,7 @@ const FORMULA_PRINTS: &str = "14\n5.344535435783466e+69\n";
 /// What each example prints, by its path in the folder `examples`. Each
 /// file is a program that shows 1 feature, and `libraries` is a project
 /// that uses the library `geo`.
-const EXAMPLES: [(&str, &str); 58] = [
+const EXAMPLES: [(&str, &str); 59] = [
     (
         "basics/constants.math",
         "3.141592653589793\n6.283185307179586\n0.25\n",
@@ -193,6 +193,23 @@ const EXAMPLES: [(&str, &str); 58] = [
         "9\n2.25\nPair { first: 2 second: 1 }\n3\nPair { first: true second: false }\n",
     ),
     ("types/text.math", "(1, 2)\np is (1, 2)\n[(1, 2) (3, 4)]\n"),
+    (
+        "types/type_names.math",
+        r#"[Both { first: 1 second: "a" } Both { first: 2 second: "b" }]
+Some(2)
+2
+Some("x")
+Table { keys: ["x" "y"] values: [true false] }
+Table { keys: ["x"] values: [1] }
+["1" "2"]
+["<1>" "<2>"]
+[10 20]
+Z and Text
+Some("")
+the number 4
+the text b
+"#,
+    ),
 ];
 
 /// The programs under `folder`, as paths from `root` on. A folder with a

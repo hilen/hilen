@@ -69,6 +69,9 @@ pub enum Symbol {
     },
     /// A name outside every function with its value.
     Constant(String),
+    /// A type name a template declares in `< >`, like the `Key` of
+    /// `Table<Key, Value>`.
+    TypeName(String),
     /// The name of a library in front of a dot, like `geo` in `geo.area`.
     Library(String),
     /// A function, a type or a constant of a library, named with the
@@ -108,13 +111,15 @@ pub enum Ty {
     Open(bool),
     Bool,
     Text,
-    /// `T`: the type a template is used with.
-    Any,
+    /// A type name of a template, like `T` or the `Key` of
+    /// `Table<Key, Value>`: the type each use gives it.
+    Param(String),
     /// A struct by its name. A template struct with no `< >` is the one
-    /// of `T`, or one whose `T` the tokens do not tell.
+    /// of its own type names, or one whose types the tokens do not tell.
     Struct(String),
-    /// A template struct with the type of its `T`, like `Pair<R>`.
-    Of(String, Box<Ty>),
+    /// A template struct with its types, like `Pair<R>` or
+    /// `Table<Text, R>`.
+    Of(String, Vec<Ty>),
     /// An array of the type, like `[R]`.
     Array(Box<Ty>),
     /// A dictionary from the first type to the second one, like `[Ip: R]`.
@@ -125,6 +130,16 @@ pub enum Ty {
 }
 
 impl Ty {
+    /// The template struct `name` with 1 type, like an `Option`.
+    pub fn one(name: &str, ty: Self) -> Self {
+        Self::Of(name.to_string(), vec![ty])
+    }
+
+    /// `T`, the type name a template has with no `< >`.
+    pub fn any() -> Self {
+        Self::Param(ANY.to_string())
+    }
+
     /// A number type of the compiler as a type of the index.
     pub fn number(ty: Type) -> Option<Self> {
         match ty {
@@ -153,9 +168,14 @@ impl Ty {
             Self::Open(true) => REAL.to_string(),
             Self::Bool => BOOL.to_string(),
             Self::Text => TEXT.to_string(),
-            Self::Any => ANY.to_string(),
-            Self::Of(name, of) if name == OPTION => format!("{}?", of.written()),
-            Self::Of(name, of) if **of != Self::Any => format!("{name}<{}>", of.written()),
+            Self::Param(name) => name.clone(),
+            Self::Of(name, args) if name == OPTION && args.len() == 1 => {
+                format!("{}?", args[0].written())
+            }
+            Self::Of(name, args) if *args != [Self::any()] => {
+                let written: Vec<String> = args.iter().map(Self::written).collect();
+                format!("{name}<{}>", written.join(", "))
+            }
             Self::Struct(name) | Self::Of(name, _) => name.clone(),
             Self::Array(of) => format!("[{}]", of.written()),
             Self::Dict(key, value) => format!("[{}: {}]", key.written(), value.written()),
@@ -177,7 +197,7 @@ impl Ty {
             | Self::Open(_)
             | Self::Bool
             | Self::Text
-            | Self::Any
+            | Self::Param(_)
             | Self::Array(_)
             | Self::Dict(..)
             | Self::Function(..) => None,
@@ -201,9 +221,7 @@ impl Ty {
                                 bits: 8,
                                 signed: false,
                             })),
-                            TextOp::Number => {
-                                Some(Self::Of(OPTION.to_string(), Box::new(Self::Real)))
-                            }
+                            TextOp::Number => Some(Self::one(OPTION, Self::Real)),
                             TextOp::Lines | TextOp::Words | TextOp::Split => texts(),
                             TextOp::Trim | TextOp::Join | TextOp::Part | TextOp::Letter => {
                                 Some(Self::Text)
@@ -219,7 +237,7 @@ impl Ty {
                     .collect()
             }
             Self::Array(element) => {
-                let option = |of: Self| Some(Self::Of(OPTION.to_string(), Box::new(of)));
+                let option = |of: Self| Some(Self::one(OPTION, of));
                 let held = || option((**element).clone());
                 let same = || Some(self.clone());
                 let gives = |op: ArrayOp| match op {
@@ -248,7 +266,7 @@ impl Ty {
                 ("is_empty", Some(Self::Bool)),
                 ("keys", Some(Self::Array(key.clone()))),
                 ("contains", Some(Self::Bool)),
-                ("get", Some(Self::Of(OPTION.to_string(), value.clone()))),
+                ("get", Some(Self::one(OPTION, (**value).clone()))),
                 ("remove", None),
             ],
             _ => Vec::new(),
@@ -284,7 +302,7 @@ impl Ty {
             Self::Text => Some(
                 "A built in text: letters in quotes, like `\"total {sum}\"`. It never changes, `+` makes a new one.",
             ),
-            Self::Any => Some(
+            Self::Param(_) => Some(
                 "The type of a template. A struct or a function that names it works for every type, and each use says which one it is.",
             ),
             Self::Struct(_) | Self::Of(..) => None,
@@ -329,6 +347,9 @@ pub struct Struct {
     pub range: Range<usize>,
     /// The bytes from the name to the `}` that ends the struct.
     pub whole: Range<usize>,
+    /// The type names it declares in `< >`, like the `Key` and `Value` of
+    /// `Table<Key, Value>`.
+    pub types: Vec<String>,
     pub fields: Vec<Field>,
     pub cases: Vec<Case>,
 }
@@ -388,6 +409,9 @@ pub struct Function {
     pub header: Range<usize>,
     /// The type a method belongs to.
     pub owner: Option<Ty>,
+    /// The type names its head declares in `< >`, like the `First` and
+    /// `Second` of `zip<First, Second>`.
+    pub types: Vec<String>,
     /// What a call gives: the type behind a `->`, else the type of the
     /// value the body ends with, as far as the tokens tell it. None for a
     /// function that gives nothing too.
@@ -434,6 +458,9 @@ pub struct Index {
     /// The types the compiler settled for the written numbers. With none
     /// for a number it is a `Z`, or an `R` when it has a `.`.
     pub numbers: Numbers,
+    /// The type names the templates of the text declare in `< >`, each
+    /// with the bytes of its first declaration.
+    pub type_names: Vec<(String, Range<usize>)>,
 }
 
 impl Index {
@@ -471,9 +498,29 @@ impl Index {
         self.marks.push((range.clone(), role));
     }
 
+    /// A type name a template declares in `< >`, where it is declared.
+    pub fn declare_type_name(&mut self, name: &str, range: Range<usize>) {
+        if !self.type_names.iter().any(|(known, _)| known == name) {
+            self.type_names.push((name.to_string(), range.clone()));
+        }
+        self.name(
+            &range,
+            Symbol::TypeName(name.to_string()),
+            Role::TypeParameter,
+        );
+    }
+
     /// A name that stands where a type is due. `library` is the library
     /// written in front of it.
     fn type_at(&mut self, name: &str, range: Range<usize>, library: Option<&str>) -> Ty {
+        if library.is_none() && self.type_names.iter().any(|(known, _)| known == name) {
+            self.name(
+                &range,
+                Symbol::TypeName(name.to_string()),
+                Role::TypeParameter,
+            );
+            return Ty::Param(name.to_string());
+        }
         let numbered = library
             .is_none()
             .then(|| number::named(name).and_then(Ty::number))
@@ -482,7 +529,7 @@ impl Index {
             _ if numbered.is_some() => (numbered.unwrap_or(Ty::Real), Role::Type),
             BOOL => (Ty::Bool, Role::Type),
             TEXT => (Ty::Text, Role::Type),
-            ANY => (Ty::Any, Role::TypeParameter),
+            ANY => (Ty::any(), Role::TypeParameter),
             _ => (Ty::Struct(name.to_string()), Role::Type),
         };
         let symbol = Symbol::Type(ty.clone());
@@ -569,14 +616,14 @@ impl Index {
             return Some(found);
         }
         Some(Written {
-            ty: Ty::Of(OPTION.to_string(), Box::new(found.ty)),
+            ty: Ty::one(OPTION, found.ty),
             next: found.next + 1,
             equals: false,
         })
     }
 
-    /// A type by its name, and behind the name of a template struct the
-    /// type of its `T` in `< >`, like `Pair<R>`. A library can stand in
+    /// A type by its name, and behind the name of a template struct its
+    /// types in `< >`, like `Pair<R>` or `Table<Text, R>`. A library can stand in
     /// front of the name, like `geo.Point`.
     fn named_type(&mut self, tokens: &[Token], at: usize, end: usize) -> Option<Written> {
         let kind = |at: usize| tokens.get(at).filter(|_| at < end).map(|token| &token.kind);
@@ -606,10 +653,21 @@ impl Index {
             return Some(plain(ty, at + 1));
         }
         // A `<` with no type behind it yet.
-        let Some(inner) = self.written_type(tokens, at + 2, end) else {
+        let Some(mut inner) = self.written_type(tokens, at + 2, end) else {
             return Some(plain(ty, at + 2));
         };
-        let ty = Ty::Of(name.clone(), Box::new(inner.ty));
+        let mut args = vec![inner.ty.clone()];
+        while kind(inner.next) == Some(&TokenKind::Comma) {
+            match self.written_type(tokens, inner.next + 1, end) {
+                Some(next) => {
+                    args.push(next.ty.clone());
+                    inner = next;
+                }
+                // A `,` with no type behind it yet.
+                None => return Some(plain(Ty::Struct(name.clone()), inner.next + 1)),
+            }
+        }
+        let ty = Ty::Of(name.clone(), args);
         Some(match kind(inner.next) {
             Some(TokenKind::Greater) => plain(ty, inner.next + 1),
             Some(TokenKind::GreaterEqual) => Written {

@@ -80,7 +80,7 @@ impl Tables<'_> {
             fields,
             cases: Vec::new(),
             unit: self.structs[made.owner].unit,
-            of: None,
+            of: Vec::new(),
             text: None,
         });
         self.labels

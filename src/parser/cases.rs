@@ -21,6 +21,7 @@ impl Parser<'_> {
     pub(super) fn enumeration(&mut self) -> Result<Struct, Error> {
         let start = self.start();
         let (name, pos) = self.name("an enum name")?;
+        let types = self.declared()?;
         self.expect(&TokenKind::LeftBrace, "`{`")?;
         let mut cases = Vec::new();
         while !self.eat(&TokenKind::RightBrace) {
@@ -46,6 +47,7 @@ impl Parser<'_> {
         Ok(Struct {
             name,
             pos,
+            types,
             fields: Vec::new(),
             cases,
             whole: start..self.read_to(),

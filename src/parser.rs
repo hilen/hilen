@@ -8,7 +8,7 @@ use std::mem::replace;
 
 use crate::{
     ast::{
-        ANY, BinaryOp, Binding, Block, Body, Constant, Expr, ExprKind, Function, Impl, List, PARAM,
+        BinaryOp, Binding, Block, Body, Constant, Expr, ExprKind, Function, Impl, List, PARAM,
         Program, Statement, Struct, TEST, TypeName,
     },
     error::{Error, Pos},
@@ -82,11 +82,7 @@ pub fn parse(text: &str, tokens: Vec<Token>, program: &mut Program) -> Result<No
             // A block that starts with a capital name holds the cases of an
             // enum. A field and a method start with a small letter, and a
             // field has a `:` behind it.
-            _ if names_struct
-                && parser.peek_at(1) == &TokenKind::LeftBrace
-                && parser.capital_at(2)
-                && parser.peek_at(3) != &TokenKind::Colon =>
-            {
+            _ if names_struct && parser.heads_enum() => {
                 program.structs.push(parser.enumeration()?);
             }
             // The block of a struct holds its fields or its methods. The
@@ -271,19 +267,29 @@ impl Parser<'_> {
         };
         match self.peek_at(ahead) {
             TokenKind::Ident(_) => {
-                let next = self.peek_at(ahead + 1);
-                let typed = self
-                    .behind_type(ahead + 1)
-                    .is_some_and(|behind| body(&behind));
+                let head = self.behind_declared(ahead + 1);
+                let next = self.peek_at(head);
+                let typed = self.behind_type(head).is_some_and(|behind| body(&behind));
                 next == &TokenKind::LeftParen || body(next) || typed
             }
             other => sign(other).is_some(),
         }
     }
 
-    /// The block behind the name of a struct holds its methods.
+    /// The block behind the name of a struct holds its methods. A block
+    /// of methods has no `< >`, but one written there still marks it.
     fn heads_methods(&self) -> bool {
-        self.peek_at(1) == &TokenKind::LeftBrace && self.heads_method(2)
+        let open = self.behind_declared(1);
+        self.peek_at(open) == &TokenKind::LeftBrace && self.heads_method(open + 1)
+    }
+
+    /// The block behind the name of a struct, and behind the `< >` of its
+    /// type names, holds the cases of an enum.
+    fn heads_enum(&self) -> bool {
+        let open = self.behind_declared(1);
+        self.peek_at(open) == &TokenKind::LeftBrace
+            && self.capital_at(open + 1)
+            && self.peek_at(open + 2) != &TokenKind::Colon
     }
 
     /// A block of methods starts here for a struct with its library in
@@ -304,20 +310,14 @@ impl Parser<'_> {
                 ),
             ));
         }
-        if self.peek() == &TokenKind::Less {
-            return Err(Error::at(
-                self.advance().pos,
-                format!(
-                    "`{name}` has no `< >` here: a field of the type `{ANY}` makes a struct a template, and its methods are for every `{name}`"
-                ),
-            ));
-        }
+        let types = self.declared()?;
         self.expect(&TokenKind::LeftBrace, "`{`")?;
         let fields = self.bindings(&TokenKind::RightBrace, "a field name", Some(&name))?;
         self.expect(&TokenKind::RightBrace, "`}`")?;
         Ok(Struct {
             name,
             pos,
+            types,
             fields,
             cases: Vec::new(),
             whole: start..self.read_to(),
@@ -335,11 +335,19 @@ impl Parser<'_> {
             None
         };
         let (name, pos) = self.name("a struct name")?;
+        if self.peek() == &TokenKind::Less {
+            return Err(Error::at(
+                self.advance().pos,
+                format!(
+                    "a block of methods has no `< >`, its methods take the type names of `{name}` from where `{name}` is defined"
+                ),
+            ));
+        }
         let target = TypeName {
             library,
             name,
             pos,
-            of: None,
+            args: Vec::new(),
             list: None,
         };
         self.expect(&TokenKind::LeftBrace, "`{`")?;
@@ -390,6 +398,7 @@ impl Parser<'_> {
         Ok(Function {
             name,
             pos,
+            types: Vec::new(),
             params: Vec::new(),
             result: None,
             body,
@@ -428,6 +437,17 @@ impl Parser<'_> {
                 }
                 None => return Err(unexpected(wanted, &other, pos)),
             },
+        };
+        let types = if self.peek() == &TokenKind::Less && self.touches() {
+            if BinaryOp::of_sign(&name).is_some() {
+                return Err(Error::at(
+                    self.advance().pos,
+                    "a sign has no `< >`, only a method with a name declares type names, like `map<Other>`",
+                ));
+            }
+            self.declared()?
+        } else {
+            Vec::new()
         };
         let params = if self.peek() == &TokenKind::LeftParen {
             let open = self.advance().pos;
@@ -494,6 +514,7 @@ impl Parser<'_> {
             return Ok(Function {
                 name,
                 pos,
+                types,
                 params,
                 result,
                 body,
@@ -522,6 +543,7 @@ impl Parser<'_> {
             return Ok(Function {
                 name,
                 pos,
+                types,
                 params,
                 result,
                 body: Body::Hidden { changes },
@@ -548,6 +570,7 @@ impl Parser<'_> {
         Ok(Function {
             name,
             pos,
+            types,
             params,
             result,
             body,

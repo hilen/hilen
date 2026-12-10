@@ -10,11 +10,11 @@ use super::{
     },
     shelf::{Book, Part},
 };
-use crate::ast::{BOOL, BinaryOp, TEXT};
 
-/// How deep a struct is looked into for a `T`. A struct of code that is
-/// still typed can hold itself, and the look would never end.
-const DEEPEST: usize = 8;
+mod templates;
+
+pub use self::templates::Told;
+use crate::ast::{BOOL, BinaryOp, TEXT};
 
 /// The words of the language a body can hold.
 const WORDS: [&str; 15] = [
@@ -195,235 +195,6 @@ impl<'a> Known<'a> {
             .is_some_and(|(_, item)| !item.cases.is_empty())
     }
 
-    /// The type of a value of a case of the enum `owner`. The values of a
-    /// case of a template enum say what its `T` is. `values` are the types
-    /// of the values in its `()`.
-    pub fn case_type(self, owner: &str, name: &str, values: &[Option<Ty>]) -> Ty {
-        let bare = Ty::Struct(owner.to_string());
-        let Some((_, case)) = self.case(owner, name).filter(|_| self.template(owner)) else {
-            return bare;
-        };
-        let mut of = None;
-        for (pattern, value) in case.data.iter().zip(values) {
-            if let (Some(pattern), Some(value)) = (pattern, value)
-                && !self.fits(pattern, value, &mut of)
-            {
-                break;
-            }
-        }
-        match of {
-            Some(of) => Ty::Of(owner.to_string(), Box::new(of)),
-            None => bare,
-        }
-    }
-
-    /// The struct is a template: a field or a case of it names `T`, or
-    /// holds a template struct with no `< >`.
-    pub fn template(self, name: &str) -> bool {
-        self.template_within(name, 0)
-    }
-
-    fn template_within(self, name: &str, depth: usize) -> bool {
-        let Some((_, item)) = self.structure(name).filter(|_| depth < DEEPEST) else {
-            return false;
-        };
-        let fields = item.fields.iter().map(|field| field.ty.as_ref());
-        let cases = item
-            .cases
-            .iter()
-            .flat_map(|case| case.data.iter().map(Option::as_ref));
-        fields
-            .chain(cases)
-            .flatten()
-            .any(|ty| self.names_any(ty, depth + 1))
-    }
-
-    /// `T` stands in the type: by its name, or as a template struct with
-    /// no `< >`.
-    fn names_any(self, ty: &Ty, depth: usize) -> bool {
-        match ty {
-            Ty::Any => true,
-            Ty::Real | Ty::Float32 | Ty::Whole(_) | Ty::Open(_) | Ty::Bool | Ty::Text => false,
-            Ty::Of(_, of) | Ty::Array(of) => self.names_any(of, depth),
-            Ty::Dict(key, value) => self.names_any(key, depth) || self.names_any(value, depth),
-            Ty::Function(takes, gives) => {
-                takes.iter().any(|ty| self.names_any(ty, depth)) || self.names_any(gives, depth)
-            }
-            Ty::Struct(name) => self.template_within(name, depth),
-        }
-    }
-
-    /// A value of the type `ty` can stand where `pattern` is written.
-    /// `of` is the `T` of the call as far as the values before told it,
-    /// and a `T` in the pattern that has no type yet takes this one.
-    pub fn fits(self, pattern: &Ty, ty: &Ty, of: &mut Option<Ty>) -> bool {
-        match (pattern, ty) {
-            (Ty::Any, _) => match of {
-                Some(known) => known == ty,
-                None => {
-                    *of = Some(ty.clone());
-                    true
-                }
-            },
-            (Ty::Real, Ty::Real)
-            | (Ty::Float32, Ty::Float32)
-            | (Ty::Bool, Ty::Bool)
-            | (Ty::Text, Ty::Text) => true,
-            (Ty::Whole(wanted), Ty::Whole(found)) => wanted == found,
-            // A written number is of the number type its place names.
-            (Ty::Real | Ty::Float32 | Ty::Whole(_), Ty::Open(_)) => true,
-            // A template struct with no `< >` is the one of `T`.
-            (Ty::Struct(name), Ty::Of(other, arg)) => {
-                name == other && self.template(name) && self.fits(&Ty::Any, arg, of)
-            }
-            (Ty::Struct(name), Ty::Struct(other)) => {
-                if name == other && self.template(name) && of.is_none() {
-                    *of = Some(Ty::Any);
-                }
-                name == other
-            }
-            (Ty::Of(name, inner), Ty::Of(other, arg)) => name == other && self.fits(inner, arg, of),
-            // The tokens did not tell the `T` of this value.
-            (Ty::Of(name, _), Ty::Struct(other)) => name == other,
-            (Ty::Array(inner), Ty::Array(element)) => self.fits(inner, element, of),
-            (Ty::Dict(key, value), Ty::Dict(key_type, value_type)) => {
-                self.fits(key, key_type, of) && self.fits(value, value_type, of)
-            }
-            (Ty::Function(takes, gives), Ty::Function(taken, given)) => {
-                takes.len() == taken.len()
-                    && takes
-                        .iter()
-                        .zip(taken)
-                        .all(|(pattern, ty)| self.fits(pattern, ty, of))
-                    && self.fits(gives, given, of)
-            }
-            _ => false,
-        }
-    }
-
-    /// The type with `of` in the place of each `T`. With no `of` a
-    /// template struct stays with no `< >`, and a bare `T` is not known.
-    pub fn filled(self, ty: &Ty, of: Option<&Ty>) -> Option<Ty> {
-        let bare = |name: &String| Ty::Struct(name.clone());
-        match ty {
-            Ty::Real | Ty::Float32 | Ty::Whole(_) | Ty::Open(_) => Some(ty.clone()),
-            Ty::Bool => Some(Ty::Bool),
-            Ty::Text => Some(Ty::Text),
-            Ty::Any => of.cloned(),
-            Ty::Of(name, inner) => Some(match self.filled(inner, of) {
-                Some(inner) => Ty::Of(name.clone(), Box::new(inner)),
-                None => bare(name),
-            }),
-            Ty::Struct(name) => Some(match of.filter(|_| self.template(name)) {
-                Some(of) => Ty::Of(name.clone(), Box::new(of.clone())),
-                None => bare(name),
-            }),
-            Ty::Array(inner) => Some(Ty::Array(Box::new(self.filled(inner, of)?))),
-            Ty::Dict(key, value) => Some(Ty::Dict(
-                Box::new(self.filled(key, of)?),
-                Box::new(self.filled(value, of)?),
-            )),
-            Ty::Function(takes, gives) => {
-                let taken: Option<Vec<Ty>> = takes.iter().map(|ty| self.filled(ty, of)).collect();
-                Some(Ty::Function(taken?, Box::new(self.filled(gives, of)?)))
-            }
-        }
-    }
-
-    /// The type of a field of a value of the type `receiver`. The `T` of
-    /// the field is the one of the value.
-    pub fn field_type(self, field: &Ty, receiver: &Ty) -> Option<Ty> {
-        let of = match receiver {
-            Ty::Of(_, of) => Some(&**of),
-            Ty::Struct(name) if self.template(name) => Some(&Ty::Any),
-            Ty::Struct(_)
-            | Ty::Real
-            | Ty::Float32
-            | Ty::Whole(_)
-            | Ty::Open(_)
-            | Ty::Bool
-            | Ty::Text
-            | Ty::Any
-            | Ty::Array(_)
-            | Ty::Dict(..)
-            | Ty::Function(..) => None,
-        };
-        self.filled(field, of)
-    }
-
-    /// What a function gives for the types of 1 call. `receiver` is the
-    /// type a method is called on, and `args` the types of the values.
-    pub fn gives(
-        self,
-        function: &Function,
-        receiver: Option<&Ty>,
-        args: &[Option<Ty>],
-    ) -> Option<Ty> {
-        let mut of = None;
-        let mut fit = true;
-        if let (Some(owner), Some(receiver)) = (&function.owner, receiver) {
-            fit = self.fits(owner, receiver, &mut of);
-        }
-        for (param, arg) in function.params().zip(args) {
-            if let (true, Some(param), Some(arg)) = (fit, param, arg) {
-                fit = self.fits(param, arg, &mut of);
-            }
-        }
-        // A value of another type is a mistake the compiler tells. What
-        // the values in front of it said still stands.
-        self.filled(function.result.as_ref()?, of.as_ref())
-    }
-
-    /// The type of a struct value. The values of a template struct say
-    /// what its `T` is. `values` are the fields the value names, each with
-    /// the type of its value.
-    pub fn valued(self, name: &str, values: &[(String, Option<Ty>)]) -> Ty {
-        let bare = Ty::Struct(name.to_string());
-        let Some((_, item)) = self.structure(name).filter(|_| self.template(name)) else {
-            return bare;
-        };
-        let mut of = None;
-        for (field, value) in values {
-            let pattern = item.fields.iter().find(|known| known.name == *field);
-            let pattern = pattern.and_then(|known| known.ty.as_ref());
-            if let (Some(pattern), Some(value)) = (pattern, value)
-                && !self.fits(pattern, value, &mut of)
-            {
-                break;
-            }
-        }
-        match of {
-            Some(of) => Ty::Of(name.to_string(), Box::new(of)),
-            None => bare,
-        }
-    }
-
-    /// What a sign gives with a value of `left` in front of it and one of
-    /// `right` behind it. `right` is None for the minus in front of a
-    /// value.
-    pub fn sign(self, left: &Ty, op: BinaryOp, right: Option<&Ty>) -> Option<Ty> {
-        let result = |function: &Function| {
-            let mut of = None;
-            let owner = function.owner.as_ref()?;
-            if function.name != op.sign() || !self.fits(owner, left, &mut of) {
-                return None;
-            }
-            let mut params = function.params();
-            let fits = match (right, params.next()) {
-                (None, None) => true,
-                (Some(right), Some(Some(param))) => {
-                    params.next().is_none() && self.fits(param, right, &mut of)
-                }
-                _ => false,
-            };
-            let gives = function.result.as_ref();
-            fits.then(|| gives.and_then(|ty| self.filled(ty, of.as_ref())))
-        };
-        self.functions()
-            .find_map(|(_, function)| result(function))
-            .flatten()
-    }
-
     /// A function that is no method.
     pub fn free(self, name: &str) -> Option<(Home, &'a Function)> {
         self.functions()
@@ -459,7 +230,7 @@ impl<'a> Known<'a> {
                 | Ty::Open(_)
                 | Ty::Bool
                 | Ty::Text
-                | Ty::Any
+                | Ty::Param(_)
                 | Ty::Of(..)
                 | Ty::Array(_)
                 | Ty::Dict(..)
@@ -485,6 +256,14 @@ impl<'a> Known<'a> {
             Symbol::Constant(name) => {
                 let (home, constant) = self.constant(name)?;
                 (home, &constant.range)
+            }
+            Symbol::TypeName(name) => {
+                let (_, range) = self
+                    .index
+                    .type_names
+                    .iter()
+                    .find(|(known, _)| known == name)?;
+                (Home::Here, range)
             }
             // The top of the header of the library.
             Symbol::Library(name) => {
@@ -536,6 +315,7 @@ impl<'a> Known<'a> {
             Symbol::Constant(name) => self
                 .constant(name)
                 .map(|(home, constant)| cut(home, &constant.whole)),
+            Symbol::TypeName(name) => Some(name.clone()),
             // The project file says what a library is, not a text here.
             Symbol::Library(_) => None,
             Symbol::Of { library, symbol } => self.within(library).describe(symbol, source),
@@ -547,6 +327,9 @@ impl<'a> Known<'a> {
     pub fn about(symbol: &Symbol) -> Option<&'static str> {
         match symbol {
             Symbol::Type(ty) => ty.about(),
+            Symbol::TypeName(_) => Some(
+                "A type name of a template, declared in `< >` behind its name. Each use of the template gives it a type.",
+            ),
             Symbol::Of { symbol, .. } => Self::about(symbol),
             Symbol::Function(_)
             | Symbol::Field { .. }

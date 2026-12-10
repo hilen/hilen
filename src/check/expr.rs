@@ -11,7 +11,7 @@ use super::{
     texts::BYTE,
 };
 use crate::{
-    ast::{self, ANY, BOOL, COMPLEX, ExprKind as Source, FieldInit, PARAM, SECOND},
+    ast::{self, BOOL, COMPLEX, ExprKind as Source, FieldInit, PARAM, SECOND},
     builtins::{SystemOp, TimeOp},
     error::{Error, Pos, Unit},
     meta::Known,
@@ -57,7 +57,10 @@ impl<'a> Scope<'a> {
         };
         if let Some(Type::Function(wanted)) = hint {
             let (takes, gives) = self.tables.callable(wanted);
-            if let Some(found) = self.function_value(source, &takes, Some(gives))? {
+            // What the function gives can be not known yet, like the `To`
+            // of `apply<From, To>`. Its body says it then.
+            let gives = Some(gives).filter(|gives| self.tables.settled(*gives));
+            if let Some(found) = self.function_value(source, &takes, gives)? {
                 return Ok(found);
             }
         }
@@ -94,7 +97,7 @@ impl<'a> Scope<'a> {
             Source::Logic { op, left, right } => self.logic(*op, left, right, pos),
             Source::Shift { up, value, by } => self.shift(*up, value, by),
             Source::Compare { first, links } => self.compare(first, links),
-            Source::Call { name, args, of } => self.call(name, args, of.as_ref(), pos),
+            Source::Call { name, args, types } => self.call(name, args, types, pos),
             Source::Array(elements) => self.array(elements, hint, pos),
             Source::Dict(entries) => self.dict(entries, hint, pos),
             Source::Index { base, index } => self.index(base, index, pos),
@@ -113,8 +116,8 @@ impl<'a> Scope<'a> {
                 base,
                 name,
                 args,
-                of,
-            } => self.method_call(base, name, args, of.as_ref(), pos),
+                types,
+            } => self.method_call(base, name, args, types, pos),
             Source::Literal {
                 library,
                 name,
@@ -453,7 +456,7 @@ impl<'a> Scope<'a> {
             }
             // A part of a value that is not known yet. It keeps its place,
             // so a new value for it still finds the local it is in.
-            Type::Unknown => {
+            Type::Unknown | Type::Args(_) => {
                 return Ok(Expr {
                     kind: ExprKind::Part {
                         base: Box::new(base),
@@ -552,9 +555,10 @@ impl<'a> Scope<'a> {
     }
 
     /// A value of a template struct, like `Pair { first: 1 second: 2 }`.
-    /// Its values say what `T` is, and it is a value of the copy of the
-    /// struct for that type. `hint` is the type of its place, when it is
-    /// known: a copy of the same struct there says what `T` is first.
+    /// Its values tell the types of its type names, and it is a value of
+    /// the copy of the struct for those types. `hint` is the type of its
+    /// place, when it is known: a copy of the same struct there tells them
+    /// first.
     fn template_literal(
         &mut self,
         template: usize,
@@ -565,20 +569,22 @@ impl<'a> Scope<'a> {
     ) -> Result<Expr, Error> {
         let tables = self.tables;
         let found = &tables.struct_templates[template];
+        let names = found.names();
         let known = match hint {
             Some(Type::Struct(owner)) => tables.copied[owner]
                 .filter(|(made, of)| *made == template && tables.settled(*of))
-                .map(|(_, of)| of),
+                .map(|(_, of)| tables.told(&names, of)),
             _ => None,
         };
+        let known = known.unwrap_or_else(|| tables.struct_told(template));
         if let Some(case) = found.source.cases.first() {
             return Err(self.enum_literal(&case.name, name, pos));
         }
         let fields = &found.source.fields;
         let mut given = vec![false; fields.len()];
-        // What `T` is, as far as the place and the values read so far
-        // told it.
-        let mut told = known;
+        // The types of the type names, as far as the place and the values
+        // read so far told them.
+        let mut told = known.clone();
         let mut sources = Vec::with_capacity(inits.len());
         let mut places = Vec::with_capacity(inits.len());
         let mut waiting: Vec<Option<Expr>> = Vec::with_capacity(inits.len());
@@ -599,16 +605,16 @@ impl<'a> Scope<'a> {
             let pattern = &found.fields[index];
             sources.push((&init.value, pattern));
             places.push((index, init.value.pos));
-            // A function whose type has a `T` that is not known yet is
-            // read behind the other values, which say what `T` is.
-            if told.is_none() && matches!(pattern, Pattern::Function(..)) && pattern.any() {
+            // A function whose type has a type name that is not known yet
+            // is read behind the other values, which tell its type.
+            if !told.fills(pattern) && matches!(pattern, Pattern::Function(..)) {
                 waiting.push(None);
                 continue;
             }
-            if told.is_some() || !pattern.any() {
+            if told.fills(pattern) {
                 // A copy the type needs can be not made yet. The value
                 // waits for it then.
-                let wanted = self.filled(pattern, told, init.value.pos);
+                let wanted = self.filled(pattern, &told, init.value.pos);
                 self.hint = Some(wanted.unwrap_or(Type::Unknown));
             } else if hint == Some(Type::Unknown) {
                 self.hint = hint;
@@ -627,17 +633,17 @@ impl<'a> Scope<'a> {
             .iter()
             .map(|(index, value, _)| (&found.fields[*index], value.ty))
             .collect();
-        self.settle_for(&pairs, known);
+        self.settle_for(&pairs, &known);
         let mut values = Vec::with_capacity(inits.len());
-        let mut of = known;
+        let mut told = known;
         for (index, value, place) in read {
             let pattern = &found.fields[index];
             let ty = self.now(value.ty);
-            if !tables.fits(pattern, ty, &mut of) {
-                if let Some(wanted) = self.filled(pattern, of, place) {
+            if !tables.fits(pattern, ty, &mut told) {
+                if let Some(wanted) = self.filled(pattern, &told, place) {
                     self.wish(&value, wanted);
                 }
-                let problem = self.misfit(pattern, of, ty, &format!("this `{name}`"));
+                let problem = self.misfit(pattern, &told, ty, &format!("this `{name}`"));
                 return Err(Error::at(place, problem));
             }
             values.push((index, value));
@@ -648,8 +654,8 @@ impl<'a> Scope<'a> {
                 format!("missing field `{}` of `{name}`", fields[missing].name),
             ));
         }
-        // No value says what `T` is while the type of each is not known.
-        let Some(of) = of else {
+        // No value tells a type while the type of each is not known.
+        let Some(of) = tables.key(&told) else {
             return Ok(unknown());
         };
         let Some(&owner) = tables.struct_copies.get(&(template, of)) else {
@@ -664,30 +670,6 @@ impl<'a> Scope<'a> {
             kind: ExprKind::Literal(values),
             ty: Type::Struct(owner),
         })
-    }
-
-    /// The error text for a value that does not fit a type with a `T` in
-    /// it. `of` is the `T` the values before gave, and `around` names
-    /// what they stand in, like `this call`.
-    pub(super) fn misfit(
-        &self,
-        pattern: &Pattern,
-        of: Option<Type>,
-        found: Type,
-        around: &str,
-    ) -> String {
-        match (pattern, of) {
-            (Pattern::Any, Some(known)) => format!(
-                "`{ANY}` is {} in {around}, but this is {}",
-                self.a(known),
-                self.a(found)
-            ),
-            _ => format!(
-                "{} is needed here, but this is {}",
-                self.tables.wanted(pattern, of),
-                self.a(found)
-            ),
-        }
     }
 
     /// Where a value lives, when it is a local, a field inside one, or an
@@ -784,7 +766,7 @@ impl<'a> Scope<'a> {
                 format!("a `{}`", self.type_name(ty))
             }
             Type::Unit => "no value".to_string(),
-            Type::Unknown => "a value".to_string(),
+            Type::Unknown | Type::Args(_) => "a value".to_string(),
             Type::Open(_) => "a number".to_string(),
         }
     }

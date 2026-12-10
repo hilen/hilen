@@ -6,7 +6,10 @@ use std::mem::replace;
 use super::Body;
 use crate::{
     lexer::TokenKind,
-    lsp::index::{Dot, Local, LocalKind, Role, Symbol, Ty},
+    lsp::{
+        index::{Dot, Local, LocalKind, Role, Symbol, Ty},
+        known::Told,
+    },
     names::starts_capital,
 };
 
@@ -166,9 +169,10 @@ impl Body<'_> {
     /// arm whose type the tokens tell.
     pub(super) fn arms(&mut self, value: Option<&Ty>) -> Option<Ty> {
         let owner = value.and_then(Ty::owner).map(str::to_string);
-        let of = match value {
-            Some(Ty::Of(_, of)) => Some((**of).clone()),
-            _ => None,
+        // The types of a template enum the value tells.
+        let told = match value {
+            Some(ty @ Ty::Of(..)) => self.known().told_of(ty),
+            _ => Told::default(),
         };
         let outer = replace(&mut self.condition, false);
         let spaced = replace(&mut self.spaced, false);
@@ -183,7 +187,7 @@ impl Body<'_> {
                 None => break,
                 Some(TokenKind::Ident(name)) if name == ANY_CASE => self.at += 1,
                 Some(TokenKind::Ident(name)) if starts_capital(name) => {
-                    self.arm(name, owner.as_deref(), of.as_ref());
+                    self.arm(name, owner.as_deref(), &told);
                 }
                 // A piece that starts no arm, like one that is still typed.
                 _ => {
@@ -207,9 +211,9 @@ impl Body<'_> {
 
     /// The case of an arm, from its name on, with the names of its values
     /// in `()` right behind it. Each name is a local of the type of its
-    /// value. `owner` is the enum of the value of the match, and `of` its
-    /// `T`.
-    fn arm(&mut self, name: &str, owner: Option<&str>, of: Option<&Ty>) {
+    /// value. `owner` is the enum of the value of the match, and `told`
+    /// the types of its type names.
+    fn arm(&mut self, name: &str, owner: Option<&str>, told: &Told) {
         let range = self.range(self.at);
         self.at += 1;
         let known = self.known();
@@ -243,7 +247,7 @@ impl Body<'_> {
                 .and_then(|data| data.get(place))
                 .cloned()
                 .flatten();
-            let ty = written.and_then(|written| self.known().filled(&written, of));
+            let ty = written.and_then(|written| self.known().filled(&written, told));
             if bind != ANY_CASE {
                 self.bind(bind, ty);
             }

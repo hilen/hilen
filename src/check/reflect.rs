@@ -99,15 +99,19 @@ impl<'a> Scope<'a> {
             .is_some_and(|copy| copy.of == Type::Unknown)
     }
 
-    /// The `Type` a bare name means as a value: `T` in a copy of a
-    /// template, or the name of a type. None for any other name.
+    /// The `Type` a bare name means as a value: a type name in a copy of
+    /// a template, or the name of a type. None for any other name.
     pub(super) fn type_name_value(&self, name: &str, pos: Pos) -> Result<Option<Expr>, Error> {
+        if let Some(at) = self.generics().find(name) {
+            let told = self.tables.told_of(self.signature.copy);
+            return Ok(match told.get(at) {
+                Some(Type::Unknown) => Some(unknown()),
+                Some(Type::Unit) | None => None,
+                Some(of) => Some(type_value(of)),
+            });
+        }
         if name == ANY {
-            return Ok(self.signature.copy.and_then(|copy| match copy.of {
-                Type::Unknown => Some(unknown()),
-                Type::Unit => None,
-                of => Some(type_value(of)),
-            }));
+            return Ok(None);
         }
         if let Some(ty) = number::named(name) {
             return Ok(Some(type_value(ty)));
@@ -197,7 +201,9 @@ impl<'a> Scope<'a> {
                     )],
                 ),
             },
-            Type::Unit | Type::Unknown | Type::Open(_) | Type::Meta(_) => return Ok(None),
+            Type::Unit | Type::Unknown | Type::Open(_) | Type::Meta(_) | Type::Args(_) => {
+                return Ok(None);
+            }
         }))
     }
 

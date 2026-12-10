@@ -4,26 +4,34 @@
 //!
 //! A call of a template is a call of its copy for the types of the call.
 
+mod copies;
+
 use std::ptr;
 
 use super::{
     EPRINT, Operator, PRINT, REFUSE,
-    body::{Expected, Scope},
+    body::Scope,
     captures::names,
     expr::unknown,
     known::{constant, known},
     names::Seen,
     random::{RANDOM, SEED},
-    template::{Callee, Pattern, Want},
+    template::{Callee, Pattern},
     texts::file_op,
 };
 use crate::{
-    ast::{self, ANY, BOOL, BinaryOp, EXPECT, TypeName},
+    ast::{self, BOOL, BinaryOp, EXPECT, TypeName},
     builtins::{SystemOp, TimeOp},
     error::{Error, Pos, Unit},
     meta::Known,
     typed::{Expr, ExprKind, Field, Out, TextOp, Type},
 };
+
+/// Where the types written in the `< >` of a call start: at the first one
+/// that is no `_`, else at the call.
+fn first_type(types: &[Option<TypeName>], pos: Pos) -> Pos {
+    types.iter().flatten().next().map_or(pos, |ty| ty.pos)
+}
 
 pub(super) fn wrong_count(name: &str, needed: usize, given: usize, pos: Pos) -> Error {
     Error::at(
@@ -38,14 +46,14 @@ impl<'a> Scope<'a> {
         &mut self,
         name: &str,
         args: &'a [ast::Expr],
-        of: Option<&'a TypeName>,
+        types: &'a [Option<TypeName>],
         pos: Pos,
     ) -> Result<Expr, Error> {
-        // A `T` written in the call is only for a function that is a
+        // Types written in the call are only for a function that is a
         // template.
-        if let Some(of) = of {
+        if !types.is_empty() {
             let expected = self.expected.take();
-            let explicit = self.written(of)?;
+            let explicit = self.explicit_types(types)?;
             // Inside a method a template method of the same struct comes
             // first, on `self`.
             let own = match self.signature.owner {
@@ -69,7 +77,7 @@ impl<'a> Scope<'a> {
                 }
                 Seen::Many(libraries) => Err(self.tables.in_many(name, &libraries, pos)),
                 Seen::One(Callee::Function(_)) | Seen::None => Err(Error::at(
-                    of.pos,
+                    first_type(types, pos),
                     format!("`{name}` is no template, so no `< >` stands behind it"),
                 )),
             };
@@ -205,18 +213,18 @@ impl<'a> Scope<'a> {
         self.invoke_values(function, receiver, Vec::new(), pos)
     }
 
-    /// A call of a method with `()`, like `end.move_by(3, 4)`. `of` is
-    /// the `T` written in the call of a template method.
+    /// A call of a method with `()`, like `end.move_by(3, 4)`. `types`
+    /// are the types written in the call of a template method.
     pub(super) fn method_call(
         &mut self,
         base: &'a ast::Expr,
         name: &str,
         args: &'a [ast::Expr],
-        of: Option<&'a TypeName>,
+        types: &'a [Option<TypeName>],
         pos: Pos,
     ) -> Result<Expr, Error> {
-        if let Some(of) = of {
-            return self.typed_method_call(base, name, args, of, pos);
+        if !types.is_empty() {
+            return self.typed_method_call(base, name, args, types, pos);
         }
         // A function with its library in front of it, like `geo.area(3, 4)`.
         if let Some(library) = self.library_of(base) {
@@ -262,7 +270,7 @@ impl<'a> Scope<'a> {
             }
             // The struct is not known yet, so its method is not either. A
             // function written in place waits for the type of its values.
-            Type::Unknown => {
+            Type::Unknown | Type::Args(_) => {
                 for arg in args {
                     if !names(arg, true) {
                         self.expr(arg)?;
@@ -290,18 +298,18 @@ impl<'a> Scope<'a> {
         self.invoke(method, Some(value), args, pos)
     }
 
-    /// A call of a template method with its `T` written in `< >`, like
+    /// A call of a template method with its types written in `< >`, like
     /// `reader.next<Point>()`.
     fn typed_method_call(
         &mut self,
         base: &'a ast::Expr,
         name: &str,
         args: &'a [ast::Expr],
-        of: &'a TypeName,
+        types: &'a [Option<TypeName>],
         pos: Pos,
     ) -> Result<Expr, Error> {
         let expected = self.expected.take();
-        let explicit = self.written(of)?;
+        let explicit = self.explicit_types(types)?;
         let value = self.expr(base)?;
         let tables = self.tables;
         let method = match value.ty {
@@ -311,7 +319,7 @@ impl<'a> Scope<'a> {
         };
         let Some(callee @ Callee::Template(template)) = method else {
             return Err(Error::at(
-                of.pos,
+                first_type(types, pos),
                 format!("`{name}` is no template method, so no `< >` stands behind it"),
             ));
         };
@@ -448,7 +456,8 @@ impl<'a> Scope<'a> {
             | Type::Handle(_)
             | Type::Unknown
             | Type::Open(_)
-            | Type::Meta(_) => Ok(found),
+            | Type::Meta(_)
+            | Type::Args(_) => Ok(found),
             Type::Unit => Err(Error::at(
                 source.pos,
                 "this call gives no value, but a number is needed here",
@@ -486,14 +495,15 @@ impl<'a> Scope<'a> {
             }
             Callee::Template(template) => {
                 // The place of a value has a type as soon as the values
-                // in front of it told what `T` is.
+                // in front of it told its type names.
                 let found = &tables.templates[template];
-                let mut of = wanted.1;
+                let mut told = self.told_for(template, wanted.1.clone(), pos)?;
                 if let (Some(owner), Some(receiver)) = (&found.owner, &receiver) {
-                    tables.fits(owner, self.now(receiver.ty), &mut of);
+                    tables.fits(owner, self.now(receiver.ty), &mut told);
                 }
-                // A function whose type has a `T` is read last: the values
-                // around it say what `T` is, and its own values need that.
+                // A function whose type has a type name is read last: the
+                // values around it tell the type, and its own values need
+                // that.
                 let late =
                     |pattern: &Pattern| matches!(pattern, Pattern::Function(..)) && pattern.any();
                 let mut read: Vec<Option<Expr>> = Vec::with_capacity(args.len());
@@ -502,15 +512,15 @@ impl<'a> Scope<'a> {
                         read.push(None);
                         continue;
                     }
-                    if of.is_some() || !pattern.any() {
-                        self.hint = self.filled(pattern, of, arg.pos);
+                    if told.fills(pattern) {
+                        self.hint = self.filled(pattern, &told, arg.pos);
                     }
                     let value = self.value(arg)?;
-                    tables.fits(pattern, self.now(value.ty), &mut of);
+                    tables.fits(pattern, self.now(value.ty), &mut told);
                     read.push(Some(value));
                 }
                 let sources: Vec<(&ast::Expr, &Pattern)> = args.iter().zip(&found.params).collect();
-                self.late_functions(&sources, &mut read, &mut of)?;
+                self.late_functions(&sources, &mut read, &mut told)?;
                 values.extend(read.into_iter().flatten());
                 let places: Vec<Pos> = args.iter().map(|arg| arg.pos).collect();
                 match self.copy_of(template, receiver.as_ref(), &values, &places, wanted, pos)? {
@@ -551,137 +561,6 @@ impl<'a> Scope<'a> {
             Some(function) => self.invoke_values(function, Some(receiver), values, pos),
             None => Ok(unknown()),
         }
-    }
-
-    /// The copy of a template that a call means. `values` are the values
-    /// of the call, and `places` where each of them stands. None while the
-    /// copy is not made yet, which asks for it, and while no type that
-    /// says what `T` is is known.
-    fn copy_of(
-        &mut self,
-        template: usize,
-        receiver: Option<&Expr>,
-        values: &[Expr],
-        places: &[Pos],
-        (expected, explicit): (Option<Expected>, Option<Type>),
-        pos: Pos,
-    ) -> Result<Option<usize>, Error> {
-        let tables = self.tables;
-        let found = &tables.templates[template];
-        let mut pairs: Vec<(&Pattern, Type)> = Vec::with_capacity(values.len() + 1);
-        if let (Some(owner), Some(receiver)) = (&found.owner, receiver) {
-            pairs.push((owner, receiver.ty));
-        }
-        pairs.extend(found.params.iter().zip(values.iter().map(|value| value.ty)));
-        self.settle_for(&pairs, None);
-        let mut of = explicit;
-        // The method was found by the type of this value, so the value
-        // fits. This only takes the `T` from it.
-        if let (Some(owner), Some(receiver)) = (&found.owner, receiver)
-            && !tables.fits(owner, self.now(receiver.ty), &mut of)
-        {
-            return Ok(None);
-        }
-        for ((pattern, value), place) in found.params.iter().zip(values).zip(places) {
-            let ty = self.now(value.ty);
-            if !tables.fits(pattern, ty, &mut of) {
-                if let Some(wanted) = self.filled(pattern, of, *place) {
-                    self.wish(value, wanted);
-                }
-                let problem = self.misfit(pattern, of, ty, "this call");
-                return Err(Error::at(*place, problem));
-            }
-        }
-        // A `T` that only what the function gives has comes from the place
-        // of the call.
-        if of.is_none()
-            && let (Some(written), Some(expected)) = (&found.written, expected)
-        {
-            let pattern = match written {
-                _ if !expected.wrapped => Some(written),
-                Pattern::Of(made, inner) if tables.is_option(*made) || tables.is_result(*made) => {
-                    Some(&**inner)
-                }
-                _ => None,
-            };
-            if let Some(pattern) = pattern {
-                tables.fits(pattern, self.now(expected.ty), &mut of);
-            }
-        }
-        // A template for values of reflection alone has no `T`.
-        let of = match of {
-            Some(of) => of,
-            None if !found.any() && found.by_value() => Type::Unit,
-            None if !found.any()
-                && !self.trying()
-                && expected.is_none_or(|expected| tables.settled(expected.ty)) =>
-            {
-                let name = &found.source.name;
-                return Err(Error::at(
-                    pos,
-                    format!(
-                        "nothing here says what `{ANY}` of `{name}` is. Give the place a type, like `p: Point = {name}(..)`, or write it in the call, like `{name}<Point>(..)`"
-                    ),
-                ));
-            }
-            None => return Ok(None),
-        };
-        let Some(knowns) = self.knowns_of(template, of, values, places)? else {
-            return Ok(None);
-        };
-        let made = tables.function_copies.get(&(template, of, knowns)).copied();
-        if made.is_none() {
-            // A copy that the body of a copy asks for is told at the use
-            // that started it all.
-            let asked = self.signature.copy.map_or(pos, |copy| copy.asked);
-            self.wants.push(Want::Function {
-                template,
-                of,
-                knowns,
-                asked,
-            });
-        }
-        Ok(made)
-    }
-
-    /// The set of the values of reflection a call passes, by its place in
-    /// the list of sets. None while a value is not known yet.
-    fn knowns_of(
-        &mut self,
-        template: usize,
-        of: Type,
-        values: &[Expr],
-        places: &[Pos],
-    ) -> Result<Option<usize>, Error> {
-        let tables = self.tables;
-        let found = &tables.templates[template];
-        let mut knowns = Vec::new();
-        for ((pattern, value), place) in found.params.iter().zip(values).zip(places) {
-            let Some(ty) = self.filled(pattern, Some(of), *place) else {
-                return Ok(None);
-            };
-            let Some(meta) = tables.meta_in(ty) else {
-                continue;
-            };
-            match constant(value) {
-                Some(known) => knowns.push(known),
-                None if self.trying() || !tables.settled(value.ty) => return Ok(None),
-                None => {
-                    return Err(Error::at(
-                        *place,
-                        format!(
-                            "`{}` takes a `{}` here, which has to be known while the program is built",
-                            found.source.name,
-                            meta.name()
-                        ),
-                    ));
-                }
-            }
-        }
-        if knowns.is_empty() {
-            return Ok(Some(0));
-        }
-        Ok(Some(tables.known_set(knowns)))
     }
 
     /// A call whose values have their types already.

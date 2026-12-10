@@ -25,8 +25,12 @@ pub const PARAM: &str = "a";
 /// the `b` of `a < b`.
 pub const SECOND: &str = "b";
 /// The type that stands for any type. A struct or a function that names
-/// it is a template, and no struct can have the name.
+/// it is a template, and no struct can have the name. A head that declares
+/// its type names in `< >` gives `T` no meaning of its own.
 pub const ANY: &str = "T";
+/// What a call writes in `< >` for a type its values tell, like the `_` of
+/// `apply<_, Text>(xs, f)`.
+pub const TOLD: &str = "_";
 /// The word in front of the name of a test, like `test adds { .. }`. It
 /// is a word only there, so a name can still be `test`.
 pub const TEST: &str = "test";
@@ -73,6 +77,9 @@ pub struct Foreign {
 pub struct Struct {
     pub name: String,
     pub pos: Pos,
+    /// The type names declared in `< >` behind the name, like the `Key`
+    /// and `Value` of `Table<Key, Value>`.
+    pub types: Vec<Named>,
     pub fields: Vec<Binding>,
     pub cases: Vec<Case>,
     /// The bytes of the struct in its text, from its name to its `}`.
@@ -99,6 +106,9 @@ pub struct Function {
     /// like `+`.
     pub name: String,
     pub pos: Pos,
+    /// The type names declared in `< >` behind the name, like the `First`
+    /// and `Second` of `zip<First, Second>(..)`.
+    pub types: Vec<Named>,
     pub params: Vec<Binding>,
     /// The type behind a `->`. With none the body says what the function
     /// gives.
@@ -154,16 +164,16 @@ pub struct Binding {
 }
 
 /// A type as the source names it: `R`, `T` or a struct. A template struct
-/// can have the type of its `T` in `< >` behind it, like `Pair<R>`. An
-/// array or a dictionary, like `[R]`, has `list`, and its name is the type
-/// as written, for a message.
+/// can have its types in `< >` behind it, like `Pair<R>` or
+/// `Table<Text, R>`. An array or a dictionary, like `[R]`, has `list`, and
+/// its name is the type as written, for a message.
 pub struct TypeName {
     /// The library in front of the name, like the `geo` of `geo.Point`.
     pub library: Option<String>,
     pub name: String,
     pub pos: Pos,
-    /// The type in `< >`.
-    pub of: Option<Box<TypeName>>,
+    /// The types in `< >`, in their order.
+    pub args: Vec<TypeName>,
     pub list: Option<List>,
 }
 
@@ -331,12 +341,13 @@ pub enum ExprKind {
         first: Box<Expr>,
         links: Vec<Link>,
     },
-    /// A call of a function. `of` is the `T` of a template written in the
-    /// call, like the `Point` of `from_json<Point>(text)`.
+    /// A call of a function. `types` are the types of a template written
+    /// in the call, like the `Point` of `from_json<Point>(text)`, with None
+    /// for a `_`.
     Call {
         name: String,
         args: Vec<Expr>,
-        of: Option<TypeName>,
+        types: Vec<Option<TypeName>>,
     },
     /// An array value, like `[3 1 4]`, or `[]` with no elements.
     Array(Vec<Expr>),
@@ -352,13 +363,14 @@ pub enum ExprKind {
         base: Box<Expr>,
         name: String,
     },
-    /// A call of a method. `of` is the `T` of a template written in the
-    /// call, like the `Point` of `reader.next<Point>()`.
+    /// A call of a method. `types` are the types of a template written in
+    /// the call, like the `Point` of `reader.next<Point>()`, with None for
+    /// a `_`.
     MethodCall {
         base: Box<Expr>,
         name: String,
         args: Vec<Expr>,
-        of: Option<TypeName>,
+        types: Vec<Option<TypeName>>,
     },
     /// A struct value, like `Point { x: 3 y: 4 }`. `library` is the
     /// library in front of the name, like the `geo` of `geo.Point { .. }`.

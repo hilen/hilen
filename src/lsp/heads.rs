@@ -53,7 +53,7 @@ pub fn built_in_head(name: &str) -> Option<String> {
 
 /// What a file function gives, as the tokens write a type.
 pub fn file_gives(op: FileOp) -> Ty {
-    let result = |of: Ty| Ty::Of(RESULT.to_string(), Box::new(of));
+    let result = |of: Ty| Ty::one(RESULT, of);
     match op.gives() {
         Gives::Bool => Ty::Bool,
         Gives::Done => Ty::Struct(RESULT.to_string()),
@@ -110,7 +110,7 @@ pub fn system_gives(op: SystemOp) -> Option<Ty> {
     match op.gives() {
         SystemGives::Nothing => None,
         SystemGives::Text => Some(Ty::Text),
-        SystemGives::MaybeText => Some(Ty::Of(OPTION.to_string(), Box::new(Ty::Text))),
+        SystemGives::MaybeText => Some(Ty::one(OPTION, Ty::Text)),
         SystemGives::Texts => Some(Ty::Array(Box::new(Ty::Text))),
     }
 }

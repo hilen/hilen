@@ -698,7 +698,7 @@ Counter {
                 read += 1;
             }
         }
-        // 8 files of the standard library and 60 of the examples.
-        assert_eq!(read, 68);
+        // 8 files of the standard library and 61 of the examples.
+        assert_eq!(read, 69);
     }
 }

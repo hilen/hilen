@@ -183,6 +183,7 @@ impl Parser<'_> {
         Ok(Function {
             name,
             pos,
+            types: Vec::new(),
             params,
             result,
             body: Body::Foreign(Foreign { block, outs }),

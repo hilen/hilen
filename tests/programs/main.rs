@@ -24,6 +24,7 @@ mod templates;
 mod testing;
 mod texts;
 mod time;
+mod type_names;
 mod unwrap;
 mod written;
 

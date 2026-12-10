@@ -15,7 +15,12 @@
 
 use std::collections::HashMap;
 
-use super::{Operator, body::Scope, call::wrong_count, template::Pattern};
+use super::{
+    Operator,
+    body::Scope,
+    call::wrong_count,
+    template::{Pattern, Told},
+};
 use crate::{
     ast::{self, BinaryOp, ExprKind as Source},
     error::{Error, Pos},
@@ -513,21 +518,22 @@ impl<'a> Scope<'a> {
         })
     }
 
-    /// Before the values of a template say what `T` is, the open numbers
-    /// among them get their types. One at a place of `T` takes the `T`
-    /// the other values give, and its own type when they give none. Each
-    /// pair is the type a place is written with and the type of its value.
-    /// `known` is the `T` the place of the whole value tells.
-    pub(super) fn settle_for(&mut self, pairs: &[(&Pattern, Type)], known: Option<Type>) {
+    /// Before the values of a template tell the types of its type names,
+    /// the open numbers among them get their types. One at the place of a
+    /// type name takes the type the other values give it, and its own type
+    /// when they give none. Each pair is the type a place is written with
+    /// and the type of its value. `known` holds the types the call or the
+    /// place of the whole value tells.
+    pub(super) fn settle_for(&mut self, pairs: &[(&Pattern, Type)], known: &Told) {
         if !matches!(self.reading, Reading::Finds(_)) {
             return;
         }
         let tables = self.tables;
-        let mut of = known;
+        let mut told = known.clone();
         for (pattern, ty) in pairs {
             let ty = self.now(*ty);
             if !matches!(ty, Type::Open(_)) {
-                tables.fits(pattern, ty, &mut of);
+                tables.fits(pattern, ty, &mut told);
             }
         }
         for (pattern, ty) in pairs {
@@ -535,12 +541,18 @@ impl<'a> Scope<'a> {
             if !matches!(ty, Type::Open(_)) {
                 continue;
             }
-            match (pattern, of) {
-                (Pattern::Any, Some(known)) if known.is_number() => {
-                    self.meet(ty, known);
-                }
-                (Pattern::Any, None) => of = Some(self.pin(ty)),
-                (Pattern::Number(number), _) => {
+            match pattern {
+                Pattern::Param(at) => match told.get(*at) {
+                    Some(known) if known.is_number() => {
+                        self.meet(ty, known);
+                    }
+                    Some(_) => {}
+                    None => {
+                        let pinned = self.pin(ty);
+                        told.set(*at, pinned);
+                    }
+                },
+                Pattern::Number(number) => {
                     self.meet(ty, *number);
                 }
                 _ => {}

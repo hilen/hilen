@@ -84,7 +84,8 @@ impl Tables<'_> {
             | Type::Unit
             | Type::Unknown
             | Type::Open(_)
-            | Type::Meta(_) => false,
+            | Type::Meta(_)
+            | Type::Args(_) => false,
         }
     }
 
@@ -99,6 +100,7 @@ impl Tables<'_> {
                 self.meta_in(key).or_else(|| self.meta_in(value))
             }
             Type::Struct(index) => self.copied[index].and_then(|(_, of)| self.meta_in(of)),
+            Type::Args(at) => self.args_at(at).into_iter().find_map(|ty| self.meta_in(ty)),
             _ => None,
         }
     }
@@ -132,7 +134,8 @@ impl Tables<'_> {
             | Type::Struct(_)
             | Type::Unknown
             | Type::Open(_)
-            | Type::Meta(_) => Ok(()),
+            | Type::Meta(_)
+            | Type::Args(_) => Ok(()),
         }
     }
 
@@ -319,7 +322,7 @@ impl<'a> Scope<'a> {
             }
             // The value is not known yet. Its place stays, so a new value
             // for it still finds the local it is in.
-            Type::Unknown => {
+            Type::Unknown | Type::Args(_) => {
                 let index = self.value(index)?;
                 let kind = ExprKind::Element {
                     base: Box::new(base),

@@ -13,10 +13,10 @@ use super::{
     captures::{names, renumber},
     expr::unknown,
     names::Seen,
-    template::{Callee, Pattern},
+    template::{Callee, Pattern, Told},
 };
 use crate::{
-    ast::{self, ANY, ExprKind as Source, PARAM, SECOND, function_type},
+    ast::{self, ExprKind as Source, PARAM, SECOND, function_type},
     error::{Error, Pos},
     typed::{Block, Expr, ExprKind, Function, Type},
 };
@@ -141,16 +141,16 @@ impl<'a> Scope<'a> {
 
     /// Reads the values of a call or of a struct value that wait in
     /// `read` with no value yet: the functions whose type is written with
-    /// a `T`. Each of `sources` is a value with the type its place is
-    /// written with. A named function has its types, so it says what `T`
-    /// is first. Then the values that are read say it, and a function
-    /// written in place gets the types of its values from that. `of` is
-    /// the `T` as far as it is known.
+    /// a type name. Each of `sources` is a value with the type its place is
+    /// written with. A named function has its types, so it tells the types
+    /// first. Then the values that are read tell them, and a function
+    /// written in place gets the types of its values from that. `told`
+    /// holds the types as far as they are known.
     pub(super) fn late_functions(
         &mut self,
         sources: &[(&'a ast::Expr, &Pattern)],
         read: &mut [Option<Expr>],
-        of: &mut Option<Type>,
+        told: &mut Told<'a>,
     ) -> Result<(), Error> {
         let tables = self.tables;
         if read.iter().all(Option::is_some) {
@@ -160,37 +160,45 @@ impl<'a> Scope<'a> {
             if slot.is_none()
                 && let Some(value) = self.by_name(source)?
             {
-                tables.fits(pattern, self.now(value.ty), of);
+                tables.fits(pattern, self.now(value.ty), told);
                 *slot = Some(value);
             }
         }
-        if of.is_none() {
+        if !told.all() {
             let known = sources.iter().zip(read.iter());
             let pairs: Vec<(&Pattern, Type)> = known
                 .filter_map(|((_, pattern), value)| Some((*pattern, value.as_ref()?.ty)))
                 .collect();
-            self.settle_for(&pairs, None);
+            self.settle_for(&pairs, told);
             for (pattern, ty) in pairs {
-                tables.fits(pattern, self.now(ty), of);
+                tables.fits(pattern, self.now(ty), told);
             }
         }
         for ((source, pattern), slot) in sources.iter().zip(read.iter_mut()) {
             if slot.is_some() {
                 continue;
             }
-            if of.is_none() && names(source, true) {
-                return Err(Error::at(
-                    source.pos,
-                    format!(
-                        "nothing here says what `{ANY}` is, so the `{PARAM}` of this function has no type. Give the function a place whose type is written, like `f: R -> R = 2 * {PARAM}`"
-                    ),
-                ));
-            }
-            if of.is_some() {
-                self.hint = self.filled(pattern, *of, source.pos);
+            // A function written in place needs the types of its values.
+            // What it gives can come from its body.
+            let untold = match pattern {
+                Pattern::Function(takes, _) => takes.iter().find_map(|ty| told.untold_in(ty)),
+                _ => told.untold_in(pattern),
+            };
+            match untold {
+                Some(missing) if names(source, true) => {
+                    return Err(Error::at(
+                        source.pos,
+                        format!(
+                            "nothing here says what `{}` is, so the `{PARAM}` of this function has no type. Give the function a place whose type is written, like `f: R -> R = 2 * {PARAM}`",
+                            told.name(missing)
+                        ),
+                    ));
+                }
+                Some(_) => {}
+                None => self.hint = self.filled(pattern, told, source.pos),
             }
             let value = self.value(source)?;
-            tables.fits(pattern, self.now(value.ty), of);
+            tables.fits(pattern, self.now(value.ty), told);
             *slot = Some(value);
         }
         Ok(())

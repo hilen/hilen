@@ -3,7 +3,7 @@ use super::{
     body::{Kind, Scope},
     call::wrong_count,
     of_standard_library,
-    template::{Named, Pattern},
+    template::{Generics, Named, Pattern},
 };
 use crate::{
     ast::{self, ANY, BOOL, Body, CTEXT, OPTION, TEXT, TypeName},
@@ -15,7 +15,7 @@ use crate::{
 };
 
 fn is_ctext(ty: &TypeName) -> bool {
-    ty.library.is_none() && ty.name == CTEXT && ty.of.is_none() && ty.list.is_none()
+    ty.library.is_none() && ty.name == CTEXT && ty.args.is_empty() && ty.list.is_none()
 }
 
 /// A `CText` or a `CText?`.
@@ -24,7 +24,7 @@ fn kept(ty: &TypeName) -> bool {
         || (ty.library.is_none()
             && ty.name == OPTION
             && ty.list.is_none()
-            && ty.of.as_deref().is_some_and(is_ctext))
+            && matches!(ty.args.as_slice(), [only] if is_ctext(only)))
 }
 
 /// The function belongs to a file of the standard library that a build
@@ -87,7 +87,11 @@ impl<'a> Tables<'a> {
     }
 
     /// A type of the head of a C function, where a `CText` is a `Text`.
-    pub(super) fn foreign_pattern(&self, ty: &TypeName) -> Result<Pattern, Error> {
+    pub(super) fn foreign_pattern(
+        &self,
+        ty: &TypeName,
+        generics: &mut Generics<'a>,
+    ) -> Result<Pattern, Error> {
         if is_ctext(ty) {
             return Ok(Pattern::Text);
         }
@@ -95,9 +99,9 @@ impl<'a> Tables<'a> {
             let Some(Named::Template(option)) = self.struct_names.of(Unit::Std, OPTION) else {
                 return Err(Error::at(ty.pos, format!("unknown type `{OPTION}`")));
             };
-            return Ok(Pattern::Of(option, Box::new(Pattern::Text)));
+            return Ok(Pattern::Of(option, vec![Pattern::Text]));
         }
-        self.pattern(ty)
+        self.pattern(ty, generics)
     }
 
     pub(super) fn c_types_fit(

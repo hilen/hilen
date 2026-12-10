@@ -292,19 +292,14 @@ fn a_wrong_type_in_angle_brackets_is_refused() {
         pair_error("f Pair<R = 1\n"),
         "main.math:2:10: expected `>`, found `=`"
     );
-    // A struct and its block of methods are for every type of `T`.
-    let header = "`Pair` has no `< >` here: a field of the type `T` makes a struct a template, and its methods are for every `Pair`";
-    assert_eq!(
-        error("Pair<T> { first: T second: T }\n"),
-        format!("main.math:1:5: {header}")
-    );
+    // A block of methods takes the type names of its struct.
     assert_eq!(
         pair_error("Pair<R> {\n    sum = first + second\n}\n"),
-        format!("main.math:2:5: {header}")
+        "main.math:2:5: a block of methods has no `< >`, its methods take the type names of `Pair` from where `Pair` is defined"
     );
     assert_eq!(
         pair_error("main {\n    p = Pair<R> { first: 1 second: 2 }\n}\n"),
-        "main.math:3:13: a struct value has no `< >`, its values say what `T` is, like `Pair { .. }`"
+        "main.math:3:13: a struct value has no `< >`, its values say its types, like `Pair { .. }`"
     );
 }
 

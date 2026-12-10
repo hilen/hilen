@@ -10,7 +10,7 @@ use super::{
     template::Want,
 };
 use crate::{
-    ast::{self, ANY, Body},
+    ast::{self, Body},
     error::{Error, Pos, Unit},
     meta::Known,
     typed::{Block, Expr, ExprKind, Function, Statement, Type},
@@ -247,10 +247,20 @@ impl Tables<'_> {
             Some(pos) => format!("in line {} of", pos.line),
             None => "in".to_string(),
         };
-        // A copy for values of reflection alone has no `T`.
-        let with = match copy.of {
-            Type::Unit => String::new(),
-            of => format!(" with `{ANY}` as `{}`", self.type_name(of)),
+        // A copy for values of reflection alone has no type name, and a
+        // type of a template struct written with no `< >` has no name.
+        let told = self.told_of(Some(copy));
+        let named: Vec<String> = (0..told.count())
+            .filter(|at| told.name(*at) != "_")
+            .filter_map(|at| {
+                let ty = told.get(at)?;
+                Some(format!("`{}` as `{}`", told.name(at), self.type_name(ty)))
+            })
+            .collect();
+        let with = if named.is_empty() {
+            String::new()
+        } else {
+            format!(" with {}", named.join(" and "))
         };
         Error::at(
             copy.asked,

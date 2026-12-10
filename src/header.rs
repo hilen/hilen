@@ -211,20 +211,22 @@ impl Writer<'_> {
                 };
             }
             Type::Meta(meta) => return meta.name().to_string(),
-            Type::Real | Type::Unit | Type::Unknown | Type::Open(_) => {
+            Type::Real | Type::Unit | Type::Unknown | Type::Open(_) | Type::Args(_) => {
                 return ast::REAL.to_string();
             }
         };
         let item = &self.checked.structs[index];
-        let bare = match item.of {
+        let bare = match item.of.as_slice() {
             // The `Option` of the standard library has its short form.
-            Some(of) if item.name == ast::OPTION && item.unit == Unit::Std => {
-                return format!("{}?", self.written(of));
+            [of] if item.name == ast::OPTION && item.unit == Unit::Std => {
+                return format!("{}?", self.written(*of));
             }
             // A bare `Result` is the one whose `Ok` holds no value.
-            Some(Type::Unit) => item.name.clone(),
-            Some(of) => format!("{}<{}>", item.name, self.written(of)),
-            None => item.name.clone(),
+            [] | [Type::Unit] => item.name.clone(),
+            types => {
+                let written: Vec<String> = types.iter().map(|ty| self.written(*ty)).collect();
+                format!("{}<{}>", item.name, written.join(", "))
+            }
         };
         match item.unit {
             Unit::Library(at) => format!("{}.{bare}", self.world.library_name(at)),

@@ -67,6 +67,10 @@ pub enum Type {
     /// A value that describes the code, like a field of a struct. The
     /// checker knows each such value, and the program never holds one.
     Meta(Meta),
+    /// The types of a copy of a template with more than 1 type name, by
+    /// their place in the list of the checker. It is the key of the copy,
+    /// no value has it.
+    Args(usize),
 }
 
 impl Type {
@@ -131,15 +135,19 @@ impl Program {
             Type::Meta(meta) => meta.name().to_string(),
             Type::Struct(index) => {
                 let item = &self.structs[index];
-                match item.of {
-                    Some(of) if item.name == OPTION && item.unit == Unit::Std => {
-                        format!("{}?", self.written(of))
+                match item.of.as_slice() {
+                    [of] if item.name == OPTION && item.unit == Unit::Std => {
+                        format!("{}?", self.written(*of))
                     }
-                    Some(Type::Unit | Type::Unknown) | None => item.name.clone(),
-                    Some(of) => format!("{}<{}>", item.name, self.written(of)),
+                    [] | [Type::Unit | Type::Unknown] => item.name.clone(),
+                    types => {
+                        let written: Vec<String> =
+                            types.iter().map(|ty| self.written(*ty)).collect();
+                        format!("{}<{}>", item.name, written.join(", "))
+                    }
                 }
             }
-            Type::Unit | Type::Unknown | Type::Open(_) => String::new(),
+            Type::Unit | Type::Unknown | Type::Open(_) | Type::Args(_) => String::new(),
         }
     }
 }
@@ -173,7 +181,7 @@ pub fn c_kind(structs: &[Struct], ty: Type) -> Option<CKind> {
             if item.name != OPTION || item.unit != Unit::Std {
                 return None;
             }
-            match item.of? {
+            match item.of.first()? {
                 Type::Text => CKind::Text { optional: true },
                 Type::Handle(_) => CKind::Handle { optional: true },
                 _ => return None,
@@ -191,9 +199,9 @@ pub struct Struct {
     /// Whose struct it is. A copy of a template struct is of the unit of
     /// its template.
     pub unit: Unit,
-    /// The type of the `T` of a copy of a template struct. None for a
-    /// struct that is no template.
-    pub of: Option<Type>,
+    /// The types of the type names of a copy of a template struct, in
+    /// their order. Empty for a struct that is no template.
+    pub of: Vec<Type>,
     /// Its method `text`, by its place in the list of functions, when it
     /// takes no value and gives a `Text`. `print` and a text with values
     /// in braces write the struct with it.
@@ -735,7 +743,7 @@ pub fn size(structs: &[Struct], ty: Type) -> usize {
         | Type::Function(_)
         | Type::Handle(_)
         | Type::Open(_) => 1,
-        Type::Unit | Type::Unknown | Type::Meta(_) => 0,
+        Type::Unit | Type::Unknown | Type::Meta(_) | Type::Args(_) => 0,
         Type::Struct(index) => {
             let item = &structs[index];
             if item.cases.is_empty() {

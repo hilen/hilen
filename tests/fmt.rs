@@ -92,3 +92,21 @@ fn fmt_moves_the_lines_of_a_raw_text_with_its_code() {
         "main {\n    if true {\n        text = `{\n          \"x\": 1,\n\n          \"y\": 2\n        }`\n        print(`a\n        b`.size)\n    }\n}\n"
     );
 }
+
+/// The `< >` of declared type names and of the types of a call stand
+/// right at the names, with a space behind each `,`.
+#[test]
+fn fmt_lays_out_type_names() {
+    let output = fmt(
+        "Table < Key , Value > {\nkeys: [Key]\nvalues: [Value]\n}\n\nzip<A,B>(xs: [A], ys: [B]) -> [Table<A,B>] {\nxs.count\n}\n\nmain{\nprint(zip<Z,_>([1],[2]))\n}\n",
+    );
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "Table<Key, Value> {\n    keys: [Key]\n    values: [Value]\n}\n\nzip<A, B>(xs: [A], ys: [B]) -> [Table<A, B>] {\n    xs.count\n}\n\nmain {\n    print(zip<Z, _>([1], [2]))\n}\n"
+    );
+}

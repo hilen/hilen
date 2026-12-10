@@ -200,19 +200,19 @@ impl<'a> Scope<'a> {
                     .iter()
                     .zip(values.iter().map(|value| value.ty))
                     .collect();
-                self.settle_for(&pairs, None);
-                let mut of = None;
+                let mut told = tables.struct_told(template);
+                self.settle_for(&pairs, &told);
                 for ((arg, pattern), value) in args.iter().zip(patterns).zip(&values) {
                     let ty = self.now(value.ty);
-                    if !tables.fits(pattern, ty, &mut of) {
-                        if let Some(wanted) = self.filled(pattern, of, arg.pos) {
+                    if !tables.fits(pattern, ty, &mut told) {
+                        if let Some(wanted) = self.filled(pattern, &told, arg.pos) {
                             self.wish(value, wanted);
                         }
-                        let problem = self.misfit(pattern, of, ty, &format!("this `{name}`"));
+                        let problem = self.misfit(pattern, &told, ty, &format!("this `{name}`"));
                         return Err(Error::at(arg.pos, problem));
                     }
                 }
-                let Some(of) = of else {
+                let Some(of) = tables.key(&told) else {
                     // A value whose type is not known yet can tell it later.
                     if values.iter().any(|value| !tables.settled(value.ty)) {
                         return Ok(unknown());
@@ -221,7 +221,8 @@ impl<'a> Scope<'a> {
                     return Err(Error::at(
                         pos,
                         format!(
-                            "nothing here says what `T` of `{}` is for `{name}`. It needs a place whose type is known, like a parameter or a name with its type written",
+                            "nothing here says what `{}` of `{}` is for `{name}`. It needs a place whose type is known, like a parameter or a name with its type written",
+                            told.name(told.missing().unwrap_or(0)),
                             source.name
                         ),
                     ));
@@ -304,7 +305,7 @@ impl<'a> Scope<'a> {
             // Its case is not known yet, the pass that knows it reads the
             // arms. The try of a template reads each of them here, with
             // values that are not known.
-            Type::Unknown => {
+            Type::Unknown | Type::Args(_) => {
                 if self.trying() {
                     self.unknown_arms(arms, hint)?;
                 }

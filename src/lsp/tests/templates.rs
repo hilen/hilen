@@ -44,7 +44,7 @@ fn t_is_the_type_of_a_template() {
     let index = full(PAIR);
     assert_eq!(marked(&index, PAIR, Role::TypeParameter), ["T", "T", "T"]);
     let any = index.name_at(byte(PAIR, "T", 0)).unwrap().symbol.clone();
-    assert_eq!(any, Symbol::Type(Ty::Any));
+    assert_eq!(any, Symbol::Type(Ty::any()));
     assert_eq!(known(&index).describe(&any, PAIR).unwrap(), "T");
     assert!(
         Known::about(&any)
@@ -124,7 +124,7 @@ fn a_struct_in_angle_brackets_is_a_name_like_any_other() {
 fn a_type_that_is_still_typed_is_read() {
     let glued = "total Pair<R>= a\nX: Pair<R>= total\n";
     let index = index(glued);
-    let pair = Ty::Of("Pair".to_string(), Box::new(Ty::Real));
+    let pair = Ty::one("Pair", Ty::Real);
     assert_eq!(index.functions[0].locals[0].ty, Some(pair.clone()));
     assert_eq!(index.functions[0].result, Some(pair.clone()));
     let total = Symbol::Function("total".to_string());
@@ -138,4 +138,84 @@ fn a_type_that_is_still_typed_is_read() {
     let open = "Pair { first: T second: T }\n\nmain {\n    p = Pair { first: 1 second: 2 }\n    x: Pair<\n";
     let index = self::index(open);
     assert_eq!(marked(&index, open, Role::Variable), ["p", "x"]);
+}
+
+const TABLE: &str = "Table<Key, Value> {
+    keys: [Key]
+    values: [Value]
+}
+
+Table {
+    first_key -> Key? = keys.first
+}
+
+zip<First, Second>(xs: [First], ys: [Second]) -> [Table<First, Second>] {
+    out: [Table<First, Second>] = []
+    out
+}
+
+show<Item> Item -> Text = \"{Item}\"
+
+main {
+    t: Table<Text, R> = Table { keys: [\"a\"] values: [1] }
+    keys = t.keys
+    first = t.first_key
+    pairs = zip<Text, _>([\"a\"], [true])
+    made = Table { keys: [true] values: [\"x\"] }
+    shown = show(2)
+}
+";
+
+/// A type name a template declares in `< >` has the color of `T`, in its
+/// declaration, in the types of the template and in its body. Its hover
+/// names it, and a jump goes to where it is declared.
+#[test]
+fn a_declared_type_name_is_the_type_of_a_template() {
+    let index = full(TABLE);
+    assert_eq!(
+        marked(&index, TABLE, Role::TypeParameter),
+        [
+            "Key", "Value", "Key", "Value", "Key", "First", "Second", "First", "Second", "First",
+            "Second", "First", "Second", "Item", "Item", "Item"
+        ]
+    );
+    let name = index
+        .name_at(byte(TABLE, "Value", 1))
+        .unwrap()
+        .symbol
+        .clone();
+    assert_eq!(name, Symbol::TypeName("Value".to_string()));
+    assert_eq!(known(&index).describe(&name, TABLE).unwrap(), "Value");
+    assert!(
+        Known::about(&name)
+            .unwrap()
+            .starts_with("A type name of a template")
+    );
+    let start = byte(TABLE, "Value", 0);
+    assert_eq!(
+        known(&index).definition(&name),
+        Some((Home::Here, start..start + "Value".len()))
+    );
+    // The struct and the function are read with their type names, and a
+    // block of methods of the struct still is one.
+    let functions = marked(&index, TABLE, Role::Function);
+    for name in ["first_key", "zip", "show", "main"] {
+        assert!(functions.contains(&name), "{functions:?}");
+    }
+}
+
+/// A value of a template with type names has the types the tokens tell:
+/// its field and its method take them from the value, a call from its
+/// `< >` and its values, and a struct value from its fields.
+#[test]
+fn a_value_of_a_template_with_type_names_has_its_types() {
+    let index = full(TABLE);
+    let main = index.functions.len() - 1;
+    let describe = |name: &str| known(&index).describe(&local(main, name), TABLE).unwrap();
+    assert_eq!(describe("t"), "t: Table<Text, R>");
+    assert_eq!(describe("keys"), "keys: [Text]");
+    assert_eq!(describe("first"), "first: Text?");
+    assert_eq!(describe("pairs"), "pairs: [Table<Text, Bool>]");
+    assert_eq!(describe("made"), "made: Table<Bool, Text>");
+    assert_eq!(describe("shown"), "shown: Text");
 }

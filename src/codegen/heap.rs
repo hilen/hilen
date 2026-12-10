@@ -149,7 +149,8 @@ impl Generator<'_> {
             | Type::Unit
             | Type::Unknown
             | Type::Open(_)
-            | Type::Meta(_) => false,
+            | Type::Meta(_)
+            | Type::Args(_) => false,
         }
     }
 
@@ -295,7 +296,8 @@ impl Generator<'_> {
             | Type::Unit
             | Type::Unknown
             | Type::Open(_)
-            | Type::Meta(_) => {}
+            | Type::Meta(_)
+            | Type::Args(_) => {}
         }
     }
 

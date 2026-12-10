@@ -12,12 +12,14 @@ mod cases;
 mod expr;
 mod foreign;
 mod functions;
+mod heads;
 mod known;
 mod leave;
 mod lists;
 mod logic;
 mod names;
 mod numbers;
+mod patterns;
 mod random;
 mod reflect;
 mod rounds;
@@ -35,24 +37,21 @@ use std::{cell::RefCell, collections::HashMap};
 
 use self::{
     builder::Made,
-    functions::{add_values, free_name},
+    functions::add_values,
     names::{Names, Taken},
-    random::of_chance,
-    template::{Callee, CopyOf, Named, Owner, Pattern, StructTemplate, Template},
-    texts::file_op,
+    template::{Callee, CopyOf, Generics, Named, Owner, Pattern, StructTemplate, Template},
 };
 pub use self::{
     names::{Tests, Used, World},
     random::{RANDOM, SEED},
 };
 use crate::{
-    ast::{self, ANY, BOOL, BinaryOp, Body, EXPECT, TEXT, TypeName},
-    builtins::{SystemOp, TimeOp},
+    ast::{self, ANY, BOOL, BinaryOp, Body, TEXT, TypeName},
     error::{Error, Pos, Unit},
     meta::Known,
     names::{capital_case, is_capital_case, is_small_case, small_case},
     number,
-    typed::{Function, Handle, Program, Struct, TextOp, Type},
+    typed::{Function, Handle, Program, Struct, Type},
 };
 
 pub const PRINT: &str = "print";
@@ -159,6 +158,9 @@ struct Tables<'a> {
     /// What each function type takes and gives, by the place
     /// `Type::Function` names.
     callables: RefCell<Vec<(Vec<Type>, Type)>>,
+    /// The types of each key of a copy of a template with more than 1 type
+    /// name, by the place `Type::Args` names.
+    args: RefCell<Vec<Vec<Type>>>,
     handles: Vec<Handle>,
     imports: &'a [ast::Import],
     /// The builder of each struct or case that has one.
@@ -179,9 +181,9 @@ pub fn check<'a>(program: &'a ast::Program, world: &'a World<'a>) -> Result<Prog
         tables.add_function(function)?;
     }
     for block in &program.impls {
-        let owner = tables.owner(&block.target)?;
+        let (owner, generics) = tables.owner(&block.target)?;
         for method in &block.methods {
-            tables.add_method(&owner, &block.target, method)?;
+            tables.add_method(&owner, &generics, &block.target, method)?;
         }
     }
     if world.tests != Tests::Left {
@@ -190,6 +192,7 @@ pub fn check<'a>(program: &'a ast::Program, world: &'a World<'a>) -> Result<Prog
         }
     }
     tables.read_constants(program)?;
+    tables.no_constant_names()?;
     tables.infer()?;
     // The value of a constant can call a function, and only now is it
     // known what each function gives and which methods change their struct.
@@ -319,6 +322,7 @@ impl<'a> Tables<'a> {
             arrays: RefCell::new(Vec::new()),
             dicts: RefCell::new(Vec::new()),
             callables: RefCell::new(Vec::new()),
+            args: RefCell::new(Vec::new()),
             handles: Vec::new(),
             imports: &[],
             builders: HashMap::new(),
@@ -368,110 +372,9 @@ impl<'a> Tables<'a> {
         )
     }
 
-    /// What the head of a function says, with a `T` where the head has
-    /// one. `owner` is the type of a method.
-    fn template(
-        &self,
-        function: &'a ast::Function,
-        owner: Option<Pattern>,
-    ) -> Result<Template<'a>, Error> {
-        let name = function.name.as_str();
-        let built_in = file_op(name).is_some()
-            || of_chance(name)
-            || TimeOp::named(name).is_some()
-            || SystemOp::named(name).is_some()
-            || name == TextOp::Letter.name();
-        if [PRINT, EPRINT, EXPECT, REFUSE].contains(&name) || (owner.is_none() && built_in) {
-            return Err(Error::at(
-                function.pos,
-                format!("`{}` is built in and cannot be defined", function.name),
-            ));
-        }
-        let foreign = matches!(function.body, Body::Foreign(_));
-        let pattern = |ty: &TypeName| {
-            if foreign {
-                self.foreign_pattern(ty)
-            } else {
-                self.pattern(ty)
-            }
-        };
-        let mut params = Vec::with_capacity(function.params.len());
-        for (at, param) in function.params.iter().enumerate() {
-            if !is_small_case(&param.name) {
-                return Err(not_small("parameter", &param.name, param.pos));
-            }
-            // A head with only a type gives its parameter the name `a`
-            // itself, and that one stands at its type.
-            if param.pos != param.ty.pos {
-                free_name(&param.name, param.pos)?;
-            }
-            let before = &function.params[..at];
-            if before.iter().any(|known| known.name == param.name) {
-                return Err(Error::at(
-                    param.pos,
-                    format!("parameter `{}` is used twice", param.name),
-                ));
-            }
-            params.push(pattern(&param.ty)?);
-        }
-        let written = match &function.result {
-            Some(ty) => Some(pattern(ty)?),
-            None => None,
-        };
-        let found = Template {
-            source: function,
-            owner,
-            params,
-            written,
-        };
-        Ok(found)
-    }
-
-    /// The head of a function with every type of it. `copy` says which
-    /// copy of a template it is, None for a function that is no template.
-    fn signature(
-        &mut self,
-        found: &Template<'a>,
-        copy: Option<CopyOf>,
-    ) -> Result<Signature<'a>, Error> {
-        let source = found.source;
-        let of = copy.map(|copy| copy.of);
-        let pos = copy.map_or(source.pos, |copy| copy.asked);
-        let owner = match &found.owner {
-            Some(owner) => Some(self.make(owner, of, pos)?),
-            None => None,
-        };
-        let mut params = Vec::with_capacity(found.params.len());
-        for pattern in &found.params {
-            params.push(self.make(pattern, of, pos)?);
-        }
-        let written = match &found.written {
-            Some(written) => Some(self.make(written, of, pos)?),
-            None => None,
-        };
-        let (unread, changes) = match source.body {
-            Body::Code(_) => (Type::Unknown, None),
-            // A head with no body writes what it gives, so one with
-            // nothing written gives no value.
-            Body::Foreign(_) => (Type::Unit, None),
-            Body::Hidden { changes } => (Type::Unit, changes.then_some(source.pos)),
-        };
-        Ok(Signature {
-            name: &source.name,
-            owner,
-            changes,
-            params,
-            result: written.unwrap_or(unread),
-            written,
-            copy,
-            test: false,
-            known: None,
-        })
-    }
-
     /// Takes a function that is no method into the tables.
     fn add_function(&mut self, function: &'a ast::Function) -> Result<(), Error> {
-        let found = self.template(function, None)?;
+        let found = self.template(function, None, Generics::default())?;
         let name = function.name.as_str();
         let unit = function.pos.origin.unit();
         self.can_define(&self.functions, "function", name, function.pos)?;
@@ -538,6 +441,7 @@ impl<'a> Tables<'a> {
         }
         let found = Template {
             source: test,
+            generics: Generics::default(),
             owner: None,
             params: Vec::new(),
             written: None,
@@ -550,12 +454,13 @@ impl<'a> Tables<'a> {
         Ok(())
     }
 
-    /// The type a block of methods is for.
-    fn owner(&self, target: &TypeName) -> Result<Pattern, Error> {
+    /// The type a block of methods is for, with the type names its methods
+    /// have from it.
+    fn owner(&self, target: &TypeName) -> Result<(Pattern, Generics<'a>), Error> {
         if target.library.is_none()
             && let Some(ty) = number::named(&target.name)
         {
-            return Ok(Pattern::Number(ty));
+            return Ok((Pattern::Number(ty), Generics::default()));
         }
         if target.library.is_none() && (target.name == BOOL || target.name == TEXT) {
             return Err(Error::at(
@@ -564,8 +469,14 @@ impl<'a> Tables<'a> {
             ));
         }
         match self.named(target)? {
-            Some(Named::Struct(index)) => Ok(Pattern::Struct(index)),
-            Some(Named::Template(template)) => Ok(Pattern::Of(template, Box::new(Pattern::Any))),
+            Some(Named::Struct(index)) => Ok((Pattern::Struct(index), Generics::default())),
+            Some(Named::Template(template)) => {
+                let found = &self.struct_templates[template];
+                let args = (0..found.names.len()).map(Pattern::Param).collect();
+                let declared = !found.source.types.is_empty();
+                let generics = Generics::of_struct(&found.names, declared);
+                Ok((Pattern::Of(template, args), generics))
+            }
             Some(Named::Handle(_)) => Err(Error::at(
                 target.pos,
                 format!("`{}` is a handle of C and gets no methods", target.name),
@@ -582,10 +493,11 @@ impl<'a> Tables<'a> {
     fn add_method(
         &mut self,
         owner: &Pattern,
+        generics: &Generics<'a>,
         target: &TypeName,
         method: &'a ast::Function,
     ) -> Result<(), Error> {
-        let found = self.template(method, Some(owner.clone()))?;
+        let found = self.template(method, Some(owner.clone()), generics.clone())?;
         let name = method.name.as_str();
         match method.body {
             Body::Code(_) => {}
@@ -650,7 +562,7 @@ impl<'a> Tables<'a> {
                     | Pattern::Handle(_)
                     | Pattern::Meta(_)
                     | Pattern::Unit
-                    | Pattern::Any
+                    | Pattern::Param(_)
                     | Pattern::Array(_)
                     | Pattern::Dict(..)
                     | Pattern::Function(..) => return Ok(()),
@@ -743,6 +655,14 @@ impl<'a> Tables<'a> {
                 format!("[{}: {}]", self.type_name(key), self.type_name(value))
             }
             Type::Function(at) => self.function_name(at),
+            Type::Args(at) => {
+                let types: Vec<String> = self
+                    .args_at(at)
+                    .into_iter()
+                    .map(|ty| self.type_name(ty))
+                    .collect();
+                types.join(", ")
+            }
             Type::Handle(at) => self.handles[at].name.clone(),
             Type::Meta(meta) => meta.name().to_string(),
             Type::Unit => "no value".to_string(),

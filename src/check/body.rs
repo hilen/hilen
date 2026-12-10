@@ -6,10 +6,10 @@ use super::{
     known::nothing,
     names::Seen,
     numbers::{Reading, changed, to},
-    template::{Pattern, Want, no_any},
+    template::Want,
 };
 use crate::{
-    ast::{self, BinaryOp, Block, Body, ExprKind as Source, Statement, TypeName},
+    ast::{self, BinaryOp, Block, Body, ExprKind as Source, Statement},
     error::{Error, Pos, Unit},
     meta::Known,
     names::{is_small_case, small_case},
@@ -86,10 +86,10 @@ pub(super) struct Scope<'a> {
     /// or the `Ok` of that value holds.
     pub(super) wrapped: Option<Type>,
     /// What the place of the call that is read wants, which a template that
-    /// has `T` only in what it gives takes its `T` from.
+    /// has a type name only in what it gives takes its type from.
     pub(super) expected: Option<Expected>,
-    /// The `T` the call that is read writes in `< >`.
-    pub(super) explicit: Option<Type>,
+    /// The types the call that is read writes in `< >`, None for a `_`.
+    pub(super) explicit: Option<Vec<Option<Type>>>,
     /// How many loops stand around the code, which `break` and `continue`
     /// need 1 of.
     pub(super) loops: usize,
@@ -741,60 +741,6 @@ impl<'a> Scope<'a> {
             )
         };
         Err(Error::at(tail.pos, problem))
-    }
-
-    /// The type the source names at `ty`. It is not known while a struct of
-    /// a template in it is not made yet: this asks for the struct then.
-    pub(super) fn written(&mut self, ty: &TypeName) -> Result<Type, Error> {
-        let pattern = self.tables.pattern(ty)?;
-        let of = self.signature.copy.map(|copy| copy.of);
-        if of.is_none() && pattern.any() {
-            return Err(no_any(ty, "this code is in none"));
-        }
-        let found = self.filled(&pattern, of, ty.pos).unwrap_or(Type::Unknown);
-        self.tables.keys_fit(found, ty.pos)?;
-        Ok(found)
-    }
-
-    /// The type a pattern is with `of` as its `T`. None while a struct of
-    /// a template in it is not made yet.
-    pub(super) fn filled(&mut self, pattern: &Pattern, of: Option<Type>, pos: Pos) -> Option<Type> {
-        match pattern {
-            Pattern::Number(number) => Some(*number),
-            Pattern::Bool => Some(Type::Bool),
-            Pattern::Text => Some(Type::Text),
-            Pattern::Unit => Some(Type::Unit),
-            Pattern::Struct(index) => Some(Type::Struct(*index)),
-            Pattern::Handle(index) => Some(Type::Handle(*index)),
-            Pattern::Meta(meta) => Some(Type::Meta(*meta)),
-            Pattern::Any => of,
-            Pattern::Of(template, inner) => {
-                let of = self.filled(inner, of, pos)?;
-                let template = *template;
-                let made = self.tables.struct_copies.get(&(template, of)).copied();
-                if made.is_none() {
-                    self.wants.push(Want::Struct { template, of, pos });
-                }
-                made.map(Type::Struct)
-            }
-            // A part that waits for a copy is not known yet. The type
-            // stands without it, so a function written for it is read.
-            Pattern::Function(takes, gives) => {
-                let mut part = |ty: &Pattern| self.filled(ty, of, pos).unwrap_or(Type::Unknown);
-                let taken = takes.iter().map(&mut part).collect();
-                let gives = part(gives);
-                Some(self.tables.function_of(taken, gives))
-            }
-            Pattern::Array(inner) => {
-                let inner = self.filled(inner, of, pos)?;
-                Some(self.tables.array_of(inner))
-            }
-            Pattern::Dict(key, value) => {
-                let key = self.filled(key, of, pos)?;
-                let value = self.filled(value, of, pos)?;
-                Some(self.tables.dict_of(key, value))
-            }
-        }
     }
 
     /// The error for a value that is not of the type its name is declared as.
