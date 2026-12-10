@@ -33,6 +33,8 @@ use windows as system;
 mod none;
 #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
 use none as system;
+#[cfg(any(target_os = "windows", test))]
+mod run_command;
 
 #[cfg(test)]
 mod start_at_login_test;

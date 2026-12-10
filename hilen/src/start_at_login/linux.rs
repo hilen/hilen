@@ -1,12 +1,13 @@
 use std::{
     env::{current_exe, var_os},
-    fs::{create_dir_all, remove_file, write},
+    fs::{create_dir_all, read_to_string, remove_file, write},
     path::PathBuf,
 };
 
 use anyhow::{Result, anyhow};
+use log::debug;
 
-use super::desktop_entry::desktop_entry;
+use super::desktop_entry::{desktop_entry, starts};
 
 // An AppImage runs from a mount that is gone after it ends, its own file is
 // what has to start again.
@@ -31,7 +32,21 @@ fn entry_path() -> Result<PathBuf> {
 }
 
 pub(super) fn is_on() -> bool {
-    entry_path().is_ok_and(|path| path.is_file())
+    let (Ok(path), Ok(program)) = (entry_path(), program()) else {
+        return false;
+    };
+    let Ok(entry) = read_to_string(&path) else {
+        return false;
+    };
+    let on = starts(&entry, &program.to_string_lossy());
+    if !on {
+        debug!(
+            "{} starts another program than {}, start at login counts as off",
+            path.display(),
+            program.display()
+        );
+    }
+    on
 }
 
 pub(super) fn set(on: bool) -> Result<()> {
