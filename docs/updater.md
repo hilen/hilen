@@ -34,7 +34,8 @@ if let Some(info) = check(&source).await? {
   below.
 - `relaunch()` starts the new binary at the same path and ends the process
   with exit code 0. `start_new_binary()` only starts it, for a program that
-  stops itself in its own way. A daemon under a service manager can also
+  stops itself in its own way. `new_binary_command()` is the command it
+  spawns, for a caller that changes the environment of the new binary first. A daemon under a service manager can also
   just exit after `install` and let the manager start the new file.
 - `platform_key()` returns the manifest key of this binary.
 - The crate has its own reqwest client with the same TLS setup as the
@@ -136,7 +137,9 @@ on the first read is cut off too. The code is `program` in
   the download reported as bytes so far and the Content-Length, `None`
   when the server sent no length. `install` is this with a no-op callback.
 - `Updater::relaunch()` spawns the new binary at the same path through
-  `start_new_binary` and stops this one through `AppRunner`.
+  `new_binary_command` and stops this one through `AppRunner`. On Linux a
+  tray app drops the mark of the GNOME extension from that command, see the
+  GNOME section of [tray.md](tray.md).
 
 All of them run on tokio, a binary with no window calls them from its own
 runtime. `UpdateState` wraps them with `spawn` and `on_main`, so

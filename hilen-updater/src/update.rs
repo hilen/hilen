@@ -100,8 +100,14 @@ pub async fn install_with_progress(
 /// process running. An app with its own shutdown, like a `hilen` app, calls
 /// this and then stops itself.
 pub fn start_new_binary() -> Result<()> {
-    Command::new(swap_target()?).spawn()?;
+    new_binary_command()?.spawn()?;
     Ok(())
+}
+
+/// The command of `start_new_binary`, for a caller that changes the env of
+/// the new binary before the spawn.
+pub fn new_binary_command() -> Result<Command> {
+    Ok(Command::new(swap_target()?))
 }
 
 /// Starts the freshly installed binary and ends this process at once.

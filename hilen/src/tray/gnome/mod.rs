@@ -10,7 +10,7 @@ mod install;
 use std::{
     env::{args_os, current_dir, current_exe, var, var_os, vars_os},
     io::Cursor,
-    process::exit,
+    process::{Command, exit},
     time::Duration,
 };
 
@@ -88,6 +88,19 @@ pub(crate) fn hand_off() {
         }
         Ok(false) => debug!("No hilen tray extension runs, the app starts on its own"),
         Err(err) => warn!("The hilen tray extension did not start this app, it runs on its own: {err:#}"),
+    }
+}
+
+/// A copy of the app that this process starts, like the new binary of a
+/// self update, is no client of the extension. Without the mark it hands
+/// off again. A mark of `off` stays.
+pub(crate) fn drop_child_mark(command: &mut Command) {
+    drop_mark(command, var(HOST_ENV).ok().as_deref());
+}
+
+fn drop_mark(command: &mut Command, host: Option<&str>) {
+    if host == Some(CHILD) {
+        command.env_remove(HOST_ENV);
     }
 }
 
@@ -237,4 +250,38 @@ fn png_of(glyph: &Glyph) -> Result<Vec<u8>> {
     let mut png = Vec::new();
     image.write_to(&mut Cursor::new(&mut png), image::ImageFormat::Png)?;
     Ok(png)
+}
+
+#[cfg(test)]
+mod test {
+    use std::{ffi::OsStr, process::Command};
+
+    use super::{CHILD, HOST_ENV, drop_mark};
+
+    fn dropped(command: &Command) -> bool {
+        command
+            .get_envs()
+            .any(|(key, value)| key == OsStr::new(HOST_ENV) && value.is_none())
+    }
+
+    #[test]
+    fn a_relaunched_child_hands_off_again() {
+        let mut command = Command::new("app");
+        drop_mark(&mut command, Some(CHILD));
+        assert!(dropped(&command));
+    }
+
+    #[test]
+    fn a_relaunch_keeps_the_extension_off() {
+        let mut command = Command::new("app");
+        drop_mark(&mut command, Some("off"));
+        assert_eq!(command.get_envs().count(), 0);
+    }
+
+    #[test]
+    fn a_relaunch_of_an_app_on_its_own_keeps_its_env() {
+        let mut command = Command::new("app");
+        drop_mark(&mut command, None);
+        assert_eq!(command.get_envs().count(), 0);
+    }
 }

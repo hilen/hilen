@@ -29,7 +29,7 @@ use anyhow::bail;
 use log::{debug, info};
 
 #[cfg(linux)]
-pub(crate) use self::gnome::hand_off;
+pub(crate) use self::gnome::{drop_child_mark, hand_off};
 pub use self::panel::TrayPanel;
 use crate::{
     deps::{

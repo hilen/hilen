@@ -141,7 +141,9 @@ ci:
 	cargo clippy -p demo --target wasm32-unknown-unknown --all-targets -- -D warnings
 	# demo turns `ui-tests` on, which hides what a plain GUI app compiles on wasm.
 	cargo clippy -p example-app --target wasm32-unknown-unknown --all-targets -- -D warnings
-	cargo machete
+	# Not `cargo machete`, cargo-machete 0.10 takes the `machete` that cargo
+	# passes on for a folder to scan.
+	cargo-machete
 	# The Python build scripts, see the python skill of thing.
 	cd build && uv run -q ruff format --check .
 	cd build && uv run -q ruff check .

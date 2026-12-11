@@ -114,6 +114,9 @@ So the engine has a GNOME Shell extension of its own, `hilen-tray@hilen.github.i
   and environment, plus `HILEN_TRAY_HOST=child`, and hides every window of it. Such a
   window carries no process id of the app, so the extension finds the app of a window
   through `owns_window`.
+- A process the app starts itself, like the new binary of a self update, is no client
+  of the extension. `Updater::relaunch` takes `HILEN_TRAY_HOST=child` out of its
+  environment, `gnome::drop_child_mark`, so it hands off again. An `off` stays.
 - A press on the bar or on a bare desktop leaves the focus on the panel. On a press
   outside every panel and every icon the extension closes the panel with `delete`.
 - It stays on in the lock screen, through `session-modes`, and hides its icons there.

@@ -109,7 +109,10 @@ impl Updater {
         {
             use crate::{AppRunner, deps::hreads::on_main};
 
-            hilen_updater::start_new_binary()?;
+            let mut command = hilen_updater::new_binary_command()?;
+            #[cfg(all(linux, feature = "tray"))]
+            crate::tray::drop_child_mark(&mut command);
+            command.spawn()?;
 
             on_main(AppRunner::stop);
 

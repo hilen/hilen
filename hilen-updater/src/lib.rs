@@ -21,7 +21,7 @@ mod verify;
 #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 pub use platform::platform_key;
 #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
-pub use update::{check, install, install_with_progress, relaunch, start_new_binary};
+pub use update::{check, install, install_with_progress, new_binary_command, relaunch, start_new_binary};
 
 /// The download server a `hilen` app updates from unless it names another
 /// address. The manifest of a project is `<host>/<project_name>/updater.json`.
