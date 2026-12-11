@@ -28,8 +28,11 @@ self.editor.place().back();
   on the next frame, so an app can set 10 000 lines in a row.
 - `set_mark(line, message)`, `mark(line)`, `clear_mark(line)` and `clear_marks()`.
   A marked line has its number and its message in the mark color and its own
-  background, the message stands 3 chars after the code. A mark moves with its line
-  when lines are added or taken out above it.
+  background. The message stands 3 chars after the code when it fits in 1 row there.
+  Else it stands under the code from the indent of the line, wrapped at the right
+  edge, and a line break of the message stays. The line then grows by 1 row for each
+  line of the message, and a press on these rows puts the cursor on the line. A mark
+  moves with its line when lines are added or taken out above it.
 - `set_highlight(Some(range))` lights whole lines, like the lines of a part picked in
   a 3D view. `scroll_to_line(line)` brings a line to the top.
 - `cursor()`, `set_cursor(pos)`, `select(from, to)`, `select_all()`, `selection()`,
@@ -212,6 +215,10 @@ self.editor.close_find();
   editor does and tells the editor its line. `gutter.rs` has the icons and the room
   they take. The code labels use the cell grid of `Label`, so columns line up. The table scrolls sideways with
   `set_content_width`, the gutter stays, the parts marked `set_moves_sideways` move.
+- A line is as tall as its code and the message of its mark, so the table has
+  variable heights. `marks.rs` places a message and gives the top of each line and
+  the line at a point, which the scroll, the caret and the pointer use. Its unit
+  test is `marks_tests.rs`, the look is `Code editor long mark`.
 - The widest line is counted in columns of the font, so the width of a long file
   costs no shaping.
 - An edited editor counts in `UIManager::text_editing` like a text field. The key

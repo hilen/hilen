@@ -40,7 +40,7 @@ const MIN_DIGITS: usize = 2;
 const END_ROOM: f32 = 2.0;
 /// The scroll bars of the table are drawn over the edges of the rows. The
 /// rows can scroll this far past them, and the cursor stays clear of them.
-const BAR_ROOM: f32 = 12.0;
+pub(super) const BAR_ROOM: f32 = 12.0;
 
 /// What the app puts on 1 line: its colors, a mark, the lines under and
 /// the colors behind parts of it, the texts inside it that are no part of
@@ -83,7 +83,7 @@ pub struct CodeEditor {
     pub(super) text:        CodeText,
     pub(super) decor:       Vec<LineDecor>,
     /// The width of every line in columns, with the lines.
-    widths:                 Vec<usize>,
+    pub(super) widths:      Vec<usize>,
     highlight:              Option<Range<usize>>,
     style:                  CodeEditorStyle,
     pub(super) columns:     Columns,
@@ -161,6 +161,8 @@ impl Setup for CodeEditor {
         self.decor = vec![LineDecor::default()];
         self.widths = vec![0];
         self.table.set_data_source(self).register_cell::<CodeLine>();
+        // A line with a long mark is as tall as the lines of its message.
+        self.table.set_variable_heights(true);
         self.table.set_footer_height(BAR_ROOM);
         self.measure.set_hidden(true);
 
@@ -235,10 +237,10 @@ impl CodeEditor {
         self.decor.get(line).map_or(&[], |decor| decor.runs.as_slice())
     }
 
-    /// Marks `line` with a message, drawn after its code: the number and
-    /// the message in the mark color and the line on its own background.
-    /// A mark moves with its line when lines are added or taken out above
-    /// it.
+    /// Marks `line` with a message: the number and the message in the mark
+    /// color and the line on its own background. The message stands after
+    /// the code when it fits in 1 row there, else under the code. A mark
+    /// moves with its line when lines are added or taken out above it.
     pub fn set_mark(&self, line: usize, message: impl ToLabel) {
         let mut this = weak_from_ref(self);
         if let Some(decor) = this.decor.get_mut(line) {
@@ -402,7 +404,7 @@ impl CodeEditor {
         self.follow_lines(changed);
         // Lines added or taken out above the screen move the text on it,
         // so the scroll moves by as much.
-        if (changed.start + changed.removed).to_f32() * row <= shown_top {
+        if self.line_top(changed.start) + changed.removed.to_f32() * row <= shown_top {
             let moved = (changed.inserted.to_f32() - changed.removed.to_f32()) * row;
             self.table.set_content_offset(-(shown_top + moved));
         }
@@ -637,7 +639,7 @@ impl CodeEditor {
             return;
         }
         let row = self.columns.row_height;
-        let top = from.line.to_f32() * row;
+        let top = self.line_top(from.line);
         let shown_top = -self.table.content_offset();
         if top < shown_top {
             self.table.set_content_offset(-top);
@@ -666,7 +668,7 @@ impl CodeEditor {
         if pos.line >= self.text.line_count() {
             return None;
         }
-        let top = pos.line.to_f32() * self.columns.row_height + self.table.content_offset() + self.table.y();
+        let top = self.line_top(pos.line) + self.table.content_offset() + self.table.y();
         let x = self.columns.text_x + self.x_of(pos) + self.table.content_offset_x();
         Some(Point::new(x, top + self.columns.row_height / 2.0))
     }
@@ -689,8 +691,9 @@ impl CodeEditor {
         if !inside {
             return None;
         }
-        let row: usize = (y / self.columns.row_height).floor().lossy_convert();
-        if row >= self.text.line_count() {
+        let row = self.line_at(y);
+        // The rows of a long message under the code hold no code.
+        if row >= self.text.line_count() || y - self.line_top(row) >= self.columns.row_height {
             return None;
         }
         let shown = self.shown(row);
@@ -709,8 +712,7 @@ impl CodeEditor {
     pub fn pos_at(&self, point: Point) -> CodePos {
         let y = point.y - self.table.y() - self.table.content_offset();
         let last = self.text.line_count() - 1;
-        let row: usize = (y / self.columns.row_height).floor().max(0.0).lossy_convert();
-        let line = row.min(last);
+        let line = self.line_at(y.max(0.0)).min(last);
         let x = point.x - self.table.content_offset_x() - self.columns.text_x;
         let shown = self.shown(line);
         let nearest = self.measure.text_layout_for(&shown.text).nearest_on_line(0, x);
@@ -719,7 +721,7 @@ impl CodeEditor {
 }
 
 /// How many columns of a mono font `line` takes.
-fn columns_of(line: &str) -> usize {
+pub(super) fn columns_of(line: &str) -> usize {
     line.chars().fold(0, |column, ch| {
         if ch == '\t' {
             (column / TAB_STOP + 1) * TAB_STOP
@@ -730,8 +732,8 @@ fn columns_of(line: &str) -> usize {
 }
 
 impl TableData for CodeEditor {
-    fn cell_height(&self, _: usize) -> f32 {
-        self.columns.row_height
+    fn cell_height(&self, index: usize) -> f32 {
+        self.rows_of(index).lossy_convert() * self.columns.row_height
     }
 
     fn number_of_cells(&self) -> usize {
@@ -748,9 +750,7 @@ impl TableData for CodeEditor {
             runs:        decor.map_or(&[], |decor| decor.runs.as_slice()),
             selected:    self.text.selected_on(index),
             caret:       (self.editing && cursor.line == index).then_some(cursor.byte),
-            mark:        decor
-                .and_then(|decor| decor.mark.as_ref())
-                .map(|(message, kind)| (message.as_str(), *kind)),
+            mark:        self.mark_look(index),
             icon:        decor.and_then(|decor| decor.icon.as_ref()),
             underlines:  decor.map_or(&[], |decor| decor.underlines.as_slice()),
             backgrounds: decor.map_or(&[], |decor| decor.backgrounds.as_slice()),

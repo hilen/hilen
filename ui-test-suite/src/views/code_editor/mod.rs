@@ -38,6 +38,7 @@ mod code_editor_line_clipboard;
 mod code_editor_line_keys;
 mod code_editor_linked_places;
 mod code_editor_long_file;
+mod code_editor_long_mark;
 mod code_editor_look;
 mod code_editor_menu;
 mod code_editor_note;

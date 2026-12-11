@@ -10,6 +10,7 @@ mod inlay;
 mod input;
 mod line;
 mod line_edit;
+mod marks;
 mod pairs;
 mod panel;
 mod pointer;
@@ -21,6 +22,8 @@ mod view;
 
 #[cfg(test)]
 mod edit_tests;
+#[cfg(test)]
+mod marks_tests;
 #[cfg(test)]
 mod tests;
 

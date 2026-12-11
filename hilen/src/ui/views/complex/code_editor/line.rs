@@ -1,16 +1,16 @@
 use std::ops::Range;
 
 use super::{
-    decor::MarkKind,
     gutter::GutterIcon,
     inlay::{Inlay, Shown},
+    marks::{MESSAGE_GAP, MarkLook},
     style::CodeEditorStyle,
     view::CodeEditor,
 };
 use crate::{
     self as hilen,
     deps::refs::Weak,
-    gm::color::CLEAR,
+    gm::{LossyConvert, color::CLEAR},
     ui::{
         Container, Label, Setup, TextAlignment, ToolButton, UIColor, View, ViewAccessibility, ViewData,
         ViewFrame, ViewSubviews, ViewTooltip, ViewTouch, view,
@@ -19,8 +19,6 @@ use crate::{
 
 /// The width of the caret in points.
 const CARET_WIDTH: f32 = 2.0;
-/// The message of a mark starts this many chars after the code.
-const MESSAGE_GAP: f32 = 3.0;
 /// The line under a part of the code: how thick it is and how far over
 /// the bottom of the row it lies.
 const UNDERLINE_HEIGHT: f32 = 2.0;
@@ -58,7 +56,7 @@ pub(super) struct LineLook<'a> {
     pub selected:    Option<(Range<usize>, bool)>,
     /// The byte of the caret, when the caret is on this line.
     pub caret:       Option<usize>,
-    pub mark:        Option<(&'a str, MarkKind)>,
+    pub mark:        Option<MarkLook<'a>>,
     /// The icon in the gutter, right of the number.
     pub icon:        Option<&'a GutterIcon>,
     /// The lines under parts of the code, byte ranges with their colors.
@@ -149,9 +147,11 @@ impl Setup for CodeLine {
 impl CodeLine {
     pub(super) fn show(mut self: Weak<Self>, look: &LineLook, columns: &Columns, style: &CodeEditorStyle) {
         let height = columns.row_height;
+        let rows = look.mark.as_ref().map_or(1, MarkLook::rows);
+        let whole: f32 = rows.lossy_convert() * height;
         self.line = look.number - 1;
 
-        let mark_colors = look.mark.map(|(_, kind)| style.mark_colors(kind));
+        let mark_colors = look.mark.as_ref().map(|mark| style.mark_colors(mark.kind));
         let background = match mark_colors {
             Some((_, line)) => line,
             None if look.highlighted => style.highlight,
@@ -160,7 +160,7 @@ impl CodeLine {
         self.set_color(background);
 
         self.gutter.set_color(style.gutter);
-        self.gutter.set_frame((0.0, 0.0, columns.gutter_width, height));
+        self.gutter.set_frame((0.0, 0.0, columns.gutter_width, whole));
 
         code_label(self.number, style);
         self.number.set_cell_grid(false);
@@ -237,12 +237,22 @@ impl CodeLine {
         }
 
         self.message.set_hidden(look.mark.is_none());
-        if let (Some((message, _)), Some((color, _))) = (look.mark, mark_colors) {
+        if let (Some(mark), Some((color, _))) = (&look.mark, mark_colors) {
             code_label(self.message, style);
-            self.message.set_text_color(color).set_text(message);
-            let x = line_end + columns.char_width * MESSAGE_GAP - inset;
-            let width = self.message.content_size().width + inset;
-            self.message.set_frame((x, 0.0, width, height));
+            self.message
+                .set_multiline(true)
+                .set_line_height(height)
+                .set_text_color(color)
+                .set_text(mark.lines.join("\n"));
+            let (x, y) = if let Some(indent) = mark.under {
+                let indent: f32 = indent.lossy_convert();
+                (columns.text_x + indent * columns.char_width - inset, height)
+            } else {
+                let gap: f32 = MESSAGE_GAP.lossy_convert();
+                (line_end + columns.char_width * gap - inset, 0.0)
+            };
+            let width = self.message.size_for_width(f32::MAX).width + inset;
+            self.message.set_frame((x, y, width, whole - y));
         }
     }
 
