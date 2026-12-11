@@ -728,6 +728,13 @@ fn enter_between_a_pair_puts_the_closer_on_its_own_line() {
     code.new_line_paired(&rust, &[]);
     assert_eq!(code.lines(), ["    fn a() {", "        ", "    }"]);
     assert_eq!(code.cursor(), at(1, 8));
+    let math = BracketRules::math();
+    let mut code = text("Parent ");
+    code.move_end(false);
+    paired(&mut code, &math, "{");
+    code.new_line_paired(&math, &[]);
+    assert_eq!(code.lines(), ["Parent {", "    ", "}"]);
+    assert_eq!(code.cursor(), at(1, 4));
     // A pair with no new line, and no pair, keep the plain Enter.
     let mut code = text("\"\"");
     code.move_to(at(0, 1), false);
@@ -763,6 +770,7 @@ fn the_rules_of_a_file_come_from_its_name() {
     assert_eq!(BracketRules::for_file("Cargo.toml"), BracketRules::toml());
     assert_eq!(BracketRules::for_file("Cargo.lock"), BracketRules::toml());
     assert_eq!(BracketRules::for_file("docs/app.md"), BracketRules::markdown());
+    assert_eq!(BracketRules::for_file("heap/weak.math"), BracketRules::math());
     assert_eq!(BracketRules::for_file(".gitignore"), BracketRules::plain_text());
     let mut code = text("");
     paired(&mut code, &BracketRules::none(), "(\"");

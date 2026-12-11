@@ -83,14 +83,15 @@ impl BracketRules {
         Self::default()
     }
 
-    /// The rules Zed has for a file by its name or its path: Rust, TOML
-    /// and Markdown have their own, every other file has the ones of
-    /// plain text.
+    /// The rules of a file by its name or its path: Rust, TOML and Markdown
+    /// have the ones Zed has for them, Math its own, every other file the
+    /// ones of plain text.
     pub fn for_file(file_name: &str) -> Self {
         let name = file_name.rsplit(['/', '\\']).next().unwrap_or(file_name);
         let extension = name.rsplit_once('.').map(|(_, extension)| extension);
         match (name, extension) {
             (_, Some("rs")) => Self::rust(),
+            (_, Some("math")) => Self::math(),
             ("Cargo.lock" | "Pipfile" | "uv.lock", _) | (_, Some("toml")) => Self::toml(),
             (_, Some("md" | "mdx" | "mdwn" | "mdc" | "markdown" | "MD")) => Self::markdown(),
             _ => Self::plain_text(),
@@ -113,6 +114,23 @@ impl BracketRules {
                 BracketPair::new("/*", " */").not_in(&code),
             ],
             close_before: ";:.,=}])>".to_string(),
+        }
+    }
+
+    /// Math: a `'` holds a letter of 1 byte, and a raw text stands in
+    /// backticks.
+    pub fn math() -> Self {
+        let code = [CodeScope::String, CodeScope::Comment];
+        Self {
+            pairs:        vec![
+                BracketPair::new("{", "}").with_newline(),
+                BracketPair::new("[", "]").with_newline(),
+                BracketPair::new("(", ")").with_newline(),
+                BracketPair::new("\"", "\"").not_in(&[CodeScope::String]),
+                BracketPair::new("'", "'").not_in(&code),
+                BracketPair::new("`", "`").not_in(&code),
+            ],
+            close_before: ":.,=}])".to_string(),
         }
     }
 
