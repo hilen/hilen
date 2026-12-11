@@ -376,8 +376,8 @@ fn a_name_that_must_not_change_is_refused() {
         "7\n"
     );
     assert_eq!(
-        error("f R {\n    a = 2\n}\n"),
-        "main.math:2:5: `a` is a parameter and cannot change"
+        error("Box { v: R }\n\nR {\n    * Box {\n        self = 2\n        a\n    }\n}\n"),
+        "main.math:5:9: `self` is the number of its method and cannot change"
     );
     assert_eq!(
         point_error("origin = Point { x: 0 y: 0 }\n\nmain {\n    origin.x = 2\n}\n"),
@@ -407,18 +407,9 @@ Counter {
 }
 ";
     let refused = |rest: &str| error(&format!("{counter}{rest}"));
-    // A method that only calls a changing one changes its struct too.
-    assert_eq!(
-        refused("f Counter {\n    a.bump_twice()\n}\n"),
-        "main.math:8:7: `bump_twice` changes its struct in line 3, and `a` is a parameter, which cannot change"
-    );
     assert_eq!(
         refused("main {\n    Counter { count: 0 }.bump()\n}\n"),
         "main.math:8:26: `bump` changes its struct in line 4 and can only be called on a variable"
-    );
-    assert_eq!(
-        refused("f Counter {\n    a.bump()\n}\n"),
-        "main.math:8:7: `bump` changes its struct in line 4, and `a` is a parameter, which cannot change"
     );
     assert_eq!(
         refused("Counter {\n    peek { 1 }\n}\n"),

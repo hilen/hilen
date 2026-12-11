@@ -445,6 +445,21 @@ pub struct Constant {
     pub ty: Option<Ty>,
 }
 
+/// A struct value of a body, like `Point { x: 3 y: 4 }`.
+#[derive(Clone)]
+pub struct Literal {
+    pub name: String,
+    /// The library written in front of the name.
+    pub library: Option<String>,
+    /// The bytes between its braces. An open one ends where its reader
+    /// stopped.
+    pub inside: Range<usize>,
+    /// The byte behind the value of each field it gives.
+    pub ends: Vec<usize>,
+    /// The fields it gives, each with the byte its name starts at.
+    pub given: Vec<(String, usize)>,
+}
+
 #[derive(Clone, Default)]
 pub struct Index {
     pub structs: Vec<Struct>,
@@ -455,6 +470,7 @@ pub struct Index {
     pub marks: Vec<(Range<usize>, Role)>,
     /// What stands in front of each `.` of a body, by the byte of the dot.
     pub dots: Vec<(usize, Dot)>,
+    pub literals: Vec<Literal>,
     /// The types the compiler settled for the written numbers. With none
     /// for a number it is a `Z`, or an `R` when it has a `.`.
     pub numbers: Numbers,

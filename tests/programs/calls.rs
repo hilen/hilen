@@ -1,7 +1,7 @@
 //! A call that takes no value is written by what it gives: with no `()` for
 //! a value, like a field is read, and with `()` for nothing.
 
-use super::{error, run};
+use super::{error, freed, run};
 
 #[test]
 fn the_counter_program_runs() {
@@ -139,5 +139,73 @@ Counter {
             "    c = Counter { count: 0 }\n    print(c.next)\n    print(c.next)\n"
         )),
         "1\n2\n"
+    );
+}
+
+#[test]
+fn a_parameter_is_a_copy_the_function_can_change() {
+    let source = "Point {
+    x: R
+    tags: [Z]
+}
+
+Point {
+    moved Point {
+        a.x = 10
+        a.tags.append(9)
+        a
+    }
+}
+
+Counter { count: R }
+Counter { bump { count += 1 } }
+
+bumped Counter -> Counter {
+    a.bump()
+    a
+}
+
+grow [Z] -> Z {
+    a.append(4)
+    a = [7 8]
+    a.append(5)
+    a.count
+}
+
+early [Z] -> Z {
+    a.append(1)
+    if a.count > 2 {
+        return a.count
+    }
+    0
+}
+
+loud Text -> Text {
+    a = a + \"!\"
+    a
+}
+
+main {
+    p = Point { x: 1 tags: [1] }
+    print(p.moved(p))
+    print(p)
+    c = Counter { count: 0 }
+    print(bumped(c))
+    print(c)
+    xs = [1 2 3]
+    print(grow(xs))
+    print(early(xs))
+    print(xs)
+    t = \"hi\"
+    print(loud(t))
+    print(t)
+    ys = [[1 2] [3 4]]
+    print(ys.map(a.pop()))
+    print(ys)
+}
+";
+    assert_eq!(
+        freed(source),
+        "Point { x: 10 tags: [1 9] }\nPoint { x: 1 tags: [1] }\nCounter { count: 1 }\nCounter { count: 0 }\n3\n4\n[1 2 3]\nhi!\nhi\n[Some(2) Some(4)]\n[[1 2] [3 4]]\n"
     );
 }

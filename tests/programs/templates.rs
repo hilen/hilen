@@ -468,12 +468,12 @@ main {
         run(&format!("{PAIR}{source}")),
         "Pair { first: 5 second: 2 }\nPoint { x: 1 y: 2 }\n6\nC { r: 0 i: 2 }\n"
     );
-    // A parameter cannot change, whatever its type is.
+    // A parameter is a copy the function can change, whatever its type is.
     assert_eq!(
-        error(
-            "Counter { count: R }\nCounter { bump { count += 1 } }\npush T { a.bump() }\n\nmain {\n    c = Counter { count: 0 }\n    push(c)\n}\n"
+        run(
+            "Counter { count: R }\nCounter { bump { count += 1 } }\npush T -> T {\n    a.bump()\n    a\n}\n\nmain {\n    c = Counter { count: 0 }\n    print(push(c))\n    print(c)\n}\n"
         ),
-        "main.math:7:5: `bump` changes its struct in line 2, and `a` is a parameter, which cannot change, in line 3 of `push` with `T` as `Counter`"
+        "Counter { count: 1 }\nCounter { count: 0 }\n"
     );
     assert_eq!(
         error("again T = again(a)\n\nmain {\n    again(1)\n}\n"),

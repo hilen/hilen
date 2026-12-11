@@ -2,6 +2,7 @@
 //! names of the standard library, and what a function can name by itself.
 
 use super::*;
+use crate::lsp::shelf::{Part, book};
 
 /// The names every place of a body offers first: the built in functions,
 /// the words of the language and the built in types.
@@ -247,4 +248,66 @@ fn a_name_of_the_standard_library_is_known() {
             "w"
         ])
     );
+}
+
+const CHILD: &str = "Box { v: R }
+
+Child {
+    parent: R
+    name: Text
+    age: Z
+}
+
+main {
+    a = Child { pa}
+    b = Child { parent: 1 n
+    c = Child { parent: p
+    d = Child { parent: Box { v: 1 } a
+";
+
+#[test]
+fn a_struct_value_offers_its_fields_with_no_value_yet() {
+    let index = index(CHILD);
+    let known = alone(&index);
+    let at = |word: &str| byte(CHILD, word, 0) + word.len();
+    assert_eq!(
+        labels(&known.offers(at("{ pa"), CHILD)),
+        ["parent", "name", "age"]
+    );
+    assert_eq!(
+        known.offers(at("{ pa"), CHILD)[0],
+        offer("parent", "parent: R", OfferKind::Field)
+    );
+    // Right behind the `{`, with no letter typed yet.
+    let empty = byte(CHILD, "{ pa", 0) + 2;
+    assert_eq!(
+        labels(&known.offers(empty, CHILD)),
+        ["parent", "name", "age"]
+    );
+    // Behind the value of a field stands the name of the next one.
+    assert_eq!(labels(&known.offers(at("1 n"), CHILD)), ["name", "age"]);
+    // A struct value inside the value of a field is a value, and the
+    // struct around it wants a name behind it.
+    assert_eq!(labels(&known.offers(at("} a"), CHILD)), ["name", "age"]);
+    // A name with a value is offered at its own place.
+    assert_eq!(labels(&known.offers(at("{ v: 1") - 3, CHILD)), ["v"]);
+    // The value of a field can name anything.
+    let value = known.offers(at("parent: p"), CHILD);
+    assert!(labels(&value).contains(&"main"));
+}
+
+#[test]
+fn a_struct_value_of_a_library_offers_its_fields() {
+    let source = "main {\n    p = geo.Point { y: 1 \n";
+    let mut shelf = books().to_vec();
+    shelf.push(book(
+        "Point { x: R y: R }\n".to_string(),
+        None,
+        Part::Header("geo".to_string()),
+        books(),
+    ));
+    let scan = scan(source, Origin::Program);
+    let index = Index::new(&scan.tokens, &scan.comments, &shelf);
+    let known = Known::new(&index, &shelf);
+    assert_eq!(labels(&known.offers(source.len(), source)), ["x"]);
 }

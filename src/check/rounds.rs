@@ -121,6 +121,12 @@ pub(super) fn read<'a>(
                 None => local.ty,
             })
             .collect(),
+        changed_params: scope
+            .changed_params
+            .iter()
+            .copied()
+            .filter(|local| *local < params)
+            .collect(),
         params,
         result: gives,
         changing: changes.is_some(),

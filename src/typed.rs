@@ -229,6 +229,9 @@ pub struct Function {
     /// one of a method is its `self`.
     pub locals: Vec<Type>,
     pub params: usize,
+    /// The parameters the body changes. Each is a copy the function owns,
+    /// so a change never reaches the caller.
+    pub changed_params: Vec<usize>,
     pub result: Type,
     /// A method that changes its struct. It gives the changed `self` back
     /// in front of its result.
@@ -251,6 +254,14 @@ pub struct Function {
     /// A function of a file of the standard library that a build makes
     /// only when its code calls it.
     pub on_use: bool,
+}
+
+impl Function {
+    /// The function drops the value of the local at `at` when it leaves:
+    /// every local but a parameter the caller still holds.
+    pub fn owns(&self, at: usize) -> bool {
+        at >= self.params || self.changed_params.contains(&at)
+    }
 }
 
 #[derive(Clone)]

@@ -11,7 +11,7 @@ use crate::{
     lexer::TokenKind,
     lsp::{
         heads::{system_gives, time_gives},
-        index::{LocalKind, Role, Symbol, Ty},
+        index::{Literal, LocalKind, Role, Symbol, Ty},
     },
 };
 
@@ -32,19 +32,27 @@ impl Body<'_> {
             None => symbol,
         };
         self.index.name(&range, symbol, Role::Type);
+        let open = self.range(self.at + 1).end;
         self.at += 2;
         let spaced = replace(&mut self.spaced, false);
         let blocks = self.tails.len();
         let mut values = Vec::new();
-        loop {
+        let mut ends = Vec::new();
+        let mut given = Vec::new();
+        let close = loop {
             match (self.kind(self.at), self.kind(self.at + 1)) {
                 // The `}` of an `if` that stands in the value of a field.
                 (Some(TokenKind::RightBrace), _) if self.tails.len() > blocks => self.step(),
                 (Some(TokenKind::RightBrace), _) => {
                     self.at += 1;
-                    break;
+                    break self.range(self.at - 1).start;
                 }
-                (None | Some(TokenKind::Semicolon), _) => break,
+                (None | Some(TokenKind::Semicolon), _) => {
+                    break self
+                        .tokens
+                        .get(self.at)
+                        .map_or(usize::MAX, |token| token.range.start);
+                }
                 (Some(TokenKind::Ident(field)), Some(TokenKind::Colon)) => {
                     let range = self.range(self.at);
                     let symbol = Symbol::Field {
@@ -52,13 +60,25 @@ impl Body<'_> {
                         name: field.clone(),
                     };
                     self.index.name(&range, symbol, Role::Field);
+                    given.push((field.clone(), range.start));
                     self.at += 2;
+                    let start = self.at;
                     let ty = self.expr();
+                    if self.at > start {
+                        ends.push(self.range(self.at - 1).end);
+                    }
                     values.push((field.clone(), ty));
                 }
                 _ => self.step(),
             }
-        }
+        };
+        self.index.literals.push(Literal {
+            name: name.to_string(),
+            library: library.map(str::to_string),
+            inside: open..close,
+            ends,
+            given,
+        });
         self.spaced = spaced;
         // The values of a template struct tell its types.
         Some(self.known().valued(name, &values))

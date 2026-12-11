@@ -353,10 +353,6 @@ fn a_wrong_list_is_refused() {
         main("    print(5[0])\n"),
         "main.math:2:12: a `Z` has no elements, only an array or a dictionary has `[ ]`"
     );
-    assert_eq!(
-        error("add [R] {\n    a.append(1)\n}\n\nmain {\n    add([1])\n}\n"),
-        "main.math:2:7: `append` changes an array, and `a` is a parameter, which cannot change"
-    );
 }
 
 /// An array is 1 address, so a struct and an enum can hold an array of

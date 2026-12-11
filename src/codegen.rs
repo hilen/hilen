@@ -303,7 +303,8 @@ struct Frame<'a> {
 struct Exit {
     /// The type of each local, the parameters first.
     locals: Vec<Type>,
-    params: usize,
+    /// Whether the function drops the local of each place when it leaves.
+    owned: Vec<bool>,
     /// The method gives its changed struct back in front of its result.
     changing: bool,
     result: Type,
@@ -673,8 +674,8 @@ impl Generator<'_> {
     }
 
     /// Leaves the function with the reals of what it gives. The values
-    /// that wait and every local that is no parameter are dropped first,
-    /// as at the end of the body.
+    /// that wait and every local the function owns are dropped first, as
+    /// at the end of the body.
     fn leave_function(&mut self, values: Vec<Value>, frame: &mut Frame) -> Result<(), Error> {
         let Some(exit) = frame.exit.clone() else {
             return Err(refused());
@@ -689,8 +690,8 @@ impl Generator<'_> {
         for (ty, waiting) in frame.waiting.clone() {
             self.release(ty, &waiting, frame);
         }
-        for (at, ty) in exit.locals.iter().enumerate().skip(exit.params) {
-            if self.counted(*ty) {
+        for (at, (ty, owned)) in exit.locals.iter().zip(&exit.owned).enumerate() {
+            if *owned && self.counted(*ty) {
                 let variables = frame.locals[at].clone();
                 let held = frame.read(&variables);
                 self.release(*ty, &held, frame);

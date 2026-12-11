@@ -712,10 +712,10 @@ impl<'a> Scope<'a> {
         Some(outer)
     }
 
-    /// What the local of a place is, like ``` `x` is a parameter ```, when
-    /// it must stay as it is: a parameter, or the counter of a loop. A
-    /// change of `self` is allowed and noted: it makes the method a
-    /// changing one.
+    /// What the local of a place is, like ``` `x` is the counter of its
+    /// loop ```, when it must stay as it is. A change of `self` is allowed
+    /// and noted: it makes the method a changing one. A change of a
+    /// parameter is allowed and noted too: the function then owns a copy.
     pub(super) fn fixed(&mut self, place: &Place, pos: Pos) -> Option<String> {
         let local = &self.locals[place.local];
         if self.floor.is_some_and(|floor| place.local < floor) {
@@ -732,7 +732,13 @@ impl<'a> Scope<'a> {
                 }
                 None
             }
-            Kind::Parameter => Some(format!("`{}` is a parameter", local.name)),
+            Kind::Parameter => {
+                if !self.changed_params.contains(&place.local) {
+                    self.changed_params.push(place.local);
+                }
+                None
+            }
+            Kind::NumberSelf => Some("`self` is the number of its method".to_string()),
             Kind::Counter => Some(format!("`{}` is the counter of its loop", local.name)),
             Kind::Element => Some(format!("`{}` is the element of its loop", local.name)),
             Kind::Known => Some(format!(

@@ -1,0 +1,24 @@
+Point {
+    x: R
+    y: R
+}
+
+// A parameter is a copy, so a change of it stays in the function.
+moved Point {
+    a.x = a.x + 1
+    a
+}
+
+padded [Z] {
+    a.append(0)
+    a
+}
+
+main {
+    p = Point { x: 1 y: 2 }
+    print(moved(p))
+    print(p)
+    xs = [1 2]
+    print(padded(xs))
+    print(xs)
+}

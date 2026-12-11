@@ -23,7 +23,7 @@ const FORMULA_PRINTS: &str = "14\n5.344535435783466e+69\n";
 /// What each example prints, by its path in the folder `examples`. Each
 /// file is a program that shows 1 feature, and `libraries` is a project
 /// that uses the library `geo`.
-const EXAMPLES: [(&str, &str); 59] = [
+const EXAMPLES: [(&str, &str); 60] = [
     (
         "basics/constants.math",
         "3.141592653589793\n6.283185307179586\n0.25\n",
@@ -33,6 +33,10 @@ const EXAMPLES: [(&str, &str); 59] = [
     (
         "basics/numbers.math",
         "7\n9\n3\n1024\n-2\n1000\n0.30000000000000004\n4\n2\n0\n",
+    ),
+    (
+        "basics/parameters.math",
+        "Point { x: 2 y: 2 }\nPoint { x: 1 y: 2 }\n[1 2 0]\n[1 2]\n",
     ),
     ("basics/variables.math", "11\n21\n"),
     (

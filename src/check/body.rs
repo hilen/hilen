@@ -25,6 +25,9 @@ pub(super) enum Kind {
     Parameter,
     /// The struct of a method.
     SelfValue,
+    /// The number of a method on a number type. The method gives no
+    /// changed number back, so a change would look like one of the caller.
+    NumberSelf,
     /// The counter of a `for`, which only the loop steps.
     Counter,
     /// The element of a `for .. in`, which only the loop sets.
@@ -65,6 +68,8 @@ pub(super) struct Scope<'a> {
     pub(super) visible: Vec<usize>,
     /// Where the body first changes the struct of its method.
     pub(super) changes: Option<Pos>,
+    /// The parameters the code changes, by their place in `locals`.
+    pub(super) changed_params: Vec<usize>,
     /// The functions this code calls whose result is not known yet.
     pub(super) waits: Vec<usize>,
     /// The copies of templates this code needs that are not made yet.
@@ -198,6 +203,7 @@ impl<'a> Scope<'a> {
             locals: Vec::new(),
             visible: Vec::new(),
             changes: None,
+            changed_params: Vec::new(),
             waits: Vec::new(),
             wants: Vec::new(),
             unit,
@@ -219,11 +225,9 @@ impl<'a> Scope<'a> {
     ) -> Result<(usize, Option<typed::Block>, Type), Error> {
         let signature = self.signature;
         if let Some(owner) = signature.owner {
-            // A number is no place a method can change, so its `self` is
-            // like a parameter.
             let kind = match owner {
                 Type::Struct(_) => Kind::SelfValue,
-                _ => Kind::Parameter,
+                _ => Kind::NumberSelf,
             };
             self.declare("self", owner, kind);
         }

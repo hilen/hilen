@@ -43,7 +43,9 @@ impl Generator<'_> {
             waiting: Vec::new(),
             exit: Some(Exit {
                 locals: function.locals.clone(),
-                params: function.params,
+                owned: (0..function.locals.len())
+                    .map(|at| function.owns(at))
+                    .collect(),
                 changing: function.changing,
                 result: function.result,
             }),
@@ -53,6 +55,9 @@ impl Generator<'_> {
             // A name of the body gets its value when the body reaches it.
             if at < function.params {
                 let values: Vec<Value> = given.by_ref().take(variables.len()).collect();
+                if function.changed_params.contains(&at) {
+                    self.retain(*ty, &values, &mut frame);
+                }
                 frame.write(&variables, &values);
             } else if self.counted(*ty) {
                 // A local that holds a list is dropped at the end, also on
@@ -83,9 +88,10 @@ impl Generator<'_> {
         while results.len() < wanted {
             results.push(frame.builder.ins().f64const(0.0));
         }
-        // The parameters belong to the caller. Every other local is dropped.
-        for (at, ty) in function.locals.iter().enumerate().skip(function.params) {
-            if self.counted(*ty) {
+        // A parameter the body never changes belongs to the caller. Every
+        // other local is dropped.
+        for (at, ty) in function.locals.iter().enumerate() {
+            if function.owns(at) && self.counted(*ty) {
                 let variables = frame.locals[at].clone();
                 let values = frame.read(&variables);
                 self.release(*ty, &values, &mut frame);

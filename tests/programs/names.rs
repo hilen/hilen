@@ -151,10 +151,6 @@ main {
         )
     );
     assert_eq!(
-        error("f R {\n    a = 1\n    a\n}\n"),
-        "main.math:2:5: `a` is a parameter and cannot change"
-    );
-    assert_eq!(
         error("f r {\n}\n"),
         "main.math:1:3: expected `(`, a type, `->`, `=` or `{`, found `r`"
     );

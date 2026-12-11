@@ -6,7 +6,8 @@ use std::{iter::once, ops::Range};
 use super::{
     heads::{built_in_head, built_in_heads},
     index::{
-        Case, Constant, Dot, Field, Function, Index, Local, LocalKind, Struct, Symbol, Ty, declared,
+        Case, Constant, Dot, Field, Function, Index, Literal, Local, LocalKind, Struct, Symbol, Ty,
+        declared,
     },
     shelf::{Book, Part},
 };
@@ -342,10 +343,14 @@ impl<'a> Known<'a> {
     }
 
     /// The names that can stand at a byte. Behind a `.` these are the
-    /// fields and the methods of the struct in front of it. Anywhere else:
-    /// the words of the language, every struct, function and constant, and
-    /// what the function the byte is in can name by itself.
+    /// fields and the methods of the struct in front of it. Where a struct
+    /// value wants the name of a field, its fields with no value yet.
+    /// Anywhere else: the words of the language, every struct, function and
+    /// constant, and what the function the byte is in can name by itself.
     pub fn offers(self, byte: usize, source: &'a str) -> Vec<Offer> {
+        if let Some(fields) = self.unset_fields(byte, source) {
+            return fields;
+        }
         if let Some(dot) = dot_before(source, byte) {
             let known = self.index.dots.iter().find(|(at, _)| *at == dot);
             return match known {
@@ -448,6 +453,45 @@ impl<'a> Known<'a> {
                 push_new(offers, offer(&constant.name, whole, OfferKind::Constant));
             }
         }
+    }
+
+    /// The fields with no value yet of the struct value whose next field
+    /// name the word at `byte` is. That word stands right behind the `{`
+    /// or behind the value of a field. A name that is written already is
+    /// offered at its own place, so it can change.
+    fn unset_fields(self, byte: usize, source: &str) -> Option<Vec<Offer>> {
+        let typed = |c: char| c.is_ascii_alphanumeric() || c == '_';
+        let start = source.get(..byte)?.trim_end_matches(typed).len();
+        let before = source[..start].trim_end().len();
+        let literal: &Literal = self
+            .index
+            .literals
+            .iter()
+            .filter(|literal| literal.inside.start <= start && start <= literal.inside.end)
+            .max_by_key(|literal| literal.inside.start)?;
+        if before != literal.inside.start && !literal.ends.contains(&before) {
+            return None;
+        }
+        let known = match &literal.library {
+            Some(library) => self.within(library),
+            None => self,
+        };
+        let (_, item) = known.structure(&literal.name)?;
+        let offers = item
+            .fields
+            .iter()
+            .filter(|field| {
+                !literal
+                    .given
+                    .iter()
+                    .any(|(name, at)| *name == field.name && *at != start)
+            })
+            .map(|field| {
+                let detail = declared(&field.name, field.ty.as_ref());
+                offer(&field.name, &detail, OfferKind::Field)
+            })
+            .collect();
+        Some(offers)
     }
 
     /// The cases of an enum.

@@ -4,7 +4,10 @@
 //! Then it becomes a function of its own, which gets a copy of each of
 //! those names it uses. A named function is passed by its name alone.
 
-use std::{collections::HashSet, mem::replace};
+use std::{
+    collections::HashSet,
+    mem::{replace, take},
+};
 
 use super::{
     Tables,
@@ -278,6 +281,7 @@ impl<'a> Scope<'a> {
             symbol: symbol.clone(),
             pos: source.pos,
             params: locals.len(),
+            changed_params: Vec::new(),
             locals,
             result: gives,
             changing: false,
@@ -359,6 +363,11 @@ impl<'a> Scope<'a> {
         self.floor = around;
         self.visible = outer;
         let own: Vec<Type> = self.locals.drain(floor..).map(|local| local.ty).collect();
+        let (inside, around): (Vec<usize>, Vec<usize>) = take(&mut self.changed_params)
+            .into_iter()
+            .partition(|local| *local >= floor);
+        self.changed_params = around;
+        let changed_params = inside.iter().map(|local| 1 + local - floor).collect();
         let mut body = read?;
         // The new function has the value itself as its first local, then
         // its own locals, then a copy of each name of the code around it
@@ -391,6 +400,7 @@ impl<'a> Scope<'a> {
             pos: source.pos,
             locals,
             params: 1 + takes.len(),
+            changed_params,
             result: gives,
             changing: false,
             body: Some(Block {

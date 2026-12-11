@@ -390,10 +390,6 @@ fn a_wrong_new_value_from_the_old_one_is_refused() {
         "main.math:4:5: `A` is a constant and cannot change"
     );
     assert_eq!(
-        error("f R {\n    a++\n}\n"),
-        "main.math:2:5: `a` is a parameter and cannot change"
-    );
-    assert_eq!(
         main("1++"),
         "main.math:3:6: only a variable or a field of it can get a new value"
     );

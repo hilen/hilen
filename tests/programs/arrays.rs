@@ -200,8 +200,4 @@ fn a_wrong_array_method_is_refused() {
         error("main {\n    xs = [[1] [2]]\n    print(xs.contains([1]))\n}\n"),
         "main.math:3:14: `contains` compares the elements, and an element that holds an array, a dictionary or a function cannot be compared"
     );
-    assert_eq!(
-        error("drop [R] {\n    a.pop()\n}\n\nmain {\n    drop([1])\n}\n"),
-        "main.math:2:7: `pop` changes an array, and `a` is a parameter, which cannot change"
-    );
 }
