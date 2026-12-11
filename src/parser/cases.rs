@@ -48,6 +48,7 @@ impl Parser<'_> {
             name,
             pos,
             types,
+            parent: None,
             fields: Vec::new(),
             cases,
             whole: start..self.read_to(),

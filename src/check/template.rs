@@ -495,6 +495,7 @@ impl<'a> Tables<'a> {
             unit: source.pos.origin.unit(),
             of: told.types(),
             text: None,
+            parent: None,
         });
         self.labels.push(label);
         self.copied.push(Some((template, of)));
@@ -632,8 +633,14 @@ impl<'a> Tables<'a> {
         self.functions.seen(self.world, viewer, name)
     }
 
-    /// The method with this name of the struct at `owner` of the list.
+    /// The method with this name of the struct at `owner` of the list,
+    /// its own or one it takes from a parent.
     pub(super) fn method(&self, owner: usize, name: &str) -> Option<Callee> {
+        self.method_of(owner, name).map(|(found, _)| found)
+    }
+
+    /// The method with this name that the struct at `owner` defines.
+    pub(super) fn own_method(&self, owner: usize, name: &str) -> Option<Callee> {
         if let Some(&function) = self.methods.get(&(owner, name)) {
             return Some(Callee::Function(function));
         }

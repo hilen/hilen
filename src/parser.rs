@@ -72,6 +72,9 @@ pub fn parse(text: &str, tokens: Vec<Token>, program: &mut Program) -> Result<No
             {
                 program.tests.push(parser.test()?);
             }
+            // A child struct has a `{` behind its parent, where a constant
+            // with a type has its `=`.
+            _ if names_struct && parser.heads_child() => program.structs.push(parser.structure()?),
             // A name with a value is a constant. No word marks it, it
             // stands in capitals.
             _ if names_struct
@@ -292,6 +295,13 @@ impl Parser<'_> {
             && self.peek_at(open + 2) != &TokenKind::Colon
     }
 
+    /// A struct with a parent starts here, like `Dog: Animal { .. }`.
+    fn heads_child(&self) -> bool {
+        let colon = self.behind_declared(1);
+        self.peek_at(colon) == &TokenKind::Colon
+            && self.behind_type(colon + 1) == Some(TokenKind::LeftBrace)
+    }
+
     /// A block of methods starts here for a struct with its library in
     /// front of it, like `geo.Point { length { .. } }`.
     fn heads_library_methods(&self) -> bool {
@@ -311,13 +321,25 @@ impl Parser<'_> {
             ));
         }
         let types = self.declared()?;
+        let parent = if self.eat(&TokenKind::Colon) {
+            Some(self.plain_type("a parent struct")?)
+        } else {
+            None
+        };
         self.expect(&TokenKind::LeftBrace, "`{`")?;
+        if parent.is_some() && self.capital_at(0) {
+            return Err(Error::at(
+                self.advance().pos,
+                format!("`{name}` has a parent, so it is a struct and holds fields, no cases"),
+            ));
+        }
         let fields = self.bindings(&TokenKind::RightBrace, "a field name", Some(&name))?;
         self.expect(&TokenKind::RightBrace, "`}`")?;
         Ok(Struct {
             name,
             pos,
             types,
+            parent,
             fields,
             cases: Vec::new(),
             whole: start..self.read_to(),

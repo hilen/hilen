@@ -5,6 +5,7 @@ use super::{
     Tables, World,
     names::{Names, Seen},
     not_small,
+    parents::{depth, fields_once, parents},
     template::{Generics, Named, Pattern, StructTemplate, Told, holds_nothing},
 };
 use crate::{
@@ -58,9 +59,15 @@ impl<'a> Tables<'a> {
         }
         let world = self.world;
         let place = |ty: &TypeName| struct_place(world, &places, ty);
-        for (item, template) in program.structs.iter().zip(templates(program, &place)) {
+        let templates = templates(program, &place);
+        let parents = parents(program, &place, &templates)?;
+        fields_once(program, &parents)?;
+        // The place of each struct in the list of structs, None for a
+        // template.
+        let mut typed = Vec::with_capacity(program.structs.len());
+        for (item, template) in program.structs.iter().zip(&templates) {
             let unit = item.pos.origin.unit();
-            let named = if template {
+            let named = if *template {
                 let names = if item.types.is_empty() {
                     vec![ANY]
                 } else {
@@ -81,11 +88,16 @@ impl<'a> Tables<'a> {
                     unit,
                     of: Vec::new(),
                     text: None,
+                    parent: None,
                 });
                 self.labels.push(item.name.clone());
                 self.copied.push(None);
                 Named::Struct(self.structs.len() - 1)
             };
+            typed.push(match named {
+                Named::Struct(index) => Some(index),
+                Named::Template(_) | Named::Handle(_) => None,
+            });
             self.struct_names.insert(unit, &item.name, named);
         }
         let mut patterns = Vec::with_capacity(program.structs.len());
@@ -128,24 +140,31 @@ impl<'a> Tables<'a> {
             told_by_values(item, &fields, &cases)?;
             patterns.push((fields, cases));
         }
-        holds_itself(program, &place)?;
+        holds_itself(program, &place, &parents)?;
         // A field can be the copy of a template struct, like `Pair<R>`,
         // and a copy needs the fields of its template. So every template
         // gets its fields first.
         let mut plain = Vec::new();
-        for (item, (fields, cases)) in program.structs.iter().zip(patterns) {
+        for (source, (item, (fields, cases))) in program.structs.iter().zip(patterns).enumerate() {
             match self.struct_names.of(item.pos.origin.unit(), &item.name) {
                 Some(Named::Template(template)) => {
                     let found = &mut self.struct_templates[template];
                     found.fields = fields;
                     found.cases = cases;
                 }
-                Some(Named::Struct(index)) => plain.push((index, item, fields, cases)),
+                Some(Named::Struct(index)) => plain.push((source, index, item, fields, cases)),
                 Some(Named::Handle(_)) | None => {}
             }
         }
-        for (index, item, field_patterns, case_patterns) in plain {
-            let mut fields = Vec::with_capacity(field_patterns.len());
+        // A child starts with the fields of its parent, so each parent is
+        // made first.
+        plain.sort_by_key(|(source, ..)| depth(&parents, *source));
+        for (source, index, item, field_patterns, case_patterns) in plain {
+            let parent = parents[source].and_then(|parent| typed[parent]);
+            let mut fields = match parent {
+                Some(parent) => self.structs[parent].fields.clone(),
+                None => Vec::with_capacity(field_patterns.len()),
+            };
             for (field, pattern) in item.fields.iter().zip(&field_patterns) {
                 fields.push(Field {
                     name: field.name.clone(),
@@ -166,6 +185,7 @@ impl<'a> Tables<'a> {
             let made = &mut self.structs[index];
             made.fields = fields;
             made.cases = cases;
+            made.parent = parent;
         }
         // The copy with types that are not known. The try of a template
         // works with it.
@@ -291,10 +311,11 @@ fn names_any(
 
 /// A struct that holds itself would be a row of reals with no end, and so
 /// would an enum. A type in `< >` counts too: a template struct holds a
-/// value of its `T`.
+/// value of its `T`. A parent counts too, a child holds its fields.
 fn holds_itself(
     program: &ast::Program,
     place: &impl Fn(&TypeName) -> Option<usize>,
+    parents: &[Option<usize>],
 ) -> Result<(), Error> {
     let named = |ty: &TypeName| {
         let mut found = Vec::new();
@@ -304,7 +325,8 @@ fn holds_itself(
     let inside: Vec<Vec<usize>> = program
         .structs
         .iter()
-        .map(|item| types_in(item).flat_map(named).collect())
+        .zip(parents)
+        .map(|(item, parent)| types_in(item).flat_map(named).chain(*parent).collect())
         .collect();
     for (index, item) in program.structs.iter().enumerate() {
         let fields = item.fields.iter().map(|field| (field.pos, vec![&field.ty]));

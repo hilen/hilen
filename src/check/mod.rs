@@ -19,6 +19,7 @@ mod lists;
 mod logic;
 mod names;
 mod numbers;
+mod parents;
 mod patterns;
 mod random;
 mod reflect;
@@ -186,6 +187,7 @@ pub fn check<'a>(program: &'a ast::Program, world: &'a World<'a>) -> Result<Prog
             tables.add_method(&owner, &generics, &block.target, method)?;
         }
     }
+    tables.nothing_replaced(program)?;
     if world.tests != Tests::Left {
         for test in &program.tests {
             tables.add_test(test)?;

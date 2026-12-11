@@ -23,7 +23,7 @@ const FORMULA_PRINTS: &str = "14\n5.344535435783466e+69\n";
 /// What each example prints, by its path in the folder `examples`. Each
 /// file is a program that shows 1 feature, and `libraries` is a project
 /// that uses the library `geo`.
-const EXAMPLES: [(&str, &str); 60] = [
+const EXAMPLES: [(&str, &str); 61] = [
     (
         "basics/constants.math",
         "3.141592653589793\n6.283185307179586\n0.25\n",
@@ -174,6 +174,16 @@ const EXAMPLES: [(&str, &str); 60] = [
     (
         "types/complex.math",
         "C { r: 3 i: 4 }\n5\nC { r: -7 i: 24 }\nC { r: -1 i: 0 }\nC { r: 3 i: -4 }\n",
+    ),
+    (
+        "types/inheritance.math",
+        r#"Rex walks on 4 legs
+Max the lab barks
+Dog { name: "Max" legs: 4 breed: "lab" }
+big Bo walks on 4 legs
+big Bo the pug barks
+Puppy { name: "big Bo" legs: 4 breed: "pug" age: 2 }
+"#,
     ),
     ("types/methods.math", "5\n5\nPoint { x: 0 y: 0 }\n"),
     (

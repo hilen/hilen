@@ -7,10 +7,7 @@ use super::{
     Tables,
     template::{Callee, Owner, Want},
 };
-use crate::{error::Error, typed::Type};
-
-/// The name of the method that writes a struct.
-const TEXT: &str = "text";
+use crate::{ast::TEXT_METHOD, error::Error, typed::Type};
 
 impl Tables<'_> {
     /// Makes the copy of `text` for each copy of a template struct whose
@@ -22,7 +19,7 @@ impl Tables<'_> {
             let Some((template, of)) = self.copied[index] else {
                 continue;
             };
-            let key = (Owner::Template(template), TEXT);
+            let key = (Owner::Template(template), TEXT_METHOD);
             let Some(&method) = self.method_templates.get(&key) else {
                 continue;
             };
@@ -43,7 +40,7 @@ impl Tables<'_> {
     /// Notes at each struct its method `text`, when it writes the struct.
     pub(super) fn note_texts(&mut self) {
         for index in 0..self.structs.len() {
-            let function = match self.method(index, TEXT) {
+            let function = match self.method(index, TEXT_METHOD) {
                 Some(Callee::Function(function)) => Some(function),
                 Some(Callee::Template(template)) => {
                     self.copied[index].and_then(|(_, of)| self.copy_made(template, of))

@@ -17,7 +17,7 @@ use super::{
     template::{Callee, Named, Owner, Pattern, Want},
 };
 use crate::{
-    ast::{self, ANY, BOOL, TEXT},
+    ast::{self, ANY, BOOL, OWN_ONLY, TEXT},
     error::{Error, Pos},
     meta::{Known, Meta},
     number::{self, Whole},
@@ -317,8 +317,8 @@ impl<'a> Scope<'a> {
     }
 
     /// The methods of a struct that are no templates, in the order of the
-    /// source. None while a copy of a method of a template struct is not
-    /// made yet, which asks for it.
+    /// source, then the ones it takes from each parent. None while a copy
+    /// of a method of a template struct is not made yet, which asks for it.
     fn methods_of(&mut self, owner: usize, pos: Pos) -> Option<Vec<usize>> {
         let tables = self.tables;
         let mut found: Vec<usize> = match tables.copied[owner] {
@@ -369,6 +369,18 @@ impl<'a> Scope<'a> {
         };
         found.sort_unstable();
         found.dedup();
+        let mut parent = tables.structs[owner].parent;
+        while let Some(at) = parent {
+            let mut taken: Vec<usize> = tables
+                .methods
+                .iter()
+                .filter(|((of, name), _)| *of == at && !OWN_ONLY.contains(name))
+                .map(|(_, at)| *at)
+                .collect();
+            taken.sort_unstable();
+            found.append(&mut taken);
+            parent = tables.structs[at].parent;
+        }
         Some(found)
     }
 
@@ -459,7 +471,11 @@ impl<'a> Scope<'a> {
                 let signature = &tables.signatures[function];
                 let owner = signature.owner.unwrap_or(Type::Unknown);
                 let ty = self.now(receiver.ty);
-                if !tables.same(owner, ty) {
+                let child = match (owner, ty) {
+                    (Type::Struct(owner), Type::Struct(child)) => tables.inherits(child, owner),
+                    _ => false,
+                };
+                if !tables.same(owner, ty) && !child {
                     return Err(Error::at(
                         args[0].pos,
                         format!(

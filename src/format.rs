@@ -413,6 +413,18 @@ mod tests {
     }
 
     #[test]
+    fn a_child_struct_keeps_its_parent() {
+        assert_eq!(
+            formatted("Dog:Animal{breed:Text}\n"),
+            "Dog: Animal { breed: Text }\n"
+        );
+        assert_eq!(
+            formatted("Cat : geo.Animal {\nlives:Z\n}\n"),
+            "Cat: geo.Animal {\n    lives: Z\n}\n"
+        );
+    }
+
+    #[test]
     fn the_spaces_of_a_line_follow_its_signs() {
         assert_eq!(formatted("f R=a^2+3*a\n"), "f R = a^2 + 3 * a\n");
         assert_eq!(
@@ -698,7 +710,7 @@ Counter {
                 read += 1;
             }
         }
-        // 8 files of the standard library and 62 of the examples.
-        assert_eq!(read, 70);
+        // 8 files of the standard library and 63 of the examples.
+        assert_eq!(read, 71);
     }
 }

@@ -82,6 +82,7 @@ impl Tables<'_> {
             unit: self.structs[made.owner].unit,
             of: Vec::new(),
             text: None,
+            parent: None,
         });
         self.labels
             .push(format!("{BUILDER}<{}>", self.made_name(made)));

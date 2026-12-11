@@ -8,6 +8,13 @@ pub const REAL: &str = "R";
 pub const BOOL: &str = "Bool";
 /// The name of the type of a text.
 pub const TEXT: &str = "Text";
+/// The method that writes a struct, for `print` and a text with values in
+/// braces.
+pub const TEXT_METHOD: &str = "text";
+/// The methods that write a value of the struct that defines them, like
+/// the `json` that `std/json.math` writes a struct with. A child does not
+/// take them from its parent and can have its own.
+pub const OWN_ONLY: [&str; 2] = [TEXT_METHOD, "json"];
 /// The struct of the standard library that a number like `4i` is.
 pub const COMPLEX: &str = "C";
 /// The struct of the standard library that `now` and `time` give.
@@ -80,6 +87,8 @@ pub struct Struct {
     /// The type names declared in `< >` behind the name, like the `Key`
     /// and `Value` of `Table<Key, Value>`.
     pub types: Vec<Named>,
+    /// The struct behind the `:`, like the `Animal` of `Dog: Animal { .. }`.
+    pub parent: Option<TypeName>,
     pub fields: Vec<Binding>,
     pub cases: Vec<Case>,
     /// The bytes of the struct in its text, from its name to its `}`.

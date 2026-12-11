@@ -29,3 +29,7 @@ Rules for an agent that works in this repo.
   done when the newest log of codeloom has `math starts again` and then
   `the server math is ready`, and `pgrep` lists no server from before the
   install.
+- The gate is `make check`: typos, rustfmt, clippy and the tests.
+  `.githooks/pre-push` runs it on the folder as it is before every push,
+  untracked files too, through `far` on a machine with no cargo. A new clone
+  turns the hook on with `git config core.hooksPath .githooks`.

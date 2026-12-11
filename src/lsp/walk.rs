@@ -2,13 +2,13 @@
 //! that does not fit is stepped over, so a line that is still being typed
 //! keeps what can be known of it.
 
+mod structs;
+
 use std::ops::Range;
 
 use super::{
     body::Body,
-    index::{
-        Case, Constant, Field, Function, Index, Local, LocalKind, Role, Struct, Symbol, Ty, Written,
-    },
+    index::{Constant, Function, Index, Local, LocalKind, Role, Struct, Symbol, Ty, Written},
     shelf::Book,
 };
 use crate::{
@@ -136,6 +136,7 @@ impl<'a> Items<'a> {
                 }
                 // Every body is stepped over as a whole, so this name
                 // with a value stands outside every function.
+                _ if self.heads_child(self.at) => self.structure(),
                 _ if self.heads_constant(self.at) => self.constant(),
                 // Every body is stepped over as a whole, so this `}` ends
                 // a block of methods.
@@ -204,6 +205,7 @@ impl<'a> Items<'a> {
                 whole: range.clone(),
                 range,
                 types: Vec::new(),
+                parent: None,
                 fields: Vec::new(),
                 cases: Vec::new(),
             });
@@ -508,105 +510,6 @@ impl<'a> Items<'a> {
         (first..end)
             .find(|at| self.interrupts(*at, column, depth == 0))
             .unwrap_or(end)
-    }
-
-    fn structure(&mut self) {
-        self.owner = None;
-        let range = self.range(self.at);
-        let Some(TokenKind::Ident(name)) = self.kind(self.at) else {
-            self.at += 1;
-            return;
-        };
-        self.at += 1;
-        let symbol = Symbol::Type(Ty::Struct(name.clone()));
-        self.index.name(&range, symbol, Role::Type);
-        let types = self.declare();
-        let mut item = Struct {
-            name: name.clone(),
-            whole: range.clone(),
-            range,
-            types,
-            fields: Vec::new(),
-            cases: Vec::new(),
-        };
-        if self.kind(self.at) == Some(&TokenKind::LeftBrace) {
-            self.at += 1;
-            loop {
-                match (self.kind(self.at), self.kind(self.at + 1)) {
-                    (Some(TokenKind::Ident(field)), Some(TokenKind::Colon)) => {
-                        let range = self.range(self.at);
-                        self.at += 2;
-                        let symbol = Symbol::Field {
-                            owner: name.clone(),
-                            name: field.clone(),
-                        };
-                        self.index.name(&range, symbol, Role::Field);
-                        let ty = self.type_name();
-                        item.fields.push(Field {
-                            name: field.clone(),
-                            range,
-                            ty,
-                        });
-                    }
-                    (Some(TokenKind::RightBrace), _) => {
-                        item.whole.end = self.range(self.at).end;
-                        self.at += 1;
-                        break;
-                    }
-                    (kind, _) if ends_text(kind) => break,
-                    // A struct with no `}` yet ends in front of the next
-                    // function, struct or block of methods.
-                    _ if self.heads_function(self.at, false) || self.heads_block(self.at) => break,
-                    // A capital name with no `=` behind it is a case of an
-                    // enum. A constant below an enum with no `}` yet has one.
-                    (Some(TokenKind::Ident(case)), next)
-                        if starts_capital(case) && next != Some(&TokenKind::Equals) =>
-                    {
-                        let case = self.case(name);
-                        item.cases.push(case);
-                    }
-                    _ => self.at += 1,
-                }
-            }
-        }
-        self.index.structs.push(item);
-    }
-
-    /// A case of the enum `owner`, from its name on, with the types of its
-    /// values in `()`.
-    fn case(&mut self, owner: &str) -> Case {
-        let range = self.range(self.at);
-        let name = match self.kind(self.at) {
-            Some(TokenKind::Ident(name)) => name.clone(),
-            _ => String::new(),
-        };
-        self.at += 1;
-        let symbol = Symbol::Case {
-            owner: owner.to_string(),
-            name: name.clone(),
-        };
-        self.index.name(&range, symbol, Role::Case);
-        let mut data = Vec::new();
-        if self.kind(self.at) == Some(&TokenKind::LeftParen) {
-            self.at += 1;
-            loop {
-                match self.kind(self.at) {
-                    Some(TokenKind::RightParen) => {
-                        self.at += 1;
-                        break;
-                    }
-                    Some(TokenKind::Ident(_)) => {
-                        let before = self.at;
-                        data.push(self.type_name());
-                        if self.at == before {
-                            break;
-                        }
-                    }
-                    _ => break,
-                }
-            }
-        }
-        Case { name, range, data }
     }
 
     /// The methods of a struct, from its name on. `heads_block` saw the

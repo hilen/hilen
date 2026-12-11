@@ -191,6 +191,7 @@ impl<'a> Scope<'a> {
         if needed != 0 {
             return Err(wrong_count(name, needed, 0, pos));
         }
+        let receiver = receiver.map(|receiver| self.as_owner(callee, receiver));
         let wanted = (self.expected.take(), self.explicit.take());
         let function = match callee {
             Callee::Function(function) if self.tables.foreign(function) => {
@@ -485,6 +486,7 @@ impl<'a> Scope<'a> {
         if args.len() != needed {
             return Err(wrong_count(name, needed, args.len(), pos));
         }
+        let receiver = receiver.map(|receiver| self.as_owner(callee, receiver));
         let mut values = Vec::with_capacity(args.len());
         let function = match callee {
             Callee::Function(function) => {

@@ -15,7 +15,7 @@ use super::{
 mod templates;
 
 pub use self::templates::Told;
-use crate::ast::{BOOL, BinaryOp, TEXT};
+use crate::ast::{BOOL, BinaryOp, OWN_ONLY, TEXT};
 
 /// The words of the language a body can hold.
 const WORDS: [&str; 15] = [
@@ -158,16 +158,46 @@ impl<'a> Known<'a> {
         })
     }
 
-    pub fn field(self, owner: &str, name: &str) -> Option<(Home, &'a Field)> {
-        let (home, item) = self.structure(owner)?;
-        let field = item.fields.iter().find(|field| field.name == name)?;
-        Some((home, field))
+    /// The struct `owner` and its parents, the struct itself first. A loop
+    /// of parents, which does not build, ends at the first repeat.
+    fn lineage(self, owner: &str) -> Vec<(Home, &'a Struct)> {
+        let mut found: Vec<(Home, &'a Struct)> = Vec::new();
+        let mut name = Some(owner);
+        while let Some(at) = name {
+            if found.iter().any(|(_, item)| item.name == at) {
+                break;
+            }
+            let Some(next) = self.structure(at) else {
+                break;
+            };
+            found.push(next);
+            name = next.1.parent.as_deref();
+        }
+        found
     }
 
-    /// A method of a struct by its name.
+    pub fn field(self, owner: &str, name: &str) -> Option<(Home, &'a Field)> {
+        self.lineage(owner).into_iter().find_map(|(home, item)| {
+            let field = item.fields.iter().find(|field| field.name == name)?;
+            Some((home, field))
+        })
+    }
+
+    /// A method of a struct by its name, its own or one it takes from a
+    /// parent. A child takes no sign and no method of `OWN_ONLY`.
     pub fn method(self, owner: &str, name: &str) -> Option<(Home, &'a Function)> {
-        self.functions()
-            .find(|(_, function)| function.name == name && owned_by(function, owner))
+        let own = |owner: &str| {
+            self.functions()
+                .find(|(_, function)| function.name == name && owned_by(function, owner))
+        };
+        if let Some(found) = own(owner) {
+            return Some(found);
+        }
+        if OWN_ONLY.contains(&name) || BinaryOp::of_sign(name).is_some() {
+            return None;
+        }
+        let lineage = self.lineage(owner);
+        lineage.iter().skip(1).find_map(|(_, item)| own(&item.name))
     }
 
     /// A case of the enum `owner` by its name.
@@ -476,10 +506,14 @@ impl<'a> Known<'a> {
             Some(library) => self.within(library),
             None => self,
         };
-        let (_, item) = known.structure(&literal.name)?;
-        let offers = item
-            .fields
+        let lineage = known.lineage(&literal.name);
+        if lineage.is_empty() {
+            return None;
+        }
+        let offers = lineage
             .iter()
+            .rev()
+            .flat_map(|(_, item)| &item.fields)
             .filter(|field| {
                 !literal
                     .given
@@ -505,14 +539,14 @@ impl<'a> Known<'a> {
             .collect()
     }
 
-    /// The fields of a struct and its methods with a name.
+    /// The fields of a struct and its methods with a name, with the ones
+    /// it takes from its parents.
     fn members(self, owner: &str, source: &'a str) -> Vec<Offer> {
-        let fields = self
-            .structure(owner)
-            .map(|(_, item)| item.fields.as_slice());
-        let mut offers: Vec<Offer> = fields
-            .unwrap_or_default()
+        let lineage = self.lineage(owner);
+        let mut offers: Vec<Offer> = lineage
             .iter()
+            .rev()
+            .flat_map(|(_, item)| &item.fields)
             .map(|field| {
                 let detail = declared(&field.name, field.ty.as_ref());
                 offer(&field.name, &detail, OfferKind::Field)
@@ -521,8 +555,16 @@ impl<'a> Known<'a> {
         let functions = self
             .listed()
             .flat_map(|(home, index)| index.functions.iter().map(move |function| (home, function)));
+        let taken = |function: &Function| {
+            !OWN_ONLY.contains(&function.name.as_str())
+                && lineage
+                    .iter()
+                    .skip(1)
+                    .any(|(_, item)| owned_by(function, &item.name))
+        };
         for (home, function) in functions {
-            if owned_by(function, owner) && BinaryOp::of_sign(&function.name).is_none() {
+            let member = owned_by(function, owner) || taken(function);
+            if member && BinaryOp::of_sign(&function.name).is_none() {
                 let header = self.head(home, function, source);
                 offers.push(offer(&function.name, &header, OfferKind::Method));
             }

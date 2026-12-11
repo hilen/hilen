@@ -206,8 +206,12 @@ pub struct Struct {
     /// takes no value and gives a `Text`. `print` and a text with values
     /// in braces write the struct with it.
     pub text: Option<usize>,
+    /// The fields of the parent come first, so the reals of the parent
+    /// are the first reals of the struct.
+    pub parent: Option<usize>,
 }
 
+#[derive(Clone)]
 pub struct Field {
     pub name: String,
     pub ty: Type,
