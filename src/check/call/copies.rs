@@ -33,6 +33,11 @@ impl<'a> Scope<'a> {
             pairs.push((owner, receiver.ty));
         }
         pairs.extend(found.params.iter().zip(values.iter().map(|value| value.ty)));
+        // Explicit code writes the types of the template at the call, when
+        // they are its own and not the ones of the struct of a method.
+        let written = explicit
+            .as_ref()
+            .is_some_and(|types| types.iter().all(Option::is_some));
         let mut told = self.told_for(template, explicit, pos)?;
         self.settle_for(&pairs, &told);
         // The method was found by the type of this value, so the value
@@ -80,6 +85,11 @@ impl<'a> Scope<'a> {
             }
             return Err(self.untold(template, &told, missing, pos));
         };
+        let own = found.owner.as_ref().is_none_or(|owner| !owner.any());
+        if !written && own && told.count() > 0 {
+            let types = (0..told.count()).filter_map(|at| told.get(at)).collect();
+            self.note_types(pos, types);
+        }
         let Some(knowns) = self.knowns_of(template, of, values, places)? else {
             return Ok(None);
         };
@@ -191,8 +201,12 @@ impl<'a> Scope<'a> {
                 ),
             ));
         }
+        // A type that is not known yet, like a type name of a template
+        // read with no types, tells nothing, like a `_`.
         for (at, ty) in given.iter().zip(explicit) {
-            if let Some(ty) = ty {
+            if let Some(ty) = ty
+                && self.tables.settled(ty)
+            {
                 told.set(*at, ty);
             }
         }

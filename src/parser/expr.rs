@@ -6,7 +6,8 @@ use std::mem::replace;
 use super::{Parser, binary, unexpected};
 use crate::{
     ast::{
-        BinaryOp, Comparison, EXPECT, Expr, ExprKind, FieldInit, Link, Logic, Piece, TOLD, TypeName,
+        BinaryOp, Comparison, EXPECT, Expr, ExprKind, FieldInit, Lambda, Link, Logic, Named, Piece,
+        TOLD, TypeName,
     },
     error::{Error, Pos},
     lexer::{Token, TokenKind},
@@ -267,6 +268,7 @@ impl Parser<'_> {
                 let kind = ExprKind::Literal {
                     library,
                     name,
+                    types: Vec::new(),
                     fields,
                 };
                 expr = Expr { kind, pos };
@@ -306,6 +308,7 @@ impl Parser<'_> {
             TokenKind::False => ExprKind::Bool(false),
             TokenKind::SelfValue => ExprKind::SelfValue,
             TokenKind::If => return self.branch(pos),
+            TokenKind::Fn => return self.lambda(pos),
             TokenKind::LeftBracket => return self.list(pos),
             TokenKind::Ident(name) => {
                 // A capital name with `()` is a case that holds values,
@@ -350,21 +353,42 @@ impl Parser<'_> {
                     ExprKind::Literal {
                         library: None,
                         name,
+                        types: Vec::new(),
                         fields,
                     }
+                } else if starts_capital(&name)
+                    && self.touches()
+                    && self.behind_types() == Some(TokenKind::Dot)
+                {
+                    // The types of a template enum in front of its case,
+                    // like the `<R>` of `Option<R>.Some(5)`.
+                    let types = self.written_types()?;
+                    self.expect(&TokenKind::Dot, "`.`")?;
+                    let (case, case_pos) = self.name("a case")?;
+                    let ty = TypeName {
+                        library: None,
+                        name,
+                        pos,
+                        args: types,
+                        list: None,
+                    };
+                    return self.case(Some(ty), case, case_pos);
                 } else if !self.bare
                     && starts_capital(&name)
-                    && self.peek() == &TokenKind::Less
-                    && self.behind_brackets(0) == Some(TokenKind::LeftBrace)
+                    && self.touches()
+                    && self.behind_types() == Some(TokenKind::LeftBrace)
                 {
-                    // A type in `< >` with a `{` behind it was meant to
-                    // say the type of a struct value.
-                    return Err(Error::at(
-                        self.advance().pos,
-                        format!(
-                            "a struct value has no `< >`, its values say its types, like `{name} {{ .. }}`"
-                        ),
-                    ));
+                    // The types of a template struct in front of its
+                    // value, like the `<Z>` of `Pair<Z> { first: 1 second: 2 }`.
+                    let types = self.written_types()?;
+                    self.expect(&TokenKind::LeftBrace, "`{`")?;
+                    let fields = self.inits()?;
+                    ExprKind::Literal {
+                        library: None,
+                        name,
+                        types,
+                        fields,
+                    }
                 } else {
                     ExprKind::Variable(name)
                 }
@@ -390,8 +414,15 @@ impl Parser<'_> {
     /// of a template, like `from_json<Point>(text)`, when a `(` stands
     /// behind its `>`. A `<` with a space in front of it compares.
     fn typed_call(&self) -> bool {
-        if self.peek() != &TokenKind::Less || !self.touches() {
-            return false;
+        self.touches() && self.behind_types() == Some(TokenKind::LeftParen)
+    }
+
+    /// The token behind the `>` of types in `< >` that start at the next
+    /// token, like the `(` of `<Point>(text)`. None when no such `< >`
+    /// starts there.
+    fn behind_types(&self) -> Option<TokenKind> {
+        if self.peek() != &TokenKind::Less {
+            return None;
         }
         let mut depth = 0_usize;
         let mut ahead = 0;
@@ -401,7 +432,7 @@ impl Parser<'_> {
                 TokenKind::Greater => {
                     depth -= 1;
                     if depth == 0 {
-                        return self.peek_at(ahead + 1) == &TokenKind::LeftParen;
+                        return Some(self.peek_at(ahead + 1).clone());
                     }
                 }
                 TokenKind::Ident(_)
@@ -409,11 +440,82 @@ impl Parser<'_> {
                 | TokenKind::RightBracket
                 | TokenKind::Colon
                 | TokenKind::Comma
-                | TokenKind::Question => {}
-                _ => return false,
+                | TokenKind::Question
+                | TokenKind::Dot
+                | TokenKind::Arrow
+                | TokenKind::LeftParen
+                | TokenKind::RightParen => {}
+                _ => return None,
             }
             ahead += 1;
         }
+    }
+
+    /// The types in `< >` behind the name of a template struct or enum in
+    /// a value, which `behind_types` found.
+    fn written_types(&mut self) -> Result<Vec<TypeName>, Error> {
+        self.notes.type_brackets.push(self.at);
+        self.advance();
+        let mut types = Vec::new();
+        loop {
+            types.push(self.type_name("a type")?);
+            if !self.eat(&TokenKind::Comma) {
+                break;
+            }
+        }
+        self.notes.type_brackets.push(self.at);
+        self.expect(&TokenKind::Greater, "`,` or `>`")?;
+        Ok(types)
+    }
+
+    /// A function made in place with its head written, behind its `fn`,
+    /// which stands at `pos`: the names it copies in `[ ]`, its parameters
+    /// in `( )`, what it gives behind `->`, and its body, like
+    /// `fn[step](a: R) -> R { return a + step }`.
+    fn lambda(&mut self, pos: Pos) -> Result<Expr, Error> {
+        let captures = if self.peek() == &TokenKind::LeftBracket && self.touches() {
+            self.notes.lambda_heads.push(self.at);
+            self.advance();
+            let mut names = Vec::new();
+            while self.peek() != &TokenKind::RightBracket {
+                let (name, pos) = self.name("the name of a value it copies")?;
+                names.push(Named { name, pos });
+                if !self.eat(&TokenKind::Comma) {
+                    break;
+                }
+            }
+            self.expect(&TokenKind::RightBracket, "`,` or `]`")?;
+            Some(names)
+        } else {
+            None
+        };
+        if self.touches() {
+            self.notes.lambda_heads.push(self.at);
+        }
+        self.expect(
+            &TokenKind::LeftParen,
+            "`(` and the parameters of the function",
+        )?;
+        let params = self.inside(|parser| {
+            let params = parser.bindings(&TokenKind::RightParen, "a parameter name", None)?;
+            parser.expect(&TokenKind::RightParen, "`,` or `)`")?;
+            Ok(params)
+        })?;
+        let result = if self.eat(&TokenKind::Arrow) {
+            Some(self.inside(|parser| parser.type_name("a type"))?)
+        } else {
+            None
+        };
+        let body = self.block()?;
+        Ok(Expr {
+            kind: ExprKind::Lambda(Box::new(Lambda {
+                captures,
+                params,
+                result,
+                body,
+            })),
+            pos,
+        })
     }
 
     /// The types in `< >` of a call, which `typed_call` found. A `_` is a
@@ -476,7 +578,21 @@ impl Parser<'_> {
         let spaced = replace(&mut self.spaced, false);
         let mut args = Vec::new();
         while self.peek() != &TokenKind::RightParen {
-            args.push(self.expr()?);
+            let pos = self.tokens[self.at].pos;
+            if self.eat(&TokenKind::Let) {
+                let (name, _) = self.name("a name")?;
+                let ty = if self.eat(&TokenKind::Colon) {
+                    Some(self.type_name("a type")?)
+                } else {
+                    None
+                };
+                args.push(Expr {
+                    kind: ExprKind::Fresh { name, ty },
+                    pos,
+                });
+            } else {
+                args.push(self.expr()?);
+            }
             if !self.eat(&TokenKind::Comma) {
                 break;
             }

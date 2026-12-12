@@ -1,6 +1,7 @@
 //! `math fmt` reads a program on stdin and prints it formatted.
 
 use std::{
+    fs::read_to_string,
     io::Write,
     process::{Command, Output, Stdio},
 };
@@ -33,6 +34,20 @@ fn fmt_prints_the_formatted_program() {
         "f R = a^2 + 3 * a\n\nmain {\n    print(f(4) / 2)   // 14\n}\n"
     );
     assert!(output.stderr.is_empty());
+}
+
+/// Explicit code keeps its words and its heads, like `fn[step](a: R)`.
+#[test]
+fn fmt_keeps_explicit_code_as_it_is() {
+    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/examples/basics/explicit.math");
+    let source = read_to_string(path).unwrap();
+    let output = fmt(&source);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(String::from_utf8(output.stdout).unwrap(), source);
 }
 
 /// The place has the name `<stdin>`, by which an editor tells code that

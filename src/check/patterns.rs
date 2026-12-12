@@ -80,6 +80,17 @@ impl<'a> Scope<'a> {
                 let inner = self.filled(inner, told, pos)?;
                 Some(self.tables.weak_of(inner))
             }
+            Pattern::Builder(inner, case) => {
+                let Type::Struct(owner) = self.filled(inner, told, pos)? else {
+                    return None;
+                };
+                let made = self.tables.made_of(owner, case.as_deref(), pos).ok()?;
+                let found = self.tables.builders.get(&made).copied();
+                if found.is_none() {
+                    self.wants.push(Want::Builder { made, pos });
+                }
+                found.map(Type::Struct)
+            }
             Pattern::Dict(key, value) => {
                 let key = self.filled(key, told, pos)?;
                 let value = self.filled(value, told, pos)?;

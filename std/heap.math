@@ -35,6 +35,9 @@ Weak {
     // A `Weak` that points to no heap.
     static empty -> Weak<T> { .. }
 
+    // A `Weak` that points to the heap `a`, which stays where it is.
+    static new Heap<T> -> Weak<T> { .. }
+
     // The value, read where it is, or `None` when the `Weak` is empty or
     // its value is gone.
     get -> T? { .. }

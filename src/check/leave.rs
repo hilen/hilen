@@ -24,13 +24,11 @@ impl<'a> Scope<'a> {
             return Err(Error::at(pos, "`return` stands only in a function"));
         }
         if self.floor.is_some() {
-            return Err(Error::at(
-                pos,
-                "`return` leaves a named function, a function written in place has none",
-            ));
+            return self.lambda_return(value, pos);
         }
         let name = self.signature.name;
         let wanted = self.signature.written;
+        let source = value;
         let value = match (value, wanted) {
             (Some(source), Some(wanted)) => Some(self.typed(source, wanted)?),
             (Some(source), None) => {
@@ -50,6 +48,7 @@ impl<'a> Scope<'a> {
             (None, _) => None,
         };
         let ty = value.as_ref().map_or(Type::Unit, |value| value.ty);
+        let drops = self.left_function(pos, source.zip(value.as_ref()));
         if wanted.is_none() {
             match self.returns {
                 None => self.returns = Some(ty),
@@ -67,7 +66,55 @@ impl<'a> Scope<'a> {
                 }
             }
         }
-        Ok(Step::Return(value))
+        Ok(Step::Return(value, drops))
+    }
+
+    /// A `return` in the body of a function made in place, which leaves
+    /// only that function. Only one with its head written has a `return`.
+    fn lambda_return(&mut self, value: Option<&'a ast::Expr>, pos: Pos) -> Result<Step, Error> {
+        let Some((written, returns)) = self.lambda else {
+            return Err(Error::at(
+                pos,
+                "`return` leaves a function, and a function written in place leaves with its value. Write its head, like `fn(a: R) -> R { return 2 * a }`",
+            ));
+        };
+        let source = value;
+        let value = match (value, written) {
+            (Some(source), Some(wanted)) => Some(self.typed(source, wanted)?),
+            (Some(source), None) => {
+                self.hint = returns;
+                Some(self.value(source)?)
+            }
+            (None, Some(wanted)) if wanted != Type::Unit => {
+                return Err(Error::at(
+                    pos,
+                    format!(
+                        "this function must give {}, so this `return` needs a value",
+                        self.a(wanted)
+                    ),
+                ));
+            }
+            (None, _) => None,
+        };
+        let ty = value.as_ref().map_or(Type::Unit, |value| value.ty);
+        let drops = self.left_function(pos, source.zip(value.as_ref()));
+        if written.is_none() {
+            match returns {
+                None => self.lambda = Some((None, Some(ty))),
+                Some(known) if !self.meet(known, ty) => {
+                    return Err(Error::at(
+                        pos,
+                        format!(
+                            "this `return` gives {}, but the one before it gives {}",
+                            self.a(ty),
+                            self.a(known)
+                        ),
+                    ));
+                }
+                Some(_) => {}
+            }
+        }
+        Ok(Step::Return(value, drops))
     }
 
     /// A value with a `?` behind it, which stands at `pos`. The value is
@@ -160,16 +207,30 @@ impl<'a> Scope<'a> {
         });
         let value = self.taken(value, inner.pos)?;
         let ty = tail.as_ref().map_or(Type::Unit, |tail| tail.ty);
+        // `main` stops the program at once and drops nothing.
+        let drops = if stops {
+            Vec::new()
+        } else {
+            self.left_function(pos, None)
+        };
+        if self.found.drops_at(pos) {
+            self.found.note_try(pos, option, ty);
+        }
         let steps = vec![
             Step::Set { place, value },
             Step::Bail {
                 held,
                 option,
                 stops,
+                drops,
             },
         ];
         Ok(Expr {
-            kind: ExprKind::Block(typed::Block { steps, tail }),
+            kind: ExprKind::Block(typed::Block {
+                steps,
+                tail,
+                drops: Vec::new(),
+            }),
             ty,
         })
     }

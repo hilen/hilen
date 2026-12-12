@@ -4,7 +4,7 @@
 use super::body::Scope;
 use crate::{
     ast,
-    error::Error,
+    error::{Error, Pos},
     meta::Known,
     typed::{self, Expr, ExprKind, Type},
 };
@@ -22,6 +22,7 @@ impl<'a> Scope<'a> {
         then: &'a ast::Block,
         otherwise: Option<&'a ast::Block>,
         hint: Option<Type>,
+        pos: Pos,
     ) -> Result<Expr, Error> {
         let condition = Box::new(self.typed(condition, Type::Bool)?);
         // A condition the checker knows keeps 1 block, and the other one
@@ -30,19 +31,17 @@ impl<'a> Scope<'a> {
             return self.kept_branch(holds, then, otherwise, hint);
         }
         let before = self.moved.clone();
-        let first = self.block(then, hint)?;
+        let declared = self.locals.len();
+        let mut first = self.block(then, hint)?;
         let given = first.ty();
-        let mut ends = Vec::new();
-        let ended = self.branch_ends(&before);
-        if !then.leaves() {
-            ends.push(ended);
-        }
-        let (second, ty) = match otherwise {
+        let then_end = self.branch_ends(&before);
+        let mut else_end = None;
+        let (mut second, ty) = match otherwise {
             Some(block) => {
                 let second = self.block(block, hint.or(Some(given)))?;
                 let ended = self.branch_ends(&before);
                 if !block.leaves() {
-                    ends.push(ended);
+                    else_end = Some(ended);
                 }
                 let other = second.ty();
                 // A block that ends with `return` or leaves its loop gives
@@ -79,10 +78,28 @@ impl<'a> Scope<'a> {
                         "an `if` with no `else` gives no value, end this line with `;` or add an `else`",
                     ));
                 }
-                ends.push(before.clone());
+                else_end = Some(before.clone());
                 (typed::Block::default(), Type::Unit)
             }
         };
+        let then_end = (!then.leaves()).then_some(then_end);
+        let ends: Vec<Vec<(usize, Pos)>> = then_end.iter().chain(&else_end).cloned().collect();
+        let missing = |end: &[(usize, Pos)]| self.moved_elsewhere(&before, declared, &ends, end);
+        let then_drops = then_end.as_deref().map(missing).unwrap_or_default();
+        let else_drops = else_end.as_deref().map(missing).unwrap_or_default();
+        self.drop_after(then, &mut first, &then_drops);
+        match otherwise {
+            Some(block) => self.drop_after(block, &mut second, &else_drops),
+            None => {
+                let names = else_drops
+                    .iter()
+                    .filter(|local| self.drops_own(**local))
+                    .map(|local| self.dropped_of(*local))
+                    .collect();
+                self.found.note_else(pos, names);
+                second.drops.extend(else_drops);
+            }
+        }
         self.joined(&before, ends);
         Ok(Expr {
             kind: ExprKind::If {

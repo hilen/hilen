@@ -1,6 +1,6 @@
 use super::{Parser, unexpected};
 use crate::{
-    ast::{Binding, Body, FREES, Foreign, Function, Import, List, Named, PARAM, Program, TEXT},
+    ast::{Binding, Body, FREES, Foreign, Function, Import, Named, PARAM, Program, TEXT},
     error::Error,
     lexer::{Token, TokenKind},
 };
@@ -109,8 +109,11 @@ impl Parser<'_> {
         Err(unexpected("the end of the line", &kind, pos))
     }
 
+    /// The head of a C function, like `strlen Text -> U64`, or with `fn`
+    /// and its parameters written, like `fn strlen(a: Text) -> U64`.
     fn c_function(&mut self, block: usize) -> Result<Function, Error> {
         let start = self.start();
+        self.eat(&TokenKind::Fn);
         let Token { kind, pos, .. } = self.advance();
         let TokenKind::Ident(name) = kind else {
             return Err(unexpected(LINE, &kind, pos));
@@ -118,7 +121,7 @@ impl Parser<'_> {
         let mut params = Vec::new();
         let mut outs = Vec::new();
         if self.peek() == &TokenKind::LeftParen {
-            let open = self.advance().pos;
+            self.advance();
             while self.peek() != &TokenKind::RightParen {
                 let (param, at) = self.name("a parameter name")?;
                 let out = match self.peek() {
@@ -136,6 +139,7 @@ impl Parser<'_> {
                     name: param,
                     pos: at,
                     ty,
+                    mutable: false,
                 });
                 outs.push(out);
                 if !self.eat(&TokenKind::Comma) {
@@ -143,24 +147,13 @@ impl Parser<'_> {
                 }
             }
             self.expect(&TokenKind::RightParen, "`,` or `)`")?;
-            match (params.as_slice(), outs.as_slice()) {
-                ([], _) => {
-                    return Err(Error::at(
-                        open,
-                        format!("`{name}` takes no parameters, so it has no `()`"),
-                    ));
-                }
-                ([only], [false]) => {
-                    return Err(one_in_parens(&name, only));
-                }
-                _ => {}
-            }
         } else if self.type_at(0) {
             let ty = self.plain_type("a type")?;
             params.push(Binding {
                 name: PARAM.to_string(),
                 pos: ty.pos,
                 ty,
+                mutable: false,
             });
             outs.push(false);
         }
@@ -190,21 +183,9 @@ impl Parser<'_> {
             whole: head.clone(),
             head,
             on_type: None,
+            receiver: None,
         })
     }
-}
-
-fn one_in_parens(name: &str, only: &Binding) -> Error {
-    let shown = match &only.ty.list {
-        Some(List::Function(..)) => format!("({})", only.ty.name),
-        _ => only.ty.name.clone(),
-    };
-    Error::at(
-        only.pos,
-        format!(
-            "`{name}` takes 1 parameter, so it has only the type and no `()`, like `{name} {shown}`, and the parameter is `{PARAM}`"
-        ),
-    )
 }
 
 #[cfg(test)]
@@ -258,6 +239,16 @@ mod tests {
     }
 
     #[test]
+    fn a_head_can_be_written_out() {
+        let program =
+            read("import C {\n    fn strlen(text: Text) -> U64\n    fn time_now() -> I64\n}\n");
+        let names: Vec<&str> = program.functions.iter().map(|f| f.name.as_str()).collect();
+        assert_eq!(names, ["strlen", "time_now"]);
+        assert_eq!(program.functions[0].params[0].name, "text");
+        assert!(program.functions[1].params.is_empty());
+    }
+
+    #[test]
     fn a_block_with_no_library_is_the_c_library_of_the_system() {
         let program = read("import C {\n    strlen Text -> U64\n}\n");
         assert_eq!(program.imports[0].library, None);
@@ -268,10 +259,6 @@ mod tests {
         assert_eq!(
             refused("import Rust {\n}\n"),
             "`import` takes C functions, so `C` stands behind it"
-        );
-        assert_eq!(
-            refused("import C {\n    strlen(text: Text) -> U64\n}\n"),
-            "`strlen` takes 1 parameter, so it has only the type and no `()`, like `strlen Text`, and the parameter is `a`"
         );
         assert_eq!(
             refused("import C {\n    puts Text -> I32 { 0 }\n}\n"),

@@ -4,6 +4,7 @@
 use super::{super::Tables, Pattern, Told, holds_nothing};
 use crate::{
     ast::{BOOL, HEAP, TEXT, WEAK, function_type},
+    meta::BUILDER,
     number,
     typed::Type,
 };
@@ -63,6 +64,18 @@ impl Tables<'_> {
                 Type::Weak(at) => self.fits(inner, self.heap_value(at), told),
                 _ => false,
             },
+            Pattern::Builder(inner, case) => {
+                let Type::Struct(index) = ty else {
+                    return false;
+                };
+                let Some(made) = self.built.get(&index) else {
+                    return false;
+                };
+                let named = made
+                    .case
+                    .map(|at| self.structs[made.owner].cases[at].name.as_str());
+                named == case.as_deref() && self.fits(inner, Type::Struct(made.owner), told)
+            }
             Pattern::Dict(key, value) => match ty {
                 Type::Dict(at) => {
                     let (key_type, value_type) = self.entry(at);
@@ -125,6 +138,12 @@ impl Tables<'_> {
             Pattern::Array(inner) => format!("[{}]", self.shown(inner, told)),
             Pattern::Heap(inner) => format!("{HEAP}<{}>", self.shown(inner, told)),
             Pattern::Weak(inner) => format!("{WEAK}<{}>", self.shown(inner, told)),
+            Pattern::Builder(inner, case) => {
+                let case = case
+                    .as_ref()
+                    .map_or_else(String::new, |case| format!(".{case}"));
+                format!("{BUILDER}<{}{case}>", self.shown(inner, told))
+            }
             Pattern::Dict(key, value) => {
                 format!("[{}: {}]", self.shown(key, told), self.shown(value, told))
             }

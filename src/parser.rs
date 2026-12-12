@@ -9,8 +9,8 @@ use std::mem::replace;
 
 use crate::{
     ast::{
-        BinaryOp, Binding, Block, Body, Constant, Expr, ExprKind, Function, List, PARAM, Program,
-        Statement, Struct, TEST,
+        BinaryOp, Binding, Block, Body, Constant, Expr, ExprKind, Function, PARAM, Program,
+        Receiver, Statement, Struct, TEST,
     },
     error::{Error, Pos},
     lexer::{Token, TokenKind},
@@ -44,6 +44,10 @@ pub struct Notes {
     /// Each `[` of an index, like the one of `xs[0]`. It stands right at
     /// its value, where any other `[` starts a new value.
     pub index_brackets: Vec<usize>,
+    /// Each `[` and `(` that starts the head of a function made in place,
+    /// like the 2 of `fn[step](a: R)`. They stand right at the token in
+    /// front of them.
+    pub lambda_heads: Vec<usize>,
 }
 
 /// Reads the tokens of 1 text into `program`, after what it holds already.
@@ -65,11 +69,33 @@ pub fn parse(text: &str, tokens: Vec<Token>, program: &mut Program) -> Result<No
         match parser.peek() {
             TokenKind::End => break,
             TokenKind::Import => parser.import(program)?,
+            // The words of explicit code say what an item is.
+            TokenKind::Fn => {
+                parser.advance();
+                program.functions.push(parser.function(ITEM, false)?);
+            }
+            TokenKind::Struct => {
+                parser.advance();
+                program.structs.push(parser.structure()?);
+            }
+            TokenKind::Enum => {
+                parser.advance();
+                program.structs.push(parser.enumeration()?);
+            }
+            TokenKind::Impl => {
+                parser.advance();
+                program.impls.push(parser.methods()?);
+            }
+            TokenKind::Const => {
+                parser.advance();
+                program.constants.push(parser.named_value()?);
+            }
             // A test has a small name behind the word. A function `test`
             // has a type, a `(`, a `->`, a `=` or its body there.
             TokenKind::Ident(word)
                 if word == TEST
-                    && matches!(parser.peek_at(1), TokenKind::Ident(name) if !starts_capital(name)) =>
+                    && (parser.peek_at(1) == &TokenKind::Fn
+                        || matches!(parser.peek_at(1), TokenKind::Ident(name) if !starts_capital(name))) =>
             {
                 program.tests.push(parser.test()?);
             }
@@ -200,10 +226,17 @@ impl Parser<'_> {
                     ),
                 ));
             }
+            // A parameter that the function changes has `mut` in front.
+            let mutable = owner.is_none() && self.eat(&TokenKind::Mut);
             let (name, pos) = self.name(wanted)?;
             self.expect(&TokenKind::Colon, "`:`")?;
             let ty = self.type_name("a type")?;
-            bindings.push(Binding { name, pos, ty });
+            bindings.push(Binding {
+                name,
+                pos,
+                ty,
+                mutable,
+            });
             if owner.is_some() {
                 self.no_comma("the fields of a struct have no `,` between them")?;
             } else if !self.eat(&TokenKind::Comma) {
@@ -349,17 +382,21 @@ impl Parser<'_> {
         })
     }
 
-    /// A function, from its name on. `method` says it is a method of a
-    /// struct, where its name can be a sign, like `+ C { .. }`. One that
-    /// takes no value has no `()`, like `main { .. }`. One that takes 1
-    /// value has only the type of it, like `double R { .. }`, and the
-    /// value is `a`. A body that is 1 value can stand behind a `=` with
-    /// no `{ }`, like `double R = 2 * a`, and ends with its line.
-    /// A test, from the word `test` on: its name and its body.
+    /// A test, from the word `test` on: its name and its body. Explicit
+    /// code writes it like a function, `test fn adds() -> Void { .. }`.
     fn test(&mut self) -> Result<Function, Error> {
         let start = self.start();
         self.advance();
+        self.eat(&TokenKind::Fn);
         let (name, pos) = self.name("the name of the test")?;
+        if self.eat(&TokenKind::LeftParen) {
+            self.expect(&TokenKind::RightParen, "`)`, a test takes no value")?;
+        }
+        let result = if self.eat(&TokenKind::Arrow) {
+            Some(self.type_name("a type")?)
+        } else {
+            None
+        };
         let head = start..self.read_to();
         if self.peek() != &TokenKind::LeftBrace {
             let Token { kind, pos, .. } = self.advance();
@@ -371,14 +408,21 @@ impl Parser<'_> {
             pos,
             types: Vec::new(),
             params: Vec::new(),
-            result: None,
+            result,
             body,
             head,
             whole: start..self.read_to(),
             on_type: None,
+            receiver: None,
         })
     }
 
+    /// A function, from its name on. `method` says it is a method of a
+    /// struct, where its name can be a sign, like `+ C { .. }`. One that
+    /// takes no value needs no `()`, like `main { .. }`. One that takes 1
+    /// value can have only the type of it, like `double R { .. }`, and the
+    /// value is `a`. A body that is 1 value can stand behind a `=` with
+    /// no `{ }`, like `double R = 2 * a`, and ends with its line.
     fn function(&mut self, wanted: &str, method: bool) -> Result<Function, Error> {
         let at = self.at;
         let start = self.start();
@@ -421,36 +465,32 @@ impl Parser<'_> {
         } else {
             Vec::new()
         };
+        let mut receiver = None;
         let params = if self.peek() == &TokenKind::LeftParen {
-            let open = self.advance().pos;
+            self.advance();
+            // The head of a method can write its `self`, the first in the
+            // `( )`, like `fn shift(mut self: Point, a: R)`.
+            let names_self = |at: usize| self.peek_at(at) == &TokenKind::SelfValue;
+            if method && (names_self(0) || (self.peek() == &TokenKind::Mut && names_self(1))) {
+                let mutable = self.eat(&TokenKind::Mut);
+                let pos = self.advance().pos;
+                self.expect(&TokenKind::Colon, "`:`")?;
+                let ty = self.type_name("a type")?;
+                receiver = Some(Receiver { pos, ty, mutable });
+                if self.peek() != &TokenKind::RightParen {
+                    self.expect(&TokenKind::Comma, "`,` or `)`")?;
+                }
+            }
             let params = self.bindings(&TokenKind::RightParen, "a parameter name", None)?;
             self.expect(&TokenKind::RightParen, "`,` or `)`")?;
-            match params.as_slice() {
-                [] => {
-                    return Err(Error::at(
-                        open,
-                        format!("`{name}` takes no parameters, so it has no `()`"),
-                    ));
-                }
-                // A function type needs the `( )` to end, so a function
-                // that takes 1 function has them.
-                [only] if !matches!(only.ty.list, Some(List::Function(..))) => {
-                    return Err(Error::at(
-                        only.pos,
-                        format!(
-                            "`{name}` takes 1 parameter, so it has only the type and no `()`, like `{name} {}`, and the parameter is `{PARAM}`",
-                            only.ty.name
-                        ),
-                    ));
-                }
-                _ => params,
-            }
+            params
         } else if self.type_at(0) {
             let ty = self.plain_type("a type")?;
             vec![Binding {
                 name: PARAM.to_string(),
                 pos: ty.pos,
                 ty,
+                mutable: false,
             }]
         } else {
             Vec::new()
@@ -493,6 +533,7 @@ impl Parser<'_> {
                 head,
                 whole: start..self.read_to(),
                 on_type: None,
+                receiver,
             });
         }
         if self.peek() != &TokenKind::LeftBrace {
@@ -523,6 +564,7 @@ impl Parser<'_> {
                 head,
                 whole: start..self.read_to(),
                 on_type: None,
+                receiver,
             });
         }
         // Fields behind a name with a small first letter: a struct that
@@ -551,6 +593,7 @@ impl Parser<'_> {
             head,
             whole: start..self.read_to(),
             on_type: None,
+            receiver,
         })
     }
 
@@ -598,9 +641,13 @@ impl Parser<'_> {
         let mut tail = None;
         while self.peek() != &TokenKind::RightBrace {
             // A name with a `:` behind it is new here, with its type
-            // written.
-            if matches!(self.peek(), TokenKind::Ident(_)) && self.peek_at(1) == &TokenKind::Colon {
-                statements.push(self.declaration()?);
+            // written, and so is a name behind `let`.
+            let fresh = self.eat(&TokenKind::Let);
+            if fresh
+                || (matches!(self.peek(), TokenKind::Ident(_))
+                    && self.peek_at(1) == &TokenKind::Colon)
+            {
+                statements.push(self.declaration(fresh)?);
                 continue;
             }
             if let Some(statement) = self.flow()? {
@@ -625,6 +672,7 @@ impl Parser<'_> {
                         pos,
                         value,
                         otherwise,
+                        fresh: false,
                     });
                     continue;
                 }
@@ -681,12 +729,18 @@ impl Parser<'_> {
     }
 
     /// A new name of a function with its type written, like
-    /// `total: R = 0`. Its value ends with its line, or with the block of
-    /// an `else` behind it, which makes it a guard.
-    fn declaration(&mut self) -> Result<Statement, Error> {
+    /// `total: R = 0`, or behind `let`, which `fresh` says, like
+    /// `let total = 0` or `let total: R = 0`. Its value ends with its
+    /// line, or with the block of an `else` behind it, which makes it a
+    /// guard.
+    fn declaration(&mut self, fresh: bool) -> Result<Statement, Error> {
         let (name, pos) = self.name("a name")?;
-        self.expect(&TokenKind::Colon, "`:`")?;
-        let ty = self.type_name("a type")?;
+        let ty = if fresh && self.peek() != &TokenKind::Colon {
+            None
+        } else {
+            self.expect(&TokenKind::Colon, "`:`")?;
+            Some(self.type_name("a type")?)
+        };
         let equals = self.expect(&TokenKind::Equals, "`=`")?;
         let value = self.expr()?;
         if self.eat(&TokenKind::Else) {
@@ -697,10 +751,11 @@ impl Parser<'_> {
                     kind: ExprKind::Variable(name),
                     pos,
                 },
-                ty: Some(ty),
+                ty,
                 pos: equals,
                 value,
                 otherwise,
+                fresh,
             });
         }
         self.no_semicolon()?;

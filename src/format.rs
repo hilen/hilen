@@ -287,6 +287,11 @@ impl Layout<'_> {
         if self.noted(&self.notes.index_brackets, right) {
             return false;
         }
+        // The head of a function made in place stands right at its `fn`,
+        // like `fn[step](a: R)`.
+        if self.noted(&self.notes.lambda_heads, right) {
+            return false;
+        }
         match (&self.tokens[left].kind, &self.tokens[right].kind) {
             // A value in the braces of a text stands right at them, like
             // `"total {sum}"`.
@@ -710,7 +715,7 @@ Counter {
                 read += 1;
             }
         }
-        // 9 files of the standard library and 69 of the examples.
-        assert_eq!(read, 78);
+        // 9 files of the standard library and 73 of the examples.
+        assert_eq!(read, 82);
     }
 }

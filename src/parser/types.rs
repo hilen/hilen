@@ -6,6 +6,7 @@ use crate::{
     ast::{self, List, Named, OPTION, TypeName},
     error::{Error, Pos},
     lexer::{Token, TokenKind},
+    names::starts_capital,
 };
 
 /// The type of a function that takes values of the types `takes` and
@@ -141,7 +142,14 @@ impl Parser<'_> {
         } else {
             None
         };
-        let (name, pos) = self.name(wanted)?;
+        let (mut name, pos) = self.name(wanted)?;
+        // A case behind its enum, like the `Move.Turn` of
+        // `Builder<Move.Turn>`.
+        if starts_capital(&name) && self.peek() == &TokenKind::Dot && self.capital_at(1) {
+            self.advance();
+            let (case, _) = self.name("a case")?;
+            name = format!("{name}.{case}");
+        }
         let mut args = Vec::new();
         if self.peek() == &TokenKind::Less {
             self.notes.type_brackets.push(self.at);

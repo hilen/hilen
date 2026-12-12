@@ -3,6 +3,7 @@
 
 mod body;
 mod content;
+mod explicit;
 mod heads;
 mod index;
 mod known;
@@ -44,6 +45,7 @@ use self::{
         Capabilities, ContentParams, ContentWorkspace, Started, TextDocumentContent,
         TextDocumentContentRefresh, header_uri, is_content,
     },
+    explicit::{ExplicitRequest, Kept, source_of},
     index::{Function, Index, Numbers, Role, Symbol, Ty},
     known::{Home, Known, OfferKind},
     problems::clean,
@@ -129,6 +131,7 @@ fn run(connection: &Connection) -> Result<(), Error> {
         marked: HashMap::new(),
         stale: Vec::new(),
         asked: 0,
+        explicit: HashMap::new(),
     };
     let result = Started {
         capabilities: Capabilities {
@@ -270,6 +273,9 @@ struct Server {
     stale: Vec<Uri>,
     /// The number of the last request of the server to the editor.
     asked: i32,
+    /// The explicit code of each file the server checked, by the address
+    /// of the file.
+    explicit: HashMap<Uri, Kept>,
 }
 
 /// The file an address names.
@@ -383,6 +389,9 @@ impl Server {
             TextDocumentContent::METHOD => {
                 reply::<TextDocumentContent>(request, |params| self.content(&params.uri))
             }
+            ExplicitRequest::METHOD => {
+                reply::<ExplicitRequest>(request, |params| self.explicit(&params.uri))
+            }
             method => Response::new_err(
                 request.id.clone(),
                 ErrorCode::MethodNotFound as i32,
@@ -440,7 +449,10 @@ impl Server {
 
     /// The texts a file can name things of: the standard library, and in a
     /// project the headers of the libraries and the other source files.
+    /// Explicit code names the things its file names.
     fn shelf(&self, uri: &Uri) -> Cow<'static, [Book]> {
+        let source = source_of(uri);
+        let uri = source.as_ref().unwrap_or(uri);
         let Some(around) = self.around(uri) else {
             return Cow::Borrowed(books());
         };

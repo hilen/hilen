@@ -109,8 +109,8 @@ main {
 #[test]
 fn the_functions_of_the_system_are_called_like_the_others() {
     assert_eq!(
-        error("main {\n    print(read_line())\n}\n"),
-        "main.math:2:11: `read_line` gives a value, so it is called with no `()`"
+        error("main {\n    print(read_line(1))\n}\n"),
+        "main.math:2:11: wrong number of arguments for `read_line`: 0 needed, 1 given"
     );
     assert_eq!(
         error("main {\n    print(env)\n}\n"),

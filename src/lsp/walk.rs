@@ -126,6 +126,24 @@ impl<'a> Items<'a> {
         while let Some(kind) = self.kind(self.at) {
             match kind {
                 TokenKind::Import => self.import(),
+                // The words of explicit code in front of an item.
+                TokenKind::Fn | TokenKind::Struct | TokenKind::Enum | TokenKind::Const => {
+                    self.keyword(self.at);
+                    self.at += 1;
+                }
+                TokenKind::Ident(word)
+                    if word == TEST && self.kind(self.at + 1) == Some(&TokenKind::Fn) =>
+                {
+                    self.keyword(self.at);
+                    self.at += 1;
+                }
+                // `impl` holds methods, also where the first one stands
+                // left of the name of the type.
+                TokenKind::Impl => {
+                    self.keyword(self.at);
+                    self.at += 1;
+                    self.methods();
+                }
                 _ if self.import && self.alone(self.at) && self.names_type(self.at) => {
                     self.handle();
                 }
@@ -168,6 +186,26 @@ impl<'a> Items<'a> {
                 _ => self.at += 1,
             }
         }
+    }
+
+    fn keyword(&mut self, at: usize) {
+        let range = self.range(at);
+        self.index.marks.push((range, Role::Keyword));
+    }
+
+    /// The first token of the head of the function whose name is at `at`:
+    /// in explicit code the `fn` in front of it, and a `test` or a
+    /// `static` in front of that.
+    fn head_start(&self, at: usize) -> usize {
+        let mut start = at;
+        if start > 0 && self.kind(start - 1) == Some(&TokenKind::Fn) {
+            start -= 1;
+            let test = matches!(self.kind(start.wrapping_sub(1)), Some(TokenKind::Ident(word)) if word == TEST);
+            if start > 0 && (test || self.kind(start - 1) == Some(&TokenKind::Static)) {
+                start -= 1;
+            }
+        }
+        start
     }
 
     /// The token at `at` is the first one of its line.
@@ -567,9 +605,12 @@ impl<'a> Items<'a> {
     /// here.
     fn function(&mut self) {
         let range = self.range(self.at);
-        let column = self.tokens[self.at].pos.column;
+        let start = self.head_start(self.at);
+        let column = self.tokens[start].pos.column;
         let number = self.index.functions.len();
-        let on_type = self.at > 0 && self.kind(self.at - 1) == Some(&TokenKind::Static);
+        let after_static = self.at > 0 && self.kind(self.at - 1) == Some(&TokenKind::Static);
+        let on_type = after_static || self.kind(start) == Some(&TokenKind::Static);
+        let test = matches!(self.kind(start), Some(TokenKind::Ident(word)) if word == TEST);
         let name = match self.kind(self.at) {
             Some(TokenKind::Ident(name)) => {
                 let symbol = match self.owner.as_ref().and_then(Ty::owner) {
@@ -600,7 +641,7 @@ impl<'a> Items<'a> {
             result: None,
             written: false,
             locals: Vec::new(),
-            test: false,
+            test,
         };
         // A `>=` ended the last type of the head: it holds the `=` of a
         // body.
@@ -609,6 +650,18 @@ impl<'a> Items<'a> {
             self.at += 1;
             loop {
                 match (self.kind(self.at), self.kind(self.at + 1)) {
+                    // Explicit code writes `mut` in front of a parameter
+                    // the function changes, and the `self` of a method
+                    // with its type.
+                    (Some(TokenKind::Mut), _) => {
+                        self.keyword(self.at);
+                        self.at += 1;
+                    }
+                    (Some(TokenKind::SelfValue), Some(TokenKind::Colon)) => {
+                        self.keyword(self.at);
+                        self.at += 2;
+                        self.type_name();
+                    }
                     // C gives a value back through a parameter with a `->`.
                     (Some(TokenKind::Ident(param)), Some(TokenKind::Colon | TokenKind::Arrow)) => {
                         let range = self.range(self.at);

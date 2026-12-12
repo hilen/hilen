@@ -2,9 +2,12 @@
 //! which copies of the templates the code needs, and what has to hold
 //! when every body is read.
 
+use std::mem::take;
+
 use super::{
     Signature, Tables,
     body::{Scope, symbol},
+    facts::Found,
     foreign::on_use,
     numbers::decide,
     template::Want,
@@ -58,6 +61,8 @@ pub(super) struct Read {
     pub(super) numbers: Vec<(Pos, Type)>,
     /// The functions made for the function values of the body.
     pub(super) closures: Vec<Function>,
+    /// What the read finds on its own, for explicit code.
+    pub(super) found: Found,
 }
 
 /// Reads the function at `index` of the list.
@@ -128,6 +133,7 @@ pub(super) fn read<'a>(
             .filter(|local| *local < params)
             .collect(),
         taking: scope.taking(params),
+        dropped: take(&mut scope.dropped),
         params,
         result: gives,
         changing: changes.is_some(),
@@ -138,6 +144,18 @@ pub(super) fn read<'a>(
         foreign: tables.foreign_of(source),
         on_use,
     };
+    let mut found = take(&mut scope.found);
+    found.note_gives(source.pos, gives);
+    if function.changing {
+        found.note_changing(source.pos);
+    }
+    // The `self` of a method is the first local, before the parameters.
+    let first = usize::from(signature.owner.is_some());
+    for (at, param) in source.params.iter().enumerate() {
+        if function.changed_params.contains(&(first + at)) {
+            found.note_changed(param.pos);
+        }
+    }
     Ok(Read {
         function,
         gives,
@@ -146,6 +164,7 @@ pub(super) fn read<'a>(
         waits: scope.waits,
         wants: scope.wants,
         closures: scope.closures,
+        found,
     })
 }
 

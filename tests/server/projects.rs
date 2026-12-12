@@ -41,7 +41,7 @@ fn open(editor: &mut Editor, uri: &Uri, text: &str) {
 }
 
 /// Sends the whole text of a file as its new text.
-fn retype(editor: &mut Editor, uri: &Uri, version: i32, text: &str) {
+pub fn retype(editor: &mut Editor, uri: &Uri, version: i32, text: &str) {
     editor.tell::<DidChangeTextDocument>(DidChangeTextDocumentParams {
         text_document: VersionedTextDocumentIdentifier::new(uri.clone(), version),
         content_changes: vec![TextDocumentContentChangeEvent {

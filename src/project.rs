@@ -56,12 +56,14 @@ pub enum Source {
     File(PathBuf),
 }
 
+#[derive(Clone)]
 pub struct File {
     /// The name of the file, like `orbit.math`.
     pub name: String,
     pub text: String,
 }
 
+#[derive(Clone)]
 pub struct Project {
     pub folder: PathBuf,
     pub name: String,

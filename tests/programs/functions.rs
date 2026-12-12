@@ -109,9 +109,11 @@ fn a_and_b_are_no_names_of_a_program() {
         error("main {\n    a = 1\n}\n"),
         format!("main.math:2:5: `a` {taken}")
     );
+    // A parameter written in `( )` can be `a` or `b`, the names of the
+    // values of a function.
     assert_eq!(
-        error("f(a: R, b: R) = a + b\n\nmain {\n    print(f(1, 2))\n}\n"),
-        format!("main.math:1:3: `a` {taken}")
+        run("f(a: R, b: R) = a + b\n\nmain {\n    print(f(1, 2))\n}\n"),
+        "3\n"
     );
     assert_eq!(
         error("main {\n    print(a)\n}\n"),
@@ -129,7 +131,7 @@ fn a_function_in_place_changes_nothing_around_it_and_leaves_no_function() {
     );
     assert_eq!(
         error("main {\n    g: R -> R = if a > 0 { return 1 } else { a }\n    print(g(1))\n}\n"),
-        "main.math:2:28: `return` leaves a named function, a function written in place has none"
+        "main.math:2:28: `return` leaves a function, and a function written in place leaves with its value. Write its head, like `fn(a: R) -> R { return 2 * a }`"
     );
     assert_eq!(
         error("main {\n    r: Result<R> = Ok(1)\n    g: R -> R = r? + a\n    print(1)\n}\n"),

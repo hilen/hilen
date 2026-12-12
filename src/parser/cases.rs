@@ -220,12 +220,25 @@ impl Parser<'_> {
                 match kind {
                     TokenKind::RightParen => break,
                     TokenKind::Ident(bind) if bind == ANY_CASE => {
-                        binds.push(Bind { name: None, pos });
+                        binds.push(Bind {
+                            name: None,
+                            pos,
+                            ty: None,
+                        });
                     }
-                    TokenKind::Ident(bind) => binds.push(Bind {
-                        name: Some(bind),
-                        pos,
-                    }),
+                    // A name can have its type behind it, like `r: R`.
+                    TokenKind::Ident(bind) => {
+                        let ty = if self.eat(&TokenKind::Colon) {
+                            Some(self.plain_type("a type")?)
+                        } else {
+                            None
+                        };
+                        binds.push(Bind {
+                            name: Some(bind),
+                            pos,
+                            ty,
+                        });
+                    }
                     TokenKind::Comma => {
                         return Err(Error::at(
                             pos,

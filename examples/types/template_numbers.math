@@ -1,0 +1,6 @@
+half T -> T = a / T(2)
+
+main {
+    print(half(9))
+    print(half(9.0))
+}

@@ -1,27 +1,14 @@
-//! No keyword says what a definition is. The first letter of its name does,
-//! and how a name is written is a rule of the language.
+//! In implicit code no keyword says what a definition is. The first letter
+//! of its name does, and how a name is written is a rule of the language.
+//! Explicit code writes the word, and both build.
 
 use super::{POINT, build, error, point_error, run};
 
 #[test]
-fn a_definition_has_no_keyword_and_no_empty_brackets() {
-    assert_eq!(
-        error("main() {\n}\n"),
-        "main.math:1:5: `main` takes no parameters, so it has no `()`"
-    );
-    // The words of before are plain names now.
-    assert_eq!(
-        error("fn main() {\n}\n"),
-        "main.math:1:4: expected `(`, a type, `->`, `=` or `{`, found `main`"
-    );
-    assert_eq!(
-        error("struct Point { x: R }\n"),
-        "main.math:1:21: expected `=`, found `}`"
-    );
-    assert_eq!(
-        point_error("impl Point {\n    sum { x + y }\n}\n"),
-        "main.math:4:9: expected a number, a name or `(`, found `{`"
-    );
+fn a_definition_can_have_its_word_and_empty_brackets() {
+    let source = "struct Point {\n    x: R\n    y: R\n}\n\nimpl Point {\n    fn sum(self: Point) -> R {\n        return self.x + self.y\n    }\n}\n\nfn main() -> Void {\n    print(Point { x: 1.0 y: 2.0 }.sum())\n}\n";
+    assert_eq!(run(source), "3\n");
+    assert_eq!(run("main() {\n    print(1)\n}\n"), "1\n");
     assert_eq!(
         error("1 + 2\n"),
         "main.math:1:1: expected a struct, a function, a constant or `import`, found `1`"
@@ -137,18 +124,10 @@ main {
 }
 ";
     assert_eq!(run(source), "12\nPair { a: 9 b: 18 }\n1\n");
-    let only = "so it has only the type and no `()`";
+    // A head can also write its 1 parameter in `( )`, with a name.
     assert_eq!(
-        error("f(x: R) {\n    x\n}\n"),
-        format!(
-            "main.math:1:3: `f` takes 1 parameter, {only}, like `f R`, and the parameter is `a`"
-        )
-    );
-    assert_eq!(
-        point_error("Point {\n    +(other: Point) {\n        other\n    }\n}\n"),
-        format!(
-            "main.math:4:7: `+` takes 1 parameter, {only}, like `+ Point`, and the parameter is `a`"
-        )
+        run("f(x: R) = 2 * x\n\nmain {\n    print(f(3))\n}\n"),
+        "6\n"
     );
     assert_eq!(
         error("f r {\n}\n"),

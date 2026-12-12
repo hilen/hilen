@@ -2,9 +2,7 @@
 //! it can use.
 
 use super::{
-    EPRINT, PRINT, REFUSE, Signature, Tables,
-    functions::free_name,
-    not_small,
+    EPRINT, PRINT, REFUSE, Signature, Tables, not_small,
     random::of_chance,
     template::{CopyOf, Generics, Grows, Pattern, Template, Told},
     texts::file_op,
@@ -56,11 +54,6 @@ impl<'a> Tables<'a> {
         for (at, param) in function.params.iter().enumerate() {
             if !is_small_case(&param.name) {
                 return Err(not_small("parameter", &param.name, param.pos));
-            }
-            // A head with only a type gives its parameter the name `a`
-            // itself, and that one stands at its type.
-            if param.pos != param.ty.pos {
-                free_name(&param.name, param.pos)?;
             }
             let before = &function.params[..at];
             if before.iter().any(|known| known.name == param.name) {

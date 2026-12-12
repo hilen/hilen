@@ -290,6 +290,17 @@ impl<'a> Scope<'a> {
         }
     }
 
+    /// `coerce` of the value at `pos`, which notes how the value changed
+    /// for explicit code.
+    pub(super) fn coerce_at(&mut self, found: Expr, wanted: Type, pos: Pos) -> (Expr, bool) {
+        let before = self.now(found.ty);
+        let (found, fits) = self.coerce(found, wanted);
+        if fits {
+            self.note_wrap(pos, before, &found);
+        }
+        (found, fits)
+    }
+
     /// A value where one of the type `wanted` is needed: the value as it
     /// is, or changed to the type when every value of its own type fits
     /// there. The flag says the value is one of the type now.
@@ -363,6 +374,9 @@ impl<'a> Scope<'a> {
         pos: Pos,
     ) -> Result<Expr, Error> {
         let dotted = whole.is_none();
+        if dotted {
+            self.note_dotted(pos);
+        }
         let ty = match &mut self.reading {
             Reading::Finds(open) => {
                 return Ok(Expr {
@@ -433,6 +447,11 @@ impl<'a> Scope<'a> {
         let written = self.number_of(arg);
         let value = match written {
             Some(found) => {
+                let literal = match &arg.kind {
+                    Source::Negate(inner) => inner.pos,
+                    _ => arg.pos,
+                };
+                self.note_converted(literal);
                 let found = found?;
                 self.meet(found.ty, target);
                 found

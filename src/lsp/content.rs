@@ -159,6 +159,9 @@ impl Server {
     /// check of its project, or from a new look at the project when no
     /// check read it yet, like right after the server started.
     pub(super) fn content(&self, uri: &Uri) -> Result<ContentResult, String> {
+        if let Some(text) = self.explicit_text(uri) {
+            return Ok(ContentResult { text });
+        }
         let text = match named(uri) {
             Some(Named::Std(name)) => std_text(&name)
                 .ok_or_else(|| format!("the standard library has no file `{name}`"))?

@@ -95,6 +95,30 @@ impl Tables<'_> {
         Ok(true)
     }
 
+    /// What the builder of the struct at `owner` makes, or the one of its
+    /// case named `case`.
+    pub(super) fn made_of(
+        &self,
+        owner: usize,
+        case: Option<&str>,
+        pos: Pos,
+    ) -> Result<Made, Error> {
+        let Some(name) = case else {
+            return Ok(Made { owner, case: None });
+        };
+        let cases = &self.structs[owner].cases;
+        match cases.iter().position(|found| found.name == name) {
+            Some(at) => Ok(Made {
+                owner,
+                case: Some(at),
+            }),
+            None => Err(Error::at(
+                pos,
+                format!("`{}` has no case `{name}`", self.labels[owner]),
+            )),
+        }
+    }
+
     /// The field is an option, which may be missing.
     fn optional(&self, ty: Type) -> bool {
         matches!(ty, Type::Struct(index)
@@ -184,7 +208,7 @@ impl<'a> Scope<'a> {
         }
     }
 
-    /// `b.set(field, value)` and `b.get(field)` of a builder.
+    /// `b.set(field, value)`, `b.get(field)` and `b.build()` of a builder.
     pub(super) fn builder_method(
         &mut self,
         base: Expr,
@@ -226,6 +250,7 @@ impl<'a> Scope<'a> {
                 }
                 Ok(Expr {
                     kind: ExprKind::Block(Block {
+                        drops: Vec::new(),
                         steps: vec![Statement::Set {
                             place,
                             value: filled,
@@ -239,15 +264,20 @@ impl<'a> Scope<'a> {
                 let index = self.slot_of(field, made)?;
                 Ok(slot_part(index, base))
             }
-            ("set" | "get", _) => Err(super::call::wrong_count(
+            ("build", []) => self.build(base, builder, pos),
+            ("set" | "get" | "build", _) => Err(super::call::wrong_count(
                 name,
-                if name == "set" { 2 } else { 1 },
+                match name {
+                    "set" => 2,
+                    "get" => 1,
+                    _ => 0,
+                },
                 args.len(),
                 pos,
             )),
             _ => Err(Error::at(
                 pos,
-                format!("a `{BUILDER}` has the methods `set` and `get`, and `build`"),
+                format!("a `{BUILDER}` has the methods `set`, `get` and `build`"),
             )),
         }
     }
@@ -305,10 +335,12 @@ impl<'a> Scope<'a> {
                     kind: ExprKind::If {
                         condition: Box::new(holds(slot_value)),
                         then: Block {
+                            drops: Vec::new(),
                             steps: Vec::new(),
                             tail: Some(Box::new(inside)),
                         },
                         otherwise: Block {
+                            drops: Vec::new(),
                             steps: Vec::new(),
                             tail: Some(Box::new(self.tagged(option, 1, Vec::new(), pos)?)),
                         },
@@ -361,10 +393,12 @@ impl<'a> Scope<'a> {
                 kind: ExprKind::If {
                     condition: Box::new(condition),
                     then: Block {
+                        drops: Vec::new(),
                         steps: Vec::new(),
                         tail: Some(Box::new(some)),
                     },
                     otherwise: Block {
+                        drops: Vec::new(),
                         steps: Vec::new(),
                         tail: Some(Box::new(self.tagged(result, 1, Vec::new(), pos)?)),
                     },
@@ -382,6 +416,7 @@ impl<'a> Scope<'a> {
         let base = self.taken(base, pos)?;
         Ok(Expr {
             kind: ExprKind::Block(Block {
+                drops: Vec::new(),
                 steps: vec![Statement::Set { place, value: base }],
                 tail: Some(Box::new(tail)),
             }),

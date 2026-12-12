@@ -16,7 +16,8 @@ pub(super) use self::{
 use super::{Signature, Tables, builder::Made, names::Seen};
 use crate::{
     ast::{
-        self, ANY, BOOL, BinaryOp, DROP, HEAP, List, OPTION, REAL, RESULT, TEXT, TypeName, WEAK,
+        self, ANY, BOOL, BinaryOp, DROP, HEAP, List, OPTION, REAL, RESULT, TEXT, TypeName, VOID,
+        WEAK,
     },
     error::{Error, Pos, Unit},
     meta::{BUILDER, Meta},
@@ -62,6 +63,9 @@ pub(super) enum Pattern {
     Function(Vec<Pattern>, Box<Pattern>),
     /// A type of reflection, like `Field`.
     Meta(Meta),
+    /// The builder of the struct of the type, like `Builder<Point>`, or of
+    /// its case with this name, like `Builder<Move.Turn>`.
+    Builder(Box<Pattern>, Option<String>),
 }
 
 impl Pattern {
@@ -73,6 +77,7 @@ impl Pattern {
             Self::Array(inner) | Self::Heap(inner) | Self::Weak(inner) => inner.any(),
             Self::Dict(key, value) => key.any() || value.any(),
             Self::Function(takes, gives) => takes.iter().any(Self::any) || gives.any(),
+            Self::Builder(inner, _) => inner.any(),
             Self::Number(_)
             | Self::Bool
             | Self::Text
@@ -91,6 +96,7 @@ impl Pattern {
             Self::Array(inner) | Self::Heap(inner) | Self::Weak(inner) => inner.holds(at),
             Self::Dict(key, value) => key.holds(at) || value.holds(at),
             Self::Function(takes, gives) => takes.iter().any(|ty| ty.holds(at)) || gives.holds(at),
+            Self::Builder(inner, _) => inner.holds(at),
             Self::Number(_)
             | Self::Bool
             | Self::Text
@@ -110,6 +116,7 @@ impl Pattern {
             Self::Array(inner) | Self::Heap(inner) | Self::Weak(inner) => inner.meta(),
             Self::Dict(key, value) => key.meta().or_else(|| value.meta()),
             Self::Function(takes, gives) => takes.iter().find_map(Self::meta).or(gives.meta()),
+            Self::Builder(inner, _) => inner.meta(),
             Self::Number(_)
             | Self::Bool
             | Self::Text
@@ -323,6 +330,9 @@ impl<'a> Tables<'a> {
         if ty.library.is_none() && ty.name == TEXT {
             return plain(Pattern::Text);
         }
+        if ty.library.is_none() && ty.name == VOID {
+            return plain(Pattern::Unit);
+        }
         if ty.library.is_none() && (ty.name == HEAP || ty.name == WEAK) {
             let [inner] = ty.args.as_slice() else {
                 return Err(Error::at(
@@ -343,12 +353,34 @@ impl<'a> Tables<'a> {
             return plain(Pattern::Meta(meta));
         }
         if ty.library.is_none() && ty.name == BUILDER {
-            return Err(Error::at(
-                ty.pos,
-                format!(
-                    "a `{BUILDER}` is made by the `builder` of a struct type, its type is never written"
-                ),
-            ));
+            let [made] = ty.args.as_slice() else {
+                return Err(Error::at(
+                    ty.pos,
+                    format!(
+                        "a `{BUILDER}` holds the type it builds in `< >`, like `{BUILDER}<Point>` or `{BUILDER}<Move.Turn>`"
+                    ),
+                ));
+            };
+            // A case stands behind its enum, like `Move.Turn`.
+            let (owner, case) = match made.name.split_once('.') {
+                Some((owner, case)) => (owner.to_string(), Some(case.to_string())),
+                None => (made.name.clone(), None),
+            };
+            let owner = TypeName {
+                name: owner,
+                ..made.clone()
+            };
+            let inner = self.pattern(&owner, generics)?;
+            if !matches!(
+                inner,
+                Pattern::Struct(_) | Pattern::Of(..) | Pattern::Param(_)
+            ) {
+                return Err(Error::at(
+                    made.pos,
+                    format!("a `{BUILDER}` builds a struct or a case of an enum"),
+                ));
+            }
+            return Ok(Pattern::Builder(Box::new(inner), case));
         }
         match self.named(ty)? {
             Some(Named::Struct(index)) => plain(Pattern::Struct(index)),
@@ -467,6 +499,14 @@ impl<'a> Tables<'a> {
             Pattern::Weak(inner) => {
                 let inner = self.make(inner, told, pos)?;
                 self.weak_of(inner)
+            }
+            Pattern::Builder(inner, case) => {
+                let Type::Struct(owner) = self.make(inner, told, pos)? else {
+                    return Ok(Type::Unknown);
+                };
+                let made = self.made_of(owner, case.as_deref(), pos)?;
+                self.grant_builder(made, pos)?;
+                Type::Struct(self.builders[&made])
             }
             Pattern::Dict(key, value) => {
                 let key = self.make(key, told, pos)?;

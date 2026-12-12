@@ -20,17 +20,21 @@ use crate::{
 
 impl<'a> Scope<'a> {
     /// The guard `target = value else { .. }`, or `target: ty = value
-    /// else { .. }` for a new name with its type written.
+    /// else { .. }` for a new name with its type written. `fresh` says
+    /// the guard has `let` in front, so its name is new.
     pub(super) fn guard(
         &mut self,
         target: &'a ast::Expr,
         written: Option<&'a TypeName>,
+        fresh: bool,
         pos: Pos,
         value: &'a ast::Expr,
         otherwise: &'a Block,
     ) -> Result<Step, Error> {
         let new = match &target.kind {
-            Source::Variable(name) if written.is_some() || self.is_new(name, target.pos)? => {
+            Source::Variable(name)
+                if written.is_some() || fresh || self.is_new(name, target.pos)? =>
+            {
                 Some(name.as_str())
             }
             _ => None,
@@ -46,10 +50,17 @@ impl<'a> Scope<'a> {
             });
         };
         self.can_declare(name, target.pos)?;
+        if fresh && self.find(name).is_some() {
+            return Err(Error::at(
+                target.pos,
+                format!("`{name}` is already defined in this function"),
+            ));
+        }
         let Some(written) = written else {
             let found = self.guarded(value, otherwise, None)?;
             let found = self.taken(found, value.pos)?;
             let ty = found.ty;
+            self.note_name(target.pos, ty);
             return self.first_value(name, ty, found, Some(target.pos), value.pos);
         };
         if self.find(name).is_some() {
@@ -60,7 +71,7 @@ impl<'a> Scope<'a> {
         }
         let wanted = self.written(written)?;
         let found = self.guarded(value, otherwise, Some(wanted))?;
-        let (found, fits) = self.coerce(found, wanted);
+        let (found, fits) = self.coerce_at(found, wanted, value.pos);
         if !fits {
             return Err(self.declared_as(name, wanted, found.ty, value.pos));
         }
@@ -197,6 +208,7 @@ impl<'a> Scope<'a> {
             kind: ExprKind::If {
                 condition: Box::new(condition),
                 then: typed::Block {
+                    drops: Vec::new(),
                     steps: Vec::new(),
                     tail: Some(Box::new(given)),
                 },
@@ -215,6 +227,7 @@ impl<'a> Scope<'a> {
         };
         Ok(Expr {
             kind: ExprKind::Block(typed::Block {
+                drops: Vec::new(),
                 steps: vec![Step::Set { place, value }],
                 tail: Some(Box::new(chosen)),
             }),

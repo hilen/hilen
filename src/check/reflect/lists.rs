@@ -8,7 +8,7 @@ use crate::{
     check::{
         body::Scope,
         call::wrong_count,
-        captures::names,
+        captures::{names, read_names},
         functions::VALUES,
         known::{constant, known},
     },
@@ -105,6 +105,11 @@ impl<'a> Scope<'a> {
         let Type::Array(at) = base.ty else {
             return Ok(None);
         };
+        if args.is_empty()
+            && let Some(found) = self.known_list_member(base, items.clone(), name, pos)?
+        {
+            return Ok(Some(found));
+        }
         let element = self.tables.element(at);
         let one = |args: &'a [ast::Expr]| match args {
             [arg] => Ok(arg),
@@ -252,28 +257,129 @@ impl<'a> Scope<'a> {
         function: &'a ast::Expr,
         values: &[(Known, Type)],
     ) -> Result<(Known, Type), Error> {
-        if !names(function, values.len() > 1) {
-            return Err(Error::at(
-                function.pos,
-                "this array is known while the program is built, so its method runs then, with a function written in place, like `filter(a.name == \"id\")`",
-            ));
-        }
+        let takes: Vec<Type> = values.iter().map(|(_, ty)| *ty).collect();
+        let (value, own, result) = self.known_in_place(function, &takes)?;
+        let copies = self.copies_of(value, &own);
         let outer = self.visible.clone();
         let locals = &self.locals;
         self.visible
-            .retain(|local| !VALUES.contains(&locals[*local].name));
-        for (name, (value, ty)) in VALUES.into_iter().zip(values) {
-            self.declare_known(name, value.clone(), *ty);
+            .retain(|local| !own.contains(&locals[*local].name));
+        for (name, (known_value, ty)) in own.iter().zip(values) {
+            self.declare_known(name, known_value.clone(), *ty);
         }
-        let read = self.value(function);
+        let read = self.value(value);
         self.visible = outer;
         let found = read?;
-        held(&found).ok_or_else(|| {
+        let held = held(&found).ok_or_else(|| {
             Error::at(
                 function.pos,
                 "this function runs while the program is built, so it has to give a value known then",
             )
-        })
+        })?;
+        self.gives_fit(function, result, held.1, takes, copies)?;
+        Ok(held)
+    }
+
+    /// The value a function written in place on known values gives, with
+    /// the names of its values and the type its head writes behind `->`.
+    /// A short one is that value itself and names `a` and `b`. One with its
+    /// head written has a body of 1 `return`.
+    fn known_in_place(
+        &mut self,
+        function: &'a ast::Expr,
+        takes: &[Type],
+    ) -> Result<(&'a ast::Expr, Vec<&'a str>, Option<&'a ast::TypeName>), Error> {
+        let ast::ExprKind::Lambda(lambda) = &function.kind else {
+            if !names(function, takes.len() > 1) {
+                return Err(Error::at(
+                    function.pos,
+                    "this array is known while the program is built, so its method runs then, with a function written in place, like `filter(a.name == \"id\")`",
+                ));
+            }
+            return Ok((function, VALUES[..takes.len()].to_vec(), None));
+        };
+        let body = &lambda.body;
+        let value = match (body.statements.as_slice(), &body.tail) {
+            ([], Some(tail)) => tail.as_ref(),
+            (
+                [
+                    ast::Statement::Return {
+                        value: Some(value), ..
+                    },
+                ],
+                None,
+            ) => value,
+            _ => {
+                return Err(Error::at(
+                    function.pos,
+                    "this array is known while the program is built, so its method runs then, with a function that gives 1 value, like `fn(a: Field) -> Text { return a.name }`",
+                ));
+            }
+        };
+        if lambda.params.len() != takes.len() {
+            return Err(Error::at(
+                function.pos,
+                format!(
+                    "a function that takes {} values is needed here, but this one takes {}",
+                    takes.len(),
+                    lambda.params.len()
+                ),
+            ));
+        }
+        for (param, ty) in lambda.params.iter().zip(takes) {
+            let written = self.written(&param.ty)?;
+            if !self.meet(written, *ty) {
+                return Err(Error::at(
+                    param.ty.pos,
+                    format!("this value is {}, not {}", self.a(*ty), self.a(written)),
+                ));
+            }
+        }
+        let own = lambda
+            .params
+            .iter()
+            .map(|param| param.name.as_str())
+            .collect();
+        Ok((value, own, lambda.result.as_ref()))
+    }
+
+    /// The names of the code around that the value of a function written
+    /// in place reads, with the names `own` of its values left out.
+    fn copies_of(&self, value: &ast::Expr, own: &[&str]) -> Vec<String> {
+        read_names(value)
+            .into_iter()
+            .filter(|name| !own.contains(&name.as_str()) && self.find(name).is_some())
+            .collect()
+    }
+
+    /// What a function written in place on known values gives fits what
+    /// its head writes behind `->`. A short one gets its head noted for
+    /// explicit code.
+    fn gives_fit(
+        &mut self,
+        function: &ast::Expr,
+        result: Option<&ast::TypeName>,
+        gives: Type,
+        takes: Vec<Type>,
+        copies: Vec<String>,
+    ) -> Result<(), Error> {
+        if let Some(result) = result {
+            let written = self.written(result)?;
+            if !self.meet(written, gives) {
+                return Err(Error::at(
+                    result.pos,
+                    format!(
+                        "the function gives {}, but its head says {}",
+                        self.a(gives),
+                        self.a(written)
+                    ),
+                ));
+            }
+        }
+        if !matches!(function.kind, ast::ExprKind::Lambda(_)) {
+            self.note_lambda(function.pos, takes, gives, copies);
+        }
+        Ok(())
     }
 
     /// Runs a function written in place that says `true` or `false`.
@@ -294,13 +400,17 @@ impl<'a> Scope<'a> {
     /// What a function written in place gives for an element of the type
     /// `element`, read with no element, for an array with none.
     fn in_place_type(&mut self, function: &'a ast::Expr, element: Type) -> Result<Type, Error> {
+        let (value, own, result) = self.known_in_place(function, &[element])?;
+        let copies = self.copies_of(value, &own);
         let outer = self.visible.clone();
         let locals = &self.locals;
         self.visible
-            .retain(|local| !VALUES.contains(&locals[*local].name));
-        self.declare(VALUES[0], element, crate::check::body::Kind::Variable);
-        let read = self.value(function);
+            .retain(|local| !own.contains(&locals[*local].name));
+        self.declare(own[0], element, crate::check::body::Kind::Variable);
+        let read = self.value(value);
         self.visible = outer;
-        Ok(read?.ty)
+        let gives = read?.ty;
+        self.gives_fit(function, result, gives, vec![element], copies)?;
+        Ok(gives)
     }
 }

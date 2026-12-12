@@ -416,11 +416,12 @@ impl<'a> Scope<'a> {
             if let Some(op) = ArrayOp::named(&ArrayOp::METHODS, name) {
                 return self.array_method(base, op, args, pos);
             }
-            if ArrayOp::named(&ArrayOp::MEMBERS, name).is_some() {
-                return Err(Error::at(
-                    pos,
-                    format!("`{name}` takes no value, so it is called with no `()`"),
-                ));
+            // A member called with `()` and no value is the member.
+            if let Some(op) = ArrayOp::named(&ArrayOp::MEMBERS, name) {
+                if args.is_empty() {
+                    return self.array_member(base, op, pos);
+                }
+                return Err(Error::at(pos, format!("`{name}` takes no value")));
             }
         }
         let (op, needed) = match (base.ty, name) {
@@ -429,10 +430,11 @@ impl<'a> Scope<'a> {
             (Type::Dict(at), "get") => (Builtin::Get, tables.entry(at).0),
             (Type::Dict(at), "remove") => (Builtin::Remove, tables.entry(at).0),
             _ => {
-                let problem = if self.list_member(base, name).is_some() {
-                    format!("`{name}` takes no value, so it is called with no `()`")
-                } else {
-                    format!("{kind} has no method `{name}`")
+                let member = self.list_member(base, name);
+                let problem = match member {
+                    Some(found) if args.is_empty() => return Ok(found),
+                    Some(_) => format!("`{name}` takes no value"),
+                    None => format!("{kind} has no method `{name}`"),
                 };
                 return Err(Error::at(pos, problem));
             }

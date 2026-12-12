@@ -25,6 +25,14 @@ impl Body<'_> {
                     }
                     _ => None,
                 };
+                // Explicit code writes the type of the name, like `for i: Z`.
+                let mut written = None;
+                if self.kind(self.at) == Some(&TokenKind::Colon)
+                    && let Some(found) = self.index.written_type(self.tokens, self.at + 1, self.end)
+                {
+                    self.at = found.next;
+                    written = Some(found.ty);
+                }
                 // `for x in xs`: the name is an element of the array.
                 if self.kind(self.at) == Some(&TokenKind::In) {
                     self.mark(Role::Control);
@@ -35,7 +43,7 @@ impl Body<'_> {
                         _ => None,
                     };
                     if let Some((name, at)) = counter {
-                        self.counter(name, at, element);
+                        self.counter(name, at, written.or(element));
                     }
                     return;
                 }
@@ -50,6 +58,7 @@ impl Body<'_> {
                     let place = end.map(|token| (token.pos.line, token.pos.column));
                     let settled = place.and_then(|place| self.index.numbers.get(&place).cloned());
                     let ty = match end.map(|token| &token.kind) {
+                        _ if written.is_some() => written.unwrap_or(Ty::Whole(Whole::Z)),
                         Some(TokenKind::Number(_)) => settled.unwrap_or(Ty::Open(true)),
                         Some(TokenKind::Whole(_)) => settled.unwrap_or(Ty::Open(false)),
                         _ => Ty::Whole(Whole::Z),

@@ -13,7 +13,7 @@ use cranelift::{
 use super::{Frame, Generator, blocks::Way, refused};
 use crate::{
     error::Error,
-    typed::{Expr, ExprKind, Inside, Place, Type, heap::HeapOp},
+    typed::{Expr, ExprKind, Inside, Place, Statement, Type, heap::HeapOp},
 };
 
 /// Where the real of a list or a heap is that a place goes into.
@@ -187,12 +187,39 @@ impl Generator<'_> {
 
     /// The reals of a local, of a field of it, or of the value of a heap it
     /// holds, read as they are, with no count. None for any other value.
+    /// A value with no name that waits in a local for the end of its line
+    /// is put there first and then read there.
     pub(super) fn borrowed(
         &mut self,
         expr: &Expr,
         frame: &mut Frame,
     ) -> Result<Option<Vec<Value>>, Error> {
         match &expr.kind {
+            ExprKind::Block(block)
+                if block.drops.is_empty()
+                    && block
+                        .steps
+                        .iter()
+                        .all(|step| matches!(step, Statement::Set { .. }))
+                    && matches!(
+                        block.tail.as_deref(),
+                        Some(Expr {
+                            kind: ExprKind::Local(_),
+                            ..
+                        })
+                    ) =>
+            {
+                for step in &block.steps {
+                    if let Statement::Set { place, value } = step {
+                        let values = self.value(value, frame)?;
+                        self.set(place, &values, frame)?;
+                    }
+                }
+                match block.tail.as_deref() {
+                    Some(tail) => self.borrowed(tail, frame),
+                    None => Err(refused()),
+                }
+            }
             ExprKind::Local(local) => {
                 let variables = frame.locals[*local].clone();
                 Ok(Some(frame.read(&variables)))

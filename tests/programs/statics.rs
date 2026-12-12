@@ -100,7 +100,7 @@ main {
 "#;
     assert_eq!(
         super::freed(source),
-        "a\nmoved\ndrop b\ncopy 1\n1\nd\ndrop a\ndrop c\ndrop d\n"
+        "a\nmoved\ndrop b\ncopy 1\n1\nd\ndrop d\ndrop a\ndrop c\n"
     );
 }
 
@@ -168,5 +168,138 @@ fn a_type_has_only_its_static_functions_behind_a_dot() {
     assert_eq!(
         error("Pair {\n    first: T\n}\n\nmain {\n    print(Pair.nope(1))\n}\n"),
         "main.math:6:16: `Pair` has no `static` function `nope`"
+    );
+}
+
+/// A local drops at the end of its own block, and each round of a loop
+/// drops its own. A `break`, a `continue`, a `return` and a `?` drop the
+/// locals of the blocks they leave, after the value they give.
+/// A value with no name drops at the end of the line that uses it. One
+/// in the condition of a `while` is made again in each round, so it drops
+/// right after the condition in each round. One in the value of a
+/// `return` drops after that value.
+#[test]
+fn a_value_with_no_name_drops_at_the_end_of_its_line() {
+    let source = r#"File {
+    name: Text
+}
+
+File {
+    drop {
+        print("close {name}")
+    }
+}
+
+make Text -> File = File { name: a }
+
+turn Z -> File = File { name: "turn {a}" }
+
+first Text -> Text {
+    return make(a).name
+}
+
+main {
+    i = 0
+    while turn(i).name != "turn 2" {
+        i++
+    }
+    print(first("given"))
+}
+"#;
+    assert_eq!(
+        super::freed(source),
+        "close turn 0\nclose turn 1\nclose turn 2\nclose given\ngiven\n"
+    );
+}
+
+/// `drop()` behind a part of a value would leave that value with a part
+/// that dropped.
+#[test]
+fn drop_stands_behind_a_whole_value() {
+    assert_eq!(
+        error(
+            "File {\n    name: Text\n}\n\nFile {\n    drop {\n        print(name)\n    }\n}\n\nFolder {\n    file: File\n}\n\nmain {\n    folder = Folder { file: File { name: \"a\" } }\n    folder.file.drop()\n}\n"
+        ),
+        "main.math:17:17: `drop()` stands behind the name of a value of this function, like `file.drop()`, or behind a value with no name"
+    );
+}
+
+#[test]
+fn a_local_drops_at_the_end_of_its_block() {
+    let source = r#"File {
+    name: Text
+}
+
+File {
+    drop {
+        print("close {name}")
+    }
+}
+
+half R -> Result<R> = if a >= 0 { Ok(a / 2) } else { Err("{a} is below 0") }
+
+early Z {
+    f = File { name: "early" }
+    if a > 0 {
+        g = File { name: "inner early" }
+        return a
+    }
+    0
+}
+
+twice R -> Result<R> {
+    f = File { name: "kept" }
+    h = half(a)?
+    Ok(h * 4)
+}
+
+label Z -> Text {
+    f = File { name: "notes {a}" }
+    f.name
+}
+
+main {
+    if true {
+        inner = File { name: "inner" }
+        print("in {inner.name}")
+    }
+    print("after")
+    for i = 1..3 {
+        round = File { name: "round {i}" }
+        if i == 2 {
+            continue
+        }
+        if i == 3 {
+            stop = File { name: "stop" }
+            break
+        }
+        print("in round {i}")
+    }
+    print(early(1))
+    print(twice(-1))
+    print(twice(3))
+    print(label(7))
+}
+"#;
+    assert_eq!(
+        super::freed(source),
+        r#"in inner
+close inner
+after
+in round 1
+close round 1
+close round 2
+close stop
+close round 3
+close inner early
+close early
+1
+close kept
+Err("-1 is below 0")
+close kept
+Ok(6)
+close notes 7
+notes 7
+"#
     );
 }

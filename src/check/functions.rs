@@ -19,13 +19,21 @@ use super::{
     template::{Callee, Pattern, Told},
 };
 use crate::{
-    ast::{self, ExprKind as Source, PARAM, SECOND, function_type},
+    ast::{self, ExprKind as Source, Named, PARAM, SECOND, function_type},
     error::{Error, Pos},
     typed::{Block, Expr, ExprKind, Function, Type, heap::HeapOp},
 };
 
 /// The names a function written in place takes its values by.
 pub(super) const VALUES: [&str; 2] = [PARAM, SECOND];
+
+/// The body of a function made in place: a value that names `a` or `b`,
+/// or the block of one with its head written.
+#[derive(Clone, Copy)]
+enum Body<'a> {
+    Value(&'a ast::Expr),
+    Block(&'a ast::Block),
+}
 
 /// Refuses `a` and `b` as a name that code declares.
 pub(super) fn free_name(name: &str, pos: Pos) -> Result<(), Error> {
@@ -96,6 +104,9 @@ impl<'a> Scope<'a> {
     ) -> Result<Option<Expr>, Error> {
         if let Some(found) = self.by_name(source)? {
             return Ok(Some(found));
+        }
+        if matches!(source.kind, Source::Lambda(_)) {
+            return self.lambda(source, Some((takes, gives))).map(Some);
         }
         if !names(source, takes.len() > 1) {
             return Ok(None);
@@ -293,10 +304,12 @@ impl<'a> Scope<'a> {
             params: locals.len(),
             changed_params: Vec::new(),
             taking,
+            dropped: Vec::new(),
             locals,
             result: gives,
             changing: false,
             body: Some(Block {
+                drops: Vec::new(),
                 steps: Vec::new(),
                 tail: Some(Box::new(call)),
             }),
@@ -357,15 +370,116 @@ impl<'a> Scope<'a> {
                 ),
             ));
         }
+        let (made, _) = self.made(source.pos, &VALUES, takes, gives, Body::Value(source))?;
+        Ok(made)
+    }
+
+    /// A function made in place with its head written, like
+    /// `fn[step](a: R) -> R { return a + step }`. `wanted` is what the
+    /// place of the value takes and gives, when it wants a function.
+    pub(super) fn lambda(
+        &mut self,
+        source: &'a ast::Expr,
+        wanted: Option<(&[Type], Option<Type>)>,
+    ) -> Result<Expr, Error> {
+        let Source::Lambda(lambda) = &source.kind else {
+            return Ok(unknown());
+        };
+        let ast::Lambda {
+            captures,
+            params,
+            result,
+            body,
+        } = lambda.as_ref();
+        let mut takes = Vec::with_capacity(params.len());
+        for param in params {
+            takes.push(self.written(&param.ty)?);
+        }
+        if let Some((wanted, _)) = wanted {
+            let fits = wanted.len() == takes.len()
+                && takes
+                    .iter()
+                    .zip(wanted)
+                    .all(|(one, other)| self.meet(*one, *other));
+            if !fits {
+                let wanted: Vec<String> = wanted.iter().map(|ty| self.a(*ty)).collect();
+                let found: Vec<String> = takes.iter().map(|ty| self.a(*ty)).collect();
+                return Err(Error::at(
+                    source.pos,
+                    format!(
+                        "a function that takes {} is needed here, but this one takes {}",
+                        wanted.join(" and "),
+                        found.join(" and ")
+                    ),
+                ));
+            }
+        }
+        let written = match result {
+            Some(result) => Some(self.written(result)?),
+            None => None,
+        };
+        let gives = written.or_else(|| wanted.and_then(|(_, gives)| gives));
+        let names: Vec<&str> = params.iter().map(|param| param.name.as_str()).collect();
+        let (made, taken) = self.made(source.pos, &names, &takes, gives, Body::Block(body))?;
+        if let Some(listed) = captures {
+            self.copies_fit(&taken, listed, source.pos)?;
+        }
+        Ok(made)
+    }
+
+    /// The names a function made in place copies, `listed` in its `[ ]`,
+    /// are the ones of the code around it that its body uses, `taken`.
+    fn copies_fit(&self, taken: &[usize], listed: &[Named], pos: Pos) -> Result<(), Error> {
+        let used: Vec<&str> = taken.iter().map(|local| self.locals[*local].name).collect();
+        if let Some(extra) = listed
+            .iter()
+            .find(|named| !used.contains(&named.name.as_str()))
+        {
+            return Err(Error::at(
+                extra.pos,
+                format!(
+                    "the function does not use `{}` of the code around it, so `{}` does not stand in its `[ ]`",
+                    extra.name, extra.name
+                ),
+            ));
+        }
+        if let Some(missing) = used
+            .iter()
+            .find(|name| !listed.iter().any(|named| named.name == **name))
+        {
+            let pos = listed.first().map_or(pos, |named| named.pos);
+            return Err(Error::at(
+                pos,
+                format!(
+                    "the function uses `{missing}` of the code around it, so `{missing}` stands in its `[ ]`"
+                ),
+            ));
+        }
+        Ok(())
+    }
+
+    /// The function made in place at `pos`, which takes values named
+    /// `names` of the types `takes`, with its body. `gives` is what it has
+    /// to give, None where its body says that. The locals of the code
+    /// around it that the body uses come back too.
+    fn made(
+        &mut self,
+        pos: Pos,
+        names: &[&'a str],
+        takes: &[Type],
+        gives: Option<Type>,
+        source: Body<'a>,
+    ) -> Result<(Expr, Vec<usize>), Error> {
         // Each local from here on is one of the new function.
         let floor = self.locals.len();
         let outer = self.visible.clone();
-        // The `a` and the `b` of the code around it are not seen inside.
+        // The names of its values in the code around it are not seen
+        // inside.
         let locals = &self.locals;
         self.visible
-            .retain(|local| !VALUES.contains(&locals[*local].name));
+            .retain(|local| !names.contains(&locals[*local].name));
         // A function value takes the heap of a parameter of a heap type.
-        for (name, ty) in VALUES.into_iter().zip(takes) {
+        for (name, ty) in names.iter().zip(takes) {
             let kind = if matches!(ty, Type::Heap(_)) {
                 Kind::Taken
             } else {
@@ -376,7 +490,10 @@ impl<'a> Scope<'a> {
         let loops = replace(&mut self.loops, 0);
         let around = self.floor.replace(floor);
         let weakened = self.weaken_around(floor);
-        let read = self.body_value(source, gives);
+        let read = match source {
+            Body::Value(value) => self.body_value(value, gives),
+            Body::Block(block) => self.body_block(block, gives, pos),
+        };
         self.loops = loops;
         self.floor = around;
         self.visible = outer;
@@ -386,6 +503,11 @@ impl<'a> Scope<'a> {
             .partition(|local| *local >= floor);
         self.changed_params = around;
         let changed_params = inside.iter().map(|local| 1 + local - floor).collect();
+        let (inside, around): (Vec<usize>, Vec<usize>) = take(&mut self.dropped)
+            .into_iter()
+            .partition(|local| *local >= floor);
+        self.dropped = around;
+        let dropped = inside.iter().map(|local| 1 + local - floor).collect();
         let mut body = read?;
         // The new function has the value itself as its first local, then
         // its own locals, then a copy of each name of the code around it
@@ -413,22 +535,31 @@ impl<'a> Scope<'a> {
         self.unweaken(&weakened);
         let mut captures = Vec::with_capacity(taken.len());
         for local in &taken {
-            captures.push(self.captured(*local, source.pos)?);
+            captures.push(self.captured(*local, pos)?);
+        }
+        if let Body::Value(_) = source {
+            let copies = taken
+                .iter()
+                .map(|local| self.locals[*local].name.to_string())
+                .collect();
+            self.note_lambda(pos, takes.to_vec(), gives, copies);
         }
         let symbol = format!("{}.fn{}", self.symbol, self.numbered);
         self.numbered += 1;
         self.closures.push(Function {
             symbol: symbol.clone(),
-            pos: source.pos,
+            pos,
             locals,
             params: 1 + takes.len(),
             changed_params,
             taking: (1..1 + takes.len())
                 .filter(|at| matches!(takes[at - 1], Type::Heap(_)))
                 .collect(),
+            dropped,
             result: gives,
             changing: false,
             body: Some(Block {
+                drops: Vec::new(),
                 steps: Vec::new(),
                 tail: Some(Box::new(body)),
             }),
@@ -438,8 +569,41 @@ impl<'a> Scope<'a> {
             foreign: None,
             on_use: false,
         });
+        Ok((
+            Expr {
+                kind: ExprKind::Closure { symbol, captures },
+                ty,
+            },
+            taken,
+        ))
+    }
+
+    /// The block of a function made in place with its head written, as a
+    /// value of the type `gives` when that is known. A `return` in it
+    /// leaves that function.
+    fn body_block(
+        &mut self,
+        block: &'a ast::Block,
+        gives: Option<Type>,
+        pos: Pos,
+    ) -> Result<Expr, Error> {
+        let around = self.lambda.replace((gives, None));
+        let read = self.block(block, gives);
+        let head = replace(&mut self.lambda, around);
+        let mut read = read?;
+        let returned = head.and_then(|(_, returns)| returns);
+        let ty = match (gives, &read.tail, returned) {
+            (Some(gives), _, _) => gives,
+            (None, Some(tail), _) => self.pin(tail.ty),
+            (None, None, Some(returned)) => returned,
+            (None, None, None) => Type::Unit,
+        };
+        if let (Some(gives), Some(tail)) = (gives, read.tail.take()) {
+            let at = block.tail.as_ref().map_or(pos, |tail| tail.pos);
+            read.tail = Some(Box::new(self.fitted(*tail, gives, at)?));
+        }
         Ok(Expr {
-            kind: ExprKind::Closure { symbol, captures },
+            kind: ExprKind::Block(read),
             ty,
         })
     }

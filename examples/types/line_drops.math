@@ -1,0 +1,37 @@
+File {
+    name: Text
+}
+
+File {
+    drop {
+        print("close {name}")
+    }
+}
+
+Folder {
+    file: File
+}
+
+make Text -> File = File { name: a }
+
+open Bool {
+    f = File { name: "kept" }
+    if a {
+        taken = f
+        print("taken {taken.name}")
+    }
+    print("end of open")
+}
+
+main {
+    open(false)
+    print(make("no name").name)
+    make("not used")
+    folder = Folder { file: File { name: "in folder" } }
+    kept: File? = File { name: "in option" }
+    kept {
+        Some(held) print("held {held.name}")
+        None print("none")
+    }
+    print("end of main")
+}

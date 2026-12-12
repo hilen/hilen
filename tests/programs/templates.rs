@@ -295,11 +295,11 @@ fn a_wrong_type_in_angle_brackets_is_refused() {
     // A block of methods takes the type names of its struct.
     assert_eq!(
         pair_error("Pair<R> {\n    sum = first + second\n}\n"),
-        "main.math:2:5: a block of methods has no `< >`, its methods take the type names of `Pair` from where `Pair` is defined"
+        "main.math:2:6: a block of methods writes the type names of `Pair` as `Pair` defines them, `<T>`"
     );
     assert_eq!(
-        pair_error("main {\n    p = Pair<R> { first: 1 second: 2 }\n}\n"),
-        "main.math:3:13: a struct value has no `< >`, its values say its types, like `Pair { .. }`"
+        pair_error("main {\n    p = Pair<R> { first: true second: 2 }\n}\n"),
+        "main.math:3:26: `T` is an `R` in this `Pair`, but this is a `Bool`"
     );
 }
 

@@ -15,12 +15,12 @@ use super::{
     expr::unknown,
     known::{constant, known},
     names::Seen,
-    random::{RANDOM, SEED},
+    random::{RANDOM, SEED, random},
     template::{Callee, Pattern},
     texts::file_op,
 };
 use crate::{
-    ast::{self, BOOL, BinaryOp, EXPECT, TypeName},
+    ast::{self, BOOL, BinaryOp, EXPECT, GET, TypeName},
     builtins::{SystemOp, TimeOp},
     error::{Error, Pos, Unit},
     meta::Known,
@@ -61,7 +61,10 @@ impl<'a> Scope<'a> {
                 _ => None,
             };
             let (found, receiver) = match own {
-                Some(method @ Callee::Template(_)) => (Seen::One(method), Some(self.local(0))),
+                Some(method @ Callee::Template(_)) => {
+                    self.note_self(pos);
+                    (Seen::One(method), Some(self.local(0)))
+                }
                 _ => (self.tables.function(self.unit, name), None),
             };
             return match found {
@@ -126,6 +129,7 @@ impl<'a> Scope<'a> {
         {
             let fits = self.tables.takes(method) == args.len();
             if fits || matches!(self.tables.function(self.unit, name), Seen::None) {
+                self.note_self(pos);
                 let receiver = self.local(0);
                 return self.invoke(method, Some(receiver), args, pos);
             }
@@ -140,10 +144,10 @@ impl<'a> Scope<'a> {
             return self.seed(args, pos);
         }
         if name == RANDOM {
-            return Err(Error::at(
-                pos,
-                format!("`{RANDOM}` gives a value, so it is called with no `()`"),
-            ));
+            if !args.is_empty() {
+                return Err(wrong_count(RANDOM, 0, args.len(), pos));
+            }
+            return Ok(random());
         }
         if let Some(op) = TimeOp::named(name) {
             return self.time_call(op, args, pos);
@@ -195,7 +199,7 @@ impl<'a> Scope<'a> {
         let wanted = (self.expected.take(), self.explicit.take());
         let function = match callee {
             Callee::Function(function) if self.tables.foreign(function) => {
-                return self.foreign_call(function, &[], true, pos);
+                return self.foreign_call(function, &[], pos);
             }
             Callee::Function(function) => function,
             Callee::Template(template) => {
@@ -224,6 +228,12 @@ impl<'a> Scope<'a> {
         types: &'a [Option<TypeName>],
         pos: Pos,
     ) -> Result<Expr, Error> {
+        if args.is_empty()
+            && types.is_empty()
+            && let Some(found) = self.copy_or_drop(base, name, pos)?
+        {
+            return Ok(found);
+        }
         if !types.is_empty() {
             return self.typed_method_call(base, name, args, types, pos);
         }
@@ -247,6 +257,7 @@ impl<'a> Scope<'a> {
         let expected = self.expected.take();
         let value = self.expr(base)?;
         self.expected = expected;
+        let value = self.kept(value, base.pos);
         self.method_of(value, name, args, pos)
     }
 
@@ -260,6 +271,10 @@ impl<'a> Scope<'a> {
     ) -> Result<Expr, Error> {
         let owner = match value.ty {
             Type::Struct(owner) => owner,
+            // `w.get()` is `w.get`, which the compiler makes.
+            Type::Weak(at) if name == GET && args.is_empty() => {
+                return self.weak_get(value, at, pos);
+            }
             Type::Heap(_) | Type::Weak(_) => {
                 if let Some(method) = self.heap_method(value.ty, name) {
                     return self.invoke(Callee::Template(method), Some(value), args, pos);
@@ -502,7 +517,7 @@ impl<'a> Scope<'a> {
         if let Callee::Function(function) = callee
             && tables.foreign(function)
         {
-            return self.foreign_call(function, args, false, pos);
+            return self.foreign_call(function, args, pos);
         }
         let name = tables.name_of(callee);
         let needed = tables.takes(callee);
@@ -550,6 +565,7 @@ impl<'a> Scope<'a> {
                     if let Some(wanted) = filled
                         && let Some(fitting) = self.heap_fit(&value, wanted)
                     {
+                        self.note_wrap(arg.pos, self.now(value.ty), &fitting);
                         value = fitting;
                     }
                     // A parameter written as a heap takes it, and one written
@@ -577,13 +593,6 @@ impl<'a> Scope<'a> {
                 }
             }
         };
-        let gives = tables.signatures[function].result;
-        if args.is_empty() && !matches!(gives, Type::Unit | Type::Unknown) {
-            return Err(Error::at(
-                pos,
-                format!("`{name}` gives a value, so it is called with no `()`"),
-            ));
-        }
         self.invoke_values(function, receiver, values, pos)
     }
 

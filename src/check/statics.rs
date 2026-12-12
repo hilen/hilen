@@ -3,7 +3,8 @@
 //! `Heap.new(Point { x: 3 y: 4 })`. They see no `self`. A template struct
 //! gives them its type names, like the `T` of `Heap`.
 
-/// The `static` function of `Heap` that makes a heap.
+/// The `static` function of `Heap` that makes a heap, and the one of `Weak`
+/// that makes a `Weak` to a heap.
 const NEW: &str = "new";
 /// The `static` function of `Weak` that makes an empty `Weak`.
 const EMPTY: &str = "empty";
@@ -108,26 +109,51 @@ impl<'a> Tables<'a> {
 }
 
 impl<'a> Scope<'a> {
-    /// `Heap.new(x)` and `Weak.empty`, the `static` functions of
-    /// `std/heap.math` that the compiler makes. `args` are the values in
-    /// `()`, None with no `()`. None for any other call.
+    /// `Heap.new(x)`, `Weak.new(h)` and `Weak.empty`, the `static`
+    /// functions of `std/heap.math` that the compiler makes. `args` are the
+    /// values in `()`, None with no `()`. `types` are the types written in
+    /// `< >`, like the `Point` of `Heap.new<Point>(p)`. None for any other
+    /// call.
     pub(super) fn heap_static(
         &mut self,
         base: &'a ast::Expr,
         name: &str,
         args: Option<&'a [ast::Expr]>,
+        types: &'a [Option<TypeName>],
         hint: Option<Type>,
         pos: Pos,
     ) -> Result<Option<Expr>, Error> {
         let Source::Variable(type_name) = &base.kind else {
             return Ok(None);
         };
-        if self.find(type_name).is_some() {
+        if self.find(type_name).is_some() || !matches!(type_name.as_str(), HEAP | WEAK) {
             return Ok(None);
         }
+        // A type in `< >` says the type the value is a heap of.
+        let told = match types {
+            [] => None,
+            [Some(held)] => {
+                let ty = TypeName {
+                    library: None,
+                    name: type_name.clone(),
+                    pos,
+                    args: vec![held.clone()],
+                    list: None,
+                };
+                Some(self.written(&ty)?)
+            }
+            _ => {
+                return Err(Error::at(
+                    pos,
+                    format!("`{type_name}.{name}` takes 1 type in `< >`, like `<Node>`"),
+                ));
+            }
+        };
+        let hint = told.or(hint);
         Ok(Some(match (type_name.as_str(), name, args) {
             (HEAP, NEW, Some(args)) => self.heap_new(args, hint, pos)?,
-            (WEAK, EMPTY, None) => self.empty_weak(hint, pos)?,
+            (WEAK, NEW, Some(args)) => self.weak_new(args, told, pos)?,
+            (WEAK, EMPTY, None | Some([])) => self.empty_weak(hint, pos)?,
             _ => return Ok(None),
         }))
     }

@@ -124,10 +124,10 @@ fn block_calls(block: &Block, called: &mut Vec<usize>) {
                     block_calls(body, called);
                 }
             }
-            Statement::Return(Some(value)) => calls(value, called),
-            Statement::Break
-            | Statement::Continue
-            | Statement::Return(None)
+            Statement::Return(Some(value), _) => calls(value, called),
+            Statement::Break(_)
+            | Statement::Continue(_)
+            | Statement::Return(None, _)
             | Statement::Bail { .. } => {}
         }
     }

@@ -48,9 +48,9 @@ const OPTION_CASES: [(&str, usize); 2] = [("Some", 1), ("None", 0)];
 fn fields_of(meta: Meta) -> &'static str {
     match meta {
         Meta::Type => "no fields, a match on it gives its parts, like `T { Struct(info) .. }`",
-        Meta::StructType => "the fields `name`, `fields`, `methods` and `builder`",
+        Meta::StructType => "the fields `name`, `fields` and `methods`",
         Meta::EnumType => "the fields `name` and `cases`",
-        Meta::Case => "the fields `name`, `index`, `fields` and `builder`",
+        Meta::Case => "the fields `name`, `index` and `fields`",
         Meta::NumberType => "the fields `bits`, `signed` and `real`",
         Meta::FunctionType => "the fields `takes` and `gives`",
         Meta::Field => "the fields `name`, `type` and `index`",
@@ -62,9 +62,9 @@ fn fields_of(meta: Meta) -> &'static str {
 /// The methods of each type of reflection, as a message lists them.
 fn methods_of(meta: Meta) -> &'static str {
     match meta {
-        Meta::StructType => "the methods `field` and `method`",
+        Meta::StructType => "the methods `field`, `method` and `builder`",
         Meta::EnumType => "the method `case`",
-        Meta::Case => "the method `is`",
+        Meta::Case => "the methods `is` and `builder`",
         Meta::Field => "the method `get`",
         Meta::Method => "the method `call`",
         Meta::Type | Meta::NumberType | Meta::FunctionType | Meta::Param => "no methods",
@@ -246,6 +246,7 @@ impl<'a> Scope<'a> {
                 None => unknown(),
             },
             (Known::StructType(owner), "builder") => {
+                self.note_bare_call(pos);
                 return self.builder_value(Made { owner, case: None }, pos);
             }
             (Known::Field { owner, case, index }, "name") => {
@@ -407,6 +408,9 @@ impl<'a> Scope<'a> {
         };
         let tables = self.tables;
         match (value, name, args) {
+            (Known::StructType(owner), "builder", []) => {
+                self.builder_value(Made { owner, case: None }, pos)
+            }
             (Known::StructType(owner), "field", [arg]) => {
                 let wanted = self.known_text(arg, name)?;
                 let index = tables.structs[owner]
@@ -622,7 +626,25 @@ impl<'a> Scope<'a> {
                         format!("`{name}` is already defined in this function"),
                     ));
                 }
-                match held(&value) {
+                let found = held(&value);
+                if bind.ty.is_none() {
+                    self.note_name(bind.pos, found.as_ref().map_or(value.ty, |(_, ty)| *ty));
+                }
+                if let Some(written) = &bind.ty {
+                    let ty = found.as_ref().map_or(value.ty, |(_, ty)| *ty);
+                    let wanted = self.written(written)?;
+                    if !self.meet(ty, wanted) {
+                        return Err(Error::at(
+                            written.pos,
+                            format!(
+                                "`{name}` is {}, but it is written as {}",
+                                self.a(ty),
+                                self.a(wanted)
+                            ),
+                        ));
+                    }
+                }
+                match found {
                     Some((value, ty)) => {
                         self.declare_known(name, value, ty);
                     }

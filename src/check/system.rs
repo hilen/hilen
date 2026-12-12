@@ -28,14 +28,8 @@ impl<'a> Scope<'a> {
         pos: Pos,
     ) -> Result<Expr, Error> {
         let needed = op.params().len();
-        if needed == 0 {
-            return Err(Error::at(
-                pos,
-                format!(
-                    "`{}` gives a value, so it is called with no `()`",
-                    op.name()
-                ),
-            ));
+        if needed == 0 && args.is_empty() {
+            return self.system_value(op, pos);
         }
         if args.len() != needed {
             return Err(wrong_count(op.name(), needed, args.len(), pos));

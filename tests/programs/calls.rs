@@ -1,5 +1,6 @@
 //! A call that takes no value is written by what it gives: with no `()` for
-//! a value, like a field is read, and with `()` for nothing.
+//! a value, like a field is read, and with `()` for nothing. Explicit code
+//! writes `()` on every call, which works the same.
 
 use super::{error, freed, run};
 
@@ -88,16 +89,16 @@ fn refused(line: &str) -> String {
 #[test]
 fn a_call_in_the_wrong_form_is_refused() {
     assert_eq!(
-        refused("print(c.peek())"),
-        "main.math:10:13: `peek` gives a value, so it is called with no `()`"
+        refused("print(c.peek(1))"),
+        "main.math:10:13: wrong number of arguments for `peek`: 0 needed, 1 given"
     );
     assert_eq!(
         refused("c.bump"),
         "main.math:10:7: `bump` gives no value, so it is called with `()`"
     );
     assert_eq!(
-        refused("print(zero())"),
-        "main.math:10:11: `zero` gives a value, so it is called with no `()`"
+        refused("print(zero(1))"),
+        "main.math:10:11: wrong number of arguments for `zero`: 0 needed, 1 given"
     );
     assert_eq!(
         refused("hello"),

@@ -10,11 +10,19 @@ use std::{
 
 use lsp_types::{Diagnostic, DiagnosticSeverity, PublishDiagnosticsParams, Uri};
 
-use super::{NAME, Server, content::is_content, file_of, shelf::file_uri, text::Lines};
+use super::{
+    NAME, Server,
+    content::{header_uri, is_content},
+    explicit::Problem,
+    file_of,
+    shelf::file_uri,
+    text::Lines,
+};
 use crate::{
     build::{Failed, look},
     check::{World, check},
     error::{Origin, Pos},
+    explicit,
     lexer::scan,
     library,
     project::{MANIFEST, Project},
@@ -163,23 +171,90 @@ impl Server {
         let stale = self.stale_headers(&project.folder, &looked.headers);
         self.stale.extend(stale);
         self.headers.insert(project.folder.clone(), looked.headers);
+        if let Some(made) = &looked.explicit {
+            for (file, made) in project.files.iter().zip(&made.files) {
+                if let Some(file) = file_uri(&project.folder.join(&file.name)) {
+                    self.built(&file, made);
+                }
+            }
+            for (name, made) in &made.headers {
+                if let Some(header) = header_uri(&project.folder, name) {
+                    self.built(&header, made);
+                }
+            }
+        }
         let mistake = looked.failed.map(|failed| mistake_of(&project, &failed));
+        if let Some(mistake) = &mistake {
+            self.broke_in(&project.folder, mistake);
+        }
         self.shown(&project.folder, mistake.as_ref(), uri, version)
     }
 
     /// The first mistake the compiler finds in a file that stands alone.
-    fn alone(&self, uri: &Uri) -> Option<Diagnostic> {
-        let text = self.docs.get(uri)?;
-        let scan = scan(text, Origin::Program);
-        let error = match scan.error {
-            Some(error) => error,
-            None => library::with(text, scan.tokens.clone())
-                .and_then(|program| check(&program, &World::EDITOR))
-                .err()?,
+    /// A file with none gets its explicit code.
+    fn alone(&mut self, uri: &Uri) -> Option<Diagnostic> {
+        let text = self.docs.get(uri)?.clone();
+        let scan = scan(&text, Origin::Program);
+        let checked = match scan.error {
+            Some(error) => Err(error),
+            None => library::with(&text, scan.tokens.clone()).and_then(|program| {
+                let checked = check(&program, &World::EDITOR)?;
+                Ok((program, checked))
+            }),
+        };
+        let error = match checked {
+            Ok((program, checked)) => {
+                let made = explicit::write(&text, Origin::Program, &program, &checked.facts);
+                self.built(uri, &made);
+                return None;
+            }
+            Err(error) => error,
         };
         let own = error.pos().filter(|pos| pos.origin == Origin::Program);
         let spot = own.map_or(Spot::Top, Spot::At);
-        Some(self.diagnostic(text, &spot, error.message().to_string()))
+        let found = self.diagnostic(&text, &spot, error.message().to_string());
+        let problem = Problem {
+            file: None,
+            line: found.range.start.line,
+        };
+        self.broke(uri, problem);
+        Some(found)
+    }
+
+    /// Each open file of the project in `folder` has the problem
+    /// `mistake`: a file that has it on a line of its own, any other one in
+    /// the file that has it.
+    fn broke_in(&mut self, folder: &Path, mistake: &Mistake) {
+        let text = match self
+            .docs
+            .iter()
+            .find(|(uri, _)| file_of(uri).as_ref() == Some(&mistake.file))
+        {
+            Some((_, text)) => text.clone(),
+            None => read_to_string(&mistake.file).unwrap_or_default(),
+        };
+        let line = self
+            .diagnostic(&text, &mistake.spot, String::new())
+            .range
+            .start
+            .line;
+        let open: Vec<(Uri, PathBuf)> = self
+            .docs
+            .keys()
+            .filter_map(|uri| Some((uri.clone(), file_of(uri)?)))
+            .filter(|(_, path)| path.parent() == Some(folder))
+            .collect();
+        for (uri, path) in open {
+            let file = (path != mistake.file)
+                .then(|| {
+                    mistake
+                        .file
+                        .file_name()
+                        .map(|name| name.to_string_lossy().to_string())
+                })
+                .flatten();
+            self.broke(&uri, Problem { file, line });
+        }
     }
 
     /// The problems of a project in the folder `folder` after a check:

@@ -407,8 +407,8 @@ fn a_text_refuses_what_it_does_not_have() {
         "main.math:2:13: `split` takes a value, so it is called with `()`"
     );
     assert_eq!(
-        error("main {\n    x = \"a\".trim()\n}\n"),
-        "main.math:2:13: `trim` takes no value, so it is called with no `()`"
+        error("main {\n    x = \"a\".trim(1)\n}\n"),
+        "main.math:2:13: `trim` takes no value"
     );
     assert_eq!(
         error("main {\n    x = \"a\" + 1\n}\n"),

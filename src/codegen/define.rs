@@ -45,7 +45,7 @@ impl Generator<'_> {
             exit: Some(Exit {
                 locals: function.locals.clone(),
                 owned: (0..function.locals.len())
-                    .map(|at| function.owns(at))
+                    .map(|at| function.drops_last(at))
                     .collect(),
                 changing: function.changing,
                 result: function.result,
@@ -90,9 +90,9 @@ impl Generator<'_> {
             results.push(frame.builder.ins().f64const(0.0));
         }
         // A parameter the body never changes belongs to the caller. Every
-        // other local is dropped.
+        // other local is dropped, the ones of the blocks at their ends.
         for (at, ty) in function.locals.iter().enumerate() {
-            if function.owns(at) && self.counted(*ty) {
+            if function.drops_last(at) && self.counted(*ty) {
                 let variables = frame.locals[at].clone();
                 let values = frame.read(&variables);
                 self.release(*ty, &values, &mut frame);

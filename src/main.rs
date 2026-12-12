@@ -5,6 +5,7 @@ mod cache;
 mod check;
 mod codegen;
 mod error;
+mod explicit;
 mod format;
 mod header;
 mod lexer;
@@ -32,7 +33,7 @@ use std::{
 };
 
 use crate::{
-    build::{Failed, Made, Place, Start, build, header_of},
+    build::{Failed, Made, Place, Start, build, explicit_of, header_of},
     error::Error,
     format::{Refused, format},
     lsp::serve,
@@ -57,6 +58,8 @@ const ARGUMENTS: &str = "--";
 const FORMAT: &str = "fmt";
 /// The word after `math` that prints the header of a library.
 const HEADER: &str = "header";
+/// The word after `math` that prints the explicit code of a file.
+const EXPLICIT: &str = "explicit";
 /// The name of the text on stdin in the place of a mistake, like
 /// `<stdin>:2:5`. An editor knows by it that the code only does not parse
 /// yet.
@@ -77,6 +80,9 @@ fn main() -> ExitCode {
         [word, file] if word == HEADER => header_of(Path::new(file))
             .map_err(told(file))
             .and_then(|text| print(&text, "math header")),
+        [word, file] if word == EXPLICIT => explicit_of(Path::new(file))
+            .map_err(told(file))
+            .and_then(|text| print(&text, "math explicit")),
         [file] => build(Path::new(file), Start::Main)
             .map(|_| ExitCode::SUCCESS)
             .map_err(told(file)),
@@ -91,7 +97,7 @@ fn main() -> ExitCode {
 /// Tells how to call `math`.
 fn usage() -> ExitCode {
     eprintln!(
-        "usage: math <file.math or project folder>\n       math run <file.math or project folder> [function that takes no value] [-- arguments]\n       math test <file.math or project folder>\n       math header <library file or project folder>\n       math fmt < file.math\n       math lsp"
+        "usage: math <file.math or project folder>\n       math run <file.math or project folder> [function that takes no value] [-- arguments]\n       math test <file.math or project folder>\n       math header <library file or project folder>\n       math explicit <file.math>\n       math fmt < file.math\n       math lsp"
     );
     ExitCode::from(2)
 }

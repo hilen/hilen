@@ -1,0 +1,27 @@
+File {
+    name: Text
+}
+
+File {
+    drop {
+        print("close {name}")
+    }
+}
+
+label Z -> Text {
+    f = File { name: "notes {a}" }
+    f.name
+}
+
+main {
+    if true {
+        inner = File { name: "inner" }
+        print("open {inner.name}")
+    }
+    print("after the block")
+    for i = 1..2 {
+        round = File { name: "round {i}" }
+        print("open {round.name}")
+    }
+    print(label(7))
+}

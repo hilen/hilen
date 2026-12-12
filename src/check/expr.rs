@@ -12,7 +12,7 @@ use super::{
     texts::BYTE,
 };
 use crate::{
-    ast::{self, BOOL, COMPLEX, ExprKind as Source, FieldInit, GET, PARAM, SECOND},
+    ast::{self, BOOL, COMPLEX, ExprKind as Source, FieldInit, GET, PARAM, SECOND, TypeName},
     builtins::{SystemOp, TimeOp},
     error::{Error, Pos, Unit},
     meta::Known,
@@ -81,7 +81,11 @@ impl<'a> Scope<'a> {
             }),
             Source::Format(pieces) => self.format(pieces),
             Source::Variable(name) => match self.bare_case(name, hint) {
-                Some(found) => self.case_value(found, name, None, pos),
+                Some(found) => {
+                    let value = self.case_value(found, name, None, pos)?;
+                    self.note_prefix(pos, value.ty);
+                    Ok(value)
+                }
                 None if self.later_case(name, hint) => Ok(unknown()),
                 None => self.variable(name, pos),
             },
@@ -106,43 +110,95 @@ impl<'a> Scope<'a> {
                 if let Some(library) = self.library_of(base) {
                     return self.library_value(library, name, pos);
                 }
-                if let Some(found) = self.heap_static(base, name, None, hint, pos)? {
+                if let Some(found) = self.heap_static(base, name, None, &[], hint, pos)? {
+                    self.note_bare_call(pos);
                     return Ok(found);
                 }
                 if let Some(function) = self.static_of(base, name, pos)? {
+                    self.note_bare_call(pos);
                     return self.read(function, None, pos);
                 }
                 // The place of the whole is for the member, which can be a
                 // template method that takes its `T` from it.
                 let expected = self.expected.take();
-                let base = self.expr(base)?;
+                let whole = self.expr(base)?;
                 self.expected = expected;
-                self.member(base, name, pos)
+                let whole = self.kept(whole, base.pos);
+                self.member(whole, name, pos)
             }
             Source::MethodCall {
                 base,
                 name,
                 args,
                 types,
-            } => match self.heap_static(base, name, Some(args), hint, pos)? {
+            } => match self.heap_static(base, name, Some(args), types, hint, pos)? {
                 Some(found) => Ok(found),
                 None => self.method_call(base, name, args, types, pos),
             },
             Source::Literal {
                 library,
                 name,
+                types,
                 fields,
-            } => self.literal(library.as_deref(), name, fields, pos, hint),
+            } => {
+                // The types written behind the name of a template struct
+                // tell its types before its values do.
+                let hint = if types.is_empty() {
+                    hint
+                } else {
+                    let ty = TypeName {
+                        library: library.clone(),
+                        name: name.clone(),
+                        pos,
+                        args: types.clone(),
+                        list: None,
+                    };
+                    Some(self.written(&ty)?)
+                };
+                let value = self.literal(library.as_deref(), name, fields, pos, hint)?;
+                // Explicit code writes the types of a template struct
+                // behind its name.
+                if types.is_empty()
+                    && let Type::Struct(owner) = value.ty
+                    && !self.tables.structs[owner].of.is_empty()
+                {
+                    self.note_prefix(pos, value.ty);
+                }
+                Ok(value)
+            }
             Source::If {
                 condition,
                 then,
                 otherwise,
-            } => self.branch(condition, then, otherwise.as_ref(), hint),
+            } => self.branch(condition, then, otherwise.as_ref(), hint, pos),
             Source::Case { ty, name, args } => {
                 // A number type with a value in `()` gives the value as a
                 // number of that type, like `Z(x)`.
                 if let (None, Some(args), Some(target)) = (ty, args, number::named(name)) {
                     return self.conversion(target, name, args, pos);
+                }
+                // A type name of a template does the same with the number
+                // type it stands for in this copy, like `T(2)`.
+                if let (None, Some(args), Some(at)) = (ty, args, self.generics().find(name)) {
+                    return match self.tables.told_of(self.signature.copy).get(at) {
+                        Some(Type::Unknown) => Ok(unknown()),
+                        Some(target) if target.is_number() => {
+                            self.conversion(target, name, args, pos)
+                        }
+                        Some(other) => Err(Error::at(
+                            pos,
+                            format!(
+                                "`{name}(..)` gives a number, but `{name}` is {} here",
+                                self.a(other)
+                            ),
+                        )),
+                        None => Err(Error::at(
+                            pos,
+                            format!(
+                                "`{name}` stands for no type here, so `{name}(..)` gives no number"
+                            ),
+                        )),
+                    };
                 }
                 // A constant that holds a function is called by its name.
                 if let (None, Some(args)) = (ty, args)
@@ -151,11 +207,35 @@ impl<'a> Scope<'a> {
                 {
                     return self.call_value(held, name, args, pos);
                 }
+                // The types written behind a template enum tell its types,
+                // like the `<R>` of `Option<R>.Some(5)`.
+                let hint = match ty {
+                    Some(ty) if !ty.args.is_empty() => Some(self.written(ty)?),
+                    _ => hint,
+                };
                 match self.find_case(ty.as_ref(), name, pos, hint)? {
-                    Some(found) => self.case_value(found, name, args.as_deref(), pos),
+                    Some(found) => {
+                        let value = self.case_value(found, name, args.as_deref(), pos)?;
+                        // A template enum written with no types, like the
+                        // `Option` of `Option.Some(5)`, needs its types too.
+                        let template = matches!(value.ty, Type::Struct(owner)
+                            if !matches!(self.tables.structs[owner].of.as_slice(), [] | [Type::Unit]));
+                        let untyped = ty.as_ref().is_some_and(|ty| ty.args.is_empty());
+                        if ty.is_none() || (untyped && template) {
+                            self.note_prefix(pos, value.ty);
+                        }
+                        Ok(value)
+                    }
                     None => Ok(unknown()),
                 }
             }
+            Source::Lambda(_) => self.lambda(source, None),
+            Source::Fresh { name, .. } => Err(Error::at(
+                pos,
+                format!(
+                    "`let {name}` stands only in a call of a C function that gives a value back through it"
+                ),
+            )),
             Source::Try(inner) => self.try_value(inner, hint, pos),
             Source::Unwrap(inner) => self.unwrapped(inner, hint, pos),
             Source::Expect { condition, code } => self.expect(condition, code, pos),
@@ -174,7 +254,7 @@ impl<'a> Scope<'a> {
     /// A value that is read already as one of the type `wanted`. `pos`
     /// is where it stands.
     pub(super) fn fitted(&mut self, found: Expr, wanted: Type, pos: Pos) -> Result<Expr, Error> {
-        let (found, fits) = self.coerce(found, wanted);
+        let (found, fits) = self.coerce_at(found, wanted, pos);
         if fits {
             // A value lent to a parameter stays where it is, but a value
             // wrapped for it is new and takes what it holds.
@@ -232,6 +312,7 @@ impl<'a> Scope<'a> {
         if let Some(Type::Struct(owner)) = self.signature.owner {
             let fields = &tables.structs[owner].fields;
             if let Some(index) = fields.iter().position(|field| field.name == name) {
+                self.note_self(pos);
                 return Ok(self.field_of(self.local(0), owner, index));
             }
             // A function of the same name takes the name when only the
@@ -239,6 +320,8 @@ impl<'a> Scope<'a> {
             if let Some(method) = tables.method(owner, name) {
                 let fits = tables.takes(method) == 0;
                 if fits || matches!(tables.function(self.unit, name), Seen::None) {
+                    self.note_self(pos);
+                    self.note_bare_call(pos);
                     let receiver = self.local(0);
                     return self.read(method, Some(receiver), pos);
                 }
@@ -250,19 +333,25 @@ impl<'a> Scope<'a> {
             Seen::One(_) | Seen::None => {}
         }
         if name == RANDOM {
+            self.note_bare_call(pos);
             return Ok(random());
         }
         if name == SEED {
             return Err(wrong_count(SEED, 1, 0, pos));
         }
         if let Some(op) = TimeOp::named(name) {
+            self.note_bare_call(pos);
             return self.time_value(op, pos);
         }
         if let Some(op) = SystemOp::named(name) {
+            self.note_bare_call(pos);
             return self.system_value(op, pos);
         }
         match tables.function(self.unit, name) {
-            Seen::One(function) => self.read(function, None, pos),
+            Seen::One(function) => {
+                self.note_bare_call(pos);
+                self.read(function, None, pos)
+            }
             Seen::Many(libraries) => Err(tables.in_many(name, &libraries, pos)),
             Seen::None if name == PARAM || name == SECOND => Err(Error::at(
                 pos,
@@ -446,12 +535,19 @@ impl<'a> Scope<'a> {
                 return Err(Error::at(pos, "a number has no fields"));
             }
             Type::Bool => return Err(Error::at(pos, format!("a `{BOOL}` has no fields"))),
-            Type::Text => return self.text_member(base, name, pos),
+            Type::Text => {
+                self.note_bare_call(pos);
+                return self.text_member(base, name, pos);
+            }
             Type::Function(_) => return Err(Error::at(pos, "a function has no fields")),
             Type::Handle(_) => return Err(Error::at(pos, "a handle of C has no fields")),
-            Type::Weak(at) if name == GET => return self.weak_get(base, at, pos),
+            Type::Weak(at) if name == GET => {
+                self.note_bare_call(pos);
+                return self.weak_get(base, at, pos);
+            }
             Type::Heap(_) | Type::Weak(_) => {
                 if let Some(method) = self.heap_method(base.ty, name) {
+                    self.note_bare_call(pos);
                     return self.read(Callee::Template(method), Some(base), pos);
                 }
                 return self.member(self.through(base), name, pos);
@@ -461,9 +557,11 @@ impl<'a> Scope<'a> {
                 if let ExprKind::Known(Known::List(items)) = &base.kind
                     && let Some(found) = self.known_list_member(&base, items.clone(), name, pos)?
                 {
+                    self.note_bare_call(pos);
                     return Ok(found);
                 }
                 let array = matches!(base.ty, Type::Array(_));
+                self.note_bare_call(pos);
                 if array && let Some(op) = ArrayOp::named(&ArrayOp::MEMBERS, name) {
                     return self.array_member(base, op, pos);
                 }
@@ -497,6 +595,7 @@ impl<'a> Scope<'a> {
             }
         };
         if tables.built.contains_key(&owner) && name == "build" {
+            self.note_bare_call(pos);
             return self.build(base, owner, pos);
         }
         let fields = &tables.structs[owner].fields;
@@ -504,7 +603,10 @@ impl<'a> Scope<'a> {
             return Ok(self.field_of(base, owner, index));
         }
         match tables.method(owner, name) {
-            Some(method) => self.read(method, Some(base), pos),
+            Some(method) => {
+                self.note_bare_call(pos);
+                self.read(method, Some(base), pos)
+            }
             None => Err(Error::at(
                 pos,
                 format!(

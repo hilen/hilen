@@ -4,6 +4,7 @@
 mod calls;
 mod cases;
 mod flow;
+mod lambdas;
 mod lists;
 mod names;
 mod statics;
@@ -143,6 +144,8 @@ impl<'a> Body<'a> {
                 self.condition = true;
             }
             Some(TokenKind::Else) => self.mark(Role::Control),
+            // The words of explicit code in front of a new name.
+            Some(TokenKind::Let | TokenKind::Mut) => self.mark(Role::Keyword),
             Some(
                 TokenKind::While
                 | TokenKind::For
@@ -468,6 +471,10 @@ impl<'a> Body<'a> {
             TokenKind::SelfValue => {
                 self.mark(Role::Keyword);
                 self.owner()
+            }
+            TokenKind::Fn => {
+                self.lambda();
+                None
             }
             TokenKind::LeftParen => {
                 self.at += 1;

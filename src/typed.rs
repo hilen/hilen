@@ -29,6 +29,7 @@ use self::heap::HeapOp;
 use crate::{
     ast::{BOOL, BinaryOp, Comparison, HEAP, Logic, OPTION, TEXT, WEAK, function_type},
     builtins::{FileOp, SystemOp, TimeOp},
+    check::Facts,
     error::{Pos, Unit},
     meta::{Known, Meta},
     number::{Whole, name_of},
@@ -115,6 +116,8 @@ pub struct Program {
     /// The type of the value of each heap type, which `Type::Heap` and
     /// `Type::Weak` name.
     pub heaps: Vec<Type>,
+    /// What the checker found on its own, which explicit code writes out.
+    pub facts: Facts,
 }
 
 /// A test of a build of the tests.
@@ -268,6 +271,10 @@ pub struct Function {
     /// The parameters written as a heap. The function takes the heap of
     /// each and owns it, the caller gives it up.
     pub taking: Vec<usize>,
+    /// The locals a block of the body declares. They drop where the code
+    /// leaves their block, so the end of the function has none of them
+    /// left to drop.
+    pub dropped: Vec<usize>,
     pub result: Type,
     /// A method that changes its struct. It gives the changed `self` back
     /// in front of its result.
@@ -298,6 +305,12 @@ impl Function {
     pub fn owns(&self, at: usize) -> bool {
         at >= self.params || self.changed_params.contains(&at) || self.taking.contains(&at)
     }
+
+    /// The function drops the local at `at` when it leaves, and no block
+    /// dropped it before.
+    pub fn drops_last(&self, at: usize) -> bool {
+        self.owns(at) && !self.dropped.contains(&at)
+    }
 }
 
 #[derive(Clone)]
@@ -318,6 +331,9 @@ pub struct Foreign {
 pub struct Block {
     pub steps: Vec<Statement>,
     pub tail: Option<Box<Expr>>,
+    /// The locals the block declares, in their order. Each one drops at
+    /// the end of the block, after its value.
+    pub drops: Vec<usize>,
 }
 
 impl Block {
@@ -359,22 +375,28 @@ pub enum Statement {
     /// A loop over an array the checker knows: 1 body for each element,
     /// one after another. `break` and `continue` work as in any loop.
     Unrolled(Vec<Block>),
-    /// Leaves the innermost loop.
-    Break,
-    /// Goes on with the next step of the innermost loop.
-    Continue,
-    /// Leaves the function at once, with this value when it gives one.
-    Return(Option<Expr>),
+    /// Leaves the innermost loop. The locals of the blocks it leaves drop
+    /// first, in the order of their blocks from the inside out.
+    Break(Vec<usize>),
+    /// Goes on with the next step of the innermost loop, with the drops of
+    /// a `break`.
+    Continue(Vec<usize>),
+    /// Leaves the function at once, with this value when it gives one. The
+    /// locals of the blocks around drop after the value, from the inside
+    /// out.
+    Return(Option<Expr>, Vec<usize>),
     /// The `?` behind a value, which the local `held` keeps: a value that
     /// is not the first case of its enum, an `Err` or a `None`, leaves
     /// the function. The function gives that `Err` or a `None` then.
     /// `option` says the value is an `Option`. With `stops` the function
     /// is `main`, which has no caller: the program tells the reason of
-    /// the `Err` and ends.
+    /// the `Err` and ends. A way out drops the locals of the blocks around
+    /// first, like a `return`.
     Bail {
         held: usize,
         option: bool,
         stops: bool,
+        drops: Vec<usize>,
     },
 }
 

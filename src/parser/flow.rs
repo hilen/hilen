@@ -66,6 +66,11 @@ impl Parser<'_> {
             TokenKind::For => {
                 self.advance();
                 let (name, pos) = self.name("the name of the counter")?;
+                let ty = if self.eat(&TokenKind::Colon) {
+                    Some(self.plain_type("a type")?)
+                } else {
+                    None
+                };
                 if self.eat(&TokenKind::In) {
                     let list = self.condition()?;
                     let body = self.block()?;
@@ -73,6 +78,7 @@ impl Parser<'_> {
                     return Ok(Some(Statement::Each {
                         name,
                         pos,
+                        ty,
                         list,
                         body,
                     }));
@@ -85,6 +91,7 @@ impl Parser<'_> {
                 Statement::For {
                     name,
                     pos,
+                    ty,
                     from,
                     to,
                     body,

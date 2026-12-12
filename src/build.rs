@@ -18,10 +18,10 @@ use tempfile::{TempDir, tempdir};
 use crate::{
     ast,
     cache::{name_of, root, store, trim},
-    check::{Tests, Used, World, check},
+    check::{Tests, Used, World, check, left_out},
     codegen::{Compiled, KEPT_ENDING, Kept, compile},
     error::{Error, Origin, Texts, Unit},
-    header,
+    explicit, header,
     lexer::lex,
     libfile::{About, ENDING, Library, Needs},
     library::{FILES, standard},
@@ -152,6 +152,11 @@ enum Code<'a> {
     Standard,
 }
 
+/// The explicit code of each file of the own code, in their order.
+struct Written {
+    texts: Vec<String>,
+}
+
 /// The code of a build after the checker.
 struct Front {
     source: ast::Program,
@@ -267,6 +272,41 @@ pub fn header_of(path: &Path) -> Result<String, Failed> {
     Ok(session.library(&project, &uses, &front)?.header)
 }
 
+/// The explicit text of a source file: of a file that stands alone, or of
+/// a file of a project, read with its project.
+pub fn explicit_of(path: &Path) -> Result<String, Failed> {
+    let mut session = Session::new()?;
+    let Some(project) = Project::find(path)? else {
+        let text = read_to_string(path)
+            .map_err(|error| Error::new(format!("cannot read the file: {error}")))?;
+        let file = path.file_name().unwrap_or_default().to_string_lossy();
+        let code = Code::Single {
+            text: &text,
+            file: &file,
+        };
+        let mut written = session.explicit_front(&code, None, &[], Start::Main, Tests::Checked)?;
+        return Ok(written.texts.swap_remove(0));
+    };
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    let Some(at) = project.files.iter().position(|file| file.name == name) else {
+        return Err(Error::new(format!(
+            "{} is no source file of the project, name 1 of its `.math` files",
+            path.display()
+        ))
+        .into());
+    };
+    let uses = session.load_all(&project, &mut Vec::new())?;
+    let code = Code::Project(&project);
+    let mut written = session.explicit_front(
+        &code,
+        Some(&project.name),
+        &uses,
+        Start::Main,
+        Tests::Checked,
+    )?;
+    Ok(written.texts.swap_remove(at))
+}
+
 /// Trims a folder of kept files. A folder that cannot be trimmed only
 /// grows, so the build goes on and says so.
 fn tidy(folder: &Path, most: usize) {
@@ -286,16 +326,36 @@ pub struct Looked {
     /// The libraries of the project that could be loaded, each with its
     /// name and its header.
     pub headers: Vec<(String, String)>,
+    /// The explicit code of each source file, in the order of the files,
+    /// and of the header of each library the project reaches, by its
+    /// name. None when the project has a mistake.
+    pub explicit: Option<ExplicitTexts>,
+}
+
+/// The explicit code of the texts of a project.
+pub struct ExplicitTexts {
+    pub files: Vec<explicit::Explicit>,
+    pub headers: Vec<(String, explicit::Explicit)>,
 }
 
 /// Looks at a project the way a build does, and makes no program.
 pub fn look(project: &Project) -> Looked {
     let mut headers = Vec::new();
-    let failed = looked(project, &mut headers).err();
-    Looked { failed, headers }
+    match looked(project, &mut headers) {
+        Ok(explicit) => Looked {
+            failed: None,
+            headers,
+            explicit: Some(explicit),
+        },
+        Err(failed) => Looked {
+            failed: Some(failed),
+            headers,
+            explicit: None,
+        },
+    }
 }
 
-fn looked(project: &Project, headers: &mut Vec<(String, String)>) -> Result<(), Failed> {
+fn looked(project: &Project, headers: &mut Vec<(String, String)>) -> Result<ExplicitTexts, Failed> {
     let mut session = Session::new()?;
     let uses = session.load_all(project, &mut Vec::new());
     // The libraries that did load have their headers, also when another
@@ -304,14 +364,32 @@ fn looked(project: &Project, headers: &mut Vec<(String, String)>) -> Result<(), 
     *headers = session.libraries.iter().map(header).collect();
     // An editor shows the mistakes of the tests too.
     let code = Code::Project(project);
-    session.front(
+    let uses = uses?;
+    let front = session.front(
         &code,
         Some(&project.name),
-        &uses?,
+        &uses,
         Start::Main,
         Tests::Checked,
     )?;
-    Ok(())
+    let write =
+        |text: &str, origin| explicit::write(text, origin, &front.source, &front.checked.facts);
+    let files = project.files.iter().enumerate();
+    let files = files
+        .map(|(at, file)| write(&file.text, Origin::File(at)))
+        .collect();
+    let headers = session
+        .reached(&uses)
+        .into_iter()
+        .map(|at| {
+            let loaded = &session.libraries[at];
+            (
+                loaded.about.name.clone(),
+                write(&loaded.header, Origin::Header(at)),
+            )
+        })
+        .collect();
+    Ok(ExplicitTexts { files, headers })
 }
 
 /// Makes the object file of checked code. The machine code of each
@@ -372,6 +450,60 @@ impl Session {
             tidy(&folder, STANDARD_KEPT);
         }
         Ok(Some(kept))
+    }
+
+    /// The explicit code of the own code, each text checked as explicit
+    /// code. A mistake of the own code is told in its own text. A mistake
+    /// of the explicit code is a fault of the compiler.
+    fn explicit_front(
+        &self,
+        code: &Code,
+        name: Option<&str>,
+        uses: &[usize],
+        start: Start,
+        tests: Tests,
+    ) -> Result<Written, Failed> {
+        let front = self.front(code, name, uses, start, tests)?;
+        let write = |text: &str, origin| {
+            explicit::write(text, origin, &front.source, &front.checked.facts).text
+        };
+        let fault = |failed: Failed| -> Failed {
+            let told = failed.error.describe_in("the explicit code", &failed.texts);
+            Error::new(format!(
+                "a fault of the compiler, the explicit code of this program does not build: {told}"
+            ))
+            .into()
+        };
+        let (made, texts) = match code {
+            Code::Single { text, file } => {
+                let written = write(text, Origin::Program);
+                let code = Code::Single {
+                    text: &written,
+                    file,
+                };
+                (
+                    self.front(&code, name, uses, start, tests).map_err(fault)?,
+                    vec![written],
+                )
+            }
+            Code::Project(project) => {
+                let mut written = (*project).clone();
+                for (at, file) in written.files.iter_mut().enumerate() {
+                    file.text = write(&project.files[at].text, Origin::File(at));
+                }
+                let code = Code::Project(&written);
+                let made = self.front(&code, name, uses, start, tests).map_err(fault)?;
+                (
+                    made,
+                    written.files.into_iter().map(|file| file.text).collect(),
+                )
+            }
+            Code::Standard => (front, Vec::new()),
+        };
+        if let Some(error) = left_out(&made.source, &made.checked.facts) {
+            return Err(fault(error.into()));
+        }
+        Ok(Written { texts })
     }
 
     /// Reads and checks the code of a build. `name` is the name of the

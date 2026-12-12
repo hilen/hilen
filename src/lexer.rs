@@ -30,6 +30,22 @@ pub enum TokenKind {
     In,
     Import,
     Static,
+    /// `fn`, in front of a function, or of the head of a function made in
+    /// place, like `fn(a: R) -> R { return 2 * a }`.
+    Fn,
+    /// `struct`, in front of a struct.
+    Struct,
+    /// `enum`, in front of an enum.
+    Enum,
+    /// `impl`, in front of a block of methods.
+    Impl,
+    /// `const`, in front of a constant.
+    Const,
+    /// `let`, in front of a new name of a body.
+    Let,
+    /// `mut`, in front of a parameter that the function changes, and in
+    /// front of the `self` of a method that changes its value.
+    Mut,
     Ident(String),
     /// A number with a `.` or an exponent, like `0.5` or `1e3`.
     Number(f64),
@@ -103,6 +119,13 @@ impl Display for TokenKind {
             }
             Self::End => return f.write_str("the end of the file"),
             Self::Static => "static",
+            Self::Fn => "fn",
+            Self::Struct => "struct",
+            Self::Enum => "enum",
+            Self::Impl => "impl",
+            Self::Const => "const",
+            Self::Let => "let",
+            Self::Mut => "mut",
             Self::If => "if",
             Self::Else => "else",
             Self::SelfValue => "self",
@@ -310,6 +333,13 @@ fn keyword(text: &str) -> Option<TokenKind> {
         "in" => TokenKind::In,
         "import" => TokenKind::Import,
         "static" => TokenKind::Static,
+        "fn" => TokenKind::Fn,
+        "struct" => TokenKind::Struct,
+        "enum" => TokenKind::Enum,
+        "impl" => TokenKind::Impl,
+        "const" => TokenKind::Const,
+        "let" => TokenKind::Let,
+        "mut" => TokenKind::Mut,
         _ => return None,
     })
 }

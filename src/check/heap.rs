@@ -14,7 +14,7 @@ use super::{
 use crate::{
     ast::{self, COPY, DROP, HEAP, WEAK},
     error::{Error, Pos},
-    typed::{Expr, ExprKind, Inside, Type, heap::HeapOp},
+    typed::{self, Expr, ExprKind, Inside, Statement, Type, heap::HeapOp},
 };
 
 impl Tables<'_> {
@@ -93,6 +93,39 @@ impl Tables<'_> {
             | Type::Meta(_) => false,
         }
     }
+
+    /// A `drop` runs when a value of the type goes: its own, the one of a
+    /// value inside it, or the one of a heap or a `Weak` in `std/heap.math`.
+    pub(super) fn holds_drop(&self, ty: Type) -> bool {
+        self.holds_drop_in(ty, &mut Vec::new())
+    }
+
+    fn holds_drop_in(&self, ty: Type, seen: &mut Vec<usize>) -> bool {
+        match ty {
+            Type::Heap(_) | Type::Weak(_) => true,
+            Type::Struct(index) => {
+                if seen.contains(&index) {
+                    return false;
+                }
+                seen.push(index);
+                if self.method(index, DROP).is_some() {
+                    return true;
+                }
+                let item = &self.structs[index];
+                let fields = item.fields.iter().map(|field| field.ty);
+                let cases = item.cases.iter().flat_map(|case| case.data.iter().copied());
+                fields
+                    .chain(cases)
+                    .any(|inner| self.holds_drop_in(inner, seen))
+            }
+            Type::Array(at) => self.holds_drop_in(self.element(at), seen),
+            Type::Dict(at) => {
+                let (key, value) = self.entry(at);
+                self.holds_drop_in(key, seen) || self.holds_drop_in(value, seen)
+            }
+            _ => false,
+        }
+    }
 }
 
 impl Scope<'_> {
@@ -146,6 +179,176 @@ impl<'a> Scope<'a> {
         })
     }
 
+    /// A value of the type runs code of its own when it is copied or
+    /// dropped, by the method `name`: a struct with that method, or a
+    /// heap or a `Weak`, whose methods are in `std/heap.math`.
+    pub(super) fn runs_own(&self, ty: Type, name: &str) -> bool {
+        match ty {
+            Type::Struct(owner) => self.tables.method(owner, name).is_some(),
+            Type::Weak(_) => true,
+            Type::Heap(_) => name == DROP,
+            _ => false,
+        }
+    }
+
+    /// `x.copy()` and `x.drop()`, which explicit code writes where the
+    /// `copy` or the `drop` of a value runs. `x.copy()` is a copy of the
+    /// value, and its `copy` runs on it like on any copy. `x.drop()` drops
+    /// the value of a local at once, so nothing drops it again. None for a
+    /// method with another name.
+    pub(super) fn copy_or_drop(
+        &mut self,
+        base: &'a ast::Expr,
+        name: &str,
+        pos: Pos,
+    ) -> Result<Option<Expr>, Error> {
+        let tables = self.tables;
+        let own = |ty: Type, method: &str| match ty {
+            Type::Struct(owner) => tables.method(owner, method).is_some(),
+            Type::Weak(_) => true,
+            Type::Heap(_) => method == DROP,
+            _ => false,
+        };
+        match name {
+            COPY => {
+                let expected = self.expected.take();
+                let value = self.expr(base)?;
+                self.expected = expected;
+                let ty = self.now(value.ty);
+                if own(ty, COPY) || ty == Type::Unknown {
+                    self.written_copies.push(pos);
+                    return Ok(Some(value));
+                }
+                let problem = if tables.owning(ty) {
+                    format!("{} moves and is never copied", self.a(ty))
+                } else {
+                    format!(
+                        "{} has no `copy` of its own, so a copy of it is the value alone",
+                        self.a(ty)
+                    )
+                };
+                Err(Error::at(pos, problem))
+            }
+            DROP => {
+                let ast::ExprKind::Variable(local_name) = &base.kind else {
+                    return self.drop_value(base, pos).map(Some);
+                };
+                let Some(local) = self.find(local_name) else {
+                    return Err(Error::at(base.pos, format!("unknown name `{local_name}`")));
+                };
+                if let Some(moved) = self.moved_away(local, base.pos) {
+                    return Err(moved);
+                }
+                let ty = self.now(self.locals[local].ty);
+                if !tables.holds_drop(ty) {
+                    return Err(no_drop(self.a(ty), pos));
+                }
+                // A parameter the function changes is a copy it owns.
+                let owned = match self.locals[local].kind {
+                    Kind::Variable | Kind::Taken => true,
+                    Kind::Parameter => self.changed_params.contains(&local),
+                    _ => false,
+                };
+                if !owned {
+                    return Err(Error::at(
+                        base.pos,
+                        format!(
+                            "`{local_name}` is lent to this code, so it cannot be dropped here"
+                        ),
+                    ));
+                }
+                self.moved.push((local, pos));
+                let moved = Expr {
+                    kind: ExprKind::Heap(HeapOp::Move {
+                        local,
+                        reals: 0..self.size(ty),
+                    }),
+                    ty,
+                };
+                Ok(Some(Expr {
+                    kind: ExprKind::Block(typed::Block {
+                        drops: Vec::new(),
+                        steps: vec![Statement::Run(moved)],
+                        tail: None,
+                    }),
+                    ty: Type::Unit,
+                }))
+            }
+            _ => Ok(None),
+        }
+    }
+
+    /// `x.drop()` behind a value with no name, like `make("a").drop()`:
+    /// the value drops at once. A part of a place is refused, the place
+    /// would keep a value that dropped.
+    fn drop_value(&mut self, base: &'a ast::Expr, pos: Pos) -> Result<Expr, Error> {
+        let expected = self.expected.take();
+        let value = self.expr(base)?;
+        self.expected = expected;
+        if is_place(&value) {
+            return Err(Error::at(
+                pos,
+                "`drop()` stands behind the name of a value of this function, like `file.drop()`, or behind a value with no name",
+            ));
+        }
+        let ty = self.now(value.ty);
+        if !self.tables.holds_drop(ty) {
+            return Err(no_drop(self.a(ty), pos));
+        }
+        Ok(Expr {
+            kind: ExprKind::Block(typed::Block {
+                drops: Vec::new(),
+                steps: vec![Statement::Run(value)],
+                tail: None,
+            }),
+            ty: Type::Unit,
+        })
+    }
+
+    /// `Weak.new(h)`: a `Weak` that points to the heap `h`, which stays
+    /// where it is. `told` is the type of the `Weak` that its `< >` writes.
+    pub(super) fn weak_new(
+        &mut self,
+        args: &'a [ast::Expr],
+        told: Option<Type>,
+        pos: Pos,
+    ) -> Result<Expr, Error> {
+        let [arg] = args else {
+            return Err(wrong_count(WEAK, 1, args.len(), pos));
+        };
+        let value = self.value(arg)?;
+        let ty = self.now(value.ty);
+        let made = match ty {
+            Type::Heap(at) => Expr {
+                kind: ExprKind::Heap(HeapOp::Weak(Box::new(value))),
+                ty: Type::Weak(at),
+            },
+            // A heap read from a field or an element is a `Weak` already.
+            Type::Weak(_) => value,
+            Type::Unknown => return Ok(unknown()),
+            _ => {
+                return Err(Error::at(
+                    arg.pos,
+                    format!("`{WEAK}.new` takes a heap, but this is {}", self.a(ty)),
+                ));
+            }
+        };
+        if let Some(wanted) = told
+            && self.tables.settled(wanted)
+            && !self.meet(made.ty, wanted)
+        {
+            return Err(Error::at(
+                pos,
+                format!(
+                    "{} is needed here, but this is {}",
+                    self.a(wanted),
+                    self.a(made.ty)
+                ),
+            ));
+        }
+        Ok(made)
+    }
+
     /// `Weak.empty`: a `Weak` that points to no heap, of the type its place
     /// has.
     pub(super) fn empty_weak(&self, hint: Option<Type>, pos: Pos) -> Result<Expr, Error> {
@@ -175,8 +378,25 @@ impl<'a> Scope<'a> {
     /// out, and a heap that is read where it is gives a `Weak` to it. Any
     /// other value that holds a heap cannot leave its place.
     pub(super) fn taken(&mut self, found: Expr, pos: Pos) -> Result<Expr, Error> {
+        self.taken_noting(found, pos, true)
+    }
+
+    /// `taken`, where `noting` says the value stands at `pos` itself, so a
+    /// copy of it is noted there. A part of a value made in place is not.
+    fn taken_noting(&mut self, found: Expr, pos: Pos, noting: bool) -> Result<Expr, Error> {
         let ty = self.now(found.ty);
         if !self.tables.owning(ty) {
+            // A copy of a value read from a place runs its `copy`.
+            let place = matches!(
+                found.kind,
+                ExprKind::Local(_)
+                    | ExprKind::Part { .. }
+                    | ExprKind::Element { .. }
+                    | ExprKind::Value { .. }
+            );
+            if noting && place && self.runs_own(ty, COPY) && !self.written_copies.contains(&pos) {
+                self.note_copy(pos);
+            }
             return Ok(found);
         }
         match found.kind {
@@ -223,7 +443,7 @@ impl<'a> Scope<'a> {
             ExprKind::Literal(parts) => {
                 let mut taken = Vec::with_capacity(parts.len());
                 for (at, part) in parts {
-                    taken.push((at, self.taken(part, pos)?));
+                    taken.push((at, self.taken_noting(part, pos, false)?));
                 }
                 Ok(Expr {
                     kind: ExprKind::Literal(taken),
@@ -237,10 +457,14 @@ impl<'a> Scope<'a> {
             | ExprKind::Value { .. }
             | ExprKind::Unwrap { .. }
             | ExprKind::Heap(HeapOp::Deref { .. } | HeapOp::Get(_)) => match ty {
-                Type::Heap(at) => Ok(Expr {
-                    kind: ExprKind::Heap(HeapOp::Weak(Box::new(found))),
-                    ty: Type::Weak(at),
-                }),
+                Type::Heap(at) => {
+                    let weak = Expr {
+                        kind: ExprKind::Heap(HeapOp::Weak(Box::new(found))),
+                        ty: Type::Weak(at),
+                    };
+                    self.note_wrap(pos, ty, &weak);
+                    Ok(weak)
+                }
                 _ => Err(Error::at(
                     pos,
                     format!(
@@ -314,6 +538,31 @@ impl<'a> Scope<'a> {
         self.moved = joined;
     }
 
+    /// The locals from before the branches, below `declared`, that moved
+    /// in a branch of `ends` but not in the one whose moves are `end`.
+    /// That branch drops them at its end, so they drop on each way.
+    pub(super) fn moved_elsewhere(
+        &self,
+        before: &[(usize, Pos)],
+        declared: usize,
+        ends: &[Vec<(usize, Pos)>],
+        end: &[(usize, Pos)],
+    ) -> Vec<usize> {
+        let has =
+            |moves: &[(usize, Pos)], local: usize| moves.iter().any(|(moved, _)| *moved == local);
+        let mut found = Vec::new();
+        for (local, _) in ends.iter().flatten() {
+            if *local < declared
+                && !has(before, *local)
+                && !has(end, *local)
+                && !found.contains(local)
+            {
+                found.push(*local);
+            }
+        }
+        found
+    }
+
     /// The moves of a branch, which ends now, and the moves `before` it
     /// again for the next branch.
     pub(super) fn branch_ends(&mut self, before: &[(usize, Pos)]) -> Vec<(usize, Pos)> {
@@ -355,7 +604,12 @@ impl<'a> Scope<'a> {
         let outer = std::mem::replace(&mut self.lending, lending);
         let found = self.typed(arg, wanted);
         self.lending = outer;
-        found
+        let found = found?;
+        Ok(if lending {
+            self.kept(found, arg.pos)
+        } else {
+            found
+        })
     }
 
     /// Inside a function written in place, each local of the code around it
@@ -519,4 +773,12 @@ pub(super) fn is_place(expr: &Expr) -> bool {
         | ExprKind::Heap(HeapOp::Deref { base, .. } | HeapOp::Get(base)) => is_place(base),
         _ => false,
     }
+}
+
+/// The error for `x.drop()` of a value that no `drop` runs on.
+fn no_drop(what: String, pos: Pos) -> Error {
+    Error::at(
+        pos,
+        format!("{what} has no `drop` of its own, so no code runs when it goes"),
+    )
 }

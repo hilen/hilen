@@ -23,10 +23,14 @@ const FORMULA_PRINTS: &str = "14\n5.344535435783466e+69\n";
 /// What each example prints, by its path in the folder `examples`. Each
 /// file is a program that shows 1 feature, and `libraries` is a project
 /// that uses the library `geo`.
-const EXAMPLES: [(&str, &str); 67] = [
+const EXAMPLES: [(&str, &str); 71] = [
     (
         "basics/constants.math",
         "3.141592653589793\n6.283185307179586\n0.25\n",
+    ),
+    (
+        "basics/explicit.math",
+        "5\nPoint { x: 4 y: 4 }\nV6\n21\nSome(2)\n",
     ),
     ("basics/function_values.math", "2.5\n12\n5\n13\nR -> R\n"),
     ("basics/functions.math", "8\n12\n120\n42\n1\n84\n"),
@@ -185,6 +189,10 @@ const EXAMPLES: [(&str, &str); 67] = [
         "1969-07-20 20:17:40\n7\n21\n3600\n16\nin Vilnius it was 1969-07-20 23:17:40\n1969-07-20 20:17:40\n2\n29\n2026-12-24 18:00:00\n21600\n",
     ),
     (
+        "types/block_drops.math",
+        "open inner\nclose inner\nafter the block\nopen round 1\nclose round 1\nopen round 2\nclose round 2\nclose notes 7\nnotes 7\n",
+    ),
+    (
         "types/complex.math",
         "C { r: 3 i: 4 }\n5\nC { r: -7 i: 24 }\nC { r: -1 i: 0 }\nC { r: 3 i: -4 }\n",
     ),
@@ -201,6 +209,10 @@ big Bo walks on 4 legs
 big Bo the pug barks
 Puppy { name: "big Bo" legs: 4 breed: "pug" age: 2 }
 "#,
+    ),
+    (
+        "types/line_drops.math",
+        "close kept\nend of open\nno name\nclose no name\nclose not used\nheld in option\nclose in option\nend of main\nclose in folder\n",
     ),
     ("types/methods.math", "5\n5\nPoint { x: 0 y: 0 }\n"),
     (
@@ -219,6 +231,7 @@ Puppy { name: "big Bo" legs: 4 breed: "pug" age: 2 }
         "types/template_methods.math",
         "Some(1)\nSome(\"2\")\nSome(3)\nNone\n",
     ),
+    ("types/template_numbers.math", "4\n4.5\n"),
     (
         "types/template_results.math",
         "Some(Point { x: 0 y: 0 })\nSome(0)\nSome(\"\")\n",
@@ -249,7 +262,7 @@ the text b
 
 /// The programs under `folder`, as paths from `root` on. A folder with a
 /// project file and no `main.math` holds a library, which is no program.
-fn programs(root: &Path, folder: &Path, found: &mut Vec<String>) {
+pub(super) fn programs(root: &Path, folder: &Path, found: &mut Vec<String>) {
     let library = folder.join("math.toml").is_file() && !folder.join("main.math").is_file();
     for entry in read_dir(folder).unwrap() {
         let path = entry.unwrap().path();

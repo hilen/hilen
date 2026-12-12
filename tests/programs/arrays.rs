@@ -167,8 +167,8 @@ fn a_wrong_index_stops_the_program() {
 fn a_wrong_array_method_is_refused() {
     let wrong = |line: &str| error(&format!("main {{\n    xs = [1 2]\n    {line}\n}}\n"));
     assert_eq!(
-        wrong("print(xs.sorted())"),
-        "main.math:3:14: `sorted` takes no value, so it is called with no `()`"
+        wrong("print(xs.sorted(1))"),
+        "main.math:3:14: `sorted` takes no value"
     );
     assert_eq!(
         wrong("print(xs.map)"),

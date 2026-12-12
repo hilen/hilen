@@ -431,13 +431,20 @@ impl Generator<'_> {
                     to,
                     body,
                 } => self.count(*counter, (from, to), body, frame)?,
-                Statement::Break => self.leave(true, frame)?,
-                Statement::Continue => self.leave(false, frame)?,
-                Statement::Return(value) => {
+                Statement::Break(drops) => {
+                    self.drop_locals(drops, frame);
+                    self.leave(true, frame)?;
+                }
+                Statement::Continue(drops) => {
+                    self.drop_locals(drops, frame);
+                    self.leave(false, frame)?;
+                }
+                Statement::Return(value, drops) => {
                     let values = match value {
                         Some(value) => self.value(value, frame)?,
                         None => Vec::new(),
                     };
+                    self.drop_locals(drops, frame);
                     self.leave_function(values, frame)?;
                     // The code behind a `return` never runs. It goes into
                     // a block that no jump leads to.
@@ -449,12 +456,36 @@ impl Generator<'_> {
                     held,
                     option,
                     stops,
-                } => self.bail(*held, *option, *stops, frame)?,
+                    drops,
+                } => self.bail(*held, (*option, *stops), drops, frame)?,
             }
         }
-        match &block.tail {
-            Some(tail) => self.value(tail, frame),
-            None => Ok(Vec::new()),
+        let values = match &block.tail {
+            Some(tail) => self.value(tail, frame)?,
+            None => Vec::new(),
+        };
+        self.drop_locals(&block.drops, frame);
+        Ok(values)
+    }
+
+    /// Drops the locals `drops` the code leaves, in their order. Each one
+    /// holds nothing after it, so nothing drops it again.
+    fn drop_locals(&mut self, drops: &[usize], frame: &mut Frame) {
+        for &at in drops {
+            let Some(ty) = frame.exit.as_ref().map(|exit| exit.locals[at]) else {
+                return;
+            };
+            if !self.counted(ty) {
+                continue;
+            }
+            let variables = frame.locals[at].clone();
+            let values = frame.read(&variables);
+            self.release(ty, &values, frame);
+            let zeros: Vec<Value> = variables
+                .iter()
+                .map(|_| frame.builder.ins().f64const(0.0))
+                .collect();
+            frame.write(&variables, &zeros);
         }
     }
 
@@ -652,13 +683,14 @@ impl Generator<'_> {
 
     /// The `?` behind a value that the local `held` keeps. A value that
     /// is not the first case of its enum leaves the function: with the
-    /// `Err` of a `Result` and its reason, or with `None`. In `main`,
-    /// which `stops` says, the program tells the reason and ends.
+    /// `Err` of a `Result` and its reason, or with `None`, and drops the
+    /// locals `drops` first. In `main`, which `stops` says, the program
+    /// tells the reason and ends.
     fn bail(
         &mut self,
         held: usize,
-        option: bool,
-        stops: bool,
+        (option, stops): (bool, bool),
+        drops: &[usize],
         frame: &mut Frame,
     ) -> Result<(), Error> {
         let variables = frame.locals[held].clone();
@@ -691,6 +723,7 @@ impl Generator<'_> {
             while values.len() < reals {
                 values.push(zero);
             }
+            self.drop_locals(drops, frame);
             self.leave_function(values, frame)?;
         }
         frame.builder.switch_to_block(on);

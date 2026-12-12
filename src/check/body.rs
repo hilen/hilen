@@ -2,8 +2,10 @@
 
 use super::{
     Signature, Tables,
+    facts::Found,
     heap::takes_heap,
     known::nothing,
+    lines::Line,
     numbers::{Reading, changed, to},
     template::Want,
 };
@@ -115,6 +117,25 @@ pub(super) struct Scope<'a> {
     /// What the `return`s of the body gave so far, when the head writes
     /// no type for them. None with no `return` yet.
     pub(super) returns: Option<Type>,
+    /// The code is the body of a function made in place with its head
+    /// written, where a `return` leaves that function: the type its head
+    /// writes behind `->`, and what its `return`s gave so far.
+    pub(super) lambda: Option<(Option<Type>, Option<Type>)>,
+    /// What the code finds on its own, for explicit code.
+    pub(super) found: Found,
+    /// How many blocks stand around the code.
+    pub(super) depth: usize,
+    /// Where each block around the code starts in `visible`, the
+    /// innermost last.
+    pub(super) blocks: Vec<usize>,
+    /// The body of each loop around the code, as its place in `blocks`.
+    pub(super) loop_blocks: Vec<usize>,
+    /// The locals the blocks read so far declare, which drop where the code
+    /// leaves their block.
+    pub(super) dropped: Vec<usize>,
+    /// The places of the `x.copy()` the code writes, whose copy is written
+    /// already.
+    pub(super) written_copies: Vec<Pos>,
     /// Each `?` of the body, with its place and whether it stands behind
     /// an optional value.
     pub(super) tries: Vec<(Pos, bool)>,
@@ -128,6 +149,11 @@ pub(super) struct Scope<'a> {
     /// The arrays of heaps the `for` loops around the code walk, each with
     /// its name as the code writes it.
     pub(super) walked: Vec<(Place, String)>,
+    /// The lines that are read now, the innermost last, see `lines.rs`.
+    pub(super) lines: Vec<Line>,
+    /// The local of each value with no name that waits for the end of its
+    /// line, with the place of the value.
+    pub(super) waiting: Vec<(usize, Pos)>,
 }
 
 /// A statement that runs a value. A value the checker knows did its work
@@ -212,10 +238,19 @@ impl<'a> Scope<'a> {
             numbered: 0,
             reading,
             returns: None,
+            lambda: None,
+            found: Found::default(),
+            depth: 0,
+            blocks: Vec::new(),
+            loop_blocks: Vec::new(),
+            dropped: Vec::new(),
+            written_copies: Vec::new(),
             tries: Vec::new(),
             moved: Vec::new(),
             lending: false,
             walked: Vec::new(),
+            lines: Vec::new(),
+            waiting: Vec::new(),
             tables,
             signature,
             locals: Vec::new(),
@@ -243,6 +278,22 @@ impl<'a> Scope<'a> {
     ) -> Result<(usize, Option<typed::Block>, Type), Error> {
         let signature = self.signature;
         if let Some(owner) = signature.owner {
+            // A `self` written in the head has the type of the block of
+            // methods.
+            if let Some(receiver) = &source.receiver {
+                let written = self.written(&receiver.ty)?;
+                if self.tables.settled(written) && !self.meet(written, owner) {
+                    return Err(Error::at(
+                        receiver.ty.pos,
+                        format!(
+                            "`self` of `{}` is {}, but it is written as {}",
+                            source.name,
+                            self.a(owner),
+                            self.a(written)
+                        ),
+                    ));
+                }
+            }
             let kind = match owner {
                 Type::Struct(_) => Kind::SelfValue,
                 _ => Kind::NumberSelf,
@@ -303,7 +354,7 @@ impl<'a> Scope<'a> {
         let Some(wanted) = wanted else {
             return Ok(found);
         };
-        let (found, fits) = self.coerce(found, wanted);
+        let (found, fits) = self.coerce_at(found, wanted, source.value.pos);
         if fits {
             return Ok(found);
         }
@@ -350,51 +401,44 @@ impl<'a> Scope<'a> {
         text(index) != text(valued) || index < valued
     }
 
-    /// The statements of a `{ }` and the value it ends with. What the
-    /// block declares is known only inside it. `hint` is the type the place
-    /// of its value has, when it is known.
-    pub(super) fn block(
-        &mut self,
-        block: &'a Block,
-        hint: Option<Type>,
-    ) -> Result<typed::Block, Error> {
-        let outer = self.visible.len();
-        let mut steps = Vec::with_capacity(block.statements.len());
-        for statement in &block.statements {
-            steps.push(self.statement(statement)?);
-        }
-        let tail = match &block.tail {
-            Some(tail) => {
-                self.hint = hint;
-                let found = self.expr(tail)?;
-                let found = match hint {
-                    Some(wanted) => match self.heap_fit(&found, wanted) {
-                        Some(fitting) => fitting,
-                        None => self.wrap_some(found, wanted).0,
-                    },
-                    None => found,
-                };
-                Some(Box::new(self.taken(found, tail.pos)?))
-            }
-            None => None,
-        };
-        self.visible.truncate(outer);
-        Ok(typed::Block { steps, tail })
-    }
-
-    fn statement(&mut self, statement: &'a Statement) -> Result<Step, Error> {
+    pub(super) fn statement(&mut self, statement: &'a Statement) -> Result<Step, Error> {
         match statement {
             Statement::Declare {
                 name,
                 pos,
-                ty,
+                ty: None,
+                value,
+            } => {
+                // `let` with no type: a new name whose value says its type.
+                self.can_declare(name, *pos)?;
+                if self.find(name).is_some() {
+                    return Err(Error::at(
+                        *pos,
+                        format!("`{name}` is already defined in this function"),
+                    ));
+                }
+                let wished = self.wished(*pos);
+                self.hint = wished;
+                let mut found = self.value(value)?;
+                if let Some(wanted) = wished {
+                    found = self.coerce(found, wanted).0;
+                }
+                let found = self.taken(found, value.pos)?;
+                let ty = found.ty;
+                self.note_name(*pos, ty);
+                self.first_value(name, ty, found, Some(*pos), value.pos)
+            }
+            Statement::Declare {
+                name,
+                pos,
+                ty: Some(ty),
                 value,
             } => {
                 self.can_declare(name, *pos)?;
                 let wanted = self.written(ty)?;
                 self.hint = Some(wanted);
                 let found = self.value(value)?;
-                let (found, fits) = self.coerce(found, wanted);
+                let (found, fits) = self.coerce_at(found, wanted, value.pos);
                 if !fits {
                     return Err(self.declared_as(name, wanted, found.ty, value.pos));
                 }
@@ -422,6 +466,7 @@ impl<'a> Scope<'a> {
                     }
                     let found = self.taken(found, value.pos)?;
                     let ty = found.ty;
+                    self.note_name(target.pos, ty);
                     return self.first_value(name, ty, found, Some(target.pos), value.pos);
                 }
                 self.changes_known(target)?;
@@ -436,7 +481,8 @@ impl<'a> Scope<'a> {
                 pos,
                 value,
                 otherwise,
-            } => self.guard(target, ty.as_ref(), *pos, value, otherwise),
+                fresh,
+            } => self.guard(target, ty.as_ref(), *fresh, *pos, value, otherwise),
             Statement::Update { target, pos, value } => {
                 // Only the refusal counts here: a constant cannot change.
                 // A name that is not there yet is unknown, `+=` starts none.
@@ -456,6 +502,11 @@ impl<'a> Scope<'a> {
                         ty: Type::Unit,
                     }));
                 }
+                // The 1 of `x++` stands at the place of the `++` and is
+                // never written, so it has no type to write.
+                if value.pos == *pos {
+                    self.note_converted(value.pos);
+                }
                 let sum = self.binary(BinaryOp::Add, target, value, *pos)?;
                 if !self.meet(sum.ty, ty) {
                     return Err(Error::at(
@@ -469,9 +520,14 @@ impl<'a> Scope<'a> {
                 }
                 Ok(Step::Set { place, value: sum })
             }
-            Statement::Expr(expr) => Ok(ran(self.expr(expr)?)),
-            Statement::Drop { value, pos } => {
-                let value = self.expr(value)?;
+            Statement::Expr(expr) => {
+                let value = self.expr(expr)?;
+                self.unused(expr, &value);
+                Ok(ran(value))
+            }
+            Statement::Drop { value: source, pos } => {
+                let value = self.expr(source)?;
+                self.unused(source, &value);
                 if value.ty == Type::Unit {
                     return Err(Error::at(
                         *pos,
@@ -481,18 +537,27 @@ impl<'a> Scope<'a> {
                 Ok(ran(value))
             }
             Statement::While { condition, body } => {
-                let condition = self.typed(condition, Type::Bool)?;
+                let condition = self.condition(condition)?;
                 let body = self.looped(body)?;
                 Ok(Step::While { condition, body })
             }
             Statement::For {
                 name,
                 pos,
+                ty,
                 from,
                 to,
                 body,
             } => {
-                let (start, end) = (self.value(from)?, self.value(to)?);
+                // A counter with its type written takes both ends as that
+                // type, like `for i: Z = 1..n`.
+                let (start, end) = match ty {
+                    Some(ty) => {
+                        let wanted = self.written(ty)?;
+                        (self.typed(from, wanted)?, self.typed(to, wanted)?)
+                    }
+                    None => (self.value(from)?, self.value(to)?),
+                };
                 for (side, value) in [(from, &start), (to, &end)] {
                     if !self.counts(value.ty) && self.tables.settled(value.ty) {
                         return Err(Error::at(
@@ -531,6 +596,9 @@ impl<'a> Scope<'a> {
                 }
                 // The counter is known only inside its loop.
                 let outer = self.visible.len();
+                if ty.is_none() {
+                    self.note_name(*pos, counted);
+                }
                 let counter = self.declare(name, counted, Kind::Counter);
                 let body = self.looped(body)?;
                 self.visible.truncate(outer);
@@ -544,6 +612,7 @@ impl<'a> Scope<'a> {
             Statement::Each {
                 name,
                 pos,
+                ty,
                 list,
                 body,
             } => {
@@ -551,7 +620,7 @@ impl<'a> Scope<'a> {
                 let list = self.value(list)?;
                 let list_pos = source.pos;
                 if let ExprKind::Known(Known::List(items)) = &list.kind {
-                    return self.unrolled(name, *pos, items.clone(), list.ty, body);
+                    return self.unrolled(name, (*pos, ty.is_some()), items.clone(), list.ty, body);
                 }
                 let element = match list.ty {
                     Type::Array(at) => self.tables.element(at),
@@ -576,6 +645,22 @@ impl<'a> Scope<'a> {
                 // The element is known only inside its loop.
                 let outer = self.visible.len();
                 let element = self.loop_element(element, list_pos)?;
+                if let Some(ty) = ty {
+                    let wanted = self.written(ty)?;
+                    if !self.meet(element, wanted) {
+                        return Err(Error::at(
+                            ty.pos,
+                            format!(
+                                "`{name}` is {}, but it is written as {}",
+                                self.a(element),
+                                self.a(wanted)
+                            ),
+                        ));
+                    }
+                }
+                if ty.is_none() {
+                    self.note_name(*pos, element);
+                }
                 let element = self.declare(name, element, Kind::Element);
                 let walks = self.walk(&list, source);
                 let body = self.looped(body);
@@ -591,38 +676,9 @@ impl<'a> Scope<'a> {
                 })
             }
             Statement::Return { value, pos } => self.returned(value.as_ref(), *pos),
-            Statement::Break(pos) => self.in_loop("break", *pos).map(|()| Step::Break),
-            Statement::Continue(pos) => self.in_loop("continue", *pos).map(|()| Step::Continue),
+            Statement::Break(pos) => self.left_loop("break", *pos).map(Step::Break),
+            Statement::Continue(pos) => self.left_loop("continue", *pos).map(Step::Continue),
         }
-    }
-
-    /// The body of a loop. A loop gives no value, so its body gives none.
-    pub(super) fn looped(&mut self, body: &'a Block) -> Result<typed::Block, Error> {
-        let (outer, before) = (self.locals.len(), self.moved.clone());
-        self.loops += 1;
-        let block = self.block(body, None)?;
-        self.loops -= 1;
-        self.loop_moves(outer, before, body.leaves())?;
-        if let Some(tail) = &body.tail
-            && !matches!(block.ty(), Type::Unit | Type::Unknown)
-        {
-            return Err(Error::at(
-                tail.pos,
-                "a loop gives no value, end this line with `;`",
-            ));
-        }
-        Ok(block)
-    }
-
-    /// Refuses `break` or `continue`, the word, with no loop around it.
-    fn in_loop(&self, word: &str, pos: Pos) -> Result<(), Error> {
-        if self.loops == 0 {
-            return Err(Error::at(
-                pos,
-                format!("`{word}` stands only inside a loop"),
-            ));
-        }
-        Ok(())
     }
 
     /// A new local of type `ty` with its first value. `declared` is the

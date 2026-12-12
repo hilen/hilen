@@ -8,6 +8,9 @@ pub const REAL: &str = "R";
 pub const BOOL: &str = "Bool";
 /// The name of the type of a text.
 pub const TEXT: &str = "Text";
+/// The name of what a function gives that gives no value, like the
+/// `Void` of `fn main() -> Void`.
+pub const VOID: &str = "Void";
 /// The method that writes a struct, for `print` and a text with values in
 /// braces.
 pub const TEXT_METHOD: &str = "text";
@@ -135,6 +138,18 @@ pub struct Function {
     /// The type a `static` function is called on, like the `Point` of
     /// `Point.origin`. None for any other function.
     pub on_type: Option<String>,
+    /// The `self` the head of a method writes, like the `mut self: Point`
+    /// of `fn shift(mut self: Point, a: R)`. None where the head leaves it
+    /// to the block of methods.
+    pub receiver: Option<Receiver>,
+}
+
+/// The `self` in the head of a method, with its type.
+pub struct Receiver {
+    pub pos: Pos,
+    pub ty: TypeName,
+    /// `mut self`: the method changes its value.
+    pub mutable: bool,
 }
 
 /// What stands behind the head of a function.
@@ -176,12 +191,15 @@ pub struct Binding {
     pub name: String,
     pub pos: Pos,
     pub ty: TypeName,
+    /// A parameter written with `mut`, which the function changes.
+    pub mutable: bool,
 }
 
 /// A type as the source names it: `R`, `T` or a struct. A template struct
 /// can have its types in `< >` behind it, like `Pair<R>` or
 /// `Table<Text, R>`. An array or a dictionary, like `[R]`, has `list`, and
 /// its name is the type as written, for a message.
+#[derive(Clone)]
 pub struct TypeName {
     /// The library in front of the name, like the `geo` of `geo.Point`.
     pub library: Option<String>,
@@ -194,6 +212,7 @@ pub struct TypeName {
 
 /// What an array type holds, like the `R` of `[R]`, or the keys and the
 /// values of a dictionary type, like `[Ip: R]`.
+#[derive(Clone)]
 pub enum List {
     Array(Box<TypeName>),
     Dict(Box<TypeName>, Box<TypeName>),
@@ -245,11 +264,13 @@ pub struct Block {
 }
 
 pub enum Statement {
-    /// A new name with its type written, like `total: R = 0`.
+    /// A new name with its type written, like `total: R = 0`, or with
+    /// `let` in front of it, like `let total = 0` and `let total: R = 0`.
+    /// With `let` and no type the value says the type.
     Declare {
         name: String,
         pos: Pos,
-        ty: TypeName,
+        ty: Option<TypeName>,
         value: Expr,
     },
     /// A value for what stands in front of the `=`. A bare name that the
@@ -266,6 +287,8 @@ pub enum Statement {
         pos: Pos,
         value: Expr,
         otherwise: Block,
+        /// The guard has `let` in front, so its name is new.
+        fresh: bool,
     },
     /// A new value for what stands in front of the sign, made from its
     /// old one: `total += 2` adds the value, and `total++` adds 1. `pos`
@@ -280,19 +303,23 @@ pub enum Statement {
     /// condition holds.
     While { condition: Expr, body: Block },
     /// `for i = 1..n { .. }`: the block runs once for each whole step from
-    /// `from` up to `to`, both ends in. The counter `name` is new by it.
+    /// `from` up to `to`, both ends in. The counter `name` is new by it,
+    /// with its type when one is written, like `for i: Z = 1..n`.
     For {
         name: String,
         pos: Pos,
+        ty: Option<TypeName>,
         from: Expr,
         to: Expr,
         body: Block,
     },
     /// `for x in xs { .. }`: the block runs once for each element of the
-    /// array, in its order. The name `name` is new by it.
+    /// array, in its order. The name `name` is new by it, with its type
+    /// when one is written, like `for x: R in xs`.
     Each {
         name: String,
         pos: Pos,
+        ty: Option<TypeName>,
         list: Expr,
         body: Block,
     },
@@ -311,24 +338,54 @@ impl Block {
     /// ends the program. So it gives no value to the code around it.
     pub fn leaves(&self) -> bool {
         match (&self.tail, self.statements.last()) {
-            (Some(tail), _) => tail.exits(),
+            (Some(tail), _) => tail.leaves(),
             (
                 None,
                 Some(Statement::Return { .. } | Statement::Break(_) | Statement::Continue(_)),
             ) => true,
-            (None, Some(Statement::Expr(value) | Statement::Drop { value, .. })) => value.exits(),
+            (None, Some(Statement::Expr(value) | Statement::Drop { value, .. })) => value.leaves(),
             (None, _) => false,
         }
     }
 }
 
+impl Statement {
+    /// Where the statement starts.
+    pub fn pos(&self) -> Pos {
+        match self {
+            Statement::Declare { pos, .. }
+            | Statement::For { pos, .. }
+            | Statement::Each { pos, .. }
+            | Statement::Return { pos, .. }
+            | Statement::Break(pos)
+            | Statement::Continue(pos) => *pos,
+            Statement::Assign { target, .. }
+            | Statement::Guard { target, .. }
+            | Statement::Update { target, .. } => target.pos,
+            Statement::Expr(value) | Statement::Drop { value, .. } => value.pos,
+            Statement::While { condition, .. } => condition.pos,
+        }
+    }
+}
+
 impl Expr {
-    /// A call of `exit`, which ends the program.
-    fn exits(&self) -> bool {
-        let ExprKind::Call { name, args, .. } = &self.kind else {
-            return false;
-        };
-        SystemOp::named(name) == Some(SystemOp::Exit) && args.len() == 1
+    /// A call of `exit`, which ends the program, or an `if` or a match
+    /// whose every way leaves.
+    fn leaves(&self) -> bool {
+        match &self.kind {
+            ExprKind::Call { name, args, .. } => {
+                SystemOp::named(name) == Some(SystemOp::Exit) && args.len() == 1
+            }
+            ExprKind::If {
+                then,
+                otherwise: Some(otherwise),
+                ..
+            } => then.leaves() && otherwise.leaves(),
+            ExprKind::Match { arms, .. } => {
+                !arms.is_empty() && arms.iter().all(|arm| arm.body.leaves())
+            }
+            _ => false,
+        }
     }
 }
 
@@ -418,10 +475,22 @@ pub enum ExprKind {
     },
     /// A struct value, like `Point { x: 3 y: 4 }`. `library` is the
     /// library in front of the name, like the `geo` of `geo.Point { .. }`.
+    /// `types` are the types of a template written behind the name, like
+    /// the `Z` of `Pair<Z> { first: 1 second: 2 }`.
     Literal {
         library: Option<String>,
         name: String,
+        types: Vec<TypeName>,
         fields: Vec<FieldInit>,
+    },
+    /// A function made in place with its head written, like
+    /// `fn[step](a: R) -> R { return a + step }`.
+    Lambda(Box<Lambda>),
+    /// A new name that a C call gives a value to, behind `let`, like the
+    /// `let found: SQLite3?` of `sqlite3_open(a, let found: SQLite3?)`.
+    Fresh {
+        name: String,
+        ty: Option<TypeName>,
     },
     /// `if a < b { .. } else { .. }`. An `else if` is an `else` whose block
     /// holds only that `if`.
@@ -462,6 +531,16 @@ pub enum ExprKind {
     },
 }
 
+/// A function made in place with its head written. `captures` are the
+/// names of the code around it that it copies, None when no `[ ]` is
+/// written. `result` is None when no `->` is written.
+pub struct Lambda {
+    pub captures: Option<Vec<Named>>,
+    pub params: Vec<Binding>,
+    pub result: Option<TypeName>,
+    pub body: Block,
+}
+
 /// A piece of a text with values in braces: letters, or a value.
 pub enum Piece {
     Letters(String),
@@ -483,6 +562,8 @@ pub struct Arm {
 pub struct Bind {
     pub name: Option<String>,
     pub pos: Pos,
+    /// The type written behind the name, like the `R` of `Circle(r: R)`.
+    pub ty: Option<TypeName>,
 }
 
 pub struct FieldInit {

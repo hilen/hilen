@@ -120,6 +120,11 @@ pub fn sources(files: Vec<(String, Option<Uri>)>, around: &[Book]) -> Vec<Book> 
     books
 }
 
+/// The names of the files of the standard library, in their order.
+pub fn std_names() -> impl Iterator<Item = &'static str> {
+    texts().map(|(name, _)| name)
+}
+
 /// The text of the file `name` of the standard library.
 pub fn std_text(name: &str) -> Option<&'static str> {
     texts()

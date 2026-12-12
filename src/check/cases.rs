@@ -380,18 +380,24 @@ impl<'a> Scope<'a> {
             }
         };
         let cases = &tables.structs[owner].cases;
-        let held = self.locals.len();
-        self.locals.push(Local {
-            name: "",
-            ty: value.ty,
-            kind: Kind::Variable,
-            declared: None,
-            known: None,
-        });
         // A value that holds a heap is never copied, a place of it is read
         // where it is.
         let owning = tables.owning(value.ty);
         let in_place = owning && is_place(&value);
+        // A value with no name that runs a `drop` waits for the end of its
+        // line, like one a dot reads.
+        let held = if !is_place(&value) && tables.holds_drop(value.ty) {
+            self.wait(value.ty, source.pos)
+        } else {
+            self.locals.push(Local {
+                name: "",
+                ty: value.ty,
+                kind: Kind::Variable,
+                declared: None,
+                known: None,
+            });
+            self.locals.len() - 1
+        };
         let base = if in_place {
             value.clone()
         } else {
@@ -412,7 +418,10 @@ impl<'a> Scope<'a> {
         let mut rest = false;
         let mut branches = Vec::with_capacity(arms.len());
         let before = self.moved.clone();
+        let declared = self.locals.len();
         let mut ends = Vec::new();
+        // The moves at the end of each arm the code goes on after.
+        let mut arm_ends = Vec::with_capacity(arms.len());
         // What the arms give, as far as it is known.
         let mut given: Option<Type> = None;
         for arm in arms {
@@ -443,6 +452,7 @@ impl<'a> Scope<'a> {
             };
             let outer = self.visible.len();
             let mut steps = Vec::new();
+            let mut bound = Vec::new();
             if let Some(at) = case {
                 let data = &cases[at].data;
                 fits_binds(&cases[at].name, data.len(), &arm.binds, arm.pos)?;
@@ -453,6 +463,22 @@ impl<'a> Scope<'a> {
                     let Some(name) = &bind.name else {
                         continue;
                     };
+                    if bind.ty.is_none() {
+                        self.note_name(bind.pos, *ty);
+                    }
+                    if let Some(written) = &bind.ty {
+                        let wanted = self.written(written)?;
+                        if !self.meet(*ty, wanted) {
+                            return Err(Error::at(
+                                written.pos,
+                                format!(
+                                    "`{name}` is {}, but it is written as {}",
+                                    self.a(*ty),
+                                    self.a(wanted)
+                                ),
+                            ));
+                        }
+                    }
                     self.can_declare(name, bind.pos)?;
                     if self.find(name).is_some() {
                         return Err(Error::at(
@@ -462,7 +488,7 @@ impl<'a> Scope<'a> {
                     }
                     let part = match mover {
                         Some(local) if tables.owning(*ty) => {
-                            if local != held {
+                            if local != held || self.waits(held) {
                                 self.moved.push((local, bind.pos));
                             }
                             Expr {
@@ -485,6 +511,7 @@ impl<'a> Scope<'a> {
                         }
                     };
                     let local = self.declare(name, part.ty, Kind::Variable);
+                    bound.push(local);
                     let place = Place {
                         local,
                         reals: 0..reals.len(),
@@ -495,12 +522,16 @@ impl<'a> Scope<'a> {
                 }
             }
             let mut block = self.block(&arm.body, hint.or(given))?;
+            // The names the arm gives drop at its end.
+            self.drop_after(&arm.body, &mut block, &bound);
+            self.dropped.extend(&bound);
             self.visible.truncate(outer);
             let ty = block.ty();
             // An arm that ends with `return` or leaves its loop gives no
             // value that could differ from the other arms.
             let leaves = arm.body.leaves();
             let ended = self.branch_ends(&before);
+            arm_ends.push((!leaves).then(|| ended.clone()));
             if !leaves {
                 ends.push(ended);
             }
@@ -534,6 +565,13 @@ impl<'a> Scope<'a> {
                 ),
             ));
         }
+        // A local that moved in some arms drops at the end of the others.
+        for ((arm, (_, block)), end) in arms.iter().zip(&mut branches).zip(&arm_ends) {
+            if let Some(end) = end {
+                let missing = self.moved_elsewhere(&before, declared, &ends, end);
+                self.drop_after(&arm.body, block, &missing);
+            }
+        }
         self.joined(&before, ends);
         let ty = given.unwrap_or(Type::Unit);
         // The last arm runs when no arm before it did, so it asks nothing.
@@ -560,6 +598,7 @@ impl<'a> Scope<'a> {
                         condition: Box::new(condition),
                         then: block,
                         otherwise: typed::Block {
+                            drops: Vec::new(),
                             steps: Vec::new(),
                             tail: Some(Box::new(next)),
                         },
@@ -582,6 +621,7 @@ impl<'a> Scope<'a> {
         };
         Ok(Expr {
             kind: ExprKind::Block(typed::Block {
+                drops: Vec::new(),
                 steps,
                 tail: chain.map(Box::new),
             }),

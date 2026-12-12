@@ -9,8 +9,10 @@ use crate::{
 };
 
 impl Parser<'_> {
-    /// The methods of a struct, like `Point { length { .. } }`. No word
-    /// marks the block: it holds functions where a struct holds fields.
+    /// The methods of a struct, like `Point { length { .. } }`. In implicit
+    /// code no word marks the block: it holds functions where a struct
+    /// holds fields. Explicit code writes `impl` in front of it, and the
+    /// type names of a template behind its name, like `impl Pair<T>`.
     pub(super) fn methods(&mut self) -> Result<Impl, Error> {
         let library = if self.library_at(0) {
             let (library, _) = self.name("a library name")?;
@@ -20,19 +22,22 @@ impl Parser<'_> {
             None
         };
         let (name, pos) = self.name("a struct name")?;
-        if self.peek() == &TokenKind::Less {
-            return Err(Error::at(
-                self.advance().pos,
-                format!(
-                    "a block of methods has no `< >`, its methods take the type names of `{name}` from where `{name}` is defined"
-                ),
-            ));
-        }
+        let args = self
+            .declared()?
+            .into_iter()
+            .map(|named| TypeName {
+                library: None,
+                name: named.name,
+                pos: named.pos,
+                args: Vec::new(),
+                list: None,
+            })
+            .collect();
         let target = TypeName {
             library,
             name,
             pos,
-            args: Vec::new(),
+            args,
             list: None,
         };
         self.expect(&TokenKind::LeftBrace, "`{`")?;
@@ -61,11 +66,13 @@ impl Parser<'_> {
             }
             // A function called on the name of the type.
             if self.eat(&TokenKind::Static) {
+                self.eat(&TokenKind::Fn);
                 let mut function = self.function("a function", false)?;
                 function.on_type = Some(target.name.clone());
                 statics.push(function);
                 continue;
             }
+            self.eat(&TokenKind::Fn);
             methods.push(self.function("a method or `}`", true)?);
         }
         Ok(Impl {

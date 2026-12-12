@@ -12,10 +12,11 @@ use crate::{
 impl<'a> Scope<'a> {
     /// A `for` over an array the checker knows: the body once for each
     /// element, with the name bound to that element.
+    /// `typed` says the loop writes the type of its name.
     pub(super) fn unrolled(
         &mut self,
         name: &'a str,
-        pos: Pos,
+        (pos, typed): (Pos, bool),
         items: Vec<Known>,
         list: Type,
         body: &'a Block,
@@ -34,6 +35,9 @@ impl<'a> Scope<'a> {
         let mut bodies = Vec::with_capacity(items.len());
         for item in items {
             let outer = self.visible.len();
+            if !typed {
+                self.note_name(pos, element);
+            }
             self.declare_known(name, item.clone(), element);
             let body = self
                 .looped(body)

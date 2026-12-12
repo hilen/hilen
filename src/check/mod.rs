@@ -3,6 +3,7 @@
 //! generator needs it.
 
 mod arrays;
+mod blocks;
 mod body;
 mod branch;
 mod builder;
@@ -10,6 +11,7 @@ mod call;
 mod captures;
 mod cases;
 mod expr;
+mod facts;
 mod foreign;
 mod functions;
 mod guard;
@@ -17,6 +19,7 @@ mod heads;
 mod heap;
 mod known;
 mod leave;
+mod lines;
 mod lists;
 mod logic;
 mod names;
@@ -29,6 +32,7 @@ mod reflect;
 mod rounds;
 mod start;
 mod statics;
+mod strict;
 mod structs;
 mod system;
 mod template;
@@ -43,16 +47,19 @@ use std::{cell::RefCell, collections::HashMap};
 
 use self::{
     builder::Made,
+    facts::Gathered,
     functions::add_values,
     names::{Names, Taken},
     template::{Callee, CopyOf, Generics, Named, Owner, Pattern, StructTemplate, Template},
 };
 pub use self::{
+    facts::{Dropped, Facts, Wrap, Written},
     names::{Tests, Used, World},
     random::{RANDOM, SEED},
+    strict::left_out,
 };
 use crate::{
-    ast::{self, ANY, BOOL, BinaryOp, Body, DROP, HEAP, TEXT, TypeName, WEAK},
+    ast::{self, ANY, BOOL, BinaryOp, Body, DROP, HEAP, TEXT, TypeName, VOID, WEAK},
     error::{Error, Pos, Unit},
     meta::Known,
     names::{capital_case, is_capital_case, is_small_case, small_case},
@@ -223,18 +230,31 @@ pub fn check<'a>(program: &'a ast::Program, world: &'a World<'a>) -> Result<Prog
     let mut waits = Vec::with_capacity(tables.signatures.len());
     let mut numbers = Vec::new();
     let mut values: Vec<Function> = Vec::new();
+    let mut gathered = Gathered::default();
     for index in 0..tables.signatures.len() {
         let mut read = rounds::function(&tables, index)
             .map_err(|stopped| tables.at_use(index, stopped.error))?;
         functions.push(read.function);
         values.append(&mut read.closures);
         waits.push(read.waits);
+        let copy = tables.signatures[index].copy;
+        read.found.note_numbers(&read.numbers);
+        gathered.take(
+            &tables,
+            read.found,
+            copy.map(|copy| tables.told_of(Some(copy))),
+        );
         // A copy of a template has its own types for the same numbers.
-        if tables.signatures[index].copy.is_none() {
+        if copy.is_none() {
             numbers.append(&mut read.numbers);
         }
     }
+    for constant in &tables.constants {
+        gathered.note_constant(&tables, constant.source.pos, constant.signature.result);
+    }
+    let facts = gathered.done(&tables);
     tables.all_known(&waits)?;
+    tables.heads_fit(&functions)?;
     tables.only_built(&mut functions)?;
     tables.getters_fit()?;
     tables.note_texts();
@@ -258,6 +278,7 @@ pub fn check<'a>(program: &'a ast::Program, world: &'a World<'a>) -> Result<Prog
         callables: tables.callables.into_inner(),
         handles: tables.handles,
         heaps: tables.heaps.into_inner(),
+        facts,
     })
 }
 
@@ -470,6 +491,23 @@ impl<'a> Tables<'a> {
             written: None,
         };
         let mut signature = self.signature(&found, None)?;
+        let void = |result: &TypeName| {
+            result.library.is_none()
+                && result.list.is_none()
+                && result.args.is_empty()
+                && result.name == VOID
+        };
+        if let Some(result) = &test.result
+            && !void(result)
+        {
+            return Err(Error::at(
+                result.pos,
+                format!(
+                    "test `{}` gives no value, so its head writes `-> {VOID}` or nothing",
+                    test.name
+                ),
+            ));
+        }
         signature.test = true;
         self.tests.push(self.signatures.len());
         self.signatures.push(signature);
@@ -477,12 +515,62 @@ impl<'a> Tables<'a> {
         Ok(())
     }
 
+    /// A `mut` the head of a function writes is right: the function
+    /// changes that parameter. A `self` the head of a method writes has
+    /// `mut` when the method changes its value, and only then.
+    fn heads_fit(&self, functions: &[Function]) -> Result<(), Error> {
+        for (index, function) in functions.iter().enumerate() {
+            let source = self.sources[index];
+            let name = &source.name;
+            if let Some(receiver) = &source.receiver {
+                if receiver.mutable && !function.changing {
+                    return Err(Error::at(
+                        receiver.pos,
+                        format!("`{name}` does not change its value, so its `self` has no `mut`"),
+                    ));
+                }
+                if !receiver.mutable && function.changing {
+                    return Err(Error::at(
+                        receiver.pos,
+                        format!("`{name}` changes its value, so its head writes `mut self`"),
+                    ));
+                }
+            }
+            // The `self` of a method is the first local, before the
+            // parameters.
+            let first = usize::from(self.signatures[index].owner.is_some());
+            for (at, param) in source.params.iter().enumerate() {
+                if param.mutable && !function.changed_params.contains(&(first + at)) {
+                    return Err(Error::at(
+                        param.pos,
+                        format!(
+                            "`{name}` does not change `{}`, so `{}` has no `mut`",
+                            param.name, param.name
+                        ),
+                    ));
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// The type a block of methods is for, with the type names its methods
     /// have from it.
     fn owner(&self, target: &TypeName) -> Result<(Pattern, Generics<'a>), Error> {
+        let no_template = || match target.args.first() {
+            Some(first) => Err(Error::at(
+                first.pos,
+                format!(
+                    "`{}` is no template, so no `< >` stands behind it",
+                    target.name
+                ),
+            )),
+            None => Ok(()),
+        };
         if target.library.is_none()
             && let Some(ty) = number::named(&target.name)
         {
+            no_template()?;
             return Ok((Pattern::Number(ty), Generics::default()));
         }
         if target.library.is_none() && (target.name == BOOL || target.name == TEXT) {
@@ -492,9 +580,25 @@ impl<'a> Tables<'a> {
             ));
         }
         match self.named(target)? {
-            Some(Named::Struct(index)) => Ok((Pattern::Struct(index), Generics::default())),
+            Some(Named::Struct(index)) => {
+                no_template()?;
+                Ok((Pattern::Struct(index), Generics::default()))
+            }
             Some(Named::Template(template)) => {
                 let found = &self.struct_templates[template];
+                // Explicit code writes the type names of the struct behind
+                // its name, like `impl Pair<T>`.
+                let written: Vec<&str> = target.args.iter().map(|arg| arg.name.as_str()).collect();
+                if !written.is_empty() && written != found.names {
+                    return Err(Error::at(
+                        target.args[0].pos,
+                        format!(
+                            "a block of methods writes the type names of `{0}` as `{0}` defines them, `<{1}>`",
+                            target.name,
+                            found.names.join(", ")
+                        ),
+                    ));
+                }
                 let args = (0..found.names.len()).map(Pattern::Param).collect();
                 let declared = !found.source.types.is_empty();
                 let generics = Generics::of_struct(&found.names, declared);
@@ -603,6 +707,7 @@ impl<'a> Tables<'a> {
                     | Pattern::Array(_)
                     | Pattern::Heap(_)
                     | Pattern::Weak(_)
+                    | Pattern::Builder(..)
                     | Pattern::Dict(..)
                     | Pattern::Function(..) => return Ok(()),
                 };

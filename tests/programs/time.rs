@@ -94,8 +94,8 @@ fn a_part_too_big_for_a_date_stops_the_program() {
 #[test]
 fn a_wrong_use_of_time_is_refused() {
     assert_eq!(
-        error("main {\n    print(now())\n}\n"),
-        "main.math:2:11: `now` gives a value, so it is called with no `()`"
+        error("main {\n    print(now(1))\n}\n"),
+        "main.math:2:11: wrong number of arguments for `now`: 0 needed, 1 given"
     );
     assert_eq!(
         error("main {\n    sleep\n}\n"),

@@ -165,8 +165,13 @@ impl<'a> Scope<'a> {
             return self.text_places(base, op, args, pos);
         }
         let Some(op) = text_op(&TextOp::METHODS, name) else {
-            let problem = if text_op(&TextOp::MEMBERS, name).is_some() {
-                format!("`{name}` takes no value, so it is called with no `()`")
+            let member = text_op(&TextOp::MEMBERS, name).is_some();
+            // A member called with `()` and no value is the member.
+            if member && args.is_empty() {
+                return self.text_member(base, name, pos);
+            }
+            let problem = if member {
+                format!("`{name}` takes no value")
             } else {
                 format!("a `{TEXT}` has no method `{name}`")
             };

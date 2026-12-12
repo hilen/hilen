@@ -137,8 +137,8 @@ fn a_wrong_use_of_a_number_function_is_refused() {
     assert!(truths.starts_with(start), "{truths}");
     assert!(truths.ends_with(" of `min` with `T` as `Bool`"), "{truths}");
     assert_eq!(
-        error("main {\n    print(random())\n}\n"),
-        "main.math:2:11: `random` gives a value, so it is called with no `()`"
+        error("main {\n    print(random(1))\n}\n"),
+        "main.math:2:11: wrong number of arguments for `random`: 0 needed, 1 given"
     );
     assert_eq!(
         error("main {\n    seed\n}\n"),

@@ -176,12 +176,10 @@ impl<'a> Tables<'a> {
 }
 
 impl<'a> Scope<'a> {
-    /// `bare` says the call has no `()`.
     pub(super) fn foreign_call(
         &mut self,
         function: usize,
         args: &'a [ast::Expr],
-        bare: bool,
         pos: Pos,
     ) -> Result<Expr, Error> {
         let tables = self.tables;
@@ -193,12 +191,6 @@ impl<'a> Scope<'a> {
         };
         if args.len() != signature.params.len() {
             return Err(wrong_count(name, signature.params.len(), args.len(), pos));
-        }
-        if args.is_empty() && !bare && signature.result != Type::Unit {
-            return Err(Error::at(
-                pos,
-                format!("`{name}` gives a value, so it is called with no `()`"),
-            ));
         }
         let mut values = Vec::new();
         let mut outs = Vec::new();
@@ -221,9 +213,47 @@ impl<'a> Scope<'a> {
 
     /// A new name, or a variable of the type.
     fn out_place(&mut self, arg: &'a ast::Expr, ty: Type, name: &str) -> Result<Place, Error> {
+        // A new name written with `let`, like `let found: SQLite3?`.
+        if let ast::ExprKind::Fresh {
+            name: local,
+            ty: written,
+        } = &arg.kind
+        {
+            self.can_declare(local, arg.pos)?;
+            if self.find(local).is_some() {
+                return Err(Error::at(
+                    arg.pos,
+                    format!("`{local}` is already defined in this function"),
+                ));
+            }
+            if let Some(written) = written {
+                let wanted = self.written(written)?;
+                if !self.meet(wanted, ty) {
+                    return Err(Error::at(
+                        written.pos,
+                        format!(
+                            "`{name}` gives {} back here, but `{local}` is written as {}",
+                            self.a(ty),
+                            self.a(wanted)
+                        ),
+                    ));
+                }
+            }
+            if written.is_none() {
+                self.note_name(arg.pos, ty);
+            }
+            let index = self.declare(local, ty, Kind::Variable);
+            return Ok(Place {
+                local: index,
+                reals: 0..self.size(ty),
+                hops: Vec::new(),
+                ty,
+            });
+        }
         match &arg.kind {
             ast::ExprKind::Variable(local) if self.is_new(local, arg.pos)? => {
                 self.can_declare(local, arg.pos)?;
+                self.note_name(arg.pos, ty);
                 let index = self.declare(local, ty, Kind::Variable);
                 return Ok(Place {
                     local: index,

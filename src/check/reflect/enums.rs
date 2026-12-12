@@ -48,6 +48,7 @@ impl<'a> Scope<'a> {
                 self.known_list(fields, Type::Meta(Meta::Field))
             }
             (Known::Case { owner, case }, "builder") => {
+                self.note_bare_call(pos);
                 return self.builder_value(
                     Made {
                         owner,
@@ -76,6 +77,13 @@ impl<'a> Scope<'a> {
     ) -> Result<Expr, Error> {
         let tables = self.tables;
         match (value, name, args) {
+            (Known::Case { owner, case }, "builder", []) => self.builder_value(
+                Made {
+                    owner,
+                    case: Some(case),
+                },
+                pos,
+            ),
             (Known::EnumType(owner), "case", [arg]) => {
                 let wanted = self.known_text(arg, name)?;
                 let found = tables.structs[owner]
@@ -205,6 +213,7 @@ impl<'a> Scope<'a> {
         };
         Ok(Expr {
             kind: ExprKind::Block(Block {
+                drops: Vec::new(),
                 steps,
                 tail: Some(Box::new(part)),
             }),
