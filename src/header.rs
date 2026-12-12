@@ -97,11 +97,24 @@ pub fn write(
             Some(library) => format!("{library}.{}", block.target.name),
             None => block.target.name.clone(),
         };
-        let methods: Vec<String> = block
+        let mut methods: Vec<String> = block
             .methods
             .iter()
             .map(|method| writer.function(method, INDENT))
             .collect();
+        // The word `static` stands in front of the name, below its comments.
+        methods.extend(block.statics.iter().map(|function| {
+            let text = writer.function(function, INDENT);
+            let head = format!("\n{INDENT}{}", function.name);
+            match text.find(&head) {
+                Some(at) => format!(
+                    "{}\n{INDENT}static {}",
+                    &text[..at],
+                    &text[at + 1 + INDENT.len()..]
+                ),
+                None => text.replacen(INDENT, &format!("{INDENT}static "), 1),
+            }
+        }));
         pieces.push((place, format!("{target} {{\n{}\n}}", methods.join("\n\n"))));
     }
     pieces.sort_by_key(|(place, _)| *place);
@@ -209,6 +222,12 @@ impl Writer<'_> {
                     Unit::Library(at) => format!("{}.{}", self.world.library_name(at), handle.name),
                     Unit::Own | Unit::Std => handle.name.clone(),
                 };
+            }
+            Type::Heap(at) => {
+                return format!("{}<{}>", ast::HEAP, self.written(self.checked.heaps[at]));
+            }
+            Type::Weak(at) => {
+                return format!("{}<{}>", ast::WEAK, self.written(self.checked.heaps[at]));
             }
             Type::Meta(meta) => return meta.name().to_string(),
             Type::Real | Type::Unit | Type::Unknown | Type::Open(_) | Type::Args(_) => {

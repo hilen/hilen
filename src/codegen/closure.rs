@@ -122,7 +122,10 @@ impl Generator<'_> {
             values.extend(reals.iter().copied());
             if own {
                 self.wait(arg.ty, &reals, frame);
-                taken.push((arg.ty, reals));
+                // A parameter of a heap takes it, the function drops it.
+                if !matches!(arg.ty, Type::Heap(_)) {
+                    taken.push((arg.ty, reals));
+                }
             }
         }
         frame.waiting.truncate(waiting);

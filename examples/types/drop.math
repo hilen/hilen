@@ -1,0 +1,28 @@
+File {
+    name: Text
+}
+
+File {
+    drop {
+        print("close {name}")
+    }
+}
+
+Ticket {
+    number: Z
+}
+
+Ticket {
+    copy {
+        print("copy of ticket {number}")
+    }
+}
+
+main {
+    file = File { name: "notes.txt" }
+    kept = file
+    print("open {kept.name}")
+    ticket = Ticket { number: 7 }
+    again = ticket
+    print(again.number)
+}

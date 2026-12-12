@@ -4,6 +4,8 @@
 //
 // A struct is an object with a key for each field. A field that is `None`
 // is left out, and a struct with a method `json` writes itself by it. A
+// heap is its value, and a `Weak` has no form in JSON, so a struct with one
+// writes itself by its own method `json`. A
 // case of an enum with no value is the text of its name, like "V4", and a
 // case with values is an object with its name as the key, like
 // {"Step":[1,2]}. A key of a dictionary is a text, a number or a case with
@@ -118,12 +120,17 @@ JsonWriter {
                     _ {}
                 }
                 a {
-                    Some(held) value(held)
+                    Some(held) inner {
+                        Heap(_) self.held(held)
+                        _ value(held)
+                    }
                     None {
                         out += "null"
                     }
                 }
             }
+            Heap(_) held(a)
+            Weak(_) refuse("json cannot write {T}, a `Weak` has no form in JSON")
             Struct(info) info.method("json") {
                 Some(own) {
                     out += own.call(a)
@@ -134,13 +141,17 @@ JsonWriter {
                     first = true
                     for field in info.fields {
                         field.type {
-                            Option(_) field.get(a) {
+                            Weak(_) refuse("json cannot write the field {field.name} of {info.name}, a `Weak` has no form in JSON. Give {info.name} a method `json`")
+                            Option(inner) field.get(a) {
                                 Some(held) {
                                     item(first)
                                     first = false
                                     out += "\"{field.name}\""
                                     colon()
-                                    value(held)
+                                    inner {
+                                        Heap(_) self.held(held)
+                                        _ value(held)
+                                    }
                                 }
                                 None {}
                             }
@@ -188,6 +199,11 @@ JsonWriter {
             }
             _ refuse("json cannot write {T}")
         }
+    }
+
+    // The value a heap or a `Weak` points to.
+    held<Value> Weak<Value> {
+        value<Value>(a)
     }
 
     // A text in quotes, with an escape for `"`, `\` and each byte below 32.
@@ -339,6 +355,7 @@ JsonReader {
             }
             Ok(Some(value?))
         }
+        Heap(_) heap
         Struct(info) {
             if peek != '{' {
                 return Err("expected an object, found {found}")
@@ -362,6 +379,10 @@ JsonReader {
                     space()
                     taken = false
                     for field in info.fields {
+                        field.type {
+                            Weak(_) refuse("from_json cannot read the field {field.name} of {info.name}, a `Weak` has no form in JSON")
+                            _ {}
+                        }
                         if name == field.name {
                             draft.set(field, value?)
                             taken = true
@@ -722,6 +743,12 @@ JsonReader {
             at++
         }
         Ok(code)
+    }
+
+    // A new heap with the value that is read.
+    heap<Value> -> Result<Heap<Value>> {
+        held: Value = value?
+        Ok(Heap.new(held))
     }
 
     // Steps over a value of any type, which no field takes.

@@ -238,7 +238,7 @@ impl<'g> Generator<'g> {
                 visit(self, Leaf::Text, at, frame);
             }
             Type::Struct(index) if program.structs[index].cases.is_empty() => {
-                let mut start = at;
+                let mut start = at + usize::from(program.structs[index].live);
                 for field in &program.structs[index].fields {
                     self.leaves(field.ty, start, row, frame, visit);
                     start += size(&program.structs, field.ty);
@@ -285,7 +285,9 @@ impl<'g> Generator<'g> {
             | Type::Args(_)
             | Type::Array(_)
             | Type::Dict(_)
-            | Type::Function(_) => {}
+            | Type::Function(_)
+            | Type::Heap(_)
+            | Type::Weak(_) => {}
         }
     }
 

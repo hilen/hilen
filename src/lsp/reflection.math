@@ -16,6 +16,10 @@ Type {
     Enum(EnumType)
     Function(FunctionType)
     Handle(Text)
+    // A value with 1 owner in a block of its own, like `Heap<Node>`.
+    Heap(Type)
+    // A value that points to a heap and does not own it, like `Weak<Node>`.
+    Weak(Type)
 }
 
 // A number type, like `R` or `U8`.

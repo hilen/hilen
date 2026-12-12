@@ -2,6 +2,7 @@
 //! protocol on its stdin and stdout.
 
 mod body;
+mod content;
 mod heads;
 mod index;
 mod known;
@@ -12,20 +13,20 @@ mod tests;
 mod text;
 mod walk;
 
-use std::{borrow::Cow, collections::HashMap, path::PathBuf};
+use std::{borrow::Cow, collections::HashMap, mem::take, path::PathBuf};
 
-use lsp_server::{Connection, ErrorCode, Message, Notification, Request, Response};
+use lsp_server::{Connection, ErrorCode, Message, Notification, Request, RequestId, Response};
 use lsp_types::{
     CodeLens, CodeLensOptions, CodeLensParams, Command, CompletionItem, CompletionItemKind,
     CompletionOptions, CompletionParams, CompletionResponse, GotoDefinitionParams,
     GotoDefinitionResponse, Hover, HoverContents, HoverParams, HoverProviderCapability,
-    InitializeParams, InitializeResult, InlayHint, InlayHintKind, InlayHintLabel, InlayHintParams,
-    Location, MarkupContent, MarkupKind, OneOf, Position, PublishDiagnosticsParams,
-    ReferenceParams, RenameParams, SemanticToken, SemanticTokenModifier, SemanticTokenType,
-    SemanticTokens, SemanticTokensFullOptions, SemanticTokensLegend, SemanticTokensOptions,
-    SemanticTokensParams, SemanticTokensResult, SemanticTokensServerCapabilities,
-    ServerCapabilities, ServerInfo, TextDocumentPositionParams, TextDocumentSyncCapability,
-    TextDocumentSyncKind, TextEdit, Uri, WorkspaceEdit,
+    InitializeParams, InlayHint, InlayHintKind, InlayHintLabel, InlayHintParams, Location,
+    MarkupContent, MarkupKind, OneOf, Position, PublishDiagnosticsParams, ReferenceParams,
+    RenameParams, SemanticToken, SemanticTokenModifier, SemanticTokenType, SemanticTokens,
+    SemanticTokensFullOptions, SemanticTokensLegend, SemanticTokensOptions, SemanticTokensParams,
+    SemanticTokensResult, SemanticTokensServerCapabilities, ServerCapabilities, ServerInfo,
+    TextDocumentPositionParams, TextDocumentSyncCapability, TextDocumentSyncKind, TextEdit, Uri,
+    WorkspaceEdit,
     notification::{
         DidChangeTextDocument, DidCloseTextDocument, DidOpenTextDocument,
         Notification as NotificationKind, PublishDiagnostics,
@@ -39,10 +40,14 @@ use serde_json::{Value, from_value, to_value};
 use url::Url;
 
 use self::{
+    content::{
+        Capabilities, ContentParams, ContentWorkspace, Started, TextDocumentContent,
+        TextDocumentContentRefresh, header_uri, is_content,
+    },
     index::{Function, Index, Numbers, Role, Symbol, Ty},
     known::{Home, Known, OfferKind},
     problems::clean,
-    shelf::{Book, Part, book, book_of, books, file_uri, header_copy, sources, write_copies},
+    shelf::{Book, Part, book, books, file_uri, sources},
     text::{Encoding, Lines},
 };
 use crate::{
@@ -106,11 +111,6 @@ const ROLES: [Role; 13] = [
 ];
 
 pub fn serve() -> Result<(), Error> {
-    // With no copies a jump into the standard library finds no file, the
-    // rest of the server works.
-    if let Err(error) = write_copies() {
-        eprintln!("math lsp: the copies of the standard library were not written: {error}");
-    }
     let (connection, io_threads) = Connection::stdio();
     let outcome = run(&connection);
     // The thread that writes ends when the last sender is gone.
@@ -127,13 +127,18 @@ fn run(connection: &Connection) -> Result<(), Error> {
         docs: HashMap::new(),
         headers: HashMap::new(),
         marked: HashMap::new(),
+        stale: Vec::new(),
+        asked: 0,
     };
-    let result = InitializeResult {
-        capabilities: server.capabilities(),
-        server_info: Some(ServerInfo {
+    let result = Started {
+        capabilities: Capabilities {
+            base: server.capabilities(),
+            workspace: ContentWorkspace::new(),
+        },
+        server_info: ServerInfo {
             name: NAME.to_string(),
             version: Some(env!("CARGO_PKG_VERSION").to_string()),
-        }),
+        },
     };
     let result = to_value(result).map_err(Error::backend)?;
     connection
@@ -156,8 +161,15 @@ fn run(connection: &Connection) -> Result<(), Error> {
                     let notice = Notification::new(method, problems);
                     send(connection, Message::Notification(notice))?;
                 }
+                for uri in take(&mut server.stale) {
+                    server.asked += 1;
+                    let id = RequestId::from(server.asked);
+                    let method = TextDocumentContentRefresh::METHOD.to_string();
+                    let ask = Request::new(id, method, ContentParams { uri });
+                    send(connection, Message::Request(ask))?;
+                }
             }
-            // This side asks the editor nothing, so no answer is due.
+            // The editor answers a refresh with nothing.
             Message::Response(_) => {}
         }
     }
@@ -253,6 +265,11 @@ struct Server {
     /// the folder of the project. The next check of the project takes the
     /// mistake away from the ones that have none any more.
     marked: HashMap<PathBuf, Vec<Uri>>,
+    /// The open headers whose text changed, the editor is asked to read
+    /// them again.
+    stale: Vec<Uri>,
+    /// The number of the last request of the server to the editor.
+    asked: i32,
 }
 
 /// The file an address names.
@@ -363,6 +380,9 @@ impl Server {
             InlayHintRequest::METHOD => {
                 reply::<InlayHintRequest>(request, |params| Ok(self.hints(&params)))
             }
+            TextDocumentContent::METHOD => {
+                reply::<TextDocumentContent>(request, |params| self.content(&params.uri))
+            }
             method => Response::new_err(
                 request.id.clone(),
                 ErrorCode::MethodNotFound as i32,
@@ -428,7 +448,7 @@ impl Server {
         let mut shelf = books().to_vec();
         if let Some(headers) = self.headers.get(&project.folder) {
             for (name, header) in headers {
-                let uri = header_copy(name, header);
+                let uri = header_uri(&project.folder, name);
                 let part = Part::Header(name.clone());
                 shelf.push(book(header.clone(), uri, part, books()));
             }
@@ -619,6 +639,11 @@ impl Server {
     /// of the test: `math run` takes the same words.
     fn lenses(&self, params: &CodeLensParams) -> Result<Option<Vec<CodeLens>>, String> {
         let uri = &params.text_document.uri;
+        // A file of the standard library or the header of a library is no
+        // program, nothing in it runs.
+        if is_content(uri) {
+            return Ok(Some(Vec::new()));
+        }
         let Some(view) = self.view(uri) else {
             return Ok(None);
         };
@@ -692,7 +717,7 @@ impl Server {
         // text that cannot change.
         let known = view.known();
         let defined = match known.definition(&symbol) {
-            Some((Home::Here, bytes)) if book_of(view.text).is_none() => Some(bytes),
+            Some((Home::Here, bytes)) if !is_content(&place.text_document.uri) => Some(bytes),
             // Another source file of the project defines it.
             Some((Home::Library(at), _))
                 if view

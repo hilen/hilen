@@ -2,14 +2,15 @@ mod cases;
 mod expr;
 mod flow;
 mod import;
+mod methods;
 mod types;
 
 use std::mem::replace;
 
 use crate::{
     ast::{
-        BinaryOp, Binding, Block, Body, Constant, Expr, ExprKind, Function, Impl, List, PARAM,
-        Program, Statement, Struct, TEST, TypeName,
+        BinaryOp, Binding, Block, Body, Constant, Expr, ExprKind, Function, List, PARAM, Program,
+        Statement, Struct, TEST,
     },
     error::{Error, Pos},
     lexer::{Token, TokenKind},
@@ -269,6 +270,8 @@ impl Parser<'_> {
             )
         };
         match self.peek_at(ahead) {
+            // A function called on the name of the type.
+            TokenKind::Static => true,
             TokenKind::Ident(_) => {
                 let head = self.behind_declared(ahead + 1);
                 let next = self.peek_at(head);
@@ -346,60 +349,6 @@ impl Parser<'_> {
         })
     }
 
-    /// The methods of a struct, like `Point { length { .. } }`. No word
-    /// marks the block: it holds functions where a struct holds fields.
-    fn methods(&mut self) -> Result<Impl, Error> {
-        let library = if self.library_at(0) {
-            let (library, _) = self.name("a library name")?;
-            self.expect(&TokenKind::Dot, "`.`")?;
-            Some(library)
-        } else {
-            None
-        };
-        let (name, pos) = self.name("a struct name")?;
-        if self.peek() == &TokenKind::Less {
-            return Err(Error::at(
-                self.advance().pos,
-                format!(
-                    "a block of methods has no `< >`, its methods take the type names of `{name}` from where `{name}` is defined"
-                ),
-            ));
-        }
-        let target = TypeName {
-            library,
-            name,
-            pos,
-            args: Vec::new(),
-            list: None,
-        };
-        self.expect(&TokenKind::LeftBrace, "`{`")?;
-        let mut methods = Vec::new();
-        while !self.eat(&TokenKind::RightBrace) {
-            if self.heads_case(0) {
-                let pos = self.advance().pos;
-                return Err(Error::at(
-                    pos,
-                    format!(
-                        "a case of `{0}` stands in the block of its cases, `{0} {{ .. }}` with no methods",
-                        target.name
-                    ),
-                ));
-            }
-            if matches!(self.peek(), TokenKind::Ident(_)) && self.peek_at(1) == &TokenKind::Colon {
-                let pos = self.advance().pos;
-                return Err(Error::at(
-                    pos,
-                    format!(
-                        "a field of `{0}` stands in a block of its own, `{0} {{ .. }}` with no methods",
-                        target.name
-                    ),
-                ));
-            }
-            methods.push(self.function("a method or `}`", true)?);
-        }
-        Ok(Impl { target, methods })
-    }
-
     /// A function, from its name on. `method` says it is a method of a
     /// struct, where its name can be a sign, like `+ C { .. }`. One that
     /// takes no value has no `()`, like `main { .. }`. One that takes 1
@@ -426,6 +375,7 @@ impl Parser<'_> {
             body,
             head,
             whole: start..self.read_to(),
+            on_type: None,
         })
     }
 
@@ -542,6 +492,7 @@ impl Parser<'_> {
                 body,
                 head,
                 whole: start..self.read_to(),
+                on_type: None,
             });
         }
         if self.peek() != &TokenKind::LeftBrace {
@@ -571,6 +522,7 @@ impl Parser<'_> {
                 body: Body::Hidden { changes },
                 head,
                 whole: start..self.read_to(),
+                on_type: None,
             });
         }
         // Fields behind a name with a small first letter: a struct that
@@ -598,6 +550,7 @@ impl Parser<'_> {
             body,
             head,
             whole: start..self.read_to(),
+            on_type: None,
         })
     }
 
@@ -663,6 +616,18 @@ impl Parser<'_> {
             if self.peek() == &TokenKind::Equals {
                 let pos = self.advance().pos;
                 let value = self.expr()?;
+                if self.eat(&TokenKind::Else) {
+                    let otherwise = self.block()?;
+                    self.no_semicolon()?;
+                    statements.push(Statement::Guard {
+                        target: expr,
+                        ty: None,
+                        pos,
+                        value,
+                        otherwise,
+                    });
+                    continue;
+                }
                 self.no_semicolon()?;
                 statements.push(Statement::Assign {
                     target: expr,
@@ -716,13 +681,28 @@ impl Parser<'_> {
     }
 
     /// A new name of a function with its type written, like
-    /// `total: R = 0`. Its value ends with its line.
+    /// `total: R = 0`. Its value ends with its line, or with the block of
+    /// an `else` behind it, which makes it a guard.
     fn declaration(&mut self) -> Result<Statement, Error> {
         let (name, pos) = self.name("a name")?;
         self.expect(&TokenKind::Colon, "`:`")?;
         let ty = self.type_name("a type")?;
-        self.expect(&TokenKind::Equals, "`=`")?;
+        let equals = self.expect(&TokenKind::Equals, "`=`")?;
         let value = self.expr()?;
+        if self.eat(&TokenKind::Else) {
+            let otherwise = self.block()?;
+            self.no_semicolon()?;
+            return Ok(Statement::Guard {
+                target: Expr {
+                    kind: ExprKind::Variable(name),
+                    pos,
+                },
+                ty: Some(ty),
+                pos: equals,
+                value,
+                otherwise,
+            });
+        }
         self.no_semicolon()?;
         Ok(Statement::Declare {
             name,

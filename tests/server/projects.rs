@@ -2,7 +2,7 @@
 //! problems, the uses and the renames that go over more than 1 file.
 
 use std::{
-    fs::{create_dir_all, metadata, read_to_string, write},
+    fs::{create_dir_all, write},
     path::Path,
     str::FromStr,
 };
@@ -18,11 +18,20 @@ use lsp_types::{
 use tempfile::{TempDir, tempdir};
 use url::Url;
 
-use super::{Editor, hover, rename, target};
+use super::{Editor, hover, lenses::lenses, rename, target};
 
 /// The address of a file.
 fn address(path: &Path) -> Uri {
     Uri::from_str(Url::from_file_path(path).unwrap().as_str()).unwrap()
+}
+
+/// The address the server gives the header of the library `name` of the
+/// project in `folder`.
+fn header_address(folder: &Path, name: &str) -> Uri {
+    let mut url = Url::parse(&format!("math:header/{name}.math")).unwrap();
+    url.query_pairs_mut()
+        .append_pair("project", &folder.to_string_lossy());
+    Uri::from_str(url.as_str()).unwrap()
 }
 
 fn open(editor: &mut Editor, uri: &Uri, text: &str) {
@@ -78,17 +87,10 @@ fn a_file_of_a_project_knows_the_other_files_and_the_libraries() {
     assert_eq!(hover(&mut editor, &at(16)), "```math\ndouble R -> R\n```");
     let (header, name) = target(&mut editor, &at(16));
     assert_eq!(name, "double");
-    let header_path = Url::parse(header.as_str()).unwrap().to_file_path().unwrap();
-    // The header of the library is a copy an editor can open and not
-    // change, in the folder of what the compiler keeps.
-    assert_eq!(header_path.file_name().unwrap(), "geo.math");
-    assert!(header_path.starts_with(editor.cache.path().join("math").join("headers")));
-    assert!(metadata(&header_path).unwrap().permissions().readonly());
-    assert!(
-        read_to_string(&header_path)
-            .unwrap()
-            .contains("double R -> R = 2 * a")
-    );
+    // The header of the library is a text the server gives, under an
+    // address that names the library and the project.
+    assert_eq!(header, header_address(&dir.path().join("app"), "geo"));
+    assert!(editor.text_at(&header).contains("double R -> R = 2 * a"));
 
     // A mistake in the other file shows in that file, at its place, also
     // when the file is not open. The file that was edited has none.
@@ -262,8 +264,7 @@ fn a_name_with_its_library_in_front_leads_to_the_library() {
     assert_eq!(hover(&mut editor, &at(15)), "```math\ndouble R -> R\n```");
     let (header, name) = target(&mut editor, &at(15));
     assert_eq!(name, "double");
-    let header_path = Url::parse(header.as_str()).unwrap().to_file_path().unwrap();
-    assert_eq!(header_path.file_name().unwrap(), "geo.math");
+    assert_eq!(header, header_address(&dir.path().join("app"), "geo"));
 
     // The library itself shows the line of the project file that names
     // it, and leads to the top of its header.
@@ -340,5 +341,59 @@ fn a_rename_changes_every_file_of_the_project() {
     assert_eq!(starts(&b), [Position::new(1, 10)]);
     assert_eq!(starts(&a), [Position::new(0, 0)]);
     assert_eq!(starts(&c), [Position::new(0, 12), Position::new(0, 17)]);
+    editor.end();
+}
+
+#[test]
+fn an_open_header_is_read_again_when_its_library_changes() {
+    let dir = tempdir().unwrap();
+    let text = "main {\n    print(geo.double(3))\n}\n";
+    let files = [
+        ("geo/math.toml", "[package]\nname = \"geo\"\n"),
+        ("geo/a.math", "double R = 2 * a\n\norigin -> R = 0\n"),
+        (
+            "app/math.toml",
+            "[package]\nname = \"app\"\n\n[dependencies]\ngeo = { path = \"../geo\" }\n",
+        ),
+        ("app/b.math", text),
+    ];
+    write_files(&dir, &files);
+    let header = header_address(&dir.path().join("app"), "geo");
+
+    // Right after the start the server knows no header yet, it looks at
+    // the project for it.
+    let mut editor = Editor::start();
+    let first = editor.text_at(&header);
+    assert!(first.contains("double R -> R = 2 * a"), "{first}");
+    open(&mut editor, &header, &first);
+    assert!(editor.problems().diagnostics.is_empty());
+    // `origin` of the header takes no value, and still nothing in a
+    // header runs.
+    assert!(first.contains("origin -> R = 0"), "{first}");
+    assert!(lenses(&mut editor, &TextDocumentIdentifier::new(header.clone())).is_empty());
+
+    let b = address(&dir.path().join("app/b.math"));
+    open(&mut editor, &b, text);
+    assert!(editor.problems().diagnostics.is_empty());
+
+    // The library changes, and the next check of the project reads its
+    // new header. The editor shows the old text, so the server asks it to
+    // read the header again.
+    write(
+        dir.path().join("geo/a.math"),
+        "double R = 3 * a\n\norigin -> R = 0\n",
+    )
+    .unwrap();
+    retype(&mut editor, &b, 2, text);
+    assert!(editor.problems().diagnostics.is_empty());
+    assert_eq!(editor.refreshed(), header);
+    let second = editor.text_at(&header);
+    assert!(second.contains("double R -> R = 3 * a"), "{second}");
+
+    // A check that reads the same header again asks nothing.
+    retype(&mut editor, &header, 2, &second);
+    assert!(editor.problems().diagnostics.is_empty());
+    retype(&mut editor, &b, 3, text);
+    assert!(editor.problems().diagnostics.is_empty());
     editor.end();
 }

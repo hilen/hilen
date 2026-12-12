@@ -4,8 +4,8 @@ Point {
 }
 
 zero -> T? = T {
-    Number(_) Some(0)
-    Text Some("")
+    Number(_) 0
+    Text ""
     Struct(info) {
         draft = info.builder
         for field in info.fields {

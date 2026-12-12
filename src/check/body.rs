@@ -2,9 +2,8 @@
 
 use super::{
     Signature, Tables,
-    functions::free_name,
+    heap::takes_heap,
     known::nothing,
-    names::Seen,
     numbers::{Reading, changed, to},
     template::Want,
 };
@@ -12,7 +11,6 @@ use crate::{
     ast::{self, BinaryOp, Block, Body, ExprKind as Source, Statement},
     error::{Error, Pos, Unit},
     meta::Known,
-    names::{is_small_case, small_case},
     number::{common, fits},
     typed::{self, Builtin, Expr, ExprKind, Function, Place, Statement as Step, TextOp, Type},
 };
@@ -23,6 +21,9 @@ pub(super) enum Kind {
     /// A name the body gave its first value. It can get a new one.
     Variable,
     Parameter,
+    /// A parameter written as a heap. The function takes the heap and owns
+    /// it.
+    Taken,
     /// The struct of a method.
     SelfValue,
     /// The number of a method on a number type. The method gives no
@@ -117,6 +118,16 @@ pub(super) struct Scope<'a> {
     /// Each `?` of the body, with its place and whether it stands behind
     /// an optional value.
     pub(super) tries: Vec<(Pos, bool)>,
+    /// The locals whose value holds a heap and moved out, each with the
+    /// place of its move. A local has no value from its move on, until it
+    /// gets a new one.
+    pub(super) moved: Vec<(usize, Pos)>,
+    /// The value that is read now is lent to a parameter that does not take
+    /// it, so a value that holds a heap does not move.
+    pub(super) lending: bool,
+    /// The arrays of heaps the `for` loops around the code walk, each with
+    /// its name as the code writes it.
+    pub(super) walked: Vec<(Place, String)>,
 }
 
 /// A statement that runs a value. A value the checker knows did its work
@@ -145,7 +156,8 @@ pub(super) fn symbol(tables: &Tables, signature: &Signature, source: &ast::Funct
         None => String::new(),
     };
     // Each copy of a template is a function of its own, so the type of
-    // its `T` is a part of its symbol.
+    // its `T` is a part of its symbol. A `static` function has its type in
+    // its symbol, so 2 types can have one of the same name.
     let of = match signature.copy {
         Some(copy) if copy.knowns != 0 => {
             format!("..{}.k{}", tables.symbol_name(copy.of), copy.knowns)
@@ -153,6 +165,9 @@ pub(super) fn symbol(tables: &Tables, signature: &Signature, source: &ast::Funct
         Some(copy) => format!("..{}", tables.symbol_name(copy.of)),
         None => String::new(),
     };
+    if let Some(on_type) = &source.on_type {
+        return format!("math_static_{library}{on_type}.{name}{of}");
+    }
     let Some(owner) = signature.owner else {
         // The prefix keeps a function named like a C library one, `free` or `pow`,
         // from taking the place of that one at link time.
@@ -198,6 +213,9 @@ impl<'a> Scope<'a> {
             reading,
             returns: None,
             tries: Vec::new(),
+            moved: Vec::new(),
+            lending: false,
+            walked: Vec::new(),
             tables,
             signature,
             locals: Vec::new(),
@@ -246,7 +264,12 @@ impl<'a> Scope<'a> {
                 known_params.push((param.name.as_str(), *ty, values.next()));
                 continue;
             }
-            self.declare(&param.name, *ty, Kind::Parameter);
+            let kind = if takes_heap(&param.ty) {
+                Kind::Taken
+            } else {
+                Kind::Parameter
+            };
+            self.declare(&param.name, *ty, kind);
         }
         let params = self.locals.len();
         for (name, ty, value) in known_params {
@@ -343,7 +366,15 @@ impl<'a> Scope<'a> {
         let tail = match &block.tail {
             Some(tail) => {
                 self.hint = hint;
-                Some(Box::new(self.expr(tail)?))
+                let found = self.expr(tail)?;
+                let found = match hint {
+                    Some(wanted) => match self.heap_fit(&found, wanted) {
+                        Some(fitting) => fitting,
+                        None => self.wrap_some(found, wanted).0,
+                    },
+                    None => found,
+                };
+                Some(Box::new(self.taken(found, tail.pos)?))
             }
             None => None,
         };
@@ -367,6 +398,7 @@ impl<'a> Scope<'a> {
                 if !fits {
                     return Err(self.declared_as(name, wanted, found.ty, value.pos));
                 }
+                let found = self.taken(found, value.pos)?;
                 if self.find(name).is_some() {
                     return Err(Error::at(
                         *pos,
@@ -388,14 +420,23 @@ impl<'a> Scope<'a> {
                     if let Some(wanted) = wished {
                         found = self.coerce(found, wanted).0;
                     }
+                    let found = self.taken(found, value.pos)?;
                     let ty = found.ty;
                     return self.first_value(name, ty, found, Some(target.pos), value.pos);
                 }
                 self.changes_known(target)?;
+                self.refilled(target);
                 let (place, ty) = self.target(target, *pos)?;
                 let value = self.typed(value, ty)?;
                 Ok(Step::Set { place, value })
             }
+            Statement::Guard {
+                target,
+                ty,
+                pos,
+                value,
+                otherwise,
+            } => self.guard(target, ty.as_ref(), *pos, value, otherwise),
             Statement::Update { target, pos, value } => {
                 // Only the refusal counts here: a constant cannot change.
                 // A name that is not there yet is unknown, `+=` starts none.
@@ -506,8 +547,9 @@ impl<'a> Scope<'a> {
                 list,
                 body,
             } => {
-                let list_pos = list.pos;
+                let source = list;
                 let list = self.value(list)?;
+                let list_pos = source.pos;
                 if let ExprKind::Known(Known::List(items)) = &list.kind {
                     return self.unrolled(name, *pos, items.clone(), list.ty, body);
                 }
@@ -533,8 +575,14 @@ impl<'a> Scope<'a> {
                 }
                 // The element is known only inside its loop.
                 let outer = self.visible.len();
+                let element = self.loop_element(element, list_pos)?;
                 let element = self.declare(name, element, Kind::Element);
-                let body = self.looped(body)?;
+                let walks = self.walk(&list, source);
+                let body = self.looped(body);
+                if walks {
+                    self.walked.pop();
+                }
+                let body = body?;
                 self.visible.truncate(outer);
                 Ok(Step::Each {
                     element,
@@ -550,9 +598,11 @@ impl<'a> Scope<'a> {
 
     /// The body of a loop. A loop gives no value, so its body gives none.
     pub(super) fn looped(&mut self, body: &'a Block) -> Result<typed::Block, Error> {
+        let (outer, before) = (self.locals.len(), self.moved.clone());
         self.loops += 1;
         let block = self.block(body, None)?;
         self.loops -= 1;
+        self.loop_moves(outer, before, body.leaves())?;
         if let Some(tail) = &body.tail
             && !matches!(block.ty(), Type::Unit | Type::Unknown)
         {
@@ -575,78 +625,10 @@ impl<'a> Scope<'a> {
         Ok(())
     }
 
-    /// The place a statement gives a new value, with the type of the value
-    /// it holds now. `pos` is the place of the sign of the statement.
-    pub(super) fn target(
-        &mut self,
-        target: &'a ast::Expr,
-        pos: Pos,
-    ) -> Result<(Place, Type), Error> {
-        let old = self.expr(target)?;
-        let Some(place) = self.place(&old) else {
-            return Err(Error::at(
-                pos,
-                "only a variable or a field of it can get a new value",
-            ));
-        };
-        if let Some(what) = self.fixed(&place, target.pos) {
-            return Err(Error::at(target.pos, format!("{what} and cannot change")));
-        }
-        Ok((place, old.ty))
-    }
-
-    /// A bare name in front of a `=` is new by it: no local has the name,
-    /// and in a method no field of its struct. A constant cannot get a
-    /// new value.
-    pub(super) fn is_new(&self, name: &str, pos: Pos) -> Result<bool, Error> {
-        if self.find(name).is_some() {
-            return Ok(false);
-        }
-        let tables = self.tables;
-        if let Some(Type::Struct(owner)) = self.signature.owner
-            && tables.structs[owner]
-                .fields
-                .iter()
-                .any(|field| field.name == name)
-        {
-            return Ok(false);
-        }
-        if let Seen::One(index) = tables.constant_names.seen(tables.world, self.unit, name)
-            && self.sees(index)
-        {
-            return Err(Error::at(
-                pos,
-                format!("`{name}` is a constant and cannot change"),
-            ));
-        }
-        Ok(true)
-    }
-
-    /// Refuses a name that cannot be declared here.
-    pub(super) fn can_declare(&self, name: &str, pos: Pos) -> Result<(), Error> {
-        if self.valued.is_some() {
-            return Err(Error::at(
-                pos,
-                "the value of a constant cannot declare a name",
-            ));
-        }
-        free_name(name, pos)?;
-        if !is_small_case(name) {
-            return Err(Error::at(
-                pos,
-                format!(
-                    "`{name}` is declared in a function, so it is written in small letters, like `{}`",
-                    small_case(name)
-                ),
-            ));
-        }
-        Ok(())
-    }
-
     /// A new local of type `ty` with its first value. `declared` is the
     /// place of its name when that value alone told its type. A value the
     /// checker knows gives a name the program holds nothing for.
-    fn first_value(
+    pub(super) fn first_value(
         &mut self,
         name: &'a str,
         ty: Type,
@@ -748,7 +730,7 @@ impl<'a> Scope<'a> {
     }
 
     /// The error for a value that is not of the type its name is declared as.
-    fn declared_as(&self, name: &str, wanted: Type, found: Type, pos: Pos) -> Error {
+    pub(super) fn declared_as(&self, name: &str, wanted: Type, found: Type, pos: Pos) -> Error {
         Error::at(
             pos,
             format!(

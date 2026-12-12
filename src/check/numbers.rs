@@ -294,12 +294,31 @@ impl<'a> Scope<'a> {
     /// is, or changed to the type when every value of its own type fits
     /// there. The flag says the value is one of the type now.
     pub(super) fn coerce(&mut self, found: Expr, wanted: Type) -> (Expr, bool) {
+        // An open number meets any type, so it is wrapped before it meets
+        // an `Option`, which settles it as the type the `Some` holds.
+        let open = matches!(self.now(found.ty), Type::Open(_));
+        let found = if open {
+            let (found, wrapped) = self.wrap_some(found, wanted);
+            if wrapped {
+                return (found, true);
+            }
+            found
+        } else {
+            found
+        };
         if self.meet(found.ty, wanted) {
             return (found, true);
         }
         let (from, to) = (self.now(found.ty), self.now(wanted));
         if from.is_number() && to.is_number() && fits(from, to) {
             return (changed(found, to), true);
+        }
+        if let Some(fitting) = self.heap_fit(&found, wanted) {
+            return (fitting, true);
+        }
+        let (found, wrapped) = self.wrap_some(found, wanted);
+        if wrapped {
+            return (found, true);
         }
         self.wish(&found, wanted);
         (found, false)

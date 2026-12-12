@@ -1,26 +1,14 @@
 //! The standard library as an editor sees it: each of its files with its
-//! index, and a copy of each on the disk, so an editor can open the file a
-//! name of the library is defined in.
+//! index and its address, so an editor can open the file a name of the
+//! library is defined in.
 
-use std::{
-    borrow::Cow,
-    fs::{create_dir_all, metadata, read_to_string, remove_file, set_permissions, write},
-    io::{self, ErrorKind},
-    path::{Path, PathBuf},
-    str::FromStr,
-    sync::LazyLock,
-};
+use std::{borrow::Cow, path::Path, str::FromStr, sync::LazyLock};
 
 use lsp_types::Uri;
 use url::Url;
 
-use super::{index::Index, walk::typed};
-use crate::{
-    cache::{name_of, root},
-    error::Origin,
-    lexer::scan,
-    library::FILES,
-};
+use super::{content::std_uri, index::Index, walk::typed};
+use crate::{error::Origin, lexer::scan, library::FILES};
 
 /// Whose text a book is.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -39,7 +27,7 @@ pub enum Part {
 pub struct Book {
     pub text: Cow<'static, str>,
     pub index: Index,
-    /// Where an editor opens the text. None for a text with no file.
+    /// Where an editor opens the text. None for a text with no address.
     pub uri: Option<Uri>,
     pub part: Part,
 }
@@ -47,7 +35,7 @@ pub struct Book {
 /// The types reflection gives, as an editor sees them. The compiler knows
 /// them by itself, so only the editor reads this text.
 const REFLECTION: &str = include_str!("reflection.math");
-/// The name of the copy of `REFLECTION` on the disk.
+/// The name of `REFLECTION` among the files of the library.
 const REFLECTION_NAME: &str = "reflection.math";
 
 /// The name and the text of each book of the standard library: its files,
@@ -74,12 +62,12 @@ pub fn books() -> &'static [Book] {
 fn read(library: &[Book]) -> Vec<Book> {
     texts()
         .enumerate()
-        .map(|(at, (_, text))| {
+        .map(|(at, (name, text))| {
             let scan = scan(text, Origin::Library(at));
             Book {
                 text: Cow::Borrowed(text),
                 index: Index::new(&scan.tokens, &scan.comments, library),
-                uri: uri(at),
+                uri: std_uri(name),
                 part: Part::Standard,
             }
         })
@@ -132,81 +120,15 @@ pub fn sources(files: Vec<(String, Option<Uri>)>, around: &[Book]) -> Vec<Book> 
     books
 }
 
-/// The file of the library a text is, when it is the copy of one. An
-/// editor that opened a copy sends its text like the text of any file.
-pub fn book_of(text: &str) -> Option<usize> {
-    texts().position(|(_, known)| known == text)
-}
-
-/// The folder of the copies: `std` in the cache folder of the compiler,
-/// then a folder named by the text of the library. A program that keeps
-/// its own copy of a file an editor opens, like far, takes a file at 1
-/// path for one that never changes. So another text gets another path.
-fn folder() -> Option<PathBuf> {
-    let mut parts = Vec::with_capacity(2 * FILES.len() + 2);
-    for (name, text) in texts() {
-        parts.push(name.as_bytes());
-        parts.push(text.as_bytes());
-    }
-    Some(root()?.join("std").join(name_of(&parts)))
-}
-
-/// Writes the copy of every file that is not on the disk as this binary
-/// has it.
-pub fn write_copies() -> io::Result<()> {
-    let folder = folder().ok_or_else(|| io::Error::other("no home folder is known"))?;
-    for (name, text) in texts() {
-        write_copy(&folder.join(name), text)?;
-    }
-    Ok(())
-}
-
-/// Writes a text an editor can open but not change, when the file is not
-/// there with that text already.
-fn write_copy(path: &Path, text: &str) -> io::Result<()> {
-    if read_to_string(path).is_ok_and(|old| old == text) {
-        return Ok(());
-    }
-    if let Some(folder) = path.parent() {
-        create_dir_all(folder)?;
-    }
-    // A copy has no write permission, so one with another text is removed
-    // and not written over.
-    match remove_file(path) {
-        Ok(()) => {}
-        Err(error) if error.kind() == ErrorKind::NotFound => {}
-        Err(error) => return Err(error),
-    }
-    write(path, text)?;
-    // The copy is only for reading: a change of it would change nothing in
-    // the library. An editor shows a file with no write permission as one
-    // that cannot change.
-    let mut permissions = metadata(path)?.permissions();
-    permissions.set_readonly(true);
-    set_permissions(path, permissions)
-}
-
-/// The address of a copy of the header of a library, written when it is
-/// not on the disk yet. Another header gets another path, like the copies
-/// of the standard library. None when the copy cannot be written.
-pub fn header_copy(name: &str, header: &str) -> Option<Uri> {
-    let folder = root()?.join("headers").join(name_of(&[header.as_bytes()]));
-    let path = folder.join(format!("{name}.math"));
-    if let Err(error) = write_copy(&path, header) {
-        eprintln!("math lsp: the header of `{name}` was not written: {error}");
-        return None;
-    }
-    file_uri(&path)
+/// The text of the file `name` of the standard library.
+pub fn std_text(name: &str) -> Option<&'static str> {
+    texts()
+        .find(|(known, _)| *known == name)
+        .map(|(_, text)| text)
 }
 
 /// The address of a file.
 pub fn file_uri(path: &Path) -> Option<Uri> {
     let url = Url::from_file_path(path).ok()?;
     Uri::from_str(url.as_str()).ok()
-}
-
-/// The address of the copy of a file of the library.
-fn uri(at: usize) -> Option<Uri> {
-    let (name, _) = texts().nth(at)?;
-    file_uri(&folder()?.join(name))
 }

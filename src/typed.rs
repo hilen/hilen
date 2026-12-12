@@ -12,15 +12,22 @@
 //! address of their memory, which counts the values that use it. A handle
 //! is 1 real with the bits of a C pointer, which nothing counts.
 //!
+//! A heap and a `Weak` are 1 real each too: the bits of the address of a
+//! block of their own, see `heap`.
+//!
 //! A whole number is 1 real too, which holds its 64 bits. One of fewer
 //! bits is kept as the same number of 64 bits, and one of 128 bits takes
 //! 2 reals, the low half first. An `F32` is kept as the `R` of the same
 //! value.
 
+pub mod heap;
+mod ops;
+
 use std::ops::Range;
 
+use self::heap::HeapOp;
 use crate::{
-    ast::{BOOL, BinaryOp, Comparison, Logic, OPTION, TEXT, function_type},
+    ast::{BOOL, BinaryOp, Comparison, HEAP, Logic, OPTION, TEXT, WEAK, function_type},
     builtins::{FileOp, SystemOp, TimeOp},
     error::{Pos, Unit},
     meta::{Known, Meta},
@@ -53,6 +60,12 @@ pub enum Type {
     /// its memory, which holds its code and a copy of each name of the
     /// code around it that it uses, and counts the values that use it.
     Function(usize),
+    /// A value with 1 owner in a block of its own, by the place of the
+    /// type of the value in `Program::heaps`.
+    Heap(usize),
+    /// A value that points to the block of a heap but does not own it, by
+    /// the place of the type of the value in `Program::heaps`.
+    Weak(usize),
     /// A handle type of an `import C` block, by its place in
     /// `Program::handles`.
     Handle(usize),
@@ -99,6 +112,9 @@ pub struct Program {
     /// what it gives.
     pub callables: Vec<(Vec<Type>, Type)>,
     pub handles: Vec<Handle>,
+    /// The type of the value of each heap type, which `Type::Heap` and
+    /// `Type::Weak` name.
+    pub heaps: Vec<Type>,
 }
 
 /// A test of a build of the tests.
@@ -132,6 +148,8 @@ impl Program {
                 function_type(&taken, one, &self.written(*gives))
             }
             Type::Handle(at) => self.handles[at].name.clone(),
+            Type::Heap(at) => format!("{HEAP}<{}>", self.written(self.heaps[at])),
+            Type::Weak(at) => format!("{WEAK}<{}>", self.written(self.heaps[at])),
             Type::Meta(meta) => meta.name().to_string(),
             Type::Struct(index) => {
                 let item = &self.structs[index];
@@ -206,6 +224,17 @@ pub struct Struct {
     /// takes no value and gives a `Text`. `print` and a text with values
     /// in braces write the struct with it.
     pub text: Option<usize>,
+    /// The struct has a `drop`, so its value has 1 more real in front of
+    /// its fields: 1 while the value is there, and 0 when it moved away or
+    /// never got one. The `drop` runs only for a value that is there.
+    pub live: bool,
+    /// Its method `drop`, by its place in the list of functions, which runs
+    /// when a value of it is dropped, before its fields are.
+    pub drop: Option<usize>,
+    /// Its method `copy`, which runs on each copy of a value of it, after
+    /// its fields are counted up. A struct with a `drop` and no `copy`
+    /// moves and is never copied.
+    pub copy: Option<usize>,
     /// The fields of the parent come first, so the reals of the parent
     /// are the first reals of the struct.
     pub parent: Option<usize>,
@@ -236,6 +265,9 @@ pub struct Function {
     /// The parameters the body changes. Each is a copy the function owns,
     /// so a change never reaches the caller.
     pub changed_params: Vec<usize>,
+    /// The parameters written as a heap. The function takes the heap of
+    /// each and owns it, the caller gives it up.
+    pub taking: Vec<usize>,
     pub result: Type,
     /// A method that changes its struct. It gives the changed `self` back
     /// in front of its result.
@@ -264,7 +296,7 @@ impl Function {
     /// The function drops the value of the local at `at` when it leaves:
     /// every local but a parameter the caller still holds.
     pub fn owns(&self, at: usize) -> bool {
-        at >= self.params || self.changed_params.contains(&at)
+        at >= self.params || self.changed_params.contains(&at) || self.taking.contains(&at)
     }
 }
 
@@ -376,6 +408,15 @@ pub enum Inside {
     Element(Expr),
     /// The value of a key of a dictionary.
     Value(Expr),
+    /// The value of a heap, in its block, of the type `value`. `weak` says
+    /// the step goes through a `Weak`, whose value can be gone. `unwrap` is
+    /// the message of the `!` of an optional heap the step goes through,
+    /// whose `None` has no block.
+    Heap {
+        weak: bool,
+        value: Type,
+        unwrap: Option<String>,
+    },
 }
 
 #[derive(Clone)]
@@ -523,6 +564,7 @@ pub enum ExprKind {
     /// A value the checker knows. Only a text, a whole number, a `Bool`
     /// and an array of them reach the code generator.
     Known(Known),
+    Heap(HeapOp),
 }
 
 /// Where `print` and `eprint` write.
@@ -599,57 +641,6 @@ pub enum ArrayOp {
     Join,
 }
 
-impl ArrayOp {
-    /// The methods a program calls with no `()`.
-    pub const MEMBERS: [Self; 4] = [Self::Sorted, Self::Reversed, Self::First, Self::Last];
-    /// The methods a program calls with `()`.
-    pub const METHODS: [Self; 14] = [
-        Self::Remove,
-        Self::Insert,
-        Self::Pop,
-        Self::Contains,
-        Self::IndexOf,
-        Self::Slice,
-        Self::Map,
-        Self::Filter,
-        Self::SortedBy,
-        Self::Find,
-        Self::Any,
-        Self::All,
-        Self::Fold,
-        Self::Join,
-    ];
-
-    /// The method a name means among `ops`.
-    pub fn named(ops: &[Self], name: &str) -> Option<Self> {
-        ops.iter().copied().find(|op| op.name() == name)
-    }
-
-    /// The name a program calls it by.
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::Remove => "remove",
-            Self::Insert => "insert",
-            Self::Pop => "pop",
-            Self::Contains => "contains",
-            Self::IndexOf => "index_of",
-            Self::Slice => "slice",
-            Self::Sorted => "sorted",
-            Self::Reversed => "reversed",
-            Self::First => "first",
-            Self::Last => "last",
-            Self::Map => "map",
-            Self::Filter => "filter",
-            Self::SortedBy => "sorted_by",
-            Self::Find => "find",
-            Self::Any => "any",
-            Self::All => "all",
-            Self::Fold => "fold",
-            Self::Join => "join",
-        }
-    }
-}
-
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum BitOp {
     And,
@@ -700,50 +691,6 @@ pub enum TextOp {
     Append,
 }
 
-impl TextOp {
-    /// The methods a program calls with no `()`.
-    pub const MEMBERS: [Self; 7] = [
-        Self::Count,
-        Self::Empty,
-        Self::Number,
-        Self::Lines,
-        Self::Words,
-        Self::Trim,
-        Self::Size,
-    ];
-    /// The methods that take places of bytes in `()`.
-    pub const PLACES: [Self; 2] = [Self::Byte, Self::Part];
-    /// The methods that take 1 text in `()`.
-    pub const METHODS: [Self; 4] = [
-        Self::Split,
-        Self::Contains,
-        Self::StartsWith,
-        Self::EndsWith,
-    ];
-
-    /// The name a program calls it by.
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::Count => "count",
-            Self::Empty => "is_empty",
-            Self::Number => "number",
-            Self::Lines => "lines",
-            Self::Words => "words",
-            Self::Trim => "trim",
-            Self::Split => "split",
-            Self::Contains => "contains",
-            Self::StartsWith => "starts_with",
-            Self::EndsWith => "ends_with",
-            Self::Join => "+",
-            Self::Size => "size",
-            Self::Byte => "byte",
-            Self::Part => "part",
-            Self::Letter => "letter",
-            Self::Append => "+=",
-        }
-    }
-}
-
 /// How many reals a value of a type holds.
 pub fn size(structs: &[Struct], ty: Type) -> usize {
     match ty {
@@ -757,16 +704,19 @@ pub fn size(structs: &[Struct], ty: Type) -> usize {
         | Type::Dict(_)
         | Type::Function(_)
         | Type::Handle(_)
+        | Type::Heap(_)
+        | Type::Weak(_)
         | Type::Open(_) => 1,
         Type::Unit | Type::Unknown | Type::Meta(_) | Type::Args(_) => 0,
         Type::Struct(index) => {
             let item = &structs[index];
             if item.cases.is_empty() {
-                return item
+                let fields: usize = item
                     .fields
                     .iter()
                     .map(|field| size(structs, field.ty))
                     .sum();
+                return usize::from(item.live) + fields;
             }
             let biggest = item
                 .cases
@@ -781,9 +731,10 @@ pub fn size(structs: &[Struct], ty: Type) -> usize {
 /// The reals of a field inside the reals of its struct.
 pub fn part(structs: &[Struct], owner: usize, field: usize) -> Range<usize> {
     let fields = &structs[owner].fields;
-    let start: usize = fields[..field]
-        .iter()
-        .map(|before| size(structs, before.ty))
-        .sum();
+    let start: usize = usize::from(structs[owner].live)
+        + fields[..field]
+            .iter()
+            .map(|before| size(structs, before.ty))
+            .sum::<usize>();
     start..start + size(structs, fields[field].ty)
 }

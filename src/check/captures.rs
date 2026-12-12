@@ -5,7 +5,7 @@
 
 use crate::{
     ast::{self, ExprKind as Source, PARAM, SECOND},
-    typed::{Block, Expr, ExprKind, Inside, Piece, Place, Statement},
+    typed::{Block, Expr, ExprKind, Inside, Piece, Place, Statement, heap::HeapOp},
 };
 
 /// The value names `a`, or with `second` also `b`.
@@ -83,6 +83,12 @@ fn statement_names(statement: &ast::Statement, second: bool) -> bool {
         | ast::Statement::Update { target, value, .. } => {
             names(target, second) || names(value, second)
         }
+        ast::Statement::Guard {
+            target,
+            value,
+            otherwise,
+            ..
+        } => names(target, second) || names(value, second) || block_names(otherwise, second),
         ast::Statement::While { condition, body } => {
             names(condition, second) || block_names(body, second)
         }
@@ -105,7 +111,15 @@ pub(super) fn renumber(expr: &mut Expr, new: &mut dyn FnMut(usize) -> usize) {
         | ExprKind::PrintText(..)
         | ExprKind::Text(_)
         | ExprKind::Known(_) => {}
-        ExprKind::Local(local) => *local = new(*local),
+        ExprKind::Local(local) | ExprKind::Heap(HeapOp::Move { local, .. }) => {
+            *local = new(*local);
+        }
+        ExprKind::Heap(
+            HeapOp::New(inner)
+            | HeapOp::Weak(inner)
+            | HeapOp::Get(inner)
+            | HeapOp::Deref { base: inner, .. },
+        ) => renumber(inner, new),
         ExprKind::Convert(inner)
         | ExprKind::Flip(inner)
         | ExprKind::Negate(inner)
@@ -196,6 +210,7 @@ fn in_place(place: &mut Place, new: &mut dyn FnMut(usize) -> usize) {
     for hop in &mut place.hops {
         match &mut hop.into {
             Inside::Element(inner) | Inside::Value(inner) => renumber(inner, new),
+            Inside::Heap { .. } => {}
         }
     }
 }

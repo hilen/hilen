@@ -1,22 +1,23 @@
 //! The type of every value of a body.
 
 use super::{
-    body::{Expected, Kind, Scope},
+    body::{Expected, Scope},
     call::wrong_count,
     logic::truth,
     names::Seen,
     numbers::decide,
     random::{RANDOM, SEED, random},
-    template::{Named, Pattern, Want},
+    reflect::type_value,
+    template::{Callee, Named, Pattern, Want},
     texts::BYTE,
 };
 use crate::{
-    ast::{self, BOOL, COMPLEX, ExprKind as Source, FieldInit, PARAM, SECOND},
+    ast::{self, BOOL, COMPLEX, ExprKind as Source, FieldInit, GET, PARAM, SECOND},
     builtins::{SystemOp, TimeOp},
     error::{Error, Pos, Unit},
     meta::Known,
     number,
-    typed::{ArrayOp, Expr, ExprKind, Hop, Inside, Place, Type, part, size},
+    typed::{ArrayOp, Expr, ExprKind, Type, part, size},
 };
 
 /// The 2 fields of the struct that a number like `4i` is.
@@ -105,6 +106,12 @@ impl<'a> Scope<'a> {
                 if let Some(library) = self.library_of(base) {
                     return self.library_value(library, name, pos);
                 }
+                if let Some(found) = self.heap_static(base, name, None, hint, pos)? {
+                    return Ok(found);
+                }
+                if let Some(function) = self.static_of(base, name, pos)? {
+                    return self.read(function, None, pos);
+                }
                 // The place of the whole is for the member, which can be a
                 // template method that takes its `T` from it.
                 let expected = self.expected.take();
@@ -117,7 +124,10 @@ impl<'a> Scope<'a> {
                 name,
                 args,
                 types,
-            } => self.method_call(base, name, args, types, pos),
+            } => match self.heap_static(base, name, Some(args), hint, pos)? {
+                Some(found) => Ok(found),
+                None => self.method_call(base, name, args, types, pos),
+            },
             Source::Literal {
                 library,
                 name,
@@ -166,7 +176,12 @@ impl<'a> Scope<'a> {
     pub(super) fn fitted(&mut self, found: Expr, wanted: Type, pos: Pos) -> Result<Expr, Error> {
         let (found, fits) = self.coerce(found, wanted);
         if fits {
-            return Ok(found);
+            // A value lent to a parameter stays where it is, but a value
+            // wrapped for it is new and takes what it holds.
+            if self.lending && !matches!(found.kind, ExprKind::Literal(_)) {
+                return Ok(found);
+            }
+            return self.taken(found, pos);
         }
         let wanted = self.a(wanted);
         let problem = match found.ty {
@@ -208,6 +223,9 @@ impl<'a> Scope<'a> {
     /// function is called here, with no `()`.
     fn variable(&mut self, name: &str, pos: Pos) -> Result<Expr, Error> {
         if let Some(index) = self.find(name) {
+            if let Some(moved) = self.moved_away(index, pos) {
+                return Err(moved);
+            }
             return Ok(self.local(index));
         }
         let tables = self.tables;
@@ -303,6 +321,11 @@ impl<'a> Scope<'a> {
         let unit = Unit::Library(library);
         if let Some(index) = tables.constant_names.of(unit, name) {
             return self.constant_value(index, pos);
+        }
+        // A struct of the library as a value is its `Type`, like the name
+        // of a struct of the code itself.
+        if let Some(Named::Struct(index)) = tables.struct_names.of(unit, name) {
+            return Ok(type_value(Type::Struct(index)));
         }
         match tables.functions.of(unit, name) {
             Some(function) => self.read(function, None, pos),
@@ -426,6 +449,13 @@ impl<'a> Scope<'a> {
             Type::Text => return self.text_member(base, name, pos),
             Type::Function(_) => return Err(Error::at(pos, "a function has no fields")),
             Type::Handle(_) => return Err(Error::at(pos, "a handle of C has no fields")),
+            Type::Weak(at) if name == GET => return self.weak_get(base, at, pos),
+            Type::Heap(_) | Type::Weak(_) => {
+                if let Some(method) = self.heap_method(base.ty, name) {
+                    return self.read(Callee::Template(method), Some(base), pos);
+                }
+                return self.member(self.through(base), name, pos);
+            }
             Type::Meta(meta) => return self.meta_member(base, meta, name, pos),
             Type::Array(_) | Type::Dict(_) => {
                 if let ExprKind::Known(Known::List(items)) = &base.kind
@@ -548,6 +578,9 @@ impl<'a> Scope<'a> {
                 format!("missing field `{}` of `{name}`", fields[missing].name),
             ));
         }
+        if structs[owner].live {
+            values.push((0, real(ExprKind::Number(1.0))));
+        }
         Ok(Expr {
             kind: ExprKind::Literal(values),
             ty: Type::Struct(owner),
@@ -662,90 +695,17 @@ impl<'a> Scope<'a> {
             self.wants.push(Want::Struct { template, of, pos });
             return Ok(unknown());
         };
-        let values = values
+        let mut values: Vec<(usize, Expr)> = values
             .into_iter()
             .map(|(index, value)| (part(&tables.structs, owner, index).start, value))
             .collect();
+        if tables.structs[owner].live {
+            values.push((0, real(ExprKind::Number(1.0))));
+        }
         Ok(Expr {
             kind: ExprKind::Literal(values),
             ty: Type::Struct(owner),
         })
-    }
-
-    /// Where a value lives, when it is a local, a field inside one, or an
-    /// element or a value of a key of an array or a dictionary there.
-    pub(super) fn place(&self, expr: &Expr) -> Option<Place> {
-        let (base, into) = match &expr.kind {
-            ExprKind::Local(local) => {
-                return Some(Place {
-                    local: *local,
-                    reals: 0..self.size(expr.ty),
-                    hops: Vec::new(),
-                    ty: expr.ty,
-                });
-            }
-            ExprKind::Part { base, reals } => {
-                let mut outer = self.place(base)?;
-                let span = match outer.hops.last_mut() {
-                    Some(hop) => {
-                        hop.whole = false;
-                        &mut hop.reals
-                    }
-                    None => &mut outer.reals,
-                };
-                let start = span.start;
-                *span = start + reals.start..start + reals.end;
-                outer.ty = expr.ty;
-                return Some(outer);
-            }
-            ExprKind::Element { base, index } => (base, Inside::Element((**index).clone())),
-            ExprKind::Value { base, key } => (base, Inside::Value((**key).clone())),
-            _ => return None,
-        };
-        let mut outer = self.place(base)?;
-        outer.hops.push(Hop {
-            into,
-            reals: 0..self.size(expr.ty),
-            whole: true,
-        });
-        outer.ty = expr.ty;
-        Some(outer)
-    }
-
-    /// What the local of a place is, like ``` `x` is the counter of its
-    /// loop ```, when it must stay as it is. A change of `self` is allowed
-    /// and noted: it makes the method a changing one. A change of a
-    /// parameter is allowed and noted too: the function then owns a copy.
-    pub(super) fn fixed(&mut self, place: &Place, pos: Pos) -> Option<String> {
-        let local = &self.locals[place.local];
-        if self.floor.is_some_and(|floor| place.local < floor) {
-            return Some(format!(
-                "`{}` is a copy of a name of the code around this function",
-                local.name
-            ));
-        }
-        match local.kind {
-            Kind::Variable => None,
-            Kind::SelfValue => {
-                if self.changes.is_none() {
-                    self.changes = Some(pos);
-                }
-                None
-            }
-            Kind::Parameter => {
-                if !self.changed_params.contains(&place.local) {
-                    self.changed_params.push(place.local);
-                }
-                None
-            }
-            Kind::NumberSelf => Some("`self` is the number of its method".to_string()),
-            Kind::Counter => Some(format!("`{}` is the counter of its loop", local.name)),
-            Kind::Element => Some(format!("`{}` is the element of its loop", local.name)),
-            Kind::Known => Some(format!(
-                "`{}` holds a value known while the program is built",
-                local.name
-            )),
-        }
     }
 
     pub(super) fn size(&self, ty: Type) -> usize {
@@ -768,6 +728,8 @@ impl<'a> Scope<'a> {
             | Type::Dict(_)
             | Type::Function(_)
             | Type::Handle(_)
+            | Type::Heap(_)
+            | Type::Weak(_)
             | Type::Meta(_) => {
                 format!("a `{}`", self.type_name(ty))
             }

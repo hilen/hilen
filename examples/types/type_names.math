@@ -39,8 +39,8 @@ apply<From, To>(xs: [From], f: From -> To) -> [To] = xs.map(f(a))
 describe<First, Second> Both<First, Second> -> Text = "{First} and {Second}"
 
 empty<Value> -> Value? = Value {
-    Number(_) Some(0)
-    Text Some("")
+    Number(_) 0
+    Text ""
     _ None
 }
 

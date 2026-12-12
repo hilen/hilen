@@ -5,7 +5,7 @@ use std::mem::replace;
 
 use super::Body;
 use crate::{
-    ast::{ANY, PARAM, SECOND},
+    ast::{ANY, HEAP, PARAM, SECOND, WEAK},
     builtins::{SystemOp, TimeOp},
     check::RANDOM,
     lexer::TokenKind,
@@ -186,6 +186,18 @@ impl Body<'_> {
         result
     }
 
+    /// `Heap` or `Weak`, when a value of `ty` is one and the struct of it
+    /// in `std/heap.math` has the method `name`. It wins over a member of
+    /// the value inside, like the `weak` of `h.weak`.
+    fn heap_owner(&self, ty: &Ty, name: &str) -> Option<&'static str> {
+        let Ty::Of(outer, _) = ty else {
+            return None;
+        };
+        let outer = [HEAP, WEAK].into_iter().find(|wanted| outer == wanted)?;
+        let (_, method) = self.known().method(outer, name)?;
+        (!method.on_type).then_some(outer)
+    }
+
     /// The name behind a `.`. With a `(` behind it a method. With none a
     /// field, or a method that takes no value and is called by its name.
     /// `ty` is the type in front of the dot.
@@ -193,7 +205,9 @@ impl Body<'_> {
         let range = self.range(self.at);
         let call = self.kind(self.at + 1) == Some(&TokenKind::LeftParen);
         let role = if call { Role::Function } else { Role::Field };
-        let Some(owner) = ty.as_ref().and_then(Ty::owner).map(str::to_string) else {
+        let outer = ty.as_ref().and_then(|ty| self.heap_owner(ty, name));
+        let inner = || ty.as_ref().and_then(Ty::owner);
+        let Some(owner) = outer.or_else(inner).map(str::to_string) else {
             // The name keeps its color with no struct known for it.
             self.index.marks.push((range, role));
             self.at += 1;

@@ -3,7 +3,7 @@
 
 use super::Known;
 use crate::{
-    ast::{ANY, BinaryOp},
+    ast::{ANY, BinaryOp, HEAP, WEAK},
     lsp::index::{Function, Ty},
 };
 
@@ -65,6 +65,10 @@ impl Known<'_> {
     fn template_within(self, name: &str, seen: &mut Vec<String>) -> bool {
         if seen.iter().any(|known| known == name) {
             return false;
+        }
+        // The value of a heap has no field, the compiler knows its `T`.
+        if name == HEAP || name == WEAK {
+            return true;
         }
         seen.push(name.to_string());
         let Some((_, item)) = self.structure(name) else {

@@ -25,7 +25,7 @@ use crate::{
 };
 
 /// The cases of `Type`, with how many values each holds.
-const TYPE_CASES: [(&str, usize); 11] = [
+const TYPE_CASES: [(&str, usize); 13] = [
     ("Bool", 0),
     ("Text", 0),
     ("Number", 1),
@@ -37,6 +37,8 @@ const TYPE_CASES: [(&str, usize); 11] = [
     ("Enum", 1),
     ("Function", 1),
     ("Handle", 1),
+    ("Heap", 1),
+    ("Weak", 1),
 ];
 
 /// The cases of an optional value.
@@ -81,7 +83,7 @@ fn truth(value: bool) -> Expr {
     known(Known::Bool(value), Type::Bool)
 }
 
-fn type_value(ty: Type) -> Expr {
+pub(super) fn type_value(ty: Type) -> Expr {
     known(Known::Type(ty), Type::Meta(Meta::Type))
 }
 
@@ -179,6 +181,8 @@ impl<'a> Scope<'a> {
                 )],
             ),
             Type::Handle(at) => ("Handle", vec![text(&tables.handles[at].name)]),
+            Type::Heap(at) => ("Heap", vec![type_value(tables.heap_value(at))]),
+            Type::Weak(at) => ("Weak", vec![type_value(tables.heap_value(at))]),
             Type::Struct(index) => match tables.copied[index] {
                 Some((template, of)) if tables.is_option(template) => {
                     ("Option", vec![type_value(of)])

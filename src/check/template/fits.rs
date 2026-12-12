@@ -3,7 +3,7 @@
 
 use super::{super::Tables, Pattern, Told, holds_nothing};
 use crate::{
-    ast::{BOOL, TEXT, function_type},
+    ast::{BOOL, HEAP, TEXT, WEAK, function_type},
     number,
     typed::Type,
 };
@@ -53,6 +53,14 @@ impl Tables<'_> {
             }
             Pattern::Array(inner) => match ty {
                 Type::Array(at) => self.fits(inner, self.element(at), told),
+                _ => false,
+            },
+            Pattern::Heap(inner) => match ty {
+                Type::Heap(at) => self.fits(inner, self.heap_value(at), told),
+                _ => false,
+            },
+            Pattern::Weak(inner) => match ty {
+                Type::Weak(at) => self.fits(inner, self.heap_value(at), told),
                 _ => false,
             },
             Pattern::Dict(key, value) => match ty {
@@ -115,6 +123,8 @@ impl Tables<'_> {
                 }
             }
             Pattern::Array(inner) => format!("[{}]", self.shown(inner, told)),
+            Pattern::Heap(inner) => format!("{HEAP}<{}>", self.shown(inner, told)),
+            Pattern::Weak(inner) => format!("{WEAK}<{}>", self.shown(inner, told)),
             Pattern::Dict(key, value) => {
                 format!("[{}: {}]", self.shown(key, told), self.shown(value, told))
             }

@@ -1098,6 +1098,100 @@ void math_rt_closure_release(math_rt_closure *closure) {
     math_rt_live--;
 }
 
+/* A heap: the value of 1 owner in a block of its own. When the owner
+   drops it, the lists inside the value are dropped and `live` becomes 0.
+   The block stays until the last `Weak` that points to it goes, so a
+   `Weak` always reads a block, which tells whether its value is there.
+   `busy` counts the code that works inside the value, and `moved` says a
+   changing method holds the value. The code generator reads these fields
+   by their places, so their order stays. */
+
+typedef struct {
+    int64_t live;
+    int64_t weak;
+    int64_t busy;
+    int64_t moved;
+    /* Counts down the lists inside the value. NULL when it holds none. */
+    math_rt_each release;
+    double value[];
+} math_rt_heap;
+
+/* A new heap with room for `width` reals, which the caller fills. */
+math_rt_heap *math_rt_heap_new(int64_t width, math_rt_each release) {
+    math_rt_heap *heap = math_rt_alloc(sizeof(math_rt_heap) + (size_t)width * sizeof(double));
+    heap->live = 1;
+    heap->weak = 0;
+    heap->busy = 0;
+    heap->moved = 0;
+    heap->release = release;
+    math_rt_live++;
+    return heap;
+}
+
+static void math_rt_heap_free(math_rt_heap *heap) {
+    free(heap);
+    math_rt_live--;
+}
+
+/* The owner drops the heap. The value can hold the last `Weak` to its own
+   block, so the block is held by 1 more `Weak` while the value goes. */
+void math_rt_heap_drop(math_rt_heap *heap) {
+    if (heap == NULL) {
+        return;
+    }
+    heap->live = 0;
+    heap->weak++;
+    if (heap->release != NULL) {
+        heap->release(heap->value);
+    }
+    if (--heap->weak == 0) {
+        math_rt_heap_free(heap);
+    }
+}
+
+void math_rt_weak_retain(math_rt_heap *heap) {
+    if (heap != NULL) {
+        heap->weak++;
+    }
+}
+
+void math_rt_weak_release(math_rt_heap *heap) {
+    if (heap == NULL) {
+        return;
+    }
+    if (--heap->weak == 0 && !heap->live) {
+        math_rt_heap_free(heap);
+    }
+}
+
+/* 1 when the `Weak` is not empty and the value it points to is there. */
+int64_t math_rt_weak_alive(const math_rt_heap *heap) {
+    return heap != NULL && heap->live;
+}
+
+/* Stops the program at a use of a heap that cannot be used now. `name`
+   is the type of its value as the source writes it. */
+void math_rt_heap_stop(const math_rt_heap *heap, const char *name) {
+    char message[256];
+    if (heap == NULL) {
+        snprintf(message, sizeof message, "this `Weak<%s>` is empty", name);
+    } else if (!heap->live) {
+        snprintf(message, sizeof message, "the `%s` of this `Weak` is gone", name);
+    } else if (heap->moved) {
+        snprintf(message, sizeof message, "this `%s` is in use by a changing method", name);
+    } else {
+        snprintf(message, sizeof message,
+                 "this `%s` is in use by a loop or a call, so it cannot change now", name);
+    }
+    math_rt_stop(message);
+}
+
+/* The code generator never copies a heap. A copy would give its value 2
+   owners, so this stops the program in place of one. */
+void math_rt_heap_copied(void) {
+    math_rt_stop("a heap was copied, which the checker should have refused");
+}
+
 /* Numbers of chance. Each number is made from a state of 64 bits, which
    a step moves on. A program that never calls `seed` starts from the
    clock, so each run gets other numbers. */

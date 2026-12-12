@@ -1,6 +1,6 @@
 half R -> Result<R> = if a >= 0 { Ok(a / 2) } else { Err("{a} is below 0") }
 
-first [Text] -> Text? = if a.count > 0 { Some(a[0]) } else { None }
+first [Text] -> Text? = if a.count > 0 { a[0] } else { None }
 
 main {
     print(half(8)!)

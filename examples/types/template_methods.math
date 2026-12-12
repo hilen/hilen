@@ -10,11 +10,11 @@ Reader {
                 return None
             }
             at++
-            Some(numbers[at - 1])
+            numbers[at - 1]
         }
         Text {
             value = next<R>()?
-            Some("{value}")
+            "{value}"
         }
         _ None
     }

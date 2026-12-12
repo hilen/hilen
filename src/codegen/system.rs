@@ -34,9 +34,9 @@ pub(super) struct SystemCalls {
     /// Keeps `argc` and `argv` of the C `main` for `args`.
     pub(super) keep_args: FuncId,
     /// The writes go to stderr until `error_end`.
-    error_begin: FuncId,
+    pub(super) error_begin: FuncId,
     error_end: FuncId,
-    expect_failed: FuncId,
+    pub(super) expect_failed: FuncId,
     test_pick: FuncId,
 }
 
@@ -207,14 +207,30 @@ impl Generator<'_> {
         ty: Type,
         frame: &mut Frame,
     ) -> Result<Vec<Value>, Error> {
-        // A local or a field of it is read in place. Any other value is a
-        // copy of its own, which is dropped once its part is taken.
-        let borrowed = self.borrowed(value, frame);
-        let owned = borrowed.is_none();
-        let whole = match borrowed {
-            Some(whole) => whole,
-            None => self.value(value, frame)?,
-        };
+        // A local or a field of it is read in place, and its part is a copy.
+        // Any other value is a copy of its own, whose first case holds only
+        // its part, so the part takes over what the whole holds.
+        if let Some(whole) = self.borrowed(value, frame)? {
+            let part = self.unwrapped_part(value, &whole, option, message, ty, frame)?;
+            self.retain(ty, &part, frame);
+            return Ok(part);
+        }
+        let whole = self.value(value, frame)?;
+        self.unwrapped_part(value, &whole, option, message, ty, frame)
+    }
+
+    /// The reals of what the `Some` or the `Ok` of a value holds, whose
+    /// reals are `whole`. Any other case writes `message` and the value to
+    /// stderr and ends the program.
+    pub(super) fn unwrapped_part(
+        &mut self,
+        value: &Expr,
+        whole: &[Value],
+        option: bool,
+        message: &str,
+        ty: Type,
+        frame: &mut Frame,
+    ) -> Result<Vec<Value>, Error> {
         let Some(&case) = whole.first() else {
             return Err(refused());
         };
@@ -231,7 +247,7 @@ impl Generator<'_> {
         if option {
             self.text("`None`", frame)?;
         } else {
-            self.write_inside(value.ty, &whole, frame)?;
+            self.write_inside(value.ty, whole, frame)?;
         }
         self.text("\n", frame)?;
         self.call(self.system.expect_failed, &[], frame);
@@ -239,12 +255,7 @@ impl Generator<'_> {
         frame.builder.ins().trap(TrapCode::unwrap_user(1));
         frame.builder.switch_to_block(fine);
         frame.builder.seal_block(fine);
-        let part = whole[1..1 + size(&self.program.structs, ty)].to_vec();
-        self.retain(ty, &part, frame);
-        if owned {
-            self.release(value.ty, &whole, frame);
-        }
-        Ok(part)
+        Ok(whole[1..1 + size(&self.program.structs, ty)].to_vec())
     }
 
     /// Ends the program when the flag does not hold, with the message of an

@@ -14,7 +14,7 @@ use serde_json::from_value;
 
 use super::{Editor, SOURCE};
 
-fn lenses(editor: &mut Editor, file: &TextDocumentIdentifier) -> Vec<CodeLens> {
+pub fn lenses(editor: &mut Editor, file: &TextDocumentIdentifier) -> Vec<CodeLens> {
     editor
         .ask::<CodeLensRequest>(CodeLensParams {
             text_document: file.clone(),

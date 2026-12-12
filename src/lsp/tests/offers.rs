@@ -203,6 +203,8 @@ fn a_name_of_the_standard_library_is_known() {
             "I",
             "Option",
             "Result",
+            "Heap",
+            "Weak",
             "Time",
             "SQLite3",
             "SQLite3Stmt",

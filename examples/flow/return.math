@@ -1,7 +1,7 @@
 first_big(xs: [Z], limit: Z) -> Z? {
     for x in xs {
         if x > limit {
-            return Some(x)
+            return x
         }
     }
     None

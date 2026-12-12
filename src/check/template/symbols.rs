@@ -31,6 +31,8 @@ impl Tables<'_> {
                 }
                 return name;
             }
+            Type::Heap(at) => return format!("Heap..{}", self.symbol_name(self.heap_value(at))),
+            Type::Weak(at) => return format!("Weak..{}", self.symbol_name(self.heap_value(at))),
             Type::Unit => return "Unit".to_string(),
             Type::Meta(meta) => return meta.name().to_string(),
             // The count of the types says where the key ends.

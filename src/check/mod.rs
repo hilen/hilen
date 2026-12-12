@@ -12,7 +12,9 @@ mod cases;
 mod expr;
 mod foreign;
 mod functions;
+mod guard;
 mod heads;
+mod heap;
 mod known;
 mod leave;
 mod lists;
@@ -21,10 +23,12 @@ mod names;
 mod numbers;
 mod parents;
 mod patterns;
+mod places;
 mod random;
 mod reflect;
 mod rounds;
 mod start;
+mod statics;
 mod structs;
 mod system;
 mod template;
@@ -32,6 +36,7 @@ mod texts;
 mod time;
 mod unrolled;
 mod unwrap;
+mod wrap;
 mod written;
 
 use std::{cell::RefCell, collections::HashMap};
@@ -47,7 +52,7 @@ pub use self::{
     random::{RANDOM, SEED},
 };
 use crate::{
-    ast::{self, ANY, BOOL, BinaryOp, Body, TEXT, TypeName},
+    ast::{self, ANY, BOOL, BinaryOp, Body, DROP, HEAP, TEXT, TypeName, WEAK},
     error::{Error, Pos, Unit},
     meta::Known,
     names::{capital_case, is_capital_case, is_small_case, small_case},
@@ -138,6 +143,9 @@ struct Tables<'a> {
     /// in `signatures`, each use with a new type of `T` puts a copy there.
     templates: Vec<Template<'a>>,
     method_templates: HashMap<(Owner, &'a str), usize>,
+    /// The `static` functions of each struct and template struct, by their
+    /// names.
+    statics: HashMap<(Owner, &'a str), Callee>,
     /// The templates that say what a sign does.
     sign_templates: Vec<usize>,
     /// The copy of each template for a type of its `T` and a set of
@@ -162,6 +170,9 @@ struct Tables<'a> {
     /// The types of each key of a copy of a template with more than 1 type
     /// name, by the place `Type::Args` names.
     args: RefCell<Vec<Vec<Type>>>,
+    /// The type of the value of each heap type, by the place `Type::Heap`
+    /// and `Type::Weak` name.
+    heaps: RefCell<Vec<Type>>,
     handles: Vec<Handle>,
     imports: &'a [ast::Import],
     /// The builder of each struct or case that has one.
@@ -182,9 +193,15 @@ pub fn check<'a>(program: &'a ast::Program, world: &'a World<'a>) -> Result<Prog
         tables.add_function(function)?;
     }
     for block in &program.impls {
+        if tables.heap_block(block)? {
+            continue;
+        }
         let (owner, generics) = tables.owner(&block.target)?;
         for method in &block.methods {
             tables.add_method(&owner, &generics, &block.target, method)?;
+        }
+        for function in &block.statics {
+            tables.add_static(&owner, &generics, &block.target, function)?;
         }
     }
     tables.nothing_replaced(program)?;
@@ -221,6 +238,7 @@ pub fn check<'a>(program: &'a ast::Program, world: &'a World<'a>) -> Result<Prog
     tables.only_built(&mut functions)?;
     tables.getters_fit()?;
     tables.note_texts();
+    tables.note_drops()?;
     let main = if world.program && world.tests != Tests::Run {
         Some(start::start(&tables, &mut functions)?)
     } else {
@@ -239,6 +257,7 @@ pub fn check<'a>(program: &'a ast::Program, world: &'a World<'a>) -> Result<Prog
         numbers,
         callables: tables.callables.into_inner(),
         handles: tables.handles,
+        heaps: tables.heaps.into_inner(),
     })
 }
 
@@ -316,6 +335,7 @@ impl<'a> Tables<'a> {
             operators: HashMap::new(),
             templates: Vec::new(),
             method_templates: HashMap::new(),
+            statics: HashMap::new(),
             sign_templates: Vec::new(),
             function_copies: HashMap::new(),
             known_sets: RefCell::new(vec![Vec::new()]),
@@ -325,6 +345,7 @@ impl<'a> Tables<'a> {
             dicts: RefCell::new(Vec::new()),
             callables: RefCell::new(Vec::new()),
             args: RefCell::new(Vec::new()),
+            heaps: RefCell::new(Vec::new()),
             handles: Vec::new(),
             imports: &[],
             builders: HashMap::new(),
@@ -499,8 +520,22 @@ impl<'a> Tables<'a> {
         target: &TypeName,
         method: &'a ast::Function,
     ) -> Result<(), Error> {
-        let found = self.template(method, Some(owner.clone()), generics.clone())?;
         let name = method.name.as_str();
+        // A struct with drop code marks each value of it as there or not.
+        if name == DROP {
+            match owner {
+                Pattern::Struct(index) => self.structs[*index].live = true,
+                Pattern::Of(template, _) => {
+                    for index in 0..self.structs.len() {
+                        if self.copied[index].is_some_and(|(made, _)| made == *template) {
+                            self.structs[index].live = true;
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        let found = self.template(method, Some(owner.clone()), generics.clone())?;
         match method.body {
             Body::Code(_) => {}
             Body::Foreign(_) => {
@@ -566,6 +601,8 @@ impl<'a> Tables<'a> {
                     | Pattern::Unit
                     | Pattern::Param(_)
                     | Pattern::Array(_)
+                    | Pattern::Heap(_)
+                    | Pattern::Weak(_)
                     | Pattern::Dict(..)
                     | Pattern::Function(..) => return Ok(()),
                 };
@@ -666,6 +703,8 @@ impl<'a> Tables<'a> {
                 types.join(", ")
             }
             Type::Handle(at) => self.handles[at].name.clone(),
+            Type::Heap(at) => format!("{HEAP}<{}>", self.type_name(self.heap_value(at))),
+            Type::Weak(at) => format!("{WEAK}<{}>", self.type_name(self.heap_value(at))),
             Type::Meta(meta) => meta.name().to_string(),
             Type::Unit => "no value".to_string(),
             Type::Unknown | Type::Open(_) => "a value".to_string(),

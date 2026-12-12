@@ -189,6 +189,7 @@ impl Parser<'_> {
             body: Body::Foreign(Foreign { block, outs }),
             whole: head.clone(),
             head,
+            on_type: None,
         })
     }
 }

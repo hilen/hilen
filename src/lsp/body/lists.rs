@@ -82,7 +82,9 @@ impl Body<'_> {
     /// Gives what the method gives, when the tokens tell it.
     pub(super) fn list_member(&mut self, name: &str, ty: Option<&Ty>) -> Option<Option<Ty>> {
         let members = ty?.members();
-        if members.is_empty() {
+        // Any other name behind a `Weak` is a member of its value.
+        let own = members.iter().any(|(member, _)| *member == name);
+        if members.is_empty() || (!own && ty?.owner().is_some()) {
             return None;
         }
         let call = self.kind(self.at + 1) == Some(&TokenKind::LeftParen);

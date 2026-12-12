@@ -6,7 +6,7 @@ use std::{collections::HashMap, ops::Range};
 
 use super::{shelf::Book, walk::read};
 use crate::{
-    ast::{ANY, BOOL, OPTION, REAL, TEXT, function_type},
+    ast::{ANY, BOOL, HEAP, OPTION, REAL, TEXT, WEAK, function_type},
     lexer::{Token, TokenKind},
     names::starts_capital,
     number::{self, Whole},
@@ -135,6 +135,15 @@ impl Ty {
         Self::Of(name.to_string(), vec![ty])
     }
 
+    /// The type of a value read where it is: a `Weak` for a heap, which
+    /// stays in its place, and any other type as it is.
+    pub fn held_where_it_is(self) -> Self {
+        match self {
+            Self::Of(name, args) if name == HEAP => Self::Of(WEAK.to_string(), args),
+            other => other,
+        }
+    }
+
     /// `T`, the type name a template has with no `< >`.
     pub fn any() -> Self {
         Self::Param(ANY.to_string())
@@ -187,9 +196,13 @@ impl Ty {
         }
     }
 
-    /// The struct whose fields and methods a value of the type has.
+    /// The struct whose fields and methods a value of the type has. A heap
+    /// and a `Weak` have the ones of their value.
     pub fn owner(&self) -> Option<&str> {
         match self {
+            Self::Of(name, args) if name == HEAP || name == WEAK => {
+                args.first().and_then(Self::owner)
+            }
             Self::Struct(name) | Self::Of(name, _) => Some(name),
             Self::Real
             | Self::Float32
@@ -412,6 +425,9 @@ pub struct Function {
     pub header: Range<usize>,
     /// The type a method belongs to.
     pub owner: Option<Ty>,
+    /// A `static` function of `owner`, which code calls on the name of the
+    /// type, not on a value of it.
+    pub on_type: bool,
     /// The type names its head declares in `< >`, like the `First` and
     /// `Second` of `zip<First, Second>`.
     pub types: Vec<String>,

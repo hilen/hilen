@@ -331,7 +331,7 @@ fn a_wrong_list_is_refused() {
     );
     assert_eq!(
         main("    d: [[R]: R] = [:]\n"),
-        "main.math:2:8: the key of a dictionary cannot hold an array, a dictionary or a function"
+        "main.math:2:8: the key of a dictionary cannot hold an array, a dictionary, a function, a heap or a `Weak`"
     );
     assert_eq!(
         main("    for x in 5 {\n        print(x)\n    }\n"),

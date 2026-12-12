@@ -306,6 +306,17 @@ impl Generator<'_> {
         let Some(&real) = values.first() else {
             return Err(refused());
         };
+        // An array in a heap keeps the heap from a change while the loop
+        // walks it.
+        let holding = if Self::through_heap(list) {
+            self.held_block(list, frame)?
+        } else {
+            None
+        };
+        if let Some(block) = holding {
+            self.busy(block, 1, frame);
+            frame.holds.push(block);
+        }
         let pointer = self.pointer(real, frame);
         let count = self.call(self.heap.count, &[pointer], frame)[0];
         let index = frame.builder.declare_var(types::F64);
@@ -324,12 +335,17 @@ impl Generator<'_> {
         frame.builder.seal_block(inside);
         let address = self.call(self.heap.at, &[pointer, at], frame)[0];
         let item = self.load(address, reals, frame);
-        self.retain(element_type, &item, frame);
+        // A heap stays in its array, and the element is a `Weak` to it.
+        let held = match element_type {
+            Type::Heap(at) => Type::Weak(at),
+            other => other,
+        };
+        self.retain(held, &item, frame);
         let place = Place {
             local: element,
             reals: 0..reals,
             hops: Vec::new(),
-            ty: element_type,
+            ty: held,
         };
         self.set(&place, &item, frame)?;
         // The array waits while the body runs, which can leave the
@@ -349,6 +365,10 @@ impl Generator<'_> {
         frame.builder.seal_block(test);
         frame.builder.switch_to_block(exit);
         frame.builder.seal_block(exit);
+        if let Some(block) = holding {
+            frame.holds.pop();
+            self.busy(block, -1, frame);
+        }
         self.release(list.ty, &values, frame);
         Ok(())
     }

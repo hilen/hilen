@@ -29,8 +29,9 @@ impl Body<'_> {
                 if self.kind(self.at) == Some(&TokenKind::In) {
                     self.mark(Role::Control);
                     self.loop_head();
+                    // A heap stays in its array, the name is a `Weak` to it.
                     let element = match self.expr() {
-                        Some(Ty::Array(element)) => Some(*element),
+                        Some(Ty::Array(element)) => Some(element.held_where_it_is()),
                         _ => None,
                     };
                     if let Some((name, at)) = counter {

@@ -29,11 +29,21 @@ impl<'a> Scope<'a> {
         if let ExprKind::Known(Known::Bool(holds)) = condition.kind {
             return self.kept_branch(holds, then, otherwise, hint);
         }
+        let before = self.moved.clone();
         let first = self.block(then, hint)?;
         let given = first.ty();
+        let mut ends = Vec::new();
+        let ended = self.branch_ends(&before);
+        if !then.leaves() {
+            ends.push(ended);
+        }
         let (second, ty) = match otherwise {
             Some(block) => {
                 let second = self.block(block, hint.or(Some(given)))?;
+                let ended = self.branch_ends(&before);
+                if !block.leaves() {
+                    ends.push(ended);
+                }
                 let other = second.ty();
                 // A block that ends with `return` or leaves its loop gives
                 // no value that could differ from the other one.
@@ -69,9 +79,11 @@ impl<'a> Scope<'a> {
                         "an `if` with no `else` gives no value, end this line with `;` or add an `else`",
                     ));
                 }
+                ends.push(before.clone());
                 (typed::Block::default(), Type::Unit)
             }
         };
+        self.joined(&before, ends);
         Ok(Expr {
             kind: ExprKind::If {
                 condition,

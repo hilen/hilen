@@ -1,4 +1,4 @@
-half_root R -> R? = if a >= 0 { Some(sqrt(a) / 2) } else { None }
+half_root R -> R? = if a >= 0 { sqrt(a) / 2 } else { None }
 
 main {
     print(half_root(16))

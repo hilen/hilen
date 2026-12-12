@@ -9,8 +9,9 @@ use super::{
     template::{Generics, Named, Pattern, StructTemplate, Told, holds_nothing},
 };
 use crate::{
-    ast::{self, ANY, BOOL, List, TEXT, TypeName},
+    ast::{self, ANY, BOOL, HEAP, List, TEXT, TypeName, WEAK},
     error::{Error, Unit},
+    library::is_heap_type,
     meta::{BUILDER, Meta},
     names::is_small_case,
     number,
@@ -40,7 +41,8 @@ impl<'a> Tables<'a> {
         for (index, item) in program.structs.iter().enumerate() {
             let name = item.name.as_str();
             let reflection = Meta::named(name).is_some() || name == BUILDER;
-            if number::named(name).is_some() || name == BOOL || name == TEXT || reflection {
+            let built_in = number::named(name).is_some() || name == BOOL || name == TEXT;
+            if built_in || reflection || is_heap_type(name) {
                 return Err(Error::at(
                     item.pos,
                     format!("`{name}` is built in and cannot be defined"),
@@ -88,6 +90,9 @@ impl<'a> Tables<'a> {
                     unit,
                     of: Vec::new(),
                     text: None,
+                    live: false,
+                    drop: None,
+                    copy: None,
                     parent: None,
                 });
                 self.labels.push(item.name.clone());
@@ -359,8 +364,12 @@ fn holds_itself(
     Ok(())
 }
 
-/// The structs a written type names, by their place in the source.
+/// The structs a written type names, by their place in the source. A heap
+/// and a `Weak` hold only the address of their value, so they end the walk.
 fn structs_in(ty: &TypeName, place: &impl Fn(&TypeName) -> Option<usize>, found: &mut Vec<usize>) {
+    if ty.library.is_none() && (ty.name == HEAP || ty.name == WEAK) {
+        return;
+    }
     if let Some(index) = place(ty) {
         found.push(index);
     }

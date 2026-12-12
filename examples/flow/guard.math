@@ -1,0 +1,20 @@
+half R -> Result<R> = if a >= 0 { Ok(a / 2) } else { Err("{a} is below 0") }
+
+main {
+    prices = ["apple": 3 "pear": 5]
+    total = 0
+    for name in ["apple" "plum" "pear"] {
+        price = prices.get(name) else { continue }
+        total += price
+    }
+    print(total)
+    plums: Z = prices.get("plum") else { 0 }
+    print(plums)
+    halved = half(9) else { 0 }
+    print(halved)
+    names = ["ona" "jonas"]
+    while true {
+        name = names.pop() else { break }
+        print(name)
+    }
+}

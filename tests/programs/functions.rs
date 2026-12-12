@@ -174,7 +174,7 @@ fn a_wrong_function_value_is_refused() {
     );
     assert_eq!(
         error("main {\n    d: [R -> R: R] = [:]\n    print(1)\n}\n"),
-        "main.math:2:8: the key of a dictionary cannot hold an array, a dictionary or a function"
+        "main.math:2:8: the key of a dictionary cannot hold an array, a dictionary, a function, a heap or a `Weak`"
     );
     assert_eq!(
         error("main {\n    f: () -> R = 1\n    print(1)\n}\n"),

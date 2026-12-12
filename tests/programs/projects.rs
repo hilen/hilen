@@ -581,3 +581,87 @@ fn a_run_with_no_change_starts_the_kept_program() {
     assert!(built(&told_after_run(&dir, &["run", "app"])));
     assert!(kept(&told_after_run(&dir, &["run", "app"])));
 }
+
+#[test]
+fn a_library_gives_heaps_and_takes_them() {
+    let tree = "[package]\nname = \"tree\"\n";
+    let app =
+        "[package]\nname = \"app\"\n\n[dependencies]\ntree = { lib = \"../tree/tree.mathlib\" }\n";
+    let nodes = "Node {
+    value: Z
+    parent: Weak<Node>
+    kids: [Heap<Node>]
+}
+
+Node {
+    adopt Heap<Node> {
+        kids.append(a)
+    }
+
+    static leaf Z -> Node = Node { value: a parent: Weak.empty kids: [] }
+
+    static zero -> Node = Node { value: 0 parent: Weak.empty kids: [] }
+}
+
+total Weak<Node> -> Z {
+    sum = a.value
+    for kid in a.kids {
+        sum += total(kid)
+    }
+    sum
+}
+";
+    let main = "main {
+    root = Heap.new(tree.Node { value: 1 parent: Weak.empty kids: [] })
+    root.adopt(Heap.new(tree.Node { value: 2 parent: root kids: [] }))
+    print(tree.total(root))
+    print(tree.Node.leaf(5).value)
+    print(tree.Node.zero.value)
+}
+";
+    let dir = folder(&[
+        ("tree/math.toml", tree),
+        ("tree/nodes.math", nodes),
+        ("app/math.toml", app),
+        ("app/main.math", main),
+    ]);
+    assert!(math(&dir, &["tree"]).status.success());
+    remove_file(dir.path().join("tree/nodes.math")).unwrap();
+    remove_file(dir.path().join("tree/math.toml")).unwrap();
+    let output = math(&dir, &["header", "tree/tree.mathlib"]);
+    let header = String::from_utf8(output.stdout).unwrap();
+    assert!(
+        header.contains("    parent: Weak<Node>\n    kids: [Heap<Node>]\n"),
+        "{header}"
+    );
+    assert!(
+        header.contains("    adopt Heap<Node> {\n        kids.append(a)\n    }\n"),
+        "{header}"
+    );
+    assert!(
+        header.contains("\ntotal Weak<Node> -> Z { .. }\n"),
+        "{header}"
+    );
+    assert!(header.contains("\n    static leaf Z -> Node"), "{header}");
+    assert_eq!(run_in(&dir, "app"), "3\n5\n0\n");
+}
+
+#[test]
+fn behind_a_type_of_a_library_stands_a_static_function() {
+    let dir = folder(&[
+        ("geo/math.toml", GEO),
+        ("geo/shapes.math", &shapes()),
+        ("app/math.toml", BY_PATH),
+        ("app/main.math", "main {\n    print(geo.Point)\n}\n"),
+    ]);
+    assert_eq!(run_in(&dir, "app"), "Point\n");
+    write(
+        dir.path().join("app/main.math"),
+        "main {\n    print(geo.Point.nope)\n}\n",
+    )
+    .unwrap();
+    assert_eq!(
+        error_in(&dir, &["run", "app"]),
+        "app/main.math:2:21: `geo.Point` has no `static` function `nope`"
+    );
+}

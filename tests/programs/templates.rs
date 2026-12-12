@@ -534,6 +534,6 @@ main {
     );
     assert_eq!(
         error("Node { value: T by: [Node: R] }\n\nmain {\n    print(1)\n}\n"),
-        "main.math:1:1: the key of a dictionary cannot hold an array, a dictionary or a function"
+        "main.math:1:1: the key of a dictionary cannot hold an array, a dictionary, a function, a heap or a `Weak`"
     );
 }

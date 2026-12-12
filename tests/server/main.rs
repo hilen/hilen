@@ -5,7 +5,7 @@ mod lenses;
 mod projects;
 
 use std::{
-    fs::{metadata, read_to_string},
+    fs::read_to_string,
     io::BufReader,
     process::{Child, ChildStdin, ChildStdout, Command, Stdio},
     str::FromStr,
@@ -31,9 +31,33 @@ use lsp_types::{
         Request as RequestKind, SemanticTokensFullRequest, Shutdown,
     },
 };
+use serde::{Deserialize, Serialize};
 use serde_json::from_value;
 use tempfile::{TempDir, tempdir};
 use url::Url;
+
+/// The request `workspace/textDocumentContent` of LSP 3.18, which
+/// `lsp-types` has no type for.
+enum Content {}
+
+impl RequestKind for Content {
+    type Params = ContentParams;
+    type Result = ContentResult;
+    const METHOD: &'static str = "workspace/textDocumentContent";
+}
+
+#[derive(Deserialize, Serialize)]
+struct ContentParams {
+    uri: Uri,
+}
+
+#[derive(Deserialize, Serialize)]
+struct ContentResult {
+    text: String,
+}
+
+const REFRESH: &str = "workspace/textDocumentContent/refresh";
+const SCHEME: &str = "math";
 
 /// `heigth` in the body is the mistake. The comment has chars of 2 bytes,
 /// so a place after it tells bytes from chars.
@@ -45,8 +69,7 @@ struct Editor {
     input: ChildStdin,
     output: BufReader<ChildStdout>,
     asked: i32,
-    /// The cache folder of the server, where it writes the copies of the
-    /// standard library.
+    /// The cache folder of the compiler, 1 for each test.
     cache: TempDir,
 }
 
@@ -143,10 +166,35 @@ impl Editor {
         (0..count).map(|_| self.problems()).collect()
     }
 
+    /// The text at an address: a file on the disk, or a text the server
+    /// has under its own scheme.
+    fn text_at(&mut self, uri: &Uri) -> String {
+        let url = Url::parse(uri.as_str()).unwrap();
+        if url.scheme() == SCHEME {
+            return self.ask::<Content>(ContentParams { uri: uri.clone() }).text;
+        }
+        read_to_string(url.to_file_path().unwrap()).unwrap()
+    }
+
+    /// The address the server asks to read again, answered like an editor
+    /// answers it.
+    fn refreshed(&mut self) -> Uri {
+        match Message::read(&mut self.output).unwrap() {
+            Some(Message::Request(request)) if request.method == REFRESH => {
+                Message::Response(Response::new_ok(request.id.clone(), ()))
+                    .write(&mut self.input)
+                    .unwrap();
+                from_value::<ContentParams>(request.params).unwrap().uri
+            }
+            other => panic!("no refresh came, but {other:?}"),
+        }
+    }
+
     fn end(mut self) {
         self.ask::<Shutdown>(());
         self.tell::<Exit>(());
         assert!(self.server.wait().unwrap().success());
+        self.cache.close().unwrap();
     }
 }
 
@@ -351,6 +399,8 @@ fn an_editor_gets_problems_names_and_colors() {
             "I",
             "Option",
             "Result",
+            "Heap",
+            "Weak",
             "Time",
             "SQLite3",
             "SQLite3Stmt",
@@ -658,11 +708,7 @@ fn target(editor: &mut Editor, place: &TextDocumentPositionParams) -> (Uri, Stri
     let Some(GotoDefinitionResponse::Scalar(location)) = defined else {
         panic!("1 place was due: {defined:?}");
     };
-    let path = Url::parse(location.uri.as_str())
-        .unwrap()
-        .to_file_path()
-        .unwrap();
-    let text = read_to_string(path).unwrap();
+    let text = editor.text_at(&location.uri);
     let range = location.range;
     assert_eq!(range.start.line, range.end.line);
     let line = text.lines().nth(range.start.line as usize).unwrap();
@@ -671,7 +717,7 @@ fn target(editor: &mut Editor, place: &TextDocumentPositionParams) -> (Uri, Stri
 }
 
 #[test]
-fn a_name_of_the_standard_library_leads_to_its_copy_on_the_disk() {
+fn a_name_of_the_standard_library_leads_to_its_text_on_the_server() {
     let mut editor = Editor::start();
     let uri = Uri::from_str("file:///project/main.math").unwrap();
     let file = TextDocumentIdentifier::new(uri.clone());
@@ -687,7 +733,6 @@ fn a_name_of_the_standard_library_leads_to_its_copy_on_the_disk() {
     let at = |line, character| {
         TextDocumentPositionParams::new(file.clone(), Position::new(line, character))
     };
-    let copies = editor.cache.path().join("math").join("std");
 
     // `PI` in `area`.
     let pi = at(1, 26);
@@ -697,20 +742,13 @@ fn a_name_of_the_standard_library_leads_to_its_copy_on_the_disk() {
     );
     let (consts, name) = target(&mut editor, &pi);
     assert_eq!(name, "PI");
-    let consts_path = Url::parse(consts.as_str()).unwrap().to_file_path().unwrap();
-    // The copies stand in a folder named by the text of the library, and
-    // have no write permission.
-    assert_eq!(consts_path.file_name().unwrap(), "consts.math");
-    assert_eq!(consts_path.parent().unwrap().parent().unwrap(), copies);
-    assert!(metadata(&consts_path).unwrap().permissions().readonly());
+    // A file of the library is no file on the disk, the server gives its
+    // text.
+    assert_eq!(consts.as_str(), "math:std/consts.math");
     // The method `abs` of `z`, which is a `C` by the `+` of the library.
     let (complex, name) = target(&mut editor, &at(6, 17));
     assert_eq!(name, "abs");
-    let complex_path = Url::parse(complex.as_str())
-        .unwrap()
-        .to_file_path()
-        .unwrap();
-    assert_eq!(complex_path, consts_path.with_file_name("complex.math"));
+    assert_eq!(complex.as_str(), "math:std/complex.math");
     assert_eq!(hover(&mut editor, &at(6, 15)), "```math\nz: C\n```");
 
     // A name of the library is defined in another file.
@@ -768,14 +806,20 @@ fn a_name_of_the_standard_library_leads_to_its_copy_on_the_disk() {
         .count();
     assert_eq!(constants, 1);
 
-    // An editor that opens the copy gets no problems for it, and a name
+    // An editor that opens the file gets no problems for it, and a name
     // in it still says what it is.
-    let text = read_to_string(&consts_path).unwrap();
+    let text = editor.text_at(&consts);
     editor.tell::<DidOpenTextDocument>(DidOpenTextDocumentParams {
         text_document: TextDocumentItem::new(consts.clone(), "math".to_string(), 1, text),
     });
     assert!(editor.problems().diagnostics.is_empty());
     let (same, name) = target(&mut editor, &pi);
-    assert_eq!((same, name.as_str()), (consts, "PI"));
+    assert_eq!((same, name.as_str()), (consts.clone(), "PI"));
+    // An address the server has no text for is refused.
+    let nothing = Uri::from_str("math:std/nothing.math").unwrap();
+    assert_eq!(
+        editor.refused::<Content>(ContentParams { uri: nothing }),
+        "the standard library has no file `nothing.math`"
+    );
     editor.end();
 }

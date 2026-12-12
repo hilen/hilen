@@ -29,6 +29,7 @@ pub enum TokenKind {
     Shr,
     In,
     Import,
+    Static,
     Ident(String),
     /// A number with a `.` or an exponent, like `0.5` or `1e3`.
     Number(f64),
@@ -101,6 +102,7 @@ impl Display for TokenKind {
                 return f.write_str("a text");
             }
             Self::End => return f.write_str("the end of the file"),
+            Self::Static => "static",
             Self::If => "if",
             Self::Else => "else",
             Self::SelfValue => "self",
@@ -307,6 +309,7 @@ fn keyword(text: &str) -> Option<TokenKind> {
         "shr" => TokenKind::Shr,
         "in" => TokenKind::In,
         "import" => TokenKind::Import,
+        "static" => TokenKind::Static,
         _ => return None,
     })
 }

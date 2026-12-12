@@ -16,7 +16,7 @@ use crate::{
     ast::{self, Comparison, Logic},
     error::{Error, Pos},
     meta::{BUILDER, Known},
-    typed::{Block, Expr, ExprKind, Field, Place, Statement, Struct, Type, part},
+    typed::{Block, Expr, ExprKind, Field, Place, Statement, Struct, Type, heap::HeapOp, part},
 };
 
 /// What a builder makes: the struct at `owner`, or with `case` that case
@@ -82,6 +82,9 @@ impl Tables<'_> {
             unit: self.structs[made.owner].unit,
             of: Vec::new(),
             text: None,
+            live: false,
+            drop: None,
+            copy: None,
             parent: None,
         });
         self.labels
@@ -280,13 +283,20 @@ impl<'a> Scope<'a> {
                 ty: slot.ty,
             };
             let field = tables.slots(made)[at].1;
-            let inside = Expr {
-                kind: ExprKind::Part {
+            let inner = reals.start + 1..reals.start + 1 + self.size(field);
+            // A value that holds a heap moves out of the builder.
+            let kind = if tables.owning(field) {
+                ExprKind::Heap(HeapOp::Move {
+                    local: held,
+                    reals: inner,
+                })
+            } else {
+                ExprKind::Part {
                     base: Box::new(self.local(held)),
-                    reals: reals.start + 1..reals.start + 1 + self.size(field),
-                },
-                ty: field,
+                    reals: inner,
+                }
             };
+            let inside = Expr { kind, ty: field };
             let value = if tables.optional(field) {
                 let Type::Struct(option) = field else {
                     return Ok(unknown());
@@ -323,16 +333,26 @@ impl<'a> Scope<'a> {
             values.push(value);
         }
         let value = match made.case {
-            None => Expr {
-                kind: ExprKind::Literal(
-                    values
-                        .into_iter()
-                        .enumerate()
-                        .map(|(at, value)| (part(&tables.structs, owner, at).start, value))
-                        .collect(),
-                ),
-                ty: Type::Struct(owner),
-            },
+            None => {
+                let mut parts: Vec<(usize, Expr)> = values
+                    .into_iter()
+                    .enumerate()
+                    .map(|(at, value)| (part(&tables.structs, owner, at).start, value))
+                    .collect();
+                if tables.structs[owner].live {
+                    parts.push((
+                        0,
+                        Expr {
+                            kind: ExprKind::Number(1.0),
+                            ty: Type::Real,
+                        },
+                    ));
+                }
+                Expr {
+                    kind: ExprKind::Literal(parts),
+                    ty: Type::Struct(owner),
+                }
+            }
             Some(case) => self.tagged(owner, case, values, pos)?,
         };
         let some = self.tagged(result, 0, vec![value], pos)?;
@@ -359,6 +379,7 @@ impl<'a> Scope<'a> {
             hops: Vec::new(),
             ty: base.ty,
         };
+        let base = self.taken(base, pos)?;
         Ok(Expr {
             kind: ExprKind::Block(Block {
                 steps: vec![Statement::Set { place, value: base }],

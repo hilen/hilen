@@ -22,7 +22,7 @@ use crate::{
 fn listed_key(pos: Pos) -> Error {
     Error::at(
         pos,
-        "the key of a dictionary cannot hold an array, a dictionary or a function",
+        "the key of a dictionary cannot hold an array, a dictionary, a function, a heap or a `Weak`",
     )
 }
 
@@ -64,11 +64,13 @@ impl Tables<'_> {
         self.dicts.borrow()[at]
     }
 
-    /// A value of the type holds an array, a dictionary or a function
-    /// somewhere. None of them can be a part of a key.
+    /// A value of the type holds an array, a dictionary, a function, a
+    /// heap or a `Weak` somewhere. None of them can be a part of a key.
     pub(super) fn holds_list(&self, ty: Type) -> bool {
         match ty {
-            Type::Array(_) | Type::Dict(_) | Type::Function(_) => true,
+            Type::Array(_) | Type::Dict(_) | Type::Function(_) | Type::Heap(_) | Type::Weak(_) => {
+                true
+            }
             Type::Struct(index) => {
                 let item = &self.structs[index];
                 let fields = item.fields.iter().map(|field| field.ty);
@@ -110,6 +112,7 @@ impl Tables<'_> {
     pub(super) fn keys_fit(&self, ty: Type, pos: Pos) -> Result<(), Error> {
         match ty {
             Type::Array(at) => self.keys_fit(self.element(at), pos),
+            Type::Heap(at) | Type::Weak(at) => self.keys_fit(self.heap_value(at), pos),
             Type::Dict(at) => {
                 let (key, value) = self.entry(at);
                 if self.holds_list(key) {
@@ -272,6 +275,7 @@ impl<'a> Scope<'a> {
         pos: Pos,
     ) -> Result<Expr, Error> {
         let base = self.value(base)?;
+        let base = self.through(base);
         let tables = self.tables;
         let (kind, ty) = match base.ty {
             Type::Array(at) => {
@@ -339,6 +343,8 @@ impl<'a> Scope<'a> {
             | Type::Unit
             | Type::Function(_)
             | Type::Handle(_)
+            | Type::Heap(_)
+            | Type::Weak(_)
             | Type::Struct(_)
             | Type::Meta(_) => {
                 return Err(Error::at(

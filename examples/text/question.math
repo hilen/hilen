@@ -10,10 +10,10 @@ first_word Text -> Text? {
     if words.is_empty {
         return None
     }
-    Some(words[0])
+    words[0]
 }
 
-shout Text -> Text? = Some(first_word(a)? + "!")
+shout Text -> Text? = first_word(a)? + "!"
 
 main {
     print(quarter(8))

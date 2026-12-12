@@ -1,6 +1,7 @@
 //! `print`: a value as text, in the form the source has for it, like
 //! `Point { x: 3 y: 4 }` or `Rect(3 4)`. A text alone is written as it
-//! is, and a text inside another value in quotes. A text with values in
+//! is, and a text inside another value in quotes. A heap is its type and
+//! its value in braces, like `Heap<Point> { x: 3 y: 4 }`. A text with values in
 //! braces is made the same way, into the text in place of the screen.
 
 use std::{collections::HashMap, iter::once};
@@ -11,7 +12,7 @@ use cranelift::{
 };
 use cranelift_module::{DataDescription, DataId, FuncId, Linkage, Module};
 
-use super::{Frame, Generator, refused};
+use super::{Frame, Generator, blocks::Way, refused};
 use crate::{
     error::Error,
     typed::{Piece, Type, size},
@@ -167,6 +168,51 @@ impl Generator<'_> {
                     self.write_list(ty, real, frame)?;
                 }
             }
+            Type::Heap(at) => {
+                if let Some(real) = reals.next() {
+                    let inner = program.heaps[at];
+                    let address = self.block_value(real, Way::Owner, false, inner, frame)?;
+                    let row = self.load(address, size(&program.structs, inner), frame);
+                    let label = program.written(ty);
+                    match inner {
+                        Type::Struct(index)
+                            if program.structs[index].text.is_none()
+                                && program.structs[index].cases.is_empty() =>
+                        {
+                            self.write_struct(index, &label, &mut row.into_iter(), text, frame)?;
+                        }
+                        _ => {
+                            text.push_str(&label);
+                            text.push_str(" { ");
+                            self.write(inner, &mut row.into_iter(), text, frame)?;
+                            text.push_str(" }");
+                        }
+                    }
+                }
+            }
+            // A `Weak` is never followed, so 2 values that point to each
+            // other are written once. It tells only if its value is there.
+            Type::Weak(_) => {
+                if let Some(real) = reals.next() {
+                    self.text(text, frame)?;
+                    text.clear();
+                    let alive = self.weak_alive(real, frame);
+                    let there = frame.builder.create_block();
+                    let gone = frame.builder.create_block();
+                    let after = frame.builder.create_block();
+                    frame.builder.ins().brif(alive, there, &[], gone, &[]);
+                    frame.builder.switch_to_block(there);
+                    frame.builder.seal_block(there);
+                    self.text(&program.written(ty), frame)?;
+                    frame.builder.ins().jump(after, &[]);
+                    frame.builder.switch_to_block(gone);
+                    frame.builder.seal_block(gone);
+                    self.text(&format!("{} empty", program.written(ty)), frame)?;
+                    frame.builder.ins().jump(after, &[]);
+                    frame.builder.switch_to_block(after);
+                    frame.builder.seal_block(after);
+                }
+            }
             // A function and a handle have no form a program could write
             // again, so the type stands for them.
             Type::Function(_) | Type::Handle(_) => {
@@ -180,29 +226,50 @@ impl Generator<'_> {
                 text.clear();
                 self.write_by_method(index, &row, frame)?;
             }
-            Type::Struct(index)
-                if self.writers.open.contains(&index)
-                    || self.writers.by_struct.contains_key(&index) =>
-            {
-                let row: Vec<Value> = reals.take(size(&program.structs, ty)).collect();
-                self.text(text, frame)?;
-                text.clear();
-                let place = self.in_memory(&row, frame);
-                let writer = self.writer(index)?;
-                self.call(writer, &[place], frame);
-            }
             Type::Struct(index) => {
-                self.writers.open.push(index);
-                let written = self.write_struct(index, reals, text, frame);
-                self.writers.open.pop();
-                written?;
+                let item = &program.structs[index];
+                let label = if item.cases.is_empty() {
+                    item.name.as_str()
+                } else {
+                    ""
+                };
+                self.write_struct(index, label, reals, text, frame)?;
             }
         }
         Ok(())
     }
 
-    /// Writes a struct or the value of an enum in place.
+    /// Writes a struct behind `label`, its name or the type of the heap
+    /// that holds it, or the value of an enum. A struct inside itself is
+    /// written by a call.
     fn write_struct(
+        &mut self,
+        index: usize,
+        label: &str,
+        reals: &mut impl Iterator<Item = Value>,
+        text: &mut String,
+        frame: &mut Frame,
+    ) -> Result<(), Error> {
+        text.push_str(label);
+        if self.writers.open.contains(&index) || self.writers.by_struct.contains_key(&index) {
+            let row: Vec<Value> = reals
+                .take(size(&self.program.structs, Type::Struct(index)))
+                .collect();
+            self.text(text, frame)?;
+            text.clear();
+            let place = self.in_memory(&row, frame);
+            let writer = self.writer(index)?;
+            self.call(writer, &[place], frame);
+            return Ok(());
+        }
+        self.writers.open.push(index);
+        let written = self.write_body(index, reals, text, frame);
+        self.writers.open.pop();
+        written
+    }
+
+    /// Writes the value of an enum, or the fields of a struct in braces.
+    fn write_body(
         &mut self,
         index: usize,
         reals: &mut impl Iterator<Item = Value>,
@@ -224,8 +291,11 @@ impl Generator<'_> {
         } else {
             (" { ", " }")
         };
-        text.push_str(&item.name);
         text.push_str(open);
+        // The live mark of a struct with a `drop` is no field.
+        if item.live {
+            reals.next();
+        }
         for (at, field) in item.fields.iter().enumerate() {
             if at > 0 {
                 text.push(' ');
@@ -323,7 +393,7 @@ impl Generator<'_> {
         let reals = size(&self.program.structs, Type::Struct(index));
         let values = self.load(address, reals, &mut frame);
         let mut text = String::new();
-        self.write_struct(index, &mut values.into_iter(), &mut text, &mut frame)?;
+        self.write_body(index, &mut values.into_iter(), &mut text, &mut frame)?;
         self.text(&text, &mut frame)?;
         frame.builder.ins().return_(&[]);
         frame.builder.finalize(self.module.target_config());

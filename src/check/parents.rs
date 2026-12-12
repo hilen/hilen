@@ -11,6 +11,7 @@ use super::{
 use crate::{
     ast::{self, BinaryOp, OWN_ONLY, TypeName},
     error::Error,
+    library::is_heap_type,
     typed::{Expr, ExprKind, Type, size},
 };
 
@@ -155,6 +156,10 @@ impl<'a> Tables<'a> {
             ))
         };
         for block in &program.impls {
+            // `Heap` and `Weak` are built in and have no parents.
+            if block.target.library.is_none() && is_heap_type(&block.target.name) {
+                continue;
+            }
             let (Pattern::Struct(owner), _) = self.owner(&block.target)? else {
                 continue;
             };

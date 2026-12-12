@@ -10,14 +10,9 @@ use std::{
 
 use lsp_types::{Diagnostic, DiagnosticSeverity, PublishDiagnosticsParams, Uri};
 
-use super::{
-    NAME, Server, file_of,
-    shelf::{book_of, file_uri},
-    text::Lines,
-};
+use super::{NAME, Server, content::is_content, file_of, shelf::file_uri, text::Lines};
 use crate::{
     build::{Failed, look},
-    cache::root,
     check::{World, check},
     error::{Origin, Pos},
     lexer::scan,
@@ -123,16 +118,14 @@ impl Server {
     /// The problems to send after the text of a file changed. A file that
     /// stands alone has the first mistake the compiler finds in it. A
     /// project has 1 mistake, shown in the file it is in, so every open
-    /// file of the project gets its problems again. A copy of a file of
-    /// the standard library or of the header of a library is no program
-    /// and has none.
+    /// file of the project gets its problems again. A file of the standard
+    /// library or the header of a library is no program and has none.
     pub(super) fn problems(
         &mut self,
         uri: &Uri,
         version: Option<i32>,
     ) -> Vec<PublishDiagnosticsParams> {
-        let kept = root().zip(file_of(uri));
-        if kept.is_some_and(|(root, path)| path.starts_with(root)) {
+        if is_content(uri) {
             return vec![clean(uri, version)];
         }
         let around = match self.project_of(uri) {
@@ -167,6 +160,8 @@ impl Server {
         // the editor and `math run` tell the same mistake.
         let project = around.project;
         let looked = look(&project);
+        let stale = self.stale_headers(&project.folder, &looked.headers);
+        self.stale.extend(stale);
         self.headers.insert(project.folder.clone(), looked.headers);
         let mistake = looked.failed.map(|failed| mistake_of(&project, &failed));
         self.shown(&project.folder, mistake.as_ref(), uri, version)
@@ -175,9 +170,6 @@ impl Server {
     /// The first mistake the compiler finds in a file that stands alone.
     fn alone(&self, uri: &Uri) -> Option<Diagnostic> {
         let text = self.docs.get(uri)?;
-        if book_of(text).is_some() {
-            return None;
-        }
         let scan = scan(text, Origin::Program);
         let error = match scan.error {
             Some(error) => error,

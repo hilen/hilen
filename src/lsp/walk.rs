@@ -157,6 +157,13 @@ impl<'a> Items<'a> {
                     self.methods();
                 }
                 _ if self.heads_test(self.at) => self.test(),
+                // A function called on the name of the type is kept with
+                // the methods of the type.
+                TokenKind::Static => {
+                    let range = self.range(self.at);
+                    self.index.marks.push((range, Role::Keyword));
+                    self.at += 1;
+                }
                 _ if self.heads_function(self.at, self.owner.is_some()) => self.function(),
                 _ => self.at += 1,
             }
@@ -562,6 +569,7 @@ impl<'a> Items<'a> {
         let range = self.range(self.at);
         let column = self.tokens[self.at].pos.column;
         let number = self.index.functions.len();
+        let on_type = self.at > 0 && self.kind(self.at - 1) == Some(&TokenKind::Static);
         let name = match self.kind(self.at) {
             Some(TokenKind::Ident(name)) => {
                 let symbol = match self.owner.as_ref().and_then(Ty::owner) {
@@ -587,6 +595,7 @@ impl<'a> Items<'a> {
             header: range.clone(),
             range,
             owner: self.owner.clone(),
+            on_type,
             types,
             result: None,
             written: false,
@@ -686,6 +695,7 @@ impl<'a> Items<'a> {
             header: word.start..range.end,
             range,
             owner: None,
+            on_type: false,
             types: Vec::new(),
             result: None,
             written: false,

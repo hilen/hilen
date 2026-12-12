@@ -24,7 +24,7 @@ use crate::{
     builtins::{SystemOp, TimeOp},
     error::{Error, Pos, Unit},
     meta::Known,
-    typed::{Expr, ExprKind, Field, Out, TextOp, Type},
+    typed::{Expr, ExprKind, Field, Out, TextOp, Type, heap::HeapOp},
 };
 
 /// Where the types written in the `< >` of a call start: at the first one
@@ -227,6 +227,9 @@ impl<'a> Scope<'a> {
         if !types.is_empty() {
             return self.typed_method_call(base, name, args, types, pos);
         }
+        if let Some(function) = self.static_of(base, name, pos)? {
+            return self.invoke(function, None, args, pos);
+        }
         // A function with its library in front of it, like `geo.area(3, 4)`.
         if let Some(library) = self.library_of(base) {
             let tables = self.tables;
@@ -244,8 +247,26 @@ impl<'a> Scope<'a> {
         let expected = self.expected.take();
         let value = self.expr(base)?;
         self.expected = expected;
+        self.method_of(value, name, args, pos)
+    }
+
+    /// A call of the method `name` of a value with `()`.
+    fn method_of(
+        &mut self,
+        value: Expr,
+        name: &str,
+        args: &'a [ast::Expr],
+        pos: Pos,
+    ) -> Result<Expr, Error> {
         let owner = match value.ty {
             Type::Struct(owner) => owner,
+            Type::Heap(_) | Type::Weak(_) => {
+                if let Some(method) = self.heap_method(value.ty, name) {
+                    return self.invoke(Callee::Template(method), Some(value), args, pos);
+                }
+                let inner = self.through(value);
+                return self.method_of(inner, name, args, pos);
+            }
             Type::Real | Type::Float32 | Type::Whole(_) | Type::Open(_) => {
                 return Err(Error::at(pos, "a number has no methods"));
             }
@@ -455,6 +476,8 @@ impl<'a> Scope<'a> {
             | Type::Dict(_)
             | Type::Function(_)
             | Type::Handle(_)
+            | Type::Heap(_)
+            | Type::Weak(_)
             | Type::Unknown
             | Type::Open(_)
             | Type::Meta(_)
@@ -491,7 +514,7 @@ impl<'a> Scope<'a> {
         let function = match callee {
             Callee::Function(function) => {
                 for (arg, wanted) in args.iter().zip(&tables.signatures[function].params) {
-                    values.push(self.typed(arg, *wanted)?);
+                    values.push(self.lent(arg, *wanted)?);
                 }
                 function
             }
@@ -514,10 +537,33 @@ impl<'a> Scope<'a> {
                         read.push(None);
                         continue;
                     }
-                    if told.fills(pattern) {
-                        self.hint = self.filled(pattern, &told, arg.pos);
+                    let filled = if told.fills(pattern) {
+                        self.filled(pattern, &told, arg.pos)
+                    } else {
+                        None
+                    };
+                    if filled.is_some() {
+                        self.hint = filled;
                     }
-                    let value = self.value(arg)?;
+                    let mut value = self.value(arg)?;
+                    // A heap gives its value where the type is known.
+                    if let Some(wanted) = filled
+                        && let Some(fitting) = self.heap_fit(&value, wanted)
+                    {
+                        value = fitting;
+                    }
+                    // A parameter written as a heap takes it, and one written
+                    // as a `Weak` gets one to it.
+                    match (pattern, self.now(value.ty)) {
+                        (Pattern::Heap(_), _) => value = self.taken(value, arg.pos)?,
+                        (Pattern::Weak(_), Type::Heap(at)) => {
+                            value = Expr {
+                                kind: ExprKind::Heap(HeapOp::Weak(Box::new(value))),
+                                ty: Type::Weak(at),
+                            };
+                        }
+                        _ => {}
+                    }
                     tables.fits(pattern, self.now(value.ty), &mut told);
                     read.push(Some(value));
                 }

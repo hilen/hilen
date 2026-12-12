@@ -127,6 +127,7 @@ pub(super) fn read<'a>(
             .copied()
             .filter(|local| *local < params)
             .collect(),
+        taking: scope.taking(params),
         params,
         result: gives,
         changing: changes.is_some(),

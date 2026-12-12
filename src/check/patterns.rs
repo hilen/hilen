@@ -72,6 +72,14 @@ impl<'a> Scope<'a> {
                 let inner = self.filled(inner, told, pos)?;
                 Some(self.tables.array_of(inner))
             }
+            Pattern::Heap(inner) => {
+                let inner = self.filled(inner, told, pos)?;
+                Some(self.tables.heap_of(inner))
+            }
+            Pattern::Weak(inner) => {
+                let inner = self.filled(inner, told, pos)?;
+                Some(self.tables.weak_of(inner))
+            }
             Pattern::Dict(key, value) => {
                 let key = self.filled(key, told, pos)?;
                 let value = self.filled(value, told, pos)?;

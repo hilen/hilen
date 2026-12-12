@@ -6,6 +6,7 @@ mod cases;
 mod flow;
 mod lists;
 mod names;
+mod statics;
 
 use std::{mem::replace, ops::Range};
 
@@ -15,7 +16,7 @@ use super::{
     shelf::Book,
 };
 use crate::{
-    ast::{BinaryOp, COMPLEX, OPTION, RESULT},
+    ast::{BinaryOp, COMPLEX, HEAP, OPTION, RESULT, WEAK},
     lexer::{Token, TokenKind},
     names::starts_capital,
     number,
@@ -271,7 +272,14 @@ impl<'a> Body<'a> {
         }
         if equals || self.kind(self.at) == Some(&TokenKind::Equals) {
             self.at += usize::from(!equals);
+            let start = self.at;
             let value = self.expr();
+            // A heap read where it is, in a field or an element, gives a
+            // `Weak` to it.
+            let value = match value {
+                Some(value) if self.reads_place(start, self.at) => Some(value.held_where_it_is()),
+                other => other,
+            };
             ty = ty.or(value);
         }
         // The value of a constant has no function to keep a local in.
@@ -289,6 +297,30 @@ impl<'a> Body<'a> {
             ty,
             kind: LocalKind::Variable,
         });
+    }
+
+    /// `Heap.new(` or `Weak.empty` starts at the name `name`.
+    fn heap_static(&self, name: &str) -> bool {
+        let function = |wanted: &str| matches!(self.kind(self.at + 2), Some(TokenKind::Ident(found)) if found == wanted);
+        match name {
+            HEAP => function("new") && self.kind(self.at + 3) == Some(&TokenKind::LeftParen),
+            WEAK => function("empty"),
+            _ => false,
+        }
+    }
+
+    /// The tokens from `from` up to `to` read a field or an element where
+    /// it is, like `a.next` or `a.kids[0]`, and call nothing.
+    fn reads_place(&self, from: usize, to: usize) -> bool {
+        let Some(tokens) = self.tokens.get(from..to) else {
+            return false;
+        };
+        let first = tokens.first().map(|token| &token.kind);
+        matches!(first, Some(TokenKind::Ident(name)) if !starts_capital(name))
+            && tokens.len() > 1
+            && tokens
+                .iter()
+                .all(|token| !matches!(token.kind, TokenKind::LeftParen | TokenKind::LeftBrace))
     }
 
     /// The type of an expression, None when it is not known or no value
@@ -468,6 +500,35 @@ impl<'a> Body<'a> {
                     }
                     ty
                 }
+                // A `static` function called on the name of its type, like
+                // `Point.origin` or `Point.at(3, 4)`.
+                Some(TokenKind::Dot) if self.static_call(name, None).is_some() => {
+                    let function = self.static_call(name, None).unwrap_or_default();
+                    self.static_value(name, &function, None)
+                }
+                // `Heap.new(x)` is a heap of the value, and `Weak.empty` an
+                // empty `Weak` of the type its place has.
+                Some(TokenKind::Dot) if self.heap_static(name) => {
+                    let heap = name == HEAP;
+                    let range = self.range(self.at);
+                    self.index.marks.push((range, Role::Type));
+                    let function = self.range(self.at + 2);
+                    self.index.marks.push((function, Role::Function));
+                    self.at += 3;
+                    if !heap {
+                        return Some(None);
+                    }
+                    self.at += 1;
+                    let outer = replace(&mut self.condition, false);
+                    let spaced = replace(&mut self.spaced, false);
+                    let inner = self.expr();
+                    self.condition = outer;
+                    self.spaced = spaced;
+                    if self.kind(self.at) == Some(&TokenKind::RightParen) {
+                        self.at += 1;
+                    }
+                    inner.map(|ty| Ty::one(HEAP, ty))
+                }
                 // A capital name with `()` is a case that holds values, or
                 // a constant that holds a function.
                 Some(TokenKind::LeftParen)
@@ -558,6 +619,10 @@ impl<'a> Body<'a> {
             symbol: Box::new(symbol),
         };
         match self.kind(self.at + 1) {
+            Some(TokenKind::Dot) if self.static_call(name, Some(library)).is_some() => {
+                let function = self.static_call(name, Some(library)).unwrap_or_default();
+                self.static_value(name, &function, Some(library))
+            }
             // An enum of the library, with a case behind its dot.
             Some(TokenKind::Dot) if starts_capital(name) => self.qualified(name, Some(library)),
             Some(TokenKind::LeftParen) => {

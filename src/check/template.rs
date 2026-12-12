@@ -15,7 +15,9 @@ pub(super) use self::{
 };
 use super::{Signature, Tables, builder::Made, names::Seen};
 use crate::{
-    ast::{self, ANY, BOOL, BinaryOp, List, OPTION, REAL, RESULT, TEXT, TypeName},
+    ast::{
+        self, ANY, BOOL, BinaryOp, DROP, HEAP, List, OPTION, REAL, RESULT, TEXT, TypeName, WEAK,
+    },
     error::{Error, Pos, Unit},
     meta::{BUILDER, Meta},
     number,
@@ -49,6 +51,10 @@ pub(super) enum Pattern {
     Of(usize, Vec<Pattern>),
     /// An array of the type, like `[T]`.
     Array(Box<Pattern>),
+    /// A heap of the type, like `Heap<T>`.
+    Heap(Box<Pattern>),
+    /// A `Weak` to a heap of the type, like `Weak<T>`.
+    Weak(Box<Pattern>),
     /// A dictionary from the first type to the second one.
     Dict(Box<Pattern>, Box<Pattern>),
     /// A function that takes values of the first types and gives one of
@@ -64,7 +70,7 @@ impl Pattern {
         match self {
             Self::Param(_) => true,
             Self::Of(_, args) => args.iter().any(Self::any),
-            Self::Array(inner) => inner.any(),
+            Self::Array(inner) | Self::Heap(inner) | Self::Weak(inner) => inner.any(),
             Self::Dict(key, value) => key.any() || value.any(),
             Self::Function(takes, gives) => takes.iter().any(Self::any) || gives.any(),
             Self::Number(_)
@@ -82,7 +88,7 @@ impl Pattern {
         match self {
             Self::Param(param) => *param == at,
             Self::Of(_, args) => args.iter().any(|arg| arg.holds(at)),
-            Self::Array(inner) => inner.holds(at),
+            Self::Array(inner) | Self::Heap(inner) | Self::Weak(inner) => inner.holds(at),
             Self::Dict(key, value) => key.holds(at) || value.holds(at),
             Self::Function(takes, gives) => takes.iter().any(|ty| ty.holds(at)) || gives.holds(at),
             Self::Number(_)
@@ -101,7 +107,7 @@ impl Pattern {
         match self {
             Self::Meta(meta) => Some(*meta),
             Self::Of(_, args) => args.iter().find_map(Self::meta),
-            Self::Array(inner) => inner.meta(),
+            Self::Array(inner) | Self::Heap(inner) | Self::Weak(inner) => inner.meta(),
             Self::Dict(key, value) => key.meta().or_else(|| value.meta()),
             Self::Function(takes, gives) => takes.iter().find_map(Self::meta).or(gives.meta()),
             Self::Number(_)
@@ -134,6 +140,9 @@ pub(super) enum Owner {
     Struct(usize),
     /// A template struct, whose every method is a template.
     Template(usize),
+    /// `Heap` and `Weak`, the built in types of `std/heap.math`.
+    Heap,
+    Weak,
 }
 
 pub(super) struct StructTemplate<'a> {
@@ -314,6 +323,20 @@ impl<'a> Tables<'a> {
         if ty.library.is_none() && ty.name == TEXT {
             return plain(Pattern::Text);
         }
+        if ty.library.is_none() && (ty.name == HEAP || ty.name == WEAK) {
+            let [inner] = ty.args.as_slice() else {
+                return Err(Error::at(
+                    ty.pos,
+                    format!("`{0}` holds 1 type in `< >`, like `{0}<Node>`", ty.name),
+                ));
+            };
+            let inner = Box::new(self.pattern(inner, generics)?);
+            return Ok(if ty.name == HEAP {
+                Pattern::Heap(inner)
+            } else {
+                Pattern::Weak(inner)
+            });
+        }
         if ty.library.is_none()
             && let Some(meta) = Meta::named(&ty.name)
         {
@@ -437,6 +460,14 @@ impl<'a> Tables<'a> {
                 let inner = self.make(inner, told, pos)?;
                 self.array_of(inner)
             }
+            Pattern::Heap(inner) => {
+                let inner = self.make(inner, told, pos)?;
+                self.heap_of(inner)
+            }
+            Pattern::Weak(inner) => {
+                let inner = self.make(inner, told, pos)?;
+                self.weak_of(inner)
+            }
             Pattern::Dict(key, value) => {
                 let key = self.make(key, told, pos)?;
                 let value = self.make(value, told, pos)?;
@@ -495,6 +526,11 @@ impl<'a> Tables<'a> {
             unit: source.pos.origin.unit(),
             of: told.types(),
             text: None,
+            live: self
+                .method_templates
+                .contains_key(&(Owner::Template(template), DROP)),
+            drop: None,
+            copy: None,
             parent: None,
         });
         self.labels.push(label);
@@ -565,6 +601,7 @@ impl<'a> Tables<'a> {
                 let deepest = takes.into_iter().map(|ty| self.depth(ty)).max();
                 deepest.unwrap_or(0).max(self.depth(gives))
             }
+            Type::Heap(at) | Type::Weak(at) => self.depth(self.heap_value(at)),
             Type::Real
             | Type::Float32
             | Type::Whole(_)
@@ -610,6 +647,7 @@ impl<'a> Tables<'a> {
                 let (takes, gives) = self.callable(at);
                 takes.into_iter().all(|ty| self.settled(ty)) && self.settled(gives)
             }
+            Type::Heap(at) | Type::Weak(at) => self.settled(self.heap_value(at)),
             Type::Real
             | Type::Float32
             | Type::Whole(_)

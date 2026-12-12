@@ -9,7 +9,7 @@ use super::{
 use crate::{
     ast,
     error::{Error, Pos},
-    typed::{self, Expr, ExprKind, Place, Statement as Step, Type},
+    typed::{self, Expr, ExprKind, Place, Statement as Step, Type, heap::HeapOp},
 };
 
 impl<'a> Scope<'a> {
@@ -144,15 +144,21 @@ impl<'a> Scope<'a> {
             .cases
             .first()
             .and_then(|case| case.data.first());
+        // A value that holds a heap moves out of the local, which is never
+        // read again.
         let tail = holds.map(|ty| {
-            Box::new(Expr {
-                kind: ExprKind::Part {
+            let reals = 1..1 + self.size(*ty);
+            let kind = if tables.owning(*ty) {
+                ExprKind::Heap(HeapOp::Move { local: held, reals })
+            } else {
+                ExprKind::Part {
                     base: Box::new(self.local(held)),
-                    reals: 1..1 + self.size(*ty),
-                },
-                ty: *ty,
-            })
+                    reals,
+                }
+            };
+            Box::new(Expr { kind, ty: *ty })
         });
+        let value = self.taken(value, inner.pos)?;
         let ty = tail.as_ref().map_or(Type::Unit, |tail| tail.ty);
         let steps = vec![
             Step::Set { place, value },

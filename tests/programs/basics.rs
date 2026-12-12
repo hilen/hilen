@@ -23,7 +23,7 @@ const FORMULA_PRINTS: &str = "14\n5.344535435783466e+69\n";
 /// What each example prints, by its path in the folder `examples`. Each
 /// file is a program that shows 1 feature, and `libraries` is a project
 /// that uses the library `geo`.
-const EXAMPLES: [(&str, &str); 61] = [
+const EXAMPLES: [(&str, &str); 67] = [
     (
         "basics/constants.math",
         "3.141592653589793\n6.283185307179586\n0.25\n",
@@ -59,17 +59,30 @@ const EXAMPLES: [(&str, &str); 61] = [
         "collections/options.math",
         "Some(2)\nNone\n0\n1.5\nSome(5)\n",
     ),
+    (
+        "collections/some.math",
+        "Some(5)\nSome(4)\nNone\n2\nNote { text: Some(\"hi\") }\nNote { text: None }\n",
+    ),
     ("enums/enums.math", "V4\nV6\nStep(1 2)\nTurn(90)\nStop\n"),
     ("enums/match.math", "12\n2\n4\n1\n2\n"),
     (
         "flow/bools.math",
         "true\nfalse\nfalse\ntrue\ntrue\nfalse\ntrue\n",
     ),
+    ("flow/guard.math", "8\n0\n4.5\njonas\nona\n"),
     ("flow/if.math", "-1\n0\n1\n40\n"),
     ("flow/loops.math", "17\n97\n"),
     (
         "flow/return.math",
         "Some(8)\nNone\n-1\n0\n1\nnobody is here\nlabas Vilnius\n",
+    ),
+    (
+        "heap/heaps.math",
+        "Heap<Point> { x: 3 y: 4 }\n5\n4\nHeap<Point> { x: 4 y: 0 }\n",
+    ),
+    (
+        "heap/weak.math",
+        "root/docs/notes\nWeak<Node>\ndocs\nNone\n",
     ),
     (
         "json/pretty.math",
@@ -176,6 +189,10 @@ const EXAMPLES: [(&str, &str); 61] = [
         "C { r: 3 i: 4 }\n5\nC { r: -7 i: 24 }\nC { r: -1 i: 0 }\nC { r: 3 i: -4 }\n",
     ),
     (
+        "types/drop.math",
+        "open notes.txt\ncopy of ticket 7\n7\nclose notes.txt\n",
+    ),
+    (
         "types/inheritance.math",
         r#"Rex walks on 4 legs
 Max the lab barks
@@ -189,6 +206,10 @@ Puppy { name: "big Bo" legs: 4 breed: "pug" age: 2 }
     (
         "types/signs.math",
         "Point { x: 2 y: 4 }\nPoint { x: -1 y: -2 }\nPoint { x: 1 y: 2 }\n",
+    ),
+    (
+        "types/statics.math",
+        "Point { x: 0 y: 0 }\nPoint { x: 3 y: 4 }\n",
     ),
     (
         "types/structs.math",

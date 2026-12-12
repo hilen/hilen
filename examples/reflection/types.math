@@ -17,7 +17,7 @@ main {
     print(describe(true))
     print(describe(U8(7)))
     print(describe([1 2]))
-    maybe: Text? = Some("a")
+    maybe: Text? = "a"
     print(describe(maybe))
     print(describe(Point { x: 1 y: 2 }))
     print(R)

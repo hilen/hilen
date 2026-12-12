@@ -15,7 +15,7 @@ use super::{
 mod templates;
 
 pub use self::templates::Told;
-use crate::ast::{BOOL, BinaryOp, OWN_ONLY, TEXT};
+use crate::ast::{BOOL, BinaryOp, HEAP, OWN_ONLY, TEXT, WEAK};
 
 /// The words of the language a body can hold.
 const WORDS: [&str; 15] = [
@@ -394,9 +394,20 @@ impl<'a> Known<'a> {
                         offer(name, &detail, OfferKind::Method)
                     })
                     .collect(),
-                Some((_, Dot::Value(Some(ty)))) => ty
-                    .owner()
-                    .map_or_else(Vec::new, |owner| self.members(owner, source)),
+                // Behind a heap or a `Weak` stand its own methods of
+                // `std/heap.math`, then the members of its value.
+                Some((_, Dot::Value(Some(ty)))) => {
+                    let mut offers = Vec::new();
+                    if let Ty::Of(name, _) = ty
+                        && (name == HEAP || name == WEAK)
+                    {
+                        offers.extend(self.members(name, source));
+                    }
+                    if let Some(owner) = ty.owner() {
+                        offers.extend(self.members(owner, source));
+                    }
+                    offers
+                }
                 // Behind a library stand the names it defines.
                 Some((_, Dot::Library(library))) => {
                     let only = self.within(library);
@@ -563,7 +574,7 @@ impl<'a> Known<'a> {
                     .any(|(_, item)| owned_by(function, &item.name))
         };
         for (home, function) in functions {
-            let member = owned_by(function, owner) || taken(function);
+            let member = !function.on_type && (owned_by(function, owner) || taken(function));
             if member && BinaryOp::of_sign(&function.name).is_none() {
                 let header = self.head(home, function, source);
                 offers.push(offer(&function.name, &header, OfferKind::Method));

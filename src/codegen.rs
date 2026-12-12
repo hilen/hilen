@@ -1,10 +1,12 @@
 mod arrays;
+mod blocks;
 mod closure;
 mod define;
 mod flow;
 mod foreign;
 mod heap;
 mod inline;
+mod invoke;
 mod kept;
 mod keys;
 mod known;
@@ -15,6 +17,7 @@ mod random;
 mod system;
 mod text;
 mod time;
+mod walk;
 
 use std::{collections::HashMap, iter::repeat_n};
 
@@ -30,6 +33,7 @@ use cranelift_object::{ObjectBuilder, ObjectModule};
 
 use self::{
     arrays::{ArrayCalls, Lesses},
+    blocks::BlockCalls,
     closure::{ClosureCalls, Drops},
     flow::Loop,
     foreign::ForeignIds,
@@ -50,9 +54,7 @@ pub use self::{
 use crate::{
     ast::Comparison,
     error::Error,
-    typed::{
-        Block, Builtin, Expr, ExprKind, Function, Place, Program, Statement, TextOp, Type, size,
-    },
+    typed::{Block, Builtin, Expr, ExprKind, Function, Program, Statement, TextOp, Type, size},
 };
 
 /// What the code generator made of a build.
@@ -96,6 +98,7 @@ fn compile_watched(
     ];
     let write_text = import(&mut module, &mut runtime, WRITE_TEXT, &[Kind::Address], &[])?;
     let heap = Heap::declare(&mut module, &mut runtime)?;
+    let blocks = BlockCalls::declare(&mut module, &mut runtime)?;
     let text = TextCalls::declare(&mut module, &mut runtime)?;
     let number = NumberCalls::declare(&mut module, &mut runtime)?;
     let closures = ClosureCalls::declare(&mut module, &mut runtime)?;
@@ -167,6 +170,7 @@ fn compile_watched(
         kept,
         stored: false,
         heap,
+        blocks,
         text,
         number,
         closures,
@@ -296,6 +300,9 @@ struct Frame<'a> {
     /// What a way out of the function has to know of it. None for a
     /// helper, which has no such way.
     exit: Option<Exit>,
+    /// The blocks of the heaps that a loop or a call works inside now. A
+    /// way out of the function frees them for a change again.
+    holds: Vec<Value>,
 }
 
 /// What a `return` has to know of its function.
@@ -319,6 +326,7 @@ impl Frame<'_> {
             loops: Vec::new(),
             waiting: Vec::new(),
             exit: None,
+            holds: Vec::new(),
         }
     }
 
@@ -367,6 +375,8 @@ struct Generator<'a> {
     stored: bool,
     /// The functions of the runtime for arrays and dictionaries.
     heap: Heap,
+    /// The functions of the runtime for heaps.
+    blocks: BlockCalls,
     /// The functions of the runtime for texts and files.
     text: TextCalls,
     /// The functions of the runtime for numbers.
@@ -473,11 +483,12 @@ impl Generator<'_> {
                 Self::flipped(expr.ty, &values, frame)?
             }
             ExprKind::Local(_) => {
-                let values = self.borrowed(expr, frame).ok_or_else(refused)?;
+                let values = self.borrowed(expr, frame)?.ok_or_else(refused)?;
                 self.retain(expr.ty, &values, frame);
                 values
             }
-            ExprKind::Part { base, reals } => match self.borrowed(expr, frame) {
+            ExprKind::Heap(op) => self.heap_op(op, expr, frame)?,
+            ExprKind::Part { base, reals } => match self.borrowed(expr, frame)? {
                 Some(values) => {
                     self.retain(expr.ty, &values, frame);
                     values
@@ -608,71 +619,6 @@ impl Generator<'_> {
         })
     }
 
-    /// A call of a function of the program. A value it takes from a local
-    /// is lent to it, any other one is dropped after the call. The struct
-    /// of a changing method goes in and comes back changed, so it is moved
-    /// out of its place and back.
-    fn invoke(
-        &mut self,
-        function: usize,
-        args: &[Expr],
-        changed: Option<&Place>,
-        frame: &mut Frame,
-    ) -> Result<Vec<Value>, Error> {
-        let given = if changed.is_some() {
-            args.get(1..).unwrap_or_default()
-        } else {
-            args
-        };
-        let mut values = Vec::new();
-        let mut taken = Vec::new();
-        let waiting = frame.waiting.len();
-        for arg in given {
-            // Beside a struct that changes, every value is a copy, so the
-            // change cannot reach it.
-            let (reals, owned) = if changed.is_some() {
-                (self.value(arg, frame)?, true)
-            } else {
-                self.operand(arg, frame)?
-            };
-            values.extend(reals.iter().copied());
-            if owned {
-                self.wait(arg.ty, &reals, frame);
-                taken.push((arg.ty, reals));
-            }
-        }
-        frame.waiting.truncate(waiting);
-        let spot = match changed {
-            Some(place) => {
-                let spot = self.reach(place, false, frame)?;
-                let mut receiver = self.read_spot(&spot, frame);
-                receiver.extend(values);
-                values = receiver;
-                Some((spot, size(&self.program.structs, place.ty)))
-            }
-            None => None,
-        };
-        let id = self.functions[function].ok_or_else(refused)?;
-        let mut results = self.call(id, &values, frame);
-        if let Some((spot, reals)) = spot {
-            let rest = results.split_off(reals);
-            self.write_spot(&spot, &results, frame);
-            results = rest;
-        }
-        for (ty, reals) in taken {
-            self.release(ty, &reals, frame);
-        }
-        Ok(results)
-    }
-
-    /// Notes a value that is computed and waits for the code that uses
-    /// it. The code that computed it takes the note away again.
-    fn wait(&self, ty: Type, values: &[Value], frame: &mut Frame) {
-        if self.counted(ty) {
-            frame.waiting.push((ty, values.to_vec()));
-        }
-    }
-
     /// Leaves the function with the reals of what it gives. The values
     /// that wait and every local the function owns are dropped first, as
     /// at the end of the body.
@@ -689,6 +635,9 @@ impl Generator<'_> {
         results.extend(values);
         for (ty, waiting) in frame.waiting.clone() {
             self.release(ty, &waiting, frame);
+        }
+        for block in frame.holds.clone() {
+            self.busy(block, -1, frame);
         }
         for (at, (ty, owned)) in exit.locals.iter().zip(&exit.owned).enumerate() {
             if *owned && self.counted(*ty) {

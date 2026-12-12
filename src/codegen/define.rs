@@ -41,6 +41,7 @@ impl Generator<'_> {
             locals: Vec::with_capacity(function.locals.len()),
             loops: Vec::new(),
             waiting: Vec::new(),
+            holds: Vec::new(),
             exit: Some(Exit {
                 locals: function.locals.clone(),
                 owned: (0..function.locals.len())

@@ -1,0 +1,19 @@
+Note {
+    text: Text?
+}
+
+half R -> R? = if a >= 0 { a / 2 } else { None }
+
+shown R? = a.value_or(0)
+
+main {
+    x: R? = 5
+    print(x)
+    print(half(8))
+    print(half(-8))
+    print(shown(2))
+    note = Note { text: "hi" }
+    print(note)
+    note.text = None
+    print(note)
+}

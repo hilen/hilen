@@ -110,6 +110,7 @@ fn starter(pos: Pos, body: Block) -> Function {
         locals: Vec::new(),
         params: 0,
         changed_params: Vec::new(),
+        taking: Vec::new(),
         result: Type::Unit,
         changing: false,
         body: Some(body),

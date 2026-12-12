@@ -21,7 +21,7 @@ use super::{
 use crate::{
     ast::{self, ExprKind as Source, PARAM, SECOND, function_type},
     error::{Error, Pos},
-    typed::{Block, Expr, ExprKind, Function, Type},
+    typed::{Block, Expr, ExprKind, Function, Type, heap::HeapOp},
 };
 
 /// The names a function written in place takes its values by.
@@ -252,14 +252,24 @@ impl<'a> Scope<'a> {
         let ty = tables.function_of(signature.params.clone(), gives);
         let mut locals = vec![ty];
         locals.extend(signature.params.iter().copied());
+        // A heap the function takes moves on to it.
         let args = locals
             .iter()
             .enumerate()
             .skip(1)
             .map(|(local, ty)| Expr {
-                kind: ExprKind::Local(local),
+                kind: match ty {
+                    Type::Heap(_) => ExprKind::Heap(HeapOp::Move { local, reals: 0..1 }),
+                    _ => ExprKind::Local(local),
+                },
                 ty: *ty,
             })
+            .collect();
+        let taking = locals
+            .iter()
+            .enumerate()
+            .filter(|(_, ty)| matches!(ty, Type::Heap(_)))
+            .map(|(local, _)| local)
             .collect();
         let kind = if matches!(source_body, ast::Body::Foreign(_)) {
             ExprKind::Foreign {
@@ -282,6 +292,7 @@ impl<'a> Scope<'a> {
             pos: source.pos,
             params: locals.len(),
             changed_params: Vec::new(),
+            taking,
             locals,
             result: gives,
             changing: false,
@@ -353,11 +364,18 @@ impl<'a> Scope<'a> {
         let locals = &self.locals;
         self.visible
             .retain(|local| !VALUES.contains(&locals[*local].name));
+        // A function value takes the heap of a parameter of a heap type.
         for (name, ty) in VALUES.into_iter().zip(takes) {
-            self.declare(name, *ty, Kind::Parameter);
+            let kind = if matches!(ty, Type::Heap(_)) {
+                Kind::Taken
+            } else {
+                Kind::Parameter
+            };
+            self.declare(name, *ty, kind);
         }
         let loops = replace(&mut self.loops, 0);
         let around = self.floor.replace(floor);
+        let weakened = self.weaken_around(floor);
         let read = self.body_value(source, gives);
         self.loops = loops;
         self.floor = around;
@@ -392,7 +410,11 @@ impl<'a> Scope<'a> {
         locals.extend(own);
         let first = locals.len();
         locals.extend(taken.iter().map(|local| self.now(self.locals[*local].ty)));
-        let captures = taken.iter().map(|local| self.local(*local)).collect();
+        self.unweaken(&weakened);
+        let mut captures = Vec::with_capacity(taken.len());
+        for local in &taken {
+            captures.push(self.captured(*local, source.pos)?);
+        }
         let symbol = format!("{}.fn{}", self.symbol, self.numbered);
         self.numbered += 1;
         self.closures.push(Function {
@@ -401,6 +423,9 @@ impl<'a> Scope<'a> {
             locals,
             params: 1 + takes.len(),
             changed_params,
+            taking: (1..1 + takes.len())
+                .filter(|at| matches!(takes[at - 1], Type::Heap(_)))
+                .collect(),
             result: gives,
             changing: false,
             body: Some(Block {
@@ -451,7 +476,7 @@ impl<'a> Scope<'a> {
         }
         let mut values = Vec::with_capacity(args.len());
         for (arg, wanted) in args.iter().zip(takes) {
-            values.push(self.typed(arg, wanted)?);
+            values.push(self.lent(arg, wanted)?);
         }
         Ok(Expr {
             kind: ExprKind::CallValue {

@@ -8,13 +8,14 @@
 use super::{
     body::{Kind, Local, Scope},
     expr::{real, unknown},
+    heap::is_place,
     template::{Named, Pattern, Want},
 };
 use crate::{
     ast::{self, BOOL, Bind, Comparison, TypeName},
     error::{Error, Pos},
     names::starts_capital,
-    typed::{self, Expr, ExprKind, Place, Statement as Step, Type},
+    typed::{self, Expr, ExprKind, Place, Statement as Step, Type, heap::HeapOp},
 };
 
 /// The case a value names.
@@ -245,9 +246,21 @@ impl<'a> Scope<'a> {
         values: Vec<Expr>,
         pos: Pos,
     ) -> Result<Expr, Error> {
+        Ok(self.case_literal(owner, case, number(case, pos)?, values))
+    }
+
+    /// The value of the case at `case` of the enum `owner`, whose number
+    /// is `number`.
+    pub(super) fn case_literal(
+        &self,
+        owner: usize,
+        case: usize,
+        number: f64,
+        values: Vec<Expr>,
+    ) -> Expr {
         let data = &self.tables.structs[owner].cases[case].data;
         let mut parts = Vec::with_capacity(values.len() + 2);
-        parts.push((0, real(ExprKind::Number(number(case, pos)?))));
+        parts.push((0, real(ExprKind::Number(number))));
         let mut at = 1;
         for (value, ty) in values.into_iter().zip(data) {
             parts.push((at, value));
@@ -256,10 +269,10 @@ impl<'a> Scope<'a> {
         for slot in at..self.size(Type::Struct(owner)) {
             parts.push((slot, real(ExprKind::Number(0.0))));
         }
-        Ok(Expr {
+        Expr {
             kind: ExprKind::Literal(parts),
             ty: Type::Struct(owner),
-        })
+        }
     }
 
     /// Reads each arm of a match on a value that is not known, with a
@@ -296,6 +309,7 @@ impl<'a> Scope<'a> {
             ));
         }
         let value = self.value(source)?;
+        let value = self.through(value);
         if let Some(found) = self.known_match(&value, arms, open, hint)? {
             return Ok(found);
         }
@@ -343,7 +357,13 @@ impl<'a> Scope<'a> {
                     ),
                 ));
             }
-            Type::Text | Type::Array(_) | Type::Dict(_) | Type::Function(_) | Type::Handle(_) => {
+            Type::Text
+            | Type::Array(_)
+            | Type::Dict(_)
+            | Type::Function(_)
+            | Type::Handle(_)
+            | Type::Heap(_)
+            | Type::Weak(_) => {
                 return Err(Error::at(
                     open,
                     format!(
@@ -368,9 +388,31 @@ impl<'a> Scope<'a> {
             declared: None,
             known: None,
         });
+        // A value that holds a heap is never copied, a place of it is read
+        // where it is.
+        let owning = tables.owning(value.ty);
+        let in_place = owning && is_place(&value);
+        let base = if in_place {
+            value.clone()
+        } else {
+            self.local(held)
+        };
+        // The local an arm moves the parts that hold a heap out of: one the
+        // function owns, or the one of a value of its own. None for a
+        // place that is lent, whose heaps an arm gets as a `Weak`.
+        let mover = match value.kind {
+            _ if !owning => None,
+            ExprKind::Local(local) if matches!(self.locals[local].kind, Kind::Variable) => {
+                Some(local)
+            }
+            _ if in_place => None,
+            _ => Some(held),
+        };
         let mut seen = vec![false; cases.len()];
         let mut rest = false;
         let mut branches = Vec::with_capacity(arms.len());
+        let before = self.moved.clone();
+        let mut ends = Vec::new();
         // What the arms give, as far as it is known.
         let mut given: Option<Type> = None;
         for arm in arms {
@@ -418,19 +460,36 @@ impl<'a> Scope<'a> {
                             format!("`{name}` is already defined in this function"),
                         ));
                     }
-                    let local = self.declare(name, *ty, Kind::Variable);
-                    let part = Expr {
-                        kind: ExprKind::Part {
-                            base: Box::new(self.local(held)),
-                            reals: reals.clone(),
-                        },
-                        ty: *ty,
+                    let part = match mover {
+                        Some(local) if tables.owning(*ty) => {
+                            if local != held {
+                                self.moved.push((local, bind.pos));
+                            }
+                            Expr {
+                                kind: ExprKind::Heap(HeapOp::Move {
+                                    local,
+                                    reals: reals.clone(),
+                                }),
+                                ty: *ty,
+                            }
+                        }
+                        _ => {
+                            let part = Expr {
+                                kind: ExprKind::Part {
+                                    base: Box::new(base.clone()),
+                                    reals: reals.clone(),
+                                },
+                                ty: *ty,
+                            };
+                            self.bound(name, part, bind.pos)?
+                        }
                     };
+                    let local = self.declare(name, part.ty, Kind::Variable);
                     let place = Place {
                         local,
                         reals: 0..reals.len(),
                         hops: Vec::new(),
-                        ty: *ty,
+                        ty: part.ty,
                     };
                     steps.push(Step::Set { place, value: part });
                 }
@@ -441,6 +500,10 @@ impl<'a> Scope<'a> {
             // An arm that ends with `return` or leaves its loop gives no
             // value that could differ from the other arms.
             let leaves = arm.body.leaves();
+            let ended = self.branch_ends(&before);
+            if !leaves {
+                ends.push(ended);
+            }
             if let Some(known) = given
                 && !leaves
                 && !self.meet(known, ty)
@@ -471,6 +534,7 @@ impl<'a> Scope<'a> {
                 ),
             ));
         }
+        self.joined(&before, ends);
         let ty = given.unwrap_or(Type::Unit);
         // The last arm runs when no arm before it did, so it asks nothing.
         let mut chain = None;
@@ -479,7 +543,7 @@ impl<'a> Scope<'a> {
                 (Some(next), Some(case)) => {
                     let held_number = Expr {
                         kind: ExprKind::Part {
-                            base: Box::new(self.local(held)),
+                            base: Box::new(base.clone()),
                             reals: 0..1,
                         },
                         ty: Type::Real,
@@ -505,15 +569,20 @@ impl<'a> Scope<'a> {
             };
             chain = Some(Expr { kind, ty });
         }
-        let place = Place {
-            local: held,
-            reals: 0..self.size(value.ty),
-            hops: Vec::new(),
-            ty: value.ty,
+        let steps = if in_place {
+            Vec::new()
+        } else {
+            let place = Place {
+                local: held,
+                reals: 0..self.size(value.ty),
+                hops: Vec::new(),
+                ty: value.ty,
+            };
+            vec![Step::Set { place, value }]
         };
         Ok(Expr {
             kind: ExprKind::Block(typed::Block {
-                steps: vec![Step::Set { place, value }],
+                steps,
                 tail: chain.map(Box::new),
             }),
             ty,

@@ -9,7 +9,7 @@ use cranelift::codegen::{
     ir,
 };
 
-use crate::typed::{Block, Expr, ExprKind, Inside, Piece, Place, Program, Statement};
+use crate::typed::{Block, Expr, ExprKind, Inside, Piece, Place, Program, Statement, heap::HeapOp};
 
 /// The most instructions a function can have and still be taken into its
 /// callers. A bigger one stays a call. Every sign and small method of the
@@ -152,7 +152,14 @@ fn calls(expr: &Expr, called: &mut Vec<usize>) {
                 }
             }
         }
+        ExprKind::Heap(HeapOp::Move { .. }) => {}
         ExprKind::Part { base: inner, .. }
+        | ExprKind::Heap(
+            HeapOp::New(inner)
+            | HeapOp::Weak(inner)
+            | HeapOp::Get(inner)
+            | HeapOp::Deref { base: inner, .. },
+        )
         | ExprKind::Convert(inner)
         | ExprKind::Flip(inner)
         | ExprKind::Negate(inner)
@@ -257,6 +264,7 @@ fn place_calls(place: &Place, called: &mut Vec<usize>) {
     for hop in &place.hops {
         match &hop.into {
             Inside::Element(expr) | Inside::Value(expr) => calls(expr, called),
+            Inside::Heap { .. } => {}
         }
     }
 }

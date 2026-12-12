@@ -232,3 +232,50 @@ fn a_file_knows_what_a_function_of_a_third_file_gives() {
         ]
     );
 }
+
+#[test]
+fn a_static_function_of_a_type_of_a_library_is_a_name_of_that_library() {
+    let header = "Point { x: R y: R }
+
+Point {
+    static at R -> Point { .. }
+
+    static zero -> Point { .. }
+}
+";
+    let mut shelf = books().to_vec();
+    let part = Part::Header("geo".to_string());
+    shelf.push(book(header.to_string(), None, part, books()));
+    let source = "main {
+    p = geo.Point.at(2)
+    q = geo.Point.zero
+    print(p.x + q.y)
+}
+";
+    let index = read(source, &shelf);
+    let known = Known::new(&index, &shelf);
+    let point = of_geo(Symbol::Type(Ty::Struct("Point".to_string())));
+    assert_eq!(symbol(&index, source, "Point", 0), point);
+    assert_eq!(symbol(&index, source, "Point", 1), point);
+    let static_of = |name: &str| {
+        of_geo(Symbol::Method {
+            owner: "Point".to_string(),
+            name: name.to_string(),
+        })
+    };
+    assert_eq!(symbol(&index, source, "at(", 0), static_of("at"));
+    assert_eq!(symbol(&index, source, "zero", 0), static_of("zero"));
+    let (home, bytes) = known.definition(&static_of("at")).unwrap();
+    assert_eq!(home, Home::Library(shelf.len() - 1));
+    assert_eq!(&header[bytes], "at");
+    let main = &index.functions[0];
+    let point = Some(Ty::Struct("Point".to_string()));
+    for name in ["p", "q"] {
+        let local = main.locals.iter().find(|local| local.name == name);
+        assert_eq!(
+            local.map(|local| local.ty.clone()),
+            Some(point.clone()),
+            "{name}"
+        );
+    }
+}

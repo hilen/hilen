@@ -1,0 +1,23 @@
+Point {
+    x: R
+    y: R
+}
+
+Point {
+    shift R {
+        x += a
+    }
+}
+
+length Point -> R = sqrt(a.x * a.x + a.y * a.y)
+
+main {
+    p = Heap.new(Point { x: 3 y: 4 })
+    print(p)
+    print(length(p))
+    p.shift(1)
+    p.y = 0
+    print(p.x)
+    moved = p
+    print(moved)
+}

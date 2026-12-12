@@ -108,6 +108,9 @@ pub struct Case {
 pub struct Impl {
     pub target: TypeName,
     pub methods: Vec<Function>,
+    /// The functions behind `static`, which are called on the name of the
+    /// type, like `Point.origin`.
+    pub statics: Vec<Function>,
 }
 
 pub struct Function {
@@ -129,6 +132,9 @@ pub struct Function {
     /// The bytes of the function in its text, from its name to the end of
     /// its body.
     pub whole: Range<usize>,
+    /// The type a `static` function is called on, like the `Point` of
+    /// `Point.origin`. None for any other function.
+    pub on_type: Option<String>,
 }
 
 /// What stands behind the head of a function.
@@ -215,6 +221,23 @@ pub const OPTION: &str = "Option";
 /// bare `Result` is the one whose `Ok` holds no value.
 pub const RESULT: &str = "Result";
 
+/// The type of a value with 1 owner in a block of its own, and what makes
+/// one, like `Heap(x)`.
+pub const HEAP: &str = "Heap";
+
+/// The type of a value that points to a heap but does not own it, and
+/// what makes an empty one, `Weak()`.
+pub const WEAK: &str = "Weak";
+
+/// The method of a struct that runs when a value of it is dropped.
+pub const DROP: &str = "drop";
+
+/// The method of a struct that runs on each copy of a value of it.
+pub const COPY: &str = "copy";
+
+/// The member of a `Weak` that gives its value as an optional one.
+pub const GET: &str = "get";
+
 pub struct Block {
     pub statements: Vec<Statement>,
     pub tail: Option<Box<Expr>>,
@@ -232,6 +255,18 @@ pub enum Statement {
     /// A value for what stands in front of the `=`. A bare name that the
     /// function does not know yet is new by it, like `total = 0`.
     Assign { target: Expr, pos: Pos, value: Expr },
+    /// A value for what stands in front of the `=` that unwraps an
+    /// `Option` or a `Result`, like `next = cur.next else { break }`. On
+    /// `None` or an `Err` the `else` block runs, which leaves or gives the
+    /// value itself. `ty` is the type of a new name when it is written,
+    /// like `x: Z = .. else { 0 }`.
+    Guard {
+        target: Expr,
+        ty: Option<TypeName>,
+        pos: Pos,
+        value: Expr,
+        otherwise: Block,
+    },
     /// A new value for what stands in front of the sign, made from its
     /// old one: `total += 2` adds the value, and `total++` adds 1. `pos`
     /// is the place of the sign.

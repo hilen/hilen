@@ -134,9 +134,17 @@ impl Generator<'_> {
     pub(super) fn counted(&self, ty: Type) -> bool {
         let program = self.program;
         match ty {
-            Type::Array(_) | Type::Dict(_) | Type::Text | Type::Function(_) => true,
+            Type::Array(_)
+            | Type::Dict(_)
+            | Type::Text
+            | Type::Function(_)
+            | Type::Heap(_)
+            | Type::Weak(_) => true,
             Type::Struct(index) => {
                 let item = &program.structs[index];
+                if item.drop.is_some() || item.copy.is_some() {
+                    return true;
+                }
                 let fields = item.fields.iter().map(|field| field.ty);
                 let cases = item.cases.iter().flat_map(|case| case.data.iter().copied());
                 fields.chain(cases).any(|inner| self.counted(inner))
@@ -223,81 +231,6 @@ impl Generator<'_> {
     pub(super) fn release(&mut self, ty: Type, values: &[Value], frame: &mut Frame) {
         if self.counted(ty) {
             self.walk(ty, values, false, frame);
-        }
-    }
-
-    /// Calls the runtime for each list and text in a value. The ones of an
-    /// enum depend on its case, which shows only when the program runs.
-    fn walk(&mut self, ty: Type, values: &[Value], up: bool, frame: &mut Frame) {
-        let program = self.program;
-        match ty {
-            Type::Array(_) | Type::Dict(_) | Type::Text | Type::Function(_) => {
-                let Some(&real) = values.first() else {
-                    return;
-                };
-                let pointer = self.pointer(real, frame);
-                let function = match (ty, up) {
-                    (Type::Text, true) => self.text.retain,
-                    (Type::Text, false) => self.text.release,
-                    (Type::Function(_), true) => self.closures.retain,
-                    (Type::Function(_), false) => self.closures.release,
-                    (_, true) => self.heap.retain,
-                    (_, false) => self.heap.release,
-                };
-                self.call(function, &[pointer], frame);
-            }
-            Type::Struct(index) if program.structs[index].cases.is_empty() => {
-                let mut at = 0;
-                for field in &program.structs[index].fields {
-                    let reals = size(&program.structs, field.ty);
-                    if self.counted(field.ty) {
-                        self.walk(field.ty, &values[at..at + reals], up, frame);
-                    }
-                    at += reals;
-                }
-            }
-            Type::Struct(index) => {
-                let Some(&number) = values.first() else {
-                    return;
-                };
-                let after = frame.builder.create_block();
-                for (case_at, case) in program.structs[index].cases.iter().enumerate() {
-                    if !case.data.iter().any(|ty| self.counted(*ty)) {
-                        continue;
-                    }
-                    let here = frame.builder.create_block();
-                    let next = frame.builder.create_block();
-                    let tried = frame.builder.ins().f64const(case_at as f64);
-                    let holds = frame.builder.ins().fcmp(FloatCC::Equal, number, tried);
-                    frame.builder.ins().brif(holds, here, &[], next, &[]);
-                    frame.builder.switch_to_block(here);
-                    frame.builder.seal_block(here);
-                    let mut at = 1;
-                    for data in &case.data {
-                        let reals = size(&program.structs, *data);
-                        if self.counted(*data) {
-                            self.walk(*data, &values[at..at + reals], up, frame);
-                        }
-                        at += reals;
-                    }
-                    frame.builder.ins().jump(after, &[]);
-                    frame.builder.switch_to_block(next);
-                    frame.builder.seal_block(next);
-                }
-                frame.builder.ins().jump(after, &[]);
-                frame.builder.switch_to_block(after);
-                frame.builder.seal_block(after);
-            }
-            Type::Real
-            | Type::Float32
-            | Type::Whole(_)
-            | Type::Bool
-            | Type::Handle(_)
-            | Type::Unit
-            | Type::Unknown
-            | Type::Open(_)
-            | Type::Meta(_)
-            | Type::Args(_) => {}
         }
     }
 
@@ -394,13 +327,17 @@ impl Generator<'_> {
 
     /// The value of an expression and whether it is a copy of its own,
     /// which the caller drops after use. A local and a field of it are
-    /// read as they are, with no count.
+    /// read as they are, with no count. A value read in a heap is a copy,
+    /// since the code that runs before its use can change the heap, but
+    /// one that holds a heap cannot be copied and is read as it is.
     pub(super) fn operand(
         &mut self,
         expr: &Expr,
         frame: &mut Frame,
     ) -> Result<(Vec<Value>, bool), Error> {
-        if let Some(values) = self.borrowed(expr, frame) {
+        if (!Self::through_heap(expr) || self.holds_heap(expr.ty))
+            && let Some(values) = self.borrowed(expr, frame)?
+        {
             return Ok((values, false));
         }
         Ok((self.value(expr, frame)?, true))

@@ -300,7 +300,7 @@ impl Body<'_> {
 }
 
 /// A symbol with the library in front of it, when one is written.
-fn in_library(library: Option<&str>, symbol: Symbol) -> Symbol {
+pub(super) fn in_library(library: Option<&str>, symbol: Symbol) -> Symbol {
     match library {
         Some(library) => Symbol::Of {
             library: library.to_string(),
