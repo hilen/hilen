@@ -206,17 +206,33 @@ impl<'a> Printer<'a> {
     }
 
     /// The comments that stand alone on lines in front of `line`, each on
-    /// a line of its own.
+    /// a line of its own. A blank line between 2 of them, or between the
+    /// last one and `line`, stays.
     fn comments_before(&mut self, line: usize) -> Vec<Doc> {
         let mut docs = Vec::new();
+        let mut last = None;
         while let Some((at, comment, _)) = self.comments.get(self.next_comment) {
             if *at >= line {
                 break;
             }
+            if let Some(last) = last
+                && last + 1 < *at
+            {
+                docs.extend([Doc::Mark(last + 1), Doc::Hard]);
+            }
             docs.push(Doc::Mark(*at));
             docs.push(text(comment.clone()));
             docs.push(Doc::Hard);
+            last = Some(*at);
             self.next_comment += 1;
+        }
+        // `usize::MAX` takes the comments at the end of the source, which
+        // have no code under them.
+        if let Some(last) = last
+            && last + 1 < line
+            && line != usize::MAX
+        {
+            docs.extend([Doc::Mark(last + 1), Doc::Hard]);
         }
         docs
     }
@@ -439,7 +455,8 @@ impl<'a> Printer<'a> {
         }
         let mut params = Vec::new();
         if let Some(owner) = receiver {
-            let changing = self.facts.changing.contains(&function.pos);
+            let changing = self.facts.changing.contains(&function.pos)
+                || matches!(function.body, Body::Hidden { changes: true });
             let written = function.receiver.as_ref();
             let mutable = written.map_or(changing, |receiver| receiver.mutable);
             let ty = written.map_or_else(|| owner.to_string(), |receiver| type_text(&receiver.ty));
@@ -462,6 +479,8 @@ impl<'a> Printer<'a> {
             Some(result) => Some(result),
             None => match self.facts.gives.get(&function.pos) {
                 Some(Written::Is(given)) => Some(given.clone()),
+                // A head with a body of `..` writes what it gives.
+                _ if matches!(function.body, Body::Hidden { .. }) => Some(VOID.to_string()),
                 _ => None,
             },
         };
@@ -592,7 +611,7 @@ impl<'a> Printer<'a> {
     }
 }
 
-/// A type as the source writes it.
+/// A type as explicit code writes it.
 pub(super) fn type_text(ty: &TypeName) -> String {
     use crate::ast::List;
     match &ty.list {
@@ -610,9 +629,6 @@ pub(super) fn type_text(ty: &TypeName) -> String {
             };
             match ty.args.as_slice() {
                 [] => name,
-                [only] if ty.name == crate::ast::OPTION && ty.library.is_none() => {
-                    format!("{}?", type_text(only))
-                }
                 args => {
                     let args: Vec<String> = args.iter().map(type_text).collect();
                     format!("{name}<{}>", args.join(", "))

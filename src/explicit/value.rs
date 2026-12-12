@@ -72,7 +72,7 @@ impl Printer<'_> {
         if let Some((wrap, Written::Is(ty))) = self.facts().wraps.get(&value.pos) {
             let head = match wrap {
                 Wrap::Number => format!("{ty}("),
-                Wrap::Some => format!("{}.Some(", prefix(ty)),
+                Wrap::Some => format!("{ty}.Some("),
                 Wrap::Weak => "Weak.new(".to_string(),
             };
             return Doc::Group(None, vec![text(head), doc, text(")")]);
@@ -234,7 +234,7 @@ impl Printer<'_> {
                     let types: Vec<String> = types.iter().map(type_text).collect();
                     head.push_str(&format!("<{}>", types.join(", ")));
                 } else if let Some(Written::Is(ty)) = self.facts().prefixes.get(&pos) {
-                    head = prefix(ty);
+                    head = ty.clone();
                 }
                 let fields = fields
                     .iter()
@@ -344,7 +344,7 @@ impl Printer<'_> {
             Written::Is(ty) => format!("{first}({found}: {ty}) {found}"),
             Written::Varies => format!("{first}({found}) {found}"),
         };
-        let owner = prefix(self.gives.as_deref().unwrap_or_default());
+        let owner = self.gives.as_deref().unwrap_or_default();
         let (head, back) = if option {
             ("None".to_string(), format!("return {owner}.None"))
         } else {
@@ -397,7 +397,7 @@ impl Printer<'_> {
     fn name(&self, name: &str, pos: Pos) -> Doc {
         let facts = self.facts();
         if let Some(Written::Is(ty)) = facts.prefixes.get(&pos) {
-            return text(format!("{}.{name}", prefix(ty)));
+            return text(format!("{ty}.{name}"));
         }
         let mut written = String::new();
         if facts.of_self.contains(&pos) {
@@ -416,8 +416,8 @@ impl Printer<'_> {
     /// A case as a value, with its enum in front.
     fn case(&mut self, ty: Option<&TypeName>, name: &str, args: Option<&[Expr]>, pos: Pos) -> Doc {
         let owner = match (self.facts().prefixes.get(&pos), ty) {
-            (Some(Written::Is(found)), _) => Some(prefix(found)),
-            (_, Some(ty)) => Some(prefix(&type_text(ty))),
+            (Some(Written::Is(found)), _) => Some(found.clone()),
+            (_, Some(ty)) => Some(type_text(ty)),
             (_, None) => None,
         };
         let head = match owner {
@@ -704,13 +704,4 @@ fn written_types(types: &[Written]) -> String {
         return String::new();
     }
     format!("<{}>", texts.join(", "))
-}
-
-/// A type in front of a case or a struct value: an optional type as the
-/// `Option` it is, like `Option<R>` for `R?`.
-fn prefix(ty: &str) -> String {
-    match ty.strip_suffix('?') {
-        Some(inner) => format!("Option<{inner}>"),
-        None => ty.to_string(),
-    }
 }

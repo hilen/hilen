@@ -15,14 +15,16 @@ use url::Url;
 use super::{
     Server,
     content::{Named, SCHEME, named},
-    shelf::{std_names, std_text},
+    shelf::{REFLECTION_NAME, std_names, std_text},
 };
 use crate::{
-    check::{World, check},
+    ast::Program,
+    check::{Facts, World, check},
     error::Origin,
     explicit::{self, Explicit},
-    lexer::scan,
+    lexer::{lex, scan},
     library,
+    parser::parse,
 };
 
 const EXPLICIT: &str = "explicit";
@@ -172,17 +174,21 @@ fn std_explicit(name: &str) -> Result<Explicit, String> {
         .position(|known| known == name)
         .ok_or_else(|| format!("the standard library has no file `{name}`"))?;
     let text = std_text(name).unwrap_or_default();
+    let origin = Origin::Library(at);
+    if name == REFLECTION_NAME {
+        // The compiler knows these types by itself and never checks their
+        // file, which writes every type.
+        let mut program = Program::default();
+        let tokens = lex(text, origin).map_err(|error| error.message().to_string())?;
+        parse(text, tokens, &mut program).map_err(|error| error.message().to_string())?;
+        return Ok(explicit::write(text, origin, &program, &Facts::default()));
+    }
     // A program needs a `main`, the standard library is all this one has.
     let alone = "main {}\n";
     let scan = scan(alone, Origin::Program);
     let program = library::with(alone, scan.tokens).map_err(|error| error.message().to_string())?;
     let checked = check(&program, &World::EDITOR).map_err(|error| error.message().to_string())?;
-    Ok(explicit::write(
-        text,
-        Origin::Library(at),
-        &program,
-        &checked.facts,
-    ))
+    Ok(explicit::write(text, origin, &program, &checked.facts))
 }
 
 #[cfg(test)]
@@ -206,5 +212,27 @@ mod tests {
         );
         assert_eq!(source_of(&address), Some(std.clone()));
         assert_eq!(source_of(&std), None);
+    }
+
+    #[test]
+    fn the_types_of_reflection_have_explicit_code() {
+        let made = std_explicit(REFLECTION_NAME).unwrap();
+        for line in [
+            "enum Type {",
+            "struct StructType {",
+            "    fn builder<Made>(self: StructType) -> Builder<Made> { .. }",
+            "    fn is<Owner>(self: Case, value: Owner) -> Bool { .. }",
+            "    fn get<Owner, Value>(self: Field, value: Owner) -> Value { .. }",
+            "    fn call<Owner, Value>(self: Method, value: Owner) -> Value { .. }",
+            "struct Builder<T> {}",
+            "    fn set<Value>(mut self: Builder<T>, field: Field, value: Value) -> Void { self = .. }",
+            "    fn build(self: Builder<T>) -> Option<T> { .. }",
+        ] {
+            assert!(
+                made.text.lines().any(|written| written == line),
+                "{line}\n{}",
+                made.text
+            );
+        }
     }
 }

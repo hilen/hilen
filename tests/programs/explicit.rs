@@ -137,9 +137,9 @@ fn main() -> Void {
     let pair: Pair<Z> = Pair<Z> { first: 1 second: 2 }
     print(pair)
     print(square<R>(1.5))
-    let x: R? = Option<R>.Some(5.0)
+    let x: Option<R> = Option<R>.Some(5.0)
     print(x)
-    let none: Z? = Option<Z>.None
+    let none: Option<Z> = Option<Z>.None
     print(none)
 }
 ";
@@ -506,7 +506,7 @@ fn main() -> Void {
     value.drop()
     make("not used").drop()
     let folder: Folder = Folder { file: File { name: "in folder" } }
-    let kept: File? = Option<File>.Some(File { name: "in option" })
+    let kept: Option<File> = Option<File>.Some(File { name: "in option" })
     kept {
         Some(held: File) {
             print("held {held.name}")

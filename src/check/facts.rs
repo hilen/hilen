@@ -11,7 +11,7 @@ use std::collections::{HashMap, HashSet};
 
 use super::{Tables, body::Scope, template::Told};
 use crate::{
-    ast::{BOOL, HEAP, OPTION, TEXT, VOID, WEAK, function_type},
+    ast::{BOOL, HEAP, TEXT, VOID, WEAK, function_type},
     error::{Pos, Unit},
     meta::BUILDER,
     number::name_of,
@@ -682,7 +682,6 @@ impl Tables<'_> {
         };
         match item.of.as_slice() {
             [] | [Type::Unit] => name,
-            [of] if item.name == OPTION && item.unit == Unit::Std => format!("{}?", part(*of)),
             types => {
                 let written: Vec<String> = types.iter().map(|ty| part(*ty)).collect();
                 format!("{name}<{}>", written.join(", "))

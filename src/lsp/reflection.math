@@ -50,13 +50,13 @@ StructType {
 
 StructType {
     // The field with this name.
-    field(name: Text) -> Field? = ..
+    field(name: Text) -> Field? { .. }
 
     // The method with this name.
-    method(name: Text) -> Method? = ..
+    method(name: Text) -> Method? { .. }
 
-    // A builder with every slot empty.
-    builder -> Builder = ..
+    // A builder with every slot empty. `Made` is this struct.
+    builder<Made> -> Builder<Made> { .. }
 }
 
 // An enum type, like `Move`.
@@ -68,7 +68,7 @@ EnumType {
 
 EnumType {
     // The case with this name.
-    case(name: Text) -> Case? = ..
+    case(name: Text) -> Case? { .. }
 }
 
 // A case of an enum, like `Step` of `Move`.
@@ -82,11 +82,11 @@ Case {
 }
 
 Case {
-    // The value is this case.
-    is T -> Bool = ..
+    // The value is this case. `Owner` is its enum.
+    is<Owner>(value: Owner) -> Bool { .. }
 
-    // A builder with every slot empty.
-    builder -> Builder = ..
+    // A builder with every slot empty. `Made` is this case.
+    builder<Made> -> Builder<Made> { .. }
 }
 
 // A field of a struct, or a value a case of an enum holds.
@@ -99,8 +99,9 @@ Field {
 
 Field {
     // The value of this field in a value of its struct. For a field of a
-    // case, a value of another case stops the program.
-    get T = ..
+    // case, a value of another case stops the program. `Owner` is the
+    // struct or the enum, `Value` is the type of the field.
+    get<Owner, Value>(value: Owner) -> Value { .. }
 }
 
 // A method of a struct.
@@ -115,8 +116,9 @@ Method {
 
 Method {
     // Calls the method on a value, with the values of the method behind
-    // it, like `method.call(point, 2)`.
-    call T = ..
+    // it, like `method.call(point, 2)`. `Owner` is the struct, `Value` is
+    // what the method gives.
+    call<Owner, Value>(value: Owner) -> Value { .. }
 }
 
 // A parameter of a method.
@@ -126,18 +128,18 @@ Param {
 }
 
 // A struct with an optional slot for each field, which `builder` gives,
-// or for each value of a case.
-Builder {
+// or for each value of a case. `T` is the struct or the case it makes.
+Builder<T> {
 }
 
 Builder {
-    // Fills the slot of a field.
-    set(field: Field, value: T) = ..
+    // Fills the slot of a field. `Value` is the type of the field.
+    set<Value>(field: Field, value: Value) { self = .. }
 
-    // The slot of a field.
-    get(field: Field) -> T? = ..
+    // The slot of a field. `Value` is the type of the field.
+    get<Value>(field: Field) -> Value? { .. }
 
     // The struct or the case, when every slot is set. A slot of an
     // optional field that is not set gives `None`.
-    build -> T? = ..
+    build -> T? { .. }
 }

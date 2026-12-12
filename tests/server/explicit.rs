@@ -105,6 +105,27 @@ fn an_open_file_has_its_explicit_code_with_the_lines_it_became() {
 }
 
 #[test]
+fn blank_lines_between_comments_stay() {
+    let source = "// About the file.\n\n// Runs first.\n\nmain {\n    // Says hi.\n\n    // Once.\n    print(\"hi\")\n}\n";
+    let dir = tempdir().unwrap();
+    let mut editor = Editor::start();
+    let file = address(&dir.path().join("main.math"));
+    open(&mut editor, &file, source);
+    assert!(editor.problems().diagnostics.is_empty());
+    let explicit = editor.ask::<Explicit>(ExplicitParams { uri: file });
+    assert_eq!(
+        explicit.text,
+        source.replace("main {", "fn main() -> Void {")
+    );
+    assert!(
+        explicit.starts.iter().all(|(line, to)| line == to),
+        "{:?}",
+        explicit.starts
+    );
+    editor.end();
+}
+
+#[test]
 fn a_file_of_a_project_has_its_explicit_code_and_names_the_file_with_a_problem() {
     let dir = tempdir().unwrap();
     let files = [
