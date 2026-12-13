@@ -75,6 +75,9 @@ pub enum TokenKind {
     RightBracket,
     /// `?` behind a type, which makes `R?` the `Option<R>`.
     Question,
+    /// `&` in front of a value the code reads where it is, like the type of
+    /// a parameter that is lent, `a: &[Z]`, or a value lent to a call.
+    Ampersand,
     /// `!` right behind a value, which gives what its `Some` or its `Ok`
     /// holds and stops the program on any other case.
     Exclamation,
@@ -156,6 +159,7 @@ impl Display for TokenKind {
             Self::LeftBracket => "[",
             Self::RightBracket => "]",
             Self::Question => "?",
+            Self::Ampersand => "&",
             Self::Exclamation => "!",
             Self::Comma => ",",
             Self::Colon => ":",
@@ -653,6 +657,7 @@ impl Lexer {
             '[' => TokenKind::LeftBracket,
             ']' => TokenKind::RightBracket,
             '?' => TokenKind::Question,
+            '&' => TokenKind::Ampersand,
             ',' => TokenKind::Comma,
             ':' => TokenKind::Colon,
             ';' => TokenKind::Semicolon,

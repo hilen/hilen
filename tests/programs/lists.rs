@@ -7,7 +7,7 @@ use std::process::Command;
 use super::{build, error, folder, math, run, run_in, stops};
 
 #[test]
-fn an_array_holds_values_and_acts_as_its_own_copy() {
+fn an_array_holds_values_and_a_clone_is_its_own_copy() {
     let source = r"main {
     xs: [R] = [3 1 4]
     print(xs)
@@ -17,14 +17,14 @@ fn an_array_holds_values_and_acts_as_its_own_copy() {
     xs.append(1)
     xs += [5 9]
     print(xs)
-    ys = xs
+    ys = xs.clone()
     ys[0] = 100
     print(xs[0])
     print(ys[0])
     grid: [[R]] = [[1 0] [0 1]]
     grid[1][0] = 7
     print(grid)
-    copy = grid
+    copy = grid.clone()
     copy[0].append(5)
     print(grid)
     print(copy)
@@ -70,7 +70,7 @@ main {
         print(x)
     }
     xs: [R] = [5 6]
-    for x in xs {
+    for x in xs.clone() {
         xs.append(x)
     }
     print(xs)
@@ -149,11 +149,11 @@ main {
     bag = Bag { items: [] }
     bag.add(3)
     bag.add(4)
-    other = bag
+    other = bag.clone()
     other.add(5)
     print(bag)
     print(other.size)
-    bags: [Bag] = [bag other]
+    bags: [Bag] = [bag other.clone()]
     bags[1].add(6)
     print(bags[1].size)
     print(other.size)
@@ -207,9 +207,9 @@ main {
     grid[0].append(3)
     copy = grid
     copy[1][0] = 5
-    bag = Bag { items: xs }
+    bag = Bag { items: xs.clone() }
     bag.add(4)
-    bags: [Bag] = [bag bag]
+    bags: [Bag] = [bag.clone() bag]
     bags[0].add(5)
     lists: [R: [R]] = [1: [1] 2: [2]]
     lists[1].append(1)
@@ -371,7 +371,7 @@ Json {
 
 main {
     leaf = Tree { value: 1 kids: [] }
-    root = Tree { value: 2 kids: [leaf Tree { value: 3 kids: [leaf] }] }
+    root = Tree { value: 2 kids: [leaf.clone() Tree { value: 3 kids: [leaf.clone()] }] }
     print(root.kids.map(a.value))
     print(leaf)
     print(root)

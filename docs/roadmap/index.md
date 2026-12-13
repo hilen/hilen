@@ -109,3 +109,29 @@ An entry needs only the entries above it.
   the time goes is not profiled.
 - Needed: a profile of nbody, the slowest test, and the fix it points to.
 - Blocks: nothing.
+
+## Built-ins that give an element with no copy
+
+- Now: `get`, `first`, `last` and `find` give a copy of the element, see
+  `optional` in `src/codegen/heap.rs`. A program gets a copy it wrote no
+  `clone()` for.
+- Needed: they read the element where it stays, like `xs[0]`, so a name
+  that keeps it writes `clone()` or moves it out.
+- Blocks: nothing.
+
+## A value that moves out of the branches of an `if` or a match
+
+- Now: in `zs = if c { xs } else { ys }` each branch gives a copy of its
+  local, because `taken` in `src/check/heap.rs` does not reach into the
+  branches.
+- Needed: a local at the end of a branch moves out, like a local behind a
+  `=`.
+- Blocks: nothing.
+
+## A loop that takes the elements of its list
+
+- Now: `for x in xs` reads each element where it is, so a body that keeps
+  `x` writes `x.clone()`.
+- Needed: a loop whose body moves `x` takes the list, like `for x in xs` in
+  Rust, and `xs` has no value after it.
+- Blocks: nothing.

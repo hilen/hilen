@@ -71,7 +71,7 @@ main {{
     p = Point {{ x: 1 y: 2 name: "a" }}
     print(show(p))
     print(show([1 2]))
-    print(show(Line {{ from: p to: p nick: None }}))
+    print(show(Line {{ from: p.clone() to: p nick: None }}))
 }}
 "#
     );
@@ -112,7 +112,7 @@ zeroed T -> T? = T.type {
             if field.type == R.type {
                 draft.set(field, 0)
             } else {
-                draft.set(field, field.get(a))
+                draft.set(field, field.get(a).clone())
             }
         }
         draft.build
@@ -126,9 +126,9 @@ main {
         Struct(info) {
             draft = info.builder
             draft.set(info.fields[1], 5)
-            print(draft.build)
+            print(draft.clone().build)
             draft.set(info.fields[0], 6)
-            print(draft.build)
+            print(draft.clone().build)
             print(draft.get(info.fields[2]))
         }
         _ {}

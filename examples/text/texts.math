@@ -17,7 +17,7 @@ main {
     print("".is_empty)
     counts: [Text: R] = [:]
     for word in "the cat and the hat".words {
-        counts[word] = counts.get(word).value_or(0) + 1
+        counts[word.clone()] = counts.get(word).value_or(0) + 1
     }
     print(counts["the"])
 }

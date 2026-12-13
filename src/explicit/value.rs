@@ -64,9 +64,6 @@ impl Printer<'_> {
             return name;
         }
         let (doc, binds) = self.bare_value(value);
-        if self.facts().copies.contains(&value.pos) {
-            return Doc::Group(None, vec![doc, text(".copy()")]);
-        }
         // A value that became another type to fit its place is wrapped in
         // what made it so.
         if let Some((wrap, Written::Is(ty))) = self.facts().wraps.get(&value.pos) {
@@ -146,7 +143,7 @@ impl Printer<'_> {
                     name.clone()
                 };
                 head.push_str(&self.call_types(types, pos));
-                let args = args.iter().map(|arg| self.value(arg, 0)).collect();
+                let args = args.iter().map(|arg| self.arg(arg)).collect();
                 (
                     Doc::Group(None, vec![text(head), list("(", args, ")", ",")]),
                     ATOM,
@@ -226,7 +223,7 @@ impl Printer<'_> {
             } => {
                 let base = self.value(base, ATOM);
                 let head = format!(".{name}{}", self.call_types(types, pos));
-                let args = args.iter().map(|arg| self.value(arg, 0)).collect();
+                let args = args.iter().map(|arg| self.arg(arg)).collect();
                 (
                     Doc::Group(None, vec![base, text(head), list("(", args, ")", ",")]),
                     ATOM,
@@ -387,7 +384,7 @@ impl Printer<'_> {
                 text(format!("{name}({number})"))
             }
             Some(args) => {
-                let args = args.iter().map(|arg| self.value(arg, 0)).collect();
+                let args = args.iter().map(|arg| self.arg(arg)).collect();
                 Doc::Group(
                     None,
                     vec![text(head), list_in("(", args, ")", "", Some(CALL))],
@@ -528,10 +525,29 @@ impl Printer<'_> {
         ))
     }
 
+    /// A value of a call, with `&` in front of one that is lent.
+    fn arg(&mut self, arg: &Expr) -> Doc {
+        let doc = self.value(arg, 0);
+        if self.facts().lent.contains(&arg.pos) {
+            return Doc::Group(None, vec![text("&"), doc]);
+        }
+        doc
+    }
+
     fn lambda(&mut self, lambda: &Lambda) -> Doc {
         let mut head = "fn".to_string();
         if let Some(copies) = &lambda.captures {
-            let names: Vec<&str> = copies.iter().map(|named| named.name.as_str()).collect();
+            let names: Vec<String> = copies
+                .iter()
+                .map(|named| {
+                    let lent = if self.facts().lent.contains(&named.pos) {
+                        "&"
+                    } else {
+                        ""
+                    };
+                    format!("{lent}{}", named.name)
+                })
+                .collect();
             head.push_str(&format!("[{}]", names.join(", ")));
         }
         let params: Vec<String> = lambda

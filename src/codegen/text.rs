@@ -23,7 +23,7 @@ use crate::{
 
 /// The functions of the C runtime for texts and files.
 pub(super) struct TextCalls {
-    pub(super) retain: FuncId,
+    pub(super) clone: FuncId,
     pub(super) release: FuncId,
     new: FuncId,
     pub(super) begin: FuncId,
@@ -76,7 +76,7 @@ impl TextCalls {
             import(module, named, symbol, params, results)
         };
         let mut calls = Self {
-            retain: add("math_rt_text_retain", &[A], &[])?,
+            clone: add("math_rt_text_clone", &[A], &[A])?,
             release: add("math_rt_text_release", &[A], &[])?,
             new: add("math_rt_text_new", &[A, A], &[A])?,
             begin: add("math_rt_begin", &[], &[])?,

@@ -53,13 +53,15 @@ pub(super) struct Found {
     changing: HashSet<Pos>,
     /// A parameter that its function changes, by the place of its name.
     changed: HashSet<Pos>,
+    /// A value that moves and is lent, which explicit code writes with `&`
+    /// in front: a parameter by the place of its name, a value of a call
+    /// and a name a function made in place reads where it is.
+    lent: HashSet<Pos>,
     /// A function written in place, by the place of its value: the types
     /// of its values, what it gives and the names it copies.
     lambdas: HashMap<Pos, (Vec<Type>, Type, Vec<String>)>,
     /// A value that became another type to fit its place, by its place.
     wraps: HashMap<Pos, (Wrap, Vec<Type>)>,
-    /// A value read from a place whose copy runs code of its own.
-    copies: HashSet<Pos>,
     /// The names of the locals whose `drop` runs where the code leaves a
     /// block, in their order: at the `}` of the block, or at a `break`, a
     /// `continue`, a `return` or a `?`.
@@ -119,13 +121,12 @@ pub struct Sheet<C> {
     pub types: HashMap<Pos, Vec<C>>,
     pub changing: HashSet<Pos>,
     pub changed: HashSet<Pos>,
+    pub lent: HashSet<Pos>,
     /// The head of each function written in place: the types of its
     /// values, what it gives, and the names it copies.
     pub lambdas: HashMap<Pos, (Vec<C>, C, Vec<String>)>,
     /// A value that became another type to fit its place, with that type.
     pub wraps: HashMap<Pos, (Wrap, C)>,
-    /// A value read from a place whose `copy` runs on it.
-    pub copies: HashSet<Pos>,
     /// The locals whose `drop` runs where the code leaves a block, by the
     /// place of the `}` or of the word that leaves.
     pub drops: HashMap<Pos, Vec<Dropped>>,
@@ -158,9 +159,9 @@ impl<C> Default for Sheet<C> {
             types: HashMap::new(),
             changing: HashSet::new(),
             changed: HashSet::new(),
+            lent: HashSet::new(),
             lambdas: HashMap::new(),
             wraps: HashMap::new(),
-            copies: HashSet::new(),
             drops: HashMap::new(),
             held: HashMap::new(),
             temps: HashMap::new(),
@@ -209,11 +210,6 @@ impl Scope<'_> {
     /// The types of a template at a use at `pos` that writes none.
     pub(super) fn note_types(&mut self, pos: Pos, types: Vec<Type>) {
         self.found.types.entry(pos).or_default().push(types);
-    }
-
-    /// A value at `pos` read from a place, whose `copy` runs on it.
-    pub(super) fn note_copy(&mut self, pos: Pos) {
-        self.found.copies.insert(pos);
     }
 
     /// The value at `pos` became `after` to fit its place, from a value of
@@ -323,6 +319,12 @@ impl Found {
         self.changed.insert(pos);
     }
 
+    /// A value at `pos` that moves and is lent, which explicit code writes
+    /// with `&` in front.
+    pub(super) fn note_lent(&mut self, pos: Pos) {
+        self.lent.insert(pos);
+    }
+
     /// The type of each written number of the read.
     pub(super) fn note_numbers(&mut self, numbers: &[(Pos, Type)]) {
         for (pos, ty) in numbers {
@@ -393,6 +395,7 @@ impl<'a> Gathered<'a> {
         self.facts.bare_calls.extend(copied.bare_calls);
         self.facts.changing.extend(copied.changing);
         self.facts.changed.extend(copied.changed);
+        self.facts.lent.extend(copied.lent);
         for (pos, uses) in copied.types {
             self.facts
                 .types
@@ -405,7 +408,6 @@ impl<'a> Gathered<'a> {
         for (pos, (wrap, texts)) in copied.wraps {
             self.facts.wraps.insert(pos, (wrap, pick(texts)));
         }
-        self.facts.copies.extend(copied.copies);
         self.facts.drops.extend(copied.drops);
         self.facts.held.extend(picked(copied.held));
         for (line, values) in copied.temps {
@@ -459,6 +461,7 @@ fn merge<C>(sheet: &mut Sheet<C>, found: &Found, write: &dyn Fn(&[Type]) -> C) {
     sheet.bare_calls.extend(found.bare_calls.iter().copied());
     sheet.changing.extend(found.changing.iter().copied());
     sheet.changed.extend(found.changed.iter().copied());
+    sheet.lent.extend(found.lent.iter().copied());
     for (pos, (takes, gives, copies)) in &found.lambdas {
         let takes = takes.iter().map(|ty| write(&[*ty])).collect();
         sheet
@@ -468,7 +471,6 @@ fn merge<C>(sheet: &mut Sheet<C>, found: &Found, write: &dyn Fn(&[Type]) -> C) {
     for (pos, (wrap, types)) in &found.wraps {
         sheet.wraps.insert(*pos, (*wrap, write(types)));
     }
-    sheet.copies.extend(found.copies.iter().copied());
     for (pos, names) in &found.drops {
         sheet.drops.insert(*pos, names.clone());
     }
@@ -550,7 +552,7 @@ fn fold(mut all: Sheet<Vec<String>>, one: Sheet<Vec<String>>) -> Sheet<Vec<Strin
     all.bare_calls.extend(one.bare_calls);
     all.changing.extend(one.changing);
     all.changed.extend(one.changed);
-    all.copies.extend(one.copies);
+    all.lent.extend(one.lent);
     for (pos, names) in one.drops {
         all.drops.entry(pos).or_insert(names);
     }

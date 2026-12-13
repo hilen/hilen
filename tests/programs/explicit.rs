@@ -150,7 +150,7 @@ fn main() -> Void {
 }
 
 #[test]
-fn copies_drops_and_weak_values_are_calls() {
+fn clones_drops_and_weak_values_are_calls() {
     let source = r#"struct File {
     name: Text
 }
@@ -166,8 +166,8 @@ struct Ticket {
 }
 
 impl Ticket {
-    fn copy(self: Ticket) -> Void {
-        print("copy of ticket {self.number}")
+    fn clone(self: Ticket) -> Void {
+        print("clone of ticket {self.number}")
     }
 }
 
@@ -181,7 +181,7 @@ fn main() -> Void {
     let kept: File = file
     print("open {kept.name}")
     let ticket: Ticket = Ticket { number: 7 }
-    let again: Ticket = ticket.copy()
+    let again: Ticket = ticket.clone()
     print(again.number)
     kept.drop()
     print("after")
@@ -194,7 +194,7 @@ fn main() -> Void {
 "#;
     assert_eq!(
         freed(source),
-        "open notes.txt\ncopy of ticket 7\n7\nclose notes.txt\nafter\ntrue\n"
+        "open notes.txt\nclone of ticket 7\n7\nclose notes.txt\nafter\ntrue\n"
     );
 }
 
@@ -285,10 +285,12 @@ fn the_copies_of_a_function_made_in_place_are_listed_right() {
 }
 
 #[test]
-fn copy_and_drop_fit_their_value() {
+fn clone_and_drop_fit_their_value() {
     assert_eq!(
-        error("Point {\n    x: R\n}\n\nmain {\n    p = Point { x: 1 }\n    q = p.copy()\n}\n"),
-        "main.math:7:11: a `Point` has no `copy` of its own, so a copy of it is the value alone"
+        error(
+            "File {\n    name: Text\n}\n\nFile {\n    drop {}\n}\n\nmain {\n    f = File { name: \"a\" }\n    g = f.clone()\n}\n"
+        ),
+        "main.math:11:11: a `File` cannot be cloned, `File` has `drop` code and no `clone` code, so it is never copied"
     );
     assert_eq!(
         error("main {\n    x = 5\n    x.drop()\n}\n"),
@@ -422,7 +424,7 @@ fn twice(a: R) -> Result<R> {
 
 fn label(a: Z) -> Text {
     let f: File = File { name: "notes {a}" }
-    let value: Text = f.name
+    let value: Text = f.name.clone()
     f.drop()
     return value
 }

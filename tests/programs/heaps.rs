@@ -70,7 +70,7 @@ main {
     root.kids[0].adopt(leaf)
     print(sum(root))
     print(root.kids[0].parent.value)
-    up = root.kids[0].kids[0].parent
+    up = root.kids[0].kids[0].parent.clone()
     print(up.value)
     print(root.kids.count)
     print(root.parent)
@@ -227,7 +227,7 @@ fn a_heap_moves_once() {
         error(&format!(
             "{node}main {{\n    first = Heap.new(Node {{ value: 1 next: None }})\n    second = Heap.new(Node {{ value: 2 next: first }})\n    taken: Heap<Node>? = second.next\n}}\n"
         )),
-        "main.math:9:33: a `Heap<Node>?` holds a heap, so it cannot move out of where it is"
+        "main.math:9:33: a `Heap<Node>?` cannot move out of a heap, which keeps its value"
     );
     assert_eq!(
         error(&format!(
@@ -365,7 +365,7 @@ fn a_value_that_holds_a_heap_is_lent_and_never_copied() {
         error(&format!(
             "{tree}main {{\n    t = Tree {{ root: Heap.new(Node {{ value: 1 }}) count: 0 }}\n    f: Z -> Z = a + t.count\n}}\n"
         )),
-        "main.math:12:19: a function written in place keeps a copy of each name it uses, and `t` holds a heap, which is never copied"
+        "main.math:12:19: a function written in place cannot keep `t`, which holds a heap"
     );
     assert_eq!(
         error(&format!(
@@ -510,13 +510,13 @@ fn an_array_of_heaps_cannot_change_in_its_loop() {
         error(&format!(
             "{node}main {{\n    nodes = [Heap.new(Node {{ value: 1 kids: [] }})]\n    for n in nodes {{\n        nodes.append(Heap.new(Node {{ value: n.value kids: [] }}))\n    }}\n}}\n"
         )),
-        "main.math:9:15: `append` changes an array, and `nodes` is an array of heaps that a `for` loop walks, which cannot change"
+        "main.math:9:15: `append` changes an array, and `nodes` is an array that a `for` loop walks, which cannot change"
     );
     assert_eq!(
         error(&format!(
             "{node}main {{\n    t = Node {{ value: 1 kids: [Heap.new(Node {{ value: 2 kids: [] }})] }}\n    for k in t.kids {{\n        t = Node {{ value: 3 kids: [] }}\n    }}\n}}\n"
         )),
-        "main.math:9:9: `t.kids` is an array of heaps that a `for` loop walks and cannot change"
+        "main.math:9:9: `t.kids` is an array that a `for` loop walks and cannot change"
     );
 }
 

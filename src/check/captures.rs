@@ -143,6 +143,13 @@ pub(super) fn renumber(expr: &mut Expr, new: &mut dyn FnMut(usize) -> usize) {
         ExprKind::Local(local) | ExprKind::Heap(HeapOp::Move { local, .. }) => {
             *local = new(*local);
         }
+        ExprKind::MovedOut { local, part, place } => {
+            *local = new(*local);
+            renumber(part, new);
+            if let Some(place) = place {
+                in_place(place, new);
+            }
+        }
         ExprKind::Heap(
             HeapOp::New(inner)
             | HeapOp::Weak(inner)
@@ -150,6 +157,7 @@ pub(super) fn renumber(expr: &mut Expr, new: &mut dyn FnMut(usize) -> usize) {
             | HeapOp::Deref { base: inner, .. },
         ) => renumber(inner, new),
         ExprKind::Convert(inner)
+        | ExprKind::Cloned(inner)
         | ExprKind::Flip(inner)
         | ExprKind::Negate(inner)
         | ExprKind::Print(inner, _)

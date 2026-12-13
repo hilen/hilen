@@ -157,7 +157,7 @@ fn a_letter_in_single_quotes_has_1_byte() {
 }
 
 #[test]
-fn a_text_grows_by_plus_equals_and_a_shared_one_stays() {
+fn a_text_grows_by_plus_equals_and_a_clone_stays() {
     let source = r#"Log {
     lines: Text
 }
@@ -174,7 +174,7 @@ main {
         out += "ab"
     }
     print(out.size)
-    kept = out
+    kept = out.clone()
     out += "!"
     print(kept.size)
     print(out.size)
@@ -278,7 +278,7 @@ Key {
 main {
     counts: [Text: R] = [:]
     for word in "the cat and the hat and the end".words {
-        counts[word] = counts.get(word).value_or(0) + 1
+        counts[word.clone()] = counts.get(word).value_or(0) + 1
     }
     print(counts["the"])
     print(counts["and"])
@@ -328,9 +328,9 @@ main {
     words = "a b a c".words
     counts: [Text: R] = [:]
     for word in words {
-        counts[word] = counts.get(word).value_or(0) + 1
+        counts[word.clone()] = counts.get(word).value_or(0) + 1
     }
-    copy = counts
+    copy = counts.clone()
     copy["z"] = 1
     copy.remove("a")
     print(counts.count + copy.count)

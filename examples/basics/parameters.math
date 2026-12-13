@@ -3,7 +3,8 @@ Point {
     y: R
 }
 
-// A parameter is a copy, so a change of it stays in the function.
+// A function that changes its parameter takes it, so the caller gives a
+// clone of what it keeps. A number and a struct of numbers copy on their own.
 moved Point {
     a.x = a.x + 1
     a
@@ -19,6 +20,6 @@ main {
     print(moved(p))
     print(p)
     xs = [1 2]
-    print(padded(xs))
+    print(padded(xs.clone()))
     print(xs)
 }

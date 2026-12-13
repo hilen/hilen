@@ -49,7 +49,7 @@ fn a_method_has_the_type_names_of_its_struct() {
 Table {
     first_value -> Value? = values.first
 
-    with_values<Other> [Other] -> Table<Key, Other> = Table { keys: keys values: a }
+    with_values<Other> [Other] -> Table<Key, Other> = Table { keys: keys.clone() values: a }
 
     pairs -> [Text] {
         out: [Text] = []
@@ -123,7 +123,7 @@ kinds<First, Second> Both<First, Second> -> Text = "{First.type} and {Second.typ
 main {
     p = pair(1, "a")
     print(p)
-    print(swap(p))
+    print(swap(p.clone()))
     print(apply([1 2], a * 10))
     print(apply([1 2], "<{a}>"))
     print(convert<Z, Text>(5))

@@ -476,10 +476,12 @@ impl<'a> Printer<'a> {
         }
         for (param, ty) in function.params.iter().zip(param_types) {
             let mutable = param.mutable || self.facts.changed.contains(&param.pos);
+            let lent = param.lent || self.facts.lent.contains(&param.pos);
             params.push(format!(
-                "{}{}: {ty}",
+                "{}{}: {}{ty}",
                 if mutable { "mut " } else { "" },
                 param.name,
+                if lent { "&" } else { "" },
             ));
         }
         let mut docs = vec![

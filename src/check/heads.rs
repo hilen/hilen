@@ -119,6 +119,7 @@ impl<'a> Tables<'a> {
             owner,
             changes,
             params,
+            takes: Vec::new(),
             result: written.unwrap_or(unread),
             written,
             copy,

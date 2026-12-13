@@ -43,7 +43,10 @@ mod unwrap;
 mod wrap;
 mod written;
 
-use std::{cell::RefCell, collections::HashMap};
+use std::{
+    cell::RefCell,
+    collections::{HashMap, HashSet},
+};
 
 use self::{
     builder::Made,
@@ -93,6 +96,12 @@ struct Signature<'a> {
     changes: Option<Pos>,
     /// Without the `self` of a method.
     params: Vec<Type>,
+    /// The parameters, by their places in `params`, that the function
+    /// takes from the caller, and `RECEIVER` for the `self` of a method that
+    /// takes its value. Any other one is lent to it, and the caller
+    /// keeps its value. No mark in the source says it, the checker reads it
+    /// from the body.
+    takes: Vec<usize>,
     /// What a call gives. No word of the source has to say it, so it is
     /// `Type::Unknown` until the checker has read it from the body.
     result: Type,
@@ -107,6 +116,9 @@ struct Signature<'a> {
     /// values the checker knows gives this value with no call.
     known: Option<Known>,
 }
+
+/// The place in `Signature::takes` of the `self` of a method.
+const RECEIVER: usize = usize::MAX;
 
 /// A name outside every function with its value.
 struct Constant<'a> {
@@ -182,6 +194,8 @@ struct Tables<'a> {
     heaps: RefCell<Vec<Type>>,
     handles: Vec<Handle>,
     imports: &'a [ast::Import],
+    /// The places of the values the source writes with `&` in front.
+    written_lent: HashSet<Pos>,
     /// The builder of each struct or case that has one.
     builders: HashMap<Made, usize>,
     /// What each builder makes, by the place of the builder.
@@ -194,6 +208,7 @@ struct Tables<'a> {
 pub fn check<'a>(program: &'a ast::Program, world: &'a World<'a>) -> Result<Program, Error> {
     let mut tables = Tables::new(world);
     tables.imports = &program.imports;
+    tables.written_lent.clone_from(&program.lent);
     tables.read_handles(program)?;
     tables.read_structs(program)?;
     for function in &program.functions {
@@ -369,6 +384,7 @@ impl<'a> Tables<'a> {
             heaps: RefCell::new(Vec::new()),
             handles: Vec::new(),
             imports: &[],
+            written_lent: HashSet::new(),
             builders: HashMap::new(),
             built: HashMap::new(),
         }
@@ -773,6 +789,7 @@ impl<'a> Tables<'a> {
                 owner: None,
                 changes: None,
                 params: Vec::new(),
+                takes: Vec::new(),
                 result: Type::Unknown,
                 written: None,
                 copy: None,

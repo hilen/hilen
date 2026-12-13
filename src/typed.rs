@@ -264,6 +264,9 @@ pub struct Function {
     /// The parameters written as a heap. The function takes the heap of
     /// each and owns it, the caller gives it up.
     pub taking: Vec<usize>,
+    /// The locals that read a value where it stays, like the element of a
+    /// loop. The function never drops them.
+    pub lent: Vec<usize>,
     /// The locals a block of the body declares. They drop where the code
     /// leaves their block, so the end of the function has none of them
     /// left to drop.
@@ -296,7 +299,8 @@ impl Function {
     /// The function drops the value of the local at `at` when it leaves:
     /// every local but a parameter the caller still holds.
     pub fn owns(&self, at: usize) -> bool {
-        at >= self.params || self.changed_params.contains(&at) || self.taking.contains(&at)
+        !self.lent.contains(&at)
+            && (at >= self.params || self.changed_params.contains(&at) || self.taking.contains(&at))
     }
 
     /// The function drops the local at `at` when it leaves, and no block
@@ -452,11 +456,25 @@ pub enum ExprKind {
     /// The same number in another number type, the one of this value. A
     /// change that can lose something stops the program when it does.
     Convert(Box<Expr>),
+    /// `x.clone()`: a copy of a value that moves, which shares nothing
+    /// with it.
+    Cloned(Box<Expr>),
+    /// A part of the value of a local, like an element, which moves out of
+    /// it from `place`. The rest of the value drops at once, and the local
+    /// has no value after it.
+    MovedOut {
+        local: usize,
+        part: Box<Expr>,
+        place: Option<Place>,
+    },
     /// A function as a value: the function with this symbol, and a copy
-    /// of each name of the code around it that it uses.
+    /// of each name of the code around it that it uses. `lent` says of
+    /// each copy that it reads the name where it stays, so the value never
+    /// drops it.
     Closure {
         symbol: String,
         captures: Vec<Expr>,
+        lent: Vec<bool>,
     },
     /// A call of a function that a value holds.
     CallValue {

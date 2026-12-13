@@ -5,7 +5,7 @@
 use std::mem::take;
 
 use super::{
-    Signature, Tables,
+    RECEIVER, Signature, Tables,
     body::{Scope, symbol},
     facts::Found,
     foreign::on_use,
@@ -53,6 +53,8 @@ pub(super) struct Read {
     pub(super) gives: Type,
     /// Where the body first changes the struct of its method, if it does.
     pub(super) changes: Option<Pos>,
+    /// The parameters the body takes, by their places in the head.
+    pub(super) took: Vec<usize>,
     /// The functions the body calls whose result is not known yet.
     pub(super) waits: Vec<usize>,
     /// The copies of templates the body needs that are not made yet.
@@ -132,7 +134,8 @@ pub(super) fn read<'a>(
             .copied()
             .filter(|local| *local < params)
             .collect(),
-        taking: scope.taking(params),
+        taking: scope.taking(params, signature.takes.contains(&RECEIVER)),
+        lent: scope.lent_locals(0..scope.locals.len()),
         dropped: take(&mut scope.dropped),
         params,
         result: gives,
@@ -155,11 +158,20 @@ pub(super) fn read<'a>(
         if function.changed_params.contains(&(first + at)) {
             found.note_changed(param.pos);
         }
+        // A function value is only called, so it has no mark.
+        let moves = signature
+            .params
+            .get(at)
+            .is_some_and(|ty| tables.moves(*ty) && !matches!(ty, Type::Function(_)));
+        if moves && !function.taking.contains(&(first + at)) {
+            found.note_lent(param.pos);
+        }
     }
     Ok(Read {
         function,
         gives,
         changes,
+        took: take(&mut scope.took),
         numbers: scope.reading.known(),
         waits: scope.waits,
         wants: scope.wants,
@@ -232,6 +244,12 @@ impl Tables<'_> {
                 if signature.changes.is_none() && read.changes.is_some() {
                     signature.changes = read.changes;
                     grew = true;
+                }
+                for at in read.took {
+                    if !signature.takes.contains(&at) {
+                        signature.takes.push(at);
+                        grew = true;
+                    }
                 }
                 let known = read.function.body.as_ref().and_then(known_block);
                 if signature.known != known {

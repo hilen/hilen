@@ -29,7 +29,7 @@ first_key<Key, Value> Table<Key, Value> -> Key? = a.keys.first
 zip<First, Second>(xs: [First], ys: [Second]) -> [Both<First, Second>] {
     out: [Both<First, Second>] = []
     for at = 0..min(xs.count, ys.count) - 1 {
-        out.append(Both { first: xs[at] second: ys[at] })
+        out.append(Both { first: xs[at].clone() second: ys[at].clone() })
     }
     out
 }

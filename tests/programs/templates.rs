@@ -522,7 +522,7 @@ Pair { first: T second: T }
 
 main {
     small = Node { value: "x" kids: [] }
-    top = Node { value: "y" kids: [small small] }
+    top = Node { value: "y" kids: [small.clone() small] }
     print(top)
     print(top.kids.map(a.value))
     print(Pair { first: [1 2] second: [] })

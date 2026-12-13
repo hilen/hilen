@@ -161,6 +161,8 @@ fn calls(expr: &Expr, called: &mut Vec<usize>) {
             | HeapOp::Deref { base: inner, .. },
         )
         | ExprKind::Convert(inner)
+        | ExprKind::Cloned(inner)
+        | ExprKind::MovedOut { part: inner, .. }
         | ExprKind::Flip(inner)
         | ExprKind::Negate(inner)
         | ExprKind::Print(inner, _)

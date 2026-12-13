@@ -25,6 +25,11 @@ static int64_t math_rt_live = 0;
 static int64_t math_rt_held = 0;
 static int64_t math_rt_peak = 0;
 
+/* How many texts, lists and function values `clone()` copied. With the
+   variable MATH_CLONES set, a program tells it when it ends, so a test can
+   see that no copy runs that the code does not write. */
+static int64_t math_rt_clones = 0;
+
 static void math_rt_tell_live(void) {
     fprintf(stderr, "lists left: %lld\n", (long long)math_rt_live);
 }
@@ -33,12 +38,19 @@ static void math_rt_tell_bytes(void) {
     fprintf(stderr, "most bytes: %lld\n", (long long)math_rt_peak);
 }
 
+static void math_rt_tell_clones(void) {
+    fprintf(stderr, "clones: %lld\n", (long long)math_rt_clones);
+}
+
 __attribute__((constructor)) static void math_rt_watch(void) {
     if (getenv("MATH_LISTS") != NULL) {
         atexit(math_rt_tell_live);
     }
     if (getenv("MATH_BYTES") != NULL) {
         atexit(math_rt_tell_bytes);
+    }
+    if (getenv("MATH_CLONES") != NULL) {
+        atexit(math_rt_tell_clones);
     }
 }
 
@@ -439,14 +451,11 @@ void math_rt_real_to_wide(double value, int64_t is_signed, uint64_t *out, const 
     out[1] = (uint64_t)(result >> 64);
 }
 
-/* Texts. A value of Math holds the address of a Text. 2 values share a
-   text with no copy, and only `+=` on a text that 1 value holds changes it.
-   It counts the values that use it and is freed at a count of 0. The bytes
-   are UTF-8 with a 0 byte behind them, so a C call can take them as a
-   path. */
+/* Texts. A value of Math holds the address of a Text, which only that
+   value owns and frees. The bytes are UTF-8 with a 0 byte behind them, so a
+   C call can take them as a path. */
 
 typedef struct {
-    int64_t refs;
     int64_t length;
     /* How many bytes fit in front of the 0 byte, which `+=` fills. */
     int64_t room;
@@ -459,7 +468,6 @@ static size_t math_rt_text_bytes(int64_t room) {
 
 static math_rt_text *math_rt_text_make(int64_t length) {
     math_rt_text *text = math_rt_take(math_rt_text_bytes(length));
-    text->refs = 1;
     text->length = length;
     text->room = length;
     text->bytes[length] = 0;
@@ -482,14 +490,17 @@ math_rt_text *math_rt_text_of_c(const char *bytes) {
     return math_rt_text_new(bytes, (int64_t)strlen(bytes));
 }
 
-void math_rt_text_retain(math_rt_text *text) {
-    if (text != NULL) {
-        text->refs++;
+/* A copy of a text, which shares nothing with it. */
+math_rt_text *math_rt_text_clone(const math_rt_text *text) {
+    if (text == NULL) {
+        return NULL;
     }
+    math_rt_clones++;
+    return math_rt_text_new(text->bytes, text->length);
 }
 
 void math_rt_text_release(math_rt_text *text) {
-    if (text == NULL || --text->refs > 0) {
+    if (text == NULL) {
         return;
     }
     math_rt_give(text, math_rt_text_bytes(text->room));
@@ -632,15 +643,15 @@ void math_rt_fail_text(const math_rt_text *text) {
     exit(1);
 }
 
-/* Arrays and dictionaries. A value of Math holds the address of a List.
-   The List counts the values that use it, and a change of a List that 2
-   values use copies it first, so each value acts as its own copy. The
-   elements stand right behind the 3 counts. A call that can grow a List
-   can move it, so it takes the address of the place that holds the List
-   and leaves the new address there.
+/* Arrays and dictionaries. A value of Math holds the address of a List,
+   which only that value owns and frees, with its elements. The elements
+   stand right behind the 2 counts. A call that can grow a List can move
+   it, so it takes the address of the place that holds the List and leaves
+   the new address there.
 
    The code of Math gives each call the table of the type of the List,
-   which says the bytes of an element and how to count one up and down. */
+   which says the bytes of an element, how to copy one where it stands and
+   how to drop one. */
 
 typedef void (*math_rt_each)(void *);
 typedef uint64_t (*math_rt_key_hash)(const void *);
@@ -655,19 +666,18 @@ typedef struct {
        slot. The bytes of an element for an array. */
     int64_t value_at;
     int64_t slot;
-    /* Count the lists and texts inside 1 element or value up or down.
-       NULL when an element holds none. */
-    math_rt_each retain;
+    /* Copy the lists and texts inside 1 element or value where it stands,
+       and drop them. NULL when an element holds none. */
+    math_rt_each clone;
     math_rt_each release;
     /* The same for a key, then the hash of a key and the compare of 2. */
-    math_rt_each key_retain;
+    math_rt_each key_clone;
     math_rt_each key_release;
     math_rt_key_hash key_hash;
     math_rt_key_same key_same;
 } math_rt_type;
 
 typedef struct {
-    int64_t refs;
     /* The elements, or the keys of a dictionary. */
     int64_t count;
     /* The elements there is room for, or the slots of a dictionary. */
@@ -703,7 +713,6 @@ static unsigned char *math_rt_slot(const math_rt_list *list, const math_rt_type 
 
 static math_rt_list *math_rt_make(int64_t room, const math_rt_type *type) {
     math_rt_list *list = math_rt_take(math_rt_list_bytes(room, type));
-    list->refs = 1;
     list->count = 0;
     list->room = room;
     if (type->key_size > 0) {
@@ -711,12 +720,6 @@ static math_rt_list *math_rt_make(int64_t room, const math_rt_type *type) {
     }
     math_rt_live++;
     return list;
-}
-
-void math_rt_retain(math_rt_list *list) {
-    if (list != NULL) {
-        list->refs++;
-    }
 }
 
 /* The slots of a list: its elements, or the slots of a dictionary. */
@@ -737,9 +740,11 @@ static unsigned char *math_rt_value_at(const math_rt_list *list, const math_rt_t
     return math_rt_element(list, type, at);
 }
 
-static void math_rt_count_all(const math_rt_list *list, const math_rt_type *type, int up) {
-    math_rt_each value = up ? type->retain : type->release;
-    math_rt_each key = up ? type->key_retain : type->key_release;
+/* Copies each element of a list where it stands, with `up`, or drops
+   each one. */
+static void math_rt_each_element(const math_rt_list *list, const math_rt_type *type, int up) {
+    math_rt_each value = up ? type->clone : type->release;
+    math_rt_each key = up ? type->key_clone : type->key_release;
     if (value == NULL && key == NULL) {
         return;
     }
@@ -757,25 +762,24 @@ static void math_rt_count_all(const math_rt_list *list, const math_rt_type *type
 }
 
 void math_rt_release(math_rt_list *list, const math_rt_type *type) {
-    if (list == NULL || --list->refs > 0) {
+    if (list == NULL) {
         return;
     }
-    math_rt_count_all(list, type, 0);
+    math_rt_each_element(list, type, 0);
     math_rt_give(list, math_rt_list_bytes(list->room, type));
     math_rt_live--;
 }
 
-/* The list itself when only 1 value uses it, else a copy of it for the
-   value that is about to change it. */
-math_rt_list *math_rt_unique(math_rt_list *list, const math_rt_type *type) {
-    if (list->refs == 1) {
-        return list;
+/* A copy of a list, whose elements are copies too. */
+math_rt_list *math_rt_list_clone(const math_rt_list *list, const math_rt_type *type) {
+    if (list == NULL) {
+        return NULL;
     }
+    math_rt_clones++;
     math_rt_list *copy = math_rt_make(list->room, type);
     copy->count = list->count;
     memcpy(copy->data, list->data, math_rt_list_bytes(list->room, type) - sizeof(math_rt_list));
-    math_rt_count_all(copy, type, 1);
-    list->refs--;
+    math_rt_each_element(copy, type, 1);
     return copy;
 }
 
@@ -871,7 +875,7 @@ math_rt_list *math_rt_join(const math_rt_list *first, const math_rt_list *second
     if (second->count > 0) {
         memcpy(list->data + left, second->data, (size_t)(second->count * type->size));
     }
-    math_rt_count_all(list, type, 1);
+    math_rt_each_element(list, type, 1);
     return list;
 }
 
@@ -1000,12 +1004,15 @@ static void math_rt_grow(math_rt_list **place, const math_rt_type *type) {
     *place = list;
 }
 
-/* The value of a key of a dictionary that only 1 value uses. A key it
-   does not have yet is added, with a value of zeros, which holds no list
-   and no text. The key stays the caller's, the dictionary keeps a copy. */
-void *math_rt_dict_slot(math_rt_list **place, const void *key, const math_rt_type *type) {
+/* The value of a key of a dictionary. A key it does not have yet is
+   added, with a value of zeros, which holds no list and no text. The key
+   moves into the dictionary, and a key it has already is dropped. */
+void *math_rt_dict_slot(math_rt_list **place, void *key, const math_rt_type *type) {
     int64_t found = math_rt_find_slot(*place, key, type);
     if (found >= 0) {
+        if (type->key_release != NULL) {
+            type->key_release(key);
+        }
         return math_rt_value_at(*place, type, found);
     }
     int64_t taken = 0;
@@ -1024,16 +1031,13 @@ void *math_rt_dict_slot(math_rt_list **place, const void *key, const math_rt_typ
     unsigned char *slot = math_rt_slot(list, type, at);
     memset(slot, 0, (size_t)type->slot);
     memcpy(slot, key, (size_t)type->key_size);
-    if (type->key_retain != NULL) {
-        type->key_retain(slot);
-    }
     list->count++;
     return slot + type->value_at;
 }
 
-/* Gives a key of a dictionary that only 1 value uses the value at
-   `value`, which it takes over. */
-void math_rt_dict_put(math_rt_list **place, const void *key, const void *value,
+/* Gives a key of a dictionary the value at `value`, which it takes
+   over. */
+void math_rt_dict_put(math_rt_list **place, void *key, const void *value,
                       const math_rt_type *type) {
     unsigned char *slot = math_rt_dict_slot(place, key, type);
     if (type->release != NULL) {
@@ -1072,7 +1076,7 @@ void math_rt_dict_remove(math_rt_list *list, const void *key, const math_rt_type
 
 /* A new array of the keys of a dictionary. */
 math_rt_list *math_rt_dict_keys(const math_rt_list *list, const math_rt_type *type) {
-    math_rt_type keys_type = {type->key_size, 0, 0, type->key_size, type->key_retain,
+    math_rt_type keys_type = {type->key_size, 0, 0, type->key_size, type->key_clone,
                               type->key_release, NULL, NULL, NULL, NULL};
     math_rt_list *keys = math_rt_array_new(list->count, &keys_type);
     int64_t next = 0;
@@ -1082,8 +1086,8 @@ math_rt_list *math_rt_dict_keys(const math_rt_list *list, const math_rt_type *ty
         }
         unsigned char *to = math_rt_element(keys, &keys_type, next);
         memcpy(to, math_rt_slot(list, type, slot), (size_t)type->key_size);
-        if (keys_type.retain != NULL) {
-            keys_type.retain(to);
+        if (keys_type.clone != NULL) {
+            keys_type.clone(to);
         }
         next++;
     }
@@ -1092,8 +1096,7 @@ math_rt_list *math_rt_dict_keys(const math_rt_list *list, const math_rt_type *ty
 
 /* Functions as values. A value of Math holds the address of a Closure: its
    table, and a copy of each name of the code around the function that the
-   function uses. It counts the values that use it and is freed at a count
-   of 0. */
+   function uses. Only that value owns it and frees it. */
 
 typedef struct {
     /* The code, which takes the value itself first. */
@@ -1103,10 +1106,12 @@ typedef struct {
     math_rt_each drop;
     /* The bytes of the copies. */
     int64_t size;
+    /* Copies the copies where they stand. NULL when none of them holds a
+       list, a text or a function. */
+    math_rt_each clone;
 } math_rt_closure_type;
 
 typedef struct {
-    int64_t refs;
     const math_rt_closure_type *type;
     unsigned char copies[];
 } math_rt_closure;
@@ -1115,20 +1120,27 @@ typedef struct {
    caller fills. */
 math_rt_closure *math_rt_closure_new(const math_rt_closure_type *type) {
     math_rt_closure *closure = math_rt_take(sizeof(math_rt_closure) + (size_t)type->size);
-    closure->refs = 1;
     closure->type = type;
     math_rt_live++;
     return closure;
 }
 
-void math_rt_closure_retain(math_rt_closure *closure) {
-    if (closure != NULL) {
-        closure->refs++;
+/* A copy of a function value, whose copies are copies too. */
+math_rt_closure *math_rt_closure_clone(const math_rt_closure *closure) {
+    if (closure == NULL) {
+        return NULL;
     }
+    math_rt_clones++;
+    math_rt_closure *copy = math_rt_closure_new(closure->type);
+    memcpy(copy->copies, closure->copies, (size_t)closure->type->size);
+    if (closure->type->clone != NULL) {
+        closure->type->clone(copy->copies);
+    }
+    return copy;
 }
 
 void math_rt_closure_release(math_rt_closure *closure) {
-    if (closure == NULL || --closure->refs > 0) {
+    if (closure == NULL) {
         return;
     }
     if (closure->type->drop != NULL) {
@@ -1413,15 +1425,15 @@ int64_t math_rt_index_of(const math_rt_list *list, const void *value, math_rt_ke
     return -1;
 }
 
-/* A new array with `count` elements of an array, from the element `from`
-   on. Each is counted up. */
+/* A new array with a copy of `count` elements of an array, from the
+   element `from` on. */
 static math_rt_list *math_rt_part(const math_rt_list *list, int64_t from, int64_t count,
                                   const math_rt_type *type) {
     math_rt_list *part = math_rt_array_new(count, type);
     if (count > 0) {
         memcpy(part->data, math_rt_element(list, type, from), (size_t)(count * type->size));
     }
-    math_rt_count_all(part, type, 1);
+    math_rt_each_element(part, type, 1);
     return part;
 }
 
@@ -1650,19 +1662,18 @@ int64_t math_rt_text_same(const math_rt_text *first, const math_rt_text *second)
 }
 
 /* `+=`: `added` bytes at `bytes` behind the ones of `text`, which the
-   place of `text` gives up. A text that only this place holds grows where
-   it is, into room that doubles when it is full, so a text that grows
-   piece by piece is copied only a few times. The bytes may be the ones of
-   `text` itself. */
+   place of `text` gives up. The text grows where it is, into room that
+   doubles when it is full, so a text that grows piece by piece is copied
+   only a few times. The bytes may be the ones of `text` itself. */
 math_rt_text *math_rt_text_append_bytes(math_rt_text *text, const char *bytes, int64_t added) {
     if (added == 0) {
         return text;
     }
     int64_t length = text->length + added;
     int64_t before = text->length;
-    if (text->refs == 1 && length <= text->room) {
+    if (length <= text->room) {
         memcpy(text->bytes + before, bytes, (size_t)added);
-    } else if (text->refs == 1) {
+    } else {
         int64_t room = text->room < 16 ? 32 : text->room * 2;
         if (room < length) {
             room = length;
@@ -1673,12 +1684,6 @@ math_rt_text *math_rt_text_append_bytes(math_rt_text *text, const char *bytes, i
         grown->room = room;
         memcpy(grown->bytes + before, same ? grown->bytes : bytes, (size_t)added);
         text = grown;
-    } else {
-        math_rt_text *made = math_rt_text_make(length);
-        memcpy(made->bytes, text->bytes, (size_t)before);
-        memcpy(made->bytes + before, bytes, (size_t)added);
-        text->refs--;
-        return made;
     }
     text->length = length;
     text->bytes[length] = 0;
@@ -1761,7 +1766,8 @@ void math_rt_text_number(const math_rt_text *text, unsigned char *out) {
 }
 
 static void math_rt_text_up(void *element) {
-    math_rt_text_retain(math_rt_text_in(element));
+    math_rt_text *copy = math_rt_text_clone(math_rt_text_in(element));
+    memcpy(element, &copy, sizeof copy);
 }
 
 static void math_rt_text_down(void *element) {
@@ -1867,10 +1873,6 @@ math_rt_text *math_rt_text_trim(math_rt_text *text) {
     }
     while (end > start && math_rt_blank(text->bytes[end - 1])) {
         end--;
-    }
-    if (start == 0 && end == text->length) {
-        math_rt_text_retain(text);
-        return text;
     }
     return math_rt_text_new(text->bytes + start, end - start);
 }

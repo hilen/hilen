@@ -207,7 +207,7 @@ impl Generator<'_> {
         let spot = self.reach(place, false, frame)?;
         let old = self.read_spot(&spot, frame);
         let table = self.table(list_type, frame)?;
-        let list = self.call(self.heap.unique, &[old[0], table], frame)[0];
+        let list = old[0];
         match (op, index, value) {
             (ArrayOp::Remove, Some(index), None) => {
                 self.write_spot(&spot, &[list], frame);
@@ -355,7 +355,7 @@ impl Generator<'_> {
                     frame.builder.ins().brif(holds, keep, &[], after, &[]);
                     frame.builder.switch_to_block(keep);
                     frame.builder.seal_block(keep);
-                    generator.retain(element, &item, frame);
+                    let item = generator.cloned(element, &item, frame);
                     if let Some(table) = table {
                         let made = frame.read(&result)[0];
                         let (moved, slot) =

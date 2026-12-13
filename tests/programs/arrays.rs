@@ -61,7 +61,7 @@ fn a_method_takes_a_function() {
 fn remove_insert_and_pop_change_the_array() {
     let source = r#"main {
     words = ["pear" "apple" "fig" "app"]
-    kept = words
+    kept = words.clone()
     words.insert(4, "kiwi")
     words.insert(0, "lime")
     words.remove(1)

@@ -82,16 +82,8 @@ impl Generator<'_> {
                 }
                 Inside::Element(_) | Inside::Value(_) => {
                     let list_type = self.list_type(&hop.into, hop.of)?;
-                    let into_heap = place.hops[at + 1..]
-                        .iter()
-                        .any(|next| matches!(next.into, Inside::Heap { .. }));
-                    let list = if into_heap {
-                        held
-                    } else {
-                        self.own_list(held, list_type, holder, frame)?
-                    };
                     let adds = last && adds && hop.whole;
-                    self.in_list(list, list_type, &hop.into, adds, holder, frame)?
+                    self.in_list(held, list_type, &hop.into, adds, holder, frame)?
                 }
             };
             let offset = self
@@ -132,20 +124,6 @@ impl Generator<'_> {
         found.ok_or_else(refused)
     }
 
-    /// Makes the list the own copy of the place that holds it.
-    fn own_list(
-        &mut self,
-        list: Value,
-        ty: Type,
-        holder: Holder,
-        frame: &mut Frame,
-    ) -> Result<Value, Error> {
-        let table = self.table(ty, frame)?;
-        let own = self.call(self.heap.unique, &[list, table], frame)[0];
-        Self::hold(holder, own, frame);
-        Ok(own)
-    }
-
     /// Puts the address of a list into the place that holds it.
     fn hold(holder: Holder, list: Value, frame: &mut Frame) {
         match holder {
@@ -180,8 +158,6 @@ impl Generator<'_> {
                 let (moved, found) =
                     self.growing(self.heap.dict_slot, list, &[place, table], frame);
                 Self::hold(holder, moved, frame);
-                // A new key is copied into the dictionary.
-                self.release(key_expr.ty, &key, frame);
                 Ok(found[0])
             }
             Inside::Value(key_expr) => self.in_list_at(ty, list, key_expr, frame),
@@ -212,12 +188,21 @@ impl Generator<'_> {
         frame: &mut Frame,
     ) -> Result<(), Error> {
         let spot = self.reach(place, true, frame)?;
-        if self.counted(place.ty) {
+        if self.counted(place.ty) && !Self::lent_local(place, frame) {
             let old = self.read_spot(&spot, frame);
             self.release(place.ty, &old, frame);
         }
         self.write_spot(&spot, values, frame);
         Ok(())
+    }
+
+    /// The place is a local that reads a value where it stays.
+    pub(super) fn lent_local(place: &Place, frame: &Frame) -> bool {
+        place.hops.is_empty()
+            && frame
+                .exit
+                .as_ref()
+                .is_some_and(|exit| exit.lent.get(place.local).copied().unwrap_or(false))
     }
 
     /// The parts of a local, of a field of it, or of the value of a heap it

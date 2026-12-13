@@ -32,18 +32,18 @@ pretty_json T -> Text {
 // the path of the value and its line and column, like
 // `points[0].x at 1:15: expected a number, found "a"`.
 from_json Text -> Result<T> {
-    reader = JsonReader { text: a at: 0 }
+    reader = JsonReader { text: a.clone() at: 0 }
     reader.space()
     result: Result<T> = reader.value
     result {
         Ok(done) {
             reader.space()
-            if reader.at < a.size {
-                return Err(json_error(a, reader.at, "expected the end of the text, found {reader.found}"))
+            if reader.at < reader.text.size {
+                return Err(json_error(reader.text, reader.at, "expected the end of the text, found {reader.found}"))
             }
             Ok(done)
         }
-        Err(why) Err(json_error(a, reader.at, why))
+        Err(why) Err(json_error(reader.text, reader.at, why))
     }
 }
 
@@ -502,7 +502,7 @@ JsonReader {
     key_of(name: Text, start: Z) -> Result<T> = T.type {
         Text Ok(name)
         Number(_) {
-            inner = JsonReader { text: name at: 0 }
+            inner = JsonReader { text: name.clone() at: 0 }
             got: Result<T> = inner.number
             got {
                 Ok(done) {

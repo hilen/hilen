@@ -195,7 +195,7 @@ impl<'a> Scope<'a> {
         // read again.
         let tail = holds.map(|ty| {
             let reals = case_parts(&tables.structs, owner, 0);
-            let kind = if tables.owning(*ty) {
+            let kind = if tables.moves(*ty) {
                 ExprKind::Heap(HeapOp::Move { local: held, reals })
             } else {
                 ExprKind::Part {

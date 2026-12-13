@@ -207,7 +207,7 @@ sum Z -> Result<Z> {
 
 find [Text] -> Text? {
     for name in a + [\"z\"] {
-        copy = [name name]
+        copy = [name.clone() name.clone()]
         if name == \"b\" {
             return Some(copy[0] + \"!\")
         }

@@ -127,10 +127,22 @@ impl<'a> Scope<'a> {
                 // The place of the whole is for the member, which can be a
                 // template method that takes its `T` from it.
                 let expected = self.expected.take();
-                let whole = self.expr(base)?;
+                let outer = std::mem::replace(&mut self.part_read, true);
+                let whole = self.expr(base);
+                self.part_read = outer;
+                let whole = whole?;
                 self.expected = expected;
                 let whole = self.kept(whole, base.pos);
-                self.member(whole, name, pos)
+                let found = self.member(whole, name, pos)?;
+                // The outermost field of a read says which part it reads.
+                if !outer
+                    && let Some(place) = self.place(&found)
+                    && place.hops.is_empty()
+                    && let Some(moved) = self.part_moved(place.local, Some(&place.reals), pos)
+                {
+                    return Err(moved);
+                }
+                Ok(found)
             }
             Source::MethodCall {
                 base,

@@ -507,7 +507,12 @@ impl Parser<'_> {
             self.advance();
             let mut names = Vec::new();
             while self.peek() != &TokenKind::RightBracket {
-                let (name, pos) = self.name("the name of a value it copies")?;
+                // A name the function reads where it is has `&` in front.
+                let lent = self.eat(&TokenKind::Ampersand);
+                let (name, pos) = self.name("the name of a value it keeps")?;
+                if lent {
+                    self.lent.insert(pos);
+                }
                 names.push(Named { name, pos });
                 if !self.eat(&TokenKind::Comma) {
                     break;
@@ -620,7 +625,13 @@ impl Parser<'_> {
                     pos,
                 });
             } else {
-                args.push(self.expr()?);
+                // A value lent to the call has `&` in front of it.
+                let lent = self.eat(&TokenKind::Ampersand);
+                let arg = self.expr()?;
+                if lent {
+                    self.lent.insert(arg.pos);
+                }
+                args.push(arg);
             }
             if !self.eat(&TokenKind::Comma) {
                 break;

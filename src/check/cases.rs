@@ -5,6 +5,7 @@
 //! number of its case with an `if` for each arm.
 
 use super::{
+    RECEIVER,
     body::{Kind, Local, Scope},
     expr::unknown,
     heap::is_place,
@@ -279,7 +280,10 @@ impl<'a> Scope<'a> {
     /// Reads each arm of a match on a value that is not known, with a
     /// value that is not known for each name an arm gives.
     fn unknown_arms(&mut self, arms: &'a [ast::Arm], hint: Option<Type>) -> Result<(), Error> {
+        // Only 1 arm runs, so each starts from the moves before the match.
+        let before = self.moved.clone();
         for arm in arms {
+            self.moved.clone_from(&before);
             let outer = self.visible.len();
             for bind in &arm.binds {
                 if let Some(name) = &bind.name {
@@ -383,8 +387,8 @@ impl<'a> Scope<'a> {
         let cases = &tables.structs[owner].cases;
         // A value that holds a heap is never copied, a place of it is read
         // where it is.
-        let owning = tables.owning(value.ty);
-        let in_place = owning && is_place(&value);
+        let moving = tables.moves(value.ty);
+        let in_place = moving && is_place(&value);
         // A value with no name that runs a `drop` waits for the end of its
         // line, like one a dot reads.
         let held = if !is_place(&value) && tables.holds_drop(value.ty) {
@@ -404,16 +408,30 @@ impl<'a> Scope<'a> {
         } else {
             self.local(held)
         };
-        // The local an arm moves the parts that hold a heap out of: one the
+        // The local an arm moves the parts that move out of: one the
         // function owns, or the one of a value of its own. None for a
-        // place that is lent, whose heaps an arm gets as a `Weak`.
+        // place that is lent, whose parts an arm reads where they are, and
+        // whose heaps it gets as a `Weak`.
         let mover = match value.kind {
-            _ if !owning => None,
-            ExprKind::Local(local) if matches!(self.locals[local].kind, Kind::Variable) => {
+            _ if !moving => None,
+            ExprKind::Local(local)
+                if matches!(self.locals[local].kind, Kind::Variable | Kind::Taken) =>
+            {
+                Some(local)
+            }
+            ExprKind::Local(local)
+                if matches!(self.locals[local].kind, Kind::SelfValue)
+                    && self.signature.takes.contains(&RECEIVER) =>
+            {
                 Some(local)
             }
             _ if in_place => None,
             _ => Some(held),
+        };
+        // The local of a lent value whose parts an arm reads in place.
+        let lender = match value.kind {
+            ExprKind::Local(local) if mover.is_none() => Some(local),
+            _ => None,
         };
         let mut seen = vec![false; cases.len()];
         let mut rest = false;
@@ -491,8 +509,9 @@ impl<'a> Scope<'a> {
                             format!("`{name}` is already defined in this function"),
                         ));
                     }
+                    let mut kind = Kind::Variable;
                     let part = match mover {
-                        Some(local) if tables.owning(*ty) => {
+                        Some(local) if tables.moves(*ty) => {
                             if local != held || self.waits(held) {
                                 self.moved.push((local, bind.pos));
                             }
@@ -512,10 +531,13 @@ impl<'a> Scope<'a> {
                                 },
                                 ty: *ty,
                             };
+                            if tables.moves(*ty) && !matches!(ty, Type::Heap(_)) {
+                                kind = Kind::Lent(lender);
+                            }
                             self.bound(name, part, bind.pos)?
                         }
                     };
-                    let local = self.declare(name, part.ty, Kind::Variable);
+                    let local = self.declare(name, part.ty, kind);
                     bound.push(local);
                     let place = Place {
                         local,
@@ -527,7 +549,9 @@ impl<'a> Scope<'a> {
                 }
             }
             let mut block = self.block(&arm.body, hint.or(given))?;
-            // The names the arm gives drop at its end.
+            // The names the arm gives drop at its end, but for the ones
+            // that read a part where it stays.
+            bound.retain(|local| !matches!(self.locals[*local].kind, Kind::Lent(_)));
             self.drop_after(&arm.body, &mut block, &bound);
             self.dropped.extend(&bound);
             self.visible.truncate(outer);

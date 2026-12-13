@@ -10,7 +10,7 @@ File {
 
 label Z -> Text {
     f = File { name: "notes {a}" }
-    f.name
+    f.name.clone()
 }
 
 main {

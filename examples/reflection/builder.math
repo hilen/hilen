@@ -9,7 +9,7 @@ main {
         Struct(info) {
             draft = info.builder
             draft.set(info.fields[1], 4)
-            print(draft.build)
+            print(draft.clone().build)
             draft.set(info.fields[0], 3)
             print(draft.build)
         }

@@ -6,7 +6,7 @@ use cranelift::prelude::Value;
 use super::{Frame, Generator, place::Spot, refused};
 use crate::{
     error::Error,
-    typed::{Expr, Place, Type, size},
+    typed::{Expr, ExprKind, Place, Type, heap::HeapOp, size},
 };
 
 impl Generator<'_> {
@@ -35,10 +35,11 @@ impl Generator<'_> {
         let first = usize::from(changed.is_some());
         let taking = self.program.functions[function].taking.clone();
         for (at, arg) in given.iter().enumerate() {
-            // Beside a struct that changes, every value is a copy, so the
+            // A value read from the struct that changes is a copy, so the
             // change cannot reach it. A value that holds a heap is never
-            // copied, it is lent.
-            let (reals, owned) = if changed.is_some() && !self.holds_heap(arg.ty) {
+            // copied, it is lent, and so is every other value.
+            let inside = changed.is_some_and(|place| root_local(arg) == Some(place.local));
+            let (reals, owned) = if inside && !self.holds_heap(arg.ty) {
                 (self.value(arg, frame)?, true)
             } else {
                 self.operand(arg, frame)?
@@ -108,5 +109,18 @@ impl Generator<'_> {
         if self.counted(ty) {
             frame.waiting.push((ty, values.to_vec()));
         }
+    }
+}
+
+/// The local a value is read from, when it is a local or a part of one.
+fn root_local(expr: &Expr) -> Option<usize> {
+    match &expr.kind {
+        ExprKind::Local(local) => Some(*local),
+        ExprKind::Part { base, .. }
+        | ExprKind::Element { base, .. }
+        | ExprKind::Value { base, .. }
+        | ExprKind::Unwrap { value: base, .. }
+        | ExprKind::Heap(HeapOp::Deref { base, .. }) => root_local(base),
+        _ => None,
     }
 }

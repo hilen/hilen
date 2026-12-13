@@ -36,7 +36,7 @@ fn a_parent_method_changes_the_child_where_it_stands() {
 main {
     dogs = [Dog { name: "Rex" legs: 4 breed: "lab" }]
     dogs[0].rename("Max")
-    home = Home { dog: dogs[0] }
+    home = Home { dog: dogs[0].clone() }
     home.dog.rename("Bo")
     print(dogs)
     print(home)
@@ -86,13 +86,13 @@ fn text_json_and_signs_stay_with_their_struct() {
         r#"Animal {
     text = "the animal {name}"
     json = "\{\"animal\":{json(name)}}"
-    - = Animal { name: name legs: -legs }
+    - = Animal { name: name.clone() legs: -legs }
 }
 
 Dog {
     text = "the dog {name}"
     json = "\{\"dog\":{json(name)}}"
-    - = Dog { name: name legs: -legs breed: breed }
+    - = Dog { name: name.clone() legs: -legs breed: breed.clone() }
 }
 
 Cat: Animal {
@@ -125,7 +125,7 @@ Cat { name: "Tom" legs: 4 lives: 9 }
 Bird { name: "Kiwi" legs: 2 text: "tweet" }
 "#
     );
-    let cat = "Cat: Animal {\n    lives: Z\n}\n\nAnimal {\n    text = \"the animal {name}\"\n    - = Animal { name: name legs: -legs }\n}\n\nmain {\n    cat = Cat { name: \"Tom\" legs: 4 lives: 9 }\n";
+    let cat = "Cat: Animal {\n    lives: Z\n}\n\nAnimal {\n    text = \"the animal {name}\"\n    - = Animal { name: name.clone() legs: -legs }\n}\n\nmain {\n    cat = Cat { name: \"Tom\" legs: 4 lives: 9 }\n";
     assert_eq!(
         error(&with_animal(&format!("{cat}    print(cat.text)\n}}\n"))),
         "main.math:29:15: `Cat` has no field and no method `text`"

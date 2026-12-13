@@ -1,7 +1,9 @@
 //! The body of 1 function: its locals and the statements of its blocks.
 
+use std::ops::Range;
+
 use super::{
-    Signature, Tables,
+    RECEIVER, Signature, Tables,
     facts::Found,
     heap::takes_heap,
     known::nothing,
@@ -35,6 +37,10 @@ pub(super) enum Kind {
     Counter,
     /// The element of a `for .. in`, which only the loop sets.
     Element,
+    /// A name for a part of a value that stays where it is, like the value
+    /// a match arm binds in a value that is lent, with the local of that
+    /// value. It cannot change, and a move of it moves out of that local.
+    Lent(Option<usize>),
     /// A name for a value the checker knows, like the field of a loop
     /// over `info.fields`. The program holds nothing for it.
     Known,
@@ -133,9 +139,11 @@ pub(super) struct Scope<'a> {
     /// The locals the blocks read so far declare, which drop where the code
     /// leaves their block.
     pub(super) dropped: Vec<usize>,
-    /// The places of the `x.copy()` the code writes, whose copy is written
-    /// already.
-    pub(super) written_copies: Vec<Pos>,
+    /// The parameters whose value the body moves, so the function takes
+    /// them from the caller, by their places in the head.
+    pub(super) took: Vec<usize>,
+    /// The local of each parameter, by its place in the head.
+    pub(super) param_locals: Vec<(usize, usize)>,
     /// Each `?` of the body, with its place and whether it stands behind
     /// an optional value.
     pub(super) tries: Vec<(Pos, bool)>,
@@ -143,6 +151,12 @@ pub(super) struct Scope<'a> {
     /// place of its move. A local has no value from its move on, until it
     /// gets a new one.
     pub(super) moved: Vec<(usize, Pos)>,
+    /// The parts of locals that moved out, like a field, each with its
+    /// place among the parts of the local and the place of its move. The
+    /// rest of the local stays, and only the whole of it drops.
+    pub(super) parted: Vec<(usize, Range<usize>, Pos)>,
+    /// A field is read, so its local is read only in part.
+    pub(super) part_read: bool,
     /// The value that is read now is lent to a parameter that does not take
     /// it, so a value that holds a heap does not move.
     pub(super) lending: bool,
@@ -244,9 +258,12 @@ impl<'a> Scope<'a> {
             blocks: Vec::new(),
             loop_blocks: Vec::new(),
             dropped: Vec::new(),
-            written_copies: Vec::new(),
+            took: Vec::new(),
+            param_locals: Vec::new(),
             tries: Vec::new(),
             moved: Vec::new(),
+            parted: Vec::new(),
+            part_read: false,
             lending: false,
             walked: Vec::new(),
             lines: Vec::new(),
@@ -298,7 +315,8 @@ impl<'a> Scope<'a> {
                 Type::Struct(_) => Kind::SelfValue,
                 _ => Kind::NumberSelf,
             };
-            self.declare("self", owner, kind);
+            let local = self.declare("self", owner, kind);
+            self.param_locals.push((local, RECEIVER));
         }
         // A copy for values of reflection holds them as names the checker
         // knows, which no call passes.
@@ -308,19 +326,22 @@ impl<'a> Scope<'a> {
         };
         let mut values = knowns.into_iter();
         let mut known_params = Vec::new();
-        for (param, ty) in source.params.iter().zip(&signature.params) {
+        for (at, (param, ty)) in source.params.iter().zip(&signature.params).enumerate() {
             if signature.copy.is_some_and(|copy| copy.knowns != 0)
                 && self.tables.meta_in(*ty).is_some()
             {
                 known_params.push((param.name.as_str(), *ty, values.next()));
                 continue;
             }
-            let kind = if takes_heap(&param.ty) {
+            let kind = if param.lent {
+                Kind::Lent(None)
+            } else if takes_heap(&param.ty) || signature.takes.contains(&at) {
                 Kind::Taken
             } else {
                 Kind::Parameter
             };
-            self.declare(&param.name, *ty, kind);
+            let local = self.declare(&param.name, *ty, kind);
+            self.param_locals.push((local, at));
         }
         let params = self.locals.len();
         for (name, ty, value) in known_params {
@@ -473,6 +494,7 @@ impl<'a> Scope<'a> {
                 self.refilled(target);
                 let (place, ty) = self.target(target, *pos)?;
                 let value = self.typed(value, ty)?;
+                let place = self.assigned(place, target.pos)?;
                 Ok(Step::Set { place, value })
             }
             Statement::Guard {
@@ -492,7 +514,8 @@ impl<'a> Scope<'a> {
                 self.changes_known(target)?;
                 let (place, ty) = self.target(target, *pos)?;
                 if self.now(ty) == Type::Text {
-                    let piece = self.typed(value, Type::Text)?;
+                    // The bytes of the piece are copied, so it stays.
+                    let piece = self.lent(value, Type::Text, false)?;
                     return Ok(ran(Expr {
                         kind: ExprKind::Builtin {
                             op: Builtin::Text(TextOp::Append),

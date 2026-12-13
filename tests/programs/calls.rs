@@ -144,7 +144,7 @@ Counter {
 }
 
 #[test]
-fn a_parameter_is_a_copy_the_function_can_change() {
+fn a_parameter_the_function_changes_is_taken_from_the_caller() {
     let source = "Point {
     x: R
     tags: [Z]
@@ -188,25 +188,22 @@ loud Text -> Text {
 
 main {
     p = Point { x: 1 tags: [1] }
-    print(p.moved(p))
+    print(p.moved(p.clone()))
     print(p)
     c = Counter { count: 0 }
     print(bumped(c))
     print(c)
     xs = [1 2 3]
-    print(grow(xs))
-    print(early(xs))
+    print(grow(xs.clone()))
+    print(early(xs.clone()))
     print(xs)
     t = \"hi\"
-    print(loud(t))
+    print(loud(t.clone()))
     print(t)
-    ys = [[1 2] [3 4]]
-    print(ys.map(a.pop()))
-    print(ys)
 }
 ";
     assert_eq!(
         freed(source),
-        "Point { x: 10 tags: [1 9] }\nPoint { x: 1 tags: [1] }\nCounter { count: 1 }\nCounter { count: 0 }\n3\n4\n[1 2 3]\nhi!\nhi\n[Some(2) Some(4)]\n[[1 2] [3 4]]\n"
+        "Point { x: 10 tags: [1 9] }\nPoint { x: 1 tags: [1] }\nCounter { count: 1 }\nCounter { count: 0 }\n3\n4\n[1 2 3]\nhi!\nhi\n"
     );
 }

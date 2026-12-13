@@ -13,8 +13,8 @@ Ticket {
 }
 
 Ticket {
-    copy {
-        print("copy of ticket {number}")
+    clone {
+        print("clone of ticket {number}")
     }
 }
 
@@ -23,6 +23,6 @@ main {
     kept = file
     print("open {kept.name}")
     ticket = Ticket { number: 7 }
-    again = ticket
+    again = ticket.clone()
     print(again.number)
 }

@@ -5,7 +5,7 @@ Note {
 
 check Result -> Text = a {
     Ok "saved"
-    Err(why) why
+    Err(why) why.clone()
 }
 
 half R -> Result<R> = if a >= 0 { Ok(a / 2) } else { Err("{a} is below 0") }

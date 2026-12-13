@@ -24,7 +24,7 @@ Pair {
 }
 
 Pair {
-    static both T -> Pair<T> = Pair { first: a second: a }
+    static both T -> Pair<T> = Pair { first: a.clone() second: a }
 }
 
 origin = 7
@@ -58,7 +58,7 @@ fn a_static_function_belongs_to_a_struct_once() {
 }
 
 #[test]
-fn drop_runs_once_for_each_value_and_copy_on_each_copy() {
+fn drop_runs_once_for_each_value_and_clone_on_each_clone() {
     let source = r#"Resource {
     name: Text
 }
@@ -74,12 +74,12 @@ Counter {
 }
 
 Counter {
-    copy {
-        print("copy {value}")
+    clone {
+        print("clone {value}")
     }
 }
 
-show Resource -> Text = a.name
+show Resource -> Text = a.name.clone()
 
 main {
     first = Resource { name: "a" }
@@ -89,7 +89,7 @@ main {
     third = Resource { name: "b" }
     third = Resource { name: "c" }
     c = Counter { value: 1 }
-    d = c
+    d = c.clone()
     print(d.value)
     kept: Resource? = Resource { name: "d" }
     kept {
@@ -100,7 +100,7 @@ main {
 "#;
     assert_eq!(
         super::freed(source),
-        "a\nmoved\ndrop b\ncopy 1\n1\nd\ndrop d\ndrop a\ndrop c\n"
+        "a\nmoved\ndrop b\nclone 1\n1\nd\ndrop d\ndrop a\ndrop c\n"
     );
 }
 
@@ -119,7 +119,7 @@ fn drop_and_copy_take_nothing() {
 }
 
 #[test]
-fn a_template_struct_has_drop_and_copy() {
+fn a_template_struct_has_drop_and_clone() {
     let source = r#"Slot {
     value: T
 }
@@ -135,8 +135,8 @@ Tag {
 }
 
 Tag {
-    copy {
-        print("copy {value}")
+    clone {
+        print("clone {value}")
     }
 }
 
@@ -145,12 +145,12 @@ main {
     second = first
     print(second.value)
     t = Tag { value: "x" }
-    u = t
+    u = t.clone()
     print(u.value)
     s = Slot { value: "text" }
 }
 "#;
-    assert_eq!(super::freed(source), "1\ncopy x\nx\ndrop 1\ndrop text\n");
+    assert_eq!(super::freed(source), "1\nclone x\nx\ndrop 1\ndrop text\n");
     assert_eq!(
         error(
             "Slot {\n    value: T\n}\n\nSlot {\n    drop {\n        print(value)\n    }\n}\n\nmain {\n    first = Slot { value: 1 }\n    second = first\n    print(first.value)\n}\n"
@@ -195,7 +195,7 @@ make Text -> File = File { name: a }
 turn Z -> File = File { name: "turn {a}" }
 
 first Text -> Text {
-    return make(a).name
+    return make(a).name.clone()
 }
 
 main {
@@ -255,7 +255,7 @@ twice R -> Result<R> {
 
 label Z -> Text {
     f = File { name: "notes {a}" }
-    f.name
+    f.name.clone()
 }
 
 main {

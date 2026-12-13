@@ -10,7 +10,7 @@ fn a_function_written_in_place_is_a_value() {
     print(half(5))
     add: (R, R) -> R = a + b
     print(add(1, 2))
-    pick: (Text, Z) -> Text = if b > 0 { a + "{b}" } else { a }
+    pick: (Text, Z) -> Text = if b > 0 { a + "{b}" } else { a.clone() }
     print(pick("n", 2))
     print(pick("n", 0))
     print(half)
@@ -20,15 +20,17 @@ fn a_function_written_in_place_is_a_value() {
     assert_eq!(run(source), "2.5\n3\nn2\nn\nR -> R\n(R, R) -> R\n");
 }
 
-/// The function has a copy of each name of the code around it that it
-/// uses, as the name was when the function was made.
+/// The function has a copy of each number of the code around it that it
+/// uses, as it was when the function was made, and takes each value that
+/// moves.
 #[test]
-fn a_function_keeps_a_copy_of_the_names_around_it() {
+fn a_function_keeps_the_names_around_it() {
     let source = r#"main {
     step = 10
     words = ["x" "yy"]
+    kept = words.clone()
     add: Z -> Z = a + step
-    greet: Text -> Text = "hi " + a + " " + words[1]
+    greet: Text -> Text = "hi " + a + " " + kept[1]
     step = 20
     words[1] = "zz"
     print(add(1))
@@ -67,7 +69,7 @@ scale R -> R -> R {
 
 main {
     fs: [R -> R] = [a + 1 a * 2]
-    f = fs[1]
+    f = fs[1].clone()
     print(f(4))
     print(fs)
     triple = scale(3)
@@ -127,7 +129,7 @@ fn a_function_in_place_changes_nothing_around_it_and_leaves_no_function() {
         error(
             "main {\n    total = 0\n    g: R -> R = if a > 0 { total = a\n        total } else { a }\n    print(g(1))\n}\n"
         ),
-        "main.math:3:28: `total` is a copy of a name of the code around this function and cannot change"
+        "main.math:3:28: `total` is a name of the code around this function and cannot change"
     );
     assert_eq!(
         error("main {\n    g: R -> R = if a > 0 { return 1 } else { a }\n    print(g(1))\n}\n"),

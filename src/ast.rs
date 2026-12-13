@@ -1,4 +1,4 @@
-use std::ops::Range;
+use std::{collections::HashSet, ops::Range};
 
 use crate::{builtins::SystemOp, error::Pos};
 
@@ -58,6 +58,9 @@ pub struct Program {
     /// The `test` blocks, each as a function with the name of the test,
     /// which takes no values.
     pub tests: Vec<Function>,
+    /// The places of the values written with `&` in front, which are lent:
+    /// a value of a call and a name a function made in place reads.
+    pub lent: HashSet<Pos>,
 }
 
 pub struct Import {
@@ -193,6 +196,9 @@ pub struct Binding {
     pub ty: TypeName,
     /// A parameter written with `mut`, which the function changes.
     pub mutable: bool,
+    /// A parameter written with `&` in front of its type, which the
+    /// function only reads.
+    pub lent: bool,
 }
 
 /// A type as the source names it: `R`, `T` or a struct. A template struct
@@ -271,8 +277,9 @@ pub const TYPE_OF: &str = "type";
 /// The method of a struct that runs when a value of it is dropped.
 pub const DROP: &str = "drop";
 
-/// The method of a struct that runs on each copy of a value of it.
-pub const COPY: &str = "copy";
+/// The method of a value that gives a copy of it, and the code of a struct
+/// that runs on each such copy.
+pub const CLONE: &str = "clone";
 
 /// The member of a `Weak` that gives its value as an optional one.
 pub const GET: &str = "get";

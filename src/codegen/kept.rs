@@ -106,11 +106,23 @@ impl Generator<'_> {
     pub(super) fn kept_at(&self, context: &Context) -> Option<PathBuf> {
         let kept = self.kept?;
         let isa = self.module.isa();
+        // The printed code names a text it reads only by its number in the
+        // function, so each name the code reaches is a part of the key too.
+        let mut reached = String::new();
+        for (_, name) in context.func.params.user_named_funcs() {
+            let named = match name.namespace {
+                FUNCTIONS => self.symbols.get(&name.index),
+                TEXTS => self.text_of.get(&name.index),
+                _ => None,
+            };
+            reached.push_str(&format!("{named:?}\n"));
+        }
         let name = name_of(&[
             kept.stamp.as_bytes(),
             isa.triple().to_string().as_bytes(),
             isa.flags().to_string().as_bytes(),
             self.stable(&context.func.display().to_string()).as_bytes(),
+            reached.as_bytes(),
         ]);
         Some(kept.folder.join(format!("{name}.{ENDING}")))
     }

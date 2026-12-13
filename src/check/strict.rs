@@ -59,7 +59,6 @@ pub fn left_out(program: &Program, facts: &Facts) -> Option<Error> {
             )
         })
         .or_else(|| first(wraps, "the type a value becomes"))
-        .or_else(|| first(facts.copies.iter().copied().collect(), "a `.copy()`"))
         .or_else(|| {
             let names = facts
                 .names
@@ -71,6 +70,15 @@ pub fn left_out(program: &Program, facts: &Facts) -> Option<Error> {
         .or_else(|| first(heads(program, facts), "a part of the head of a function"))
         .or_else(|| first(numbers(facts), "the type of a number"))
         .or_else(|| first(facts.drops.keys().copied().collect(), "a `drop()`"))
+        .or_else(|| {
+            let unmarked = facts
+                .lent
+                .iter()
+                .filter(|pos| !program.lent.contains(pos) && !heads_at(program, **pos))
+                .copied()
+                .collect();
+            first(unmarked, "the `&` of a value that is lent")
+        })
         .or_else(|| {
             first(
                 facts.temps.keys().copied().collect(),
@@ -104,6 +112,16 @@ fn numbers(facts: &Facts) -> Vec<Pos> {
 
 /// The places of the functions of the own code whose head leaves out what
 /// it gives, a `self`, a `mut` or the name of its parameter.
+/// A parameter of a head stands at `pos`.
+fn heads_at(program: &Program, pos: Pos) -> bool {
+    let has = |function: &Function| function.params.iter().any(|param| param.pos == pos);
+    program.functions.iter().any(has)
+        || program
+            .impls
+            .iter()
+            .any(|block| block.methods.iter().chain(&block.statics).any(has))
+}
+
 fn heads(program: &Program, facts: &Facts) -> Vec<Pos> {
     let mut places = Vec::new();
     let mut look = |function: &Function, method: bool| {
@@ -120,7 +138,9 @@ fn heads(program: &Program, facts: &Facts) -> Vec<Pos> {
         for param in &function.params {
             // A head with only a type gives its parameter no written name.
             let named = param.pos != param.ty.pos;
-            if !named || (!param.mutable && facts.changed.contains(&param.pos)) {
+            let unmarked = (!param.mutable && facts.changed.contains(&param.pos))
+                || (!param.lent && facts.lent.contains(&param.pos));
+            if !named || unmarked {
                 places.push(param.pos);
             }
         }

@@ -304,6 +304,7 @@ impl<'a> Scope<'a> {
             params: locals.len(),
             changed_params: Vec::new(),
             taking,
+            lent: Vec::new(),
             dropped: Vec::new(),
             locals,
             result: gives,
@@ -323,6 +324,7 @@ impl<'a> Scope<'a> {
             kind: ExprKind::Closure {
                 symbol,
                 captures: Vec::new(),
+                lent: Vec::new(),
             },
             ty,
         }))
@@ -429,7 +431,26 @@ impl<'a> Scope<'a> {
 
     /// The names a function made in place copies, `listed` in its `[ ]`,
     /// are the ones of the code around it that its body uses, `taken`.
-    fn copies_fit(&self, taken: &[usize], listed: &[Named], pos: Pos) -> Result<(), Error> {
+    fn copies_fit(&mut self, taken: &[usize], listed: &[Named], pos: Pos) -> Result<(), Error> {
+        for named in listed {
+            let Some(&local) = taken
+                .iter()
+                .find(|local| self.locals[**local].name == named.name)
+            else {
+                continue;
+            };
+            if self.reads_in_place(local) {
+                self.found.note_lent(named.pos);
+            } else if self.tables.written_lent.contains(&named.pos) {
+                return Err(Error::at(
+                    named.pos,
+                    format!(
+                        "the function keeps `{}`, so no `&` stands in front of it",
+                        named.name
+                    ),
+                ));
+            }
+        }
         let used: Vec<&str> = taken.iter().map(|local| self.locals[*local].name).collect();
         if let Some(extra) = listed
             .iter()
@@ -497,6 +518,11 @@ impl<'a> Scope<'a> {
         self.loops = loops;
         self.floor = around;
         self.visible = outer;
+        let lent: Vec<usize> = self
+            .lent_locals(floor..self.locals.len())
+            .into_iter()
+            .map(|local| 1 + local - floor)
+            .collect();
         let own: Vec<Type> = self.locals.drain(floor..).map(|local| local.ty).collect();
         let (inside, around): (Vec<usize>, Vec<usize>) = take(&mut self.changed_params)
             .into_iter()
@@ -534,13 +560,18 @@ impl<'a> Scope<'a> {
         locals.extend(taken.iter().map(|local| self.now(self.locals[*local].ty)));
         self.unweaken(&weakened);
         let mut captures = Vec::with_capacity(taken.len());
+        let mut in_place = Vec::with_capacity(taken.len());
         for local in &taken {
+            in_place.push(self.reads_in_place(*local));
             captures.push(self.captured(*local, pos)?);
         }
         if let Body::Value(_) = source {
             let copies = taken
                 .iter()
-                .map(|local| self.locals[*local].name.to_string())
+                .map(|local| {
+                    let lent = if self.reads_in_place(*local) { "&" } else { "" };
+                    format!("{lent}{}", self.locals[*local].name)
+                })
                 .collect();
             self.note_lambda(pos, takes.to_vec(), gives, copies);
         }
@@ -555,6 +586,8 @@ impl<'a> Scope<'a> {
             taking: (1..1 + takes.len())
                 .filter(|at| matches!(takes[at - 1], Type::Heap(_)))
                 .collect(),
+            // A call reads the copies in the block of the value.
+            lent: lent.into_iter().chain(first..first + taken.len()).collect(),
             dropped,
             result: gives,
             changing: false,
@@ -571,7 +604,11 @@ impl<'a> Scope<'a> {
         });
         Ok((
             Expr {
-                kind: ExprKind::Closure { symbol, captures },
+                kind: ExprKind::Closure {
+                    symbol,
+                    captures,
+                    lent: in_place,
+                },
                 ty,
             },
             taken,
@@ -640,7 +677,7 @@ impl<'a> Scope<'a> {
         }
         let mut values = Vec::with_capacity(args.len());
         for (arg, wanted) in args.iter().zip(takes) {
-            values.push(self.lent(arg, wanted)?);
+            values.push(self.lent(arg, wanted, false)?);
         }
         Ok(Expr {
             kind: ExprKind::CallValue {

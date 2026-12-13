@@ -6,7 +6,7 @@ main {
     print(primes.count)
     all = primes + [11 13]
     print(all)
-    copy = all
+    copy = all.clone()
     copy[0] = 100
     print(all[0])
     total = 0

@@ -30,9 +30,8 @@ use crate::{
 
 /// The functions of the C runtime for lists, by their symbols.
 pub(super) struct Heap {
-    pub(super) retain: FuncId,
+    pub(super) clone: FuncId,
     pub(super) release: FuncId,
-    pub(super) unique: FuncId,
     pub(super) count: FuncId,
     pub(super) array_new: FuncId,
     pub(super) at: FuncId,
@@ -92,9 +91,8 @@ impl Heap {
             import(module, named, symbol, params, results)
         };
         Ok(Self {
-            retain: add("math_rt_retain", &[A], &[])?,
+            clone: add("math_rt_list_clone", &[A, A], &[A])?,
             release: add("math_rt_release", &[A, A], &[])?,
-            unique: add("math_rt_unique", &[A, A], &[A])?,
             count: add("math_rt_count", &[A], &[W])?,
             array_new: add("math_rt_array_new", &[W, A], &[A])?,
             at: add("math_rt_at", &[A, W, A], &[A])?,
@@ -131,15 +129,15 @@ impl Helpers {
 }
 
 /// The bytes of the header of a list, in front of its elements.
-pub(super) const HEADER: i64 = 24;
+pub(super) const HEADER: i64 = 16;
 
 fn align_up(at: i64, align: i64) -> i64 {
     (at + align - 1) / align * align
 }
 
 impl Generator<'_> {
-    /// A value of the type holds a list, a text or a function somewhere,
-    /// which counts the values that use it.
+    /// A value of the type holds a list, a text, a function value or a heap
+    /// somewhere, which a copy and a drop of it reach.
     pub(super) fn counted(&self, ty: Type) -> bool {
         let program = self.program;
         match ty {
@@ -171,24 +169,15 @@ impl Generator<'_> {
         }
     }
 
-    /// Counts up the lists and texts of a value of the type: the value is
-    /// read from a place and kept in a second one.
-    pub(super) fn retain(&mut self, ty: Type, values: &[Value], frame: &mut Frame) {
-        if self.counted(ty) {
-            self.walk(ty, values, true, frame);
-        }
-    }
-
-    /// Counts down the lists and texts of a value of the type: the value
-    /// is dropped.
+    /// Drops the lists and texts of a value of the type.
     pub(super) fn release(&mut self, ty: Type, values: &[Value], frame: &mut Frame) {
         if self.counted(ty) {
-            self.walk(ty, values, false, frame);
+            self.walk(ty, values, frame);
         }
     }
 
-    /// The 2 helpers of an element type, None when an element holds no
-    /// list and no text.
+    /// The 2 helpers of an element type, which copy one where it stands
+    /// and drop one. None when an element holds no list and no text.
     pub(super) fn helper_ids(&mut self, ty: Type) -> Result<Option<(FuncId, FuncId)>, Error> {
         if !self.counted(ty) {
             return Ok(None);
@@ -200,7 +189,7 @@ impl Generator<'_> {
         let mut signature = self.module.make_signature();
         signature.params.push(AbiParam::new(types::I64));
         let mut made = Vec::new();
-        for word in ["retain", "release"] {
+        for word in ["clone", "release"] {
             let symbol = format!("math_list_{word}_{number}");
             let id = self
                 .module
@@ -240,8 +229,8 @@ impl Generator<'_> {
         // read, and it is read by its places.
         while done < self.helpers.order.len() {
             let ty = self.helpers.order[done];
-            let (retain, release) = self.helpers.by_type[&ty];
-            for (id, up) in [(retain, true), (release, false)] {
+            let (clone, release) = self.helpers.by_type[&ty];
+            for (id, up) in [(clone, true), (release, false)] {
                 let mut context = self.module.make_context();
                 context.func.signature = self.module.make_signature();
                 context
@@ -274,7 +263,12 @@ impl Generator<'_> {
         let address = builder.block_params(entry)[0];
         let mut frame = Frame::plain(builder);
         let values = self.load(ty, address, &mut frame);
-        self.walk(ty, &values, up, &mut frame);
+        if up {
+            let copy = self.cloned(ty, &values, &mut frame);
+            self.store(ty, address, &copy, &mut frame);
+        } else {
+            self.walk(ty, &values, &mut frame);
+        }
         frame.builder.ins().return_(&[]);
         frame.builder.finalize(self.module.target_config());
     }
@@ -482,8 +476,6 @@ impl Generator<'_> {
             list = self
                 .growing(self.heap.dict_put, list, &[place, held, table], frame)
                 .0;
-            // The dictionary keeps a copy of its own of a new key.
-            self.release(key, &key_values, frame);
         }
         Ok(vec![list])
     }
@@ -505,7 +497,7 @@ impl Generator<'_> {
         let found = self.in_list_at(base.ty, list[0], index, frame)?;
         frame.waiting.truncate(waiting);
         let values = self.load(ty, found, frame);
-        self.retain(ty, &values, frame);
+        let values = self.cloned(ty, &values, frame);
         self.done_with(base.ty, &list, owned, frame);
         Ok(values)
     }
@@ -527,10 +519,10 @@ impl Generator<'_> {
                 self.call(self.heap.at, &[list, index, table], frame)[0]
             }
             _ => {
-                let key = self.value(index, frame)?;
+                let (key, owned) = self.operand(index, frame)?;
                 let place = self.in_memory(index.ty, &key, frame);
                 let found = self.call(self.heap.dict_at, &[list, place, table], frame)[0];
-                self.release(index.ty, &key, frame);
+                self.done_with(index.ty, &key, owned, frame);
                 found
             }
         })
@@ -556,7 +548,7 @@ impl Generator<'_> {
             let spot = self.reach(place, false, frame)?;
             let old = self.read_spot(&spot, frame);
             let table = self.table(list_expr.ty, frame)?;
-            let mut list = self.call(self.heap.unique, &[old[0], table], frame)[0];
+            let mut list = old[0];
             if op == Builtin::Append {
                 let (moved, slot) = self.growing(self.heap.push, list, &[table], frame);
                 list = moved;
@@ -599,7 +591,7 @@ impl Generator<'_> {
                 let Some(key_expr) = rest.first() else {
                     return Err(refused());
                 };
-                let key = self.value(key_expr, frame)?;
+                let (key, key_owned) = self.operand(key_expr, frame)?;
                 let place = self.in_memory(key_expr.ty, &key, frame);
                 let table = self.table(list_expr.ty, frame)?;
                 let found = self.call(self.heap.dict_find, &[pointer, place, table], frame)[0];
@@ -613,7 +605,7 @@ impl Generator<'_> {
                     let value = self.program.dicts[at].1;
                     self.optional(found, missing, value, ty, true, frame)
                 };
-                self.release(key_expr.ty, &key, frame);
+                self.done_with(key_expr.ty, &key, key_owned, frame);
                 result
             }
             Builtin::Append
@@ -652,9 +644,9 @@ impl Generator<'_> {
         frame.builder.ins().brif(missing, none, &[], some, &[]);
         frame.builder.switch_to_block(some);
         frame.builder.seal_block(some);
-        let loaded = self.load(value, found, frame);
+        let mut loaded = self.load(value, found, frame);
         if copy {
-            self.retain(value, &loaded, frame);
+            loaded = self.cloned(value, &loaded, frame);
         }
         let row = self.variant(ty, 0, &loaded, frame);
         frame.write(&result, &row);

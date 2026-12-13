@@ -311,7 +311,7 @@ impl<'a> Scope<'a> {
             };
             let inner = reals.start + some.start..reals.start + some.end;
             // A value that holds a heap moves out of the builder.
-            let kind = if tables.owning(field) {
+            let kind = if tables.moves(field) {
                 ExprKind::Heap(HeapOp::Move {
                     local: held,
                     reals: inner,

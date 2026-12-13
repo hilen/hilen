@@ -9,7 +9,7 @@ mod copies;
 use std::ptr;
 
 use super::{
-    EPRINT, Operator, PRINT, REFUSE,
+    EPRINT, Operator, PRINT, RECEIVER, REFUSE,
     body::Scope,
     captures::names,
     expr::unknown,
@@ -230,7 +230,7 @@ impl<'a> Scope<'a> {
     ) -> Result<Expr, Error> {
         if args.is_empty()
             && types.is_empty()
-            && let Some(found) = self.copy_or_drop(base, name, pos)?
+            && let Some(found) = self.clone_or_drop(base, name, pos)?
         {
             return Ok(found);
         }
@@ -528,9 +528,11 @@ impl<'a> Scope<'a> {
         let mut values = Vec::with_capacity(args.len());
         let function = match callee {
             Callee::Function(function) => {
-                for (arg, wanted) in args.iter().zip(&tables.signatures[function].params) {
-                    values.push(self.lent(arg, *wanted)?);
+                let signature = &tables.signatures[function];
+                for (at, (arg, wanted)) in args.iter().zip(&signature.params).enumerate() {
+                    values.push(self.lent(arg, *wanted, signature.takes.contains(&at))?);
                 }
+                self.lent_args(function, args)?;
                 function
             }
             Callee::Template(template) => {
@@ -588,12 +590,39 @@ impl<'a> Scope<'a> {
                 values.extend(read.into_iter().flatten());
                 let places: Vec<Pos> = args.iter().map(|arg| arg.pos).collect();
                 match self.copy_of(template, receiver.as_ref(), &values, &places, wanted, pos)? {
-                    Some(function) => function,
+                    Some(function) => {
+                        self.lent_args(function, args)?;
+                        function
+                    }
                     None => return Ok(unknown()),
                 }
             }
         };
         self.invoke_values(function, receiver, values, pos)
+    }
+
+    /// Notes each value of a call of `function` that moves and is lent, so
+    /// explicit code writes `&` in front of it, and refuses a `&` in front
+    /// of a value the function takes.
+    fn lent_args(&mut self, function: usize, args: &[ast::Expr]) -> Result<(), Error> {
+        let signature = &self.tables.signatures[function];
+        for (at, (arg, ty)) in args.iter().zip(&signature.params).enumerate() {
+            let takes = signature.takes.contains(&at);
+            if takes && self.tables.written_lent.contains(&arg.pos) {
+                return Err(Error::at(
+                    arg.pos,
+                    format!(
+                        "`{}` takes this value, so no `&` stands in front of it",
+                        signature.name
+                    ),
+                ));
+            }
+            let ty = self.now(*ty);
+            if !takes && self.tables.moves(ty) && !matches!(ty, Type::Function(_)) && named(arg) {
+                self.found.note_lent(arg.pos);
+            }
+        }
+        Ok(())
     }
 
     /// A sign that a template gives its meaning to: a call of its copy for
@@ -670,6 +699,16 @@ impl<'a> Scope<'a> {
         } else {
             values
         };
+        // A parameter the function takes moves the value of the call.
+        let mut taken = Vec::with_capacity(values.len());
+        for (at, value) in values.into_iter().enumerate() {
+            taken.push(if signature.takes.contains(&at) {
+                self.taken(value, pos)?
+            } else {
+                value
+            });
+        }
+        let values = taken;
         let mut gives = signature.result;
         if gives == Type::Unknown {
             self.waits.push(function);
@@ -679,6 +718,13 @@ impl<'a> Scope<'a> {
         }
         let mut args = Vec::with_capacity(values.len() + 1);
         let mut changed = None;
+        // A method that takes its `self` moves the value it is called on.
+        let receiver = match receiver {
+            Some(receiver) if signature.takes.contains(&RECEIVER) => {
+                Some(self.taken(receiver, pos)?)
+            }
+            receiver => receiver,
+        };
         if let Some(receiver) = receiver {
             if let Some(change) = signature.changes {
                 // The method has no mark that says it changes its struct,
@@ -709,5 +755,15 @@ impl<'a> Scope<'a> {
             },
             ty: gives,
         })
+    }
+}
+
+/// The value is a name or a part of one, like `xs`, `p.name` or `xs[0]`,
+/// which stays after a call that is lent it.
+fn named(value: &ast::Expr) -> bool {
+    match &value.kind {
+        ast::ExprKind::Variable(_) | ast::ExprKind::SelfValue => true,
+        ast::ExprKind::Field { base, .. } | ast::ExprKind::Index { base, .. } => named(base),
+        _ => false,
     }
 }

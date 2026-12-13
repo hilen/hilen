@@ -198,7 +198,8 @@ impl<'a> Scope<'a> {
             if *out {
                 outs.push(self.out_place(arg, *wanted, name)?);
             } else {
-                values.push(self.typed(arg, *wanted)?);
+                // C reads a text it is given and keeps no part of it.
+                values.push(self.lent(arg, *wanted, false)?);
             }
         }
         Ok(Expr {

@@ -345,6 +345,9 @@ struct Exit {
     locals: Vec<Type>,
     /// Whether the function drops the local of each place when it leaves.
     owned: Vec<bool>,
+    /// Whether the local of each place reads a value where it stays, so
+    /// nothing drops what it holds.
+    lent: Vec<bool>,
     /// The method gives its changed struct back in front of its result.
     changing: bool,
     result: Type,
@@ -445,6 +448,12 @@ impl Generator<'_> {
     fn block(&mut self, block: &Block, frame: &mut Frame) -> Result<Vec<Value>, Error> {
         for statement in &block.steps {
             match statement {
+                // A local that reads a value where it stays gets it with
+                // no copy.
+                Statement::Set { place, value } if Self::lent_local(place, frame) => {
+                    let (values, _) = self.operand(value, frame)?;
+                    self.set(place, &values, frame)?;
+                }
                 Statement::Set { place, value } => {
                     let values = self.value(value, frame)?;
                     self.set(place, &values, frame)?;
@@ -527,12 +536,42 @@ impl Generator<'_> {
     fn value(&mut self, expr: &Expr, frame: &mut Frame) -> Result<Vec<Value>, Error> {
         Ok(match &expr.kind {
             ExprKind::Number(number) => self.real_value(*number, expr.ty, frame),
-            ExprKind::Closure { symbol, captures } => self.closure(symbol, captures, frame)?,
+            ExprKind::Closure {
+                symbol,
+                captures,
+                lent,
+            } => self.closure(symbol, captures, lent, frame)?,
             ExprKind::CallValue { function, args } => self.call_value(function, args, frame)?,
             ExprKind::Whole(bits) => Self::whole_value(*bits, expr.ty, frame),
             ExprKind::Convert(inner) => {
                 let values = self.value(inner, frame)?;
                 self.convert(inner.ty, expr.ty, &values, frame)?
+            }
+            ExprKind::Cloned(inner) => self.value(inner, frame)?,
+            ExprKind::MovedOut { local, part, place } => {
+                // The part leaves zeros where it stood, so the drop of the
+                // rest does not reach it.
+                let values = match place {
+                    Some(place) => {
+                        let spot = self.reach(place, false, frame)?;
+                        let values = self.read_spot(&spot, frame);
+                        let zeros = self.zeros(part.ty, frame);
+                        self.write_spot(&spot, &zeros, frame);
+                        values
+                    }
+                    None => self.value(part, frame)?,
+                };
+                let local_type = frame
+                    .exit
+                    .as_ref()
+                    .map(|exit| exit.locals[*local])
+                    .ok_or_else(refused)?;
+                let variables = frame.locals[*local].clone();
+                let held = frame.read(&variables);
+                self.release(local_type, &held, frame);
+                let zeros = self.zeros(local_type, frame);
+                frame.write(&variables, &zeros);
+                values
             }
             ExprKind::Bits { op, left, right } => {
                 let first = self.value(left, frame)?;
@@ -545,23 +584,21 @@ impl Generator<'_> {
             }
             ExprKind::Local(_) => {
                 let values = self.borrowed(expr, frame)?.ok_or_else(refused)?;
-                self.retain(expr.ty, &values, frame);
-                values
+                self.cloned(expr.ty, &values, frame)
             }
             ExprKind::Heap(op) => self.heap_op(op, expr, frame)?,
             ExprKind::Part { base, reals } => match self.borrowed(expr, frame)? {
-                Some(values) => {
-                    self.retain(expr.ty, &values, frame);
-                    values
-                }
+                Some(values) => self.cloned(expr.ty, &values, frame),
                 None => {
                     let whole = self.value(base, frame)?;
                     let part = whole[reals.clone()].to_vec();
                     if self.counted(base.ty) {
-                        self.retain(expr.ty, &part, frame);
+                        let part = self.cloned(expr.ty, &part, frame);
                         self.release(base.ty, &whole, frame);
+                        part
+                    } else {
+                        part
                     }
-                    part
                 }
             },
             ExprKind::Negate(inner) => {
@@ -764,9 +801,11 @@ impl Generator<'_> {
             };
             self.fail_with(reason, frame);
         } else {
-            // `Err` and `None` are the second case of their enums.
+            // `Err` and `None` are the second case of their enums. The
+            // reason moves out of the local, which holds zeros then.
             let data: Vec<Value> = reason.into_iter().collect();
-            self.retain(Type::Text, &data, frame);
+            let zeros = self.zeros(held_type, frame);
+            frame.write(&variables, &zeros);
             let values = self.variant(exit.result, 1, &data, frame);
             self.drop_locals(drops, frame);
             self.leave_function(values, frame)?;

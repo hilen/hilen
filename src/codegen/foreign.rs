@@ -227,8 +227,8 @@ impl Generator<'_> {
                 first
             }
             CKind::Text { optional } => {
-                // The bytes stand behind 3 counts of 8 bytes.
-                let bytes = frame.builder.ins().iadd_imm_s(first, 24);
+                // The bytes stand behind 2 counts of 8 bytes.
+                let bytes = frame.builder.ins().iadd_imm_s(first, 16);
                 if optional {
                     // `None` is the address 0, which C gets as NULL.
                     let null = frame.builder.ins().icmp_imm_s(IntCC::Equal, first, 0);

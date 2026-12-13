@@ -120,14 +120,13 @@ impl Generator<'_> {
                 };
                 let inner = self.program.heaps[at];
                 let values = self.weak_get(block, inner, expr.ty, frame)?;
-                self.retain(expr.ty, &values, frame);
+                let values = self.cloned(expr.ty, &values, frame);
                 self.done_with(base.ty, &held, owned, frame);
                 Ok(values)
             }
             HeapOp::Deref { base, weak } => {
                 if let Some(values) = self.borrowed(expr, frame)? {
-                    self.retain(expr.ty, &values, frame);
-                    return Ok(values);
+                    return Ok(self.cloned(expr.ty, &values, frame));
                 }
                 // The heap is made right here and dropped after the read.
                 let held = self.value(base, frame)?;
@@ -137,7 +136,7 @@ impl Generator<'_> {
                 let way = if *weak { Way::Weak } else { Way::Owner };
                 let address = self.block_value(block, way, false, expr.ty, frame)?;
                 let values = self.load(expr.ty, address, frame);
-                self.retain(expr.ty, &values, frame);
+                let values = self.cloned(expr.ty, &values, frame);
                 self.release(base.ty, &held, frame);
                 Ok(values)
             }

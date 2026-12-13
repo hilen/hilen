@@ -140,6 +140,7 @@ impl Parser<'_> {
                     pos: at,
                     ty,
                     mutable: false,
+                    lent: false,
                 });
                 outs.push(out);
                 if !self.eat(&TokenKind::Comma) {
@@ -154,6 +155,7 @@ impl Parser<'_> {
                 pos: ty.pos,
                 ty,
                 mutable: false,
+                lent: false,
             });
             outs.push(false);
         }

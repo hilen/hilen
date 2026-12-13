@@ -108,6 +108,27 @@ fn a_function_is_compiled_once_and_then_taken_from_its_kept_code() {
     assert_eq!(entries(), 9);
 }
 
+/// The texts of a function name its kept code, so a function that only
+/// prints another text is compiled again and never runs its old code.
+#[test]
+fn a_function_that_prints_another_text_is_compiled_again() {
+    let dir = tempdir().unwrap();
+    let kept = Kept {
+        folder: dir.path(),
+        stamp: "test",
+    };
+    let build = |source: &str| compile(&checked(source, None, true), false, Some(&kept)).unwrap();
+    let source = |word: &str| {
+        format!(
+            "Ticket {{\n    number: Z\n}}\n\nTicket {{\n    show {{\n        print(\"{word} {{number}}\")\n    }}\n}}\n\nmain {{\n    t = Ticket {{ number: 7 }}\n    t.show()\n}}\n"
+        )
+    };
+    let first = build(&source("one"));
+    let second = build(&source("two"));
+    assert!(second.stored);
+    assert_ne!(second.object, first.object);
+}
+
 fn calls(source: &str) -> HashMap<String, usize> {
     calls_of(source, None, false)
 }

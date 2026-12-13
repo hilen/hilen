@@ -87,6 +87,7 @@ impl<'a> Scope<'a> {
     /// The body of a loop. A loop gives no value, so its body gives none.
     pub(super) fn looped(&mut self, body: &'a Block) -> Result<typed::Block, Error> {
         let (outer, before) = (self.locals.len(), self.moved.clone());
+        let parted = self.parted.len();
         self.loops += 1;
         self.loop_blocks.push(self.blocks.len());
         let block = self.block(body, None);
@@ -94,6 +95,19 @@ impl<'a> Scope<'a> {
         let block = block?;
         self.loops -= 1;
         self.loop_moves(outer, before, body.leaves())?;
+        if let Some((local, _, pos)) = self.parted[parted.min(self.parted.len())..]
+            .iter()
+            .find(|(local, _, _)| *local < outer)
+            && !body.leaves()
+        {
+            return Err(Error::at(
+                *pos,
+                format!(
+                    "a part of `{}` moves in a loop, so the next round has no value for it",
+                    self.locals[*local].name
+                ),
+            ));
+        }
         if let Some(tail) = &body.tail
             && !matches!(block.ty(), Type::Unit | Type::Unknown)
         {

@@ -5,7 +5,7 @@ mod import;
 mod methods;
 mod types;
 
-use std::mem::replace;
+use std::{collections::HashSet, mem::replace};
 
 use crate::{
     ast::{
@@ -61,6 +61,7 @@ pub fn parse(text: &str, tokens: Vec<Token>, program: &mut Program) -> Result<No
         lines: true,
         spaced: false,
         notes: Notes::default(),
+        lent: HashSet::new(),
     };
     loop {
         // A name with a capital first letter is a struct, any other name is
@@ -124,6 +125,7 @@ pub fn parse(text: &str, tokens: Vec<Token>, program: &mut Program) -> Result<No
             _ => program.functions.push(parser.function(ITEM, false)?),
         }
     }
+    program.lent.extend(parser.lent);
     Ok(parser.notes)
 }
 
@@ -145,6 +147,8 @@ struct Parser<'a> {
     /// front of it and none behind it starts the next value.
     spaced: bool,
     notes: Notes,
+    /// The places of the values written with `&` in front.
+    lent: HashSet<Pos>,
 }
 
 impl Parser<'_> {
@@ -230,12 +234,14 @@ impl Parser<'_> {
             let mutable = owner.is_none() && self.eat(&TokenKind::Mut);
             let (name, pos) = self.name(wanted)?;
             self.expect(&TokenKind::Colon, "`:`")?;
+            let lent = owner.is_none() && self.eat(&TokenKind::Ampersand);
             let ty = self.type_name("a type")?;
             bindings.push(Binding {
                 name,
                 pos,
                 ty,
                 mutable,
+                lent,
             });
             if owner.is_some() {
                 self.no_comma("the fields of a struct have no `,` between them")?;
@@ -491,6 +497,7 @@ impl Parser<'_> {
                 pos: ty.pos,
                 ty,
                 mutable: false,
+                lent: false,
             }]
         } else {
             Vec::new()

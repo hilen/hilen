@@ -317,7 +317,7 @@ impl<'a> Scope<'a> {
             }
             Type::Dict(at) => {
                 let (key_type, value_type) = tables.entry(at);
-                let key = self.typed(index, key_type)?;
+                let key = self.lent(index, key_type, false)?;
                 let kind = ExprKind::Value {
                     base: Box::new(base),
                     key: Box::new(key),
@@ -442,7 +442,12 @@ impl<'a> Scope<'a> {
         let [arg] = args else {
             return Err(wrong_count(name, 1, args.len(), pos));
         };
-        let value = self.typed(arg, needed)?;
+        // `append` keeps its value, the others only read it.
+        let value = if op == Builtin::Append {
+            self.typed(arg, needed)?
+        } else {
+            self.lent(arg, needed, false)?
+        };
         let ty = match (op, base.ty) {
             (Builtin::Contains, _) => Type::Bool,
             (Builtin::Get, Type::Dict(at)) => match self.option_of(tables.entry(at).1, pos)? {

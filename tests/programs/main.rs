@@ -17,6 +17,7 @@ mod language;
 mod leave;
 mod library;
 mod lists;
+mod moves;
 mod names;
 mod numbers;
 mod options;

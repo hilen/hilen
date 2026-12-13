@@ -112,14 +112,12 @@ impl<'a> Scope<'a> {
             return None;
         }
         if let Some((_, name)) = self.walked.iter().find(|(walked, _)| meet(walked, place)) {
-            return Some(format!(
-                "`{name}` is an array of heaps that a `for` loop walks"
-            ));
+            return Some(format!("`{name}` is an array that a `for` loop walks"));
         }
         let local = &self.locals[place.local];
         if self.floor.is_some_and(|floor| place.local < floor) {
             return Some(format!(
-                "`{}` is a copy of a name of the code around this function",
+                "`{}` is a name of the code around this function",
                 local.name
             ));
         }
@@ -134,20 +132,38 @@ impl<'a> Scope<'a> {
             // A parameter written as a heap is the own value of the
             // function. Any other value that holds a heap is lent and is
             // never copied.
-            Kind::Taken => None,
-            Kind::Parameter if self.tables.owning(self.now(local.ty)) => Some(format!(
+            Kind::Taken if self.tables.holds_heap(self.now(local.ty)) => None,
+            Kind::Parameter if self.tables.holds_heap(self.now(local.ty)) => Some(format!(
                 "`{}` is lent to this function and holds a heap",
                 local.name
             )),
-            Kind::Parameter => {
+            // A function value reads its values where they are.
+            Kind::Parameter
+                if self.floor.is_some_and(|floor| place.local >= floor)
+                    && self.tables.moves(self.now(local.ty)) =>
+            {
+                Some(format!("`{}` is lent to this function value", local.name))
+            }
+            Kind::Taken | Kind::Parameter => {
                 if !self.changed_params.contains(&place.local) {
                     self.changed_params.push(place.local);
+                }
+                // The function takes a value that moves to change it.
+                if matches!(local.kind, Kind::Parameter)
+                    && self.floor.is_none()
+                    && self.tables.moves(self.now(local.ty))
+                {
+                    self.took_param(place.local);
                 }
                 None
             }
             Kind::NumberSelf => Some("`self` is the number of its method".to_string()),
             Kind::Counter => Some(format!("`{}` is the counter of its loop", local.name)),
             Kind::Element => Some(format!("`{}` is the element of its loop", local.name)),
+            Kind::Lent(_) => Some(format!(
+                "`{}` is a part of a value that is lent to this code",
+                local.name
+            )),
             Kind::Known => Some(format!(
                 "`{}` holds a value known while the program is built",
                 local.name
@@ -173,6 +189,25 @@ impl<'a> Scope<'a> {
             return Err(Error::at(target.pos, format!("{what} and cannot change")));
         }
         Ok((place, old.ty))
+    }
+
+    /// The place a `=` gives a new value. A key of a dictionary that the
+    /// `=` can add moves into the dictionary.
+    pub(super) fn assigned(&mut self, mut place: Place, pos: Pos) -> Result<Place, Error> {
+        if let Some(hop) = place.hops.last_mut()
+            && hop.whole
+            && let Inside::Value(key) = &mut hop.into
+        {
+            let read = std::mem::replace(
+                key,
+                Expr {
+                    kind: ExprKind::Number(0.0),
+                    ty: Type::Unit,
+                },
+            );
+            *key = self.taken(read, pos)?;
+        }
+        Ok(place)
     }
 
     /// A bare name in front of a `=` is new by it: no local has the name,

@@ -11,6 +11,7 @@ use super::{
     body::{Kind, Local, Scope},
     cases::{case_of, number},
     expr::unknown,
+    heap::is_place,
 };
 use crate::{
     ast::{self, Block, Comparison, ExprKind as Source, TypeName},
@@ -112,11 +113,13 @@ impl<'a> Scope<'a> {
                 "a bare `Result` holds no value, so an `else` behind it has nothing to give",
             ));
         };
-        // A heap read where it is gives a `Weak` to it.
-        let owning = self.tables.owning(value.ty);
+        // A value that moves and stands in a place other than a local is
+        // read where it is, and a heap there gives a `Weak` to it.
+        let moving = self.tables.moves(value.ty);
         let local = matches!(value.kind, ExprKind::Local(_));
+        let in_place = moving && !local && is_place(&value);
         let held_type = match payload {
-            Type::Heap(at) if owning && !local => Type::Weak(at),
+            Type::Heap(at) if in_place => Type::Weak(at),
             other => other,
         };
         let held = self.locals.len();
@@ -164,12 +167,12 @@ impl<'a> Scope<'a> {
         let reals = case_parts(&self.tables.structs, owner, 0);
         // A value that holds a heap is never copied: a local moves into
         // the guard, and any other value is read where it is.
-        let value = if owning && local {
+        let value = if moving && local {
             self.taken(value, source.pos)?
         } else {
             value
         };
-        let base = if owning && !local {
+        let base = if in_place {
             value.clone()
         } else {
             self.local(held)
@@ -188,22 +191,22 @@ impl<'a> Scope<'a> {
             },
             ty: Type::Bool,
         };
-        let given = match (owning, local) {
-            (true, true) => Expr {
+        let given = if in_place {
+            let read = Expr {
+                ty: payload,
+                ..part(reals)
+            };
+            self.taken(read, source.pos)?
+        } else if moving {
+            Expr {
                 kind: ExprKind::Heap(HeapOp::Move { local: held, reals }),
                 ty: held_type,
-            },
-            (true, false) => {
-                let read = Expr {
-                    ty: payload,
-                    ..part(reals)
-                };
-                self.taken(read, source.pos)?
             }
-            _ => Expr {
+        } else {
+            Expr {
                 ty: held_type,
                 ..part(reals)
-            },
+            }
         };
         let chosen = Expr {
             kind: ExprKind::If {
@@ -217,7 +220,7 @@ impl<'a> Scope<'a> {
             },
             ty: held_type,
         };
-        if owning && !local {
+        if in_place {
             return Ok(chosen);
         }
         let place = Place {

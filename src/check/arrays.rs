@@ -132,7 +132,7 @@ impl<'a> Scope<'a> {
                         ),
                     ));
                 }
-                let value = self.typed(value, element)?;
+                let value = self.lent(value, element, false)?;
                 let ty = if op == ArrayOp::Contains {
                     Type::Bool
                 } else {
@@ -150,7 +150,8 @@ impl<'a> Scope<'a> {
                 Ok(built(op, vec![base, from, to], None, ty))
             }
             (ArrayOp::Map, [function]) => {
-                let function = self.function_arg(function, &[element], None)?;
+                let function =
+                    self.reading(|scope| scope.function_arg(function, &[element], None))?;
                 let Type::Function(made) = function.ty else {
                     return Ok(unknown());
                 };
@@ -159,7 +160,7 @@ impl<'a> Scope<'a> {
             }
             (ArrayOp::Filter | ArrayOp::Find | ArrayOp::Any | ArrayOp::All, [function]) => {
                 let wanted = tables.function_of(vec![element], Type::Bool);
-                let function = self.typed(function, wanted)?;
+                let function = self.lent(function, wanted, false)?;
                 let ty = match op {
                     ArrayOp::Filter => base.ty,
                     ArrayOp::Find => match self.std_copy(OPTION, element, pos)? {
@@ -172,7 +173,7 @@ impl<'a> Scope<'a> {
             }
             (ArrayOp::SortedBy, [function]) => {
                 let wanted = tables.function_of(vec![element, element], Type::Bool);
-                let function = self.typed(function, wanted)?;
+                let function = self.lent(function, wanted, false)?;
                 let ty = base.ty;
                 Ok(built(op, vec![base, function], None, ty))
             }
@@ -180,7 +181,9 @@ impl<'a> Scope<'a> {
                 // The function takes the value so far as its `a`, so that
                 // value and what the function gives are of 1 type.
                 let start = self.value(start)?;
-                let function = self.function_arg(function, &[start.ty, element], Some(start.ty))?;
+                let function = self.reading(|scope| {
+                    scope.function_arg(function, &[start.ty, element], Some(start.ty))
+                })?;
                 let ty = self.pin(start.ty);
                 Ok(built(op, vec![base, start, function], None, ty))
             }
@@ -194,7 +197,7 @@ impl<'a> Scope<'a> {
                         ),
                     ));
                 }
-                let separator = self.typed(separator, Type::Text)?;
+                let separator = self.lent(separator, Type::Text, false)?;
                 Ok(built(op, vec![base, separator], None, Type::Text))
             }
             _ => Err(wrong_count(name, takes(op), args.len(), pos)),

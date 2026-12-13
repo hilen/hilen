@@ -180,7 +180,7 @@ impl<'a> Scope<'a> {
         let [arg] = args else {
             return Err(wrong_count(name, 1, args.len(), pos));
         };
-        let value = self.typed(arg, Type::Text)?;
+        let value = self.lent(arg, Type::Text, false)?;
         let ty = match op {
             TextOp::Split => self.tables.array_of(Type::Text),
             _ => Type::Bool,
@@ -202,7 +202,7 @@ impl<'a> Scope<'a> {
         }
         let mut values = Vec::with_capacity(args.len());
         for arg in args {
-            values.push(self.typed(arg, Type::Text)?);
+            values.push(self.lent(arg, Type::Text, false)?);
         }
         let given = match op.gives() {
             Gives::Bool => return Ok(built_in(Builtin::File(op), values, Type::Bool)),

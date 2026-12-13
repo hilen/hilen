@@ -28,6 +28,11 @@ impl<'a> Scope<'a> {
             if let Some(moved) = self.moved_away(index, pos) {
                 return Err(moved);
             }
+            if !self.part_read
+                && let Some(moved) = self.part_moved(index, None, pos)
+            {
+                return Err(moved);
+            }
             return Ok(self.local(index));
         }
         let tables = self.tables;

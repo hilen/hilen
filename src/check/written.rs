@@ -8,7 +8,7 @@ use super::{
     template::{Callee, Owner, Want},
 };
 use crate::{
-    ast::{COPY, DROP, TEXT_METHOD},
+    ast::{CLONE, DROP, TEXT_METHOD},
     error::Error,
     typed::Type,
 };
@@ -26,7 +26,7 @@ impl Tables<'_> {
             if !self.settled(of) {
                 continue;
             }
-            for name in [TEXT_METHOD, DROP, COPY] {
+            for name in [TEXT_METHOD, DROP, CLONE] {
                 let key = (Owner::Template(template), name);
                 let Some(&method) = self.method_templates.get(&key) else {
                     continue;
@@ -73,7 +73,7 @@ impl Tables<'_> {
     /// takes no value and gives none.
     pub(super) fn note_drops(&mut self) -> Result<(), Error> {
         for index in 0..self.structs.len() {
-            for name in [DROP, COPY] {
+            for name in [DROP, CLONE] {
                 let function = match self.method(index, name) {
                     Some(Callee::Function(function)) => function,
                     Some(Callee::Template(template)) => {

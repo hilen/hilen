@@ -49,6 +49,9 @@ impl Generator<'_> {
                 owned: (0..function.locals.len())
                     .map(|at| function.drops_last(at))
                     .collect(),
+                lent: (0..function.locals.len())
+                    .map(|at| function.lent.contains(&at))
+                    .collect(),
                 changing: function.changing,
                 result: function.result,
             }),
@@ -58,9 +61,14 @@ impl Generator<'_> {
             // A name of the body gets its value when the body reaches it.
             if at < function.params {
                 let values: Vec<Value> = given.by_ref().take(variables.len()).collect();
-                if function.changed_params.contains(&at) {
-                    self.retain(*ty, &values, &mut frame);
-                }
+                // A changed parameter the function does not take is a copy
+                // of its own.
+                let values =
+                    if function.changed_params.contains(&at) && !function.taking.contains(&at) {
+                        self.cloned(*ty, &values, &mut frame)
+                    } else {
+                        values
+                    };
                 frame.write(&variables, &values);
             } else if self.counted(*ty) {
                 // A local that holds a list is dropped at the end, also on

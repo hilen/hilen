@@ -294,7 +294,7 @@ impl Generator<'_> {
         };
         let element_type = self.program.arrays[at];
         let width = self.bytes(element_type);
-        let values = self.value(list, frame)?;
+        let (values, owned) = self.operand(list, frame)?;
         let Some(&pointer) = values.first() else {
             return Err(refused());
         };
@@ -333,7 +333,6 @@ impl Generator<'_> {
             Type::Heap(at) => Type::Weak(at),
             other => other,
         };
-        self.retain(held, &item, frame);
         let place = Place {
             local: element,
             reals: 0..item.len(),
@@ -341,10 +340,12 @@ impl Generator<'_> {
             ty: held,
         };
         self.set(&place, &item, frame)?;
-        // The array waits while the body runs, which can leave the
-        // function.
+        // An array of its own waits while the body runs, which can leave
+        // the function.
         let waiting = frame.waiting.len();
-        self.wait(list.ty, &values, frame);
+        if owned {
+            self.wait(list.ty, &values, frame);
+        }
         self.looped(body, Loop { next: step, exit }, frame)?;
         frame.waiting.truncate(waiting);
         frame.builder.ins().jump(step, &[]);
@@ -361,7 +362,7 @@ impl Generator<'_> {
             frame.holds.pop();
             self.busy(block, -1, frame);
         }
-        self.release(list.ty, &values, frame);
+        self.done_with(list.ty, &values, owned, frame);
         Ok(())
     }
 

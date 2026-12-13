@@ -208,8 +208,7 @@ impl Generator<'_> {
         // its part, so the part takes over what the whole holds.
         if let Some(whole) = self.borrowed(value, frame)? {
             let part = self.unwrapped_part(value, &whole, option, message, ty, frame)?;
-            self.retain(ty, &part, frame);
-            return Ok(part);
+            return Ok(self.cloned(ty, &part, frame));
         }
         let whole = self.value(value, frame)?;
         self.unwrapped_part(value, &whole, option, message, ty, frame)
