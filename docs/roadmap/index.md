@@ -52,6 +52,17 @@ An entry needs only the entries above it.
   CPUs of these systems.
 - Blocks: the GPU library on phones and on Windows.
 
+## Portable library files
+
+- Now: a library file holds machine code for the machine that built it, in
+  the object format of its system, and names no target. A file from another
+  system fails only in the link.
+- Needed: code with no target in the file, which the compiler of a program
+  turns into machine code on its own machine and keeps.
+  [portable-libraries.md](portable-libraries.md) holds the research and the
+  forms that code can take.
+- Blocks: 1 library file for programs on every system.
+
 ## C structs, callbacks and pointers in `import C`
 
 - Now: a function of an `import C` block takes and gives only numbers, `Bool`,
