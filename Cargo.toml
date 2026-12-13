@@ -3,10 +3,6 @@ members = ["."]
 resolver = "3"
 
 [workspace.dependencies]
-cranelift = "0.138"
-cranelift-module = "0.138"
-cranelift-native = "0.138"
-cranelift-object = "0.138"
 lsp-server = "0.10"
 lsp-types = "0.97"
 object = { version = "0.40", default-features = false, features = ["macho", "read_core", "std"] }
@@ -26,10 +22,6 @@ name = "math"
 version = "0.1.0"
 
 [dependencies]
-cranelift = { workspace = true }
-cranelift-module = { workspace = true }
-cranelift-native = { workspace = true }
-cranelift-object = { workspace = true }
 lsp-server = { workspace = true }
 lsp-types = { workspace = true }
 object = { workspace = true }

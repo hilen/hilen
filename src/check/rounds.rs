@@ -128,6 +128,11 @@ pub(super) fn read<'a>(
                 None => local.ty,
             })
             .collect(),
+        names: scope
+            .locals
+            .iter()
+            .map(|local| local.name.to_string())
+            .collect(),
         changed_params: scope
             .changed_params
             .iter()

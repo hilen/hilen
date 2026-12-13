@@ -73,6 +73,7 @@ impl Scope<'_> {
                 steps: vec![Step::Set { place, value }],
                 tail: Some(Box::new(self.local(local))),
                 drops: Vec::new(),
+                lines: None,
             }),
             ty,
         }

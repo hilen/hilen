@@ -184,8 +184,6 @@ later, like the FXC error X3511 "unable to unroll loop" that bgfx met in Dawn.
 - Bug counts and crash rates of Dawn and wgpu.
 - The speed cost of the flat wrapper per draw.
 - Whether the bytes of a `[U8]` can cross into C.
-- How far Cranelift follows the C rules of each platform for structs passed by
-  value. It has a `StructArgument` marker for them.
 
 ## Sources
 

@@ -1,9 +1,9 @@
 mod ast;
 mod build;
 mod builtins;
+mod c_mode;
 mod cache;
 mod check;
-mod codegen;
 mod error;
 mod explicit;
 mod format;
@@ -17,6 +17,7 @@ mod lsp;
 mod meta;
 mod names;
 mod number;
+mod options;
 mod parser;
 mod project;
 #[cfg(unix)]
@@ -34,10 +35,11 @@ use std::{
 };
 
 use crate::{
-    build::{Failed, Made, Place, Start, build, explicit_of, header_of},
+    build::{Failed, Made, Place, Start, build, c_of, explicit_of, header_of},
     error::Error,
     format::{Refused, format},
     lsp::serve,
+    options::Wanted,
     testing::test,
 };
 #[cfg(unix)]
@@ -61,6 +63,8 @@ const FORMAT: &str = "fmt";
 const HEADER: &str = "header";
 /// The word after `math` that prints the explicit code of a file.
 const EXPLICIT: &str = "explicit";
+/// The word after `math` that prints the C of a file, see `c_mode`.
+const C: &str = "c";
 /// The name of the text on stdin in the place of a mistake, like
 /// `<stdin>:2:5`. An editor knows by it that the code only does not parse
 /// yet.
@@ -73,21 +77,37 @@ fn main() -> ExitCode {
             .map(|()| ExitCode::SUCCESS)
             .map_err(|error| error.describe("math lsp")),
         [word] if word == FORMAT => fmt(),
-        [word, file, rest @ ..] if word == RUN => match run_words(rest) {
-            Some((start, passed)) => run(Path::new(file), start, passed).map_err(told(file)),
-            None => return usage(),
+        [word, rest @ ..] if word == RUN => {
+            let (wanted, rest) = build_flags(rest);
+            let Some((file, rest)) = rest.split_first() else {
+                return usage();
+            };
+            match run_words(rest) {
+                Some((start, passed)) => {
+                    run(Path::new(file), start, passed, &wanted).map_err(told(file))
+                }
+                None => return usage(),
+            }
+        }
+        [word, rest @ ..] if word == TEST => match build_flags(rest) {
+            (wanted, [file]) => test(Path::new(file), &wanted).map_err(told(file)),
+            _ => return usage(),
         },
-        [word, file] if word == TEST => test(Path::new(file)).map_err(told(file)),
         [word, file] if word == HEADER => header_of(Path::new(file))
             .map_err(told(file))
             .and_then(|text| print(&text, "math header")),
         [word, file] if word == EXPLICIT => explicit_of(Path::new(file))
             .map_err(told(file))
             .and_then(|text| print(&text, "math explicit")),
-        [file] => build(Path::new(file), Start::Main)
-            .map(|_| ExitCode::SUCCESS)
-            .map_err(told(file)),
-        _ => return usage(),
+        [word, file] if word == C => c_of(Path::new(file))
+            .map_err(told(file))
+            .and_then(|code| print(&code.text, "math c")),
+        words => match build_flags(words) {
+            (wanted, [file]) => build(Path::new(file), Start::Main, &wanted)
+                .map(|_| ExitCode::SUCCESS)
+                .map_err(told(file)),
+            _ => return usage(),
+        },
     };
     outcome.unwrap_or_else(|message| {
         eprintln!("{message}");
@@ -95,10 +115,20 @@ fn main() -> ExitCode {
     })
 }
 
+/// The flags of a build in front of the file, and the words behind them.
+fn build_flags(words: &[String]) -> (Wanted, &[String]) {
+    let mut wanted = Wanted::default();
+    let taken = words
+        .iter()
+        .take_while(|word| *word != ARGUMENTS && wanted.take(word))
+        .count();
+    (wanted, &words[taken..])
+}
+
 /// Tells how to call `math`.
 fn usage() -> ExitCode {
     eprintln!(
-        "usage: math <file.math or project folder>\n       math run <file.math or project folder> [function that takes no value] [-- arguments]\n       math test <file.math or project folder>\n       math header <library file or project folder>\n       math explicit <file.math>\n       math fmt < file.math\n       math lsp"
+        "usage: math [build flags] <file.math or project folder>\n       math run [build flags] <file.math or project folder> [function that takes no value] [-- arguments]\n       math test [build flags] <file.math or project folder>\n       math header <library file or project folder>\n       math explicit <file.math>\n       math c <file.math or library folder>\n       math fmt < file.math\n       math lsp\nbuild flags: --release for the profile `release`, -O0 to -O3, -Os, -g, -g0, -flto, -fno-lto, and any other flag of cc"
     );
     ExitCode::from(2)
 }
@@ -190,9 +220,14 @@ fn fmt() -> Result<ExitCode, String> {
 /// When the program has ended, 1 line says how long the build took and how
 /// long the program ran. It goes to stderr, so what the program printed
 /// stays as it is.
-fn run(source: &Path, start: Start, passed: &[String]) -> Result<ExitCode, Failed> {
+fn run(
+    source: &Path,
+    start: Start,
+    passed: &[String],
+    wanted: &Wanted,
+) -> Result<ExitCode, Failed> {
     let started = Instant::now();
-    let (place, fresh) = match build(source, start)? {
+    let (place, fresh) = match build(source, start, wanted)? {
         Made::Program { place, fresh } => (place, fresh),
         Made::Library => {
             let problem = "this project has no `main`, so it is a library and cannot run";

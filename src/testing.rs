@@ -12,6 +12,7 @@ use std::{
 use crate::{
     build::{Failed, Made, Start, build},
     error::Error,
+    options::Wanted,
     tell_times, with_program,
 };
 
@@ -24,10 +25,11 @@ struct Ran {
 /// Builds the tests of the program or the project at `source` and runs
 /// each. A passed test is 1 line, `ok` and its name. A failed one is
 /// `failed` and its name, then what it printed, with an indent. The last
-/// line counts both. The exit code is 1 when a test failed.
-pub fn test(source: &Path) -> Result<ExitCode, Failed> {
+/// line counts both. The exit code is 1 when a test failed. `wanted` are
+/// the flags of the build.
+pub fn test(source: &Path, wanted: &Wanted) -> Result<ExitCode, Failed> {
     let started = Instant::now();
-    let Made::Program { place, fresh } = build(source, Start::Tests)? else {
+    let Made::Program { place, fresh } = build(source, Start::Tests, wanted)? else {
         return Err(Error::new("a build of the tests made no program").into());
     };
     let built = started.elapsed();

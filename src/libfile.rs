@@ -1,7 +1,8 @@
 //! A library file: the header of a library and its machine code in 1 file,
-//! so a program uses the library with no source of it. The header comes
-//! first in the file, a build that only needs to know what the library
-//! holds reads no machine code.
+//! so a program uses the library with no source of it. The machine code is
+//! 1 object file for each Math file of the library. The header comes first
+//! in the file, a build that only needs to know what the library holds
+//! reads no machine code.
 
 use std::{
     fs::{read, write},
@@ -10,13 +11,13 @@ use std::{
 
 use serde::{Deserialize, Serialize};
 
-use crate::{codegen::CLinks, error::Error};
+use crate::{error::Error, link::CLinks};
 
 /// The ending of a library file.
 pub const ENDING: &str = "mathlib";
 /// The first bytes of every library file. The digit is the form of the
 /// file, a compiler reads only the form it writes.
-const MAGIC: &[u8; 8] = b"MATHLIB1";
+const MAGIC: &[u8; 8] = b"MATHLIB2";
 /// Each part of the file has its length in front of it, in this many bytes.
 const LENGTH: usize = 8;
 
@@ -51,14 +52,17 @@ pub struct Library {
     pub about: About,
     /// The header, as Math code.
     pub header: String,
-    /// The machine code, an object file.
-    pub object: Vec<u8>,
+    /// The machine code, the object file of each Math file.
+    pub objects: Vec<Vec<u8>>,
 }
 
 impl Library {
     pub fn to_bytes(&self) -> Result<Vec<u8>, Error> {
         let about = serde_json::to_vec(&self.about).map_err(Error::backend)?;
-        let parts = [about.as_slice(), self.header.as_bytes(), &self.object];
+        let count = u64::try_from(self.objects.len()).map_err(Error::backend)?;
+        let count = count.to_le_bytes();
+        let mut parts = vec![about.as_slice(), self.header.as_bytes(), &count];
+        parts.extend(self.objects.iter().map(Vec::as_slice));
         let mut bytes = MAGIC.to_vec();
         for part in parts {
             let length = u64::try_from(part.len()).map_err(Error::backend)?;
@@ -83,11 +87,18 @@ impl Library {
         let cut = || told("the library file is cut off");
         let about = part().ok_or_else(cut)?;
         let header = part().ok_or_else(cut)?;
-        let object = part().ok_or_else(cut)?;
+        let count = part()
+            .and_then(|count| count.try_into().ok())
+            .map(u64::from_le_bytes)
+            .ok_or_else(cut)?;
+        let mut objects = Vec::new();
+        for _ in 0..count {
+            objects.push(part().ok_or_else(cut)?.to_vec());
+        }
         Ok(Self {
             about: serde_json::from_slice(about).map_err(|_| other())?,
             header: String::from_utf8(header.to_vec()).map_err(|_| other())?,
-            object: object.to_vec(),
+            objects,
         })
     }
 
@@ -124,7 +135,7 @@ mod tests {
                 },
             },
             header: "area(width: R, height: R) -> R { .. }\n".to_string(),
-            object: vec![0, 1, 2, 255],
+            objects: vec![vec![0, 1, 2, 255], vec![7]],
         }
     }
 
@@ -135,7 +146,7 @@ mod tests {
         let read = Library::from_bytes(&bytes, Path::new("geo.mathlib")).unwrap();
         assert_eq!(read.about, made.about);
         assert_eq!(read.header, made.header);
-        assert_eq!(read.object, made.object);
+        assert_eq!(read.objects, made.objects);
     }
 
     #[test]

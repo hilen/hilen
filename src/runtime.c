@@ -14,6 +14,8 @@
 #include <time.h>
 #include <unistd.h>
 
+#include "runtime.h"
+
 /* How many lists and texts are not freed yet. With the variable MATH_LISTS
    set, a program tells it when it ends, so a test can see that every one
    was freed. */
@@ -455,13 +457,6 @@ void math_rt_real_to_wide(double value, int64_t is_signed, uint64_t *out, const 
    value owns and frees. The bytes are UTF-8 with a 0 byte behind them, so a
    C call can take them as a path. */
 
-typedef struct {
-    int64_t length;
-    /* How many bytes fit in front of the 0 byte, which `+=` fills. */
-    int64_t room;
-    char bytes[];
-} math_rt_text;
-
 static size_t math_rt_text_bytes(int64_t room) {
     return sizeof(math_rt_text) + (size_t)room + 1;
 }
@@ -652,41 +647,6 @@ void math_rt_fail_text(const math_rt_text *text) {
    The code of Math gives each call the table of the type of the List,
    which says the bytes of an element, how to copy one where it stands and
    how to drop one. */
-
-typedef void (*math_rt_each)(void *);
-typedef uint64_t (*math_rt_key_hash)(const void *);
-typedef int64_t (*math_rt_key_same)(const void *, const void *);
-
-typedef struct {
-    /* The bytes of an element, or of a value of a dictionary. */
-    int64_t size;
-    /* The bytes of a key. 0 for an array. */
-    int64_t key_size;
-    /* Where the value stands in the slot of its key, and the bytes of a
-       slot. The bytes of an element for an array. */
-    int64_t value_at;
-    int64_t slot;
-    /* Copy the lists and texts inside 1 element or value where it stands,
-       and drop them. NULL when an element holds none. */
-    math_rt_each clone;
-    math_rt_each release;
-    /* The same for a key, then the hash of a key and the compare of 2. */
-    math_rt_each key_clone;
-    math_rt_each key_release;
-    math_rt_key_hash key_hash;
-    math_rt_key_same key_same;
-} math_rt_type;
-
-typedef struct {
-    /* The elements, or the keys of a dictionary. */
-    int64_t count;
-    /* The elements there is room for, or the slots of a dictionary. */
-    int64_t room;
-    /* An array: room elements. A dictionary: a byte of state for each
-       slot, as many bytes more as fill 8, then the slots, each a key and
-       its value. */
-    unsigned char data[];
-} math_rt_list;
 
 enum { SLOT_EMPTY = 0, SLOT_FULL = 1, SLOT_GONE = 2 };
 
@@ -1098,24 +1058,6 @@ math_rt_list *math_rt_dict_keys(const math_rt_list *list, const math_rt_type *ty
    table, and a copy of each name of the code around the function that the
    function uses. Only that value owns it and frees it. */
 
-typedef struct {
-    /* The code, which takes the value itself first. */
-    void *code;
-    /* Drops the copies. NULL when none of them holds a list, a text or a
-       function. */
-    math_rt_each drop;
-    /* The bytes of the copies. */
-    int64_t size;
-    /* Copies the copies where they stand. NULL when none of them holds a
-       list, a text or a function. */
-    math_rt_each clone;
-} math_rt_closure_type;
-
-typedef struct {
-    const math_rt_closure_type *type;
-    unsigned char copies[];
-} math_rt_closure;
-
 /* A new function value with room for the copies its table says, which the
    caller fills. */
 math_rt_closure *math_rt_closure_new(const math_rt_closure_type *type) {
@@ -1149,24 +1091,6 @@ void math_rt_closure_release(math_rt_closure *closure) {
     math_rt_give(closure, sizeof(math_rt_closure) + (size_t)closure->type->size);
     math_rt_live--;
 }
-
-/* A heap: the value of 1 owner in a block of its own. When the owner
-   drops it, the lists inside the value are dropped and `live` becomes 0.
-   The block stays until the last `Weak` that points to it goes, so a
-   `Weak` always reads a block, which tells whether its value is there.
-   `busy` counts the code that works inside the value, and `moved` says a
-   changing method holds the value. The code generator reads these fields
-   by their places, so their order stays. */
-
-typedef struct {
-    int64_t weak;
-    uint8_t live;
-    uint8_t moved;
-    uint16_t busy;
-    /* The bytes of the value. */
-    uint32_t size;
-    unsigned char value[];
-} math_rt_heap;
 
 /* A new heap with room for a value of `size` bytes, which the caller
    fills. */
@@ -1462,10 +1386,6 @@ math_rt_list *math_rt_reversed(const math_rt_list *list, const math_rt_type *typ
     }
     return made;
 }
-
-/* The function the compiler makes for `sorted_by`: it gives 2 elements to
-   a function value of the program and says if the first goes in front. */
-typedef int64_t (*math_rt_less)(const void *, const void *, const void *);
 
 /* The orders `sorted` knows, by what an element is. A whole number of up
    to 64 bits has the bytes of an element of its table. */

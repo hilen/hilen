@@ -257,6 +257,8 @@ pub struct Function {
     /// The type of each local. The parameters come first, and the first
     /// one of a method is its `self`.
     pub locals: Vec<Type>,
+    /// The name of each local, as the source writes it, for C mode.
+    pub names: Vec<String>,
     pub params: usize,
     /// The parameters the body changes. Each is a copy the function owns,
     /// so a change never reaches the caller.
@@ -331,6 +333,20 @@ pub struct Block {
     /// The locals the block declares, in their order. Each one drops at
     /// the end of the block, after its value.
     pub drops: Vec<usize>,
+    /// Where the steps of the block stand in the source, for C mode. None
+    /// for a block the checker makes.
+    pub lines: Option<Box<StepLines>>,
+}
+
+/// The lines of the source the steps of a block stand on, from 1.
+#[derive(Clone, Default)]
+pub struct StepLines {
+    /// The line of each step. A step behind the last one listed has none.
+    pub steps: Vec<usize>,
+    /// The line of the value the block ends with.
+    pub tail: Option<usize>,
+    /// The line of the `}` that ends the block, where its drops stand.
+    pub end: Option<usize>,
 }
 
 impl Block {

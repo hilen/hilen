@@ -4,7 +4,7 @@
 
 use std::{
     env::var_os,
-    fs::{copy, create_dir_all, read_dir, remove_file, rename, write},
+    fs::{copy, create_dir_all, read_dir, remove_dir_all, remove_file, rename, write},
     hash::{DefaultHasher, Hash, Hasher},
     io,
     path::{Path, PathBuf},
@@ -68,6 +68,32 @@ pub fn trim(folder: &Path, ending: &str, most: usize) -> io::Result<()> {
     let extra = files.len().saturating_sub(most);
     for (_, path) in files.into_iter().take(extra) {
         match remove_file(path) {
+            Ok(()) => {}
+            // Another build removed it first.
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error),
+        }
+    }
+    Ok(())
+}
+
+/// Removes the oldest folders in `folder` until at most `most` are left.
+pub fn trim_folders(folder: &Path, most: usize) -> io::Result<()> {
+    let mut folders = Vec::new();
+    for entry in read_dir(folder)? {
+        let entry = entry?;
+        // Another build can remove a folder while this one looks.
+        let Ok(about) = entry.metadata() else {
+            continue;
+        };
+        if about.is_dir() {
+            folders.push((about.modified()?, entry.path()));
+        }
+    }
+    folders.sort();
+    let extra = folders.len().saturating_sub(most);
+    for (_, path) in folders.into_iter().take(extra) {
+        match remove_dir_all(path) {
             Ok(()) => {}
             // Another build removed it first.
             Err(error) if error.kind() == io::ErrorKind::NotFound => {}
@@ -149,5 +175,20 @@ mod tests {
         assert_eq!(left, ["a.o.123", "b.o", "c.o"]);
         trim(dir.path(), "o", 5).unwrap();
         assert_eq!(dir.path().read_dir().unwrap().count(), 3);
+    }
+
+    #[test]
+    fn a_trimmed_folder_keeps_its_newest_folders() {
+        let dir = tempdir().unwrap();
+        for name in ["old", "middle", "new"] {
+            let folder = dir.path().join(name);
+            create_dir_all(&folder).unwrap();
+            write(folder.join("a.o"), name).unwrap();
+            sleep(Duration::from_millis(20));
+        }
+        trim_folders(dir.path(), 2).unwrap();
+        assert!(!dir.path().join("old").exists());
+        assert!(dir.path().join("middle/a.o").is_file());
+        assert!(dir.path().join("new/a.o").is_file());
     }
 }

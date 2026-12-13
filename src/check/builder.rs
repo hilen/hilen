@@ -243,6 +243,7 @@ impl<'a> Scope<'a> {
                 Ok(Expr {
                     kind: ExprKind::Block(Block {
                         drops: Vec::new(),
+                        lines: None,
                         steps: vec![Statement::Set {
                             place,
                             value: filled,
@@ -332,11 +333,13 @@ impl<'a> Scope<'a> {
                         condition: Box::new(holds(slot_value)),
                         then: Block {
                             drops: Vec::new(),
+                            lines: None,
                             steps: Vec::new(),
                             tail: Some(Box::new(inside)),
                         },
                         otherwise: Block {
                             drops: Vec::new(),
+                            lines: None,
                             steps: Vec::new(),
                             tail: Some(Box::new(self.tagged(option, 1, Vec::new(), pos)?)),
                         },
@@ -384,11 +387,13 @@ impl<'a> Scope<'a> {
                     condition: Box::new(condition),
                     then: Block {
                         drops: Vec::new(),
+                        lines: None,
                         steps: Vec::new(),
                         tail: Some(Box::new(some)),
                     },
                     otherwise: Block {
                         drops: Vec::new(),
+                        lines: None,
                         steps: Vec::new(),
                         tail: Some(Box::new(self.tagged(result, 1, Vec::new(), pos)?)),
                     },
@@ -407,6 +412,7 @@ impl<'a> Scope<'a> {
         Ok(Expr {
             kind: ExprKind::Block(Block {
                 drops: Vec::new(),
+                lines: None,
                 steps: vec![Statement::Set { place, value: base }],
                 tail: Some(Box::new(tail)),
             }),

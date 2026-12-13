@@ -17,6 +17,7 @@ use crate::{
     error::{Error, Place},
     lexer::is_name,
     names::is_small_case,
+    options::Profiles,
 };
 
 /// The name of the project file.
@@ -32,6 +33,8 @@ struct Manifest {
     package: Package,
     #[serde(default)]
     dependencies: BTreeMap<Spanned<String>, Dependency>,
+    #[serde(default)]
+    profile: Profiles,
 }
 
 #[derive(Deserialize)]
@@ -76,6 +79,8 @@ pub struct Project {
     named_at: Vec<Range<usize>>,
     /// The source files, in the order of their names.
     pub files: Vec<File>,
+    /// How the project builds, `[profile.debug]` and `[profile.release]`.
+    pub profiles: Profiles,
 }
 
 /// The name is one a project or a library can have: small letters, digits
@@ -126,6 +131,7 @@ impl Project {
         let Manifest {
             package,
             dependencies,
+            profile,
         } = toml::from_str(&manifest).map_err(|error| {
             let problem = error.message().to_string();
             match error.span() {
@@ -176,6 +182,7 @@ impl Project {
             manifest,
             dependencies: found,
             named_at,
+            profiles: profile,
         })
     }
 

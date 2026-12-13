@@ -210,6 +210,7 @@ impl<'a> Scope<'a> {
         Ok(Expr {
             kind: ExprKind::Block(Block {
                 drops: Vec::new(),
+                lines: None,
                 steps,
                 tail: Some(Box::new(part)),
             }),

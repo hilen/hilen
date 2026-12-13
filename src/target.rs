@@ -1,7 +1,8 @@
 //! The `target` folder of a project, like the one of Cargo: the programs
 //! the project was built into, each with the name of what it was built
-//! from, and the machine code of its functions. A run whose sources did
-//! not change starts the program that is there and builds nothing.
+//! from, and the C files of their code with their objects. A run whose
+//! sources did not change starts the program that is there and builds
+//! nothing.
 
 use std::{
     fs::{File, OpenOptions, TryLockError, create_dir_all, read, read_to_string},
@@ -14,10 +15,6 @@ use crate::cache::store;
 /// The name of the folder, next to the project file, or next to a file
 /// that stands alone.
 pub const TARGET: &str = "target";
-/// The folder of the machine code of the functions, inside `target`. A
-/// program there has the name of its file or its project, and no project
-/// name starts with a dot, so `functions.math` builds too.
-const FUNCTIONS: &str = ".functions";
 
 /// A program in a `target` folder.
 pub struct Program {
@@ -37,11 +34,6 @@ pub fn target_in(folder: &Path) -> io::Result<PathBuf> {
     let target = folder.join(TARGET);
     create_dir_all(&target)?;
     Ok(target)
-}
-
-/// The folder of the machine code of the functions of a `target`.
-pub fn functions(target: &Path) -> PathBuf {
-    target.join(FUNCTIONS)
 }
 
 impl Program {

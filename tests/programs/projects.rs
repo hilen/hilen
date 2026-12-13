@@ -424,46 +424,36 @@ fn a_second_build_takes_the_kept_code_and_makes_the_same_program() {
         ("app/main.math", USES_GEO),
     ]);
     assert_eq!(run_in(&dir, "app"), USES_GEO_PRINTS);
-    let kept = dir.path().join(".cache/math/functions");
+    let kept = dir.path().join("app/target/.c/app");
     let entries = || kept.read_dir().unwrap().count();
     let first = entries();
     assert!(first > 0);
-    // The second build compiles no function and keeps no new code.
+    // The second build compiles no C file and keeps no new object.
     assert_eq!(run_in(&dir, "app"), USES_GEO_PRINTS);
     assert_eq!(entries(), first);
 }
 
 /// The first build of a folder asks `cc` how this system links. The next
-/// one starts the linker itself, and the runtime is kept, so it needs no
-/// `cc` at all.
+/// ones start the linker itself, and the runtime and the object of each C
+/// file are kept, so a build of code whose objects are kept needs no `cc`
+/// at all.
 #[cfg(unix)]
 #[test]
-fn a_second_build_links_with_no_cc() {
-    let dir = folder(&[
-        ("one.math", "main {\n    print(2 ^ 3)\n}\n"),
-        ("bin/cc", "#!/bin/sh\nexit 1\n"),
-    ]);
+fn a_build_of_kept_objects_links_with_no_cc() {
+    let first = "main {\n    print(2 ^ 3)\n}\n";
+    let dir = folder(&[("one.math", first), ("bin/cc", "#!/bin/sh\nexit 1\n")]);
     assert_eq!(run_in(&dir, "one.math"), "8\n");
-    // A `cc` that always fails now stands first on the path.
-    let bin = dir.path().join("bin");
-    set_permissions(bin.join("cc"), Permissions::from_mode(0o755)).unwrap();
-    let path = format!("{}:{}", bin.display(), var("PATH").unwrap());
-    let output = Command::new(env!("CARGO_BIN_EXE_math"))
-        .args(["run", "one.math"])
-        .current_dir(dir.path())
-        .env("XDG_CACHE_HOME", dir.path().join(".cache"))
-        .env("PATH", path)
-        .output()
-        .unwrap();
-    let said = String::from_utf8_lossy(&output.stderr);
-    assert!(output.status.success(), "{said}");
-    assert_eq!(String::from_utf8_lossy(&output.stdout), "8\n");
-    // Another program in the same folder links the same way.
     write(
         dir.path().join("one.math"),
         "main {\n    print(sqrt(16))\n}\n",
     )
     .unwrap();
+    assert_eq!(run_in(&dir, "one.math"), "4\n");
+    // The first program is built again from its kept object, while a `cc`
+    // that always fails stands first on the path.
+    write(dir.path().join("one.math"), first).unwrap();
+    let bin = dir.path().join("bin");
+    set_permissions(bin.join("cc"), Permissions::from_mode(0o755)).unwrap();
     let output = Command::new(env!("CARGO_BIN_EXE_math"))
         .args(["run", "one.math"])
         .current_dir(dir.path())
@@ -476,7 +466,8 @@ fn a_second_build_links_with_no_cc() {
         .unwrap();
     let said = String::from_utf8_lossy(&output.stderr);
     assert!(output.status.success(), "{said}");
-    assert_eq!(String::from_utf8_lossy(&output.stdout), "4\n");
+    assert!(said.starts_with("built in "), "{said}");
+    assert_eq!(String::from_utf8_lossy(&output.stdout), "8\n");
 }
 
 /// `math run` with a function behind the path starts the program in that
@@ -552,8 +543,8 @@ fn a_run_with_no_change_starts_the_kept_program() {
     let program = dir.path().join("app/target/app");
     assert!(program.is_file());
     assert!(dir.path().join("app/target/app-hello").is_file());
-    // The machine code of each function is kept in the `target` too.
-    assert!(dir.path().join("app/target/.functions").is_dir());
+    // The C of each Math file and its object are kept in the `target` too.
+    assert!(dir.path().join("app/target/.c/app/main.c").is_file());
     #[cfg(unix)]
     let file = {
         use std::os::unix::fs::MetadataExt;

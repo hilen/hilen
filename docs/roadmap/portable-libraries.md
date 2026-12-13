@@ -9,11 +9,12 @@ program file that runs on every system is no goal here.
 ## Now
 
 - A library file holds 3 parts: what it says about itself, its header as
-  Math code, and its machine code as an object file, see `src/libfile.rs`.
-- The machine code is for the machine that built it. `new_module` in
-  `src/codegen.rs` takes the target from `cranelift_native`, so the object
-  has the CPU, the calling convention and the object format of that machine:
-  Mach-O on a mac, ELF on Linux.
+  Math code, and its machine code as 1 object file for each Math file, see
+  `src/libfile.rs`.
+- The machine code is for the machine that built it. The `cc` of that
+  machine compiles the C of each Math file, so the objects have the CPU, the
+  calling convention and the object format of that machine: Mach-O on a mac,
+  ELF on Linux.
 - The file names no target, and `load` in `src/build.rs` checks none. A
   library file from another system goes to `cc` as an object file, and the
   link fails there.
@@ -21,7 +22,8 @@ program file that runs on every system is no goal here.
   with `another compiler made this library file, build the library again`.
 - A project names a library file with `lib = "libs/shapes.mathlib"` and uses
   it with no source of it. A library named by `path` is built from its
-  folder at the first use and kept in the cache of the compiler.
+  folder at the first use, with the options of the program, and kept in the
+  cache of the compiler once for each set of options.
 
 ## Why an object file does not travel
 
@@ -80,22 +82,20 @@ its own system.
   the program takes it into its callers itself.
 - The sizes and the memory layout of the types are Math's own, see
   `src/layout.rs`. Nothing of the target is in them.
-- The code generator asks the target only for 2 things: the pointer type and
-  the calling convention. Every native CPU Cranelift writes for here is
-  64-bit: x64, aarch64, riscv64 and s390x.
-- Each signature takes the default calling convention of the target, from
-  `make_signature()` in `kinds_signature` of `src/codegen.rs`. So code made
-  on a machine calls with the rules of that machine.
-- The machine code of each function is kept per target. Its name in the
-  cache holds the target triple and the flags of the target, see `kept_at`
-  in `src/codegen/kept.rs`.
+- The C that math writes of a Math file has no code for 1 target, see
+  `src/c_mode.rs`. A `_Static_assert` of each struct stops a build where C
+  lays the struct out another way than Math.
+- The C compiler of a machine gives each call the calling rules of that
+  machine.
+- The object of each C file is kept under a name made from its C and the
+  flags, see `src/build/objects.rs`.
 - A library from a folder is built at the first use and kept.
 
 ## The change
 
 - The library file holds code with no target in it. The compiler of a
   program makes the machine code from it on its own machine at the first
-  use, and keeps it the way it keeps the code of a function now.
+  use, and keeps it the way it keeps the object of a C file now.
 - The file can also hold ready objects for some targets, each with its
   triple. A program on such a target compiles nothing.
 
@@ -118,29 +118,23 @@ its own system.
 - The typed form the compiler checks and makes code from, see
   `src/typed.rs`. Its types have no serde derives, so they need them, and the
   form needs a version.
-- The form is Math's own, so it does not change with Cranelift.
+- The form is Math's own, so it does not change with the C compiler.
 - The WebAssembly backend could read it too, see
   [the roadmap](index.md#a-webassembly-backend).
 - A first use skips the parse and the check.
 - The form changes with the compiler. A newer compiler has to read the older
   forms, or the library is built again, which needs its source.
 
-### Cranelift IR
+### The C
 
-- The IR of each function, the form Cranelift makes machine code from.
-  Cranelift 0.138 saves it with its feature `enable-serde`.
-- The cache already names each function and each text in the IR in a stable
-  way, see `stable` in `src/codegen/kept.rs`.
-- The `optimize` pass in `define_all` of `src/codegen/define.rs` makes the
-  code legal for 1 machine. A small function goes through that pass before
-  its callers take it in. So the IR is saved before the pass and before the
-  small functions are taken in, and the machine that loads it takes them in
-  again.
-- Each signature holds its calling convention, so the machine that loads the
-  IR sets it again.
-- It changes with each version of Cranelift.
-- It cannot become WebAssembly, since Cranelift writes none.
-- A first use runs only the code generation of Cranelift.
+- The C that math writes of each Math file, the one a build compiles now,
+  see `src/c_mode.rs`.
+- The `cc` of the machine that uses the library compiles it, with the
+  options of that build.
+- Anyone can read the code of the library.
+- A first use runs only `cc`, with no parse and no check of Math.
+- It needs the `runtime.h` it was written for, so a newer compiler with
+  another runtime builds the library again, which needs its source.
 
 ## Needed for any form
 
@@ -152,15 +146,14 @@ its own system.
 - The functions of the runtime that library code calls keep the same names
   and the same parameters on every system.
 - `import C "sqlite3"` becomes the flag `-lsqlite3`, the form of `cc`, in
-  `CLinks::flags` of `src/codegen/foreign.rs`. A linker of Windows names a
+  `CLinks::flags` of `src/link.rs`. A linker of Windows names a
   library another way. The file keeps the name, and the flag comes from the
   machine that links.
 - The C library is on the machine that links.
 - `import C` has no type for the `long` of C. A C function that takes one
   gets `I64` or `I32` in the block, and that is right on only 1 side.
-- Texts and handles go to C as 64-bit values, see `abi` in
-  `src/codegen/foreign.rs`. A target with 32-bit pointers, like WebAssembly,
-  needs another size there.
+- Texts and handles go to C as `char *` and `void *`, see `foreign_head` in
+  `src/c_mode/calls.rs`, so they have the size of a pointer of the target.
 - A library given to other people comes with no source to build it again.
   So a newer compiler reads the file of an older one, where `load` now
   refuses every other build of the compiler.
@@ -169,8 +162,6 @@ its own system.
 
 - Whether a library may ship its Math source in a form people can read.
 - How long the first use of a big library takes in each form. Not measured.
-- Whether Cranelift IR of 1 target compiles for another once the calling
-  convention is set again. Not tried.
 - Which targets get ready objects in the file, if any.
 - How a newer compiler reads the library file of an older one.
 
@@ -195,4 +186,3 @@ its own system.
 - [Cosmopolitan, `libc/sysv/syscalls.sh`](https://github.com/jart/cosmopolitan/blob/master/libc/sysv/syscalls.sh)
 - [Hacker News, GPU drivers need dynamic libraries](https://hn.nuxt.dev/item/46762882)
 - [Hugging Face, Mozilla on flags of Windows Defender](https://huggingface.co/Mozilla/llava-v1.5-7b-llamafile/discussions/7)
-- [cranelift-codegen 0.138, its features](https://docs.rs/crate/cranelift-codegen/0.138.0/features)

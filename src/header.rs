@@ -23,10 +23,12 @@ const INDENT: &str = "    ";
 /// Where a thing stands: its file, its line and its column.
 type Place = (usize, usize, usize);
 
+/// The most tokens the body of a function has that the header shows
+/// whole, so a program can take the body into its callers.
+const SMALL: usize = 64;
+
 struct Writer<'a> {
     checked: &'a Program,
-    /// Which functions of `checked` are small, by their places.
-    small: &'a [bool],
     world: &'a World<'a>,
     files: &'a [File],
     /// The functions the library gives to its users, by where the source
@@ -35,14 +37,12 @@ struct Writer<'a> {
 }
 
 /// Writes the header of the library `name`. `source` is the code of the
-/// build and `checked` what the checker made of it, `small` says which
-/// functions the code generator found small, and `files` are the source
-/// files of the library.
+/// build and `checked` what the checker made of it, and `files` are the
+/// source files of the library.
 pub fn write(
     name: &str,
     source: &ast::Program,
     checked: &Program,
-    small: &[bool],
     world: &World,
     files: &[File],
 ) -> Result<String, Error> {
@@ -55,7 +55,6 @@ pub fn write(
         .collect();
     let writer = Writer {
         checked,
-        small,
         world,
         files,
         shared,
@@ -136,6 +135,16 @@ pub fn write(
 }
 
 /// The code calls `expect`.
+/// The code of a body has at most `SMALL` tokens, and does not call the
+/// function `name` it is the body of, which no caller could take in whole.
+fn small(code: &str, name: &str) -> bool {
+    let tokens = scan(code, Origin::Program).tokens;
+    let calls_itself = tokens
+        .iter()
+        .any(|token| matches!(&token.kind, TokenKind::Ident(word) if word == name));
+    tokens.len() <= SMALL && !calls_itself
+}
+
 fn expects(code: &str) -> bool {
     let tokens = scan(code, Origin::Program).tokens;
     tokens.windows(2).any(|pair| {
@@ -184,7 +193,7 @@ impl Writer<'_> {
                 };
                 // A failed `expect` names its place in the source of the
                 // library, which a copy in the header would not have.
-                if self.small.get(index) == Some(&true) && !expects(body) {
+                if small(body, &function.name) && !expects(body) {
                     format!("{head}{gives}{body}")
                 } else if made.changing {
                     format!("{head}{gives} {{ self = .. }}")

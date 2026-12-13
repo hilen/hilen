@@ -213,6 +213,7 @@ impl<'a> Scope<'a> {
                 condition: Box::new(condition),
                 then: typed::Block {
                     drops: Vec::new(),
+                    lines: None,
                     steps: Vec::new(),
                     tail: Some(Box::new(given)),
                 },
@@ -232,6 +233,7 @@ impl<'a> Scope<'a> {
         Ok(Expr {
             kind: ExprKind::Block(typed::Block {
                 drops: Vec::new(),
+                lines: None,
                 steps: vec![Step::Set { place, value }],
                 tail: Some(Box::new(chosen)),
             }),

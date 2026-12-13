@@ -328,6 +328,7 @@ impl<'a> Scope<'a> {
                 Ok(Some(Expr {
                     kind: ExprKind::Block(typed::Block {
                         drops: Vec::new(),
+                        lines: None,
                         steps: vec![Statement::Run(moved)],
                         tail: None,
                     }),
@@ -358,6 +359,7 @@ impl<'a> Scope<'a> {
         Ok(Expr {
             kind: ExprKind::Block(typed::Block {
                 drops: Vec::new(),
+                lines: None,
                 steps: vec![Statement::Run(value)],
                 tail: None,
             }),

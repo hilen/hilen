@@ -1,13 +1,17 @@
 //! Builds what a path names: a program of 1 file, or a project with the
-//! libraries it uses. A library is built 1 time and kept as a library file,
-//! and the standard library the same way as an object file, so a build of a
-//! program makes only the code of the program. A program goes into the
+//! libraries it uses. Each Math file becomes 1 C file, which `cc` compiles.
+//! A library is built 1 time for each set of options and kept as a library
+//! file, and the standard library the same way as object files, so a build
+//! of a program makes only the code of the program. A program goes into the
 //! `target` folder, and a build whose sources did not change builds
 //! nothing.
 
+mod objects;
+
 use std::{
+    collections::BTreeSet,
     env::current_exe,
-    fs::read_to_string,
+    fs::{read, read_to_string},
     path::{Path, PathBuf},
     sync::LazyLock,
     time::UNIX_EPOCH,
@@ -15,31 +19,37 @@ use std::{
 
 use tempfile::{TempDir, tempdir};
 
+use self::objects::{across_of, c_files, objects};
 use crate::{
     ast,
-    cache::{name_of, root, store, trim},
+    c_mode::{self, CCode, Part},
+    cache::{name_of, root, store, trim, trim_folders},
     check::{Tests, Used, World, check, left_out},
-    codegen::{Compiled, KEPT_ENDING, Kept, compile},
     error::{Error, Origin, Texts, Unit},
     explicit, header,
     lexer::lex,
     libfile::{About, ENDING, Library, Needs},
     library::{FILES, standard},
     link::link,
+    options::{Options, Wanted},
     parser::parse,
     project::{File, Project, SOURCE, Source},
-    target::{Program, TARGET, functions, target_in},
+    target::{Program, TARGET, target_in},
     typed,
 };
 
-/// How many object files of the standard library the compiler keeps: the
-/// one of each of the last compilers.
-const STANDARD_KEPT: usize = 4;
+/// How many object files the folder of the standard library for 1
+/// compiler and 1 set of options keeps.
+const STANDARD_KEPT: usize = 256;
+/// How many such folders the compiler keeps: the ones of the last
+/// compilers and sets of options.
+const STANDARD_FOLDERS: usize = 8;
 /// How many object files of libraries the compiler keeps for the linker.
-const OBJECTS_KEPT: usize = 64;
-
-/// How many functions the compiler keeps the machine code of.
-const FUNCTIONS_KEPT: usize = 4096;
+const OBJECTS_KEPT: usize = 256;
+/// How many object files of its own code a `target` folder keeps.
+const PROGRAM_KEPT: usize = 4096;
+/// The folder of the C files and their objects in a `target` folder.
+const C_FOLDER: &str = ".c";
 /// The ending of an object file.
 const OBJECT: &str = "o";
 
@@ -136,8 +146,8 @@ pub enum Place {
 struct Loaded {
     about: About,
     header: String,
-    /// The object file of its machine code, for the linker.
-    object: PathBuf,
+    /// The object files of its machine code, for the linker.
+    objects: Vec<PathBuf>,
     /// The libraries it uses itself, by their places in the list.
     uses: Vec<usize>,
 }
@@ -172,9 +182,11 @@ struct Session {
     /// Every library of the build. A place in a `Unit::Library` is a place
     /// in this list.
     libraries: Vec<Loaded>,
-    /// The object file of the standard library. None when it cannot be
-    /// kept: each build makes the code of the standard library then.
-    std: Option<PathBuf>,
+    /// How `cc` builds the code.
+    options: Options,
+    /// The object files of the standard library, none in a session that
+    /// only checks.
+    std: Vec<PathBuf>,
 }
 
 /// Builds the program or the library at `path`: a source file, or a
@@ -183,9 +195,14 @@ struct Session {
 /// stands alone. A library goes into the folder of its project. `start`
 /// says where the program starts. With a function or the tests the code
 /// is a program, also a project that has no `main`.
-pub fn build(path: &Path, start: Start) -> Result<Made, Failed> {
-    let mut session = Session::new()?;
-    let Some(project) = Project::find(path)? else {
+pub fn build(path: &Path, start: Start, wanted: &Wanted) -> Result<Made, Failed> {
+    let project = Project::find(path)?;
+    let profiles = project.as_ref().map(|project| project.profiles.clone());
+    let options = wanted
+        .options(&profiles.unwrap_or_default())
+        .map_err(Error::new)?;
+    let mut session = Session::building(options)?;
+    let Some(project) = project else {
         if path.extension().is_none_or(|ending| ending != SOURCE) {
             return Err(Error::new("a source file must end in `.math`").into());
         }
@@ -197,11 +214,13 @@ pub fn build(path: &Path, start: Start) -> Result<Made, Failed> {
         let target = target_of(folder)?;
         let program = Program::new(&target, &name, start.word());
         // A failed `expect` names the file, so the name is a part of the key.
+        let named = session.options.name();
         let key = name_of(&[
             COMPILER.as_bytes(),
             text.as_bytes(),
             file.as_bytes(),
             start.word().unwrap_or(MAIN).as_bytes(),
+            named.as_bytes(),
         ]);
         if program.fresh(&key) {
             let place = Place::Target(program);
@@ -212,8 +231,8 @@ pub fn build(path: &Path, start: Start) -> Result<Made, Failed> {
             file: &file,
         };
         let front = session.front(&code, None, &[], start, start.tests())?;
-        let compiled = generate(&front.checked, false, Some(functions(&target)))?;
-        let place = session.put(program, &compiled, &key)?;
+        let parts = [(Origin::Program, file.to_string())];
+        let place = session.put(program, &front.checked, &parts, &target, &key)?;
         return Ok(Made::Program {
             place,
             fresh: false,
@@ -230,9 +249,9 @@ pub fn build(path: &Path, start: Start) -> Result<Made, Failed> {
     let code = Code::Project(&project);
     let front = session.front(&code, Some(&project.name), &uses, start, start.tests())?;
     if front.program {
-        let compiled = generate(&front.checked, false, Some(functions(&target)))
-            .map_err(|error| session.failed(error, &project))?;
-        let place = session.put(program, &compiled, &key)?;
+        let place = session
+            .put(program, &front.checked, &parts_of(&project), &target, &key)
+            .map_err(|failed| session.failed(failed.error, &project))?;
         return Ok(Made::Program {
             place,
             fresh: false,
@@ -242,6 +261,14 @@ pub fn build(path: &Path, start: Start) -> Result<Made, Failed> {
     let name = format!("{}.{ENDING}", project.name);
     library.write(&project.folder.join(name))?;
     Ok(Made::Library)
+}
+
+/// The Math files of a project, each with its origin.
+fn parts_of(project: &Project) -> Vec<(Origin, String)> {
+    let parts = project.files.iter().enumerate();
+    parts
+        .map(|(at, file)| (Origin::File(at), file.name.clone()))
+        .collect()
 }
 
 /// The `target` folder in `folder`, made when it is not there.
@@ -265,17 +292,17 @@ pub fn header_of(path: &Path) -> Result<String, Failed> {
         ))
         .into());
     };
-    let mut session = Session::new()?;
+    let mut session = Session::checking()?;
     let uses = session.load_all(&project, &mut Vec::new())?;
     let code = Code::Project(&project);
     let front = session.front(&code, Some(&project.name), &uses, Start::Main, Tests::Left)?;
-    Ok(session.library(&project, &uses, &front)?.header)
+    session.header(&project, &uses, &front)
 }
 
 /// The explicit text of a source file: of a file that stands alone, or of
 /// a file of a project, read with its project.
 pub fn explicit_of(path: &Path) -> Result<String, Failed> {
-    let mut session = Session::new()?;
+    let mut session = Session::checking()?;
     let Some(project) = Project::find(path)? else {
         let text = read_to_string(path)
             .map_err(|error| Error::new(format!("cannot read the file: {error}")))?;
@@ -305,6 +332,62 @@ pub fn explicit_of(path: &Path) -> Result<String, Failed> {
         Tests::Checked,
     )?;
     Ok(written.texts.swap_remove(at))
+}
+
+/// The C of a source file, see `c_mode`: of a file that stands alone, of
+/// a file of a project with its project, or of a library by its folder.
+pub fn c_of(path: &Path) -> Result<CCode, Failed> {
+    let Some(project) = Project::find(path)? else {
+        let text = read_to_string(path)
+            .map_err(|error| Error::new(format!("cannot read the file: {error}")))?;
+        let file = path.file_name().unwrap_or_default().to_string_lossy();
+        return c_of_text(&text, &file);
+    };
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    let at = project
+        .files
+        .iter()
+        .position(|file| file.name == name)
+        .unwrap_or(0);
+    c_of_project(&project, at)
+}
+
+/// The C of the text of a source file that stands alone, named `file`, the
+/// one a build compiles.
+pub fn c_of_text(text: &str, file: &str) -> Result<CCode, Failed> {
+    let session = Session::checking()?;
+    let code = Code::Single { text, file };
+    let front = session.front(&code, None, &[], Start::Main, Tests::Left)?;
+    let part = Part {
+        origin: Origin::Program,
+        file,
+        across: &BTreeSet::new(),
+        entry: false,
+    };
+    Ok(c_mode::write(&front.checked, part)?)
+}
+
+/// The C of the source file at `at` of a project, the one a build
+/// compiles.
+pub fn c_of_project(project: &Project, at: usize) -> Result<CCode, Failed> {
+    let mut session = Session::checking()?;
+    let uses = session.load_all(project, &mut Vec::new())?;
+    let code = Code::Project(project);
+    let front = session.front(&code, Some(&project.name), &uses, Start::Main, Tests::Left)?;
+    let parts = parts_of(project);
+    let fail = |error| session.failed(error, project);
+    let across = across_of(&front.checked, &parts).map_err(fail)?;
+    let file = project.files.get(at).map_or_else(
+        || format!("{}.math", project.name),
+        |file| file.name.clone(),
+    );
+    let part = Part {
+        origin: Origin::File(at),
+        file: &file,
+        across: &across,
+        entry: false,
+    };
+    c_mode::write(&front.checked, part).map_err(fail)
 }
 
 /// Trims a folder of kept files. A folder that cannot be trimmed only
@@ -356,7 +439,7 @@ pub fn look(project: &Project) -> Looked {
 }
 
 fn looked(project: &Project, headers: &mut Vec<(String, String)>) -> Result<ExplicitTexts, Failed> {
-    let mut session = Session::new()?;
+    let mut session = Session::checking()?;
     let uses = session.load_all(project, &mut Vec::new());
     // The libraries that did load have their headers, also when another
     // one did not.
@@ -392,64 +475,61 @@ fn looked(project: &Project, headers: &mut Vec<(String, String)>) -> Result<Expl
     Ok(ExplicitTexts { files, headers })
 }
 
-/// Makes the object file of checked code. The machine code of each
-/// function is kept in `functions`, so the next build compiles only what
-/// changed. With no folder each build compiles every function.
-fn generate(
-    checked: &typed::Program,
-    library: bool,
-    functions: Option<PathBuf>,
-) -> Result<Compiled, Error> {
-    let Some(folder) = functions else {
-        return compile(checked, library, None);
-    };
-    let kept = Kept {
-        folder: &folder,
-        stamp: &COMPILER,
-    };
-    let compiled = compile(checked, library, Some(&kept))?;
-    if compiled.stored {
-        tidy_of(&folder, KEPT_ENDING, FUNCTIONS_KEPT);
-    }
-    Ok(compiled)
-}
-
 impl Session {
-    fn new() -> Result<Self, Failed> {
+    /// A session that only checks code. The functions of the standard
+    /// library are ready in it, as in a build.
+    fn checking() -> Result<Self, Failed> {
+        Ok(Self {
+            scratch: tempdir().map_err(Error::backend)?,
+            libraries: Vec::new(),
+            options: Options::debug(),
+            std: Vec::new(),
+        })
+    }
+
+    /// A session that builds with `options`.
+    fn building(options: Options) -> Result<Self, Failed> {
         let mut session = Self {
             scratch: tempdir().map_err(Error::backend)?,
             libraries: Vec::new(),
-            std: None,
+            options,
+            std: Vec::new(),
         };
         session.std = session.standard()?;
         Ok(session)
     }
 
-    /// The object file of the standard library, built when the compiler
-    /// has not kept it yet. None with no folder to keep it in.
-    fn standard(&self) -> Result<Option<PathBuf>, Failed> {
-        let Some(root) = root() else {
-            return Ok(None);
-        };
-        let mut parts = vec![COMPILER.as_bytes()];
+    /// The object files of the standard library for the options of the
+    /// session, built when the compiler has not kept them yet. With no
+    /// folder to keep them in, each build makes them.
+    fn standard(&self) -> Result<Vec<PathBuf>, Failed> {
+        let named = self.options.name();
+        let mut parts = vec![COMPILER.as_bytes(), named.as_bytes()];
         for file in &FILES {
             parts.push(file.name.as_bytes());
             parts.push(file.text.as_bytes());
         }
-        let folder = root.join("standard");
-        let kept = folder.join(format!("{}.o", name_of(&parts)));
-        if !kept.is_file() {
-            let front = self.front(&Code::Standard, None, &[], Start::Main, Tests::Left)?;
-            let object = generate(&front.checked, true, Some(root.join("functions")))?.object;
-            store(&object, &kept).map_err(|error| {
-                Error::new(format!(
-                    "cannot keep the standard library at {}: {error}",
-                    kept.display()
-                ))
-            })?;
-            tidy(&folder, STANDARD_KEPT);
+        let kept = root().map(|root| root.join("standard"));
+        let folder = match &kept {
+            Some(kept) => kept.join(name_of(&parts)),
+            None => self.scratch.path().join("standard"),
+        };
+        let new = !folder.is_dir();
+        let front = self.front(&Code::Standard, None, &[], Start::Main, Tests::Left)?;
+        let parts: Vec<(Origin, String)> = FILES
+            .iter()
+            .enumerate()
+            .map(|(at, file)| (Origin::Library(at), file.name.to_string()))
+            .collect();
+        let (files, _) = c_files(&front.checked, &parts)?;
+        let objects = objects(&files, &folder, &self.options, STANDARD_KEPT)?;
+        if new
+            && let Some(kept) = &kept
+            && let Err(error) = trim_folders(kept, STANDARD_FOLDERS)
+        {
+            eprintln!("math: {} was not trimmed: {error}", kept.display());
         }
-        Ok(Some(kept))
+        Ok(objects)
     }
 
     /// The explicit code of the own code, each text checked as explicit
@@ -580,7 +660,7 @@ impl Session {
                 Start::Function(name) => name,
                 Start::Main | Start::Tests => MAIN,
             },
-            ready_std: self.std.is_some() && own != Unit::Std,
+            ready_std: own != Unit::Std,
             tests,
             files: &files,
         };
@@ -632,20 +712,31 @@ impl Session {
         }
     }
 
-    /// Links a program from its object file and writes it over the
-    /// program in `target`, with `key` as the name of what it was built
-    /// from. A run holds the one in `target`: the new program stays in a
-    /// folder of its own then.
-    fn put(&self, program: Program, compiled: &Compiled, key: &str) -> Result<Place, Failed> {
-        let folder = tempdir().map_err(Error::backend)?;
-        let path = folder
-            .path()
-            .join(program.path.file_name().unwrap_or_default());
-        let mut links = compiled.links.clone();
+    /// Builds a program from its checked code, 1 C file for each of the
+    /// Math files `parts`, in `target`. It links the objects and writes the
+    /// program over the one in `target`, with `key` as the name of what it
+    /// was built from. A run holds the one in `target`: the new program
+    /// stays in a folder of its own then.
+    fn put(
+        &self,
+        program: Program,
+        checked: &typed::Program,
+        parts: &[(Origin, String)],
+        target: &Path,
+        key: &str,
+    ) -> Result<Place, Failed> {
+        let name = program.path.file_name().unwrap_or_default();
+        let (files, mut links) = c_files(checked, parts)?;
+        let c_folder = target.join(C_FOLDER).join(name);
+        let mut objects = objects(&files, &c_folder, &self.options, PROGRAM_KEPT)?;
         for loaded in &self.libraries {
             links.add(&loaded.about.links);
+            objects.extend(loaded.objects.iter().cloned());
         }
-        link(&compiled.object, &self.objects(), &links, &path)?;
+        objects.extend(self.std.iter().cloned());
+        let folder = tempdir().map_err(Error::backend)?;
+        let path = folder.path().join(name);
+        link(&objects, &links, &self.options, &path)?;
         let written = program.put(&path, key).map_err(|error| {
             Error::new(format!("cannot write {}: {error}", program.path.display()))
         })?;
@@ -662,20 +753,16 @@ impl Session {
     /// header of a library changes the program, which links its code.
     fn program_key(&self, project: &Project, uses: &[usize], start: Start) -> String {
         let built_from = self.built_from(project, uses);
+        let named = self.options.name();
         let mut parts = vec![
             built_from.as_bytes(),
             start.word().unwrap_or(MAIN).as_bytes(),
+            named.as_bytes(),
         ];
         for at in self.reached(uses) {
             parts.push(self.libraries[at].about.built_from.as_bytes());
         }
         name_of(&parts)
-    }
-
-    /// The object files a program is linked with.
-    fn objects(&self) -> Vec<PathBuf> {
-        let libraries = self.libraries.iter().map(|loaded| loaded.object.clone());
-        libraries.chain(self.std.clone()).collect()
     }
 
     /// Loads every library a project uses. Gives their places in the list,
@@ -781,7 +868,9 @@ impl Session {
                     return Ok(at);
                 }
                 let file = format!("{name}.{ENDING}");
-                let folder_name = name_of(&[place.to_string_lossy().as_bytes()]);
+                // A library is kept once for each set of options.
+                let named = self.options.name();
+                let folder_name = name_of(&[place.to_string_lossy().as_bytes(), named.as_bytes()]);
                 let kept = root().map(|root| root.join("libs").join(folder_name).join(file));
                 let ready = match &kept {
                     Some(kept) if kept.is_file() => match Library::read(kept) {
@@ -821,13 +910,13 @@ impl Session {
         }
     }
 
-    /// Takes a library into the list and puts its object file where the
-    /// linker finds it. Gives its place in the list.
+    /// Takes a library into the list and puts its object files where the
+    /// linker finds them. Gives its place in the list.
     fn add(&mut self, library: Library, uses: Vec<usize>) -> Result<usize, Failed> {
         let Library {
             about,
             header,
-            object,
+            objects,
         } = library;
         let same = |known: &Loaded| known.about.name == about.name;
         if let Some(at) = self.libraries.iter().position(same) {
@@ -840,23 +929,29 @@ impl Session {
             ))
             .into());
         }
-        let name = format!("{}-{}.o", about.name, about.built_from);
         let kept = root().map(|root| root.join("objects"));
         let folder = kept
             .clone()
             .unwrap_or_else(|| self.scratch.path().to_path_buf());
-        let path = folder.join(name);
-        if !path.is_file() {
-            store(&object, &path)
-                .map_err(|error| Error::new(format!("cannot write {}: {error}", path.display())))?;
-            if let Some(kept) = &kept {
-                tidy(kept, OBJECTS_KEPT);
+        let mut paths = Vec::with_capacity(objects.len());
+        let mut stored = false;
+        for (at, object) in objects.iter().enumerate() {
+            let path = folder.join(format!("{}-{}-{at}.{OBJECT}", about.name, about.built_from));
+            if !path.is_file() {
+                store(object, &path).map_err(|error| {
+                    Error::new(format!("cannot write {}: {error}", path.display()))
+                })?;
+                stored = true;
             }
+            paths.push(path);
+        }
+        if stored && let Some(kept) = &kept {
+            tidy(kept, OBJECTS_KEPT);
         }
         self.libraries.push(Loaded {
             about,
             header,
-            object: path,
+            objects: paths,
             uses,
         });
         Ok(self.libraries.len() - 1)
@@ -867,7 +962,12 @@ impl Session {
     /// A change behind the header of a library it uses does not change the
     /// name, so the library is not built again for it.
     fn built_from(&self, project: &Project, uses: &[usize]) -> String {
-        let mut parts = vec![COMPILER.as_bytes(), project.manifest.as_bytes()];
+        let named = self.options.name();
+        let mut parts = vec![
+            COMPILER.as_bytes(),
+            named.as_bytes(),
+            project.manifest.as_bytes(),
+        ];
         for file in &project.files {
             parts.push(file.name.as_bytes());
             parts.push(file.text.as_bytes());
@@ -880,51 +980,33 @@ impl Session {
         name_of(&parts)
     }
 
-    /// Makes the library of a project from its checked code.
+    /// Makes the library of a project from its checked code, with the
+    /// object file of each of its Math files.
     fn library(&self, project: &Project, uses: &[usize], front: &Front) -> Result<Library, Failed> {
+        let header = self.header(project, uses, front)?;
         let fail = |error: Error| self.failed(error, project);
-        if front.program {
-            return Err(Error::new(format!(
-                "`{}` has a `main`, so it is a program and no library",
-                project.name
-            ))
-            .into());
-        }
-        // The machine code of a library is kept in its own `target`. A
-        // library that cannot have one, like one in a folder that cannot
-        // change, compiles each function each time.
-        let functions = match target_in(&project.folder) {
-            Ok(target) => Some(functions(&target)),
+        let (files, links) = c_files(&front.checked, &parts_of(project)).map_err(fail)?;
+        // The objects of a library are kept in its own `target`. A library
+        // that cannot have one, like one in a folder that cannot change,
+        // compiles each C file each time.
+        let folder = match target_in(&project.folder) {
+            Ok(target) => target.join(C_FOLDER).join(&project.name),
             Err(error) => {
                 eprintln!(
-                    "math: the machine code of `{}` is not kept, {}: {error}",
+                    "math: the objects of `{}` are not kept, {}: {error}",
                     project.name,
                     project.folder.display()
                 );
-                None
+                self.scratch.path().join(&project.name)
             }
         };
-        let compiled = generate(&front.checked, true, functions).map_err(fail)?;
-        let world = World {
-            own: Unit::Own,
-            name: Some(&project.name),
-            libraries: &front.used,
-            uses,
-            program: false,
-            start: MAIN,
-            ready_std: self.std.is_some(),
-            tests: Tests::Left,
-            files: &[],
-        };
-        let header = header::write(
-            &project.name,
-            &front.source,
-            &front.checked,
-            &compiled.small,
-            &world,
-            &project.files,
-        )
-        .map_err(fail)?;
+        let paths = objects(&files, &folder, &self.options, PROGRAM_KEPT).map_err(fail)?;
+        let mut objects = Vec::with_capacity(paths.len());
+        for path in &paths {
+            let bytes = read(path)
+                .map_err(|error| Error::new(format!("cannot read {}: {error}", path.display())))?;
+            objects.push(bytes);
+        }
         let needs = |at: &usize| {
             let about = &self.libraries[*at].about;
             Needs {
@@ -939,10 +1021,41 @@ impl Session {
                 built_from: self.built_from(project, uses),
                 header: name_of(&[header.as_bytes()]),
                 uses: uses.iter().map(needs).collect(),
-                links: compiled.links,
+                links,
             },
             header,
-            object: compiled.object,
+            objects,
         })
+    }
+
+    /// The header of the library of a project, from its checked code.
+    fn header(&self, project: &Project, uses: &[usize], front: &Front) -> Result<String, Failed> {
+        let fail = |error: Error| self.failed(error, project);
+        if front.program {
+            return Err(Error::new(format!(
+                "`{}` has a `main`, so it is a program and no library",
+                project.name
+            ))
+            .into());
+        }
+        let world = World {
+            own: Unit::Own,
+            name: Some(&project.name),
+            libraries: &front.used,
+            uses,
+            program: false,
+            start: MAIN,
+            ready_std: true,
+            tests: Tests::Left,
+            files: &[],
+        };
+        header::write(
+            &project.name,
+            &front.source,
+            &front.checked,
+            &world,
+            &project.files,
+        )
+        .map_err(fail)
     }
 }

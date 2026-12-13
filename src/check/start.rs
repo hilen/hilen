@@ -42,6 +42,7 @@ pub(super) fn start(tables: &Tables, functions: &mut Vec<Function>) -> Result<us
                 };
                 let body = Block {
                     drops: Vec::new(),
+                    lines: None,
                     steps: vec![call],
                     tail: Some(Box::new(passed)),
                 };
@@ -99,6 +100,7 @@ pub(super) fn start(tables: &Tables, functions: &mut Vec<Function>) -> Result<us
     };
     let body = Block {
         drops: Vec::new(),
+        lines: None,
         steps: Vec::new(),
         tail: Some(Box::new(print)),
     };
@@ -112,6 +114,7 @@ fn starter(pos: Pos, body: Block) -> Function {
         symbol: PRINTS.to_string(),
         pos,
         locals: Vec::new(),
+        names: Vec::new(),
         params: 0,
         changed_params: Vec::new(),
         taking: Vec::new(),

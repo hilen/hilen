@@ -230,6 +230,7 @@ impl<'a> Scope<'a> {
                 steps,
                 tail,
                 drops: Vec::new(),
+                lines: None,
             }),
             ty,
         })

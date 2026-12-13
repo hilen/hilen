@@ -8,6 +8,8 @@ project in `rust`.
 
 ## Run
 
+Start a run only when the user asks for one.
+
 `run.py` runs on a builder in 1 far job:
 
 ```sh
@@ -71,36 +73,12 @@ frees its trees node by node.
 
 The flags are the ones of the site, with `-mcpu=native` and
 `target-cpu=native` in place of `-march=ivybridge`. C and C++ build with Apple
-clang, Swift with `-Ounchecked -wmo`, Rust with the `deploy` profile.
+clang, Swift with `-Ounchecked -wmo`, Rust with the `deploy` profile, and
+Math with `--release` and `-mcpu=native`.
 
 The `rust` project has its own `[workspace]`, so `make check` of the compiler
 does not format or lint the code of the site. The programs of the site keep
 their own style. The license of the site is in `LICENSE`.
-
-## Results
-
-kotik, an Apple M4 Pro, with Apple clang 17.0.0, Swift 6.2.4, Go 1.27.5,
-rustc 1.101.0-nightly and the math installed there. The best of 3 runs at
-the official size, in seconds:
-
-| test          | C     | C++   | Rust  | Swift | Go    | Math   |
-| ------------- | ----- | ----- | ----- | ----- | ----- | ------ |
-| binarytrees   | 6.53  | 7.77  | 1.46  | 21.82 | 7.17  | 11.86  |
-| spectralnorm  | 0.81  | 0.76  | 0.32  | 0.84  | 2.41  | 2.86   |
-| nbody         | 1.47  | 1.26  | 1.20  | 1.56  | 1.49  | 19.35  |
-| fannkuchredux | 20.09 | 19.52 | 13.83 | 20.66 | 20.85 | 112.19 |
-| fasta         | 0.55  | 0.68  | 1.16  | 5.91  | 2.45  | 3.99   |
-| x fastest     | 1.82  | 1.87  | 1.16  | 3.82  | 3.15  | 9.28   |
-
-The last row is the geometric mean over the 5 tests of the time divided by the
-fastest time of that test.
-
-- Math is 7 to 16 times slower than the fastest. It is faster than Swift on
-  binarytrees and fasta, and close to Go on spectralnorm.
-- nbody is the worst test of Math, at 16 times Rust. Where the time goes is
-  not profiled yet.
-- The load of kotik was 1.9 to 3.1 during these runs, so other far jobs ran
-  at the same time. How much that moved a time is not checked.
 
 ## Writing Math here
 

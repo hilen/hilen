@@ -158,7 +158,8 @@ def _build(test: Test, program: Program) -> Built:
             source = folder / f"{test.name}.go"
             _run_ok(["go", "build", "-o", str(out), str(source)])
         case Language.MATH:
-            _run_ok(["math", str(folder / f"{test.name}.math")])
+            # The profile `release`, with the CPU flag the C programs get.
+            _run_ok(["math", "--release", "-mcpu=native", str(folder / f"{test.name}.math")])
             out = folder / "target" / test.name
         case _:
             assert_never(program.language)

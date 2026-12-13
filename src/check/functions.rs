@@ -6,6 +6,7 @@
 
 use std::{
     collections::HashSet,
+    iter::once,
     mem::{replace, take},
 };
 
@@ -26,6 +27,10 @@ use crate::{
 
 /// The names a function written in place takes its values by.
 pub(super) const VALUES: [&str; 2] = [PARAM, SECOND];
+
+/// The name C mode gives the first local of a function value, the value
+/// itself.
+const ITSELF: &str = "itself";
 
 /// The body of a function made in place: a value that names `a` or `b`,
 /// or the block of one with its head written.
@@ -298,9 +303,18 @@ impl<'a> Scope<'a> {
         let call = Expr { kind, ty: gives };
         let called = symbol(tables, signature, tables.sources[function]);
         let symbol = format!("{called}.value");
+        let written = &tables.sources[function].params;
+        let names = once(ITSELF.to_string())
+            .chain((0..signature.params.len()).map(|at| {
+                written
+                    .get(at)
+                    .map_or_else(|| format!("value{at}"), |param| param.name.clone())
+            }))
+            .collect();
         self.closures.push(Function {
             symbol: symbol.clone(),
             pos: source.pos,
+            names,
             params: locals.len(),
             changed_params: Vec::new(),
             taking,
@@ -311,6 +325,7 @@ impl<'a> Scope<'a> {
             changing: false,
             body: Some(Block {
                 drops: Vec::new(),
+                lines: None,
                 steps: Vec::new(),
                 tail: Some(Box::new(call)),
             }),
@@ -523,7 +538,11 @@ impl<'a> Scope<'a> {
             .into_iter()
             .map(|local| 1 + local - floor)
             .collect();
-        let own: Vec<Type> = self.locals.drain(floor..).map(|local| local.ty).collect();
+        let (own, own_names): (Vec<Type>, Vec<String>) = self
+            .locals
+            .drain(floor..)
+            .map(|local| (local.ty, local.name.to_string()))
+            .unzip();
         let (inside, around): (Vec<usize>, Vec<usize>) = take(&mut self.changed_params)
             .into_iter()
             .partition(|local| *local >= floor);
@@ -558,6 +577,14 @@ impl<'a> Scope<'a> {
         locals.extend(own);
         let first = locals.len();
         locals.extend(taken.iter().map(|local| self.now(self.locals[*local].ty)));
+        let names = once(ITSELF.to_string())
+            .chain(own_names)
+            .chain(
+                taken
+                    .iter()
+                    .map(|local| self.locals[*local].name.to_string()),
+            )
+            .collect();
         self.unweaken(&weakened);
         let mut captures = Vec::with_capacity(taken.len());
         let mut in_place = Vec::with_capacity(taken.len());
@@ -581,6 +608,7 @@ impl<'a> Scope<'a> {
             symbol: symbol.clone(),
             pos,
             locals,
+            names,
             params: 1 + takes.len(),
             changed_params,
             taking: (1..1 + takes.len())
@@ -593,6 +621,7 @@ impl<'a> Scope<'a> {
             changing: false,
             body: Some(Block {
                 drops: Vec::new(),
+                lines: None,
                 steps: Vec::new(),
                 tail: Some(Box::new(body)),
             }),

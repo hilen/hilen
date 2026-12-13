@@ -1,0 +1,209 @@
+//! The C files of a build and their object files. Each Math file is 1 C
+//! file, see `c_mode`, and `cc` compiles the C files at the same time. An
+//! object is kept under a name made from its C and the flags, so a build
+//! compiles only the C files that changed.
+
+use std::{
+    collections::BTreeSet,
+    fs::{create_dir_all, read_to_string, rename, write},
+    path::{Path, PathBuf},
+    process::{Child, Command, Stdio, id},
+    thread::available_parallelism,
+};
+
+use super::COMPILER;
+use crate::{
+    c_mode::{self, Part},
+    cache::{name_of, trim},
+    error::{Error, Origin},
+    link::{CLinks, RUNTIME_HEADER},
+    options::Options,
+    typed::Program,
+};
+
+/// The name `runtime.h` is included by.
+const HEADER: &str = "runtime.h";
+/// The ending of an object file.
+const OBJECT: &str = "o";
+
+/// The C of 1 Math file, with the name of its C file.
+pub(super) struct CFile {
+    pub(super) name: String,
+    pub(super) text: String,
+}
+
+/// The C files of the Math files `parts`, each an origin with the name of
+/// its file, and what their link needs for their C functions. The first
+/// one holds the `main` of a build of the tests.
+pub(super) fn c_files(
+    program: &Program,
+    parts: &[(Origin, String)],
+) -> Result<(Vec<CFile>, CLinks), Error> {
+    let across = if parts.len() > 1 {
+        across_of(program, parts)?
+    } else {
+        BTreeSet::new()
+    };
+    let mut files = Vec::with_capacity(parts.len());
+    let mut links = CLinks::default();
+    for (at, (origin, file)) in parts.iter().enumerate() {
+        let part = Part {
+            origin: *origin,
+            file,
+            across: &across,
+            entry: at == 0,
+        };
+        let made = c_mode::write(program, part)?;
+        links.add(&made.links);
+        files.push(CFile {
+            name: c_name(file),
+            text: made.text,
+        });
+    }
+    Ok((files, links))
+}
+
+/// The functions that a Math file of `parts` calls from another one. Such
+/// a function has the same name in both C files, so a first round of C
+/// finds them.
+pub(super) fn across_of(
+    program: &Program,
+    parts: &[(Origin, String)],
+) -> Result<BTreeSet<usize>, Error> {
+    let none = BTreeSet::new();
+    let mut across = BTreeSet::new();
+    for (at, (origin, file)) in parts.iter().enumerate() {
+        let part = Part {
+            origin: *origin,
+            file,
+            across: &none,
+            entry: at == 0,
+        };
+        across.extend(c_mode::write(program, part)?.across);
+    }
+    Ok(across)
+}
+
+/// The name of the C file of the Math file `file`, like `main.c` for
+/// `main.math`. A file in a folder of the project gets the folder in its
+/// name.
+fn c_name(file: &str) -> String {
+    let stem = file.strip_suffix(".math").unwrap_or(file);
+    format!("{}.c", stem.replace(['/', '\\'], "_"))
+}
+
+/// The object files of the C files, in their order, in `folder`. The C
+/// files stay there next to them, so a debugger finds the code of debug
+/// info. `most` is how many objects the folder keeps.
+pub(super) fn objects(
+    files: &[CFile],
+    folder: &Path,
+    options: &Options,
+    most: usize,
+) -> Result<Vec<PathBuf>, Error> {
+    let flags = options.compile_flags();
+    let named = flags.join(" ");
+    let cannot = |path: &Path, error: std::io::Error| {
+        Error::new(format!("cannot write {}: {error}", path.display()))
+    };
+    create_dir_all(folder).map_err(|error| cannot(folder, error))?;
+    write_new(&folder.join(HEADER), RUNTIME_HEADER).map_err(|error| cannot(folder, error))?;
+    let mut paths = Vec::with_capacity(files.len());
+    let mut jobs = Vec::new();
+    for file in files {
+        let name = name_of(&[
+            COMPILER.as_bytes(),
+            RUNTIME_HEADER.as_bytes(),
+            file.text.as_bytes(),
+            named.as_bytes(),
+        ]);
+        let object = folder.join(format!("{name}.{OBJECT}"));
+        let source = folder.join(&file.name);
+        write_new(&source, &file.text).map_err(|error| cannot(&source, error))?;
+        if !object.is_file() {
+            jobs.push((source, object.clone()));
+        }
+        paths.push(object);
+    }
+    compile_all(&jobs, folder, &flags)?;
+    if !jobs.is_empty()
+        && let Err(error) = trim(folder, OBJECT, most)
+    {
+        eprintln!("math: {} was not trimmed: {error}", folder.display());
+    }
+    Ok(paths)
+}
+
+/// Writes `text` to `path` when the file has another text. Another build
+/// can read the file at the same time, so the text goes into a file of this
+/// build first, and a rename puts it in place whole.
+fn write_new(path: &Path, text: &str) -> std::io::Result<()> {
+    if read_to_string(path).is_ok_and(|there| there == text) {
+        return Ok(());
+    }
+    let own = partial(path);
+    write(&own, text)?;
+    rename(&own, path)
+}
+
+/// A file next to `path` that only this build writes.
+fn partial(path: &Path) -> PathBuf {
+    let mut name = path.file_name().unwrap_or_default().to_os_string();
+    name.push(format!(".{}.part", id()));
+    path.with_file_name(name)
+}
+
+/// Compiles each C file of `jobs` into its object, as many at the same
+/// time as the machine has cores. An object is written under a name of
+/// this build first, so a build that stops leaves no half of one, and 2
+/// builds that make the same object do not meet.
+fn compile_all(jobs: &[(PathBuf, PathBuf)], folder: &Path, flags: &[String]) -> Result<(), Error> {
+    let cores = available_parallelism().map_or(1, usize::from);
+    for wave in jobs.chunks(cores) {
+        let mut running: Vec<(Child, &Path, PathBuf, &Path)> = Vec::with_capacity(wave.len());
+        for (source, object) in wave {
+            let partial = partial(object);
+            let child = Command::new("cc")
+                .args(flags)
+                .arg("-I")
+                .arg(folder)
+                .arg("-c")
+                .arg(source)
+                .arg("-o")
+                .arg(&partial)
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::piped())
+                .spawn()
+                .map_err(|error| Error::new(format!("cannot run `cc`: {error}")))?;
+            running.push((child, source, partial, object));
+        }
+        for (child, source, partial, object) in running {
+            let done = child
+                .wait_with_output()
+                .map_err(|error| Error::new(format!("cannot run `cc`: {error}")))?;
+            if !done.status.success() {
+                return Err(Error::new(format!(
+                    "`cc` could not compile {}:\n{}",
+                    source.display(),
+                    String::from_utf8_lossy(&done.stderr)
+                )));
+            }
+            rename(&partial, object).map_err(|error| {
+                Error::new(format!("cannot write {}: {error}", object.display()))
+            })?;
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_math_file_names_its_c_file() {
+        assert_eq!(c_name("main.math"), "main.c");
+        assert_eq!(c_name("shapes/round.math"), "shapes_round.c");
+    }
+}

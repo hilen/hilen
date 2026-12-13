@@ -2,6 +2,8 @@
 //! protocol on its stdin and stdout.
 
 mod body;
+mod c_code;
+mod c_names;
 mod content;
 mod explicit;
 mod heads;
@@ -14,7 +16,7 @@ mod tests;
 mod text;
 mod walk;
 
-use std::{borrow::Cow, collections::HashMap, mem::take, path::PathBuf};
+use std::{borrow::Cow, cell::RefCell, collections::HashMap, mem::take, ops::Range, path::PathBuf};
 
 use lsp_server::{Connection, ErrorCode, Message, Notification, Request, RequestId, Response};
 use lsp_types::{
@@ -41,6 +43,7 @@ use serde_json::{Value, from_value, to_value};
 use url::Url;
 
 use self::{
+    c_code::{CRequest, KeptC, c_marks, is_c},
     content::{
         Capabilities, ContentParams, ContentWorkspace, Started, TextDocumentContent,
         TextDocumentContentRefresh, header_uri, is_content,
@@ -132,6 +135,7 @@ fn run(connection: &Connection) -> Result<(), Error> {
         stale: Vec::new(),
         asked: 0,
         explicit: HashMap::new(),
+        c: RefCell::new(HashMap::new()),
     };
     let result = Started {
         capabilities: Capabilities {
@@ -276,6 +280,9 @@ struct Server {
     /// The explicit code of each file the server checked, by the address
     /// of the file.
     explicit: HashMap<Uri, Kept>,
+    /// The last C that built of each file an editor asked the C of, by the
+    /// address of the file.
+    c: RefCell<HashMap<Uri, KeptC>>,
 }
 
 /// The file an address names.
@@ -392,6 +399,7 @@ impl Server {
             ExplicitRequest::METHOD => {
                 reply::<ExplicitRequest>(request, |params| self.explicit(&params.uri))
             }
+            CRequest::METHOD => reply::<CRequest>(request, |params| self.c_code(&params.uri)),
             method => Response::new_err(
                 request.id.clone(),
                 ErrorCode::MethodNotFound as i32,
@@ -400,7 +408,11 @@ impl Server {
         }
     }
 
+    /// An open file of Math. A text of C is no Math, so it has none.
     fn view(&self, uri: &Uri) -> Option<View<'_>> {
+        if is_c(uri) {
+            return None;
+        }
         let text = self.docs.get(uri)?;
         let scan = scan(text, Origin::Program);
         let shelf = self.shelf(uri);
@@ -485,41 +497,14 @@ impl Server {
     }
 
     fn tokens(&self, params: &SemanticTokensParams) -> Option<SemanticTokensResult> {
-        let view = self.view(&params.text_document.uri)?;
-        let mut data = Vec::with_capacity(view.index.marks.len());
-        let mut last = Position::new(0, 0);
-        for (bytes, role) in &view.index.marks {
-            // `if` is a keyword with the mark of the legend, its first bit.
-            let (role, marks) = match role {
-                Role::Control => (Role::Keyword, 1),
-                other => (*other, 0),
-            };
-            let number = ROLES.iter().position(|known| *known == role)?;
-            // A token of the editor stays on 1 line, so a raw text over
-            // lines is 1 token for each of them.
-            for piece in view.lines.pieces(bytes) {
-                let range = view.lines.range(&piece);
-                let (start, end) = (range.start, range.end);
-                // Each token says how far it starts after the one before,
-                // on the same line in units, else in lines.
-                data.push(SemanticToken {
-                    delta_line: start.line.saturating_sub(last.line),
-                    delta_start: if start.line == last.line {
-                        start.character.saturating_sub(last.character)
-                    } else {
-                        start.character
-                    },
-                    length: end.character.saturating_sub(start.character),
-                    token_type: u32::try_from(number).ok()?,
-                    token_modifiers_bitset: marks,
-                });
-                last = start;
-            }
+        let uri = &params.text_document.uri;
+        if is_c(uri) {
+            let text = self.docs.get(uri)?;
+            let lines = Lines::new(text, self.encoding);
+            return encoded(&lines, &c_marks(text));
         }
-        Some(SemanticTokensResult::Tokens(SemanticTokens {
-            result_id: None,
-            data,
-        }))
+        let view = self.view(uri)?;
+        encoded(&view.lines, &view.index.marks)
     }
 
     /// Where the name under the cursor is defined: in its file, in another
@@ -527,6 +512,9 @@ impl Server {
     /// library or of the header of a library.
     fn definition(&self, params: &GotoDefinitionParams) -> Option<GotoDefinitionResponse> {
         let place = &params.text_document_position_params;
+        if is_c(&place.text_document.uri) {
+            return self.c_definition(place).map(GotoDefinitionResponse::Scalar);
+        }
         let (view, symbol) = self.symbol_at(place)?;
         let (home, bytes) = view.known().definition(&symbol)?;
         let location = match home {
@@ -542,6 +530,9 @@ impl Server {
 
     fn hover(&self, params: &HoverParams) -> Option<Hover> {
         let place = &params.text_document_position_params;
+        if is_c(&place.text_document.uri) {
+            return self.c_hover(place);
+        }
         let (view, symbol) = self.symbol_at(place)?;
         let value = if let Symbol::Library(library) = &symbol {
             // What a library is stands in the project file.
@@ -761,4 +752,43 @@ impl Server {
             .map(|(uri, ranges)| (uri, ranges.into_iter().map(edit).collect()));
         Ok(Some(WorkspaceEdit::new(edits.collect())))
     }
+}
+
+/// The semantic tokens of the marks of a text, each a range of bytes with
+/// its role.
+fn encoded(lines: &Lines, marks: &[(Range<usize>, Role)]) -> Option<SemanticTokensResult> {
+    let mut data = Vec::with_capacity(marks.len());
+    let mut last = Position::new(0, 0);
+    for (bytes, role) in marks {
+        // `if` is a keyword with the mark of the legend, its first bit.
+        let (role, bits) = match role {
+            Role::Control => (Role::Keyword, 1),
+            other => (*other, 0),
+        };
+        let number = ROLES.iter().position(|known| *known == role)?;
+        // A token of the editor stays on 1 line, so a raw text over lines
+        // is 1 token for each of them.
+        for piece in lines.pieces(bytes) {
+            let range = lines.range(&piece);
+            let (start, end) = (range.start, range.end);
+            // Each token says how far it starts after the one before, on
+            // the same line in units, else in lines.
+            data.push(SemanticToken {
+                delta_line: start.line.saturating_sub(last.line),
+                delta_start: if start.line == last.line {
+                    start.character.saturating_sub(last.character)
+                } else {
+                    start.character
+                },
+                length: end.character.saturating_sub(start.character),
+                token_type: u32::try_from(number).ok()?,
+                token_modifiers_bitset: bits,
+            });
+            last = start;
+        }
+    }
+    Some(SemanticTokensResult::Tokens(SemanticTokens {
+        result_id: None,
+        data,
+    }))
 }

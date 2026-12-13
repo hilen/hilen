@@ -10,7 +10,7 @@ use super::{
 use crate::{
     ast::{self, Block, Statement},
     error::{Error, Pos},
-    typed::{self, Expr, ExprKind, Type},
+    typed::{self, Expr, ExprKind, StepLines, Type},
 };
 
 impl<'a> Scope<'a> {
@@ -26,12 +26,14 @@ impl<'a> Scope<'a> {
         self.depth += 1;
         self.blocks.push(outer);
         let mut steps = Vec::with_capacity(block.statements.len());
+        let mut lines = Vec::with_capacity(block.statements.len());
         for statement in &block.statements {
             let pos = statement.pos();
             self.open_line(Some(pos));
             let step = self.statement(statement);
             let values = self.close_line();
             steps.push(step?);
+            lines.push(pos.line);
             // A way out drops the values of its line itself.
             let leaves = matches!(
                 statement,
@@ -39,6 +41,7 @@ impl<'a> Scope<'a> {
             );
             if !leaves && !values.is_empty() {
                 steps.extend(values.iter().map(|local| self.drop_step(*local)));
+                lines.resize(steps.len(), pos.line);
                 self.dropped.extend(&values);
                 let dropped = values.iter().map(|local| self.dropped_of(*local)).collect();
                 self.found.note_drops(pos, dropped);
@@ -81,7 +84,16 @@ impl<'a> Scope<'a> {
             self.note_leave(block.end, &drops, body, value);
         }
         self.visible.truncate(outer);
-        Ok(typed::Block { steps, tail, drops })
+        Ok(typed::Block {
+            steps,
+            tail,
+            drops,
+            lines: Some(Box::new(StepLines {
+                steps: lines,
+                tail: block.tail.as_ref().map(|tail| tail.pos.line),
+                end: Some(block.end.line),
+            })),
+        })
     }
 
     /// The body of a loop. A loop gives no value, so its body gives none.
@@ -135,6 +147,7 @@ impl<'a> Scope<'a> {
                 steps: Vec::new(),
                 tail: Some(Box::new(found)),
                 drops: values,
+                lines: None,
             }),
             ty: Type::Bool,
         })

@@ -1,0 +1,549 @@
+//! Calls: of a function of the program, of a function value and of a C
+//! function. A value a call takes from a local is lent to it, any other
+//! one is dropped after the call. A function value is the block of the
+//! runtime that holds the address of its code and a copy of each name of
+//! the code around it that the code uses.
+
+use super::{
+    Writer,
+    emit::{CExpr, Frame, Held, declare},
+    value::refused,
+};
+use crate::{
+    error::Error,
+    typed::{CKind, Expr, ExprKind, Place, Type, c_kind, heap::HeapOp},
+};
+
+impl Writer<'_> {
+    /// A call of a function of the program. With `discard` what it gives
+    /// is not kept, so the call is a line of its own.
+    pub(super) fn invoke(
+        &mut self,
+        function: usize,
+        args: &[Expr],
+        changed: Option<&Place>,
+        discard: bool,
+        f: &mut Frame,
+    ) -> Result<CExpr, Error> {
+        self.ask(function);
+        let given = if changed.is_some() {
+            args.get(1..).unwrap_or_default()
+        } else {
+            args
+        };
+        let mut held: Vec<Held> = Vec::new();
+        let mut taken = Vec::new();
+        let waiting = f.waiting.len();
+        let holds = f.holds.len();
+        let first = usize::from(changed.is_some());
+        let taking = self.function_at(function).taking.clone();
+        for (at, arg) in given.iter().enumerate() {
+            // A value read from the struct that changes is a copy, so the
+            // change cannot reach it. A value that holds a heap is never
+            // copied, it is lent, and so is every other value.
+            let inside = changed.is_some_and(|place| root_local(arg) == Some(place.local));
+            let (read, owned) = if inside && !self.holds_heap(arg.ty) {
+                (self.value(arg, f)?, true)
+            } else {
+                self.operand(arg, f)?
+            };
+            // A part of a heap that is lent keeps the heap from a change
+            // while the call runs.
+            if !owned
+                && Self::through_heap(arg)
+                && let Some(block) = self.held_block(arg, f)?
+            {
+                f.call(format!("{block}->busy += 1;"));
+                f.holds.push(block);
+            }
+            if owned {
+                self.wait(arg.ty, &read, f);
+                // A parameter written as a heap takes it, the function
+                // drops it.
+                if !taking.contains(&(first + at)) {
+                    taken.push((arg.ty, read.text.clone()));
+                }
+            }
+            if arg.ty != Type::Unit {
+                held.push(f.hold(read, self.c_type(arg.ty)));
+            }
+        }
+        f.waiting.truncate(waiting);
+        let mut values = f.settle(held);
+        let name = self.functions[function].clone();
+        let result = self.function_at(function).result;
+        let gives = if let Some(place) = changed {
+            let spot = self.reach(place, false, f)?;
+            values.insert(0, spot.text().to_string());
+            // The value of a heap is moved out while the method runs.
+            if let Some(block) = spot.block() {
+                f.call(format!("{block}->moved = 1;"));
+            }
+            let call = format!("{name}({})", values.join(", "));
+            let gives = if result == Type::Unit {
+                self.write_spot(&spot, &call, f);
+                CExpr::none()
+            } else {
+                let pair = self.pair(function);
+                let back = f.temp(&pair, "back", &call, true).text;
+                self.write_spot(&spot, &format!("{back}.self"), f);
+                CExpr::fixed(format!("{back}.value"))
+            };
+            if let Some(block) = spot.block() {
+                f.call(format!("{block}->moved = 0;"));
+            }
+            gives
+        } else {
+            let call = format!("{name}({})", values.join(", "));
+            if result == Type::Unit || discard {
+                f.call(format!("{call};"));
+                CExpr::none()
+            } else {
+                let c_type = self.c_type(result);
+                f.temp(&c_type, "given", &call, true)
+            }
+        };
+        for block in f.holds.split_off(holds) {
+            f.call(format!("{block}->busy -= 1;"));
+        }
+        for (ty, value) in taken {
+            self.release(ty, &value, f);
+        }
+        Ok(gives)
+    }
+
+    /// The struct a changing method that gives a value gives back: its
+    /// changed `self`, then the value.
+    pub(super) fn pair(&self, at: usize) -> String {
+        if let Some(name) = self.pairs.borrow().get(&at) {
+            return name.clone();
+        }
+        let name = format!("{}_gives", self.functions[at]);
+        self.pairs.borrow_mut().insert(at, name.clone());
+        name
+    }
+
+    /// A function as a value: a new block with the table of the function
+    /// `symbol` and a copy of each of `captures`. A copy that `lent` marks
+    /// holds the bits of a name that stays where it is.
+    pub(super) fn closure(
+        &mut self,
+        symbol: &str,
+        captures: &[Expr],
+        lent: &[bool],
+        f: &mut Frame,
+    ) -> Result<CExpr, Error> {
+        let at = self.by_symbol(symbol).ok_or_else(refused)?;
+        self.ask(at);
+        let mut held = Vec::new();
+        let waiting = f.waiting.len();
+        for (capture, lent) in captures.iter().zip(lent) {
+            let read = if *lent {
+                self.operand(capture, f)?.0
+            } else {
+                let value = self.value(capture, f)?;
+                self.wait(capture.ty, &value, f);
+                value
+            };
+            held.push(f.hold(read, self.c_type(capture.ty)));
+        }
+        f.waiting.truncate(waiting);
+        let copies = f.settle(held);
+        let table = self.closure_table(at, lent);
+        let made = f.temp(
+            "math_rt_closure *",
+            "function",
+            &format!("math_rt_closure_new(&{table})"),
+            true,
+        );
+        let names = self.copy_names(at);
+        let copies_type = self.copies_type(at);
+        for ((value, name), capture) in copies.iter().zip(&names).zip(captures) {
+            if capture.ty == Type::Unit {
+                continue;
+            }
+            f.line(format!(
+                "(({copies_type} *){}->copies)->{name} = {value};",
+                made.text
+            ));
+        }
+        Ok(made)
+    }
+
+    /// The names of the copies of the function value at `at`, the names
+    /// its code reads them by.
+    fn copy_names(&self, at: usize) -> Vec<String> {
+        let function = self.function_at(at);
+        function
+            .captures
+            .iter()
+            .flatten()
+            .map(|local| {
+                super::names::clean(function.names.get(*local).map_or("copy", String::as_str))
+            })
+            .collect()
+    }
+
+    /// At the start of the code of a function value: each local that is
+    /// a copy gets its value from the block of the value, the first local.
+    pub(super) fn take_copies(&mut self, at: usize, f: &mut Frame) {
+        let function = self.function_at(at);
+        let Some(captures) = &function.captures else {
+            return;
+        };
+        if captures.is_empty() {
+            return;
+        }
+        let copies_type = self.copies_type(at);
+        let itself = f.locals[0].clone();
+        for (local, name) in captures.iter().zip(self.copy_names(at)) {
+            if f.types[*local] == Type::Unit {
+                continue;
+            }
+            let target = f.locals[*local].clone();
+            f.assign(
+                *local,
+                format!("{target} = (({copies_type} *){itself}->copies)->{name};"),
+            );
+        }
+    }
+
+    /// A call of a function that a value holds. A value the call takes
+    /// from a local is lent to it, any other one is dropped after it.
+    pub(super) fn call_value(
+        &mut self,
+        function: &Expr,
+        args: &[Expr],
+        f: &mut Frame,
+    ) -> Result<CExpr, Error> {
+        let (read, owned) = self.operand(function, f)?;
+        let read = self.named(read, function.ty, "function", f);
+        let Type::Function(made) = function.ty else {
+            return Err(refused());
+        };
+        let waiting = f.waiting.len();
+        if owned {
+            self.wait(function.ty, &read, f);
+        }
+        let function_held = f.hold(read.clone(), self.c_type(function.ty));
+        let mut held = Vec::new();
+        let mut taken = Vec::new();
+        for arg in args {
+            let (value, own) = self.operand(arg, f)?;
+            if own {
+                self.wait(arg.ty, &value, f);
+                // A parameter of a heap takes it, the function drops it.
+                if !matches!(arg.ty, Type::Heap(_)) {
+                    taken.push((arg.ty, value.text.clone()));
+                }
+            }
+            held.push(f.hold(value, self.c_type(arg.ty)));
+        }
+        f.waiting.truncate(waiting);
+        let values = f.settle(held);
+        let block = f.settle_one(function_held);
+        let gives = self.program.callables[made].1;
+        let call = self.held_call(&block, made, &values);
+        let result = if gives == Type::Unit {
+            f.call(format!("{call};"));
+            CExpr::none()
+        } else {
+            let c_type = self.c_type(gives);
+            f.temp(&c_type, "given", &call, true)
+        };
+        for (ty, value) in taken {
+            self.release(ty, &value, f);
+        }
+        self.done_with(function.ty, &read.text, owned, f);
+        Ok(result)
+    }
+
+    /// The C of a call of the code of the function value `block` of the
+    /// function type at `made` in `Program::callables`.
+    pub(super) fn held_call(&self, block: &str, made: usize, values: &[String]) -> String {
+        let callable = self.callable(made);
+        let mut all = vec![block.to_string()];
+        all.extend(values.iter().cloned());
+        format!("(({callable}){block}->type->code)({})", all.join(", "))
+    }
+
+    /// The C type of the code of a function value of the function type at
+    /// `made`, which takes the value itself first.
+    pub(super) fn callable(&self, made: usize) -> String {
+        if let Some(name) = self.callables.borrow().get(&made) {
+            return name.clone();
+        }
+        let name = format!("code_{}", self.tag(Type::Function(made)));
+        self.callables.borrow_mut().insert(made, name.clone());
+        name
+    }
+
+    /// The types of function values, the structs changing methods give and
+    /// the copies of function values, which the functions name.
+    pub(super) fn write_callables(&self, out: &mut super::emit::Out) {
+        let callables: Vec<(usize, String)> = {
+            let mut all: Vec<(usize, String)> = self
+                .callables
+                .borrow()
+                .iter()
+                .map(|(made, name)| (*made, name.clone()))
+                .collect();
+            all.sort();
+            all
+        };
+        if !callables.is_empty() {
+            out.gap();
+        }
+        for (made, name) in callables {
+            let (takes, gives) = &self.program.callables[made];
+            let mut params = vec!["math_rt_closure *".to_string()];
+            params.extend(
+                takes
+                    .iter()
+                    .filter(|ty| **ty != Type::Unit)
+                    .map(|ty| self.c_type(*ty)),
+            );
+            out.line(&format!(
+                "typedef {}(*{name})({});",
+                gives_prefix(&self.c_type(*gives)),
+                params.join(", ")
+            ));
+        }
+        let mut pairs: Vec<(usize, String)> = self
+            .pairs
+            .borrow()
+            .iter()
+            .map(|(at, name)| (*at, name.clone()))
+            .collect();
+        pairs.sort();
+        for (at, name) in pairs {
+            let function = self.function_at(at);
+            out.gap();
+            out.line("typedef struct {");
+            out.line(&format!(
+                "    {};",
+                declare(&self.c_type(function.locals[0]), "self")
+            ));
+            out.line(&format!(
+                "    {};",
+                declare(&self.c_type(function.result), "value")
+            ));
+            out.line(&format!("}} {name};"));
+        }
+        for at in self.helpers.copies_of() {
+            let function = self.function_at(at);
+            let Some(captures) = &function.captures else {
+                continue;
+            };
+            out.gap();
+            out.line("typedef struct {");
+            for (local, name) in captures.iter().zip(self.copy_names(at)) {
+                let ty = function.locals[*local];
+                if ty == Type::Unit {
+                    continue;
+                }
+                out.line(&format!("    {};", declare(&self.c_type(ty), &name)));
+            }
+            out.line(&format!("}} {};", self.copies_name(at)));
+        }
+    }
+
+    /// A call of a C function of an `import C` block. `args` are the
+    /// values of the parameters that C does not give back through, `outs`
+    /// the places of the others.
+    pub(super) fn foreign_call(
+        &mut self,
+        index: usize,
+        args: &[Expr],
+        outs: &[Place],
+        f: &mut Frame,
+    ) -> Result<CExpr, Error> {
+        self.ask(index);
+        let program = self.program;
+        let function = &program.functions[index];
+        let foreign = function.foreign.as_ref().ok_or_else(refused)?;
+        let mut held = Vec::new();
+        let mut taken = Vec::new();
+        let waiting = f.waiting.len();
+        for arg in args {
+            let (read, owned) = self.operand(arg, f)?;
+            if owned {
+                self.wait(arg.ty, &read, f);
+                taken.push((arg.ty, read.text.clone()));
+            }
+            held.push((arg.ty, f.hold(read, self.c_type(arg.ty))));
+        }
+        f.waiting.truncate(waiting);
+        let (types, held): (Vec<Type>, Vec<Held>) = held.into_iter().unzip();
+        let given = f.settle(held);
+        let mut values = Vec::with_capacity(function.params);
+        let mut slots = Vec::new();
+        let mut inputs = types.iter().zip(&given);
+        for (at, out) in foreign.outs.iter().enumerate() {
+            if *out {
+                let kind = c_kind(&program.structs, function.locals[at]).ok_or_else(refused)?;
+                let slot = f.slot(&c_type_of(kind), "out", "NULL");
+                values.push(format!("&{slot}"));
+                slots.push(slot);
+            } else {
+                let (ty, value) = inputs.next().ok_or_else(refused)?;
+                values.push(self.c_value(*ty, value)?);
+            }
+        }
+        let call = format!("{}({})", function.symbol, values.join(", "));
+        let raw = if function.result == Type::Unit {
+            f.call(format!("{call};"));
+            None
+        } else {
+            let kind = c_kind(&program.structs, function.result).ok_or_else(refused)?;
+            Some(f.temp(&c_type_of(kind), "raw", &call, true).text)
+        };
+        let free = foreign.frees.clone().unwrap_or_else(|| "free".to_string());
+        let owned_at = |at: usize, kind: CKind| {
+            matches!(kind, CKind::Text { .. }) && !foreign.kept.get(at).copied().unwrap_or(true)
+        };
+        let mut places = outs.iter().zip(slots);
+        for (at, out) in foreign.outs.iter().enumerate() {
+            if !*out {
+                continue;
+            }
+            let (place, slot) = places.next().ok_or_else(refused)?;
+            let kind = c_kind(&program.structs, place.ty).ok_or_else(refused)?;
+            let freed = owned_at(at, kind).then_some(free.as_str());
+            let made = self.of_c(place.ty, &slot, freed, &function.symbol, f)?;
+            self.set(place, made, f)?;
+        }
+        let made = match raw {
+            Some(raw) => {
+                let kind = c_kind(&program.structs, function.result).ok_or_else(refused)?;
+                let freed = owned_at(function.params, kind).then_some(free.as_str());
+                self.of_c(function.result, &raw, freed, &function.symbol, f)?
+            }
+            None => CExpr::none(),
+        };
+        // A text C gives back can point into a value the call took.
+        for (ty, value) in taken {
+            self.release(ty, &value, f);
+        }
+        Ok(made)
+    }
+
+    /// A value of Math as C takes it: a text as the address of its bytes.
+    fn c_value(&self, ty: Type, value: &str) -> Result<String, Error> {
+        let kind = c_kind(&self.program.structs, ty).ok_or_else(refused)?;
+        Ok(match kind {
+            CKind::Text { optional: true } => {
+                format!("({value} == NULL ? NULL : {value}->bytes)")
+            }
+            CKind::Text { optional: false } => format!("{value}->bytes"),
+            _ => value.to_string(),
+        })
+    }
+
+    /// A value of Math from what C gave. A text is copied, and `free`
+    /// frees the one of C after its copy when the program owns it.
+    fn of_c(
+        &mut self,
+        ty: Type,
+        raw: &str,
+        free: Option<&str>,
+        name: &str,
+        f: &mut Frame,
+    ) -> Result<CExpr, Error> {
+        let kind = c_kind(&self.program.structs, ty).ok_or_else(refused)?;
+        Ok(match kind {
+            CKind::Real | CKind::Single | CKind::Whole(_) => CExpr::fixed(raw),
+            CKind::Bool => CExpr::fixed(format!("(uint8_t)({raw} != 0)")),
+            CKind::Text { optional } | CKind::Handle { optional } => {
+                let held = if matches!(kind, CKind::Text { .. }) {
+                    let copy = f.temp(
+                        "math_rt_text *",
+                        "text",
+                        &format!("math_rt_text_of_c({raw})"),
+                        true,
+                    );
+                    if let Some(free) = free {
+                        self.frees.borrow_mut().insert(free.to_string());
+                        f.call(format!("{free}({raw});"));
+                    }
+                    copy
+                } else {
+                    CExpr::fixed(raw)
+                };
+                if !optional {
+                    self.fail_if(
+                        &format!("{} == NULL", held.text),
+                        &format!(
+                            "the C function `{name}` gave NULL, and its head has no `?` for it"
+                        ),
+                        f,
+                    );
+                }
+                held
+            }
+        })
+    }
+
+    /// The head of a C function of an `import C` block, which the C
+    /// declares.
+    pub(super) fn foreign_head(&self, at: usize) -> Option<String> {
+        let program = self.program;
+        let function = &program.functions[at];
+        let foreign = function.foreign.as_ref()?;
+        let mut params = Vec::new();
+        for (local, out) in foreign.outs.iter().enumerate() {
+            let kind = c_kind(&program.structs, function.locals[local])?;
+            let c_type = c_type_of(kind);
+            params.push(if *out { format!("{c_type}*") } else { c_type });
+        }
+        let gives = if function.result == Type::Unit {
+            "void".to_string()
+        } else {
+            c_type_of(c_kind(&program.structs, function.result)?)
+        };
+        let params = if params.is_empty() {
+            "void".to_string()
+        } else {
+            params.join(", ")
+        };
+        Some(format!(
+            "{}{}({params});",
+            gives_prefix(&gives),
+            function.symbol
+        ))
+    }
+}
+
+/// The C type of a value of a C function.
+fn c_type_of(kind: CKind) -> String {
+    match kind {
+        CKind::Real => "double".to_string(),
+        CKind::Single => "float".to_string(),
+        CKind::Whole(whole) => super::types::whole_type(whole).to_string(),
+        CKind::Bool => "uint8_t".to_string(),
+        CKind::Text { .. } => "char *".to_string(),
+        CKind::Handle { .. } => "void *".to_string(),
+    }
+}
+
+/// A C type in front of a name, with the space C puts there.
+pub(super) fn gives_prefix(c_type: &str) -> String {
+    if c_type.ends_with('*') {
+        c_type.to_string()
+    } else {
+        format!("{c_type} ")
+    }
+}
+
+/// The local a value is read from, when it is a local or a part of one.
+fn root_local(expr: &Expr) -> Option<usize> {
+    match &expr.kind {
+        ExprKind::Local(local) => Some(*local),
+        ExprKind::Part { base, .. }
+        | ExprKind::Element { base, .. }
+        | ExprKind::Value { base, .. }
+        | ExprKind::Unwrap { value: base, .. }
+        | ExprKind::Heap(HeapOp::Deref { base, .. }) => root_local(base),
+        _ => None,
+    }
+}

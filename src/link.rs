@@ -11,6 +11,7 @@ use std::{
     process::Command,
 };
 
+use serde::{Deserialize, Serialize};
 use tempfile::tempdir;
 
 use self::{
@@ -19,14 +20,19 @@ use self::{
 };
 use crate::{
     cache::{keep, name_of, root},
-    codegen::CLinks,
     error::Error,
+    options::Options,
 };
 
 const RUNTIME: &str = include_str!("runtime.c");
-/// How `cc` compiles the runtime. It is a part of the name the object file
-/// of the runtime is kept under.
-const RUNTIME_FLAGS: &str = "-O2";
+/// The types and the function heads of the runtime, which `runtime.c` and
+/// the C of C mode include.
+pub const RUNTIME_HEADER: &str = include_str!("runtime.h");
+/// The name `runtime.c` includes the header by.
+const HEADER_NAME: &str = "runtime.h";
+/// How `cc` compiles the runtime in a build with no LTO, also in a build
+/// that does not optimize the program.
+const RUNTIME_LEVEL: &str = "-O2";
 /// The C compiler, which also knows how this system links a program.
 const CC: &str = "cc";
 /// The folder the line of the linker and the small list of C functions
@@ -35,19 +41,54 @@ const LINKER: &str = "linker";
 /// The file of the kept line.
 const LINE: &str = "line.json";
 
-/// Links a program. `object` is the object file of its own code, and
-/// `libraries` are the object files of the libraries it uses.
-pub fn link(object: &[u8], libraries: &[PathBuf], c: &CLinks, output: &Path) -> Result<(), Error> {
-    let flags = c.flags();
+/// What a link needs for the C functions a build calls.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CLinks {
+    pub libraries: Vec<String>,
+    /// A C function of the system that the standard library does not name.
+    pub unlisted: bool,
+}
+
+impl CLinks {
+    pub fn add(&mut self, other: &Self) {
+        for library in &other.libraries {
+            if !self.libraries.contains(library) {
+                self.libraries.push(library.clone());
+            }
+        }
+        self.unlisted |= other.unlisted;
+    }
+
+    pub fn flags(&self) -> Vec<String> {
+        self.libraries
+            .iter()
+            .map(|library| format!("-l{library}"))
+            .collect()
+    }
+}
+
+/// Links a program from the object files of its code, of the standard
+/// library and of the libraries it uses, with the options of the build.
+pub fn link(
+    objects: &[PathBuf],
+    c: &CLinks,
+    options: &Options,
+    output: &Path,
+) -> Result<(), Error> {
+    let mut flags = c.flags();
     let dir = tempdir().map_err(Error::backend)?;
-    let object_path = dir.path().join("program.o");
-    write(&object_path, object).map_err(Error::backend)?;
     let kept = root();
     let runtimes = kept.as_ref().map(|root| root.join("runtime"));
-    let runtime = runtime_object(runtimes.as_deref(), dir.path())?;
-    let mut objects = vec![object_path];
-    objects.extend(libraries.iter().cloned());
-    objects.push(runtime.clone());
+    let runtime = runtime_object(runtimes.as_deref(), dir.path(), options)?;
+    let mut objects = objects.to_vec();
+    objects.push(runtime);
+    // With LTO the optimizer runs while `cc` links, and another flag of
+    // `cc` can change the link too, so such a link goes through `cc`.
+    let link_flags = options.link_flags();
+    if !link_flags.is_empty() {
+        flags.extend(link_flags);
+        return through_cc(&objects, &flags, output, false).map(drop);
+    }
     let Some(folder) = kept.map(|root| root.join(LINKER)) else {
         // With no folder to keep the line in, every link goes through `cc`.
         return through_cc(&objects, &flags, output, false).map(drop);
@@ -62,7 +103,7 @@ pub fn link(object: &[u8], libraries: &[PathBuf], c: &CLinks, output: &Path) -> 
         // standard library names.
         let listed = c.libraries.is_empty() && !c.unlisted;
         let small = known.small.as_ref().filter(|_| listed);
-        let list = small.and_then(|small| small_list(&folder, &small.target, &runtime));
+        let list = small.and_then(|small| small_list(&folder, &small.target, &objects));
         if known.link(&objects, &flags, output, list.as_deref()) {
             return Ok(());
         }
@@ -150,12 +191,35 @@ fn cc(mut command: Command, job: &str) -> Result<String, Error> {
     }
 }
 
-/// The object file of the C runtime. `cc` compiles it 1 time, then it is
-/// taken from the folder `kept`, so a build only links it. With no such
-/// folder, or one that cannot be written, it is compiled into `scratch`
-/// for this build alone.
-fn runtime_object(kept: Option<&Path>, scratch: &Path) -> Result<PathBuf, Error> {
-    let name = name_of(&[RUNTIME.as_bytes(), RUNTIME_FLAGS.as_bytes()]);
+/// The flags `cc` compiles the runtime with for a build with `options`.
+fn runtime_flags(options: &Options) -> Vec<String> {
+    if options.lto {
+        return options.compile_flags();
+    }
+    let mut flags = vec![RUNTIME_LEVEL.to_string()];
+    if options.debug {
+        flags.push("-g".to_string());
+    }
+    flags.extend(options.flags.iter().cloned());
+    flags
+}
+
+/// The object file of the C runtime. `cc` compiles it 1 time for each set
+/// of flags, then it is taken from the folder `kept`, so a build only links
+/// it. With no such folder, or one that cannot be written, it is compiled
+/// into `scratch` for this build alone.
+fn runtime_object(
+    kept: Option<&Path>,
+    scratch: &Path,
+    options: &Options,
+) -> Result<PathBuf, Error> {
+    let flags = runtime_flags(options);
+    let named = flags.join(" ");
+    let name = name_of(&[
+        RUNTIME.as_bytes(),
+        RUNTIME_HEADER.as_bytes(),
+        named.as_bytes(),
+    ]);
     let kept = kept.map(|folder| folder.join(name).join("runtime.o"));
     if let Some(kept) = &kept
         && kept.is_file()
@@ -165,9 +229,10 @@ fn runtime_object(kept: Option<&Path>, scratch: &Path) -> Result<PathBuf, Error>
     let source = scratch.join("runtime.c");
     let made = scratch.join("runtime.o");
     write(&source, RUNTIME).map_err(Error::backend)?;
+    write(scratch.join(HEADER_NAME), RUNTIME_HEADER).map_err(Error::backend)?;
     let mut command = Command::new(CC);
     command
-        .arg(RUNTIME_FLAGS)
+        .args(&flags)
         .arg("-c")
         .arg(&source)
         .arg("-o")
@@ -193,12 +258,12 @@ mod tests {
     fn the_runtime_is_compiled_once_and_then_taken_from_the_kept_folder() {
         let kept = tempdir().unwrap();
         let first = tempdir().unwrap();
-        let made = runtime_object(Some(kept.path()), first.path()).unwrap();
+        let made = runtime_object(Some(kept.path()), first.path(), &Options::debug()).unwrap();
         assert!(made.starts_with(kept.path()), "{}", made.display());
         assert!(made.is_file());
         // The second build finds it there and writes no source to compile.
         let second = tempdir().unwrap();
-        let found = runtime_object(Some(kept.path()), second.path()).unwrap();
+        let found = runtime_object(Some(kept.path()), second.path(), &Options::debug()).unwrap();
         assert_eq!(found, made);
         assert!(!second.path().join("runtime.c").exists());
     }
@@ -206,7 +271,7 @@ mod tests {
     #[test]
     fn with_no_kept_folder_the_runtime_is_compiled_for_the_build_alone() {
         let scratch = tempdir().unwrap();
-        let made = runtime_object(None, scratch.path()).unwrap();
+        let made = runtime_object(None, scratch.path(), &Options::debug()).unwrap();
         assert_eq!(made, scratch.path().join("runtime.o"));
         assert!(made.is_file());
     }

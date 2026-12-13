@@ -621,6 +621,7 @@ impl<'a> Scope<'a> {
                         then: block,
                         otherwise: typed::Block {
                             drops: Vec::new(),
+                            lines: None,
                             steps: Vec::new(),
                             tail: Some(Box::new(next)),
                         },
@@ -644,6 +645,7 @@ impl<'a> Scope<'a> {
         Ok(Expr {
             kind: ExprKind::Block(typed::Block {
                 drops: Vec::new(),
+                lines: None,
                 steps,
                 tail: chain.map(Box::new),
             }),

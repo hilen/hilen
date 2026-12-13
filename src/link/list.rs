@@ -1,24 +1,22 @@
 //! The small list of C functions. The linker of Apple reads a list of
 //! every function of the system for each link, which is about half of its
-//! time. The list has the C functions of the system that the standard
-//! library names, the power function, and what the C runtime calls. The
-//! compiler writes them as a list of its own, in the text form the linker
-//! reads. A program that calls any other C function links without it.
+//! time. The small list has only the functions of the system that the
+//! objects of a link call: each symbol they leave open that none of them
+//! defines. The compiler writes them as a list of its own, in the text form
+//! the linker reads. A program that calls a C function of another library
+//! links without it.
 
 use std::{
+    collections::BTreeSet,
     fs::read,
     path::{Path, PathBuf},
 };
 
 use object::{File, Object, ObjectSymbol};
 
-use super::{RUNTIME, RUNTIME_FLAGS};
 use crate::{
-    ast::{Body, Program},
     cache::{name_of, store},
-    codegen::POW,
     error::Error,
-    library::{FILES, standard},
 };
 
 /// The library every program on a mac gets the functions of C from.
@@ -26,64 +24,55 @@ const SYSTEM: &str = "/usr/lib/libSystem.B.dylib";
 /// The ending of a list, a text based stub of a library.
 const ENDING: &str = "tbd";
 
-/// The list for a system like `arm64-macos`, in the folder `folder`,
-/// written when it is not there yet. `runtime` is the object file of the
-/// C runtime. None when the list cannot be made: the link then reads the
-/// list of the system.
-pub fn small_list(folder: &Path, target: &str, runtime: &Path) -> Option<PathBuf> {
-    // Another runtime or another standard library needs other functions,
-    // so each gets a list of its own.
-    let mut parts = vec![
-        RUNTIME.as_bytes(),
-        RUNTIME_FLAGS.as_bytes(),
-        target.as_bytes(),
-    ];
-    parts.extend(FILES.iter().map(|file| file.text.as_bytes()));
-    let path = folder.join(format!("{}.{ENDING}", name_of(&parts)));
-    if path.is_file() {
-        return Some(path);
-    }
-    match needed(runtime)
-        .and_then(|names| store(text(target, &names).as_bytes(), &path).map_err(Error::backend))
-    {
-        Ok(()) => Some(path),
+/// The list for a system like `arm64-macos` and the object files
+/// `objects`, in the folder `folder`, written when it is not there yet.
+/// None when the list cannot be made, like for an object with the code of
+/// LTO in it, which is no machine code yet: the link then reads the list
+/// of the system.
+pub fn small_list(folder: &Path, target: &str, objects: &[PathBuf]) -> Option<PathBuf> {
+    let names = match needed(objects) {
+        Ok(names) => names,
         Err(error) => {
             eprintln!(
                 "math: the list of C functions was not written: {}",
                 error.message()
             );
+            return None;
+        }
+    };
+    let mut parts = vec![target.as_bytes()];
+    parts.extend(names.iter().map(String::as_bytes));
+    let path = folder.join(format!("{}.{ENDING}", name_of(&parts)));
+    if path.is_file() {
+        return Some(path);
+    }
+    match store(text(target, &names).as_bytes(), &path) {
+        Ok(()) => Some(path),
+        Err(error) => {
+            eprintln!("math: the list of C functions was not written: {error}");
             None
         }
     }
 }
 
-/// The symbols of the C functions a program can need, sorted.
-fn needed(runtime: &Path) -> Result<Vec<String>, Error> {
-    let bytes = read(runtime).map_err(Error::backend)?;
-    let object = File::parse(bytes.as_slice()).map_err(Error::backend)?;
-    let mut names = Vec::new();
-    for symbol in object.symbols().filter(ObjectSymbol::is_undefined) {
-        names.push(symbol.name().map_err(Error::backend)?.to_string());
+/// The symbols the object files leave open and none of them defines,
+/// sorted.
+fn needed(objects: &[PathBuf]) -> Result<Vec<String>, Error> {
+    let mut open = BTreeSet::new();
+    let mut defined = BTreeSet::new();
+    for path in objects {
+        let bytes = read(path).map_err(Error::backend)?;
+        let object = File::parse(bytes.as_slice()).map_err(Error::backend)?;
+        for symbol in object.symbols() {
+            let name = symbol.name().map_err(Error::backend)?.to_string();
+            if symbol.is_undefined() {
+                open.insert(name);
+            } else if symbol.is_global() {
+                defined.insert(name);
+            }
+        }
     }
-    let mut library = Program::default();
-    standard(&mut library)?;
-    let system = |body: &Body| match body {
-        Body::Foreign(foreign) => library
-            .imports
-            .get(foreign.block)
-            .is_some_and(|block| block.library.is_none()),
-        Body::Code(_) | Body::Hidden { .. } => false,
-    };
-    let named = library
-        .functions
-        .iter()
-        .filter(|function| system(&function.body))
-        .map(|function| function.name.as_str());
-    // The symbol of a C function has a `_` in front of its name on a mac.
-    names.extend(named.chain([POW]).map(|name| format!("_{name}")));
-    names.sort();
-    names.dedup();
-    Ok(names)
+    Ok(open.difference(&defined).cloned().collect())
 }
 
 /// The list as the linker reads it.
@@ -107,18 +96,23 @@ mod tests {
     use tempfile::tempdir;
 
     use super::{super::runtime_object, *};
+    use crate::options::Options;
 
     #[test]
-    fn the_functions_come_from_the_runtime_and_the_standard_library() {
+    fn the_functions_are_the_ones_the_objects_call_and_none_defines() {
         let scratch = tempdir().unwrap();
-        let runtime = runtime_object(None, scratch.path()).unwrap();
-        let names = needed(&runtime).unwrap();
-        let has = |wanted: &str| names.iter().any(|name| name == wanted);
-        // From the standard library and from the sign `^`.
-        assert!(has("_sqrt") && has("_atan2") && has("_pow"), "{names:?}");
-        // From the runtime. Its symbol has a `_` in front only on a mac.
-        let runtime = |name: &String| name.trim_start_matches('_') == "strtod";
-        assert!(names.iter().any(runtime), "{names:?}");
+        let runtime = runtime_object(None, scratch.path(), &Options::debug()).unwrap();
+        let names = needed(&[runtime]).unwrap();
+        // The runtime calls `strtod` of C. Its symbol has a `_` in front
+        // only on a mac.
+        let named = |wanted: &str| {
+            names
+                .iter()
+                .any(|name| name.trim_start_matches('_') == wanted)
+        };
+        assert!(named("strtod"), "{names:?}");
+        // And it calls its own functions, which it defines.
+        assert!(!named("math_rt_fail"), "{names:?}");
         assert!(names.is_sorted());
     }
 

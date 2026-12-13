@@ -1,0 +1,661 @@
+//! The types of the C. A number is a number of C with its bits. A text, a
+//! list, a function value and a heap are the address of their block in
+//! the runtime. A struct is a struct of C with its fields in their order.
+//! An enum is the number of its case, then the values of its cases in a
+//! union, the way `layout` lays it out in memory. An `Option` whose value
+//! has a spare value is that value alone, and `None` is the spare value.
+
+use std::ops::Range;
+
+use super::{Writer, emit::Out, names::Names};
+use crate::{
+    layout::{Cases, case_parts, cases, count, layout, live_part},
+    number::{Whole, name_of},
+    typed::Type,
+};
+
+/// The name of the union of the values of the cases of an enum.
+const CASES: &str = "as";
+/// The name of the number of the case of an enum.
+const TAG: &str = "tag";
+
+impl Writer<'_> {
+    /// The C name of each struct, and of its fields or cases.
+    pub(super) fn name_structs(&mut self) {
+        let program = self.program;
+        for item in &program.structs {
+            let mut base = item.name.clone();
+            for of in &item.of {
+                if matches!(of, Type::Unit | Type::Unknown) {
+                    continue;
+                }
+                base.push('_');
+                base.push_str(&self.tag(*of));
+            }
+            let name = self.names.fresh(&base);
+            self.structs.push(name);
+            let mut inside = Names::default();
+            let fields: Vec<String> = if item.cases.is_empty() {
+                item.fields
+                    .iter()
+                    .map(|field| inside.fresh(&field.name))
+                    .collect()
+            } else {
+                item.cases
+                    .iter()
+                    .map(|case| inside.fresh(&case.name))
+                    .collect()
+            };
+            self.fields.push(fields);
+            self.live.push(inside.fresh("alive"));
+        }
+    }
+
+    /// The name of a type as a part of a C name, like `Text_list`.
+    pub(super) fn tag(&self, ty: Type) -> String {
+        let program = self.program;
+        match ty {
+            Type::Real | Type::Float32 | Type::Whole(_) => name_of(ty).unwrap_or_default(),
+            Type::Bool => "Bool".to_string(),
+            Type::Text => "Text".to_string(),
+            Type::Array(at) => format!("{}_list", self.tag(program.arrays[at])),
+            Type::Dict(at) => {
+                let (key, value) = program.dicts[at];
+                format!("{}_{}_dict", self.tag(key), self.tag(value))
+            }
+            Type::Function(at) => {
+                let (takes, gives) = &program.callables[at];
+                let mut name = "fn".to_string();
+                for taken in takes {
+                    name.push('_');
+                    name.push_str(&self.tag(*taken));
+                }
+                name.push_str("_to_");
+                name.push_str(&self.tag(*gives));
+                name
+            }
+            Type::Heap(at) => format!("{}_heap", self.tag(program.heaps[at])),
+            Type::Weak(at) => format!("{}_weak", self.tag(program.heaps[at])),
+            Type::Handle(at) => program.handles[at].name.clone(),
+            Type::Struct(index) => self
+                .structs
+                .get(index)
+                .cloned()
+                .unwrap_or_else(|| program.structs[index].name.clone()),
+            Type::Unit | Type::Unknown | Type::Open(_) | Type::Meta(_) | Type::Args(_) => {
+                "Void".to_string()
+            }
+        }
+    }
+
+    /// The C type of a value of the type.
+    pub(super) fn c_type(&self, ty: Type) -> String {
+        match ty {
+            Type::Real => "double".to_string(),
+            Type::Float32 => "float".to_string(),
+            Type::Bool => "uint8_t".to_string(),
+            Type::Whole(whole) => whole_type(whole).to_string(),
+            Type::Text => "math_rt_text *".to_string(),
+            Type::Array(_) | Type::Dict(_) => "math_rt_list *".to_string(),
+            Type::Function(_) => "math_rt_closure *".to_string(),
+            Type::Heap(_) | Type::Weak(_) => "math_rt_heap *".to_string(),
+            Type::Handle(_) => "void *".to_string(),
+            Type::Struct(index) => {
+                if let Some(inner) = self.spared(index) {
+                    return self.c_type(inner);
+                }
+                self.use_struct(index);
+                self.structs[index].clone()
+            }
+            Type::Unit | Type::Unknown | Type::Open(_) | Type::Meta(_) | Type::Args(_) => {
+                "void".to_string()
+            }
+        }
+    }
+
+    /// Notes that the C names the struct at `index`, and each struct its
+    /// fields hold.
+    fn use_struct(&self, index: usize) {
+        if !self.used.borrow_mut().insert(index) {
+            return;
+        }
+        let item = &self.program.structs[index];
+        let inner = item
+            .fields
+            .iter()
+            .map(|field| field.ty)
+            .chain(item.cases.iter().flat_map(|case| case.data.iter().copied()));
+        for ty in inner {
+            self.c_type(ty);
+        }
+    }
+
+    /// The type of the value of an `Option` that has no tag, whose `None`
+    /// is a spare value of its value. None for any other struct.
+    pub(super) fn spared(&self, index: usize) -> Option<Type> {
+        match cases(&self.program.structs, index) {
+            Cases::Spare { .. } if !self.program.structs[index].cases.is_empty() => {
+                self.program.structs[index].cases[0].data.first().copied()
+            }
+            _ => None,
+        }
+    }
+
+    /// How many parts a value of the type has, see `layout`.
+    pub(super) fn parts(&self, ty: Type) -> usize {
+        count(&self.program.structs, ty)
+    }
+
+    /// The bytes of a value of the type.
+    pub(super) fn bytes(&self, ty: Type) -> u32 {
+        layout(&self.program.structs, ty).size
+    }
+
+    /// The C path from a value of the type `ty` to the parts `reals` of
+    /// it, like `.from.x`. `target` is the type of the value there, which
+    /// tells a struct from its only field. With none the path goes as deep
+    /// as the parts let it.
+    pub(super) fn path(&self, ty: Type, reals: Range<usize>, target: Option<Type>) -> String {
+        self.find(ty, reals, target).unwrap_or_default()
+    }
+
+    /// `path`, or None when the parts are no 1 value of C, like the fields
+    /// of the parent at the start of a child struct.
+    fn find(&self, ty: Type, reals: Range<usize>, target: Option<Type>) -> Option<String> {
+        let whole = reals.start == 0 && reals.end == self.parts(ty);
+        if whole && target.is_none_or(|target| target == ty) && !self.deeper(ty, target) {
+            return Some(String::new());
+        }
+        let program = self.program;
+        let Type::Struct(index) = ty else {
+            return whole.then(String::new);
+        };
+        if let Some(inner) = self.spared(index) {
+            return self.find(inner, reals, target);
+        }
+        let item = &program.structs[index];
+        if item.cases.is_empty() {
+            let mut at = 0;
+            for (field, name) in item.fields.iter().zip(&self.fields[index]) {
+                let size = self.parts(field.ty);
+                if size > 0 && reals.start >= at && reals.end <= at + size {
+                    let inner = reals.start - at..reals.end - at;
+                    return Some(format!(".{name}{}", self.find(field.ty, inner, target)?));
+                }
+                // A field of no parts shares its place with the next one,
+                // its type tells it.
+                if size == 0 && reals == (at..at) && target == Some(field.ty) {
+                    return Some(format!(".{name}"));
+                }
+                at += size;
+            }
+            if item.live && reals.start == live_part(&program.structs, index) {
+                return Some(format!(".{}", self.live[index]));
+            }
+            return whole.then(String::new);
+        }
+        if reals == (0..1) {
+            return Some(format!(".{TAG}"));
+        }
+        for (case_at, case) in item.cases.iter().enumerate() {
+            let range = case_parts(&program.structs, index, case_at);
+            if reals.start < range.start || reals.end > range.end {
+                continue;
+            }
+            let mut at = range.start;
+            for (data_at, data) in case.data.iter().enumerate() {
+                let size = self.parts(*data);
+                if size > 0 && reals.start >= at && reals.end <= at + size {
+                    let inner = reals.start - at..reals.end - at;
+                    return Some(format!(
+                        ".{CASES}.{}._{data_at}{}",
+                        self.fields[index][case_at],
+                        self.find(*data, inner, target)?
+                    ));
+                }
+                at += size;
+            }
+        }
+        whole.then(String::new)
+    }
+
+    /// The fields of the struct `target` that the parts `reals` of a value
+    /// of the type `ty` hold, each with its path there, when the parts are
+    /// several fields of the value, like the fields of the parent at the
+    /// start of a child struct. None when they are 1 value of C.
+    pub(super) fn spread(
+        &self,
+        ty: Type,
+        reals: Range<usize>,
+        target: Type,
+    ) -> Option<Vec<(String, String)>> {
+        if self.find(ty, reals.clone(), Some(target)).is_some() {
+            return None;
+        }
+        let Type::Struct(index) = target else {
+            return None;
+        };
+        let item = &self.program.structs[index];
+        if !item.cases.is_empty() {
+            return None;
+        }
+        let mut at = reals.start;
+        let mut fields = Vec::new();
+        for (field, name) in item.fields.iter().zip(&self.fields[index]) {
+            let size = self.parts(field.ty);
+            if size == 0 {
+                continue;
+            }
+            fields.push((name.clone(), self.path(ty, at..at + size, Some(field.ty))));
+            at += size;
+        }
+        Some(fields)
+    }
+
+    /// The parts `reals` of the value `base` of the type `ty`, read as a
+    /// value of the type `target`.
+    pub(super) fn part_text(
+        &self,
+        ty: Type,
+        base: &str,
+        reals: Range<usize>,
+        target: Type,
+    ) -> String {
+        match self.spread(ty, reals.clone(), target) {
+            Some(fields) => {
+                let values: Vec<String> = fields
+                    .iter()
+                    .map(|(field, path)| format!(".{field} = {base}{path}"))
+                    .collect();
+                format!("({}){{ {} }}", self.c_type(target), values.join(", "))
+            }
+            None => format!("{base}{}", self.path(ty, reals, Some(target))),
+        }
+    }
+
+    /// With no target, a struct whose parts are all one field goes on into
+    /// that field.
+    fn deeper(&self, ty: Type, target: Option<Type>) -> bool {
+        if target.is_some() {
+            return false;
+        }
+        let Type::Struct(index) = ty else {
+            return false;
+        };
+        let item = &self.program.structs[index];
+        item.cases.is_empty() && item.fields.len() == 1 && !item.live
+    }
+
+    /// The path of the part of a value of the type `ty` that holds the
+    /// spare value of an `Option` of it, and whether that part is an
+    /// address.
+    fn spare_part(&self, ty: Type) -> (String, bool) {
+        match ty {
+            Type::Struct(index) => match self.spared(index) {
+                Some(inner) => self.spare_part(inner),
+                None => (format!(".{TAG}"), false),
+            },
+            Type::Bool | Type::Whole(_) => (String::new(), false),
+            _ => (String::new(), true),
+        }
+    }
+
+    /// The spare value that stands for `None` in an `Option` of the struct
+    /// `index`, which has no tag, as C writes it.
+    fn none_part(&self, index: usize) -> String {
+        let Cases::Spare { value, .. } = cases(&self.program.structs, index) else {
+            return "0".to_string();
+        };
+        let Some(inner) = self.spared(index) else {
+            return value.to_string();
+        };
+        let (_, address) = self.spare_part(inner);
+        if address {
+            "NULL".to_string()
+        } else {
+            value.to_string()
+        }
+    }
+
+    /// A C condition that holds when the value `value` of the enum `ty` is
+    /// its case `case`.
+    pub(super) fn is_case(&self, ty: Type, value: &str, case: usize) -> String {
+        let Type::Struct(index) = ty else {
+            return "1".to_string();
+        };
+        match self.spared(index) {
+            Some(inner) => {
+                let (part, _) = self.spare_part(inner);
+                let sign = if case == 0 { "!=" } else { "==" };
+                format!("{value}{part} {sign} {}", self.none_part(index))
+            }
+            None => format!("{value}.{TAG} == {case}"),
+        }
+    }
+
+    /// The number of the case of the value `value` of the enum `ty`.
+    pub(super) fn case_of(&self, ty: Type, value: &str) -> String {
+        let Type::Struct(index) = ty else {
+            return "0".to_string();
+        };
+        match self.spared(index) {
+            Some(_) => format!("(uint32_t)({})", self.is_case(ty, value, 1)),
+            None => format!("{value}.{TAG}"),
+        }
+    }
+
+    /// The value of the case `case` of the enum `ty`, which holds `data`,
+    /// a value for each value of the case.
+    pub(super) fn variant(&self, ty: Type, case: usize, data: &[String]) -> String {
+        let Type::Struct(index) = ty else {
+            return String::new();
+        };
+        if let Some(inner) = self.spared(index) {
+            if case == 0 {
+                return data.first().cloned().unwrap_or_default();
+            }
+            return self.with_spare(inner, &self.none_part(index));
+        }
+        let name = &self.structs[index];
+        self.use_struct(index);
+        if data.is_empty() {
+            return format!("({name}){{ .{TAG} = {case} }}");
+        }
+        let case_name = &self.fields[index][case];
+        format!(
+            "({name}){{ .{TAG} = {case}, .{CASES}.{case_name} = {{ {} }} }}",
+            data.join(", ")
+        )
+    }
+
+    /// A value of the type `ty` whose spare part holds `spare`.
+    fn with_spare(&self, ty: Type, spare: &str) -> String {
+        match ty {
+            Type::Struct(index) => match self.spared(index) {
+                Some(inner) => self.with_spare(inner, spare),
+                None => {
+                    self.use_struct(index);
+                    format!("({}){{ .{TAG} = {spare} }}", self.structs[index])
+                }
+            },
+            _ => spare.to_string(),
+        }
+    }
+
+    /// The path of the value at `data` of the case `case` of the enum `ty`.
+    pub(super) fn case_value(&self, ty: Type, case: usize, data: usize) -> String {
+        let Type::Struct(index) = ty else {
+            return String::new();
+        };
+        if self.spared(index).is_some() {
+            return String::new();
+        }
+        format!(".{CASES}.{}._{data}", self.fields[index][case])
+    }
+
+    /// The zero of a value of the type: a value that holds nothing.
+    pub(super) fn zero(&self, ty: Type) -> String {
+        match ty {
+            Type::Real => "0.0".to_string(),
+            Type::Float32 => "0.0f".to_string(),
+            Type::Bool | Type::Whole(_) => "0".to_string(),
+            Type::Text
+            | Type::Array(_)
+            | Type::Dict(_)
+            | Type::Function(_)
+            | Type::Heap(_)
+            | Type::Weak(_)
+            | Type::Handle(_) => "NULL".to_string(),
+            Type::Struct(index) => match self.spared(index) {
+                Some(inner) => self.zero(inner),
+                None => {
+                    self.use_struct(index);
+                    format!("({}){{0}}", self.structs[index])
+                }
+            },
+            Type::Unit | Type::Unknown | Type::Open(_) | Type::Meta(_) | Type::Args(_) => {
+                String::new()
+            }
+        }
+    }
+
+    /// The zero of a value of the type in the declaration of a C local.
+    pub(super) fn zero_init(&self, ty: Type) -> String {
+        match ty {
+            Type::Struct(index) if self.spared(index).is_none() => {
+                self.use_struct(index);
+                if self.parts(ty) == 0 {
+                    "{}".to_string()
+                } else {
+                    "{0}".to_string()
+                }
+            }
+            Type::Struct(index) => self
+                .spared(index)
+                .map_or_else(String::new, |inner| self.zero_init(inner)),
+            _ => self.zero(ty),
+        }
+    }
+
+    /// A struct value from the value of each field, each with the place of
+    /// its first part, in any order.
+    pub(super) fn literal(&self, ty: Type, fields: &[(usize, String)]) -> String {
+        let Type::Struct(index) = ty else {
+            return String::new();
+        };
+        let program = self.program;
+        let item = &program.structs[index];
+        let mut written = Vec::new();
+        let mut at = 0;
+        for (field, name) in item.fields.iter().zip(&self.fields[index]) {
+            if let Some((_, value)) = fields.iter().find(|(start, _)| *start == at)
+                && self.parts(field.ty) > 0
+            {
+                written.push(format!(".{name} = {value}"));
+            }
+            at += self.parts(field.ty);
+        }
+        if item.live
+            && let Some((_, value)) = fields.iter().find(|(start, _)| *start == at)
+        {
+            written.push(format!(".{} = {value}", self.live[index]));
+        }
+        self.use_struct(index);
+        if written.is_empty() {
+            return format!("({}){}", self.structs[index], self.zero_init(ty));
+        }
+        format!("({}){{ {} }}", self.structs[index], written.join(", "))
+    }
+
+    /// A struct value from the value of each field, in their order.
+    pub(super) fn of_fields(&self, ty: Type, values: &[String]) -> String {
+        let Type::Struct(index) = ty else {
+            return String::new();
+        };
+        self.use_struct(index);
+        format!("({}){{ {} }}", self.structs[index], values.join(", "))
+    }
+
+    /// The name of the live mark of the struct at `index`.
+    pub(super) fn live_name(&self, index: usize) -> &str {
+        &self.live[index]
+    }
+
+    /// The C name of the field `field` of the struct at `index`.
+    pub(super) fn field_name(&self, index: usize, field: usize) -> &str {
+        &self.fields[index][field]
+    }
+
+    /// The struct and enum definitions the C names, each behind the ones
+    /// it holds by value, with a check that each has the size and the
+    /// alignment of its layout.
+    pub(super) fn write_types(&self, out: &mut Out) {
+        let used: Vec<usize> = self.used.borrow().iter().copied().collect();
+        if !used.is_empty() {
+            out.gap();
+        }
+        for index in &used {
+            let name = &self.structs[*index];
+            out.line(&format!("typedef struct {name} {name};"));
+        }
+        let mut done = Vec::new();
+        for index in &used {
+            self.define(*index, &mut done, out);
+        }
+        self.write_callables(out);
+    }
+
+    fn define(&self, index: usize, done: &mut Vec<usize>, out: &mut Out) {
+        if done.contains(&index) {
+            return;
+        }
+        done.push(index);
+        let item = &self.program.structs[index];
+        let inner = item
+            .fields
+            .iter()
+            .map(|field| field.ty)
+            .chain(item.cases.iter().flat_map(|case| case.data.iter().copied()));
+        for ty in inner {
+            if let Some(held) = self.by_value(ty) {
+                self.define(held, done, out);
+            }
+        }
+        let name = &self.structs[index];
+        out.gap();
+        out.line(&format!("struct {name} {{"));
+        if item.cases.is_empty() {
+            // A field with no parts, like one of an empty struct, takes no
+            // room in C either.
+            for (field, field_name) in item.fields.iter().zip(&self.fields[index]) {
+                if self.parts(field.ty) == 0 && !matches!(field.ty, Type::Struct(_)) {
+                    continue;
+                }
+                out.line(&format!("    {};", self.member(field.ty, field_name)));
+            }
+            if item.live {
+                out.line(&format!("    uint8_t {};", self.live[index]));
+            }
+        } else {
+            let tag = if item.cases.len() <= 256 {
+                "uint8_t"
+            } else {
+                "uint16_t"
+            };
+            out.line(&format!("    {tag} {TAG};"));
+            if item.cases.iter().any(|case| !case.data.is_empty()) {
+                out.line("    union {");
+                for (case, case_name) in item.cases.iter().zip(&self.fields[index]) {
+                    if case.data.is_empty() {
+                        continue;
+                    }
+                    out.line("        struct {");
+                    for (at, data) in case.data.iter().enumerate() {
+                        out.line(&format!(
+                            "            {};",
+                            self.member(*data, &format!("_{at}"))
+                        ));
+                    }
+                    out.line(&format!("        }} {case_name};"));
+                }
+                out.line(&format!("    }} {CASES};"));
+            }
+        }
+        out.line("};");
+        let shape = layout(&self.program.structs, Type::Struct(index));
+        out.line(&format!(
+            "_Static_assert(sizeof({name}) == {} && _Alignof({name}) == {}, \"{name} lies in memory as Math lays it out\");",
+            shape.size, shape.align
+        ));
+    }
+
+    /// A member of a struct of C.
+    fn member(&self, ty: Type, name: &str) -> String {
+        super::emit::declare(&self.c_type(ty), name)
+    }
+
+    /// The struct a value of the type holds by value, which C defines in
+    /// front of the struct that holds it.
+    fn by_value(&self, ty: Type) -> Option<usize> {
+        match ty {
+            Type::Struct(index) => match self.spared(index) {
+                Some(inner) => self.by_value(inner),
+                None => Some(index),
+            },
+            _ => None,
+        }
+    }
+
+    /// A value of the type holds a list, a text, a function value or a
+    /// heap somewhere, which a copy and a drop of it reach.
+    pub(super) fn counted(&self, ty: Type) -> bool {
+        let program = self.program;
+        match ty {
+            Type::Array(_)
+            | Type::Dict(_)
+            | Type::Text
+            | Type::Function(_)
+            | Type::Heap(_)
+            | Type::Weak(_) => true,
+            Type::Struct(index) => {
+                let item = &program.structs[index];
+                if item.drop.is_some() || item.copy.is_some() {
+                    return true;
+                }
+                let fields = item.fields.iter().map(|field| field.ty);
+                let cases = item.cases.iter().flat_map(|case| case.data.iter().copied());
+                fields.chain(cases).any(|inner| self.counted(inner))
+            }
+            _ => false,
+        }
+    }
+
+    /// A value of the type holds a heap somewhere, so it is never copied.
+    pub(super) fn holds_heap(&self, ty: Type) -> bool {
+        self.holds_heap_in(ty, &mut Vec::new())
+    }
+
+    fn holds_heap_in(&self, ty: Type, seen: &mut Vec<usize>) -> bool {
+        let program = self.program;
+        match ty {
+            Type::Heap(_) => true,
+            Type::Struct(index) => {
+                if seen.contains(&index) {
+                    return false;
+                }
+                seen.push(index);
+                let item = &program.structs[index];
+                if item.drop.is_some() && item.copy.is_none() {
+                    return true;
+                }
+                let fields = item.fields.iter().map(|field| field.ty);
+                let cases = item.cases.iter().flat_map(|case| case.data.iter().copied());
+                fields
+                    .chain(cases)
+                    .any(|inner| self.holds_heap_in(inner, seen))
+            }
+            Type::Array(at) => self.holds_heap_in(program.arrays[at], seen),
+            Type::Dict(at) => {
+                let (key, value) = program.dicts[at];
+                self.holds_heap_in(key, seen) || self.holds_heap_in(value, seen)
+            }
+            _ => false,
+        }
+    }
+}
+
+/// The C type of a whole number.
+pub(super) fn whole_type(whole: Whole) -> &'static str {
+    match (whole.bits, whole.signed) {
+        (8, true) => "int8_t",
+        (8, false) => "uint8_t",
+        (16, true) => "int16_t",
+        (16, false) => "uint16_t",
+        (32, true) => "int32_t",
+        (32, false) => "uint32_t",
+        (64, true) => "int64_t",
+        (64, false) => "uint64_t",
+        (_, true) => "__int128",
+        (_, false) => "unsigned __int128",
+    }
+}
