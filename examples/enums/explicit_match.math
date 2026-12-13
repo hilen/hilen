@@ -1,0 +1,17 @@
+Shape {
+    Circle(R)
+    Rect(R R)
+}
+
+main {
+    shape = Shape.Rect(3 4)
+    match shape {
+        Shape.Circle(r: R) => { print(r) }
+        Shape.Rect(w: R h: R) => { print(w * h) }
+    }
+    found: Z? = 7
+    match found {
+        Option<Z>.Some(n: Z) => { print(n) }
+        Option<Z>.None => {}
+    }
+}

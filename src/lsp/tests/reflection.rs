@@ -1,11 +1,11 @@
-//! Reflection as an editor sees it: a type as a value, the parts a match
-//! on it gives, and a call with its `T` written.
+//! Reflection as an editor sees it: the `Type` of a type, like `T.type`,
+//! the parts a match on it gives, and a call with its `T` written.
 
 use super::*;
 
 const SHOW: &str = "Point { x: R y: R }
 
-show T -> Text = T {
+show T -> Text = T.type {
     Struct(info) {
         for field in info.fields {
             print(field.name)
@@ -42,11 +42,12 @@ fn a_match_on_a_type_gives_its_parts_to_an_editor() {
     let types = marked(&index, SHOW, Role::Type);
     assert!(types.contains(&"Point"), "{types:?}");
     assert_eq!(marked(&index, SHOW, Role::TypeParameter), ["T", "T", "T"]);
+    assert!(marked(&index, SHOW, Role::Keyword).contains(&"type"));
 }
 
 const CASES: &str = "Move { Step(R R) Stop }
 
-show T -> Text = T {
+show T -> Text = T.type {
     Enum(info) {
         for case in info.cases {
             print(case.name)

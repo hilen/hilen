@@ -6,7 +6,7 @@ use std::{fs::write, path::Path, process::Command};
 
 use tempfile::tempdir;
 
-use super::{basics::programs, error, error_in, folder, freed, run};
+use super::{basics::programs, error, error_in, folder, freed, math, run};
 
 #[test]
 fn functions_have_their_whole_head() {
@@ -312,7 +312,7 @@ enum Move {
 }
 
 fn main() -> Void {
-    Point {
+    Point.type {
         Struct(info: StructType) {
             let draft: Builder<Point> = info.builder()
             draft.set(info.fields[0], 3.0)
@@ -320,7 +320,7 @@ fn main() -> Void {
         }
         _ {}
     }
-    Move {
+    Move.type {
         Enum(info) {
             info.case("Turn") {
                 Some(turn) {
@@ -338,13 +338,13 @@ fn main() -> Void {
     assert_eq!(run(source), "Some(Point { x: 3 })\nSome(Turn(90))\n");
     assert_eq!(
         error(
-            "main {\n    Point {\n        Struct(info) {\n            d: Builder<Text> = info.builder\n        }\n        _ {}\n    }\n}\n\nPoint {\n    x: R\n}\n"
+            "main {\n    Point.type {\n        Struct(info) {\n            d: Builder<Text> = info.builder\n        }\n        _ {}\n    }\n}\n\nPoint {\n    x: R\n}\n"
         ),
         "main.math:4:24: a `Builder` builds a struct or a case of an enum"
     );
     assert_eq!(
         error(
-            "main {\n    Point {\n        Struct(info) {\n            d = info.builder()\n            print(d.build(1))\n        }\n        _ {}\n    }\n}\n\nPoint {\n    x: R\n}\n"
+            "main {\n    Point.type {\n        Struct(info) {\n            d = info.builder()\n            print(d.build(1))\n        }\n        _ {}\n    }\n}\n\nPoint {\n    x: R\n}\n"
         ),
         "main.math:5:21: wrong number of arguments for `build`: 0 needed, 1 given"
     );
@@ -358,10 +358,10 @@ fn a_function_on_a_known_list_has_its_head_written() {
 }
 
 fn main() -> Void {
-    Point {
+    Point.type {
         Struct(info: StructType) {
             print(info.fields.map(fn(a: Field) -> Text { return a.name }))
-            print(info.fields.filter(fn(a: Field) -> Bool { return a.type == R }).count())
+            print(info.fields.filter(fn(a: Field) -> Bool { return a.type == R.type }).count())
             print(info.fields.map(fn(field: Field) -> Z { return field.index }))
         }
         _ {}
@@ -371,7 +371,7 @@ fn main() -> Void {
     assert_eq!(run(source), "[\"x\" \"y\"]\n2\n[0 1]\n");
     assert_eq!(
         error(
-            "Point {\n    x: R\n}\n\nmain {\n    Point {\n        Struct(info) {\n            print(info.fields.map(fn(a: Field) -> Text {\n                b = a.name\n                return b\n            }))\n        }\n        _ {}\n    }\n}\n"
+            "Point {\n    x: R\n}\n\nmain {\n    Point.type {\n        Struct(info) {\n            print(info.fields.map(fn(a: Field) -> Text {\n                b = a.name\n                return b\n            }))\n        }\n        _ {}\n    }\n}\n"
         ),
         "main.math:8:35: this array is known while the program is built, so its method runs then, with a function that gives 1 value, like `fn(a: Field) -> Text { return a.name }`"
     );
@@ -507,12 +507,12 @@ fn main() -> Void {
     make("not used").drop()
     let folder: Folder = Folder { file: File { name: "in folder" } }
     let kept: Option<File> = Option<File>.Some(File { name: "in option" })
-    kept {
-        Some(held: File) {
+    match kept {
+        Option<File>.Some(held: File) => {
             print("held {held.name}")
             held.drop()
         }
-        None {
+        Option<File>.None => {
             print("none")
             kept.drop()
         }
@@ -571,3 +571,202 @@ fn every_example_runs_the_same_in_explicit_code() {
         wrong.join("\n")
     );
 }
+
+/// A match is written like Rust: `match` in front of the value, each case
+/// with its enum in front of it and `=>` behind it, and the value of each
+/// arm in `{ }`. An arm on 1 line of the source stays on 1 line, so the 2
+/// sides keep the same lines.
+#[test]
+fn a_match_is_written_like_rust() {
+    let dir = folder(&[("main.math", MATCHES)]);
+    let written = math(&dir, &["explicit", "main.math"]);
+    assert!(
+        written.status.success(),
+        "{}",
+        String::from_utf8_lossy(&written.stderr)
+    );
+    assert_eq!(String::from_utf8(written.stdout).unwrap(), MATCHES_EXPLICIT);
+}
+
+const MATCHES: &str = r#"Shape {
+    Circle(R)
+    Rect(R R)
+}
+
+File {
+    name: Text
+}
+
+File {
+    drop {
+        print("close {name}")
+    }
+}
+
+area Shape -> R = a {
+    Circle(r) PI * r^2
+    Rect(w h) { w * h }
+}
+
+half R -> Result<R> = if a >= 0 { Ok(a / 2) } else { Err("{a} is below 0") }
+
+twice R -> Result<R> {
+    f = File { name: "kept" }
+    h = half(a)?
+    Ok(h * 4)
+}
+
+main {
+    shape = Shape.Rect(3 4)
+    shape {
+        Circle(r) print(r)
+        Rect(_ h) {
+            print(h)
+        }
+    }
+    print(area(shape))
+    Shape.type {
+        Enum(info) print(info.cases.count)
+        _ {}
+    }
+    print(twice(-1))
+}
+"#;
+
+const MATCHES_EXPLICIT: &str = r#"enum Shape {
+    Circle(R)
+    Rect(R R)
+}
+
+struct File {
+    name: Text
+}
+
+impl File {
+    fn drop(self: File) -> Void {
+        print("close {self.name}")
+    }
+}
+
+fn area(a: Shape) -> R {
+    return match a {
+        Shape.Circle(r: R) => { PI * r^2.0 }
+        Shape.Rect(w: R h: R) => { w * h }
+    }
+}
+
+fn half(a: R) -> Result<R> {
+    return if a >= 0.0 {
+        Result<R>.Ok(a / 2.0)
+    } else {
+        Result<R>.Err("{a} is below 0")
+    }
+}
+
+fn twice(a: R) -> Result<R> {
+    let f: File = File { name: "kept" }
+    let h: R = match half(a) {
+        Result<R>.Ok(found: R) => { found }
+        Result<R>.Err(why: Text) => {
+            f.drop()
+            return Result<R>.Err(why)
+        }
+    }
+    f.drop()
+    return Result<R>.Ok(h * 4.0)
+}
+
+fn main() -> Void {
+    let shape: Shape = Shape.Rect(3.0 4.0)
+    match shape {
+        Shape.Circle(r: R) => { print(r) }
+        Shape.Rect(_ h: R) => {
+            print(h)
+        }
+    }
+    print(area(shape))
+    match Shape.type {
+        Type.Enum(info: EnumType) => { print(info.cases.count()) }
+        _ => {}
+    }
+    print(twice(-1.0))
+}
+"#;
+
+/// An empty line stands between 2 items only where the source has one, so
+/// both sides keep the same lines.
+#[test]
+fn an_empty_line_stands_between_items_only_where_the_source_has_one() {
+    let source = "TAU = 2 * PI
+HALF: R = 0.5
+// A quarter of a whole.
+QUARTER = HALF / 2
+
+double R = 2 * a
+main {
+    print(double(QUARTER))
+}
+";
+    let dir = folder(&[("main.math", source)]);
+    let written = math(&dir, &["explicit", "main.math"]);
+    assert!(
+        written.status.success(),
+        "{}",
+        String::from_utf8_lossy(&written.stderr)
+    );
+    assert_eq!(
+        String::from_utf8(written.stdout).unwrap(),
+        "const TAU = 2 * PI
+const HALF: R = 0.5
+// A quarter of a whole.
+const QUARTER = HALF / 2
+
+fn double(a: R) -> R {
+    return 2.0 * a
+}
+fn main() -> Void {
+    print(double(QUARTER))
+}
+"
+    );
+}
+
+/// An array and a dictionary have their long names: the types `Array<T>`
+/// and `Dictionary<K, V>`, and the values made by `new` and `empty`.
+#[test]
+fn a_list_is_written_with_its_long_names() {
+    let dir = folder(&[("main.math", LISTS)]);
+    let written = math(&dir, &["explicit", "main.math"]);
+    assert!(
+        written.status.success(),
+        "{}",
+        String::from_utf8_lossy(&written.stderr)
+    );
+    assert_eq!(String::from_utf8(written.stdout).unwrap(), LISTS_EXPLICIT);
+}
+
+const LISTS: &str = r#"main {
+    primes = [2 3 5]
+    empty: [Z] = []
+    grid = [[1 0] [0 1]]
+    ages = ["ona": 30 "jonas": 40]
+    none: [Text: Z] = [:]
+    print(primes)
+    print(empty.count + none.count)
+    print(grid[1])
+    print(ages["ona"])
+}
+"#;
+
+const LISTS_EXPLICIT: &str = r#"fn main() -> Void {
+    let primes: Array<Z> = Array.new(2, 3, 5)
+    let empty: Array<Z> = Array.empty()
+    let grid: Array<Array<Z>> = Array.new(Array.new(1, 0), Array.new(0, 1))
+    let ages: Dictionary<Text, Z> = Dictionary.new("ona": 30, "jonas": 40)
+    let none: Dictionary<Text, Z> = Dictionary.empty()
+    print(primes)
+    print(empty.count() + none.count())
+    print(grid[1])
+    print(ages["ona"])
+}
+"#;

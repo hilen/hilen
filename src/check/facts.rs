@@ -11,7 +11,7 @@ use std::collections::{HashMap, HashSet};
 
 use super::{Tables, body::Scope, template::Told};
 use crate::{
-    ast::{BOOL, HEAP, TEXT, VOID, WEAK, function_type},
+    ast::{ARRAY, BOOL, DICTIONARY, HEAP, TEXT, VOID, WEAK, function_type},
     error::{Pos, Unit},
     meta::BUILDER,
     number::name_of,
@@ -644,10 +644,10 @@ impl Tables<'_> {
             Type::Bool => BOOL.to_string(),
             Type::Text => TEXT.to_string(),
             Type::Unit => VOID.to_string(),
-            Type::Array(at) => format!("[{}]", part(self.element(at))),
+            Type::Array(at) => format!("{ARRAY}<{}>", part(self.element(at))),
             Type::Dict(at) => {
                 let (key, value) = self.entry(at);
-                format!("[{}: {}]", part(key), part(value))
+                format!("{DICTIONARY}<{}, {}>", part(key), part(value))
             }
             Type::Function(at) => {
                 let (takes, gives) = self.callable(at);

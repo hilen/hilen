@@ -6,7 +6,7 @@ use super::{
     template::{Generics, Named, Pattern},
 };
 use crate::{
-    ast::{self, ANY, BOOL, Body, CTEXT, OPTION, TEXT, TypeName},
+    ast::{self, ANY, ARRAY, BOOL, Body, CTEXT, DICTIONARY, OPTION, TEXT, TypeName},
     error::{Error, Origin, Pos, Unit},
     library::FILES,
     meta::{BUILDER, Meta},
@@ -46,7 +46,7 @@ impl<'a> Tables<'a> {
             for handle in &block.handles {
                 let name = handle.name.as_str();
                 let unit = handle.pos.origin.unit();
-                let built_in = [BOOL, TEXT, ANY, CTEXT, BUILDER].contains(&name)
+                let built_in = [BOOL, TEXT, ANY, CTEXT, BUILDER, ARRAY, DICTIONARY].contains(&name)
                     || Meta::named(name).is_some();
                 if built_in || number::named(name).is_some() {
                     return Err(Error::at(

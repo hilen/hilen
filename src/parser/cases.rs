@@ -158,10 +158,19 @@ impl Parser<'_> {
     }
 
     /// The arms of a match start `ahead` tokens after the next one: a case
-    /// or a `_`.
+    /// or a `_`. A case with its enum in front of it can have a library in
+    /// front of that, like `geo.Shape.Circle(r)`.
     pub(super) fn arms_at(&self, ahead: usize) -> bool {
         self.capital_at(ahead)
             || matches!(self.peek_at(ahead), TokenKind::Ident(arm) if arm == ANY_CASE)
+            || (self.library_at(ahead) && self.peek_at(ahead + 3) == &TokenKind::Dot)
+    }
+
+    /// The case of the next arm has its enum in front of it, like
+    /// `Shape.Circle(r)`, `Option<R>.Some(x)` or `geo.Shape.Circle(r)`.
+    fn owner_at(&self) -> bool {
+        (self.capital_at(0) && matches!(self.peek_at(1), TokenKind::Dot | TokenKind::Less))
+            || (self.library_at(0) && self.peek_at(3) == &TokenKind::Dot)
     }
 
     /// The next token stands right at the one before it, with no space.
@@ -195,18 +204,25 @@ impl Parser<'_> {
     }
 
     /// 1 arm: a case with a name for each of its values in `()` right
-    /// behind it, or `_`, and then on the same line a value or a block.
+    /// behind it, or `_`, then a `=>` or none, and on the same line a value
+    /// or a block. The case can have its enum in front of it.
     fn arm(&mut self) -> Result<Arm, Error> {
+        let owner = if self.owner_at() {
+            Some(self.arm_enum()?)
+        } else {
+            None
+        };
         let Token { kind, pos, .. } = self.advance();
         let case = match kind {
-            TokenKind::Ident(name) if name == ANY_CASE => None,
+            TokenKind::Ident(name) if name == ANY_CASE && owner.is_none() => None,
             TokenKind::Ident(name) if starts_capital(&name) => Some(name),
             other => {
-                return Err(unexpected(
-                    "a case like `Circle(r)`, `_` or `}`",
-                    &other,
-                    pos,
-                ));
+                let wanted = if owner.is_some() {
+                    "a case of the enum"
+                } else {
+                    "a case like `Circle(r)`, `_` or `}`"
+                };
+                return Err(unexpected(wanted, &other, pos));
             }
         };
         let mut binds = Vec::new();
@@ -252,6 +268,7 @@ impl Parser<'_> {
                 return Err(no_values(name, open));
             }
         }
+        self.eat(&TokenKind::FatArrow);
         if self.line_ends() || matches!(self.peek(), TokenKind::End | TokenKind::RightBrace) {
             return Err(Error::at(
                 pos,
@@ -273,9 +290,37 @@ impl Parser<'_> {
         };
         Ok(Arm {
             case,
+            owner,
             pos,
             binds,
             body,
+        })
+    }
+
+    /// The enum in front of the case of an arm, with the library in front
+    /// of it and its types in `< >`, up to the `.` behind it. A type name
+    /// reads a case behind its enum as a type, so it is not read here.
+    fn arm_enum(&mut self) -> Result<TypeName, Error> {
+        let library = if self.library_at(0) {
+            let (library, _) = self.name("a library")?;
+            self.advance();
+            Some(library)
+        } else {
+            None
+        };
+        let (name, pos) = self.name("an enum")?;
+        let args = if self.peek() == &TokenKind::Less {
+            self.written_types()?
+        } else {
+            Vec::new()
+        };
+        self.expect(&TokenKind::Dot, "`.` and a case")?;
+        Ok(TypeName {
+            library,
+            name,
+            pos,
+            args,
+            list: None,
         })
     }
 }

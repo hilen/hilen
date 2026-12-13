@@ -1,7 +1,7 @@
 // The values reflection gives. Each one exists only while the program is
-// built, the program never holds one. In a template `T` is a `Type`, and
-// so is the name of a type, like `Point` or `R`. A match on a `Type` gives
-// its parts, like `T { Struct(info) .. }`.
+// built, the program never holds one. The `.type` behind a type gives its
+// `Type`, like `T.type` or `Point.type`. A match on a `Type` gives its
+// parts, like `T.type { Struct(info) .. }`.
 
 // A type, which a match takes apart.
 Type {

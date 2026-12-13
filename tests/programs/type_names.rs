@@ -113,12 +113,12 @@ swap<First, Second> Both<First, Second> -> Both<Second, First> = Both { first: a
 
 apply<From, To>(xs: [From], f: From -> To) -> [To] = xs.map(f(a))
 
-convert<From, To> From -> To? = To {
+convert<From, To> From -> To? = To.type {
     Text Some("{a}")
     _ None
 }
 
-kinds<First, Second> Both<First, Second> -> Text = "{First} and {Second}"
+kinds<First, Second> Both<First, Second> -> Text = "{First.type} and {Second.type}"
 
 main {
     p = pair(1, "a")

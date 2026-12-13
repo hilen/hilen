@@ -468,6 +468,11 @@ impl<'a> Body<'a> {
                 self.mark(Role::Keyword);
                 Some(Ty::Bool)
             }
+            // The value of a match stands behind its `match`.
+            TokenKind::Match => {
+                self.mark(Role::Control);
+                return self.chain();
+            }
             TokenKind::SelfValue => {
                 self.mark(Role::Keyword);
                 self.owner()
@@ -536,6 +541,9 @@ impl<'a> Body<'a> {
                     }
                     inner.map(|ty| Ty::one(HEAP, ty))
                 }
+                // `Array.new(1, 2)` and `Array.empty()` are arrays, and the
+                // same calls on `Dictionary` dictionaries.
+                Some(TokenKind::Dot) if self.long_list() => self.long_list_value(),
                 // A capital name with `()` is a case that holds values, or
                 // a constant that holds a function.
                 Some(TokenKind::LeftParen)

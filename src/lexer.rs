@@ -9,6 +9,8 @@ use crate::error::{Error, Origin, Pos};
 pub enum TokenKind {
     If,
     Else,
+    /// `match`, in front of the value of a match, like `match ip { .. }`.
+    Match,
     SelfValue,
     While,
     For,
@@ -80,6 +82,8 @@ pub enum TokenKind {
     Colon,
     Semicolon,
     Arrow,
+    /// `=>`, between the case of an arm and its value, like `V4 => 4`.
+    FatArrow,
     Dot,
     /// `..`, between the 2 ends of the range of a `for`.
     DotDot,
@@ -127,6 +131,7 @@ impl Display for TokenKind {
             Self::Let => "let",
             Self::Mut => "mut",
             Self::If => "if",
+            Self::Match => "match",
             Self::Else => "else",
             Self::SelfValue => "self",
             Self::While => "while",
@@ -156,6 +161,7 @@ impl Display for TokenKind {
             Self::Colon => ":",
             Self::Semicolon => ";",
             Self::Arrow => "->",
+            Self::FatArrow => "=>",
             Self::Dot => ".",
             Self::DotDot => "..",
             Self::Equals => "=",
@@ -340,6 +346,7 @@ fn keyword(text: &str) -> Option<TokenKind> {
         "const" => TokenKind::Const,
         "let" => TokenKind::Let,
         "mut" => TokenKind::Mut,
+        "match" => TokenKind::Match,
         _ => return None,
     })
 }
@@ -652,6 +659,7 @@ impl Lexer {
             '.' if self.eat('.') => TokenKind::DotDot,
             '.' => TokenKind::Dot,
             '=' if self.eat('=') => TokenKind::EqualEqual,
+            '=' if self.eat('>') => TokenKind::FatArrow,
             '=' => TokenKind::Equals,
             '!' if self.eat('=') => TokenKind::NotEqual,
             '!' => TokenKind::Exclamation,

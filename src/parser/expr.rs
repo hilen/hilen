@@ -3,11 +3,11 @@
 
 use std::mem::replace;
 
-use super::{Parser, binary, unexpected};
+use super::{Parser, binary, types::long_list_type, unexpected};
 use crate::{
     ast::{
-        BinaryOp, Comparison, EXPECT, Expr, ExprKind, FieldInit, Lambda, Link, Logic, Named, Piece,
-        TOLD, TypeName,
+        ARRAY, BinaryOp, Comparison, DICTIONARY, EMPTY, EXPECT, Expr, ExprKind, FieldInit, Lambda,
+        Link, Logic, NEW, Named, Piece, TOLD, TYPE_OF, TypeName,
     },
     error::{Error, Pos},
     lexer::{Token, TokenKind},
@@ -308,9 +308,19 @@ impl Parser<'_> {
             TokenKind::False => ExprKind::Bool(false),
             TokenKind::SelfValue => ExprKind::SelfValue,
             TokenKind::If => return self.branch(pos),
+            TokenKind::Match => {
+                let value = self.condition()?;
+                return self.matching(value);
+            }
             TokenKind::Fn => return self.lambda(pos),
             TokenKind::LeftBracket => return self.list(pos),
             TokenKind::Ident(name) => {
+                if let Some(list) = self.long_list(&name, pos)? {
+                    return Ok(list);
+                }
+                if let Some(of) = self.type_of(&name, pos)? {
+                    return Ok(of);
+                }
                 // A capital name with `()` is a case that holds values,
                 // like `Circle(2)`. A function starts with a small letter.
                 if starts_capital(&name)
@@ -365,6 +375,25 @@ impl Parser<'_> {
                     let types = self.written_types()?;
                     self.expect(&TokenKind::Dot, "`.`")?;
                     let (case, case_pos) = self.name("a case")?;
+                    // The `Type` of a copy of a template or of a list type,
+                    // like `Pair<R>.type` or `Array<R>.type`.
+                    if case == TYPE_OF && self.peek() != &TokenKind::LeftParen {
+                        let ty = if name == ARRAY || name == DICTIONARY {
+                            long_list_type(&name, types, pos)?
+                        } else {
+                            TypeName {
+                                library: None,
+                                name,
+                                pos,
+                                args: types,
+                                list: None,
+                            }
+                        };
+                        return Ok(Expr {
+                            kind: ExprKind::TypeOf(ty),
+                            pos,
+                        });
+                    }
                     let ty = TypeName {
                         library: None,
                         name,
@@ -453,7 +482,7 @@ impl Parser<'_> {
 
     /// The types in `< >` behind the name of a template struct or enum in
     /// a value, which `behind_types` found.
-    fn written_types(&mut self) -> Result<Vec<TypeName>, Error> {
+    pub(super) fn written_types(&mut self) -> Result<Vec<TypeName>, Error> {
         self.notes.type_brackets.push(self.at);
         self.advance();
         let mut types = Vec::new();
@@ -602,6 +631,102 @@ impl Parser<'_> {
         self.lines = line;
         self.spaced = spaced;
         Ok(args)
+    }
+
+    /// `.type` behind a type name, from the name on, which stands at `pos`,
+    /// like `Point.type`, or with the library in front, like
+    /// `geo.Point.type`. None when no `.type` stands here.
+    fn type_of(&mut self, name: &str, pos: Pos) -> Result<Option<Expr>, Error> {
+        let named = |parser: &Self, ahead: usize| {
+            parser.peek_at(ahead) == &TokenKind::Dot
+                && matches!(parser.peek_at(ahead + 1), TokenKind::Ident(word) if word == TYPE_OF)
+                && parser.peek_at(ahead + 2) != &TokenKind::LeftParen
+        };
+        let library = if starts_capital(name) && named(self, 0) {
+            None
+        } else if !starts_capital(name)
+            && self.peek() == &TokenKind::Dot
+            && self.capital_at(1)
+            && named(self, 2)
+        {
+            self.advance();
+            Some(name.to_string())
+        } else {
+            return Ok(None);
+        };
+        let (name, pos) = match library {
+            Some(_) => self.name("a type")?,
+            None => (name.to_string(), pos),
+        };
+        self.advance();
+        self.advance();
+        let ty = TypeName {
+            library,
+            name,
+            pos,
+            args: Vec::new(),
+            list: None,
+        };
+        Ok(Some(Expr {
+            kind: ExprKind::TypeOf(ty),
+            pos,
+        }))
+    }
+
+    /// `Array.new(..)`, `Array.empty()`, `Dictionary.new(..)` or
+    /// `Dictionary.empty()` from the dot behind its first name, which
+    /// stands at `pos`: the long forms of `[1 2]`, `[]`, `["a": 1]` and
+    /// `[:]`. None when no such call stands here.
+    fn long_list(&mut self, name: &str, pos: Pos) -> Result<Option<Expr>, Error> {
+        let made =
+            matches!(self.peek_at(1), TokenKind::Ident(word) if word == NEW || word == EMPTY);
+        if (name != ARRAY && name != DICTIONARY)
+            || self.peek() != &TokenKind::Dot
+            || !made
+            || self.peek_at(2) != &TokenKind::LeftParen
+        {
+            return Ok(None);
+        }
+        self.advance();
+        let (word, _) = self.name("`new` or `empty`")?;
+        self.advance();
+        let array = name == ARRAY;
+        let kind = if word == EMPTY {
+            self.expect(&TokenKind::RightParen, "`)`, an empty list takes no value")?;
+            if array {
+                ExprKind::Array(Vec::new())
+            } else {
+                ExprKind::Dict(Vec::new())
+            }
+        } else if array {
+            ExprKind::Array(self.args()?)
+        } else {
+            ExprKind::Dict(self.pairs()?)
+        };
+        Ok(Some(Expr { kind, pos }))
+    }
+
+    /// The `key: value` pairs of `Dictionary.new(..)`, after its `(`, with
+    /// a `,` between 2 of them.
+    fn pairs(&mut self) -> Result<Vec<(Expr, Expr)>, Error> {
+        let outer = replace(&mut self.bare, false);
+        let line = replace(&mut self.lines, false);
+        let spaced = replace(&mut self.spaced, false);
+        let mut pairs = Vec::new();
+        while self.peek() != &TokenKind::RightParen {
+            let key = self.expr()?;
+            self.expect(&TokenKind::Colon, "`:` and the value of the key")?;
+            let value = self.expr()?;
+            pairs.push((key, value));
+            if !self.eat(&TokenKind::Comma) {
+                break;
+            }
+        }
+        self.expect(&TokenKind::RightParen, "`,` or `)`")?;
+        self.bare = outer;
+        self.lines = line;
+        self.spaced = spaced;
+        Ok(pairs)
     }
 
     /// The `field: value` pieces of a struct value, after its `{`. They

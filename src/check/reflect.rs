@@ -1,7 +1,7 @@
 //! Reflection: a type as a value the checker knows, and the values that
-//! describe its parts. `T` is the `Type` of a copy of a template, a match
-//! on a `Type` gives its parts, like `T { Struct(info) .. }`, and the parts
-//! have fields and methods, like `info.fields` and `field.get(value)`. The
+//! describe its parts. `T.type` is the `Type` of `T`, a match on a `Type`
+//! gives its parts, like `T.type { Struct(info) .. }`, and the parts have
+//! fields and methods, like `info.fields` and `field.get(value)`. The
 //! checker runs all of it while it builds, so the program holds only the
 //! code a person would write by hand.
 
@@ -47,7 +47,7 @@ const OPTION_CASES: [(&str, usize); 2] = [("Some", 1), ("None", 0)];
 /// The fields of each type of reflection, as a message lists them.
 fn fields_of(meta: Meta) -> &'static str {
     match meta {
-        Meta::Type => "no fields, a match on it gives its parts, like `T { Struct(info) .. }`",
+        Meta::Type => "no fields, a match on it gives its parts, like `T.type { Struct(info) .. }`",
         Meta::StructType => "the fields `name`, `fields` and `methods`",
         Meta::EnumType => "the fields `name` and `cases`",
         Meta::Case => "the fields `name`, `index` and `fields`",
@@ -586,6 +586,12 @@ impl<'a> Scope<'a> {
                 chosen = chosen.or(Some(arm));
                 continue;
             };
+            match (&arm.owner, &found) {
+                (Some(written), Known::Type(_)) => type_owner(written)?,
+                (Some(written), _) => self.arm_owner(written, value.ty)?,
+                (None, Known::Type(_)) => self.note_prefix(arm.pos, Type::Meta(Meta::Type)),
+                (None, _) => self.note_prefix(arm.pos, value.ty),
+            }
             let Some(at) = cases.iter().position(|(known, _)| known == name) else {
                 return Err(Error::at(
                     arm.pos,
@@ -680,4 +686,19 @@ impl<'a> Scope<'a> {
             None => Ok(value),
         }
     }
+}
+
+/// The enum written in front of the case of an arm of a match on a type
+/// is `Type`.
+fn type_owner(written: &ast::TypeName) -> Result<(), Error> {
+    if written.name == Meta::Type.name() && written.args.is_empty() && written.library.is_none() {
+        return Ok(());
+    }
+    Err(Error::at(
+        written.pos,
+        format!(
+            "a match on a type has the cases of `Type`, so its arms have no case of `{}`",
+            written.name
+        ),
+    ))
 }

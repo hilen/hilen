@@ -96,7 +96,7 @@ fn an_exclamation_on_a_value_of_reflection_is_decided_by_the_checker() {
 }}
 
 main {{
-    Move {{
+    Move.type {{
         Enum(info) print(info.case(\"{case}\")!.name)
         _ {{}}
     }}

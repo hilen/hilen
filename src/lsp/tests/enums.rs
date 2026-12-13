@@ -246,3 +246,41 @@ fn a_text_has_its_own_color() {
     assert_eq!(marked(&index, source, Role::Text), ["\"Ip V4\""]);
     assert_eq!(marked(&index, source, Role::Function), ["main", "print"]);
 }
+
+/// A match written like Rust, with its word, the enums in front of its
+/// cases, its `=>` and the types of the names of its arms.
+const WRITTEN: &str = "Shape {
+    Circle(R)
+    Rect(R R)
+}
+
+main {
+    s = Shape.Rect(3 4)
+    area = match s {
+        Shape.Circle(r: R) => { r }
+        Shape.Rect(w: R _) => { w }
+    }
+}
+";
+
+#[test]
+fn a_match_written_like_rust_has_its_colors() {
+    let index = index(WRITTEN);
+    assert_eq!(marked(&index, WRITTEN, Role::Control), ["match"]);
+    assert_eq!(
+        marked(&index, WRITTEN, Role::Case),
+        ["Circle", "Rect", "Rect", "Circle", "Rect"]
+    );
+    let types = marked(&index, WRITTEN, Role::Type);
+    assert_eq!(types.iter().filter(|name| **name == "Shape").count(), 4);
+    assert_eq!(types.iter().filter(|name| **name == "R").count(), 5);
+    assert_eq!(
+        marked(&index, WRITTEN, Role::Variable),
+        ["s", "area", "s", "r", "r", "w", "w"]
+    );
+    let known = alone(&index);
+    let describe = |name: &str| known.describe(&local(0, name), WRITTEN).unwrap();
+    assert_eq!(describe("r"), "r: R");
+    assert_eq!(describe("w"), "w: R");
+    assert_eq!(describe("area"), "area: R");
+}

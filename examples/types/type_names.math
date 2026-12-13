@@ -36,9 +36,9 @@ zip<First, Second>(xs: [First], ys: [Second]) -> [Both<First, Second>] {
 
 apply<From, To>(xs: [From], f: From -> To) -> [To] = xs.map(f(a))
 
-describe<First, Second> Both<First, Second> -> Text = "{First} and {Second}"
+describe<First, Second> Both<First, Second> -> Text = "{First.type} and {Second.type}"
 
-empty<Value> -> Value? = Value {
+empty<Value> -> Value? = Value.type {
     Number(_) 0
     Text ""
     _ None

@@ -1,0 +1,12 @@
+main {
+    primes: Array<R> = Array.new(2, 3, 5)
+    primes.append(7)
+    print(primes)
+    empty: Array<R> = Array.empty()
+    print(empty.is_empty)
+    ages: Dictionary<Text, R> = Dictionary.new("ona": 30, "jonas": 40)
+    ages["tomas"] = 20
+    print(ages.count)
+    counts: Dictionary<Text, R> = Dictionary.empty()
+    print(counts.count)
+}

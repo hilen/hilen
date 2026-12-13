@@ -57,7 +57,7 @@ JsonWriter {
 
 JsonWriter {
     value T {
-        T {
+        T.type {
             Bool {
                 if a {
                     out += "true"
@@ -116,7 +116,7 @@ JsonWriter {
             }
             Option(inner) {
                 inner {
-                    Option(_) refuse("json cannot write an option inside an option, {T}")
+                    Option(_) refuse("json cannot write an option inside an option, {T.type}")
                     _ {}
                 }
                 a {
@@ -130,7 +130,7 @@ JsonWriter {
                 }
             }
             Heap(_) held(a)
-            Weak(_) refuse("json cannot write {T}, a `Weak` has no form in JSON")
+            Weak(_) refuse("json cannot write {T.type}, a `Weak` has no form in JSON")
             Struct(info) info.method("json") {
                 Some(own) {
                     out += own.call(a)
@@ -197,7 +197,7 @@ JsonWriter {
                     }
                 }
             }
-            _ refuse("json cannot write {T}")
+            _ refuse("json cannot write {T.type}")
         }
     }
 
@@ -268,7 +268,7 @@ JsonReader {
 }
 
 JsonReader {
-    value -> Result<T> = T {
+    value -> Result<T> = T.type {
         Bool {
             if four('t', 'r', 'u', 'e') {
                 at += 4
@@ -346,7 +346,7 @@ JsonReader {
         }
         Option(inner) {
             inner {
-                Option(_) refuse("from_json cannot read an option inside an option, {T}")
+                Option(_) refuse("from_json cannot read an option inside an option, {T.type}")
                 _ {}
             }
             if four('n', 'u', 'l', 'l') {
@@ -494,12 +494,12 @@ JsonReader {
             at = start
             Err("expected a case of {info.name} with a value, found {found}")
         }
-        _ refuse("from_json cannot read {T}")
+        _ refuse("from_json cannot read {T.type}")
     }
 
     // The key of a dictionary of the type `T` from the text of a key of
     // an object, which starts at `start`.
-    key_of(name: Text, start: Z) -> Result<T> = T {
+    key_of(name: Text, start: Z) -> Result<T> = T.type {
         Text Ok(name)
         Number(_) {
             inner = JsonReader { text: name at: 0 }
@@ -513,7 +513,7 @@ JsonReader {
                 Err(_) {}
             }
             at = start
-            Err("expected a key that is a number of the type {T}, found \"{name}\"")
+            Err("expected a key that is a number of the type {T.type}, found \"{name}\"")
         }
         Enum(info) {
             for case in info.cases {
@@ -531,12 +531,12 @@ JsonReader {
             at = start
             Err("expected a key that is a case of {info.name}, found \"{name}\"")
         }
-        _ refuse("from_json cannot read a key of the type {T}")
+        _ refuse("from_json cannot read a key of the type {T.type}")
     }
 
     // A number of the type `T`. A whole number type takes only a whole
     // number in its range.
-    number -> Result<T> = T {
+    number -> Result<T> = T.type {
         Number(kind) {
             start = at
             whole = scan?
@@ -553,7 +553,7 @@ JsonReader {
                         digit = U128(text.byte(place) - '0')
                         if size > (biggest - digit) / 10 {
                             at = start
-                            return Err("expected a number that fits in {T}, found {written}")
+                            return Err("expected a number that fits in {T.type}, found {written}")
                         }
                         size = size * 10 + digit
                     }
@@ -565,7 +565,7 @@ JsonReader {
                     }
                     if real >= 1.7014118346046923e38 {
                         at = start
-                        return Err("expected a number that fits in {T}, found {written}")
+                        return Err("expected a number that fits in {T.type}, found {written}")
                     }
                     size = U128(real)
                 }
@@ -582,7 +582,7 @@ JsonReader {
                 }
                 if not fits {
                     at = start
-                    return Err("expected a number that fits in {T}, found {written}")
+                    return Err("expected a number that fits in {T.type}, found {written}")
                 }
                 Ok(json_whole(size, negative))
             }
@@ -871,42 +871,42 @@ json_escape U8 -> Text {
 }
 
 // A real number in the type `T`, which is `R` or `F32`.
-json_real R -> T = if T == F32 { F32(a) } else { a }
+json_real R -> T = if T.type == F32.type { F32(a) } else { a }
 
 // A whole number in the type `T`, from its size and its sign, which fit
 // in it. The smallest number of a signed type is 1 further from 0 than the
 // biggest one, so a number below 0 is made from a size 1 smaller.
 json_whole(size: U128, negative: Bool) -> T {
-    if T == U8 {
+    if T.type == U8.type {
         U8(size)
-    } else if T == U16 {
+    } else if T.type == U16.type {
         U16(size)
-    } else if T == U32 {
+    } else if T.type == U32.type {
         U32(size)
-    } else if T == U64 {
+    } else if T.type == U64.type {
         U64(size)
-    } else if T == U128 {
+    } else if T.type == U128.type {
         size
     } else if not negative or size == 0 {
-        if T == I8 {
+        if T.type == I8.type {
             I8(size)
-        } else if T == I16 {
+        } else if T.type == I16.type {
             I16(size)
-        } else if T == I32 {
+        } else if T.type == I32.type {
             I32(size)
-        } else if T == I64 {
+        } else if T.type == I64.type {
             I64(size)
         } else {
             I128(size)
         }
     } else {
-        if T == I8 {
+        if T.type == I8.type {
             -I8(size - 1) - 1
-        } else if T == I16 {
+        } else if T.type == I16.type {
             -I16(size - 1) - 1
-        } else if T == I32 {
+        } else if T.type == I32.type {
             -I32(size - 1) - 1
-        } else if T == I64 {
+        } else if T.type == I64.type {
             -I64(size - 1) - 1
         } else {
             -I128(size - 1) - 1

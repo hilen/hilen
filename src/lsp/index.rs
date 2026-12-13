@@ -6,7 +6,7 @@ use std::{collections::HashMap, ops::Range};
 
 use super::{shelf::Book, walk::read};
 use crate::{
-    ast::{ANY, BOOL, HEAP, OPTION, REAL, TEXT, WEAK, function_type},
+    ast::{ANY, ARRAY, BOOL, DICTIONARY, HEAP, OPTION, REAL, TEXT, WEAK, function_type},
     lexer::{Token, TokenKind},
     names::starts_capital,
     number::{self, Whole},
@@ -707,7 +707,15 @@ impl Index {
                 None => return Some(plain(Ty::Struct(name.clone()), inner.next + 1)),
             }
         }
-        let ty = Ty::Of(name.clone(), args);
+        // `Array<R>` and `Dictionary<K, V>` are the long names of `[R]` and
+        // `[K: V]`.
+        let ty = match (library, name.as_str(), args.as_slice()) {
+            (None, ARRAY, [of]) => Ty::Array(Box::new(of.clone())),
+            (None, DICTIONARY, [key, value]) => {
+                Ty::Dict(Box::new(key.clone()), Box::new(value.clone()))
+            }
+            _ => Ty::Of(name.clone(), args),
+        };
         Some(match kind(inner.next) {
             Some(TokenKind::Greater) => plain(ty, inner.next + 1),
             Some(TokenKind::GreaterEqual) => Written {

@@ -452,3 +452,41 @@ scaled [R] -> [R] {
     // The header writes the type of a function that a function gives.
     assert!(header.contains("\nmaker R -> R -> R {\n"), "{header}");
 }
+
+/// The long forms of a list: the types `Array<T>` and `Dictionary<K, V>`,
+/// and the values `Array.new(..)`, `Array.empty()`, `Dictionary.new(..)`
+/// and `Dictionary.empty()`. They mix with the short forms.
+#[test]
+fn a_list_can_be_written_with_its_long_names() {
+    let source = r#"main {
+    primes: Array<R> = Array.new(2, 3, 5)
+    primes.append(7)
+    print(primes)
+    empty: Array<Z> = Array.empty()
+    print(empty.is_empty)
+    grid: Array<[Z]> = Array.new(Array.new(1, 0), [0 1])
+    print(grid)
+    ages: Dictionary<Text, Z> = Dictionary.new("ona": 30, "jonas": 40)
+    print(ages["jonas"])
+    none: [Text: Z] = Dictionary.empty()
+    print(none.count)
+}
+"#;
+    assert_eq!(run(source), "[2 3 5 7]\ntrue\n[[1 0] [0 1]]\n40\n0\n");
+}
+
+#[test]
+fn array_takes_1_type_and_dictionary_2() {
+    assert_eq!(
+        error("main {\n    xs: Array<R, R> = []\n}\n"),
+        "main.math:2:9: `Array` takes 1 type, like `Array<R>`"
+    );
+    assert_eq!(
+        error("main {\n    xs: Dictionary<R> = [:]\n}\n"),
+        "main.math:2:9: `Dictionary` takes 2 types, like `Dictionary<Text, R>`"
+    );
+    assert_eq!(
+        error("Array {\n    x: R\n}\n"),
+        "main.math:1:1: `Array` is built in and cannot be defined"
+    );
+}

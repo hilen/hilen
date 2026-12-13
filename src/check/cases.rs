@@ -117,6 +117,31 @@ impl<'a> Scope<'a> {
         }
     }
 
+    /// The enum written in front of the case of an arm is the type of the
+    /// value of the match. A template enum with no types written, like
+    /// `Option`, fits each of its copies.
+    pub(super) fn arm_owner(&self, written: &TypeName, value: Type) -> Result<(), Error> {
+        let tables = self.tables;
+        let fits = match (tables.named(written)?, value) {
+            (Some(Named::Struct(owner)), Type::Struct(of)) => owner == of,
+            (Some(Named::Template(template)), Type::Struct(of)) => {
+                tables.copied[of].is_some_and(|(made, _)| made == template)
+            }
+            _ => false,
+        };
+        if fits {
+            return Ok(());
+        }
+        Err(Error::at(
+            written.pos,
+            format!(
+                "the value of this match is `{}`, so its arms have no case of `{}`",
+                self.type_name(value),
+                written.name
+            ),
+        ))
+    }
+
     /// A name that is a case of some enum stands where the type is not
     /// known yet: the copy of a template enum its place names is not made
     /// so far. The pass after the copy is made reads it.
@@ -413,6 +438,10 @@ impl<'a> Scope<'a> {
                     None
                 }
                 Some(name) => {
+                    match &arm.owner {
+                        Some(written) => self.arm_owner(written, value.ty)?,
+                        None => self.note_prefix(arm.pos, value.ty),
+                    }
                     let Some(at) = cases.iter().position(|case| case.name == *name) else {
                         return Err(Error::at(
                             arm.pos,

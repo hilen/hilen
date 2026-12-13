@@ -3,19 +3,13 @@
 //! `Heap.new(Point { x: 3 y: 4 })`. They see no `self`. A template struct
 //! gives them its type names, like the `T` of `Heap`.
 
-/// The `static` function of `Heap` that makes a heap, and the one of `Weak`
-/// that makes a `Weak` to a heap.
-const NEW: &str = "new";
-/// The `static` function of `Weak` that makes an empty `Weak`.
-const EMPTY: &str = "empty";
-
 use super::{
     Tables, bodiless,
     body::Scope,
     template::{Callee, Generics, Named, Owner, Pattern},
 };
 use crate::{
-    ast::{self, ANY, Body, ExprKind as Source, HEAP, TypeName, WEAK},
+    ast::{self, ANY, Body, EMPTY, ExprKind as Source, HEAP, NEW, TypeName, WEAK},
     error::{Error, Pos, Unit},
     library::is_heap_type,
     names::starts_capital,

@@ -145,7 +145,7 @@ fn reflection_lists_the_methods_a_child_takes() {
 
 main {
     dog = Dog { name: "Rex" legs: 4 breed: "lab" }
-    Dog {
+    Dog.type {
         Struct(info) {
             print(info.fields.map(a.name))
             print(info.methods.map(a.name))

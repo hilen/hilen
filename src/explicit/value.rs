@@ -9,8 +9,8 @@ use super::{
 };
 use crate::{
     ast::{
-        Arm, BinaryOp, Expr, ExprKind, Lambda, Logic, PARAM, Piece, SECOND, Statement, TypeName,
-        VOID,
+        ARRAY, BinaryOp, DICTIONARY, Expr, ExprKind, Lambda, Logic, PARAM, Piece, SECOND,
+        Statement, TYPE_OF, TypeName, VOID,
     },
     check::{Wrap, Written},
     error::Pos,
@@ -159,16 +159,24 @@ impl Printer<'_> {
                     ATOM,
                 )
             }
+            ExprKind::TypeOf(ty) => (text(format!("{}.{TYPE_OF}", type_text(ty))), ATOM),
             ExprKind::Array(elements) => {
+                if elements.is_empty() {
+                    return (text(format!("{ARRAY}.empty()")), ATOM);
+                }
                 let elements = elements
                     .iter()
                     .map(|element| self.value(element, 0))
                     .collect();
-                (list_in("[", elements, "]", "", None), ATOM)
+                let made = list("(", elements, ")", ",");
+                (
+                    Doc::Group(None, vec![text(format!("{ARRAY}.new")), made]),
+                    ATOM,
+                )
             }
             ExprKind::Dict(entries) => {
                 if entries.is_empty() {
-                    return (text("[:]"), ATOM);
+                    return (text(format!("{DICTIONARY}.empty()")), ATOM);
                 }
                 let entries = entries
                     .iter()
@@ -179,7 +187,11 @@ impl Printer<'_> {
                         )
                     })
                     .collect();
-                (list_in("[", entries, "]", "", None), ATOM)
+                let made = list("(", entries, ")", ",");
+                (
+                    Doc::Group(None, vec![text(format!("{DICTIONARY}.new")), made]),
+                    ATOM,
+                )
             }
             ExprKind::Index { base, index } => {
                 let base = self.value(base, ATOM);
@@ -312,65 +324,8 @@ impl Printer<'_> {
                 Doc::Group(None, vec![self.value(inner, ATOM), text("!")]),
                 ATOM,
             ),
-            ExprKind::Match { value, arms, .. } => {
-                let value = self.value(value, ATOM);
-                let mut inside = Vec::new();
-                for arm in arms {
-                    inside.push(Doc::Hard);
-                    inside.extend(self.comments_before(arm.pos.line));
-                    inside.push(self.arm(arm));
-                }
-                (
-                    Doc::Group(
-                        Some(0),
-                        vec![value, text(" {"), Doc::Nest(inside), Doc::Hard, text("}")],
-                    ),
-                    ATOM,
-                )
-            }
+            ExprKind::Match { value, arms, .. } => (self.matched(value, arms), ATOM),
         }
-    }
-
-    /// A `?` at `pos` that drops locals on its way out, written out as a
-    /// match. The first case gives what it holds, the other one runs the
-    /// drops and leaves the function with that case. `gives` is the type
-    /// of what the first case holds.
-    fn try_out(&mut self, inner: &Expr, option: bool, gives: &Written, pos: Pos) -> Doc {
-        let value = self.value(inner, ATOM);
-        let found = self.free_name("found");
-        let first = if option { "Some" } else { "Ok" };
-        let first = match gives {
-            Written::Is(ty) if ty == VOID => format!("{first} {{}}"),
-            Written::Is(ty) => format!("{first}({found}: {ty}) {found}"),
-            Written::Varies => format!("{first}({found}) {found}"),
-        };
-        let owner = self.gives.as_deref().unwrap_or_default();
-        let (head, back) = if option {
-            ("None".to_string(), format!("return {owner}.None"))
-        } else {
-            let why = self.free_name("why");
-            (
-                format!("Err({why}: Text)"),
-                format!("return {owner}.Err({why})"),
-            )
-        };
-        let mut leave = self.drops_at(pos);
-        leave.push(Doc::Hard);
-        leave.push(text(back));
-        let other = Doc::Group(
-            Some(0),
-            vec![
-                text(format!("{head} {{")),
-                Doc::Nest(leave),
-                Doc::Hard,
-                text("}"),
-            ],
-        );
-        let arms = vec![Doc::Hard, text(first), Doc::Hard, other];
-        Doc::Group(
-            Some(0),
-            vec![value, text(" {"), Doc::Nest(arms), Doc::Hard, text("}")],
-        )
     }
 
     fn binary(&mut self, op: BinaryOp, left: &Expr, right: &Expr) -> (Doc, u8) {
@@ -452,55 +407,6 @@ impl Printer<'_> {
     fn converts(&self, name: &str, number: &Expr) -> bool {
         named(name).is_some()
             || matches!(self.facts().numbers.get(&number.pos), Some(Written::Is(ty)) if ty == name)
-    }
-
-    fn arm(&mut self, arm: &Arm) -> Doc {
-        let mut head = arm.case.clone().unwrap_or_else(|| "_".to_string());
-        if !arm.binds.is_empty() {
-            let binds: Vec<String> = arm
-                .binds
-                .iter()
-                .map(|bind| match &bind.name {
-                    None => "_".to_string(),
-                    Some(name) => match bind
-                        .ty
-                        .as_ref()
-                        .map(type_text)
-                        .or_else(|| self.name_type(bind.pos))
-                    {
-                        Some(ty) => format!("{name}: {ty}"),
-                        None => name.clone(),
-                    },
-                })
-                .collect();
-            head.push_str(&format!("({})", binds.join(" ")));
-        }
-        let body = match (&arm.body.tail, arm.body.statements.is_empty()) {
-            (Some(tail), true)
-                if tail.pos.line == arm.pos.line
-                    && self.arm_is_value(arm)
-                    && !self.facts().drops.contains_key(&arm.body.end) =>
-            {
-                self.value(tail, 0)
-            }
-            _ => self.block(&arm.body, false),
-        };
-        Doc::Group(None, vec![text(format!("{head} ")), body])
-    }
-
-    /// The arm has a value and no `{ }` in the source.
-    fn arm_is_value(&self, arm: &Arm) -> bool {
-        let Some(tail) = &arm.body.tail else {
-            return false;
-        };
-        // The block of an arm in the source starts with a `{` that stands
-        // in front of its value.
-        let behind = self.tokens_from(arm.pos);
-        let open = behind
-            .iter()
-            .take_while(|token| token.pos.line == arm.pos.line)
-            .find(|token| token.pos.column > arm.pos.column && token.kind == TokenKind::LeftBrace);
-        open.is_none_or(|open| (open.pos.line, open.pos.column) > (tail.pos.line, tail.pos.column))
     }
 
     /// A written number, with its type where the type is not its own: an

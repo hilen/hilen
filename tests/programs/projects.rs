@@ -652,7 +652,7 @@ fn behind_a_type_of_a_library_stands_a_static_function() {
         ("geo/math.toml", GEO),
         ("geo/shapes.math", &shapes()),
         ("app/math.toml", BY_PATH),
-        ("app/main.math", "main {\n    print(geo.Point)\n}\n"),
+        ("app/main.math", "main {\n    print(geo.Point.type)\n}\n"),
     ]);
     assert_eq!(run_in(&dir, "app"), "Point\n");
     write(

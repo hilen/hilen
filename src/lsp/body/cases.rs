@@ -186,14 +186,17 @@ impl Body<'_> {
                 }
                 None => break,
                 Some(TokenKind::Ident(name)) if name == ANY_CASE => self.at += 1,
-                Some(TokenKind::Ident(name)) if starts_capital(name) => {
-                    self.arm(name, owner.as_deref(), &told);
+                Some(TokenKind::Ident(name)) if starts_capital(name) || self.library_arm() => {
+                    self.arm(owner.as_deref(), &told);
                 }
                 // A piece that starts no arm, like one that is still typed.
                 _ => {
                     self.at += 1;
                     continue;
                 }
+            }
+            if self.kind(self.at) == Some(&TokenKind::FatArrow) {
+                self.at += 1;
             }
             let ty = if self.kind(self.at) == Some(&TokenKind::LeftBrace) {
                 self.block()
@@ -209,11 +212,72 @@ impl Body<'_> {
         gives
     }
 
-    /// The case of an arm, from its name on, with the names of its values
-    /// in `()` right behind it. Each name is a local of the type of its
-    /// value. `owner` is the enum of the value of the match, and `told`
-    /// the types of its type names.
-    fn arm(&mut self, name: &str, owner: Option<&str>, told: &Told) {
+    /// The arm at this token has a library in front of its enum, like
+    /// `geo.Shape.Circle(r)`.
+    fn library_arm(&self) -> bool {
+        matches!(self.kind(self.at), Some(TokenKind::Ident(name)) if !starts_capital(name))
+            && self.kind(self.at + 1) == Some(&TokenKind::Dot)
+            && matches!(self.kind(self.at + 2), Some(TokenKind::Ident(name)) if starts_capital(name))
+            && self.kind(self.at + 3) == Some(&TokenKind::Dot)
+    }
+
+    /// The enum in front of the case of an arm, with the library in front
+    /// of it and its types in `< >`, up to the `.` behind it, like the
+    /// `Option<R>` of `Option<R>.Some(x)`. Gives its name, None when the
+    /// case has no enum in front of it.
+    fn arm_enum(&mut self) -> Option<String> {
+        let library = match self.kind(self.at) {
+            Some(TokenKind::Ident(library)) if self.library_arm() => {
+                self.mark(Role::Library);
+                self.at += 1;
+                Some(library.as_str())
+            }
+            _ => None,
+        };
+        let Some(TokenKind::Ident(name)) = self.kind(self.at) else {
+            return None;
+        };
+        if library.is_none()
+            && !matches!(
+                self.kind(self.at + 1),
+                Some(TokenKind::Dot | TokenKind::Less)
+            )
+        {
+            return None;
+        }
+        let range = self.range(self.at);
+        let symbol = in_library(library, Symbol::Type(Ty::Struct(name.clone())));
+        self.index.name(&range, symbol, Role::Type);
+        self.at += 1;
+        if self.kind(self.at) == Some(&TokenKind::Less) {
+            self.at += 1;
+            while let Some(found) = self.index.written_type(self.tokens, self.at, self.end) {
+                self.at = found.next;
+                if self.kind(self.at) != Some(&TokenKind::Comma) {
+                    break;
+                }
+                self.at += 1;
+            }
+            if self.kind(self.at) == Some(&TokenKind::Greater) {
+                self.at += 1;
+            }
+        }
+        if self.kind(self.at) == Some(&TokenKind::Dot) {
+            self.at += 1;
+        }
+        Some(name.clone())
+    }
+
+    /// The case of an arm, from its enum or its name on, with the names of
+    /// its values in `()` right behind it, each with its type or none. Each
+    /// name is a local of the type of its value. `owner` is the enum of the
+    /// value of the match, and `told` the types of its type names.
+    fn arm(&mut self, owner: Option<&str>, told: &Told) {
+        let written = self.arm_enum();
+        let owner = owner.or(written.as_deref());
+        let Some(TokenKind::Ident(name)) = self.kind(self.at) else {
+            return;
+        };
         let range = self.range(self.at);
         self.at += 1;
         let known = self.known();
@@ -242,16 +306,26 @@ impl Body<'_> {
         self.at += 1;
         let mut place = 0;
         while let Some(TokenKind::Ident(bind)) = self.kind(self.at) {
+            let named = self.at;
             let written = data
                 .as_ref()
                 .and_then(|data| data.get(place))
                 .cloned()
                 .flatten();
-            let ty = written.and_then(|written| self.known().filled(&written, told));
-            if bind != ANY_CASE {
-                self.bind(bind, ty);
-            }
+            let mut ty = written.and_then(|written| self.known().filled(&written, told));
             self.at += 1;
+            if self.kind(self.at) == Some(&TokenKind::Colon) {
+                match self.index.written_type(self.tokens, self.at + 1, self.end) {
+                    Some(found) => {
+                        ty = ty.or(Some(found.ty));
+                        self.at = found.next;
+                    }
+                    None => self.at += 1,
+                }
+            }
+            if bind != ANY_CASE {
+                self.bind(named, bind, ty);
+            }
             place += 1;
         }
         if self.kind(self.at) == Some(&TokenKind::RightParen) {
@@ -259,9 +333,9 @@ impl Body<'_> {
         }
     }
 
-    /// A name an arm gives to a value of its case, at this token.
-    fn bind(&mut self, name: &str, ty: Option<Ty>) {
-        let range = self.range(self.at);
+    /// A name an arm gives to a value of its case, at the token `at`.
+    fn bind(&mut self, at: usize, name: &str, ty: Option<Ty>) {
+        let range = self.range(at);
         // The value of a constant has no function to keep a local in.
         let Some(function) = self.function else {
             self.index.marks.push((range, Role::Variable));

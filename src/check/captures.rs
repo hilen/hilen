@@ -41,6 +41,7 @@ fn any_name(expr: &ast::Expr, seen: &mut dyn FnMut(&str) -> bool) -> bool {
         | Source::Text(_)
         | Source::Bool(_)
         | Source::SelfValue
+        | Source::TypeOf(_)
         | Source::Fresh { .. } => false,
         Source::Format(pieces) => pieces
             .iter()

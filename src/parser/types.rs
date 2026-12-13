@@ -3,11 +3,48 @@
 
 use super::{Parser, unexpected};
 use crate::{
-    ast::{self, List, Named, OPTION, TypeName},
+    ast::{self, ARRAY, DICTIONARY, List, Named, OPTION, TypeName},
     error::{Error, Pos},
     lexer::{Token, TokenKind},
     names::starts_capital,
 };
+
+/// An array or a dictionary type, named the way `[R]` and `[Ip: R]` write
+/// it.
+fn list_type(list: List, pos: Pos) -> TypeName {
+    let name = match &list {
+        List::Array(of) => format!("[{}]", shown(of)),
+        List::Dict(key, value) => format!("[{}: {}]", shown(key), shown(value)),
+        List::Function(..) => String::new(),
+    };
+    TypeName {
+        library: None,
+        name,
+        pos,
+        args: Vec::new(),
+        list: Some(list),
+    }
+}
+
+/// `Array<R>` or `Dictionary<K, V>`, the long names of `[R]` and `[K: V]`,
+/// with the types `args` written in its `< >`.
+pub(super) fn long_list_type(name: &str, args: Vec<TypeName>, pos: Pos) -> Result<TypeName, Error> {
+    let mut args = args.into_iter();
+    let list = match (name, args.next(), args.next(), args.next()) {
+        (ARRAY, Some(of), None, None) => List::Array(Box::new(of)),
+        (DICTIONARY, Some(key), Some(value), None) => List::Dict(Box::new(key), Box::new(value)),
+        (ARRAY, ..) => {
+            return Err(Error::at(pos, "`Array` takes 1 type, like `Array<R>`"));
+        }
+        _ => {
+            return Err(Error::at(
+                pos,
+                "`Dictionary` takes 2 types, like `Dictionary<Text, R>`",
+            ));
+        }
+    };
+    Ok(list_type(list, pos))
+}
 
 /// The type of a function that takes values of the types `takes` and
 /// gives one of the type `gives`.
@@ -162,6 +199,9 @@ impl Parser<'_> {
             }
             self.close_type()?;
         }
+        if library.is_none() && (name == ARRAY || name == DICTIONARY) {
+            return long_list_type(&name, args, pos);
+        }
         Ok(TypeName {
             library,
             name,
@@ -182,18 +222,7 @@ impl Parser<'_> {
             List::Array(Box::new(first))
         };
         self.expect(&TokenKind::RightBracket, "`]`")?;
-        let name = match &list {
-            List::Array(of) => format!("[{}]", shown(of)),
-            List::Dict(key, value) => format!("[{}: {}]", shown(key), shown(value)),
-            List::Function(..) => String::new(),
-        };
-        Ok(TypeName {
-            library: None,
-            name,
-            pos,
-            args: Vec::new(),
-            list: Some(list),
-        })
+        Ok(list_type(list, pos))
     }
 
     /// The `>` that ends the type in `< >`. A `>=` here is that `>` with a

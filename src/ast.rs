@@ -248,6 +248,26 @@ pub const HEAP: &str = "Heap";
 /// what makes an empty one, `Weak()`.
 pub const WEAK: &str = "Weak";
 
+/// The long name of an array type, like `Array<R>` for `[R]`, and the type
+/// its values are made on, like `Array.new(1, 2)` for `[1 2]`.
+pub const ARRAY: &str = "Array";
+
+/// The long name of a dictionary type, like `Dictionary<Text, R>` for
+/// `[Text: R]`, and the type its values are made on, like
+/// `Dictionary.new("a": 1)` for `["a": 1]`.
+pub const DICTIONARY: &str = "Dictionary";
+
+/// The function called on a type that makes a value of it: a heap, like
+/// `Heap.new(x)`, a `Weak` to a heap, and a list, like `Array.new(1, 2)`.
+pub const NEW: &str = "new";
+
+/// The function called on a type that makes an empty value of it, like
+/// `Weak.empty()` or `Array.empty()`.
+pub const EMPTY: &str = "empty";
+
+/// The word behind a type that gives its `Type`, like `Point.type`.
+pub const TYPE_OF: &str = "type";
+
 /// The method of a struct that runs when a value of it is dropped.
 pub const DROP: &str = "drop";
 
@@ -410,6 +430,9 @@ pub enum ExprKind {
     /// `true` or `false`.
     Bool(bool),
     Variable(String),
+    /// The `Type` of a type, like `Point.type`, `T.type` or
+    /// `Pair<R>.type`. A type name alone is no value.
+    TypeOf(TypeName),
     /// The value a method is called on, as a whole.
     SelfValue,
     Negate(Box<Expr>),
@@ -552,6 +575,9 @@ pub enum Piece {
 pub struct Arm {
     /// None for `_`.
     pub case: Option<String>,
+    /// The enum written in front of the case, like the `Shape` of
+    /// `Shape.Circle(r)`.
+    pub owner: Option<TypeName>,
     pub pos: Pos,
     pub binds: Vec<Bind>,
     pub body: Block,

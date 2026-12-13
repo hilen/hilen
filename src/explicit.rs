@@ -2,6 +2,7 @@
 //! own written out, laid out the way rustfmt lays out Rust. Each explicit
 //! text is implicit code too.
 
+mod arms;
 mod body;
 mod doc;
 mod value;
@@ -178,8 +179,18 @@ impl<'a> Printer<'a> {
         for (index, (pos, item)) in items.iter().enumerate() {
             if index > 0 {
                 docs.push(Doc::Hard);
-                docs.extend(self.gap(last_end, pos.line));
-                docs.push(Doc::Hard);
+                // An empty line stands between 2 items only where the source
+                // has one, so both sides keep the same lines. A block of
+                // methods with none in it has no end to tell, it keeps one.
+                match last_end {
+                    Some(end) => {
+                        if let Some(mark) = self.gap(Some(end), pos.line) {
+                            docs.push(mark);
+                            docs.push(Doc::Hard);
+                        }
+                    }
+                    None => docs.push(Doc::Hard),
+                }
             }
             docs.extend(self.comments_before(pos.line));
             docs.push(Doc::Mark(pos.line));
@@ -198,7 +209,8 @@ impl<'a> Printer<'a> {
                 Item::Function(function) | Item::Test(function) => {
                     Some(self.line_of(function.whole.end))
                 }
-                Item::Constant(_) | Item::Import(..) => None,
+                Item::Constant(constant) => Some(self.line_of(constant.whole.end)),
+                Item::Import(_, import) => Some(self.line_of(import.whole.end)),
             };
         }
         docs.extend(self.comments_before(usize::MAX));
@@ -613,10 +625,12 @@ impl<'a> Printer<'a> {
 
 /// A type as explicit code writes it.
 pub(super) fn type_text(ty: &TypeName) -> String {
-    use crate::ast::List;
+    use crate::ast::{ARRAY, DICTIONARY, List};
     match &ty.list {
-        Some(List::Array(of)) => format!("[{}]", type_text(of)),
-        Some(List::Dict(key, value)) => format!("[{}: {}]", type_text(key), type_text(value)),
+        Some(List::Array(of)) => format!("{ARRAY}<{}>", type_text(of)),
+        Some(List::Dict(key, value)) => {
+            format!("{DICTIONARY}<{}, {}>", type_text(key), type_text(value))
+        }
         Some(List::Function(takes, gives)) => {
             let one = matches!(takes.as_slice(), [only] if !matches!(only.list, Some(List::Function(..))));
             let taken: Vec<String> = takes.iter().map(type_text).collect();

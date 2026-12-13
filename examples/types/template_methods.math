@@ -4,7 +4,7 @@ Reader {
 }
 
 Reader {
-    next -> T? = T {
+    next -> T? = T.type {
         Number(_) {
             if at >= numbers.count {
                 return None

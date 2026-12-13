@@ -5,7 +5,7 @@ use std::mem::replace;
 
 use super::Body;
 use crate::{
-    ast::{ANY, HEAP, PARAM, SECOND, WEAK},
+    ast::{ANY, HEAP, PARAM, SECOND, TYPE_OF, WEAK},
     builtins::{SystemOp, TimeOp},
     check::RANDOM,
     lexer::TokenKind,
@@ -163,10 +163,12 @@ impl Body<'_> {
             self.index.marks.push((range, Role::Parameter));
             return None;
         }
-        // The name of a type is a value of reflection, a `Type`.
+        // The `.type` behind the name of a type gives a value of
+        // reflection, a `Type`.
         if self.index.type_names.iter().any(|(known, _)| known == name) {
             let symbol = Symbol::TypeName(name.to_string());
             self.index.name(&range, symbol, Role::TypeParameter);
+            self.type_word();
             return Some(Ty::Struct(META_TYPE.to_string()));
         }
         if let Some(ty) = self.type_named(name) {
@@ -176,6 +178,7 @@ impl Body<'_> {
                 Role::Type
             };
             self.index.name(&range, Symbol::Type(ty), role);
+            self.type_word();
             return Some(Ty::Struct(META_TYPE.to_string()));
         }
         let known = self.known();
@@ -184,6 +187,18 @@ impl Body<'_> {
         self.index
             .name(&range, Symbol::Function(name.to_string()), Role::Function);
         result
+    }
+
+    /// Steps over the `.type` behind the name of a type at this token.
+    fn type_word(&mut self) {
+        if self.kind(self.at) == Some(&TokenKind::Dot)
+            && matches!(self.kind(self.at + 1), Some(TokenKind::Ident(word)) if word == TYPE_OF)
+        {
+            self.index
+                .marks
+                .push((self.range(self.at + 1), Role::Keyword));
+            self.at += 2;
+        }
     }
 
     /// `Heap` or `Weak`, when a value of `ty` is one and the struct of it

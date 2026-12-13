@@ -10,7 +10,7 @@ Point {
 
 main {
     p = Point { x: 3 y: 4 }
-    Point {
+    Point.type {
         Struct(info) {
             for method in info.methods {
                 print("{method.name} takes {method.params.count}")

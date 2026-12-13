@@ -4,7 +4,7 @@ Point {
     name: Text
 }
 
-show T -> Text = T {
+show T -> Text = T.type {
     Text a
     Number(_) "{a}"
     Struct(info) {
@@ -14,15 +14,15 @@ show T -> Text = T {
         }
         parts.join(", ")
     }
-    _ refuse("show cannot write {T}")
+    _ refuse("show cannot write {T.type}")
 }
 
 main {
     print(show(Point { x: 1 y: 2 name: "corner" }))
-    Point {
+    Point.type {
         Struct(info) {
             print(info.fields.map(a.name))
-            print(info.fields.filter(a.type == R).count)
+            print(info.fields.filter(a.type == R.type).count)
             info.field("y") {
                 Some(y) print(y.index)
                 None print("no y")

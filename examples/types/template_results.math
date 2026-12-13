@@ -3,7 +3,7 @@ Point {
     y: R
 }
 
-zero -> T? = T {
+zero -> T? = T.type {
     Number(_) 0
     Text ""
     Struct(info) {

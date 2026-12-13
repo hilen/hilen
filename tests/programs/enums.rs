@@ -383,6 +383,63 @@ fn a_case_gets_as_many_values_as_it_holds() {
     );
 }
 
+/// A match can be written like Rust: `match` in front of the value, the
+/// enum in front of a case and a `=>` behind it. Each of them can stand
+/// or not, in any arm.
+#[test]
+fn a_match_can_write_match_its_enums_and_arrows() {
+    let source = r"Shape {
+    Circle(R)
+    Rect(R R)
+}
+
+main {
+    shape = Shape.Rect(3 4)
+    match shape {
+        Shape.Circle(r: R) => { print(r) }
+        Shape.Rect(w h) => {
+            print(w * h)
+        }
+    }
+    area = match shape {
+        Circle(r) => PI * r^2
+        Rect(w h) w * h
+    }
+    print(area)
+    shape {
+        Shape.Circle(_) => print(0)
+        _ print(1)
+    }
+    found: Z? = 7
+    match found {
+        Option<Z>.Some(n) => print(n)
+        Option.None => {}
+    }
+    match Shape.type {
+        Type.Enum(info) => print(info.cases.count)
+        _ {}
+    }
+}
+";
+    assert_eq!(run(source), "12\n12\n1\n7\n2\n");
+}
+
+#[test]
+fn an_arm_names_only_the_enum_of_the_value() {
+    assert_eq!(
+        error(&format!(
+            "{IP}{SHAPE}main {{\n    match Ip.V4 {{\n        Shape.Dot => print(1)\n        _ => print(2)\n    }}\n}}\n"
+        )),
+        "main.math:14:9: the value of this match is `Ip`, so its arms have no case of `Shape`"
+    );
+    assert_eq!(
+        error(&format!(
+            "{IP}main {{\n    match Ip.type {{\n        Ip.Enum(info) => print(1)\n        _ => print(2)\n    }}\n}}\n"
+        )),
+        "main.math:8:9: a match on a type has the cases of `Type`, so its arms have no case of `Ip`"
+    );
+}
+
 #[test]
 fn a_case_needs_its_enum_where_the_type_is_not_known() {
     assert_eq!(

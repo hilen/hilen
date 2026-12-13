@@ -2,24 +2,20 @@
 
 use super::{
     body::{Expected, Scope},
-    call::wrong_count,
     logic::truth,
-    names::Seen,
-    numbers::decide,
-    random::{RANDOM, SEED, random},
-    reflect::type_value,
     template::{Callee, Named, Pattern, Want},
     texts::BYTE,
 };
 use crate::{
-    ast::{self, BOOL, COMPLEX, ExprKind as Source, FieldInit, GET, PARAM, SECOND, TypeName},
-    builtins::{SystemOp, TimeOp},
+    ast::{self, BOOL, COMPLEX, ExprKind as Source, FieldInit, GET, TypeName},
     error::{Error, Pos, Unit},
     layout::live_part,
     meta::Known,
     number,
     typed::{ArrayOp, Expr, ExprKind, Type, part, size},
 };
+
+mod bare;
 
 /// The 2 fields of the struct that a number like `4i` is.
 const REAL_PART: &str = "r";
@@ -89,6 +85,7 @@ impl<'a> Scope<'a> {
                 ty: Type::Text,
             }),
             Source::Format(pieces) => self.format(pieces),
+            Source::TypeOf(ty) => self.type_of(ty, pos),
             Source::Variable(name) => match self.bare_case(name, hint) {
                 Some(found) => {
                     let value = self.case_value(found, name, None, pos)?;
@@ -304,194 +301,6 @@ impl<'a> Scope<'a> {
             kind: ExprKind::Local(index),
             ty: self.now(self.locals[index].ty),
         }
-    }
-
-    /// A bare name: a local, inside a method a field of its struct or a
-    /// method of it that takes no value, a constant, or a function that
-    /// takes no value. A local comes first, like in C++. A method or a
-    /// function is called here, with no `()`.
-    fn variable(&mut self, name: &str, pos: Pos) -> Result<Expr, Error> {
-        if let Some(index) = self.find(name) {
-            if let Some(moved) = self.moved_away(index, pos) {
-                return Err(moved);
-            }
-            return Ok(self.local(index));
-        }
-        let tables = self.tables;
-        if let Some(Type::Struct(owner)) = self.signature.owner {
-            let fields = &tables.structs[owner].fields;
-            if let Some(index) = fields.iter().position(|field| field.name == name) {
-                self.note_self(pos);
-                return Ok(self.field_of(self.local(0), owner, index));
-            }
-            // A function of the same name takes the name when only the
-            // function takes no value.
-            if let Some(method) = tables.method(owner, name) {
-                let fits = tables.takes(method) == 0;
-                if fits || matches!(tables.function(self.unit, name), Seen::None) {
-                    self.note_self(pos);
-                    self.note_bare_call(pos);
-                    let receiver = self.local(0);
-                    return self.read(method, Some(receiver), pos);
-                }
-            }
-        }
-        match tables.constant_names.seen(tables.world, self.unit, name) {
-            Seen::One(index) if self.sees(index) => return self.constant_value(index, pos),
-            Seen::Many(libraries) => return Err(tables.in_many(name, &libraries, pos)),
-            Seen::One(_) | Seen::None => {}
-        }
-        if name == RANDOM {
-            self.note_bare_call(pos);
-            return Ok(random());
-        }
-        if name == SEED {
-            return Err(wrong_count(SEED, 1, 0, pos));
-        }
-        if let Some(op) = TimeOp::named(name) {
-            self.note_bare_call(pos);
-            return self.time_value(op, pos);
-        }
-        if let Some(op) = SystemOp::named(name) {
-            self.note_bare_call(pos);
-            return self.system_value(op, pos);
-        }
-        match tables.function(self.unit, name) {
-            Seen::One(function) => {
-                self.note_bare_call(pos);
-                self.read(function, None, pos)
-            }
-            Seen::Many(libraries) => Err(tables.in_many(name, &libraries, pos)),
-            Seen::None if name == PARAM || name == SECOND => Err(Error::at(
-                pos,
-                format!(
-                    "`{name}` is a value of a function written in place, and no function is needed here. A name that holds one has its type written, like `f: R -> R = 2 * {PARAM}`"
-                ),
-            )),
-            Seen::None => {
-                if let Some(value) = self.type_name_value(name, pos)? {
-                    return Ok(value);
-                }
-                Err(self
-                    .unknown_case(name, pos)
-                    .unwrap_or_else(|| Error::at(pos, format!("unknown name `{name}`"))))
-            }
-        }
-    }
-
-    /// The library a name in front of a dot means, by its place in the
-    /// list: a library the code uses has the name, and the name is no value
-    /// here. So a local name comes first.
-    pub(super) fn library_of(&self, base: &ast::Expr) -> Option<usize> {
-        let Source::Variable(name) = &base.kind else {
-            return None;
-        };
-        if self.names_value(name) {
-            return None;
-        }
-        self.tables.world.library(self.unit, name)
-    }
-
-    /// The name means a value here: a local, a field or a method of the
-    /// struct of the method, a constant or a function.
-    pub(super) fn names_value(&self, name: &str) -> bool {
-        if self.find(name).is_some() {
-            return true;
-        }
-        let tables = self.tables;
-        if let Some(Type::Struct(owner)) = self.signature.owner {
-            let fields = &tables.structs[owner].fields;
-            if fields.iter().any(|field| field.name == name) || tables.method(owner, name).is_some()
-            {
-                return true;
-            }
-        }
-        !matches!(
-            tables.constant_names.seen(tables.world, self.unit, name),
-            Seen::None
-        ) || !matches!(tables.function(self.unit, name), Seen::None)
-    }
-
-    /// A name with its library in front of it and no `()`, like `geo.TAU`:
-    /// a constant, or a function that takes no value, which is called here.
-    fn library_value(&mut self, library: usize, name: &str, pos: Pos) -> Result<Expr, Error> {
-        let tables = self.tables;
-        let unit = Unit::Library(library);
-        if let Some(index) = tables.constant_names.of(unit, name) {
-            return self.constant_value(index, pos);
-        }
-        // A struct of the library as a value is its `Type`, like the name
-        // of a struct of the code itself.
-        if let Some(Named::Struct(index)) = tables.struct_names.of(unit, name) {
-            return Ok(type_value(Type::Struct(index)));
-        }
-        match tables.functions.of(unit, name) {
-            Some(function) => self.read(function, None, pos),
-            None => Err(Error::at(
-                pos,
-                format!(
-                    "the library `{}` has no `{name}`",
-                    tables.world.library_name(library)
-                ),
-            )),
-        }
-    }
-
-    /// The value of a constant, put in where its name stands at `pos`.
-    fn constant_value(&mut self, index: usize, pos: Pos) -> Result<Expr, Error> {
-        let constants = &self.tables.constants;
-        if let Some(start) = self.expanding.iter().position(|known| *known == index) {
-            // Each constant of the ring needs the one behind it, and the
-            // last one needs the first.
-            let ring = &self.expanding[start..];
-            let name = |at: usize| constants[at].source.name.as_str();
-            let needs: Vec<String> = ring
-                .iter()
-                .zip(ring.iter().skip(1).chain(ring.first()))
-                .map(|(one, next)| format!("`{}` needs `{}`", name(*one), name(*next)))
-                .collect();
-            return Err(Error::at(
-                pos,
-                format!(
-                    "{}, a constant cannot be defined through itself",
-                    needs.join(" and ")
-                ),
-            ));
-        }
-        let constant = &constants[index];
-        let unit = constant.source.pos.origin.unit();
-        let signature = &constant.signature;
-        let mut expanding = self.expanding.clone();
-        expanding.push(index);
-        let tables = self.tables;
-        // The value has its own reads. The second one tells a mistake
-        // that stops the first one.
-        let reading = decide(|reading| {
-            let mut first = Scope::new(tables, signature, Some(index), unit, reading);
-            first.expanding.clone_from(&expanding);
-            drop(first.constant(constant.source));
-            first.reading
-        });
-        let mut scope = Scope::new(tables, signature, Some(index), unit, reading);
-        scope.expanding = expanding;
-        let value = scope.constant(constant.source);
-        self.waits.append(&mut scope.waits);
-        self.wants.append(&mut scope.wants);
-        self.closures.append(&mut scope.closures);
-        value
-    }
-
-    /// The value of the constant `name`, when it holds a function.
-    fn held_function(&mut self, name: &str, pos: Pos) -> Result<Option<Expr>, Error> {
-        let tables = self.tables;
-        let Seen::One(index) = tables.constant_names.seen(tables.world, self.unit, name) else {
-            return Ok(None);
-        };
-        if !self.sees(index) {
-            return Ok(None);
-        }
-        let value = self.constant_value(index, pos)?;
-        Ok(matches!(value.ty, Type::Function(_)).then_some(value))
     }
 
     /// A number like `4i`: the complex number of the standard library

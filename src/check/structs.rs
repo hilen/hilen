@@ -9,7 +9,7 @@ use super::{
     template::{Generics, Named, Pattern, StructTemplate, Told, holds_nothing},
 };
 use crate::{
-    ast::{self, ANY, BOOL, HEAP, List, TEXT, TypeName, WEAK},
+    ast::{self, ANY, ARRAY, BOOL, DICTIONARY, HEAP, List, TEXT, TypeName, WEAK},
     error::{Error, Unit},
     library::is_heap_type,
     meta::{BUILDER, Meta},
@@ -41,7 +41,8 @@ impl<'a> Tables<'a> {
         for (index, item) in program.structs.iter().enumerate() {
             let name = item.name.as_str();
             let reflection = Meta::named(name).is_some() || name == BUILDER;
-            let built_in = number::named(name).is_some() || name == BOOL || name == TEXT;
+            let built_in =
+                number::named(name).is_some() || [BOOL, TEXT, ARRAY, DICTIONARY].contains(&name);
             if built_in || reflection || is_heap_type(name) {
                 return Err(Error::at(
                     item.pos,

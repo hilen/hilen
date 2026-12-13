@@ -78,3 +78,42 @@ fn a_dot_behind_a_list_offers_its_methods() {
         ["count", "is_empty", "keys", "contains", "get", "remove"]
     );
 }
+
+/// The long names of lists: a type like `Array<R>` is `[R]`, and a value
+/// made by `Array.new` or `Dictionary.new` has the type of its first value,
+/// or its first key and value.
+const LONG: &str = "main {
+    xs: Array<R> = Array.empty()
+    first = xs[0]
+    ys = Array.new(1.5, 2.5)
+    ages = Dictionary.new(\"ona\": 30.5)
+    age = ages[\"ona\"]
+}
+";
+
+#[test]
+fn a_list_with_its_long_names_has_its_type() {
+    let index = index(LONG);
+    let known = alone(&index);
+    let describe = |name: &str| known.describe(&local(0, name), LONG).unwrap();
+    assert_eq!(describe("xs"), "xs: [R]");
+    assert_eq!(describe("first"), "first: R");
+    assert_eq!(describe("ys"), "ys: [R]");
+    assert_eq!(describe("ages"), "ages: [Text: R]");
+    assert_eq!(describe("age"), "age: R");
+    let types = marked(&index, LONG, Role::Type);
+    assert_eq!(
+        types
+            .iter()
+            .filter(|name| **name == "Array" || **name == "Dictionary")
+            .count(),
+        4
+    );
+    assert_eq!(
+        marked(&index, LONG, Role::Function)
+            .iter()
+            .filter(|name| **name == "new" || **name == "empty")
+            .count(),
+        3
+    );
+}

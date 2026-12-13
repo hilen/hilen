@@ -4,7 +4,7 @@ Move {
     Stop
 }
 
-show T -> Text = T {
+show T -> Text = T.type {
     Number(_) "{a}"
     Enum(info) {
         out = ""
@@ -18,13 +18,13 @@ show T -> Text = T {
         }
         out
     }
-    _ refuse("show cannot write {T}")
+    _ refuse("show cannot write {T.type}")
 }
 
 main {
     print(show(Move.Step(1 2)))
     print(show(Move.Stop))
-    Move {
+    Move.type {
         Enum(info) {
             print(info.cases.map(a.name))
             info.case("Turn") {

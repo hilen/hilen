@@ -125,3 +125,39 @@ fn fmt_lays_out_type_names() {
         "Table<Key, Value> {\n    keys: [Key]\n    values: [Value]\n}\n\nzip<A, B>(xs: [A], ys: [B]) -> [Table<A, B>] {\n    xs.count\n}\n\nmain {\n    print(zip<Z, _>([1], [2]))\n}\n"
     );
 }
+
+/// A match written like Rust gets a space around its `=>` and inside the
+/// `{ }` of an arm, and its enums stand right at their cases.
+#[test]
+fn fmt_lays_out_a_match_written_like_rust() {
+    let output = fmt(
+        "main {\nx: Z? = 1\nmatch   x{\nOption<Z>.Some(n)=>{print(n)}\nOption<Z>.None=>{}\n}\n}\n",
+    );
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "main {\n    x: Z? = 1\n    match x {\n        Option<Z>.Some(n) => { print(n) }\n        Option<Z>.None => {}\n    }\n}\n"
+    );
+}
+
+/// The pairs of `Dictionary.new(..)` get a space behind their `:` and
+/// their `,`, and the types of `Array<T>` stand right at its name.
+#[test]
+fn fmt_lays_out_the_long_names_of_lists() {
+    let output = fmt(
+        "main {\nxs: Array < R > = Array.new(1,2)\nds: Dictionary<Text,R> = Dictionary.new(\"a\":1,\"b\" :2)\n}\n",
+    );
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "main {\n    xs: Array<R> = Array.new(1, 2)\n    ds: Dictionary<Text, R> = Dictionary.new(\"a\": 1, \"b\": 2)\n}\n"
+    );
+}

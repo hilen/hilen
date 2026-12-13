@@ -1,7 +1,7 @@
 use super::{error, freed, run, stops};
 
 /// A writer for any value, which the tests of the formats build on.
-const SHOW: &str = r#"show T -> Text = T {
+const SHOW: &str = r#"show T -> Text = T.type {
     Text "'{a}'"
     Bool "{a}"
     Number(_) "{a}"
@@ -23,7 +23,7 @@ const SHOW: &str = r#"show T -> Text = T {
         }
         "\{" + parts.join(", ") + "}"
     }
-    _ refuse("show cannot write {T}")
+    _ refuse("show cannot write {T.type}")
 }
 "#;
 
@@ -36,7 +36,7 @@ fn a_loop_over_the_fields_of_a_struct_runs_while_the_program_is_built() {
 }
 
 main {
-    Point {
+    Point.type {
         Struct(info) {
             print(info.name)
             print(info.fields.count)
@@ -105,11 +105,11 @@ fn a_builder_makes_a_struct_from_fields_in_any_order() {
     nick: Text?
 }
 
-zeroed T -> T? = T {
+zeroed T -> T? = T.type {
     Struct(info) {
         draft = info.builder
         for field in info.fields {
-            if field.type == R {
+            if field.type == R.type {
                 draft.set(field, 0)
             } else {
                 draft.set(field, field.get(a))
@@ -122,7 +122,7 @@ zeroed T -> T? = T {
 
 main {
     print(zeroed(Point { x: 3 y: 4 nick: Some("p") }))
-    Point {
+    Point.type {
         Struct(info) {
             draft = info.builder
             draft.set(info.fields[1], 5)
@@ -156,7 +156,7 @@ Point {
 
 main {
     p = Point { x: 3 y: 4 }
-    Point {
+    Point.type {
         Struct(info) {
             for method in info.methods {
                 print("{method.name} {method.params.count}")
@@ -193,12 +193,12 @@ fn the_methods_of_an_array_run_on_the_fields() {
 }
 
 main {
-    Point {
+    Point.type {
         Struct(info) {
             print(info.fields.map(a.name))
-            print(info.fields.filter(a.type == R).count)
-            print(info.fields.any(a.type == Text))
-            print(info.fields.all(a.type == R))
+            print(info.fields.filter(a.type == R.type).count)
+            print(info.fields.any(a.type == Text.type))
+            print(info.fields.all(a.type == R.type))
             print(info.fields.map(a.name).join("-"))
             print(info.fields.sorted_by(a.name < b.name).map(a.name))
             print(info.fields.fold(0, a + b.index))
@@ -219,7 +219,7 @@ main {
 
 #[test]
 fn a_number_type_tells_its_bits_and_its_sign() {
-    let source = r#"describe T -> Text = T {
+    let source = r#"describe T -> Text = T.type {
     Number(number) "{number.bits} {number.signed} {number.real}"
     _ "no number"
 }
@@ -246,7 +246,7 @@ fn a_break_in_a_loop_over_the_fields_leaves_the_whole_loop() {
 }
 
 main {
-    Point {
+    Point.type {
         Struct(info) {
             for field in info.fields {
                 if field.name == "x" {
@@ -272,7 +272,7 @@ fn a_field_has_no_text() {
 }
 
 main {
-    Point {
+    Point.type {
         Struct(info) print(info.fields[0])
         _ {}
     }
@@ -304,7 +304,7 @@ fn a_name_for_a_known_value_cannot_change() {
 }
 
 main {
-    Point {
+    Point.type {
         Struct(info) {
             field = info.fields[0]
             field = info.fields[1]
@@ -328,7 +328,7 @@ fn a_mistake_in_a_loop_over_fields_names_the_field() {
 
 main {
     p = Point { x: 1 name: "a" }
-    Point {
+    Point.type {
         Struct(info) {
             for field in info.fields {
                 print(field.get(p) + 1)
@@ -354,7 +354,7 @@ fn a_function_takes_a_field_and_gets_a_copy_for_each_one() {
 
 labeled(field: Field, value: Point) -> Text = "{field.name}={field.get(value)}"
 
-is_number Field = a.type == R
+is_number Field = a.type == R.type
 
 first_number StructType -> Field = a.fields.find(is_number(a)) {
     Some(found) found
@@ -363,7 +363,7 @@ first_number StructType -> Field = a.fields.find(is_number(a)) {
 
 main {
     p = Point { x: 1 y: 2 name: "a" }
-    Point {
+    Point.type {
         Struct(info) {
             for field in info.fields {
                 if is_number(field) {
@@ -386,7 +386,7 @@ fn a_template_takes_its_t_from_the_place_of_the_call_or_from_the_call() {
     y: R
 }
 
-zero -> T? = T {
+zero -> T? = T.type {
     Number(_) Some(0)
     Text Some("")
     Bool Some(false)
@@ -400,7 +400,7 @@ zero -> T? = T {
     _ None
 }
 
-only_text -> Result<T> = T {
+only_text -> Result<T> = T.type {
     Text Ok("x")
     _ Err("only a text")
 }
@@ -437,7 +437,7 @@ Reader {
 }
 
 Reader {
-    next -> Result<T> = T {
+    next -> Result<T> = T.type {
         Number(_) {
             if at >= items.count {
                 return Err("no item at {at}")
@@ -456,7 +456,7 @@ Reader {
                 None Err("a field is missing")
             }
         }
-        _ refuse("next cannot read {T}")
+        _ refuse("next cannot read {T.type}")
     }
 
     pair -> Result<[Point]> {
@@ -503,7 +503,7 @@ main {
 
 #[test]
 fn the_try_of_a_template_finds_a_wrong_name_with_no_use() {
-    let source = r#"show T -> Text = T {
+    let source = r#"show T -> Text = T.type {
     Struct(info) {
         for field in info.fields {
             print(feld.name)
@@ -528,10 +528,10 @@ fn a_branch_for_another_type_of_field_is_not_checked() {
 
 main {
     p = Point { x: 1 name: "a" }
-    Point {
+    Point.type {
         Struct(info) {
             for field in info.fields {
-                if field.type == R {
+                if field.type == R.type {
                     print(field.get(p) + 1)
                 } else {
                     print(field.get(p) + "!")
@@ -554,7 +554,7 @@ fn a_field_is_picked_only_by_a_known_index() {
 pick(info: StructType, at: Z) -> Field = info.fields[at]
 
 main {
-    Point {
+    Point.type {
         Struct(info) print(pick(info, 0).name)
         _ {}
     }
@@ -585,7 +585,7 @@ Pair {
     swapped = Pair { first: second second: first }
 }
 
-names T -> [Text] = T {
+names T -> [Text] = T.type {
     Struct(info) info.methods.map(a.name)
     _ []
 }
@@ -609,7 +609,7 @@ const MOVE: &str = r#"Move {
 fn an_enum_gives_its_cases_and_the_fields_of_each() {
     let source = format!(
         r#"{MOVE}
-describe T -> Text = T {{
+describe T -> Text = T.type {{
     Enum(info) {{
         parts: [Text] = []
         for case in info.cases {{
@@ -622,7 +622,7 @@ describe T -> Text = T {{
 
 main {{
     print(describe(Move.Stop))
-    Move {{
+    Move.type {{
         Enum(info) {{
             info.case("Turn") {{
                 Some(turn) print(turn.fields[0].type)
@@ -648,7 +648,7 @@ main {{
 fn a_template_writes_and_makes_any_case_of_an_enum() {
     let source = format!(
         r#"{MOVE}
-show T -> Text = T {{
+show T -> Text = T.type {{
     Number(_) "{{a}}"
     Enum(info) {{
         out = ""
@@ -666,10 +666,10 @@ show T -> Text = T {{
         }}
         out
     }}
-    _ refuse("show cannot write {{T}}")
+    _ refuse("show cannot write {{T.type}}")
 }}
 
-by_name(name: Text, value: R) -> T? = T {{
+by_name(name: Text, value: R) -> T? = T.type {{
     Enum(info) {{
         for case in info.cases {{
             if case.name == name {{
@@ -709,7 +709,7 @@ fn a_field_of_a_case_reads_only_a_value_of_that_case() {
     let source = format!(
         r#"{MOVE}
 main {{
-    Move {{
+    Move.type {{
         Enum(info) {{
             info.case("Turn") {{
                 Some(turn) {{
@@ -734,9 +734,9 @@ main {{
 
 #[test]
 fn a_template_is_checked_for_each_t_and_not_for_one_it_does_not_know() {
-    let source = r#"convert R -> T = if T == F32 { F32(a) } else { a }
+    let source = r#"convert R -> T = if T.type == F32.type { F32(a) } else { a }
 
-total T -> R = T {
+total T -> R = T.type {
     Array(_) {
         sum = 0.0
         for index = 0..a.count - 1 {
@@ -756,4 +756,34 @@ main {
 }
 "#;
     assert_eq!(run(source), "1.5\n1.5\n6.5\n");
+}
+
+/// A type is no value. Its `Type` is written behind it with `.type`, also
+/// for a copy of a template and for a list type.
+#[test]
+fn a_type_gives_its_type_only_behind_type() {
+    let source = r"Pair {
+    first: T
+    second: T
+}
+
+main {
+    print(R.type)
+    print(R.type == Z.type)
+    print(Pair<Z>.type)
+    print(Array<R>.type)
+    print(Dictionary<Text, Z>.type)
+}
+";
+    assert_eq!(run(source), "R\nfalse\nPair<Z>\n[R]\n[Text: Z]\n");
+    assert_eq!(
+        error("main {\n    print(R)\n}\n"),
+        "main.math:2:11: `R` is a type, its `Type` is `R.type`"
+    );
+    assert_eq!(
+        error(
+            "Point {\n    x: R\n}\n\nmain {\n    Point {\n        Struct(info) print(info.name)\n        _ {}\n    }\n}\n"
+        ),
+        "main.math:6:5: `Point` is a type, its `Type` is `Point.type`"
+    );
 }

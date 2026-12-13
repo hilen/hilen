@@ -46,7 +46,7 @@ impl Parser<'_> {
 
     /// A value in front of the `{` of a block, like the condition of an
     /// `if`. There a `{` behind a name starts the block, not a struct value.
-    fn condition(&mut self) -> Result<Expr, Error> {
+    pub(super) fn condition(&mut self) -> Result<Expr, Error> {
         let outer = replace(&mut self.bare, true);
         let value = self.expr();
         self.bare = outer;

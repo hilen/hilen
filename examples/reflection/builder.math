@@ -5,7 +5,7 @@ Point {
 }
 
 main {
-    Point {
+    Point.type {
         Struct(info) {
             draft = info.builder
             draft.set(info.fields[1], 4)

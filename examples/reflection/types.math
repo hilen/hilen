@@ -1,4 +1,4 @@
-describe T -> Text = T {
+describe T -> Text = T.type {
     Bool "a Bool"
     Text "a text"
     Number(number) "a number of {number.bits} bits"
@@ -20,6 +20,6 @@ main {
     maybe: Text? = "a"
     print(describe(maybe))
     print(describe(Point { x: 1 y: 2 }))
-    print(R)
-    print(R == Z)
+    print(R.type)
+    print(R.type == Z.type)
 }
