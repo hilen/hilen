@@ -1,24 +1,16 @@
 //! A program after the checker. Every name is found and every value has
 //! its type, so the code generator decides nothing.
 //!
-//! A value is a row of reals. An `R` is 1 of them, a struct is the reals
-//! of its fields one after another, and a call that gives no value has
-//! none. So a field of a value is a part of its row. An enum is the number
-//! of its case, then the reals of the values of the case, and as many more
-//! as its biggest case needs. Each case starts at the same place, so the
-//! values of 1 case lie where the values of another lie in another value.
+//! A value is a row of parts, each a number of the machine, see `layout`.
+//! A number is 1 part, a struct is the parts of its fields one after
+//! another, and a call that gives no value has none. So a field of a value
+//! is a range of its parts. An enum is the number of its case, then the
+//! parts of each case one after another, and an `Option` whose value has a
+//! spare value is the parts of its value alone.
 //!
-//! An array, a dictionary and a text are 1 real each: the bits of the
-//! address of their memory, which counts the values that use it. A handle
-//! is 1 real with the bits of a C pointer, which nothing counts.
-//!
-//! A heap and a `Weak` are 1 real each too: the bits of the address of a
-//! block of their own, see `heap`.
-//!
-//! A whole number is 1 real too, which holds its 64 bits. One of fewer
-//! bits is kept as the same number of 64 bits, and one of 128 bits takes
-//! 2 reals, the low half first. An `F32` is kept as the `R` of the same
-//! value.
+//! An array, a dictionary, a text, a function value, a heap and a `Weak`
+//! are 1 part each: the address of their memory. A handle is the address
+//! C gave, which nothing counts.
 
 pub mod heap;
 mod ops;
@@ -31,6 +23,7 @@ use crate::{
     builtins::{FileOp, SystemOp, TimeOp},
     check::Facts,
     error::{Pos, Unit},
+    layout,
     meta::{Known, Meta},
     number::{Whole, name_of},
 };
@@ -43,7 +36,7 @@ pub enum Type {
     Float32,
     /// A whole number, like `Z` or `U8`.
     Whole(Whole),
-    /// `true` or `false`, 1 real that is 1 or 0.
+    /// `true` or `false`, 1 byte that is 1 or 0.
     Bool,
     /// A text, which never changes.
     Text,
@@ -57,9 +50,9 @@ pub enum Type {
     /// `Program::dicts`.
     Dict(usize),
     /// A function as a value, by the place of what it takes and gives in
-    /// `Program::callables`. It is 1 real: the bits of the address of
-    /// its memory, which holds its code and a copy of each name of the
-    /// code around it that it uses, and counts the values that use it.
+    /// `Program::callables`. It is the address of its memory, which holds
+    /// its code and a copy of each name of the code around it that it
+    /// uses, and counts the values that use it.
     Function(usize),
     /// A value with 1 owner in a block of its own, by the place of the
     /// type of the value in `Program::heaps`.
@@ -227,8 +220,8 @@ pub struct Struct {
     /// takes no value and gives a `Text`. `print` and a text with values
     /// in braces write the struct with it.
     pub text: Option<usize>,
-    /// The struct has a `drop`, so its value has 1 more real in front of
-    /// its fields: 1 while the value is there, and 0 when it moved away or
+    /// The struct has a `drop`, so its value has 1 more part behind its
+    /// fields: 1 while the value is there, and 0 when it moved away or
     /// never got one. The `drop` runs only for a value that is there.
     pub live: bool,
     /// Its method `drop`, by its place in the list of functions, which runs
@@ -238,8 +231,8 @@ pub struct Struct {
     /// its fields are counted up. A struct with a `drop` and no `copy`
     /// moves and is never copied.
     pub copy: Option<usize>,
-    /// The fields of the parent come first, so the reals of the parent
-    /// are the first reals of the struct.
+    /// The fields of the parent come first, so the parts of the fields of
+    /// the parent are the first parts of the struct.
     pub parent: Option<usize>,
 }
 
@@ -400,8 +393,8 @@ pub enum Statement {
     },
 }
 
-/// A local, or a part inside it: some of the reals of the local. With
-/// `hops` the reals hold an array or a dictionary, and the place is an
+/// A local, or a part inside it: some of the parts of the local. With
+/// `hops` the parts hold an array or a dictionary, and the place is an
 /// element or a value inside it, maybe deeper still.
 #[derive(Clone)]
 pub struct Place {
@@ -414,12 +407,15 @@ pub struct Place {
 
 /// 1 step of a place into the memory of an array or a dictionary: to the
 /// element at an index, or to the value of a key, then to some of its
-/// reals.
+/// parts.
 #[derive(Clone)]
 pub struct Hop {
     pub into: Inside,
+    /// The type of the element, the value or the value of the heap the
+    /// step goes into, which says where its parts lie.
+    pub of: Type,
     pub reals: Range<usize>,
-    /// The reals are the whole element or value. A new value for the
+    /// The parts are the whole element or value. A new value for the
     /// whole value of a key adds the key when the dictionary has none.
     pub whole: bool,
 }
@@ -449,7 +445,7 @@ pub struct Expr {
 
 #[derive(Clone)]
 pub enum ExprKind {
-    /// A real number, a `Bool` as 1 or 0, or the number of a case.
+    /// A real number, or a `Bool` as 1 or 0.
     Number(f64),
     /// A whole number by its bits, in as many bits as its type has.
     Whole(u128),
@@ -478,7 +474,7 @@ pub enum ExprKind {
     /// `not` of a whole number: each of its bits turned around.
     Flip(Box<Expr>),
     Local(usize),
-    /// A field: some of the reals of the value it is read from.
+    /// A field: some of the parts of the value it is read from.
     Part {
         base: Box<Expr>,
         reals: Range<usize>,
@@ -490,8 +486,16 @@ pub enum ExprKind {
         right: Box<Expr>,
     },
     /// A struct value. The fields stand in the order of the source, each
-    /// with the place of its first real in the struct.
+    /// with the place of its first part in the struct.
     Literal(Vec<(usize, Expr)>),
+    /// The value of the case `case` of an enum, with the values the case
+    /// holds.
+    Variant {
+        case: usize,
+        values: Vec<Expr>,
+    },
+    /// The number of the case of a value of an enum, a `U32`.
+    CaseOf(Box<Expr>),
     Call {
         function: usize,
         /// The `self` of a method is the first one.
@@ -661,6 +665,12 @@ pub enum ArrayOp {
     Fold,
     /// `join(sep)` of an array of texts: 1 text.
     Join,
+    /// `reserve(n)`: room for exactly `n` more elements, which changes the
+    /// array.
+    Reserve,
+    /// `shrink_to_fit()`: no room behind the elements, which changes the
+    /// array.
+    ShrinkToFit,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -713,50 +723,17 @@ pub enum TextOp {
     Append,
 }
 
-/// How many reals a value of a type holds.
+/// How many parts a value of a type holds.
 pub fn size(structs: &[Struct], ty: Type) -> usize {
-    match ty {
-        Type::Whole(whole) if whole.wide() => 2,
-        Type::Real
-        | Type::Float32
-        | Type::Whole(_)
-        | Type::Bool
-        | Type::Text
-        | Type::Array(_)
-        | Type::Dict(_)
-        | Type::Function(_)
-        | Type::Handle(_)
-        | Type::Heap(_)
-        | Type::Weak(_)
-        | Type::Open(_) => 1,
-        Type::Unit | Type::Unknown | Type::Meta(_) | Type::Args(_) => 0,
-        Type::Struct(index) => {
-            let item = &structs[index];
-            if item.cases.is_empty() {
-                let fields: usize = item
-                    .fields
-                    .iter()
-                    .map(|field| size(structs, field.ty))
-                    .sum();
-                return usize::from(item.live) + fields;
-            }
-            let biggest = item
-                .cases
-                .iter()
-                .map(|case| case.data.iter().map(|ty| size(structs, *ty)).sum())
-                .max();
-            1 + biggest.unwrap_or(0)
-        }
-    }
+    layout::count(structs, ty)
 }
 
-/// The reals of a field inside the reals of its struct.
+/// The parts of a field inside the parts of its struct.
 pub fn part(structs: &[Struct], owner: usize, field: usize) -> Range<usize> {
     let fields = &structs[owner].fields;
-    let start: usize = usize::from(structs[owner].live)
-        + fields[..field]
-            .iter()
-            .map(|before| size(structs, before.ty))
-            .sum::<usize>();
+    let start: usize = fields[..field]
+        .iter()
+        .map(|before| size(structs, before.ty))
+        .sum();
     start..start + size(structs, fields[field].ty)
 }

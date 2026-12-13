@@ -225,7 +225,7 @@ impl Scope<'_> {
         let wrap = match &after.kind {
             ExprKind::Convert(_) => Wrap::Number,
             ExprKind::Heap(HeapOp::Weak(_)) if matches!(before, Type::Heap(_)) => Wrap::Weak,
-            ExprKind::Literal(_) if self.some_of(after.ty).is_some() => Wrap::Some,
+            ExprKind::Variant { case: 0, .. } if self.some_of(after.ty).is_some() => Wrap::Some,
             _ => return,
         };
         self.found

@@ -156,6 +156,7 @@ pub(super) fn renumber(expr: &mut Expr, new: &mut dyn FnMut(usize) -> usize) {
             condition: inner, ..
         }
         | ExprKind::Not(inner)
+        | ExprKind::CaseOf(inner)
         | ExprKind::Unwrap { value: inner, .. }
         | ExprKind::Part { base: inner, .. } => renumber(inner, new),
         ExprKind::Bits { left, right, .. }
@@ -182,6 +183,7 @@ pub(super) fn renumber(expr: &mut Expr, new: &mut dyn FnMut(usize) -> usize) {
                 renumber(field, new);
             }
         }
+        ExprKind::Variant { values, .. } => all(values, new),
         ExprKind::Call { args, changed, .. } | ExprKind::Builtin { args, changed, .. } => {
             all(args, new);
             if let Some(place) = changed {

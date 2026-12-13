@@ -86,7 +86,7 @@ impl<'a> Scope<'a> {
                 });
                 known(Known::List(items), base.ty)
             }
-            "pop" => return Err(fixed_list(name, pos)),
+            "pop" | "shrink_to_fit" => return Err(fixed_list(name, pos)),
             _ => return Ok(None),
         }))
     }
@@ -234,7 +234,7 @@ impl<'a> Scope<'a> {
                 }
                 known(Known::List(sorted), base.ty)
             }
-            "append" | "insert" | "remove" => return Err(fixed_list(name, pos)),
+            "append" | "insert" | "remove" | "reserve" => return Err(fixed_list(name, pos)),
             _ => return Ok(None),
         }))
     }

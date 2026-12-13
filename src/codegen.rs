@@ -11,6 +11,7 @@ mod kept;
 mod keys;
 mod known;
 mod number;
+mod parts;
 mod place;
 mod print;
 mod random;
@@ -19,16 +20,16 @@ mod text;
 mod time;
 mod walk;
 
-use std::{collections::HashMap, iter::repeat_n};
+use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
 use cranelift::{
-    codegen::ir,
+    codegen::{CodegenError, ir, print_errors::pretty_verifier_error},
     prelude::{
         AbiParam, Configurable, FloatCC, FunctionBuilder, FunctionBuilderContext, InstBuilder,
-        Signature, Value, Variable, settings, types,
+        Signature, Value, Variable, settings,
     },
 };
-use cranelift_module::{DataId, FuncId, Linkage, Module, default_libcall_names};
+use cranelift_module::{DataId, FuncId, Linkage, Module, ModuleError, default_libcall_names};
 use cranelift_object::{ObjectBuilder, ObjectModule};
 
 use self::{
@@ -37,10 +38,11 @@ use self::{
     closure::{ClosureCalls, Drops},
     flow::Loop,
     foreign::ForeignIds,
-    heap::{Heap, Helpers, Kind, import},
+    heap::{Arg, Heap, Helpers, import},
     inline::callees_first,
     keys::KeyHelpers,
     number::NumberCalls,
+    parts::ir,
     print::Writers,
     random::RandomCalls,
     system::SystemCalls,
@@ -54,7 +56,8 @@ pub use self::{
 use crate::{
     ast::Comparison,
     error::Error,
-    typed::{Block, Builtin, Expr, ExprKind, Function, Program, Statement, TextOp, Type, size},
+    layout::{Kind, Layout, layout},
+    typed::{Block, Builtin, Expr, ExprKind, Function, Program, Statement, TextOp, Type},
 };
 
 /// What the code generator made of a build.
@@ -88,15 +91,16 @@ fn compile_watched(
     watch: impl FnMut(&Function, &ir::Function),
 ) -> Result<Compiled, Error> {
     let mut module = new_module()?;
-    let pow = declare(&mut module, POW, Linkage::Import, 2, 1)?;
-    let print_real = declare(&mut module, PRINT_REAL, Linkage::Import, 1, 0)?;
-    let write_real = declare(&mut module, WRITE_REAL, Linkage::Import, 1, 0)?;
+    let real = [Kind::F64];
+    let pow = declare(&mut module, POW, Linkage::Import, &[Kind::F64; 2], &real)?;
+    let print_real = declare(&mut module, PRINT_REAL, Linkage::Import, &real, &[])?;
+    let write_real = declare(&mut module, WRITE_REAL, Linkage::Import, &real, &[])?;
     let mut runtime = vec![
         (POW, pow),
         (PRINT_REAL, print_real),
         (WRITE_REAL, write_real),
     ];
-    let write_text = import(&mut module, &mut runtime, WRITE_TEXT, &[Kind::Address], &[])?;
+    let write_text = import(&mut module, &mut runtime, WRITE_TEXT, &[Arg::Address], &[])?;
     let heap = Heap::declare(&mut module, &mut runtime)?;
     let blocks = BlockCalls::declare(&mut module, &mut runtime)?;
     let text = TextCalls::declare(&mut module, &mut runtime)?;
@@ -127,7 +131,7 @@ fn compile_watched(
         } else {
             Linkage::Local
         };
-        let id = declare(&mut module, &function.symbol, linkage, params, results)?;
+        let id = declare(&mut module, &function.symbol, linkage, &params, &results)?;
         functions.push(Some(id));
     }
     let (foreign, links) = foreign::declare(&mut module, program, &needed)?;
@@ -183,6 +187,9 @@ fn compile_watched(
         drops: Drops::new(),
         lesses: Lesses::new(),
         writers: Writers::new(),
+        tables: HashMap::new(),
+        layouts: RefCell::new(HashMap::new()),
+        fault: None,
     };
     let mut builder_context = FunctionBuilderContext::new();
     let small = generator.define_all(&mut builder_context, watch)?;
@@ -195,6 +202,9 @@ fn compile_watched(
         generator.define_entry(main, &mut builder_context)?;
     } else if let Some(tests) = &program.tests {
         generator.define_tests_entry(tests, &mut builder_context)?;
+    }
+    if let Some(fault) = generator.fault.take() {
+        return Err(fault);
     }
     let stored = generator.stored;
     let object = generator.module.finish().emit().map_err(Error::backend)?;
@@ -217,8 +227,8 @@ fn new_module() -> Result<ObjectModule, Error> {
     let mut flags = settings::builder();
     flags.set("opt_level", "speed").map_err(Error::backend)?;
     flags.set("is_pic", "true").map_err(Error::backend)?;
-    // A struct goes back to its caller as 1 real per field. Without this
-    // setting cranelift refuses a function that gives back more reals
+    // A struct goes back to its caller as 1 part per number. Without this
+    // setting cranelift refuses a function that gives back more parts
     // than the registers hold, 2 of them on x86-64.
     flags
         .set("enable_multi_ret_implicit_sret", "true")
@@ -232,28 +242,34 @@ fn new_module() -> Result<ObjectModule, Error> {
     Ok(ObjectModule::new(builder))
 }
 
-/// How many reals a function takes and how many it gives back.
-fn shape(program: &Program, function: &Function) -> (usize, usize) {
-    let reals = |ty: &Type| size(&program.structs, *ty);
-    let params = function.locals[..function.params].iter().map(reals).sum();
-    let changed = if function.changing {
-        function.locals.first().map_or(0, reals)
-    } else {
-        0
+/// The kinds of the parts a function takes and the ones it gives back.
+fn shape(program: &Program, function: &Function) -> (Vec<Kind>, Vec<Kind>) {
+    let kinds = |ty: &Type| -> Vec<Kind> {
+        layout(&program.structs, *ty)
+            .parts
+            .iter()
+            .map(|part| part.kind)
+            .collect()
     };
-    (params, changed + reals(&function.result))
+    let params = function.locals[..function.params]
+        .iter()
+        .flat_map(kinds)
+        .collect();
+    let mut results = if function.changing {
+        function.locals.first().map(kinds).unwrap_or_default()
+    } else {
+        Vec::new()
+    };
+    results.extend(kinds(&function.result));
+    (params, results)
 }
 
-/// How many reals a function gives back.
-fn code_results(program: &Program, function: &Function) -> usize {
-    shape(program, function).1
-}
-
-fn real_signature(module: &ObjectModule, params: usize, results: usize) -> Signature {
+/// The signature of a function that takes and gives parts of these kinds.
+fn kinds_signature(module: &ObjectModule, params: &[Kind], results: &[Kind]) -> Signature {
     let mut signature = module.make_signature();
-    let real = AbiParam::new(types::F64);
-    signature.params.extend(repeat_n(real, params));
-    signature.returns.extend(repeat_n(real, results));
+    let param = |kind: &Kind| AbiParam::new(ir(*kind));
+    signature.params.extend(params.iter().map(param));
+    signature.returns.extend(results.iter().map(param));
     signature
 }
 
@@ -261,10 +277,10 @@ fn declare(
     module: &mut ObjectModule,
     symbol: &str,
     linkage: Linkage,
-    params: usize,
-    results: usize,
+    params: &[Kind],
+    results: &[Kind],
 ) -> Result<FuncId, Error> {
-    let signature = real_signature(module, params, results);
+    let signature = kinds_signature(module, params, results);
     module
         .declare_function(symbol, linkage, &signature)
         .map_err(Error::backend)
@@ -281,12 +297,29 @@ fn float_code(op: Comparison) -> FloatCC {
     }
 }
 
+/// The error of a function the module refused. A verifier error is a
+/// fault of the code generator, so it comes with the code it found wrong.
+fn refused_code(error: ModuleError, code: &ir::Function) -> Error {
+    match error {
+        ModuleError::Compilation(error) => wrong_code(error, code),
+        other => Error::backend(other),
+    }
+}
+
+/// `refused_code` for a pass over the code of a function.
+fn wrong_code(error: CodegenError, code: &ir::Function) -> Error {
+    match error {
+        CodegenError::Verifier(errors) => Error::new(pretty_verifier_error(code, None, errors)),
+        other => Error::backend(other),
+    }
+}
+
 fn refused() -> Error {
     Error::new("the code generator met code that the checker should have refused")
 }
 
 /// The function that is being built: its instructions, and a variable for
-/// each real of each of its locals. A variable and not a fixed value, so
+/// each part of each of its locals. A variable and not a fixed value, so
 /// a local that 1 block of an `if` changes is read right after the `if`.
 struct Frame<'a> {
     builder: FunctionBuilder<'a>,
@@ -328,12 +361,6 @@ impl Frame<'_> {
             exit: None,
             holds: Vec::new(),
         }
-    }
-
-    fn variables(&mut self, count: usize) -> Vec<Variable> {
-        (0..count)
-            .map(|_| self.builder.declare_var(types::F64))
-            .collect()
     }
 
     fn read(&mut self, variables: &[Variable]) -> Vec<Value> {
@@ -403,10 +430,18 @@ struct Generator<'a> {
     lesses: Lesses,
     /// The functions that write a struct which holds itself.
     writers: Writers,
+    /// The table of each list type by the types of its keys and values,
+    /// which the runtime takes in each call.
+    tables: HashMap<(Option<Type>, Type), DataId>,
+    /// Where the parts of a value of each type lie.
+    layouts: RefCell<HashMap<Type, Rc<Layout>>>,
+    /// The first fault of code that cannot give it back, like the walk
+    /// that drops a value. The build fails with it.
+    fault: Option<Error>,
 }
 
 impl Generator<'_> {
-    /// Runs the statements of a block and gives the reals of its value.
+    /// Runs the statements of a block and gives the parts of its value.
     fn block(&mut self, block: &Block, frame: &mut Frame) -> Result<Vec<Value>, Error> {
         for statement in &block.steps {
             match statement {
@@ -481,24 +516,19 @@ impl Generator<'_> {
             let variables = frame.locals[at].clone();
             let values = frame.read(&variables);
             self.release(ty, &values, frame);
-            let zeros: Vec<Value> = variables
-                .iter()
-                .map(|_| frame.builder.ins().f64const(0.0))
-                .collect();
+            let zeros = self.zeros(ty, frame);
             frame.write(&variables, &zeros);
         }
     }
 
-    /// The reals of a value. A call that gives no value has none. A value
+    /// The parts of a value. A call that gives no value has none. A value
     /// that holds a list is a copy of its own, which the caller drops or
     /// gives to a place.
     fn value(&mut self, expr: &Expr, frame: &mut Frame) -> Result<Vec<Value>, Error> {
         Ok(match &expr.kind {
-            ExprKind::Number(number) => Self::real_value(*number, expr.ty, frame),
+            ExprKind::Number(number) => self.real_value(*number, expr.ty, frame),
             ExprKind::Closure { symbol, captures } => self.closure(symbol, captures, frame)?,
-            ExprKind::CallValue { function, args } => {
-                self.call_value(function, args, expr.ty, frame)?
-            }
+            ExprKind::CallValue { function, args } => self.call_value(function, args, frame)?,
             ExprKind::Whole(bits) => Self::whole_value(*bits, expr.ty, frame),
             ExprKind::Convert(inner) => {
                 let values = self.value(inner, frame)?;
@@ -555,7 +585,24 @@ impl Generator<'_> {
                 // The fields ran in the order of the source, and the struct
                 // holds them in its own order.
                 parts.sort_by_key(|(start, _)| *start);
-                parts.into_iter().flat_map(|(_, reals)| reals).collect()
+                parts.into_iter().flat_map(|(_, values)| values).collect()
+            }
+            ExprKind::Variant { case, values } => {
+                let mut data = Vec::new();
+                let waiting = frame.waiting.len();
+                for value in values {
+                    let computed = self.value(value, frame)?;
+                    self.wait(value.ty, &computed, frame);
+                    data.extend(computed);
+                }
+                frame.waiting.truncate(waiting);
+                self.variant(expr.ty, *case, &data, frame)
+            }
+            ExprKind::CaseOf(value) => {
+                let (values, owned) = self.operand(value, frame)?;
+                let case = self.case_of(value.ty, &values, frame);
+                self.done_with(value.ty, &values, owned, frame);
+                vec![case]
             }
             ExprKind::Call {
                 function,
@@ -650,7 +697,7 @@ impl Generator<'_> {
         })
     }
 
-    /// Leaves the function with the reals of what it gives. The values
+    /// Leaves the function with the parts of what it gives. The values
     /// that wait and every local the function owns are dropped first, as
     /// at the end of the body.
     fn leave_function(&mut self, values: Vec<Value>, frame: &mut Frame) -> Result<(), Error> {
@@ -695,18 +742,22 @@ impl Generator<'_> {
     ) -> Result<(), Error> {
         let variables = frame.locals[held].clone();
         let row = frame.read(&variables);
-        let (Some(&case), Some(exit)) = (row.first(), frame.exit.clone()) else {
+        let (Some(exit), Some(held_type)) = (
+            frame.exit.clone(),
+            frame.exit.as_ref().map(|exit| exit.locals[held]),
+        ) else {
             return Err(refused());
         };
-        let zero = frame.builder.ins().f64const(0.0);
-        let fine = frame.builder.ins().fcmp(FloatCC::Equal, case, zero);
+        let fine = self.first_case(held_type, &row, frame);
         let out = frame.builder.create_block();
         let on = frame.builder.create_block();
         frame.builder.ins().brif(fine, on, &[], out, &[]);
         frame.builder.switch_to_block(out);
         frame.builder.seal_block(out);
-        // The reason of an `Err` is the real behind the number of its case.
-        let reason = row.get(1).copied().filter(|_| !option);
+        // The reason of an `Err` is the text its second case holds.
+        let reason = (!option)
+            .then(|| self.case_data(held_type, 1, &row).first().copied())
+            .flatten();
         if stops {
             let Some(reason) = reason else {
                 return Err(refused());
@@ -714,21 +765,27 @@ impl Generator<'_> {
             self.fail_with(reason, frame);
         } else {
             // `Err` and `None` are the second case of their enums.
-            let mut values = vec![frame.builder.ins().f64const(1.0)];
-            if let Some(reason) = reason {
-                self.retain(Type::Text, &[reason], frame);
-                values.push(reason);
-            }
-            let reals = size(&self.program.structs, exit.result);
-            while values.len() < reals {
-                values.push(zero);
-            }
+            let data: Vec<Value> = reason.into_iter().collect();
+            self.retain(Type::Text, &data, frame);
+            let values = self.variant(exit.result, 1, &data, frame);
             self.drop_locals(drops, frame);
             self.leave_function(values, frame)?;
         }
         frame.builder.switch_to_block(on);
         frame.builder.seal_block(on);
         Ok(())
+    }
+
+    /// The value of a result, or None after its fault is kept for the end
+    /// of the build.
+    fn noted<T>(&mut self, result: Result<T, Error>) -> Option<T> {
+        match result {
+            Ok(value) => Some(value),
+            Err(fault) => {
+                self.fault.get_or_insert(fault);
+                None
+            }
+        }
     }
 
     fn real(&mut self, expr: &Expr, frame: &mut Frame) -> Result<Value, Error> {

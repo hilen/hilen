@@ -1,7 +1,6 @@
 //! Heaps and `Weak` values. A heap is the address of a block of the C
-//! runtime, `math_rt_heap`: 4 whole numbers, the function that drops the
-//! lists of the value, then the reals of the value. Each use reads the
-//! value where it is in the block, so no use copies the heap.
+//! runtime, `math_rt_heap`: a header of 16 bytes, then the value. Each use
+//! reads the value where it is in the block, so no use copies the heap.
 
 use cranelift::{
     codegen::ir::{MemFlagsData, TrapCode},
@@ -12,21 +11,22 @@ use cranelift_object::ObjectModule;
 
 use super::{
     Frame, Generator,
-    heap::{Kind, Named, import},
+    heap::{Arg, Named, import},
+    parts::zero,
     refused,
 };
 use crate::{
     error::Error,
-    typed::{Expr, ExprKind, Type, heap::HeapOp, size},
+    typed::{Expr, ExprKind, Type, heap::HeapOp},
 };
 
-/// Where the fields of a block are, in bytes from its start, in the order
-/// of `math_rt_heap`.
-const LIVE: i32 = 0;
-const BUSY: i32 = 16;
-const MOVED: i32 = 24;
-/// Where the reals of the value start.
-const VALUE: i64 = 40;
+/// Where the fields of a block are, in bytes from its start, as
+/// `math_rt_heap` has them.
+const LIVE: i32 = 8;
+const MOVED: i32 = 9;
+const BUSY: i32 = 10;
+/// Where the value starts.
+const VALUE: i64 = 16;
 
 /// How a use reaches a block, which says what it checks first.
 #[derive(Clone, Copy)]
@@ -53,13 +53,13 @@ pub(super) struct BlockCalls {
 
 impl BlockCalls {
     pub(super) fn declare(module: &mut ObjectModule, named: &mut Named) -> Result<Self, Error> {
-        use Kind::{Address as A, Whole as W};
-        let mut add = |symbol, params: &[Kind], results: &[Kind]| {
+        use Arg::{Address as A, Whole as W};
+        let mut add = |symbol, params: &[Arg], results: &[Arg]| {
             import(module, named, symbol, params, results)
         };
         Ok(Self {
-            new: add("math_rt_heap_new", &[W, A], &[A])?,
-            drop: add("math_rt_heap_drop", &[A], &[])?,
+            new: add("math_rt_heap_new", &[W], &[A])?,
+            drop: add("math_rt_heap_drop", &[A, A], &[])?,
             weak_retain: add("math_rt_weak_retain", &[A], &[])?,
             weak_release: add("math_rt_weak_release", &[A], &[])?,
             alive: add("math_rt_weak_alive", &[A], &[W])?,
@@ -70,7 +70,7 @@ impl BlockCalls {
 }
 
 impl Generator<'_> {
-    /// The reals of a value of a heap operation of the type `ty`.
+    /// The parts of a value of a heap operation of the type `ty`.
     pub(super) fn heap_op(
         &mut self,
         op: &HeapOp,
@@ -80,44 +80,46 @@ impl Generator<'_> {
         match op {
             HeapOp::New(inner) => {
                 let values = self.value(inner, frame)?;
-                let reals = i64::try_from(values.len()).map_err(|_| refused())?;
-                let width = frame.builder.ins().iconst(types::I64, reals);
-                let [_, release] = self.helper_addresses(inner.ty, frame)?;
-                let block = self.call(self.blocks.new, &[width, release], frame)[0];
+                let bytes = frame.builder.ins().iconst(types::I64, self.bytes(inner.ty));
+                let block = self.call(self.blocks.new, &[bytes], frame)[0];
                 let start = frame.builder.ins().iadd_imm_s(block, VALUE);
-                self.store(start, &values, frame);
-                Ok(vec![self.real_of(block, frame)])
+                self.store(inner.ty, start, &values, frame);
+                Ok(vec![block])
             }
             HeapOp::Weak(inner) => {
                 let (values, owned) = self.operand(inner, frame)?;
-                let Some(&real) = values.first() else {
+                let Some(&block) = values.first() else {
                     return Err(refused());
                 };
-                let block = self.pointer(real, frame);
                 self.call(self.blocks.weak_retain, &[block], frame);
                 self.done_with(inner.ty, &values, owned, frame);
-                Ok(vec![real])
+                Ok(vec![block])
             }
             HeapOp::Move { local, reals } => {
+                let local_type = frame
+                    .exit
+                    .as_ref()
+                    .map(|exit| exit.locals[*local])
+                    .ok_or_else(refused)?;
                 let variables = frame.locals[*local][reals.clone()].to_vec();
                 let values = frame.read(&variables);
-                let zeros: Vec<Value> = variables
+                let zeros: Vec<Value> = self.kinds(local_type)[reals.clone()]
                     .iter()
-                    .map(|_| frame.builder.ins().f64const(0.0))
+                    .map(|kind| zero(*kind, frame))
                     .collect();
                 frame.write(&variables, &zeros);
                 Ok(values)
             }
             HeapOp::Get(base) => {
                 let (held, owned) = self.operand(base, frame)?;
-                let Some(&real) = held.first() else {
+                let Some(&block) = held.first() else {
                     return Err(refused());
                 };
                 let Type::Weak(at) = base.ty else {
                     return Err(refused());
                 };
                 let inner = self.program.heaps[at];
-                let values = self.weak_get(real, inner, expr.ty, frame)?;
+                let values = self.weak_get(block, inner, expr.ty, frame)?;
                 self.retain(expr.ty, &values, frame);
                 self.done_with(base.ty, &held, owned, frame);
                 Ok(values)
@@ -129,12 +131,12 @@ impl Generator<'_> {
                 }
                 // The heap is made right here and dropped after the read.
                 let held = self.value(base, frame)?;
-                let Some(&real) = held.first() else {
+                let Some(&block) = held.first() else {
                     return Err(refused());
                 };
                 let way = if *weak { Way::Weak } else { Way::Owner };
-                let address = self.block_value(real, way, false, expr.ty, frame)?;
-                let values = self.load(address, self.size_of(expr.ty), frame);
+                let address = self.block_value(block, way, false, expr.ty, frame)?;
+                let values = self.load(expr.ty, address, frame);
                 self.retain(expr.ty, &values, frame);
                 self.release(base.ty, &held, frame);
                 Ok(values)
@@ -142,7 +144,7 @@ impl Generator<'_> {
         }
     }
 
-    /// The address of the value in the block a real holds, after the
+    /// The address of the value in the block `block`, after the
     /// checks a use needs: a `Weak` stops the program when it is empty or
     /// its value is gone, the `!` of an optional heap when it is `None`,
     /// any use when a changing method holds the value, and a change when
@@ -150,13 +152,12 @@ impl Generator<'_> {
     /// which the message names.
     pub(super) fn block_value(
         &mut self,
-        real: Value,
+        block: Value,
         way: Way,
         change: bool,
         ty: Type,
         frame: &mut Frame,
     ) -> Result<Value, Error> {
-        let block = self.pointer(real, frame);
         if let Way::Unwrapped(message) = way {
             let empty = frame.builder.ins().icmp_imm_s(IntCC::Equal, block, 0);
             let none = frame.builder.create_block();
@@ -183,17 +184,17 @@ impl Generator<'_> {
             frame.builder.ins().brif(empty, stop, &[], filled, &[]);
             frame.builder.switch_to_block(filled);
             frame.builder.seal_block(filled);
-            let live = frame.builder.ins().load(types::I64, flags, block, LIVE);
+            let live = frame.builder.ins().load(types::I8, flags, block, LIVE);
             bad = Some(frame.builder.ins().icmp_imm_s(IntCC::Equal, live, 0));
         }
-        let moved = frame.builder.ins().load(types::I64, flags, block, MOVED);
+        let moved = frame.builder.ins().load(types::I8, flags, block, MOVED);
         let held = frame.builder.ins().icmp_imm_s(IntCC::NotEqual, moved, 0);
         let mut bad = match bad {
             Some(gone) => frame.builder.ins().bor(gone, held),
             None => held,
         };
         if change {
-            let busy = frame.builder.ins().load(types::I64, flags, block, BUSY);
+            let busy = frame.builder.ins().load(types::I16, flags, block, BUSY);
             let used = frame.builder.ins().icmp_imm_s(IntCC::NotEqual, busy, 0);
             bad = frame.builder.ins().bor(bad, used);
         }
@@ -215,14 +216,14 @@ impl Generator<'_> {
     /// `by`.
     pub(super) fn busy(&mut self, block: Value, by: i64, frame: &mut Frame) {
         let flags = MemFlagsData::trusted();
-        let count = frame.builder.ins().load(types::I64, flags, block, BUSY);
+        let count = frame.builder.ins().load(types::I16, flags, block, BUSY);
         let count = frame.builder.ins().iadd_imm_s(count, by);
         frame.builder.ins().store(flags, count, block, BUSY);
     }
 
     /// Marks that a changing method holds the value of a block, or no more.
     pub(super) fn moved_out(&mut self, block: Value, held: bool, frame: &mut Frame) {
-        let mark = frame.builder.ins().iconst(types::I64, i64::from(held));
+        let mark = frame.builder.ins().iconst(types::I8, i64::from(held));
         frame
             .builder
             .ins()
@@ -244,62 +245,52 @@ impl Generator<'_> {
                 let Some(values) = self.borrowed(base, frame)? else {
                     return Ok(None);
                 };
-                let Some(&real) = values.first() else {
+                let Some(&block) = values.first() else {
                     return Err(refused());
                 };
-                Ok(Some(self.pointer(real, frame)))
+                Ok(Some(block))
             }
             _ => Ok(None),
         }
     }
 
-    /// A flag that holds when the `Weak` a real holds is not empty and its
+    /// A flag that holds when the `Weak` `block` is not empty and its
     /// value is still there.
-    pub(super) fn weak_alive(&mut self, real: Value, frame: &mut Frame) -> Value {
-        let block = self.pointer(real, frame);
+    pub(super) fn weak_alive(&mut self, block: Value, frame: &mut Frame) -> Value {
         let alive = self.call(self.blocks.alive, &[block], frame)[0];
         frame.builder.ins().icmp_imm_s(IntCC::NotEqual, alive, 0)
     }
 
-    /// The reals of `w.get` of the `Weak` a real holds, an optional value
-    /// of the type `ty`: `Some` with the value of the type `inner` it points
-    /// to, read where it is, or `None`.
+    /// The parts of `w.get` of the `Weak` `block`, an optional value of the
+    /// type `ty`: `Some` with the value of the type `inner` it points to,
+    /// read where it is, or `None`.
     pub(super) fn weak_get(
         &mut self,
-        real: Value,
+        block: Value,
         inner: Type,
         ty: Type,
         frame: &mut Frame,
     ) -> Result<Vec<Value>, Error> {
-        let reals = self.size_of(ty);
-        let row = frame.variables(reals);
-        let alive = self.weak_alive(real, frame);
+        let row = self.variables(ty, frame);
+        let alive = self.weak_alive(block, frame);
         let there = frame.builder.create_block();
         let gone = frame.builder.create_block();
         let after = frame.builder.create_block();
         frame.builder.ins().brif(alive, there, &[], gone, &[]);
         frame.builder.switch_to_block(there);
         frame.builder.seal_block(there);
-        // `Some` is case 0 of `Option`, and `None` case 1.
-        let address = self.block_value(real, Way::Weak, false, inner, frame)?;
-        let mut some = vec![frame.builder.ins().f64const(0.0)];
-        some.extend(self.load(address, self.size_of(inner), frame));
-        some.resize_with(reals, || frame.builder.ins().f64const(0.0));
+        let address = self.block_value(block, Way::Weak, false, inner, frame)?;
+        let value = self.load(inner, address, frame);
+        let some = self.variant(ty, 0, &value, frame);
         frame.write(&row, &some);
         frame.builder.ins().jump(after, &[]);
         frame.builder.switch_to_block(gone);
         frame.builder.seal_block(gone);
-        let mut none = vec![frame.builder.ins().f64const(1.0)];
-        none.resize_with(reals, || frame.builder.ins().f64const(0.0));
+        let none = self.variant(ty, 1, &[], frame);
         frame.write(&row, &none);
         frame.builder.ins().jump(after, &[]);
         frame.builder.switch_to_block(after);
         frame.builder.seal_block(after);
         Ok(frame.read(&row))
-    }
-
-    /// How many reals a value of the type holds.
-    pub(super) fn size_of(&self, ty: Type) -> usize {
-        size(&self.program.structs, ty)
     }
 }

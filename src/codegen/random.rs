@@ -6,7 +6,7 @@ use cranelift_object::ObjectModule;
 
 use super::{
     Frame, Generator,
-    heap::{Kind, Named, import},
+    heap::{Arg, Named, import},
 };
 use crate::{error::Error, typed::Expr};
 
@@ -19,8 +19,8 @@ pub(super) struct RandomCalls {
 impl RandomCalls {
     pub(super) fn declare(module: &mut ObjectModule, named: &mut Named) -> Result<Self, Error> {
         Ok(Self {
-            random: import(module, named, "math_rt_random", &[], &[Kind::Real])?,
-            seed: import(module, named, "math_rt_seed", &[Kind::Whole], &[])?,
+            random: import(module, named, "math_rt_random", &[], &[Arg::Real])?,
+            seed: import(module, named, "math_rt_seed", &[Arg::Whole], &[])?,
         })
     }
 }
@@ -31,9 +31,8 @@ impl Generator<'_> {
         let Some(start) = args.first() else {
             return Ok(self.call(self.random.random, &[], frame));
         };
-        let real = self.real(start, frame)?;
-        let bits = Self::bits(real, frame);
-        self.call(self.random.seed, &[bits], frame);
+        let start = self.real(start, frame)?;
+        self.call(self.random.seed, &[start], frame);
         Ok(Vec::new())
     }
 }

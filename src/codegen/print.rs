@@ -8,14 +8,16 @@ use std::{collections::HashMap, iter::once};
 
 use cranelift::{
     codegen::ir,
-    prelude::{AbiParam, FloatCC, FunctionBuilder, FunctionBuilderContext, InstBuilder, Value},
+    prelude::{
+        AbiParam, FunctionBuilder, FunctionBuilderContext, InstBuilder, IntCC, Value, types,
+    },
 };
 use cranelift_module::{DataDescription, DataId, FuncId, Linkage, Module};
 
-use super::{Frame, Generator, blocks::Way, refused};
+use super::{Frame, Generator, blocks::Way, refused, refused_code};
 use crate::{
     error::Error,
-    typed::{Piece, Type, size},
+    typed::{Piece, Type},
 };
 
 /// The functions that write a struct which holds itself, like one with an
@@ -61,11 +63,10 @@ impl Generator<'_> {
     /// the way `print` writes it.
     fn write_alone(&mut self, ty: Type, values: &[Value], frame: &mut Frame) -> Result<(), Error> {
         if ty == Type::Text {
-            let Some(&real) = values.first() else {
+            let Some(&text) = values.first() else {
                 return Ok(());
             };
-            let pointer = self.pointer(real, frame);
-            self.call(self.text.write, &[pointer], frame);
+            self.call(self.text.write, &[text], frame);
             return Ok(());
         }
         let mut text = String::new();
@@ -121,7 +122,7 @@ impl Generator<'_> {
         for (ty, (reals, owned)) in computed {
             self.done_with(ty, &reals, owned, frame);
         }
-        Ok(vec![self.real_of(made, frame)])
+        Ok(vec![made])
     }
 
     /// Prints a text and ends the line.
@@ -129,7 +130,7 @@ impl Generator<'_> {
         self.text(&format!("{text}\n"), frame)
     }
 
-    /// Writes a value with no end of line. The text between 2 reals waits
+    /// Writes a value with no end of line. The text between 2 parts waits
     /// in `text` and goes out as 1 piece.
     fn write(
         &mut self,
@@ -149,30 +150,29 @@ impl Generator<'_> {
             Type::Bool => {
                 self.text(text, frame)?;
                 text.clear();
-                if let Some(real) = reals.next() {
-                    self.write_bool(real, frame)?;
+                if let Some(value) = reals.next() {
+                    self.write_bool(value, frame)?;
                 }
             }
             Type::Text => {
                 self.text(text, frame)?;
                 text.clear();
-                if let Some(real) = reals.next() {
-                    let pointer = self.pointer(real, frame);
-                    self.call(self.text.quoted, &[pointer], frame);
+                if let Some(text) = reals.next() {
+                    self.call(self.text.quoted, &[text], frame);
                 }
             }
             Type::Array(_) | Type::Dict(_) => {
                 self.text(text, frame)?;
                 text.clear();
-                if let Some(real) = reals.next() {
-                    self.write_list(ty, real, frame)?;
+                if let Some(list) = reals.next() {
+                    self.write_list(ty, list, frame)?;
                 }
             }
             Type::Heap(at) => {
-                if let Some(real) = reals.next() {
+                if let Some(block) = reals.next() {
                     let inner = program.heaps[at];
-                    let address = self.block_value(real, Way::Owner, false, inner, frame)?;
-                    let row = self.load(address, size(&program.structs, inner), frame);
+                    let address = self.block_value(block, Way::Owner, false, inner, frame)?;
+                    let row = self.load(inner, address, frame);
                     let label = program.written(ty);
                     match inner {
                         Type::Struct(index)
@@ -193,10 +193,10 @@ impl Generator<'_> {
             // A `Weak` is never followed, so 2 values that point to each
             // other are written once. It tells only if its value is there.
             Type::Weak(_) => {
-                if let Some(real) = reals.next() {
+                if let Some(block) = reals.next() {
                     self.text(text, frame)?;
                     text.clear();
-                    let alive = self.weak_alive(real, frame);
+                    let alive = self.weak_alive(block, frame);
                     let there = frame.builder.create_block();
                     let gone = frame.builder.create_block();
                     let after = frame.builder.create_block();
@@ -221,7 +221,7 @@ impl Generator<'_> {
                 }
             }
             Type::Struct(index) if program.structs[index].text.is_some() => {
-                let row: Vec<Value> = reals.take(size(&program.structs, ty)).collect();
+                let row: Vec<Value> = reals.take(self.layout(ty).parts.len()).collect();
                 self.text(text, frame)?;
                 text.clear();
                 self.write_by_method(index, &row, frame)?;
@@ -252,12 +252,11 @@ impl Generator<'_> {
     ) -> Result<(), Error> {
         text.push_str(label);
         if self.writers.open.contains(&index) || self.writers.by_struct.contains_key(&index) {
-            let row: Vec<Value> = reals
-                .take(size(&self.program.structs, Type::Struct(index)))
-                .collect();
+            let ty = Type::Struct(index);
+            let row: Vec<Value> = reals.take(self.layout(ty).parts.len()).collect();
             self.text(text, frame)?;
             text.clear();
-            let place = self.in_memory(&row, frame);
+            let place = self.in_memory(ty, &row, frame);
             let writer = self.writer(index)?;
             self.call(writer, &[place], frame);
             return Ok(());
@@ -280,7 +279,7 @@ impl Generator<'_> {
         let item = &program.structs[index];
         if !item.cases.is_empty() {
             let row: Vec<Value> = reals
-                .take(size(&program.structs, Type::Struct(index)))
+                .take(self.layout(Type::Struct(index)).parts.len())
                 .collect();
             self.text(text, frame)?;
             text.clear();
@@ -292,10 +291,6 @@ impl Generator<'_> {
             (" { ", " }")
         };
         text.push_str(open);
-        // The live mark of a struct with a `drop` is no field.
-        if item.live {
-            reals.next();
-        }
         for (at, field) in item.fields.iter().enumerate() {
             if at > 0 {
                 text.push(' ');
@@ -303,6 +298,10 @@ impl Generator<'_> {
             text.push_str(&field.name);
             text.push_str(": ");
             self.write(field.ty, reals, text, frame)?;
+        }
+        // The live mark of a struct with a `drop` is no field.
+        if item.live {
+            reals.next();
         }
         text.push_str(close);
         Ok(())
@@ -322,24 +321,23 @@ impl Generator<'_> {
         let id = self.functions[function].ok_or_else(refused)?;
         let made = self.call(id, row, frame);
         self.call(self.text.resume, &[], frame);
-        let &[real] = made.as_slice() else {
+        let &[made] = made.as_slice() else {
             return Err(refused());
         };
-        let pointer = self.pointer(real, frame);
-        self.call(self.text.write, &[pointer], frame);
-        self.release(Type::Text, &[real], frame);
+        self.call(self.text.write, &[made], frame);
+        self.release(Type::Text, &[made], frame);
         Ok(())
     }
 
     /// The function that writes the struct at `index` of the list, which
-    /// takes the address of its reals.
+    /// takes the address of its value.
     fn writer(&mut self, index: usize) -> Result<FuncId, Error> {
         if let Some(id) = self.writers.by_struct.get(&index) {
             return Ok(*id);
         }
         let symbol = format!("math_write_{}", self.writers.order.len());
         let mut signature = self.module.make_signature();
-        signature.params.push(AbiParam::new(self.address()));
+        signature.params.push(AbiParam::new(types::I64));
         let id = self
             .module
             .declare_function(&symbol, Linkage::Local, &signature)
@@ -367,11 +365,11 @@ impl Generator<'_> {
                 .func
                 .signature
                 .params
-                .push(AbiParam::new(self.address()));
+                .push(AbiParam::new(types::I64));
             self.writer_code(&mut context.func, index, builder_context)?;
             self.module
                 .define_function(id, &mut context)
-                .map_err(Error::backend)?;
+                .map_err(|error| refused_code(error, &context.func))?;
             done += 1;
         }
         Ok(())
@@ -390,8 +388,7 @@ impl Generator<'_> {
         builder.seal_block(entry);
         let address = builder.block_params(entry)[0];
         let mut frame = Frame::plain(builder);
-        let reals = size(&self.program.structs, Type::Struct(index));
-        let values = self.load(address, reals, &mut frame);
+        let values = self.load(Type::Struct(index), address, &mut frame);
         let mut text = String::new();
         self.write_body(index, &mut values.into_iter(), &mut text, &mut frame)?;
         self.text(&text, &mut frame)?;
@@ -402,39 +399,39 @@ impl Generator<'_> {
 
     /// Writes the value of an enum: its case, and its values in `()`. Which
     /// case it is shows only when the program runs, so each case has a
-    /// block of its own, and the number in `row[0]` picks it.
+    /// block of its own, and the number of the case picks it.
     fn write_case(&mut self, index: usize, row: &[Value], frame: &mut Frame) -> Result<(), Error> {
+        let ty = Type::Struct(index);
         let cases = &self.program.structs[index].cases;
-        let Some((&number, values)) = row.split_first() else {
+        if row.is_empty() {
             return Ok(());
-        };
+        }
+        let number = self.case_of(ty, row, frame);
         let after = frame.builder.create_block();
-        let mut wanted = 0.0;
         for (at, case) in cases.iter().enumerate() {
             let here = frame.builder.create_block();
             // The last case is the one left when no case before it was.
             let next = if at + 1 < cases.len() {
                 let next = frame.builder.create_block();
-                let tried = frame.builder.ins().f64const(wanted);
-                let holds = frame.builder.ins().fcmp(FloatCC::Equal, number, tried);
+                let tried = i64::try_from(at).unwrap_or(i64::MAX);
+                let holds = frame.builder.ins().icmp_imm_s(IntCC::Equal, number, tried);
                 frame.builder.ins().brif(holds, here, &[], next, &[]);
                 Some(next)
             } else {
                 frame.builder.ins().jump(here, &[]);
                 None
             };
-            wanted += 1.0;
             frame.builder.switch_to_block(here);
             frame.builder.seal_block(here);
             let mut piece = case.name.clone();
             if !case.data.is_empty() {
                 piece.push('(');
-                let mut reals = values.iter().copied();
-                for (place, ty) in case.data.iter().enumerate() {
+                let mut parts = self.case_data(ty, at, row).to_vec().into_iter();
+                for (place, data) in case.data.iter().enumerate() {
                     if place > 0 {
                         piece.push(' ');
                     }
-                    self.write(*ty, &mut reals, &mut piece, frame)?;
+                    self.write(*data, &mut parts, &mut piece, frame)?;
                 }
                 piece.push(')');
             }
@@ -453,45 +450,45 @@ impl Generator<'_> {
     /// Writes an array like `[3 1 4]`, or a dictionary like
     /// `[V4: 32 V6: 128]`, and `[:]` when it is empty. A loop of the
     /// program writes the elements, so each one goes out as it comes.
-    fn write_list(&mut self, ty: Type, real: Value, frame: &mut Frame) -> Result<(), Error> {
+    fn write_list(&mut self, ty: Type, list: Value, frame: &mut Frame) -> Result<(), Error> {
         let program = self.program;
-        let list = self.pointer(real, frame);
         self.text("[", frame)?;
         match ty {
             Type::Array(at) => {
                 let element = program.arrays[at];
-                let reals = size(&program.structs, element);
-                self.over(list, frame, |generator, address, index, frame| {
+                self.over(element, list, frame, |generator, address, index, frame| {
                     generator.gap(index, frame)?;
-                    let values = generator.load(address, reals, frame);
+                    let values = generator.load(element, address, frame);
                     let mut piece = String::new();
                     generator.write(element, &mut values.into_iter(), &mut piece, frame)?;
-                    generator.text(&piece, frame)
+                    generator.text(&piece, frame)?;
+                    Ok(None)
                 })?;
             }
             Type::Dict(at) => {
                 let (key, value) = program.dicts[at];
-                let structs = &program.structs;
-                let (key_reals, value_reals) = (size(structs, key), size(structs, value));
-                let keys = self.call(self.heap.dict_keys, &[list], frame)[0];
+                let table = self.table(ty, frame)?;
+                let keys = self.call(self.heap.dict_keys, &[list, table], frame)[0];
                 let count = self.call(self.heap.count, &[keys], frame)[0];
-                let zero = frame.builder.ins().f64const(0.0);
-                let empty = frame.builder.ins().fcmp(FloatCC::Equal, count, zero);
+                let empty = frame.builder.ins().icmp_imm_s(IntCC::Equal, count, 0);
                 self.text_if(empty, ":", frame)?;
-                self.over(keys, frame, |generator, address, index, frame| {
+                self.over(key, keys, frame, |generator, address, index, frame| {
                     generator.gap(index, frame)?;
-                    let values = generator.load(address, key_reals, frame);
+                    let values = generator.load(key, address, frame);
                     let mut piece = String::new();
                     generator.write(key, &mut values.into_iter(), &mut piece, frame)?;
                     piece.push_str(": ");
                     generator.text(&piece, frame)?;
-                    let found = generator.call(generator.heap.dict_at, &[list, address], frame)[0];
-                    let values = generator.load(found, value_reals, frame);
+                    let at = generator.heap.dict_at;
+                    let found = generator.call(at, &[list, address, table], frame)[0];
+                    let values = generator.load(value, found, frame);
                     let mut piece = String::new();
                     generator.write(value, &mut values.into_iter(), &mut piece, frame)?;
-                    generator.text(&piece, frame)
+                    generator.text(&piece, frame)?;
+                    Ok(None)
                 })?;
-                self.call(self.heap.release, &[keys], frame);
+                let keys_table = self.table_of(None, key, frame)?;
+                self.call(self.heap.release, &[keys, keys_table], frame);
             }
             _ => {}
         }
@@ -501,8 +498,10 @@ impl Generator<'_> {
     /// The space in front of every element but the first one, the one at
     /// index 0.
     fn gap(&mut self, index: Value, frame: &mut Frame) -> Result<(), Error> {
-        let zero = frame.builder.ins().f64const(0.0);
-        let later = frame.builder.ins().fcmp(FloatCC::GreaterThan, index, zero);
+        let later = frame
+            .builder
+            .ins()
+            .icmp_imm_s(IntCC::SignedGreaterThan, index, 0);
         self.text_if(later, " ", frame)
     }
 
@@ -522,9 +521,8 @@ impl Generator<'_> {
 
     /// Writes `true` or `false`. Which one shows only when the program
     /// runs, so each has a block of its own.
-    fn write_bool(&mut self, real: Value, frame: &mut Frame) -> Result<(), Error> {
-        let zero = frame.builder.ins().f64const(0.0);
-        let holds = frame.builder.ins().fcmp(FloatCC::NotEqual, real, zero);
+    fn write_bool(&mut self, value: Value, frame: &mut Frame) -> Result<(), Error> {
+        let holds = frame.builder.ins().icmp_imm_s(IntCC::NotEqual, value, 0);
         let yes = frame.builder.create_block();
         let no = frame.builder.create_block();
         let after = frame.builder.create_block();
@@ -563,8 +561,7 @@ impl Generator<'_> {
     pub(super) fn data_address(&mut self, text: &str, frame: &mut Frame) -> Result<Value, Error> {
         let id = self.text_id(text)?;
         let global = self.module.declare_data_in_func(id, frame.builder.func);
-        let pointer = self.module.target_config().pointer_type();
-        Ok(frame.builder.ins().symbol_value(pointer, global))
+        Ok(frame.builder.ins().symbol_value(types::I64, global))
     }
 
     /// Writes a piece of text.

@@ -4,15 +4,8 @@ use super::Generator;
 use crate::{
     error::Error,
     meta::Known,
-    typed::{Expr, ExprKind, Type, size},
+    typed::{Expr, ExprKind, Type},
 };
-
-fn real(number: f64) -> Expr {
-    Expr {
-        kind: ExprKind::Number(number),
-        ty: Type::Real,
-    }
-}
 
 impl Generator<'_> {
     /// The value of the type `ty` that `known` stands for.
@@ -40,30 +33,23 @@ impl Generator<'_> {
                 ExprKind::Array(values)
             }
             (Known::Option(held), Type::Struct(owner)) => {
-                let program = self.program;
-                let Some(inner) = program.structs[owner]
+                let Some(inner) = self.program.structs[owner]
                     .cases
                     .first()
                     .and_then(|case| case.data.first().copied())
                 else {
                     return Err(only_built());
                 };
-                let mut parts = Vec::new();
-                let start = match held {
-                    Some(value) => {
-                        parts.push((0, real(0.0)));
-                        parts.push((1, self.constant(value, inner)?));
-                        1 + size(&program.structs, inner)
-                    }
-                    None => {
-                        parts.push((0, real(1.0)));
-                        1
-                    }
-                };
-                for slot in start..size(&program.structs, ty) {
-                    parts.push((slot, real(0.0)));
+                match held {
+                    Some(value) => ExprKind::Variant {
+                        case: 0,
+                        values: vec![self.constant(value, inner)?],
+                    },
+                    None => ExprKind::Variant {
+                        case: 1,
+                        values: Vec::new(),
+                    },
                 }
-                ExprKind::Literal(parts)
             }
             _ => return Err(only_built()),
         };

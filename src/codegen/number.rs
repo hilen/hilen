@@ -1,13 +1,14 @@
-//! Numbers. An `R` is 1 real of a row. An `F32` is kept as the `R` of the
-//! same value, and a sign rounds its result to 32 bits. A whole number is
-//! 1 real that holds its bits: one of fewer than 64 bits is kept as the
-//! same number of 64 bits. One of 128 bits is 2 reals, the low half first.
+//! Numbers. Each number is a part of its own size: an `R` an `F64`, an
+//! `F32` an `F32`, and a whole number of up to 64 bits a number of the
+//! machine of its bits. One of 128 bits is 2 parts of 64 bits, the low half
+//! first. Math on a whole number of fewer bits runs on 64 bits, and the
+//! result goes back to its own size after its range is checked.
 //!
 //! A sign of whole numbers checks its result. One that leaves the range of
 //! the type stops the program with a message.
 
 use cranelift::{
-    codegen::ir::{MemFlagsData, TrapCode, immediates::Ieee64},
+    codegen::ir::TrapCode,
     prelude::{FloatCC, InstBuilder, IntCC, Value, types},
 };
 use cranelift_module::FuncId;
@@ -15,12 +16,14 @@ use cranelift_object::ObjectModule;
 
 use super::{
     Frame, Generator, float_code,
-    heap::{Kind, Named, import},
+    heap::{Arg, Named, import},
+    parts::ir,
     refused,
 };
 use crate::{
     ast::{BinaryOp, Comparison},
     error::Error,
+    layout::Kind,
     number::{self, Whole, common},
     typed::{BitOp, Expr, Type},
 };
@@ -49,8 +52,8 @@ pub(super) struct NumberCalls {
 
 impl NumberCalls {
     pub(super) fn declare(module: &mut ObjectModule, named: &mut Named) -> Result<Self, Error> {
-        use Kind::{Address as A, Real as R, Whole as W};
-        let mut add = |symbol, params: &[Kind], results: &[Kind]| {
+        use Arg::{Address as A, Real as R, Whole as W};
+        let mut add = |symbol, params: &[Arg], results: &[Arg]| {
             import(module, named, symbol, params, results)
         };
         Ok(Self {
@@ -103,7 +106,7 @@ fn no_room(whole: Whole) -> String {
     )
 }
 
-fn int_code(op: Comparison, signed: bool) -> IntCC {
+pub(super) fn int_code(op: Comparison, signed: bool) -> IntCC {
     match (op, signed) {
         (Comparison::Equal, _) => IntCC::Equal,
         (Comparison::NotEqual, _) => IntCC::NotEqual,
@@ -124,47 +127,66 @@ fn flag(signed: bool, frame: &mut Frame) -> Value {
 }
 
 impl Generator<'_> {
-    /// The 64 bits a real of a row holds.
-    pub(super) fn bits(real: Value, frame: &mut Frame) -> Value {
-        frame
-            .builder
-            .ins()
-            .bitcast(types::I64, MemFlagsData::new(), real)
-    }
-
-    /// A real of a row that holds the 64 bits.
-    pub(super) fn slot(bits: Value, frame: &mut Frame) -> Value {
-        frame
-            .builder
-            .ins()
-            .bitcast(types::F64, MemFlagsData::new(), bits)
-    }
-
-    /// The reals of a written whole number of the type `ty`. `bits` is the
-    /// number in 128 bits.
-    pub(super) fn whole_value(bits: u128, ty: Type, frame: &mut Frame) -> Vec<Value> {
-        let half = |half: u128| {
-            // Only the low 64 bits of each half count.
-            Ieee64::with_bits(u64::try_from(half & u128::from(u64::MAX)).unwrap_or(0))
-        };
-        let low = frame.builder.ins().f64const(half(bits));
-        match ty {
-            Type::Whole(whole) if whole.wide() => {
-                vec![low, frame.builder.ins().f64const(half(bits >> 64))]
-            }
-            _ => vec![low],
+    /// A whole number of the type `whole`, of up to 64 bits, as 64 bits,
+    /// with its sign or with zeros above its own bits.
+    pub(super) fn wide64(value: Value, whole: Whole, frame: &mut Frame) -> Value {
+        if whole.bits >= 64 {
+            return value;
+        }
+        if whole.signed {
+            frame.builder.ins().sextend(types::I64, value)
+        } else {
+            frame.builder.ins().uextend(types::I64, value)
         }
     }
 
-    /// The reals of a written real number of the type `ty`.
-    pub(super) fn real_value(number: f64, ty: Type, frame: &mut Frame) -> Vec<Value> {
-        let number = if ty == Type::Float32 {
-            // An `F32` is kept as the `R` of the nearest 32 bit number.
-            f64::from(number as f32)
-        } else {
-            number
-        };
-        vec![frame.builder.ins().f64const(number)]
+    /// 64 bits as a whole number of the type `whole`, cut to its bits.
+    fn narrowed(value: Value, whole: Whole, frame: &mut Frame) -> Value {
+        if whole.bits >= 64 {
+            return value;
+        }
+        frame.builder.ins().ireduce(int_kind(whole.bits), value)
+    }
+
+    /// The parts of a written whole number of the type `ty`. `bits` is the
+    /// number in 128 bits.
+    pub(super) fn whole_value(bits: u128, ty: Type, frame: &mut Frame) -> Vec<Value> {
+        let half = |half: u128| (half & u128::from(u64::MAX)) as u64;
+        match ty {
+            Type::Whole(whole) if whole.wide() => vec![
+                frame
+                    .builder
+                    .ins()
+                    .iconst(types::I64, half(bits).cast_signed()),
+                frame
+                    .builder
+                    .ins()
+                    .iconst(types::I64, half(bits >> 64).cast_signed()),
+            ],
+            Type::Whole(whole) => {
+                let mask = if whole.bits >= 64 {
+                    u64::MAX
+                } else {
+                    (1_u64 << whole.bits) - 1
+                };
+                let value = (half(bits) & mask).cast_signed();
+                vec![frame.builder.ins().iconst(int_kind(whole.bits), value)]
+            }
+            _ => Vec::new(),
+        }
+    }
+
+    /// The parts of a written number of the type `ty`: a real, a `Bool` as
+    /// 1 or 0, or an address that is 0.
+    pub(super) fn real_value(&self, number: f64, ty: Type, frame: &mut Frame) -> Vec<Value> {
+        self.kinds(ty)
+            .into_iter()
+            .map(|kind| match kind {
+                Kind::F64 => frame.builder.ins().f64const(number),
+                Kind::F32 => frame.builder.ins().f32const(number as f32),
+                _ => frame.builder.ins().iconst(ir(kind), number as i64),
+            })
+            .collect()
     }
 
     /// Stops the program with a message when the flag holds.
@@ -189,19 +211,11 @@ impl Generator<'_> {
         Ok(())
     }
 
-    /// Ends the program with the letters of a text as the reason, which
-    /// a real of a row holds.
+    /// Ends the program with the letters of the text `reason`.
     pub(super) fn fail_with(&mut self, reason: Value, frame: &mut Frame) {
-        let text = self.pointer(reason, frame);
-        self.call(self.number.fail_text, &[text], frame);
+        self.call(self.number.fail_text, &[reason], frame);
         // The runtime ends the program, so nothing runs behind the call.
         frame.builder.ins().trap(TrapCode::unwrap_user(1));
-    }
-
-    /// Rounds a real to the nearest number of 32 bits.
-    fn single(real: Value, frame: &mut Frame) -> Value {
-        let narrow = frame.builder.ins().fdemote(types::F32, real);
-        frame.builder.ins().fpromote(types::F64, narrow)
     }
 
     /// A sign between 2 numbers of the type `ty`.
@@ -219,13 +233,24 @@ impl Generator<'_> {
         match ty {
             Type::Real => Ok(vec![self.real_sign(op, first, second, frame)]),
             Type::Float32 => {
-                let real = self.real_sign(op, first, second, frame);
-                Ok(vec![Self::single(real, frame)])
+                let result = match op {
+                    // C has these for 64 bits, so they run there.
+                    BinaryOp::Remainder | BinaryOp::Power => {
+                        let first = frame.builder.ins().fpromote(types::F64, first);
+                        let second = frame.builder.ins().fpromote(types::F64, second);
+                        let real = self.real_sign(op, first, second, frame);
+                        frame.builder.ins().fdemote(types::F32, real)
+                    }
+                    _ => self.real_sign(op, first, second, frame),
+                };
+                Ok(vec![result])
             }
             Type::Whole(whole) if whole.wide() => self.wide_sign(op, whole, left, right, frame),
             Type::Whole(whole) => {
+                let first = Self::wide64(first, whole, frame);
+                let second = Self::wide64(second, whole, frame);
                 let result = self.whole_sign(op, whole, first, second, frame)?;
-                Ok(vec![result])
+                Ok(vec![Self::narrowed(result, whole, frame)])
             }
             _ => Err(refused()),
         }
@@ -242,7 +267,8 @@ impl Generator<'_> {
         }
     }
 
-    /// A sign between 2 whole numbers of up to 64 bits.
+    /// A sign between 2 whole numbers of up to 64 bits, each as 64 bits.
+    /// Gives the result as 64 bits.
     fn whole_sign(
         &mut self,
         op: BinaryOp,
@@ -251,8 +277,6 @@ impl Generator<'_> {
         right: Value,
         frame: &mut Frame,
     ) -> Result<Value, Error> {
-        let left = Self::bits(left, frame);
-        let right = Self::bits(right, frame);
         let message = left_range(op, whole);
         let least = i64::try_from(whole.least()).unwrap_or(i64::MIN);
         let result = match op {
@@ -286,12 +310,11 @@ impl Generator<'_> {
                 self.fail_if(zero, "division by 0", frame)?;
                 if !whole.signed {
                     let ins = frame.builder.ins();
-                    let result = if op == BinaryOp::Divide {
+                    return Ok(if op == BinaryOp::Divide {
                         ins.udiv(left, right)
                     } else {
                         ins.urem(left, right)
-                    };
-                    return Ok(Self::slot(result, frame));
+                    });
                 }
                 let minus = frame.builder.ins().icmp_imm_s(IntCC::Equal, right, -1);
                 if op == BinaryOp::Divide {
@@ -320,7 +343,7 @@ impl Generator<'_> {
                 self.call(self.number.power, &args, frame)[0]
             }
         };
-        Ok(Self::slot(result, frame))
+        Ok(result)
     }
 
     /// Stops the program with a message when a whole number of 64 bits is
@@ -372,16 +395,16 @@ impl Generator<'_> {
         right: &[Value],
         frame: &mut Frame,
     ) -> Result<Vec<Value>, Error> {
-        let zero = frame.builder.ins().f64const(0.0);
-        let left = self.in_memory(left, frame);
-        let right = self.in_memory(right, frame);
-        let out = self.in_memory(&[zero, zero], frame);
+        let ty = Type::Whole(whole);
+        let left = self.in_memory(ty, left, frame);
+        let right = self.in_memory(ty, right, frame);
+        let out = self.stack_room(ty, frame);
         let address = self.data_address(&left_range(op, whole), frame)?;
         let code = frame.builder.ins().iconst(types::I64, wide_code(op));
         let signed = flag(whole.signed, frame);
         let args = [code, signed, left, right, out, address];
         self.call(self.number.wide_sign, &args, frame);
-        Ok(self.load(out, 2, frame))
+        Ok(self.load(ty, out, frame))
     }
 
     /// A minus in front of a number of the type `ty`.
@@ -402,10 +425,10 @@ impl Generator<'_> {
     }
 
     /// The number 1 of the type `ty`, the step of a counter.
-    pub(super) fn one(ty: Type, frame: &mut Frame) -> Vec<Value> {
+    pub(super) fn one(&self, ty: Type, frame: &mut Frame) -> Vec<Value> {
         match ty {
             Type::Whole(_) => Self::whole_value(1, ty, frame),
-            _ => vec![frame.builder.ins().f64const(1.0)],
+            _ => self.real_value(1.0, ty, frame),
         }
     }
 
@@ -428,15 +451,15 @@ impl Generator<'_> {
         let Type::Whole(whole) = ty else {
             return Ok(frame.builder.ins().fcmp(float_code(op), first, second));
         };
-        let low = (Self::bits(first, frame), Self::bits(second, frame));
         if !whole.wide() {
             let code = int_code(op, whole.signed);
-            return Ok(frame.builder.ins().icmp(code, low.0, low.1));
+            return Ok(frame.builder.ins().icmp(code, first, second));
         }
+        let low = (first, second);
         let (Some(&first), Some(&second)) = (left.get(1), right.get(1)) else {
             return Err(refused());
         };
-        let high = (Self::bits(first, frame), Self::bits(second, frame));
+        let high = (first, second);
         let ins = |frame: &mut Frame, code: IntCC, pair: (Value, Value)| {
             frame.builder.ins().icmp(code, pair.0, pair.1)
         };
@@ -461,7 +484,7 @@ impl Generator<'_> {
         })
     }
 
-    /// The reals of a number of the type `from` as a number of the type
+    /// The parts of a number of the type `from` as a number of the type
     /// `to`. A change that cannot keep the number stops the program.
     pub(super) fn convert(
         &mut self,
@@ -475,18 +498,25 @@ impl Generator<'_> {
         };
         match (from, to) {
             _ if from == to => Ok(values.to_vec()),
-            (Type::Float32, Type::Real) => Ok(vec![first]),
-            (Type::Real, Type::Float32) => Ok(vec![Self::single(first, frame)]),
+            (Type::Float32, Type::Real) => {
+                Ok(vec![frame.builder.ins().fpromote(types::F64, first)])
+            }
+            (Type::Real, Type::Float32) => Ok(vec![frame.builder.ins().fdemote(types::F32, first)]),
             (Type::Whole(whole), Type::Real | Type::Float32) => {
                 let real = self.whole_to_real(whole, values, frame)?;
                 Ok(vec![if to == Type::Float32 {
-                    Self::single(real, frame)
+                    frame.builder.ins().fdemote(types::F32, real)
                 } else {
                     real
                 }])
             }
             (Type::Real | Type::Float32, Type::Whole(whole)) => {
-                self.real_to_whole(first, whole, frame)
+                let real = if from == Type::Float32 {
+                    frame.builder.ins().fpromote(types::F64, first)
+                } else {
+                    first
+                };
+                self.real_to_whole(real, whole, frame)
             }
             (Type::Whole(old), Type::Whole(new)) => self.whole_to_whole(old, new, values, frame),
             _ => Err(refused()),
@@ -503,15 +533,14 @@ impl Generator<'_> {
         let Some(&low) = values.first() else {
             return Err(refused());
         };
-        let low = Self::bits(low, frame);
         if whole.wide() {
             let Some(&high) = values.get(1) else {
                 return Err(refused());
             };
-            let high = Self::bits(high, frame);
             let signed = flag(whole.signed, frame);
             return Ok(self.call(self.number.wide_to_real, &[low, high, signed], frame)[0]);
         }
+        let low = Self::wide64(low, whole, frame);
         let ins = frame.builder.ins();
         Ok(if whole.signed {
             ins.fcvt_from_sint(types::F64, low)
@@ -529,8 +558,8 @@ impl Generator<'_> {
     ) -> Result<Vec<Value>, Error> {
         let message = no_room(whole);
         if whole.wide() {
-            let zero = frame.builder.ins().f64const(0.0);
-            let out = self.in_memory(&[zero, zero], frame);
+            let ty = Type::Whole(whole);
+            let out = self.stack_room(ty, frame);
             let address = self.data_address(&message, frame)?;
             let signed = flag(whole.signed, frame);
             self.call(
@@ -538,7 +567,7 @@ impl Generator<'_> {
                 &[real, signed, out, address],
                 frame,
             );
-            return Ok(self.load(out, 2, frame));
+            return Ok(self.load(ty, out, frame));
         }
         let cut = frame.builder.ins().trunc(real);
         // Both ends are powers of 2 or 0, which a real holds exactly. A
@@ -559,7 +588,7 @@ impl Generator<'_> {
         } else {
             ins.fcvt_to_uint_sat(types::I64, cut)
         };
-        Ok(vec![Self::slot(bits, frame)])
+        Ok(vec![Self::narrowed(bits, whole, frame)])
     }
 
     /// A whole number of the type `old` as one of the type `new`.
@@ -574,7 +603,6 @@ impl Generator<'_> {
             return Err(refused());
         };
         let message = no_room(new);
-        let low = Self::bits(first, frame);
         let below_zero = |value: Value, frame: &mut Frame| {
             frame
                 .builder
@@ -583,12 +611,14 @@ impl Generator<'_> {
         };
         match (old.wide(), new.wide()) {
             (false, false) => {
+                let low = Self::wide64(first, old, frame);
                 if !number::fits(Type::Whole(old), Type::Whole(new)) {
                     self.in_range(low, new, old.signed, &message, frame)?;
                 }
-                Ok(vec![first])
+                Ok(vec![Self::narrowed(low, new, frame)])
             }
             (false, true) => {
+                let low = Self::wide64(first, old, frame);
                 // The high half is the sign of the number, as far as it
                 // has one.
                 let high = if old.signed {
@@ -600,56 +630,38 @@ impl Generator<'_> {
                 } else {
                     frame.builder.ins().iconst(types::I64, 0)
                 };
-                Ok(vec![first, Self::slot(high, frame)])
+                Ok(vec![low, high])
             }
             (true, false) => {
-                let Some(&second) = values.get(1) else {
+                let Some(&high) = values.get(1) else {
                     return Err(refused());
                 };
-                let high = Self::bits(second, frame);
                 // With a sign on both sides the high half has to be the
                 // sign of the low one. Else it has to be 0, and the low
                 // half is a number with no sign.
                 let both_signed = old.signed && new.signed;
                 let wanted = if both_signed {
-                    frame.builder.ins().sshr_imm_u(low, 63)
+                    frame.builder.ins().sshr_imm_u(first, 63)
                 } else {
                     frame.builder.ins().iconst(types::I64, 0)
                 };
                 let lost = frame.builder.ins().icmp(IntCC::NotEqual, high, wanted);
                 self.fail_if(lost, &message, frame)?;
-                self.in_range(low, new, both_signed, &message, frame)?;
-                Ok(vec![first])
+                self.in_range(first, new, both_signed, &message, frame)?;
+                Ok(vec![Self::narrowed(first, new, frame)])
             }
             (true, true) => {
                 if old.signed != new.signed {
-                    let Some(&second) = values.get(1) else {
+                    let Some(&high) = values.get(1) else {
                         return Err(refused());
                     };
                     // A number with its top bit set is below 0 with a
                     // sign and too big for one without.
-                    let high = Self::bits(second, frame);
                     let top = below_zero(high, frame);
                     self.fail_if(top, &message, frame)?;
                 }
                 Ok(values.to_vec())
             }
-        }
-    }
-
-    /// A whole number of 64 bits as the type `whole` keeps it: one of
-    /// fewer bits is the same number of 64 bits, so the bits above its
-    /// own are its sign, or 0 with no sign.
-    fn kept(value: Value, whole: Whole, frame: &mut Frame) -> Value {
-        let spare = i64::from(64 - whole.bits.min(64));
-        if spare == 0 {
-            return value;
-        }
-        let top = frame.builder.ins().ishl_imm_u(value, spare);
-        if whole.signed {
-            frame.builder.ins().sshr_imm_u(top, spare)
-        } else {
-            frame.builder.ins().ushr_imm_u(top, spare)
         }
     }
 
@@ -671,18 +683,14 @@ impl Generator<'_> {
             BitOp::ShiftLeft => true,
             BitOp::ShiftRight => false,
             BitOp::And | BitOp::Or | BitOp::Xor => {
-                // Each real holds 64 of the bits.
                 let mut made = Vec::with_capacity(left.len());
                 for (first, second) in left.iter().zip(right) {
-                    let first = Self::bits(*first, frame);
-                    let second = Self::bits(*second, frame);
                     let ins = frame.builder.ins();
-                    let bits = match op {
-                        BitOp::And => ins.band(first, second),
-                        BitOp::Or => ins.bor(first, second),
-                        _ => ins.bxor(first, second),
-                    };
-                    made.push(Self::slot(bits, frame));
+                    made.push(match op {
+                        BitOp::And => ins.band(*first, *second),
+                        BitOp::Or => ins.bor(*first, *second),
+                        _ => ins.bxor(*first, *second),
+                    });
                 }
                 return Ok(made);
             }
@@ -690,19 +698,18 @@ impl Generator<'_> {
         let (Some(&moved), Some(&by)) = (left.first(), right.first()) else {
             return Err(refused());
         };
-        let by = Self::bits(by, frame);
+        // A count below 0 is a big one when it is read with no sign.
+        let by = Self::wide64(by, count, frame);
         let message = format!(
             "a shift moves {} by 0 to {} bits",
             number::a(&whole.name()),
             whole.bits - 1
         );
         // A count of 128 bits has an empty high half, and no count is
-        // as big as the number has bits. A count below 0 is a big one
-        // when it is read with no sign.
+        // as big as the number has bits.
         if count.wide()
             && let Some(&high) = right.get(1)
         {
-            let high = Self::bits(high, frame);
             let filled = frame.builder.ins().icmp_imm_s(IntCC::NotEqual, high, 0);
             self.fail_if(filled, &message, frame)?;
         }
@@ -713,22 +720,21 @@ impl Generator<'_> {
         );
         self.fail_if(far, &message, frame)?;
         if whole.wide() {
-            let zero = frame.builder.ins().f64const(0.0);
-            let value = self.in_memory(left, frame);
-            let out = self.in_memory(&[zero, zero], frame);
+            let ty = Type::Whole(whole);
+            let value = self.in_memory(ty, left, frame);
+            let out = self.stack_room(ty, frame);
             let args = [flag(up, frame), flag(whole.signed, frame), value, by, out];
             self.call(self.number.wide_shift, &args, frame);
-            return Ok(self.load(out, 2, frame));
+            return Ok(self.load(ty, out, frame));
         }
-        let moved = Self::bits(moved, frame);
+        let moved = Self::wide64(moved, whole, frame);
         let ins = frame.builder.ins();
         let bits = match (up, whole.signed) {
             (true, _) => ins.ishl(moved, by),
             (false, true) => ins.sshr(moved, by),
             (false, false) => ins.ushr(moved, by),
         };
-        let bits = Self::kept(bits, whole, frame);
-        Ok(vec![Self::slot(bits, frame)])
+        Ok(vec![Self::narrowed(bits, whole, frame)])
     }
 
     /// A whole number of the type `ty` with each of its bits turned
@@ -738,54 +744,58 @@ impl Generator<'_> {
         values: &[Value],
         frame: &mut Frame,
     ) -> Result<Vec<Value>, Error> {
-        let Type::Whole(whole) = ty else {
+        if !matches!(ty, Type::Whole(_)) {
             return Err(refused());
-        };
-        let mut made = Vec::with_capacity(values.len());
-        for value in values {
-            let bits = Self::bits(*value, frame);
-            let turned = frame.builder.ins().bnot(bits);
-            let turned = Self::kept(turned, whole, frame);
-            made.push(Self::slot(turned, frame));
         }
-        Ok(made)
+        Ok(values
+            .iter()
+            .map(|value| frame.builder.ins().bnot(*value))
+            .collect())
     }
 
-    /// The index of an element of an array as the real the runtime takes.
+    /// The index of an element of an array, or a place in a text, as the
+    /// whole number of 64 bits the runtime takes. A real has to be a whole
+    /// number, which the runtime checks.
     pub(super) fn index(&mut self, expr: &Expr, frame: &mut Frame) -> Result<Value, Error> {
         let values = self.value(expr, frame)?;
+        let Some(&first) = values.first() else {
+            return Err(refused());
+        };
         match expr.ty {
-            Type::Whole(whole) => self.whole_to_real(whole, &values, frame),
-            _ => values.first().copied().ok_or_else(refused),
+            Type::Whole(whole) if whole.wide() => {
+                let parts = self.whole_to_whole(whole, Whole::Z, &values, frame)?;
+                parts.first().copied().ok_or_else(refused)
+            }
+            Type::Whole(whole) => Ok(Self::wide64(first, whole, frame)),
+            Type::Float32 => {
+                let real = frame.builder.ins().fpromote(types::F64, first);
+                Ok(self.call(self.heap.real_index, &[real], frame)[0])
+            }
+            _ => Ok(self.call(self.heap.real_index, &[first], frame)[0]),
         }
     }
 
-    /// A count the runtime gave as a real, as the `Z` a program gets.
-    pub(super) fn counted_whole(real: Value, frame: &mut Frame) -> Value {
-        let bits = frame.builder.ins().fcvt_to_sint_sat(types::I64, real);
-        Self::slot(bits, frame)
-    }
-
-    /// Writes a number of the type `ty`, which is the next reals of `reals`.
+    /// Writes a number of the type `ty`, which is the next parts of `parts`.
     pub(super) fn write_number(
         &mut self,
         ty: Type,
-        reals: &mut impl Iterator<Item = Value>,
+        parts: &mut impl Iterator<Item = Value>,
         frame: &mut Frame,
     ) {
-        let Some(first) = reals.next() else {
+        let Some(first) = parts.next() else {
             return;
         };
         match ty {
             Type::Float32 => {
-                self.call(self.number.write_single, &[first], frame);
+                let real = frame.builder.ins().fpromote(types::F64, first);
+                self.call(self.number.write_single, &[real], frame);
             }
             Type::Whole(whole) => {
-                let low = Self::bits(first, frame);
+                let low = Self::wide64(first, whole, frame);
                 // A number of fewer bits has its sign as its high half.
-                let second = if whole.wide() { reals.next() } else { None };
+                let second = if whole.wide() { parts.next() } else { None };
                 let high = match second {
-                    Some(high) => Self::bits(high, frame),
+                    Some(high) => high,
                     None if whole.signed => frame.builder.ins().sshr_imm_u(low, 63),
                     None => frame.builder.ins().iconst(types::I64, 0),
                 };
@@ -796,5 +806,15 @@ impl Generator<'_> {
                 self.call(self.write_real, &[first], frame);
             }
         }
+    }
+}
+
+/// The type of the machine of a whole number of these bits, up to 64.
+fn int_kind(bits: u8) -> types::Type {
+    match bits {
+        8 => types::I8,
+        16 => types::I16,
+        32 => types::I32,
+        _ => types::I64,
     }
 }

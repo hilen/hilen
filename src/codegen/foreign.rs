@@ -2,7 +2,7 @@ use std::collections::{HashMap, hash_map::Entry};
 
 use cranelift::{
     codegen::ir::MemFlagsData,
-    prelude::{AbiParam, FloatCC, InstBuilder, IntCC, StackSlotData, StackSlotKind, Value, types},
+    prelude::{AbiParam, InstBuilder, IntCC, StackSlotData, StackSlotKind, Value, types},
 };
 use cranelift_module::{FuncId, Linkage, Module};
 use cranelift_object::ObjectModule;
@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use super::{Frame, Generator, refused};
 use crate::{
     error::{Error, Unit},
-    typed::{CKind, Expr, Function, Place, Program, Type, c_kind, size},
+    typed::{CKind, Expr, Function, Place, Program, Type, c_kind},
 };
 
 #[derive(Default)]
@@ -219,44 +219,23 @@ impl Generator<'_> {
         Ok(made)
     }
 
-    fn c_value(&mut self, ty: Type, reals: &[Value], frame: &mut Frame) -> Result<Value, Error> {
+    fn c_value(&mut self, ty: Type, parts: &[Value], frame: &mut Frame) -> Result<Value, Error> {
         let kind = c_kind(&self.program.structs, ty).ok_or_else(refused)?;
-        let (&first, second) = reals.split_first().ok_or_else(refused)?;
+        let &first = parts.first().ok_or_else(refused)?;
         Ok(match kind {
-            CKind::Real => first,
-            CKind::Single => frame.builder.ins().fdemote(types::F32, first),
-            CKind::Whole(whole) => {
-                let bits = Self::bits(first, frame);
-                if whole.bits < 64 {
-                    frame.builder.ins().ireduce(int_type(whole.bits), bits)
-                } else {
-                    bits
-                }
+            CKind::Real | CKind::Single | CKind::Whole(_) | CKind::Bool | CKind::Handle { .. } => {
+                first
             }
-            CKind::Bool => {
-                let zero = frame.builder.ins().f64const(0.0);
-                frame.builder.ins().fcmp(FloatCC::NotEqual, first, zero)
-            }
-            CKind::Text { optional } | CKind::Handle { optional } => {
-                let text = matches!(kind, CKind::Text { .. });
-                let held = if optional {
-                    *second.first().ok_or_else(refused)?
-                } else {
-                    first
-                };
-                let mut pointer = Self::bits(held, frame);
-                if text {
-                    // The bytes stand behind 3 counts of 8 bytes.
-                    pointer = frame.builder.ins().iadd_imm_s(pointer, 24);
-                }
+            CKind::Text { optional } => {
+                // The bytes stand behind 3 counts of 8 bytes.
+                let bytes = frame.builder.ins().iadd_imm_s(first, 24);
                 if optional {
-                    // `Some` is the case 0.
-                    let zero = frame.builder.ins().f64const(0.0);
-                    let some = frame.builder.ins().fcmp(FloatCC::Equal, first, zero);
-                    let null = frame.builder.ins().iconst(types::I64, 0);
-                    pointer = frame.builder.ins().select(some, pointer, null);
+                    // `None` is the address 0, which C gets as NULL.
+                    let null = frame.builder.ins().icmp_imm_s(IntCC::Equal, first, 0);
+                    frame.builder.ins().select(null, first, bytes)
+                } else {
+                    bytes
                 }
-                pointer
             }
         })
     }
@@ -272,24 +251,13 @@ impl Generator<'_> {
     ) -> Result<Vec<Value>, Error> {
         let program = self.program;
         let kind = c_kind(&program.structs, ty).ok_or_else(refused)?;
-        let one = |value: Value| Ok(vec![value]);
         match kind {
-            CKind::Real => one(raw),
-            CKind::Single => one(frame.builder.ins().fpromote(types::F64, raw)),
-            CKind::Whole(whole) => {
-                let bits = match (whole.bits < 64, whole.signed) {
-                    (false, _) => raw,
-                    (true, true) => frame.builder.ins().sextend(types::I64, raw),
-                    (true, false) => frame.builder.ins().uextend(types::I64, raw),
-                };
-                one(Self::slot(bits, frame))
-            }
-            CKind::Bool => {
-                let set = frame.builder.ins().icmp_imm_s(IntCC::NotEqual, raw, 0);
-                let yes = frame.builder.ins().f64const(1.0);
-                let no = frame.builder.ins().f64const(0.0);
-                one(frame.builder.ins().select(set, yes, no))
-            }
+            CKind::Real | CKind::Single | CKind::Whole(_) => Ok(vec![raw]),
+            CKind::Bool => Ok(vec![frame.builder.ins().icmp_imm_s(
+                IntCC::NotEqual,
+                raw,
+                0,
+            )]),
             CKind::Text { optional } | CKind::Handle { optional } => {
                 let held = if matches!(kind, CKind::Text { .. }) {
                     let copy = self.call(self.text.of_c, &[raw], frame);
@@ -301,22 +269,15 @@ impl Generator<'_> {
                 } else {
                     raw
                 };
-                let null = frame.builder.ins().icmp_imm_s(IntCC::Equal, held, 0);
-                let bits = Self::slot(held, frame);
                 if !optional {
+                    let null = frame.builder.ins().icmp_imm_s(IntCC::Equal, held, 0);
                     let message = format!(
                         "the C function `{name}` gave NULL, and its head has no `?` for it"
                     );
                     self.fail_if(null, &message, frame)?;
-                    return one(bits);
                 }
-                let some = frame.builder.ins().f64const(0.0);
-                let none = frame.builder.ins().f64const(1.0);
-                let case = frame.builder.ins().select(null, none, some);
-                let mut row = vec![case, bits];
-                let zero = frame.builder.ins().f64const(0.0);
-                row.resize(size(&program.structs, ty).max(2), zero);
-                Ok(row)
+                // An optional text or handle is its address, 0 for `None`.
+                Ok(vec![held])
             }
         }
     }

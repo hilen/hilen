@@ -11,6 +11,7 @@ use super::{
 use crate::{
     ast,
     error::{Error, Pos},
+    layout::case_parts,
     names::{is_small_case, small_case},
     typed::{Expr, ExprKind, Hop, Inside, Place, Type, heap::HeapOp},
 };
@@ -52,10 +53,13 @@ impl<'a> Scope<'a> {
                     option: true,
                     message,
                 } if matches!(base.ty, Type::Heap(_)) => {
+                    let Type::Struct(option) = value.ty else {
+                        return None;
+                    };
                     let mut outer = self.place(&Expr {
                         kind: ExprKind::Part {
                             base: value.clone(),
-                            reals: 1..2,
+                            reals: case_parts(&self.tables.structs, option, 0),
                         },
                         ty: base.ty,
                     })?;
@@ -65,6 +69,7 @@ impl<'a> Scope<'a> {
                             value: expr.ty,
                             unwrap: Some(message.clone()),
                         },
+                        of: expr.ty,
                         reals: 0..self.size(expr.ty),
                         whole: true,
                     });
@@ -85,6 +90,7 @@ impl<'a> Scope<'a> {
         let mut outer = self.place(base)?;
         outer.hops.push(Hop {
             into,
+            of: expr.ty,
             reals: 0..self.size(expr.ty),
             whole: true,
         });
@@ -218,7 +224,7 @@ impl<'a> Scope<'a> {
     }
 }
 
-/// The 2 places may share a real. An index or a key is known only when the
+/// The 2 places may share a part. An index or a key is known only when the
 /// program runs, so 2 of them count as the same.
 fn meet(a: &Place, b: &Place) -> bool {
     fn cross(a: &Range<usize>, b: &Range<usize>) -> bool {

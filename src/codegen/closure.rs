@@ -1,33 +1,34 @@
-//! Functions as values. A value is 1 real that holds the bits of the
-//! address of a block of the C runtime. The block has the address of the
-//! code and a copy of each name of the code around the function that the
-//! function uses, and it counts the values that use it. The code takes
-//! the value itself as its first real, then the values of the call.
+//! Functions as values. A value is the address of a block of the C
+//! runtime: a count of the values that use it, the address of the table of
+//! its function, then a copy of each name of the code around the function
+//! that the function uses. The table holds the address of the code, the
+//! function that drops the copies and the bytes of the copies. The code
+//! takes the value itself first, then the values of the call.
 
 use std::collections::HashMap;
 
 use cranelift::{
     codegen::ir::{self, MemFlagsData},
-    prelude::{AbiParam, FunctionBuilder, FunctionBuilderContext, InstBuilder, Value},
+    prelude::{AbiParam, FunctionBuilder, FunctionBuilderContext, InstBuilder, Value, types},
 };
-use cranelift_module::{FuncId, Linkage, Module};
+use cranelift_module::{DataDescription, DataId, FuncId, Linkage, Module};
 use cranelift_object::ObjectModule;
 
 use super::{
     Frame, Generator,
-    heap::{Kind, Named, import},
-    real_signature, refused,
+    heap::{Arg, Named, import},
+    kinds_signature, refused, refused_code,
 };
 use crate::{
     error::Error,
-    typed::{Expr, Function, Type, size},
+    layout::{Kind, tuple},
+    typed::{Expr, Function, Type},
 };
 
-/// The byte of a block the address of its code stands at.
-const CODE: i32 = 8;
+/// The byte of a block the address of its table stands at.
+const TABLE: i32 = 8;
 /// The byte of a block its copies start at.
-const COPIES: i64 = 24;
-const BYTES: i64 = 8;
+const COPIES: i64 = 16;
 
 /// The functions of the C runtime for function values.
 pub(super) struct ClosureCalls {
@@ -38,9 +39,9 @@ pub(super) struct ClosureCalls {
 
 impl ClosureCalls {
     pub(super) fn declare(module: &mut ObjectModule, named: &mut Named) -> Result<Self, Error> {
-        use Kind::Address as A;
+        use Arg::Address as A;
         Ok(Self {
-            new: import(module, named, "math_rt_closure_new", &[A, A, A], &[A])?,
+            new: import(module, named, "math_rt_closure_new", &[A], &[A])?,
             retain: import(module, named, "math_rt_closure_retain", &[A], &[])?,
             release: import(module, named, "math_rt_closure_release", &[A], &[])?,
         })
@@ -55,6 +56,8 @@ pub(super) struct Drops {
     /// The types in the order their functions were declared. Each still
     /// needs its code.
     order: Vec<Vec<Type>>,
+    /// The table of each function with the types of its copies.
+    tables: HashMap<(String, Vec<Type>), DataId>,
 }
 
 impl Drops {
@@ -62,12 +65,13 @@ impl Drops {
         Self {
             by_types: HashMap::new(),
             order: Vec::new(),
+            tables: HashMap::new(),
         }
     }
 }
 
 impl Generator<'_> {
-    /// A function as a value: a new block with the code of the function
+    /// A function as a value: a new block with the table of the function
     /// `symbol` and a copy of each of `captures`.
     pub(super) fn closure(
         &mut self,
@@ -75,27 +79,69 @@ impl Generator<'_> {
         captures: &[Expr],
         frame: &mut Frame,
     ) -> Result<Vec<Value>, Error> {
-        let Some(&id) = self.ids.get(symbol) else {
-            return Err(refused());
-        };
         let mut copies = Vec::new();
         let waiting = frame.waiting.len();
         for capture in captures {
             let values = self.value(capture, frame)?;
             self.wait(capture.ty, &values, frame);
-            copies.extend(values);
+            copies.push(values);
         }
         frame.waiting.truncate(waiting);
         let types: Vec<Type> = captures.iter().map(|capture| capture.ty).collect();
-        let drop = self.drop_address(&types, frame)?;
-        let address = self.address();
-        let callee = self.module.declare_func_in_func(id, frame.builder.func);
-        let code = frame.builder.ins().func_addr(address, callee);
-        let count = frame.builder.ins().iconst(address, copies.len() as i64);
-        let block = self.call(self.closures.new, &[code, drop, count], frame)[0];
-        let place = frame.builder.ins().iadd_imm_s(block, COPIES);
-        self.store(place, &copies, frame);
-        Ok(vec![self.real_of(block, frame)])
+        let table = self.closure_table(symbol, &types, frame)?;
+        let block = self.call(self.closures.new, &[table], frame)[0];
+        let layout = tuple(&self.program.structs, &types);
+        let mut at = 0;
+        for (ty, values) in types.iter().zip(&copies) {
+            let start = layout.parts.get(at).map_or(0, |part| part.offset);
+            let place = frame
+                .builder
+                .ins()
+                .iadd_imm_s(block, COPIES + i64::from(start));
+            self.store(*ty, place, values, frame);
+            at += values.len();
+        }
+        Ok(vec![block])
+    }
+
+    /// The address of the table of the function `symbol` with copies of
+    /// these types.
+    fn closure_table(
+        &mut self,
+        symbol: &str,
+        types: &[Type],
+        frame: &mut Frame,
+    ) -> Result<Value, Error> {
+        let key = (symbol.to_string(), types.to_vec());
+        let id = match self.drops.tables.get(&key) {
+            Some(id) => *id,
+            None => {
+                let Some(&code) = self.ids.get(symbol) else {
+                    return Err(refused());
+                };
+                let drop = self.drop_id(types)?;
+                let size = i64::from(tuple(&self.program.structs, types).size);
+                let mut bytes = vec![0; 16];
+                bytes.extend_from_slice(&size.to_ne_bytes());
+                let mut data = DataDescription::new();
+                data.define(bytes.into_boxed_slice());
+                let reference = self.module.declare_func_in_data(code, &mut data);
+                data.write_function_addr(0, reference);
+                if let Some(drop) = drop {
+                    let reference = self.module.declare_func_in_data(drop, &mut data);
+                    data.write_function_addr(8, reference);
+                }
+                let id = self
+                    .module
+                    .declare_anonymous_data(false, false)
+                    .map_err(Error::backend)?;
+                self.module.define_data(id, &data).map_err(Error::backend)?;
+                self.drops.tables.insert(key, id);
+                id
+            }
+        };
+        let global = self.module.declare_data_in_func(id, frame.builder.func);
+        Ok(frame.builder.ins().symbol_value(types::I64, global))
     }
 
     /// A call of a function that a value holds. A value the call takes
@@ -104,11 +150,10 @@ impl Generator<'_> {
         &mut self,
         function: &Expr,
         args: &[Expr],
-        ty: Type,
         frame: &mut Frame,
     ) -> Result<Vec<Value>, Error> {
         let (held, owned) = self.operand(function, frame)?;
-        let Some(&real) = held.first() else {
+        let (Some(&block), Type::Function(made)) = (held.first(), function.ty) else {
             return Err(refused());
         };
         let waiting = frame.waiting.len();
@@ -118,45 +163,57 @@ impl Generator<'_> {
         let mut values = Vec::new();
         let mut taken = Vec::new();
         for arg in args {
-            let (reals, own) = self.operand(arg, frame)?;
-            values.extend(reals.iter().copied());
+            let (parts, own) = self.operand(arg, frame)?;
+            values.extend(parts.iter().copied());
             if own {
-                self.wait(arg.ty, &reals, frame);
+                self.wait(arg.ty, &parts, frame);
                 // A parameter of a heap takes it, the function drops it.
                 if !matches!(arg.ty, Type::Heap(_)) {
-                    taken.push((arg.ty, reals));
+                    taken.push((arg.ty, parts));
                 }
             }
         }
         frame.waiting.truncate(waiting);
-        let results = size(&self.program.structs, ty);
-        let results = self.call_held(real, &values, results, frame);
-        for (ty, reals) in taken {
-            self.release(ty, &reals, frame);
+        let results = self.call_held(block, &values, made, frame);
+        for (ty, parts) in taken {
+            self.release(ty, &parts, frame);
         }
         self.done_with(function.ty, &held, owned, frame);
         Ok(results)
     }
 
-    /// Calls the code of the function value that the real `held` holds,
-    /// with these reals behind the value itself. `results` says how many
-    /// reals the code gives.
+    /// Calls the code of the function value `block` of the function type at
+    /// `made` in `Program::callables`, with these parts behind the value
+    /// itself.
     pub(super) fn call_held(
         &mut self,
-        held: Value,
+        block: Value,
         args: &[Value],
-        results: usize,
+        made: usize,
         frame: &mut Frame,
     ) -> Vec<Value> {
-        let block = self.pointer(held, frame);
-        let address = self.address();
-        let code = frame
-            .builder
-            .ins()
-            .load(address, MemFlagsData::trusted(), block, CODE);
-        let mut values = vec![held];
+        let (takes, gives) = self.program.callables[made].clone();
+        self.call_with(block, args, &takes, gives, frame)
+    }
+
+    /// Calls the code of the function value `block`, which takes values of
+    /// the types `takes` and gives one of the type `gives`.
+    pub(super) fn call_with(
+        &mut self,
+        block: Value,
+        args: &[Value],
+        takes: &[Type],
+        gives: Type,
+        frame: &mut Frame,
+    ) -> Vec<Value> {
+        let flags = MemFlagsData::trusted();
+        let table = frame.builder.ins().load(types::I64, flags, block, TABLE);
+        let code = frame.builder.ins().load(types::I64, flags, table, 0);
+        let mut values = vec![block];
         values.extend_from_slice(args);
-        let signature = real_signature(&self.module, values.len(), results);
+        let mut params = vec![Kind::I64];
+        params.extend(self.kinds_of(takes));
+        let signature = kinds_signature(&self.module, &params, &self.kinds(gives));
         let signature = frame.builder.import_signature(signature);
         let call = frame.builder.ins().call_indirect(signature, code, &values);
         frame.builder.inst_results(call).to_vec()
@@ -176,32 +233,39 @@ impl Generator<'_> {
         if captures.is_empty() {
             return;
         }
-        let real = frame.builder.use_var(itself);
-        let block = self.pointer(real, frame);
-        let mut at = COPIES;
-        for local in captures {
+        let block = frame.builder.use_var(itself);
+        let types: Vec<Type> = captures
+            .iter()
+            .map(|local| function.locals[*local])
+            .collect();
+        let layout = tuple(&self.program.structs, &types);
+        let mut at = 0;
+        for (local, ty) in captures.iter().zip(&types) {
             let variables = frame.locals[*local].clone();
-            let place = frame.builder.ins().iadd_imm_s(block, at);
-            let values = self.load(place, variables.len(), frame);
-            self.retain(function.locals[*local], &values, frame);
+            let start = layout.parts.get(at).map_or(0, |part| part.offset);
+            let place = frame
+                .builder
+                .ins()
+                .iadd_imm_s(block, COPIES + i64::from(start));
+            let values = self.load(*ty, place, frame);
+            self.retain(*ty, &values, frame);
             frame.write(&variables, &values);
-            at += variables.len() as i64 * BYTES;
+            at += variables.len();
         }
     }
 
-    /// The address of the function that drops copies of these types, or
-    /// 0 when none of them holds a list, a text or a function.
-    fn drop_address(&mut self, types: &[Type], frame: &mut Frame) -> Result<Value, Error> {
-        let address = self.address();
+    /// The function that drops copies of these types, None when none of
+    /// them holds a list, a text or a function.
+    fn drop_id(&mut self, types: &[Type]) -> Result<Option<FuncId>, Error> {
         if !types.iter().any(|ty| self.counted(*ty)) {
-            return Ok(frame.builder.ins().iconst(address, 0));
+            return Ok(None);
         }
         let id = match self.drops.by_types.get(types) {
             Some(id) => *id,
             None => {
                 let symbol = format!("math_value_drop_{}", self.drops.order.len());
                 let mut signature = self.module.make_signature();
-                signature.params.push(AbiParam::new(address));
+                signature.params.push(AbiParam::new(types::I64));
                 let id = self
                     .module
                     .declare_function(&symbol, Linkage::Local, &signature)
@@ -213,8 +277,7 @@ impl Generator<'_> {
                 id
             }
         };
-        let callee = self.module.declare_func_in_func(id, frame.builder.func);
-        Ok(frame.builder.ins().func_addr(address, callee))
+        Ok(Some(id))
     }
 
     /// Makes the code of every function that drops copies.
@@ -231,11 +294,11 @@ impl Generator<'_> {
                 .func
                 .signature
                 .params
-                .push(AbiParam::new(self.address()));
+                .push(AbiParam::new(types::I64));
             self.drop_code(&mut context.func, &types, builder_context);
             self.module
                 .define_function(id, &mut context)
-                .map_err(Error::backend)?;
+                .map_err(|error| refused_code(error, &context.func))?;
         }
         Ok(())
     }
@@ -255,13 +318,14 @@ impl Generator<'_> {
         builder.seal_block(entry);
         let address = builder.block_params(entry)[0];
         let mut frame = Frame::plain(builder);
-        let structs = &self.program.structs;
-        let widths: Vec<usize> = types.iter().map(|ty| size(structs, *ty)).collect();
-        let values = self.load(address, widths.iter().sum(), &mut frame);
+        let layout = tuple(&self.program.structs, types);
         let mut at = 0;
-        for (ty, width) in types.iter().zip(widths) {
-            self.release(*ty, &values[at..at + width], &mut frame);
-            at += width;
+        for ty in types {
+            let count = self.layout(*ty).parts.len();
+            let start = layout.parts.get(at).map_or(0, |part| part.offset);
+            let values = self.load_at(*ty, address, start, &mut frame);
+            self.release(*ty, &values, &mut frame);
+            at += count;
         }
         frame.builder.ins().return_(&[]);
         frame.builder.finalize(self.module.target_config());

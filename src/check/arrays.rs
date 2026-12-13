@@ -25,7 +25,12 @@ fn built(op: ArrayOp, args: Vec<Expr>, changed: Option<Place>, ty: Type) -> Expr
 /// How many values a method takes in its `()`.
 fn takes(op: ArrayOp) -> usize {
     match op {
-        ArrayOp::Pop | ArrayOp::Sorted | ArrayOp::Reversed | ArrayOp::First | ArrayOp::Last => 0,
+        ArrayOp::Pop
+        | ArrayOp::ShrinkToFit
+        | ArrayOp::Sorted
+        | ArrayOp::Reversed
+        | ArrayOp::First
+        | ArrayOp::Last => 0,
         ArrayOp::Insert | ArrayOp::Slice | ArrayOp::Fold => 2,
         ArrayOp::Remove
         | ArrayOp::Contains
@@ -36,7 +41,8 @@ fn takes(op: ArrayOp) -> usize {
         | ArrayOp::Find
         | ArrayOp::Any
         | ArrayOp::All
-        | ArrayOp::Join => 1,
+        | ArrayOp::Join
+        | ArrayOp::Reserve => 1,
     }
 }
 
@@ -100,6 +106,15 @@ impl<'a> Scope<'a> {
                 let value = self.typed(value, element)?;
                 let place = self.changed_place(&base, name, ARRAY, pos)?;
                 Ok(built(op, vec![base, index, value], Some(place), Type::Unit))
+            }
+            (ArrayOp::Reserve, [count]) => {
+                let count = self.typed(count, Type::Whole(Whole::Z))?;
+                let place = self.changed_place(&base, name, ARRAY, pos)?;
+                Ok(built(op, vec![base, count], Some(place), Type::Unit))
+            }
+            (ArrayOp::ShrinkToFit, []) => {
+                let place = self.changed_place(&base, name, ARRAY, pos)?;
+                Ok(built(op, vec![base], Some(place), Type::Unit))
             }
             (ArrayOp::Pop, []) => {
                 let place = self.changed_place(&base, name, ARRAY, pos)?;

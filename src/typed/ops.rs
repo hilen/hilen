@@ -6,10 +6,12 @@ impl ArrayOp {
     /// The methods a program calls with no `()`.
     pub const MEMBERS: [Self; 4] = [Self::Sorted, Self::Reversed, Self::First, Self::Last];
     /// The methods a program calls with `()`.
-    pub const METHODS: [Self; 14] = [
+    pub const METHODS: [Self; 16] = [
         Self::Remove,
         Self::Insert,
         Self::Pop,
+        Self::Reserve,
+        Self::ShrinkToFit,
         Self::Contains,
         Self::IndexOf,
         Self::Slice,
@@ -49,6 +51,8 @@ impl ArrayOp {
             Self::All => "all",
             Self::Fold => "fold",
             Self::Join => "join",
+            Self::Reserve => "reserve",
+            Self::ShrinkToFit => "shrink_to_fit",
         }
     }
 }

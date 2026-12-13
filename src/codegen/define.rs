@@ -10,13 +10,15 @@ use cranelift::{
 use cranelift_module::{Linkage, Module};
 
 use super::{
-    Exit, Frame, Generator, code_results,
+    Exit, Frame, Generator,
     inline::{Inliner, callees_first, is_small},
-    real_signature, refused, shape,
+    kinds_signature,
+    parts::zero,
+    refused, refused_code, shape, wrong_code,
 };
 use crate::{
     error::Error,
-    typed::{Block, Function, size},
+    typed::{Block, Function},
 };
 
 impl Generator<'_> {
@@ -27,9 +29,9 @@ impl Generator<'_> {
         body: &Block,
         builder_context: &mut FunctionBuilderContext,
     ) -> Result<ir::Function, Error> {
-        let (params, results) = shape(self.program, function);
+        let (params, wanted) = shape(self.program, function);
         let mut code = ir::Function::new();
-        code.signature = real_signature(&self.module, params, results);
+        code.signature = kinds_signature(&self.module, &params, &wanted);
         let mut builder = FunctionBuilder::new(&mut code, builder_context);
         let entry = builder.create_block();
         builder.append_block_params_for_function_params(entry);
@@ -52,7 +54,7 @@ impl Generator<'_> {
             }),
         };
         for (at, ty) in function.locals.iter().enumerate() {
-            let variables = frame.variables(size(&self.program.structs, *ty));
+            let variables = self.variables(*ty, &mut frame);
             // A name of the body gets its value when the body reaches it.
             if at < function.params {
                 let values: Vec<Value> = given.by_ref().take(variables.len()).collect();
@@ -64,10 +66,7 @@ impl Generator<'_> {
                 // A local that holds a list is dropped at the end, also on
                 // a way that never gave it a value. A list of address 0 is
                 // none.
-                let zeros: Vec<Value> = variables
-                    .iter()
-                    .map(|_| frame.builder.ins().f64const(0.0))
-                    .collect();
+                let zeros = self.zeros(*ty, &mut frame);
                 frame.write(&variables, &zeros);
             }
             frame.locals.push(variables);
@@ -85,9 +84,8 @@ impl Generator<'_> {
         results.extend(tail);
         // A body that ends with a `return` has left already. The code
         // here never runs then, and gives zeros to be whole.
-        let wanted = code_results(self.program, function);
-        while results.len() < wanted {
-            results.push(frame.builder.ins().f64const(0.0));
+        if results.len() < wanted.len() {
+            results = wanted.iter().map(|kind| zero(*kind, &mut frame)).collect();
         }
         // A parameter the body never changes belongs to the caller. Every
         // other local is dropped, the ones of the blocks at their ends.
@@ -135,13 +133,15 @@ impl Generator<'_> {
                 small: &small,
                 places: &places,
             };
-            context.inline(inliner).map_err(Error::backend)?;
+            context
+                .inline(inliner)
+                .map_err(|error| wrong_code(error, &context.func))?;
             if is_small(&context.func) {
                 // A body that stands in the place of a call has to be legal
                 // code for the machine, and only this pass makes it so.
                 context
                     .optimize(self.module.isa(), &mut ControlPlane::default())
-                    .map_err(Error::backend)?;
+                    .map_err(|error| wrong_code(error, &context.func))?;
                 small[index] = Some(context.func.clone());
             }
             if !function.ready {
@@ -155,7 +155,7 @@ impl Generator<'_> {
                 if !taken {
                     self.module
                         .define_function(id, &mut context)
-                        .map_err(Error::backend)?;
+                        .map_err(|error| refused_code(error, &context.func))?;
                     if let Some(path) = &kept {
                         self.keep(id, &context, path);
                     }
@@ -206,7 +206,7 @@ impl Generator<'_> {
         builder.finalize(self.module.target_config());
         self.module
             .define_function(id, &mut context)
-            .map_err(Error::backend)?;
+            .map_err(|error| refused_code(error, &context.func))?;
         Ok(())
     }
 }

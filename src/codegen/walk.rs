@@ -1,10 +1,13 @@
 //! The walk that counts the lists, texts and heaps inside a value up or
 //! down, and runs the `drop` and the `copy` of a struct on the way.
 
-use cranelift::prelude::{FloatCC, InstBuilder, Value};
+use cranelift::prelude::{InstBuilder, IntCC, Value};
 
 use super::{Frame, Generator};
-use crate::typed::{Type, size};
+use crate::{
+    layout::{case_parts, live_part},
+    typed::Type,
+};
 
 impl Generator<'_> {
     /// Calls the runtime for each list and text in a value. The ones of an
@@ -21,7 +24,7 @@ impl Generator<'_> {
                     self.call(self.blocks.copied, &[], frame);
                     return;
                 }
-                (false, Some(drop), _) => self.run_drop(drop, values, frame),
+                (false, Some(drop), _) => self.run_drop(index, drop, values, frame),
                 _ => {}
             }
         }
@@ -33,14 +36,19 @@ impl Generator<'_> {
         }
     }
 
-    /// Calls the method `drop` of a struct on a value of it that is there,
-    /// whose first real, its live mark, is not 0.
-    pub(super) fn run_drop(&mut self, function: usize, values: &[Value], frame: &mut Frame) {
-        let Some(&live) = values.first() else {
+    /// Calls the method `drop` of the struct `owner` on a value of it that
+    /// is there, whose live mark is not 0.
+    pub(super) fn run_drop(
+        &mut self,
+        owner: usize,
+        function: usize,
+        values: &[Value],
+        frame: &mut Frame,
+    ) {
+        let Some(&live) = values.get(live_part(&self.program.structs, owner)) else {
             return;
         };
-        let zero = frame.builder.ins().f64const(0.0);
-        let there = frame.builder.ins().fcmp(FloatCC::NotEqual, live, zero);
+        let there = frame.builder.ins().icmp_imm_s(IntCC::NotEqual, live, 0);
         let run = frame.builder.create_block();
         let after = frame.builder.create_block();
         frame.builder.ins().brif(there, run, &[], after, &[]);
@@ -69,16 +77,33 @@ impl Generator<'_> {
             | Type::Function(_)
             | Type::Heap(_)
             | Type::Weak(_) => {
-                let Some(&real) = values.first() else {
+                let Some(&pointer) = values.first() else {
                     return;
                 };
-                let pointer = self.pointer(real, frame);
                 if let (Type::Heap(_), true) = (ty, up) {
                     self.call(self.blocks.copied, &[], frame);
                     return;
                 }
+                if let Type::Heap(at) = ty {
+                    let inner = program.heaps[at];
+                    let found = self.release_address(inner, frame);
+                    let Some(release) = self.noted(found) else {
+                        return;
+                    };
+                    self.call(self.blocks.drop, &[pointer, release], frame);
+                    return;
+                }
+                if let Type::Array(_) | Type::Dict(_) = ty
+                    && !up
+                {
+                    let found = self.table(ty, frame);
+                    let Some(table) = self.noted(found) else {
+                        return;
+                    };
+                    self.call(self.heap.release, &[pointer, table], frame);
+                    return;
+                }
                 let function = match (ty, up) {
-                    (Type::Heap(_), _) => self.blocks.drop,
                     (Type::Weak(_), true) => self.blocks.weak_retain,
                     (Type::Weak(_), false) => self.blocks.weak_release,
                     (Type::Text, true) => self.text.retain,
@@ -91,19 +116,20 @@ impl Generator<'_> {
                 self.call(function, &[pointer], frame);
             }
             Type::Struct(index) if program.structs[index].cases.is_empty() => {
-                let mut at = usize::from(program.structs[index].live);
+                let mut at = 0;
                 for field in &program.structs[index].fields {
-                    let reals = size(&program.structs, field.ty);
+                    let count = self.layout(field.ty).parts.len();
                     if self.counted(field.ty) {
-                        self.walk(field.ty, &values[at..at + reals], up, frame);
+                        self.walk(field.ty, &values[at..at + count], up, frame);
                     }
-                    at += reals;
+                    at += count;
                 }
             }
             Type::Struct(index) => {
-                let Some(&number) = values.first() else {
+                if values.is_empty() {
                     return;
-                };
+                }
+                let number = self.case_of(ty, values, frame);
                 let after = frame.builder.create_block();
                 for (case_at, case) in program.structs[index].cases.iter().enumerate() {
                     if !case.data.iter().any(|ty| self.counted(*ty)) {
@@ -111,18 +137,18 @@ impl Generator<'_> {
                     }
                     let here = frame.builder.create_block();
                     let next = frame.builder.create_block();
-                    let tried = frame.builder.ins().f64const(case_at as f64);
-                    let holds = frame.builder.ins().fcmp(FloatCC::Equal, number, tried);
+                    let tried = i64::try_from(case_at).unwrap_or(i64::MAX);
+                    let holds = frame.builder.ins().icmp_imm_s(IntCC::Equal, number, tried);
                     frame.builder.ins().brif(holds, here, &[], next, &[]);
                     frame.builder.switch_to_block(here);
                     frame.builder.seal_block(here);
-                    let mut at = 1;
+                    let mut at = case_parts(&program.structs, index, case_at).start;
                     for data in &case.data {
-                        let reals = size(&program.structs, *data);
+                        let count = self.layout(*data).parts.len();
                         if self.counted(*data) {
-                            self.walk(*data, &values[at..at + reals], up, frame);
+                            self.walk(*data, &values[at..at + count], up, frame);
                         }
-                        at += reals;
+                        at += count;
                     }
                     frame.builder.ins().jump(after, &[]);
                     frame.builder.switch_to_block(next);

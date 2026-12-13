@@ -168,6 +168,7 @@ fn calls(expr: &Expr, called: &mut Vec<usize>) {
             condition: inner, ..
         }
         | ExprKind::Unwrap { value: inner, .. }
+        | ExprKind::CaseOf(inner)
         | ExprKind::Not(inner) => {
             calls(inner, called);
         }
@@ -180,6 +181,11 @@ fn calls(expr: &Expr, called: &mut Vec<usize>) {
         ExprKind::Literal(fields) => {
             for (_, field) in fields {
                 calls(field, called);
+            }
+        }
+        ExprKind::Variant { values, .. } => {
+            for value in values {
+                calls(value, called);
             }
         }
         ExprKind::Call {

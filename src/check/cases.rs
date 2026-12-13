@@ -1,20 +1,21 @@
 //! The enums of a body: a case as a value, and a match, which runs the arm
 //! of the case a value is.
 //!
-//! A match keeps its value in a local no name can mean, and asks for its
-//! case number with an `if` for each arm. So the code generator needs
-//! nothing new for it.
+//! A match keeps its value in a local no name can mean, and asks for the
+//! number of its case with an `if` for each arm.
 
 use super::{
     body::{Kind, Local, Scope},
-    expr::{real, unknown},
+    expr::unknown,
     heap::is_place,
     template::{Named, Pattern, Want},
 };
 use crate::{
     ast::{self, BOOL, Bind, Comparison, TypeName},
     error::{Error, Pos},
+    layout::case_parts,
     names::starts_capital,
+    number::Whole,
     typed::{self, Expr, ExprKind, Place, Statement as Step, Type, heap::HeapOp},
 };
 
@@ -237,8 +238,8 @@ impl<'a> Scope<'a> {
         }
     }
 
-    /// The value of the case at `case` of the enum `owner`: its number,
-    /// its values, and a 0 for each real of a bigger case.
+    /// The value of the case at `case` of the enum `owner`, with its
+    /// values.
     pub(super) fn tagged(
         &self,
         owner: usize,
@@ -246,33 +247,8 @@ impl<'a> Scope<'a> {
         values: Vec<Expr>,
         pos: Pos,
     ) -> Result<Expr, Error> {
-        Ok(self.case_literal(owner, case, number(case, pos)?, values))
-    }
-
-    /// The value of the case at `case` of the enum `owner`, whose number
-    /// is `number`.
-    pub(super) fn case_literal(
-        &self,
-        owner: usize,
-        case: usize,
-        number: f64,
-        values: Vec<Expr>,
-    ) -> Expr {
-        let data = &self.tables.structs[owner].cases[case].data;
-        let mut parts = Vec::with_capacity(values.len() + 2);
-        parts.push((0, real(ExprKind::Number(number))));
-        let mut at = 1;
-        for (value, ty) in values.into_iter().zip(data) {
-            parts.push((at, value));
-            at += self.size(*ty);
-        }
-        for slot in at..self.size(Type::Struct(owner)) {
-            parts.push((slot, real(ExprKind::Number(0.0))));
-        }
-        Expr {
-            kind: ExprKind::Literal(parts),
-            ty: Type::Struct(owner),
-        }
+        number(case, pos)?;
+        Ok(variant(owner, case, values))
     }
 
     /// Reads each arm of a match on a value that is not known, with a
@@ -456,7 +432,7 @@ impl<'a> Scope<'a> {
             if let Some(at) = case {
                 let data = &cases[at].data;
                 fits_binds(&cases[at].name, data.len(), &arm.binds, arm.pos)?;
-                let mut start = 1;
+                let mut start = case_parts(&tables.structs, owner, at).start;
                 for (bind, ty) in arm.binds.iter().zip(data) {
                     let reals = start..start + self.size(*ty);
                     start = reals.end;
@@ -579,17 +555,10 @@ impl<'a> Scope<'a> {
         for (case, block) in branches.into_iter().rev() {
             let kind = match (chain, case) {
                 (Some(next), Some(case)) => {
-                    let held_number = Expr {
-                        kind: ExprKind::Part {
-                            base: Box::new(base.clone()),
-                            reals: 0..1,
-                        },
-                        ty: Type::Real,
-                    };
-                    let wanted = real(ExprKind::Number(number(case, open)?));
+                    let wanted = number(case, open)?;
                     let condition = Expr {
                         kind: ExprKind::Compare {
-                            first: Box::new(held_number),
+                            first: Box::new(case_of(base.clone())),
                             links: vec![(Comparison::Equal, wanted)],
                         },
                         ty: Type::Bool,
@@ -689,12 +658,37 @@ pub(super) fn fits_binds(name: &str, holds: usize, binds: &[Bind], pos: Pos) -> 
     Err(Error::at(pos, message))
 }
 
-/// The number of the case at `case` of its enum, which is the first real
-/// of its value.
-pub(super) fn number(case: usize, pos: Pos) -> Result<f64, Error> {
-    u32::try_from(case)
-        .map(f64::from)
-        .map_err(|_| Error::at(pos, "an enum has more cases than a value can tell apart"))
+/// The type of the number of a case.
+pub(super) const CASE_NUMBER: Type = Type::Whole(Whole {
+    bits: 32,
+    signed: false,
+});
+
+/// The number of the case at `case` of its enum, to compare the number of
+/// the case of a value with.
+pub(super) fn number(case: usize, pos: Pos) -> Result<Expr, Error> {
+    let number = u32::try_from(case)
+        .map_err(|_| Error::at(pos, "an enum has more cases than a value can tell apart"))?;
+    Ok(Expr {
+        kind: ExprKind::Whole(u128::from(number)),
+        ty: CASE_NUMBER,
+    })
+}
+
+/// The number of the case of a value of an enum.
+pub(super) fn case_of(value: Expr) -> Expr {
+    Expr {
+        kind: ExprKind::CaseOf(Box::new(value)),
+        ty: CASE_NUMBER,
+    }
+}
+
+/// The value of the case at `case` of the enum `owner`, with its values.
+pub(super) fn variant(owner: usize, case: usize, values: Vec<Expr>) -> Expr {
+    Expr {
+        kind: ExprKind::Variant { case, values },
+        ty: Type::Struct(owner),
+    }
 }
 
 /// A count of values as a message says it.

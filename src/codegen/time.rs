@@ -7,7 +7,7 @@ use cranelift_object::ObjectModule;
 
 use super::{
     Frame, Generator,
-    heap::{Kind, Named, import},
+    heap::{Arg, Named, import},
     refused,
 };
 use crate::{builtins::TimeOp, error::Error, typed::Expr};
@@ -23,8 +23,8 @@ pub(super) struct TimeCalls {
 
 impl TimeCalls {
     pub(super) fn declare(module: &mut ObjectModule, named: &mut Named) -> Result<Self, Error> {
-        use Kind::{Real as R, Whole as W};
-        let mut add = |symbol, params: &[Kind], results: &[Kind]| {
+        use Arg::{Real as R, Whole as W};
+        let mut add = |symbol, params: &[Arg], results: &[Arg]| {
             import(module, named, symbol, params, results)
         };
         Ok(Self {
@@ -61,8 +61,7 @@ impl Generator<'_> {
             TimeOp::Local => {
                 let mut parts = Vec::with_capacity(args.len());
                 for arg in args {
-                    let real = self.real(arg, frame)?;
-                    parts.push(Self::bits(real, frame));
+                    parts.push(self.real(arg, frame)?);
                 }
                 let stamp = self.call(self.time.local, &parts, frame);
                 self.time_at(&stamp, frame)
@@ -70,7 +69,7 @@ impl Generator<'_> {
         }
     }
 
-    /// The reals of a `Time` at the milliseconds `stamp`: the stamp, then
+    /// The parts of a `Time` at the milliseconds `stamp`: the stamp, then
     /// the zone of this place at that moment.
     fn time_at(&mut self, stamp: &[Value], frame: &mut Frame) -> Result<Vec<Value>, Error> {
         let &[stamp] = stamp else {
@@ -80,6 +79,6 @@ impl Generator<'_> {
         let &[zone] = zone.as_slice() else {
             return Err(refused());
         };
-        Ok(vec![Self::slot(stamp, frame), Self::slot(zone, frame)])
+        Ok(vec![stamp, zone])
     }
 }

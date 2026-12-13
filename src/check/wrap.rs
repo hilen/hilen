@@ -2,7 +2,7 @@
 //! that `Option`, like the `5` of `x: R? = 5`. A value that is an `Option`
 //! itself is never wrapped again.
 
-use super::{body::Scope, numbers::changed};
+use super::{body::Scope, cases::variant, numbers::changed};
 use crate::{
     number::fits,
     typed::{Expr, Type},
@@ -42,6 +42,6 @@ impl Scope<'_> {
             _ if from.is_number() && to.is_number() && fits(from, to) => changed(found, to),
             _ => return (found, false),
         };
-        (self.case_literal(owner, 0, 0.0, vec![value]), true)
+        (variant(owner, 0, vec![value]), true)
     }
 }

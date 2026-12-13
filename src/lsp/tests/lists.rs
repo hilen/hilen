@@ -57,6 +57,8 @@ fn a_dot_behind_a_list_offers_its_methods() {
             "remove",
             "insert",
             "pop",
+            "reserve",
+            "shrink_to_fit",
             "contains",
             "index_of",
             "slice",

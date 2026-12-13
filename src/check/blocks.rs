@@ -277,7 +277,7 @@ fn quiet(value: &Expr) -> bool {
         | ExprKind::Text(_)
         | ExprKind::Known(_)
         | ExprKind::Local(_) => true,
-        ExprKind::Part { base, .. } => quiet(base),
+        ExprKind::Part { base, .. } | ExprKind::CaseOf(base) => quiet(base),
         ExprKind::Negate(inner) | ExprKind::Not(inner) | ExprKind::Convert(inner) => quiet(inner),
         ExprKind::Binary { left, right, .. } | ExprKind::Logic { left, right, .. } => {
             quiet(left) && quiet(right)
@@ -286,6 +286,7 @@ fn quiet(value: &Expr) -> bool {
             quiet(first) && links.iter().all(|(_, value)| quiet(value))
         }
         ExprKind::Literal(fields) => fields.iter().all(|(_, value)| quiet(value)),
+        ExprKind::Variant { values, .. } => values.iter().all(quiet),
         _ => false,
     }
 }

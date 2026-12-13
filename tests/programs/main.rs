@@ -23,6 +23,7 @@ mod options;
 mod parents;
 mod projects;
 mod reflection;
+mod sizes;
 mod statics;
 mod structs;
 mod system;

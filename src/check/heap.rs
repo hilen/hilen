@@ -450,6 +450,19 @@ impl<'a> Scope<'a> {
                     ty,
                 })
             }
+            ExprKind::Variant { case, values } => {
+                let mut taken = Vec::with_capacity(values.len());
+                for value in values {
+                    taken.push(self.taken_noting(value, pos, false)?);
+                }
+                Ok(Expr {
+                    kind: ExprKind::Variant {
+                        case,
+                        values: taken,
+                    },
+                    ty,
+                })
+            }
             // The `!` of a value of its own, like what a call gives, takes it.
             ExprKind::Unwrap { ref value, .. } if !is_place(value) => Ok(found),
             ExprKind::Part { .. }

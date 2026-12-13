@@ -15,6 +15,7 @@ use crate::{
     ast::{self, BOOL, COMPLEX, ExprKind as Source, FieldInit, GET, PARAM, SECOND, TypeName},
     builtins::{SystemOp, TimeOp},
     error::{Error, Pos, Unit},
+    layout::live_part,
     meta::Known,
     number,
     typed::{ArrayOp, Expr, ExprKind, Type, part, size},
@@ -28,6 +29,14 @@ pub(super) fn real(kind: ExprKind) -> Expr {
     Expr {
         kind,
         ty: Type::Real,
+    }
+}
+
+/// The live mark of a new value of a struct with a `drop`.
+pub(super) fn live() -> Expr {
+    Expr {
+        kind: ExprKind::Number(1.0),
+        ty: Type::Bool,
     }
 }
 
@@ -681,7 +690,7 @@ impl<'a> Scope<'a> {
             ));
         }
         if structs[owner].live {
-            values.push((0, real(ExprKind::Number(1.0))));
+            values.push((live_part(structs, owner), live()));
         }
         Ok(Expr {
             kind: ExprKind::Literal(values),
@@ -802,7 +811,7 @@ impl<'a> Scope<'a> {
             .map(|(index, value)| (part(&tables.structs, owner, index).start, value))
             .collect();
         if tables.structs[owner].live {
-            values.push((0, real(ExprKind::Number(1.0))));
+            values.push((live_part(&tables.structs, owner), live()));
         }
         Ok(Expr {
             kind: ExprKind::Literal(values),

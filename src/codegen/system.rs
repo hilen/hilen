@@ -5,23 +5,23 @@
 use cranelift::{
     codegen::ir::TrapCode,
     prelude::{
-        AbiParam, FloatCC, FunctionBuilder, FunctionBuilderContext, InstBuilder, IntCC, Value,
-        types,
+        AbiParam, FunctionBuilder, FunctionBuilderContext, InstBuilder, IntCC, Value, types,
     },
 };
 use cranelift_module::{FuncId, Linkage, Module};
 use cranelift_object::ObjectModule;
 
 use super::{
-    Frame, Generator, float_code,
-    heap::{Kind, Named, import},
-    refused,
+    Frame, Generator,
+    flow::int_order,
+    heap::{Arg, Named, import},
+    refused, refused_code,
 };
 use crate::{
     ast::Comparison,
-    builtins::{SystemGives, SystemOp},
+    builtins::SystemOp,
     error::Error,
-    typed::{Expr, ExprKind, Out, Test, Type, size},
+    typed::{Expr, ExprKind, Out, Test, Type},
 };
 
 /// The functions of the C runtime for the system, for stderr and for tests.
@@ -42,8 +42,8 @@ pub(super) struct SystemCalls {
 
 impl SystemCalls {
     pub(super) fn declare(module: &mut ObjectModule, named: &mut Named) -> Result<Self, Error> {
-        use Kind::{Address as A, Whole as W};
-        let mut add = |symbol, params: &[Kind], results: &[Kind]| {
+        use Arg::{Address as A, Whole as W};
+        let mut add = |symbol, params: &[Arg], results: &[Arg]| {
             import(module, named, symbol, params, results)
         };
         Ok(Self {
@@ -77,10 +77,9 @@ impl Generator<'_> {
                     return Err(refused());
                 };
                 let (reals, owned) = self.operand(name, frame)?;
-                let &[real] = reals.as_slice() else {
+                let &[pointer] = reals.as_slice() else {
                     return Err(refused());
                 };
-                let pointer = self.pointer(real, frame);
                 let made = self.call(self.system.env, &[pointer], frame)[0];
                 self.done_with(name.ty, &reals, owned, frame);
                 made
@@ -92,24 +91,21 @@ impl Generator<'_> {
                 let [code] = args else {
                     return Err(refused());
                 };
-                let real = self.real(code, frame)?;
-                let bits = Self::bits(real, frame);
-                self.call(self.system.exit, &[bits], frame);
+                let number = self.real(code, frame)?;
+                let Type::Whole(whole) = code.ty else {
+                    return Err(refused());
+                };
+                let number = Self::wide64(number, whole, frame);
+                self.call(self.system.exit, &[number], frame);
                 return Ok(Vec::new());
             }
         };
-        let text = self.real_of(made, frame);
-        if op.gives() != SystemGives::MaybeText {
-            return Ok(vec![text]);
+        // A `Text?` is the address of its text, 0 for `None`, which is what
+        // the runtime gives.
+        if self.layout(ty).parts.len() != 1 {
+            return Err(refused());
         }
-        // `Some` is case 0 of `Option` and `None` case 1.
-        let null = frame.builder.ins().icmp_imm_s(IntCC::Equal, made, 0);
-        let some = frame.builder.ins().f64const(0.0);
-        let none = frame.builder.ins().f64const(1.0);
-        let mut row = vec![frame.builder.ins().select(null, none, some), text];
-        let zero = frame.builder.ins().f64const(0.0);
-        row.resize(size(&self.program.structs, ty).max(2), zero);
-        Ok(row)
+        Ok(vec![made])
     }
 
     /// The writes go to the stream `out` from here on.
@@ -192,11 +188,11 @@ impl Generator<'_> {
         Ok(if left_type == Type::Text {
             self.texts_hold(op, one, other, frame)
         } else {
-            frame.builder.ins().fcmp(float_code(op), one, other)
+            frame.builder.ins().icmp(int_order(op), one, other)
         })
     }
 
-    /// The `!` behind a value: the reals of what its `Some` or its `Ok`
+    /// The `!` behind a value: the parts of what its `Some` or its `Ok`
     /// holds, a value of the type `ty`. Any other case writes `message`
     /// and the value to stderr and ends the program.
     pub(super) fn unwrap(
@@ -219,8 +215,8 @@ impl Generator<'_> {
         self.unwrapped_part(value, &whole, option, message, ty, frame)
     }
 
-    /// The reals of what the `Some` or the `Ok` of a value holds, whose
-    /// reals are `whole`. Any other case writes `message` and the value to
+    /// The parts of what the `Some` or the `Ok` of a value holds, whose
+    /// parts are `whole`. Any other case writes `message` and the value to
     /// stderr and ends the program.
     pub(super) fn unwrapped_part(
         &mut self,
@@ -231,11 +227,10 @@ impl Generator<'_> {
         ty: Type,
         frame: &mut Frame,
     ) -> Result<Vec<Value>, Error> {
-        let Some(&case) = whole.first() else {
+        if whole.is_empty() {
             return Err(refused());
-        };
-        let zero = frame.builder.ins().f64const(0.0);
-        let first = frame.builder.ins().fcmp(FloatCC::Equal, case, zero);
+        }
+        let first = self.first_case(value.ty, whole, frame);
         let fail = frame.builder.create_block();
         let fine = frame.builder.create_block();
         frame.builder.ins().brif(first, fine, &[], fail, &[]);
@@ -255,7 +250,8 @@ impl Generator<'_> {
         frame.builder.ins().trap(TrapCode::unwrap_user(1));
         frame.builder.switch_to_block(fine);
         frame.builder.seal_block(fine);
-        Ok(whole[1..1 + size(&self.program.structs, ty)].to_vec())
+        let data = self.case_data(value.ty, 0, whole);
+        Ok(data[..self.layout(ty).parts.len()].to_vec())
     }
 
     /// Ends the program when the flag does not hold, with the message of an
@@ -383,7 +379,7 @@ impl Generator<'_> {
         builder.finalize(self.module.target_config());
         self.module
             .define_function(id, &mut context)
-            .map_err(Error::backend)?;
+            .map_err(|error| refused_code(error, &context.func))?;
         Ok(())
     }
 }

@@ -1,13 +1,13 @@
 //! The code that picks what runs: an `if`, a value that is `true` or
 //! `false`, and the 2 loops.
 
-use cranelift::prelude::{Block as Label, FloatCC, InstBuilder, Value, types};
+use cranelift::prelude::{Block as Label, InstBuilder, IntCC, Value, types};
 
-use super::{Frame, Generator, float_code, refused, text::letters_of};
+use super::{Frame, Generator, heap::HEADER, refused, text::letters_of};
 use crate::{
     ast::{BinaryOp, Comparison, Logic},
     error::Error,
-    typed::{Block, Expr, ExprKind, Place, Type, size},
+    typed::{Block, Expr, ExprKind, Place, Type},
 };
 
 /// The 2 places the code of a loop can jump to.
@@ -52,11 +52,7 @@ impl Generator<'_> {
                 Ok(frame.builder.use_var(answer))
             }
             // A `Bool` that a local, a field or a call holds is 1 or 0.
-            _ => {
-                let real = self.real(expr, frame)?;
-                let zero = frame.builder.ins().f64const(0.0);
-                Ok(frame.builder.ins().fcmp(FloatCC::NotEqual, real, zero))
-            }
+            _ => self.real(expr, frame),
         }
     }
 
@@ -148,20 +144,16 @@ impl Generator<'_> {
             return Err(refused());
         };
         if ty != Type::Text {
-            return Ok(frame.builder.ins().fcmp(float_code(op), first, second));
+            return Ok(frame.builder.ins().icmp(int_order(op), first, second));
         }
         let holds = self.texts_hold(op, first, second, frame);
         self.release(ty, &left, frame);
         Ok(holds)
     }
 
-    /// The real of a `Bool` that a comparison, `not`, `and` or `or` gives:
-    /// 1 or 0.
+    /// The `Bool` that a comparison, `not`, `and` or `or` gives: 1 or 0.
     pub(super) fn boolean(&mut self, expr: &Expr, frame: &mut Frame) -> Result<Vec<Value>, Error> {
-        let holds = self.truth(expr, frame)?;
-        let one = frame.builder.ins().f64const(1.0);
-        let zero = frame.builder.ins().f64const(0.0);
-        Ok(vec![frame.builder.ins().select(holds, one, zero)])
+        Ok(vec![self.truth(expr, frame)?])
     }
 
     /// An `if`, which gives a value of the type `ty`.
@@ -176,7 +168,7 @@ impl Generator<'_> {
         let holds = self.truth(condition, frame)?;
         // Each block leaves its value in these, and the code after the
         // `if` reads it from them.
-        let result = frame.variables(size(&self.program.structs, ty));
+        let result = self.variables(ty, frame);
         let first = frame.builder.create_block();
         let second = frame.builder.create_block();
         let after = frame.builder.create_block();
@@ -187,8 +179,8 @@ impl Generator<'_> {
             let mut values = self.block(block, frame)?;
             // A block that leaves its function or its loop gives no
             // value, and the code behind it never runs.
-            while values.len() < result.len() {
-                values.push(frame.builder.ins().f64const(0.0));
+            if values.len() < result.len() {
+                values = self.zeros(ty, frame);
             }
             frame.write(&result, &values);
             frame.builder.ins().jump(after, &[]);
@@ -278,7 +270,7 @@ impl Generator<'_> {
         frame.builder.ins().brif(last, exit, &[], more, &[]);
         frame.builder.switch_to_block(more);
         frame.builder.seal_block(more);
-        let one = Self::one(ty, frame);
+        let one = self.one(ty, frame);
         let next = self.arithmetic(BinaryOp::Add, ty, &at, &one, frame)?;
         frame.write(&variables, &next);
         frame.builder.ins().jump(test, &[]);
@@ -301,9 +293,9 @@ impl Generator<'_> {
             return Err(refused());
         };
         let element_type = self.program.arrays[at];
-        let reals = size(&self.program.structs, element_type);
+        let width = self.bytes(element_type);
         let values = self.value(list, frame)?;
-        let Some(&real) = values.first() else {
+        let Some(&pointer) = values.first() else {
             return Err(refused());
         };
         // An array in a heap keeps the heap from a change while the loop
@@ -317,10 +309,9 @@ impl Generator<'_> {
             self.busy(block, 1, frame);
             frame.holds.push(block);
         }
-        let pointer = self.pointer(real, frame);
         let count = self.call(self.heap.count, &[pointer], frame)[0];
-        let index = frame.builder.declare_var(types::F64);
-        let zero = frame.builder.ins().f64const(0.0);
+        let index = frame.builder.declare_var(types::I64);
+        let zero = frame.builder.ins().iconst(types::I64, 0);
         frame.builder.def_var(index, zero);
         let test = frame.builder.create_block();
         let inside = frame.builder.create_block();
@@ -329,12 +320,14 @@ impl Generator<'_> {
         frame.builder.ins().jump(test, &[]);
         frame.builder.switch_to_block(test);
         let at = frame.builder.use_var(index);
-        let holds = frame.builder.ins().fcmp(FloatCC::LessThan, at, count);
+        let holds = frame.builder.ins().icmp(IntCC::SignedLessThan, at, count);
         frame.builder.ins().brif(holds, inside, &[], exit, &[]);
         frame.builder.switch_to_block(inside);
         frame.builder.seal_block(inside);
-        let address = self.call(self.heap.at, &[pointer, at], frame)[0];
-        let item = self.load(address, reals, frame);
+        let start = frame.builder.ins().imul_imm_s(at, width);
+        let start = frame.builder.ins().iadd_imm_s(start, HEADER);
+        let address = frame.builder.ins().iadd(pointer, start);
+        let item = self.load(element_type, address, frame);
         // A heap stays in its array, and the element is a `Weak` to it.
         let held = match element_type {
             Type::Heap(at) => Type::Weak(at),
@@ -343,7 +336,7 @@ impl Generator<'_> {
         self.retain(held, &item, frame);
         let place = Place {
             local: element,
-            reals: 0..reals,
+            reals: 0..item.len(),
             hops: Vec::new(),
             ty: held,
         };
@@ -358,8 +351,7 @@ impl Generator<'_> {
         frame.builder.switch_to_block(step);
         frame.builder.seal_block(step);
         let at = frame.builder.use_var(index);
-        let one = frame.builder.ins().f64const(1.0);
-        let next = frame.builder.ins().fadd(at, one);
+        let next = frame.builder.ins().iadd_imm_s(at, 1);
         frame.builder.def_var(index, next);
         frame.builder.ins().jump(test, &[]);
         frame.builder.seal_block(test);
@@ -394,5 +386,18 @@ impl Generator<'_> {
         frame.builder.switch_to_block(dead);
         frame.builder.seal_block(dead);
         Ok(())
+    }
+}
+
+/// The code of a comparison of 2 numbers of the machine with no sign, like
+/// 2 `Bool` values.
+pub(super) fn int_order(op: Comparison) -> IntCC {
+    match op {
+        Comparison::Equal => IntCC::Equal,
+        Comparison::NotEqual => IntCC::NotEqual,
+        Comparison::Less => IntCC::UnsignedLessThan,
+        Comparison::LessEqual => IntCC::UnsignedLessThanOrEqual,
+        Comparison::Greater => IntCC::UnsignedGreaterThan,
+        Comparison::GreaterEqual => IntCC::UnsignedGreaterThanOrEqual,
     }
 }

@@ -5,16 +5,17 @@
 //! block cannot see the error of an `Err`.
 //!
 //! Like a match, a guard keeps its value in a local no name can mean and
-//! asks for its case number with an `if`, so the code generator needs
-//! nothing new for it.
+//! asks for the number of its case with an `if`.
 
 use super::{
     body::{Kind, Local, Scope},
-    expr::{real, unknown},
+    cases::{case_of, number},
+    expr::unknown,
 };
 use crate::{
     ast::{self, Block, Comparison, ExprKind as Source, TypeName},
     error::{Error, Pos},
+    layout::case_parts,
     typed::{self, Expr, ExprKind, Place, Statement as Step, Type, heap::HeapOp},
 };
 
@@ -160,7 +161,7 @@ impl<'a> Scope<'a> {
                 ));
             }
         }
-        let reals = 1..1 + self.size(payload);
+        let reals = case_parts(&self.tables.structs, owner, 0);
         // A value that holds a heap is never copied: a local moves into
         // the guard, and any other value is read where it is.
         let value = if owning && local {
@@ -182,8 +183,8 @@ impl<'a> Scope<'a> {
         };
         let condition = Expr {
             kind: ExprKind::Compare {
-                first: Box::new(part(0..1)),
-                links: vec![(Comparison::Equal, real(ExprKind::Number(0.0)))],
+                first: Box::new(case_of(base.clone())),
+                links: vec![(Comparison::Equal, number(0, source.pos)?)],
             },
             ty: Type::Bool,
         };

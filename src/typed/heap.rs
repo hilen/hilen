@@ -1,5 +1,5 @@
-//! Heaps and `Weak` values. A heap is 1 real: the bits of the address of a
-//! block of the C runtime, which holds the value, a mark that the owner
+//! Heaps and `Weak` values. A heap is the address of a block of the C
+//! runtime, which holds the value, a mark that the owner
 //! still holds it, and how many `Weak` values point to it. A heap has 1
 //! owner and is never copied, a value that holds one moves. When the
 //! owner drops it, the lists inside the value are dropped, and the block
@@ -23,7 +23,7 @@ pub enum HeapOp {
     /// `w.get` of a `Weak`: `Some` with the value it points to, read where
     /// it is, or `None` when it is empty or its value is gone.
     Get(Box<Expr>),
-    /// Some reals of a local that hold a heap, which move out of it. The
+    /// Some parts of a local that hold a heap, which move out of it. The
     /// local has no value there after it.
     Move { local: usize, reals: Range<usize> },
 }

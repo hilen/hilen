@@ -9,6 +9,7 @@ use super::{
 use crate::{
     ast,
     error::{Error, Pos},
+    layout::case_parts,
     typed::{self, Expr, ExprKind, Place, Statement as Step, Type, heap::HeapOp},
 };
 
@@ -185,8 +186,7 @@ impl<'a> Scope<'a> {
             hops: Vec::new(),
             ty: found,
         };
-        // The first case is the `Ok` or the `Some`. Its value lies behind
-        // the number of the case.
+        // The first case is the `Ok` or the `Some`.
         let holds = tables.structs[owner]
             .cases
             .first()
@@ -194,7 +194,7 @@ impl<'a> Scope<'a> {
         // A value that holds a heap moves out of the local, which is never
         // read again.
         let tail = holds.map(|ty| {
-            let reals = 1..1 + self.size(*ty);
+            let reals = case_parts(&tables.structs, owner, 0);
             let kind = if tables.owning(*ty) {
                 ExprKind::Heap(HeapOp::Move { local: held, reals })
             } else {

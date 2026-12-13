@@ -9,10 +9,11 @@ use crate::{
         body::{Kind, Local, Scope},
         builder::Made,
         call::wrong_count,
-        cases::number,
-        expr::{real, unknown},
+        cases::{case_of, number},
+        expr::unknown,
     },
     error::{Error, Pos},
+    layout::case_parts,
     meta::{Known, Meta},
     typed::{Block, Expr, ExprKind, Place, Statement, Type},
 };
@@ -98,11 +99,8 @@ impl<'a> Scope<'a> {
                 match self.now(value.ty) {
                     Type::Struct(of) if of == owner => Ok(Expr {
                         kind: ExprKind::Compare {
-                            first: Box::new(tag(value)),
-                            links: vec![(
-                                Comparison::Equal,
-                                real(ExprKind::Number(number(case, pos)?)),
-                            )],
+                            first: Box::new(case_of(value)),
+                            links: vec![(Comparison::Equal, number(case, pos)?)],
                         },
                         ty: Type::Bool,
                     }),
@@ -130,7 +128,7 @@ impl<'a> Scope<'a> {
 
     /// `field.get(value)` of a field of a case: the value at `index` that
     /// the case holds. A value of another case stops the program, since
-    /// its reals hold other values.
+    /// its parts hold other values.
     pub(super) fn case_part(
         &mut self,
         value: Expr,
@@ -156,10 +154,11 @@ impl<'a> Scope<'a> {
             }
         }
         let ty = found.data[index];
-        let start = 1 + found.data[..index]
-            .iter()
-            .map(|before| self.size(*before))
-            .sum::<usize>();
+        let start = case_parts(&tables.structs, owner, case).start
+            + found.data[..index]
+                .iter()
+                .map(|before| self.size(*before))
+                .sum::<usize>();
         let mut steps = Vec::new();
         let base = if let ExprKind::Local(_) = value.kind {
             value
@@ -183,11 +182,8 @@ impl<'a> Scope<'a> {
         };
         let other = Expr {
             kind: ExprKind::Compare {
-                first: Box::new(tag(base.clone())),
-                links: vec![(
-                    Comparison::NotEqual,
-                    real(ExprKind::Number(number(case, pos)?)),
-                )],
+                first: Box::new(case_of(base.clone())),
+                links: vec![(Comparison::NotEqual, number(case, pos)?)],
             },
             ty: Type::Bool,
         };
@@ -220,12 +216,4 @@ impl<'a> Scope<'a> {
             ty,
         })
     }
-}
-
-/// The number of the case of a value of an enum.
-fn tag(value: Expr) -> Expr {
-    real(ExprKind::Part {
-        base: Box::new(value),
-        reals: 0..1,
-    })
 }

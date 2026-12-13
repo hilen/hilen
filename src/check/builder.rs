@@ -8,13 +8,15 @@
 use super::{
     Tables,
     body::{Kind, Local, Scope},
-    expr::unknown,
+    cases::{CASE_NUMBER, case_of},
+    expr::{live, unknown},
     known::constant,
     template::Want,
 };
 use crate::{
     ast::{self, Comparison, Logic},
     error::{Error, Pos},
+    layout::{case_parts, live_part},
     meta::{BUILDER, Known},
     typed::{Block, Expr, ExprKind, Field, Place, Statement, Struct, Type, heap::HeapOp, part},
 };
@@ -126,17 +128,7 @@ impl Tables<'_> {
     }
 }
 
-/// The number of the case of an option slot, which is 0 for `Some`.
-fn case_of(slot: Expr) -> Expr {
-    Expr {
-        kind: ExprKind::Part {
-            base: Box::new(slot),
-            reals: 0..1,
-        },
-        ty: Type::Real,
-    }
-}
-
+/// The option slot is filled: its case is `Some`, case 0.
 fn holds(slot: Expr) -> Expr {
     Expr {
         kind: ExprKind::Compare {
@@ -144,8 +136,8 @@ fn holds(slot: Expr) -> Expr {
             links: vec![(
                 Comparison::Equal,
                 Expr {
-                    kind: ExprKind::Number(0.0),
-                    ty: Type::Real,
+                    kind: ExprKind::Whole(0),
+                    ty: CASE_NUMBER,
                 },
             )],
         },
@@ -313,7 +305,11 @@ impl<'a> Scope<'a> {
                 ty: slot.ty,
             };
             let field = tables.slots(made)[at].1;
-            let inner = reals.start + 1..reals.start + 1 + self.size(field);
+            let some = match slot.ty {
+                Type::Struct(option) => case_parts(&tables.structs, option, 0),
+                _ => return Ok(unknown()),
+            };
+            let inner = reals.start + some.start..reals.start + some.end;
             // A value that holds a heap moves out of the builder.
             let kind = if tables.owning(field) {
                 ExprKind::Heap(HeapOp::Move {
@@ -372,13 +368,7 @@ impl<'a> Scope<'a> {
                     .map(|(at, value)| (part(&tables.structs, owner, at).start, value))
                     .collect();
                 if tables.structs[owner].live {
-                    parts.push((
-                        0,
-                        Expr {
-                            kind: ExprKind::Number(1.0),
-                            ty: Type::Real,
-                        },
-                    ));
+                    parts.push((live_part(&tables.structs, owner), live()));
                 }
                 Expr {
                     kind: ExprKind::Literal(parts),

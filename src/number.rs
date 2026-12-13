@@ -47,7 +47,7 @@ impl Whole {
         }
     }
 
-    /// A value of the type takes 2 reals of a row.
+    /// A value of the type takes 2 parts of 64 bits.
     pub fn wide(self) -> bool {
         self.bits == 128
     }

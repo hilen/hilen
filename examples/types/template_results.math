@@ -19,6 +19,6 @@ zero -> T? = T {
 main {
     p: Point? = zero
     print(p)
-    print(zero<R>())
+    print(zero<R>()!)
     print(zero<Text>())
 }

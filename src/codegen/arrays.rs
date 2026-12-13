@@ -8,8 +8,8 @@ use std::collections::HashMap;
 use cranelift::{
     codegen::ir,
     prelude::{
-        AbiParam, FloatCC, FunctionBuilder, FunctionBuilderContext, InstBuilder, IntCC, Signature,
-        Value, types,
+        AbiParam, FunctionBuilder, FunctionBuilderContext, InstBuilder, IntCC, Signature, Value,
+        types,
     },
 };
 use cranelift_module::{FuncId, Linkage, Module};
@@ -17,12 +17,12 @@ use cranelift_object::ObjectModule;
 
 use super::{
     Frame, Generator,
-    heap::{Kind, Named, import},
-    refused,
+    heap::{Arg, HEADER, Named, import},
+    refused, refused_code,
 };
 use crate::{
     error::Error,
-    typed::{ArrayOp, Expr, Place, Type, size},
+    typed::{ArrayOp, Expr, Place, Type},
 };
 
 /// The functions of the C runtime for the methods of an array.
@@ -38,25 +38,29 @@ pub(super) struct ArrayCalls {
     sorted_by: FuncId,
     reversed: FuncId,
     join: FuncId,
+    reserve: FuncId,
+    shrink_to_fit: FuncId,
 }
 
 impl ArrayCalls {
     pub(super) fn declare(module: &mut ObjectModule, named: &mut Named) -> Result<Self, Error> {
-        use Kind::{Address as A, Real as R, Whole as W};
-        let mut add = |symbol, params: &[Kind], results: &[Kind]| {
+        use Arg::{Address as A, Whole as W};
+        let mut add = |symbol, params: &[Arg], results: &[Arg]| {
             import(module, named, symbol, params, results)
         };
         Ok(Self {
-            remove_at: add("math_rt_remove_at", &[A, R], &[])?,
-            insert_at: add("math_rt_insert_at", &[A, R], &[A])?,
-            pop: add("math_rt_pop", &[A], &[A])?,
-            edge: add("math_rt_edge", &[A, W], &[A])?,
-            index_of: add("math_rt_index_of", &[A, A, A], &[R])?,
-            slice: add("math_rt_slice", &[A, R, R], &[A])?,
-            sorted: add("math_rt_sorted", &[A, W], &[A])?,
-            sorted_by: add("math_rt_sorted_by", &[A, A, A], &[A])?,
-            reversed: add("math_rt_reversed", &[A], &[A])?,
+            remove_at: add("math_rt_remove_at", &[A, W, A], &[])?,
+            insert_at: add("math_rt_insert_at", &[A, W, A], &[A])?,
+            pop: add("math_rt_pop", &[A, A], &[A])?,
+            edge: add("math_rt_edge", &[A, W, A], &[A])?,
+            index_of: add("math_rt_index_of", &[A, A, A, A], &[W])?,
+            slice: add("math_rt_slice", &[A, W, W, A], &[A])?,
+            sorted: add("math_rt_sorted", &[A, W, A], &[A])?,
+            sorted_by: add("math_rt_sorted_by", &[A, A, A, A], &[A])?,
+            reversed: add("math_rt_reversed", &[A, A], &[A])?,
             join: add("math_rt_texts_join", &[A, A], &[A])?,
+            reserve: add("math_rt_reserve", &[A, W, A], &[])?,
+            shrink_to_fit: add("math_rt_shrink_to_fit", &[A, A], &[])?,
         })
     }
 }
@@ -80,11 +84,13 @@ impl Lesses {
     }
 }
 
-/// The number the runtime knows the order of an element type by. None for
-/// a type `sorted` has no order for.
+/// The number the runtime knows the order of an element type by. A whole
+/// number of up to 64 bits has as many bytes as the table of the array
+/// says. None for a type `sorted` has no order for.
 fn order(element: Type) -> Option<i64> {
     match element {
-        Type::Real | Type::Float32 => Some(0),
+        Type::Real => Some(0),
+        Type::Float32 => Some(6),
         Type::Whole(whole) => Some(match (whole.wide(), whole.signed) {
             (false, true) => 1,
             (false, false) => 2,
@@ -114,55 +120,55 @@ impl Generator<'_> {
         };
         let element = self.program.arrays[at];
         if let Some(place) = changed {
-            return self.array_change(op, rest, place, element, ty, frame);
+            return self.array_change(op, rest, place, list_expr.ty, ty, frame);
         }
         let (list, owned) = self.operand(list_expr, frame)?;
         let waiting = frame.waiting.len();
         if owned {
             self.wait(list_expr.ty, &list, frame);
         }
-        let pointer = self.pointer(list[0], frame);
+        let pointer = list[0];
+        let table = self.table(list_expr.ty, frame)?;
         let result = match (op, rest) {
             (ArrayOp::First | ArrayOp::Last, []) => {
                 let last = i64::from(op == ArrayOp::Last);
                 let last = frame.builder.ins().iconst(types::I64, last);
-                let found = self.call(self.arrays.edge, &[pointer, last], frame)[0];
+                let found = self.call(self.arrays.edge, &[pointer, last, table], frame)[0];
                 let missing = frame.builder.ins().icmp_imm_s(IntCC::Equal, found, 0);
                 self.optional(found, missing, element, ty, true, frame)
             }
             (ArrayOp::Sorted, []) => {
                 let kind = order(element).ok_or_else(refused)?;
                 let kind = frame.builder.ins().iconst(types::I64, kind);
-                self.made(self.arrays.sorted, &[pointer, kind], frame)
+                self.call(self.arrays.sorted, &[pointer, kind, table], frame)
             }
-            (ArrayOp::Reversed, []) => self.made(self.arrays.reversed, &[pointer], frame),
+            (ArrayOp::Reversed, []) => self.call(self.arrays.reversed, &[pointer, table], frame),
             (ArrayOp::Contains | ArrayOp::IndexOf, [value]) => {
-                self.index_of(op, pointer, value, element, frame)?
+                self.index_of(op, (pointer, table), value, element, ty, frame)?
             }
             (ArrayOp::Slice, [from, to]) => {
                 let from = self.index(from, frame)?;
                 let to = self.index(to, frame)?;
-                self.made(self.arrays.slice, &[pointer, from, to], frame)
+                self.call(self.arrays.slice, &[pointer, from, to, table], frame)
             }
             (ArrayOp::Join, [separator]) => {
                 let (text, own) = self.operand(separator, frame)?;
-                let between = self.pointer(text[0], frame);
-                let joined = self.made(self.arrays.join, &[pointer, between], frame);
+                let joined = self.call(self.arrays.join, &[pointer, text[0]], frame);
                 self.done_with(separator.ty, &text, own, frame);
                 joined
             }
             (ArrayOp::SortedBy, [function]) => {
                 let (held, own) = self.operand(function, frame)?;
                 let less = self.less_address(element, frame)?;
-                let closure = self.pointer(held[0], frame);
-                let sorted = self.made(self.arrays.sorted_by, &[pointer, less, closure], frame);
+                let args = [pointer, less, held[0], table];
+                let sorted = self.call(self.arrays.sorted_by, &args, frame);
                 self.done_with(function.ty, &held, own, frame);
                 sorted
             }
             (
                 ArrayOp::Map | ArrayOp::Filter | ArrayOp::Find | ArrayOp::Any | ArrayOp::All,
                 [function],
-            ) => self.each_element(op, pointer, function, element, ty, frame)?,
+            ) => self.each_element(op, (pointer, list_expr.ty), function, element, ty, frame)?,
             (ArrayOp::Fold, [start, function]) => {
                 self.fold(pointer, start, function, element, ty, frame)?
             }
@@ -173,23 +179,23 @@ impl Generator<'_> {
         Ok(result)
     }
 
-    /// The value a runtime function makes: a new list or a new text.
-    fn made(&mut self, function: FuncId, args: &[Value], frame: &mut Frame) -> Vec<Value> {
-        let made = self.call(function, args, frame)[0];
-        vec![self.real_of(made, frame)]
-    }
-
-    /// `remove`, `insert` or `pop`, which change the array at `place`.
-    /// The values of the call are computed in front of the change.
+    /// `remove`, `insert`, `pop`, `reserve` or `shrink_to_fit`, which change
+    /// the array of the type
+    /// `list_type` at `place`. The values of the call are computed in front
+    /// of the change.
     fn array_change(
         &mut self,
         op: ArrayOp,
         rest: &[Expr],
         place: &Place,
-        element: Type,
+        list_type: Type,
         ty: Type,
         frame: &mut Frame,
     ) -> Result<Vec<Value>, Error> {
+        let Type::Array(at) = list_type else {
+            return Err(refused());
+        };
+        let element = self.program.arrays[at];
         let index = match rest.first() {
             Some(index) => Some(self.index(index, frame)?),
             None => None,
@@ -200,24 +206,36 @@ impl Generator<'_> {
         };
         let spot = self.reach(place, false, frame)?;
         let old = self.read_spot(&spot, frame);
-        let pointer = self.pointer(old[0], frame);
-        let list = self.call(self.heap.unique, &[pointer], frame)[0];
-        let real = self.real_of(list, frame);
-        self.write_spot(&spot, &[real], frame);
+        let table = self.table(list_type, frame)?;
+        let list = self.call(self.heap.unique, &[old[0], table], frame)[0];
         match (op, index, value) {
             (ArrayOp::Remove, Some(index), None) => {
-                self.call(self.arrays.remove_at, &[list, index], frame);
+                self.write_spot(&spot, &[list], frame);
+                self.call(self.arrays.remove_at, &[list, index, table], frame);
                 Ok(Vec::new())
             }
             // The array takes the new value over.
             (ArrayOp::Insert, Some(index), Some(value)) => {
-                let slot = self.call(self.arrays.insert_at, &[list, index], frame)[0];
-                self.store(slot, &value, frame);
+                let (moved, slot) =
+                    self.growing(self.arrays.insert_at, list, &[index, table], frame);
+                self.write_spot(&spot, &[moved], frame);
+                self.store(element, slot[0], &value, frame);
+                Ok(Vec::new())
+            }
+            (ArrayOp::Reserve, Some(count), None) => {
+                let (moved, _) = self.growing(self.arrays.reserve, list, &[count, table], frame);
+                self.write_spot(&spot, &[moved], frame);
+                Ok(Vec::new())
+            }
+            (ArrayOp::ShrinkToFit, None, None) => {
+                let (moved, _) = self.growing(self.arrays.shrink_to_fit, list, &[table], frame);
+                self.write_spot(&spot, &[moved], frame);
                 Ok(Vec::new())
             }
             // The value moves out of the array, so it is not counted up.
             (ArrayOp::Pop, None, None) => {
-                let slot = self.call(self.arrays.pop, &[list], frame)[0];
+                self.write_spot(&spot, &[list], frame);
+                let slot = self.call(self.arrays.pop, &[list, table], frame)[0];
                 let missing = frame.builder.ins().icmp_imm_s(IntCC::Equal, slot, 0);
                 Ok(self.optional(slot, missing, element, ty, false, frame))
             }
@@ -226,57 +244,51 @@ impl Generator<'_> {
     }
 
     /// `contains` or `index_of`: the runtime looks for the first element
-    /// that is the same as a value.
+    /// that is the same as a value. `ty` is what the method gives.
     fn index_of(
         &mut self,
         op: ArrayOp,
-        list: Value,
+        (list, table): (Value, Value),
         value: &Expr,
         element: Type,
+        ty: Type,
         frame: &mut Frame,
     ) -> Result<Vec<Value>, Error> {
         let wanted = self.value(value, frame)?;
-        let place = self.in_memory(&wanted, frame);
-        let [_, same] = self.key_addresses(element, frame)?;
-        let index = self.call(self.arrays.index_of, &[list, place, same], frame)[0];
+        let place = self.in_memory(element, &wanted, frame);
+        let same = self.same_address(element, frame)?;
+        let index = self.call(self.arrays.index_of, &[list, place, same, table], frame)[0];
         self.release(value.ty, &wanted, frame);
-        let zero = frame.builder.ins().f64const(0.0);
-        let one = frame.builder.ins().f64const(1.0);
         let found = frame
             .builder
             .ins()
-            .fcmp(FloatCC::GreaterThanOrEqual, index, zero);
+            .icmp_imm_s(IntCC::SignedGreaterThanOrEqual, index, 0);
         if op == ArrayOp::Contains {
-            return Ok(vec![frame.builder.ins().select(found, one, zero)]);
+            return Ok(vec![found]);
         }
-        // `Some` is case 0 of `Option` and `None` case 1.
-        let whole = Self::counted_whole(index, frame);
-        let case = frame.builder.ins().select(found, zero, one);
-        Ok(vec![case, frame.builder.ins().select(found, whole, zero)])
+        let some = self.variant(ty, 0, &[index], frame);
+        let none = self.variant(ty, 1, &[], frame);
+        Ok(some
+            .into_iter()
+            .zip(none)
+            .map(|(one, other)| frame.builder.ins().select(found, one, other))
+            .collect())
     }
 
-    /// A new array of elements of the type `element`, with room for
-    /// `count` of them, which the caller fills.
-    fn new_array(
-        &mut self,
-        element: Type,
-        count: Value,
-        frame: &mut Frame,
-    ) -> Result<Value, Error> {
-        let [retain, release] = self.helper_addresses(element, frame)?;
-        let width = size(&self.program.structs, element);
-        let width = frame.builder.ins().iconst(self.address(), width as i64);
-        let list = self.call(self.heap.array_new, &[width, count, retain, release], frame)[0];
-        Ok(self.real_of(list, frame))
+    /// A new array of the type `ty` with room for `count` elements, which
+    /// the caller fills.
+    fn new_array(&mut self, ty: Type, count: Value, frame: &mut Frame) -> Result<Value, Error> {
+        let table = self.table(ty, frame)?;
+        Ok(self.call(self.heap.array_new, &[count, table], frame)[0])
     }
 
     /// `map`, `filter`, `find`, `any` or `all`: a loop that calls a
-    /// function for each element of the array at `list`. `ty` is the type
-    /// of what the method gives.
+    /// function for each element of the array `list` of the type
+    /// `list_type`. `ty` is the type of what the method gives.
     fn each_element(
         &mut self,
         op: ArrayOp,
-        list: Value,
+        (list, list_type): (Value, Type),
         function: &Expr,
         element: Type,
         ty: Type,
@@ -286,51 +298,47 @@ impl Generator<'_> {
         let (Some(&code), Type::Function(made)) = (held.first(), function.ty) else {
             return Err(refused());
         };
-        let structs = &self.program.structs;
-        let width = size(structs, element);
-        let gives = size(structs, self.program.callables[made].1);
-        let reals = size(structs, ty);
-        let address = self.address();
-        let zero = frame.builder.ins().f64const(0.0);
-        let one = frame.builder.ins().f64const(1.0);
+        let gives = self.program.callables[made].1;
         // What the method gives when the array has no element.
-        let start = match (op, ty) {
-            (ArrayOp::Map, Type::Array(at)) => {
+        let start = match op {
+            ArrayOp::Map => {
                 let count = self.call(self.heap.count, &[list], frame)[0];
-                let count = frame.builder.ins().fcvt_to_sint_sat(address, count);
-                vec![self.new_array(self.program.arrays[at], count, frame)?]
+                vec![self.new_array(ty, count, frame)?]
             }
-            (ArrayOp::Filter, _) => {
-                let none = frame.builder.ins().iconst(address, 0);
-                vec![self.new_array(element, none, frame)?]
+            ArrayOp::Filter => {
+                let none = frame.builder.ins().iconst(types::I64, 0);
+                vec![self.new_array(list_type, none, frame)?]
             }
-            // `None` is case 1 of `Option`.
-            (ArrayOp::Find, _) => {
-                let mut row = vec![one];
-                row.resize(reals, zero);
-                row
-            }
-            (ArrayOp::Any, _) => vec![zero],
-            (ArrayOp::All, _) => vec![one],
+            ArrayOp::Find => self.variant(ty, 1, &[], frame),
+            ArrayOp::Any => vec![frame.builder.ins().iconst(types::I8, 0)],
+            ArrayOp::All => vec![frame.builder.ins().iconst(types::I8, 1)],
             _ => return Err(refused()),
         };
-        let result = frame.variables(reals);
+        let result = self.variables(ty, frame);
         frame.write(&result, &start);
-        self.scan(list, frame, |generator, place, index, frame| {
-            let item = generator.load(place, width, frame);
-            let given = generator.call_held(code, &item, gives, frame);
+        let table = if op == ArrayOp::Filter {
+            Some(self.table(list_type, frame)?)
+        } else {
+            None
+        };
+        let width = self.bytes(gives);
+        self.over(element, list, frame, |generator, place, index, frame| {
+            let item = generator.load(element, place, frame);
+            let given = generator.call_held(code, &item, made, frame);
             let Some(&answer) = given.first() else {
                 return Err(refused());
             };
-            let holds = frame.builder.ins().fcmp(FloatCC::NotEqual, answer, zero);
+            if op == ArrayOp::Map {
+                let made = frame.read(&result)[0];
+                let start = frame.builder.ins().imul_imm_s(index, width);
+                let start = frame.builder.ins().iadd_imm_s(start, HEADER);
+                let slot = frame.builder.ins().iadd(made, start);
+                generator.store(gives, slot, &given, frame);
+                return Ok(None);
+            }
+            // Every other method takes a function that gives a `Bool`.
+            let holds = frame.builder.ins().icmp_imm_s(IntCC::NotEqual, answer, 0);
             match op {
-                ArrayOp::Map => {
-                    let made = frame.read(&result)[0];
-                    let made = generator.pointer(made, frame);
-                    let slot = generator.call(generator.heap.at, &[made, index], frame)[0];
-                    generator.store(slot, &given, frame);
-                    Ok(None)
-                }
                 ArrayOp::Any => {
                     frame.write(&result, &[answer]);
                     Ok(Some(holds))
@@ -348,15 +356,14 @@ impl Generator<'_> {
                     frame.builder.switch_to_block(keep);
                     frame.builder.seal_block(keep);
                     generator.retain(element, &item, frame);
-                    if op == ArrayOp::Filter {
+                    if let Some(table) = table {
                         let made = frame.read(&result)[0];
-                        let made = generator.pointer(made, frame);
-                        let slot = generator.call(generator.heap.push, &[made], frame)[0];
-                        generator.store(slot, &item, frame);
+                        let (moved, slot) =
+                            generator.growing(generator.heap.push, made, &[table], frame);
+                        frame.write(&result, &[moved]);
+                        generator.store(element, slot[0], &item, frame);
                     } else {
-                        let mut row = vec![zero];
-                        row.extend(item);
-                        row.resize(reals, zero);
+                        let row = generator.variant(ty, 0, &item, frame);
                         frame.write(&result, &row);
                     }
                     frame.builder.ins().jump(after, &[]);
@@ -386,17 +393,16 @@ impl Generator<'_> {
         self.wait(ty, &first, frame);
         let (held, own) = self.operand(function, frame)?;
         frame.waiting.truncate(waiting);
-        let Some(&code) = held.first() else {
+        let (Some(&code), Type::Function(made)) = (held.first(), function.ty) else {
             return Err(refused());
         };
-        let width = size(&self.program.structs, element);
-        let total = frame.variables(first.len());
+        let total = self.variables(ty, frame);
         frame.write(&total, &first);
-        self.scan(list, frame, |generator, place, _, frame| {
+        self.over(element, list, frame, |generator, place, _, frame| {
             let so_far = frame.read(&total);
             let mut values = so_far.clone();
-            values.extend(generator.load(place, width, frame));
-            let next = generator.call_held(code, &values, so_far.len(), frame);
+            values.extend(generator.load(element, place, frame));
+            let next = generator.call_held(code, &values, made, frame);
             generator.release(ty, &so_far, frame);
             frame.write(&total, &next);
             Ok(None)
@@ -405,52 +411,10 @@ impl Generator<'_> {
         Ok(frame.read(&total))
     }
 
-    /// A loop over the elements of the array at `list`. `each` makes the
-    /// code of 1 step, from the address of the element and its index. It
-    /// can give a flag of the machine, and the loop ends when that holds.
-    fn scan(
-        &mut self,
-        list: Value,
-        frame: &mut Frame,
-        mut each: impl FnMut(&mut Self, Value, Value, &mut Frame) -> Result<Option<Value>, Error>,
-    ) -> Result<(), Error> {
-        let count = self.call(self.heap.count, &[list], frame)[0];
-        let index = frame.builder.declare_var(types::F64);
-        let zero = frame.builder.ins().f64const(0.0);
-        frame.builder.def_var(index, zero);
-        let test = frame.builder.create_block();
-        let inside = frame.builder.create_block();
-        let step = frame.builder.create_block();
-        let exit = frame.builder.create_block();
-        frame.builder.ins().jump(test, &[]);
-        frame.builder.switch_to_block(test);
-        let at = frame.builder.use_var(index);
-        let holds = frame.builder.ins().fcmp(FloatCC::LessThan, at, count);
-        frame.builder.ins().brif(holds, inside, &[], exit, &[]);
-        frame.builder.switch_to_block(inside);
-        frame.builder.seal_block(inside);
-        let address = self.call(self.heap.at, &[list, at], frame)[0];
-        match each(self, address, at, frame)? {
-            Some(stop) => frame.builder.ins().brif(stop, exit, &[], step, &[]),
-            None => frame.builder.ins().jump(step, &[]),
-        };
-        frame.builder.switch_to_block(step);
-        frame.builder.seal_block(step);
-        let at = frame.builder.use_var(index);
-        let one = frame.builder.ins().f64const(1.0);
-        let next = frame.builder.ins().fadd(at, one);
-        frame.builder.def_var(index, next);
-        frame.builder.ins().jump(test, &[]);
-        frame.builder.seal_block(test);
-        frame.builder.switch_to_block(exit);
-        frame.builder.seal_block(exit);
-        Ok(())
-    }
-
     /// What a function looks like that the runtime asks while it sorts.
     fn less_signature(&self) -> Signature {
         let mut signature = self.module.make_signature();
-        let address = AbiParam::new(self.address());
+        let address = AbiParam::new(types::I64);
         signature.params.extend([address, address, address]);
         signature.returns.push(AbiParam::new(types::I64));
         signature
@@ -476,7 +440,7 @@ impl Generator<'_> {
             }
         };
         let callee = self.module.declare_func_in_func(id, frame.builder.func);
-        Ok(frame.builder.ins().func_addr(self.address(), callee))
+        Ok(frame.builder.ins().func_addr(types::I64, callee))
     }
 
     /// Makes the code of every function the runtime asks while it sorts.
@@ -492,7 +456,7 @@ impl Generator<'_> {
             self.less_code(&mut context.func, element, builder_context);
             self.module
                 .define_function(id, &mut context)
-                .map_err(Error::backend)?;
+                .map_err(|error| refused_code(error, &context.func))?;
         }
         Ok(())
     }
@@ -512,14 +476,16 @@ impl Generator<'_> {
         builder.seal_block(entry);
         let taken = builder.block_params(entry).to_vec();
         let mut frame = Frame::plain(builder);
-        let width = size(&self.program.structs, element);
-        let held = self.real_of(taken[0], &mut frame);
-        let mut values = self.load(taken[1], width, &mut frame);
-        values.extend(self.load(taken[2], width, &mut frame));
-        let given = self.call_held(held, &values, 1, &mut frame);
-        let zero = frame.builder.ins().f64const(0.0);
-        let holds = frame.builder.ins().fcmp(FloatCC::NotEqual, given[0], zero);
-        let answer = frame.builder.ins().uextend(types::I64, holds);
+        let mut values = self.load(element, taken[1], &mut frame);
+        values.extend(self.load(element, taken[2], &mut frame));
+        let given = self.call_with(
+            taken[0],
+            &values,
+            &[element, element],
+            Type::Bool,
+            &mut frame,
+        );
+        let answer = frame.builder.ins().uextend(types::I64, given[0]);
         frame.builder.ins().return_(&[answer]);
         frame.builder.finalize(self.module.target_config());
     }

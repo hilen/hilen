@@ -314,7 +314,7 @@ fn names_any(
     place(ty).is_some_and(|index| templates[index] && !holds_nothing(&program.structs[index]))
 }
 
-/// A struct that holds itself would be a row of reals with no end, and so
+/// A struct that holds itself would be a row of parts with no end, and so
 /// would an enum. A type in `< >` counts too: a template struct holds a
 /// value of its `T`. A parent counts too, a child holds its fields.
 fn holds_itself(

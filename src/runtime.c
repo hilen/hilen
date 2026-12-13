@@ -19,13 +19,26 @@
    was freed. */
 static int64_t math_rt_live = 0;
 
+/* The bytes of the blocks the runtime holds now, and the most it held at
+   once. With the variable MATH_BYTES set, a program tells the most when it
+   ends, so a test can see how much room its values take. */
+static int64_t math_rt_held = 0;
+static int64_t math_rt_peak = 0;
+
 static void math_rt_tell_live(void) {
     fprintf(stderr, "lists left: %lld\n", (long long)math_rt_live);
+}
+
+static void math_rt_tell_bytes(void) {
+    fprintf(stderr, "most bytes: %lld\n", (long long)math_rt_peak);
 }
 
 __attribute__((constructor)) static void math_rt_watch(void) {
     if (getenv("MATH_LISTS") != NULL) {
         atexit(math_rt_tell_live);
+    }
+    if (getenv("MATH_BYTES") != NULL) {
+        atexit(math_rt_tell_bytes);
     }
 }
 
@@ -41,6 +54,35 @@ static void *math_rt_alloc(size_t bytes) {
         math_rt_stop("out of memory");
     }
     return memory;
+}
+
+static void math_rt_count_bytes(int64_t change) {
+    math_rt_held += change;
+    if (math_rt_held > math_rt_peak) {
+        math_rt_peak = math_rt_held;
+    }
+}
+
+/* A block of a value: a text, a list, a function value or a heap. The
+   runtime counts the bytes of each. */
+static void *math_rt_take(size_t bytes) {
+    void *memory = math_rt_alloc(bytes);
+    math_rt_count_bytes((int64_t)bytes);
+    return memory;
+}
+
+static void *math_rt_retake(void *memory, size_t old, size_t bytes) {
+    void *grown = realloc(memory, bytes > 0 ? bytes : 1);
+    if (grown == NULL) {
+        math_rt_stop("out of memory");
+    }
+    math_rt_count_bytes((int64_t)bytes - (int64_t)old);
+    return grown;
+}
+
+static void math_rt_give(void *memory, size_t bytes) {
+    free(memory);
+    math_rt_count_bytes(-(int64_t)bytes);
 }
 
 /* Bytes that grow at their end. */
@@ -181,8 +223,8 @@ void math_rt_write_single(double value) {
     math_rt_write_text(text);
 }
 
-/* Whole numbers. A value of Math holds one of up to 64 bits as 1 real
-   with its bits, and one of 128 bits as 2 reals, the low half first. */
+/* Whole numbers. One of 128 bits comes as 2 halves of 64 bits, the low
+   half first. */
 
 typedef unsigned __int128 math_rt_wide;
 
@@ -411,8 +453,12 @@ typedef struct {
     char bytes[];
 } math_rt_text;
 
+static size_t math_rt_text_bytes(int64_t room) {
+    return sizeof(math_rt_text) + (size_t)room + 1;
+}
+
 static math_rt_text *math_rt_text_make(int64_t length) {
-    math_rt_text *text = math_rt_alloc(sizeof(math_rt_text) + (size_t)length + 1);
+    math_rt_text *text = math_rt_take(math_rt_text_bytes(length));
     text->refs = 1;
     text->length = length;
     text->room = length;
@@ -446,20 +492,14 @@ void math_rt_text_release(math_rt_text *text) {
     if (text == NULL || --text->refs > 0) {
         return;
     }
-    free(text);
+    math_rt_give(text, math_rt_text_bytes(text->room));
     math_rt_live--;
 }
 
-/* A real of Math that holds an address, and the address it holds. */
-static double math_rt_real_of(const void *address) {
-    double real;
-    memcpy(&real, &address, sizeof real);
-    return real;
-}
-
-static math_rt_text *math_rt_text_in(const double *real) {
+/* The text whose address stands at `place`. */
+static math_rt_text *math_rt_text_in(const void *place) {
     math_rt_text *text;
-    memcpy(&text, real, sizeof text);
+    memcpy(&text, place, sizeof text);
     return text;
 }
 
@@ -595,65 +635,81 @@ void math_rt_fail_text(const math_rt_text *text) {
 /* Arrays and dictionaries. A value of Math holds the address of a List.
    The List counts the values that use it, and a change of a List that 2
    values use copies it first, so each value acts as its own copy. The
-   elements live in their own block, so the address of the List stays
-   when the block grows. */
+   elements stand right behind the 3 counts. A call that can grow a List
+   can move it, so it takes the address of the place that holds the List
+   and leaves the new address there.
 
-typedef void (*math_rt_each)(double *);
-typedef uint64_t (*math_rt_key_hash)(const double *);
-typedef int64_t (*math_rt_key_same)(const double *, const double *);
+   The code of Math gives each call the table of the type of the List,
+   which says the bytes of an element and how to count one up and down. */
+
+typedef void (*math_rt_each)(void *);
+typedef uint64_t (*math_rt_key_hash)(const void *);
+typedef int64_t (*math_rt_key_same)(const void *, const void *);
+
+typedef struct {
+    /* The bytes of an element, or of a value of a dictionary. */
+    int64_t size;
+    /* The bytes of a key. 0 for an array. */
+    int64_t key_size;
+    /* Where the value stands in the slot of its key, and the bytes of a
+       slot. The bytes of an element for an array. */
+    int64_t value_at;
+    int64_t slot;
+    /* Count the lists and texts inside 1 element or value up or down.
+       NULL when an element holds none. */
+    math_rt_each retain;
+    math_rt_each release;
+    /* The same for a key, then the hash of a key and the compare of 2. */
+    math_rt_each key_retain;
+    math_rt_each key_release;
+    math_rt_key_hash key_hash;
+    math_rt_key_same key_same;
+} math_rt_type;
 
 typedef struct {
     int64_t refs;
     /* The elements, or the keys of a dictionary. */
     int64_t count;
-    /* The slots the data block has room for. */
-    int64_t capacity;
-    /* The reals of a key. 0 for an array. */
-    int64_t key_width;
-    /* The reals of an element, or of a value of a dictionary. */
-    int64_t width;
-    /* Count the lists and texts inside 1 element or value up or down.
-       NULL when an element holds none. */
-    math_rt_each retain;
-    math_rt_each release;
-    /* Count the texts inside 1 key up or down, and hash and compare 2 keys
-       by their letters. NULL for a key that holds no text, whose bits say
-       all. */
-    math_rt_each key_retain;
-    math_rt_each key_release;
-    math_rt_key_hash key_hash;
-    math_rt_key_same key_same;
-    /* An array: count elements of width reals. A dictionary: capacity
-       slots, each a state, then the key, then the value. */
-    double *data;
+    /* The elements there is room for, or the slots of a dictionary. */
+    int64_t room;
+    /* An array: room elements. A dictionary: a byte of state for each
+       slot, as many bytes more as fill 8, then the slots, each a key and
+       its value. */
+    unsigned char data[];
 } math_rt_list;
 
 enum { SLOT_EMPTY = 0, SLOT_FULL = 1, SLOT_GONE = 2 };
 
-static int64_t math_rt_slot_width(const math_rt_list *list) {
-    return list->key_width > 0 ? 1 + list->key_width + list->width : list->width;
+static int64_t math_rt_states(int64_t room) {
+    return (room + 7) / 8 * 8;
 }
 
-static math_rt_list *math_rt_make(int64_t key_width, int64_t width, int64_t capacity,
-                                  math_rt_each retain, math_rt_each release) {
-    math_rt_list *list = math_rt_alloc(sizeof(math_rt_list));
-    list->refs = 1;
-    math_rt_live++;
-    list->count = 0;
-    list->capacity = capacity;
-    list->key_width = key_width;
-    list->width = width;
-    list->retain = retain;
-    list->release = release;
-    list->key_retain = NULL;
-    list->key_release = NULL;
-    list->key_hash = NULL;
-    list->key_same = NULL;
-    size_t reals = (size_t)(capacity * math_rt_slot_width(list));
-    list->data = math_rt_alloc(reals * sizeof(double));
-    if (key_width > 0) {
-        memset(list->data, 0, reals * sizeof(double));
+static size_t math_rt_list_bytes(int64_t room, const math_rt_type *type) {
+    if (type->key_size > 0) {
+        return sizeof(math_rt_list) + (size_t)(math_rt_states(room) + room * type->slot);
     }
+    return sizeof(math_rt_list) + (size_t)(room * type->size);
+}
+
+static unsigned char *math_rt_element(const math_rt_list *list, const math_rt_type *type,
+                                      int64_t at) {
+    return (unsigned char *)list->data + at * type->size;
+}
+
+static unsigned char *math_rt_slot(const math_rt_list *list, const math_rt_type *type,
+                                   int64_t at) {
+    return (unsigned char *)list->data + math_rt_states(list->room) + at * type->slot;
+}
+
+static math_rt_list *math_rt_make(int64_t room, const math_rt_type *type) {
+    math_rt_list *list = math_rt_take(math_rt_list_bytes(room, type));
+    list->refs = 1;
+    list->count = 0;
+    list->room = room;
+    if (type->key_size > 0) {
+        memset(list->data, 0, math_rt_list_bytes(room, type) - sizeof(math_rt_list));
+    }
+    math_rt_live++;
     return list;
 }
 
@@ -663,142 +719,164 @@ void math_rt_retain(math_rt_list *list) {
     }
 }
 
-/* The key at slot `at` of a dictionary. */
-static double *math_rt_key_at(const math_rt_list *list, int64_t at) {
-    return list->data + at * math_rt_slot_width(list) + 1;
+/* The slots of a list: its elements, or the slots of a dictionary. */
+static int64_t math_rt_slots(const math_rt_list *list, const math_rt_type *type) {
+    return type->key_size > 0 ? list->room : list->count;
 }
 
-/* The element or the value at slot `at`, an index of an array or a slot of
-   a dictionary. */
-static double *math_rt_value_at(const math_rt_list *list, int64_t at) {
-    double *slot = list->data + at * math_rt_slot_width(list);
-    return list->key_width > 0 ? slot + 1 + list->key_width : slot;
+static int math_rt_used(const math_rt_list *list, const math_rt_type *type, int64_t at) {
+    return type->key_size == 0 || list->data[at] == SLOT_FULL;
 }
 
-static int math_rt_used(const math_rt_list *list, int64_t at) {
-    return list->key_width == 0 || list->data[at * math_rt_slot_width(list)] == SLOT_FULL;
+/* The element at `at`, or the value of the slot at `at`. */
+static unsigned char *math_rt_value_at(const math_rt_list *list, const math_rt_type *type,
+                                       int64_t at) {
+    if (type->key_size > 0) {
+        return math_rt_slot(list, type, at) + type->value_at;
+    }
+    return math_rt_element(list, type, at);
 }
 
-static int64_t math_rt_slots(const math_rt_list *list) {
-    return list->key_width > 0 ? list->capacity : list->count;
+static void math_rt_count_all(const math_rt_list *list, const math_rt_type *type, int up) {
+    math_rt_each value = up ? type->retain : type->release;
+    math_rt_each key = up ? type->key_retain : type->key_release;
+    if (value == NULL && key == NULL) {
+        return;
+    }
+    for (int64_t at = 0; at < math_rt_slots(list, type); at++) {
+        if (!math_rt_used(list, type, at)) {
+            continue;
+        }
+        if (value != NULL) {
+            value(math_rt_value_at(list, type, at));
+        }
+        if (key != NULL) {
+            key(math_rt_slot(list, type, at));
+        }
+    }
 }
 
-void math_rt_release(math_rt_list *list) {
+void math_rt_release(math_rt_list *list, const math_rt_type *type) {
     if (list == NULL || --list->refs > 0) {
         return;
     }
-    for (int64_t at = 0; at < math_rt_slots(list); at++) {
-        if (!math_rt_used(list, at)) {
-            continue;
-        }
-        if (list->release != NULL) {
-            list->release(math_rt_value_at(list, at));
-        }
-        if (list->key_release != NULL) {
-            list->key_release(math_rt_key_at(list, at));
-        }
-    }
-    free(list->data);
-    free(list);
+    math_rt_count_all(list, type, 0);
+    math_rt_give(list, math_rt_list_bytes(list->room, type));
     math_rt_live--;
 }
 
 /* The list itself when only 1 value uses it, else a copy of it for the
    value that is about to change it. */
-math_rt_list *math_rt_unique(math_rt_list *list) {
+math_rt_list *math_rt_unique(math_rt_list *list, const math_rt_type *type) {
     if (list->refs == 1) {
         return list;
     }
-    math_rt_list *copy = math_rt_make(list->key_width, list->width, list->capacity,
-                                      list->retain, list->release);
-    copy->key_retain = list->key_retain;
-    copy->key_release = list->key_release;
-    copy->key_hash = list->key_hash;
-    copy->key_same = list->key_same;
+    math_rt_list *copy = math_rt_make(list->room, type);
     copy->count = list->count;
-    size_t reals = (size_t)(math_rt_slots(list) * math_rt_slot_width(list));
-    memcpy(copy->data, list->data, reals * sizeof(double));
-    for (int64_t at = 0; at < math_rt_slots(copy); at++) {
-        if (!math_rt_used(copy, at)) {
-            continue;
-        }
-        if (copy->retain != NULL) {
-            copy->retain(math_rt_value_at(copy, at));
-        }
-        if (copy->key_retain != NULL) {
-            copy->key_retain(math_rt_key_at(copy, at));
-        }
-    }
+    memcpy(copy->data, list->data, math_rt_list_bytes(list->room, type) - sizeof(math_rt_list));
+    math_rt_count_all(copy, type, 1);
     list->refs--;
     return copy;
 }
 
-double math_rt_count(const math_rt_list *list) {
-    return (double)list->count;
+int64_t math_rt_count(const math_rt_list *list) {
+    return list->count;
 }
 
 /* A new array of `count` elements, which the caller fills. */
-math_rt_list *math_rt_array_new(int64_t width, int64_t count, math_rt_each retain,
-                                math_rt_each release) {
-    math_rt_list *list = math_rt_make(0, width, count, retain, release);
+math_rt_list *math_rt_array_new(int64_t count, const math_rt_type *type) {
+    math_rt_list *list = math_rt_make(count, type);
     list->count = count;
     return list;
 }
 
-double *math_rt_data(const math_rt_list *list) {
-    return list->data;
+/* An index that is a real, which has to be a whole number. */
+int64_t math_rt_real_index(double index) {
+    if (index != floor(index) || !(index >= -9e18 && index <= 9e18)) {
+        char message[96];
+        snprintf(message, sizeof message, "the index %g is no whole number", index);
+        math_rt_stop(message);
+    }
+    return (int64_t)index;
 }
 
-/* The element at an index, which has to be a whole number in the array. */
-double *math_rt_at(const math_rt_list *list, double index) {
-    char message[96];
-    if (index != floor(index)) {
-        snprintf(message, sizeof message, "the index %g of an array is no whole number", index);
-        math_rt_stop(message);
+static void math_rt_out_of_range(const math_rt_list *list, int64_t index) {
+    char message[128];
+    snprintf(message, sizeof message, "the index %lld is out of range of an array of %lld elements",
+             (long long)index, (long long)list->count);
+    math_rt_stop(message);
+}
+
+/* The element at an index, which has to be in the array. */
+void *math_rt_at(const math_rt_list *list, int64_t index, const math_rt_type *type) {
+    if (index < 0 || index >= list->count) {
+        math_rt_out_of_range(list, index);
     }
-    if (index < 0 || index >= (double)list->count) {
-        snprintf(message, sizeof message,
-                 "the index %g is out of range of an array of %lld elements", index,
-                 (long long)list->count);
-        math_rt_stop(message);
-    }
-    return list->data + (int64_t)index * list->width;
+    return math_rt_element(list, type, index);
+}
+
+/* Gives an array that only 1 value uses room for `room` elements. */
+static void math_rt_resize(math_rt_list **place, int64_t room, const math_rt_type *type) {
+    math_rt_list *list = *place;
+    list = math_rt_retake(list, math_rt_list_bytes(list->room, type),
+                          math_rt_list_bytes(room, type));
+    list->room = room;
+    *place = list;
 }
 
 /* A new last element of an array that only 1 value uses, which the
-   caller fills. */
-double *math_rt_push(math_rt_list *list) {
-    if (list->count == list->capacity) {
-        list->capacity = list->capacity < 4 ? 4 : list->capacity * 2;
-        size_t bytes = (size_t)(list->capacity * list->width) * sizeof(double);
-        double *data = realloc(list->data, bytes > 0 ? bytes : 1);
-        if (data == NULL) {
-            math_rt_stop("out of memory");
-        }
-        list->data = data;
+   caller fills. A full array grows its room by half. */
+void *math_rt_push(math_rt_list **place, const math_rt_type *type) {
+    math_rt_list *list = *place;
+    if (list->count == list->room) {
+        int64_t room = list->room < 4 ? 4 : list->room + list->room / 2;
+        math_rt_resize(place, room, type);
+        list = *place;
     }
     list->count++;
-    return list->data + (list->count - 1) * list->width;
+    return math_rt_element(list, type, list->count - 1);
+}
+
+/* `reserve(n)`: room for exactly `more` elements behind the ones of an
+   array that only 1 value uses. */
+void math_rt_reserve(math_rt_list **place, int64_t more, const math_rt_type *type) {
+    if (more < 0) {
+        char message[96];
+        snprintf(message, sizeof message, "`reserve` takes a count from 0 on, not %lld",
+                 (long long)more);
+        math_rt_stop(message);
+    }
+    int64_t room = (*place)->count + more;
+    if (room > (*place)->room) {
+        math_rt_resize(place, room, type);
+    }
+}
+
+/* `shrink_to_fit()`: an array that only 1 value uses keeps room for its
+   elements alone. */
+void math_rt_shrink_to_fit(math_rt_list **place, const math_rt_type *type) {
+    if ((*place)->room > (*place)->count) {
+        math_rt_resize(place, (*place)->count, type);
+    }
 }
 
 /* A new array with the elements of `first`, then those of `second`. */
-math_rt_list *math_rt_join(const math_rt_list *first, const math_rt_list *second) {
-    int64_t width = first->width;
-    math_rt_list *list = math_rt_array_new(width, first->count + second->count, first->retain,
-                                           first->release);
-    size_t left = (size_t)(first->count * width);
-    memcpy(list->data, first->data, left * sizeof(double));
-    memcpy(list->data + left, second->data, (size_t)(second->count * width) * sizeof(double));
-    if (list->retain != NULL) {
-        for (int64_t at = 0; at < list->count; at++) {
-            list->retain(list->data + at * width);
-        }
+math_rt_list *math_rt_join(const math_rt_list *first, const math_rt_list *second,
+                           const math_rt_type *type) {
+    math_rt_list *list = math_rt_array_new(first->count + second->count, type);
+    size_t left = (size_t)(first->count * type->size);
+    if (left > 0) {
+        memcpy(list->data, first->data, left);
     }
+    if (second->count > 0) {
+        memcpy(list->data + left, second->data, (size_t)(second->count * type->size));
+    }
+    math_rt_count_all(list, type, 1);
     return list;
 }
 
-/* A key in the form it is kept and compared in: a zero with no sign, and
-   1 form of not a number. So 2 keys are the same when their bits are. */
+/* A real in the form it is kept and compared in: a zero with no sign, and
+   1 form of not a number. */
 static double math_rt_plain(double real) {
     if (real == 0) {
         return 0.0;
@@ -817,9 +895,8 @@ static uint64_t math_rt_mix(uint64_t hash, uint64_t bits) {
     return hash;
 }
 
-/* The hash of a key goes from real to real. These 2 take the next real,
-   or the next text, into it. The code of Math calls them for a key that
-   holds a text. */
+/* The hash of a key goes from part to part. These take the next real, or
+   the next text, into it. The code of Math calls them for each key. */
 uint64_t math_rt_mix_real(uint64_t hash, double real) {
     real = math_rt_plain(real);
     uint64_t bits;
@@ -842,8 +919,8 @@ int64_t math_rt_same_real(double first, double second) {
     return memcmp(&first, &second, sizeof first) == 0;
 }
 
-/* The same for a real that holds the bits of a whole number. Each bit
-   counts there, so 2 keys are the same only when all their bits are. */
+/* The same for the bits of a whole number. Each bit counts there, so 2
+   keys are the same only when all their bits are. */
 uint64_t math_rt_mix_bits(uint64_t hash, uint64_t bits) {
     return math_rt_mix(hash, bits);
 }
@@ -869,214 +946,177 @@ static int math_rt_text_compare(const math_rt_text *first, const math_rt_text *s
     return (first->length > second->length) - (first->length < second->length);
 }
 
-double math_rt_text_order(const math_rt_text *first, const math_rt_text *second) {
+int64_t math_rt_text_order(const math_rt_text *first, const math_rt_text *second) {
     int found = math_rt_text_compare(first, second);
-    return (double)((found > 0) - (found < 0));
-}
-
-static uint64_t math_rt_hash(const math_rt_list *list, const double *key) {
-    if (list->key_hash != NULL) {
-        return list->key_hash(key);
-    }
-    uint64_t hash = 0x9e3779b97f4a7c15u;
-    for (int64_t at = 0; at < list->key_width; at++) {
-        hash = math_rt_mix_real(hash, key[at]);
-    }
-    return hash;
-}
-
-static int math_rt_same_key(const math_rt_list *list, const double *slot, const double *key) {
-    if (list->key_same != NULL) {
-        return list->key_same(slot + 1, key) != 0;
-    }
-    for (int64_t at = 0; at < list->key_width; at++) {
-        double real = math_rt_plain(key[at]);
-        if (memcmp(&slot[1 + at], &real, sizeof real) != 0) {
-            return 0;
-        }
-    }
-    return 1;
+    return (found > 0) - (found < 0);
 }
 
 /* The slot of a key, or -1 when the dictionary does not have it. */
-static int64_t math_rt_find_slot(const math_rt_list *list, const double *key) {
-    if (list->capacity == 0) {
+static int64_t math_rt_find_slot(const math_rt_list *list, const void *key,
+                                 const math_rt_type *type) {
+    if (list->room == 0) {
         return -1;
     }
-    int64_t width = math_rt_slot_width(list);
-    int64_t at = (int64_t)(math_rt_hash(list, key) % (uint64_t)list->capacity);
-    for (int64_t step = 0; step < list->capacity; step++) {
-        double *slot = list->data + at * width;
-        if (slot[0] == SLOT_EMPTY) {
+    int64_t at = (int64_t)(type->key_hash(key) % (uint64_t)list->room);
+    for (int64_t step = 0; step < list->room; step++) {
+        if (list->data[at] == SLOT_EMPTY) {
             return -1;
         }
-        if (slot[0] == SLOT_FULL && math_rt_same_key(list, slot, key)) {
+        if (list->data[at] == SLOT_FULL && type->key_same(math_rt_slot(list, type, at), key)) {
             return at;
         }
-        at = (at + 1) % list->capacity;
+        at = (at + 1) % list->room;
     }
     return -1;
 }
 
-math_rt_list *math_rt_dict_new(int64_t key_width, int64_t width, int64_t count,
-                               math_rt_each retain, math_rt_each release,
-                               math_rt_each key_retain, math_rt_each key_release,
-                               math_rt_key_hash key_hash, math_rt_key_same key_same) {
-    int64_t capacity = 8;
-    while (capacity < count * 2) {
-        capacity *= 2;
+math_rt_list *math_rt_dict_new(int64_t count, const math_rt_type *type) {
+    int64_t room = 8;
+    while (room < count * 2) {
+        room *= 2;
     }
-    math_rt_list *list = math_rt_make(key_width, width, capacity, retain, release);
-    list->key_retain = key_retain;
-    list->key_release = key_release;
-    list->key_hash = key_hash;
-    list->key_same = key_same;
-    return list;
+    return math_rt_make(room, type);
 }
 
-/* Puts the slots of a dictionary into a block twice as big. */
-static void math_rt_grow(math_rt_list *list) {
-    int64_t width = math_rt_slot_width(list);
-    double *old = list->data;
-    int64_t old_capacity = list->capacity;
-    list->capacity *= 2;
-    list->data = math_rt_alloc((size_t)(list->capacity * width) * sizeof(double));
-    memset(list->data, 0, (size_t)(list->capacity * width) * sizeof(double));
-    for (int64_t slot = 0; slot < old_capacity; slot++) {
-        double *from = old + slot * width;
-        if (from[0] != SLOT_FULL) {
+/* Puts the slots of a dictionary into a block with twice the room. */
+static void math_rt_grow(math_rt_list **place, const math_rt_type *type) {
+    math_rt_list *old = *place;
+    math_rt_list *list = math_rt_make(old->room * 2, type);
+    list->count = old->count;
+    for (int64_t slot = 0; slot < old->room; slot++) {
+        if (old->data[slot] != SLOT_FULL) {
             continue;
         }
-        int64_t at = (int64_t)(math_rt_hash(list, from + 1) % (uint64_t)list->capacity);
-        while (list->data[at * width] == SLOT_FULL) {
-            at = (at + 1) % list->capacity;
+        const unsigned char *from = math_rt_slot(old, type, slot);
+        int64_t at = (int64_t)(type->key_hash(from) % (uint64_t)list->room);
+        while (list->data[at] == SLOT_FULL) {
+            at = (at + 1) % list->room;
         }
-        memcpy(list->data + at * width, from, (size_t)width * sizeof(double));
+        list->data[at] = SLOT_FULL;
+        memcpy(math_rt_slot(list, type, at), from, (size_t)type->slot);
     }
-    free(old);
+    math_rt_give(old, math_rt_list_bytes(old->room, type));
+    math_rt_live--;
+    *place = list;
 }
 
 /* The value of a key of a dictionary that only 1 value uses. A key it
    does not have yet is added, with a value of zeros, which holds no list
    and no text. The key stays the caller's, the dictionary keeps a copy. */
-double *math_rt_dict_slot(math_rt_list *list, const double *key) {
-    int64_t found = math_rt_find_slot(list, key);
+void *math_rt_dict_slot(math_rt_list **place, const void *key, const math_rt_type *type) {
+    int64_t found = math_rt_find_slot(*place, key, type);
     if (found >= 0) {
-        return math_rt_value_at(list, found);
+        return math_rt_value_at(*place, type, found);
     }
-    int64_t width = math_rt_slot_width(list);
     int64_t taken = 0;
-    for (int64_t slot = 0; slot < list->capacity; slot++) {
-        taken += list->data[slot * width] != SLOT_EMPTY;
+    for (int64_t slot = 0; slot < (*place)->room; slot++) {
+        taken += (*place)->data[slot] != SLOT_EMPTY;
     }
-    if ((taken + 1) * 2 > list->capacity) {
-        math_rt_grow(list);
+    if ((taken + 1) * 2 > (*place)->room) {
+        math_rt_grow(place, type);
     }
-    int64_t at = (int64_t)(math_rt_hash(list, key) % (uint64_t)list->capacity);
-    while (list->data[at * width] == SLOT_FULL) {
-        at = (at + 1) % list->capacity;
+    math_rt_list *list = *place;
+    int64_t at = (int64_t)(type->key_hash(key) % (uint64_t)list->room);
+    while (list->data[at] == SLOT_FULL) {
+        at = (at + 1) % list->room;
     }
-    double *slot = list->data + at * width;
-    slot[0] = SLOT_FULL;
-    if (list->key_same != NULL) {
-        /* The helpers of the key know what each real holds, and a real
-           with the bits of a whole number or an address stays as it is. */
-        memcpy(slot + 1, key, (size_t)list->key_width * sizeof(double));
-    } else {
-        for (int64_t real = 0; real < list->key_width; real++) {
-            slot[1 + real] = math_rt_plain(key[real]);
-        }
+    list->data[at] = SLOT_FULL;
+    unsigned char *slot = math_rt_slot(list, type, at);
+    memset(slot, 0, (size_t)type->slot);
+    memcpy(slot, key, (size_t)type->key_size);
+    if (type->key_retain != NULL) {
+        type->key_retain(slot);
     }
-    if (list->key_retain != NULL) {
-        list->key_retain(slot + 1);
-    }
-    memset(slot + 1 + list->key_width, 0, (size_t)list->width * sizeof(double));
     list->count++;
-    return slot + 1 + list->key_width;
+    return slot + type->value_at;
 }
 
 /* Gives a key of a dictionary that only 1 value uses the value at
    `value`, which it takes over. */
-void math_rt_dict_put(math_rt_list *list, const double *key, const double *value) {
-    double *slot = math_rt_dict_slot(list, key);
-    if (list->release != NULL) {
-        list->release(slot);
+void math_rt_dict_put(math_rt_list **place, const void *key, const void *value,
+                      const math_rt_type *type) {
+    unsigned char *slot = math_rt_dict_slot(place, key, type);
+    if (type->release != NULL) {
+        type->release(slot);
     }
-    memcpy(slot, value, (size_t)list->width * sizeof(double));
+    memcpy(slot, value, (size_t)type->size);
 }
 
-double *math_rt_dict_find(const math_rt_list *list, const double *key) {
-    int64_t at = math_rt_find_slot(list, key);
-    return at < 0 ? NULL : math_rt_value_at(list, at);
+void *math_rt_dict_find(const math_rt_list *list, const void *key, const math_rt_type *type) {
+    int64_t at = math_rt_find_slot(list, key, type);
+    return at < 0 ? NULL : math_rt_value_at(list, type, at);
 }
 
-double *math_rt_dict_at(const math_rt_list *list, const double *key) {
-    double *value = math_rt_dict_find(list, key);
+void *math_rt_dict_at(const math_rt_list *list, const void *key, const math_rt_type *type) {
+    void *value = math_rt_dict_find(list, key, type);
     if (value == NULL) {
         math_rt_stop("the dictionary has no such key");
     }
     return value;
 }
 
-void math_rt_dict_remove(math_rt_list *list, const double *key) {
-    int64_t at = math_rt_find_slot(list, key);
+void math_rt_dict_remove(math_rt_list *list, const void *key, const math_rt_type *type) {
+    int64_t at = math_rt_find_slot(list, key, type);
     if (at < 0) {
         return;
     }
-    if (list->release != NULL) {
-        list->release(math_rt_value_at(list, at));
+    if (type->release != NULL) {
+        type->release(math_rt_value_at(list, type, at));
     }
-    if (list->key_release != NULL) {
-        list->key_release(math_rt_key_at(list, at));
+    if (type->key_release != NULL) {
+        type->key_release(math_rt_slot(list, type, at));
     }
-    list->data[at * math_rt_slot_width(list)] = SLOT_GONE;
+    list->data[at] = SLOT_GONE;
     list->count--;
 }
 
 /* A new array of the keys of a dictionary. */
-math_rt_list *math_rt_dict_keys(const math_rt_list *list) {
-    math_rt_list *keys =
-        math_rt_array_new(list->key_width, list->count, list->key_retain, list->key_release);
-    int64_t width = math_rt_slot_width(list);
+math_rt_list *math_rt_dict_keys(const math_rt_list *list, const math_rt_type *type) {
+    math_rt_type keys_type = {type->key_size, 0, 0, type->key_size, type->key_retain,
+                              type->key_release, NULL, NULL, NULL, NULL};
+    math_rt_list *keys = math_rt_array_new(list->count, &keys_type);
     int64_t next = 0;
-    for (int64_t slot = 0; slot < list->capacity; slot++) {
-        const double *from = list->data + slot * width;
-        if (from[0] != SLOT_FULL) {
+    for (int64_t slot = 0; slot < list->room; slot++) {
+        if (list->data[slot] != SLOT_FULL) {
             continue;
         }
-        double *to = keys->data + next * list->key_width;
-        memcpy(to, from + 1, (size_t)list->key_width * sizeof(double));
-        if (keys->retain != NULL) {
-            keys->retain(to);
+        unsigned char *to = math_rt_element(keys, &keys_type, next);
+        memcpy(to, math_rt_slot(list, type, slot), (size_t)type->key_size);
+        if (keys_type.retain != NULL) {
+            keys_type.retain(to);
         }
         next++;
     }
     return keys;
 }
 
-/* Functions as values. A value of Math holds the address of a Closure:
-   the code of the function, and a copy of each name of the code around it
-   that the function uses. It counts the values that use it and is freed
-   at a count of 0. */
+/* Functions as values. A value of Math holds the address of a Closure: its
+   table, and a copy of each name of the code around the function that the
+   function uses. It counts the values that use it and is freed at a count
+   of 0. */
 
 typedef struct {
-    int64_t refs;
-    /* The code, which takes the value itself as its first real. */
+    /* The code, which takes the value itself first. */
     void *code;
     /* Drops the copies. NULL when none of them holds a list, a text or a
        function. */
     math_rt_each drop;
-    double copies[];
+    /* The bytes of the copies. */
+    int64_t size;
+} math_rt_closure_type;
+
+typedef struct {
+    int64_t refs;
+    const math_rt_closure_type *type;
+    unsigned char copies[];
 } math_rt_closure;
 
-/* A new function value with room for `count` reals of copies, which the
+/* A new function value with room for the copies its table says, which the
    caller fills. */
-math_rt_closure *math_rt_closure_new(void *code, math_rt_each drop, int64_t count) {
-    math_rt_closure *closure =
-        math_rt_alloc(sizeof(math_rt_closure) + (size_t)count * sizeof(double));
+math_rt_closure *math_rt_closure_new(const math_rt_closure_type *type) {
+    math_rt_closure *closure = math_rt_take(sizeof(math_rt_closure) + (size_t)type->size);
     closure->refs = 1;
-    closure->code = code;
-    closure->drop = drop;
+    closure->type = type;
     math_rt_live++;
     return closure;
 }
@@ -1091,10 +1131,10 @@ void math_rt_closure_release(math_rt_closure *closure) {
     if (closure == NULL || --closure->refs > 0) {
         return;
     }
-    if (closure->drop != NULL) {
-        closure->drop(closure->copies);
+    if (closure->type->drop != NULL) {
+        closure->type->drop(closure->copies);
     }
-    free(closure);
+    math_rt_give(closure, sizeof(math_rt_closure) + (size_t)closure->type->size);
     math_rt_live--;
 }
 
@@ -1107,42 +1147,44 @@ void math_rt_closure_release(math_rt_closure *closure) {
    by their places, so their order stays. */
 
 typedef struct {
-    int64_t live;
     int64_t weak;
-    int64_t busy;
-    int64_t moved;
-    /* Counts down the lists inside the value. NULL when it holds none. */
-    math_rt_each release;
-    double value[];
+    uint8_t live;
+    uint8_t moved;
+    uint16_t busy;
+    /* The bytes of the value. */
+    uint32_t size;
+    unsigned char value[];
 } math_rt_heap;
 
-/* A new heap with room for `width` reals, which the caller fills. */
-math_rt_heap *math_rt_heap_new(int64_t width, math_rt_each release) {
-    math_rt_heap *heap = math_rt_alloc(sizeof(math_rt_heap) + (size_t)width * sizeof(double));
-    heap->live = 1;
+/* A new heap with room for a value of `size` bytes, which the caller
+   fills. */
+math_rt_heap *math_rt_heap_new(int64_t size) {
+    math_rt_heap *heap = math_rt_take(sizeof(math_rt_heap) + (size_t)size);
     heap->weak = 0;
-    heap->busy = 0;
+    heap->live = 1;
     heap->moved = 0;
-    heap->release = release;
+    heap->busy = 0;
+    heap->size = (uint32_t)size;
     math_rt_live++;
     return heap;
 }
 
 static void math_rt_heap_free(math_rt_heap *heap) {
-    free(heap);
+    math_rt_give(heap, sizeof(math_rt_heap) + heap->size);
     math_rt_live--;
 }
 
-/* The owner drops the heap. The value can hold the last `Weak` to its own
+/* The owner drops the heap, and `release` the lists inside its value,
+   NULL when it holds none. The value can hold the last `Weak` to its own
    block, so the block is held by 1 more `Weak` while the value goes. */
-void math_rt_heap_drop(math_rt_heap *heap) {
+void math_rt_heap_drop(math_rt_heap *heap, math_rt_each release) {
     if (heap == NULL) {
         return;
     }
     heap->live = 0;
     heap->weak++;
-    if (heap->release != NULL) {
-        heap->release(heap->value);
+    if (release != NULL) {
+        release(heap->value);
     }
     if (--heap->weak == 0) {
         math_rt_heap_free(heap);
@@ -1309,77 +1351,63 @@ int64_t math_rt_local(int64_t year, int64_t month, int64_t day, int64_t hour, in
 /* The methods of an array. */
 
 /* An index a method takes, which has to be from 0 to `most`. */
-static int64_t math_rt_place(const math_rt_list *list, double index, int64_t most) {
-    if (!(index >= 0 && index <= (double)most)) {
-        char message[96];
-        snprintf(message, sizeof message,
-                 "the index %g is out of range of an array of %lld elements", index,
-                 (long long)list->count);
-        math_rt_stop(message);
+static int64_t math_rt_place(const math_rt_list *list, int64_t index, int64_t most) {
+    if (index < 0 || index > most) {
+        math_rt_out_of_range(list, index);
     }
-    return (int64_t)index;
+    return index;
 }
 
 /* Takes the element at an index out of an array that only 1 value uses. */
-void math_rt_remove_at(math_rt_list *list, double index) {
+void math_rt_remove_at(math_rt_list *list, int64_t index, const math_rt_type *type) {
     int64_t at = math_rt_place(list, index, list->count - 1);
-    double *slot = list->data + at * list->width;
-    if (list->release != NULL) {
-        list->release(slot);
+    unsigned char *slot = math_rt_element(list, type, at);
+    if (type->release != NULL) {
+        type->release(slot);
     }
-    size_t behind = (size_t)((list->count - at - 1) * list->width);
-    memmove(slot, slot + list->width, behind * sizeof(double));
+    size_t behind = (size_t)((list->count - at - 1) * type->size);
+    memmove(slot, slot + type->size, behind);
     list->count--;
 }
 
 /* Room for a new element at an index of an array that only 1 value uses,
    which the caller fills. The elements from there on move up by 1. */
-double *math_rt_insert_at(math_rt_list *list, double index) {
-    int64_t at = math_rt_place(list, index, list->count);
-    math_rt_push(list);
-    double *slot = list->data + at * list->width;
-    size_t behind = (size_t)((list->count - at - 1) * list->width);
-    memmove(slot + list->width, slot, behind * sizeof(double));
+void *math_rt_insert_at(math_rt_list **place, int64_t index, const math_rt_type *type) {
+    int64_t at = math_rt_place(*place, index, (*place)->count);
+    math_rt_push(place, type);
+    math_rt_list *list = *place;
+    unsigned char *slot = math_rt_element(list, type, at);
+    size_t behind = (size_t)((list->count - at - 1) * type->size);
+    memmove(slot + type->size, slot, behind);
     return slot;
 }
 
 /* Takes the last element off an array that only 1 value uses. Gives its
    place, whose value the caller takes over, or NULL for an empty array. */
-double *math_rt_pop(math_rt_list *list) {
+void *math_rt_pop(math_rt_list *list, const math_rt_type *type) {
     if (list->count == 0) {
         return NULL;
     }
     list->count--;
-    return list->data + list->count * list->width;
+    return math_rt_element(list, type, list->count);
 }
 
 /* The first element of an array, or with `last` its last one. NULL for
    an empty array. */
-double *math_rt_edge(const math_rt_list *list, int64_t last) {
+void *math_rt_edge(const math_rt_list *list, int64_t last, const math_rt_type *type) {
     if (list->count == 0) {
         return NULL;
     }
-    return list->data + (last ? list->count - 1 : 0) * list->width;
+    return math_rt_element(list, type, last ? list->count - 1 : 0);
 }
 
-/* The index of the first element that is the same as the one at `value`,
-   or -1. `same` compares 2 elements that hold a text or a whole number,
-   NULL for an element whose bits say all. */
-double math_rt_index_of(const math_rt_list *list, const double *value, math_rt_key_same same) {
+/* The index of the first element that `same` says is the same as the one
+   at `value`, or -1. */
+int64_t math_rt_index_of(const math_rt_list *list, const void *value, math_rt_key_same same,
+                         const math_rt_type *type) {
     for (int64_t at = 0; at < list->count; at++) {
-        const double *element = list->data + at * list->width;
-        if (same != NULL) {
-            if (same(element, value) != 0) {
-                return (double)at;
-            }
-            continue;
-        }
-        int64_t real = 0;
-        while (real < list->width && math_rt_same_real(element[real], value[real])) {
-            real++;
-        }
-        if (real == list->width) {
-            return (double)at;
+        if (same(math_rt_element(list, type, at), value) != 0) {
+            return at;
         }
     }
     return -1;
@@ -1387,96 +1415,128 @@ double math_rt_index_of(const math_rt_list *list, const double *value, math_rt_k
 
 /* A new array with `count` elements of an array, from the element `from`
    on. Each is counted up. */
-static math_rt_list *math_rt_part(const math_rt_list *list, int64_t from, int64_t count) {
-    math_rt_list *part = math_rt_array_new(list->width, count, list->retain, list->release);
-    size_t reals = (size_t)(count * list->width);
-    if (reals > 0) {
-        memcpy(part->data, list->data + from * list->width, reals * sizeof(double));
+static math_rt_list *math_rt_part(const math_rt_list *list, int64_t from, int64_t count,
+                                  const math_rt_type *type) {
+    math_rt_list *part = math_rt_array_new(count, type);
+    if (count > 0) {
+        memcpy(part->data, math_rt_element(list, type, from), (size_t)(count * type->size));
     }
-    if (part->retain != NULL) {
-        for (int64_t at = 0; at < count; at++) {
-            part->retain(part->data + at * part->width);
-        }
-    }
+    math_rt_count_all(part, type, 1);
     return part;
 }
 
 /* The elements from the index `from` to the index `to`, both in. With
    `to` below `from` there are none. */
-math_rt_list *math_rt_slice(const math_rt_list *list, double from, double to) {
+math_rt_list *math_rt_slice(const math_rt_list *list, int64_t from, int64_t to,
+                            const math_rt_type *type) {
     if (to < from) {
-        return math_rt_part(list, 0, 0);
+        return math_rt_part(list, 0, 0, type);
     }
-    if (!(from >= 0 && to < (double)list->count)) {
+    if (from < 0 || to >= list->count) {
         char message[128];
         snprintf(message, sizeof message,
-                 "the slice %g to %g is out of range of an array of %lld elements", from, to,
-                 (long long)list->count);
+                 "the slice %lld to %lld is out of range of an array of %lld elements",
+                 (long long)from, (long long)to, (long long)list->count);
         math_rt_stop(message);
     }
-    return math_rt_part(list, (int64_t)from, (int64_t)to - (int64_t)from + 1);
+    return math_rt_part(list, from, to - from + 1, type);
 }
 
-math_rt_list *math_rt_reversed(const math_rt_list *list) {
-    math_rt_list *made = math_rt_part(list, 0, list->count);
-    size_t bytes = (size_t)list->width * sizeof(double);
+math_rt_list *math_rt_reversed(const math_rt_list *list, const math_rt_type *type) {
+    math_rt_list *made = math_rt_part(list, 0, list->count, type);
     for (int64_t at = 0; at < list->count; at++) {
-        const double *from = list->data + (list->count - 1 - at) * list->width;
-        memcpy(made->data + at * list->width, from, bytes);
+        memcpy(math_rt_element(made, type, at),
+               math_rt_element(list, type, list->count - 1 - at), (size_t)type->size);
     }
     return made;
 }
 
 /* The function the compiler makes for `sorted_by`: it gives 2 elements to
    a function value of the program and says if the first goes in front. */
-typedef int64_t (*math_rt_less)(const void *, const double *, const double *);
+typedef int64_t (*math_rt_less)(const void *, const void *, const void *);
 
-/* The orders `sorted` knows, by what an element is. */
+/* The orders `sorted` knows, by what an element is. A whole number of up
+   to 64 bits has the bytes of an element of its table. */
 enum {
     ORDER_REAL = 0,
     ORDER_SIGNED = 1,
     ORDER_UNSIGNED = 2,
     ORDER_WIDE_SIGNED = 3,
     ORDER_WIDE_UNSIGNED = 4,
-    ORDER_TEXT = 5
+    ORDER_TEXT = 5,
+    ORDER_SINGLE = 6
 };
 
 /* What a sort asks to put 2 elements in order: a function of the program,
    or with none an order `sorted` knows. */
 typedef struct {
     int64_t kind;
+    int64_t size;
     math_rt_less less;
     const void *closure;
 } math_rt_order;
 
-static math_rt_wide math_rt_wide_in(const double *reals) {
+static math_rt_wide math_rt_wide_in(const void *place) {
     uint64_t halves[2];
-    memcpy(halves, reals, sizeof halves);
+    memcpy(halves, place, sizeof halves);
     return ((math_rt_wide)halves[1] << 64) | halves[0];
 }
 
+static int64_t math_rt_signed_in(const void *place, int64_t size) {
+    switch (size) {
+    case 1: {
+        int8_t value;
+        memcpy(&value, place, 1);
+        return value;
+    }
+    case 2: {
+        int16_t value;
+        memcpy(&value, place, 2);
+        return value;
+    }
+    case 4: {
+        int32_t value;
+        memcpy(&value, place, 4);
+        return value;
+    }
+    default: {
+        int64_t value;
+        memcpy(&value, place, 8);
+        return value;
+    }
+    }
+}
+
+static uint64_t math_rt_unsigned_in(const void *place, int64_t size) {
+    uint64_t value = 0;
+    memcpy(&value, place, (size_t)size);
+    return value;
+}
+
 /* The element at `first` goes in front of the one at `second`. */
-static int math_rt_before(const math_rt_order *order, const double *first, const double *second) {
+static int math_rt_before(const math_rt_order *order, const void *first, const void *second) {
     if (order->less != NULL) {
         return order->less(order->closure, first, second) != 0;
     }
     switch (order->kind) {
-    case ORDER_REAL:
-        return first[0] < second[0];
-    case ORDER_SIGNED: {
-        int64_t one;
-        int64_t other;
+    case ORDER_REAL: {
+        double one;
+        double other;
         memcpy(&one, first, sizeof one);
         memcpy(&other, second, sizeof other);
         return one < other;
     }
-    case ORDER_UNSIGNED: {
-        uint64_t one;
-        uint64_t other;
+    case ORDER_SINGLE: {
+        float one;
+        float other;
         memcpy(&one, first, sizeof one);
         memcpy(&other, second, sizeof other);
         return one < other;
     }
+    case ORDER_SIGNED:
+        return math_rt_signed_in(first, order->size) < math_rt_signed_in(second, order->size);
+    case ORDER_UNSIGNED:
+        return math_rt_unsigned_in(first, order->size) < math_rt_unsigned_in(second, order->size);
     case ORDER_WIDE_SIGNED:
         return (__int128)math_rt_wide_in(first) < (__int128)math_rt_wide_in(second);
     case ORDER_WIDE_UNSIGNED:
@@ -1486,18 +1546,19 @@ static int math_rt_before(const math_rt_order *order, const double *first, const
     }
 }
 
-/* Sorts `count` elements of `width` reals at `data`, with `spare` as room
+/* Sorts `count` elements of `size` bytes at `data`, with `spare` as room
    for half of them. 2 elements that neither goes in front of the other
    keep their order. */
-static void math_rt_merge_sort(double *data, double *spare, int64_t count, int64_t width,
+static void math_rt_merge_sort(unsigned char *data, unsigned char *spare, int64_t count,
                                const math_rt_order *order) {
     if (count < 2) {
         return;
     }
+    int64_t size = order->size;
     int64_t half = count / 2;
-    math_rt_merge_sort(data, spare, half, width, order);
-    math_rt_merge_sort(data + half * width, spare, count - half, width, order);
-    size_t bytes = (size_t)width * sizeof(double);
+    math_rt_merge_sort(data, spare, half, order);
+    math_rt_merge_sort(data + half * size, spare, count - half, order);
+    size_t bytes = (size_t)size;
     memcpy(spare, data, (size_t)half * bytes);
     int64_t left = 0;
     int64_t right = half;
@@ -1505,48 +1566,49 @@ static void math_rt_merge_sort(double *data, double *spare, int64_t count, int64
     /* The left half waits in the spare room, so a write never reaches an
        element of the right half that is not read yet. */
     while (left < half && right < count) {
-        if (math_rt_before(order, data + right * width, spare + left * width)) {
-            memmove(data + to * width, data + right * width, bytes);
+        if (math_rt_before(order, data + right * size, spare + left * size)) {
+            memmove(data + to * size, data + right * size, bytes);
             right++;
         } else {
-            memcpy(data + to * width, spare + left * width, bytes);
+            memcpy(data + to * size, spare + left * size, bytes);
             left++;
         }
         to++;
     }
     while (left < half) {
-        memcpy(data + to * width, spare + left * width, bytes);
+        memcpy(data + to * size, spare + left * size, bytes);
         left++;
         to++;
     }
 }
 
-static math_rt_list *math_rt_sort(const math_rt_list *list, const math_rt_order *order) {
-    math_rt_list *sorted = math_rt_part(list, 0, list->count);
-    double *spare = math_rt_alloc((size_t)(list->count * list->width) * sizeof(double));
-    math_rt_merge_sort(sorted->data, spare, sorted->count, sorted->width, order);
+static math_rt_list *math_rt_sort(const math_rt_list *list, const math_rt_order *order,
+                                  const math_rt_type *type) {
+    math_rt_list *sorted = math_rt_part(list, 0, list->count, type);
+    unsigned char *spare = math_rt_alloc((size_t)(list->count * type->size));
+    math_rt_merge_sort(sorted->data, spare, sorted->count, order);
     free(spare);
     return sorted;
 }
 
 /* A new array with the elements in the order `kind` names. */
-math_rt_list *math_rt_sorted(const math_rt_list *list, int64_t kind) {
-    math_rt_order order = {kind, NULL, NULL};
-    return math_rt_sort(list, &order);
+math_rt_list *math_rt_sorted(const math_rt_list *list, int64_t kind, const math_rt_type *type) {
+    math_rt_order order = {kind, type->size, NULL, NULL};
+    return math_rt_sort(list, &order, type);
 }
 
 /* A new array with the elements in the order of a function value. */
-math_rt_list *math_rt_sorted_by(const math_rt_list *list, math_rt_less less,
-                                const void *closure) {
-    math_rt_order order = {0, less, closure};
-    return math_rt_sort(list, &order);
+math_rt_list *math_rt_sorted_by(const math_rt_list *list, math_rt_less less, const void *closure,
+                                const math_rt_type *type) {
+    math_rt_order order = {0, type->size, less, closure};
+    return math_rt_sort(list, &order, type);
 }
 
 /* 1 text of the texts of an array, with `separator` between each 2. */
 math_rt_text *math_rt_texts_join(const math_rt_list *list, const math_rt_text *separator) {
     int64_t length = 0;
     for (int64_t at = 0; at < list->count; at++) {
-        length += math_rt_text_in(list->data + at)->length;
+        length += math_rt_text_in(list->data + at * 8)->length;
     }
     if (list->count > 1) {
         length += (list->count - 1) * separator->length;
@@ -1558,7 +1620,7 @@ math_rt_text *math_rt_texts_join(const math_rt_list *list, const math_rt_text *s
             memcpy(to, separator->bytes, (size_t)separator->length);
             to += separator->length;
         }
-        const math_rt_text *piece = math_rt_text_in(list->data + at);
+        const math_rt_text *piece = math_rt_text_in(list->data + at * 8);
         if (piece->length > 0) {
             memcpy(to, piece->bytes, (size_t)piece->length);
             to += piece->length;
@@ -1569,22 +1631,22 @@ math_rt_text *math_rt_texts_join(const math_rt_list *list, const math_rt_text *s
 
 /* The methods of a text. */
 
-double math_rt_text_count(const math_rt_text *text) {
+int64_t math_rt_text_count(const math_rt_text *text) {
     int64_t letters = 0;
     for (int64_t at = 0; at < text->length; at++) {
         /* A letter of UTF-8 is 1 first byte and the bytes of the form
            10xxxxxx behind it. */
         letters += ((unsigned char)text->bytes[at] & 0xC0) != 0x80;
     }
-    return (double)letters;
+    return letters;
 }
 
-double math_rt_text_empty(const math_rt_text *text) {
-    return text->length == 0 ? 1.0 : 0.0;
+int64_t math_rt_text_empty(const math_rt_text *text) {
+    return text->length == 0;
 }
 
-double math_rt_text_same(const math_rt_text *first, const math_rt_text *second) {
-    return math_rt_same_text(first, second) ? 1.0 : 0.0;
+int64_t math_rt_text_same(const math_rt_text *first, const math_rt_text *second) {
+    return math_rt_same_text(first, second);
 }
 
 /* `+=`: `added` bytes at `bytes` behind the ones of `text`, which the
@@ -1606,10 +1668,8 @@ math_rt_text *math_rt_text_append_bytes(math_rt_text *text, const char *bytes, i
             room = length;
         }
         int same = bytes == text->bytes;
-        math_rt_text *grown = realloc(text, sizeof(math_rt_text) + (size_t)room + 1);
-        if (grown == NULL) {
-            math_rt_stop("out of memory");
-        }
+        math_rt_text *grown =
+            math_rt_retake(text, math_rt_text_bytes(text->room), math_rt_text_bytes(room));
         grown->room = room;
         memcpy(grown->bytes + before, same ? grown->bytes : bytes, (size_t)added);
         text = grown;
@@ -1630,9 +1690,8 @@ math_rt_text *math_rt_text_append(math_rt_text *text, const math_rt_text *piece)
 }
 
 /* 1 when the text holds exactly the `length` bytes at `bytes`. */
-double math_rt_text_is(const math_rt_text *text, const char *bytes, int64_t length) {
-    int same = text->length == length && memcmp(text->bytes, bytes, (size_t)length) == 0;
-    return same ? 1.0 : 0.0;
+int64_t math_rt_text_is(const math_rt_text *text, const char *bytes, int64_t length) {
+    return text->length == length && memcmp(text->bytes, bytes, (size_t)length) == 0;
 }
 
 math_rt_text *math_rt_text_join(const math_rt_text *first, const math_rt_text *second) {
@@ -1650,12 +1709,22 @@ static int math_rt_digits(const char **at) {
     return *at > start;
 }
 
-/* The number a text is, an `R?` at `out`: 0 and the number for `Some`, 1
-   for `None`. A number is written as in Math, with a sign in front if
-   any, or as `print` writes one that has no end, `inf` or `nan`. */
-void math_rt_text_number(const math_rt_text *text, double *out) {
-    out[0] = 1;
-    out[1] = 0;
+/* An `Option` or a `Result` at `out`, as the code of Math lays it out: the
+   number of its case in the first byte, and what the case holds 8 bytes
+   on. */
+static void math_rt_case(unsigned char *out, unsigned char case_number, const void *held,
+                         size_t bytes) {
+    out[0] = case_number;
+    if (bytes > 0) {
+        memcpy(out + 8, held, bytes);
+    }
+}
+
+/* The number a text is, an `R?` at `out`: `Some` with the number, or
+   `None`. A number is written as in Math, with a sign in front if any, or
+   as `print` writes one that has no end, `inf` or `nan`. */
+void math_rt_text_number(const math_rt_text *text, unsigned char *out) {
+    math_rt_case(out, 1, NULL, 0);
     if (strlen(text->bytes) != (size_t)text->length) {
         return;
     }
@@ -1687,25 +1756,30 @@ void math_rt_text_number(const math_rt_text *text, double *out) {
             return;
         }
     }
-    out[0] = 0;
-    out[1] = strtod(start, NULL);
+    double number = strtod(start, NULL);
+    math_rt_case(out, 0, &number, sizeof number);
 }
 
-static void math_rt_text_up(double *element) {
+static void math_rt_text_up(void *element) {
     math_rt_text_retain(math_rt_text_in(element));
 }
 
-static void math_rt_text_down(double *element) {
+static void math_rt_text_down(void *element) {
     math_rt_text_release(math_rt_text_in(element));
 }
 
+/* The table of an array of texts. */
+static const math_rt_type math_rt_texts_type = {8,    0,    0,    8,    math_rt_text_up,
+                                                math_rt_text_down, NULL, NULL, NULL, NULL};
+
 /* A new empty array of texts. */
 static math_rt_list *math_rt_texts(void) {
-    return math_rt_make(0, 1, 0, math_rt_text_up, math_rt_text_down);
+    return math_rt_make(0, &math_rt_texts_type);
 }
 
-static void math_rt_add_text(math_rt_list *list, const char *bytes, int64_t length) {
-    *math_rt_push(list) = math_rt_real_of(math_rt_text_new(bytes, length));
+static void math_rt_add_text(math_rt_list **list, const char *bytes, int64_t length) {
+    math_rt_text *text = math_rt_text_new(bytes, length);
+    memcpy(math_rt_push(list, &math_rt_texts_type), &text, sizeof text);
 }
 
 static int math_rt_blank(char c) {
@@ -1728,7 +1802,7 @@ math_rt_list *math_rt_text_lines(const math_rt_text *text) {
         if (end > start && text->bytes[end - 1] == '\r') {
             end--;
         }
-        math_rt_add_text(lines, text->bytes + start, end - start);
+        math_rt_add_text(&lines, text->bytes + start, end - start);
         start = at + 1;
     }
     return lines;
@@ -1748,7 +1822,7 @@ math_rt_list *math_rt_text_words(const math_rt_text *text) {
             at++;
         }
         if (at > start) {
-            math_rt_add_text(words, text->bytes + start, at - start);
+            math_rt_add_text(&words, text->bytes + start, at - start);
         }
     }
     return words;
@@ -1763,7 +1837,7 @@ math_rt_list *math_rt_text_split(const math_rt_text *text, const math_rt_text *s
         int64_t start = 0;
         for (int64_t at = 1; at <= text->length; at++) {
             if (at == text->length || ((unsigned char)text->bytes[at] & 0xC0) != 0x80) {
-                math_rt_add_text(pieces, text->bytes + start, at - start);
+                math_rt_add_text(&pieces, text->bytes + start, at - start);
                 start = at;
             }
         }
@@ -1773,14 +1847,14 @@ math_rt_list *math_rt_text_split(const math_rt_text *text, const math_rt_text *s
     int64_t at = 0;
     while (at + width <= text->length) {
         if (memcmp(text->bytes + at, separator->bytes, (size_t)width) == 0) {
-            math_rt_add_text(pieces, text->bytes + start, at - start);
+            math_rt_add_text(&pieces, text->bytes + start, at - start);
             at += width;
             start = at;
         } else {
             at++;
         }
     }
-    math_rt_add_text(pieces, text->bytes + start, text->length - start);
+    math_rt_add_text(&pieces, text->bytes + start, text->length - start);
     return pieces;
 }
 
@@ -1801,46 +1875,39 @@ math_rt_text *math_rt_text_trim(math_rt_text *text) {
     return math_rt_text_new(text->bytes + start, end - start);
 }
 
-double math_rt_text_contains(const math_rt_text *text, const math_rt_text *part) {
+int64_t math_rt_text_contains(const math_rt_text *text, const math_rt_text *part) {
     for (int64_t at = 0; at + part->length <= text->length; at++) {
         if (memcmp(text->bytes + at, part->bytes, (size_t)part->length) == 0) {
-            return 1.0;
+            return 1;
         }
     }
-    return 0.0;
+    return 0;
 }
 
-double math_rt_text_starts_with(const math_rt_text *text, const math_rt_text *part) {
-    int starts = part->length <= text->length &&
-                 memcmp(text->bytes, part->bytes, (size_t)part->length) == 0;
-    return starts ? 1.0 : 0.0;
+int64_t math_rt_text_starts_with(const math_rt_text *text, const math_rt_text *part) {
+    return part->length <= text->length &&
+           memcmp(text->bytes, part->bytes, (size_t)part->length) == 0;
 }
 
-double math_rt_text_ends_with(const math_rt_text *text, const math_rt_text *part) {
+int64_t math_rt_text_ends_with(const math_rt_text *text, const math_rt_text *part) {
     int64_t from = text->length - part->length;
-    int ends = from >= 0 && memcmp(text->bytes + from, part->bytes, (size_t)part->length) == 0;
-    return ends ? 1.0 : 0.0;
+    return from >= 0 && memcmp(text->bytes + from, part->bytes, (size_t)part->length) == 0;
 }
 
-/* Bytes. A place comes as a real number from the program, so each
-   function checks that it is whole and in range. */
+/* Bytes. Each function checks that a place is in range. */
 
-double math_rt_text_size(const math_rt_text *text) {
-    return (double)text->length;
+int64_t math_rt_text_size(const math_rt_text *text) {
+    return text->length;
 }
 
-static int math_rt_whole(double number) {
-    return (double)(int64_t)number == number;
-}
-
-double math_rt_text_byte(const math_rt_text *text, double at) {
-    if (!(at >= 0 && at < (double)text->length) || !math_rt_whole(at)) {
+int64_t math_rt_text_byte(const math_rt_text *text, int64_t at) {
+    if (at < 0 || at >= text->length) {
         char message[128];
-        snprintf(message, sizeof message, "the byte %g is out of range of a text of %lld bytes",
-                 at, (long long)text->length);
+        snprintf(message, sizeof message, "the byte %lld is out of range of a text of %lld bytes",
+                 (long long)at, (long long)text->length);
         math_rt_stop(message);
     }
-    return (double)(unsigned char)text->bytes[(int64_t)at];
+    return (unsigned char)text->bytes[at];
 }
 
 /* A byte in the middle of a letter, which is no first byte of one. */
@@ -1851,32 +1918,32 @@ static int math_rt_inside_letter(const math_rt_text *text, int64_t at) {
 /* The bytes from `from` to `to`, both in. With `to` below `from` there are
    none. A part that cuts a letter stops the program, so every text stays
    UTF-8. */
-math_rt_text *math_rt_text_part(const math_rt_text *text, double from, double to) {
+math_rt_text *math_rt_text_part(const math_rt_text *text, int64_t from, int64_t to) {
     if (to < from) {
         return math_rt_text_make(0);
     }
     char message[160];
-    if (!(from >= 0 && to < (double)text->length) || !math_rt_whole(from) || !math_rt_whole(to)) {
+    if (from < 0 || to >= text->length) {
         snprintf(message, sizeof message,
-                 "the part %g to %g is out of range of a text of %lld bytes", from, to,
-                 (long long)text->length);
+                 "the part %lld to %lld is out of range of a text of %lld bytes", (long long)from,
+                 (long long)to, (long long)text->length);
         math_rt_stop(message);
     }
-    int64_t start = (int64_t)from;
-    int64_t end = (int64_t)to + 1;
+    int64_t start = from;
+    int64_t end = to + 1;
     if (math_rt_inside_letter(text, start) || math_rt_inside_letter(text, end)) {
-        snprintf(message, sizeof message, "the part %g to %g of a text cuts a letter", from, to);
+        snprintf(message, sizeof message, "the part %lld to %lld of a text cuts a letter",
+                 (long long)from, (long long)to);
         math_rt_stop(message);
     }
     return math_rt_text_new(text->bytes + start, end - start);
 }
 
 /* The text of the letter with the number `code`, in UTF-8. */
-math_rt_text *math_rt_text_letter(double code) {
-    if (!(code >= 0 && code <= 0x10FFFF) || !math_rt_whole(code) ||
-        (code >= 0xD800 && code <= 0xDFFF)) {
+math_rt_text *math_rt_text_letter(int64_t code) {
+    if (code < 0 || code > 0x10FFFF || (code >= 0xD800 && code <= 0xDFFF)) {
         char message[96];
-        snprintf(message, sizeof message, "%g is the number of no letter", code);
+        snprintf(message, sizeof message, "%lld is the number of no letter", (long long)code);
         math_rt_stop(message);
     }
     uint32_t number = (uint32_t)code;
@@ -1904,18 +1971,16 @@ math_rt_text *math_rt_text_letter(double code) {
     return math_rt_text_new(bytes, length);
 }
 
-/* Files. A call that can fail writes a `Result` at `out`: 0 for `Ok`
-   and the value it gives, if it gives one, or 1 for `Err` and the text
-   of the reason. */
+/* Files. A call that can fail writes a `Result` at `out`: `Ok` and the
+   address it gives, if it gives one, or `Err` and the text of the reason. */
 
-static void math_rt_ok(double *out, double value) {
-    out[0] = 0;
-    out[1] = value;
+static void math_rt_ok(unsigned char *out, const void *value) {
+    math_rt_case(out, 0, &value, sizeof value);
 }
 
 /* `Err` with a reason like `cannot read data.txt: no such file or
    directory`. `to` is the second path of a call that takes 2. */
-static void math_rt_failed(double *out, const char *verb, const math_rt_text *path,
+static void math_rt_failed(unsigned char *out, const char *verb, const math_rt_text *path,
                            const math_rt_text *to, const char *reason) {
     math_rt_bytes message = {NULL, 0, 0};
     math_rt_add_bytes(&message, "cannot ", 7);
@@ -1934,12 +1999,12 @@ static void math_rt_failed(double *out, const char *verb, const math_rt_text *pa
     if (message.length > start && message.bytes[start] >= 'A' && message.bytes[start] <= 'Z') {
         message.bytes[start] = (char)(message.bytes[start] - 'A' + 'a');
     }
-    out[0] = 1;
-    out[1] = math_rt_real_of(math_rt_text_new(message.bytes, (int64_t)message.length));
+    math_rt_text *told = math_rt_text_new(message.bytes, (int64_t)message.length);
+    math_rt_case(out, 1, &told, sizeof told);
     free(message.bytes);
 }
 
-static void math_rt_failed_with(double *out, const char *verb, const math_rt_text *path,
+static void math_rt_failed_with(unsigned char *out, const char *verb, const math_rt_text *path,
                                 const math_rt_text *to, int error) {
     math_rt_failed(out, verb, path, to, strerror(error));
 }
@@ -1960,18 +2025,18 @@ static mode_t math_rt_kind(const math_rt_text *path) {
     return info.st_mode;
 }
 
-double math_rt_file_exists(const math_rt_text *path) {
-    return S_ISREG(math_rt_kind(path)) ? 1.0 : 0.0;
+int64_t math_rt_file_exists(const math_rt_text *path) {
+    return S_ISREG(math_rt_kind(path));
 }
 
-double math_rt_folder_exists(const math_rt_text *path) {
-    return S_ISDIR(math_rt_kind(path)) ? 1.0 : 0.0;
+int64_t math_rt_folder_exists(const math_rt_text *path) {
+    return S_ISDIR(math_rt_kind(path));
 }
 
 /* The file at a path, opened for reading. NULL when it cannot be read,
    with the reason at `out`. */
 static FILE *math_rt_open_read(const math_rt_text *path, const char *verb,
-                               const math_rt_text *to, double *out) {
+                               const math_rt_text *to, unsigned char *out) {
     if (!math_rt_path_fits(path)) {
         math_rt_failed(out, verb, path, to, MATH_RT_ZERO);
         return NULL;
@@ -1997,7 +2062,7 @@ static int math_rt_read_all(FILE *file, math_rt_bytes *into) {
     return !ferror(file);
 }
 
-void math_rt_read_file(const math_rt_text *path, double *out) {
+void math_rt_read_file(const math_rt_text *path, unsigned char *out) {
     FILE *file = math_rt_open_read(path, "read", NULL, out);
     if (file == NULL) {
         return;
@@ -2008,7 +2073,7 @@ void math_rt_read_file(const math_rt_text *path, double *out) {
     int error = errno != 0 ? errno : EIO;
     fclose(file);
     if (read) {
-        math_rt_ok(out, math_rt_real_of(math_rt_text_new(content.bytes, (int64_t)content.length)));
+        math_rt_ok(out, math_rt_text_new(content.bytes, (int64_t)content.length));
     } else {
         math_rt_failed_with(out, "read", path, NULL, error);
     }
@@ -2043,7 +2108,7 @@ void math_rt_keep_args(int64_t argc, char **argv, int64_t skip) {
 math_rt_list *math_rt_args(void) {
     math_rt_list *args = math_rt_texts();
     for (int64_t at = 1 + math_rt_skipped; at < math_rt_argc; at++) {
-        math_rt_add_text(args, math_rt_argv[at], (int64_t)strlen(math_rt_argv[at]));
+        math_rt_add_text(&args, math_rt_argv[at], (int64_t)strlen(math_rt_argv[at]));
     }
     return args;
 }
@@ -2055,7 +2120,7 @@ void math_rt_exit(int64_t code) {
 
 /* Writes the bytes into the file at a path, which `mode` opens. */
 static void math_rt_put(const math_rt_text *path, const char *bytes, size_t length,
-                        const char *mode, const char *verb, double *out) {
+                        const char *mode, const char *verb, unsigned char *out) {
     if (!math_rt_path_fits(path)) {
         math_rt_failed(out, verb, path, NULL, MATH_RT_ZERO);
         return;
@@ -2075,21 +2140,21 @@ static void math_rt_put(const math_rt_text *path, const char *bytes, size_t leng
         error = errno != 0 ? errno : EIO;
     }
     if (written && closed) {
-        math_rt_ok(out, 0);
+        math_rt_ok(out, NULL);
     } else {
         math_rt_failed_with(out, verb, path, NULL, error);
     }
 }
 
-void math_rt_write_file(const math_rt_text *path, const math_rt_text *text, double *out) {
+void math_rt_write_file(const math_rt_text *path, const math_rt_text *text, unsigned char *out) {
     math_rt_put(path, text->bytes, (size_t)text->length, "wb", "write", out);
 }
 
-void math_rt_append_file(const math_rt_text *path, const math_rt_text *text, double *out) {
+void math_rt_append_file(const math_rt_text *path, const math_rt_text *text, unsigned char *out) {
     math_rt_put(path, text->bytes, (size_t)text->length, "ab", "append to", out);
 }
 
-void math_rt_remove_file(const math_rt_text *path, double *out) {
+void math_rt_remove_file(const math_rt_text *path, unsigned char *out) {
     if (!math_rt_path_fits(path)) {
         math_rt_failed(out, "remove", path, NULL, MATH_RT_ZERO);
         return;
@@ -2102,10 +2167,10 @@ void math_rt_remove_file(const math_rt_text *path, double *out) {
         math_rt_failed_with(out, "remove", path, NULL, errno);
         return;
     }
-    math_rt_ok(out, 0);
+    math_rt_ok(out, NULL);
 }
 
-void math_rt_copy_file(const math_rt_text *from, const math_rt_text *to, double *out) {
+void math_rt_copy_file(const math_rt_text *from, const math_rt_text *to, unsigned char *out) {
     FILE *file = math_rt_open_read(from, "copy", to, out);
     if (file == NULL) {
         return;
@@ -2125,7 +2190,7 @@ void math_rt_copy_file(const math_rt_text *from, const math_rt_text *to, double 
     free(content.bytes);
 }
 
-void math_rt_rename(const math_rt_text *from, const math_rt_text *to, double *out) {
+void math_rt_rename(const math_rt_text *from, const math_rt_text *to, unsigned char *out) {
     if (!math_rt_path_fits(from) || !math_rt_path_fits(to)) {
         math_rt_failed(out, "rename", from, to, MATH_RT_ZERO);
         return;
@@ -2134,12 +2199,12 @@ void math_rt_rename(const math_rt_text *from, const math_rt_text *to, double *ou
         math_rt_failed_with(out, "rename", from, to, errno);
         return;
     }
-    math_rt_ok(out, 0);
+    math_rt_ok(out, NULL);
 }
 
 /* Makes the folder at a path and each folder above it that is missing.
    A folder that is there already is fine. */
-void math_rt_make_folder(const math_rt_text *path, double *out) {
+void math_rt_make_folder(const math_rt_text *path, unsigned char *out) {
     if (!math_rt_path_fits(path)) {
         math_rt_failed(out, "make", path, NULL, MATH_RT_ZERO);
         return;
@@ -2171,11 +2236,11 @@ void math_rt_make_folder(const math_rt_text *path, double *out) {
         math_rt_failed_with(out, "make", path, NULL, EEXIST);
         return;
     }
-    math_rt_ok(out, 0);
+    math_rt_ok(out, NULL);
 }
 
 /* Removes the folder at a path, which has to be empty. */
-void math_rt_remove_folder(const math_rt_text *path, double *out) {
+void math_rt_remove_folder(const math_rt_text *path, unsigned char *out) {
     if (!math_rt_path_fits(path)) {
         math_rt_failed(out, "remove", path, NULL, MATH_RT_ZERO);
         return;
@@ -2184,7 +2249,7 @@ void math_rt_remove_folder(const math_rt_text *path, double *out) {
         math_rt_failed_with(out, "remove", path, NULL, errno);
         return;
     }
-    math_rt_ok(out, 0);
+    math_rt_ok(out, NULL);
 }
 
 static int math_rt_by_name(const void *first, const void *second) {
@@ -2193,7 +2258,7 @@ static int math_rt_by_name(const void *first, const void *second) {
 
 /* The names in the folder at a path, files and folders, in the order of
    their bytes. */
-void math_rt_read_folder(const math_rt_text *path, double *out) {
+void math_rt_read_folder(const math_rt_text *path, unsigned char *out) {
     if (!math_rt_path_fits(path)) {
         math_rt_failed(out, "read", path, NULL, MATH_RT_ZERO);
         return;
@@ -2230,9 +2295,9 @@ void math_rt_read_folder(const math_rt_text *path, double *out) {
     }
     math_rt_list *list = math_rt_texts();
     for (size_t at = 0; at < count; at++) {
-        math_rt_add_text(list, names[at], (int64_t)strlen(names[at]));
+        math_rt_add_text(&list, names[at], (int64_t)strlen(names[at]));
         free(names[at]);
     }
     free(names);
-    math_rt_ok(out, math_rt_real_of(list));
+    math_rt_ok(out, list);
 }

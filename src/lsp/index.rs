@@ -254,7 +254,12 @@ impl Ty {
                 let held = || option((**element).clone());
                 let same = || Some(self.clone());
                 let gives = |op: ArrayOp| match op {
-                    ArrayOp::Remove | ArrayOp::Insert | ArrayOp::Map | ArrayOp::Fold => None,
+                    ArrayOp::Remove
+                    | ArrayOp::Insert
+                    | ArrayOp::Reserve
+                    | ArrayOp::ShrinkToFit
+                    | ArrayOp::Map
+                    | ArrayOp::Fold => None,
                     ArrayOp::Pop | ArrayOp::First | ArrayOp::Last | ArrayOp::Find => held(),
                     ArrayOp::Contains | ArrayOp::Any | ArrayOp::All => Some(Self::Bool),
                     ArrayOp::IndexOf => option(Self::Whole(Whole::Z)),
