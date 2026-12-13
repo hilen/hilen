@@ -146,7 +146,7 @@ fn a_wrong_use_of_a_number_function_is_refused() {
     );
     assert_eq!(
         error("random R = a\n\nmain {\n    print(1)\n}\n"),
-        "main.math:1:1: `random` is built in and cannot be defined"
+        "main.math:1:1: `random` belongs to the standard library, a program cannot define it"
     );
 }
 

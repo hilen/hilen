@@ -3,7 +3,7 @@
 
 use super::Parser;
 use crate::{
-    ast::{Impl, TypeName},
+    ast::{ARRAY, DICTIONARY, Impl, TypeName},
     error::Error,
     lexer::TokenKind,
 };
@@ -22,17 +22,20 @@ impl Parser<'_> {
             None
         };
         let (name, pos) = self.name("a struct name")?;
-        let args = self
-            .declared()?
-            .into_iter()
-            .map(|named| TypeName {
-                library: None,
-                name: named.name,
-                pos: named.pos,
-                args: Vec::new(),
-                list: None,
-            })
-            .collect();
+        let args = if library.is_none() && (name == ARRAY || name == DICTIONARY) {
+            self.element_types()?
+        } else {
+            self.declared()?
+                .into_iter()
+                .map(|named| TypeName {
+                    library: None,
+                    name: named.name,
+                    pos: named.pos,
+                    args: Vec::new(),
+                    list: None,
+                })
+                .collect()
+        };
         let target = TypeName {
             library,
             name,
@@ -80,5 +83,24 @@ impl Parser<'_> {
             methods,
             statics,
         })
+    }
+
+    /// The types in `< >` behind `Array` or `Dictionary`, for a block of the
+    /// methods of 1 such type, like `Array<Text> { .. }`.
+    fn element_types(&mut self) -> Result<Vec<TypeName>, Error> {
+        let mut types = Vec::new();
+        if self.peek() != &TokenKind::Less {
+            return Ok(types);
+        }
+        self.notes.type_brackets.push(self.at);
+        self.advance();
+        loop {
+            types.push(self.type_name("a type")?);
+            if !self.eat(&TokenKind::Comma) {
+                break;
+            }
+        }
+        self.close_type()?;
+        Ok(types)
     }
 }

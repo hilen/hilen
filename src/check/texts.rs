@@ -1,45 +1,18 @@
-//! Texts: a text with values in braces, `+` of 2 texts, the built in
-//! methods of a text, and the file functions of the standard library.
+//! Texts: a text with values in braces and the calls of the methods of
+//! `std/text.math`.
 
-use super::{
-    body::Scope,
-    call::wrong_count,
-    expr::unknown,
-    template::{Named, Want},
-};
+use super::{body::Scope, template::Callee};
 use crate::{
-    ast::{self, OPTION, RESULT, TEXT},
-    builtins::{FileOp, Gives},
-    error::{Error, Pos, Unit},
+    ast::{self, TEXT},
+    error::{Error, Pos},
     number::Whole,
-    typed::{Builtin, Expr, ExprKind, Piece, TextOp, Type},
+    typed::{Expr, ExprKind, Piece, Type},
 };
-
-/// The file function a name means, None for any other name.
-pub(super) fn file_op(name: &str) -> Option<FileOp> {
-    FileOp::named(name)
-}
-
-fn built_in(op: Builtin, args: Vec<Expr>, ty: Type) -> Expr {
-    Expr {
-        kind: ExprKind::Builtin {
-            op,
-            args,
-            changed: None,
-        },
-        ty,
-    }
-}
 
 pub(super) const BYTE: Type = Type::Whole(Whole {
     bits: 8,
     signed: false,
 });
-
-/// The method of a text a name means, among `ops`.
-fn text_op(ops: &[TextOp], name: &str) -> Option<TextOp> {
-    ops.iter().copied().find(|op| op.name() == name)
-}
 
 impl<'a> Scope<'a> {
     /// A text with values in braces, like `"total {sum}"`.
@@ -61,99 +34,19 @@ impl<'a> Scope<'a> {
         })
     }
 
-    /// `+` of 2 texts: a text of the letters of both.
-    pub(super) fn join_texts(&self, left: Expr, right: Expr) -> Expr {
-        built_in(Builtin::Text(TextOp::Join), vec![left, right], Type::Text)
-    }
-
-    /// A method of a text called with no `()`, like `line.trim`.
+    /// A method of `std/text.math` called with no `()`, like `line.trim`.
     pub(super) fn text_member(&mut self, base: Expr, name: &str, pos: Pos) -> Result<Expr, Error> {
-        let Some(op) = text_op(&TextOp::MEMBERS, name) else {
-            let takes = text_op(&TextOp::METHODS, name).or(text_op(&TextOp::PLACES, name));
-            let problem = if takes.is_some() {
-                format!("`{name}` takes a value, so it is called with `()`")
-            } else {
-                format!("a `{TEXT}` has no method `{name}`")
-            };
-            return Err(Error::at(pos, problem));
-        };
-        let texts = self.tables.array_of(Type::Text);
-        let ty = match op {
-            TextOp::Count | TextOp::Size => Type::Whole(Whole::Z),
-            TextOp::Byte => BYTE,
-            TextOp::Empty => Type::Bool,
-            TextOp::Append => Type::Unit,
-            TextOp::Number => match self.std_copy(OPTION, Type::Real, pos)? {
-                Some(ty) => ty,
-                None => return Ok(unknown()),
-            },
-            TextOp::Lines | TextOp::Words => texts,
-            TextOp::Trim
-            | TextOp::Split
-            | TextOp::Contains
-            | TextOp::StartsWith
-            | TextOp::EndsWith
-            | TextOp::Join
-            | TextOp::Part
-            | TextOp::Letter => Type::Text,
-        };
-        Ok(built_in(Builtin::Text(op), vec![base], ty))
-    }
-
-    /// `byte(at)` or `part(from, to)` of a text.
-    fn text_places(
-        &mut self,
-        base: Expr,
-        op: TextOp,
-        args: &'a [ast::Expr],
-        pos: Pos,
-    ) -> Result<Expr, Error> {
-        let (needed, ty) = if op == TextOp::Byte {
-            (1, BYTE)
-        } else {
-            (2, Type::Text)
-        };
-        if args.len() != needed {
-            return Err(wrong_count(op.name(), needed, args.len(), pos));
+        let callee = self.text_callee(name, pos)?;
+        if self.tables.takes(callee) != 0 {
+            return Err(Error::at(
+                pos,
+                format!("`{name}` takes a value, so it is called with `()`"),
+            ));
         }
-        let mut values = vec![base];
-        for arg in args {
-            values.push(self.place_in_text(arg)?);
-        }
-        Ok(built_in(Builtin::Text(op), values, ty))
+        self.read(callee, Some(base), pos)
     }
 
-    /// A place of a byte in a text, or the number of a letter: a whole
-    /// number of any type.
-    fn place_in_text(&mut self, source: &'a ast::Expr) -> Result<Expr, Error> {
-        let found = self.value(source)?;
-        match self.now(found.ty) {
-            Type::Whole(_) | Type::Open(_) | Type::Unknown => Ok(found),
-            other => Err(Error::at(
-                source.pos,
-                format!(
-                    "a whole number is needed here, but this is {}",
-                    self.a(other)
-                ),
-            )),
-        }
-    }
-
-    /// `letter(code)`: the text of the letter with this number.
-    pub(super) fn letter(&mut self, args: &'a [ast::Expr], pos: Pos) -> Result<Expr, Error> {
-        let [code] = args else {
-            return Err(wrong_count(TextOp::Letter.name(), 1, args.len(), pos));
-        };
-        let code = self.place_in_text(code)?;
-        Ok(built_in(
-            Builtin::Text(TextOp::Letter),
-            vec![code],
-            Type::Text,
-        ))
-    }
-
-    /// A method of a text with `()`, like `line.split(",")`. Each takes 1
-    /// text.
+    /// A method of `std/text.math` called with `()`, like `line.split(",")`.
     pub(super) fn text_method(
         &mut self,
         base: Expr,
@@ -161,82 +54,16 @@ impl<'a> Scope<'a> {
         args: &'a [ast::Expr],
         pos: Pos,
     ) -> Result<Expr, Error> {
-        if let Some(op) = text_op(&TextOp::PLACES, name) {
-            return self.text_places(base, op, args, pos);
+        let callee = self.text_callee(name, pos)?;
+        if self.tables.takes(callee) == 0 && !args.is_empty() {
+            return Err(Error::at(pos, format!("`{name}` takes no value")));
         }
-        let Some(op) = text_op(&TextOp::METHODS, name) else {
-            let member = text_op(&TextOp::MEMBERS, name).is_some();
-            // A member called with `()` and no value is the member.
-            if member && args.is_empty() {
-                return self.text_member(base, name, pos);
-            }
-            let problem = if member {
-                format!("`{name}` takes no value")
-            } else {
-                format!("a `{TEXT}` has no method `{name}`")
-            };
-            return Err(Error::at(pos, problem));
-        };
-        let [arg] = args else {
-            return Err(wrong_count(name, 1, args.len(), pos));
-        };
-        let value = self.lent(arg, Type::Text, false)?;
-        let ty = match op {
-            TextOp::Split => self.tables.array_of(Type::Text),
-            _ => Type::Bool,
-        };
-        Ok(built_in(Builtin::Text(op), vec![base, value], ty))
+        self.invoke(callee, Some(base), args, pos)
     }
 
-    /// A call of a file function, like `read_file("data.txt")`.
-    pub(super) fn file_call(
-        &mut self,
-        op: FileOp,
-        name: &str,
-        args: &'a [ast::Expr],
-        pos: Pos,
-    ) -> Result<Expr, Error> {
-        let needed = op.params().len();
-        if args.len() != needed {
-            return Err(wrong_count(name, needed, args.len(), pos));
-        }
-        let mut values = Vec::with_capacity(args.len());
-        for arg in args {
-            values.push(self.lent(arg, Type::Text, false)?);
-        }
-        let given = match op.gives() {
-            Gives::Bool => return Ok(built_in(Builtin::File(op), values, Type::Bool)),
-            Gives::Done => Type::Unit,
-            Gives::Text => Type::Text,
-            Gives::Texts => self.tables.array_of(Type::Text),
-        };
-        match self.std_copy(RESULT, given, pos)? {
-            Some(ty) => Ok(built_in(Builtin::File(op), values, ty)),
-            None => Ok(unknown()),
-        }
-    }
-
-    /// The copy of the template enum `name` of the standard library for
-    /// `of` as its `T`. None while it is not made yet, which asks for it.
-    pub(super) fn std_copy(
-        &mut self,
-        name: &str,
-        of: Type,
-        pos: Pos,
-    ) -> Result<Option<Type>, Error> {
-        let tables = self.tables;
-        let Some(Named::Template(template)) = tables.struct_names.of(Unit::Std, name) else {
-            return Err(Error::at(
-                pos,
-                format!("the standard library has no `{name}`"),
-            ));
-        };
-        match tables.struct_copies.get(&(template, of)) {
-            Some(&owner) => Ok(Some(Type::Struct(owner))),
-            None => {
-                self.wants.push(Want::Struct { template, of, pos });
-                Ok(None)
-            }
-        }
+    fn text_callee(&self, name: &str, pos: Pos) -> Result<Callee, Error> {
+        self.tables
+            .text_method(name)
+            .ok_or_else(|| Error::at(pos, format!("a `{TEXT}` has no method `{name}`")))
     }
 }

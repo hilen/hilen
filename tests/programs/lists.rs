@@ -347,7 +347,7 @@ fn a_wrong_list_is_refused() {
     );
     assert_eq!(
         main("    xs: [R] = [1]\n    print(xs == xs)\n"),
-        "main.math:3:11: `==` compares 2 numbers, 2 `Bool` values or 2 texts, but this is a `[R]`"
+        "main.math:3:11: `==` compares 2 numbers, 2 `Bool` values, 2 texts or 2 structs, but this is a `[R]`"
     );
     assert_eq!(
         main("    print(5[0])\n"),

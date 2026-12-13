@@ -57,7 +57,7 @@ impl<'a> Scope<'a> {
                 let found = found?;
                 let before = self.now(found.ty);
                 let found = match hint {
-                    Some(wanted) => match self.heap_fit(&found, wanted) {
+                    Some(wanted) => match self.heap_fit(&found, wanted, tail.pos)? {
                         Some(fitting) => fitting,
                         None => self.wrap_some(found, wanted).0,
                     },
@@ -309,8 +309,14 @@ fn quiet(value: &Expr) -> bool {
         ExprKind::Binary { left, right, .. } | ExprKind::Logic { left, right, .. } => {
             quiet(left) && quiet(right)
         }
-        ExprKind::Compare { first, links } => {
-            quiet(first) && links.iter().all(|(_, value)| quiet(value))
+        ExprKind::Compare {
+            first,
+            links,
+            calls,
+        } => {
+            calls.iter().all(Option::is_none)
+                && quiet(first)
+                && links.iter().all(|(_, value)| quiet(value))
         }
         ExprKind::Literal(fields) => fields.iter().all(|(_, value)| quiet(value)),
         ExprKind::Variant { values, .. } => values.iter().all(quiet),

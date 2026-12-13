@@ -150,12 +150,9 @@ pub(super) fn renumber(expr: &mut Expr, new: &mut dyn FnMut(usize) -> usize) {
                 in_place(place, new);
             }
         }
-        ExprKind::Heap(
-            HeapOp::New(inner)
-            | HeapOp::Weak(inner)
-            | HeapOp::Get(inner)
-            | HeapOp::Deref { base: inner, .. },
-        ) => renumber(inner, new),
+        ExprKind::Heap(HeapOp::Get(inner) | HeapOp::Deref { base: inner, .. }) => {
+            renumber(inner, new);
+        }
         ExprKind::Convert(inner)
         | ExprKind::Cloned(inner)
         | ExprKind::Flip(inner)
@@ -193,7 +190,7 @@ pub(super) fn renumber(expr: &mut Expr, new: &mut dyn FnMut(usize) -> usize) {
             }
         }
         ExprKind::Variant { values, .. } => all(values, new),
-        ExprKind::Call { args, changed, .. } | ExprKind::Builtin { args, changed, .. } => {
+        ExprKind::Call { args, changed, .. } => {
             all(args, new);
             if let Some(place) = changed {
                 in_place(place, new);
@@ -222,7 +219,7 @@ pub(super) fn renumber(expr: &mut Expr, new: &mut dyn FnMut(usize) -> usize) {
             in_block(then, new);
             in_block(otherwise, new);
         }
-        ExprKind::Compare { first, links } => {
+        ExprKind::Compare { first, links, .. } => {
             renumber(first, new);
             for (_, right) in links {
                 renumber(right, new);

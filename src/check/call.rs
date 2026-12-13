@@ -1,4 +1,4 @@
-//! The calls of a body: a function, a method, and a sign that a method
+//! The calls of a body: a function, a method, and an operator that a method
 //! gives its meaning to. A call that takes no value and gives one is
 //! written with no `()`, like `end.length`. Any other call has them.
 //!
@@ -13,18 +13,16 @@ use super::{
     body::Scope,
     captures::names,
     expr::unknown,
-    known::{constant, known},
+    known::{constant, known, known_call},
+    lists::list_kind,
     names::Seen,
-    random::{RANDOM, SEED, random},
-    template::{Callee, Pattern},
-    texts::file_op,
+    template::{Callee, Owner, Pattern},
 };
 use crate::{
     ast::{self, BOOL, BinaryOp, EXPECT, GET, TypeName},
-    builtins::{SystemOp, TimeOp},
     error::{Error, Pos, Unit},
     meta::Known,
-    typed::{Expr, ExprKind, Field, Out, TextOp, Type, heap::HeapOp},
+    typed::{Expr, ExprKind, Field, Out, Type},
 };
 
 /// Where the types written in the `< >` of a call start: at the first one
@@ -134,27 +132,6 @@ impl<'a> Scope<'a> {
                 return self.invoke(method, Some(receiver), args, pos);
             }
         }
-        if let Some(op) = file_op(name) {
-            return self.file_call(op, name, args, pos);
-        }
-        if name == TextOp::Letter.name() {
-            return self.letter(args, pos);
-        }
-        if name == SEED {
-            return self.seed(args, pos);
-        }
-        if name == RANDOM {
-            if !args.is_empty() {
-                return Err(wrong_count(RANDOM, 0, args.len(), pos));
-            }
-            return Ok(random());
-        }
-        if let Some(op) = TimeOp::named(name) {
-            return self.time_call(op, args, pos);
-        }
-        if let Some(op) = SystemOp::named(name) {
-            return self.system_call(op, args, pos);
-        }
         match self.tables.function(self.unit, name) {
             Seen::One(function) => self.invoke(function, None, args, pos),
             Seen::Many(libraries) => Err(self.tables.in_many(name, &libraries, pos)),
@@ -215,7 +192,7 @@ impl<'a> Scope<'a> {
                 format!("`{name}` gives no value, so it is called with `()`"),
             ));
         }
-        self.invoke_values(function, receiver, Vec::new(), pos)
+        self.invoke_values(function, receiver, Vec::new(), &[], pos)
     }
 
     /// A call of a method with `()`, like `end.move_by(3, 4)`. `types`
@@ -234,11 +211,14 @@ impl<'a> Scope<'a> {
         {
             return Ok(found);
         }
+        if let Some(function) = self.static_of(base, name, pos)? {
+            if !types.is_empty() {
+                return self.typed_static_call(function, name, args, types, pos);
+            }
+            return self.invoke(function, None, args, pos);
+        }
         if !types.is_empty() {
             return self.typed_method_call(base, name, args, types, pos);
-        }
-        if let Some(function) = self.static_of(base, name, pos)? {
-            return self.invoke(function, None, args, pos);
         }
         // A function with its library in front of it, like `geo.area(3, 4)`.
         if let Some(library) = self.library_of(base) {
@@ -271,18 +251,22 @@ impl<'a> Scope<'a> {
     ) -> Result<Expr, Error> {
         let owner = match value.ty {
             Type::Struct(owner) => owner,
-            // `w.get()` is `w.get`, which the compiler makes.
+            // `w.get()` is `w.get`, which reads the value where it is.
             Type::Weak(at) if name == GET && args.is_empty() => {
                 return self.weak_get(value, at, pos);
             }
             Type::Heap(_) | Type::Weak(_) => {
-                if let Some(method) = self.heap_method(value.ty, name) {
+                if let Some(method) = self.class_method(value.ty, name) {
                     return self.invoke(Callee::Template(method), Some(value), args, pos);
                 }
                 let inner = self.through(value);
                 return self.method_of(inner, name, args, pos);
             }
             Type::Real | Type::Float32 | Type::Whole(_) | Type::Open(_) => {
+                let ty = self.pin(value.ty);
+                if let Some(&function) = self.tables.methods.get(&(Owner::Type(ty), name)) {
+                    return self.invoke(Callee::Function(function), Some(value), args, pos);
+                }
                 return Err(Error::at(pos, "a number has no methods"));
             }
             Type::Bool => return Err(Error::at(pos, format!("a `{BOOL}` has no methods"))),
@@ -294,7 +278,13 @@ impl<'a> Scope<'a> {
                 {
                     return Ok(found);
                 }
-                return self.list_method(value, name, args, pos);
+                if let Some(found) = self.std_list_method(value.clone(), name, args, pos)? {
+                    return Ok(found);
+                }
+                return Err(Error::at(
+                    pos,
+                    format!("{} has no method `{name}`", list_kind(self.now(value.ty))),
+                ));
             }
             Type::Function(_) => return Err(Error::at(pos, "a function has no methods")),
             Type::Handle(_) => return Err(Error::at(pos, "a handle of C has no methods")),
@@ -370,8 +360,36 @@ impl<'a> Scope<'a> {
         self.invoke(callee, Some(value), args, pos)
     }
 
-    /// A sign between 2 values. 2 numbers are computed at once, any other
-    /// pair of types calls the method that gives the sign its meaning.
+    /// A call of a template `static` function with its types written in
+    /// `< >`, like `Heap.new<Point>(p)`.
+    fn typed_static_call(
+        &mut self,
+        function: Callee,
+        name: &str,
+        args: &'a [ast::Expr],
+        types: &'a [Option<TypeName>],
+        pos: Pos,
+    ) -> Result<Expr, Error> {
+        let Callee::Template(template) = function else {
+            return Err(Error::at(
+                first_type(types, pos),
+                format!("`{name}` is no template, so no `< >` stands behind it"),
+            ));
+        };
+        let expected = self.expected.take();
+        let explicit = self.explicit_types(types)?;
+        self.expected = expected;
+        self.explicit = Some(explicit);
+        // A function that takes no value has its `( )` here only to end the
+        // `< >`.
+        if args.is_empty() && self.tables.templates[template].params.is_empty() {
+            return self.read(function, None, pos);
+        }
+        self.invoke(function, None, args, pos)
+    }
+
+    /// An operator between 2 values. 2 numbers are computed at once, any other
+    /// pair of types calls the method that gives the operator its meaning.
     pub(super) fn binary(
         &mut self,
         op: BinaryOp,
@@ -391,50 +409,44 @@ impl<'a> Scope<'a> {
             return self.sum(op, left, right, pos);
         }
         // A written number next to a value that is no number is of the
-        // number type that has the sign with it, like the `2` of
+        // number type that has the operator with it, like the `2` of
         // `2 * point`.
         let tables = self.tables;
         if matches!(left.ty, Type::Open(_))
             && tables.settled(right.ty)
-            && let Some(ty) = self.sign_owner(op, right.ty, true)
+            && let Some(ty) = self.operator_owner(op, right.ty, true)
         {
             self.meet(left.ty, ty);
             left.ty = self.now(left.ty);
         }
         if matches!(right.ty, Type::Open(_))
             && tables.settled(left.ty)
-            && let Some(ty) = self.sign_owner(op, left.ty, false)
+            && let Some(ty) = self.operator_owner(op, left.ty, false)
         {
             self.meet(right.ty, ty);
             right.ty = self.now(right.ty);
         }
-        if op == BinaryOp::Add && left.ty == Type::Text && right.ty == Type::Text {
-            return Ok(self.join_texts(left, right));
-        }
-        if op == BinaryOp::Add
-            && matches!(left.ty, Type::Array(_))
-            && matches!(right.ty, Type::Array(_))
-        {
-            return self.join(left, right, pos);
-        }
-        // The method of a sign is found by both types.
+        // The method of an operator is found by both types.
         if !tables.settled(left.ty) || !tables.settled(right.ty) {
             return Ok(unknown());
         }
         let key = (left.ty, Operator::Binary(op, right.ty));
         if let Some(&function) = tables.operators.get(&key) {
-            return self.invoke_values(function, Some(left), vec![right], pos);
+            return self.invoke_values(function, Some(left), vec![right], &[], pos);
         }
         let types = format!("{} and {}", self.a(left.ty), self.a(right.ty));
-        match tables.signs(op, left.ty, Some(right.ty)).as_slice() {
+        match tables
+            .operators_for(op.written(), left.ty, Some(right.ty))
+            .as_slice()
+        {
             [] => Err(Error::at(
                 pos,
-                format!("`{}` is not defined for {types}", op.sign()),
+                format!("`{}` is not defined for {types}", op.written()),
             )),
-            [template] => self.sign_copy(*template, left, vec![right], pos),
+            [template] => self.operator_copy(*template, left, vec![right], pos),
             _ => Err(Error::at(
                 pos,
-                format!("`{}` is defined twice for {types}", op.sign()),
+                format!("`{}` is defined twice for {types}", op.written()),
             )),
         }
     }
@@ -467,17 +479,20 @@ impl<'a> Scope<'a> {
             return Ok(unknown());
         }
         if let Some(&function) = tables.operators.get(&(value.ty, Operator::Negate)) {
-            return self.invoke_values(function, Some(value), Vec::new(), pos);
+            return self.invoke_values(function, Some(value), Vec::new(), &[], pos);
         }
         let ty = self.a(value.ty);
-        match tables.signs(BinaryOp::Subtract, value.ty, None).as_slice() {
+        match tables
+            .operators_for(BinaryOp::Subtract.written(), value.ty, None)
+            .as_slice()
+        {
             [] => Err(Error::at(pos, format!("`-` is not defined for {ty}"))),
-            [template] => self.sign_copy(*template, value, Vec::new(), pos),
+            [template] => self.operator_copy(*template, value, Vec::new(), pos),
             _ => Err(Error::at(pos, format!("`-` is defined twice for {ty}"))),
         }
     }
 
-    /// A value a sign works on.
+    /// A value an operator works on.
     fn operand(&mut self, source: &'a ast::Expr) -> Result<Expr, Error> {
         let found = self.expr(source)?;
         match found.ty {
@@ -548,8 +563,9 @@ impl<'a> Scope<'a> {
                 // that.
                 let late =
                     |pattern: &Pattern| matches!(pattern, Pattern::Function(..)) && pattern.any();
+                let lent_to_c = tables.lent_to_c(found)?;
                 let mut read: Vec<Option<Expr>> = Vec::with_capacity(args.len());
-                for (arg, pattern) in args.iter().zip(&found.params) {
+                for (at, (arg, pattern)) in args.iter().zip(&found.params).enumerate() {
                     if late(pattern) {
                         read.push(None);
                         continue;
@@ -565,20 +581,20 @@ impl<'a> Scope<'a> {
                     let mut value = self.value(arg)?;
                     // A heap gives its value where the type is known.
                     if let Some(wanted) = filled
-                        && let Some(fitting) = self.heap_fit(&value, wanted)
+                        && let Some(fitting) = self.heap_fit(&value, wanted, arg.pos)?
                     {
                         self.note_wrap(arg.pos, self.now(value.ty), &fitting);
                         value = fitting;
                     }
-                    // A parameter written as a heap takes it, and one written
-                    // as a `Weak` gets one to it.
+                    // A parameter written as a heap takes it, unless the C of
+                    // the function only reads it, and one written as a `Weak`
+                    // gets one to it.
                     match (pattern, self.now(value.ty)) {
-                        (Pattern::Heap(_), _) => value = self.taken(value, arg.pos)?,
-                        (Pattern::Weak(_), Type::Heap(at)) => {
-                            value = Expr {
-                                kind: ExprKind::Heap(HeapOp::Weak(Box::new(value))),
-                                ty: Type::Weak(at),
-                            };
+                        (Pattern::Heap(_), _) if !lent_to_c.contains(&at) => {
+                            value = self.taken(value, arg.pos)?;
+                        }
+                        (Pattern::Weak(_), Type::Heap(_)) => {
+                            value = self.weak_to(value, arg.pos)?
                         }
                         _ => {}
                     }
@@ -598,7 +614,8 @@ impl<'a> Scope<'a> {
                 }
             }
         };
-        self.invoke_values(function, receiver, values, pos)
+        let places: Vec<Pos> = args.iter().map(|arg| arg.pos).collect();
+        self.invoke_values(function, receiver, values, &places, pos)
     }
 
     /// Notes each value of a call of `function` that moves and is lent, so
@@ -618,17 +635,17 @@ impl<'a> Scope<'a> {
                 ));
             }
             let ty = self.now(*ty);
-            if !takes && self.tables.moves(ty) && !matches!(ty, Type::Function(_)) && named(arg) {
+            if !takes && self.tables.moves(ty) && !matches!(ty, Type::Function(_)) && arg.named() {
                 self.found.note_lent(arg.pos);
             }
         }
         Ok(())
     }
 
-    /// A sign that a template gives its meaning to: a call of its copy for
-    /// the types around the sign. `receiver` is the value left of the sign
-    /// and `values` the one right of it, if there is one.
-    fn sign_copy(
+    /// An operator that a template gives its meaning to: a call of its copy for
+    /// the types around the operator. `receiver` is the value left of the
+    /// operator and `values` the one right of it, if there is one.
+    fn operator_copy(
         &mut self,
         template: usize,
         receiver: Expr,
@@ -644,17 +661,19 @@ impl<'a> Scope<'a> {
             (None, None),
             pos,
         )? {
-            Some(function) => self.invoke_values(function, Some(receiver), values, pos),
+            Some(function) => self.invoke_values(function, Some(receiver), values, &places, pos),
             None => Ok(unknown()),
         }
     }
 
-    /// A call whose values have their types already.
-    fn invoke_values(
+    /// A call whose values have their types already. `places` are where
+    /// the values stand, when the source writes them.
+    pub(super) fn invoke_values(
         &mut self,
         function: usize,
         receiver: Option<Expr>,
         values: Vec<Expr>,
+        places: &[Pos],
         pos: Pos,
     ) -> Result<Expr, Error> {
         let tables = self.tables;
@@ -670,6 +689,11 @@ impl<'a> Scope<'a> {
             && all_known
         {
             return Ok(known(value.clone(), signature.result));
+        }
+        if let Some(symbol) = &signature.import_c
+            && let Some(value) = known_call(symbol, receiver.iter().chain(&values))
+        {
+            return Ok(known(value, signature.result));
         }
         if let Some(meta) = tables.meta_in(signature.result)
             && !self.trying()
@@ -703,7 +727,7 @@ impl<'a> Scope<'a> {
         let mut taken = Vec::with_capacity(values.len());
         for (at, value) in values.into_iter().enumerate() {
             taken.push(if signature.takes.contains(&at) {
-                self.taken(value, pos)?
+                self.taken(value, places.get(at).copied().unwrap_or(pos))?
             } else {
                 value
             });
@@ -728,8 +752,14 @@ impl<'a> Scope<'a> {
         if let Some(receiver) = receiver {
             if let Some(change) = signature.changes {
                 // The method has no mark that says it changes its struct,
-                // so the message names the line that does.
-                let why = format!("`{name}` changes its struct in line {}", change.line);
+                // so the message names the line that does. A method in C
+                // has no such line.
+                let why = match signature.owner {
+                    Some(ty @ (Type::Array(_) | Type::Dict(_))) if signature.import_c.is_some() => {
+                        format!("`{name}` changes {}", list_kind(ty))
+                    }
+                    _ => format!("`{name}` changes its struct in line {}", change.line),
+                };
                 let Some(place) = self.place(&receiver) else {
                     return Err(Error::at(
                         pos,
@@ -755,15 +785,5 @@ impl<'a> Scope<'a> {
             },
             ty: gives,
         })
-    }
-}
-
-/// The value is a name or a part of one, like `xs`, `p.name` or `xs[0]`,
-/// which stays after a call that is lent it.
-fn named(value: &ast::Expr) -> bool {
-    match &value.kind {
-        ast::ExprKind::Variable(_) | ast::ExprKind::SelfValue => true,
-        ast::ExprKind::Field { base, .. } | ast::ExprKind::Index { base, .. } => named(base),
-        _ => false,
     }
 }

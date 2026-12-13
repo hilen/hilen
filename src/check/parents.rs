@@ -1,6 +1,6 @@
-//! Structs with a parent, like `Dog: Animal { .. }`. A child holds the
-//! fields of its parent first and takes its methods, but not its signs and
-//! not the methods of `OWN_ONLY`. No method and no field of a child has the name of a
+//! Structs with a parent, like `Dog: Animal { .. }`. A child holds the fields
+//! of its parent first and takes its methods, but not its operators and not the
+//! methods of `OWN_ONLY`. No method and no field of a child has the name of a
 //! method it takes.
 
 use super::{
@@ -165,7 +165,7 @@ impl<'a> Tables<'a> {
             };
             for method in &block.methods {
                 let name = method.name.as_str();
-                if OWN_ONLY.contains(&name) || BinaryOp::of_sign(name).is_some() {
+                if OWN_ONLY.contains(&name) || BinaryOp::of_operator(name).is_some() {
                     continue;
                 }
                 if let Some(taken) = taken(owner, name) {

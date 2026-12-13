@@ -64,7 +64,7 @@ fn a_value_of_a_template_struct_has_the_type_of_its_values() {
     assert_eq!(describe("p"), "p: Pair<R>");
     assert_eq!(describe("q"), "q: Pair<C>");
     assert_eq!(describe("typed"), "typed: Pair<Pair<R>>");
-    // A field, a method and a sign of a template struct give the `T` of
+    // A field, a method and an operator of a template struct give the `T` of
     // the value they are used on.
     assert_eq!(describe("part"), "part: C");
     assert_eq!(describe("back"), "back: Pair<R>");
@@ -86,7 +86,7 @@ fn a_template_says_what_it_gives_as_far_as_the_tokens_tell() {
     // A `Pair` with no `< >` is the one of `T`.
     assert_eq!(function("flip"), "flip Pair -> Pair");
     assert_eq!(function("total"), "total Pair<R> -> R");
-    // What a sign gives for 2 values of `T` depends on the type.
+    // What an operator gives for 2 values of `T` depends on the type.
     assert_eq!(function("square"), "square T");
     let of_pair = |name: &str| known(&index).describe(&method("Pair", name), PAIR).unwrap();
     assert_eq!(of_pair("swapped"), "swapped -> Pair");

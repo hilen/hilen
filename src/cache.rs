@@ -1,6 +1,6 @@
-//! The folder the compiler keeps what it made once and needs again, like
-//! the object file of the C runtime. It is `math` in the cache folder of
-//! the user.
+//! The folder the compiler keeps what it made once and needs again, like the
+//! object file of the C of the standard library. It is `math` in the cache
+//! folder of the user.
 
 use std::{
     env::var_os,

@@ -170,7 +170,7 @@ fn a_wrong_function_value_is_refused() {
     );
     assert_eq!(
         half("print(half == half)"),
-        "main.math:3:11: `==` compares 2 numbers, 2 `Bool` values or 2 texts, but this is a `R -> R`"
+        "main.math:3:11: `==` compares 2 numbers, 2 `Bool` values, 2 texts or 2 structs, but this is a `R -> R`"
     );
     assert_eq!(
         half("print(half.x)"),

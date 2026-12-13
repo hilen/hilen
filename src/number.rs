@@ -138,7 +138,7 @@ pub fn fits(from: Type, to: Type) -> bool {
     }
 }
 
-/// The type a sign between a value of `one` and a value of `other` works
+/// The type an operator between a value of `one` and a value of `other` works
 /// in: the one of the 2 that holds every value of both. None when neither
 /// does, like for a `Z` and an `R`.
 pub fn common(one: Type, other: Type) -> Option<Type> {

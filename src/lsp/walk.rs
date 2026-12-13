@@ -12,7 +12,7 @@ use super::{
     shelf::Book,
 };
 use crate::{
-    ast::{BinaryOp, FREES, PARAM, TEST},
+    ast::{ANY, ARRAY, BinaryOp, DICTIONARY, FREES, KEY, Overload, PARAM, SECOND, TEST, VALUE},
     lexer::{Token, TokenKind},
     names::starts_capital,
 };
@@ -86,14 +86,37 @@ fn ends_text(kind: Option<&TokenKind>) -> bool {
     matches!(kind, None | Some(TokenKind::End))
 }
 
-/// The sign a token is, when a method can have it as its name.
-fn sign(kind: &TokenKind) -> Option<BinaryOp> {
+/// The operator a token is, when a method can have it as its name.
+fn operator(kind: &TokenKind) -> Option<BinaryOp> {
     Some(match kind {
         TokenKind::Plus => BinaryOp::Add,
         TokenKind::Minus => BinaryOp::Subtract,
         TokenKind::Star => BinaryOp::Multiply,
         TokenKind::Slash => BinaryOp::Divide,
         TokenKind::Caret => BinaryOp::Power,
+        _ => return None,
+    })
+}
+
+/// The operator that names a method at the token `at` of `tokens`, with
+/// the count of its tokens, like the 3 of `[]=`.
+fn operator_at(tokens: &[Token], at: usize) -> Option<(&'static str, usize)> {
+    let kind = |ahead: usize| tokens.get(at + ahead).map(|token| &token.kind);
+    if let Some(op) = kind(0).and_then(operator) {
+        return Some((op.written(), 1));
+    }
+    Some(match kind(0)? {
+        TokenKind::EqualEqual => (Overload::Equal.written(), 1),
+        TokenKind::Less => (Overload::Less.written(), 1),
+        TokenKind::PlusEquals => (Overload::AddAssign.written(), 1),
+        TokenKind::LeftBracket if kind(1) == Some(&TokenKind::RightBracket) => {
+            let touches = tokens[at + 1].range.end == tokens.get(at + 2)?.range.start;
+            if kind(2) == Some(&TokenKind::Equals) && touches {
+                (Overload::IndexMut.written(), 3)
+            } else {
+                (Overload::Index.written(), 2)
+            }
+        }
         _ => return None,
     })
 }
@@ -259,11 +282,11 @@ impl<'a> Items<'a> {
     }
 
     /// The token at `at` can be the name of a function: a name with a
-    /// small first letter, or for a method a sign.
+    /// small first letter, or for a method an operator.
     fn names_function(&self, at: usize, method: bool) -> bool {
         match self.kind(at) {
             Some(TokenKind::Ident(name)) => !starts_capital(name),
-            Some(kind) => method && sign(kind).is_some(),
+            Some(_) => method && operator_at(self.tokens, at).is_some(),
             None => false,
         }
     }
@@ -429,9 +452,14 @@ impl<'a> Items<'a> {
 
     /// A function starts at `at`, where no body is open: its name, then
     /// its parameters, a `->` or its body. No keyword marks it. `method`
-    /// says the name can be a sign.
+    /// says the name can be an operator.
     fn heads_function(&self, at: usize, method: bool) -> bool {
-        let head = self.declared_end(at + 1);
+        // An operator like `[]=` takes several tokens.
+        let name = match self.kind(at) {
+            Some(TokenKind::Ident(_)) => 1,
+            _ => operator_at(self.tokens, at).map_or(1, |(_, count)| count),
+        };
+        let head = self.declared_end(at + name);
         let follows = self.kind(head) == Some(&TokenKind::LeftParen) || self.starts_body(head);
         self.names_function(at, method) && (follows || self.takes_one(head))
     }
@@ -558,9 +586,25 @@ impl<'a> Items<'a> {
     }
 
     /// The methods of a struct, from its name on. `heads_block` saw the
-    /// name and the `{`.
+    /// name and the `{`. The block of the class `Array` or `Dictionary`
+    /// is for the list type with its type names, unless its `< >` writes
+    /// the types.
     fn methods(&mut self) {
-        self.owner = self.type_name();
+        let param = |name: &str| Box::new(Ty::Param(name.to_string()));
+        let range = self.range(self.at);
+        self.owner = match self.type_name() {
+            Some(Ty::Struct(name)) if name == ARRAY => Some(Ty::Array(param(ANY))),
+            // No `< >` declares `K` and `V`, so the name of the class does.
+            Some(Ty::Struct(name)) if name == DICTIONARY => {
+                for known in [KEY, VALUE] {
+                    self.index
+                        .type_names
+                        .push((known.to_string(), range.clone()));
+                }
+                Some(Ty::Dict(param(KEY), param(VALUE)))
+            }
+            owner => owner,
+        };
         self.at += 1;
     }
 
@@ -623,11 +667,15 @@ impl<'a> Items<'a> {
                 self.index.name(&range, symbol, Role::Function);
                 name.clone()
             }
-            // A method that says what a sign does, like `+ C { .. }`. A
-            // sign is no name, so it has no color and no place to jump to.
-            kind => kind
-                .and_then(sign)
-                .map_or_else(String::new, |op| op.sign().to_string()),
+            // A method that says what an operator does, like `+ C { .. }`. A
+            // operator is no name, so it has no color and no place to jump to.
+            _ => match operator_at(self.tokens, self.at) {
+                Some((written, count)) => {
+                    self.at += count - 1;
+                    written.to_string()
+                }
+                None => String::new(),
+            },
         };
         self.at += 1;
         let types = self.declare();
@@ -707,6 +755,18 @@ impl<'a> Items<'a> {
             function.result = written.map(|written| written.ty);
             function.written = true;
         }
+        // A body of Math of `[]=` gets the new element as `b`, and gives
+        // nothing.
+        let import_c = self.kind(self.at) == Some(&TokenKind::LeftBrace)
+            && self.kind(self.at + 1) == Some(&TokenKind::Import);
+        if function.name == Overload::IndexMut.written() && !import_c {
+            function.locals.push(Local {
+                name: SECOND.to_string(),
+                range: function.header.clone(),
+                ty: function.result.take(),
+                kind: LocalKind::Parameter,
+            });
+        }
         function.header.end = self.range(self.at - 1).end - usize::from(equals);
         let body = !equals && self.kind(self.at) == Some(&TokenKind::LeftBrace);
         let value = equals || self.kind(self.at) == Some(&TokenKind::Equals);
@@ -724,7 +784,16 @@ impl<'a> Items<'a> {
         }
         let first = self.at + 1;
         let end = self.body_end(first, column);
-        self.bodies.push((number, first..end));
+        // A body of `{ import C }` is C of the standard library, and gives
+        // no value of Math.
+        let import_c = end == first + 2
+            && self.kind(first) == Some(&TokenKind::Import)
+            && matches!(self.kind(first + 1), Some(TokenKind::Ident(word)) if word == "C");
+        if import_c {
+            self.keyword(first);
+        } else {
+            self.bodies.push((number, first..end));
+        }
         // The `}` of a body that has its end is stepped over with it.
         let closed = self.kind(end) == Some(&TokenKind::RightBrace);
         self.at = if closed { end + 1 } else { end };

@@ -2,18 +2,11 @@
 //! constant, a function that takes no value, or a name of a library.
 
 use super::super::{
-    body::Scope,
-    call::wrong_count,
-    names::Seen,
-    numbers::decide,
-    random::{RANDOM, SEED, random},
-    reflect::type_value,
-    template::Named,
+    body::Scope, names::Seen, numbers::decide, reflect::type_value, template::Named,
 };
 use super::unknown;
 use crate::{
     ast::{self, ExprKind as Source, PARAM, SECOND, TYPE_OF, TypeName},
-    builtins::{SystemOp, TimeOp},
     error::{Error, Pos, Unit},
     typed::{Expr, Type},
 };
@@ -58,21 +51,6 @@ impl<'a> Scope<'a> {
             Seen::One(index) if self.sees(index) => return self.constant_value(index, pos),
             Seen::Many(libraries) => return Err(tables.in_many(name, &libraries, pos)),
             Seen::One(_) | Seen::None => {}
-        }
-        if name == RANDOM {
-            self.note_bare_call(pos);
-            return Ok(random());
-        }
-        if name == SEED {
-            return Err(wrong_count(SEED, 1, 0, pos));
-        }
-        if let Some(op) = TimeOp::named(name) {
-            self.note_bare_call(pos);
-            return self.time_value(op, pos);
-        }
-        if let Some(op) = SystemOp::named(name) {
-            self.note_bare_call(pos);
-            return self.system_value(op, pos);
         }
         match tables.function(self.unit, name) {
             Seen::One(function) => {

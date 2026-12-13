@@ -1,13 +1,15 @@
 //! C mode: a program as C, made from the typed program, which `cc` builds.
 //! Each Math file is 1 C file. Each allocation, free, copy and check is a
-//! line of its own here: a call into the runtime that `runtime.h` declares,
-//! or the C of what is done in place. A function of another Math file of
-//! the program is declared, its own C file has its code.
+//! line of its own here: a call into the C of the standard library, which
+//! `std.h` declares, or the C of what is done in place. A function of
+//! another Math file of the program is declared, its own C file has its
+//! code.
 
 mod body;
 mod calls;
 mod emit;
 mod helpers;
+mod import_c;
 mod lists;
 mod names;
 mod numbers;
@@ -31,6 +33,7 @@ use self::{
 use crate::{
     error::{Error, Origin, Unit},
     explicit::starts,
+    library::STD_HEADER,
     link::CLinks,
     typed::{Function, Program},
 };
@@ -77,6 +80,9 @@ pub(super) struct Writer<'a> {
     names: Names,
     /// The C name of each struct.
     structs: Vec<String>,
+    /// Each struct a header of the standard library defines, which the C
+    /// of a program uses and writes no struct of its own for.
+    from_std: Vec<bool>,
     /// The C names of the fields of each struct, of its cases for an enum.
     fields: Vec<Vec<String>>,
     /// The C name of the live mark of each struct with a `drop`.
@@ -138,6 +144,7 @@ impl<'a> Writer<'a> {
             entry: part.entry,
             names,
             structs: Vec::new(),
+            from_std: Vec::new(),
             fields: Vec::new(),
             live: Vec::new(),
             used: RefCell::new(BTreeSet::new()),
@@ -159,7 +166,7 @@ impl<'a> Writer<'a> {
         writer
     }
 
-    /// The C name of each function: its symbol, with each sign C has no
+    /// The C name of each function: its symbol, with each character C has no
     /// name for made a `_`. The symbol of a function that links with
     /// another unit stays the same in both, so it gets no number behind it.
     fn name_functions(&mut self) {
@@ -226,7 +233,7 @@ impl<'a> Writer<'a> {
             self.foreign.borrow_mut().insert(at);
             return;
         }
-        if function.ready || function.body.is_none() {
+        if function.ready || (function.body.is_none() && function.import_c.is_none()) {
             self.externs.borrow_mut().insert(at);
             return;
         }
@@ -275,7 +282,7 @@ impl<'a> Writer<'a> {
         out.line(&format!(
             "// The C of {file}, which math builds into the program."
         ));
-        out.line("#include \"runtime.h\"");
+        out.line(&format!("#include \"{STD_HEADER}\""));
         self.write_types(&mut out);
         self.write_declarations(&mut out);
         let (own, other): (Vec<_>, Vec<_>) = take(&mut self.written)
@@ -298,7 +305,7 @@ impl<'a> Writer<'a> {
         if let Some(main) = self.program.main.filter(|main| self.mine(*main)) {
             out.gap();
             out.line("int main(int argc, char **argv) {");
-            out.line("    math_rt_keep_args(argc, argv, 0);");
+            out.line("    math_keep_args(argc, argv, 0);");
             out.line(&format!("    {}();", self.functions[main]));
             out.line("    return 0;");
             out.line("}");
@@ -330,14 +337,14 @@ impl<'a> Writer<'a> {
         out.gap();
         out.line("int main(int argc, char **argv) {");
         out.line("    // The first argument is the number of the test, no argument of it.");
-        out.line("    math_rt_keep_args(argc, argv, 1);");
+        out.line("    math_keep_args(argc, argv, 1);");
         out.line(&format!(
-            "    int64_t picked = math_rt_test_pick({}, argc, argv);",
+            "    int64_t picked = math_test_pick({}, argc, argv);",
             tests.len()
         ));
         out.line("    if (picked == -1) {");
         out.line(&format!(
-            "        math_rt_write_text({});",
+            "        math_print_c({});",
             places::c_string(&names)
         ));
         out.line("        return 0;");

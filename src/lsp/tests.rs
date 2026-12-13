@@ -475,7 +475,7 @@ fn a_function_that_takes_1_value_names_it_a() {
     let describe = |name: &str| alone(&index).describe(&method("Pair", name), PAIR).unwrap();
     assert_eq!(describe("scaled"), "scaled R -> Pair");
     assert_eq!(describe("first"), "first -> R");
-    // The sign is a method of `Pair` too, with a `Pair` right of it.
+    // The operator is a method of `Pair` too, with a `Pair` right of it.
     let minus = &index.functions[2];
     assert_eq!((minus.name.as_str(), minus.owner.is_some()), ("-", true));
     assert_eq!(minus.result, Some(Ty::Struct("Pair".to_string())));
@@ -495,7 +495,7 @@ fn a_block_of_methods_is_known_by_what_it_holds() {
         (index.structs.len(), functions)
     };
     let pair = |name: &str, method: bool| (name.to_string(), method);
-    // On 1 line, and with a sign as the first method.
+    // On 1 line, and with an operator as the first method.
     assert_eq!(
         owners("V { x: R }\nV { double { 2 * x } }\n"),
         (1, vec![pair("double", true)])
@@ -516,7 +516,7 @@ fn a_block_of_methods_is_known_by_what_it_holds() {
 }
 
 /// A body behind a `=` is read like one in `{ }`. It ends with its line,
-/// so a sign at the start of the next line is the next method.
+/// so an operator at the start of the next line is the next method.
 #[test]
 fn a_body_behind_an_equals_sign_ends_with_its_line() {
     let source = "V { x: R y: R }\n\nV {\n    + V = V { x: x + a.x y: y + a.y }\n    - V = V {\n        x: x - a.x\n        y: y - a.y\n    }\n    - = V { x: -x y: -y }\n    size = x * x + y * y\n    twice -> V = self + self\n}\n\ndouble R = 2 * a\n\nmain {\n    print(double(1))\n}\n";

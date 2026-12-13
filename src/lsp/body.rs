@@ -376,7 +376,7 @@ impl<'a> Body<'a> {
         self.at += 1;
         let ty = match self.unary().flatten() {
             Some(inner) if inner.is_number() => Some(inner),
-            Some(inner) => self.known().sign(&inner, BinaryOp::Subtract, None),
+            Some(inner) => self.known().operator(&inner, BinaryOp::Subtract, None),
             None => None,
         };
         Some(ty)
@@ -392,9 +392,9 @@ impl<'a> Body<'a> {
         Some(self.result(BinaryOp::Power, base, exponent))
     }
 
-    /// The type a sign gives for 2 values: for 2 numbers the type that
+    /// The type an operator gives for 2 values: for 2 numbers the type that
     /// holds every value of both, a text for `+` of 2 texts, else what the
-    /// method of the sign gives.
+    /// method of the operator gives.
     fn result(&self, op: BinaryOp, left: Option<Ty>, right: Option<Ty>) -> Option<Ty> {
         match (left?, right?) {
             // A written number takes the type of the number it meets.
@@ -404,7 +404,7 @@ impl<'a> Body<'a> {
                 Some(if wider(&left, &right) { right } else { left })
             }
             (Ty::Text, Ty::Text) if op == BinaryOp::Add => Some(Ty::Text),
-            (left, right) => self.known().sign(&left, op, Some(&right)),
+            (left, right) => self.known().operator(&left, op, Some(&right)),
         }
     }
 
@@ -573,10 +573,7 @@ impl<'a> Body<'a> {
                     self.index.dots.push((self.range(self.at).start, dot));
                     self.at += 1;
                     ty = match self.kind(self.at) {
-                        Some(TokenKind::Ident(name)) => match self.list_member(name, ty.as_ref()) {
-                            Some(gives) => gives,
-                            None => self.member(name, ty),
-                        },
+                        Some(TokenKind::Ident(name)) => self.member(name, ty),
                         _ => None,
                     };
                 }

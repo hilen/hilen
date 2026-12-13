@@ -1,8 +1,8 @@
-//! The places a statement gives a new value: a local, a field inside it,
-//! an element or the value of a key of a list there, and the value of a
-//! heap there. And heaps and `Weak` values, whose block the runtime holds:
-//! each use reads the value where it is in the block, after the checks a
-//! use needs.
+//! The places a statement gives a new value: a local, a field inside it, an
+//! element or the value of a key of a list there, and the value of a heap
+//! there. And heaps and `Weak` values, whose block the standard library holds:
+//! each use reads the value where it is in the block, after the checks a use
+//! needs.
 
 use std::ops::Range;
 
@@ -112,7 +112,7 @@ impl Writer<'_> {
                         (None, true) => Way::Weak,
                         (None, false) => Way::Owner,
                     };
-                    let heap = f.temp("math_rt_heap *", "heap", &holder, false).text;
+                    let heap = f.temp("Heap *", "heap", &holder, false).text;
                     let address = self.block_value(&heap, way, true, *value, f);
                     block = Some(heap);
                     address
@@ -161,8 +161,9 @@ impl Writer<'_> {
 
     /// The address of the element or the value of a key a hop goes to in
     /// the list `list` of the type `ty`, whose values are of the type `of`.
-    /// With `adds` a missing key is added, which can move the list, so the
-    /// runtime takes the address of the place that holds it.
+    /// `adds` marks a write of the whole value: a missing key is added,
+    /// which can move the list, so the standard library takes the address
+    /// of the place that holds it.
     fn in_list(
         &mut self,
         list: &str,
@@ -173,6 +174,19 @@ impl Writer<'_> {
         f: &mut Frame,
     ) -> Result<String, Error> {
         match into {
+            // A write of an element goes through `[ ]=` of the array.
+            Inside::Element(index) if adds => {
+                let at = self.index(index, f)?;
+                let table = self.table(ty);
+                let c_type = pointer(&self.c_type(of));
+                Ok(f.temp(
+                    &c_type,
+                    "at",
+                    &format!("Array_index_mut(&{list}, {at}, &{table})"),
+                    false,
+                )
+                .text)
+            }
             Inside::Element(index) => self.in_list_at(ty, &CExpr::fixed(list), index, of, f),
             Inside::Value(key_expr) if adds => {
                 let key = self.value(key_expr, f)?;
@@ -182,7 +196,7 @@ impl Writer<'_> {
                 Ok(f.temp(
                     &c_type,
                     "slot",
-                    &format!("math_rt_dict_slot(&{list}, &{key}, &{table})"),
+                    &format!("Dictionary_index_mut(&{list}, &{key}, &{table})"),
                     true,
                 )
                 .text)
@@ -240,7 +254,7 @@ impl Writer<'_> {
         Ok(())
     }
 
-    /// A C local that holds a value, whose address the runtime takes.
+    /// A C local that holds a value, whose address the standard library takes.
     pub(super) fn in_memory(&mut self, ty: Type, value: CExpr, f: &mut Frame) -> String {
         if value.is_place() && value.reads.is_empty() && !value.memory {
             return value.text;
@@ -257,30 +271,6 @@ impl Writer<'_> {
         f: &mut Frame,
     ) -> Result<CExpr, Error> {
         match op {
-            HeapOp::New(inner) => {
-                let value = self.value(inner, f)?;
-                let held = f.hold(value, self.c_type(inner.ty));
-                let bytes = self.bytes(inner.ty);
-                let block = f.temp(
-                    "math_rt_heap *",
-                    "heap",
-                    &format!("math_rt_heap_new({bytes})"),
-                    true,
-                );
-                let value = f.settle_one(held);
-                if inner.ty != Type::Unit {
-                    let c_type = pointer(&self.c_type(inner.ty));
-                    f.call(format!("*({c_type}){}->value = {value};", block.text));
-                }
-                Ok(block)
-            }
-            HeapOp::Weak(inner) => {
-                let (read, owned) = self.operand(inner, f)?;
-                let read = self.fixed(read, inner.ty, "heap", f);
-                f.call(format!("math_rt_weak_retain({});", read.text));
-                self.done_with(inner.ty, &read.text, owned, f);
-                Ok(read)
-            }
             HeapOp::Move { local, reals } => {
                 if expr.ty == Type::Unit {
                     return Ok(CExpr::none());
@@ -331,12 +321,8 @@ impl Writer<'_> {
         }
     }
 
-    /// The address of the value in the block `block`, after the checks a
-    /// use needs: a `Weak` stops the program when it is empty or its value
-    /// is gone, the `!` of an optional heap when it is `None`, any use when
-    /// a changing method holds the value, and a change when other code
-    /// works inside the value. `ty` is the type of the value, which the
-    /// message names.
+    /// The address of the value in the block `block`, after the checks
+    /// of `block_checks`.
     pub(super) fn block_value(
         &mut self,
         block: &str,
@@ -345,11 +331,22 @@ impl Writer<'_> {
         ty: Type,
         f: &mut Frame,
     ) -> String {
+        self.block_checks(block, way, change, ty, f);
+        let c_type = pointer(&self.c_type(ty));
+        format!("({c_type}){block}->value")
+    }
+
+    /// The checks a use of the value in the block `block` needs: a `Weak`
+    /// stops the program when it is empty or its value is gone, the `!` of
+    /// an optional heap when it is `None`, any use when a changing method
+    /// holds the value, and a change when other code works inside the
+    /// value. `ty` is the type of the value, which the message names.
+    fn block_checks(&mut self, block: &str, way: Way, change: bool, ty: Type, f: &mut Frame) {
         if let Way::Unwrapped(message) = way {
             f.open();
-            f.call("math_rt_error_begin();");
+            f.call("math_print_error_begin();");
             self.write_text(&format!("{message}`None`\n"), f);
-            f.call("math_rt_expect_failed();");
+            f.call("math_expect_failed();");
             let none = f.close();
             f.nest(vec![(format!("if ({block} == NULL)"), none)]);
         }
@@ -364,11 +361,9 @@ impl Writer<'_> {
         }
         let name = c_string(&self.program.written(ty));
         f.line(format!(
-            "if ({}) math_rt_heap_stop({block}, {name});",
+            "if ({}) Heap_stop({block}, {name});",
             bad.join(" || ")
         ));
-        let c_type = pointer(&self.c_type(ty));
-        format!("({c_type}){block}->value")
     }
 
     /// The block of the heap whose value a value is read in, the innermost
@@ -398,9 +393,11 @@ impl Writer<'_> {
     pub(super) fn weak_get(&mut self, block: &str, inner: Type, ty: Type, f: &mut Frame) -> CExpr {
         let c_type = self.c_type(ty);
         let found = f.slot(&c_type, "found", &self.zero_init(ty));
+        let address = f.temp("Option", "address", &format!("Weak_get({block})"), false);
         f.open();
-        let address = self.block_value(block, Way::Weak, false, inner, f);
-        let some = self.variant(ty, 0, &[format!("(*{address})")]);
+        self.block_checks(block, Way::Owner, false, inner, f);
+        let value = pointer(&self.c_type(inner));
+        let some = self.variant(ty, 0, &[format!("(*({value}){}.value)", address.text)]);
         f.line(format!("{found} = {some};"));
         let there = f.close();
         f.open();
@@ -408,7 +405,7 @@ impl Writer<'_> {
         f.line(format!("{found} = {none};"));
         let gone = f.close();
         f.nest(vec![
-            (format!("if (math_rt_weak_alive({block}) != 0)"), there),
+            (format!("if ({}.tag == 0)", address.text), there),
             ("else".to_string(), gone),
         ]);
         CExpr::fixed(found)

@@ -19,7 +19,7 @@ pub struct File {
 
 /// The files in the order the compiler reads them. A constant sees only
 /// the constants above it, so a file that uses one comes after its file.
-pub const FILES: [File; 9] = [
+pub const FILES: [File; 16] = [
     File {
         name: "consts.math",
         text: include_str!("../std/consts.math"),
@@ -53,6 +53,41 @@ pub const FILES: [File; 9] = [
     File {
         name: "time.math",
         text: include_str!("../std/time.math"),
+        on_use: false,
+    },
+    File {
+        name: "text.math",
+        text: include_str!("../std/text.math"),
+        on_use: false,
+    },
+    File {
+        name: "array.math",
+        text: include_str!("../std/array.math"),
+        on_use: false,
+    },
+    File {
+        name: "dictionary.math",
+        text: include_str!("../std/dictionary.math"),
+        on_use: false,
+    },
+    File {
+        name: "number.math",
+        text: include_str!("../std/number.math"),
+        on_use: false,
+    },
+    File {
+        name: "random.math",
+        text: include_str!("../std/random.math"),
+        on_use: false,
+    },
+    File {
+        name: "system.math",
+        text: include_str!("../std/system.math"),
+        on_use: false,
+    },
+    File {
+        name: "file.math",
+        text: include_str!("../std/file.math"),
         on_use: false,
     },
     File {
@@ -91,4 +126,68 @@ pub fn with(text: &str, tokens: Vec<Token>) -> Result<Program, Error> {
     standard(&mut program)?;
     parse(text, tokens, &mut program)?;
     Ok(program)
+}
+
+/// A C file of the standard library.
+pub struct CFile {
+    pub name: &'static str,
+    pub text: &'static str,
+}
+
+macro_rules! c_file {
+    ($name:literal) => {
+        CFile {
+            name: $name,
+            text: include_str!(concat!("../std/", $name)),
+        }
+    };
+}
+
+/// The header the C of every Math file includes, which includes the others.
+pub const STD_HEADER: &str = "std.h";
+
+/// The headers a program sees: `std.h` and the 14 it includes.
+pub const HEADERS: [CFile; 15] = [
+    c_file!("std.h"),
+    c_file!("array.h"),
+    c_file!("dictionary.h"),
+    c_file!("file.h"),
+    c_file!("function.h"),
+    c_file!("heap.h"),
+    c_file!("number.h"),
+    c_file!("option.h"),
+    c_file!("print.h"),
+    c_file!("random.h"),
+    c_file!("result.h"),
+    c_file!("system.h"),
+    c_file!("test.h"),
+    c_file!("text.h"),
+    c_file!("time.h"),
+];
+
+/// The header only the C of the standard library includes.
+pub const MEMORY_HEADER: CFile = c_file!("memory.h");
+
+pub const SOURCES: [CFile; 13] = [
+    c_file!("array.c"),
+    c_file!("dictionary.c"),
+    c_file!("file.c"),
+    c_file!("function.c"),
+    c_file!("heap.c"),
+    c_file!("memory.c"),
+    c_file!("number.c"),
+    c_file!("print.c"),
+    c_file!("random.c"),
+    c_file!("system.c"),
+    c_file!("test.c"),
+    c_file!("text.c"),
+    c_file!("time.c"),
+];
+
+/// The header of the standard library named `name`, like `text.h`.
+pub fn header(name: &str) -> Option<&'static CFile> {
+    HEADERS
+        .iter()
+        .chain([&MEMORY_HEADER])
+        .find(|file| file.name == name)
 }

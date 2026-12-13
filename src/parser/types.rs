@@ -228,7 +228,7 @@ impl Parser<'_> {
     /// The `>` that ends the type in `< >`. A `>=` here is that `>` with a
     /// `=` typed right behind it, like in `p: Pair<R>= q`, and the `=`
     /// stays as the next token.
-    fn close_type(&mut self) -> Result<(), Error> {
+    pub(super) fn close_type(&mut self) -> Result<(), Error> {
         match self.peek() {
             TokenKind::Greater => {
                 self.notes.type_brackets.push(self.at);

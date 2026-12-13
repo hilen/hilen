@@ -307,14 +307,14 @@ impl Known<'_> {
         self.with_told(name, &told)
     }
 
-    /// What a sign gives with a value of `left` in front of it and one of
+    /// What an operator gives with a value of `left` in front of it and one of
     /// `right` behind it. `right` is None for the minus in front of a
     /// value.
-    pub fn sign(self, left: &Ty, op: BinaryOp, right: Option<&Ty>) -> Option<Ty> {
+    pub fn operator(self, left: &Ty, op: BinaryOp, right: Option<&Ty>) -> Option<Ty> {
         let result = |function: &Function| {
             let mut told = Told::default();
             let owner = function.owner.as_ref()?;
-            if function.name != op.sign() || !self.fits(owner, left, &mut told) {
+            if function.name != op.written() || !self.fits(owner, left, &mut told) {
                 return None;
             }
             let mut params = function.params();

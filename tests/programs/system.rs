@@ -120,7 +120,15 @@ fn the_functions_of_the_system_are_called_like_the_others() {
         error("main {\n    eprint(1, 2)\n}\n"),
         "main.math:2:5: wrong number of arguments for `eprint`: 1 needed, 2 given"
     );
-    for name in ["env", "read_line", "read_input", "eprint", "expect"] {
+    for name in ["env", "read_line", "read_input"] {
+        assert_eq!(
+            error(&format!("{name} Text = a\n\nmain {{\n}}\n")),
+            format!(
+                "main.math:1:1: `{name}` belongs to the standard library, a program cannot define it"
+            )
+        );
+    }
+    for name in ["eprint", "expect"] {
         assert_eq!(
             error(&format!("{name} Text = a\n\nmain {{\n}}\n")),
             format!("main.math:1:1: `{name}` is built in and cannot be defined")

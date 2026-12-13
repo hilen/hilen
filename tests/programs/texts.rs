@@ -255,7 +255,7 @@ fn a_place_out_of_a_text_stops_the_program() {
 fn a_place_in_a_text_is_a_whole_number() {
     assert_eq!(
         error("main {\n    print(\"ab\".byte(\"a\"))\n}\n"),
-        "main.math:2:21: a whole number is needed here, but this is a `Text`"
+        "main.math:2:21: a `Z` is needed here, but this is a `Text`"
     );
     assert_eq!(
         error("main {\n    print(\"ab\".byte)\n}\n"),
@@ -518,7 +518,7 @@ main {
     );
 }
 
-/// A sign like `<` puts 2 texts in the order of their bytes, the order
+/// An operator like `<` puts 2 texts in the order of their bytes, the order
 /// `sorted` has for them.
 #[test]
 fn texts_have_an_order() {

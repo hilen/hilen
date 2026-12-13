@@ -433,10 +433,10 @@ fn a_second_build_takes_the_kept_code_and_makes_the_same_program() {
     assert_eq!(entries(), first);
 }
 
-/// The first build of a folder asks `cc` how this system links. The next
-/// ones start the linker itself, and the runtime and the object of each C
-/// file are kept, so a build of code whose objects are kept needs no `cc`
-/// at all.
+/// The first build of a folder asks `cc` how this system links. The next ones
+/// start the linker itself, and the objects of the standard library and of each
+/// C file are kept, so a build of code whose objects are kept needs no `cc` at
+/// all.
 #[cfg(unix)]
 #[test]
 fn a_build_of_kept_objects_links_with_no_cc() {

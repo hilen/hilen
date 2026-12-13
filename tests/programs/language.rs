@@ -75,7 +75,7 @@ main {
     );
 }
 
-/// A struct with signs, and a number left of it.
+/// A struct with operators, and a number left of it.
 const VECTOR: &str = "V { x: R y: R }
 
 V {
@@ -91,7 +91,7 @@ R {
 ";
 
 #[test]
-fn a_sign_calls_the_method_of_its_2_types() {
+fn an_operator_calls_the_method_of_its_2_types() {
     let source = r"main {
     u = V { x: 1 y: 2 }
     v = V { x: 3 y: 4 }
@@ -109,7 +109,7 @@ fn a_sign_calls_the_method_of_its_2_types() {
 }
 
 #[test]
-fn a_wrong_sign_is_refused() {
+fn a_wrong_operator_is_refused() {
     let refused = |rest: &str| error(&format!("{VECTOR}{rest}"));
     let main = |line: &str| {
         refused(&format!(
@@ -208,7 +208,7 @@ fn a_wrong_if_is_refused() {
     );
     assert_eq!(
         main("    p = Point { x: 1 y: 2 }\n    if p < 1 { print(1) }\n"),
-        "main.math:5:8: a number is needed here, but this is a `Point`"
+        "main.math:5:8: `<` puts in order 2 numbers, 2 texts or 2 values whose type has its own `<`, but this is a `Point`"
     );
     // A name of a block ends with the block.
     assert_eq!(
@@ -279,7 +279,7 @@ main {
         error("main {\n    print(1);\n}\n"),
         "main.math:2:13: this gives no value, so no `;` stands behind it"
     );
-    // A sign at the start of a line goes on with nothing of the line above.
+    // An operator at the start of a line goes on with nothing of the line above.
     assert_eq!(
         error("main {\n    x = 1\n    + 2\n}\n"),
         "main.math:3:5: expected a number, a name or `(`, found `+`"

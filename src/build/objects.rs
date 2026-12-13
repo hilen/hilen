@@ -16,13 +16,12 @@ use crate::{
     c_mode::{self, Part},
     cache::{name_of, trim},
     error::{Error, Origin},
-    link::{CLinks, RUNTIME_HEADER},
+    library::HEADERS,
+    link::CLinks,
     options::Options,
     typed::Program,
 };
 
-/// The name `runtime.h` is included by.
-const HEADER: &str = "runtime.h";
 /// The ending of an object file.
 const OBJECT: &str = "o";
 
@@ -107,16 +106,17 @@ pub(super) fn objects(
         Error::new(format!("cannot write {}: {error}", path.display()))
     };
     create_dir_all(folder).map_err(|error| cannot(folder, error))?;
-    write_new(&folder.join(HEADER), RUNTIME_HEADER).map_err(|error| cannot(folder, error))?;
+    for header in &HEADERS {
+        let path = folder.join(header.name);
+        write_new(&path, header.text).map_err(|error| cannot(&path, error))?;
+    }
     let mut paths = Vec::with_capacity(files.len());
     let mut jobs = Vec::new();
     for file in files {
-        let name = name_of(&[
-            COMPILER.as_bytes(),
-            RUNTIME_HEADER.as_bytes(),
-            file.text.as_bytes(),
-            named.as_bytes(),
-        ]);
+        let mut parts = vec![COMPILER.as_bytes()];
+        parts.extend(HEADERS.iter().map(|header| header.text.as_bytes()));
+        parts.extend([file.text.as_bytes(), named.as_bytes()]);
+        let name = name_of(&parts);
         let object = folder.join(format!("{name}.{OBJECT}"));
         let source = folder.join(&file.name);
         write_new(&source, &file.text).map_err(|error| cannot(&source, error))?;
@@ -165,7 +165,7 @@ fn compile_all(jobs: &[(PathBuf, PathBuf)], folder: &Path, flags: &[String]) -> 
             let partial = partial(object);
             let child = Command::new("cc")
                 .args(flags)
-                .arg("-I")
+                .arg("-iquote")
                 .arg(folder)
                 .arg("-c")
                 .arg(source)

@@ -103,6 +103,15 @@ impl Tables<'_> {
     pub(in crate::check) fn wanted(&self, pattern: &Pattern, told: &Told) -> String {
         match pattern {
             Pattern::Number(number) => number::a(&self.type_name(*number)),
+            // What the function gives is told by the function itself.
+            Pattern::Function(takes, gives)
+                if told.untold_in(gives).is_some()
+                    && takes.iter().all(|taken| told.untold_in(taken).is_none()) =>
+            {
+                let wanted: Vec<String> =
+                    takes.iter().map(|taken| self.wanted(taken, told)).collect();
+                format!("a function that takes {}", wanted.join(" and "))
+            }
             other => format!("a `{}`", self.shown(other, told)),
         }
     }

@@ -613,6 +613,7 @@ impl<'a> Scope<'a> {
                         kind: ExprKind::Compare {
                             first: Box::new(case_of(base.clone())),
                             links: vec![(Comparison::Equal, wanted)],
+                            calls: Vec::new(),
                         },
                         ty: Type::Bool,
                     };

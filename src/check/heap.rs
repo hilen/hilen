@@ -3,16 +3,18 @@
 //! field, a method or an element of a heap or a `Weak` is the one of the
 //! value inside it.
 
+mod moves;
+mod weak;
+
 use std::{mem::take, ops::Range};
 
 use super::{
     Tables,
     body::{Kind, Scope},
-    call::wrong_count,
     expr::unknown,
 };
 use crate::{
-    ast::{self, CLONE, DROP, HEAP, WEAK},
+    ast::{self, CLONE, DROP, HEAP},
     error::{Error, Pos},
     typed::{self, Expr, ExprKind, Inside, Statement, Type, heap::HeapOp},
 };
@@ -225,34 +227,6 @@ impl Scope<'_> {
 }
 
 impl<'a> Scope<'a> {
-    /// `Heap(x)`: a new heap that the value moves into. `hint` is the type
-    /// the place of the heap has, when it is known.
-    pub(super) fn heap_new(
-        &mut self,
-        args: &'a [ast::Expr],
-        hint: Option<Type>,
-        pos: Pos,
-    ) -> Result<Expr, Error> {
-        let [arg] = args else {
-            return Err(wrong_count(HEAP, 1, args.len(), pos));
-        };
-        let value = match hint.map(|ty| self.now(ty)) {
-            Some(Type::Heap(at)) => self.typed(arg, self.tables.heap_value(at))?,
-            _ => {
-                let mut found = self.value(arg)?;
-                found.ty = self.pin(found.ty);
-                self.taken(found, arg.pos)?
-            }
-        };
-        if !self.tables.settled(value.ty) {
-            return Ok(unknown());
-        }
-        Ok(Expr {
-            ty: self.tables.heap_of(value.ty),
-            kind: ExprKind::Heap(HeapOp::New(Box::new(value))),
-        })
-    }
-
     /// `x.clone()` and `x.drop()`. `x.clone()` is a copy of a value that
     /// moves, and the `clone` code of a struct runs on it. `x.drop()`
     /// drops the value of a local at once, so nothing drops it again. None
@@ -367,225 +341,6 @@ impl<'a> Scope<'a> {
         })
     }
 
-    /// `Weak.new(h)`: a `Weak` that points to the heap `h`, which stays
-    /// where it is. `told` is the type of the `Weak` that its `< >` writes.
-    pub(super) fn weak_new(
-        &mut self,
-        args: &'a [ast::Expr],
-        told: Option<Type>,
-        pos: Pos,
-    ) -> Result<Expr, Error> {
-        let [arg] = args else {
-            return Err(wrong_count(WEAK, 1, args.len(), pos));
-        };
-        let value = self.value(arg)?;
-        let ty = self.now(value.ty);
-        let made = match ty {
-            Type::Heap(at) => Expr {
-                kind: ExprKind::Heap(HeapOp::Weak(Box::new(value))),
-                ty: Type::Weak(at),
-            },
-            // A heap read from a field or an element is a `Weak` already.
-            Type::Weak(_) => value,
-            Type::Unknown => return Ok(unknown()),
-            _ => {
-                return Err(Error::at(
-                    arg.pos,
-                    format!("`{WEAK}.new` takes a heap, but this is {}", self.a(ty)),
-                ));
-            }
-        };
-        if let Some(wanted) = told
-            && self.tables.settled(wanted)
-            && !self.meet(made.ty, wanted)
-        {
-            return Err(Error::at(
-                pos,
-                format!(
-                    "{} is needed here, but this is {}",
-                    self.a(wanted),
-                    self.a(made.ty)
-                ),
-            ));
-        }
-        Ok(made)
-    }
-
-    /// `Weak.empty`: a `Weak` that points to no heap, of the type its place
-    /// has.
-    pub(super) fn empty_weak(&self, hint: Option<Type>, pos: Pos) -> Result<Expr, Error> {
-        let wanted = hint.map(|ty| self.now(ty));
-        let wanted = match wanted.and_then(|ty| self.some_of(ty)) {
-            Some((_, held)) => Some(held),
-            None => wanted,
-        };
-        match wanted {
-            Some(ty @ Type::Weak(_)) => Ok(Expr {
-                kind: ExprKind::Number(0.0),
-                ty,
-            }),
-            Some(ty) if !self.tables.settled(ty) => Ok(unknown()),
-            _ if self.trying() => Ok(unknown()),
-            _ => Err(Error::at(
-                pos,
-                format!(
-                    "`{WEAK}.empty` takes its type from its place, like a field of the type `{WEAK}<Node>`"
-                ),
-            )),
-        }
-    }
-
-    /// A value that goes to a place of its own, like a new name, a field or
-    /// a parameter that takes it. A local whose value moves moves out, and
-    /// so does a part of a local, like an element: the rest of the local
-    /// drops. A heap that is read where it is gives a `Weak` to it.
-    pub(super) fn taken(&mut self, found: Expr, pos: Pos) -> Result<Expr, Error> {
-        let ty = self.now(found.ty);
-        if !self.tables.moves(ty) {
-            return Ok(found);
-        }
-        match found.kind {
-            ExprKind::Local(local) => {
-                self.movable(local, ty, pos)?;
-                self.moved.push((local, pos));
-                Ok(Expr {
-                    kind: ExprKind::Heap(HeapOp::Move {
-                        local,
-                        reals: 0..self.size(ty),
-                    }),
-                    ty,
-                })
-            }
-            // The `!` of a local takes what the local holds.
-            ExprKind::Unwrap {
-                value,
-                option,
-                message,
-            } if matches!(value.kind, ExprKind::Local(_)) => {
-                let value = Box::new(self.taken(*value, pos)?);
-                Ok(Expr {
-                    kind: ExprKind::Unwrap {
-                        value,
-                        option,
-                        message,
-                    },
-                    ty,
-                })
-            }
-            // A value made in place, like the `Some` a value is wrapped
-            // in, takes what each of its parts holds.
-            ExprKind::Literal(parts) => {
-                let mut taken = Vec::with_capacity(parts.len());
-                for (at, part) in parts {
-                    taken.push((at, self.taken(part, pos)?));
-                }
-                Ok(Expr {
-                    kind: ExprKind::Literal(taken),
-                    ty,
-                })
-            }
-            ExprKind::Variant { case, values } => {
-                let mut taken = Vec::with_capacity(values.len());
-                for value in values {
-                    taken.push(self.taken(value, pos)?);
-                }
-                Ok(Expr {
-                    kind: ExprKind::Variant {
-                        case,
-                        values: taken,
-                    },
-                    ty,
-                })
-            }
-            // The `!` of a value of its own, like what a call gives, takes it.
-            ExprKind::Unwrap { ref value, .. } if !is_place(value) => Ok(found),
-            ExprKind::Part { .. }
-            | ExprKind::Element { .. }
-            | ExprKind::Value { .. }
-            | ExprKind::Unwrap { .. }
-            | ExprKind::Heap(HeapOp::Deref { .. } | HeapOp::Get(_)) => match ty {
-                Type::Heap(at) => {
-                    let weak = Expr {
-                        kind: ExprKind::Heap(HeapOp::Weak(Box::new(found))),
-                        ty: Type::Weak(at),
-                    };
-                    self.note_wrap(pos, ty, &weak);
-                    Ok(weak)
-                }
-                _ => self.moved_out(found, ty, pos),
-            },
-            _ => Ok(found),
-        }
-    }
-
-    /// A part of a local that moves out of it, like `xs[0]`. The local has
-    /// no value after it, and the rest of its value drops at once. A part of
-    /// a value of its own, like what a call gives, moves out the same way.
-    fn moved_out(&mut self, part: Expr, ty: Type, pos: Pos) -> Result<Expr, Error> {
-        let mut base = &part;
-        let local = loop {
-            // The `drop` code of a struct reads all of its value.
-            if !std::ptr::eq(base, &part)
-                && let Type::Struct(owner) = self.now(base.ty)
-                && self.tables.method(owner, DROP).is_some()
-            {
-                return Err(Error::at(
-                    pos,
-                    format!(
-                        "{} cannot move out of {}, whose `drop` code reads all of it{}",
-                        self.a(ty),
-                        self.a(base.ty),
-                        self.clone_hint(ty)
-                    ),
-                ));
-            }
-            match &base.kind {
-                ExprKind::Local(local) => break *local,
-                ExprKind::Part { base: inner, .. }
-                | ExprKind::Element { base: inner, .. }
-                | ExprKind::Value { base: inner, .. }
-                | ExprKind::Unwrap { value: inner, .. } => base = inner,
-                ExprKind::Heap(HeapOp::Deref { .. } | HeapOp::Get(_)) => {
-                    return Err(Error::at(
-                        pos,
-                        format!(
-                            "{} cannot move out of a heap, which keeps its value{}",
-                            self.a(ty),
-                            self.clone_hint(ty)
-                        ),
-                    ));
-                }
-                _ => return Ok(part),
-            }
-        };
-        self.movable(local, ty, pos)?;
-        // A field moves out alone, the rest of the local stays.
-        if let Some(place) = self.place(&part)
-            && place.hops.is_empty()
-            && place.local == local
-            && matches!(part.kind, ExprKind::Part { .. })
-        {
-            self.parted.push((local, place.reals.clone(), pos));
-            return Ok(Expr {
-                kind: ExprKind::Heap(HeapOp::Move {
-                    local,
-                    reals: place.reals,
-                }),
-                ty,
-            });
-        }
-        self.moved.push((local, pos));
-        let place = self.place(&part);
-        Ok(Expr {
-            kind: ExprKind::MovedOut {
-                local,
-                part: Box::new(part),
-                place,
-            },
-            ty,
-        })
-    }
-
     /// Why a value of the type `ty`, which `clone()` refuses, is never
     /// copied.
     fn never_copied(&self, ty: Type) -> &'static str {
@@ -674,26 +429,6 @@ impl<'a> Scope<'a> {
                     self.clone_hint(ty)
                 ),
             )),
-        }
-    }
-
-    /// The value `found` as one of the type `wanted` where a heap fits it:
-    /// a heap as a `Weak` to it, and a heap or a `Weak` as its value. None
-    /// when it does not fit so.
-    pub(super) fn heap_fit(&self, found: &Expr, wanted: Type) -> Option<Expr> {
-        let tables = self.tables;
-        let (from, to) = (self.now(found.ty), self.now(wanted));
-        match (from, to) {
-            (Type::Heap(at), Type::Weak(other)) if at == other => Some(Expr {
-                kind: ExprKind::Heap(HeapOp::Weak(Box::new(found.clone()))),
-                ty: to,
-            }),
-            (Type::Heap(at) | Type::Weak(at), _)
-                if tables.settled(to) && tables.heap_value(at) == to =>
-            {
-                Some(self.through(found.clone()))
-            }
-            _ => None,
         }
     }
 
@@ -852,83 +587,6 @@ impl<'a> Scope<'a> {
             && self.tables.not_cloned(ty).is_none()
     }
 
-    /// Runs `read` with each value it reads lent to it, so a value that
-    /// moves stays where it is.
-    pub(super) fn reading<T>(&mut self, read: impl FnOnce(&mut Self) -> T) -> T {
-        let outer = std::mem::replace(&mut self.lending, true);
-        let found = read(self);
-        self.lending = outer;
-        found
-    }
-
-    /// Inside a function written in place, each local of the code around it
-    /// that holds a heap is a `Weak` to that heap. Gives the locals it
-    /// changed, with the types they have outside.
-    pub(super) fn weaken_around(&mut self, floor: usize) -> Vec<(usize, Type)> {
-        let mut changed = Vec::new();
-        for at in 0..floor {
-            let ty = self.locals[at].ty;
-            if let Type::Heap(heap) = self.now(ty) {
-                changed.push((at, ty));
-                self.locals[at].ty = Type::Weak(heap);
-            }
-        }
-        changed
-    }
-
-    /// Gives the locals of `weaken_around` their types outside again.
-    pub(super) fn unweaken(&mut self, changed: &[(usize, Type)]) {
-        for (at, ty) in changed {
-            self.locals[*at].ty = *ty;
-        }
-    }
-
-    /// What a function written in place keeps of the local `at` of the code
-    /// around it: a `Weak` to a heap, and a copy of a value that copies. A
-    /// value that moves is read where it is when the function goes to a
-    /// lent parameter, which cannot keep it, and moves into the function
-    /// otherwise. A value that holds a heap and is no heap cannot move in.
-    pub(super) fn captured(&mut self, at: usize, pos: Pos) -> Result<Expr, Error> {
-        let value = self.local(at);
-        match self.now(value.ty) {
-            Type::Heap(heap) => Ok(Expr {
-                kind: ExprKind::Heap(HeapOp::Weak(Box::new(value))),
-                ty: Type::Weak(heap),
-            }),
-            ty if self.tables.holds_heap(ty) => Err(Error::at(
-                pos,
-                format!(
-                    "a function written in place cannot keep `{}`, which holds a heap",
-                    self.locals[at].name
-                ),
-            )),
-            ty if self.tables.moves(ty) && !self.reads_in_place(at) => self.taken(value, pos),
-            _ => Ok(value),
-        }
-    }
-
-    /// A name an arm gives to a value of the type `ty` in a lent value the
-    /// arm matches, which `part` reads where it is. A heap stays where it
-    /// is and the name is a `Weak` to it. Another value that holds a heap
-    /// cannot have a name there.
-    pub(super) fn bound(&self, name: &str, part: Expr, pos: Pos) -> Result<Expr, Error> {
-        match self.now(part.ty) {
-            Type::Heap(at) => Ok(Expr {
-                kind: ExprKind::Heap(HeapOp::Weak(Box::new(part))),
-                ty: Type::Weak(at),
-            }),
-            ty if self.tables.not_cloned(ty).is_some() => Err(Error::at(
-                pos,
-                format!(
-                    "`{name}` would get a copy, and {} {}. Write `_` for it",
-                    self.a(ty),
-                    self.never_copied(ty)
-                ),
-            )),
-            _ => Ok(part),
-        }
-    }
-
     /// The locals among `range` that read a value that moves where it
     /// stays: the element of a loop and a part a match arm reads in place.
     pub(super) fn lent_locals(&self, range: std::ops::Range<usize>) -> Vec<usize> {
@@ -953,18 +611,6 @@ impl<'a> Scope<'a> {
             .collect()
     }
 
-    /// `w.get` of the `Weak` `base` to a heap of the type at `at`.
-    pub(super) fn weak_get(&mut self, base: Expr, at: usize, pos: Pos) -> Result<Expr, Error> {
-        let value = self.tables.heap_value(at);
-        let Some(ty) = self.option_of(value, pos)? else {
-            return Ok(unknown());
-        };
-        Ok(Expr {
-            kind: ExprKind::Heap(HeapOp::Get(Box::new(base))),
-            ty,
-        })
-    }
-
     /// Notes the array a `for` loop walks, when a local holds it, so the
     /// loop cannot change it: the loop reads it where it is. An array in a
     /// heap is kept by the heap at run time instead.
@@ -985,25 +631,6 @@ impl<'a> Scope<'a> {
         let name = written(source).unwrap_or_else(|| self.locals[place.local].name.to_string());
         self.walked.push((place, name));
         true
-    }
-
-    /// The type of the name of a loop over an array of `element`, which
-    /// reads each element where it is. A heap stays in the array, and the
-    /// name is a `Weak` to it. Another value that holds a heap cannot have
-    /// a name there.
-    pub(super) fn loop_element(&self, element: Type, pos: Pos) -> Result<Type, Error> {
-        match self.now(element) {
-            Type::Heap(at) => Ok(Type::Weak(at)),
-            ty if self.tables.not_cloned(ty).is_some() => Err(Error::at(
-                pos,
-                format!(
-                    "`for .. in` gives a copy of each element, and {} {}",
-                    self.a(ty),
-                    self.never_copied(ty)
-                ),
-            )),
-            ty => Ok(ty),
-        }
     }
 }
 

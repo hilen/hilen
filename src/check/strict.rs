@@ -4,7 +4,7 @@
 
 use super::{Facts, Written};
 use crate::{
-    ast::{Body, Function, Program},
+    ast::{Body, Function, Overload, Program},
     error::{Error, Pos, Unit},
 };
 
@@ -128,14 +128,18 @@ fn heads(program: &Program, facts: &Facts) -> Vec<Pos> {
         if !matches!(function.body, Body::Code(_)) {
             return;
         }
+        // The head of `[]=` writes the new element `b` as the type behind
+        // its `->`, and it gives nothing.
+        let element = function.name == Overload::IndexMut.written();
         let gives = matches!(facts.gives.get(&function.pos), Some(Written::Is(_)));
-        if function.result.is_none() && gives {
+        if function.result.is_none() && gives && !element {
             places.push(function.pos);
         }
         if method && function.receiver.is_none() {
             places.push(function.pos);
         }
-        for param in &function.params {
+        let written = function.params.len().saturating_sub(usize::from(element));
+        for param in &function.params[..written] {
             // A head with only a type gives its parameter no written name.
             let named = param.pos != param.ty.pos;
             let unmarked = (!param.mutable && facts.changed.contains(&param.pos))

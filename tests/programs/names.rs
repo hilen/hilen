@@ -55,7 +55,7 @@ fn the_methods_of_a_struct_stand_in_a_block_of_their_own() {
 }
 
 /// A body that is 1 value can stand behind a `=`, with no `{ }`. It ends
-/// with its line, so the sign at the start of the next line is the name
+/// with its line, so the operator at the start of the next line is the name
 /// of the next method. A line that ends inside a `{` of the value goes on.
 #[test]
 fn a_body_of_1_value_can_stand_behind_an_equals_sign() {

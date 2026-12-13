@@ -298,7 +298,7 @@ fn clone_and_drop_fit_their_value() {
     );
     assert_eq!(
         error("main {\n    w = Weak.new(5)\n}\n"),
-        "main.math:2:18: `Weak.new` takes a heap, but this is a `Z`"
+        "main.math:2:18: a `Heap<T>` is needed here, but this is a `Z`"
     );
 }
 

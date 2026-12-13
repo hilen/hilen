@@ -308,9 +308,9 @@ mod tests {
     fn the_line_of_a_mac_keeps_only_what_a_math_program_needs() {
         let said = r#"Apple clang version 17.0.0 (clang-1700.6.4.2)
 Target: arm64-apple-darwin24.6.0
- "/Xcode beta.app/usr/bin/ld" -demangle -lto_library /X/usr/lib/libLTO.dylib -dynamic -arch arm64 -platform_version macos 15.0.0 26.2 -syslibroot "/Xcode beta.app/MacOSX.sdk" -mllvm -enable-linkonceodr-outlining -o /t/out -L/usr/local/lib /t/program.o /c/geo.o /c/runtime.o -lm -lSystem /X/lib/darwin/libclang_rt.osx.a
+ "/Xcode beta.app/usr/bin/ld" -demangle -lto_library /X/usr/lib/libLTO.dylib -dynamic -arch arm64 -platform_version macos 15.0.0 26.2 -syslibroot "/Xcode beta.app/MacOSX.sdk" -mllvm -enable-linkonceodr-outlining -o /t/out -L/usr/local/lib /t/program.o /c/geo.o /c/array.o -lm -lSystem /X/lib/darwin/libclang_rt.osx.a
 "#;
-        let objects = texts(&["/t/program.o", "/c/geo.o", "/c/runtime.o"]);
+        let objects = texts(&["/t/program.o", "/c/geo.o", "/c/array.o"]);
         let learned = learn(said, &objects, &[], "/t/out", true, None).unwrap();
         assert_eq!(learned.linker, "/Xcode beta.app/usr/bin/ld");
         assert!(learned.works);
@@ -329,8 +329,8 @@ Target: arm64-apple-darwin24.6.0
     #[test]
     fn a_line_leaves_out_the_c_libraries_of_the_program_it_was_read_from() {
         let said =
-            " /nix/gcc/libexec/collect2 -o /t/out /t/program.o /c/runtime.o -lsqlite3 -lm -lc\n";
-        let objects = texts(&["/t/program.o", "/c/runtime.o"]);
+            " /nix/gcc/libexec/collect2 -o /t/out /t/program.o /c/array.o -lsqlite3 -lm -lc\n";
+        let objects = texts(&["/t/program.o", "/c/array.o"]);
         let flags = texts(&["-lsqlite3"]);
         let linker = Some("/nix/bin/ld".to_string());
         let learned = learn(said, &objects, &flags, "/t/out", false, linker).unwrap();
@@ -341,9 +341,9 @@ Target: arm64-apple-darwin24.6.0
     fn the_line_of_another_system_stays_with_its_places_marked() {
         let said = "Using built-in specs.
 COLLECT_GCC=/nix/gcc/bin/gcc
- /nix/gcc/libexec/collect2 -plugin /nix/gcc/liblto_plugin.so -plugin-opt=/nix/gcc/lto-wrapper -plugin-opt=-fresolution=/tmp/cc1.res --eh-frame-hdr -m elf_x86_64 -dynamic-linker /nix/glibc/ld-linux-x86-64.so.2 -pie -o /t/out /nix/glibc/Scrt1.o -L/nix/glibc/lib /t/program.o /c/std.o /c/runtime.o -lm -lgcc -lc /nix/glibc/crtn.o
+ /nix/gcc/libexec/collect2 -plugin /nix/gcc/liblto_plugin.so -plugin-opt=/nix/gcc/lto-wrapper -plugin-opt=-fresolution=/tmp/cc1.res --eh-frame-hdr -m elf_x86_64 -dynamic-linker /nix/glibc/ld-linux-x86-64.so.2 -pie -o /t/out /nix/glibc/Scrt1.o -L/nix/glibc/lib /t/program.o /c/std.o /c/array.o -lm -lgcc -lc /nix/glibc/crtn.o
 ";
-        let objects = texts(&["/t/program.o", "/c/std.o", "/c/runtime.o"]);
+        let objects = texts(&["/t/program.o", "/c/std.o", "/c/array.o"]);
         let linker = Some("/nix/bin/ld".to_string());
         let learned = learn(said, &objects, &[], "/t/out", false, linker.clone()).unwrap();
         assert_eq!(learned.linker, "/nix/bin/ld");

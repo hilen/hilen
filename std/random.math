@@ -1,0 +1,6 @@
+// A real number from 0 up to 1, never 1 itself. A program that never calls
+// `seed` starts from the clock, so each run gets other numbers.
+random -> R { import C }
+
+// Makes the numbers of `random` start again from the bits of `start`.
+seed(start: Z) { import C }

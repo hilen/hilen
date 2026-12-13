@@ -15,7 +15,7 @@ impl Writer<'_> {
     /// Prints a value and ends the line.
     pub(super) fn print(&mut self, ty: Type, value: &str, f: &mut Frame) {
         if ty == Type::Real {
-            f.call(format!("math_rt_print_real({value});"));
+            f.call(format!("math_print_real_line({value});"));
             return;
         }
         self.write_alone(ty, value, f);
@@ -26,7 +26,7 @@ impl Writer<'_> {
     /// the way `print` writes it.
     pub(super) fn write_alone(&mut self, ty: Type, value: &str, f: &mut Frame) {
         if ty == Type::Text {
-            f.call(format!("math_rt_write_string({value});"));
+            f.call(format!("math_print_text({value});"));
             return;
         }
         self.write_inside(ty, value, f);
@@ -38,8 +38,8 @@ impl Writer<'_> {
         let program = self.program;
         match ty {
             Type::Unit | Type::Unknown | Type::Open(_) | Type::Meta(_) | Type::Args(_) => {}
-            Type::Real => f.call(format!("math_rt_write_real({value});")),
-            Type::Float32 => f.call(format!("math_rt_write_single((double){value});")),
+            Type::Real => f.call(format!("math_print_real({value});")),
+            Type::Float32 => f.call(format!("math_print_single((double){value});")),
             Type::Whole(whole) => {
                 let (low, high) = if whole.wide() {
                     (
@@ -61,14 +61,14 @@ impl Writer<'_> {
                     (format!("(uint64_t){value}"), "0".to_string())
                 };
                 f.call(format!(
-                    "math_rt_write_whole({low}, {high}, {});",
+                    "math_print_whole({low}, {high}, {});",
                     i64::from(whole.signed)
                 ));
             }
             Type::Bool => f.call(format!(
-                "math_rt_write_text({value} != 0 ? \"true\" : \"false\");"
+                "math_print_c({value} != 0 ? \"true\" : \"false\");"
             )),
-            Type::Text => f.call(format!("math_rt_write_quoted({value});")),
+            Type::Text => f.call(format!("math_print_quoted({value});")),
             // A function and a handle have no form a program could write
             // again, so the type stands for them.
             Type::Function(_) | Type::Handle(_) => {
@@ -80,7 +80,7 @@ impl Writer<'_> {
             Type::Weak(_) => {
                 let written = program.written(ty);
                 f.call(format!(
-                    "math_rt_write_text(math_rt_weak_alive({value}) != 0 ? {} : {});",
+                    "math_print_c(Weak_alive({value}) != 0 ? {} : {});",
                     super::places::c_string(&written),
                     super::places::c_string(&format!("{written} empty"))
                 ));
@@ -103,15 +103,15 @@ impl Writer<'_> {
             return;
         };
         self.ask(function);
-        f.call("math_rt_pause();");
+        f.call("math_print_pause();");
         let made = f.temp(
-            "math_rt_text *",
+            "Text *",
             "made",
             &format!("{}({value})", self.functions[function]),
             true,
         );
-        f.call("math_rt_resume();");
-        f.call(format!("math_rt_write_string({});", made.text));
+        f.call("math_print_resume();");
+        f.call(format!("math_print_text({});", made.text));
         self.release(Type::Text, &made.text, f);
     }
 
@@ -124,17 +124,12 @@ impl Writer<'_> {
                 let element = program.arrays[at];
                 self.write_text("[", f);
                 let count = f
-                    .temp(
-                        "int64_t",
-                        "count",
-                        &format!("math_rt_count({value})"),
-                        false,
-                    )
+                    .temp("int64_t", "count", &format!("Array_count({value})"), false)
                     .text;
                 let index = f.names.local("index");
                 let element_type = self.c_type(element);
                 f.open();
-                f.call(format!("if ({index} > 0) math_rt_write_text(\" \");"));
+                f.call(format!("if ({index} > 0) math_print_c(\" \");"));
                 let item = format!("(({}){value}->data)[{index}]", pointer(&element_type));
                 self.write_inside(element, &item, f);
                 let inside = f.close();
@@ -150,21 +145,21 @@ impl Writer<'_> {
                 let table = self.table(ty);
                 let keys = f
                     .temp(
-                        "math_rt_list *",
+                        "Array *",
                         "keys",
-                        &format!("math_rt_dict_keys({value}, &{table})"),
+                        &format!("Dictionary_keys({value}, &{table})"),
                         true,
                     )
                     .text;
                 let count = f
-                    .temp("int64_t", "count", &format!("math_rt_count({keys})"), false)
+                    .temp("int64_t", "count", &format!("Array_count({keys})"), false)
                     .text;
-                f.call(format!("if ({count} == 0) math_rt_write_text(\":\");"));
+                f.call(format!("if ({count} == 0) math_print_c(\":\");"));
                 let index = f.names.local("index");
                 let key_type = pointer(&self.c_type(key));
                 let value_type = pointer(&self.c_type(held));
                 f.open();
-                f.call(format!("if ({index} > 0) math_rt_write_text(\" \");"));
+                f.call(format!("if ({index} > 0) math_print_c(\" \");"));
                 let place = f
                     .temp(
                         &key_type,
@@ -179,7 +174,7 @@ impl Writer<'_> {
                     .temp(
                         &value_type,
                         "found",
-                        &format!("math_rt_dict_at({value}, {place}, &{table})"),
+                        &format!("Dictionary_index({value}, {place}, &{table})"),
                         false,
                     )
                     .text;
@@ -190,7 +185,7 @@ impl Writer<'_> {
                     inside,
                 )]);
                 let keys_table = self.table_of(None, key);
-                f.call(format!("math_rt_release({keys}, &{keys_table});"));
+                f.call(format!("Array_drop({keys}, &{keys_table});"));
                 self.write_text("]", f);
             }
             Type::Heap(at) => {

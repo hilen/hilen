@@ -1,4 +1,4 @@
-//! Numbers and comparisons. A sign of whole numbers checks its result, and
+//! Numbers and comparisons. An operator of whole numbers checks its result, and
 //! a result that leaves the range of its type stops the program with the
 //! message of the machine code. A comparison, `not`, `and` and `or` give a
 //! condition of C.
@@ -15,7 +15,7 @@ use crate::{
     typed::{BitOp, Expr, ExprKind, Type},
 };
 
-/// The number the runtime knows a sign of 128 bit numbers by.
+/// The number the standard library knows an operator of 128 bit numbers by.
 fn wide_code(op: BinaryOp) -> i64 {
     match op {
         BinaryOp::Add => 0,
@@ -27,11 +27,11 @@ fn wide_code(op: BinaryOp) -> i64 {
     }
 }
 
-/// The message for a sign whose result left the range of its type.
+/// The message for an operator whose result left the range of its type.
 fn left_range(op: BinaryOp, whole: Whole) -> String {
     format!(
         "the result of `{}` does not fit {}, which holds {} to {}",
-        op.sign(),
+        op.written(),
         number::a(&whole.name()),
         whole.least(),
         whole.most()
@@ -174,13 +174,13 @@ impl Writer<'_> {
     /// Stops the program with a message when the condition holds.
     pub(super) fn fail_if(&self, condition: &str, message: &str, f: &mut Frame) {
         f.line(format!(
-            "if {} math_rt_fail({});",
+            "if {} math_fail({});",
             wrapped(condition),
             super::places::c_string(message)
         ));
     }
 
-    /// A sign between 2 numbers of the type `ty`.
+    /// An operator between 2 numbers of the type `ty`.
     pub(super) fn arithmetic(
         &mut self,
         op: BinaryOp,
@@ -190,29 +190,32 @@ impl Writer<'_> {
         f: &mut Frame,
     ) -> CExpr {
         match ty {
-            Type::Real => self.real_sign(op, left, right),
+            Type::Real => self.real_operator(op, left, right),
             Type::Float32 => match op {
                 // C has these for 64 bits, so they run there.
                 BinaryOp::Remainder | BinaryOp::Power => {
-                    let real =
-                        self.real_sign(op, &format!("(double){left}"), &format!("(double){right}"));
+                    let real = self.real_operator(
+                        op,
+                        &format!("(double){left}"),
+                        &format!("(double){right}"),
+                    );
                     CExpr::fixed(format!("(float){}", real.text))
                 }
-                _ => self.real_sign(op, left, right),
+                _ => self.real_operator(op, left, right),
             },
-            Type::Whole(whole) if whole.wide() => self.wide_sign(op, whole, left, right, f),
-            Type::Whole(whole) => self.whole_sign(op, whole, left, right, f),
+            Type::Whole(whole) if whole.wide() => self.wide_operator(op, whole, left, right, f),
+            Type::Whole(whole) => self.whole_operator(op, whole, left, right, f),
             _ => CExpr::fixed("0"),
         }
     }
 
-    fn real_sign(&self, op: BinaryOp, left: &str, right: &str) -> CExpr {
+    fn real_operator(&self, op: BinaryOp, left: &str, right: &str) -> CExpr {
         CExpr::fixed(match op {
             BinaryOp::Add => format!("({left} + {right})"),
             BinaryOp::Subtract => format!("({left} - {right})"),
             BinaryOp::Multiply => format!("({left} * {right})"),
             BinaryOp::Divide => format!("({left} / {right})"),
-            BinaryOp::Remainder => format!("math_rt_rest({left}, {right})"),
+            BinaryOp::Remainder => format!("math_rest({left}, {right})"),
             BinaryOp::Power => {
                 self.power.replace(true);
                 format!("pow({left}, {right})")
@@ -220,9 +223,9 @@ impl Writer<'_> {
         })
     }
 
-    /// A sign between 2 whole numbers of up to 64 bits, which checks its
+    /// An operator between 2 whole numbers of up to 64 bits, which checks its
     /// result.
-    fn whole_sign(
+    fn whole_operator(
         &mut self,
         op: BinaryOp,
         whole: Whole,
@@ -250,8 +253,8 @@ impl Writer<'_> {
             BinaryOp::Divide | BinaryOp::Remainder => {
                 self.fail_if(&format!("{right} == 0"), "division by 0", f);
                 if !whole.signed {
-                    let sign = if op == BinaryOp::Divide { "/" } else { "%" };
-                    return CExpr::fixed(format!("({c_type})({left} {sign} {right})"));
+                    let operator = if op == BinaryOp::Divide { "/" } else { "%" };
+                    return CExpr::fixed(format!("({c_type})({left} {operator} {right})"));
                 }
                 if op == BinaryOp::Divide {
                     // The smallest number divided by -1 is 1 more than the
@@ -268,7 +271,7 @@ impl Writer<'_> {
                 }
             }
             BinaryOp::Power => CExpr::fixed(format!(
-                "({c_type})math_rt_power({left}, {right}, {}, {}, {})",
+                "({c_type})math_power({left}, {right}, {}, {}, {})",
                 i64::from(whole.signed),
                 whole.bits,
                 super::places::c_string(&message)
@@ -276,9 +279,9 @@ impl Writer<'_> {
         }
     }
 
-    /// A sign between 2 whole numbers of 128 bits, which the runtime
-    /// computes.
-    fn wide_sign(
+    /// An operator between 2 whole numbers of 128 bits, which the standard
+    /// library computes.
+    fn wide_operator(
         &mut self,
         op: BinaryOp,
         whole: Whole,
@@ -291,7 +294,7 @@ impl Writer<'_> {
         let second = f.temp(c_type, "right", right, false).text;
         let out = f.slot(c_type, "result", "0");
         f.call(format!(
-            "math_rt_wide_sign({}, {}, (const uint64_t *)&{first}, (const uint64_t *)&{second}, (uint64_t *)&{out}, {});",
+            "math_wide_operator({}, {}, (const uint64_t *)&{first}, (const uint64_t *)&{second}, (uint64_t *)&{out}, {});",
             wide_code(op),
             i64::from(whole.signed),
             super::places::c_string(&left_range(op, whole))
@@ -324,7 +327,7 @@ impl Writer<'_> {
             (Type::Whole(whole), Type::Real | Type::Float32) => {
                 let real = if whole.wide() {
                     format!(
-                        "math_rt_wide_to_real((uint64_t){text}, (uint64_t)({text} >> 64), {})",
+                        "math_wide_to_real((uint64_t){text}, (uint64_t)({text} >> 64), {})",
                         i64::from(whole.signed)
                     )
                 } else {
@@ -356,7 +359,7 @@ impl Writer<'_> {
         if whole.wide() {
             let out = f.slot(c_type, "whole", "0");
             f.call(format!(
-                "math_rt_real_to_wide({real}, {}, (uint64_t *)&{out}, {});",
+                "math_real_to_wide({real}, {}, (uint64_t *)&{out}, {});",
                 i64::from(whole.signed),
                 super::places::c_string(&message)
             ));
@@ -449,7 +452,7 @@ impl Writer<'_> {
             let value = f.temp(c_type, "moved", left, false).text;
             let out = f.slot(c_type, "shifted", "0");
             f.call(format!(
-                "math_rt_wide_shift({}, {}, (const uint64_t *)&{value}, {by}, (uint64_t *)&{out});",
+                "math_wide_shift({}, {}, (const uint64_t *)&{value}, {by}, (uint64_t *)&{out});",
                 i64::from(up),
                 i64::from(whole.signed)
             ));
@@ -466,7 +469,7 @@ impl Writer<'_> {
         })
     }
 
-    /// Whether 2 numbers hold a sign of a comparison, as a condition of C.
+    /// Whether 2 numbers hold an operator of a comparison, as a condition of C.
     /// Each has its own type, and they are compared in the one that holds
     /// every value of both.
     pub(super) fn number_holds(
@@ -486,14 +489,14 @@ impl Writer<'_> {
         format!(
             "{} {} {}",
             side(left, left_type),
-            op.sign(),
+            op.written(),
             side(right, right_type)
         )
     }
 
-    /// The index of an element of an array, or a place in a text, as the
-    /// whole number of 64 bits the runtime takes. A real has to be a whole
-    /// number, which the runtime checks.
+    /// The index of an element of an array, or a place in a text, as the whole
+    /// number of 64 bits the standard library takes. A real has to be a whole
+    /// number, which the standard library checks.
     pub(super) fn index(&mut self, expr: &Expr, f: &mut Frame) -> Result<String, Error> {
         let value = self.value(expr, f)?;
         Ok(match expr.ty {
@@ -503,15 +506,19 @@ impl Writer<'_> {
             }
             Type::Whole(whole) if whole.bits == 64 && whole.signed => value.text,
             Type::Whole(_) => format!("(int64_t){}", value.text),
-            Type::Float32 => format!("math_rt_real_index((double){})", value.text),
-            _ => format!("math_rt_real_index({})", value.text),
+            Type::Float32 => format!("math_real_index((double){})", value.text),
+            _ => format!("math_real_index({})", value.text),
         })
     }
 
     /// A `Bool` as a condition of C, for a branch to ask.
     pub(super) fn truth(&mut self, expr: &Expr, f: &mut Frame) -> Result<CExpr, Error> {
         match &expr.kind {
-            ExprKind::Compare { first, links } => self.compare(first, links, f),
+            ExprKind::Compare {
+                first,
+                links,
+                calls,
+            } => self.compare(first, links, calls, f),
             ExprKind::Not(inner) => {
                 let inner = self.truth(inner, f)?;
                 let text = if inner.is_place() {
@@ -526,7 +533,7 @@ impl Writer<'_> {
                 f.open();
                 let right = self.truth(right, f)?;
                 let rest = f.close();
-                let sign = match op {
+                let operator = match op {
                     Logic::And => "&&",
                     Logic::Or => "||",
                     Logic::Xor => return Err(refused()),
@@ -534,7 +541,11 @@ impl Writer<'_> {
                 if rest.is_empty() {
                     return Ok(left.join(
                         &right,
-                        format!("{} {sign} {}", wrapped(&left.text), wrapped(&right.text)),
+                        format!(
+                            "{} {operator} {}",
+                            wrapped(&left.text),
+                            wrapped(&right.text)
+                        ),
                     ));
                 }
                 // `and` stops at false, `or` stops at true.
@@ -564,8 +575,10 @@ impl Writer<'_> {
         &mut self,
         first: &Expr,
         links: &[(Comparison, Expr)],
+        calls: &[Option<usize>],
         f: &mut Frame,
     ) -> Result<CExpr, Error> {
+        let call = |at: usize| calls.get(at).copied().flatten();
         // A text and a text in quotes need no text made for the quotes.
         if let [(op, right)] = links
             && op.equality()
@@ -592,11 +605,17 @@ impl Writer<'_> {
         };
         // Each pair that holds opens the block of the next one.
         let mut outs = Vec::new();
-        for (op, right) in before {
+        for (at, (op, right)) in before.iter().enumerate() {
             let (left_read, computed) = self.next_link(&left, right, f)?;
             f.waiting.truncate(waiting);
             self.wait(right.ty, &computed, f);
-            let holds = self.holds(*op, (&left_read, left.1), (&computed, right.ty), f);
+            let holds = self.holds(
+                *op,
+                (&left_read, left.1),
+                (&computed, right.ty),
+                call(at),
+                f,
+            );
             if let Some(answer) = &answer {
                 f.line(format!("{answer} = {};", wrapped(&holds)));
                 outs.push((right.ty, computed.text.clone()));
@@ -606,7 +625,13 @@ impl Writer<'_> {
         }
         let (left_read, computed) = self.next_link(&left, last, f)?;
         f.waiting.truncate(waiting);
-        let holds = self.holds(*last_op, (&left_read, left.1), (&computed, last.ty), f);
+        let holds = self.holds(
+            *last_op,
+            (&left_read, left.1),
+            (&computed, last.ty),
+            call(before.len()),
+            f,
+        );
         let Some(answer) = answer else {
             if !self.counted(last.ty) {
                 return Ok(left_read.join(&computed, holds));
@@ -655,22 +680,17 @@ impl Writer<'_> {
         Ok((read, computed))
     }
 
-    /// Whether 2 neighbors of a chain hold the sign, as a condition of C.
+    /// Whether 2 neighbors of a chain hold the operator, as a condition of C.
     /// The left one is not needed after it, a text is dropped.
     fn holds(
         &mut self,
         op: Comparison,
         (left, ty): (&CExpr, Type),
         (right, right_type): (&CExpr, Type),
+        call: Option<usize>,
         f: &mut Frame,
     ) -> String {
-        if ty.is_number() {
-            return self.number_holds(op, (&left.text, ty), (&right.text, right_type));
-        }
-        if ty != Type::Text {
-            return format!("{} {} {}", left.text, op.sign(), right.text);
-        }
-        let holds = self.texts_hold(op, &left.text, &right.text, f);
+        let holds = self.pair_holds(op, (&left.text, ty), (&right.text, right_type), call, f);
         self.release(ty, &left.text, f);
         holds
     }

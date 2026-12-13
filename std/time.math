@@ -81,3 +81,18 @@ Time {
         "{digits}-{month / 10}{month % 10}-{day / 10}{day % 10} {hour / 10}{hour % 10}:{minute / 10}{minute % 10}:{second / 10}{second % 10}"
     }
 }
+
+// The seconds of a clock that only goes on, also when the time of the
+// system is set back. It is good for the time between 2 points alone.
+clock -> R { import C }
+
+// Waits the seconds. A number that is not above 0 waits nothing.
+sleep(seconds: R) { import C }
+
+// The `Time` of now, on the clock of this place.
+now -> Time { import C }
+
+// The `Time` of a date, on the clock of this place. A part past its end
+// goes on into the next part, like the 32nd day of a month into the next
+// month.
+time(year: Z, month: Z, day: Z, hour: Z, minute: Z, second: Z) -> Time { import C }

@@ -437,7 +437,7 @@ Counter {
     );
     assert_eq!(
         error("R {\n    double {\n        2 * self\n    }\n}\n"),
-        "main.math:2:5: `R` is built in and gets only signs, like `+ C { .. }`, no method with a name"
+        "main.math:2:5: `R` is built in and gets only operators, like `+ C { .. }`, no method with a name"
     );
     assert_eq!(
         error("Pont {\n    sum { 1 }\n}\n"),

@@ -6,15 +6,10 @@ use std::mem::replace;
 use super::Body;
 use crate::{
     ast::{ANY, BOOL, TEXT, TOLD},
-    builtins::{FileOp, SystemOp, TimeOp},
     lexer::TokenKind,
-    lsp::{
-        heads::{file_gives, system_gives, time_gives},
-        index::{Role, Symbol, Ty},
-    },
+    lsp::index::{Role, Symbol, Ty},
     meta::Meta,
     number,
-    typed::TextOp,
 };
 
 impl Body<'_> {
@@ -91,18 +86,6 @@ impl Body<'_> {
                 known.gives(method, receiver.as_ref(), &args, &[])
             }
             None => {
-                if let Some(op) = FileOp::named(name) {
-                    return Some(file_gives(op));
-                }
-                if let Some(op) = TimeOp::named(name) {
-                    return time_gives(op);
-                }
-                if let Some(op) = SystemOp::named(name) {
-                    return system_gives(op);
-                }
-                if name == TextOp::Letter.name() {
-                    return Some(Ty::Text);
-                }
                 let (_, function) = known.free(name)?;
                 known.gives(function, None, &args, &[])
             }

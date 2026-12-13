@@ -1,4 +1,4 @@
-//! The types the server reads from signs, from a bare call in a method,
+//! The types the server reads from operators, from a bare call in a method,
 //! from the standard library and from written numbers.
 
 use super::{alone, full, index, local, marked, method, symbol};
@@ -8,7 +8,7 @@ use crate::lsp::{
     shelf::books,
 };
 
-/// A struct with signs, and a number left of it.
+/// A struct with operators, and a number left of it.
 const VECTOR: &str = "V { x: R y: R }
 
 V {
@@ -36,7 +36,7 @@ main {
 ";
 
 #[test]
-fn a_sign_gives_the_type_of_its_method() {
+fn an_operator_gives_the_type_of_its_method() {
     let index = index(VECTOR);
     // `main` is the 7th function, after the 5 methods of `V` and the 1 of `R`.
     let describe = |name: &str| alone(&index).describe(&local(6, name), VECTOR).unwrap();
@@ -47,7 +47,7 @@ fn a_sign_gives_the_type_of_its_method() {
     assert_eq!(describe("turned"), "turned: V");
     assert_eq!(describe("mixed"), "mixed: V");
     assert_eq!(symbol(&index, VECTOR, "size)", 0), method("V", "size"));
-    // In a method of `R` the `self` is a number, and a sign is no name.
+    // In a method of `R` the `self` is a number, and an operator is no name.
     assert_eq!(
         marked(&index, VECTOR, Role::Function),
         ["size", "main", "print", "size"]
@@ -93,18 +93,20 @@ fn the_standard_library_reads_its_own_names() {
     // `whole` calls itself, and `formula` calls methods below and above it.
     assert_eq!(describe("whole"), "whole R -> C");
     assert_eq!(describe("formula"), "formula C -> C");
-    // The signs too: every one of them gives a `C`.
-    let signs = complex
+    // The operators too: every one of them gives a `C`.
+    let operators = complex
         .index
         .functions
         .iter()
         .filter(|item| item.name.len() == 1)
         .map(|item| item.result.as_ref().map(Ty::written))
         .collect::<Vec<_>>();
-    assert_eq!(signs.len(), 16);
+    assert_eq!(operators.len(), 16);
     assert!(
-        signs.iter().all(|result| result.as_deref() == Some("C")),
-        "{signs:?}"
+        operators
+            .iter()
+            .all(|result| result.as_deref() == Some("C")),
+        "{operators:?}"
     );
 }
 

@@ -1,7 +1,7 @@
 //! Functions as values in the index of a file: a type with `->`, a call
 //! of a local that holds a function, and the methods of an array.
 
-use super::{Role, Symbol, alone, index, local, marked};
+use super::{Role, Symbol, alone, full, index, known, local, marked, symbol};
 
 const VALUES: &str = "double R -> R = 2 * a
 
@@ -49,8 +49,8 @@ fn a_function_type_is_read_in_a_head_and_in_a_body() {
 
 #[test]
 fn a_method_of_an_array_says_what_it_gives() {
-    let index = index(VALUES);
-    let known = alone(&index);
+    let index = full(VALUES);
+    let known = known(&index);
     let describe = |name: &str| known.describe(&local(MAIN, name), VALUES).unwrap();
     assert_eq!(describe("xs"), "xs: [Z]");
     assert_eq!(describe("big"), "big: [Z]");
@@ -71,13 +71,17 @@ fn the_values_of_a_function_in_place_have_the_color_of_a_parameter() {
 
 #[test]
 fn the_functions_of_time_have_heads_and_types() {
-    let source = "main {\n    start = clock\n    today = now\n    christmas = time(2026, 12, 24, 18, 0, 0)\n}\n";
-    let index = index(source);
-    let known = alone(&index);
+    let source = "main {\n    start = clock\n    sleep(0.5)\n    today = now\n    christmas = time(2026, 12, 24, 18, 0, 0)\n}\n";
+    let index = full(source);
+    let known = known(&index);
     let describe = |symbol: &Symbol| known.describe(symbol, source).unwrap();
     let function = |name: &str| Symbol::Function(name.to_string());
-    assert_eq!(describe(&function("clock")), "clock -> R");
-    assert_eq!(describe(&function("sleep")), "sleep(seconds: R)");
+    // `clock` and `sleep` are functions of `time.math`, `now` and `time` built in.
+    assert_eq!(describe(&symbol(&index, source, "clock", 0)), "clock -> R");
+    assert_eq!(
+        describe(&symbol(&index, source, "sleep", 0)),
+        "sleep(seconds: R)"
+    );
     assert_eq!(describe(&function("now")), "now -> Time");
     assert_eq!(
         describe(&function("time")),

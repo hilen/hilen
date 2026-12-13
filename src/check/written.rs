@@ -4,12 +4,13 @@
 //! its fields.
 
 use super::{
-    Tables,
-    template::{Callee, Owner, Want},
+    Operator, Tables,
+    template::{Callee, Owner, Pattern, Want},
 };
 use crate::{
-    ast::{CLONE, DROP, TEXT_METHOD},
+    ast::{CLONE, DROP, HASH, Overload, TEXT_METHOD},
     error::Error,
+    number::Whole,
     typed::Type,
 };
 
@@ -26,7 +27,32 @@ impl Tables<'_> {
             if !self.settled(of) {
                 continue;
             }
-            for name in [TEXT_METHOD, DROP, CLONE] {
+            // The `==` and the `<` of the template struct with a value of
+            // its own type, which no call asks for when only a compare of
+            // the standard library uses them.
+            let compares: Vec<usize> = self
+                .operator_templates
+                .iter()
+                .copied()
+                .filter(|at| {
+                    let found = &self.templates[*at];
+                    let name = found.source.name.as_str();
+                    [Overload::Equal, Overload::Less]
+                        .iter()
+                        .any(|op| op.written() == name)
+                        && matches!(&found.owner, Some(Pattern::Of(made, _)) if *made == template)
+                })
+                .collect();
+            for method in compares {
+                let asked = self.templates[method].source.pos;
+                grew |= self.grant(Want::Function {
+                    template: method,
+                    of,
+                    knowns: 0,
+                    asked,
+                })?;
+            }
+            for name in [TEXT_METHOD, DROP, CLONE, HASH] {
                 let key = (Owner::Template(template), name);
                 let Some(&method) = self.method_templates.get(&key) else {
                     continue;
@@ -66,6 +92,40 @@ impl Tables<'_> {
             };
             let text = function.filter(writes);
             self.structs[index].text = text;
+        }
+    }
+
+    /// Notes at each struct its own `==` and `<` with a value of its type,
+    /// and its method `hash`, which the standard library calls.
+    pub(super) fn note_compares(&mut self) {
+        for index in 0..self.structs.len() {
+            let ty = Type::Struct(index);
+            let of = self.copied[index].map(|(_, of)| of);
+            let operator = |op: Overload| {
+                if let Some(&function) = self.operators.get(&(ty, Operator::Overload(op, ty))) {
+                    return Some(function);
+                }
+                let templates = self.operators_for(op.written(), ty, Some(ty));
+                let [template] = templates.as_slice() else {
+                    return None;
+                };
+                of.and_then(|of| self.copy_made(*template, of))
+            };
+            let same = operator(Overload::Equal);
+            let less = operator(Overload::Less);
+            let hash = match self.method(index, HASH) {
+                Some(Callee::Function(function)) => Some(function),
+                Some(Callee::Template(template)) => of.and_then(|of| self.copy_made(template, of)),
+                None => None,
+            };
+            let hashes = |at: &usize| {
+                let signature = &self.signatures[*at];
+                signature.params.is_empty() && signature.result == Type::Whole(Whole::N)
+            };
+            let item = &mut self.structs[index];
+            item.same = same;
+            item.less = less;
+            item.hash = hash.filter(hashes);
         }
     }
 

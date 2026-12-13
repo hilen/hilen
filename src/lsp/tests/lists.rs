@@ -1,7 +1,7 @@
 //! Arrays and dictionaries as the server reads them: their types, an
-//! element by `[ ]`, the built in methods, and the name of `for .. in`.
+//! element by `[ ]`, their methods, and the name of `for .. in`.
 
-use super::{alone, byte, index, labels, local, marked, symbol};
+use super::{alone, byte, full, index, known, labels, local, marked, symbol};
 use crate::lsp::index::{Role, Symbol};
 
 const LISTS: &str = "total [R] {
@@ -24,8 +24,8 @@ main {
 
 #[test]
 fn a_list_has_its_type_and_its_elements_have_theirs() {
-    let index = index(LISTS);
-    let known = alone(&index);
+    let index = full(LISTS);
+    let known = known(&index);
     let describe = |symbol: &Symbol| known.describe(symbol, LISTS).unwrap();
     assert_eq!(symbol(&index, LISTS, "x in", 0), local(0, "x"));
     assert_eq!(describe(&local(0, "x")), "x: R");
@@ -42,8 +42,8 @@ fn a_list_has_its_type_and_its_elements_have_theirs() {
 
 #[test]
 fn a_dot_behind_a_list_offers_its_methods() {
-    let index = index(LISTS);
-    let offers = alone(&index).offers(byte(LISTS, "xs.count", 0) + 3, LISTS);
+    let index = full(LISTS);
+    let offers = known(&index).offers(byte(LISTS, "xs.count", 0) + 3, LISTS);
     assert_eq!(
         labels(&offers),
         [
@@ -72,7 +72,7 @@ fn a_dot_behind_a_list_offers_its_methods() {
             "join"
         ]
     );
-    let offers = alone(&index).offers(byte(LISTS, "bits.get", 0) + 5, LISTS);
+    let offers = known(&index).offers(byte(LISTS, "bits.get", 0) + 5, LISTS);
     assert_eq!(
         labels(&offers),
         ["count", "is_empty", "keys", "contains", "get", "remove"]

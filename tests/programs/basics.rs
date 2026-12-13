@@ -23,7 +23,7 @@ const FORMULA_PRINTS: &str = "14\n5.344535435783466e+69\n";
 /// What each example prints, by its path in the folder `examples`. Each
 /// file is a program that shows 1 feature, and `libraries` is a project
 /// that uses the library `geo`.
-const EXAMPLES: [(&str, &str); 75] = [
+const EXAMPLES: [(&str, &str); 78] = [
     (
         "basics/constants.math",
         "3.141592653589793\n6.283185307179586\n0.25\n",
@@ -64,6 +64,7 @@ const EXAMPLES: [(&str, &str); 75] = [
         "41\n3\ntrue\nfalse\n2\n[1: 11 3: 30]\n",
     ),
     ("collections/explicit_lists.math", "[2 3 5 7]\ntrue\n3\n0\n"),
+    ("collections/keys.math", "3\ntrue\n"),
     (
         "collections/options.math",
         "Some(2)\nNone\n0\n1.5\nSome(5)\n",
@@ -200,6 +201,10 @@ const EXAMPLES: [(&str, &str); 75] = [
         "open inner\nclose inner\nafter the block\nopen round 1\nclose round 1\nopen round 2\nclose round 2\nclose notes 7\nnotes 7\n",
     ),
     (
+        "types/comparisons.math",
+        "false\ntrue\ntrue\nfalse\n150\ntrue\ntrue\n",
+    ),
+    (
         "types/complex.math",
         "C { r: 3 i: 4 }\n5\nC { r: -7 i: 24 }\nC { r: -1 i: 0 }\nC { r: 3 i: -4 }\n",
     ),
@@ -207,6 +212,7 @@ const EXAMPLES: [(&str, &str); 75] = [
         "types/drop.math",
         "open notes.txt\nclone of ticket 7\n7\nclose notes.txt\n",
     ),
+    ("types/indexing.math", "2.5\n[0 0 0 2.5]\n"),
     (
         "types/inheritance.math",
         r#"Rex walks on 4 legs
@@ -223,8 +229,8 @@ Puppy { name: "big Bo" legs: 4 breed: "pug" age: 2 }
     ),
     ("types/methods.math", "5\n5\nPoint { x: 0 y: 0 }\n"),
     (
-        "types/signs.math",
-        "Point { x: 2 y: 4 }\nPoint { x: -1 y: -2 }\nPoint { x: 1 y: 2 }\n",
+        "types/operators.math",
+        "Point { x: 2 y: 4 }\nPoint { x: -1 y: -2 }\nPoint { x: 1 y: 2 }\nPoint { x: 11 y: 12 }\n",
     ),
     (
         "types/statics.math",

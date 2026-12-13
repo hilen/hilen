@@ -292,6 +292,14 @@ impl Layout<'_> {
         if self.noted(&self.notes.lambda_heads, right) {
             return false;
         }
+        // The name `[]=` of a method is 1 word.
+        if self.tokens[left].kind == TokenKind::RightBracket
+            && self.tokens[right].kind == TokenKind::Equals
+            && left > 0
+            && self.noted(&self.notes.operator_names, left - 1)
+        {
+            return false;
+        }
         match (&self.tokens[left].kind, &self.tokens[right].kind) {
             // A value in the braces of a text stands right at them, like
             // `"total {sum}"`.
@@ -336,7 +344,7 @@ impl Layout<'_> {
     /// hard to read.
     fn power(&self, at: usize) -> bool {
         self.tokens[at].kind == TokenKind::Caret
-            && !self.noted(&self.notes.sign_names, at)
+            && !self.noted(&self.notes.operator_names, at)
             && (at == 0 || self.tokens[at - 1].kind != TokenKind::RightBrace)
     }
 
@@ -430,7 +438,7 @@ mod tests {
     }
 
     #[test]
-    fn the_spaces_of_a_line_follow_its_signs() {
+    fn the_spaces_of_a_line_follow_its_operators() {
         assert_eq!(formatted("f R=a^2+3*a\n"), "f R = a^2 + 3 * a\n");
         assert_eq!(
             formatted("area( width:R ,height :R )->R{width*height}\n"),
@@ -577,7 +585,7 @@ P {
     }
 
     #[test]
-    fn a_sign_that_names_a_method_is_a_word() {
+    fn an_operator_that_names_a_method_is_a_word() {
         let source = "V{x:R y:R}\nV{\n+V=V{x:x+a.x y:y+a.y}\n-=V{x:-x y:-y}\n^R=self\n}\n";
         assert_eq!(
             formatted(source),
@@ -715,7 +723,7 @@ Counter {
                 read += 1;
             }
         }
-        // 9 files of the standard library and 77 of the examples.
-        assert_eq!(read, 86);
+        // 16 files of the standard library and 80 of the examples.
+        assert_eq!(read, 96);
     }
 }

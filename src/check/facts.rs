@@ -15,7 +15,7 @@ use crate::{
     error::{Pos, Unit},
     meta::BUILDER,
     number::name_of,
-    typed::{Expr, ExprKind, Type, heap::HeapOp},
+    typed::{Expr, ExprKind, Type},
 };
 
 /// A type as explicit code writes it, or the mark that no 1 type fits.
@@ -100,7 +100,7 @@ pub enum Wrap {
     Number,
     /// The `Some` of an optional type, like `Option<R>.Some(5)`.
     Some,
-    /// A `Weak` to a heap, like `Weak.new(root)`.
+    /// A `Weak` to a heap, like `Weak.new<Node>(root)`.
     Weak,
 }
 
@@ -218,9 +218,20 @@ impl Scope<'_> {
         if before == after.ty {
             return;
         }
+        let mut ty = after.ty;
         let wrap = match &after.kind {
             ExprKind::Convert(_) => Wrap::Number,
-            ExprKind::Heap(HeapOp::Weak(_)) if matches!(before, Type::Heap(_)) => Wrap::Weak,
+            ExprKind::Call { function, .. }
+                if matches!(before, Type::Heap(_))
+                    && self.tables.signatures[*function].import_c.as_deref()
+                        == Some("Weak_new") =>
+            {
+                // Explicit code writes the type of the value of the heap.
+                if let Type::Weak(at) = after.ty {
+                    ty = self.tables.heap_value(at);
+                }
+                Wrap::Weak
+            }
             ExprKind::Variant { case: 0, .. } if self.some_of(after.ty).is_some() => Wrap::Some,
             _ => return,
         };
@@ -229,7 +240,7 @@ impl Scope<'_> {
             .entry(pos)
             .or_insert((wrap, Vec::new()))
             .1
-            .push(after.ty);
+            .push(ty);
     }
 
     /// A function written in place at `pos`, which takes values of the

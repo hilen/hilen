@@ -6,13 +6,8 @@ use std::mem::replace;
 use super::Body;
 use crate::{
     ast::{ANY, HEAP, PARAM, SECOND, TYPE_OF, WEAK},
-    builtins::{SystemOp, TimeOp},
-    check::RANDOM,
     lexer::TokenKind,
-    lsp::{
-        heads::{system_gives, time_gives},
-        index::{Literal, LocalKind, Role, Symbol, Ty},
-    },
+    lsp::index::{Literal, LocalKind, Role, Symbol, Ty},
 };
 
 /// The type of reflection a type is as a value.
@@ -142,21 +137,6 @@ impl Body<'_> {
             self.index
                 .name(&range, Symbol::Case { owner, name }, Role::Case);
             return Some(ty);
-        }
-        if name == RANDOM {
-            self.index
-                .name(&range, Symbol::Function(name.to_string()), Role::Function);
-            return Some(Ty::Real);
-        }
-        if let Some(op) = TimeOp::named(name) {
-            self.index
-                .name(&range, Symbol::Function(name.to_string()), Role::Function);
-            return time_gives(op);
-        }
-        if let Some(op) = SystemOp::named(name) {
-            self.index
-                .name(&range, Symbol::Function(name.to_string()), Role::Function);
-            return system_gives(op);
         }
         // The values of a function written in place.
         if name == PARAM || name == SECOND {

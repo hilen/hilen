@@ -86,6 +86,9 @@ impl Tables<'_> {
             text: None,
             live: false,
             drop: None,
+            same: None,
+            less: None,
+            hash: None,
             copy: None,
             parent: None,
         });
@@ -140,6 +143,7 @@ fn holds(slot: Expr) -> Expr {
                     ty: CASE_NUMBER,
                 },
             )],
+            calls: Vec::new(),
         },
         ty: Type::Bool,
     }

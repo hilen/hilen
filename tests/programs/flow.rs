@@ -276,10 +276,6 @@ fn a_wrong_bool_is_refused() {
         "main.math:4:19: a `Bool` is needed here, but this is a `Z`"
     );
     assert_eq!(
-        main("    p = Point { x: 1 y: 2 }\n    print(p == p)\n"),
-        "main.math:5:11: `==` compares 2 numbers, 2 `Bool` values or 2 texts, but this is a `Point`"
-    );
-    assert_eq!(
         main("    print(not 1.5)\n"),
         "main.math:4:15: a `Bool` is needed here, but this is an `R`"
     );

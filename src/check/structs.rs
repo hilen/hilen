@@ -93,6 +93,9 @@ impl<'a> Tables<'a> {
                     text: None,
                     live: false,
                     drop: None,
+                    same: None,
+                    less: None,
+                    hash: None,
                     copy: None,
                     parent: None,
                 });

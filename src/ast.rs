@@ -1,6 +1,9 @@
 use std::{collections::HashSet, ops::Range};
 
-use crate::{builtins::SystemOp, error::Pos};
+use crate::error::Pos;
+
+/// The function that ends the program, so a call of it leaves its block.
+const EXIT: &str = "exit";
 
 /// The name of the type of a real number.
 pub const REAL: &str = "R";
@@ -20,8 +23,6 @@ pub const TEXT_METHOD: &str = "text";
 pub const OWN_ONLY: [&str; 2] = [TEXT_METHOD, "json"];
 /// The struct of the standard library that a number like `4i` is.
 pub const COMPLEX: &str = "C";
-/// The struct of the standard library that `now` and `time` give.
-pub const TIME: &str = "Time";
 /// A text that C keeps. The call copies it and frees nothing.
 pub const CTEXT: &str = "CText";
 /// The word of the line of an `import C` block that names what frees its
@@ -38,6 +39,10 @@ pub const SECOND: &str = "b";
 /// it is a template, and no struct can have the name. A head that declares
 /// its type names in `< >` gives `T` no meaning of its own.
 pub const ANY: &str = "T";
+/// The type names of the class `Dictionary` of `std/dictionary.math`: the
+/// type of a key and the type of a value.
+pub const KEY: &str = "K";
+pub const VALUE: &str = "V";
 /// What a call writes in `< >` for a type its values tell, like the `_` of
 /// `apply<_, Text>(xs, f)`.
 pub const TOLD: &str = "_";
@@ -120,7 +125,7 @@ pub struct Impl {
 }
 
 pub struct Function {
-    /// A method that says what a sign does has the sign as its name,
+    /// A method that says what an operator does has the operator as its name,
     /// like `+`.
     pub name: String,
     pub pos: Pos,
@@ -165,6 +170,9 @@ pub enum Body {
     /// library file. `changes` says the body is `self = ..`, which marks a
     /// method that changes its struct.
     Hidden { changes: bool },
+    /// A body of `{ import C }`, in the standard library: the code is the
+    /// C function its header declares under the name of the function.
+    ImportC,
 }
 
 impl Body {
@@ -172,7 +180,7 @@ impl Body {
     pub fn code(&self) -> Option<&Block> {
         match self {
             Self::Code(block) => Some(block),
-            Self::Foreign(_) | Self::Hidden { .. } => None,
+            Self::Foreign(_) | Self::Hidden { .. } | Self::ImportC => None,
         }
     }
 }
@@ -246,8 +254,8 @@ pub const OPTION: &str = "Option";
 /// bare `Result` is the one whose `Ok` holds no value.
 pub const RESULT: &str = "Result";
 
-/// The type of a value with 1 owner in a block of its own, and what makes
-/// one, like `Heap(x)`.
+/// The type of a value with 1 owner in a block of its own, made by
+/// `Heap.new(x)`.
 pub const HEAP: &str = "Heap";
 
 /// The type of a value that points to a heap but does not own it, and
@@ -280,6 +288,13 @@ pub const DROP: &str = "drop";
 /// The method of a value that gives a copy of it, and the code of a struct
 /// that runs on each such copy.
 pub const CLONE: &str = "clone";
+
+/// The method of a `Weak` that counts its block up for a copy of it.
+pub const COPY: &str = "copy";
+
+/// The method a dictionary hashes a key with, when the type of the key
+/// has its own `==`.
+pub const HASH: &str = "hash";
 
 /// The member of a `Weak` that gives its value as an optional one.
 pub const GET: &str = "get";
@@ -317,9 +332,9 @@ pub enum Statement {
         /// The guard has `let` in front, so its name is new.
         fresh: bool,
     },
-    /// A new value for what stands in front of the sign, made from its
+    /// A new value for what stands in front of the operator, made from its
     /// old one: `total += 2` adds the value, and `total++` adds 1. `pos`
-    /// is the place of the sign.
+    /// is the place of the operator.
     Update { target: Expr, pos: Pos, value: Expr },
     /// A value in the middle of a block. Nothing takes it.
     Expr(Expr),
@@ -396,13 +411,21 @@ impl Statement {
 }
 
 impl Expr {
+    /// The value is a name or a part of one, like `xs`, `p.name` or
+    /// `xs[0]`, which stays after a call that is lent it.
+    pub fn named(&self) -> bool {
+        match &self.kind {
+            ExprKind::Variable(_) | ExprKind::SelfValue => true,
+            ExprKind::Field { base, .. } | ExprKind::Index { base, .. } => base.named(),
+            _ => false,
+        }
+    }
+
     /// A call of `exit`, which ends the program, or an `if` or a match
     /// whose every way leaves.
     fn leaves(&self) -> bool {
         match &self.kind {
-            ExprKind::Call { name, args, .. } => {
-                SystemOp::named(name) == Some(SystemOp::Exit) && args.len() == 1
-            }
+            ExprKind::Call { name, args, .. } => name == EXIT && args.len() == 1,
             ExprKind::If {
                 then,
                 otherwise: Some(otherwise),
@@ -605,7 +628,7 @@ pub struct FieldInit {
     pub value: Expr,
 }
 
-/// 1 comparison of a chain: the sign, which stands at `pos`, and the value
+/// 1 comparison of a chain: the operator, which stands at `pos`, and the value
 /// right of it. The value left of it is the one of the link before.
 pub struct Link {
     pub op: Comparison,
@@ -624,8 +647,8 @@ pub enum Comparison {
 }
 
 impl Comparison {
-    /// The sign as the source writes it.
-    pub fn sign(self) -> &'static str {
+    /// The operator as the source writes it.
+    pub fn written(self) -> &'static str {
         match self {
             Self::Equal => "==",
             Self::NotEqual => "!=",
@@ -683,8 +706,8 @@ impl BinaryOp {
         Self::Power,
     ];
 
-    /// The sign as the source writes it.
-    pub fn sign(self) -> &'static str {
+    /// The operator as the source writes it.
+    pub fn written(self) -> &'static str {
         match self {
             Self::Add => "+",
             Self::Subtract => "-",
@@ -695,7 +718,7 @@ impl BinaryOp {
         }
     }
 
-    /// The sign as a word, for a name in the object file.
+    /// The operator as a word, for a name in the object file.
     pub fn word(self) -> &'static str {
         match self {
             Self::Add => "add",
@@ -707,8 +730,59 @@ impl BinaryOp {
         }
     }
 
-    /// The sign a method is named by, None for a method with a name.
-    pub fn of_sign(name: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|op| op.sign() == name)
+    /// The operator a method is named by, None for a method with a name.
+    pub fn of_operator(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|op| op.written() == name)
+    }
+}
+
+/// An operator a method gives its meaning to that is no `BinaryOp`: a
+/// comparison the others are built from, `+=`, and the read and the write
+/// of an element.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum Overload {
+    Equal,
+    Less,
+    AddAssign,
+    /// `[ ]`, the read of the element at an index.
+    Index,
+    /// `[ ]=`, the write of the element at an index.
+    IndexMut,
+}
+
+impl Overload {
+    pub const ALL: [Self; 5] = [
+        Self::Equal,
+        Self::Less,
+        Self::AddAssign,
+        Self::Index,
+        Self::IndexMut,
+    ];
+
+    /// The operator as the head of its method writes it.
+    pub fn written(self) -> &'static str {
+        match self {
+            Self::Equal => "==",
+            Self::Less => "<",
+            Self::AddAssign => "+=",
+            Self::Index => "[]",
+            Self::IndexMut => "[]=",
+        }
+    }
+
+    /// The name of the Rust trait method of the operator, which the C name
+    /// of its method ends with.
+    pub fn word(self) -> &'static str {
+        match self {
+            Self::Equal => "eq",
+            Self::Less => "lt",
+            Self::AddAssign => "add_assign",
+            Self::Index => "index",
+            Self::IndexMut => "index_mut",
+        }
+    }
+
+    pub fn of_operator(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|op| op.written() == name)
     }
 }

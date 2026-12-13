@@ -13,14 +13,12 @@
 //! C gave, which nothing counts.
 
 pub mod heap;
-mod ops;
 
 use std::ops::Range;
 
 use self::heap::HeapOp;
 use crate::{
     ast::{BOOL, BinaryOp, Comparison, HEAP, Logic, OPTION, TEXT, WEAK, function_type},
-    builtins::{FileOp, SystemOp, TimeOp},
     check::Facts,
     error::{Pos, Unit},
     layout,
@@ -231,6 +229,13 @@ pub struct Struct {
     /// its fields are counted up. A struct with a `drop` and no `copy`
     /// moves and is never copied.
     pub copy: Option<usize>,
+    /// Its own `==` and `<` with a value of its type, and its method
+    /// `hash`, by their places in the list of functions. A compare, an
+    /// order and a hash of the standard library use them. A struct with
+    /// no `==` of its own is compared field by field.
+    pub same: Option<usize>,
+    pub less: Option<usize>,
+    pub hash: Option<usize>,
     /// The fields of the parent come first, so the parts of the fields of
     /// the parent are the first parts of the struct.
     pub parent: Option<usize>,
@@ -292,6 +297,9 @@ pub struct Function {
     /// None for a function that is called by its name.
     pub captures: Option<Vec<usize>>,
     pub foreign: Option<Foreign>,
+    /// The C function of the standard library that a body of `{ import C }`
+    /// calls.
+    pub import_c: Option<String>,
     /// A function of a file of the standard library that a build makes
     /// only when its code calls it.
     pub on_use: bool,
@@ -584,11 +592,17 @@ pub enum ExprKind {
     },
     /// A chain of comparisons, which holds when each pair of neighbors
     /// does. Each value is computed once, and the chain stops at the first
-    /// pair that does not hold. The values are numbers, or `Bool` values
-    /// for `==` and `!=`.
+    /// pair that does not hold. The values are numbers, texts, structs, or
+    /// `Bool` values for `==` and `!=`.
     Compare {
         first: Box<Expr>,
         links: Vec<(Comparison, Expr)>,
+        /// The function of the `==` or the `<` each link calls, which a
+        /// method gives its meaning, like the one of a text. None for a
+        /// link of numbers or of `Bool` values, and for 2 structs with no
+        /// `==` of their own, which are compared field by field. Empty when
+        /// no link calls one.
+        calls: Vec<Option<usize>>,
     },
     Not(Box<Expr>),
     /// The right value is computed only when the left one does not tell
@@ -612,15 +626,6 @@ pub enum ExprKind {
         base: Box<Expr>,
         key: Box<Expr>,
     },
-    /// A built in method of an array, a dictionary or a text, which is
-    /// the first value, or a file function.
-    Builtin {
-        op: Builtin,
-        args: Vec<Expr>,
-        /// Where the changed array or dictionary goes after a method that
-        /// changes it.
-        changed: Option<Place>,
-    },
     /// A value the checker knows. Only a text, a whole number, a `Bool`
     /// and an array of them reach the code generator.
     Known(Known),
@@ -632,79 +637,6 @@ pub enum ExprKind {
 pub enum Out {
     Stdout,
     Stderr,
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub enum Builtin {
-    /// How many elements or keys: `count`.
-    Count,
-    /// `is_empty`.
-    Empty,
-    /// `append(v)` of an array, which changes it.
-    Append,
-    /// `+` of 2 arrays: the elements of both.
-    Join,
-    /// `keys` of a dictionary: an array of its keys.
-    Keys,
-    /// `contains(k)` of a dictionary.
-    Contains,
-    /// `get(k)` of a dictionary: the value as an `Option`.
-    Get,
-    /// `remove(k)` of a dictionary, which changes it.
-    Remove,
-    Text(TextOp),
-    File(FileOp),
-    Array(ArrayOp),
-    /// `random`: a real number from 0 up to 1. It takes no value.
-    Random,
-    /// `seed(n)`: the numbers of `random` start again from a whole number.
-    Seed,
-    Time(TimeOp),
-    System(SystemOp),
-}
-
-/// A built in method of an array, which is the first value.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub enum ArrayOp {
-    /// `remove(index)`, which changes the array.
-    Remove,
-    /// `insert(index, value)`, which changes the array.
-    Insert,
-    /// `pop()`: takes the last element off the array and gives it as an
-    /// `Option`.
-    Pop,
-    Contains,
-    /// `index_of(value)`: the index of the first such element, as a `Z?`.
-    IndexOf,
-    /// `slice(from, to)`: the elements from an index to another, both in.
-    Slice,
-    /// A new array with the elements in their order, the smallest first.
-    Sorted,
-    Reversed,
-    First,
-    Last,
-    /// `map(f)`: an array of what a function gives for each element.
-    Map,
-    /// `filter(f)`: the elements a function says `true` for.
-    Filter,
-    /// `sorted_by(f)`: a new array in the order of a function, which says
-    /// if its first value goes in front of its second.
-    SortedBy,
-    /// `find(f)`: the first element a function says `true` for.
-    Find,
-    Any,
-    All,
-    /// `fold(start, f)`: 1 value made from all elements. The function
-    /// takes the value so far and an element and gives the next value.
-    Fold,
-    /// `join(sep)` of an array of texts: 1 text.
-    Join,
-    /// `reserve(n)`: room for exactly `n` more elements, which changes the
-    /// array.
-    Reserve,
-    /// `shrink_to_fit()`: no room behind the elements, which changes the
-    /// array.
-    ShrinkToFit,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -721,40 +653,6 @@ pub enum BitOp {
 pub enum Piece {
     Letters(String),
     Value(Expr),
-}
-
-/// A built in method of a text, or a sign between 2 texts.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub enum TextOp {
-    /// How many letters: `count`.
-    Count,
-    /// `is_empty`.
-    Empty,
-    /// The number the text is, as an `R?`: `number`.
-    Number,
-    Lines,
-    Words,
-    Trim,
-    /// `split(sep)`.
-    Split,
-    Contains,
-    StartsWith,
-    EndsWith,
-    /// `+` of 2 texts.
-    Join,
-    /// How many bytes: `size`.
-    Size,
-    /// The byte at a place from 0, as a `U8`: `byte(at)`.
-    Byte,
-    /// A new text of the bytes from a place to a place, both in:
-    /// `part(from, to)`.
-    Part,
-    /// `letter(code)`, a function and no method: the text of the letter
-    /// with this number.
-    Letter,
-    /// `+=` of a text: its 1 value goes behind the text of the changed
-    /// place, which grows where it is when no other value holds it.
-    Append,
 }
 
 /// How many parts a value of a type holds.

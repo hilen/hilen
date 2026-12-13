@@ -102,7 +102,7 @@ pub(super) fn read<'a>(
     // With no code to read, the head says if the method changes its struct.
     let changes = match source.body {
         Body::Code(_) => scope.changes,
-        Body::Foreign(_) | Body::Hidden { .. } => signature.changes,
+        Body::Foreign(_) | Body::Hidden { .. } | Body::ImportC => signature.changes,
     };
     // The code of the standard library and of the other libraries is in
     // their object files. Only a copy of a template is made by each build
@@ -115,7 +115,8 @@ pub(super) fn read<'a>(
     } else {
         unit == world.own || (unit == Unit::Std && !world.ready_std)
     };
-    let made = body.is_some() && (here || signature.copy.is_some());
+    let made =
+        (body.is_some() || signature.import_c.is_some()) && (here || signature.copy.is_some());
     let function = Function {
         symbol: name,
         pos: source.pos,
@@ -150,6 +151,7 @@ pub(super) fn read<'a>(
         shared: made && signature.copy.is_none() && !on_use,
         captures: None,
         foreign: tables.foreign_of(source),
+        import_c: signature.import_c.clone(),
         on_use,
     };
     let mut found = take(&mut scope.found);

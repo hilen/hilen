@@ -172,7 +172,7 @@ impl<'a> Scope<'a> {
     }
 
     /// The place a statement gives a new value, with the type of the value
-    /// it holds now. `pos` is the place of the sign of the statement.
+    /// it holds now. `pos` is the place of the operator of the statement.
     pub(super) fn target(
         &mut self,
         target: &'a ast::Expr,

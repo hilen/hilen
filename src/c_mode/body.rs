@@ -15,6 +15,9 @@ use crate::{
 impl Writer<'_> {
     /// The C of the function at `at`.
     pub(super) fn function(&mut self, at: usize) -> Result<Vec<Node>, Error> {
+        if let Some(symbol) = self.function_at(at).import_c.clone() {
+            return self.import_c(at, &symbol);
+        }
         let function = self.function_at(at);
         let body = function.body.as_ref().ok_or_else(refused)?;
         let mut f = Frame::new(self.names.clone(), at);
@@ -326,7 +329,7 @@ impl Writer<'_> {
         f.open();
         if stops {
             if let Some(reason) = &reason {
-                f.call(format!("math_rt_fail_text({reason});"));
+                f.call(format!("math_fail_text({reason});"));
             }
         } else {
             // `Err` and `None` are the second case of their enums. The
@@ -528,7 +531,7 @@ impl Writer<'_> {
         let count = f.temp(
             "int64_t",
             "count",
-            &format!("math_rt_count({})", read.text),
+            &format!("Array_count({})", read.text),
             false,
         );
         let index = f.names.local("at");

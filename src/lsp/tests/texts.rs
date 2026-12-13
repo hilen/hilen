@@ -1,7 +1,7 @@
-//! Texts as the server reads them: their type, a value in braces, their
-//! built in methods, and the file functions.
+//! Texts as the server reads them: their type, a value in braces, the
+//! methods of `std/text.math`, and the file functions.
 
-use super::{alone, byte, index, labels, local, marked, symbol};
+use super::{byte, full, index, known, labels, local, marked, symbol};
 use crate::lsp::index::{Role, Symbol};
 
 const TEXTS: &str = r#"main {
@@ -19,8 +19,8 @@ const TEXTS: &str = r#"main {
 
 #[test]
 fn a_text_has_its_type_and_a_value_in_braces_its_names() {
-    let index = index(TEXTS);
-    let known = alone(&index);
+    let index = full(TEXTS);
+    let known = known(&index);
     let describe = |symbol: &Symbol| known.describe(symbol, TEXTS).unwrap();
     assert_eq!(describe(&local(0, "name")), "name: Text");
     assert_eq!(describe(&local(0, "label")), "label: Text");
@@ -54,8 +54,8 @@ fn a_text_has_its_type_and_a_value_in_braces_its_names() {
 
 #[test]
 fn a_dot_behind_a_text_offers_its_methods() {
-    let index = index(TEXTS);
-    let offers = alone(&index).offers(byte(TEXTS, "name.count", 0) + 5, TEXTS);
+    let index = full(TEXTS);
+    let offers = known(&index).offers(byte(TEXTS, "name.count", 0) + 5, TEXTS);
     assert_eq!(
         labels(&offers),
         [
@@ -71,7 +71,8 @@ fn a_dot_behind_a_text_offers_its_methods() {
             "starts_with",
             "ends_with",
             "byte",
-            "part"
+            "part",
+            "hash"
         ]
     );
 }

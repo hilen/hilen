@@ -1,5 +1,5 @@
 //! The values of a source: a number, a name, a call, a struct value, and
-//! the signs between them in the order of math.
+//! the operators between them in the order of math.
 
 use std::mem::replace;
 
@@ -57,7 +57,7 @@ impl Parser<'_> {
     }
 
     /// A sum, or a chain of comparisons between sums, like `0 <= x < 1`.
-    /// The value is at the first sign.
+    /// The value is at the first operator.
     fn comparison(&mut self) -> Result<Expr, Error> {
         let first = self.sum()?;
         let mut links = Vec::new();

@@ -73,7 +73,7 @@ impl<'a> Scope<'a> {
         }
         let wanted = self.written(written)?;
         let found = self.guarded(value, otherwise, Some(wanted))?;
-        let (found, fits) = self.coerce_at(found, wanted, value.pos);
+        let (found, fits) = self.coerce_at(found, wanted, value.pos)?;
         if !fits {
             return Err(self.declared_as(name, wanted, found.ty, value.pos));
         }
@@ -188,6 +188,7 @@ impl<'a> Scope<'a> {
             kind: ExprKind::Compare {
                 first: Box::new(case_of(base.clone())),
                 links: vec![(Comparison::Equal, number(0, source.pos)?)],
+                calls: Vec::new(),
             },
             ty: Type::Bool,
         };

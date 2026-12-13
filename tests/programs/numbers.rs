@@ -1,5 +1,5 @@
 //! The number types: the whole numbers with their sizes, `F32`, the type
-//! a written number takes from its function, the signs between numbers,
+//! a written number takes from its function, the operators between numbers,
 //! and the changes from one number type to another.
 
 use super::{error, run, stops};
@@ -332,9 +332,9 @@ fn a_whole_number_is_a_key_of_a_dictionary() {
     );
 }
 
-/// A sign with a number left of it can be given to any number type.
+/// An operator with a number left of it can be given to any number type.
 #[test]
-fn a_sign_has_a_number_type_left_of_it() {
+fn an_operator_has_a_number_type_left_of_it() {
     let source = "Point { x: Z y: Z }
 
 Z {

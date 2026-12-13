@@ -7,11 +7,12 @@
 use super::{
     Writer,
     emit::{CExpr, Frame},
+    types::list_class,
 };
 use crate::{
     error::Error,
     meta::Known,
-    typed::{Builtin, Expr, ExprKind, Statement, TextOp, Type, heap::HeapOp},
+    typed::{Expr, ExprKind, Statement, Type, heap::HeapOp},
 };
 
 impl Writer<'_> {
@@ -201,44 +202,6 @@ impl Writer<'_> {
             ExprKind::Dict(entries) => self.dict(entries, expr.ty, f)?,
             ExprKind::Element { base, index } => self.item(base, index, expr.ty, f)?,
             ExprKind::Value { base, key } => self.item(base, key, expr.ty, f)?,
-            ExprKind::Builtin {
-                op: Builtin::Text(TextOp::Append),
-                args,
-                changed: Some(place),
-            } => self.text_append(args, place, f)?,
-            ExprKind::Builtin {
-                op: Builtin::Text(op),
-                args,
-                ..
-            } => self.text_builtin(*op, args, expr.ty, f)?,
-            ExprKind::Builtin {
-                op: Builtin::File(op),
-                args,
-                ..
-            } => self.file_call(*op, args, expr.ty, f)?,
-            ExprKind::Builtin {
-                op: Builtin::Array(op),
-                args,
-                changed,
-            } => self.array_builtin(*op, args, changed.as_ref(), expr.ty, f)?,
-            ExprKind::Builtin {
-                op: Builtin::Random | Builtin::Seed,
-                args,
-                ..
-            } => self.chance(args, f)?,
-            ExprKind::Builtin {
-                op: Builtin::Time(op),
-                args,
-                ..
-            } => self.time_call(*op, args, expr.ty, f)?,
-            ExprKind::Builtin {
-                op: Builtin::System(op),
-                args,
-                ..
-            } => self.system_call(*op, args, expr.ty, f)?,
-            ExprKind::Builtin { op, args, changed } => {
-                self.builtin(*op, args, changed.as_ref(), expr.ty, f)?
-            }
             ExprKind::Known(known) => {
                 let constant = self.constant(known, expr.ty)?;
                 self.value(&constant, f)?
@@ -404,13 +367,13 @@ impl Writer<'_> {
             Type::Text => f.temp(
                 &c_type,
                 "copy",
-                &format!("math_rt_text_clone({})", value.text),
+                &format!("Text_clone({})", value.text),
                 true,
             ),
             Type::Function(_) => f.temp(
                 &c_type,
                 "copy",
-                &format!("math_rt_closure_clone({})", value.text),
+                &format!("math_function_clone({})", value.text),
                 true,
             ),
             Type::Array(_) | Type::Dict(_) => {
@@ -418,22 +381,22 @@ impl Writer<'_> {
                 f.temp(
                     &c_type,
                     "copy",
-                    &format!("math_rt_list_clone({}, &{table})", value.text),
+                    &format!("{}_clone({}, &{table})", list_class(ty), value.text),
                     true,
                 )
             }
             Type::Weak(_) => {
-                f.call(format!("math_rt_weak_retain({});", value.text));
+                f.call(format!("Weak_copy({});", value.text));
                 value
             }
             Type::Heap(_) => {
-                f.call("math_rt_heap_copied();");
+                f.call("Heap_clone();");
                 value
             }
             Type::Struct(index) => {
                 let item = &self.program.structs[index];
                 if item.drop.is_some() && item.copy.is_none() {
-                    f.call("math_rt_heap_copied();");
+                    f.call("Heap_clone();");
                     return value;
                 }
                 let helper = self.clone_helper(ty);
@@ -455,17 +418,17 @@ impl Writer<'_> {
     /// The line of C that drops a value of the type.
     pub(super) fn release_line(&mut self, ty: Type, value: &str) -> String {
         match ty {
-            Type::Text => format!("math_rt_text_release({value});"),
-            Type::Function(_) => format!("math_rt_closure_release({value});"),
-            Type::Weak(_) => format!("math_rt_weak_release({value});"),
+            Type::Text => format!("Text_drop({value});"),
+            Type::Function(_) => format!("math_function_drop({value});"),
+            Type::Weak(_) => format!("Weak_drop({value});"),
             Type::Array(_) | Type::Dict(_) => {
                 let table = self.table(ty);
-                format!("math_rt_release({value}, &{table});")
+                format!("{}_drop({value}, &{table});", list_class(ty))
             }
             Type::Heap(at) => {
                 let inner = self.program.heaps[at];
-                let drop = self.in_place_drop(inner);
-                format!("math_rt_heap_drop({value}, {drop});")
+                let table = self.table_of(None, inner);
+                format!("Heap_drop({value}, &{table});")
             }
             _ => {
                 let helper = self.drop_helper(ty);

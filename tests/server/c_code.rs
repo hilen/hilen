@@ -68,12 +68,8 @@ fn an_open_file_has_its_c_with_the_lines_it_became_and_its_colors() {
         "{}",
         c.uri.as_str()
     );
-    assert!(
-        c.text.contains("math_rt_text_new(\"labas\", 5)"),
-        "{}",
-        c.text
-    );
-    assert!(c.text.contains("math_rt_text_release(word);"), "{}", c.text);
+    assert!(c.text.contains("Text_new(\"labas\", 5)"), "{}", c.text);
+    assert!(c.text.contains("Text_drop(word);"), "{}", c.text);
     assert_eq!(c.problem, None);
     // Line 2 of the file, from 0 line 1, starts where `word` gets its text.
     let lines: Vec<&str> = c.text.lines().collect();
@@ -93,11 +89,7 @@ fn an_open_file_has_its_c_with_the_lines_it_became_and_its_colors() {
         .copied()
         .unwrap_or_else(|| panic!("{:?}", c.starts));
     let end = usize::try_from(end).unwrap();
-    assert!(
-        lines[end].contains("math_rt_text_release(word);"),
-        "{}",
-        lines[end]
-    );
+    assert!(lines[end].contains("Text_drop(word);"), "{}", lines[end]);
     assert_eq!(editor.text_at(&c.uri), c.text);
 
     // The C opens like a file, with the colors of C and no problems.
@@ -175,8 +167,8 @@ fn a_name_in_the_c_jumps_and_hovers_to_its_declaration() {
     open(&mut editor, &c.uri, &c.text);
     assert!(editor.problems().diagnostics.is_empty());
 
-    // The call of `shout` in `math_main` jumps to the code of `shout`.
-    let call = c.text.find("math_main(void) {").unwrap();
+    // The call of `shout` in `math_main_` jumps to the code of `shout`.
+    let call = c.text.find("math_main_(void) {").unwrap();
     let nth = c
         .text
         .match_indices("shout(")
@@ -204,30 +196,27 @@ fn a_name_in_the_c_jumps_and_hovers_to_its_declaration() {
         c.text.match_indices("word").count() - 1,
     );
     let found = jump(&mut editor, &place);
-    assert_eq!(
-        line_at(&c.text, &found).trim(),
-        "math_rt_text *word = NULL;"
-    );
-    assert!(super::hover(&mut editor, &place).contains("math_rt_text *word"));
+    assert_eq!(line_at(&c.text, &found).trim(), "Text *word = NULL;");
+    assert!(super::hover(&mut editor, &place).contains("Text *word"));
 
-    // `Point` hovers its fields, and a runtime function jumps into
-    // `runtime.h`, which the server gives under its own address.
+    // `Point` hovers its fields, and a function of the standard library
+    // jumps into its header, which the server gives under its own address.
     let place = place_of(&c.uri, &c.text, "Point p", 0);
     let shown = super::hover(&mut editor, &place);
     assert!(
         shown.contains("double x;") && shown.contains("double y;"),
         "{shown}"
     );
-    let place = place_of(&c.uri, &c.text, "math_rt_text_new", 0);
+    let place = place_of(&c.uri, &c.text, "Text_new", 0);
     let found = jump(&mut editor, &place);
-    assert_eq!(found.uri.as_str(), "math:runtime/runtime.h");
-    let runtime = editor.text_at(&found.uri);
+    assert_eq!(found.uri.as_str(), "math:std/text.h");
+    let header = editor.text_at(&found.uri);
     assert!(
-        line_at(&runtime, &found).contains("math_rt_text_new("),
+        line_at(&header, &found).contains("Text_new("),
         "{}",
-        line_at(&runtime, &found)
+        line_at(&header, &found)
     );
     let shown = super::hover(&mut editor, &place);
-    assert!(shown.contains("math_rt_text *math_rt_text_new("), "{shown}");
+    assert!(shown.contains("Text *Text_new("), "{shown}");
     editor.end();
 }

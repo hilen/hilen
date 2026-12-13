@@ -6,6 +6,7 @@
 
 mod fits;
 mod generics;
+mod lookup;
 mod symbols;
 mod told;
 
@@ -15,10 +16,7 @@ pub(super) use self::{
 };
 use super::{Signature, Tables, builder::Made, names::Seen};
 use crate::{
-    ast::{
-        self, ANY, BOOL, BinaryOp, DROP, HEAP, List, OPTION, REAL, RESULT, TEXT, TypeName, VOID,
-        WEAK,
-    },
+    ast::{self, ANY, BOOL, DROP, HEAP, List, OPTION, REAL, RESULT, TEXT, TypeName, VOID, WEAK},
     error::{Error, Pos, Unit},
     meta::{BUILDER, Meta},
     number,
@@ -150,6 +148,13 @@ pub(super) enum Owner {
     /// `Heap` and `Weak`, the built in types of `std/heap.math`.
     Heap,
     Weak,
+    /// The classes `Array` and `Dictionary` of the standard library.
+    Array,
+    Dictionary,
+    /// 1 built in type with methods of the standard library: `Text`, a
+    /// number type, or a list type whose block writes its types in `< >`,
+    /// like `Array<Text> { .. }`.
+    Type(Type),
 }
 
 pub(super) struct StructTemplate<'a> {
@@ -570,6 +575,9 @@ impl<'a> Tables<'a> {
                 .method_templates
                 .contains_key(&(Owner::Template(template), DROP)),
             drop: None,
+            same: None,
+            less: None,
+            hash: None,
             copy: None,
             parent: None,
         });
@@ -703,69 +711,6 @@ impl<'a> Tables<'a> {
     /// known yet passes, the pass that knows it checks it.
     pub(super) fn same(&self, one: Type, other: Type) -> bool {
         one == other || !self.settled(one) || !self.settled(other)
-    }
-
-    /// What the bare name of a function that is no method means for the
-    /// code of `viewer`.
-    pub(super) fn function(&self, viewer: Unit, name: &str) -> Seen<Callee> {
-        self.functions.seen(self.world, viewer, name)
-    }
-
-    /// The method with this name of the struct at `owner` of the list,
-    /// its own or one it takes from a parent.
-    pub(super) fn method(&self, owner: usize, name: &str) -> Option<Callee> {
-        self.method_of(owner, name).map(|(found, _)| found)
-    }
-
-    /// The method with this name that the struct at `owner` defines.
-    pub(super) fn own_method(&self, owner: usize, name: &str) -> Option<Callee> {
-        if let Some(&function) = self.methods.get(&(owner, name)) {
-            return Some(Callee::Function(function));
-        }
-        let key = match self.copied[owner] {
-            Some((template, _)) => Owner::Template(template),
-            None => Owner::Struct(owner),
-        };
-        self.method_templates
-            .get(&(key, name))
-            .map(|template| Callee::Template(*template))
-    }
-
-    /// How many values a call gives it.
-    pub(super) fn takes(&self, callee: Callee) -> usize {
-        match callee {
-            Callee::Function(function) => self.signatures[function].params.len(),
-            Callee::Template(template) => self.templates[template].params.len(),
-        }
-    }
-
-    pub(super) fn name_of(&self, callee: Callee) -> &'a str {
-        match callee {
-            Callee::Function(function) => self.signatures[function].name,
-            Callee::Template(template) => &self.templates[template].source.name,
-        }
-    }
-
-    /// The templates that say what a sign does with a value of the type
-    /// `left` in front of it and one of `right` behind it. `right` is None
-    /// for the minus in front of a value.
-    pub(super) fn signs(&self, op: BinaryOp, left: Type, right: Option<Type>) -> Vec<usize> {
-        let fits = |at: &usize| {
-            let found = &self.templates[*at];
-            let mut told = Told::new(&found.generics.names);
-            found.source.name == op.sign()
-                && found.params.len() == usize::from(right.is_some())
-                && found
-                    .owner
-                    .as_ref()
-                    .is_some_and(|owner| self.fits(owner, left, &mut told))
-                && found
-                    .params
-                    .iter()
-                    .zip(right)
-                    .all(|(pattern, right)| self.fits(pattern, right, &mut told))
-        };
-        self.sign_templates.iter().copied().filter(fits).collect()
     }
 
     /// The head of the copy of a template for the key `of` of its types,

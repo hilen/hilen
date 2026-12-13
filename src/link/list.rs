@@ -95,15 +95,15 @@ exports:
 mod tests {
     use tempfile::tempdir;
 
-    use super::{super::runtime_object, *};
+    use super::{super::std_objects, *};
     use crate::options::Options;
 
     #[test]
     fn the_functions_are_the_ones_the_objects_call_and_none_defines() {
         let scratch = tempdir().unwrap();
-        let runtime = runtime_object(None, scratch.path(), &Options::debug()).unwrap();
-        let names = needed(&[runtime]).unwrap();
-        // The runtime calls `strtod` of C. Its symbol has a `_` in front
+        let objects = std_objects(None, scratch.path(), &Options::debug()).unwrap();
+        let names = needed(&objects).unwrap();
+        // The standard library calls `strtod` of C. Its symbol has a `_` in front
         // only on a mac.
         let named = |wanted: &str| {
             names
@@ -112,7 +112,7 @@ mod tests {
         };
         assert!(named("strtod"), "{names:?}");
         // And it calls its own functions, which it defines.
-        assert!(!named("math_rt_fail"), "{names:?}");
+        assert!(!named("math_fail"), "{names:?}");
         assert!(names.is_sorted());
     }
 

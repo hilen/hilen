@@ -1,9 +1,9 @@
 //! The values that are `true` or `false`: a comparison, `not`, `and` and
 //! `or`.
 
-use super::{body::Scope, numbers::to};
+use super::{body::Scope, expr::unknown, numbers::to, overload::Overloaded};
 use crate::{
-    ast::{self, Comparison, Link, Logic},
+    ast::{self, Comparison, Link, Logic, Overload},
     error::{Error, Pos},
     number::common,
     typed::{BitOp, Expr, ExprKind, Type},
@@ -25,7 +25,7 @@ impl<'a> Scope<'a> {
         links: &'a [Link],
     ) -> Result<Expr, Error> {
         let head = self.value(first)?;
-        // The type and the place of the value left of the next sign.
+        // The type and the place of the value left of the next operator.
         let mut left = (head.ty, first.pos);
         let mut typed = Vec::with_capacity(links.len());
         for link in links {
@@ -35,20 +35,100 @@ impl<'a> Scope<'a> {
             left = here;
             typed.push((link.op, right));
         }
+        let mut calls = Vec::with_capacity(typed.len());
+        for (at, link) in links.iter().enumerate() {
+            let left = if at == 0 { &head } else { &typed[at - 1].1 };
+            let (op, right) = &typed[at];
+            match self.compared_by(*op, left, right, link.right.pos)? {
+                Some(call) => calls.push(call),
+                None => return Ok(unknown()),
+            }
+        }
+        if calls.iter().all(Option::is_none) {
+            calls.clear();
+        }
         Ok(Expr {
             kind: ExprKind::Compare {
                 first: Box::new(head),
                 links: typed,
+                calls,
             },
             ty: Type::Bool,
         })
     }
 
-    /// Refuses 2 neighbors of a chain that the sign cannot compare. A sign
-    /// like `<` compares 2 numbers of 1 type or 2 texts, and `==` and `!=`
-    /// also 2 `Bool` values. A number that fits the type of the other
-    /// one with nothing lost is compared as that type. A value whose type
-    /// is not known yet passes.
+    /// The function of the `==` or the `<` that compares 2 neighbors of a
+    /// chain, which a method gives its meaning. Inside it is None for 2
+    /// values C compares, and for 2 structs with no `==` of their own,
+    /// which are compared field by field. None when a copy of a template is
+    /// not made yet.
+    fn compared_by(
+        &mut self,
+        op: Comparison,
+        left: &Expr,
+        right: &Expr,
+        pos: Pos,
+    ) -> Result<Option<Option<usize>>, Error> {
+        let ty = self.now(left.ty);
+        if !matches!(ty, Type::Text | Type::Struct(_)) {
+            return Ok(Some(None));
+        }
+        // A value whose type is not known yet waits for a later read.
+        if !self.tables.settled(self.now(right.ty)) {
+            return Ok(None);
+        }
+        let overload = if op.equality() {
+            Overload::Equal
+        } else {
+            Overload::Less
+        };
+        let function = match self.overload_of(overload, left, right, pos)? {
+            Overloaded::Function(function) => function,
+            Overloaded::Waits => return Ok(None),
+            Overloaded::Missing if op.equality() => {
+                if self.tables.holds_list(ty) {
+                    return Err(Error::at(
+                        pos,
+                        format!(
+                            "`{}` compares {} field by field, and a field that holds an array, a dictionary or a function cannot be compared",
+                            op.written(),
+                            self.a(ty)
+                        ),
+                    ));
+                }
+                return Ok(Some(None));
+            }
+            Overloaded::Missing => {
+                return Err(Error::at(
+                    pos,
+                    format!(
+                        "`{}` puts in order 2 numbers, 2 texts or 2 values whose type has its own `<`, but this is {}",
+                        op.written(),
+                        self.a(ty)
+                    ),
+                ));
+            }
+        };
+        let gives = self.now(self.tables.signatures[function].result);
+        if self.tables.settled(gives) && gives != Type::Bool {
+            return Err(Error::at(
+                pos,
+                format!(
+                    "`{}` of {} gives {}, but a comparison needs a `Bool`",
+                    overload.written(),
+                    self.a(ty),
+                    self.a(gives)
+                ),
+            ));
+        }
+        Ok(Some(Some(function)))
+    }
+
+    /// Refuses 2 neighbors of a chain that the operator cannot compare. An
+    /// operator like `<` compares 2 numbers of 1 type or 2 texts, and `==` and
+    /// `!=` also 2 `Bool` values. A number that fits the type of the other one
+    /// with nothing lost is compared as that type. A value whose type is not
+    /// known yet passes.
     fn comparable(
         &mut self,
         op: Comparison,
@@ -64,7 +144,7 @@ impl<'a> Scope<'a> {
                 right_pos,
                 format!(
                     "`{}` compares 2 numbers of 1 type, but these are {} and {}. Change 1 of them, like `{}(..)`",
-                    op.sign(),
+                    op.written(),
                     self.a(left),
                     self.a(right),
                     self.type_name(left)
@@ -74,8 +154,18 @@ impl<'a> Scope<'a> {
         let tables = self.tables;
         let wrong = |ty: Type| tables.settled(ty) && !ty.is_number();
         if !op.equality() {
-            // 2 texts have an order too, the one of their bytes.
-            if left == Type::Text {
+            if matches!(left, Type::Struct(_)) && !tables.has_overload(Overload::Less, left) {
+                return Err(Error::at(
+                    left_pos,
+                    format!(
+                        "`{}` puts in order 2 numbers, 2 texts or 2 values whose type has its own `<`, but this is {}",
+                        op.written(),
+                        self.a(left)
+                    ),
+                ));
+            }
+            // 2 texts and 2 structs with their own `<` have an order too.
+            if matches!(left, Type::Text | Type::Struct(_)) {
                 if tables.same(left, right) {
                     return Ok(());
                 }
@@ -97,14 +187,17 @@ impl<'a> Scope<'a> {
         let equal = |ty: Type| {
             !tables.settled(ty)
                 || ty.is_number()
-                || matches!(ty, Type::Bool | Type::Text | Type::Meta(_))
+                || matches!(
+                    ty,
+                    Type::Bool | Type::Text | Type::Meta(_) | Type::Struct(_)
+                )
         };
         if !equal(left) {
             return Err(Error::at(
                 left_pos,
                 format!(
-                    "`{}` compares 2 numbers, 2 `Bool` values or 2 texts, but this is {}",
-                    op.sign(),
+                    "`{}` compares 2 numbers, 2 `Bool` values, 2 texts or 2 structs, but this is {}",
+                    op.written(),
                     self.a(left)
                 ),
             ));
@@ -203,6 +296,7 @@ impl<'a> Scope<'a> {
             Logic::Xor => ExprKind::Compare {
                 first: Box::new(first),
                 links: vec![(Comparison::NotEqual, second)],
+                calls: Vec::new(),
             },
             Logic::And | Logic::Or => ExprKind::Logic {
                 op,

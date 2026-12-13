@@ -10,7 +10,7 @@ Rules for an agent that works in this repo.
   the standard library gets a new file in the folder of its topic, and the
   test `every_example_runs` gets what the file prints.
 - An example that does by hand what a new feature does is changed to use the
-  feature. A method `minus` becomes the sign `-`, for example.
+  feature. A method `minus` becomes the operator `-`, for example.
 - Every change of the compiler, of the language server or of the standard library
   is deployed at once, with no question: after the tests of the change pass, run
   `far cargo install --path . --locked` in this repo. It replaces

@@ -11,7 +11,7 @@ An entry needs only the entries above it.
 - Now: `import C "sqlite3"` links the library as `-lsqlite3`, so the linker
   finds it only in the folders of the system. A project cannot name C files of
   its own. A build compiles only the C that math writes of each Math file, and
-  `src/runtime.c` of the compiler.
+  the C files of the standard library in `std/`.
 - Needed: the project file names C files, which the build compiles with `cc`
   and links into the program, and folders that hold the C libraries it links.
 - Blocks: the [GPU library](gpu.md) on native. Its wrapper is a C file, and
@@ -31,9 +31,9 @@ An entry needs only the entries above it.
 - Now: a build compiles the C of a program with the `cc` of the machine it
   runs on, for that machine. No build makes WebAssembly, so no Math program
   runs in a browser.
-- Needed: a build of the C of a program and of the runtime for WebAssembly. A
-  function of an `import C` block becomes an import of the module, which the
-  host page gives.
+- Needed: a build of the C of a program and of the standard library for
+  WebAssembly. A function of an `import C` block becomes an import of the
+  module, which the host page gives.
 - Blocks: every browser target, the GPU library in the browser among them.
 
 ## The GPU library in the browser
@@ -76,7 +76,7 @@ An entry needs only the entries above it.
   GPU library does not wait for it, it goes through a flat wrapper, see
   [gpu.md](gpu.md#how-math-reaches-webgpuh).
 
-## The signs `-=`, `*=`, `/=`, `%=` and `--`
+## The operators `-=`, `*=`, `/=`, `%=` and `--`
 
 - Now: Math has `+=` and `++` only, see the tokens of `src/lexer.rs`. `x -= y`
   does not parse, so code writes `x = x - y`.
@@ -110,11 +110,12 @@ An entry needs only the entries above it.
   points to.
 - Blocks: nothing.
 
-## Built-ins that give an element with no copy
+## Methods that give an element with no copy
 
-- Now: `get`, `first`, `last` and `find` give a copy of the element, see
-  `optional` in `src/c_mode/lists.rs`. A program gets a copy it wrote no
-  `clone()` for.
+- Now: `get`, `first`, `last` and `find` give a copy of the element. The C
+  of the first 3 gives its address, and `addressed` in
+  `src/c_mode/import_c.rs` copies it. `find` of `std/array.math` writes
+  `clone()`. A program gets a copy it wrote no `clone()` for.
 - Needed: they read the element where it stays, like `xs[0]`, so a name
   that keeps it writes `clone()` or moves it out.
 - Blocks: nothing.

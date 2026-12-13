@@ -331,14 +331,14 @@ impl<'a> Scope<'a> {
                 let named = tables
                     .methods
                     .iter()
-                    .filter(|((of, _), _)| *of == owner)
+                    .filter(|((of, _), _)| *of == Owner::Struct(owner))
                     .map(|(_, at)| *at);
-                let signs = tables
+                let operators = tables
                     .operators
                     .iter()
                     .filter(|((ty, _), _)| *ty == Type::Struct(owner))
                     .map(|(_, at)| *at);
-                named.chain(signs).collect()
+                named.chain(operators).collect()
             }
             Some((template, of)) => {
                 let named = tables
@@ -346,13 +346,13 @@ impl<'a> Scope<'a> {
                     .iter()
                     .filter(|((key, _), _)| *key == Owner::Template(template))
                     .map(|(_, at)| *at);
-                let signs = tables.sign_templates.iter().copied().filter(|at| {
+                let operators = tables.operator_templates.iter().copied().filter(|at| {
                     matches!(tables.templates[*at].owner, Some(Pattern::Of(made, _)) if made == template)
                 });
                 let asked = self.signature.copy.map_or(pos, |copy| copy.asked);
                 let mut made = Vec::new();
                 let mut waits = false;
-                for method in named.chain(signs) {
+                for method in named.chain(operators) {
                     match tables.copy_made(method, of) {
                         Some(at) => made.push(at),
                         None => {
@@ -379,7 +379,7 @@ impl<'a> Scope<'a> {
             let mut taken: Vec<usize> = tables
                 .methods
                 .iter()
-                .filter(|((of, name), _)| *of == at && !OWN_ONLY.contains(name))
+                .filter(|((of, name), _)| *of == Owner::Struct(at) && !OWN_ONLY.contains(name))
                 .map(|(_, at)| *at)
                 .collect();
             taken.sort_unstable();

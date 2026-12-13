@@ -3,7 +3,7 @@
 use super::{
     body::{Expected, Scope},
     logic::truth,
-    template::{Callee, Named, Pattern, Want},
+    template::{Callee, Named, Owner, Pattern, Want},
     texts::BYTE,
 };
 use crate::{
@@ -12,7 +12,7 @@ use crate::{
     layout::live_part,
     meta::Known,
     number,
-    typed::{ArrayOp, Expr, ExprKind, Type, part, size},
+    typed::{Expr, ExprKind, Type, part, size},
 };
 
 mod bare;
@@ -116,10 +116,6 @@ impl<'a> Scope<'a> {
                 if let Some(library) = self.library_of(base) {
                     return self.library_value(library, name, pos);
                 }
-                if let Some(found) = self.heap_static(base, name, None, &[], hint, pos)? {
-                    self.note_bare_call(pos);
-                    return Ok(found);
-                }
                 if let Some(function) = self.static_of(base, name, pos)? {
                     self.note_bare_call(pos);
                     return self.read(function, None, pos);
@@ -149,10 +145,7 @@ impl<'a> Scope<'a> {
                 name,
                 args,
                 types,
-            } => match self.heap_static(base, name, Some(args), types, hint, pos)? {
-                Some(found) => Ok(found),
-                None => self.method_call(base, name, args, types, pos),
-            },
+            } => self.method_call(base, name, args, types, pos),
             Source::Literal {
                 library,
                 name,
@@ -272,7 +265,7 @@ impl<'a> Scope<'a> {
     /// A value that is read already as one of the type `wanted`. `pos`
     /// is where it stands.
     pub(super) fn fitted(&mut self, found: Expr, wanted: Type, pos: Pos) -> Result<Expr, Error> {
-        let (found, fits) = self.coerce_at(found, wanted, pos);
+        let (found, fits) = self.coerce_at(found, wanted, pos)?;
         if fits {
             // A value lent to a parameter stays where it is, but a value
             // wrapped for it is new and takes what it holds.
@@ -362,6 +355,11 @@ impl<'a> Scope<'a> {
         let owner = match base.ty {
             Type::Struct(owner) => owner,
             Type::Real | Type::Float32 | Type::Whole(_) | Type::Open(_) => {
+                let ty = self.pin(base.ty);
+                if let Some(&function) = tables.methods.get(&(Owner::Type(ty), name)) {
+                    self.note_bare_call(pos);
+                    return self.read(Callee::Function(function), Some(base), pos);
+                }
                 return Err(Error::at(pos, "a number has no fields"));
             }
             Type::Bool => return Err(Error::at(pos, format!("a `{BOOL}` has no fields"))),
@@ -376,7 +374,7 @@ impl<'a> Scope<'a> {
                 return self.weak_get(base, at, pos);
             }
             Type::Heap(_) | Type::Weak(_) => {
-                if let Some(method) = self.heap_method(base.ty, name) {
+                if let Some(method) = self.class_method(base.ty, name) {
                     self.note_bare_call(pos);
                     return self.read(Callee::Template(method), Some(base), pos);
                 }
@@ -390,21 +388,15 @@ impl<'a> Scope<'a> {
                     self.note_bare_call(pos);
                     return Ok(found);
                 }
-                let array = matches!(base.ty, Type::Array(_));
                 self.note_bare_call(pos);
-                if array && let Some(op) = ArrayOp::named(&ArrayOp::MEMBERS, name) {
-                    return self.array_member(base, op, pos);
+                if let Some(found) = self.std_list_member(base.clone(), name, pos)? {
+                    return Ok(found);
                 }
-                let what = self.a(base.ty);
-                let problem = if array && ArrayOp::named(&ArrayOp::METHODS, name).is_some() {
-                    format!("`{name}` of an array is called with `()`")
-                } else {
-                    format!("{what} has no field and no method `{name}` with no `()`")
-                };
-                return match self.list_member(base, name) {
-                    Some(found) => Ok(found),
-                    None => Err(Error::at(pos, problem)),
-                };
+                let problem = format!(
+                    "{} has no field and no method `{name}` with no `()`",
+                    self.a(base.ty)
+                );
+                return Err(Error::at(pos, problem));
             }
             Type::Unit => {
                 return Err(Error::at(

@@ -6,8 +6,7 @@
 // The compiler knows `Heap` and `Weak` by their names. Both reach through
 // to their value, so `h.x` is the field `x` of the value, and a heap or a
 // `Weak` given where its value is wanted gives the value. A heap read where
-// it is, in a field or an element, gives a `Weak` to it. A body of `..` is
-// code the compiler makes, the C runtime of heaps is in `src/runtime.c`.
+// it is, in a field or an element, gives a `Weak` to it with `Weak.new`.
 
 // A value with 1 owner in a block of its own. It has no field, its value
 // is reached through it.
@@ -16,14 +15,14 @@ Heap {
 
 Heap {
     // A new heap that the value moves into.
-    static new T -> Heap<T> { .. }
+    static new T -> Heap<T> { import C }
 
     // A `Weak` that points to this heap.
     weak -> Weak<T> = self
 
     // Drops the value. The block stays until the last `Weak` that points to
     // it goes, so each `Weak` can tell that the value is gone.
-    drop { .. }
+    drop { import C }
 }
 
 // A value that points to the block of a heap and does not own it. A use of
@@ -33,14 +32,14 @@ Weak {
 
 Weak {
     // A `Weak` that points to no heap.
-    static empty -> Weak<T> { .. }
+    static empty -> Weak<T> { import C }
 
     // A `Weak` that points to the heap `a`, which stays where it is.
-    static new Heap<T> -> Weak<T> { .. }
+    static new Heap<T> -> Weak<T> { import C }
 
     // The value, read where it is, or `None` when the `Weak` is empty or
     // its value is gone.
-    get -> T? { .. }
+    get -> T? { import C }
 
     // The value is still there.
     alive -> Bool = self.get {
@@ -49,8 +48,8 @@ Weak {
     }
 
     // Counts the block up, so it stays while this copy points to it.
-    copy { .. }
+    copy { import C }
 
     // Counts the block down.
-    drop { .. }
+    drop { import C }
 }

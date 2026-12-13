@@ -15,7 +15,8 @@ use std::{
 use self::doc::{Doc, lay, text};
 use crate::{
     ast::{
-        ANY, Body, Constant, Function, HEAP, Impl, Import, Program, Struct, TypeName, VOID, WEAK,
+        ANY, Body, Constant, Function, HEAP, Impl, Import, Overload, Program, Struct, TypeName,
+        VOID, WEAK,
     },
     check::{Facts, Written},
     error::{Origin, Pos, Unit},
@@ -439,15 +440,24 @@ impl<'a> Printer<'a> {
         // A template struct the head names with no `< >` gives the
         // function its type names, which explicit code writes out.
         let mut bare = Vec::new();
-        let param_types: Vec<String> = function
+        // A head of `[]=` writes the new element, the `b` of a body of
+        // Math, as the type behind its `->`.
+        let element =
+            function.name == Overload::IndexMut.written() && matches!(function.body, Body::Code(_));
+        let shown = function.params.len() - usize::from(element);
+        let mut param_types: Vec<String> = function
             .params
             .iter()
             .map(|param| self.head_type(&param.ty, &mut bare))
             .collect();
-        let written_result = function
-            .result
-            .as_ref()
-            .map(|result| self.head_type(result, &mut bare));
+        let written_result = if element {
+            param_types.pop()
+        } else {
+            function
+                .result
+                .as_ref()
+                .map(|result| self.head_type(result, &mut bare))
+        };
         for name in bare {
             if !own.contains(&name) {
                 own.push(name);
@@ -474,7 +484,7 @@ impl<'a> Printer<'a> {
             let ty = written.map_or_else(|| owner.to_string(), |receiver| type_text(&receiver.ty));
             params.push(format!("{}self: {ty}", if mutable { "mut " } else { "" }));
         }
-        for (param, ty) in function.params.iter().zip(param_types) {
+        for (param, ty) in function.params[..shown].iter().zip(param_types) {
             let mutable = param.mutable || self.facts.changed.contains(&param.pos);
             let lent = param.lent || self.facts.lent.contains(&param.pos);
             params.push(format!(
@@ -494,7 +504,9 @@ impl<'a> Printer<'a> {
             None => match self.facts.gives.get(&function.pos) {
                 Some(Written::Is(given)) => Some(given.clone()),
                 // A head with a body of `..` writes what it gives.
-                _ if matches!(function.body, Body::Hidden { .. }) => Some(VOID.to_string()),
+                _ if matches!(function.body, Body::Hidden { .. } | Body::ImportC) => {
+                    Some(VOID.to_string())
+                }
                 _ => None,
             },
         };
@@ -511,6 +523,7 @@ impl<'a> Printer<'a> {
             }
             Body::Hidden { changes: false } => docs.push(text(" { .. }")),
             Body::Hidden { changes: true } => docs.push(text(" { self = .. }")),
+            Body::ImportC => docs.push(text(" { import C }")),
             Body::Foreign(_) => {}
         }
         Doc::Group(Some(0), docs)
@@ -598,8 +611,8 @@ impl<'a> Printer<'a> {
                 .iter()
                 .zip(&foreign.outs)
                 .map(|(param, out)| {
-                    let sign = if *out { " ->" } else { ":" };
-                    format!("{}{sign} {}", param.name, type_text(&param.ty))
+                    let between = if *out { " ->" } else { ":" };
+                    format!("{}{between} {}", param.name, type_text(&param.ty))
                 })
                 .collect();
             // C has no value for nothing, so such a head has no `->`.

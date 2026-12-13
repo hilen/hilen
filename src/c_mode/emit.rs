@@ -321,17 +321,6 @@ impl Frame {
         self.settle(vec![held]).pop().unwrap_or_default()
     }
 
-    /// The text of a value that waited, read now. It can be read again
-    /// later, which puts it in a C local of its own once more when a line
-    /// in between changed what it reads.
-    pub(super) fn now(&mut self, held: &Held) -> String {
-        self.settle_one(Held {
-            expr: held.expr.clone(),
-            at: held.at,
-            c_type: held.c_type.clone(),
-        })
-    }
-
     fn changed_since(&self, held: &Held) -> bool {
         if held.expr.reads.is_empty() && !held.expr.memory {
             return false;
@@ -365,7 +354,7 @@ pub(super) fn pointer(c_type: &str) -> String {
 }
 
 /// A C declaration of `name` of the type `c_type`, like `double x` or
-/// `math_rt_text *name`.
+/// `Text *name`.
 pub(super) fn declare(c_type: &str, name: &str) -> String {
     if c_type.ends_with('*') {
         format!("{c_type}{name}")

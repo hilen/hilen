@@ -146,9 +146,9 @@ depth Pair<Pair<T>> = a.first.first
     );
 }
 
-/// A sign of a template struct, and a number left of one.
+/// An operator of a template struct, and a number left of one.
 #[test]
-fn a_sign_of_a_template_struct_is_a_template() {
+fn an_operator_of_a_template_struct_is_a_template() {
     let source = r"Pair {
     + Pair = Pair { first: first + a.first second: second + a.second }
     - = Pair { first: -first second: -second }
@@ -223,7 +223,7 @@ fn a_use_that_does_not_fit_a_template_is_refused() {
         error("square T = a * a\n\nmain {\n    print(square(1, 2))\n}\n"),
         "main.math:4:11: wrong number of arguments for `square`: 1 needed, 2 given"
     );
-    // 2 signs of a template can mean the same for 1 type of `T`.
+    // 2 operators of a template can mean the same for 1 type of `T`.
     assert_eq!(
         pair_error(
             "Pair {\n    * R = first * a\n    * T = second * a\n}\n\nmain {\n    p = Pair { first: I second: I }\n    print(p * 2)\n    print(p * I)\n    print(Pair { first: 1.0 second: 2.0 } * 2.0)\n}\n"

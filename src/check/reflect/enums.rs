@@ -101,6 +101,7 @@ impl<'a> Scope<'a> {
                         kind: ExprKind::Compare {
                             first: Box::new(case_of(value)),
                             links: vec![(Comparison::Equal, number(case, pos)?)],
+                            calls: Vec::new(),
                         },
                         ty: Type::Bool,
                     }),
@@ -184,6 +185,7 @@ impl<'a> Scope<'a> {
             kind: ExprKind::Compare {
                 first: Box::new(case_of(base.clone())),
                 links: vec![(Comparison::NotEqual, number(case, pos)?)],
+                calls: Vec::new(),
             },
             ty: Type::Bool,
         };

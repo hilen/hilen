@@ -1,14 +1,15 @@
-//! The types of the C. A number is a number of C with its bits. A text, a
-//! list, a function value and a heap are the address of their block in
-//! the runtime. A struct is a struct of C with its fields in their order.
-//! An enum is the number of its case, then the values of its cases in a
-//! union, the way `layout` lays it out in memory. An `Option` whose value
-//! has a spare value is that value alone, and `None` is the spare value.
+//! The types of the C. A number is a number of C with its bits. A text, a list,
+//! a function value and a heap are the address of their block in the standard
+//! library. A struct is a struct of C with its fields in their order. An enum
+//! is the number of its case, then the values of its cases in a union, the way
+//! `layout` lays it out in memory. An `Option` whose value has a spare value is
+//! that value alone, and `None` is the spare value.
 
 use std::ops::Range;
 
 use super::{Writer, emit::Out, names::Names};
 use crate::{
+    cdecl::{defines_struct, std_structs},
     layout::{Cases, case_parts, cases, count, layout, live_part},
     number::{Whole, name_of},
     typed::Type,
@@ -23,6 +24,9 @@ impl Writer<'_> {
     /// The C name of each struct, and of its fields or cases.
     pub(super) fn name_structs(&mut self) {
         let program = self.program;
+        for name in std_structs() {
+            self.names.keep(name);
+        }
         for item in &program.structs {
             let mut base = item.name.clone();
             for of in &item.of {
@@ -32,8 +36,16 @@ impl Writer<'_> {
                 base.push('_');
                 base.push_str(&self.tag(*of));
             }
-            let name = self.names.fresh(&base);
+            // A template, whose types are not known, is no struct of C.
+            let whole = !item.of.contains(&Type::Unknown);
+            let from_std = whole && defines_struct(&base);
+            let name = if from_std {
+                base
+            } else {
+                self.names.fresh(&base)
+            };
             self.structs.push(name);
+            self.from_std.push(from_std);
             let mut inside = Names::default();
             let fields: Vec<String> = if item.cases.is_empty() {
                 item.fields
@@ -95,10 +107,10 @@ impl Writer<'_> {
             Type::Float32 => "float".to_string(),
             Type::Bool => "uint8_t".to_string(),
             Type::Whole(whole) => whole_type(whole).to_string(),
-            Type::Text => "math_rt_text *".to_string(),
-            Type::Array(_) | Type::Dict(_) => "math_rt_list *".to_string(),
-            Type::Function(_) => "math_rt_closure *".to_string(),
-            Type::Heap(_) | Type::Weak(_) => "math_rt_heap *".to_string(),
+            Type::Text => "Text *".to_string(),
+            Type::Array(_) | Type::Dict(_) => format!("{} *", list_class(ty)),
+            Type::Function(_) => "math_function *".to_string(),
+            Type::Heap(_) | Type::Weak(_) => "Heap *".to_string(),
             Type::Handle(_) => "void *".to_string(),
             Type::Struct(index) => {
                 if let Some(inner) = self.spared(index) {
@@ -144,11 +156,6 @@ impl Writer<'_> {
     /// How many parts a value of the type has, see `layout`.
     pub(super) fn parts(&self, ty: Type) -> usize {
         count(&self.program.structs, ty)
-    }
-
-    /// The bytes of a value of the type.
-    pub(super) fn bytes(&self, ty: Type) -> u32 {
-        layout(&self.program.structs, ty).size
     }
 
     /// The C path from a value of the type `ty` to the parts `reals` of
@@ -326,8 +333,8 @@ impl Writer<'_> {
         match self.spared(index) {
             Some(inner) => {
                 let (part, _) = self.spare_part(inner);
-                let sign = if case == 0 { "!=" } else { "==" };
-                format!("{value}{part} {sign} {}", self.none_part(index))
+                let operator = if case == 0 { "!=" } else { "==" };
+                format!("{value}{part} {operator} {}", self.none_part(index))
             }
             None => format!("{value}.{TAG} == {case}"),
         }
@@ -467,15 +474,6 @@ impl Writer<'_> {
         format!("({}){{ {} }}", self.structs[index], written.join(", "))
     }
 
-    /// A struct value from the value of each field, in their order.
-    pub(super) fn of_fields(&self, ty: Type, values: &[String]) -> String {
-        let Type::Struct(index) = ty else {
-            return String::new();
-        };
-        self.use_struct(index);
-        format!("({}){{ {} }}", self.structs[index], values.join(", "))
-    }
-
     /// The name of the live mark of the struct at `index`.
     pub(super) fn live_name(&self, index: usize) -> &str {
         &self.live[index]
@@ -495,6 +493,9 @@ impl Writer<'_> {
             out.gap();
         }
         for index in &used {
+            if self.from_std[*index] {
+                continue;
+            }
             let name = &self.structs[*index];
             out.line(&format!("typedef struct {name} {name};"));
         }
@@ -523,6 +524,12 @@ impl Writer<'_> {
         }
         let name = &self.structs[index];
         out.gap();
+        // The header of the standard library has the struct, and the check of
+        // its size keeps that one the same as the one Math lays out.
+        if self.from_std[index] {
+            self.size_check(index, out);
+            return;
+        }
         out.line(&format!("struct {name} {{"));
         if item.cases.is_empty() {
             // A field with no parts, like one of an empty struct, takes no
@@ -562,6 +569,11 @@ impl Writer<'_> {
             }
         }
         out.line("};");
+        self.size_check(index, out);
+    }
+
+    fn size_check(&self, index: usize, out: &mut Out) {
+        let name = &self.structs[index];
         let shape = layout(&self.program.structs, Type::Struct(index));
         out.line(&format!(
             "_Static_assert(sizeof({name}) == {} && _Alignof({name}) == {}, \"{name} lies in memory as Math lays it out\");",
@@ -645,6 +657,15 @@ impl Writer<'_> {
 }
 
 /// The C type of a whole number.
+/// The class of the standard library that holds an array or a dictionary.
+pub(super) fn list_class(ty: Type) -> &'static str {
+    if matches!(ty, Type::Dict(_)) {
+        "Dictionary"
+    } else {
+        "Array"
+    }
+}
+
 pub(super) fn whole_type(whole: Whole) -> &'static str {
     match (whole.bits, whole.signed) {
         (8, true) => "int8_t",

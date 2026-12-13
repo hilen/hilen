@@ -1,0 +1,49 @@
+// The hash of each number type, the one a dictionary gives a key of that
+// type. A struct with its own `==` writes its own `hash` from them.
+R {
+    hash -> U64 { import C }
+}
+
+F32 {
+    hash -> U64 { import C }
+}
+
+Z {
+    hash -> U64 { import C }
+}
+
+N {
+    hash -> U64 { import C }
+}
+
+I8 {
+    hash -> U64 { import C }
+}
+
+I16 {
+    hash -> U64 { import C }
+}
+
+I32 {
+    hash -> U64 { import C }
+}
+
+I128 {
+    hash -> U64 { import C }
+}
+
+U8 {
+    hash -> U64 { import C }
+}
+
+U16 {
+    hash -> U64 { import C }
+}
+
+U32 {
+    hash -> U64 { import C }
+}
+
+U128 {
+    hash -> U64 { import C }
+}

@@ -292,47 +292,58 @@ impl<'a> Scope<'a> {
 
     /// `coerce` of the value at `pos`, which notes how the value changed
     /// for explicit code.
-    pub(super) fn coerce_at(&mut self, found: Expr, wanted: Type, pos: Pos) -> (Expr, bool) {
+    pub(super) fn coerce_at(
+        &mut self,
+        found: Expr,
+        wanted: Type,
+        pos: Pos,
+    ) -> Result<(Expr, bool), Error> {
         let before = self.now(found.ty);
-        let (found, fits) = self.coerce(found, wanted);
+        let (found, fits) = self.coerce(found, wanted, pos)?;
         if fits {
             self.note_wrap(pos, before, &found);
         }
-        (found, fits)
+        Ok((found, fits))
     }
 
     /// A value where one of the type `wanted` is needed: the value as it
     /// is, or changed to the type when every value of its own type fits
-    /// there. The flag says the value is one of the type now.
-    pub(super) fn coerce(&mut self, found: Expr, wanted: Type) -> (Expr, bool) {
+    /// there. The flag says the value is one of the type now. `pos` is the
+    /// place of the value.
+    pub(super) fn coerce(
+        &mut self,
+        found: Expr,
+        wanted: Type,
+        pos: Pos,
+    ) -> Result<(Expr, bool), Error> {
         // An open number meets any type, so it is wrapped before it meets
         // an `Option`, which settles it as the type the `Some` holds.
         let open = matches!(self.now(found.ty), Type::Open(_));
         let found = if open {
             let (found, wrapped) = self.wrap_some(found, wanted);
             if wrapped {
-                return (found, true);
+                return Ok((found, true));
             }
             found
         } else {
             found
         };
         if self.meet(found.ty, wanted) {
-            return (found, true);
+            return Ok((found, true));
         }
         let (from, to) = (self.now(found.ty), self.now(wanted));
         if from.is_number() && to.is_number() && fits(from, to) {
-            return (changed(found, to), true);
+            return Ok((changed(found, to), true));
         }
-        if let Some(fitting) = self.heap_fit(&found, wanted) {
-            return (fitting, true);
+        if let Some(fitting) = self.heap_fit(&found, wanted, pos)? {
+            return Ok((fitting, true));
         }
         let (found, wrapped) = self.wrap_some(found, wanted);
         if wrapped {
-            return (found, true);
+            return Ok((found, true));
         }
         self.wish(&found, wanted);
-        (found, false)
+        Ok((found, false))
     }
 
     /// Notes that a line needs a name as the type `wanted`, when the
@@ -478,7 +489,7 @@ impl<'a> Scope<'a> {
         Ok(changed(value, target))
     }
 
-    /// A sign between 2 numbers. Both sides are of 1 type then: 2 open
+    /// An operator between 2 numbers. Both sides are of 1 type then: 2 open
     /// numbers become one, an open number takes the type of the other
     /// side, and of 2 types the one that holds every value of both.
     pub(super) fn sum(
@@ -502,7 +513,7 @@ impl<'a> Scope<'a> {
                     pos,
                     format!(
                         "`{}` works on 2 numbers of 1 type, but these are {} and {}. Change 1 of them, like `{}(..)`",
-                        op.sign(),
+                        op.written(),
                         self.a(first),
                         self.a(second),
                         self.type_name(first)
@@ -521,7 +532,7 @@ impl<'a> Scope<'a> {
         })
     }
 
-    /// 2 numbers a sign or a range has between them are of 1 type, or
+    /// 2 numbers an operator or a range has between them are of 1 type, or
     /// one is open and takes the type of the other. False when neither
     /// type holds every value of both.
     pub(super) fn paired(&mut self, one: Type, other: Type) -> bool {
@@ -539,9 +550,14 @@ impl<'a> Scope<'a> {
     }
 
     /// An open number next to a value that is no number, like the `2` of
-    /// `2 * point`, is of the number type that has the sign with that
-    /// value. `open_left` says the open number stands left of the sign.
-    pub(super) fn sign_owner(&self, op: BinaryOp, other: Type, open_left: bool) -> Option<Type> {
+    /// `2 * point`, is of the number type that has the operator with that
+    /// value. `open_left` says the open number stands left of the operator.
+    pub(super) fn operator_owner(
+        &self,
+        op: BinaryOp,
+        other: Type,
+        open_left: bool,
+    ) -> Option<Type> {
         let tables = self.tables;
         number::all().into_iter().find(|ty| {
             let (left, right) = if open_left {
@@ -552,7 +568,9 @@ impl<'a> Scope<'a> {
             tables
                 .operators
                 .contains_key(&(left, Operator::Binary(op, right)))
-                || !tables.signs(op, left, Some(right)).is_empty()
+                || !tables
+                    .operators_for(op.written(), left, Some(right))
+                    .is_empty()
         })
     }
 

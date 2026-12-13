@@ -1,7 +1,7 @@
-//! Where a text of C declares a name, for the jumps and the hovers in the C
-//! of a file and in `runtime.h`. Both texts come from math, so each
-//! declaration has a known form: outside a function it starts at the start
-//! of its line, and in a function each local has a line of its own.
+//! Where a text of C declares a name, for the jumps and the hovers in the C of
+//! a file and in a header of the standard library. Both texts come from math,
+//! so each declaration has a known form: outside a function it starts at the
+//! start of its line, and in a function each local has a line of its own.
 
 use std::ops::Range;
 
@@ -285,7 +285,7 @@ fn declares(line: Line, name: &str) -> Option<Declared> {
 mod tests {
     use super::*;
 
-    const C: &str = r#"#include "runtime.h"
+    const C: &str = r#"#include "std.h"
 
 typedef struct Point Point;
 
@@ -294,23 +294,23 @@ struct Point {
     double y;
 };
 
-static math_rt_text *shout(math_rt_text *a);
+static Text *shout(Text *a);
 Point math_fn_geo_origin(void);
 
-static const math_rt_type table_Text_list = {
+static const math_type table_Text_list = {
     .size = 8,
 };
 
-static math_rt_text *shout(math_rt_text *a) {
-    math_rt_text *joined = math_rt_join(a, "!");
+static Text *shout(Text *a) {
+    Text *joined = Text_add(a, "!");
     return joined;
 }
 
 static void math_main(void) {
-    math_rt_text *word = NULL;
+    Text *word = NULL;
     Point p = {0};
     word = shout(word);
-    math_rt_release(names, &table_Text_list);
+    Array_drop(names, &table_Text_list);
 }
 "#;
 
@@ -334,45 +334,45 @@ static void math_main(void) {
         };
         // A function jumps to its code, not to its head above it.
         let (line, shown) = use_of("shout", 2);
-        assert_eq!(line, "static math_rt_text *shout(math_rt_text *a) {");
-        assert_eq!(shown, "static math_rt_text *shout(math_rt_text *a)");
+        assert_eq!(line, "static Text *shout(Text *a) {");
+        assert_eq!(shown, "static Text *shout(Text *a)");
         // A struct shows its fields.
         let (line, shown) = use_of("Point", 3);
         assert_eq!(line, "struct Point {");
         assert!(shown.contains("double y;"), "{shown}");
         let (line, _) = use_of("table_Text_list", 1);
-        assert_eq!(line, "static const math_rt_type table_Text_list = {");
+        assert_eq!(line, "static const math_type table_Text_list = {");
         // A function of another unit has only its head.
         let (line, shown) = use_of("math_fn_geo_origin", 0);
         assert_eq!(line, "Point math_fn_geo_origin(void);");
         assert_eq!(shown, "Point math_fn_geo_origin(void)");
         // A local and a parameter, each in its own function.
         let (line, shown) = use_of("word", 1);
-        assert_eq!(line, "    math_rt_text *word = NULL;");
-        assert_eq!(shown, "math_rt_text *word");
-        let found = declared(C, "a", at(C, "join(a", 0) + 5).unwrap();
+        assert_eq!(line, "    Text *word = NULL;");
+        assert_eq!(shown, "Text *word");
+        let found = declared(C, "a", at(C, "add(a", 0) + 4).unwrap();
         assert_eq!(&C[found.name.clone()], "a");
         assert_eq!(
             line_of(C, found.name.start),
-            "static math_rt_text *shout(math_rt_text *a) {"
+            "static Text *shout(Text *a) {"
         );
-        assert_eq!(found.shown, "math_rt_text *a");
+        assert_eq!(found.shown, "Text *a");
         assert_eq!(declared(C, "word", at(C, "joined", 1)), None);
     }
 
     #[test]
-    fn the_runtime_shows_a_function_with_its_comment() {
-        let text = "/* Says what went wrong\n   and stops. */\nvoid math_rt_fail(const char *message);\n\ntypedef struct {\n    int64_t count;\n} math_rt_list;\n";
-        let found = declared(text, "math_rt_fail", usize::MAX).unwrap();
+    fn a_header_shows_a_function_with_its_comment() {
+        let text = "/* Says what went wrong\n   and stops. */\nvoid math_fail(const char *message);\n\ntypedef struct {\n    int64_t count;\n} Array;\n";
+        let found = declared(text, "math_fail", usize::MAX).unwrap();
         assert_eq!(
             found.shown,
-            "/* Says what went wrong\n   and stops. */\nvoid math_rt_fail(const char *message)"
+            "/* Says what went wrong\n   and stops. */\nvoid math_fail(const char *message)"
         );
-        let found = declared(text, "math_rt_list", usize::MAX).unwrap();
-        assert_eq!(line_of(text, found.name.start), "} math_rt_list;");
+        let found = declared(text, "Array", usize::MAX).unwrap();
+        assert_eq!(line_of(text, found.name.start), "} Array;");
         assert!(found.shown.contains("int64_t count;"), "{}", found.shown);
-        assert_eq!(word_at("a math_rt_list *b", 7), Some(2..14));
-        assert_eq!(word_at("a math_rt_list *b", 14), Some(2..14));
+        assert_eq!(word_at("a Array *b", 4), Some(2..7));
+        assert_eq!(word_at("a Array *b", 7), Some(2..7));
         assert_eq!(word_at("x = 25;", 5), None);
     }
 }

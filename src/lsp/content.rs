@@ -16,13 +16,11 @@ use serde::{Deserialize, Serialize};
 use url::Url;
 
 use super::{Server, shelf::std_text};
-use crate::{build::look, link::RUNTIME_HEADER, project::Project};
+use crate::{build::look, library::header, project::Project};
 
 pub const SCHEME: &str = "math";
 const STD: &str = "std";
 const HEADER: &str = "header";
-/// The address of `runtime.h`, which the C of a file includes.
-const RUNTIME: &str = "runtime/runtime.h";
 /// The key of the query of a header that holds the folder of its project.
 const PROJECT: &str = "project";
 const EXTENSION: &str = ".math";
@@ -101,18 +99,14 @@ pub enum Named {
     Std(String),
     /// The header of the library `name` of the project in `folder`.
     Header { folder: PathBuf, name: String },
-    /// The header of the C runtime.
-    Runtime,
+    /// A header of the C of the standard library, by its name, like
+    /// `text.h`.
+    CHeader(String),
 }
 
 /// The address of the file `name` of the standard library.
 pub fn std_uri(name: &str) -> Option<Uri> {
     Uri::from_str(&format!("{SCHEME}:{STD}/{name}")).ok()
-}
-
-/// The address of `runtime.h`.
-pub fn runtime_uri() -> Option<Uri> {
-    Uri::from_str(&format!("{SCHEME}:{RUNTIME}")).ok()
 }
 
 /// The address of the header of the library `name` that the project in
@@ -131,10 +125,10 @@ pub fn named(uri: &Uri) -> Option<Named> {
         return None;
     }
     let path = url.path();
-    if path == RUNTIME {
-        return Some(Named::Runtime);
-    }
     if let Some(name) = path.strip_prefix(&format!("{STD}/")) {
+        if header(name).is_some() {
+            return Some(Named::CHeader(name.to_string()));
+        }
         return Some(Named::Std(name.to_string()));
     }
     let name = path
@@ -200,7 +194,10 @@ impl Server {
                 })?;
                 header.clone()
             }
-            Some(Named::Runtime) => RUNTIME_HEADER.to_string(),
+            Some(Named::CHeader(name)) => match header(&name) {
+                Some(file) => file.text.to_string(),
+                None => return Err(format!("the standard library has no header `{name}`")),
+            },
             None => return Err(format!("math has no text at {}", uri.as_str())),
         };
         Ok(ContentResult { text })
@@ -230,9 +227,9 @@ mod tests {
                 name: "geo".to_string(),
             })
         );
-        let runtime = runtime_uri().unwrap();
-        assert_eq!(runtime.as_str(), "math:runtime/runtime.h");
-        assert_eq!(named(&runtime), Some(Named::Runtime));
+        let text = std_uri("text.h").unwrap();
+        assert_eq!(text.as_str(), "math:std/text.h");
+        assert_eq!(named(&text), Some(Named::CHeader("text.h".to_string())));
         let file = Uri::from_str("file:///project/main.math").unwrap();
         assert_eq!(named(&file), None);
         assert!(!is_content(&file));

@@ -1,0 +1,15 @@
+// The value of the environment variable `name`, `None` when it is not set.
+env(name: Text) -> Text? { import C }
+
+// The next line of stdin without its `\n` or `\r\n`, `None` at the end of
+// the input.
+read_line -> Text? { import C }
+
+// Every byte of stdin that is left.
+read_input -> Text { import C }
+
+// The arguments of the program, each a text.
+args -> [Text] { import C }
+
+// Ends the program with an exit code. What it printed comes out first.
+exit(code: U8) { import C }

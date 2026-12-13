@@ -1,5 +1,5 @@
 //! The values the checker knows while it builds: what reflection gives,
-//! and what code makes of such values with signs, comparisons and the
+//! and what code makes of such values with operators, comparisons and the
 //! methods of a text. A value the checker knows becomes a constant of the
 //! program, or, like a field, exists only in the checker.
 
@@ -10,7 +10,7 @@ use crate::{
     ast::{BinaryOp, Comparison, Logic},
     meta::Known,
     number::Whole,
-    typed::{Block, Builtin, Expr, ExprKind, Piece, Statement, TextOp, Type},
+    typed::{Block, Expr, ExprKind, Piece, Statement, Type},
 };
 
 /// A value the checker knows, of the type `ty`.
@@ -76,18 +76,13 @@ fn is_known(expr: &Expr) -> bool {
 /// expression can be one too.
 fn holds_known(expr: &Expr) -> bool {
     match &expr.kind {
-        ExprKind::Compare { first, links } => {
+        ExprKind::Compare { first, links, .. } => {
             is_known(first) || links.iter().any(|(_, right)| is_known(right))
         }
         ExprKind::Logic { left, right, .. } | ExprKind::Binary { left, right, .. } => {
             is_known(left) || is_known(right)
         }
         ExprKind::Not(inner) | ExprKind::Negate(inner) => is_known(inner),
-        ExprKind::Builtin {
-            op: Builtin::Text(_),
-            args,
-            ..
-        } => args.iter().any(is_known),
         ExprKind::Format(pieces) => pieces
             .iter()
             .any(|piece| matches!(piece, Piece::Value(value) if is_known(value))),
@@ -95,7 +90,7 @@ fn holds_known(expr: &Expr) -> bool {
     }
 }
 
-/// How 2 known values compare, None for a sign that does not order them.
+/// How 2 known values compare, None for an operator that does not order them.
 fn compared(op: Comparison, left: &Known, right: &Known) -> Option<bool> {
     let order = match (left, right) {
         (Known::Text(one), Known::Text(other)) => one.as_bytes().cmp(other.as_bytes()),
@@ -142,6 +137,31 @@ fn text(value: &Known) -> Option<&str> {
     }
 }
 
+/// What a call of the C function `symbol` of `std/text.math` gives, when
+/// the checker knows each text it takes and 1 of them is a value of
+/// reflection.
+pub(super) fn known_call<'e>(
+    symbol: &str,
+    values: impl Iterator<Item = &'e Expr> + Clone,
+) -> Option<Known> {
+    if !values.clone().any(is_known) {
+        return None;
+    }
+    let values: Vec<Known> = values.map(constant).collect::<Option<_>>()?;
+    let texts: Vec<&str> = values.iter().map(text).collect::<Option<_>>()?;
+    Some(match (symbol, texts.as_slice()) {
+        ("Text_count", [one]) => Known::Whole(i128::try_from(one.chars().count()).ok()?),
+        ("Text_size", [one]) => Known::Whole(i128::try_from(one.len()).ok()?),
+        ("Text_is_empty", [one]) => Known::Bool(one.is_empty()),
+        ("Text_trim", [one]) => Known::Text(one.trim().to_string()),
+        ("Text_contains", [one, other]) => Known::Bool(one.contains(other)),
+        ("Text_starts_with", [one, other]) => Known::Bool(one.starts_with(other)),
+        ("Text_ends_with", [one, other]) => Known::Bool(one.ends_with(other)),
+        ("Text_add", [one, other]) => Known::Text(format!("{one}{other}")),
+        _ => return None,
+    })
+}
+
 impl Scope<'_> {
     /// An expression of values the checker knows, as the value it gives.
     /// Any other expression stays as it is.
@@ -157,7 +177,7 @@ impl Scope<'_> {
 
     fn evaluate(&self, expr: &Expr) -> Option<Known> {
         match &expr.kind {
-            ExprKind::Compare { first, links } => {
+            ExprKind::Compare { first, links, .. } => {
                 let mut left = constant(first)?;
                 for (op, right) in links {
                     let right = constant(right)?;
@@ -195,29 +215,6 @@ impl Scope<'_> {
                     _ => None,
                 }?;
                 Some(Known::Whole(value))
-            }
-            ExprKind::Builtin {
-                op: Builtin::Text(op),
-                args,
-                ..
-            } => {
-                let values: Option<Vec<Known>> = args.iter().map(constant).collect();
-                let values = values?;
-                let texts: Option<Vec<&str>> = values.iter().map(text).collect();
-                let texts = texts?;
-                Some(match (op, texts.as_slice()) {
-                    (TextOp::Count, [one]) => {
-                        Known::Whole(i128::try_from(one.chars().count()).ok()?)
-                    }
-                    (TextOp::Size, [one]) => Known::Whole(i128::try_from(one.len()).ok()?),
-                    (TextOp::Empty, [one]) => Known::Bool(one.is_empty()),
-                    (TextOp::Trim, [one]) => Known::Text(one.trim().to_string()),
-                    (TextOp::Contains, [one, other]) => Known::Bool(one.contains(other)),
-                    (TextOp::StartsWith, [one, other]) => Known::Bool(one.starts_with(other)),
-                    (TextOp::EndsWith, [one, other]) => Known::Bool(one.ends_with(other)),
-                    (TextOp::Join, [one, other]) => Known::Text(format!("{one}{other}")),
-                    _ => return None,
-                })
             }
             ExprKind::Format(pieces) => {
                 let mut made = String::new();

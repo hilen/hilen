@@ -15,7 +15,7 @@ use super::{
 mod templates;
 
 pub use self::templates::Told;
-use crate::ast::{BOOL, BinaryOp, HEAP, OWN_ONLY, TEXT, WEAK};
+use crate::ast::{BOOL, BinaryOp, HEAP, OWN_ONLY, Overload, TEXT, WEAK};
 
 /// The words of the language a body can hold.
 const WORDS: [&str; 15] = [
@@ -184,7 +184,7 @@ impl<'a> Known<'a> {
     }
 
     /// A method of a struct by its name, its own or one it takes from a
-    /// parent. A child takes no sign and no method of `OWN_ONLY`.
+    /// parent. A child takes no operator and no method of `OWN_ONLY`.
     pub fn method(self, owner: &str, name: &str) -> Option<(Home, &'a Function)> {
         let own = |owner: &str| {
             self.functions()
@@ -193,7 +193,7 @@ impl<'a> Known<'a> {
         if let Some(found) = own(owner) {
             return Some(found);
         }
-        if OWN_ONLY.contains(&name) || BinaryOp::of_sign(name).is_some() {
+        if OWN_ONLY.contains(&name) || BinaryOp::of_operator(name).is_some() {
             return None;
         }
         let lineage = self.lineage(owner);
@@ -384,18 +384,9 @@ impl<'a> Known<'a> {
         if let Some(dot) = dot_before(source, byte) {
             let known = self.index.dots.iter().find(|(at, _)| *at == dot);
             return match known {
-                // Behind an array, a dictionary or a text stand its built in
-                // methods.
-                Some((_, Dot::Value(Some(ty @ (Ty::Array(_) | Ty::Dict(..) | Ty::Text))))) => ty
-                    .members()
-                    .into_iter()
-                    .map(|(name, gives)| {
-                        let detail = gives.map(|ty| ty.written()).unwrap_or_default();
-                        offer(name, &detail, OfferKind::Method)
-                    })
-                    .collect(),
                 // Behind a heap or a `Weak` stand its own methods of
-                // `std/heap.math`, then the members of its value.
+                // `std/heap.math`, then the members of its value. Behind any
+                // other value stand the members of its type.
                 Some((_, Dot::Value(Some(ty)))) => {
                     let mut offers = Vec::new();
                     if let Ty::Of(name, _) = ty
@@ -575,7 +566,9 @@ impl<'a> Known<'a> {
         };
         for (home, function) in functions {
             let member = !function.on_type && (owned_by(function, owner) || taken(function));
-            if member && BinaryOp::of_sign(&function.name).is_none() {
+            let operator = BinaryOp::of_operator(&function.name).is_some()
+                || Overload::of_operator(&function.name).is_some();
+            if member && !operator {
                 let header = self.head(home, function, source);
                 offers.push(offer(&function.name, &header, OfferKind::Method));
             }

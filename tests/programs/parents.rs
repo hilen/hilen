@@ -1,6 +1,6 @@
 //! Structs with a parent, like `Dog: Animal { .. }`: a child holds the
 //! fields of its parents and takes their methods, but not their `text`,
-//! their `json` and their signs.
+//! their `json` and their operators.
 
 use super::{error, folder, math, run, run_in};
 
@@ -81,7 +81,7 @@ main {
 }
 
 #[test]
-fn text_json_and_signs_stay_with_their_struct() {
+fn text_json_and_operators_stay_with_their_struct() {
     let source = with_animal(
         r#"Animal {
     text = "the animal {name}"

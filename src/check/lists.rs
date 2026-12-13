@@ -1,21 +1,27 @@
 //! Arrays and dictionaries: their types, their values, an element or a
-//! value by `[ ]`, and their built in methods.
+//! value by `[ ]`, and their methods.
 
 use super::{
     Tables,
     body::Scope,
-    call::wrong_count,
     expr::unknown,
     known::{constant, known},
-    template::{Named, Want},
+    template::{Callee, Named, Owner, Want},
 };
 use crate::{
-    ast::{self, OPTION},
+    ast::{self, HASH, OPTION, Overload},
     error::{Error, Pos, Unit},
     meta::{Known, Meta},
-    number::Whole,
-    typed::{ArrayOp, Builtin, Expr, ExprKind, Place, Type},
+    typed::{Expr, ExprKind, Type},
 };
+
+/// An array or a dictionary, as a message names it.
+pub(super) fn list_kind(ty: Type) -> &'static str {
+    match ty {
+        Type::Dict(_) => "a dictionary",
+        _ => "an array",
+    }
+}
 
 /// The error for a key type that holds an array, a dictionary or a
 /// function.
@@ -107,6 +113,25 @@ impl Tables<'_> {
         }
     }
 
+    /// Refuses a key of a dictionary whose struct has its own `==` and no
+    /// `hash`: 2 keys that are `==` need the same hash, and only the
+    /// struct knows which of its parts its `==` reads.
+    pub(super) fn key_hashes(&self, key: Type, pos: Pos) -> Result<(), Error> {
+        let Type::Struct(index) = key else {
+            return Ok(());
+        };
+        if self.has_overload(Overload::Equal, key) && self.method(index, HASH).is_none() {
+            let name = self.type_name(key);
+            return Err(Error::at(
+                pos,
+                format!(
+                    "`{name}` has its own `==`, so as the key of a dictionary it needs its own `hash -> U64`, which gives 2 keys that are `==` the same hash"
+                ),
+            ));
+        }
+        Ok(())
+    }
+
     /// Refuses a dictionary type in `ty` whose key holds an array or a
     /// dictionary. `pos` is where the type is written.
     pub(super) fn keys_fit(&self, ty: Type, pos: Pos) -> Result<(), Error> {
@@ -118,6 +143,7 @@ impl Tables<'_> {
                 if self.holds_list(key) {
                     return Err(listed_key(pos));
                 }
+                self.key_hashes(key, pos)?;
                 self.keys_fit(value, pos)
             }
             Type::Function(at) => {
@@ -256,6 +282,7 @@ impl<'a> Scope<'a> {
         if tables.holds_list(key_type) {
             return Err(listed_key(entries[0].0.pos));
         }
+        tables.key_hashes(key_type, entries[0].0.pos)?;
         let mut values = vec![(key, value)];
         for (key, value) in rest {
             values.push((self.typed(key, key_type)?, self.typed(value, value_type)?));
@@ -334,6 +361,7 @@ impl<'a> Scope<'a> {
                 };
                 (kind, Type::Unknown)
             }
+            Type::Struct(_) => return self.struct_index(base, index, pos),
             Type::Real
             | Type::Float32
             | Type::Whole(_)
@@ -345,7 +373,6 @@ impl<'a> Scope<'a> {
             | Type::Handle(_)
             | Type::Heap(_)
             | Type::Weak(_)
-            | Type::Struct(_)
             | Type::Meta(_) => {
                 return Err(Error::at(
                     pos,
@@ -374,149 +401,86 @@ impl<'a> Scope<'a> {
         }
     }
 
-    /// A built in method of an array or a dictionary called with no `()`,
-    /// like `xs.count`. None when it has no such method.
-    pub(super) fn list_member(&self, base: Expr, name: &str) -> Option<Expr> {
+    /// The method `name` of the standard library of the array or the
+    /// dictionary type `ty`: one of a block of that 1 type, like
+    /// `Array<Text> { .. }`, else one of the class. None when neither has
+    /// it. A method only another type has is a mistake at `pos`.
+    pub(super) fn list_callee(
+        &self,
+        ty: Type,
+        name: &str,
+        pos: Pos,
+    ) -> Result<Option<Callee>, Error> {
         let tables = self.tables;
-        let keys = match base.ty {
-            Type::Dict(at) => Some(tables.array_of(tables.entry(at).0)),
-            _ => None,
-        };
-        let (op, ty) = match name {
-            "count" => (Builtin::Count, Type::Whole(Whole::Z)),
-            "is_empty" => (Builtin::Empty, Type::Bool),
-            "keys" => (Builtin::Keys, keys?),
-            _ => return None,
-        };
-        Some(Expr {
-            kind: ExprKind::Builtin {
-                op,
-                args: vec![base],
-                changed: None,
-            },
-            ty,
-        })
+        let ty = self.now(ty);
+        if let Some(&function) = tables.methods.get(&(Owner::Type(ty), name)) {
+            return Ok(Some(Callee::Function(function)));
+        }
+        if let Some(template) = self.class_method(ty, name) {
+            return Ok(Some(Callee::Template(template)));
+        }
+        let other = tables
+            .methods
+            .keys()
+            .find_map(|(owner, known)| match owner {
+                Owner::Type(other @ (Type::Array(_) | Type::Dict(_)))
+                    if *known == name && list_kind(*other) == list_kind(ty) =>
+                {
+                    Some(*other)
+                }
+                _ => None,
+            });
+        match other {
+            Some(other) => Err(Error::at(
+                pos,
+                format!(
+                    "`{name}` is a method of `{}`, but this is {}",
+                    tables.type_name(other),
+                    self.a(ty)
+                ),
+            )),
+            None => Ok(None),
+        }
     }
 
-    /// A built in method of an array or a dictionary with `()`, like
-    /// `xs.append(2)` or `bits.get(V4)`.
-    pub(super) fn list_method(
+    /// A method of the standard library of an array or a dictionary
+    /// called with no `()`, like `xs.sorted`. None when it has none.
+    pub(super) fn std_list_member(
+        &mut self,
+        base: Expr,
+        name: &str,
+        pos: Pos,
+    ) -> Result<Option<Expr>, Error> {
+        let Some(callee) = self.list_callee(base.ty, name, pos)? else {
+            return Ok(None);
+        };
+        if self.tables.takes(callee) != 0 {
+            return Err(Error::at(
+                pos,
+                format!(
+                    "`{name}` of {} is called with `()`",
+                    list_kind(self.now(base.ty))
+                ),
+            ));
+        }
+        self.read(callee, Some(base), pos).map(Some)
+    }
+
+    /// A method of the standard library of an array or a dictionary
+    /// called with `()`, like `xs.insert(0, 2)`. None when it has none.
+    pub(super) fn std_list_method(
         &mut self,
         base: Expr,
         name: &str,
         args: &'a [ast::Expr],
         pos: Pos,
-    ) -> Result<Expr, Error> {
-        let tables = self.tables;
-        let kind = match base.ty {
-            Type::Array(_) => "an array",
-            _ => "a dictionary",
+    ) -> Result<Option<Expr>, Error> {
+        let Some(callee) = self.list_callee(base.ty, name, pos)? else {
+            return Ok(None);
         };
-        if matches!(base.ty, Type::Array(_)) {
-            if let Some(op) = ArrayOp::named(&ArrayOp::METHODS, name) {
-                return self.array_method(base, op, args, pos);
-            }
-            // A member called with `()` and no value is the member.
-            if let Some(op) = ArrayOp::named(&ArrayOp::MEMBERS, name) {
-                if args.is_empty() {
-                    return self.array_member(base, op, pos);
-                }
-                return Err(Error::at(pos, format!("`{name}` takes no value")));
-            }
+        if self.tables.takes(callee) == 0 && !args.is_empty() {
+            return Err(Error::at(pos, format!("`{name}` takes no value")));
         }
-        let (op, needed) = match (base.ty, name) {
-            (Type::Array(at), "append") => (Builtin::Append, tables.element(at)),
-            (Type::Dict(at), "contains") => (Builtin::Contains, tables.entry(at).0),
-            (Type::Dict(at), "get") => (Builtin::Get, tables.entry(at).0),
-            (Type::Dict(at), "remove") => (Builtin::Remove, tables.entry(at).0),
-            _ => {
-                let member = self.list_member(base, name);
-                let problem = match member {
-                    Some(found) if args.is_empty() => return Ok(found),
-                    Some(_) => format!("`{name}` takes no value"),
-                    None => format!("{kind} has no method `{name}`"),
-                };
-                return Err(Error::at(pos, problem));
-            }
-        };
-        let [arg] = args else {
-            return Err(wrong_count(name, 1, args.len(), pos));
-        };
-        // `append` keeps its value, the others only read it.
-        let value = if op == Builtin::Append {
-            self.typed(arg, needed)?
-        } else {
-            self.lent(arg, needed, false)?
-        };
-        let ty = match (op, base.ty) {
-            (Builtin::Contains, _) => Type::Bool,
-            (Builtin::Get, Type::Dict(at)) => match self.option_of(tables.entry(at).1, pos)? {
-                Some(ty) => ty,
-                None => return Ok(unknown()),
-            },
-            _ => Type::Unit,
-        };
-        // `append` and `remove` change what they are called on.
-        let changed = if matches!(op, Builtin::Append | Builtin::Remove) {
-            Some(self.changed_place(&base, name, kind, pos)?)
-        } else {
-            None
-        };
-        Ok(Expr {
-            kind: ExprKind::Builtin {
-                op,
-                args: vec![base, value],
-                changed,
-            },
-            ty,
-        })
-    }
-
-    /// The place of the array or the dictionary `base`, which the method
-    /// `name` changes. `kind` says which of the 2 it is, like `an array`.
-    pub(super) fn changed_place(
-        &mut self,
-        base: &Expr,
-        name: &str,
-        kind: &str,
-        pos: Pos,
-    ) -> Result<Place, Error> {
-        let why = format!("`{name}` changes {kind}");
-        let Some(place) = self.place(base) else {
-            return Err(Error::at(
-                pos,
-                format!("{why} and can only be called on a variable"),
-            ));
-        };
-        if let Some(what) = self.fixed(&place, pos) {
-            return Err(Error::at(
-                pos,
-                format!("{why}, and {what}, which cannot change"),
-            ));
-        }
-        Ok(place)
-    }
-
-    /// `+` of 2 arrays of the same type: an array of the elements of both.
-    pub(super) fn join(&self, left: Expr, right: Expr, pos: Pos) -> Result<Expr, Error> {
-        if !self.tables.same(left.ty, right.ty) {
-            return Err(Error::at(
-                pos,
-                format!(
-                    "`+` joins 2 arrays of the same type, but these are {} and {}",
-                    self.a(left.ty),
-                    self.a(right.ty)
-                ),
-            ));
-        }
-        let ty = left.ty;
-        Ok(Expr {
-            kind: ExprKind::Builtin {
-                op: Builtin::Join,
-                args: vec![left, right],
-                changed: None,
-            },
-            ty,
-        })
+        self.invoke(callee, Some(base), args, pos).map(Some)
     }
 }

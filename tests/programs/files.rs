@@ -98,6 +98,6 @@ fn a_file_function_takes_texts_and_has_its_name() {
     );
     assert_eq!(
         error("read_file R = a\n\nmain {\n    print(1)\n}\n"),
-        "main.math:1:1: `read_file` is built in and cannot be defined"
+        "main.math:1:1: `read_file` belongs to the standard library, a program cannot define it"
     );
 }

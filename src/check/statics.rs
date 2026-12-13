@@ -9,18 +9,18 @@ use super::{
     template::{Callee, Generics, Named, Owner, Pattern},
 };
 use crate::{
-    ast::{self, ANY, Body, EMPTY, ExprKind as Source, HEAP, NEW, TypeName, WEAK},
+    ast::{self, ANY, Body, COPY, DROP, ExprKind as Source, HEAP, TypeName, WEAK},
     error::{Error, Pos, Unit},
     library::is_heap_type,
     names::starts_capital,
-    typed::{Expr, Type},
+    typed::Type,
 };
 
 impl<'a> Tables<'a> {
     /// Takes the block of functions of `Heap` or `Weak` of `std/heap.math`
-    /// into the tables, and says if the block is one. A function with a
-    /// body of Math code is a method of the type, and the compiler makes the
-    /// ones with a body of `..`.
+    /// into the tables, and says if the block is one. Each method and each
+    /// `static` function is a template by the `T` of its type. The compiler
+    /// calls the C of `copy` and `drop` itself, so no code calls them.
     pub(super) fn heap_block(&mut self, block: &'a ast::Impl) -> Result<bool, Error> {
         let target = &block.target;
         let std = block
@@ -39,12 +39,18 @@ impl<'a> Tables<'a> {
         };
         let generics = Generics::of_struct(&[ANY], false);
         for method in &block.methods {
-            if let Body::Hidden { .. } = method.body {
+            if [COPY, DROP].contains(&method.name.as_str()) {
                 continue;
             }
             let found = self.template(method, Some(owner.clone()), generics.clone())?;
             self.method_templates
                 .insert((key, method.name.as_str()), self.templates.len());
+            self.templates.push(found);
+        }
+        for function in &block.statics {
+            let found = self.template(function, None, generics.clone())?;
+            let callee = Callee::Template(self.templates.len());
+            self.statics.insert((key, function.name.as_str()), callee);
             self.templates.push(found);
         }
         Ok(true)
@@ -103,61 +109,15 @@ impl<'a> Tables<'a> {
 }
 
 impl<'a> Scope<'a> {
-    /// `Heap.new(x)`, `Weak.new(h)` and `Weak.empty`, the `static`
-    /// functions of `std/heap.math` that the compiler makes. `args` are the
-    /// values in `()`, None with no `()`. `types` are the types written in
-    /// `< >`, like the `Point` of `Heap.new<Point>(p)`. None for any other
-    /// call.
-    pub(super) fn heap_static(
-        &mut self,
-        base: &'a ast::Expr,
-        name: &str,
-        args: Option<&'a [ast::Expr]>,
-        types: &'a [Option<TypeName>],
-        hint: Option<Type>,
-        pos: Pos,
-    ) -> Result<Option<Expr>, Error> {
-        let Source::Variable(type_name) = &base.kind else {
-            return Ok(None);
-        };
-        if self.find(type_name).is_some() || !matches!(type_name.as_str(), HEAP | WEAK) {
-            return Ok(None);
-        }
-        // A type in `< >` says the type the value is a heap of.
-        let told = match types {
-            [] => None,
-            [Some(held)] => {
-                let ty = TypeName {
-                    library: None,
-                    name: type_name.clone(),
-                    pos,
-                    args: vec![held.clone()],
-                    list: None,
-                };
-                Some(self.written(&ty)?)
-            }
-            _ => {
-                return Err(Error::at(
-                    pos,
-                    format!("`{type_name}.{name}` takes 1 type in `< >`, like `<Node>`"),
-                ));
-            }
-        };
-        let hint = told.or(hint);
-        Ok(Some(match (type_name.as_str(), name, args) {
-            (HEAP, NEW, Some(args)) => self.heap_new(args, hint, pos)?,
-            (WEAK, NEW, Some(args)) => self.weak_new(args, told, pos)?,
-            (WEAK, EMPTY, None | Some([])) => self.empty_weak(hint, pos)?,
-            _ => return Ok(None),
-        }))
-    }
-
-    /// The method `name` of `std/heap.math` of a heap or a `Weak`, by its
-    /// place in the templates. None for any other type and name.
-    pub(super) fn heap_method(&self, ty: Type, name: &str) -> Option<usize> {
+    /// The template method `name` of a class of the standard library, of a
+    /// heap, a `Weak`, an array or a dictionary, by its place in the
+    /// templates. None for any other type and name.
+    pub(super) fn class_method(&self, ty: Type, name: &str) -> Option<usize> {
         let key = match self.now(ty) {
             Type::Heap(_) => Owner::Heap,
             Type::Weak(_) => Owner::Weak,
+            Type::Array(_) => Owner::Array,
+            Type::Dict(_) => Owner::Dictionary,
             _ => return None,
         };
         self.tables.method_templates.get(&(key, name)).copied()
@@ -200,6 +160,8 @@ impl<'a> Scope<'a> {
         let key = match tables.named(&ty)? {
             Some(Named::Struct(index)) => Owner::Struct(index),
             Some(Named::Template(template)) => Owner::Template(template),
+            None if ty.library.is_none() && ty.name == HEAP => Owner::Heap,
+            None if ty.library.is_none() && ty.name == WEAK => Owner::Weak,
             Some(Named::Handle(_)) | None => return Ok(None),
         };
         if let Some(&function) = tables.statics.get(&(key, name)) {

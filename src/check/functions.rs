@@ -119,45 +119,6 @@ impl<'a> Scope<'a> {
         self.in_place(source, takes, gives).map(Some)
     }
 
-    /// A value of a call that has to be a function which takes values of
-    /// the types `takes`. `gives` is what it has to give, None where the
-    /// function itself says that.
-    pub(super) fn function_arg(
-        &mut self,
-        source: &'a ast::Expr,
-        takes: &[Type],
-        gives: Option<Type>,
-    ) -> Result<Expr, Error> {
-        let found = match self.function_value(source, takes, gives)? {
-            Some(found) => found,
-            None => self.value(source)?,
-        };
-        let ty = self.now(found.ty);
-        let mut fits = !self.tables.settled(ty);
-        if let Type::Function(at) = ty {
-            let (taken, given) = self.tables.callable(at);
-            fits = taken.len() == takes.len();
-            for (one, other) in taken.iter().zip(takes) {
-                fits = fits && self.meet(*one, *other);
-            }
-            if let Some(gives) = gives {
-                fits = fits && self.meet(given, gives);
-            }
-        }
-        if fits {
-            return Ok(found);
-        }
-        let wanted: Vec<String> = takes.iter().map(|ty| self.a(*ty)).collect();
-        Err(Error::at(
-            source.pos,
-            format!(
-                "a function that takes {} is needed here, but this is {}",
-                wanted.join(" and "),
-                self.a(ty)
-            ),
-        ))
-    }
-
     /// Reads the values of a call or of a struct value that wait in
     /// `read` with no value yet: the functions whose type is written with
     /// a type name. Each of `sources` is a value with the type its place is
@@ -183,6 +144,24 @@ impl<'a> Scope<'a> {
                 *slot = Some(value);
             }
         }
+        // A written number whose type name a function written in place
+        // takes stays open for it, so the body of the function tells its
+        // type, like the `0` of `xs.fold(0, a + b)` of an array of `R`.
+        for ((_, pattern), value) in sources.iter().zip(read.iter()) {
+            let Some(value) = value else {
+                continue;
+            };
+            let ty = self.now(value.ty);
+            if let Pattern::Param(at) = pattern
+                && matches!(ty, Type::Open(_))
+                && told.get(*at).is_none()
+                && sources.iter().any(|(_, other)| {
+                    matches!(other, Pattern::Function(takes, _) if takes.iter().any(|taken| taken.holds(*at)))
+                })
+            {
+                told.set(*at, ty);
+            }
+        }
         if !told.all() {
             let known = sources.iter().zip(read.iter());
             let pairs: Vec<(&Pattern, Type)> = known
@@ -204,6 +183,11 @@ impl<'a> Scope<'a> {
                 _ => told.untold_in(pattern),
             };
             match untold {
+                // A try of a template reads the function in its copies.
+                Some(_) if self.trying() => {
+                    *slot = Some(unknown());
+                    continue;
+                }
                 Some(missing) if names(source, true) => {
                     return Err(Error::at(
                         source.pos,
@@ -333,6 +317,7 @@ impl<'a> Scope<'a> {
             shared: false,
             captures: Some(Vec::new()),
             foreign: None,
+            import_c: None,
             on_use: false,
         });
         Ok(Some(Expr {
@@ -629,6 +614,7 @@ impl<'a> Scope<'a> {
             shared: false,
             captures: Some((first..first + taken.len()).collect()),
             foreign: None,
+            import_c: None,
             on_use: false,
         });
         Ok((

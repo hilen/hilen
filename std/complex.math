@@ -89,7 +89,7 @@ C {
     }
 }
 
-// The signs with a number left of a complex number.
+// The operators with a number left of a complex number.
 R {
     + C = C { r: self + a.r i: a.i }
 

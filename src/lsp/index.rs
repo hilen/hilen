@@ -10,7 +10,7 @@ use crate::{
     lexer::{Token, TokenKind},
     names::starts_capital,
     number::{self, Whole},
-    typed::{ArrayOp, TextOp, Type},
+    typed::Type,
 };
 
 /// The type of each written number of a text, by its line and its column,
@@ -197,97 +197,33 @@ impl Ty {
     }
 
     /// The struct whose fields and methods a value of the type has. A heap
-    /// and a `Weak` have the ones of their value.
+    /// and a `Weak` have the ones of their value, and a text, a number, an
+    /// array and a dictionary the ones of their class in the standard
+    /// library.
     pub fn owner(&self) -> Option<&str> {
         match self {
             Self::Of(name, args) if name == HEAP || name == WEAK => {
                 args.first().and_then(Self::owner)
             }
             Self::Struct(name) | Self::Of(name, _) => Some(name),
-            Self::Real
-            | Self::Float32
-            | Self::Whole(_)
-            | Self::Open(_)
-            | Self::Bool
-            | Self::Text
-            | Self::Param(_)
-            | Self::Array(_)
-            | Self::Dict(..)
-            | Self::Function(..) => None,
-        }
-    }
-
-    /// The built in methods of an array, a dictionary or a text by their
-    /// names, with what each gives when the tokens tell it.
-    pub fn members(&self) -> Vec<(&'static str, Option<Ty>)> {
-        match self {
-            Self::Text => {
-                let texts = || Some(Self::Array(Box::new(Self::Text)));
-                TextOp::MEMBERS
-                    .into_iter()
-                    .chain(TextOp::METHODS)
-                    .chain(TextOp::PLACES)
-                    .map(|op| {
-                        let gives = match op {
-                            TextOp::Count | TextOp::Size => Some(Self::Whole(Whole::Z)),
-                            TextOp::Byte => Some(Self::Whole(Whole {
-                                bits: 8,
-                                signed: false,
-                            })),
-                            TextOp::Number => Some(Self::one(OPTION, Self::Real)),
-                            TextOp::Lines | TextOp::Words | TextOp::Split => texts(),
-                            TextOp::Trim | TextOp::Join | TextOp::Part | TextOp::Letter => {
-                                Some(Self::Text)
-                            }
-                            TextOp::Append => None,
-                            TextOp::Empty
-                            | TextOp::Contains
-                            | TextOp::StartsWith
-                            | TextOp::EndsWith => Some(Self::Bool),
-                        };
-                        (op.name(), gives)
-                    })
-                    .collect()
-            }
-            Self::Array(element) => {
-                let option = |of: Self| Some(Self::one(OPTION, of));
-                let held = || option((**element).clone());
-                let same = || Some(self.clone());
-                let gives = |op: ArrayOp| match op {
-                    ArrayOp::Remove
-                    | ArrayOp::Insert
-                    | ArrayOp::Reserve
-                    | ArrayOp::ShrinkToFit
-                    | ArrayOp::Map
-                    | ArrayOp::Fold => None,
-                    ArrayOp::Pop | ArrayOp::First | ArrayOp::Last | ArrayOp::Find => held(),
-                    ArrayOp::Contains | ArrayOp::Any | ArrayOp::All => Some(Self::Bool),
-                    ArrayOp::IndexOf => option(Self::Whole(Whole::Z)),
-                    ArrayOp::Slice
-                    | ArrayOp::Sorted
-                    | ArrayOp::Reversed
-                    | ArrayOp::Filter
-                    | ArrayOp::SortedBy => same(),
-                    ArrayOp::Join => Some(Self::Text),
-                };
-                let mut members = vec![
-                    ("count", Some(Self::Whole(Whole::Z))),
-                    ("is_empty", Some(Self::Bool)),
-                    ("append", None),
-                ];
-                let ops = ArrayOp::MEMBERS.into_iter().chain(ArrayOp::METHODS);
-                members.extend(ops.map(|op| (op.name(), gives(op))));
-                members
-            }
-            Self::Dict(key, value) => vec![
-                ("count", Some(Self::Whole(Whole::Z))),
-                ("is_empty", Some(Self::Bool)),
-                ("keys", Some(Self::Array(key.clone()))),
-                ("contains", Some(Self::Bool)),
-                ("get", Some(Self::one(OPTION, (**value).clone()))),
-                ("remove", None),
-            ],
-            _ => Vec::new(),
+            Self::Text => Some(TEXT),
+            Self::Array(_) => Some(ARRAY),
+            Self::Dict(..) => Some(DICTIONARY),
+            Self::Real => Some("R"),
+            Self::Float32 => Some("F32"),
+            Self::Whole(whole) => Some(match (whole.bits, whole.signed) {
+                (8, true) => "I8",
+                (16, true) => "I16",
+                (32, true) => "I32",
+                (64, true) => "Z",
+                (128, true) => "I128",
+                (8, false) => "U8",
+                (16, false) => "U16",
+                (32, false) => "U32",
+                (64, false) => "N",
+                _ => "U128",
+            }),
+            Self::Open(_) | Self::Bool | Self::Param(_) | Self::Function(..) => None,
         }
     }
 
@@ -422,7 +358,7 @@ impl Local {
 
 #[derive(Clone)]
 pub struct Function {
-    /// A method that says what a sign does has the sign as its name.
+    /// A method that says what an operator does has the operator as its name.
     pub name: String,
     /// The bytes of the name where the function is defined.
     pub range: Range<usize>,

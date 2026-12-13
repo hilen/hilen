@@ -1,8 +1,8 @@
 //! The C functions and tables the code needs besides the functions of the
-//! program: the copy and the drop of a struct, the functions the runtime
-//! calls on 1 element of a list, the table of each list type, the hash and
-//! the compare of a key, the order `sorted_by` asks for, the writing of a
-//! value, and the table of each function value.
+//! program: the copy and the drop of a struct, the functions the standard
+//! library calls on 1 element of a list, the table of each list type, the hash
+//! and the compare of a key, the orders `sorted` and `sorted_by` ask for, the
+//! writing of a value, and the table of each function value.
 
 use std::{
     collections::{BTreeSet, HashMap},
@@ -15,9 +15,10 @@ use super::{
     names::clean,
 };
 use crate::{
+    ast::Comparison,
     error::Error,
     layout::{Kind as Part, layout},
-    typed::Type,
+    typed::{self, Type},
 };
 
 /// What a helper is for.
@@ -27,15 +28,19 @@ pub(super) enum Kind {
     Clone(Type),
     /// Drops a struct value: runs its `drop`, then drops its fields.
     Drop(Type),
-    /// Copies the value at an address where it stands, for the runtime.
+    /// Copies the value at an address where it stands, for the standard
+    /// library.
     CloneInPlace(Type),
-    /// Drops the value at an address, for the runtime.
+    /// Drops the value at an address, for the standard library.
     DropInPlace(Type),
     Hash(Type),
     Same(Type),
     /// Gives 2 elements to a function value and says if the first goes in
     /// front, for `sorted_by`.
     Less(Type),
+    /// Says if the first of 2 elements is less than the second, for
+    /// `sorted`.
+    Order(Type),
     /// Writes a value the way `print` writes it inside another value.
     Write(Type),
     /// Writes the fields of a struct in braces.
@@ -120,6 +125,22 @@ impl Writer<'_> {
     pub(super) fn less_helper(&mut self, ty: Type) -> String {
         let base = format!("less_{}", self.tag(ty));
         self.helper(Kind::Less(ty), &base)
+    }
+
+    /// The C name of a method of the struct `ty` that `pick` names, like
+    /// its own `==`, which the C then has.
+    fn own(&mut self, ty: Type, pick: impl Fn(&typed::Struct) -> Option<usize>) -> Option<String> {
+        let Type::Struct(index) = ty else {
+            return None;
+        };
+        let function = pick(&self.program.structs[index])?;
+        self.ask(function);
+        Some(self.functions[function].clone())
+    }
+
+    pub(super) fn order_helper(&mut self, ty: Type) -> String {
+        let base = format!("order_{}", self.tag(ty));
+        self.helper(Kind::Order(ty), &base)
     }
 
     pub(super) fn write_helper(&mut self, ty: Type) -> String {
@@ -277,7 +298,7 @@ impl Writer<'_> {
                 format!("static void {name}(void *at)")
             }
             Kind::Hash(_) => format!("static uint64_t {name}(const void *at)"),
-            Kind::Same(_) => {
+            Kind::Same(_) | Kind::Order(_) => {
                 format!("static int64_t {name}(const void *first, const void *second)")
             }
             Kind::Less(_) => {
@@ -316,31 +337,52 @@ impl Writer<'_> {
                 let c_type = self.c_type(*ty);
                 let place = pointer(&c_type);
                 f.line(format!("{} = ({place})at;", declare(&place, "value")));
-                f.line("uint64_t hash = 0x9e3779b97f4a7c15u;");
-                self.leaves(*ty, &["(*value)".to_string()], false, &mut f);
-                f.line("return hash;");
+                if let Some(own) = self.own(*ty, |item| item.hash) {
+                    f.line(format!("return {own}(*value);"));
+                } else {
+                    f.line("uint64_t hash = 0x9e3779b97f4a7c15u;");
+                    self.leaves(*ty, &["(*value)".to_string()], false, &mut f);
+                    f.line("return hash;");
+                }
             }
             Kind::Same(ty) => {
                 let c_type = self.c_type(*ty);
                 let place = pointer(&c_type);
                 f.line(format!("{} = ({place})first;", declare(&place, "one")));
                 f.line(format!("{} = ({place})second;", declare(&place, "other")));
-                f.line("int64_t same = 1;");
-                self.leaves(
-                    *ty,
-                    &["(*one)".to_string(), "(*other)".to_string()],
-                    true,
-                    &mut f,
-                );
-                f.line("return same;");
+                if let Some(own) = self.own(*ty, |item| item.same) {
+                    f.line(format!("return {own}(*one, *other);"));
+                } else {
+                    f.line("int64_t same = 1;");
+                    self.leaves(
+                        *ty,
+                        &["(*one)".to_string(), "(*other)".to_string()],
+                        true,
+                        &mut f,
+                    );
+                    f.line("return same;");
+                }
             }
             Kind::Less(ty) => {
                 let c_type = self.c_type(*ty);
                 let place = pointer(&c_type);
                 let call = format!(
-                    "((uint8_t (*)(math_rt_closure *, {c_type}, {c_type}))((const math_rt_closure *)function)->type->code)((math_rt_closure *)function, *({place})first, *({place})second)"
+                    "((uint8_t (*)(math_function *, {c_type}, {c_type}))((const math_function *)function)->type->code)((math_function *)function, *({place})first, *({place})second)"
                 );
                 f.line(format!("return {call};"));
+            }
+            Kind::Order(ty) => {
+                let place = pointer(&self.c_type(*ty));
+                let one = format!("(*({place})first)");
+                let other = format!("(*({place})second)");
+                let less = if *ty == Type::Text {
+                    format!("Text_lt({one}, {other})")
+                } else if let Some(own) = self.own(*ty, |item| item.less) {
+                    format!("{own}({one}, {other})")
+                } else {
+                    self.number_holds(Comparison::Less, (&one, *ty), (&other, *ty))
+                };
+                f.line(format!("return {less};"));
             }
             Kind::Write(ty) => self.write_code(*ty, "value", &mut f),
             Kind::Fields(index) => self.fields_code(*index, "value", &mut f),
@@ -497,21 +539,16 @@ impl Writer<'_> {
     fn leaves(&mut self, ty: Type, values: &[String], same: bool, f: &mut Frame) {
         let program = self.program;
         let visit = |f: &mut Frame, leaf: Leaf, parts: Vec<String>| match (same, leaf) {
-            (false, Leaf::Text) => f.line(format!("hash = math_rt_mix_text(hash, {});", parts[0])),
-            (false, Leaf::Real) => f.line(format!("hash = math_rt_mix_real(hash, {});", parts[0])),
-            (false, Leaf::Bits) => f.line(format!("hash = math_rt_mix_bits(hash, {});", parts[0])),
-            (true, Leaf::Text) => f.line(format!(
-                "same &= math_rt_same_text({}, {});",
-                parts[0], parts[1]
-            )),
-            (true, Leaf::Real) => f.line(format!(
-                "same &= math_rt_same_real({}, {});",
-                parts[0], parts[1]
-            )),
-            (true, Leaf::Bits) => f.line(format!(
-                "same &= math_rt_same_bits({}, {});",
-                parts[0], parts[1]
-            )),
+            (false, Leaf::Text) => f.line(format!("hash = math_hash_text(hash, {});", parts[0])),
+            (false, Leaf::Real) => f.line(format!("hash = math_hash_real(hash, {});", parts[0])),
+            (false, Leaf::Bits) => f.line(format!("hash = math_hash_bits(hash, {});", parts[0])),
+            (true, Leaf::Text) => f.line(format!("same &= Text_eq({}, {});", parts[0], parts[1])),
+            (true, Leaf::Real) => {
+                f.line(format!("same &= math_eq_real({}, {});", parts[0], parts[1]))
+            }
+            (true, Leaf::Bits) => {
+                f.line(format!("same &= math_eq_bits({}, {});", parts[0], parts[1]))
+            }
         };
         match ty {
             Type::Real => visit(f, Leaf::Real, values.to_vec()),
@@ -565,6 +602,20 @@ impl Writer<'_> {
                 );
             }
             Type::Text => visit(f, Leaf::Text, values.to_vec()),
+            // A struct with its own `==` says itself what is the same, and
+            // its `hash` goes with it.
+            Type::Struct(index) if program.structs[index].same.is_some() => {
+                if same {
+                    if let Some(own) = self.own(ty, |item| item.same) {
+                        f.line(format!("same &= {own}({}, {});", values[0], values[1]));
+                    }
+                } else if let Some(own) = self.own(ty, |item| item.hash) {
+                    f.line(format!(
+                        "hash = math_hash_bits(hash, {own}({}));",
+                        values[0]
+                    ));
+                }
+            }
             Type::Struct(index) if program.structs[index].cases.is_empty() => {
                 for (at, field) in program.structs[index].fields.iter().enumerate() {
                     let field = field.ty;
@@ -678,7 +729,7 @@ impl Writer<'_> {
             } else {
                 ("NULL".to_string(), "NULL".to_string())
             };
-            out.line(&format!("static const math_rt_closure_type {name} = {{"));
+            out.line(&format!("static const math_function_type {name} = {{"));
             out.line(&format!("    .code = (void *){},", self.functions[at]));
             out.line(&format!("    .drop = {drop},"));
             out.line(&format!("    .size = {copies},"));
@@ -687,7 +738,7 @@ impl Writer<'_> {
         }
     }
 
-    /// The table of a list type, which the runtime reads.
+    /// The table of a list type, which the standard library reads.
     fn write_table(&mut self, key: Option<Type>, value: Type, name: &str, out: &mut Out) {
         let program = self.program;
         let value_layout = layout(&program.structs, value);
@@ -708,7 +759,7 @@ impl Writer<'_> {
         };
         let clone = self.in_place_clone(value);
         let release = self.in_place_drop(value);
-        out.line(&format!("static const math_rt_type {name} = {{"));
+        out.line(&format!("static const math_type {name} = {{"));
         out.line(&format!("    .size = {size},"));
         out.line(&format!("    .key_size = {key_size},"));
         out.line(&format!("    .value_at = {value_at},"));

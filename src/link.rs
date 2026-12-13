@@ -6,7 +6,7 @@ mod line;
 mod list;
 
 use std::{
-    fs::write,
+    fs::{create_dir_all, write},
     path::{Path, PathBuf},
     process::Command,
 };
@@ -21,18 +21,15 @@ use self::{
 use crate::{
     cache::{keep, name_of, root},
     error::Error,
+    library::{CFile, HEADERS, MEMORY_HEADER, SOURCES},
     options::Options,
 };
 
-const RUNTIME: &str = include_str!("runtime.c");
-/// The types and the function heads of the runtime, which `runtime.c` and
-/// the C of C mode include.
-pub const RUNTIME_HEADER: &str = include_str!("runtime.h");
-/// The name `runtime.c` includes the header by.
-const HEADER_NAME: &str = "runtime.h";
-/// How `cc` compiles the runtime in a build with no LTO, also in a build
-/// that does not optimize the program.
-const RUNTIME_LEVEL: &str = "-O2";
+/// How `cc` compiles the standard library in a build with no LTO, also in
+/// a build that does not optimize the program.
+const STD_LEVEL: &str = "-O2";
+/// The folder the C of the standard library is compiled in, and kept in.
+const STD: &str = "std";
 /// The C compiler, which also knows how this system links a program.
 const CC: &str = "cc";
 /// The folder the line of the linker and the small list of C functions
@@ -78,10 +75,9 @@ pub fn link(
     let mut flags = c.flags();
     let dir = tempdir().map_err(Error::backend)?;
     let kept = root();
-    let runtimes = kept.as_ref().map(|root| root.join("runtime"));
-    let runtime = runtime_object(runtimes.as_deref(), dir.path(), options)?;
+    let std_kept = kept.as_ref().map(|root| root.join(STD));
     let mut objects = objects.to_vec();
-    objects.push(runtime);
+    objects.extend(std_objects(std_kept.as_deref(), dir.path(), options)?);
     // With LTO the optimizer runs while `cc` links, and another flag of
     // `cc` can change the link too, so such a link goes through `cc`.
     let link_flags = options.link_flags();
@@ -191,12 +187,13 @@ fn cc(mut command: Command, job: &str) -> Result<String, Error> {
     }
 }
 
-/// The flags `cc` compiles the runtime with for a build with `options`.
-fn runtime_flags(options: &Options) -> Vec<String> {
+/// The flags `cc` compiles the standard library with for a build with
+/// `options`.
+fn std_flags(options: &Options) -> Vec<String> {
     if options.lto {
         return options.compile_flags();
     }
-    let mut flags = vec![RUNTIME_LEVEL.to_string()];
+    let mut flags = vec![STD_LEVEL.to_string()];
     if options.debug {
         flags.push("-g".to_string());
     }
@@ -204,50 +201,60 @@ fn runtime_flags(options: &Options) -> Vec<String> {
     flags
 }
 
-/// The object file of the C runtime. `cc` compiles it 1 time for each set
-/// of flags, then it is taken from the folder `kept`, so a build only links
-/// it. With no such folder, or one that cannot be written, it is compiled
-/// into `scratch` for this build alone.
-fn runtime_object(
+/// The object files of the C of the standard library. `cc` compiles them 1
+/// time for each set of flags, then they are taken from the folder `kept`,
+/// so a build only links them. With no such folder, or one that cannot be
+/// written, they are compiled into `scratch` for this build alone.
+fn std_objects(
     kept: Option<&Path>,
     scratch: &Path,
     options: &Options,
-) -> Result<PathBuf, Error> {
-    let flags = runtime_flags(options);
+) -> Result<Vec<PathBuf>, Error> {
+    let flags = std_flags(options);
     let named = flags.join(" ");
-    let name = name_of(&[
-        RUNTIME.as_bytes(),
-        RUNTIME_HEADER.as_bytes(),
-        named.as_bytes(),
-    ]);
-    let kept = kept.map(|folder| folder.join(name).join("runtime.o"));
+    let files: Vec<&CFile> = SOURCES
+        .iter()
+        .chain(&HEADERS)
+        .chain([&MEMORY_HEADER])
+        .collect();
+    let mut parts: Vec<&[u8]> = files.iter().map(|file| file.text.as_bytes()).collect();
+    parts.push(named.as_bytes());
+    let kept = kept.map(|folder| folder.join(name_of(&parts)));
+    let objects: Vec<String> = SOURCES
+        .iter()
+        .map(|file| file.name.replace(".c", ".o"))
+        .collect();
     if let Some(kept) = &kept
-        && kept.is_file()
+        && objects.iter().all(|object| kept.join(object).is_file())
     {
-        return Ok(kept.clone());
+        return Ok(objects.iter().map(|object| kept.join(object)).collect());
     }
-    let source = scratch.join("runtime.c");
-    let made = scratch.join("runtime.o");
-    write(&source, RUNTIME).map_err(Error::backend)?;
-    write(scratch.join(HEADER_NAME), RUNTIME_HEADER).map_err(Error::backend)?;
+    let folder = scratch.join(STD);
+    create_dir_all(&folder).map_err(Error::backend)?;
+    for file in &files {
+        write(folder.join(file.name), file.text).map_err(Error::backend)?;
+    }
     let mut command = Command::new(CC);
     command
+        .current_dir(&folder)
         .args(&flags)
         .arg("-c")
-        .arg(&source)
-        .arg("-o")
-        .arg(&made);
-    cc(command, "compile the runtime")?;
+        .args(SOURCES.iter().map(|file| file.name));
+    cc(command, "compile the standard library")?;
+    let made: Vec<PathBuf> = objects.iter().map(|object| folder.join(object)).collect();
     let Some(kept) = kept else {
         return Ok(made);
     };
-    match keep(&made, &kept) {
-        Ok(()) => Ok(kept),
-        Err(error) => {
-            eprintln!("math: the runtime was not kept for the next build: {error}");
-            Ok(made)
+    let mut found = Vec::with_capacity(made.len());
+    for (object, path) in objects.iter().zip(&made) {
+        let target = kept.join(object);
+        if let Err(error) = keep(path, &target) {
+            eprintln!("math: the standard library was not kept for the next build: {error}");
+            return Ok(made);
         }
+        found.push(target);
     }
+    Ok(found)
 }
 
 #[cfg(test)]
@@ -255,24 +262,31 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_runtime_is_compiled_once_and_then_taken_from_the_kept_folder() {
+    fn the_standard_library_is_compiled_once_and_then_taken_from_the_kept_folder() {
         let kept = tempdir().unwrap();
         let first = tempdir().unwrap();
-        let made = runtime_object(Some(kept.path()), first.path(), &Options::debug()).unwrap();
-        assert!(made.starts_with(kept.path()), "{}", made.display());
-        assert!(made.is_file());
-        // The second build finds it there and writes no source to compile.
+        let made = std_objects(Some(kept.path()), first.path(), &Options::debug()).unwrap();
+        assert_eq!(made.len(), SOURCES.len());
+        assert!(
+            made.iter()
+                .all(|object| object.starts_with(kept.path()) && object.is_file()),
+            "{made:?}"
+        );
+        // The second build finds them there and writes no source to compile.
         let second = tempdir().unwrap();
-        let found = runtime_object(Some(kept.path()), second.path(), &Options::debug()).unwrap();
+        let found = std_objects(Some(kept.path()), second.path(), &Options::debug()).unwrap();
         assert_eq!(found, made);
-        assert!(!second.path().join("runtime.c").exists());
+        assert!(!second.path().join(STD).exists());
     }
 
     #[test]
-    fn with_no_kept_folder_the_runtime_is_compiled_for_the_build_alone() {
+    fn with_no_kept_folder_the_standard_library_is_compiled_for_the_build_alone() {
         let scratch = tempdir().unwrap();
-        let made = runtime_object(None, scratch.path(), &Options::debug()).unwrap();
-        assert_eq!(made, scratch.path().join("runtime.o"));
-        assert!(made.is_file());
+        let made = std_objects(None, scratch.path(), &Options::debug()).unwrap();
+        assert_eq!(made.len(), SOURCES.len());
+        assert!(
+            made.iter()
+                .all(|object| object.starts_with(scratch.path()) && object.is_file())
+        );
     }
 }

@@ -111,6 +111,6 @@ fn a_wrong_use_of_time_is_refused() {
     );
     assert_eq!(
         error("now = 1\n\nmain {\n    print(now)\n}\n"),
-        "main.math:1:1: `now` is built in and cannot be defined"
+        "main.math:1:1: `now` belongs to the standard library, a program cannot define it"
     );
 }

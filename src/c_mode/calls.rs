@@ -1,8 +1,8 @@
 //! Calls: of a function of the program, of a function value and of a C
-//! function. A value a call takes from a local is lent to it, any other
-//! one is dropped after the call. A function value is the block of the
-//! runtime that holds the address of its code and a copy of each name of
-//! the code around it that the code uses.
+//! function. A value a call takes from a local is lent to it, any other one is
+//! dropped after the call. A function value is the block of the standard
+//! library that holds the address of its code and a copy of each name of the
+//! code around it that the code uses.
 
 use super::{
     Writer,
@@ -25,12 +25,19 @@ impl Writer<'_> {
         discard: bool,
         f: &mut Frame,
     ) -> Result<CExpr, Error> {
-        self.ask(function);
         let given = if changed.is_some() {
             args.get(1..).unwrap_or_default()
         } else {
             args
         };
+        // `+=` of a text grows the text where it is, and a text in quotes
+        // adds its bytes with no text made for it.
+        if let Some(place) = changed
+            && self.function_at(function).import_c.as_deref() == Some("Text_add_assign")
+        {
+            return self.text_append(given, place, f);
+        }
+        self.ask(function);
         let mut held: Vec<Held> = Vec::new();
         let mut taken = Vec::new();
         let waiting = f.waiting.len();
@@ -151,9 +158,9 @@ impl Writer<'_> {
         let copies = f.settle(held);
         let table = self.closure_table(at, lent);
         let made = f.temp(
-            "math_rt_closure *",
+            "math_function *",
             "function",
-            &format!("math_rt_closure_new(&{table})"),
+            &format!("math_function_new(&{table})"),
             true,
         );
         let names = self.copy_names(at);
@@ -296,7 +303,7 @@ impl Writer<'_> {
         }
         for (made, name) in callables {
             let (takes, gives) = &self.program.callables[made];
-            let mut params = vec!["math_rt_closure *".to_string()];
+            let mut params = vec!["math_function *".to_string()];
             params.extend(
                 takes
                     .iter()
@@ -456,12 +463,7 @@ impl Writer<'_> {
             CKind::Bool => CExpr::fixed(format!("(uint8_t)({raw} != 0)")),
             CKind::Text { optional } | CKind::Handle { optional } => {
                 let held = if matches!(kind, CKind::Text { .. }) {
-                    let copy = f.temp(
-                        "math_rt_text *",
-                        "text",
-                        &format!("math_rt_text_of_c({raw})"),
-                        true,
-                    );
+                    let copy = f.temp("Text *", "text", &format!("Text_of_c({raw})"), true);
                     if let Some(free) = free {
                         self.frees.borrow_mut().insert(free.to_string());
                         f.call(format!("{free}({raw});"));

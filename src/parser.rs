@@ -1,6 +1,7 @@
 mod cases;
 mod expr;
 mod flow;
+mod heads;
 mod import;
 mod methods;
 mod types;
@@ -8,10 +9,7 @@ mod types;
 use std::{collections::HashSet, mem::replace};
 
 use crate::{
-    ast::{
-        BinaryOp, Binding, Block, Body, Constant, Expr, ExprKind, Function, PARAM, Program,
-        Receiver, Statement, Struct, TEST,
-    },
+    ast::{BinaryOp, Binding, Block, Constant, Expr, ExprKind, Program, Statement, Struct, TEST},
     error::{Error, Pos},
     lexer::{Token, TokenKind},
     names::starts_capital,
@@ -30,9 +28,9 @@ const SEMICOLON: &str =
 pub struct Notes {
     /// Each `-` that stands in front of a value, like the one of `-x`.
     pub negations: Vec<usize>,
-    /// Each sign that is the name of a method, like the `+` of
+    /// Each operator that is the name of a method, like the `+` of
     /// `+ C { .. }`.
-    pub sign_names: Vec<usize>,
+    pub operator_names: Vec<usize>,
     /// Each `<` and `>` around the type of a template struct, like the 2
     /// of `Pair<R>`. A `>=` among them is that `>` with a `=` typed right
     /// behind it.
@@ -136,11 +134,11 @@ struct Parser<'a> {
     /// The code is the condition of an `if`. There a `{` behind a name
     /// starts the block of the `if`, not a struct value.
     bare: bool,
-    /// A line break ends a value here: in the statements of a block, in
-    /// the value of a constant and in a body behind a `=`. There a sign or a
-    /// `(` at the start of a new line goes on with nothing, it starts the
-    /// next statement or the next method. Inside a `( )` and in a struct
-    /// value a line break ends nothing.
+    /// A line break ends a value here: in the statements of a block, in the
+    /// value of a constant and in a body behind a `=`. There an operator or a
+    /// `(` at the start of a new line goes on with nothing, it starts the next
+    /// statement or the next method. Inside a `( )` and in a struct value a
+    /// line break ends nothing.
     lines: bool,
     /// The code is a value of a case, like the `3 -4` of `Rect(3 -4)`.
     /// The values there have no `,` between them, so a `-` with a space in
@@ -298,29 +296,6 @@ impl Parser<'_> {
             && self.capital_at(ahead + 2)
     }
 
-    /// A method starts `ahead` tokens after the next one: a sign, or a
-    /// name with its parameters, a `->` or its body behind it. A field is
-    /// a name with a `:` behind it.
-    fn heads_method(&self, ahead: usize) -> bool {
-        let body = |kind: &TokenKind| {
-            matches!(
-                kind,
-                TokenKind::LeftBrace | TokenKind::Arrow | TokenKind::Equals
-            )
-        };
-        match self.peek_at(ahead) {
-            // A function called on the name of the type.
-            TokenKind::Static => true,
-            TokenKind::Ident(_) => {
-                let head = self.behind_declared(ahead + 1);
-                let next = self.peek_at(head);
-                let typed = self.behind_type(head).is_some_and(|behind| body(&behind));
-                next == &TokenKind::LeftParen || body(next) || typed
-            }
-            other => sign(other).is_some(),
-        }
-    }
-
     /// The block behind the name of a struct holds its methods. A block
     /// of methods has no `< >`, but one written there still marks it.
     fn heads_methods(&self) -> bool {
@@ -388,222 +363,6 @@ impl Parser<'_> {
         })
     }
 
-    /// A test, from the word `test` on: its name and its body. Explicit
-    /// code writes it like a function, `test fn adds() -> Void { .. }`.
-    fn test(&mut self) -> Result<Function, Error> {
-        let start = self.start();
-        self.advance();
-        self.eat(&TokenKind::Fn);
-        let (name, pos) = self.name("the name of the test")?;
-        if self.eat(&TokenKind::LeftParen) {
-            self.expect(&TokenKind::RightParen, "`)`, a test takes no value")?;
-        }
-        let result = if self.eat(&TokenKind::Arrow) {
-            Some(self.type_name("a type")?)
-        } else {
-            None
-        };
-        let head = start..self.read_to();
-        if self.peek() != &TokenKind::LeftBrace {
-            let Token { kind, pos, .. } = self.advance();
-            return Err(unexpected("`{` and the body of the test", &kind, pos));
-        }
-        let body = Body::Code(self.block()?);
-        Ok(Function {
-            name,
-            pos,
-            types: Vec::new(),
-            params: Vec::new(),
-            result,
-            body,
-            head,
-            whole: start..self.read_to(),
-            on_type: None,
-            receiver: None,
-        })
-    }
-
-    /// A function, from its name on. `method` says it is a method of a
-    /// struct, where its name can be a sign, like `+ C { .. }`. One that
-    /// takes no value needs no `()`, like `main { .. }`. One that takes 1
-    /// value can have only the type of it, like `double R { .. }`, and the
-    /// value is `a`. A body that is 1 value can stand behind a `=` with
-    /// no `{ }`, like `double R = 2 * a`, and ends with its line.
-    fn function(&mut self, wanted: &str, method: bool) -> Result<Function, Error> {
-        let at = self.at;
-        let start = self.start();
-        let Token { kind, pos, .. } = self.advance();
-        let name = match kind {
-            TokenKind::Ident(name) if starts_capital(&name) => {
-                return Err(Error::at(
-                    pos,
-                    format!(
-                        "`{name}` starts with a capital letter, the name of a method starts with a small letter"
-                    ),
-                ));
-            }
-            TokenKind::Ident(name) => name,
-            other => match sign(&other) {
-                Some(op) if method => {
-                    self.notes.sign_names.push(at);
-                    op.sign().to_string()
-                }
-                Some(op) => {
-                    return Err(Error::at(
-                        pos,
-                        format!(
-                            "`{}` can only be defined as a method of a struct",
-                            op.sign()
-                        ),
-                    ));
-                }
-                None => return Err(unexpected(wanted, &other, pos)),
-            },
-        };
-        let types = if self.peek() == &TokenKind::Less && self.touches() {
-            if BinaryOp::of_sign(&name).is_some() {
-                return Err(Error::at(
-                    self.advance().pos,
-                    "a sign has no `< >`, only a method with a name declares type names, like `map<Other>`",
-                ));
-            }
-            self.declared()?
-        } else {
-            Vec::new()
-        };
-        let mut receiver = None;
-        let params = if self.peek() == &TokenKind::LeftParen {
-            self.advance();
-            // The head of a method can write its `self`, the first in the
-            // `( )`, like `fn shift(mut self: Point, a: R)`.
-            let names_self = |at: usize| self.peek_at(at) == &TokenKind::SelfValue;
-            if method && (names_self(0) || (self.peek() == &TokenKind::Mut && names_self(1))) {
-                let mutable = self.eat(&TokenKind::Mut);
-                let pos = self.advance().pos;
-                self.expect(&TokenKind::Colon, "`:`")?;
-                let ty = self.type_name("a type")?;
-                receiver = Some(Receiver { pos, ty, mutable });
-                if self.peek() != &TokenKind::RightParen {
-                    self.expect(&TokenKind::Comma, "`,` or `)`")?;
-                }
-            }
-            let params = self.bindings(&TokenKind::RightParen, "a parameter name", None)?;
-            self.expect(&TokenKind::RightParen, "`,` or `)`")?;
-            params
-        } else if self.type_at(0) {
-            let ty = self.plain_type("a type")?;
-            vec![Binding {
-                name: PARAM.to_string(),
-                pos: ty.pos,
-                ty,
-                mutable: false,
-                lent: false,
-            }]
-        } else {
-            Vec::new()
-        };
-        let result = if self.eat(&TokenKind::Arrow) {
-            Some(self.type_name("a type")?)
-        } else {
-            None
-        };
-        self.no_semicolon()?;
-        let head = start..self.read_to();
-        if self.peek() == &TokenKind::Equals {
-            let end = self.advance().pos;
-            if self.line_ends() || self.peek() == &TokenKind::End {
-                return Err(Error::at(
-                    end,
-                    "the body behind a `=` stands on the line of the `=`",
-                ));
-            }
-            let value = self.expr()?;
-            self.no_semicolon()?;
-            let ended =
-                self.line_ends() || matches!(self.peek(), TokenKind::RightBrace | TokenKind::End);
-            if !ended {
-                let Token { kind, pos, .. } = self.advance();
-                return Err(unexpected("the end of the line", &kind, pos));
-            }
-            let body = Body::Code(Block {
-                statements: Vec::new(),
-                tail: Some(Box::new(value)),
-                end,
-            });
-            return Ok(Function {
-                name,
-                pos,
-                types,
-                params,
-                result,
-                body,
-                head,
-                whole: start..self.read_to(),
-                on_type: None,
-                receiver,
-            });
-        }
-        if self.peek() != &TokenKind::LeftBrace {
-            if self.line_ends() || self.peek() == &TokenKind::End {
-                return Err(Error::at(
-                    pos,
-                    format!(
-                        "`{name}` needs a body, a C function stands in a block like `import C {{ {name} R -> R }}`"
-                    ),
-                ));
-            }
-            let wanted = match (params.is_empty(), &result) {
-                (true, None) => "`(`, a type, `->`, `=` or `{`",
-                (false, None) => "`->`, `=` or `{`",
-                (_, Some(_)) => "`=` or `{`",
-            };
-            let Token { kind, pos, .. } = self.advance();
-            return Err(unexpected(wanted, &kind, pos));
-        }
-        if let Some(changes) = self.hidden_body() {
-            return Ok(Function {
-                name,
-                pos,
-                types,
-                params,
-                result,
-                body: Body::Hidden { changes },
-                head,
-                whole: start..self.read_to(),
-                on_type: None,
-                receiver,
-            });
-        }
-        // Fields behind a name with a small first letter: a struct that
-        // was named like a function. A new name of a body reads like a
-        // field, but has a `=` behind its type.
-        let fields = matches!(self.peek_at(1), TokenKind::Ident(_))
-            && self.peek_at(2) == &TokenKind::Colon
-            && self.behind_type(3) != Some(TokenKind::Equals)
-            && !self.line_assigns(3);
-        if fields && !method && params.is_empty() && result.is_none() {
-            return Err(Error::at(
-                pos,
-                format!(
-                    "`{name}` holds fields, so it is a struct, and the name of a struct starts with a capital letter"
-                ),
-            ));
-        }
-        let body = Body::Code(self.block()?);
-        Ok(Function {
-            name,
-            pos,
-            types,
-            params,
-            result,
-            body,
-            head,
-            whole: start..self.read_to(),
-            on_type: None,
-            receiver,
-        })
-    }
-
     /// A `=` stands on the line of the token `ahead` tokens after the
     /// next one. A new name with a function type has it behind the type,
     /// like `f: R -> R = 2 * a`, where a field has none.
@@ -614,29 +373,6 @@ impl Parser<'_> {
             .iter()
             .take_while(|token| token.pos.line == line)
             .any(|token| token.kind == TokenKind::Equals)
-    }
-
-    /// Steps over a body of `{ .. }` or of `{ self = .. }` when one starts
-    /// here, and says if it is the one with `self`. Such a body stands in
-    /// the header of a library, in the place of code the library file
-    /// holds.
-    fn hidden_body(&mut self) -> Option<bool> {
-        let dots = |at: usize| {
-            self.peek_at(at) == &TokenKind::DotDot && self.peek_at(at + 1) == &TokenKind::RightBrace
-        };
-        let assigns =
-            self.peek_at(1) == &TokenKind::SelfValue && self.peek_at(2) == &TokenKind::Equals;
-        let (changes, length) = if dots(1) {
-            (false, 3)
-        } else if assigns && dots(3) {
-            (true, 5)
-        } else {
-            return None;
-        };
-        for _ in 0..length {
-            self.advance();
-        }
-        Some(changes)
     }
 
     fn block(&mut self) -> Result<Block, Error> {
@@ -795,19 +531,6 @@ impl Parser<'_> {
             whole: start..self.read_to(),
         })
     }
-}
-
-/// The sign a token is, when a method can have it as its name.
-fn sign(kind: &TokenKind) -> Option<BinaryOp> {
-    Some(match kind {
-        TokenKind::Plus => BinaryOp::Add,
-        TokenKind::Minus => BinaryOp::Subtract,
-        TokenKind::Star => BinaryOp::Multiply,
-        TokenKind::Slash => BinaryOp::Divide,
-        TokenKind::Percent => BinaryOp::Remainder,
-        TokenKind::Caret => BinaryOp::Power,
-        _ => return None,
-    })
 }
 
 fn binary(op: BinaryOp, pos: Pos, left: Expr, right: Expr) -> Expr {

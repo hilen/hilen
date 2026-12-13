@@ -15,7 +15,7 @@ use url::Url;
 use super::{
     Server,
     c_names::{Declared, declared, word_at},
-    content::{Named, SCHEME, named, runtime_uri},
+    content::{Named, SCHEME, named, std_uri},
     explicit::{ExplicitParams, ExplicitResult, Problem},
     file_of,
     index::Role,
@@ -25,7 +25,7 @@ use crate::{
     build::{Failed, c_of_project, c_of_text},
     c_mode::CCode,
     error::Origin,
-    link::RUNTIME_HEADER,
+    library::{HEADERS, header},
 };
 
 const C: &str = "c";
@@ -75,9 +75,10 @@ pub fn c_source_of(uri: &Uri) -> Option<Uri> {
     Uri::from_str(&source).ok()
 }
 
-/// The address holds C: the C of a file, or `runtime.h`.
+/// The address holds C: the C of a file, or a header of the standard
+/// library.
 pub fn is_c(uri: &Uri) -> bool {
-    c_source_of(uri).is_some() || named(uri) == Some(Named::Runtime)
+    c_source_of(uri).is_some() || matches!(named(uri), Some(Named::CHeader(_)))
 }
 
 /// The pairs of lines of the C in the numbers of the protocol.
@@ -144,15 +145,17 @@ impl Server {
         self.c.borrow().get(&source).map(|kept| kept.text.clone())
     }
 
-    /// Where the name at a place of a text of C is declared: in that text,
-    /// or in `runtime.h`. Gives the address, the text and what the text
-    /// says of the name.
+    /// Where the name at a place of a text of C is declared: in that text, or
+    /// in a header of the standard library. Gives the address, the text and
+    /// what the text says of the name.
     fn c_declared(&self, place: &TextDocumentPositionParams) -> Option<(Uri, String, Declared)> {
         let uri = &place.text_document.uri;
         let text = match self.docs.get(uri) {
             Some(text) => text.clone(),
-            None if named(uri) == Some(Named::Runtime) => RUNTIME_HEADER.to_string(),
-            None => self.c_text(uri)?,
+            None => match named(uri) {
+                Some(Named::CHeader(name)) => header(&name)?.text.to_string(),
+                _ => self.c_text(uri)?,
+            },
         };
         let byte = Lines::new(&text, self.encoding).byte(place.position);
         let word = word_at(&text, byte)?;
@@ -170,8 +173,10 @@ impl Server {
         if let Some(found) = declared(&text, name, byte) {
             return Some((uri.clone(), text, found));
         }
-        let found = declared(RUNTIME_HEADER, name, usize::MAX)?;
-        Some((runtime_uri()?, RUNTIME_HEADER.to_string(), found))
+        HEADERS.iter().find_map(|file| {
+            let found = declared(file.text, name, usize::MAX)?;
+            Some((std_uri(file.name)?, file.text.to_string(), found))
+        })
     }
 
     /// The jump from a name of a text of C to where it is declared.
@@ -234,8 +239,8 @@ const TYPES: &[&str] = &[
     "void", "char", "int", "long", "short", "unsigned", "signed", "float", "double", "__int128",
 ];
 
-/// What each word and sign of a text of C is, for its colors, with the
-/// bytes it takes.
+/// What each word and each other character of a text of C is, for its colors,
+/// with the bytes it takes.
 pub(super) fn c_marks(text: &str) -> Vec<(Range<usize>, Role)> {
     let types = named_types(text);
     let bytes = text.as_bytes();
@@ -390,7 +395,7 @@ mod tests {
 
     #[test]
     fn each_word_of_c_has_its_color() {
-        let text = "typedef struct Point Point;\nstatic double area(Point p) {\n    if (p.x > 0) return p.x * 2.5; // half\n    math_rt_write_text(\"a\");\n}\n";
+        let text = "typedef struct Point Point;\nstatic double area(Point p) {\n    if (p.x > 0) return p.x * 2.5; // half\n    math_print_c(\"a\");\n}\n";
         let roles: Vec<(&str, Role)> = c_marks(text)
             .into_iter()
             .map(|(bytes, role)| (&text[bytes], role))
@@ -405,7 +410,7 @@ mod tests {
             ("x", Role::Field),
             ("2.5", Role::Number),
             ("// half", Role::Comment),
-            ("math_rt_write_text", Role::Function),
+            ("math_print_c", Role::Function),
             ("\"a\"", Role::Text),
         ] {
             assert!(roles.contains(&wanted), "{wanted:?} in {roles:?}");

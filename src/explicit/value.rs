@@ -1,5 +1,5 @@
 //! The values of explicit code. The syntax tree keeps no brackets, so a
-//! value gets the `( )` the order of the signs needs, the same order the
+//! value gets the `( )` the order of the operators needs, the same order the
 //! parser reads them in.
 
 use super::{
@@ -70,7 +70,9 @@ impl Printer<'_> {
             let head = match wrap {
                 Wrap::Number => format!("{ty}("),
                 Wrap::Some => format!("{ty}.Some("),
-                Wrap::Weak => "Weak.new(".to_string(),
+                // `Weak.new` is lent the heap, which stays where it is.
+                Wrap::Weak if value.named() => format!("Weak.new<{ty}>(&"),
+                Wrap::Weak => format!("Weak.new<{ty}>("),
             };
             return Doc::Group(None, vec![text(head), doc, text(")")]);
         }
@@ -131,7 +133,7 @@ impl Printer<'_> {
             ExprKind::Compare { first, links } => {
                 let mut docs = vec![self.value(first, SUM)];
                 for link in links {
-                    docs.push(text(format!(" {} ", link.op.sign())));
+                    docs.push(text(format!(" {} ", link.op.written())));
                     docs.push(self.value(&link.right, SUM));
                 }
                 (Doc::Group(None, docs), COMPARE)
@@ -339,7 +341,7 @@ impl Printer<'_> {
             return (Doc::Group(None, vec![left, text("^"), right]), level);
         }
         (
-            Doc::Group(None, vec![left, text(format!(" {} ", op.sign())), right]),
+            Doc::Group(None, vec![left, text(format!(" {} ", op.written())), right]),
             level,
         )
     }

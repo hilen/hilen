@@ -176,7 +176,7 @@ fn a_wrong_array_method_is_refused() {
     );
     assert_eq!(
         wrong("print(xs.join(\",\"))"),
-        "main.math:3:14: `join` makes 1 text of an array of texts, but this is a `[Z]`"
+        "main.math:3:14: `join` is a method of `[Text]`, but this is a `[Z]`"
     );
     assert_eq!(
         wrong("print(xs.map(a + 1, 2))"),
@@ -194,7 +194,7 @@ fn a_wrong_array_method_is_refused() {
         error(
             "Point { x: R y: R }\n\nmain {\n    ps = [Point { x: 1 y: 2 }]\n    print(ps.sorted)\n}\n"
         ),
-        "main.math:5:14: `sorted` puts numbers or texts in order, but this is a `[Point]`. Say the order with `sorted_by`, like `xs.sorted_by(a.size < b.size)`"
+        "main.math:5:14: `sorted` puts in order numbers, texts and values whose type has its own `<`, but this is a `[Point]`. Say the order with `sorted_by`, like `xs.sorted_by(a.size < b.size)`"
     );
     assert_eq!(
         error("main {\n    xs = [[1] [2]]\n    print(xs.contains([1]))\n}\n"),

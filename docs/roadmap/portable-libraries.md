@@ -133,18 +133,20 @@ its own system.
   options of that build.
 - Anyone can read the code of the library.
 - A first use runs only `cc`, with no parse and no check of Math.
-- It needs the `runtime.h` it was written for, so a newer compiler with
-  another runtime builds the library again, which needs its source.
+- It needs the headers of the standard library it was written for, so a
+  newer compiler with other headers builds the library again, which needs
+  its source.
 
 ## Needed for any form
 
 - The file names the target of any machine code it holds, and `load` checks
   it, with a message that says which target the file is for.
-- The runtime builds on each system. `src/runtime.c` includes POSIX headers
-  like `dirent.h`, `unistd.h` and `sys/stat.h`, which Windows does not have.
-  See [the roadmap](index.md#builds-for-windows-ios-and-android).
-- The functions of the runtime that library code calls keep the same names
-  and the same parameters on every system.
+- The C of the standard library builds on each system. `std/file.c` and
+  `std/random.c` include POSIX headers like `dirent.h`, `unistd.h` and
+  `sys/stat.h`, which Windows does not have. See
+  [the roadmap](index.md#builds-for-windows-ios-and-android).
+- The C functions of the standard library that library code calls keep the
+  same names and the same parameters on every system.
 - `import C "sqlite3"` becomes the flag `-lsqlite3`, the form of `cc`, in
   `CLinks::flags` of `src/link.rs`. A linker of Windows names a
   library another way. The file keeps the name, and the flag comes from the

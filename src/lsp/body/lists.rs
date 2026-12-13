@@ -9,7 +9,6 @@ use crate::{
     ast::{ARRAY, DICTIONARY, EMPTY, NEW},
     lexer::TokenKind,
     lsp::index::{Role, Ty},
-    typed::ArrayOp,
 };
 
 impl Body<'_> {
@@ -128,32 +127,5 @@ impl Body<'_> {
             Ty::Dict(_, value) => Some((**value).clone()),
             _ => None,
         }
-    }
-
-    /// A built in method of an array or a dictionary, behind a dot, at
-    /// this token. None when the value is no array and no dictionary.
-    /// Gives what the method gives, when the tokens tell it.
-    pub(super) fn list_member(&mut self, name: &str, ty: Option<&Ty>) -> Option<Option<Ty>> {
-        let members = ty?.members();
-        // Any other name behind a `Weak` is a member of its value.
-        let own = members.iter().any(|(member, _)| *member == name);
-        if members.is_empty() || (!own && ty?.owner().is_some()) {
-            return None;
-        }
-        let call = self.kind(self.at + 1) == Some(&TokenKind::LeftParen);
-        let role = if call { Role::Function } else { Role::Field };
-        self.index.marks.push((self.range(self.at), role));
-        self.at += 1;
-        let mut first = None;
-        if call {
-            self.at += 1;
-            first = self.args().into_iter().next().flatten();
-        }
-        // `fold` gives a value of the type of the one it starts with.
-        if name == ArrayOp::Fold.name() && matches!(ty, Some(Ty::Array(_))) {
-            return Some(first);
-        }
-        let found = members.into_iter().find(|(member, _)| *member == name);
-        Some(found.and_then(|(_, gives)| gives))
     }
 }
