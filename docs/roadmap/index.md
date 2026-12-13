@@ -15,7 +15,9 @@ An entry needs only the entries above it.
 - Needed: the project file names C files, which the build compiles with `cc`
   and links into the program, and folders that hold the C libraries it links.
 - Blocks: the [GPU library](gpu.md) on native. Its wrapper is a C file, and
-  Dawn is not a library of the system.
+  Dawn is not a library of the system. Also pidigits in
+  [the benchmarks](../../benchmarks/README.md), GMP is in `/opt/homebrew/lib`
+  on kotik.
 
 ## The GPU library on native
 
@@ -62,3 +64,37 @@ An entry needs only the entries above it.
 - Blocks: a direct binding of C libraries that use these, like `webgpu.h`. The
   GPU library does not wait for it, it goes through a flat wrapper, see
   [gpu.md](gpu.md#how-math-reaches-webgpuh).
+
+## The signs `-=`, `*=`, `/=`, `%=` and `--`
+
+- Now: Math has `+=` and `++` only, see the tokens of `src/lexer.rs`. `x -= y`
+  does not parse, so code writes `x = x - y`.
+- Needed: `-=`, `*=`, `/=`, `%=` and `--`, the way `+=` and `++` work.
+- Blocks: nothing, the benchmarks write the long form.
+
+## A new heap given straight to a `Weak` parameter
+
+- Now: in `check(tree(depth))`, where `tree` gives a `Heap<Node>` and `check`
+  takes a `Weak<Node>`, the heap is freed before `check` reads it. The
+  program stops with `the Node of this Weak is gone`.
+- Needed: the heap stays until the call returns.
+- Blocks: nothing, `benchmarks/binarytrees` keeps each tree in a local first.
+
+## A kept linker line turned off by a link that needs `LIBRARY_PATH`
+
+- Now: `import C "gmp"` with `LIBRARY_PATH=/opt/homebrew/lib` on kotik makes
+  the kept line of the linker fail, and `cc` then links. math tells
+  `the linker fails with the line cc starts it with` and writes
+  `"works":false` into `linker/line.json` of its cache, see `src/link.rs`.
+  From then on every link goes through `cc`, until that file is deleted.
+- Needed: a link that fails only for a reason outside the kept line does not
+  turn the kept line off.
+- Blocks: nothing.
+
+## The speed of Math code
+
+- Now: on the 5 tests of [the benchmarks](../../benchmarks/README.md), Math is
+  7 to 16 times slower than the fastest of C, C++, Rust, Swift and Go. Where
+  the time goes is not profiled.
+- Needed: a profile of nbody, the slowest test, and the fix it points to.
+- Blocks: nothing.

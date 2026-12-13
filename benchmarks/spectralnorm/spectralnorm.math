@@ -1,0 +1,62 @@
+eval_a(i: Z, j: Z) -> R = 1.0 / R((i + j) * (i + j + 1) / 2 + i + 1)
+
+times [R] -> [R] {
+    last = a.count - 1
+    out: [R] = []
+    out.reserve(a.count)
+    for i = 0..last {
+        sum = 0.0
+        for j = 0..last {
+            sum += eval_a(i, j) * a[j]
+        }
+        out.append(sum)
+    }
+    out
+}
+
+times_transposed [R] -> [R] {
+    last = a.count - 1
+    out: [R] = []
+    out.reserve(a.count)
+    for i = 0..last {
+        sum = 0.0
+        for j = 0..last {
+            sum += eval_a(j, i) * a[j]
+        }
+        out.append(sum)
+    }
+    out
+}
+
+times_both [R] -> [R] = times_transposed(times(a))
+
+fixed(x: R, places: Z) -> Text {
+    scale = 10^places
+    n = Z(round(abs(x) * R(scale)))
+    part = "{n % scale}"
+    while part.count < places {
+        part = "0" + part
+    }
+    sign = if x < 0 and n != 0 { "-" } else { "" }
+    "{sign}{n / scale}.{part}"
+}
+
+main {
+    n = Z(args[0].number!)
+    u: [R] = []
+    for i = 1..n {
+        u.append(1)
+    }
+    v: [R] = []
+    for i = 1..10 {
+        v = times_both(u)
+        u = times_both(v)
+    }
+    vbv = 0.0
+    vv = 0.0
+    for i = 0..n - 1 {
+        vbv += u[i] * v[i]
+        vv += v[i] * v[i]
+    }
+    print(fixed(sqrt(vbv / vv), 9))
+}

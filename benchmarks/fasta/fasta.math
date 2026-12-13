@@ -1,0 +1,88 @@
+WIDTH: Z = 60
+IM: Z = 139968
+IA: Z = 3877
+IC: Z = 29573
+
+ALU = "GGCCGGGCGCGGTGGCTCACGCCTGTAATCCCAGCACTTTGGGAGGCCGAGGCGGGCGGATCACCTGAGGTCAGGAGTTCGAGACCAGCCTGGCCAACATGGTGAAACCCCGTCTCTACTAAAAATACAAAAATTAGCCGGGCGTGGTGGCGCGCGCCTGTAATCCCAGCTACTCGGGAGGCTGAGGCAGGAGAATCGCTTGAACCCGGGAGGCGGAGGTTGCAGTGAGCCGAGATCGCGCCACTGCACTCCAGCCTGGGCGACAGAGCGAGACTCCGTCTCAAAAA"
+
+Table {
+    letters: [Text]
+    sums: [R]
+}
+
+table(letters: [Text], chances: [R]) -> Table {
+    sums: [R] = []
+    total = 0.0
+    for chance in chances {
+        total += chance
+        sums.append(total)
+    }
+    Table { letters: letters sums: sums }
+}
+
+Random {
+    last: Z
+}
+
+Random {
+    next -> R {
+        last = (last * IA + IC) % IM
+        R(last) / R(IM)
+    }
+}
+
+repeat_fasta(text: Text, count: Z) {
+    size = text.size
+    twice = text + text
+    at = 0
+    left = count
+    while left > 0 {
+        line = min(WIDTH, left)
+        print(twice.part(at, at + line - 1))
+        at += line
+        if at >= size {
+            at = at - size
+        }
+        left = left - line
+    }
+}
+
+random_fasta(random: Random, table: Table, count: Z) -> Random {
+    last = table.sums.count - 1
+    left = count
+    while left > 0 {
+        line = min(WIDTH, left)
+        out = ""
+        for i = 1..line {
+            r = random.next
+            for k = 0..last {
+                if table.sums[k] >= r {
+                    out += table.letters[k]
+                    break
+                }
+            }
+        }
+        print(out)
+        left = left - line
+    }
+    random
+}
+
+main {
+    n = Z(args[0].number!)
+    iub = table(
+        ["a" "c" "g" "t" "B" "D" "H" "K" "M" "N" "R" "S" "V" "W" "Y"],
+        [0.27 0.12 0.12 0.27 0.02 0.02 0.02 0.02 0.02 0.02 0.02 0.02 0.02 0.02 0.02]
+    )
+    homo = table(
+        ["a" "c" "g" "t"],
+        [0.3029549426680 0.1979883004921 0.1975473066391 0.3015094502008]
+    )
+    print(">ONE Homo sapiens alu")
+    repeat_fasta(ALU, 2 * n)
+    random = Random { last: 42 }
+    print(">TWO IUB ambiguity codes")
+    random = random_fasta(random, iub, 3 * n)
+    print(">THREE Homo sapiens frequency")
+    random_fasta(random, homo, 5 * n);
+}

@@ -1,0 +1,45 @@
+[project]
+name = "math-benchmarks"
+version = "0.0.0"
+requires-python = ">=3.14"
+dependencies = []
+
+[tool.ruff]
+target-version = "py314"
+line-length = 100
+
+[tool.ruff.lint]
+select = ["ALL"]
+ignore = [
+    # Comments only for a why, no docstrings.
+    "D",
+    # The script prints its table to the terminal.
+    "T201",
+    # Commands are fixed tools, never outside input.
+    "S603",
+    "S607",
+    # Conflicts with `ruff format`.
+    "COM812",
+    # run.py is a script, not a package.
+    "INP001",
+    # No copyright headers.
+    "CPY001",
+    # Type only imports stay at the top, like a Rust `use`.
+    "TC003",
+]
+
+[tool.ruff.lint.flake8-annotations]
+# No `-> None`, like a Rust fn without a return type.
+suppress-none-returning = true
+
+[tool.ty.environment]
+python-version = "3.14"
+
+[tool.ty.rules]
+all = "error"
+
+[dependency-groups]
+dev = [
+    "ruff>=0.17.7",
+    "ty>=1.4.0",
+]

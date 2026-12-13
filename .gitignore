@@ -3,3 +3,5 @@
 # folders, and the library file of their library.
 /examples/**/target
 /examples/libraries/geo/geo.mathlib
+/benchmarks/**/target
+/benchmarks/.venv

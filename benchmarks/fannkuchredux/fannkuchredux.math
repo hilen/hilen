@@ -1,0 +1,73 @@
+Score {
+    checksum: Z
+    flips: Z
+}
+
+fannkuch Z -> Score {
+    n = a
+    perm: [Z] = []
+    perm1: [Z] = []
+    count: [Z] = []
+    for i = 0..n - 1 {
+        perm.append(0)
+        perm1.append(i)
+        count.append(0)
+    }
+    max_flips = 0
+    checksum = 0
+    perm_count = 0
+    r = n
+    while true {
+        while r != 1 {
+            count[r - 1] = r
+            r = r - 1
+        }
+        for i = 0..n - 1 {
+            perm[i] = perm1[i]
+        }
+        flips = 0
+        k = perm[0]
+        while k != 0 {
+            lo = 0
+            hi = k
+            while lo < hi {
+                held = perm[lo]
+                perm[lo] = perm[hi]
+                perm[hi] = held
+                lo += 1
+                hi = hi - 1
+            }
+            flips += 1
+            k = perm[0]
+        }
+        max_flips = max(max_flips, flips)
+        if perm_count % 2 == 0 {
+            checksum += flips
+        } else {
+            checksum = checksum - flips
+        }
+        while true {
+            if r == n {
+                return Score { checksum: checksum flips: max_flips }
+            }
+            first = perm1[0]
+            for i = 0..r - 1 {
+                perm1[i] = perm1[i + 1]
+            }
+            perm1[r] = first
+            count[r] = count[r] - 1
+            if count[r] > 0 {
+                break
+            }
+            r += 1
+        }
+        perm_count += 1
+    }
+    Score { checksum: checksum flips: max_flips }
+}
+
+main {
+    n = Z(args[0].number!)
+    score = fannkuch(n)
+    print("{score.checksum}\nPfannkuchen({n}) = {score.flips}")
+}

@@ -1,0 +1,43 @@
+MIN_DEPTH: Z = 4
+
+Node {
+    left: Heap<Node>?
+    right: Heap<Node>?
+}
+
+tree Z -> Heap<Node> {
+    if a == 0 {
+        return Heap.new(Node { left: None right: None })
+    }
+    Heap.new(Node { left: tree(a - 1) right: tree(a - 1) })
+}
+
+check Weak<Node> -> Z {
+    left = a.left else { return 1 }
+    right = a.right else { return 1 }
+    1 + check(left) + check(right)
+}
+
+made_and_checked Z -> Z {
+    made = tree(a)
+    check(made)
+}
+
+main {
+    n = Z(args[0].number!)
+    max_depth = max(MIN_DEPTH + 2, n)
+    stretch = max_depth + 1
+    print("stretch tree of depth {stretch}\t check: {made_and_checked(stretch)}")
+    long_lived = tree(max_depth)
+    depth = MIN_DEPTH
+    while depth <= max_depth {
+        iterations = 1 shl (max_depth - depth + MIN_DEPTH)
+        total = 0
+        for i = 1..iterations {
+            total += made_and_checked(depth)
+        }
+        print("{iterations}\t trees of depth {depth}\t check: {total}")
+        depth += 2
+    }
+    print("long lived tree of depth {max_depth}\t check: {check(long_lived)}")
+}

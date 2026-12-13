@@ -4,3 +4,14 @@ feld = "feld"
 heigth = "heigth"
 pont = "pont"
 tripple = "tripple"
+
+# What the benchmarks copy from the Benchmarks Game keeps the text of the site.
+[files]
+extend-exclude = [
+    "benchmarks/*/expected.txt",
+    "benchmarks/*/*.c",
+    "benchmarks/*/*.cpp",
+    "benchmarks/*/*.go",
+    "benchmarks/*/*.swift",
+    "benchmarks/rust/src/bin/*.rs",
+]
