@@ -44,7 +44,7 @@ struct Problem {
     line: u32,
 }
 
-const SOURCE: &str = "main {\n    word = \"hello\"\n    print(word)\n}\n";
+const SOURCE: &str = "main {\n    word = \"hello\"\n    word += \"!\"\n    print(word)\n}\n";
 
 fn address(path: &Path) -> Uri {
     Uri::from_str(Url::from_file_path(path).unwrap().as_str()).unwrap()
@@ -155,12 +155,17 @@ fn an_open_file_has_its_c_as_a_file_with_the_lines_it_became() {
     open(&mut editor, &file, SOURCE);
     assert!(editor.problems().diagnostics.is_empty());
     let c = editor.ask::<CCode>(CParams { uri: file.clone() });
-    assert!(c.text.contains("Text_new(\"hello\", 5)"), "{}", c.text);
+    assert!(
+        c.text.contains("word = (Text){{\"hello\", 5}, 0};"),
+        "{}",
+        c.text
+    );
     assert!(c.text.contains("Text_drop(word);"), "{}", c.text);
     assert_eq!(c.problem, None);
-    // Line 2 of the file, from 0 line 1, starts where `word` gets its text.
-    // In front of it the local the C declares at the top of the function
-    // stands for no line of the file: 2 starts on line 1.
+    // Line 2 of the file, from 0 line 1, starts where `word` drops its old
+    // value to get its text. In front of it the local the C declares at the
+    // top of the function stands for no line of the file: 2 starts on line
+    // 1.
     let lines: Vec<&str> = c.text.lines().collect();
     let on_line_1: Vec<usize> = c
         .starts
@@ -175,15 +180,20 @@ fn an_open_file_has_its_c_as_a_file_with_the_lines_it_became() {
         lines[on_line_1[0]]
     );
     assert!(
-        lines[on_line_1[1]].contains("hello"),
+        lines[on_line_1[1]].contains("Text_drop(word);"),
         "{}",
         lines[on_line_1[1]]
+    );
+    assert!(
+        lines[on_line_1[1] + 1].contains("hello"),
+        "{}",
+        lines[on_line_1[1] + 1]
     );
     // The drops at the end of a block stand on the line of its `}`.
     let (_, end) = c
         .starts
         .iter()
-        .find(|(line, _)| *line == 3)
+        .find(|(line, _)| *line == 4)
         .copied()
         .unwrap_or_else(|| panic!("{:?}", c.starts));
     let end = usize::try_from(end).unwrap();
@@ -210,7 +220,7 @@ fn an_open_file_has_its_c_as_a_file_with_the_lines_it_became() {
     );
 
     // A file with a problem keeps the last C that built.
-    let broken = "main {\n    word = \"hello\"\n    print(nope)\n}\n";
+    let broken = "main {\n    word = \"hello\"\n    word += \"!\"\n    print(nope)\n}\n";
     super::projects::retype(&mut editor, &file, 2, broken);
     assert_eq!(editor.problems().diagnostics.len(), 1);
     let again = editor.ask::<CCode>(CParams { uri: file });
@@ -221,7 +231,7 @@ fn an_open_file_has_its_c_as_a_file_with_the_lines_it_became() {
         again.problem,
         Some(Problem {
             file: None,
-            line: 2
+            line: 3
         })
     );
     editor.end();
@@ -234,7 +244,7 @@ fn a_file_of_the_standard_library_shows_its_c() {
     let text = Uri::from_str("math:std/text.math").unwrap();
     let c = editor.ask::<CCode>(CParams { uri: text });
     assert_eq!(c.problem, None, "{}", c.text);
-    assert!(c.text.contains("math_fn_Text_count_("), "{}", c.text);
+    assert!(c.text.contains("math_fn_Text__count("), "{}", c.text);
     assert!(!c.starts.is_empty(), "{}", c.text);
     editor.end();
 }
@@ -331,7 +341,7 @@ fn the_export_file_shows_the_c_of_its_names() {
         *line == 0
             && lines
                 .get(usize::try_from(*at).unwrap())
-                .is_some_and(|text| text.contains("math_fn_gm_hello_"))
+                .is_some_and(|text| text.contains("math_fn_gm__hello"))
     });
     assert!(hello, "{:?}\n{}", c.starts, c.text);
     editor.end();

@@ -113,6 +113,16 @@ fn a_library_needs_its_export_file() {
 }
 
 #[test]
+fn a_program_has_no_export_file() {
+    let dir = project("area\n", "main {\n    print(area(2, 3))\n}\n");
+    write(dir.path().join("app/export.math"), "main\n").unwrap();
+    assert_eq!(
+        error_in(&dir, &["run", "app"]),
+        "app: app/export.math: `app` has a `main`, so it is a program, which exports nothing"
+    );
+}
+
+#[test]
 fn each_name_of_the_export_file_is_a_thing_of_the_library() {
     let main = "main {\n    print(area(2, 3))\n}\n";
     let dir = project("area\nnope\n", main);

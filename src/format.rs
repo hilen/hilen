@@ -305,7 +305,7 @@ impl Layout<'_> {
             // `"total {sum}"`.
             (TokenKind::TextStart(_) | TokenKind::TextMiddle(_), _)
             | (_, TokenKind::TextMiddle(_) | TokenKind::TextEnd(_)) => false,
-            // The `..` of a hidden body in a header, `{ .. }` and
+            // The `..` of a hidden body in an export, `{ .. }` and
             // `{ self = .. }`. The `..` of a range stands right at its 2
             // ends, like `1..n`, and never at these places.
             (TokenKind::LeftBrace | TokenKind::Equals, TokenKind::DotDot)
@@ -559,7 +559,7 @@ mod tests {
     }
 
     #[test]
-    fn a_hidden_body_of_a_header_keeps_its_spaces() {
+    fn a_hidden_body_of_an_export_keeps_its_spaces() {
         assert_eq!(
             formatted(
                 "area(w:R,h:R)->R{..}

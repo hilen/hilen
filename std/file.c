@@ -51,20 +51,23 @@ static Result math_done(Text reason) {
     return (Result){ .tag = 1, .as.Err = { reason } };
 }
 
-/* A text holds no 0 byte, so C reads all of it as a path. */
+/* A path holds no 0 byte, so C reads all of it. */
 static int math_path_fits(TextView path) {
-    return strlen(path.bytes) == (size_t)path.length;
+    return memchr(path.bytes, 0, (size_t)path.length) == nullptr;
 }
 
 static const char *const MATH_ZERO = "the path holds a 0 byte";
 
 /* The kind of what is at a path: 0 for nothing, else the mode of stat. */
 static mode_t math_kind(TextView path) {
-    struct stat info = {};
-    if (!math_path_fits(path) || stat(path.bytes, &info) != 0) {
+    if (!math_path_fits(path)) {
         return 0;
     }
-    return info.st_mode;
+    struct stat info = {};
+    Text held = {};
+    int found = stat(math_terminated(path, &held), &info) == 0;
+    Text_drop(held);
+    return found ? info.st_mode : 0;
 }
 
 bool math_file_exists(TextView path) {
@@ -87,9 +90,12 @@ static FILE *math_open_read(TextView path, const char *verb, const TextView *to,
         *reason = math_reason_of(verb, path, to, EISDIR);
         return nullptr;
     }
-    FILE *file = fopen(path.bytes, "rb");
+    Text held = {};
+    FILE *file = fopen(math_terminated(path, &held), "rb");
+    int error = errno;
+    Text_drop(held);
     if (file == nullptr) {
-        *reason = math_reason_of(verb, path, to, errno);
+        *reason = math_reason_of(verb, path, to, error);
     }
     return file;
 }
@@ -133,9 +139,12 @@ static Text math_put(TextView path, const char *bytes, size_t length, const char
     if (!math_path_fits(path)) {
         return math_reason(verb, path, nullptr, MATH_ZERO);
     }
-    FILE *file = fopen(path.bytes, mode);
+    Text held = {};
+    FILE *file = fopen(math_terminated(path, &held), mode);
+    int opened = errno;
+    Text_drop(held);
     if (file == nullptr) {
-        return math_reason_of(verb, path, nullptr, errno);
+        return math_reason_of(verb, path, nullptr, opened);
     }
     errno = 0;
     int written = fwrite(bytes, 1, length, file) == length;
@@ -167,8 +176,12 @@ Result math_remove_file(TextView path) {
     if (S_ISDIR(math_kind(path))) {
         return math_done(math_reason_of("remove", path, nullptr, EISDIR));
     }
-    if (remove(path.bytes) != 0) {
-        return math_done(math_reason_of("remove", path, nullptr, errno));
+    Text held = {};
+    int removed = remove(math_terminated(path, &held)) == 0;
+    int error = errno;
+    Text_drop(held);
+    if (!removed) {
+        return math_done(math_reason_of("remove", path, nullptr, error));
     }
     return math_done((Text){0});
 }
@@ -199,8 +212,14 @@ Result math_rename(TextView from, TextView to) {
     if (!math_path_fits(from) || !math_path_fits(to)) {
         return math_done(math_reason("rename", from, &to, MATH_ZERO));
     }
-    if (rename(from.bytes, to.bytes) != 0) {
-        return math_done(math_reason_of("rename", from, &to, errno));
+    Text held_from = {};
+    Text held_to = {};
+    int renamed = rename(math_terminated(from, &held_from), math_terminated(to, &held_to)) == 0;
+    int error = errno;
+    Text_drop(held_from);
+    Text_drop(held_to);
+    if (!renamed) {
+        return math_done(math_reason_of("rename", from, &to, error));
     }
     return math_done((Text){0});
 }
@@ -215,7 +234,8 @@ Result math_make_folder(TextView path) {
         return math_done(math_reason_of("make", path, nullptr, ENOENT));
     }
     char *copy = math_alloc((size_t)path.length + 1);
-    memcpy(copy, path.bytes, (size_t)path.length + 1);
+    memcpy(copy, path.bytes, (size_t)path.length);
+    copy[path.length] = 0;
     for (char *at = copy + 1;; at++) {
         if (*at != '/' && *at != 0) {
             continue;
@@ -244,8 +264,12 @@ Result math_remove_folder(TextView path) {
     if (!math_path_fits(path)) {
         return math_done(math_reason("remove", path, nullptr, MATH_ZERO));
     }
-    if (rmdir(path.bytes) != 0) {
-        return math_done(math_reason_of("remove", path, nullptr, errno));
+    Text held = {};
+    int removed = rmdir(math_terminated(path, &held)) == 0;
+    int error = errno;
+    Text_drop(held);
+    if (!removed) {
+        return math_done(math_reason_of("remove", path, nullptr, error));
     }
     return math_done((Text){0});
 }
@@ -261,9 +285,12 @@ Result_Text_list math_read_folder(TextView path) {
         Text reason = math_reason("read", path, nullptr, MATH_ZERO);
         return (Result_Text_list){ .tag = 1, .as.Err = { reason } };
     }
-    DIR *folder = opendir(path.bytes);
+    Text held = {};
+    DIR *folder = opendir(math_terminated(path, &held));
+    int error = errno;
+    Text_drop(held);
     if (folder == nullptr) {
-        Text reason = math_reason_of("read", path, nullptr, errno);
+        Text reason = math_reason_of("read", path, nullptr, error);
         return (Result_Text_list){ .tag = 1, .as.Err = { reason } };
     }
     char **names = nullptr;

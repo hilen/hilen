@@ -2,6 +2,8 @@
 //! texts, `print`, `expect` and the `!` behind a value. A text is a text of
 //! the standard library, which owns its bytes.
 
+use std::ptr;
+
 use super::{
     Writer,
     emit::{CExpr, Frame},
@@ -31,6 +33,15 @@ pub(super) fn is_view_local(text: &str, f: &Frame) -> bool {
 pub(super) fn view_of(text: &str, f: &Frame) -> String {
     if is_view_local(text, f) {
         text.to_string()
+    } else if let Some(view) = text
+        .strip_prefix("(Text){")
+        .and_then(|rest| rest.strip_suffix(", 0}"))
+    {
+        if view.starts_with('{') {
+            format!("({VIEW}){view}")
+        } else {
+            view.to_string()
+        }
     } else if text.starts_with(['*', '&', '!', '-']) {
         format!("({text}).view")
     } else {
@@ -41,6 +52,18 @@ pub(super) fn view_of(text: &str, f: &Frame) -> String {
 /// A text in quotes as a `TextView`, which needs no block.
 pub(super) fn literal_view(letters: &str) -> String {
     format!("({VIEW}){{{}, {}}}", c_string(letters), letters.len())
+}
+
+/// A text in quotes as a `Text`. Its capacity is 0, so it needs no block
+/// and no drop.
+pub(super) fn literal_text(letters: &str) -> String {
+    format!("(Text){{{{{}, {}}}, 0}}", c_string(letters), letters.len())
+}
+
+/// The C text is a text with capacity 0 written in place, like a text in
+/// quotes as `literal_text` writes it. Such a text needs no drop.
+pub(super) fn is_literal_text(text: &str) -> bool {
+    text.starts_with("(Text){") && text.ends_with(", 0}")
 }
 
 impl Writer<'_> {
@@ -54,16 +77,6 @@ impl Writer<'_> {
             && function.locals[local] == Type::Text
             && !function.owns(local)
             && !changed_self
-    }
-
-    /// A text in quotes: a new text with its letters.
-    pub(super) fn text_value(&mut self, text: &str, f: &mut Frame) -> CExpr {
-        f.temp(
-            "Text",
-            "text",
-            &format!("Text_new({}, {})", c_string(text), text.len()),
-            true,
-        )
     }
 
     /// Writes a piece of text.
@@ -99,7 +112,14 @@ impl Writer<'_> {
             self.grown(&spot, line, f);
             return Ok(CExpr::none());
         }
-        let (held, owned) = self.operand(piece, f)?;
+        let viewed = self
+            .view_roots(piece, f)
+            .is_some_and(|roots| !roots.contains(&place.local));
+        let (held, owned) = if viewed {
+            self.operand_read(piece, f)?
+        } else {
+            self.operand(piece, f)?
+        };
         let held = self.named(held, piece.ty, "piece", f);
         let waiting = f.waiting.len();
         if owned {
@@ -194,7 +214,7 @@ impl Writer<'_> {
         differ: bool,
         f: &mut Frame,
     ) -> Result<CExpr, Error> {
-        let (held, owned) = self.operand(value, f)?;
+        let (held, owned) = self.operand_read(value, f)?;
         let held = self.named(held, value.ty, "text", f);
         let bytes = if letters.is_empty() {
             "nullptr".to_string()
@@ -224,9 +244,24 @@ impl Writer<'_> {
         let mut held = Vec::new();
         let mut kinds = Vec::new();
         let waiting = f.waiting.len();
+        let values: Vec<&Expr> = pieces
+            .iter()
+            .filter_map(|piece| match piece {
+                Piece::Value(expr) => Some(expr),
+                Piece::Letters(_) => None,
+            })
+            .collect();
         for piece in pieces {
             if let Piece::Value(expr) = piece {
-                let (read, owned) = self.operand(expr, f)?;
+                let others = values
+                    .iter()
+                    .filter(|other| !ptr::eq(**other, expr))
+                    .copied();
+                let (read, owned) = if self.viewable(expr, others, &[], f) {
+                    self.operand_read(expr, f)?
+                } else {
+                    self.operand(expr, f)?
+                };
                 if owned {
                     self.wait(expr.ty, &read, f);
                 }

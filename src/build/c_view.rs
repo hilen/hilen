@@ -1,6 +1,6 @@
 //! The C of 1 Math file as an editor shows it next to the file: a file that
 //! stands alone, a file of a project, a file of the standard library and
-//! the header of a library a project uses.
+//! the export of a library a project uses.
 
 use std::{collections::BTreeSet, fs::read_to_string, path::Path};
 
@@ -84,10 +84,10 @@ pub fn c_of_std(name: &str) -> Result<CCode, Failed> {
     Ok(c_mode::write(&front.checked, part)?)
 }
 
-/// The C of the header of the library `name` that the project in `folder`
-/// uses: the header built as the code of that library. A function whose
-/// body the header hides has its code in the library file only.
-pub fn c_of_header(folder: &Path, name: &str) -> Result<CCode, Failed> {
+/// The C of the export of the library `name` that the project in `folder`
+/// uses: the export built as the code of that library. A function whose
+/// body the export hides has its code in the library file only.
+pub fn c_of_used_export(folder: &Path, name: &str) -> Result<CCode, Failed> {
     let project = Project::find(folder)?
         .ok_or_else(|| Error::new(format!("{} holds no project", folder.display())))?;
     let mut session = Session::checking()?;
@@ -103,13 +103,13 @@ pub fn c_of_header(folder: &Path, name: &str) -> Result<CCode, Failed> {
             ))
         })?;
     let uses = session.libraries[at].uses.clone();
-    let code = Code::Header {
+    let code = Code::Export {
         project: &project,
         at,
     };
     let front = session.front(&code, Some(name), &uses, Start::Main, Tests::Left)?;
     let part = Part {
-        origin: Origin::Header(at),
+        origin: Origin::Export(at),
         across: &BTreeSet::new(),
         entry: false,
         args: false,
@@ -118,22 +118,22 @@ pub fn c_of_header(folder: &Path, name: &str) -> Result<CCode, Failed> {
 }
 
 /// The C of what the library of `project` exports, the export built as the
-/// code of the library, as `c_of_header` builds one. Gives the text of the
+/// code of the library, as `c_of_used_export` builds one. Gives the text of the
 /// export too.
 pub fn c_of_export(project: &Project) -> Result<(CCode, String), Failed> {
     let mut session = Session::checking()?;
     let source = Source::Folder(project.folder.clone());
     let at = session.load(&project.name, &source, &[], &mut Vec::new())?;
     let uses = session.libraries[at].uses.clone();
-    let code = Code::Header { project, at };
+    let code = Code::Export { project, at };
     let front = session.front(&code, Some(&project.name), &uses, Start::Main, Tests::Left)?;
     let part = Part {
-        origin: Origin::Header(at),
+        origin: Origin::Export(at),
         across: &BTreeSet::new(),
         entry: false,
         args: false,
     };
     let made =
         c_mode::write(&front.checked, part).map_err(|error| session.failed(error, project))?;
-    Ok((made, session.libraries[at].header.clone()))
+    Ok((made, session.libraries[at].export.clone()))
 }

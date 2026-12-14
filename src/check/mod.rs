@@ -207,7 +207,7 @@ struct Tables<'a> {
 }
 
 /// Checks the code of a build. `program` holds every text of it: the
-/// standard library, the headers of the libraries and the own code. `world`
+/// standard library, the exports of the libraries and the own code. `world`
 /// says what is built.
 pub fn check<'a>(program: &'a ast::Program, world: &'a World<'a>) -> Result<Program, Error> {
     let mut tables = Tables::new(world);
@@ -323,7 +323,7 @@ fn of_library(world: &World, what: &str, library: usize) -> String {
     )
 }
 
-/// Refuses a body of `..` outside the header of a library, which holds
+/// Refuses a body of `..` outside the export of a library, which holds
 /// its code in the library file.
 fn bodiless(function: &ast::Function) -> Result<(), Error> {
     let unit = function.pos.origin.unit();

@@ -8,6 +8,7 @@
 
 use super::{
     emit::{Node, declare},
+    texts::VIEW,
     tokens::{Kind, piece, tokens},
 };
 
@@ -39,7 +40,14 @@ pub(super) fn declare_late(nodes: &mut Vec<Node>, declared: &[(String, String)])
             continue;
         }
         if let Some(Node::Line { text, .. }) = line_at_mut(nodes, first) {
-            *text = format!("{}{}", declare(c_type, name), &text[name.len()..]);
+            let given = &text[name.len()..];
+            // The type of a view in quotes is the one the declaration names.
+            let cast = format!(" = ({VIEW}){{");
+            let given = match given.strip_prefix(&cast) {
+                Some(rest) if c_type == VIEW => format!(" = {{{rest}"),
+                _ => given.to_string(),
+            };
+            *text = format!("{}{given}", declare(c_type, name));
         }
         nodes.remove(top);
     }

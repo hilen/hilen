@@ -32,7 +32,7 @@ fn kept(ty: &TypeName) -> bool {
 pub(super) fn on_use(pos: Pos) -> bool {
     match pos.origin {
         Origin::Library(file) => FILES.get(file).is_some_and(|file| file.on_use),
-        Origin::Program | Origin::File(_) | Origin::Header(_) => false,
+        Origin::Program | Origin::File(_) | Origin::Export(_) => false,
     }
 }
 

@@ -46,7 +46,7 @@ use self::{
     c_code::{CRequest, KeptC},
     content::{
         Capabilities, ContentParams, ContentWorkspace, Started, TextDocumentContent,
-        TextDocumentContentRefresh, header_uri, is_content,
+        TextDocumentContentRefresh, export_uri, is_content,
     },
     explicit::{ExplicitRequest, Kept, source_of},
     index::{Function, Index, Numbers, Role, Symbol, Ty},
@@ -130,7 +130,7 @@ fn run(connection: &Connection) -> Result<(), Error> {
     let mut server = Server {
         encoding: Encoding::picked(&params),
         docs: HashMap::new(),
-        headers: HashMap::new(),
+        exports: HashMap::new(),
         marked: HashMap::new(),
         stale: Vec::new(),
         asked: 0,
@@ -265,14 +265,14 @@ struct Server {
     /// The text of every open file, as the editor has it.
     docs: HashMap<Uri, String>,
     /// The libraries of each project an open file is a part of, by the
-    /// folder of the project: each library with its name and its header.
+    /// folder of the project: each library with its name and its export.
     /// The check of a changed file reads them again.
-    headers: HashMap<PathBuf, Vec<(String, String)>>,
+    exports: HashMap<PathBuf, Vec<(String, String)>>,
     /// The files that are not open and show a mistake of a project, by
     /// the folder of the project. The next check of the project takes the
     /// mistake away from the ones that have none any more.
     marked: HashMap<PathBuf, Vec<Uri>>,
-    /// The open headers whose text changed, the editor is asked to read
+    /// The open exports whose text changed, the editor is asked to read
     /// them again.
     stale: Vec<Uri>,
     /// The number of the last request of the server to the editor.
@@ -447,7 +447,7 @@ impl Server {
     }
 
     /// The texts a file can name things of: the standard library, and in a
-    /// project the headers of the libraries and the other source files.
+    /// project the exports of the libraries and the other source files.
     /// Explicit code names the things its file names.
     fn shelf(&self, uri: &Uri) -> Cow<'static, [Book]> {
         let source = source_of(uri);
@@ -457,11 +457,11 @@ impl Server {
         };
         let Around { project, own } = around;
         let mut shelf = books().to_vec();
-        if let Some(headers) = self.headers.get(&project.folder) {
-            for (name, header) in headers {
-                let uri = header_uri(&project.folder, name);
-                let part = Part::Header(name.clone());
-                shelf.push(book(header.clone(), uri, part, books()));
+        if let Some(exports) = self.exports.get(&project.folder) {
+            for (name, export) in exports {
+                let uri = export_uri(&project.folder, name);
+                let part = Part::Export(name.clone());
+                shelf.push(book(export.clone(), uri, part, books()));
             }
         }
         let folder = &project.folder;
@@ -600,7 +600,7 @@ impl Server {
     /// of the test: `math run` takes the same words.
     fn lenses(&self, params: &CodeLensParams) -> Result<Option<Vec<CodeLens>>, String> {
         let uri = &params.text_document.uri;
-        // A file of the standard library or the header of a library is no
+        // A file of the standard library or the export of a library is no
         // program, nothing in it runs.
         if is_content(uri) {
             return Ok(Some(Vec::new()));

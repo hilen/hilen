@@ -27,7 +27,7 @@ use super::{
 use crate::{
     build::{
         Failed,
-        c_view::{c_of_export, c_of_header, c_of_project, c_of_std, c_of_text},
+        c_view::{c_of_export, c_of_project, c_of_std, c_of_text, c_of_used_export},
     },
     c_mode::CCode,
     cache::{name_of, root, store, trim_folders},
@@ -182,12 +182,12 @@ impl Server {
                 };
                 c_of_std(&name).map(|made| (made, source))
             }
-            (Some(Named::Header { folder, name }), _) => {
+            (Some(Named::Export { folder, name }), _) => {
                 let source = match opened {
                     Some(text) => text,
                     None => self.content(uri)?.text,
                 };
-                c_of_header(&folder, &name).map(|made| (made, source))
+                c_of_used_export(&folder, &name).map(|made| (made, source))
             }
             (None, Some(around)) => {
                 let source = around.project.files[around.own].text.clone();

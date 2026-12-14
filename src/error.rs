@@ -12,9 +12,9 @@ pub enum Origin {
     /// A source file of the project that is built, by its place in the
     /// list of them.
     File(usize),
-    /// The header of a library the project uses, by the place of the
+    /// The export of a library the project uses, by the place of the
     /// library in the list of them.
-    Header(usize),
+    Export(usize),
 }
 
 /// Whose code a thing is.
@@ -34,7 +34,7 @@ impl Origin {
         match self {
             Self::Program | Self::File(_) => Unit::Own,
             Self::Library(_) => Unit::Std,
-            Self::Header(library) => Unit::Library(library),
+            Self::Export(library) => Unit::Library(library),
         }
     }
 }
@@ -138,7 +138,7 @@ impl Error {
                 format!("std/{}", FILES.get(index).map_or("?", |file| file.name))
             }
             Origin::File(index) => name(&texts.files, index).to_string(),
-            Origin::Header(index) => {
+            Origin::Export(index) => {
                 format!("the export of `{}`", name(&texts.libraries, index))
             }
         };
@@ -160,7 +160,7 @@ mod tests {
         assert_eq!(Origin::Program.unit(), Unit::Own);
         assert_eq!(Origin::File(2).unit(), Unit::Own);
         assert_eq!(Origin::Library(0).unit(), Unit::Std);
-        assert_eq!(Origin::Header(1).unit(), Unit::Library(1));
+        assert_eq!(Origin::Export(1).unit(), Unit::Library(1));
     }
 
     #[test]
@@ -182,7 +182,7 @@ mod tests {
         let told = |origin| at(origin).describe_in("orbit", &texts);
         assert_eq!(told(Origin::Program), "orbit:2:5: wrong");
         assert_eq!(told(Origin::File(1)), "b.math:2:5: wrong");
-        assert_eq!(told(Origin::Header(0)), "the export of `geo`:2:5: wrong");
+        assert_eq!(told(Origin::Export(0)), "the export of `geo`:2:5: wrong");
         assert_eq!(told(Origin::Library(0)), "std/consts.math:2:5: wrong");
         assert_eq!(
             Error::new("none").describe_in("orbit", &texts),

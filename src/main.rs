@@ -8,7 +8,6 @@ mod error;
 mod explicit;
 mod export;
 mod format;
-mod header;
 mod layout;
 mod lexer;
 mod libfile;
@@ -37,7 +36,11 @@ use std::{
 };
 
 use crate::{
-    build::{Failed, Made, Place, Start, build, c_view::c_of, explicit_of, header_of},
+    build::{
+        Failed, Made, Place, Start, build,
+        c_view::c_of,
+        explicit::{explicit_of, export_of},
+    },
     error::Error,
     format::{Refused, format},
     lsp::serve,
@@ -95,7 +98,7 @@ fn main() -> ExitCode {
             (wanted, [file]) => test(Path::new(file), &wanted).map_err(told(file)),
             _ => return usage(),
         },
-        [word, file] if word == EXPORT => header_of(Path::new(file))
+        [word, file] if word == EXPORT => export_of(Path::new(file))
             .map_err(told(file))
             .and_then(|text| print(&text, "math export")),
         [word, file] if word == EXPLICIT => explicit_of(Path::new(file))

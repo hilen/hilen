@@ -188,8 +188,9 @@ impl<'a> Scope<'a> {
         self.closures.append(&mut scope.closures);
         let value = value?;
         // A value the checker knows stays bare, it folds with what is
-        // around it.
-        if !value.ty.is_number() || matches!(value.kind, ExprKind::Known(_)) {
+        // around it. A number and a text stay constants, which the C names.
+        let named = value.ty.is_number() || value.ty == Type::Text;
+        if !named || matches!(value.kind, ExprKind::Known(_)) {
             return Ok(value);
         }
         Ok(Expr {

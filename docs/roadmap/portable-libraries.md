@@ -16,9 +16,9 @@ program file that runs on every system is no goal here.
   machine compiles the C of each Math file, so the objects have the CPU, the
   calling convention and the object format of that machine: Mach-O on a mac,
   ELF on Linux.
-- The file names no target, and `load` in `src/build.rs` checks none. A
-  library file from another system goes to `cc` as an object file, and the
-  link fails there.
+- The file names no target, and `load` in `src/build/libraries.rs` checks
+  none. A library file from another system goes to `cc` as an object file,
+  and the link fails there.
 - `load` refuses a library file that another build of the compiler made,
   with `another compiler made this library file, build the library again`.
 - A project names a library file with `lib = "libs/shapes.mathlib"` and uses

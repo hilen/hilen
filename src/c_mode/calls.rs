@@ -4,11 +4,13 @@
 //! library that holds the address of its code and a copy of each name of the
 //! code around it that the code uses.
 
+use std::ptr;
+
 use super::{
     Writer,
     emit::{CExpr, Frame, Held, declare},
     numbers::letters_of,
-    texts::{VIEW, is_view_local, literal_view, view_of},
+    texts::{VIEW, is_literal_text, is_view_local, literal_view, view_of},
     value::refused,
 };
 use crate::{
@@ -49,6 +51,13 @@ impl Writer<'_> {
         let views: Vec<bool> = (0..given.len())
             .map(|at| self.is_view(function, first + at))
             .collect();
+        let callee = self.function_at(function);
+        let read_only: Vec<bool> = (0..given.len())
+            .map(|at| {
+                let local = first + at;
+                local < callee.params && !callee.owns(local) && !(local == 0 && callee.changing)
+            })
+            .collect();
         let mut viewed = Vec::new();
         for (at, arg) in given.iter().enumerate() {
             if views[at]
@@ -62,8 +71,21 @@ impl Writer<'_> {
             // change cannot reach it. A value that holds a heap is never
             // copied, it is lent, and so is every other value.
             let inside = changed.is_some_and(|place| root_local(arg) == Some(place.local));
+            let others = given
+                .iter()
+                .enumerate()
+                .filter(|(other, _)| *other != at)
+                .map(|(_, other)| other);
             let (read, owned) = if inside && !self.holds_heap(arg.ty) {
                 (self.value(arg, f)?, true)
+            } else if read_only[at]
+                && self.viewable(arg, others, &[], f)
+                && !changed.is_some_and(|place| {
+                    self.view_roots(arg, f)
+                        .is_some_and(|roots| roots.contains(&place.local))
+                })
+            {
+                self.operand_read(arg, f)?
             } else {
                 self.operand(arg, f)?
             };
@@ -285,7 +307,15 @@ impl Writer<'_> {
                 viewed.push(false);
                 continue;
             }
-            let (value, own) = self.operand(arg, f)?;
+            let others = args
+                .iter()
+                .filter(|other| !ptr::eq(*other, arg))
+                .chain([function]);
+            let (value, own) = if arg.ty == Type::Text && self.viewable(arg, others, &[], f) {
+                self.operand_read(arg, f)?
+            } else {
+                self.operand(arg, f)?
+            };
             if own {
                 self.wait(arg.ty, &value, f);
                 // A parameter of a heap takes it, the function drops it.
@@ -445,6 +475,7 @@ impl Writer<'_> {
         let given = f.settle(held);
         let mut values = Vec::with_capacity(function.params);
         let mut slots = Vec::new();
+        let mut copies = Vec::new();
         let mut inputs = types.iter().zip(&given);
         for (at, out) in foreign.outs.iter().enumerate() {
             if *out {
@@ -454,7 +485,7 @@ impl Writer<'_> {
                 slots.push(slot);
             } else {
                 let (ty, value) = inputs.next().ok_or_else(refused)?;
-                values.push(self.c_value(*ty, value, f)?);
+                values.push(self.c_value(*ty, value, &mut copies, f)?);
             }
         }
         let call = format!("{}({})", function.symbol, values.join(", "));
@@ -492,15 +523,33 @@ impl Writer<'_> {
         for (ty, value) in taken {
             self.release(ty, &value, f);
         }
+        for copy in copies {
+            f.call(format!("Text_drop({copy});"));
+        }
         Ok(made)
     }
 
     /// A value of Math as C takes it: a text as the address of its bytes,
-    /// which is null for the `None` of a `Text?`.
-    fn c_value(&self, ty: Type, value: &str, f: &Frame) -> Result<String, Error> {
+    /// which is null for the `None` of a `Text?`. C reads a text up to a 0
+    /// byte, which only a text in quotes or a constant is sure to have, so
+    /// any other text gets one from `math_terminated`, with the copy it
+    /// may need in a local of `copies`.
+    fn c_value(
+        &self,
+        ty: Type,
+        value: &str,
+        copies: &mut Vec<String>,
+        f: &mut Frame,
+    ) -> Result<String, Error> {
         let kind = c_kind(&self.program.structs, ty).ok_or_else(refused)?;
         Ok(match kind {
-            CKind::Text { .. } => format!("{}.bytes", view_of(value, f)),
+            CKind::Text { .. } if is_literal_text(value) => format!("{}.bytes", view_of(value, f)),
+            CKind::Text { .. } => {
+                let copy = f.slot("Text", "held", "{}");
+                let bytes = format!("math_terminated({}, &{copy})", view_of(value, f));
+                copies.push(copy);
+                bytes
+            }
             _ => value.to_string(),
         })
     }

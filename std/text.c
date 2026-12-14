@@ -56,6 +56,17 @@ void Text_drop(Text text) {
     math_live--;
 }
 
+/* The byte behind a view is always readable: it lies in the text the view
+   is a part of, or it is the 0 byte at the end of that text. Only when it
+   is no 0 byte the bytes are copied, into `held`. */
+const char *math_terminated(TextView text, Text *held) {
+    if (text.bytes == nullptr || text.bytes[text.length] == 0) {
+        return text.bytes;
+    }
+    *held = Text_new(text.bytes, text.length);
+    return held->view.bytes;
+}
+
 bool Text_eq(TextView first, TextView second) {
     return first.length == second.length &&
            memcmp(first.bytes, second.bytes, (size_t)first.length) == 0;
@@ -158,12 +169,8 @@ static int math_digits(const char **at) {
 /* The number a text is: `Some` with the number, or `None`. A number is
    written as in Math, with a sign in front if any, or as `print` writes one
    that has no end, `inf` or `nan`. */
-Option_R Text_number(TextView text) {
+static Option_R math_number_at(const char *start) {
     Option_R none = {.tag = 1};
-    if (strlen(text.bytes) != (size_t)text.length) {
-        return none;
-    }
-    const char *start = text.bytes;
     const char *at = start;
     if (*at == '+' || *at == '-') {
         at++;
@@ -194,6 +201,16 @@ Option_R Text_number(TextView text) {
     return (Option_R){.tag = 0, .as.Some._0 = strtod(start, nullptr)};
 }
 
+Option_R Text_number(TextView text) {
+    if (memchr(text.bytes, 0, (size_t)text.length) != nullptr) {
+        return (Option_R){.tag = 1};
+    }
+    Text held = {};
+    Option_R number = math_number_at(math_terminated(text, &held));
+    Text_drop(held);
+    return number;
+}
+
 static void math_text_up(void *element) {
     Text *text = element;
     *text = Text_clone(text->view);
@@ -217,13 +234,25 @@ void math_texts_add(Array *list, const char *bytes, int64_t length) {
     Array_append(list, &math_texts_type, &text);
 }
 
+/* A piece of a text into a list: a copy of its own, or with `views` a
+   text with no block that points into the text, which no drop frees and a
+   clone copies. */
+static void math_piece_add(Array *list, const char *bytes, int64_t length, bool views) {
+    if (!views) {
+        math_texts_add(list, bytes, length);
+        return;
+    }
+    Text piece = {{bytes, length}, 0};
+    Array_append(list, &math_texts_type, &piece);
+}
+
 static int math_blank(char c) {
     return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\v' || c == '\f';
 }
 
 /* The lines of a text, without their ends. An end is `\n` or `\r\n`, and
    the end of the last line is no start of 1 more. */
-Array Text_lines(TextView text) {
+static Array math_lines(TextView text, bool views) {
     Array lines = math_texts_new();
     int64_t start = 0;
     for (int64_t at = 0; at <= text.length; at++) {
@@ -237,15 +266,23 @@ Array Text_lines(TextView text) {
         if (end > start && text.bytes[end - 1] == '\r') {
             end--;
         }
-        math_texts_add(&lines, text.bytes + start, end - start);
+        math_piece_add(&lines, text.bytes + start, end - start, views);
         start = at + 1;
     }
     return lines;
 }
 
+Array Text_lines(TextView text) {
+    return math_lines(text, false);
+}
+
+Array Text_lines_views(TextView text) {
+    return math_lines(text, true);
+}
+
 /* The words of a text: the pieces between spaces, tabs and ends of
    lines. */
-Array Text_words(TextView text) {
+static Array math_words(TextView text, bool views) {
     Array words = math_texts_new();
     int64_t at = 0;
     while (at < text.length) {
@@ -257,22 +294,30 @@ Array Text_words(TextView text) {
             at++;
         }
         if (at > start) {
-            math_texts_add(&words, text.bytes + start, at - start);
+            math_piece_add(&words, text.bytes + start, at - start, views);
         }
     }
     return words;
 }
 
+Array Text_words(TextView text) {
+    return math_words(text, false);
+}
+
+Array Text_words_views(TextView text) {
+    return math_words(text, true);
+}
+
 /* The pieces of a text between each 2 places of `separator`, empty ones
    too. An empty separator gives each letter. */
-Array Text_split(TextView text, TextView separator) {
+static Array math_split(TextView text, TextView separator, bool views) {
     Array pieces = math_texts_new();
     int64_t width = separator.length;
     if (width == 0) {
         int64_t start = 0;
         for (int64_t at = 1; at <= text.length; at++) {
             if (at == text.length || ((unsigned char)text.bytes[at] & 0xC0) != 0x80) {
-                math_texts_add(&pieces, text.bytes + start, at - start);
+                math_piece_add(&pieces, text.bytes + start, at - start, views);
                 start = at;
             }
         }
@@ -282,19 +327,27 @@ Array Text_split(TextView text, TextView separator) {
     int64_t at = 0;
     while (at + width <= text.length) {
         if (memcmp(text.bytes + at, separator.bytes, (size_t)width) == 0) {
-            math_texts_add(&pieces, text.bytes + start, at - start);
+            math_piece_add(&pieces, text.bytes + start, at - start, views);
             at += width;
             start = at;
         } else {
             at++;
         }
     }
-    math_texts_add(&pieces, text.bytes + start, text.length - start);
+    math_piece_add(&pieces, text.bytes + start, text.length - start, views);
     return pieces;
 }
 
+Array Text_split(TextView text, TextView separator) {
+    return math_split(text, separator, false);
+}
+
+Array Text_split_views(TextView text, TextView separator) {
+    return math_split(text, separator, true);
+}
+
 /* The text without the spaces, tabs and ends of lines at its 2 ends. */
-Text Text_trim(TextView text) {
+TextView Text_trim_view(TextView text) {
     int64_t start = 0;
     int64_t end = text.length;
     while (start < end && math_blank(text.bytes[start])) {
@@ -303,7 +356,12 @@ Text Text_trim(TextView text) {
     while (end > start && math_blank(text.bytes[end - 1])) {
         end--;
     }
-    return Text_new(text.bytes + start, end - start);
+    return (TextView){text.bytes + start, end - start};
+}
+
+Text Text_trim(TextView text) {
+    TextView trimmed = Text_trim_view(text);
+    return Text_new(trimmed.bytes, trimmed.length);
 }
 
 bool Text_contains(TextView text, TextView part) {
@@ -349,9 +407,9 @@ static int math_inside_letter(TextView text, int64_t at) {
 /* The bytes from `from` to `to`, both in. With `to` below `from` there are
    none. A part that cuts a letter stops the program, so every text stays
    UTF-8. */
-Text Text_part(TextView text, int64_t from, int64_t to) {
+TextView Text_part_view(TextView text, int64_t from, int64_t to) {
     if (to < from) {
-        return Text_with_length(0);
+        return (TextView){text.bytes, 0};
     }
     char message[160] = {};
     if (from < 0 || to >= text.length) {
@@ -367,7 +425,12 @@ Text Text_part(TextView text, int64_t from, int64_t to) {
                  (long long)from, (long long)to);
         math_stop(message);
     }
-    return Text_new(text.bytes + start, end - start);
+    return (TextView){text.bytes + start, end - start};
+}
+
+Text Text_part(TextView text, int64_t from, int64_t to) {
+    TextView part = Text_part_view(text, from, to);
+    return Text_new(part.bytes, part.length);
 }
 
 /* The text of the letter with the number `code`, in UTF-8. */

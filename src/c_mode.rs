@@ -22,10 +22,12 @@ mod parens;
 mod places;
 mod print;
 mod prototypes;
+mod quoted;
 mod texts;
 mod tokens;
 mod types;
 mod value;
+mod views;
 
 use std::{
     cell::RefCell,
@@ -243,11 +245,11 @@ impl<'a> Writer<'a> {
     /// each one they call, and the ones the helpers call.
     fn write_all(&mut self) -> Result<(), Error> {
         let program = self.program;
-        // A header shows the head of each function whose code only the
+        // An export shows the head of each function whose code only the
         // library file holds.
-        let header = matches!(self.origin, Origin::Header(_));
+        let export = matches!(self.origin, Origin::Export(_));
         for (at, function) in program.functions.iter().enumerate() {
-            if function.pos.origin == self.origin && !function.on_use && (!function.ready || header)
+            if function.pos.origin == self.origin && !function.on_use && (!function.ready || export)
             {
                 self.ask(at);
             }

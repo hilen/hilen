@@ -4,7 +4,9 @@
 use super::{
     Writer,
     emit::{CExpr, Effect, Frame, Held, Loop, Node, declare, pointer},
-    texts::{VIEW, view_of},
+    numbers::letters_of,
+    quoted::quoted_locals,
+    texts::{VIEW, literal_view, view_of},
     value::{refused, wrapped},
 };
 use crate::{
@@ -23,15 +25,17 @@ impl Writer<'_> {
         let body = function.body.as_ref().ok_or_else(refused)?;
         let mut f = Frame::new(self.names.clone(), at);
         f.types.clone_from(&function.locals);
+        let quoted = quoted_locals(body, &function.locals, function.params);
         f.owned = (0..function.locals.len())
-            .map(|local| function.drops_last(local))
+            .map(|local| function.drops_last(local) && !quoted[local])
             .collect();
         f.lent = (0..function.locals.len())
             .map(|local| function.lent.contains(&local))
             .collect();
         f.views = (0..function.locals.len())
-            .map(|local| self.is_view(at, local))
+            .map(|local| quoted[local] || self.is_view(at, local))
             .collect();
+        f.quoted.clone_from(&quoted);
         f.changing = function.changing;
         f.result = function.result;
         for (local, ty) in function.locals.iter().enumerate() {
@@ -63,7 +67,11 @@ impl Writer<'_> {
         let locals: Vec<(usize, Type)> = function.locals.iter().copied().enumerate().collect();
         for (local, ty) in locals.into_iter().skip(function.params) {
             // A value the checker knows while it builds has no C.
-            let c_type = self.c_type(ty);
+            let c_type = if quoted[local] {
+                VIEW.to_string()
+            } else {
+                self.c_type(ty)
+            };
             if ty == Type::Unit || c_type == "void" {
                 continue;
             }
@@ -100,7 +108,7 @@ impl Writer<'_> {
         // A parameter the body never changes belongs to the caller. Every
         // other local is dropped, the ones of the blocks at their ends.
         for (local, ty) in function.locals.iter().enumerate() {
-            if function.drops_last(local) && self.counted(*ty) {
+            if f.owned[local] && self.counted(*ty) {
                 let name = f.locals[local].clone();
                 self.release(*ty, &name, &mut f);
             }
@@ -227,6 +235,11 @@ impl Writer<'_> {
         match statement {
             // A local that reads a value where it stays gets it with no
             // copy.
+            Statement::Set { place, value } if quoted_set(place, f) => {
+                let letters = letters_of(value).ok_or_else(refused)?;
+                let name = f.locals[place.local].clone();
+                f.assign(place.local, format!("{name} = {};", literal_view(letters)));
+            }
             Statement::Set { place, value } if lent_local(place, f) => {
                 let (read, _) = self.operand(value, f)?;
                 self.set(place, read, f)?;
@@ -299,7 +312,7 @@ impl Writer<'_> {
     pub(super) fn drop_locals(&mut self, drops: &[usize], f: &mut Frame) {
         for &local in drops {
             let ty = f.types[local];
-            if !self.counted(ty) {
+            if !self.counted(ty) || f.views[local] {
                 continue;
             }
             let name = f.locals[local].clone();
@@ -544,7 +557,11 @@ impl Writer<'_> {
             return Err(refused());
         };
         let element_type = self.program.arrays[at];
-        let (read, owned) = self.operand(list, f)?;
+        let (read, owned) = if self.viewable(list, [], &[body], f) {
+            self.operand_read(list, f)?
+        } else {
+            self.operand(list, f)?
+        };
         let read = if owned || !read.reads.is_empty() || read.memory {
             self.fixed(read, list.ty, "list", f)
         } else {
@@ -650,4 +667,12 @@ impl Writer<'_> {
 /// The place is a local that reads a value where it stays.
 pub(super) fn lent_local(place: &Place, f: &Frame) -> bool {
     place.hops.is_empty() && f.lent.get(place.local).copied().unwrap_or(false)
+}
+
+/// The `Set` gives a local that holds a text in quotes its whole life the
+/// only value it ever has. A text has no part that is a text.
+fn quoted_set(place: &Place, f: &Frame) -> bool {
+    place.hops.is_empty()
+        && place.ty == Type::Text
+        && f.quoted.get(place.local).copied().unwrap_or(false)
 }

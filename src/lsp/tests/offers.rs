@@ -272,7 +272,7 @@ fn a_struct_value_of_a_library_offers_its_fields() {
     shelf.push(book(
         "Point { x: R y: R }\n".to_string(),
         None,
-        Part::Header("geo".to_string()),
+        Part::Export("geo".to_string()),
         books(),
     ));
     let scan = scan(source, Origin::Program);

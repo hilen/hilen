@@ -1,6 +1,6 @@
-//! A library file: the header of a library and its machine code in 1 file,
+//! A library file: the export of a library and its machine code in 1 file,
 //! so a program uses the library with no source of it. The machine code is
-//! 1 object file for each Math file of the library. The header comes first
+//! 1 object file for each Math file of the library. The export comes first
 //! in the file, a build that only needs to know what the library holds
 //! reads no machine code.
 
@@ -17,7 +17,7 @@ use crate::{error::Error, link::CLinks};
 pub const ENDING: &str = "mathlib";
 /// The first bytes of every library file. The digit is the form of the
 /// file, a compiler reads only the form it writes.
-const MAGIC: &[u8; 8] = b"MATHLIB2";
+const MAGIC: &[u8; 8] = b"MATHLIB3";
 /// Each part of the file has its length in front of it, in this many bytes.
 const LENGTH: usize = 8;
 
@@ -25,8 +25,8 @@ const LENGTH: usize = 8;
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Needs {
     pub name: String,
-    /// The name of the header it had.
-    pub header: String,
+    /// The name of the export it had.
+    pub export: String,
 }
 
 /// What a library file says about itself.
@@ -37,11 +37,11 @@ pub struct About {
     /// library again.
     pub compiler: String,
     /// A name for everything the library was built from: its sources, its
-    /// project file and the headers of the libraries it uses.
+    /// project file and the exports of the libraries it uses.
     pub built_from: String,
-    /// A name for the header. What uses the library is built again only
+    /// A name for the export. What uses the library is built again only
     /// when this name changes, not when only code behind it does.
-    pub header: String,
+    pub export: String,
     /// The libraries it uses.
     pub uses: Vec<Needs>,
     /// What a program that links it needs for its C functions.
@@ -50,8 +50,8 @@ pub struct About {
 
 pub struct Library {
     pub about: About,
-    /// The header, as Math code.
-    pub header: String,
+    /// The export, as Math code.
+    pub export: String,
     /// The machine code, the object file of each Math file.
     pub objects: Vec<Vec<u8>>,
 }
@@ -61,7 +61,7 @@ impl Library {
         let about = serde_json::to_vec(&self.about).map_err(Error::backend)?;
         let count = u64::try_from(self.objects.len()).map_err(Error::backend)?;
         let count = count.to_le_bytes();
-        let mut parts = vec![about.as_slice(), self.header.as_bytes(), &count];
+        let mut parts = vec![about.as_slice(), self.export.as_bytes(), &count];
         parts.extend(self.objects.iter().map(Vec::as_slice));
         let mut bytes = MAGIC.to_vec();
         for part in parts {
@@ -86,7 +86,7 @@ impl Library {
         };
         let cut = || told("the library file is cut off");
         let about = part().ok_or_else(cut)?;
-        let header = part().ok_or_else(cut)?;
+        let export = part().ok_or_else(cut)?;
         let count = part()
             .and_then(|count| count.try_into().ok())
             .map(u64::from_le_bytes)
@@ -97,7 +97,7 @@ impl Library {
         }
         Ok(Self {
             about: serde_json::from_slice(about).map_err(|_| other())?,
-            header: String::from_utf8(header.to_vec()).map_err(|_| other())?,
+            export: String::from_utf8(export.to_vec()).map_err(|_| other())?,
             objects,
         })
     }
@@ -124,10 +124,10 @@ mod tests {
                 name: "geo".to_string(),
                 compiler: "0.1.0".to_string(),
                 built_from: "0123".to_string(),
-                header: "4567".to_string(),
+                export: "4567".to_string(),
                 uses: vec![Needs {
                     name: "base".to_string(),
-                    header: "89ab".to_string(),
+                    export: "89ab".to_string(),
                 }],
                 links: CLinks {
                     libraries: vec!["sqlite3".to_string()],
@@ -135,7 +135,7 @@ mod tests {
                     args: true,
                 },
             },
-            header: "area(width: R, height: R) -> R { .. }\n".to_string(),
+            export: "area(width: R, height: R) -> R { .. }\n".to_string(),
             objects: vec![vec![0, 1, 2, 255], vec![7]],
         }
     }
@@ -146,7 +146,7 @@ mod tests {
         let bytes = made.to_bytes().unwrap();
         let read = Library::from_bytes(&bytes, Path::new("geo.mathlib")).unwrap();
         assert_eq!(read.about, made.about);
-        assert_eq!(read.header, made.header);
+        assert_eq!(read.export, made.export);
         assert_eq!(read.objects, made.objects);
     }
 

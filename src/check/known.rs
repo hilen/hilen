@@ -138,6 +138,22 @@ fn text(value: &Known) -> Option<&str> {
     }
 }
 
+/// The text `+` of 2 texts in quotes or text constants gives. With a
+/// value of reflection on a side `known_call` joins them.
+pub(super) fn joined_text<'e>(
+    symbol: &str,
+    values: impl Iterator<Item = &'e Expr> + Clone,
+) -> Option<String> {
+    if symbol != "Text_add" || values.clone().any(is_known) {
+        return None;
+    }
+    let mut joined = String::new();
+    for value in values {
+        joined.push_str(text(&constant(value)?)?);
+    }
+    Some(joined)
+}
+
 /// What a call of the C function `symbol` of `std/text.math` gives, when
 /// the checker knows each text it takes and 1 of them is a value of
 /// reflection.

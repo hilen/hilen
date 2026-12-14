@@ -1,6 +1,6 @@
 //! Whose names a piece of code sees. The code of a unit sees its own
 //! names, then the names of the standard library, then the names of the
-//! libraries it uses. So a name in the header of a library means what it
+//! libraries it uses. So a name in the export of a library means what it
 //! meant when the library was built, whatever else the program uses.
 
 use std::collections::HashMap;
@@ -41,7 +41,7 @@ pub struct World<'a> {
     /// The name of the library that is built. None for a program.
     pub name: Option<&'a str>,
     /// Every library of the build. A place in a `Unit::Library` and in an
-    /// `Origin::Header` is a place in this list.
+    /// `Origin::Export` is a place in this list.
     pub libraries: &'a [Used],
     /// The libraries the own code uses, by their places in the list.
     pub uses: &'a [usize],
@@ -111,7 +111,7 @@ impl World<'_> {
             Origin::Program => named(0),
             Origin::File(at) => named(at),
             Origin::Library(at) => format!("std/{}", FILES.get(at).map_or("?", |file| file.name)),
-            Origin::Header(at) => format!("the export of `{}`", self.library_name(at)),
+            Origin::Export(at) => format!("the export of `{}`", self.library_name(at)),
         };
         format!("{file}:{}:{}", pos.line, pos.column)
     }

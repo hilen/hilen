@@ -112,13 +112,46 @@ impl Names {
         name
     }
 
-    /// The name of `base` with no number behind it, for a function that
-    /// another unit names the same way.
+    /// The name of the symbol `base` with no number behind it, for a
+    /// function that another unit names the same way.
     pub(super) fn fixed(&mut self, base: &str) -> String {
-        let name = clean(base);
+        let name = linked_name(base).unwrap_or_else(|| clean(base));
         self.taken.insert(name.clone());
         name
     }
+}
+
+/// The starts of the symbols of Math functions, which no name of the C of
+/// std or of a program has.
+const SYMBOL_STARTS: [&str; 4] = ["math_fn_", "math_op_", "math_static_", "math_test"];
+
+/// The C name of the symbol of a function that links with another unit, so
+/// 2 symbols never share 1. Its start stays, each `.` is `__`, and a part
+/// between 2 `.` that could meet another part that way, one with a `_` at
+/// an end, a `__` inside or a digit first, is a `0` and the hex of its
+/// bytes. None for a symbol of no Math function.
+fn linked_name(symbol: &str) -> Option<String> {
+    let (start, rest) = SYMBOL_STARTS
+        .iter()
+        .find_map(|start| Some((*start, symbol.strip_prefix(start)?)))?;
+    if rest.is_empty() {
+        return None;
+    }
+    let parts: Vec<String> = rest.split('.').map(part_name).collect();
+    Some(format!("{start}{}", parts.join("__")))
+}
+
+fn part_name(part: &str) -> String {
+    let plain = !part.starts_with('_')
+        && !part.ends_with('_')
+        && !part.contains("__")
+        && !part.starts_with(|first: char| first.is_ascii_digit())
+        && part.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
+    if part.is_empty() || plain {
+        return part.to_string();
+    }
+    let hex: String = part.bytes().map(|byte| format!("{byte:02x}")).collect();
+    format!("0{hex}")
 }
 
 /// The classes of the standard library. Its C names a type by its class, and
@@ -198,6 +231,33 @@ mod tests {
         cdecl::std_structs,
         library::{HEADERS, MEMORY_HEADER},
     };
+
+    // The failure this prevents: `b_c` of the library `a` and `c` of the
+    // library `a_b` were both `math_fn_a_b_c_`, and a program that used
+    // both did not link.
+    #[test]
+    fn no_2_symbols_share_a_c_name() {
+        assert_eq!(
+            linked_name("math_fn_gm.hello").unwrap(),
+            "math_fn_gm__hello"
+        );
+        assert_eq!(linked_name("math_fn_a.b_c").unwrap(), "math_fn_a__b_c");
+        assert_eq!(linked_name("math_fn_a_b.c").unwrap(), "math_fn_a_b__c");
+        assert_eq!(
+            linked_name("math_op_Text.add.Text").unwrap(),
+            "math_op_Text__add__Text"
+        );
+        assert_eq!(
+            linked_name("math_fn_Array..Z.count").unwrap(),
+            "math_fn_Array____Z__count"
+        );
+        // A test is no function of the C of std, like `math_test_pick`.
+        assert_eq!(linked_name("math_test.pick").unwrap(), "math_test__pick");
+        // A part that could meet another one is written in hex.
+        assert_eq!(linked_name("math_fn_a._b").unwrap(), "math_fn_a__05f62");
+        assert_ne!(linked_name("math_fn_a_._b"), linked_name("math_fn_a.__b"));
+        assert_eq!(linked_name("free"), None);
+    }
 
     /// The names a header declares outside a struct: a function, a type, a
     /// type of a function, a variable.

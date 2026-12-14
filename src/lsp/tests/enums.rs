@@ -179,7 +179,7 @@ fn an_enum_offers_its_cases() {
     assert_eq!((ip.detail.as_str(), ip.kind), ("enum Ip", OfferKind::Enum));
 }
 
-/// The header of a library with an enum.
+/// The export of a library with an enum.
 const GEO: &str = "Shape {
     Circle(R)
     Rect(R R)
@@ -196,15 +196,15 @@ const USES_GEO: &str = "main {
 ";
 
 #[test]
-fn a_case_of_an_enum_of_a_library_leads_to_its_header() {
+fn a_case_of_an_enum_of_a_library_leads_to_its_export() {
     let mut shelf = books().to_vec();
     shelf.push(book(
         GEO.to_string(),
         None,
-        Part::Header("geo".to_string()),
+        Part::Export("geo".to_string()),
         books(),
     ));
-    let header = shelf.len() - 1;
+    let export = shelf.len() - 1;
     let scan = scan(USES_GEO, Origin::Program);
     let index = Index::new(&scan.tokens, &scan.comments, &shelf);
     let known = Known::new(&index, &shelf);
@@ -224,12 +224,12 @@ fn a_case_of_an_enum_of_a_library_leads_to_its_header() {
     );
     assert_eq!(known.describe(&rect, USES_GEO).unwrap(), "Shape.Rect(R R)");
     let (home, bytes) = known.definition(&rect).unwrap();
-    assert_eq!((home, &GEO[bytes]), (Home::Library(header), "Rect"));
+    assert_eq!((home, &GEO[bytes]), (Home::Library(export), "Rect"));
     // An arm names the case with no library, its value knows the enum.
     let circle = symbol(&index, USES_GEO, "Circle", 0);
     assert_eq!(circle, case("Shape", "Circle"));
     let (home, bytes) = known.definition(&circle).unwrap();
-    assert_eq!((home, &GEO[bytes]), (Home::Library(header), "Circle"));
+    assert_eq!((home, &GEO[bytes]), (Home::Library(export), "Circle"));
     assert_eq!(
         known.describe(&local(0, "s"), USES_GEO).unwrap(),
         "s: Shape"

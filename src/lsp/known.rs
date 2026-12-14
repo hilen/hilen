@@ -90,10 +90,10 @@ impl<'a> Known<'a> {
         }
     }
 
-    /// The header of the library with this name, with its place among the
+    /// The export of the library with this name, with its place among the
     /// texts around.
-    pub fn header(self, library: &str) -> Option<(usize, &'a Book)> {
-        let named = |book: &Book| matches!(&book.part, Part::Header(name) if name == library);
+    pub fn export(self, library: &str) -> Option<(usize, &'a Book)> {
+        let named = |book: &Book| matches!(&book.part, Part::Export(name) if name == library);
         self.library
             .iter()
             .enumerate()
@@ -102,15 +102,15 @@ impl<'a> Known<'a> {
 
     /// The texts a name is looked up in, in the order the compiler takes
     /// them: the text itself, the other source files of its project, the
-    /// standard library, then the headers of the libraries. With 1 library
-    /// named, only its header.
+    /// standard library, then the exports of the libraries. With 1 library
+    /// named, only its export.
     fn indexes(self) -> impl Iterator<Item = (Home, &'a Index)> {
         let takes = move |book: &Book, rank: usize| match (&book.part, self.only) {
-            (Part::Header(name), Some(only)) => rank == 2 && name == only,
+            (Part::Export(name), Some(only)) => rank == 2 && name == only,
             (Part::Standard | Part::Source, Some(_)) => false,
             (Part::Source, None) => rank == 0,
             (Part::Standard, None) => rank == 1,
-            (Part::Header(_), None) => rank == 2,
+            (Part::Export(_), None) => rank == 2,
         };
         let books = move |rank: usize| {
             self.library
@@ -296,9 +296,9 @@ impl<'a> Known<'a> {
                     .find(|(known, _)| known == name)?;
                 (Home::Here, range)
             }
-            // The top of the header of the library.
+            // The top of the export of the library.
             Symbol::Library(name) => {
-                let (at, _) = self.header(name)?;
+                let (at, _) = self.export(name)?;
                 return Some((Home::Library(at), 0..0));
             }
             Symbol::Of { library, symbol } => return self.within(library).definition(symbol),

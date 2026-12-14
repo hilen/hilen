@@ -20,7 +20,10 @@ Text math_env(TextView name) {
     if (memchr(name.bytes, 0, (size_t)name.length) != nullptr) {
         return (Text){0};
     }
-    return Text_of_c(getenv(name.bytes));
+    Text held = {};
+    Text value = Text_of_c(getenv(math_terminated(name, &held)));
+    Text_drop(held);
+    return value;
 }
 
 /* The next line of stdin without its `\n` or `\r\n`, `None` at the end of

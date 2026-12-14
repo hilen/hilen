@@ -13,7 +13,7 @@ use super::{
     body::Scope,
     captures::names,
     expr::unknown,
-    known::{constant, known, known_call},
+    known::{constant, joined_text, known, known_call},
     lists::list_kind,
     names::Seen,
     template::{Callee, Owner, Pattern},
@@ -689,6 +689,15 @@ impl<'a> Scope<'a> {
             && all_known
         {
             return Ok(known(value.clone(), signature.result));
+        }
+        // A joined text is a text in quotes, which a local keeps in its C.
+        if let Some(symbol) = &signature.import_c
+            && let Some(joined) = joined_text(symbol, receiver.iter().chain(&values))
+        {
+            return Ok(Expr {
+                kind: ExprKind::Text(joined),
+                ty: Type::Text,
+            });
         }
         if let Some(symbol) = &signature.import_c
             && let Some(value) = known_call(symbol, receiver.iter().chain(&values))

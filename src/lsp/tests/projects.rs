@@ -9,7 +9,7 @@ use crate::{
     lsp::shelf::{Book, Part, book, sources},
 };
 
-/// The header of a library.
+/// The export of a library.
 const GEO: &str = "Point { x: R y: R }
 
 Point {
@@ -30,10 +30,10 @@ const USES: &str = "main {
 }
 ";
 
-/// The standard library and the header of the library `geo`.
+/// The standard library and the export of the library `geo`.
 fn shelf() -> Vec<Book> {
     let mut shelf = books().to_vec();
-    let part = Part::Header("geo".to_string());
+    let part = Part::Export("geo".to_string());
     shelf.push(book(GEO.to_string(), None, part, books()));
     shelf
 }
@@ -54,17 +54,17 @@ fn of_geo(symbol: Symbol) -> Symbol {
 #[test]
 fn a_name_with_its_library_in_front_is_a_name_of_that_library() {
     let shelf = shelf();
-    let header = shelf.len() - 1;
+    let export = shelf.len() - 1;
     let index = read(USES, &shelf);
     let known = Known::new(&index, &shelf);
     // The library itself, each time it is written. A jump goes to the top
-    // of its header.
+    // of its export.
     assert_eq!(marked(&index, USES, Role::Library), ["geo"; 5]);
     let library = Symbol::Library("geo".to_string());
     assert_eq!(symbol(&index, USES, "geo", 0), library);
     assert_eq!(
         known.definition(&library),
-        Some((Home::Library(header), 0..0))
+        Some((Home::Library(export), 0..0))
     );
     assert_eq!(known.describe(&library, USES), None);
     // A call.
@@ -73,14 +73,14 @@ fn a_name_with_its_library_in_front_is_a_name_of_that_library() {
     let head = "area(width: R, height: R) -> R";
     assert_eq!(known.describe(&area, USES).unwrap(), head);
     let (home, bytes) = known.definition(&area).unwrap();
-    assert_eq!(home, Home::Library(header));
+    assert_eq!(home, Home::Library(export));
     assert_eq!(&GEO[bytes], "area");
     // A type, and a struct value.
     let point = of_geo(Symbol::Type(Ty::Struct("Point".to_string())));
     assert_eq!(symbol(&index, USES, "Point", 0), point);
     assert_eq!(symbol(&index, USES, "Point", 1), point);
     let (home, bytes) = known.definition(&point).unwrap();
-    assert_eq!(home, Home::Library(header));
+    assert_eq!(home, Home::Library(export));
     assert_eq!(bytes, 0..5);
     // A constant, and a function that takes no value.
     let tau = of_geo(Symbol::Constant("TAU".to_string()));
@@ -121,7 +121,7 @@ main {
 }
 ";
     let shelf = shelf();
-    let header = shelf.len() - 1;
+    let export = shelf.len() - 1;
     let index = read(source, &shelf);
     let known = Known::new(&index, &shelf);
     let home = |nth: usize| {
@@ -131,7 +131,7 @@ main {
             .0
     };
     assert_eq!(home(1), Home::Here);
-    assert_eq!(home(2), Home::Library(header));
+    assert_eq!(home(2), Home::Library(export));
 }
 
 #[test]
@@ -235,7 +235,7 @@ fn a_file_knows_what_a_function_of_a_third_file_gives() {
 
 #[test]
 fn a_static_function_of_a_type_of_a_library_is_a_name_of_that_library() {
-    let header = "Point { x: R y: R }
+    let export = "Point { x: R y: R }
 
 Point {
     static at R -> Point { .. }
@@ -244,8 +244,8 @@ Point {
 }
 ";
     let mut shelf = books().to_vec();
-    let part = Part::Header("geo".to_string());
-    shelf.push(book(header.to_string(), None, part, books()));
+    let part = Part::Export("geo".to_string());
+    shelf.push(book(export.to_string(), None, part, books()));
     let source = "main {
     p = geo.Point.at(2)
     q = geo.Point.zero
@@ -267,7 +267,7 @@ Point {
     assert_eq!(symbol(&index, source, "zero", 0), static_of("zero"));
     let (home, bytes) = known.definition(&static_of("at")).unwrap();
     assert_eq!(home, Home::Library(shelf.len() - 1));
-    assert_eq!(&header[bytes], "at");
+    assert_eq!(&export[bytes], "at");
     let main = &index.functions[0];
     let point = Some(Ty::Struct("Point".to_string()));
     for name in ["p", "q"] {

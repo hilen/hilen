@@ -3,6 +3,8 @@
 //! its methods, a struct with names in braces gives the struct and only
 //! those methods. Everything else of the library is its own.
 
+pub mod text;
+
 use std::{
     iter::once,
     ops::Range,

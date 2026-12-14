@@ -168,7 +168,7 @@ pub enum Body {
     Code(Block),
     /// A function of an `import C` block.
     Foreign(Foreign),
-    /// A body of `..`, in the header of a library: the code is in the
+    /// A body of `..`, in the export of a library: the code is in the
     /// library file. `changes` says the body is `self = ..`, which marks a
     /// method that changes its struct.
     Hidden { changes: bool },

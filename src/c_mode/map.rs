@@ -172,7 +172,7 @@ mod tests {
 
     use super::*;
     use crate::{
-        build::{c_view::c_of_text, explicit_of_text},
+        build::{c_view::c_of_text, explicit::explicit_of_text},
         link::CLinks,
     };
 

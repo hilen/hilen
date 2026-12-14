@@ -600,7 +600,7 @@ impl<'a> Body<'a> {
     /// the compiler takes it.
     fn names_library(&self, name: &str) -> bool {
         let known = self.known();
-        if known.header(name).is_none() {
+        if known.export(name).is_none() {
             return false;
         }
         let local = self

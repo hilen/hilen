@@ -1,4 +1,4 @@
-//! The header of a library: what the library gives to the code that uses
+//! The export of a library: what the library gives to the code that uses
 //! it, as Math code the compiler writes from the source. A struct, a
 //! constant, an `import C` block, a template and a small function stand in
 //! it as the source has them. A bigger function has only its head, with a
@@ -24,7 +24,7 @@ const INDENT: &str = "    ";
 /// Where a thing stands: its file, its line and its column.
 type Place = (usize, usize, usize);
 
-/// The most tokens the body of a function has that the header shows
+/// The most tokens the body of a function has that the export shows
 /// whole, so a program can take the body into its callers.
 const SMALL: usize = 64;
 
@@ -54,7 +54,7 @@ struct Defined {
     methods: HashMap<String, HashSet<String>>,
 }
 
-/// Writes the header of the library `name`: what `exports` gives of it.
+/// Writes the export of the library `name`: what `exports` gives of it.
 /// `source` is the code of the build and `checked` what the checker made
 /// of it, and `files` are the source files of the library.
 pub fn write(
@@ -170,7 +170,7 @@ pub fn write(
     if !text.is_empty() {
         text.push('\n');
     }
-    // A header that the formatter refuses is a fault of this writer.
+    // An export that the formatter refuses is a fault of this writer.
     format(&text).map_err(|refused| {
         let why = match refused {
             Refused::Unparsed(error) => error.describe("the export"),
@@ -204,7 +204,7 @@ fn expects(code: &str) -> bool {
 fn place(pos: Pos) -> Option<Place> {
     match pos.origin {
         Origin::File(file) => Some((file, pos.line, pos.column)),
-        Origin::Program | Origin::Library(_) | Origin::Header(_) => None,
+        Origin::Program | Origin::Library(_) | Origin::Export(_) => None,
     }
 }
 
@@ -216,7 +216,7 @@ impl Writer<'_> {
         Some((place, &self.files.get(place.0)?.text))
     }
 
-    /// A function as the header has it, with the comment above it. Each
+    /// A function as the export has it, with the comment above it. Each
     /// line of the comment and the first line of the function start with
     /// `indent`.
     fn function(&self, function: &Function, indent: &str) -> Result<String, Error> {
@@ -233,7 +233,7 @@ impl Writer<'_> {
             }
             Some(&index) => {
                 let made = &self.checked.functions[index];
-                // The header says what a function gives, also where the
+                // The export says what a function gives, also where the
                 // source leaves that to the body.
                 let gives = if function.result.is_none() && made.result != Type::Unit {
                     format!(" -> {}", self.written(made.result))
@@ -241,7 +241,7 @@ impl Writer<'_> {
                     String::new()
                 };
                 // A failed `expect` names its place in the source of the
-                // library, which a copy in the header would not have. A body
+                // library, which a copy in the export would not have. A body
                 // that names what the library keeps stays in the library.
                 if small(body, &function.name)
                     && !expects(body)
@@ -371,7 +371,7 @@ impl Writer<'_> {
         })
     }
 
-    /// The code of `what`, which the header shows whole, names only what
+    /// The code of `what`, which the export shows whole, names only what
     /// the library gives.
     fn only_given(&self, what: &str, code: &str, pos: Pos) -> Result<(), Error> {
         match self.names_private(code) {
@@ -518,9 +518,9 @@ impl Writer<'_> {
         Some((first, shown))
     }
 
-    /// A type as the header writes it. The struct of another library has
+    /// A type as the export writes it. The struct of another library has
     /// its library in front of it, so the name means the same struct in
-    /// every build that reads the header.
+    /// every build that reads the export.
     fn written(&self, ty: Type) -> String {
         let index = match ty {
             Type::Struct(index) => index,
@@ -585,7 +585,7 @@ fn target_of(block: &ast::Impl) -> String {
     }
 }
 
-/// A piece of the header with the lines of comment that stand right above
+/// A piece of the export with the lines of comment that stand right above
 /// it in the source. `start` is the byte of `text` the piece starts at, and
 /// each line of the comment and the first line of the piece start with
 /// `indent`.

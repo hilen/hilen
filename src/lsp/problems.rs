@@ -12,7 +12,7 @@ use lsp_types::{Diagnostic, DiagnosticSeverity, PublishDiagnosticsParams, Uri};
 
 use super::{
     NAME, Server,
-    content::{header_uri, is_content},
+    content::{export_uri, is_content},
     explicit::Problem,
     exports::export_view,
     file_of,
@@ -20,7 +20,7 @@ use super::{
     text::Lines,
 };
 use crate::{
-    build::{Failed, look},
+    build::{Failed, explicit::look},
     check::{World, check},
     error::{Origin, Pos},
     explicit,
@@ -60,7 +60,7 @@ fn mistake_of(project: &Project, failed: &Failed) -> Mistake {
     let message = error.message().to_string();
     let source = error.pos().and_then(|pos| match pos.origin {
         Origin::File(at) => Some((pos, texts.files.get(at)?)),
-        Origin::Program | Origin::Library(_) | Origin::Header(_) => None,
+        Origin::Program | Origin::Library(_) | Origin::Export(_) => None,
     });
     if let Some((pos, file)) = source {
         let file = PathBuf::from(file);
@@ -78,10 +78,10 @@ fn mistake_of(project: &Project, failed: &Failed) -> Mistake {
             message,
         };
     }
-    // The header of a library is made from the library, so a mistake in it
+    // The export of a library is made from the library, so a mistake in it
     // is told where the project file names the library.
-    let header = error.pos().and_then(|pos| match pos.origin {
-        Origin::Header(at) => project.named(texts.libraries.get(at)?),
+    let export = error.pos().and_then(|pos| match pos.origin {
+        Origin::Export(at) => project.named(texts.libraries.get(at)?),
         Origin::Program | Origin::Library(_) | Origin::File(_) => None,
     });
     // The message of a mistake with a place in a text names that text.
@@ -89,7 +89,7 @@ fn mistake_of(project: &Project, failed: &Failed) -> Mistake {
         Some(_) => error.describe_in(&project.name, texts),
         None => message.clone(),
     };
-    match header.as_ref().or(error.place()) {
+    match export.as_ref().or(error.place()) {
         Some(place) => Mistake {
             file: place.file.clone(),
             spot: Spot::Bytes(place.bytes.clone()),
@@ -129,7 +129,7 @@ impl Server {
     /// stands alone has the first mistake the compiler finds in it. A
     /// project has 1 mistake, shown in the file it is in, so every open
     /// file of the project gets its problems again. A file of the standard
-    /// library or the header of a library is no program and has none.
+    /// library or the export of a library is no program and has none.
     pub(super) fn problems(
         &mut self,
         uri: &Uri,
@@ -175,18 +175,18 @@ impl Server {
         // The check of a project is a build of it with no program made, so
         // the editor and `math run` tell the same mistake.
         let looked = look(&project);
-        let stale = self.stale_headers(&project.folder, &looked.headers);
+        let stale = self.stale_exports(&project.folder, &looked.exports);
         self.stale.extend(stale);
-        self.headers.insert(project.folder.clone(), looked.headers);
+        self.exports.insert(project.folder.clone(), looked.exports);
         if let Some(made) = &looked.explicit {
             for (file, made) in project.files.iter().zip(&made.files) {
                 if let Some(file) = file_uri(&project.folder.join(&file.name)) {
                     self.built(&file, made);
                 }
             }
-            for (name, made) in &made.headers {
-                if let Some(header) = header_uri(&project.folder, name) {
-                    self.built(&header, made);
+            for (name, made) in &made.exports {
+                if let Some(export) = export_uri(&project.folder, name) {
+                    self.built(&export, made);
                 }
             }
             if let (Some(export), Some(source)) = (&made.export, &project.export)

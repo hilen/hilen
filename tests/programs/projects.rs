@@ -350,8 +350,14 @@ fn a_library_has_no_main_and_only_an_export_hides_a_body() {
     ]);
     assert_eq!(
         error_in(&dir, &["run", "app"]),
+        "app: app/../geo/export.math: `geo` has a `main`, so it is a program, which exports nothing"
+    );
+    remove_file(dir.path().join("geo/export.math")).unwrap();
+    assert_eq!(
+        error_in(&dir, &["run", "app"]),
         "app: app/../geo: `geo` has a `main`, so it is a program and no library"
     );
+    write(dir.path().join("geo/export.math"), "area\n").unwrap();
     write(
         dir.path().join("geo/a.math"),
         "area(w: R, h: R) -> R = w * h\n",
@@ -673,4 +679,27 @@ fn behind_a_type_of_a_library_stands_a_static_function() {
         error_in(&dir, &["run", "app"]),
         "app/main.math:2:21: `geo.Point` has no `static` function `nope`"
     );
+}
+
+/// A `.` and a `_` of 2 symbols stay apart in C, so 2 libraries whose names
+/// would meet that way link into 1 program.
+#[test]
+fn libraries_whose_names_would_meet_link() {
+    let dir = folder(&[
+        ("a/math.toml", "[package]\nname = \"a\"\n"),
+        ("a/a.math", "b_c -> Z = 1\n"),
+        ("a/export.math", "b_c\n"),
+        ("a_b/math.toml", "[package]\nname = \"a_b\"\n"),
+        ("a_b/a_b.math", "c -> Z = 2\n"),
+        ("a_b/export.math", "c\n"),
+        (
+            "app/math.toml",
+            "[package]\nname = \"app\"\n\n[dependencies]\na = { path = \"../a\" }\na_b = { path = \"../a_b\" }\n",
+        ),
+        (
+            "app/main.math",
+            "main {\n    print(b_c())\n    print(c())\n}\n",
+        ),
+    ]);
+    assert_eq!(run_in(&dir, "app"), "1\n2\n");
 }

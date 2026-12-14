@@ -60,6 +60,27 @@ main {
     assert_eq!(freed(source), "4\nSome(\"1\")\nNone\nxy!\n");
 }
 
+/// A view of a part has no 0 byte behind it, so C gets a copy with one.
+#[test]
+fn c_reads_a_part_of_a_text_up_to_its_end() {
+    let source = r#"import C {
+    strlen Text -> U64
+}
+
+size(text: Text) -> U64 = strlen(text)
+
+main {
+    line = "hello"
+    line += " world"
+    print(size(line.part(0, 4)))
+    for word in line.words {
+        print(strlen(word))
+    }
+}
+"#;
+    assert_eq!(freed(source), "5\n5\n5\n");
+}
+
 #[test]
 fn a_parameter_gives_a_handle_back_into_a_new_name_or_a_variable() {
     let source = r#"import C {

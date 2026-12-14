@@ -29,7 +29,7 @@ impl Server {
             Home::Library(at) => {
                 let book = view.shelf.get(at)?;
                 let source = match &book.part {
-                    Part::Header(library) => {
+                    Part::Export(library) => {
                         self.in_source(&place.text_document.uri, library, &symbol)
                     }
                     Part::Standard | Part::Source => None,

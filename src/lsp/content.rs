@@ -1,5 +1,5 @@
 //! The texts only the server has: the files of the standard library, which
-//! are inside the binary, and the header of each library a project uses.
+//! are inside the binary, and the export of each library a project uses.
 //! An editor gets each one under an address of the scheme `math`, like
 //! `math:std/heap.math`, and asks the server for its text with the request
 //! `workspace/textDocumentContent` of LSP 3.18. So the editor shows the
@@ -16,12 +16,12 @@ use serde::{Deserialize, Serialize};
 use url::Url;
 
 use super::{Server, shelf::std_text};
-use crate::{build::look, project::Project};
+use crate::{build::explicit::look, project::Project};
 
 pub const SCHEME: &str = "math";
 const STD: &str = "std";
-const HEADER: &str = "export";
-/// The key of the query of a header that holds the folder of its project.
+const EXPORT: &str = "export";
+/// The key of the query of an export that holds the folder of its project.
 const PROJECT: &str = "project";
 const EXTENSION: &str = ".math";
 
@@ -97,8 +97,8 @@ impl ContentWorkspace {
 pub enum Named {
     /// A file of the standard library, by its name, like `heap.math`.
     Std(String),
-    /// The header of the library `name` of the project in `folder`.
-    Header { folder: PathBuf, name: String },
+    /// The export of the library `name` of the project in `folder`.
+    Export { folder: PathBuf, name: String },
 }
 
 /// The address of the file `name` of the standard library.
@@ -106,10 +106,10 @@ pub fn std_uri(name: &str) -> Option<Uri> {
     Uri::from_str(&format!("{SCHEME}:{STD}/{name}")).ok()
 }
 
-/// The address of the header of the library `name` that the project in
+/// The address of the export of the library `name` that the project in
 /// `folder` uses. It stays the same when the library changes.
-pub fn header_uri(folder: &Path, name: &str) -> Option<Uri> {
-    let mut url = Url::parse(&format!("{SCHEME}:{HEADER}/{name}{EXTENSION}")).ok()?;
+pub fn export_uri(folder: &Path, name: &str) -> Option<Uri> {
+    let mut url = Url::parse(&format!("{SCHEME}:{EXPORT}/{name}{EXTENSION}")).ok()?;
     url.query_pairs_mut()
         .append_pair(PROJECT, &folder.to_string_lossy());
     Uri::from_str(url.as_str()).ok()
@@ -126,10 +126,10 @@ pub fn named(uri: &Uri) -> Option<Named> {
         return Some(Named::Std(name.to_string()));
     }
     let name = path
-        .strip_prefix(&format!("{HEADER}/"))?
+        .strip_prefix(&format!("{EXPORT}/"))?
         .strip_suffix(EXTENSION)?;
     let (_, folder) = url.query_pairs().find(|(key, _)| key == PROJECT)?;
-    Some(Named::Header {
+    Some(Named::Export {
         folder: PathBuf::from(folder.as_ref()),
         name: name.to_string(),
     })
@@ -142,20 +142,20 @@ pub fn is_content(uri: &Uri) -> bool {
 }
 
 impl Server {
-    /// The headers the editor has open with another text than `headers`,
+    /// The exports the editor has open with another text than `exports`,
     /// the ones of the project in `folder` as a check read them now.
-    pub(super) fn stale_headers(&self, folder: &Path, headers: &[(String, String)]) -> Vec<Uri> {
-        headers
+    pub(super) fn stale_exports(&self, folder: &Path, exports: &[(String, String)]) -> Vec<Uri> {
+        exports
             .iter()
-            .filter_map(|(name, header)| {
-                let uri = header_uri(folder, name)?;
+            .filter_map(|(name, export)| {
+                let uri = export_uri(folder, name)?;
                 let shown = self.docs.get(&uri)?;
-                (shown != header).then_some(uri)
+                (shown != export).then_some(uri)
             })
             .collect()
     }
 
-    /// The text at an address of the scheme. A header comes from the last
+    /// The text at an address of the scheme. An export comes from the last
     /// check of its project, or from a new look at the project when no
     /// check read it yet, like right after the server started.
     pub(super) fn content(&self, uri: &Uri) -> Result<ContentResult, String> {
@@ -166,24 +166,24 @@ impl Server {
             Some(Named::Std(name)) => std_text(&name)
                 .ok_or_else(|| format!("the standard library has no file `{name}`"))?
                 .to_string(),
-            Some(Named::Header { folder, name }) => {
-                let headers = match self.headers.get(&folder) {
-                    Some(headers) => Cow::Borrowed(headers),
+            Some(Named::Export { folder, name }) => {
+                let exports = match self.exports.get(&folder) {
+                    Some(exports) => Cow::Borrowed(exports),
                     None => {
                         let project = Project::find(&folder)
                             .map_err(|error| error.message().to_string())?
                             .ok_or_else(|| format!("{} holds no project", folder.display()))?;
-                        Cow::Owned(look(&project).headers)
+                        Cow::Owned(look(&project).exports)
                     }
                 };
-                let found = headers.iter().find(|(known, _)| *known == name);
-                let (_, header) = found.ok_or_else(|| {
+                let found = exports.iter().find(|(known, _)| *known == name);
+                let (_, export) = found.ok_or_else(|| {
                     format!(
                         "the project in {} uses no library `{name}`",
                         folder.display()
                     )
                 })?;
-                header.clone()
+                export.clone()
             }
             None => return Err(format!("math has no text at {}", uri.as_str())),
         };
@@ -202,14 +202,14 @@ mod tests {
         assert_eq!(named(&uri), Some(Named::Std("heap.math".to_string())));
         assert!(is_content(&uri));
         let folder = Path::new("/Users/me/my app");
-        let uri = header_uri(folder, "geo").unwrap();
+        let uri = export_uri(folder, "geo").unwrap();
         assert_eq!(
             uri.as_str(),
             "math:export/geo.math?project=%2FUsers%2Fme%2Fmy+app"
         );
         assert_eq!(
             named(&uri),
-            Some(Named::Header {
+            Some(Named::Export {
                 folder: folder.to_path_buf(),
                 name: "geo".to_string(),
             })

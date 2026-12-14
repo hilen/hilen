@@ -17,12 +17,12 @@ pub enum Part {
     Standard,
     /// A source file of the project.
     Source,
-    /// The header of a library, by the name of the library.
-    Header(String),
+    /// The export of a library, by the name of the library.
+    Export(String),
 }
 
 /// A text a file can name things of: a file of the standard library,
-/// another source file of its project, or the header of a library.
+/// another source file of its project, or the export of a library.
 #[derive(Clone)]
 pub struct Book {
     pub text: Cow<'static, str>,
@@ -88,7 +88,7 @@ pub fn book(text: String, uri: Option<Uri>, part: Part, library: &[Book]) -> Boo
 
 /// The source files of a project as books, each with its address.
 /// `around` is what all of them can name: the standard library and the
-/// headers of the libraries. What a function gives is read from its body,
+/// exports of the libraries. What a function gives is read from its body,
 /// and that body can call a function of another file. So the files are
 /// read in rounds, each with the books of the round before around it,
 /// until a round finds no new type.

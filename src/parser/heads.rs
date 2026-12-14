@@ -304,7 +304,7 @@ impl Parser<'_> {
 
     /// Steps over a body of `{ .. }` or of `{ self = .. }` when one starts
     /// here, and says if it is the one with `self`. Such a body stands in
-    /// the header of a library, in the place of code the library file
+    /// the export of a library, in the place of code the library file
     /// holds.
     pub(super) fn hidden_body(&mut self) -> Option<bool> {
         let dots = |at: usize| {

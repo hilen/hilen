@@ -7,11 +7,13 @@
 //! nothing.
 
 pub mod c_view;
+pub mod explicit;
+mod libraries;
 mod objects;
 
 use std::{
     env::current_exe,
-    fs::{read, read_to_string},
+    fs::read_to_string,
     path::{Path, PathBuf},
     sync::LazyLock,
     time::UNIX_EPOCH,
@@ -22,19 +24,17 @@ use tempfile::{TempDir, tempdir};
 use self::objects::{c_files, objects};
 use crate::{
     ast,
-    cache::{name_of, root, store, trim, trim_folders},
-    check::{Tests, Used, World, check, left_out},
-    error::{Error, Origin, Texts, Unit},
-    explicit,
-    export::{self, Exports},
-    header,
+    cache::{name_of, root, trim, trim_folders},
+    check::{Tests, Used, World, check},
+    error::{self, Error, Origin, Texts, Unit},
+    export,
     lexer::lex,
-    libfile::{About, ENDING, Library, Needs},
+    libfile::{About, ENDING},
     library::{FILES, standard},
     link::{CLinks, link},
     options::{Options, Wanted},
     parser::parse,
-    project::{File, Project, SOURCE, Source},
+    project::{File, Project, SOURCE},
     target::{Program, TARGET, target_in},
     typed,
 };
@@ -146,7 +146,7 @@ pub enum Place {
 /// A library of the build.
 struct Loaded {
     about: About,
-    header: String,
+    export: String,
     /// The object files of its machine code, for the linker.
     objects: Vec<PathBuf>,
     /// The libraries it uses itself, by their places in the list.
@@ -161,14 +161,9 @@ enum Code<'a> {
     Project(&'a Project),
     /// The standard library itself.
     Standard,
-    /// The header of the library at `at` of the ones `project` loaded, as
+    /// The export of the library at `at` of the ones `project` loaded, as
     /// the code of that library.
-    Header { project: &'a Project, at: usize },
-}
-
-/// The explicit code of each file of the own code, in their order.
-struct Written {
-    texts: Vec<String>,
+    Export { project: &'a Project, at: usize },
 }
 
 /// The code of a build after the checker.
@@ -283,76 +278,6 @@ fn target_of(folder: &Path) -> Result<PathBuf, Failed> {
     })
 }
 
-/// The header of a library: of a library file, or of a project by its
-/// folder or by a source file in it.
-pub fn header_of(path: &Path) -> Result<String, Failed> {
-    if path.extension().is_some_and(|ending| ending == ENDING) {
-        return Ok(Library::read(path)?.header);
-    }
-    let Some(project) = Project::find(path)? else {
-        return Err(Error::new(format!(
-            "{} is no library, a library is a project or a `.{ENDING}` file",
-            path.display()
-        ))
-        .into());
-    };
-    let mut session = Session::checking()?;
-    let uses = session.load_all(&project, &mut Vec::new())?;
-    let code = Code::Project(&project);
-    let front = session.front(&code, Some(&project.name), &uses, Start::Main, Tests::Left)?;
-    session.header(&project, &uses, &front)
-}
-
-/// The explicit text of a source file: of a file that stands alone, or of
-/// a file of a project, read with its project.
-pub fn explicit_of(path: &Path) -> Result<String, Failed> {
-    let mut session = Session::checking()?;
-    let Some(project) = Project::find(path)? else {
-        let text = read_to_string(path)
-            .map_err(|error| Error::new(format!("cannot read the file: {error}")))?;
-        let file = path.file_name().unwrap_or_default().to_string_lossy();
-        let code = Code::Single {
-            text: &text,
-            file: &file,
-        };
-        let mut written = session.explicit_front(&code, None, &[], Start::Main, Tests::Checked)?;
-        return Ok(written.texts.swap_remove(0));
-    };
-    let name = path.file_name().unwrap_or_default().to_string_lossy();
-    let Some(at) = project.files.iter().position(|file| file.name == name) else {
-        return Err(Error::new(format!(
-            "{} is no source file of the project, name 1 of its `.math` files",
-            path.display()
-        ))
-        .into());
-    };
-    let uses = session.load_all(&project, &mut Vec::new())?;
-    let code = Code::Project(&project);
-    let mut written = session.explicit_front(
-        &code,
-        Some(&project.name),
-        &uses,
-        Start::Main,
-        Tests::Checked,
-    )?;
-    Ok(written.texts.swap_remove(at))
-}
-
-/// The explicit code of the text of a source file that stands alone,
-/// named `file`, with the lines of the source each part of it stands for.
-#[cfg(test)]
-pub fn explicit_of_text(text: &str, file: &str) -> Result<explicit::Explicit, Failed> {
-    let session = Session::checking()?;
-    let code = Code::Single { text, file };
-    let front = session.front(&code, None, &[], Start::Main, Tests::Checked)?;
-    Ok(explicit::write(
-        text,
-        Origin::Program,
-        &front.source,
-        &front.checked.facts,
-    ))
-}
-
 /// The Math files of the standard library, each as a part of its build.
 fn std_parts() -> Vec<(Origin, String)> {
     FILES
@@ -372,92 +297,6 @@ fn tidy_of(folder: &Path, ending: &str, most: usize) {
     if let Err(error) = trim(folder, ending, most) {
         eprintln!("math: {} was not trimmed: {error}", folder.display());
     }
-}
-
-/// What an editor needs of a project.
-pub struct Looked {
-    /// The first mistake of the project and of the libraries it uses.
-    pub failed: Option<Failed>,
-    /// The libraries of the project that could be loaded, each with its
-    /// name and its header.
-    pub headers: Vec<(String, String)>,
-    /// The explicit code of each source file, in the order of the files,
-    /// and of the header of each library the project reaches, by its
-    /// name. None when the project has a mistake.
-    pub explicit: Option<ExplicitTexts>,
-}
-
-/// The explicit code of the texts of a project.
-pub struct ExplicitTexts {
-    pub files: Vec<explicit::Explicit>,
-    pub headers: Vec<(String, explicit::Explicit)>,
-    /// What a library exports, as the compiler writes it. None for a
-    /// program.
-    pub export: Option<String>,
-}
-
-/// Looks at a project the way a build does, and makes no program.
-pub fn look(project: &Project) -> Looked {
-    let mut headers = Vec::new();
-    match looked(project, &mut headers) {
-        Ok(explicit) => Looked {
-            failed: None,
-            headers,
-            explicit: Some(explicit),
-        },
-        Err(failed) => Looked {
-            failed: Some(failed),
-            headers,
-            explicit: None,
-        },
-    }
-}
-
-fn looked(project: &Project, headers: &mut Vec<(String, String)>) -> Result<ExplicitTexts, Failed> {
-    let mut session = Session::checking()?;
-    let uses = session.load_all(project, &mut Vec::new());
-    // The libraries that did load have their headers, also when another
-    // one did not.
-    let header = |loaded: &Loaded| (loaded.about.name.clone(), loaded.header.clone());
-    *headers = session.libraries.iter().map(header).collect();
-    // An editor shows the mistakes of the tests too.
-    let code = Code::Project(project);
-    let uses = uses?;
-    let front = session.front(
-        &code,
-        Some(&project.name),
-        &uses,
-        Start::Main,
-        Tests::Checked,
-    )?;
-    let write =
-        |text: &str, origin| explicit::write(text, origin, &front.source, &front.checked.facts);
-    let files = project.files.iter().enumerate();
-    let files = files
-        .map(|(at, file)| write(&file.text, Origin::File(at)))
-        .collect();
-    let headers = session
-        .reached(&uses)
-        .into_iter()
-        .map(|at| {
-            let loaded = &session.libraries[at];
-            (
-                loaded.about.name.clone(),
-                write(&loaded.header, Origin::Header(at)),
-            )
-        })
-        .collect();
-    // An editor shows the mistakes of `export.math` too.
-    let export = if front.program {
-        None
-    } else {
-        Some(session.header(project, &uses, &front)?)
-    };
-    Ok(ExplicitTexts {
-        files,
-        headers,
-        export,
-    })
 }
 
 impl Session {
@@ -512,60 +351,6 @@ impl Session {
         Ok(objects)
     }
 
-    /// The explicit code of the own code, each text checked as explicit
-    /// code. A mistake of the own code is told in its own text. A mistake
-    /// of the explicit code is a fault of the compiler.
-    fn explicit_front(
-        &self,
-        code: &Code,
-        name: Option<&str>,
-        uses: &[usize],
-        start: Start,
-        tests: Tests,
-    ) -> Result<Written, Failed> {
-        let front = self.front(code, name, uses, start, tests)?;
-        let write = |text: &str, origin| {
-            explicit::write(text, origin, &front.source, &front.checked.facts).text
-        };
-        let fault = |failed: Failed| -> Failed {
-            let told = failed.error.describe_in("the explicit code", &failed.texts);
-            Error::new(format!(
-                "a fault of the compiler, the explicit code of this program does not build: {told}"
-            ))
-            .into()
-        };
-        let (made, texts) = match code {
-            Code::Single { text, file } => {
-                let written = write(text, Origin::Program);
-                let code = Code::Single {
-                    text: &written,
-                    file,
-                };
-                (
-                    self.front(&code, name, uses, start, tests).map_err(fault)?,
-                    vec![written],
-                )
-            }
-            Code::Project(project) => {
-                let mut written = (*project).clone();
-                for (at, file) in written.files.iter_mut().enumerate() {
-                    file.text = write(&project.files[at].text, Origin::File(at));
-                }
-                let code = Code::Project(&written);
-                let made = self.front(&code, name, uses, start, tests).map_err(fault)?;
-                (
-                    made,
-                    written.files.into_iter().map(|file| file.text).collect(),
-                )
-            }
-            Code::Standard | Code::Header { .. } => (front, Vec::new()),
-        };
-        if let Some(error) = left_out(&made.source, &made.checked.facts) {
-            return Err(fault(error.into()));
-        }
-        Ok(Written { texts })
-    }
-
     /// Reads and checks the code of a build. `name` is the name of the
     /// project, `uses` are the libraries its code uses, by their places in
     /// the list, `start` says where a program starts, and `tests` what the
@@ -579,17 +364,17 @@ impl Session {
         tests: Tests,
     ) -> Result<Front, Failed> {
         let fail = |error: Error| match code {
-            Code::Project(project) | Code::Header { project, .. } => self.failed(error, project),
+            Code::Project(project) | Code::Export { project, .. } => self.failed(error, project),
             Code::Single { .. } | Code::Standard => Failed::from(error),
         };
         let mut source = ast::Program::default();
         standard(&mut source).map_err(fail)?;
-        // Only the headers the code can reach, so 2 libraries that do not
+        // Only the exports the code can reach, so 2 libraries that do not
         // know of each other never meet.
         for at in self.reached(uses) {
-            let header = &self.libraries[at].header;
-            let tokens = lex(header, Origin::Header(at)).map_err(fail)?;
-            parse(header, tokens, &mut source).map_err(fail)?;
+            let export = &self.libraries[at].export;
+            let tokens = lex(export, Origin::Export(at)).map_err(fail)?;
+            parse(export, tokens, &mut source).map_err(fail)?;
         }
         match code {
             Code::Single { text, .. } => {
@@ -602,22 +387,34 @@ impl Session {
                     parse(&file.text, tokens, &mut source).map_err(fail)?;
                 }
             }
-            Code::Header { at, .. } => {
-                let header = &self.libraries[*at].header;
-                let tokens = lex(header, Origin::Header(*at)).map_err(fail)?;
-                parse(header, tokens, &mut source).map_err(fail)?;
+            Code::Export { at, .. } => {
+                let export = &self.libraries[*at].export;
+                let tokens = lex(export, Origin::Export(*at)).map_err(fail)?;
+                parse(export, tokens, &mut source).map_err(fail)?;
             }
             Code::Standard => {}
         }
         let own = match code {
             Code::Single { .. } | Code::Project(_) => Unit::Own,
             Code::Standard => Unit::Std,
-            Code::Header { at, .. } => Unit::Library(*at),
+            Code::Export { at, .. } => Unit::Library(*at),
         };
         let has_main = source
             .functions
             .iter()
             .any(|function| function.name == MAIN && function.pos.origin.unit() == Unit::Own);
+        if has_main
+            && let Code::Project(project) = code
+            && project.export.is_some()
+        {
+            let file = project.folder.join(export::FILE);
+            let told = Error::new(format!(
+                "{}: `{}` has a `main`, so it is a program, which exports nothing",
+                file.display(),
+                project.name
+            ));
+            return Err(fail(told.placed(error::Place { file, bytes: 0..0 })));
+        }
         // A file that stands alone is a program, and says so when it has
         // no `main`. So is a project with a function named to start in,
         // and one whose tests run.
@@ -625,7 +422,7 @@ impl Session {
         let files: Vec<String> = match code {
             Code::Single { file, .. } => vec![(*file).to_string()],
             Code::Project(project) => project.files.iter().map(|file| file.name.clone()).collect(),
-            Code::Standard | Code::Header { .. } => Vec::new(),
+            Code::Standard | Code::Export { .. } => Vec::new(),
         };
         // `math run` starts a test by its name too, for the run button of
         // an editor, so the tests are read then.
@@ -746,7 +543,7 @@ impl Session {
     /// A name for everything a program of a project is built from: what
     /// its library would be built from, the function it starts in, and
     /// what each library it links was built from. A change behind the
-    /// header of a library changes the program, which links its code.
+    /// export of a library changes the program, which links its code.
     fn program_key(&self, project: &Project, uses: &[usize], start: Start) -> String {
         let built_from = self.built_from(project, uses);
         let named = self.options.name();
@@ -759,312 +556,5 @@ impl Session {
             parts.push(self.libraries[at].about.built_from.as_bytes());
         }
         name_of(&parts)
-    }
-
-    /// Loads every library a project uses. Gives their places in the list,
-    /// in the order of the project file. `chain` are the folders of the
-    /// projects whose libraries are being loaded around this one.
-    fn load_all(
-        &mut self,
-        project: &Project,
-        chain: &mut Vec<PathBuf>,
-    ) -> Result<Vec<usize>, Failed> {
-        let mut uses = Vec::with_capacity(project.dependencies.len());
-        for (at, (name, source)) in project.dependencies.iter().enumerate() {
-            let loaded = self.load(name, source, &project.dependencies, chain);
-            // A mistake with no place of its own is about this library, so
-            // an editor shows it where the project file names it.
-            let placed = |failed: Failed| match project.place_of(at) {
-                Some(place) => Failed {
-                    error: failed.error.placed(place),
-                    texts: failed.texts,
-                },
-                None => failed,
-            };
-            uses.push(loaded.map_err(placed)?);
-        }
-        Ok(uses)
-    }
-
-    /// Loads a library and the ones it uses. `siblings` are the libraries
-    /// the same project file names: a library file finds the ones it uses
-    /// among them.
-    fn load(
-        &mut self,
-        name: &str,
-        source: &Source,
-        siblings: &[(String, Source)],
-        chain: &mut Vec<PathBuf>,
-    ) -> Result<usize, Failed> {
-        match source {
-            Source::File(path) => {
-                let library = Library::read(path)?;
-                let told = |problem: String| Error::new(format!("{}: {problem}", path.display()));
-                if library.about.name != name {
-                    return Err(told(format!(
-                        "this is the library `{}`, the project file calls it `{name}`",
-                        library.about.name
-                    ))
-                    .into());
-                }
-                if library.about.compiler != *COMPILER {
-                    return Err(told(
-                        "another compiler made this library file, build the library again"
-                            .to_string(),
-                    )
-                    .into());
-                }
-                let mut uses = Vec::with_capacity(library.about.uses.len());
-                for needs in &library.about.uses {
-                    let found = siblings.iter().find(|(sibling, _)| *sibling == needs.name);
-                    let Some((_, source)) = found else {
-                        return Err(told(format!(
-                            "`{name}` uses the library `{}`, name it in the project file too",
-                            needs.name
-                        ))
-                        .into());
-                    };
-                    let at = self.load(&needs.name, source, siblings, chain)?;
-                    if self.libraries[at].about.header != needs.header {
-                        return Err(told(format!(
-                            "`{name}` was built with another `{}`, build `{name}` again",
-                            needs.name
-                        ))
-                        .into());
-                    }
-                    uses.push(at);
-                }
-                self.add(library, uses)
-            }
-            Source::Folder(folder) => {
-                let project = Project::read(folder)?;
-                let told = |problem: String| Error::new(format!("{}: {problem}", folder.display()));
-                if project.name != name {
-                    return Err(told(format!(
-                        "this is the project `{}`, the project file calls it `{name}`",
-                        project.name
-                    ))
-                    .into());
-                }
-                let place = folder
-                    .canonicalize()
-                    .map_err(|error| told(error.to_string()))?;
-                if chain.contains(&place) {
-                    return Err(told(format!(
-                        "`{name}` uses itself through the libraries it uses"
-                    ))
-                    .into());
-                }
-                chain.push(place.clone());
-                let uses = self.load_all(&project, chain)?;
-                chain.pop();
-                let built_from = self.built_from(&project, &uses);
-                let loaded = |known: &Loaded| known.about.built_from == built_from;
-                if let Some(at) = self.libraries.iter().position(loaded) {
-                    return Ok(at);
-                }
-                let file = format!("{name}.{ENDING}");
-                // A library is kept once for each set of options.
-                let named = self.options.name();
-                let folder_name = name_of(&[place.to_string_lossy().as_bytes(), named.as_bytes()]);
-                let kept = root().map(|root| root.join("libs").join(folder_name).join(file));
-                let ready = match &kept {
-                    Some(kept) if kept.is_file() => match Library::read(kept) {
-                        Ok(library) => {
-                            Some(library).filter(|library| library.about.built_from == built_from)
-                        }
-                        Err(error) => {
-                            eprintln!("math: {}, it is built again", error.message());
-                            None
-                        }
-                    },
-                    _ => None,
-                };
-                let library = match ready {
-                    Some(library) => library,
-                    None => {
-                        let code = Code::Project(&project);
-                        let named = Some(project.name.as_str());
-                        let front = self.front(&code, named, &uses, Start::Main, Tests::Left)?;
-                        if front.program {
-                            return Err(told(format!(
-                                "`{name}` has a `main`, so it is a program and no library"
-                            ))
-                            .into());
-                        }
-                        let library = self.library(&project, &uses, &front)?;
-                        if let Some(kept) = &kept
-                            && let Err(error) = store(&library.to_bytes()?, kept)
-                        {
-                            eprintln!("math: `{name}` was not kept for the next build: {error}");
-                        }
-                        library
-                    }
-                };
-                self.add(library, uses)
-            }
-        }
-    }
-
-    /// Takes a library into the list and puts its object files where the
-    /// linker finds them. Gives its place in the list.
-    fn add(&mut self, library: Library, uses: Vec<usize>) -> Result<usize, Failed> {
-        let Library {
-            about,
-            header,
-            objects,
-        } = library;
-        let same = |known: &Loaded| known.about.name == about.name;
-        if let Some(at) = self.libraries.iter().position(same) {
-            if self.libraries[at].about.built_from == about.built_from {
-                return Ok(at);
-            }
-            return Err(Error::new(format!(
-                "2 different libraries of this build have the name `{}`",
-                about.name
-            ))
-            .into());
-        }
-        let kept = root().map(|root| root.join("objects"));
-        let folder = kept
-            .clone()
-            .unwrap_or_else(|| self.scratch.path().to_path_buf());
-        let mut paths = Vec::with_capacity(objects.len());
-        let mut stored = false;
-        for (at, object) in objects.iter().enumerate() {
-            let path = folder.join(format!("{}-{}-{at}.{OBJECT}", about.name, about.built_from));
-            if !path.is_file() {
-                store(object, &path).map_err(|error| {
-                    Error::new(format!("cannot write {}: {error}", path.display()))
-                })?;
-                stored = true;
-            }
-            paths.push(path);
-        }
-        if stored && let Some(kept) = &kept {
-            tidy(kept, OBJECTS_KEPT);
-        }
-        self.libraries.push(Loaded {
-            about,
-            header,
-            objects: paths,
-            uses,
-        });
-        Ok(self.libraries.len() - 1)
-    }
-
-    /// A name for everything a library is built from: the compiler, the
-    /// project file, the sources and the headers of the libraries it uses.
-    /// A change behind the header of a library it uses does not change the
-    /// name, so the library is not built again for it.
-    fn built_from(&self, project: &Project, uses: &[usize]) -> String {
-        let named = self.options.name();
-        let mut parts = vec![
-            COMPILER.as_bytes(),
-            named.as_bytes(),
-            project.manifest.as_bytes(),
-        ];
-        for file in &project.files {
-            parts.push(file.name.as_bytes());
-            parts.push(file.text.as_bytes());
-        }
-        // What the library exports changes its header.
-        parts.push(export::FILE.as_bytes());
-        parts.push(project.export.as_deref().unwrap_or_default().as_bytes());
-        for at in uses {
-            let about = &self.libraries[*at].about;
-            parts.push(about.name.as_bytes());
-            parts.push(about.header.as_bytes());
-        }
-        name_of(&parts)
-    }
-
-    /// Makes the library of a project from its checked code, with the
-    /// object file of each of its Math files.
-    fn library(&self, project: &Project, uses: &[usize], front: &Front) -> Result<Library, Failed> {
-        let header = self.header(project, uses, front)?;
-        let fail = |error: Error| self.failed(error, project);
-        let (files, links) = c_files(&front.checked, &parts_of(project), false).map_err(fail)?;
-        // The objects of a library are kept in its own `target`. A library
-        // that cannot have one, like one in a folder that cannot change,
-        // compiles each C file each time.
-        let folder = match target_in(&project.folder) {
-            Ok(target) => target.join(C_FOLDER).join(&project.name),
-            Err(error) => {
-                eprintln!(
-                    "math: the objects of `{}` are not kept, {}: {error}",
-                    project.name,
-                    project.folder.display()
-                );
-                self.scratch.path().join(&project.name)
-            }
-        };
-        let paths = objects(&files, &folder, &self.options, PROGRAM_KEPT).map_err(fail)?;
-        let mut objects = Vec::with_capacity(paths.len());
-        for path in &paths {
-            let bytes = read(path)
-                .map_err(|error| Error::new(format!("cannot read {}: {error}", path.display())))?;
-            objects.push(bytes);
-        }
-        let needs = |at: &usize| {
-            let about = &self.libraries[*at].about;
-            Needs {
-                name: about.name.clone(),
-                header: about.header.clone(),
-            }
-        };
-        Ok(Library {
-            about: About {
-                name: project.name.clone(),
-                compiler: COMPILER.clone(),
-                built_from: self.built_from(project, uses),
-                header: name_of(&[header.as_bytes()]),
-                uses: uses.iter().map(needs).collect(),
-                links,
-            },
-            header,
-            objects,
-        })
-    }
-
-    /// The header of the library of a project, from its checked code.
-    fn header(&self, project: &Project, uses: &[usize], front: &Front) -> Result<String, Failed> {
-        let fail = |error: Error| self.failed(error, project);
-        if front.program {
-            return Err(Error::new(format!(
-                "`{}` has a `main`, so it is a program and no library",
-                project.name
-            ))
-            .into());
-        }
-        let world = World {
-            own: Unit::Own,
-            name: Some(&project.name),
-            libraries: &front.used,
-            uses,
-            program: false,
-            start: MAIN,
-            ready_std: true,
-            tests: Tests::Left,
-            files: &[],
-        };
-        let path = project.folder.join(export::FILE);
-        let Some(text) = &project.export else {
-            return Err(fail(Error::new(format!(
-                "{}: the library `{}` has no such file, which names what it gives",
-                path.display(),
-                project.name
-            ))));
-        };
-        let exports = Exports::read(text, &path).map_err(fail)?;
-        header::write(
-            &project.name,
-            &front.source,
-            &front.checked,
-            &world,
-            &project.files,
-            &exports,
-        )
-        .map_err(fail)
     }
 }

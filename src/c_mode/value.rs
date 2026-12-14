@@ -7,7 +7,7 @@
 use super::{
     Writer,
     emit::{CExpr, Frame},
-    texts::view_of,
+    texts::{is_literal_text, literal_text, view_of},
     types::list_class,
 };
 use crate::{
@@ -161,7 +161,7 @@ impl Writer<'_> {
                 outs,
             } => self.foreign_call(*function, args, outs, f)?,
             ExprKind::Print(inner, out) => {
-                let (read, owned) = self.operand(inner, f)?;
+                let (read, owned) = self.operand_read(inner, f)?;
                 let read = if owned && self.counted(inner.ty) {
                     self.fixed(read, inner.ty, "printed", f)
                 } else {
@@ -188,7 +188,7 @@ impl Writer<'_> {
                 option,
                 message,
             } => self.unwrap(value, *option, message, expr.ty, f)?,
-            ExprKind::Text(text) => self.text_value(text, f),
+            ExprKind::Text(text) => CExpr::fixed(literal_text(text)),
             ExprKind::Format(pieces) => self.format(pieces, f)?,
             ExprKind::Block(block) => self.block(block, f)?,
             ExprKind::If {
@@ -218,7 +218,10 @@ impl Writer<'_> {
     /// The value in a C local of its own when a later line could change
     /// what it reads, or when it is more than a name.
     pub(super) fn fixed(&mut self, value: CExpr, ty: Type, base: &str, f: &mut Frame) -> CExpr {
-        if ty == Type::Unit || (value.reads.is_empty() && !value.memory && value.is_place()) {
+        if ty == Type::Unit
+            || is_literal_text(&value.text)
+            || (value.reads.is_empty() && !value.memory && value.is_place())
+        {
             return value;
         }
         let c_type = self.c_type(ty);
@@ -276,6 +279,11 @@ impl Writer<'_> {
                     None => Err(refused()),
                 }
             }
+            // Bytes in quotes live as long as the program, so a text with
+            // no block can hold them wherever a text goes.
+            ExprKind::Local(local) if f.quoted.get(*local).copied().unwrap_or(false) => Ok(Some(
+                CExpr::fixed(format!("(Text){{{}, 0}}", f.locals[*local])),
+            )),
             ExprKind::Local(local) => Ok(Some(CExpr {
                 text: f.locals[*local].clone(),
                 reads: vec![*local],
@@ -355,7 +363,9 @@ impl Writer<'_> {
         {
             return Ok((read, false));
         }
-        Ok((self.value(expr, f)?, true))
+        let value = self.value(expr, f)?;
+        let owned = !is_literal_text(&value.text);
+        Ok((value, owned))
     }
 
     /// Drops an operand when it was a copy of its own.
@@ -368,7 +378,7 @@ impl Writer<'_> {
     /// Notes a value that is computed and waits for the code that uses
     /// it, so a way out of the function in between drops it.
     pub(super) fn wait(&self, ty: Type, value: &CExpr, f: &mut Frame) {
-        if self.counted(ty) {
+        if self.counted(ty) && !is_literal_text(&value.text) {
             f.waiting.push((ty, value.text.clone()));
         }
     }
@@ -427,7 +437,7 @@ impl Writer<'_> {
 
     /// Drops the lists, texts and heaps of a value of the type.
     pub(super) fn release(&mut self, ty: Type, value: &str, f: &mut Frame) {
-        if !self.counted(ty) {
+        if !self.counted(ty) || is_literal_text(value) {
             return;
         }
         let line = self.release_line(ty, value);

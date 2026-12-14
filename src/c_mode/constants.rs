@@ -1,13 +1,17 @@
-//! The number constants of the Math file of the C. A constant whose value
-//! C computes while it compiles, like `TAU = 2 * PI`, is a `static const`
-//! that each use names. Any other constant, and a constant of another
-//! file, is computed where its name stands.
+//! The constants of the Math file of the C. A number constant whose value
+//! C computes while it compiles, like `TAU = 2 * PI`, is a `static
+//! constexpr` that each use names, and a text constant whose letters the
+//! checker knows is a `static const TextView`. Any other constant, and a
+//! constant of another file, is computed where its name stands.
 
 use super::{
     Writer,
     emit::{CExpr, Frame, declare},
     names::clean,
+    numbers::letters_of,
     parens::bare,
+    places::c_string,
+    texts::VIEW,
 };
 use crate::{
     ast::BinaryOp,
@@ -28,8 +32,14 @@ pub(super) struct Defined {
 
 impl Defined {
     pub(super) fn definition(&self) -> String {
+        // A `constexpr` of C holds no pointer but null, and a view has one.
+        let keyword = if self.c_type == VIEW {
+            "const"
+        } else {
+            "constexpr"
+        };
         let line = format!(
-            "static constexpr {} = {};",
+            "static {keyword} {} = {};",
             declare(&self.c_type, &self.name),
             self.value
         );
@@ -72,6 +82,9 @@ impl Writer<'_> {
             return self.value(value, f);
         }
         match self.defined_constant(index, value, f.function)? {
+            Some(name) if value.ty == Type::Text => {
+                Ok(CExpr::fixed(format!("(Text){{{name}, 0}}")))
+            }
             Some(name) => Ok(CExpr::fixed(name)),
             None => self.value(value, f),
         }
@@ -92,7 +105,15 @@ impl Writer<'_> {
             return Ok(defined.then_some(name));
         }
         let mut defined = false;
-        if computed_by_c(value) {
+        if let Some(letters) = known_letters(value) {
+            self.defined.push(Defined {
+                index,
+                name: name.clone(),
+                c_type: VIEW.to_string(),
+                value: format!("{{{}, {}}}", c_string(letters), letters.len()),
+            });
+            defined = true;
+        } else if computed_by_c(value) {
             let mut apart = Frame::new(self.names.clone(), function);
             let outer = self.defining.replace(self.program.constants[index].pos);
             let text = self.value(value, &mut apart);
@@ -111,6 +132,15 @@ impl Writer<'_> {
         }
         self.decided.insert(index, defined);
         Ok(defined.then_some(name))
+    }
+}
+
+/// The letters of a text the checker knows: a text in quotes or a constant
+/// that is one.
+fn known_letters(expr: &Expr) -> Option<&str> {
+    match &expr.kind {
+        ExprKind::Constant { value, .. } => known_letters(value),
+        _ => letters_of(expr).filter(|_| expr.ty == Type::Text),
     }
 }
 

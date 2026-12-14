@@ -73,6 +73,13 @@ main {
     );
 }
 
+/// A clone of a text in quotes counts like any other clone.
+#[test]
+fn a_clone_of_a_text_in_quotes_counts() {
+    let source = "main {\n    name = \"ann\"\n    other = name.clone()\n    print(other)\n}\n";
+    assert_eq!(copies(source), ("ann\n".to_string(), 1));
+}
+
 #[test]
 fn a_text_and_a_list_move_and_a_clone_shares_nothing() {
     let source = r#"main {

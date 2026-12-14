@@ -581,3 +581,196 @@ main {
         assert!(c.contains(line), "{line} is not in:\n{c}");
     }
 }
+
+/// A text in quotes is a `Text` with capacity 0 that points at bytes the
+/// program keeps, so it needs no block and no drop, also in a field, in a
+/// list and where `+=` grows it.
+#[test]
+fn a_text_in_quotes_needs_no_block() {
+    let source = r#"Person {
+    name: Text
+}
+
+main {
+    word = "world"
+    word += "!"
+    ann = Person { name: "Ann" }
+    names = ["Ann" "John"]
+    names.append("Bob")
+    print(word)
+    print(ann.name)
+    print(names)
+}
+"#;
+    assert_eq!(freed(source), "world!\nAnn\n[\"Ann\" \"John\" \"Bob\"]\n");
+    let (dir, output) = build(source);
+    assert!(output.status.success());
+    let c = read_to_string(dir.path().join("target/.c/main/main.c")).unwrap();
+    assert!(!c.contains("Text_new("), "{c}");
+    for line in [
+        "word = (Text){{\"world\", 5}, 0};",
+        "(Person){ .name = (Text){{\"Ann\", 3}, 0} }",
+        "((Text *)list.data)[1] = (Text){{\"John\", 4}, 0};",
+    ] {
+        assert!(c.contains(line), "{line} is not in:\n{c}");
+    }
+}
+
+/// A local set once from a text in quotes and never changed is a
+/// `TextView` with no block and no drop, and each use reads it. A local
+/// that changes or moves stays a `Text`.
+#[test]
+fn a_local_that_keeps_its_text_in_quotes_is_a_view() {
+    let source = r#"shout(word: Text) {
+    print(word + "!")
+}
+
+keep(word: Text) -> [Text] = [word]
+
+main {
+    name = "Ann"
+    print(name)
+    shout(name)
+    print(name == "Ann")
+    print("{name} and {name.count}")
+    for word in ["x" "y"] {
+        print(word + name)
+    }
+    grown = "a"
+    grown += "b"
+    print(grown)
+    kept = "k"
+    print(keep(kept))
+}
+"#;
+    assert_eq!(
+        freed(source),
+        "Ann\nAnn!\ntrue\nAnn and 3\nxAnn\nyAnn\nab\n[\"k\"]\n"
+    );
+    let (dir, output) = build(source);
+    assert!(output.status.success());
+    let c = read_to_string(dir.path().join("target/.c/main/main.c")).unwrap();
+    for line in [
+        "TextView name = {\"Ann\", 3};",
+        "shout(name);",
+        "Text grown = {};",
+        "Text kept = {};",
+    ] {
+        assert!(c.contains(line), "{line} is not in:\n{c}");
+    }
+    assert!(!c.contains("Text_drop(name)"), "{c}");
+}
+
+/// A text constant is 1 C constant that each use names. `+` of texts in
+/// quotes and text constants is joined while compiling, also into a
+/// constant, and a local set from such a join keeps it as a view. A local
+/// is never joined.
+#[test]
+fn a_text_constant_is_a_c_constant_and_known_texts_join() {
+    let source = r#"GREETING = "hello"
+FULL = GREETING + " world"
+
+Person {
+    name: Text
+}
+
+main {
+    print(GREETING)
+    p = Person { name: GREETING }
+    print(p.name)
+    print(FULL)
+    print(GREETING + "!")
+    both = "a" + "b"
+    print(both)
+    word = "Ann"
+    print(word + "!")
+}
+"#;
+    assert_eq!(
+        freed(source),
+        "hello\nhello\nhello world\nhello!\nab\nAnn!\n"
+    );
+    let (dir, output) = build(source);
+    assert!(output.status.success());
+    let c = read_to_string(dir.path().join("target/.c/main/main.c")).unwrap();
+    for line in [
+        "static const TextView GREETING = {\"hello\", 5};",
+        "static const TextView FULL = {\"hello world\", 11};",
+        "math_print_text(GREETING);",
+        "(Person){ .name = (Text){GREETING, 0} }",
+        "math_print_text((TextView){\"hello!\", 6});",
+        "TextView both = {\"ab\", 2};",
+        "math_op_Text__add__Text(word, (TextView){\"!\", 1})",
+    ] {
+        assert!(c.contains(line), "{line} is not in:\n{c}");
+    }
+}
+
+/// `part`, `trim`, `split`, `lines` and `words` of a text that stays give
+/// a view into it where the code only reads the result while the text
+/// lives unchanged. A result that is kept, or that `+=` adds to its own
+/// text, is a copy.
+#[test]
+fn a_part_that_is_only_read_is_a_view() {
+    let source = r#"shout(word: Text) {
+    print(word + "!")
+}
+
+main {
+    line = "  a b"
+    line += "  "
+    print(line.trim())
+    shout(line.part(2, 2))
+    print(line.trim() == "a b")
+    print("[{line.trim()}]")
+    print(line.trim().part(0, 0))
+    print(line.split(" ").count)
+    for word in line.words {
+        print(word)
+    }
+    for text in "x\ny".lines {
+        print(text)
+    }
+    kept = line.trim()
+    print(kept)
+    other = line.clone()
+    other += other.trim()
+    print(other)
+}
+"#;
+    assert_eq!(
+        freed(source),
+        "a b\na!\ntrue\n[a b]\na\n6\na\nb\nx\ny\na b\n  a b  a b\n"
+    );
+    let (dir, output) = build(source);
+    assert!(output.status.success());
+    let c = read_to_string(dir.path().join("target/.c/main/main.c")).unwrap();
+    for line in [
+        "TextView part = Text_trim_view(line.view);",
+        "math_print_text(part);",
+        "Text_part_view(line.view, 2, 2)",
+        "Text_split_views(line.view, (TextView){\" \", 1})",
+        "Text_words_views(line.view)",
+        "Text_lines_views((TextView){\"x\\ny\", 3})",
+        "kept = given",
+        "Text_add_assign(&other, given",
+    ] {
+        assert!(c.contains(line), "{line} is not in:\n{c}");
+    }
+}
+
+/// A view promises no 0 byte behind its bytes, so a path that is a part
+/// of a text reaches C as a copy with one.
+#[test]
+fn a_part_of_a_text_is_a_whole_path() {
+    let source = r#"main {
+    path = "data.txt!"
+    print(write_file(path.part(0, 7), "hi"))
+    print(file_exists("data.txt"))
+    print(file_exists("data.txt!"))
+    print(read_file(path.part(0, 7)))
+    print("12x".part(0, 1).number)
+}
+"#;
+    assert_eq!(freed(source), "Ok\ntrue\nfalse\nOk(\"hi\")\nSome(12)\n");
+}
