@@ -1,15 +1,10 @@
-// An array: values of 1 type in a row, each at an index from 0. A type like
-// `[Z]` is `Array<Z>`.
 Array {
-    // How many elements.
     count -> Z { import C }
 
     is_empty -> Bool { import C }
 
-    // Puts the value behind the last element.
     append(value: T) { import C }
 
-    // A new array with the elements in their order, the smallest first.
     sorted -> [T] { import C }
 
     reversed -> [T] { import C }
@@ -18,31 +13,22 @@ Array {
 
     last -> T? { import C }
 
-    // Takes the element at `index` out. The elements behind it move down
-    // by 1.
     remove(index: Z) { import C }
 
-    // Puts the value at `index`. The elements from there on move up by 1.
     insert(index: Z, value: T) { import C }
 
-    // Takes the last element off.
     pop -> T? { import C }
 
-    // Capacity for exactly `count` more elements.
     reserve(count: Z) { import C }
 
-    // The capacity becomes the count.
     shrink_to_fit { import C }
 
     contains(value: T) -> Bool { import C }
 
-    // The index of the first element that is the same as the value.
     index_of(value: T) -> Z? { import C }
 
-    // The elements from the index `from` to the index `to`, both in.
     slice(from: Z, to: Z) -> [T] { import C }
 
-    // An array of what `f` gives for each element.
     map<U>(f: T -> U) -> [U] {
         made: [U] = []
         made.reserve(self.count)
@@ -52,7 +38,6 @@ Array {
         made
     }
 
-    // The elements `keep` says `true` for.
     filter(keep: T -> Bool) -> [T] {
         kept: [T] = []
         for item in self {
@@ -63,11 +48,8 @@ Array {
         kept
     }
 
-    // A new array in the order of `before`, which says if its first value
-    // goes in front of its second.
     sorted_by(before: (T, T) -> Bool) -> [T] { import C }
 
-    // The first element `wanted` says `true` for.
     find(wanted: T -> Bool) -> T? {
         for item in self {
             if wanted(item) {
@@ -95,8 +77,6 @@ Array {
         true
     }
 
-    // 1 value made from all elements. `next` takes the value so far and an
-    // element and gives the next value.
     fold<U>(start: U, next: (U, T) -> U) -> U {
         total = start
         for item in self {
@@ -105,17 +85,13 @@ Array {
         total
     }
 
-    // The elements of both.
     + [T] -> [T] { import C }
 
-    // The element at an index, which has to be in the array.
     [] Z -> T { import C }
 
-    // The element at an index for a write, which has to be in the array.
     []= Z -> T { import C }
 }
 
 Array<Text> {
-    // 1 text of the texts, with `separator` between each 2.
     join(separator: Text) -> Text { import C }
 }

@@ -5,17 +5,9 @@
 
 #include "array.h"
 
-/* A dictionary owns its keys and values, each key and its value in a slot of
-   its own. */
 typedef struct Dictionary {
-    /* A byte of state for each slot, as many bytes more as fill 8, then the
-       slots, each a key and its value. A dictionary with no capacity holds no
-       block, its data is the empty dictionary of `dictionary.c`. Never null
-       in a dictionary, null is the `None` of an optional one. */
     unsigned char *data;
-    /* The keys. */
     int64_t count;
-    /* The slots. */
     int64_t capacity;
 } Dictionary;
 

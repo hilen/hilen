@@ -399,13 +399,13 @@ main {
         error(&format!(
             "{node}main {{\n    n = Heap.new(Node {{ value: 1 up: Weak.empty }})\n    print(json(n))\n}}\n"
         )),
-        "main.math:8:11: json cannot write the field up of Node, a `Weak` has no form in JSON. Give Node a method `json`, for the field `up`, in line 144 of `value` with `T` as `Node`"
+        "main.math:8:11: json cannot write the field up of Node, a `Weak` has no form in JSON. Give Node a method `json`, for the field `up`, in line 120 of `value` with `T` as `Node`"
     );
     assert_eq!(
         error(&format!(
             "{node}main {{\n    back: Node = from_json(\"\")!\n}}\n"
         )),
-        "main.math:7:18: from_json cannot read the field up of Node, a `Weak` has no form in JSON, for the field `up`, in line 383 of `value` with `T` as `Node`"
+        "main.math:7:18: from_json cannot read the field up of Node, a `Weak` has no form in JSON, for the field `up`, in line 352 of `value` with `T` as `Node`"
     );
 }
 

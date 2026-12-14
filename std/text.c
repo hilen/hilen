@@ -5,11 +5,8 @@
 #include "memory.h"
 #include "text.h"
 
-/* Every empty text points here, so it takes no memory of its own. */
 static char math_empty_text[1] = "";
 
-/* The bytes of the block of a text with a capacity of `capacity` bytes,
-   with its 0 byte. */
 static size_t math_text_bytes(int64_t capacity) {
     return (size_t)capacity + 1;
 }
@@ -18,7 +15,7 @@ Text Text_with_length(int64_t length) {
     if (length == 0) {
         return (Text){{math_empty_text, 0}, 0};
     }
-    char *bytes = math_take(math_text_bytes(length));
+    char *bytes = malloc(math_text_bytes(length));
     bytes[length] = 0;
     math_live++;
     return (Text){{bytes, length}, length};
@@ -39,7 +36,6 @@ Text Text_of_c(const char *bytes) {
     return Text_new(bytes, (int64_t)strlen(bytes));
 }
 
-/* A copy of a text, which shares nothing with it. */
 Text Text_clone(TextView text) {
     if (text.bytes == nullptr) {
         return (Text){};
@@ -52,13 +48,10 @@ void Text_drop(Text text) {
     if (text.capacity == 0) {
         return;
     }
-    math_give((char *)text.view.bytes, math_text_bytes(text.capacity));
+    free((char *)text.view.bytes);
     math_live--;
 }
 
-/* The byte behind a view is always readable: it lies in the text the view
-   is a part of, or it is the 0 byte at the end of that text. Only when it
-   is no 0 byte the bytes are copied, into `held`. */
 const char *math_terminated(TextView text, Text *held) {
     if (text.bytes == nullptr || text.bytes[text.length] == 0) {
         return text.bytes;
@@ -72,9 +65,6 @@ bool Text_eq(TextView first, TextView second) {
            memcmp(first.bytes, second.bytes, (size_t)first.length) == 0;
 }
 
-/* The order of 2 texts by their bytes: below 0 when the first goes in
-   front, 0 when they are the same. A text that starts another one goes
-   in front of it. */
 static int math_compare(TextView first, TextView second) {
     int64_t shared = first.length < second.length ? first.length : second.length;
     int found = memcmp(first.bytes, second.bytes, (size_t)shared);
@@ -84,18 +74,13 @@ static int math_compare(TextView first, TextView second) {
     return (first.length > second.length) - (first.length < second.length);
 }
 
-/* The bytes of `first` go in front of the ones of `second`. */
 bool Text_lt(TextView first, TextView second) {
     return math_compare(first, second) < 0;
 }
 
-/* The methods of a text. */
-
 int64_t Text_count(TextView text) {
     int64_t letters = 0;
     for (int64_t at = 0; at < text.length; at++) {
-        /* A letter of UTF-8 is 1 first byte and the bytes of the form
-           10xxxxxx behind it. */
         letters += ((unsigned char)text.bytes[at] & 0xC0) != 0x80;
     }
     return letters;
@@ -105,10 +90,6 @@ bool Text_is_empty(TextView text) {
     return text.length == 0;
 }
 
-/* `+=`: `added` bytes at `bytes` behind the ones of `text`. The text
-   grows where it is, into a capacity that doubles when it is full, so a
-   text that grows piece by piece is copied only a few times. The bytes
-   may be the ones of `text` itself. */
 void Text_add_assign_bytes(Text *text, const char *bytes, int64_t added) {
     if (added == 0) {
         return;
@@ -122,12 +103,12 @@ void Text_add_assign_bytes(Text *text, const char *bytes, int64_t added) {
             capacity = length;
         }
         if (text->capacity == 0) {
-            own = math_take(math_text_bytes(capacity));
+            own = malloc(math_text_bytes(capacity));
             memcpy(own, text->view.bytes, (size_t)before);
             math_live++;
         } else {
             int same = bytes == text->view.bytes;
-            own = math_retake(own, math_text_bytes(text->capacity), math_text_bytes(capacity));
+            own = realloc(own, math_text_bytes(capacity));
             if (same) {
                 bytes = own;
             }
@@ -143,7 +124,6 @@ void Text_add_assign(Text *text, TextView piece) {
     Text_add_assign_bytes(text, piece.bytes, piece.length);
 }
 
-/* 1 when the text holds exactly the `length` bytes at `bytes`. */
 bool Text_eq_bytes(TextView text, const char *bytes, int64_t length) {
     return text.length == length && memcmp(text.bytes, bytes, (size_t)length) == 0;
 }
@@ -166,9 +146,6 @@ static int math_digits(const char **at) {
     return *at > start;
 }
 
-/* The number a text is: `Some` with the number, or `None`. A number is
-   written as in Math, with a sign in front if any, or as `print` writes one
-   that has no end, `inf` or `nan`. */
 static Option_R math_number_at(const char *start) {
     Option_R none = {.tag = 1};
     const char *at = start;
@@ -220,11 +197,9 @@ static void math_text_down(void *element) {
     Text_drop(*(Text *)element);
 }
 
-/* The table of an array of texts. */
 static const math_type math_texts_type = {sizeof(Text), 0, 0, sizeof(Text), math_text_up,
                                           math_text_down, nullptr, nullptr, nullptr, nullptr};
 
-/* A new empty array of texts. */
 Array math_texts_new() {
     return Array_new(0, &math_texts_type);
 }
@@ -234,9 +209,6 @@ void math_texts_add(Array *list, const char *bytes, int64_t length) {
     Array_append(list, &math_texts_type, &text);
 }
 
-/* A piece of a text into a list: a copy of its own, or with `views` a
-   text with no block that points into the text, which no drop frees and a
-   clone copies. */
 static void math_piece_add(Array *list, const char *bytes, int64_t length, bool views) {
     if (!views) {
         math_texts_add(list, bytes, length);
@@ -250,8 +222,6 @@ static int math_blank(char c) {
     return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\v' || c == '\f';
 }
 
-/* The lines of a text, without their ends. An end is `\n` or `\r\n`, and
-   the end of the last line is no start of 1 more. */
 static Array math_lines(TextView text, bool views) {
     Array lines = math_texts_new();
     int64_t start = 0;
@@ -280,8 +250,6 @@ Array Text_lines_views(TextView text) {
     return math_lines(text, true);
 }
 
-/* The words of a text: the pieces between spaces, tabs and ends of
-   lines. */
 static Array math_words(TextView text, bool views) {
     Array words = math_texts_new();
     int64_t at = 0;
@@ -308,8 +276,6 @@ Array Text_words_views(TextView text) {
     return math_words(text, true);
 }
 
-/* The pieces of a text between each 2 places of `separator`, empty ones
-   too. An empty separator gives each letter. */
 static Array math_split(TextView text, TextView separator, bool views) {
     Array pieces = math_texts_new();
     int64_t width = separator.length;
@@ -346,7 +312,6 @@ Array Text_split_views(TextView text, TextView separator) {
     return math_split(text, separator, true);
 }
 
-/* The text without the spaces, tabs and ends of lines at its 2 ends. */
 TextView Text_trim_view(TextView text) {
     int64_t start = 0;
     int64_t end = text.length;
@@ -383,8 +348,6 @@ bool Text_ends_with(TextView text, TextView part) {
     return from >= 0 && memcmp(text.bytes + from, part.bytes, (size_t)part.length) == 0;
 }
 
-/* Bytes. Each function checks that a place is in range. */
-
 int64_t Text_size(TextView text) {
     return text.length;
 }
@@ -399,14 +362,10 @@ int64_t Text_byte(TextView text, int64_t at) {
     return (unsigned char)text.bytes[at];
 }
 
-/* A byte in the middle of a letter, which is no first byte of one. */
 static int math_inside_letter(TextView text, int64_t at) {
     return at < text.length && ((unsigned char)text.bytes[at] & 0xC0) == 0x80;
 }
 
-/* The bytes from `from` to `to`, both in. With `to` below `from` there are
-   none. A part that cuts a letter stops the program, so every text stays
-   UTF-8. */
 TextView Text_part_view(TextView text, int64_t from, int64_t to) {
     if (to < from) {
         return (TextView){text.bytes, 0};
@@ -433,7 +392,6 @@ Text Text_part(TextView text, int64_t from, int64_t to) {
     return Text_new(part.bytes, part.length);
 }
 
-/* The text of the letter with the number `code`, in UTF-8. */
 Text math_letter(int64_t code) {
     if (code < 0 || code > 0x10FFFF || (code >= 0xD800 && code <= 0xDFFF)) {
         char message[96] = {};
@@ -465,7 +423,6 @@ Text math_letter(int64_t code) {
     return Text_new(bytes, length);
 }
 
-
 static uint64_t math_mix(uint64_t hash, uint64_t bits) {
     hash ^= bits + 0x9e3779b97f4a7c15u + (hash << 6) + (hash >> 2);
     hash ^= hash >> 31;
@@ -474,7 +431,6 @@ static uint64_t math_mix(uint64_t hash, uint64_t bits) {
     return hash;
 }
 
-/* The hash so far, `hash`, with the bytes of a text. */
 uint64_t math_hash_text(uint64_t hash, TextView text) {
     uint64_t letters = 0xcbf29ce484222325u;
     for (int64_t at = 0; at < text.length; at++) {

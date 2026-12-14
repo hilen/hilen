@@ -1,36 +1,15 @@
-// JSON, https://www.json.org. `json` writes a value of any type as JSON
-// text, `pretty_json` writes it with each value on its own line, and
-// `from_json` reads a value of any type from JSON text.
-//
-// A struct is an object with a key for each field. A field that is `None`
-// is left out, and a struct with a method `json` writes itself by it. A
-// heap is its value, and a `Weak` has no form in JSON, so a struct with one
-// writes itself by its own method `json`. A
-// case of an enum with no value is the text of its name, like "V4", and a
-// case with values is an object with its name as the key, like
-// {"Step":[1,2]}. A key of a dictionary is a text, a number or a case with
-// no value.
-
-// Writes a value as JSON on 1 line, like {"x":1,"y":2}.
 json T -> Text {
     writer = JsonWriter { out: "" pretty: false depth: 0 }
     writer.value(a)
     writer.out
 }
 
-// Writes a value as JSON with each value on its own line and 2 spaces for
-// each level.
 pretty_json T -> Text {
     writer = JsonWriter { out: "" pretty: true depth: 0 }
     writer.value(a)
     writer.out
 }
 
-// Reads a value of the type `T`, like `p: Point = from_json(text)?` or
-// `from_json<Point>(text)`. A key that no field has is skipped, and a
-// missing key or `null` gives `None` to an optional field. An `Err` names
-// the path of the value and its line and column, like
-// `points[0].x at 1:15: expected a number, found "a"`.
 from_json Text -> Result<T> {
     reader = JsonReader { text: a.clone() at: 0 }
     reader.space()
@@ -47,11 +26,9 @@ from_json Text -> Result<T> {
     }
 }
 
-// The text `json` and `pretty_json` write a value into.
 JsonWriter {
     out: Text
     pretty: Bool
-    // How many arrays and objects stand around the next value.
     depth: Z
 }
 
@@ -67,7 +44,6 @@ JsonWriter {
             }
             Text quoted(a)
             Number(number) {
-                // Only an infinite number and NaN minus itself is no 0.
                 if number.real {
                     if a - a != 0 {
                         json_stop("json cannot write {a}", out)
@@ -201,12 +177,10 @@ JsonWriter {
         }
     }
 
-    // The value a heap or a `Weak` points to.
     held<Value> Weak<Value> {
         value<Value>(a)
     }
 
-    // A text in quotes, with an escape for `"`, `\` and each byte below 32.
     quoted Text {
         out += "\""
         start = 0
@@ -226,7 +200,6 @@ JsonWriter {
         out += "\""
     }
 
-    // The start of an item of an array or an object.
     item Bool {
         if not a {
             out += ","
@@ -234,7 +207,6 @@ JsonWriter {
         line()
     }
 
-    // The `:` between a key and its value.
     colon {
         out += ":"
         if pretty {
@@ -242,7 +214,6 @@ JsonWriter {
         }
     }
 
-    // The end of the items of an array or an object.
     close Bool {
         depth = depth - 1
         if not a {
@@ -250,7 +221,6 @@ JsonWriter {
         }
     }
 
-    // A new line in front of an item, in `pretty_json`.
     line {
         if pretty {
             out += "\n"
@@ -261,7 +231,6 @@ JsonWriter {
     }
 }
 
-// The place `from_json` reads JSON text at.
 JsonReader {
     text: Text
     at: Z
@@ -497,8 +466,6 @@ JsonReader {
         _ refuse("from_json cannot read {T.type}")
     }
 
-    // The key of a dictionary of the type `T` from the text of a key of
-    // an object, which starts at `start`.
     key_of(name: Text, start: Z) -> Result<T> = T.type {
         Text Ok(name)
         Number(_) {
@@ -534,8 +501,6 @@ JsonReader {
         _ refuse("from_json cannot read a key of the type {T.type}")
     }
 
-    // A number of the type `T`. A whole number type takes only a whole
-    // number in its range.
     number -> Result<T> = T.type {
         Number(kind) {
             start = at
@@ -590,7 +555,6 @@ JsonReader {
         _ refuse("number reads only a number type")
     }
 
-    // Steps over a number. True when it has no `.` and no exponent.
     scan -> Result<Bool> {
         start = at
         if peek == '-' {
@@ -633,7 +597,6 @@ JsonReader {
         Ok(whole)
     }
 
-    // A text in quotes, with its escapes read.
     quoted -> Result<Text> {
         if peek != '"' {
             return Err("expected a text, found {found}")
@@ -671,7 +634,6 @@ JsonReader {
         Err("a text has no `\"` at its end")
     }
 
-    // The letter of an escape, from the letter behind its `\`.
     escape -> Result<Text> {
         byte = peek
         at++
@@ -690,7 +652,6 @@ JsonReader {
         if byte == 't' {
             return Ok("\t")
         }
-        // A carriage return, a backspace and a form feed.
         if byte == 'r' {
             return Ok(letter(13))
         }
@@ -705,8 +666,6 @@ JsonReader {
             return Err("expected an escape, found {found}")
         }
         code = hex?
-        // A letter above 65535 is a pair of 2 escapes: a high half from
-        // 55296 and a low half from 56320.
         if 56320 <= code < 57344 {
             return Err("a low half of a pair of escapes stands with no high half in front of it")
         }
@@ -724,7 +683,6 @@ JsonReader {
         Ok(letter(65536 + (code - 55296) * 1024 + (low - 56320)))
     }
 
-    // The number of 4 hex digits.
     hex -> Result<Z> {
         code: Z = 0
         for index = 1..4 {
@@ -745,13 +703,11 @@ JsonReader {
         Ok(code)
     }
 
-    // A new heap with the value that is read.
     heap<Value> -> Result<Heap<Value>> {
         held: Value = value?
         Ok(Heap.new(held))
     }
 
-    // Steps over a value of any type, which no field takes.
     skip -> Result {
         byte = peek
         if byte == '"' {
@@ -806,22 +762,18 @@ JsonReader {
         Ok
     }
 
-    // Steps over spaces, tabs and line ends.
     space {
         while at < text.size and json_blank(text.byte(at)) {
             at++
         }
     }
 
-    // The byte at the place, or 0 at the end of the text.
     peek -> U8 = if at < text.size { text.byte(at) } else { 0 }
 
-    // The 4 bytes from the place on are these.
     four(first: U8, second: U8, third: U8, fourth: U8) -> Bool {
         at + 3 < text.size and text.byte(at) == first and text.byte(at + 1) == second and text.byte(at + 2) == third and text.byte(at + 3) == fourth
     }
 
-    // What stands at the place, for a message, like `"a"`.
     found -> Text {
         if at >= text.size {
             return "the end of the text"
@@ -836,14 +788,10 @@ JsonReader {
     }
 }
 
-// A space, a tab, a line end or a carriage return, which stand between
-// the parts of JSON.
 json_blank U8 -> Bool = a == ' ' or a == '\n' or a == '\t' or a == 13
 
-// A byte that a text in quotes holds as it is.
 json_plain U8 -> Bool = a != '"' and a != '\\' and a >= 32
 
-// The escape of a byte in a text in quotes.
 json_escape U8 -> Text {
     if a == '"' {
         return "\\\""
@@ -870,12 +818,8 @@ json_escape U8 -> Text {
     "\\u00{hex.part(a / 16, a / 16)}{hex.part(a % 16, a % 16)}"
 }
 
-// A real number in the type `T`, which is `R` or `F32`.
 json_real R -> T = if T.type == F32.type { F32(a) } else { a }
 
-// A whole number in the type `T`, from its size and its sign, which fit
-// in it. The smallest number of a signed type is 1 further from 0 than the
-// biggest one, so a number below 0 is made from a size 1 smaller.
 json_whole(size: U128, negative: Bool) -> T {
     if T.type == U8.type {
         U8(size)
@@ -914,7 +858,6 @@ json_whole(size: U128, negative: Bool) -> T {
     }
 }
 
-// The message of a fault of `from_json` at the byte `at` of `text`.
 json_error(text: Text, at: Z, why: Text) -> Text {
     line = 1
     column = 1
@@ -935,8 +878,6 @@ json_error(text: Text, at: Z, why: Text) -> Text {
     }
 }
 
-// Stops the program, since `json` cannot write the value whose place is
-// the end of the JSON text `out`.
 json_stop(why: Text, out: Text) {
     path = json_path(out, out.size)
     if path.is_empty {
@@ -947,11 +888,7 @@ json_stop(why: Text, out: Text) {
     exit(1)
 }
 
-// The path of the value at the byte `end` of JSON text, like
-// `points[0].x`, from the arrays and the objects that are open there.
 json_path(text: Text, end: Z) -> Text {
-    // For each open one: the key of an object, and the index in an array
-    // or -1 for an object.
     keys: [Text] = []
     places: [Z] = []
     at = 0

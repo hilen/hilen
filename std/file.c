@@ -12,8 +12,6 @@
 #include "file.h"
 #include "memory.h"
 
-/* The reason of an `Err`, like `cannot read data.txt: no such file or
-   directory`. `to` is the second path of a call that takes 2. */
 static Text math_reason(const char *verb, TextView path, const TextView *to,
                         const char *reason) {
     math_bytes message = {nullptr, 0, 0};
@@ -28,8 +26,6 @@ static Text math_reason(const char *verb, TextView path, const TextView *to,
     math_add_bytes(&message, ": ", 2);
     size_t start = message.length;
     math_add_bytes(&message, reason, strlen(reason));
-    /* C says the reason with a capital first letter, every message of
-       Math starts small. */
     if (message.length > start && message.bytes[start] >= 'A' && message.bytes[start] <= 'Z') {
         message.bytes[start] = (char)(message.bytes[start] - 'A' + 'a');
     }
@@ -42,8 +38,6 @@ static Text math_reason_of(const char *verb, TextView path, const TextView *to, 
     return math_reason(verb, path, to, strerror(error));
 }
 
-/* The result of a call with the reason of its fault, or with none when its
-   bytes are null. */
 static Result math_done(Text reason) {
     if (reason.view.bytes == nullptr) {
         return (Result){ .tag = 0 };
@@ -51,14 +45,12 @@ static Result math_done(Text reason) {
     return (Result){ .tag = 1, .as.Err = { reason } };
 }
 
-/* A path holds no 0 byte, so C reads all of it. */
 static int math_path_fits(TextView path) {
     return memchr(path.bytes, 0, (size_t)path.length) == nullptr;
 }
 
 static const char *const MATH_ZERO = "the path holds a 0 byte";
 
-/* The kind of what is at a path: 0 for nothing, else the mode of stat. */
 static mode_t math_kind(TextView path) {
     if (!math_path_fits(path)) {
         return 0;
@@ -78,8 +70,6 @@ bool math_folder_exists(TextView path) {
     return S_ISDIR(math_kind(path));
 }
 
-/* The file at a path, opened for reading. nullptr when it cannot be read,
-   with the reason at `reason`. */
 static FILE *math_open_read(TextView path, const char *verb, const TextView *to,
                             Text *reason) {
     if (!math_path_fits(path)) {
@@ -100,7 +90,6 @@ static FILE *math_open_read(TextView path, const char *verb, const TextView *to,
     return file;
 }
 
-/* Reads all of a file into `into`. 0 on a fault, with errno set. */
 static int math_read_all(FILE *file, math_bytes *into) {
     char chunk[65536] = {};
     size_t got = 0;
@@ -132,8 +121,6 @@ Result_Text math_read_file(TextView path) {
     return result;
 }
 
-/* Writes the bytes into the file at a path, which `mode` opens. Gives the
-   reason of a fault, one with null bytes when it worked. */
 static Text math_put(TextView path, const char *bytes, size_t length, const char *mode,
                       const char *verb) {
     if (!math_path_fits(path)) {
@@ -149,8 +136,6 @@ static Text math_put(TextView path, const char *bytes, size_t length, const char
     errno = 0;
     int written = fwrite(bytes, 1, length, file) == length;
     int error = errno != 0 ? errno : EIO;
-    /* The bytes can wait in a buffer, so a fault can show only at the
-       close. */
     int closed = fclose(file) == 0;
     if (written && !closed) {
         error = errno != 0 ? errno : EIO;
@@ -224,8 +209,6 @@ Result math_rename(TextView from, TextView to) {
     return math_done((Text){0});
 }
 
-/* Makes the folder at a path and each folder above it that is missing.
-   A folder that is there already is fine. */
 Result math_make_folder(TextView path) {
     if (!math_path_fits(path)) {
         return math_done(math_reason("make", path, nullptr, MATH_ZERO));
@@ -233,7 +216,7 @@ Result math_make_folder(TextView path) {
     if (path.length == 0) {
         return math_done(math_reason_of("make", path, nullptr, ENOENT));
     }
-    char *copy = math_alloc((size_t)path.length + 1);
+    char *copy = malloc((size_t)path.length + 1);
     memcpy(copy, path.bytes, (size_t)path.length);
     copy[path.length] = 0;
     for (char *at = copy + 1;; at++) {
@@ -259,7 +242,6 @@ Result math_make_folder(TextView path) {
     return math_done((Text){0});
 }
 
-/* Removes the folder at a path, which has to be empty. */
 Result math_remove_folder(TextView path) {
     if (!math_path_fits(path)) {
         return math_done(math_reason("remove", path, nullptr, MATH_ZERO));
@@ -278,8 +260,6 @@ static int math_by_name(const void *first, const void *second) {
     return strcmp(*(char *const *)first, *(char *const *)second);
 }
 
-/* The names in the folder at a path, files and folders, in the order of
-   their bytes. */
 Result_Text_list math_read_folder(TextView path) {
     if (!math_path_fits(path)) {
         Text reason = math_reason("read", path, nullptr, MATH_ZERO);
@@ -310,7 +290,7 @@ Result_Text_list math_read_folder(TextView path) {
             names = grown;
         }
         size_t length = strlen(entry->d_name);
-        names[count] = math_alloc(length + 1);
+        names[count] = malloc(length + 1);
         memcpy(names[count], entry->d_name, length + 1);
         count++;
     }

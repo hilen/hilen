@@ -1,5 +1,3 @@
-// SQLite, https://sqlite.org.
-
 import C "sqlite3" {
     SQLite3
     SQLite3Stmt
@@ -11,7 +9,6 @@ import C "sqlite3" {
     sqlite3_prepare_v2(db: SQLite3, sql: Text, bytes: I32, statement -> SQLite3Stmt?, rest -> CText?) -> I32
     sqlite3_bind_parameter_count SQLite3Stmt -> I32
 
-    // A destructor of -1 is SQLITE_TRANSIENT: SQLite copies the text.
     sqlite3_bind_text(statement: SQLite3Stmt, index: I32, text: Text, bytes: I32, destructor: I64) -> I32
     sqlite3_step SQLite3Stmt -> I32
     sqlite3_column_count SQLite3Stmt -> I32
@@ -25,7 +22,6 @@ Database {
     handle: SQLite3
 }
 
-// Opens or makes the database file. `:memory:` keeps it in memory.
 open_database Text -> Result<Database> {
     code = sqlite3_open(a, found)
     found {
@@ -43,13 +39,11 @@ open_database Text -> Result<Database> {
 }
 
 Database {
-    // Runs 1 or more statements. Each `?` takes the next text of `values`.
     run(sql: Text, values: [Text]) -> Result {
         rows(sql, values)?
         Ok
     }
 
-    // The rows the statements give, `None` for a column with no value.
     rows(sql: Text, values: [Text]) -> Result<[[Text?]]> {
         found: [[Text?]] = []
         left = sql
@@ -102,7 +96,6 @@ Database {
         Ok(found)
     }
 
-    // The id of the row the last `insert` made.
     last_id = sqlite3_last_insert_rowid(handle)
 
     close {

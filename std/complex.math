@@ -1,12 +1,8 @@
-// The complex numbers. `C` holds the real part `r` and the imaginary part
-// `i`, and a number with `i` right behind it, like `4i`, is a `C`.
-
 C {
     r: R
     i: R
 }
 
-// The imaginary unit.
 I = 1i
 
 C {
@@ -31,12 +27,8 @@ C {
 
     / R = C { r: r / a i: i / a }
 
-    // A whole power is multiplied, so `I^2` is exactly -1. Any other power
-    // goes through the logarithm.
     ^ R {
         if a == floor(a) {
-            // A number with no end is whole for `floor`, and halving it
-            // never ends.
             if a - a == 0 { whole(a) } else { formula(C { r: a i: 0 }) }
         } else {
             formula(C { r: a i: 0 })
@@ -45,26 +37,19 @@ C {
 
     ^ C = if a.i == 0 { self ^ a.r } else { formula(a) }
 
-    // The same number with the other sign of its imaginary part.
     conj = C { r: r i: -i }
 
-    // The distance from 0.
     abs = sqrt(r^2 + i^2)
 
-    // The angle from the real numbers right of 0, from -PI to PI.
     arg = atan2(i, r)
 
-    // e to the power of this number.
     exp {
         size = exp(r)
         C { r: size * cos(i) i: size * sin(i) }
     }
 
-    // The natural logarithm, with its imaginary part from -PI to PI.
     log = C { r: log(abs) i: arg }
 
-    // A whole power, by multiplying. It squares the half power, so a big
-    // power takes few steps.
     whole R {
         if a < 0 {
             1 / whole(-a)
@@ -77,10 +62,8 @@ C {
         }
     }
 
-    // Any power: e to the power of it times the logarithm.
     formula C {
         result = (log * a).exp
-        // The logarithm of 0 has no end, and 0 to a power right of 0 is 0.
         if abs == 0 {
             if a.r > 0 { C { r: 0 i: 0 } } else { result }
         } else {
@@ -89,7 +72,6 @@ C {
     }
 }
 
-// The operators with a number left of a complex number.
 R {
     + C = C { r: self + a.r i: a.i }
 

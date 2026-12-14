@@ -175,7 +175,7 @@ fn a_file_of_the_standard_library_and_an_export_have_explicit_code() {
     assert!(
         explicit
             .text
-            .contains("impl Time {\n    // Seconds later.\n    fn +(self: Time, a: R) -> Time {\n"),
+            .contains("impl Time {\n    fn +(self: Time, a: R) -> Time {\n"),
         "{}",
         explicit.text
     );

@@ -1,4 +1,5 @@
 #include <math.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "dictionary.h"
@@ -6,7 +7,6 @@
 
 enum { SLOT_EMPTY = 0, SLOT_FULL = 1, SLOT_GONE = 2 };
 
-/* Every empty dictionary points here, so it takes no memory of its own. */
 static unsigned char math_empty_dictionary[1] = {};
 
 static int64_t math_states(int64_t capacity) {
@@ -25,13 +25,12 @@ static unsigned char *math_value_at(const Dictionary *list, const math_type *typ
     return math_slot(list, type, at) + type->value_at;
 }
 
-/* A dictionary of no keys with `capacity` empty slots. */
 static Dictionary math_make(int64_t capacity, const math_type *type) {
     if (capacity == 0) {
         return (Dictionary){math_empty_dictionary, 0, 0};
     }
     size_t bytes = math_dictionary_bytes(capacity, type);
-    unsigned char *data = math_take(bytes);
+    unsigned char *data = malloc(bytes);
     memset(data, 0, bytes);
     math_live++;
     return (Dictionary){data, 0, capacity};
@@ -39,13 +38,11 @@ static Dictionary math_make(int64_t capacity, const math_type *type) {
 
 static void math_free(Dictionary *list, const math_type *type) {
     if (list->capacity > 0) {
-        math_give(list->data, math_dictionary_bytes(list->capacity, type));
+        free(list->data);
         math_live--;
     }
 }
 
-/* Copies each key and value of a dictionary where it stands, with `up`,
-   or drops each one. */
 static void math_each_entry(const Dictionary *list, const math_type *type, int up) {
     math_each value = up ? type->clone : type->release;
     math_each key = up ? type->key_clone : type->key_release;
@@ -70,7 +67,6 @@ void Dictionary_drop(Dictionary list, const math_type *type) {
     math_free(&list, type);
 }
 
-/* A copy of a dictionary, whose keys and values are copies too. */
 Dictionary Dictionary_clone(const Dictionary *list, const math_type *type) {
     if (list->data == nullptr) {
         return *list;
@@ -93,8 +89,6 @@ int64_t Dictionary_count(const Dictionary *list) {
     return list->count;
 }
 
-/* A real in the form it is kept and compared in: a zero with no sign, and
-   1 form of not a number. */
 static double math_plain(double real) {
     if (real == 0) {
         return 0.0;
@@ -113,8 +107,6 @@ static uint64_t math_mix(uint64_t hash, uint64_t bits) {
     return hash;
 }
 
-/* The hash of a key goes from part to part. These take the next real, or
-   the next text, into it. The code of Math calls them for each key. */
 uint64_t math_hash_real(uint64_t hash, double real) {
     real = math_plain(real);
     uint64_t bits = 0;
@@ -122,15 +114,12 @@ uint64_t math_hash_real(uint64_t hash, double real) {
     return math_mix(hash, bits);
 }
 
-
 bool math_eq_real(double first, double second) {
     first = math_plain(first);
     second = math_plain(second);
     return memcmp(&first, &second, sizeof first) == 0;
 }
 
-/* The same for the bits of a whole number. Each bit counts there, so 2
-   keys are the same only when all their bits are. */
 uint64_t math_hash_bits(uint64_t hash, uint64_t bits) {
     return math_mix(hash, bits);
 }
@@ -139,7 +128,6 @@ bool math_eq_bits(uint64_t first, uint64_t second) {
     return first == second;
 }
 
-/* The slot of a key, or -1 when the dictionary does not have it. */
 static int64_t math_find_slot(const Dictionary *list, const void *key,
                                  const math_type *type) {
     if (list->capacity == 0) {
@@ -158,8 +146,6 @@ static int64_t math_find_slot(const Dictionary *list, const void *key,
     return -1;
 }
 
-/* A dictionary with a capacity for `count` keys. One of no keys holds no
-   block. */
 Dictionary Dictionary_new(int64_t count, const math_type *type) {
     if (count == 0) {
         return math_make(0, type);
@@ -171,8 +157,6 @@ Dictionary Dictionary_new(int64_t count, const math_type *type) {
     return math_make(capacity, type);
 }
 
-/* Puts the slots of a dictionary into a block with twice the capacity, 8 for
-   one with none. */
 static void math_grow(Dictionary *list, const math_type *type) {
     Dictionary grown = math_make(list->capacity == 0 ? 8 : list->capacity * 2, type);
     grown.count = list->count;
@@ -192,9 +176,6 @@ static void math_grow(Dictionary *list, const math_type *type) {
     *list = grown;
 }
 
-/* The value of a key of a dictionary. A key it does not have yet is
-   added, with a value of zeros, which holds no list and no text. The key
-   moves into the dictionary, and a key it has already is dropped. */
 void *Dictionary_index_mut(Dictionary *list, void *key, const math_type *type) {
     int64_t found = math_find_slot(list, key, type);
     if (found >= 0) {
@@ -222,8 +203,6 @@ void *Dictionary_index_mut(Dictionary *list, void *key, const math_type *type) {
     return slot + type->value_at;
 }
 
-/* Gives a key of a dictionary the value at `value`, which it takes
-   over. */
 void Dictionary_put(Dictionary *list, void *key, const void *value, const math_type *type) {
     unsigned char *slot = Dictionary_index_mut(list, key, type);
     if (type->release != nullptr) {
@@ -267,7 +246,6 @@ void Dictionary_remove(Dictionary *list, const void *key, const math_type *type)
     list->count--;
 }
 
-/* A new array of the keys of a dictionary. */
 Array Dictionary_keys(const Dictionary *list, const math_type *type) {
     math_type keys_type = {type->key_size, 0, 0, type->key_size, type->key_clone,
                               type->key_release, nullptr, nullptr, nullptr, nullptr};
@@ -286,4 +264,3 @@ Array Dictionary_keys(const Dictionary *list, const math_type *type) {
     }
     return keys;
 }
-

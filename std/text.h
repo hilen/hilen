@@ -6,23 +6,13 @@
 #include "array.h"
 #include "option.h"
 
-/* The bytes of a text that a function only reads. It owns nothing, and a
-   0 byte behind its bytes is not sure: a C call that reads up to one takes
-   the bytes from `math_terminated`. */
 typedef struct TextView {
     const char *bytes;
     int64_t length;
 } TextView;
 
-/* UTF-8 bytes. A text with a block owns it, with a 0 byte behind the
-   bytes. */
 typedef struct Text {
-    /* The bytes. A text with no capacity holds no block: its bytes are in
-       quotes in the program, are the empty text of `text.c`, or lie in a
-       text that lives longer. Never null in a text, null is the `None` of
-       a `Text?`. */
     TextView view;
-    /* How many bytes fit in front of the 0 byte, which `+=` fills. */
     int64_t capacity;
 } Text;
 
@@ -61,7 +51,6 @@ Text Text_part(TextView text, int64_t from, int64_t to);
 TextView Text_part_view(TextView text, int64_t from, int64_t to);
 Text math_letter(int64_t code);
 
-/* An array of texts, for the std C that gives one. */
 Array math_texts_new();
 void math_texts_add(Array *list, const char *bytes, int64_t length);
 

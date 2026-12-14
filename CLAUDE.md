@@ -20,13 +20,16 @@ Rules for an agent that works in this repo.
   machine lists them, each one belongs to an open codeloom.
   `hilen-inspect --app <id> app restart-server math` starts a new server in
   place of the old one in that codeloom, and the window stays open.
-  `hilen-inspect apps` lists the ids. Never close and start codeloom for a
-  deploy: a new window takes the keys the user types in another one. A
-  codeloom that has no `restart-server` yet, or that `hilen-inspect apps` does
-  not list, stays as it is, tell the user that its server is old. The deploy is
-  done when the newest log of codeloom has `math starts again` and then
-  `the server math is ready`, and `pgrep` lists no server from before the
-  install.
+  `hilen-inspect apps` lists the ids. The deploy is done when the newest log
+  of codeloom has `math starts again` and then `the server math is ready`, and
+  `pgrep` lists no server from before the install.
+- A change of `std` puts its C into a new folder of `~/.cache/math/c` of the
+  far account on kotik. The new server of Math deletes the old folder at its
+  first request for C. clangd still knows the old folder, so after that
+  request every tab of a file from the old folder is closed, and
+  `hilen-inspect --app <id> app restart-server c` starts a new clangd. The
+  deploy is done when the newest log of codeloom has `the server clangd is
+  ready` after that.
 - The gate is `make check`: typos, rustfmt, clippy and the tests.
   `.githooks/pre-push` runs it on the folder as it is before every push,
   untracked files too, through `far` on a machine with no cargo. A new clone

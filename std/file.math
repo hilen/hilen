@@ -1,29 +1,17 @@
-// The functions of files. Each one that can fail gives a `Result`, whose
-// `Err` says what went wrong, like `cannot read data.txt: no such file or
-// directory`.
-
 read_file(path: Text) -> Result<Text> { import C }
 
-// Makes the file anew, or a new one.
 write_file(path: Text, text: Text) -> Result { import C }
 
-// Puts the text behind what the file holds, in a new file when there is
-// none.
 append_file(path: Text, text: Text) -> Result { import C }
 
 file_exists(path: Text) -> Bool { import C }
 
 remove_file(path: Text) -> Result { import C }
 
-// The names of the files and folders in a folder, in the order of their
-// bytes.
 read_folder(path: Text) -> Result<[Text]> { import C }
 
-// Makes the folder and each folder above it that is missing. A folder that
-// is there already is fine.
 make_folder(path: Text) -> Result { import C }
 
-// Removes the folder, which has to be empty.
 remove_folder(path: Text) -> Result { import C }
 
 folder_exists(path: Text) -> Bool { import C }

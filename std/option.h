@@ -3,8 +3,6 @@
 
 #include <stdint.h>
 
-/* An element of an array or a dictionary, which C knows only by its
-   address: `Some` holds the address, and tag 1 is `None`. */
 typedef struct Option {
     uint8_t tag;
     void *value;

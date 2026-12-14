@@ -1,9 +1,6 @@
 #ifndef MATH_STD_H
 #define MATH_STD_H
 
-/* The C of a program writes the heads of `import C` itself. They say how
-   Math calls these functions, which can differ from the headers of C, so
-   the C compiler is not asked to compare. */
 #if defined(__clang__)
 #pragma clang diagnostic ignored "-Wincompatible-library-redeclaration"
 #pragma clang diagnostic ignored "-Wbuiltin-requires-header"

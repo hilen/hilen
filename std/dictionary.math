@@ -1,26 +1,17 @@
-// A dictionary: values of 1 type, each under a key of 1 type. A type like
-// `[Text: Z]` is `Dictionary<Text, Z>`.
 Dictionary {
-    // How many keys.
     count -> Z { import C }
 
     is_empty -> Bool { import C }
 
-    // An array of the keys.
     keys -> [K] { import C }
 
     contains(key: K) -> Bool { import C }
 
-    // The value of the key, `None` when the dictionary has no such key.
     get(key: K) -> V? { import C }
 
-    // Takes the key and its value out.
     remove(key: K) { import C }
 
-    // The value of a key, which the dictionary has to have.
     [] K -> V { import C }
 
-    // The value of a key for a write. A key the dictionary does not have
-    // yet is added.
     []= K -> V { import C }
 }

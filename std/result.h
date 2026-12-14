@@ -6,7 +6,6 @@
 #include "array.h"
 #include "text.h"
 
-/* A `Result` whose `Ok` holds no value. */
 typedef struct Result {
     uint8_t tag;
     union {

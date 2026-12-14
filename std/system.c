@@ -8,14 +8,10 @@
 #include "memory.h"
 #include "system.h"
 
-/* Stops the program with a message the compiler wrote, like the one for
-   a sum that left the range of its type. */
 void math_fail(const char *message) {
     math_stop(message);
 }
 
-/* The value of the environment variable `name`, or `None`. No variable
-   has a 0 byte in its name. */
 Text math_env(TextView name) {
     if (memchr(name.bytes, 0, (size_t)name.length) != nullptr) {
         return (Text){0};
@@ -26,8 +22,6 @@ Text math_env(TextView name) {
     return value;
 }
 
-/* The next line of stdin without its `\n` or `\r\n`, `None` at the end of
-   the input. */
 Text math_read_line() {
     fflush(stdout);
     char *bytes = nullptr;
@@ -49,15 +43,12 @@ Text math_read_line() {
     return text;
 }
 
-/* Stops the program with the letters of a text as the message, like the
-   reason of an `Err` that reached `main`. */
 void math_fail_text(TextView text) {
     fflush(stdout);
     fprintf(stderr, "error: %.*s\n", (int)text.length, text.bytes);
     exit(1);
 }
 
-/* Reads all of a file into `into`. 0 on a fault. */
 static int math_read_all(FILE *file, math_bytes *into) {
     char chunk[65536] = {};
     size_t got = 0;
@@ -67,8 +58,6 @@ static int math_read_all(FILE *file, math_bytes *into) {
     return !ferror(file);
 }
 
-/* Every byte of stdin that is left. A fault of the read ends it like the
-   end of the input does. */
 Text math_read_input() {
     fflush(stdout);
     math_bytes content = {nullptr, 0, 0};
@@ -78,9 +67,6 @@ Text math_read_input() {
     return text;
 }
 
-/* The arguments the C `main` got. The first word is the path of the
-   program, and `skipped` more words in front are no arguments of it, like
-   the number of the test in a program of tests. */
 static int64_t math_argc = 0;
 static char **math_argv = nullptr;
 static int64_t math_skipped = 0;
@@ -91,7 +77,6 @@ void math_keep_args(int64_t argc, char **argv, int64_t skip) {
     math_skipped = skip;
 }
 
-/* The arguments of the program, each a text. */
 Array math_args() {
     Array args = math_texts_new();
     for (int64_t at = 1 + math_skipped; at < math_argc; at++) {
@@ -100,8 +85,6 @@ Array math_args() {
     return args;
 }
 
-/* Ends the program with an exit code. What it printed comes out first. */
 void math_exit(uint8_t code) {
     exit((int)code);
 }
-

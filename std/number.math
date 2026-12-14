@@ -1,5 +1,3 @@
-// The hash of each number type, the one a dictionary gives a key of that
-// type. A struct with its own `==` writes its own `hash` from them.
 R {
     hash -> U64 { import C }
 }

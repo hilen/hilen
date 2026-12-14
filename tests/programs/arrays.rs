@@ -201,3 +201,16 @@ fn a_wrong_array_method_is_refused() {
         "main.math:3:14: `contains` compares the elements, and an element that holds an array, a dictionary or a function cannot be compared"
     );
 }
+
+#[test]
+fn reserve_takes_no_count_below_0() {
+    let source = r"main {
+    bytes: [U8] = []
+    bytes.reserve(-1)
+}
+";
+    assert_eq!(
+        stops(source).1,
+        "error: `reserve` takes a count from 0 on, not -1\n"
+    );
+}

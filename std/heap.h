@@ -1,21 +1,18 @@
 #ifndef MATH_HEAP_H
 #define MATH_HEAP_H
 
+#include <stddef.h>
 #include <stdint.h>
 
 #include "array.h"
 #include "option.h"
 
-/* The code generator reads these fields by their places, so their order
-   stays. */
 typedef struct Heap {
     int64_t weak;
     bool live;
     bool moved;
     uint16_t busy;
-    /* The bytes of the value. */
-    uint32_t size;
-    unsigned char value[];
+    alignas(max_align_t) unsigned char value[];
 } Heap;
 
 Heap *Heap_new(const math_type *type, void *value);

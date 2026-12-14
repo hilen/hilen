@@ -1,7 +1,7 @@
 //! The C of an open file, which an editor shows next to it, see C mode.
 
 use std::{
-    fs::{create_dir_all, read_to_string, write},
+    fs::{copy, create_dir_all, read_dir, read_to_string, write},
     path::Path,
     str::FromStr,
 };
@@ -206,6 +206,11 @@ fn an_open_file_has_its_c_as_a_file_with_the_lines_it_became() {
     assert_eq!(read_to_string(&path).unwrap(), c.text);
     let std = path.ancestors().nth(3).unwrap();
     assert!(std.join("std.h").is_file(), "{}", std.display());
+    // Each C includes only `std.h`, which clangd must not call unused.
+    assert_eq!(
+        read_to_string(std.join(".clangd")).unwrap(),
+        "Diagnostics:\n  UnusedIncludes: None\n"
+    );
     let listed = read_to_string(std.join("compile_commands.json")).unwrap();
     let commands: Vec<Command> = serde_json::from_str(&listed).unwrap();
     let text = commands
@@ -235,6 +240,47 @@ fn an_open_file_has_its_c_as_a_file_with_the_lines_it_became() {
         })
     );
     editor.end();
+}
+
+/// clangd takes the same names from every folder of C of the standard
+/// library it finds, so only the folder of the version of the server stays.
+#[test]
+fn only_the_c_of_the_standard_library_of_the_server_stays() {
+    let dir = tempdir().unwrap();
+    let file = address(&dir.path().join("main.math"));
+    let mut first = Editor::start();
+    let old = first.cache.path().join("math/c/0123456789abcdef");
+    create_dir_all(old.join("of")).unwrap();
+    open(&mut first, &file, SOURCE);
+    assert!(first.problems().diagnostics.is_empty());
+    let c = first.ask::<CCode>(CParams { uri: file.clone() });
+    let path = Url::parse(c.uri.as_str()).unwrap().to_file_path().unwrap();
+    let std = path.ancestors().nth(3).unwrap().to_path_buf();
+    assert!(std.join("std.h").is_file(), "{}", std.display());
+    assert!(!old.exists());
+
+    // A server that finds the folder of its version whole still removes
+    // the others.
+    let mut second = Editor::start();
+    let all = second.cache.path().join("math/c");
+    let whole = all.join(std.file_name().unwrap());
+    create_dir_all(&whole).unwrap();
+    for entry in read_dir(&std).unwrap() {
+        let entry = entry.unwrap();
+        if entry.path().is_file() {
+            copy(entry.path(), whole.join(entry.file_name())).unwrap();
+        }
+    }
+    let old = all.join("0123456789abcdef");
+    create_dir_all(old.join("of")).unwrap();
+    open(&mut second, &file, SOURCE);
+    assert!(second.problems().diagnostics.is_empty());
+    second.ask::<CCode>(CParams { uri: file });
+    assert!(!old.exists());
+    assert!(whole.join("std.h").is_file());
+    assert_eq!(read_dir(&all).unwrap().count(), 1);
+    first.end();
+    second.end();
 }
 
 /// A file of the standard library shows the C its build compiles.

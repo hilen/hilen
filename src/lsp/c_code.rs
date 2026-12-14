@@ -10,6 +10,7 @@ use std::{
     fs::{canonicalize, read_to_string},
     path::{Path, PathBuf},
     str::FromStr,
+    sync::atomic::{AtomicBool, Ordering},
 };
 
 use lsp_types::{Uri, request::Request as RequestKind};
@@ -30,22 +31,30 @@ use crate::{
         c_view::{c_of_export, c_of_project, c_of_std, c_of_text, c_of_used_export},
     },
     c_mode::CCode,
-    cache::{name_of, root, store, trim_folders},
+    cache::{keep_only, name_of, root, store, trim_folders},
     error::Origin,
     library::{CFile, HEADERS, MEMORY_HEADER, SOURCES},
     options::C_STANDARD,
 };
 
-/// The folder of the cache with the C of each version of the standard
-/// library.
+/// The folder of the cache with the C of the standard library, in a folder
+/// named by its version. clangd indexes every folder it finds there, and
+/// they all define the same names, so only the folder of this version
+/// stays.
 const C: &str = "c";
 /// The folder below the C of the standard library with the C of each file.
 const OF: &str = "of";
 const COMMANDS: &str = "compile_commands.json";
-const STD_FOLDERS: usize = 8;
+/// The settings of clangd for the folder. A C of Math includes only `std.h`,
+/// which includes the other headers, so clangd would call it unused.
+const CLANGD: &str = ".clangd";
+const CLANGD_SETTINGS: &str = "Diagnostics:\n  UnusedIncludes: None\n";
 const OF_FOLDERS: usize = 256;
 /// The C compiler clangd asks for the folders of the headers of C.
 const CC: &str = "cc";
+
+/// Whether this server removed the folders of the other versions.
+static TRIMMED: AtomicBool = AtomicBool::new(false);
 
 /// The editor asks for the C of the file at an address.
 pub enum CRequest {}
@@ -93,7 +102,7 @@ fn std_folder() -> Result<PathBuf, String> {
         .chain(&HEADERS)
         .chain([&MEMORY_HEADER])
         .collect();
-    let mut parts: Vec<&[u8]> = vec![C_STANDARD.as_bytes()];
+    let mut parts: Vec<&[u8]> = vec![C_STANDARD.as_bytes(), CLANGD_SETTINGS.as_bytes()];
     for file in &files {
         parts.push(file.name.as_bytes());
         parts.push(file.text.as_bytes());
@@ -103,10 +112,12 @@ fn std_folder() -> Result<PathBuf, String> {
         .join(C);
     let folder = all.join(name_of(&parts));
     // The list is written last, so with it the folder is whole.
-    if !folder.join(COMMANDS).is_file() {
+    let missing = !folder.join(COMMANDS).is_file();
+    if missing {
         for file in &files {
             written(&folder.join(file.name), file.text.as_bytes())?;
         }
+        written(&folder.join(CLANGD), CLANGD_SETTINGS.as_bytes())?;
         let real = real(&folder)?;
         let commands: Vec<Command> = SOURCES
             .iter()
@@ -127,9 +138,11 @@ fn std_folder() -> Result<PathBuf, String> {
             .collect();
         let json = serde_json::to_vec_pretty(&commands).map_err(|error| error.to_string())?;
         written(&folder.join(COMMANDS), &json)?;
-        if let Err(error) = trim_folders(&all, STD_FOLDERS) {
-            eprintln!("math: {} was not trimmed: {error}", all.display());
-        }
+    }
+    if (!TRIMMED.swap(true, Ordering::Relaxed) || missing)
+        && let Err(error) = keep_only(&all, &folder)
+    {
+        eprintln!("math: {} was not trimmed: {error}", all.display());
     }
     real(&folder)
 }

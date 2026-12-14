@@ -103,6 +103,23 @@ pub fn trim_folders(folder: &Path, most: usize) -> io::Result<()> {
     Ok(())
 }
 
+/// Removes every folder in `folder` but `kept`.
+pub fn keep_only(folder: &Path, kept: &Path) -> io::Result<()> {
+    for entry in read_dir(folder)? {
+        let path = entry?.path();
+        if path == kept || !path.is_dir() {
+            continue;
+        }
+        match remove_dir_all(path) {
+            Ok(()) => {}
+            // Another server removed it first.
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error),
+        }
+    }
+    Ok(())
+}
+
 /// The name a kept file has while it is written, in its folder, which is
 /// made when it is not there. Each process has a name of its own.
 fn partial(kept: &Path) -> io::Result<PathBuf> {
@@ -190,5 +207,18 @@ mod tests {
         assert!(!dir.path().join("old").exists());
         assert!(dir.path().join("middle/a.o").is_file());
         assert!(dir.path().join("new/a.o").is_file());
+    }
+
+    #[test]
+    fn keep_only_leaves_1_folder_and_the_files() {
+        let dir = tempdir().unwrap();
+        for name in ["old", "new"] {
+            create_dir_all(dir.path().join(name).join("of")).unwrap();
+        }
+        write(dir.path().join("note"), "").unwrap();
+        keep_only(dir.path(), &dir.path().join("new")).unwrap();
+        assert!(!dir.path().join("old").exists());
+        assert!(dir.path().join("new/of").is_dir());
+        assert!(dir.path().join("note").is_file());
     }
 }

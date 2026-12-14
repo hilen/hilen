@@ -5,20 +5,14 @@
 
 #include "random.h"
 
-/* Numbers of chance. Each number is made from a state of 64 bits, which
-   a step moves on. A program that never calls `seed` starts from the
-   clock, so each run gets other numbers. */
-
 static uint64_t math_chance = 0;
 static int math_chance_set = 0;
 
-/* Makes the numbers of `random` start again from the bits of `start`. */
 void math_seed(uint64_t start) {
     math_chance = start;
     math_chance_set = 1;
 }
 
-/* A real number from 0 up to 1, never 1 itself. */
 double math_random() {
     if (!math_chance_set) {
         struct timespec now = {};
@@ -31,7 +25,5 @@ double math_random() {
     value = (value ^ (value >> 30)) * 0xbf58476d1ce4e5b9u;
     value = (value ^ (value >> 27)) * 0x94d049bb133111ebu;
     value ^= value >> 31;
-    /* The top 53 bits, as many as a real holds exactly. */
     return (double)(value >> 11) * 0x1p-53;
 }
-
