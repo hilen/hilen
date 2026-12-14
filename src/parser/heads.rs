@@ -170,10 +170,11 @@ impl Parser<'_> {
                 let Token { kind, pos, .. } = self.advance();
                 return Err(unexpected("the end of the line", &kind, pos));
             }
+            // The body ends where its value does, which can be lines below.
             let body = Body::Code(Block {
                 statements: Vec::new(),
                 tail: Some(Box::new(value)),
-                end,
+                end: self.tokens[self.at.saturating_sub(1)].pos,
             });
             return Ok(element_written(Function {
                 name,

@@ -1,4 +1,5 @@
 #include <math.h>
+#include <stdckdint.h>
 #include <stdio.h>
 
 #include "dictionary.h"
@@ -81,7 +82,7 @@ void math_wide_operator(int64_t op, int64_t is_signed, const uint64_t *left, con
     math_wide first = ((math_wide)left[1] << 64) | left[0];
     math_wide second = ((math_wide)right[1] << 64) | right[0];
     math_wide result = 0;
-    int over = 0;
+    bool over = false;
     if ((op == WIDE_DIVIDE || op == WIDE_REST) && second == 0) {
         math_stop("division by 0");
     }
@@ -92,10 +93,10 @@ void math_wide_operator(int64_t op, int64_t is_signed, const uint64_t *left, con
         __int128 least = (__int128)((math_wide)1 << 127);
         switch (op) {
         case WIDE_ADD:
-            over = __builtin_add_overflow(a, b, &made);
+            over = ckd_add(&made, a, b);
             break;
         case WIDE_SUBTRACT:
-            over = __builtin_sub_overflow(a, b, &made);
+            over = ckd_sub(&made, a, b);
             break;
         case WIDE_MULTIPLY: {
             /* The sizes are multiplied, and the product gets the sign.
@@ -125,10 +126,10 @@ void math_wide_operator(int64_t op, int64_t is_signed, const uint64_t *left, con
     } else {
         switch (op) {
         case WIDE_ADD:
-            over = __builtin_add_overflow(first, second, &result);
+            over = ckd_add(&result, first, second);
             break;
         case WIDE_SUBTRACT:
-            over = __builtin_sub_overflow(first, second, &result);
+            over = ckd_sub(&result, first, second);
             break;
         case WIDE_MULTIPLY:
             over = math_times(first, second, &result);

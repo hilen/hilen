@@ -19,7 +19,7 @@ typedef struct {
     int to;
 } math_level;
 
-static math_level *math_levels = NULL;
+static math_level *math_levels = nullptr;
 static size_t math_depth = 0;
 static size_t math_room = 0;
 
@@ -27,7 +27,7 @@ static void math_level_push(int to) {
     if (math_depth == math_room) {
         size_t room = math_room < 4 ? 4 : math_room * 2;
         math_level *grown = realloc(math_levels, room * sizeof *grown);
-        if (grown == NULL) {
+        if (grown == nullptr) {
             math_stop("out of memory");
         }
         memset(grown + math_room, 0, (room - math_room) * sizeof *grown);
@@ -73,7 +73,7 @@ void math_print_real(double value) {
     int digits = 1;
     for (; digits < 17; digits++) {
         snprintf(text, sizeof text, "%.*e", digits - 1, value);
-        if (strtod(text, NULL) == value) {
+        if (strtod(text, nullptr) == value) {
             break;
         }
     }
@@ -106,7 +106,7 @@ void math_print_single(double value) {
     int digits = 1;
     for (; digits < 9; digits++) {
         snprintf(text, sizeof text, "%.*e", digits - 1, (double)single);
-        if (strtof(text, NULL) == single) {
+        if (strtof(text, nullptr) == single) {
             break;
         }
     }
@@ -139,32 +139,59 @@ void math_print_whole(uint64_t low, uint64_t high, int64_t is_signed) {
     math_emit(text + at, sizeof text - at);
 }
 
-void math_print_begin(void) {
+void math_print_int64(int64_t value) {
+    math_print_whole((uint64_t)value, value < 0 ? UINT64_MAX : 0, 1);
+}
+
+void math_print_int64_line(int64_t value) {
+    math_print_int64(value);
+    math_emit("\n", 1);
+}
+
+void math_print_uint64(uint64_t value) {
+    math_print_whole(value, 0, 0);
+}
+
+void math_print_uint64_line(uint64_t value) {
+    math_print_uint64(value);
+    math_emit("\n", 1);
+}
+
+void math_print_bool(bool value) {
+    math_print_c(value ? "true" : "false");
+}
+
+void math_print_bool_line(bool value) {
+    math_print_bool(value);
+    math_emit("\n", 1);
+}
+
+void math_print_begin() {
     math_level_push(MATH_TEXT);
 }
 
-Text *math_print_end(void) {
+Text *math_print_end() {
     math_level *level = &math_levels[--math_depth];
     return Text_new(level->bytes.bytes, (int64_t)level->bytes.length);
 }
 
 /* The writes go to stdout until math_print_resume. */
-void math_print_pause(void) {
+void math_print_pause() {
     math_level_push(MATH_STDOUT);
 }
 
-void math_print_resume(void) {
+void math_print_resume() {
     math_depth--;
 }
 
 /* The writes go to stderr until math_print_error_end. What the program
    printed to stdout comes out first, so the 2 keep their order. */
-void math_print_error_begin(void) {
+void math_print_error_begin() {
     fflush(stdout);
     math_level_push(MATH_STDERR);
 }
 
-void math_print_error_end(void) {
+void math_print_error_end() {
     math_depth--;
 }
 
@@ -178,7 +205,7 @@ void math_print_quoted(const Text *text) {
     math_emit("\"", 1);
     int64_t start = 0;
     for (int64_t at = 0; at < text->length; at++) {
-        const char *escape = NULL;
+        const char *escape = nullptr;
         switch (text->bytes[at]) {
         case '"':
             escape = "\\\"";

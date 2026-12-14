@@ -7,15 +7,22 @@
 
 mod body;
 mod calls;
+mod constants;
+mod declared;
 mod emit;
 mod helpers;
 mod import_c;
 mod lists;
+mod map;
 mod names;
 mod numbers;
+mod once;
+mod parens;
 mod places;
 mod print;
+mod prototypes;
 mod texts;
+mod tokens;
 mod types;
 mod value;
 
@@ -25,24 +32,36 @@ use std::{
     mem::take,
 };
 
+pub use self::map::Region;
 use self::{
+    constants::Defined,
     emit::{Node, Out},
     helpers::Helpers,
     names::Names,
+    prototypes::{Prototype, trimmed},
 };
 use crate::{
-    error::{Error, Origin, Unit},
-    explicit::starts,
+    error::{Error, Origin, Pos, Unit},
     library::STD_HEADER,
     link::CLinks,
     typed::{Function, Program},
 };
 
-/// The C of 1 Math file, with where the code of the lines of the source
-/// starts in it, like `Explicit::starts`.
+/// The C name of the `main` of Math. `main` is the one of C.
+const MAIN_NAME: &str = "math_main";
+
+/// The C of 1 Math file, with the lines of the source each part of it
+/// stands for, see `starts`.
 pub struct CCode {
     pub text: String,
-    pub starts: Vec<(usize, usize)>,
+    /// Each line of the C that stands for a line of the source: the line
+    /// of the source from 1 and the line of the C from 0.
+    pub marks: Vec<(usize, usize)>,
+    /// The lines of the C, from 0, that math writes on its own inside the
+    /// code of the source, like the locals at the top of a function.
+    pub apart: Vec<usize>,
+    /// The code of the source in the C, in the order of the C.
+    pub regions: Vec<Region>,
     /// The functions of the other Math files that this C calls.
     pub across: BTreeSet<usize>,
     /// The C libraries its `import C` functions are in.
@@ -53,8 +72,6 @@ pub struct CCode {
 #[derive(Clone, Copy)]
 pub struct Part<'a> {
     pub origin: Origin,
-    /// The name of the Math file.
-    pub file: &'a str,
     /// The functions some Math file calls from another one. They keep the
     /// same name in every C file and are no `static` ones.
     pub across: &'a BTreeSet<usize>,
@@ -67,7 +84,7 @@ pub struct Part<'a> {
 pub fn write(program: &Program, part: Part) -> Result<CCode, Error> {
     let mut writer = Writer::new(program, part);
     writer.write_all()?;
-    Ok(writer.finish(part.file))
+    Ok(writer.finish())
 }
 
 pub(super) struct Writer<'a> {
@@ -116,6 +133,15 @@ pub(super) struct Writer<'a> {
     called_across: RefCell<BTreeSet<usize>>,
     /// The code calls `pow` of the C library.
     power: RefCell<bool>,
+    /// The C name of each constant of the file, by its place in
+    /// `Program::constants`.
+    constant_names: HashMap<usize, String>,
+    /// Whether the C defines each constant a use asked for.
+    decided: HashMap<usize, bool>,
+    /// The constants the C defines, in the order they were asked for.
+    defined: Vec<Defined>,
+    /// The place of the constant whose definition is being written.
+    defining: Option<Pos>,
 }
 
 impl<'a> Writer<'a> {
@@ -160,9 +186,14 @@ impl<'a> Writer<'a> {
             externs: RefCell::new(BTreeSet::new()),
             called_across: RefCell::new(BTreeSet::new()),
             power: RefCell::new(false),
+            constant_names: HashMap::new(),
+            decided: HashMap::new(),
+            defined: Vec::new(),
+            defining: None,
         };
         writer.name_functions();
         writer.name_structs();
+        writer.name_constants();
         writer
     }
 
@@ -177,7 +208,10 @@ impl<'a> Writer<'a> {
                 continue;
             }
             if program.main == Some(at) {
-                self.functions.push(self.names.fresh("math_main"));
+                // The standard library has no `math_main`, and a name of
+                // the program that starts with `math_` gets a `_` behind it.
+                self.names.keep(MAIN_NAME);
+                self.functions.push(MAIN_NAME.to_string());
                 continue;
             }
             if self.linked(at) {
@@ -189,7 +223,7 @@ impl<'a> Writer<'a> {
         }
         for (at, function) in program.functions.iter().enumerate() {
             if self.functions[at].is_empty() {
-                self.functions[at] = self.names.fresh(own_name(&function.symbol));
+                self.functions[at] = self.names.fresh(&c_base(function));
             }
         }
     }
@@ -277,28 +311,31 @@ impl<'a> Writer<'a> {
     }
 
     /// The text of the C and its pairs of lines.
-    fn finish(mut self, file: &str) -> CCode {
+    fn finish(mut self) -> CCode {
         let mut out = Out::default();
-        out.line(&format!(
-            "// The C of {file}, which math builds into the program."
-        ));
         out.line(&format!("#include \"{STD_HEADER}\""));
-        self.write_types(&mut out);
-        self.write_declarations(&mut out);
+        let mut regions = self.write_types(&mut out);
+        let prototypes = self.write_declarations(&mut out);
         let (own, other): (Vec<_>, Vec<_>) = take(&mut self.written)
             .into_iter()
             .partition(|(at, _)| self.program.functions[*at].pos.origin == self.origin);
-        let mut own = own;
-        own.sort_by_key(|(at, _)| {
-            let pos = self.program.functions[*at].pos;
-            (pos.line, pos.column, *at)
+        let mut items: Vec<Item> = own
+            .into_iter()
+            .map(|(at, nodes)| Item::Function(at, nodes))
+            .chain(take(&mut self.defined).into_iter().map(Item::Constant))
+            .collect();
+        items.sort_by_key(|item| {
+            let (pos, at) = match item {
+                Item::Function(at, _) => (self.program.functions[*at].pos, *at),
+                Item::Constant(defined) => (self.program.constants[defined.index].pos, 0),
+            };
+            (pos.line, pos.column, at)
         });
-        for (_, nodes) in &own {
+        let mut code = HashMap::new();
+        regions.extend(self.write_own(items, &mut out, &mut code));
+        for (at, nodes) in &other {
             out.gap();
-            out.nodes(nodes, 0);
-        }
-        for (_, nodes) in &other {
-            out.gap();
+            code.insert(*at, out.at());
             out.nodes(nodes, 0);
         }
         self.write_helper_code(&mut out);
@@ -314,13 +351,77 @@ impl<'a> Writer<'a> {
             self.write_tests_entry(&mut out);
         }
         let links = self.links();
-        let (text, marks) = out.done();
+        let (text, mut marks, mut apart) = out.done();
+        let prototypes: Vec<Prototype> = prototypes
+            .into_iter()
+            .map(|(at, line)| Prototype {
+                line,
+                name: self.functions[at].clone(),
+                code: code.get(&at).copied(),
+            })
+            .collect();
+        let text = trimmed(&text, &prototypes, (&mut marks, &mut apart), &mut regions);
         CCode {
             text,
-            starts: starts(&marks),
+            marks,
+            apart,
+            regions,
             across: take(self.called_across.get_mut()),
             links,
         }
+    }
+
+    /// Writes the functions and the constants of the file in the order
+    /// of the source, and gives where each one is. `code` gets the line
+    /// each function starts on.
+    fn write_own(
+        &self,
+        items: Vec<Item>,
+        out: &mut Out,
+        code: &mut HashMap<usize, usize>,
+    ) -> Vec<Region> {
+        let mut regions = Vec::with_capacity(items.len());
+        let mut constant_above = None;
+        for item in items {
+            match item {
+                Item::Function(at, nodes) => {
+                    out.gap();
+                    let first = out.at();
+                    code.insert(at, first);
+                    out.nodes(&nodes, 0);
+                    let function = self.function_at(at);
+                    let last = function
+                        .body
+                        .as_ref()
+                        .and_then(|body| body.lines.as_ref())
+                        .and_then(|lines| lines.end)
+                        .unwrap_or(function.pos.line);
+                    regions.push(Region {
+                        first: function.pos.line,
+                        last,
+                        lines: first..out.at(),
+                    });
+                    constant_above = None;
+                }
+                Item::Constant(defined) => {
+                    let constant = &self.program.constants[defined.index];
+                    // Constants on lines one after another stand so in the
+                    // C too.
+                    if constant_above.is_none_or(|last: usize| constant.pos.line > last + 1) {
+                        out.gap();
+                    }
+                    let first = out.at();
+                    out.marked(&defined.definition(), constant.pos.line);
+                    regions.push(Region {
+                        first: constant.pos.line,
+                        last: constant.last_line,
+                        lines: first..out.at(),
+                    });
+                    constant_above = Some(constant.last_line);
+                }
+            }
+        }
+        regions
     }
 
     /// The `main` of a build of the tests. With no argument it lists the
@@ -336,7 +437,6 @@ impl<'a> Writer<'a> {
             .collect();
         out.gap();
         out.line("int main(int argc, char **argv) {");
-        out.line("    // The first argument is the number of the test, no argument of it.");
         out.line("    math_keep_args(argc, argv, 1);");
         out.line(&format!(
             "    int64_t picked = math_test_pick({}, argc, argv);",
@@ -386,6 +486,30 @@ impl<'a> Writer<'a> {
 /// The name of a function of this C alone, its symbol with no prefix. The
 /// prefix keeps a function from meeting one of the C library at link
 /// time, which a `static` function of C never does.
+/// A function or a constant of the Math file, which its C writes in the
+/// order of the source.
+enum Item {
+    Function(usize, Vec<Node>),
+    Constant(Defined),
+}
+
+/// The C name of a function before another name can take it: the name a
+/// function written in place is given to, or else its function and its
+/// line, like `main_line_9`. Any other function has its own name.
+fn c_base(function: &Function) -> String {
+    if let Some(label) = &function.label {
+        return label.clone();
+    }
+    match function.symbol.rsplit_once(".fn") {
+        Some((outer, count))
+            if !count.is_empty() && count.bytes().all(|digit| digit.is_ascii_digit()) =>
+        {
+            format!("{}_line_{}", own_name(outer), function.pos.line)
+        }
+        _ => own_name(&function.symbol).to_string(),
+    }
+}
+
 fn own_name(symbol: &str) -> &str {
     ["math_fn_", "math_static_", "math_op_", "math_test."]
         .iter()

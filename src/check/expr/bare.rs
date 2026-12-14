@@ -8,7 +8,7 @@ use super::unknown;
 use crate::{
     ast::{self, ExprKind as Source, PARAM, SECOND, TYPE_OF, TypeName},
     error::{Error, Pos, Unit},
-    typed::{Expr, Type},
+    typed::{Expr, ExprKind, Type},
 };
 
 impl<'a> Scope<'a> {
@@ -186,7 +186,19 @@ impl<'a> Scope<'a> {
         self.waits.append(&mut scope.waits);
         self.wants.append(&mut scope.wants);
         self.closures.append(&mut scope.closures);
-        value
+        let value = value?;
+        // A value the checker knows stays bare, it folds with what is
+        // around it.
+        if !value.ty.is_number() || matches!(value.kind, ExprKind::Known(_)) {
+            return Ok(value);
+        }
+        Ok(Expr {
+            ty: value.ty,
+            kind: ExprKind::Constant {
+                index,
+                value: Box::new(value),
+            },
+        })
     }
 
     /// The value of the constant `name`, when it holds a function.

@@ -52,6 +52,7 @@ impl Parser<'_> {
             fields: Vec::new(),
             cases,
             whole: start..self.read_to(),
+            last_line: self.read_to_line(),
         })
     }
 

@@ -22,7 +22,7 @@ use crate::{
     cache::{keep, name_of, root},
     error::Error,
     library::{CFile, HEADERS, MEMORY_HEADER, SOURCES},
-    options::Options,
+    options::{C_STANDARD, Options},
 };
 
 /// How `cc` compiles the standard library in a build with no LTO, also in
@@ -193,7 +193,7 @@ fn std_flags(options: &Options) -> Vec<String> {
     if options.lto {
         return options.compile_flags();
     }
-    let mut flags = vec![STD_LEVEL.to_string()];
+    let mut flags = vec![C_STANDARD.to_string(), STD_LEVEL.to_string()];
     if options.debug {
         flags.push("-g".to_string());
     }

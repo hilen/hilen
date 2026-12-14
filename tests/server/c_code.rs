@@ -55,6 +55,90 @@ fn open(editor: &mut Editor, uri: &Uri, text: &str) {
     });
 }
 
+/// A number constant is a line of the C. The head of the C and its `main`
+/// stand for no line of the file, and a struct for no line of the C.
+#[test]
+fn a_constant_is_a_line_of_the_c_and_the_head_of_the_c_has_no_source() {
+    let dir = tempdir().unwrap();
+    let mut editor = Editor::start();
+    let file = address(&dir.path().join("main.math"));
+    let source =
+        "TAU = 2 * PI\nHALF: R = 0.5\n\nPoint {\n    x: R\n}\n\nmain {\n    print(TAU + HALF)\n}\n";
+    open(&mut editor, &file, source);
+    assert!(editor.problems().diagnostics.is_empty());
+    let c = editor.ask::<CCode>(CParams { uri: file });
+    let lines: Vec<&str> = c.text.lines().collect();
+    let at = |start: u32| lines[usize::try_from(start).unwrap()];
+    assert!(
+        c.text.contains("math_print_real_line(TAU + HALF);"),
+        "{}",
+        c.text
+    );
+    // 2 starts on line 0 of the file: the head of the C, then the C of TAU.
+    assert_eq!(c.starts[0], (0, 0));
+    let (line, start) = c.starts[1];
+    assert_eq!(line, 0, "{:?}", c.starts);
+    assert_eq!(
+        at(start),
+        "static constexpr double TAU = 2.0 * 3.141592653589793;"
+    );
+    // The lines of Point, from 0 lines 3 to 6, have no C.
+    let struct_at = c.starts.iter().position(|start| start.0 == 3);
+    let struct_at = struct_at.unwrap_or_else(|| panic!("{:?}", c.starts));
+    assert_eq!(c.starts[struct_at + 1].0, 7, "{:?}", c.starts);
+    assert_eq!(c.starts[struct_at].1, c.starts[struct_at + 1].1);
+    assert!(at(c.starts[struct_at + 1].1).contains("math_main() {"));
+    // The `main` of C starts behind the last line of the file.
+    let (line, start) = c.starts[c.starts.len() - 1];
+    assert_eq!(usize::try_from(line).unwrap(), source.split('\n').count());
+    assert!(at(start).starts_with("int main("), "{}", at(start));
+}
+
+/// Only a function value that keeps copies of names around it has a struct
+/// of them.
+#[test]
+fn a_function_value_with_no_copies_has_no_struct_of_them() {
+    let dir = tempdir().unwrap();
+    let mut editor = Editor::start();
+    let file = address(&dir.path().join("main.math"));
+    let source = "main {\n    half: R -> R = a / 2\n    print(half(5))\n    step = 10\n    add: R -> R = a + step\n    print(add(1))\n}\n";
+    open(&mut editor, &file, source);
+    assert!(editor.problems().diagnostics.is_empty());
+    let c = editor.ask::<CCode>(CParams { uri: file });
+    assert_eq!(c.text.matches("_copies;").count(), 1, "{}", c.text);
+    assert!(c.text.contains("    double step;\n}"), "{}", c.text);
+}
+
+/// A function written in place has the name it is given to in the C, and
+/// one with no name its function and its line.
+#[test]
+fn a_function_value_is_named_by_its_name_or_its_line() {
+    let dir = tempdir().unwrap();
+    let mut editor = Editor::start();
+    let file = address(&dir.path().join("main.math"));
+    let source = "twice(f: R -> R, x: R) = f(f(x))\n\nmain {\n    half: R -> R = a / 2\n    print(twice(a + 1, 3))\n    print(half(5))\n}\n";
+    open(&mut editor, &file, source);
+    assert!(editor.problems().diagnostics.is_empty());
+    let c = editor.ask::<CCode>(CParams { uri: file });
+    assert!(
+        c.text
+            .contains("static double half(math_function *itself, double a) {"),
+        "{}",
+        c.text
+    );
+    assert!(
+        c.text
+            .contains("static double main_line_5(math_function *itself, double a) {"),
+        "{}",
+        c.text
+    );
+    assert!(
+        c.text.contains("math_function_type half_type = {"),
+        "{}",
+        c.text
+    );
+}
+
 #[test]
 fn an_open_file_has_its_c_with_the_lines_it_became_and_its_colors() {
     let dir = tempdir().unwrap();
@@ -72,15 +156,26 @@ fn an_open_file_has_its_c_with_the_lines_it_became_and_its_colors() {
     assert!(c.text.contains("Text_drop(word);"), "{}", c.text);
     assert_eq!(c.problem, None);
     // Line 2 of the file, from 0 line 1, starts where `word` gets its text.
+    // In front of it the local the C declares at the top of the function
+    // stands for no line of the file: 2 starts on line 1.
     let lines: Vec<&str> = c.text.lines().collect();
-    let (_, start) = c
+    let on_line_1: Vec<usize> = c
         .starts
         .iter()
-        .find(|(line, _)| *line == 1)
-        .copied()
-        .unwrap_or_else(|| panic!("{:?}", c.starts));
-    let start = usize::try_from(start).unwrap();
-    assert!(lines[start].contains("labas"), "{}", lines[start]);
+        .filter(|(line, _)| *line == 1)
+        .map(|&(_, start)| usize::try_from(start).unwrap())
+        .collect();
+    assert_eq!(on_line_1.len(), 2, "{:?}", c.starts);
+    assert!(
+        lines[on_line_1[0]].contains("Text *word = nullptr;"),
+        "{}",
+        lines[on_line_1[0]]
+    );
+    assert!(
+        lines[on_line_1[1]].contains("labas"),
+        "{}",
+        lines[on_line_1[1]]
+    );
     // The drops at the end of a block stand on the line of its `}`.
     let (_, end) = c
         .starts
@@ -167,8 +262,8 @@ fn a_name_in_the_c_jumps_and_hovers_to_its_declaration() {
     open(&mut editor, &c.uri, &c.text);
     assert!(editor.problems().diagnostics.is_empty());
 
-    // The call of `shout` in `math_main_` jumps to the code of `shout`.
-    let call = c.text.find("math_main_(void) {").unwrap();
+    // The call of `shout` in `math_main` jumps to the code of `shout`.
+    let call = c.text.find("math_main() {").unwrap();
     let nth = c
         .text
         .match_indices("shout(")
@@ -196,11 +291,12 @@ fn a_name_in_the_c_jumps_and_hovers_to_its_declaration() {
         c.text.match_indices("word").count() - 1,
     );
     let found = jump(&mut editor, &place);
-    assert_eq!(line_at(&c.text, &found).trim(), "Text *word = NULL;");
+    assert_eq!(line_at(&c.text, &found).trim(), "Text *word = nullptr;");
     assert!(super::hover(&mut editor, &place).contains("Text *word"));
 
     // `Point` hovers its fields, and a function of the standard library
-    // jumps into its header, which the server gives under its own address.
+    // jumps to its body in the C of the standard library, which the server
+    // gives under its own address.
     let place = place_of(&c.uri, &c.text, "Point p", 0);
     let shown = super::hover(&mut editor, &place);
     assert!(
@@ -209,13 +305,10 @@ fn a_name_in_the_c_jumps_and_hovers_to_its_declaration() {
     );
     let place = place_of(&c.uri, &c.text, "Text_new", 0);
     let found = jump(&mut editor, &place);
-    assert_eq!(found.uri.as_str(), "math:std/text.h");
-    let header = editor.text_at(&found.uri);
-    assert!(
-        line_at(&header, &found).contains("Text_new("),
-        "{}",
-        line_at(&header, &found)
-    );
+    assert_eq!(found.uri.as_str(), "math:std/text.c");
+    let code = editor.text_at(&found.uri);
+    let line = line_at(&code, &found);
+    assert!(line.contains("Text_new(") && line.ends_with('{'), "{line}");
     let shown = super::hover(&mut editor, &place);
     assert!(shown.contains("Text *Text_new("), "{shown}");
     editor.end();

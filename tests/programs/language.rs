@@ -53,6 +53,32 @@ fn a_wrong_constant_is_refused() {
     );
 }
 
+/// A number constant whose value C computes while it compiles is a
+/// constant of the C, also one a function above it reads, one with the name
+/// of a macro of a header of C and one that reads another one. A constant
+/// that calls a function is computed where its name stands.
+#[test]
+fn a_number_constant_is_a_constant_of_the_c() {
+    let source = r"main {
+    print(SIZE_MAX)
+    print(INT8_MIN)
+    print(STEPS)
+    print(ROOT)
+    print(HALF_ROOT)
+}
+
+SIZE_MAX = -1.5
+INT8_MIN: R = 2 * SIZE_MAX
+STEPS = 7
+ROOT = sqrt(2)
+HALF_ROOT = ROOT / 2
+";
+    assert_eq!(
+        run(source),
+        "-1.5\n-3\n7\n1.4142135623730951\n0.7071067811865476\n"
+    );
+}
+
 /// The value of a constant can call a function, also one that stands below
 /// it and one whose result is read from its body.
 #[test]

@@ -109,6 +109,16 @@ pub struct Program {
     pub heaps: Vec<Type>,
     /// What the checker found on its own, which explicit code writes out.
     pub facts: Facts,
+    /// Every constant the code sees, in the order of the checker.
+    pub constants: Vec<Constant>,
+}
+
+/// A constant of the source.
+pub struct Constant {
+    pub name: String,
+    pub pos: Pos,
+    /// The line its value ends on, from 1.
+    pub last_line: usize,
 }
 
 /// A test of a build of the tests.
@@ -239,6 +249,9 @@ pub struct Struct {
     /// The fields of the parent come first, so the parts of the fields of
     /// the parent are the first parts of the struct.
     pub parent: Option<usize>,
+    /// Where the source writes it: its first line, with its file, and the
+    /// line of its `}`. None for a struct that math makes, like a builder.
+    pub written: Option<(Pos, usize)>,
 }
 
 #[derive(Clone)]
@@ -256,6 +269,9 @@ pub struct Case {
 pub struct Function {
     /// The name of the function in the object file.
     pub symbol: String,
+    /// The name a function written in place is given to, which names it
+    /// in the C.
+    pub label: Option<String>,
     /// Where the source names the function. A copy of a template stands
     /// at the place of its template.
     pub pos: Pos,
@@ -630,6 +646,13 @@ pub enum ExprKind {
     /// and an array of them reach the code generator.
     Known(Known),
     Heap(HeapOp),
+    /// A number constant where its name stands, by its place in
+    /// `Program::constants`, with its value. The C of its own file can
+    /// name it, any other place computes the value.
+    Constant {
+        index: usize,
+        value: Box<Expr>,
+    },
 }
 
 /// Where `print` and `eprint` write.

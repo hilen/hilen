@@ -50,11 +50,7 @@ impl Writer<'_> {
             }
             params.push(declare(&self.c_type(ty), &f.locals[local]));
         }
-        let params = if params.is_empty() {
-            "void".to_string()
-        } else {
-            params.join(", ")
-        };
+        let params = params.join(", ");
         let gives = self.gives_type(at);
         let linkage = if self.linked(at) { "" } else { "static " };
         let head = format!(
@@ -70,6 +66,7 @@ impl Writer<'_> {
             }
             let zero = self.zero_init(ty);
             f.line(format!("{} = {zero};", declare(&c_type, &f.locals[local])));
+            f.declared.push((f.locals[local].clone(), c_type));
         }
         for local in 0..function.params {
             // A changed parameter the function does not take is a copy of
@@ -89,6 +86,13 @@ impl Writer<'_> {
         }
         self.take_copies(at, &mut f);
         let tail = self.block(body, &mut f)?;
+        // With no value at its end the body ends at its `}`, where its
+        // locals are dropped.
+        if body.tail.is_none()
+            && let Some(end) = body.lines.as_ref().and_then(|lines| lines.end)
+        {
+            f.mark = Some(end);
+        }
         let tail = f.hold(tail, self.c_type(function.result));
         // A parameter the body never changes belongs to the caller. Every
         // other local is dropped, the ones of the blocks at their ends.
@@ -104,10 +108,16 @@ impl Writer<'_> {
             self.give_back(at, &tail, &mut f);
         }
         let lines = f.done();
+        let mine = function.pos.origin == self.origin;
         Ok(vec![Node::Nest {
             arms: vec![(head, lines)],
             effect: Effect::default(),
-            mark: (function.pos.origin == self.origin).then_some(function.pos.line),
+            mark: mine.then_some(function.pos.line),
+            end: body
+                .lines
+                .as_ref()
+                .and_then(|lines| lines.end)
+                .filter(|_| mine),
         }])
     }
 
@@ -139,11 +149,7 @@ impl Writer<'_> {
             .filter(|ty| **ty != Type::Unit)
             .map(|ty| self.c_type(*ty))
             .collect();
-        let params = if params.is_empty() {
-            "void".to_string()
-        } else {
-            params.join(", ")
-        };
+        let params = params.join(", ");
         let linkage = if self.linked(at) { "" } else { "static " };
         format!(
             "{linkage}{}",
@@ -189,10 +195,16 @@ impl Writer<'_> {
         }
         let ty = block.tail.as_ref().map_or(Type::Unit, |tail| tail.ty);
         let held = f.hold(value, self.c_type(ty));
+        let tail = f.mark;
         if let Some(line) = lines.and_then(|lines| lines.end) {
             f.mark = Some(line);
         }
         self.drop_locals(&block.drops, f);
+        // The code that takes the value, like a `return`, stands for the
+        // line of the value.
+        if block.tail.is_some() {
+            f.mark = tail;
+        }
         Ok(CExpr::fixed(f.settle_one(held)))
     }
 
@@ -360,13 +372,15 @@ impl Writer<'_> {
         ty: Type,
         f: &mut Frame,
     ) -> Result<CExpr, Error> {
-        let holds = self.truth(condition, f)?;
+        // The slot stands above the condition, so a call of the condition
+        // is the line right above the `if`.
         let result = if ty == Type::Unit {
             None
         } else {
             let c_type = self.c_type(ty);
             Some(f.slot(&c_type, "chosen", &self.zero_init(ty)))
         };
+        let holds = self.truth(condition, f)?;
         let mut arms = Vec::new();
         for (head, block) in [
             (format!("if {}", wrapped(&holds.text)), then),
@@ -483,6 +497,10 @@ impl Writer<'_> {
         let Some(Loop::Count { used, .. }) = f.loops.pop() else {
             return Err(refused());
         };
+        // The step to the next number is taken at the `}` of the body.
+        if let Some(end) = body.lines.as_ref().and_then(|lines| lines.end) {
+            f.mark = Some(end);
+        }
         if used {
             f.line(format!("{next}: ;"));
         }

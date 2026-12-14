@@ -98,6 +98,7 @@ impl<'a> Tables<'a> {
                     hash: None,
                     copy: None,
                     parent: None,
+                    written: Some((item.pos, item.last_line)),
                 });
                 self.labels.push(item.name.clone());
                 self.copied.push(None);

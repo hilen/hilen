@@ -10,8 +10,8 @@ typedef struct Array Array;
 
 typedef void (*math_each)(void *);
 typedef uint64_t (*math_key_hash)(const void *);
-typedef int64_t (*math_key_same)(const void *, const void *);
-typedef int64_t (*math_key_less)(const void *, const void *);
+typedef bool (*math_key_same)(const void *, const void *);
+typedef bool (*math_key_less)(const void *, const void *);
 
 /* The table of an array or a dictionary type, which the code of a program
    gives each call. */
@@ -25,7 +25,7 @@ typedef struct {
     int64_t value_at;
     int64_t slot;
     /* Copy the lists and texts inside 1 element or value where it stands,
-       and drop them. NULL when an element holds none. */
+       and drop them. nullptr when an element holds none. */
     math_each clone;
     math_each release;
     /* The same for a key, then the hash of a key and the compare of 2. */
@@ -43,13 +43,13 @@ struct Array {
 
 /* The function the compiler makes for `sorted_by`: it gives 2 elements to
    a function value of the program and says if the first goes in front. */
-typedef int64_t (*math_less)(const void *, const void *, const void *);
+typedef bool (*math_less)(const void *, const void *, const void *);
 
 Array *Array_new(int64_t count, const math_type *type);
 Array *Array_clone(const Array *list, const math_type *type);
 void Array_drop(Array *list, const math_type *type);
 int64_t Array_count(const Array *list);
-int64_t Array_is_empty(const Array *list);
+bool Array_is_empty(const Array *list);
 void *Array_index(const Array *list, int64_t index, const math_type *type);
 void *Array_index_mut(Array **place, int64_t index, const math_type *type);
 void Array_append(Array **place, const math_type *type, void *value);
@@ -61,7 +61,7 @@ void Array_insert(Array **place, int64_t index, const math_type *type, void *val
 Option Array_pop(Array *list, const math_type *type);
 Option Array_first(const Array *list, const math_type *type);
 Option Array_last(const Array *list, const math_type *type);
-int64_t Array_contains(const Array *list, const void *value, math_key_same same,
+bool Array_contains(const Array *list, const void *value, math_key_same same,
                        const math_type *type);
 Option_Z Array_index_of(const Array *list, const void *value, math_key_same same,
                         const math_type *type);

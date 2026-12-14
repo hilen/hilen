@@ -4,6 +4,6 @@
 #include <stdint.h>
 
 void math_seed(uint64_t start);
-double math_random(void);
+double math_random();
 
 #endif

@@ -9,7 +9,7 @@
 extern int64_t math_live;
 extern int64_t math_clones;
 
-void math_stop(const char *message);
+[[noreturn]] void math_stop(const char *message);
 void *math_alloc(size_t bytes);
 /* A block of a value, whose bytes count for `MATH_BYTES`. */
 void *math_take(size_t bytes);

@@ -16,7 +16,7 @@ use serde::{Deserialize, Serialize};
 use url::Url;
 
 use super::{Server, shelf::std_text};
-use crate::{build::look, library::header, project::Project};
+use crate::{build::look, library::c_file, project::Project};
 
 pub const SCHEME: &str = "math";
 const STD: &str = "std";
@@ -99,9 +99,9 @@ pub enum Named {
     Std(String),
     /// The header of the library `name` of the project in `folder`.
     Header { folder: PathBuf, name: String },
-    /// A header of the C of the standard library, by its name, like
-    /// `text.h`.
-    CHeader(String),
+    /// A C file of the standard library, a header or its code, by its
+    /// name, like `text.h` or `text.c`.
+    C(String),
 }
 
 /// The address of the file `name` of the standard library.
@@ -126,8 +126,8 @@ pub fn named(uri: &Uri) -> Option<Named> {
     }
     let path = url.path();
     if let Some(name) = path.strip_prefix(&format!("{STD}/")) {
-        if header(name).is_some() {
-            return Some(Named::CHeader(name.to_string()));
+        if c_file(name).is_some() {
+            return Some(Named::C(name.to_string()));
         }
         return Some(Named::Std(name.to_string()));
     }
@@ -194,7 +194,7 @@ impl Server {
                 })?;
                 header.clone()
             }
-            Some(Named::CHeader(name)) => match header(&name) {
+            Some(Named::C(name)) => match c_file(&name) {
                 Some(file) => file.text.to_string(),
                 None => return Err(format!("the standard library has no header `{name}`")),
             },
@@ -229,7 +229,7 @@ mod tests {
         );
         let text = std_uri("text.h").unwrap();
         assert_eq!(text.as_str(), "math:std/text.h");
-        assert_eq!(named(&text), Some(Named::CHeader("text.h".to_string())));
+        assert_eq!(named(&text), Some(Named::C("text.h".to_string())));
         let file = Uri::from_str("file:///project/main.math").unwrap();
         assert_eq!(named(&file), None);
         assert!(!is_content(&file));

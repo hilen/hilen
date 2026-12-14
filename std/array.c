@@ -26,7 +26,7 @@ static Array *math_make(int64_t room, const math_type *type) {
    each one. */
 static void math_each_element(const Array *list, const math_type *type, int up) {
     math_each value = up ? type->clone : type->release;
-    if (value == NULL) {
+    if (value == nullptr) {
         return;
     }
     for (int64_t at = 0; at < list->count; at++) {
@@ -42,7 +42,7 @@ static Text *math_text_in(const void *place) {
 }
 
 void Array_drop(Array *list, const math_type *type) {
-    if (list == NULL) {
+    if (list == nullptr) {
         return;
     }
     math_each_element(list, type, 0);
@@ -52,8 +52,8 @@ void Array_drop(Array *list, const math_type *type) {
 
 /* A copy of an array, whose elements are copies too. */
 Array *Array_clone(const Array *list, const math_type *type) {
-    if (list == NULL) {
-        return NULL;
+    if (list == nullptr) {
+        return nullptr;
     }
     math_clones++;
     Array *copy = math_make(list->room, type);
@@ -67,7 +67,7 @@ int64_t Array_count(const Array *list) {
     return list->count;
 }
 
-int64_t Array_is_empty(const Array *list) {
+bool Array_is_empty(const Array *list) {
     return list->count == 0;
 }
 
@@ -179,7 +179,7 @@ static int64_t math_place(const Array *list, int64_t index, int64_t most) {
 void Array_remove(Array *list, int64_t index, const math_type *type) {
     int64_t at = math_place(list, index, list->count - 1);
     unsigned char *slot = math_element(list, type, at);
-    if (type->release != NULL) {
+    if (type->release != nullptr) {
         type->release(slot);
     }
     size_t behind = (size_t)((list->count - at - 1) * type->size);
@@ -235,7 +235,7 @@ static int64_t math_find(const Array *list, const void *value, math_key_same sam
     return -1;
 }
 
-int64_t Array_contains(const Array *list, const void *value, math_key_same same,
+bool Array_contains(const Array *list, const void *value, math_key_same same,
                        const math_type *type) {
     return math_find(list, value, same, type) >= 0;
 }
@@ -298,7 +298,7 @@ typedef struct {
 
 /* The element at `first` goes in front of the one at `second`. */
 static int math_before(const math_order *order, const void *first, const void *second) {
-    if (order->less != NULL) {
+    if (order->less != nullptr) {
         return order->less(order->closure, first, second) != 0;
     }
     return order->key_less(first, second) != 0;
@@ -351,14 +351,14 @@ static Array *math_sort(const Array *list, const math_order *order,
 
 /* A new array with the elements in the order `less` says. */
 Array *Array_sorted(const Array *list, math_key_less less, const math_type *type) {
-    math_order order = {type->size, less, NULL, NULL};
+    math_order order = {type->size, less, nullptr, nullptr};
     return math_sort(list, &order, type);
 }
 
 /* A new array with the elements in the order of a function value. */
 Array *Array_sorted_by(const Array *list, math_less less, const void *closure,
                                 const math_type *type) {
-    math_order order = {type->size, NULL, less, closure};
+    math_order order = {type->size, nullptr, less, closure};
     return math_sort(list, &order, type);
 }
 

@@ -18,23 +18,23 @@ math_function *math_function_new(const math_function_type *type) {
 
 /* A copy of a function value, whose copies are copies too. */
 math_function *math_function_clone(const math_function *closure) {
-    if (closure == NULL) {
-        return NULL;
+    if (closure == nullptr) {
+        return nullptr;
     }
     math_clones++;
     math_function *copy = math_function_new(closure->type);
     memcpy(copy->copies, closure->copies, (size_t)closure->type->size);
-    if (closure->type->clone != NULL) {
+    if (closure->type->clone != nullptr) {
         closure->type->clone(copy->copies);
     }
     return copy;
 }
 
 void math_function_drop(math_function *closure) {
-    if (closure == NULL) {
+    if (closure == nullptr) {
         return;
     }
-    if (closure->type->drop != NULL) {
+    if (closure->type->drop != nullptr) {
         closure->type->drop(closure->copies);
     }
     math_give(closure, sizeof(math_function) + (size_t)closure->type->size);

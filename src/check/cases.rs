@@ -4,6 +4,8 @@
 //! A match keeps its value in a local no name can mean, and asks for the
 //! number of its case with an `if` for each arm.
 
+use std::iter::repeat_n;
+
 use super::{
     RECEIVER,
     body::{Kind, Local, Scope},
@@ -581,8 +583,15 @@ impl<'a> Scope<'a> {
             if !leaves && given.is_none_or(|known| known == Type::Unknown) {
                 given = Some(ty);
             }
+            // The names the arm binds stand on the line of the arm, in
+            // front of the lines of its own steps.
+            let binds = steps.len();
             steps.append(&mut block.steps);
             block.steps = steps;
+            if binds > 0 {
+                let lines = block.lines.get_or_insert_default();
+                lines.steps.splice(0..0, repeat_n(arm.pos.line, binds));
+            }
             branches.push((case, block));
         }
         if !rest && let Some(missing) = seen.iter().position(|seen| !seen) {

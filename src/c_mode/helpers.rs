@@ -94,11 +94,11 @@ impl Writer<'_> {
         self.helper(Kind::Drop(ty), &base)
     }
 
-    /// The helper that drops a value of the type where it stands, or NULL
+    /// The helper that drops a value of the type where it stands, or nullptr
     /// when the value holds nothing to drop.
     pub(super) fn in_place_drop(&mut self, ty: Type) -> String {
         if !self.counted(ty) {
-            return "NULL".to_string();
+            return "nullptr".to_string();
         }
         let base = format!("drop_in_place_{}", self.tag(ty));
         self.helper(Kind::DropInPlace(ty), &base)
@@ -106,7 +106,7 @@ impl Writer<'_> {
 
     fn in_place_clone(&mut self, ty: Type) -> String {
         if !self.counted(ty) {
-            return "NULL".to_string();
+            return "nullptr".to_string();
         }
         let base = format!("clone_in_place_{}", self.tag(ty));
         self.helper(Kind::CloneInPlace(ty), &base)
@@ -224,7 +224,7 @@ impl Writer<'_> {
 
     /// The function value at `at` keeps copies of names of the code around
     /// it.
-    fn has_copies(&self, at: usize) -> bool {
+    pub(super) fn has_copies(&self, at: usize) -> bool {
         let function = self.function_at(at);
         function.captures.as_ref().is_some_and(|captures| {
             captures
@@ -299,11 +299,11 @@ impl Writer<'_> {
             }
             Kind::Hash(_) => format!("static uint64_t {name}(const void *at)"),
             Kind::Same(_) | Kind::Order(_) => {
-                format!("static int64_t {name}(const void *first, const void *second)")
+                format!("static bool {name}(const void *first, const void *second)")
             }
             Kind::Less(_) => {
                 format!(
-                    "static int64_t {name}(const void *function, const void *first, const void *second)"
+                    "static bool {name}(const void *function, const void *first, const void *second)"
                 )
             }
         }
@@ -353,7 +353,7 @@ impl Writer<'_> {
                 if let Some(own) = self.own(*ty, |item| item.same) {
                     f.line(format!("return {own}(*one, *other);"));
                 } else {
-                    f.line("int64_t same = 1;");
+                    f.line("bool same = true;");
                     self.leaves(
                         *ty,
                         &["(*one)".to_string(), "(*other)".to_string()],
@@ -367,7 +367,7 @@ impl Writer<'_> {
                 let c_type = self.c_type(*ty);
                 let place = pointer(&c_type);
                 let call = format!(
-                    "((uint8_t (*)(math_function *, {c_type}, {c_type}))((const math_function *)function)->type->code)((math_function *)function, *({place})first, *({place})second)"
+                    "((bool (*)(math_function *, {c_type}, {c_type}))((const math_function *)function)->type->code)((math_function *)function, *({place})first, *({place})second)"
                 );
                 f.line(format!("return {call};"));
             }
@@ -396,6 +396,7 @@ impl Writer<'_> {
             arms: vec![(head, lines)],
             effect: super::emit::Effect::default(),
             mark: None,
+            end: None,
         }])
     }
 
@@ -459,7 +460,7 @@ impl Writer<'_> {
             self.ask(drop);
             let live = self.live_name(index).to_string();
             f.call(format!(
-                "if (value.{live} != 0) {}(value);",
+                "if (value.{live}) {}(value);",
                 self.functions[drop]
             ));
         }
@@ -663,7 +664,7 @@ impl Writer<'_> {
                 // are one.
                 if same {
                     let joined = join_arms(arms);
-                    f.nest(vec![("if (same != 0)".to_string(), joined)]);
+                    f.nest(vec![("if (same)".to_string(), joined)]);
                 } else {
                     f.extend(join_arms(arms));
                 }
@@ -674,7 +675,8 @@ impl Writer<'_> {
 
     /// The declarations the code needs in front of it: the C functions it
     /// calls, the head of each function and helper, and the tables.
-    pub(super) fn write_declarations(&mut self, out: &mut Out) {
+    /// Gives the line of the prototype of each function of `written`.
+    pub(super) fn write_declarations(&mut self, out: &mut Out) -> Vec<(usize, usize)> {
         out.gap();
         if *self.power.borrow() {
             out.line("double pow(double, double);");
@@ -694,7 +696,9 @@ impl Writer<'_> {
         for at in linked.into_iter().chain(across) {
             out.line(&format!("{};", self.prototype(at)));
         }
+        let mut prototypes = Vec::with_capacity(self.written.len());
         for (at, _) in &self.written {
+            prototypes.push((*at, out.at()));
             out.line(&format!("{};", self.prototype(*at)));
         }
         for (kind, name) in &self.helpers.asked {
@@ -719,15 +723,15 @@ impl Writer<'_> {
                         .named
                         .get(&Kind::CopiesDrop(at))
                         .cloned()
-                        .unwrap_or_else(|| "NULL".to_string()),
+                        .unwrap_or_else(|| "nullptr".to_string()),
                     self.helpers
                         .named
                         .get(&Kind::CopiesClone(at))
                         .cloned()
-                        .unwrap_or_else(|| "NULL".to_string()),
+                        .unwrap_or_else(|| "nullptr".to_string()),
                 )
             } else {
-                ("NULL".to_string(), "NULL".to_string())
+                ("nullptr".to_string(), "nullptr".to_string())
             };
             out.line(&format!("static const math_function_type {name} = {{"));
             out.line(&format!("    .code = (void *){},", self.functions[at]));
@@ -736,6 +740,7 @@ impl Writer<'_> {
             out.line(&format!("    .clone = {clone},"));
             out.line("};");
         }
+        prototypes
     }
 
     /// The table of a list type, which the standard library reads.
@@ -803,5 +808,6 @@ fn join_arms(arms: Vec<(String, Vec<Node>)>) -> Vec<Node> {
         arms,
         effect: super::emit::Effect::default(),
         mark: None,
+        end: None,
     }]
 }

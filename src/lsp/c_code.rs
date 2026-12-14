@@ -25,7 +25,7 @@ use crate::{
     build::{Failed, c_of_project, c_of_text},
     c_mode::CCode,
     error::Origin,
-    library::{HEADERS, header},
+    library::{HEADERS, SOURCES, c_file},
 };
 
 const C: &str = "c";
@@ -78,13 +78,14 @@ pub fn c_source_of(uri: &Uri) -> Option<Uri> {
 /// The address holds C: the C of a file, or a header of the standard
 /// library.
 pub fn is_c(uri: &Uri) -> bool {
-    c_source_of(uri).is_some() || matches!(named(uri), Some(Named::CHeader(_)))
+    c_source_of(uri).is_some() || matches!(named(uri), Some(Named::C(_)))
 }
 
-/// The pairs of lines of the C in the numbers of the protocol.
-fn starts_of(made: &CCode) -> Vec<(u32, u32)> {
+/// The pairs of lines of the C in the numbers of the protocol. `source`
+/// is the text of the file.
+fn starts_of(made: &CCode, source: &str) -> Vec<(u32, u32)> {
     let number = |line: usize| u32::try_from(line).unwrap_or(u32::MAX);
-    made.starts
+    made.starts(source)
         .iter()
         .map(|&(source, line)| (number(source), number(line)))
         .collect()
@@ -96,7 +97,10 @@ impl Server {
     pub(super) fn c_code(&self, uri: &Uri) -> Result<ExplicitResult, String> {
         let address = c_uri(uri).ok_or_else(|| format!("{} names no file", uri.as_str()))?;
         let made = match self.around(uri) {
-            Some(around) => c_of_project(&around.project, around.own),
+            Some(around) => {
+                let source = around.project.files[around.own].text.clone();
+                c_of_project(&around.project, around.own).map(|made| (made, source))
+            }
             None => {
                 let text = match self.docs.get(uri) {
                     Some(text) => text.clone(),
@@ -110,15 +114,15 @@ impl Server {
                 let name = file_of(uri)
                     .and_then(|path| Some(path.file_name()?.to_string_lossy().into_owned()))
                     .unwrap_or_else(|| "main.math".to_string());
-                c_of_text(&text, &name)
+                c_of_text(&text, &name).map(|made| (made, text))
             }
         };
         let mut kept = self.c.borrow_mut();
         match made {
-            Ok(made) => {
+            Ok((made, source)) => {
                 let entry = kept.entry(uri.clone()).or_default();
                 entry.text.clone_from(&made.text);
-                entry.starts = starts_of(&made);
+                entry.starts = starts_of(&made, &source);
                 Ok(ExplicitResult {
                     uri: address,
                     text: made.text,
@@ -145,15 +149,16 @@ impl Server {
         self.c.borrow().get(&source).map(|kept| kept.text.clone())
     }
 
-    /// Where the name at a place of a text of C is declared: in that text, or
-    /// in a header of the standard library. Gives the address, the text and
-    /// what the text says of the name.
+    /// Where the name at a place of a text of C is declared: in that text,
+    /// or in a C file of the standard library, its code before its
+    /// headers. Gives the address, the text and what the text says of the
+    /// name.
     fn c_declared(&self, place: &TextDocumentPositionParams) -> Option<(Uri, String, Declared)> {
         let uri = &place.text_document.uri;
         let text = match self.docs.get(uri) {
             Some(text) => text.clone(),
             None => match named(uri) {
-                Some(Named::CHeader(name)) => header(&name)?.text.to_string(),
+                Some(Named::C(name)) => c_file(&name)?.text.to_string(),
                 _ => self.c_text(uri)?,
             },
         };
@@ -173,7 +178,9 @@ impl Server {
         if let Some(found) = declared(&text, name, byte) {
             return Some((uri.clone(), text, found));
         }
-        HEADERS.iter().find_map(|file| {
+        // A function of the standard library has its body in a `.c` file,
+        // a type only its header.
+        SOURCES.iter().chain(&HEADERS).find_map(|file| {
             let found = declared(file.text, name, usize::MAX)?;
             Some((std_uri(file.name)?, file.text.to_string(), found))
         })
@@ -232,11 +239,19 @@ const KEYWORDS: &[&str] = &[
     "inline",
     "_Static_assert",
     "_Alignof",
+    "constexpr",
+    "typeof",
+    "typeof_unqual",
+    "static_assert",
+    "alignas",
+    "alignof",
+    "thread_local",
 ];
 
 /// The types C has with no header, and the numbers of `stdint.h`.
 const TYPES: &[&str] = &[
     "void", "char", "int", "long", "short", "unsigned", "signed", "float", "double", "__int128",
+    "bool",
 ];
 
 /// What each word and each other character of a text of C is, for its colors,
@@ -310,7 +325,7 @@ pub(super) fn c_marks(text: &str) -> Vec<(Range<usize>, Role)> {
                 Role::Keyword
             } else if TYPES.contains(&word) || word.ends_with("_t") || types.contains(word) {
                 Role::Type
-            } else if word == "NULL"
+            } else if ["NULL", "nullptr", "true", "false"].contains(&word)
                 || word.chars().all(|letter| {
                     letter.is_ascii_uppercase() || letter.is_ascii_digit() || letter == '_'
                 })

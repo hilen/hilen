@@ -48,7 +48,6 @@ pub(super) fn c_files(
     for (at, (origin, file)) in parts.iter().enumerate() {
         let part = Part {
             origin: *origin,
-            file,
             across: &across,
             entry: at == 0,
         };
@@ -71,10 +70,9 @@ pub(super) fn across_of(
 ) -> Result<BTreeSet<usize>, Error> {
     let none = BTreeSet::new();
     let mut across = BTreeSet::new();
-    for (at, (origin, file)) in parts.iter().enumerate() {
+    for (at, (origin, _)) in parts.iter().enumerate() {
         let part = Part {
             origin: *origin,
-            file,
             across: &none,
             entry: at == 0,
         };
@@ -120,7 +118,9 @@ pub(super) fn objects(
         let object = folder.join(format!("{name}.{OBJECT}"));
         let source = folder.join(&file.name);
         write_new(&source, &file.text).map_err(|error| cannot(&source, error))?;
-        if !object.is_file() {
+        // 2 files with the same C, like 2 with no code, have 1 object.
+        let asked = jobs.iter().any(|(_, queued)| *queued == object);
+        if !object.is_file() && !asked {
             jobs.push((source, object.clone()));
         }
         paths.push(object);

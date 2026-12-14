@@ -305,6 +305,11 @@ impl<'a> Scope<'a> {
             self.declare_known(name, known, ty);
             return Ok(nothing());
         }
+        if let ExprKind::Closure { symbol, .. } = &value.kind
+            && let Some(made) = self.closures.iter_mut().find(|made| made.symbol == *symbol)
+        {
+            made.label.get_or_insert_with(|| name.to_string());
+        }
         if let Some(meta) = self.tables.meta_in(ty)
             && self.tables.settled(ty)
         {

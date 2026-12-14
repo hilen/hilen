@@ -112,6 +112,7 @@ pub(super) fn start(tables: &Tables, functions: &mut Vec<Function>) -> Result<us
 fn starter(pos: Pos, body: Block) -> Function {
     Function {
         symbol: PRINTS.to_string(),
+        label: None,
         pos,
         locals: Vec::new(),
         names: Vec::new(),

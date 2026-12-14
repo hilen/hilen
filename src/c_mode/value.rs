@@ -71,6 +71,7 @@ impl Writer<'_> {
                 self.cloned(expr.ty, read, f)
             }
             ExprKind::Heap(op) => self.heap_op(op, expr, f)?,
+            ExprKind::Constant { index, value } => self.constant_use(*index, value, f)?,
             ExprKind::Part { base, reals } => match self.borrowed(expr, f)? {
                 Some(read) => self.cloned(expr.ty, read, f),
                 None => {
@@ -196,7 +197,11 @@ impl Writer<'_> {
             } => self.branch(condition, then, otherwise, expr.ty, f)?,
             ExprKind::Compare { .. } | ExprKind::Not(_) | ExprKind::Logic { .. } => {
                 let holds = self.truth(expr, f)?;
-                holds.with(format!("(uint8_t){}", wrapped(&holds.text)))
+                if holds.is_place() {
+                    holds
+                } else {
+                    holds.with(wrapped(&holds.text))
+                }
             }
             ExprKind::Array(elements) => self.array(elements, expr.ty, f)?,
             ExprKind::Dict(entries) => self.dict(entries, expr.ty, f)?,

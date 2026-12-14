@@ -107,7 +107,7 @@ impl Writer<'_> {
                 CExpr::none()
             } else {
                 let c_type = self.c_type(result);
-                f.temp(&c_type, "given", &call, true)
+                f.given(&c_type, &call)
             }
         };
         for block in f.holds.split_off(holds) {
@@ -163,6 +163,9 @@ impl Writer<'_> {
             &format!("math_function_new(&{table})"),
             true,
         );
+        if !self.has_copies(at) {
+            return Ok(made);
+        }
         let names = self.copy_names(at);
         let copies_type = self.copies_type(at);
         for ((value, name), capture) in copies.iter().zip(&names).zip(captures) {
@@ -198,7 +201,7 @@ impl Writer<'_> {
         let Some(captures) = &function.captures else {
             return;
         };
-        if captures.is_empty() {
+        if !self.has_copies(at) {
             return;
         }
         let copies_type = self.copies_type(at);
@@ -256,7 +259,7 @@ impl Writer<'_> {
             CExpr::none()
         } else {
             let c_type = self.c_type(gives);
-            f.temp(&c_type, "given", &call, true)
+            f.given(&c_type, &call)
         };
         for (ty, value) in taken {
             self.release(ty, &value, f);
@@ -389,7 +392,7 @@ impl Writer<'_> {
         for (at, out) in foreign.outs.iter().enumerate() {
             if *out {
                 let kind = c_kind(&program.structs, function.locals[at]).ok_or_else(refused)?;
-                let slot = f.slot(&c_type_of(kind), "out", "NULL");
+                let slot = f.slot(&c_type_of(kind), "out", "nullptr");
                 values.push(format!("&{slot}"));
                 slots.push(slot);
             } else {
@@ -440,7 +443,7 @@ impl Writer<'_> {
         let kind = c_kind(&self.program.structs, ty).ok_or_else(refused)?;
         Ok(match kind {
             CKind::Text { optional: true } => {
-                format!("({value} == NULL ? NULL : {value}->bytes)")
+                format!("({value} == nullptr ? nullptr : {value}->bytes)")
             }
             CKind::Text { optional: false } => format!("{value}->bytes"),
             _ => value.to_string(),
@@ -460,7 +463,7 @@ impl Writer<'_> {
         let kind = c_kind(&self.program.structs, ty).ok_or_else(refused)?;
         Ok(match kind {
             CKind::Real | CKind::Single | CKind::Whole(_) => CExpr::fixed(raw),
-            CKind::Bool => CExpr::fixed(format!("(uint8_t)({raw} != 0)")),
+            CKind::Bool => CExpr::fixed(format!("(bool){raw}")),
             CKind::Text { optional } | CKind::Handle { optional } => {
                 let held = if matches!(kind, CKind::Text { .. }) {
                     let copy = f.temp("Text *", "text", &format!("Text_of_c({raw})"), true);
@@ -474,7 +477,7 @@ impl Writer<'_> {
                 };
                 if !optional {
                     self.fail_if(
-                        &format!("{} == NULL", held.text),
+                        &format!("{} == nullptr", held.text),
                         &format!(
                             "the C function `{name}` gave NULL, and its head has no `?` for it"
                         ),
@@ -503,11 +506,7 @@ impl Writer<'_> {
         } else {
             c_type_of(c_kind(&program.structs, function.result)?)
         };
-        let params = if params.is_empty() {
-            "void".to_string()
-        } else {
-            params.join(", ")
-        };
+        let params = params.join(", ");
         Some(format!(
             "{}{}({params});",
             gives_prefix(&gives),

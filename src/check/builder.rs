@@ -91,6 +91,7 @@ impl Tables<'_> {
             hash: None,
             copy: None,
             parent: None,
+            written: None,
         });
         self.labels
             .push(format!("{BUILDER}<{}>", self.made_name(made)));

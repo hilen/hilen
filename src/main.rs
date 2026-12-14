@@ -14,6 +14,7 @@ mod libfile;
 mod library;
 mod link;
 mod lsp;
+mod macros;
 mod meta;
 mod names;
 mod number;

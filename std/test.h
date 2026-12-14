@@ -3,7 +3,7 @@
 
 #include <stdint.h>
 
-void math_expect_failed(void);
+[[noreturn]] void math_expect_failed();
 int64_t math_test_pick(int64_t count, int64_t argc, char **argv);
 
 #endif

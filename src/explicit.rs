@@ -83,7 +83,7 @@ pub fn write(source: &str, origin: Origin, program: &Program, facts: &Facts) -> 
 /// The pairs of `Explicit::starts` from the marks of the layout, each a
 /// line of the source from 1 and a line of the text from 0. A mark that
 /// does not go on after the one before in both texts joins it.
-pub(crate) fn starts(marks: &[(usize, usize)]) -> Vec<(usize, usize)> {
+fn starts(marks: &[(usize, usize)]) -> Vec<(usize, usize)> {
     let mut starts = vec![(0, 0)];
     for &(source, line) in marks {
         let source = source.saturating_sub(1);

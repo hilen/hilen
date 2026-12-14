@@ -104,6 +104,8 @@ pub struct Struct {
     pub cases: Vec<Case>,
     /// The bytes of the struct in its text, from its name to its `}`.
     pub whole: Range<usize>,
+    /// The line of its `}`, from 1.
+    pub last_line: usize,
 }
 
 /// A case of an enum, with the types of the values it holds, like
@@ -195,6 +197,8 @@ pub struct Constant {
     /// The bytes of the constant in its text, from its name to the end of
     /// its value.
     pub whole: Range<usize>,
+    /// The line its value ends on, from 1.
+    pub last_line: usize,
 }
 
 /// A name with its type: a field of a struct or a parameter of a function.

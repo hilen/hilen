@@ -68,7 +68,14 @@ impl Out {
         match doc {
             Doc::Text(text) => {
                 self.text.push_str(text);
-                self.column += text.chars().count();
+                // A text can hold new lines, like a raw text.
+                match text.rfind('\n') {
+                    Some(at) => {
+                        self.line += text.matches('\n').count();
+                        self.column = text[at + 1..].chars().count();
+                    }
+                    None => self.column += text.chars().count(),
+                }
             }
             Doc::Line if one_line => self.push(" "),
             Doc::Soft if one_line => {}

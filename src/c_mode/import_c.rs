@@ -33,11 +33,7 @@ impl Writer<'_> {
             }
             locals.push((name, ty));
         }
-        let params = if params.is_empty() {
-            "void".to_string()
-        } else {
-            params.join(", ")
-        };
+        let params = params.join(", ");
         let linkage = if self.linked(at) { "" } else { "static " };
         let head = format!(
             "{linkage}{}",
@@ -81,6 +77,7 @@ impl Writer<'_> {
             arms: vec![(head, lines)],
             effect: Effect::default(),
             mark: (function.pos.origin == self.origin).then_some(function.pos.line),
+            end: None,
         }])
     }
 

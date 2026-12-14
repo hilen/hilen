@@ -68,7 +68,8 @@ pub fn std_structs() -> impl Iterator<Item = &'static str> {
     READ.structs.iter().map(String::as_str)
 }
 
-/// The text with no comments and no lines of the preprocessor.
+/// The text with no comments, no attributes like `[[noreturn]]` and no
+/// lines of the preprocessor.
 fn plain(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
@@ -79,6 +80,16 @@ fn plain(text: &str) -> String {
             .map_or("", |end| &rest[start + end + 2..]);
     }
     out.push_str(rest);
+    let mut text = String::with_capacity(out.len());
+    let mut rest = out.as_str();
+    while let Some(start) = rest.find("[[") {
+        text.push_str(&rest[..start]);
+        rest = rest[start..]
+            .find("]]")
+            .map_or("", |end| &rest[start + end + 2..]);
+    }
+    text.push_str(rest);
+    let out = text;
     out.lines()
         .filter(|line| !line.trim_start().starts_with('#'))
         .collect::<Vec<_>>()

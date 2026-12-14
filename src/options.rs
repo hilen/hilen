@@ -10,6 +10,8 @@ use serde::Deserialize;
 
 /// The flag of the command that picks the profile `release`.
 pub const RELEASE: &str = "--release";
+/// The C every C file of a build is.
+pub const C_STANDARD: &str = "-std=c23";
 
 /// How much `cc` optimizes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -136,7 +138,7 @@ impl Options {
     }
 
     fn flags_for(&self, lto: Option<Compiler>) -> Vec<String> {
-        let mut flags = vec![self.level.flag().to_string()];
+        let mut flags = vec![C_STANDARD.to_string(), self.level.flag().to_string()];
         if self.debug {
             flags.push("-g".to_string());
         }
@@ -281,13 +283,19 @@ mod tests {
         assert!(!release.take("main.math"));
         assert_eq!(
             release.compile_flags(),
-            ["-Os", "-g", "-mcpu=native", "-Wall"]
+            ["-std=c23", "-Os", "-g", "-mcpu=native", "-Wall"]
         );
         let debug = profiles.options(false).unwrap();
-        assert_eq!(debug.compile_flags(), ["-O1", "-g"]);
+        assert_eq!(debug.compile_flags(), ["-std=c23", "-O1", "-g"]);
         let lto = Options::release();
-        assert_eq!(lto.flags_for(Some(Compiler::Gcc)), ["-O3", "-flto=auto"]);
-        assert_eq!(lto.flags_for(Some(Compiler::Clang)), ["-O3", "-flto=thin"]);
+        assert_eq!(
+            lto.flags_for(Some(Compiler::Gcc)),
+            ["-std=c23", "-O3", "-flto=auto"]
+        );
+        assert_eq!(
+            lto.flags_for(Some(Compiler::Clang)),
+            ["-std=c23", "-O3", "-flto=thin"]
+        );
         assert!(Options::debug().link_flags().is_empty());
         let wrong: Profiles = toml::from_str("[debug]\nopt-level = 7\n").unwrap();
         assert!(wrong.options(false).is_err());

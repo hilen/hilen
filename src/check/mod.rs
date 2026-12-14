@@ -65,7 +65,7 @@ use crate::{
     meta::Known,
     names::{capital_case, is_capital_case, is_small_case, small_case},
     number,
-    typed::{Function, Handle, Program, Struct, Type},
+    typed::{self, Function, Handle, Program, Struct, Type},
 };
 
 pub const PRINT: &str = "print";
@@ -287,6 +287,15 @@ pub fn check<'a>(program: &'a ast::Program, world: &'a World<'a>) -> Result<Prog
     let tests = start::tests(&tables)?;
     let tests = (world.tests == Tests::Run).then_some(tests);
     add_values(values, &mut functions);
+    let constants = tables
+        .constants
+        .iter()
+        .map(|constant| typed::Constant {
+            name: constant.source.name.clone(),
+            pos: constant.source.pos,
+            last_line: constant.source.last_line,
+        })
+        .collect();
     Ok(Program {
         structs: tables.structs,
         functions,
@@ -299,6 +308,7 @@ pub fn check<'a>(program: &'a ast::Program, world: &'a World<'a>) -> Result<Prog
         handles: tables.handles,
         heaps: tables.heaps.into_inner(),
         facts,
+        constants,
     })
 }
 

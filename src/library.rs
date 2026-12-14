@@ -184,10 +184,12 @@ pub const SOURCES: [CFile; 13] = [
     c_file!("time.c"),
 ];
 
-/// The header of the standard library named `name`, like `text.h`.
-pub fn header(name: &str) -> Option<&'static CFile> {
+/// The C file of the standard library named `name`: a header like
+/// `text.h` or its code like `text.c`.
+pub fn c_file(name: &str) -> Option<&'static CFile> {
     HEADERS
         .iter()
         .chain([&MEMORY_HEADER])
+        .chain(&SOURCES)
         .find(|file| file.name == name)
 }

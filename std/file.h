@@ -6,8 +6,8 @@
 #include "result.h"
 #include "text.h"
 
-uint8_t math_file_exists(const Text *path);
-uint8_t math_folder_exists(const Text *path);
+bool math_file_exists(const Text *path);
+bool math_folder_exists(const Text *path);
 Result_Text math_read_file(const Text *path);
 Result math_write_file(const Text *path, const Text *text);
 Result math_append_file(const Text *path, const Text *text);

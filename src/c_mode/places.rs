@@ -348,11 +348,11 @@ impl Writer<'_> {
             self.write_text(&format!("{message}`None`\n"), f);
             f.call("math_expect_failed();");
             let none = f.close();
-            f.nest(vec![(format!("if ({block} == NULL)"), none)]);
+            f.nest(vec![(format!("if ({block} == nullptr)"), none)]);
         }
         let mut bad = Vec::new();
         if let Way::Weak = way {
-            bad.push(format!("{block} == NULL"));
+            bad.push(format!("{block} == nullptr"));
             bad.push(format!("{block}->live == 0"));
         }
         bad.push(format!("{block}->moved != 0"));

@@ -12,7 +12,7 @@
 
 /* The seconds of a clock that only goes on, also when the time of the
    system is set back. */
-double math_clock(void) {
+double math_clock() {
     struct timespec now;
     clock_gettime(CLOCK_MONOTONIC, &now);
     return (double)now.tv_sec + (double)now.tv_nsec / 1e9;
@@ -34,7 +34,7 @@ void math_sleep(double seconds) {
     }
 }
 
-static int64_t math_stamp(void) {
+static int64_t math_stamp() {
     struct timespec now;
     clock_gettime(CLOCK_REALTIME, &now);
     return (int64_t)now.tv_sec * 1000 + now.tv_nsec / 1000000;
@@ -48,7 +48,7 @@ static int64_t math_zone(int64_t stamp) {
     time_t seconds = (time_t)whole;
     struct tm utc;
     struct tm local;
-    if (gmtime_r(&seconds, &utc) == NULL || localtime_r(&seconds, &local) == NULL) {
+    if (gmtime_r(&seconds, &utc) == nullptr || localtime_r(&seconds, &local) == nullptr) {
         return 0;
     }
     int64_t days = local.tm_yday - utc.tm_yday;
@@ -94,7 +94,7 @@ static int64_t math_local(int64_t year, int64_t month, int64_t day, int64_t hour
 
 
 /* The `Time` of now, on the clock of this place. */
-Time math_now(void) {
+Time math_now() {
     int64_t stamp = math_stamp();
     return (Time){ .stamp = stamp, .zone = math_zone(stamp) };
 }

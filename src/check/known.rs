@@ -51,6 +51,7 @@ pub(super) fn constant(expr: &Expr) -> Option<Known> {
             Known::Whole(value) => Some(Known::Whole(value.checked_neg()?)),
             _ => None,
         },
+        ExprKind::Constant { value, .. } => constant(value),
         _ => None,
     }
 }

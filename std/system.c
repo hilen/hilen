@@ -14,26 +14,26 @@ void math_fail(const char *message) {
     math_stop(message);
 }
 
-/* The value of the environment variable `name`, NULL for `None`. No
+/* The value of the environment variable `name`, nullptr for `None`. No
    variable has a 0 byte in its name. A `Text?` is the address of its
-   text, which Math lays out as NULL for `None`. */
+   text, which Math lays out as nullptr for `None`. */
 Text *math_env(const Text *name) {
-    if (memchr(name->bytes, 0, (size_t)name->length) != NULL) {
-        return NULL;
+    if (memchr(name->bytes, 0, (size_t)name->length) != nullptr) {
+        return nullptr;
     }
     return Text_of_c(getenv(name->bytes));
 }
 
-/* The next line of stdin without its `\n` or `\r\n`, NULL at the end of
+/* The next line of stdin without its `\n` or `\r\n`, nullptr at the end of
    the input. */
-Text *math_read_line(void) {
+Text *math_read_line() {
     fflush(stdout);
-    char *bytes = NULL;
+    char *bytes = nullptr;
     size_t room = 0;
     ssize_t got = getline(&bytes, &room, stdin);
     if (got < 0) {
         free(bytes);
-        return NULL;
+        return nullptr;
     }
     size_t length = (size_t)got;
     if (length > 0 && bytes[length - 1] == '\n') {
@@ -67,9 +67,9 @@ static int math_read_all(FILE *file, math_bytes *into) {
 
 /* Every byte of stdin that is left. A fault of the read ends it like the
    end of the input does. */
-Text *math_read_input(void) {
+Text *math_read_input() {
     fflush(stdout);
-    math_bytes content = {NULL, 0, 0};
+    math_bytes content = {nullptr, 0, 0};
     math_read_all(stdin, &content);
     Text *text = Text_new(content.bytes, (int64_t)content.length);
     free(content.bytes);
@@ -80,7 +80,7 @@ Text *math_read_input(void) {
    program, and `skipped` more words in front are no arguments of it, like
    the number of the test in a program of tests. */
 static int64_t math_argc = 0;
-static char **math_argv = NULL;
+static char **math_argv = nullptr;
 static int64_t math_skipped = 0;
 
 void math_keep_args(int64_t argc, char **argv, int64_t skip) {
@@ -90,7 +90,7 @@ void math_keep_args(int64_t argc, char **argv, int64_t skip) {
 }
 
 /* The arguments of the program, each a text. */
-Array *math_args(void) {
+Array *math_args() {
     Array *args = math_texts_new();
     for (int64_t at = 1 + math_skipped; at < math_argc; at++) {
         math_texts_add(&args, math_argv[at], (int64_t)strlen(math_argv[at]));

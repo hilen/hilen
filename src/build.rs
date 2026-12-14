@@ -94,7 +94,7 @@ impl<'a> Start<'a> {
 /// The compiler, as a part of the name of everything it keeps. A compiler
 /// that was built again keeps nothing of the one before it: its code can
 /// differ in ways no source of a library shows.
-static COMPILER: LazyLock<String> = LazyLock::new(|| {
+pub static COMPILER: LazyLock<String> = LazyLock::new(|| {
     let version = env!("CARGO_PKG_VERSION");
     let Some(file) = current_exe().ok().and_then(|path| path.metadata().ok()) else {
         return version.to_string();
@@ -352,6 +352,21 @@ pub fn c_of(path: &Path) -> Result<CCode, Failed> {
     c_of_project(&project, at)
 }
 
+/// The explicit code of the text of a source file that stands alone,
+/// named `file`, with the lines of the source each part of it stands for.
+#[cfg(test)]
+pub fn explicit_of_text(text: &str, file: &str) -> Result<explicit::Explicit, Failed> {
+    let session = Session::checking()?;
+    let code = Code::Single { text, file };
+    let front = session.front(&code, None, &[], Start::Main, Tests::Checked)?;
+    Ok(explicit::write(
+        text,
+        Origin::Program,
+        &front.source,
+        &front.checked.facts,
+    ))
+}
+
 /// The C of the text of a source file that stands alone, named `file`, the
 /// one a build compiles.
 pub fn c_of_text(text: &str, file: &str) -> Result<CCode, Failed> {
@@ -360,7 +375,6 @@ pub fn c_of_text(text: &str, file: &str) -> Result<CCode, Failed> {
     let front = session.front(&code, None, &[], Start::Main, Tests::Left)?;
     let part = Part {
         origin: Origin::Program,
-        file,
         across: &BTreeSet::new(),
         entry: false,
     };
@@ -377,13 +391,8 @@ pub fn c_of_project(project: &Project, at: usize) -> Result<CCode, Failed> {
     let parts = parts_of(project);
     let fail = |error| session.failed(error, project);
     let across = across_of(&front.checked, &parts).map_err(fail)?;
-    let file = project.files.get(at).map_or_else(
-        || format!("{}.math", project.name),
-        |file| file.name.clone(),
-    );
     let part = Part {
         origin: Origin::File(at),
-        file: &file,
         across: &across,
         entry: false,
     };

@@ -14,9 +14,21 @@ use crate::typed::Type;
 impl Writer<'_> {
     /// Prints a value and ends the line.
     pub(super) fn print(&mut self, ty: Type, value: &str, f: &mut Frame) {
-        if ty == Type::Real {
-            f.call(format!("math_print_real_line({value});"));
-            return;
+        match ty {
+            Type::Real => {
+                f.call(format!("math_print_real_line({value});"));
+                return;
+            }
+            Type::Whole(whole) if !whole.wide() => {
+                let sign = if whole.signed { "int64" } else { "uint64" };
+                f.call(format!("math_print_{sign}_line({value});"));
+                return;
+            }
+            Type::Bool => {
+                f.call(format!("math_print_bool_line({value});"));
+                return;
+            }
+            _ => {}
         }
         self.write_alone(ty, value, f);
         self.write_text("\n", f);
@@ -40,34 +52,15 @@ impl Writer<'_> {
             Type::Unit | Type::Unknown | Type::Open(_) | Type::Meta(_) | Type::Args(_) => {}
             Type::Real => f.call(format!("math_print_real({value});")),
             Type::Float32 => f.call(format!("math_print_single((double){value});")),
-            Type::Whole(whole) => {
-                let (low, high) = if whole.wide() {
-                    (
-                        format!("(uint64_t){value}"),
-                        format!("(uint64_t)({value} >> 64)"),
-                    )
-                } else if whole.signed && whole.bits == 64 {
-                    // A number of fewer bits has its sign as its high half.
-                    (
-                        format!("(uint64_t){value}"),
-                        format!("(uint64_t)((int64_t){value} >> 63)"),
-                    )
-                } else if whole.signed {
-                    (
-                        format!("(uint64_t)(int64_t){value}"),
-                        format!("(uint64_t)((int64_t){value} >> 63)"),
-                    )
-                } else {
-                    (format!("(uint64_t){value}"), "0".to_string())
-                };
-                f.call(format!(
-                    "math_print_whole({low}, {high}, {});",
-                    i64::from(whole.signed)
-                ));
-            }
-            Type::Bool => f.call(format!(
-                "math_print_c({value} != 0 ? \"true\" : \"false\");"
+            Type::Whole(whole) if whole.wide() => f.call(format!(
+                "math_print_whole((uint64_t){value}, (uint64_t)({value} >> 64), {});",
+                i64::from(whole.signed)
             )),
+            Type::Whole(whole) => {
+                let sign = if whole.signed { "int64" } else { "uint64" };
+                f.call(format!("math_print_{sign}({value});"));
+            }
+            Type::Bool => f.call(format!("math_print_bool({value});")),
             Type::Text => f.call(format!("math_print_quoted({value});")),
             // A function and a handle have no form a program could write
             // again, so the type stands for them.

@@ -12,6 +12,7 @@
 #endif
 
 #include <stddef.h>
+#include <stdckdint.h>
 #include <stdint.h>
 
 #include "array.h"

@@ -31,23 +31,23 @@ Text *Text_new(const char *bytes, int64_t length) {
 }
 
 Text *Text_of_c(const char *bytes) {
-    if (bytes == NULL) {
-        return NULL;
+    if (bytes == nullptr) {
+        return nullptr;
     }
     return Text_new(bytes, (int64_t)strlen(bytes));
 }
 
 /* A copy of a text, which shares nothing with it. */
 Text *Text_clone(const Text *text) {
-    if (text == NULL) {
-        return NULL;
+    if (text == nullptr) {
+        return nullptr;
     }
     math_clones++;
     return Text_new(text->bytes, text->length);
 }
 
 void Text_drop(Text *text) {
-    if (text == NULL) {
+    if (text == nullptr) {
         return;
     }
     math_give(text, math_text_bytes(text->room));
@@ -61,7 +61,7 @@ static Text *math_text_in(const void *place) {
     return text;
 }
 
-int64_t Text_eq(const Text *first, const Text *second) {
+bool Text_eq(const Text *first, const Text *second) {
     return first == second || (first->length == second->length &&
                                 memcmp(first->bytes, second->bytes, (size_t)first->length) == 0);
 }
@@ -79,7 +79,7 @@ static int math_compare(const Text *first, const Text *second) {
 }
 
 /* The bytes of `first` go in front of the ones of `second`. */
-int64_t Text_lt(const Text *first, const Text *second) {
+bool Text_lt(const Text *first, const Text *second) {
     return math_compare(first, second) < 0;
 }
 
@@ -95,7 +95,7 @@ int64_t Text_count(const Text *text) {
     return letters;
 }
 
-int64_t Text_is_empty(const Text *text) {
+bool Text_is_empty(const Text *text) {
     return text->length == 0;
 }
 
@@ -134,7 +134,7 @@ void Text_add_assign(Text **place, const Text *piece) {
 }
 
 /* 1 when the text holds exactly the `length` bytes at `bytes`. */
-int64_t Text_eq_bytes(const Text *text, const char *bytes, int64_t length) {
+bool Text_eq_bytes(const Text *text, const char *bytes, int64_t length) {
     return text->length == length && memcmp(text->bytes, bytes, (size_t)length) == 0;
 }
 
@@ -189,7 +189,7 @@ Option_R Text_number(const Text *text) {
             return none;
         }
     }
-    return (Option_R){.tag = 0, .as.Some._0 = strtod(start, NULL)};
+    return (Option_R){.tag = 0, .as.Some._0 = strtod(start, nullptr)};
 }
 
 static void math_text_up(void *element) {
@@ -203,10 +203,10 @@ static void math_text_down(void *element) {
 
 /* The table of an array of texts. */
 static const math_type math_texts_type = {8,    0,    0,    8,    math_text_up,
-                                                math_text_down, NULL, NULL, NULL, NULL};
+                                                math_text_down, nullptr, nullptr, nullptr, nullptr};
 
 /* A new empty array of texts. */
-Array *math_texts_new(void) {
+Array *math_texts_new() {
     return Array_new(0, &math_texts_type);
 }
 
@@ -304,21 +304,21 @@ Text *Text_trim(const Text *text) {
     return Text_new(text->bytes + start, end - start);
 }
 
-int64_t Text_contains(const Text *text, const Text *part) {
+bool Text_contains(const Text *text, const Text *part) {
     for (int64_t at = 0; at + part->length <= text->length; at++) {
         if (memcmp(text->bytes + at, part->bytes, (size_t)part->length) == 0) {
-            return 1;
+            return true;
         }
     }
-    return 0;
+    return false;
 }
 
-int64_t Text_starts_with(const Text *text, const Text *part) {
+bool Text_starts_with(const Text *text, const Text *part) {
     return part->length <= text->length &&
            memcmp(text->bytes, part->bytes, (size_t)part->length) == 0;
 }
 
-int64_t Text_ends_with(const Text *text, const Text *part) {
+bool Text_ends_with(const Text *text, const Text *part) {
     int64_t from = text->length - part->length;
     return from >= 0 && memcmp(text->bytes + from, part->bytes, (size_t)part->length) == 0;
 }

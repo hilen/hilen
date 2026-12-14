@@ -580,6 +580,7 @@ impl<'a> Tables<'a> {
             hash: None,
             copy: None,
             parent: None,
+            written: Some((source.pos, source.last_line)),
         });
         self.labels.push(label);
         self.copied.push(Some((template, of)));

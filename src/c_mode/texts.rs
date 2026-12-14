@@ -47,7 +47,7 @@ impl Writer<'_> {
         };
         if let Some(letters) = letters_of(piece) {
             let bytes = if letters.is_empty() {
-                "NULL".to_string()
+                "nullptr".to_string()
             } else {
                 c_string(letters)
             };
@@ -104,12 +104,7 @@ impl Writer<'_> {
                 Comparison::LessEqual => (right, left, true),
             };
             let holds = f
-                .temp(
-                    "uint8_t",
-                    "holds",
-                    &format!("(uint8_t){name}({one}, {other})"),
-                    false,
-                )
+                .temp("bool", "holds", &format!("{name}({one}, {other})"), false)
                 .text;
             return if flip { format!("!{holds}") } else { holds };
         }
@@ -151,7 +146,7 @@ impl Writer<'_> {
         let (held, owned) = self.operand(value, f)?;
         let held = self.named(held, value.ty, "text", f);
         let bytes = if letters.is_empty() {
-            "NULL".to_string()
+            "nullptr".to_string()
         } else {
             c_string(letters)
         };

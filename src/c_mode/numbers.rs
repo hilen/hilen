@@ -98,6 +98,37 @@ fn int64_literal(value: i64) -> String {
     }
 }
 
+/// `value` as the C type of `whole`. A value of 64 bits has that type
+/// already, or the `int` of a written number, which holds the same value.
+/// C computes a smaller number as an `int`.
+fn narrowed(whole: Whole, value: &str) -> String {
+    if whole.bits == 64 {
+        value.to_string()
+    } else {
+        format!("({}){value}", super::types::whole_type(whole))
+    }
+}
+
+/// A side of `&&` or `||`: a name, a field or a word of C for a value as
+/// it is, any other value in `( )`.
+fn logic_side(value: &CExpr) -> String {
+    if value.is_place() || matches!(value.text.as_str(), "true" | "false") {
+        value.text.clone()
+    } else {
+        wrapped(&value.text)
+    }
+}
+
+/// The value of a whole number of up to 64 bits written as C writes it,
+/// like `2`, `(-7)` or `5u`. None for any other text.
+fn written_whole(text: &str) -> Option<i128> {
+    let text = text
+        .strip_prefix('(')
+        .and_then(|inner| inner.strip_suffix(')'))
+        .unwrap_or(text);
+    text.strip_suffix('u').unwrap_or(text).parse().ok()
+}
+
 /// An end of the range of a whole number type as C writes it next to a
 /// value with a sign or with none.
 fn bound(value: i128, signed: bool) -> String {
@@ -130,7 +161,7 @@ impl Writer<'_> {
                     format!("{single:?}f")
                 }
             }
-            Type::Bool => (if number == 0.0 { "0" } else { "1" }).to_string(),
+            Type::Bool => (if number == 0.0 { "false" } else { "true" }).to_string(),
             Type::Whole(whole) => {
                 self.whole((number as i64).cast_unsigned().into(), Type::Whole(whole))
             }
@@ -237,45 +268,63 @@ impl Writer<'_> {
         let c_type = super::types::whole_type(whole);
         match op {
             BinaryOp::Add | BinaryOp::Subtract | BinaryOp::Multiply => {
-                let (builtin, base) = match op {
+                let (checked, base) = match op {
                     BinaryOp::Add => ("add", "sum"),
                     BinaryOp::Subtract => ("sub", "difference"),
                     _ => ("mul", "product"),
                 };
                 let name = f.slot(c_type, base, "0");
                 self.fail_if(
-                    &format!("__builtin_{builtin}_overflow({left}, {right}, &{name})"),
+                    &format!("ckd_{checked}(&{name}, {left}, {right})"),
                     &message,
                     f,
                 );
                 CExpr::fixed(name)
             }
             BinaryOp::Divide | BinaryOp::Remainder => {
-                self.fail_if(&format!("{right} == 0"), "division by 0", f);
+                // A written divisor needs only the checks that can fail.
+                let divisor = written_whole(right);
+                if divisor.is_none_or(|value| value == 0) {
+                    self.fail_if(&format!("{right} == 0"), "division by 0", f);
+                }
+                let minus_one = divisor.is_none_or(|value| value == -1);
                 if !whole.signed {
                     let operator = if op == BinaryOp::Divide { "/" } else { "%" };
-                    return CExpr::fixed(format!("({c_type})({left} {operator} {right})"));
+                    return CExpr::fixed(narrowed(whole, &format!("({left} {operator} {right})")));
                 }
                 if op == BinaryOp::Divide {
                     // The smallest number divided by -1 is 1 more than the
                     // biggest one.
-                    let least = bound(whole.least(), true);
-                    self.fail_if(&format!("{left} == {least} && {right} == -1"), &message, f);
-                    CExpr::fixed(format!("({c_type})({left} / {right})"))
-                } else {
+                    if minus_one {
+                        let least = bound(whole.least(), true);
+                        self.fail_if(&format!("{left} == {least} && {right} == -1"), &message, f);
+                    }
+                    CExpr::fixed(narrowed(whole, &format!("({left} / {right})")))
+                } else if minus_one {
                     // The rest of a division by -1 is 0. The machine
                     // divides to find a rest, so it gets a 1 there.
-                    CExpr::fixed(format!(
-                        "({c_type})({left} % ({right} == -1 ? 1 : {right}))"
+                    CExpr::fixed(narrowed(
+                        whole,
+                        &format!("({left} % ({right} == -1 ? 1 : {right}))"),
                     ))
+                } else {
+                    CExpr::fixed(narrowed(whole, &format!("({left} % {right})")))
                 }
             }
-            BinaryOp::Power => CExpr::fixed(format!(
-                "({c_type})math_power({left}, {right}, {}, {}, {})",
-                i64::from(whole.signed),
-                whole.bits,
-                super::places::c_string(&message)
-            )),
+            BinaryOp::Power => {
+                let power = format!(
+                    "math_power({left}, {right}, {}, {}, {})",
+                    i64::from(whole.signed),
+                    whole.bits,
+                    super::places::c_string(&message)
+                );
+                // `math_power` gives an `int64_t`.
+                CExpr::fixed(if c_type == "int64_t" {
+                    power
+                } else {
+                    format!("({c_type}){power}")
+                })
+            }
         }
     }
 
@@ -429,9 +478,9 @@ impl Writer<'_> {
         let up = match op {
             BitOp::ShiftLeft => true,
             BitOp::ShiftRight => false,
-            BitOp::And => return CExpr::fixed(format!("({c_type})({left} & {right})")),
-            BitOp::Or => return CExpr::fixed(format!("({c_type})({left} | {right})")),
-            BitOp::Xor => return CExpr::fixed(format!("({c_type})({left} ^ {right})")),
+            BitOp::And => return CExpr::fixed(narrowed(whole, &format!("({left} & {right})"))),
+            BitOp::Or => return CExpr::fixed(narrowed(whole, &format!("({left} | {right})"))),
+            BitOp::Xor => return CExpr::fixed(narrowed(whole, &format!("({left} ^ {right})"))),
         };
         let message = format!(
             "a shift moves {} by 0 to {} bits",
@@ -458,14 +507,18 @@ impl Writer<'_> {
             ));
             return CExpr::fixed(out);
         }
+        // A written number is an `int` in C, too small for a shift by up
+        // to 63 bits.
         let wide = if whole.signed {
             format!("(int64_t){left}")
         } else {
             format!("(uint64_t){left}")
         };
         CExpr::fixed(match (up, whole.signed) {
-            (true, _) => format!("({c_type})((uint64_t){wide} << {by})"),
-            (false, _) => format!("({c_type})({wide} >> {by})"),
+            // A number with a sign moves its bits as one with none.
+            (true, true) => format!("({c_type})((uint64_t){left} << {by})"),
+            (true, false) => narrowed(whole, &format!("({wide} << {by})")),
+            (false, _) => narrowed(whole, &format!("({wide} >> {by})")),
         })
     }
 
@@ -541,17 +594,11 @@ impl Writer<'_> {
                 if rest.is_empty() {
                     return Ok(left.join(
                         &right,
-                        format!(
-                            "{} {operator} {}",
-                            wrapped(&left.text),
-                            wrapped(&right.text)
-                        ),
+                        format!("{} {operator} {}", logic_side(&left), logic_side(&right)),
                     ));
                 }
                 // `and` stops at false, `or` stops at true.
-                let answer = f
-                    .temp("uint8_t", "answer", &wrapped(&left.text), false)
-                    .text;
+                let answer = f.temp("bool", "answer", &wrapped(&left.text), false).text;
                 let ask = match op {
                     Logic::And => format!("if ({answer})"),
                     _ => format!("if (!{answer})"),
@@ -601,7 +648,7 @@ impl Writer<'_> {
         let answer = if before.is_empty() {
             None
         } else {
-            Some(f.slot("uint8_t", "holds", "0"))
+            Some(f.slot("bool", "holds", "false"))
         };
         // Each pair that holds opens the block of the next one.
         let mut outs = Vec::new();
@@ -636,7 +683,7 @@ impl Writer<'_> {
             if !self.counted(last.ty) {
                 return Ok(left_read.join(&computed, holds));
             }
-            let holds = f.temp("uint8_t", "holds", &wrapped(&holds), false);
+            let holds = f.temp("bool", "holds", &wrapped(&holds), false);
             self.release(last.ty, &computed.text, f);
             return Ok(holds);
         };

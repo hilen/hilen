@@ -21,6 +21,7 @@ impl Printer<'_> {
         for arm in arms {
             inside.push(Doc::Hard);
             inside.extend(self.comments_before(arm.pos.line));
+            inside.push(Doc::Mark(arm.pos.line));
             inside.push(self.arm(arm));
         }
         written_match(value, inside)

@@ -35,6 +35,7 @@ fn plain(name: &str) -> Struct {
         less: None,
         hash: None,
         parent: None,
+        written: None,
     }
 }
 

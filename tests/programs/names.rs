@@ -166,6 +166,34 @@ fn a_name_is_written_in_its_case() {
     );
 }
 
+/// The C names the `main` of Math `math_main`. A function of the program
+/// with that name gets another one, like every name of the program that
+/// starts like a name of the C of the standard library.
+#[test]
+fn a_function_can_have_the_c_name_of_main() {
+    let source =
+        "math_main {\n    print(\"mine\")\n}\n\nmain {\n    math_main()\n    print(1)\n}\n";
+    assert_eq!(run(source), "mine\n1\n");
+}
+
+/// A function can stand below the code that calls it, and 2 functions can
+/// call each other. The C declares such a function in front of the code.
+#[test]
+fn a_function_can_stand_below_its_call() {
+    let source = r"main {
+    print(late(2))
+    print(even(10))
+}
+
+late R = a + 1
+
+even Z -> Bool = if a == 0 { true } else { odd(a - 1) }
+
+odd Z -> Bool = if a == 0 { false } else { even(a - 1) }
+";
+    assert_eq!(run(source), "3\ntrue\n");
+}
+
 #[test]
 fn what_a_function_gives_is_read_from_its_body() {
     let source = r"main {

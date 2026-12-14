@@ -36,24 +36,24 @@ static Dictionary *math_make(int64_t room, const math_type *type) {
 static void math_each_entry(const Dictionary *list, const math_type *type, int up) {
     math_each value = up ? type->clone : type->release;
     math_each key = up ? type->key_clone : type->key_release;
-    if (value == NULL && key == NULL) {
+    if (value == nullptr && key == nullptr) {
         return;
     }
     for (int64_t at = 0; at < list->room; at++) {
         if (list->data[at] != SLOT_FULL) {
             continue;
         }
-        if (value != NULL) {
+        if (value != nullptr) {
             value(math_value_at(list, type, at));
         }
-        if (key != NULL) {
+        if (key != nullptr) {
             key(math_slot(list, type, at));
         }
     }
 }
 
 void Dictionary_drop(Dictionary *list, const math_type *type) {
-    if (list == NULL) {
+    if (list == nullptr) {
         return;
     }
     math_each_entry(list, type, 0);
@@ -63,8 +63,8 @@ void Dictionary_drop(Dictionary *list, const math_type *type) {
 
 /* A copy of a dictionary, whose keys and values are copies too. */
 Dictionary *Dictionary_clone(const Dictionary *list, const math_type *type) {
-    if (list == NULL) {
-        return NULL;
+    if (list == nullptr) {
+        return nullptr;
     }
     math_clones++;
     Dictionary *copy = math_make(list->room, type);
@@ -74,7 +74,7 @@ Dictionary *Dictionary_clone(const Dictionary *list, const math_type *type) {
     return copy;
 }
 
-int64_t Dictionary_is_empty(const Dictionary *list) {
+bool Dictionary_is_empty(const Dictionary *list) {
     return list->count == 0;
 }
 
@@ -112,7 +112,7 @@ uint64_t math_hash_real(uint64_t hash, double real) {
 }
 
 
-int64_t math_eq_real(double first, double second) {
+bool math_eq_real(double first, double second) {
     first = math_plain(first);
     second = math_plain(second);
     return memcmp(&first, &second, sizeof first) == 0;
@@ -124,7 +124,7 @@ uint64_t math_hash_bits(uint64_t hash, uint64_t bits) {
     return math_mix(hash, bits);
 }
 
-int64_t math_eq_bits(uint64_t first, uint64_t second) {
+bool math_eq_bits(uint64_t first, uint64_t second) {
     return first == second;
 }
 
@@ -183,7 +183,7 @@ static void math_grow(Dictionary **place, const math_type *type) {
 void *Dictionary_index_mut(Dictionary **place, void *key, const math_type *type) {
     int64_t found = math_find_slot(*place, key, type);
     if (found >= 0) {
-        if (type->key_release != NULL) {
+        if (type->key_release != nullptr) {
             type->key_release(key);
         }
         return math_value_at(*place, type, found);
@@ -213,7 +213,7 @@ void *Dictionary_index_mut(Dictionary **place, void *key, const math_type *type)
 void Dictionary_put(Dictionary **place, void *key, const void *value,
                       const math_type *type) {
     unsigned char *slot = Dictionary_index_mut(place, key, type);
-    if (type->release != NULL) {
+    if (type->release != nullptr) {
         type->release(slot);
     }
     memcpy(slot, value, (size_t)type->size);
@@ -227,7 +227,7 @@ Option Dictionary_get(const Dictionary *list, const void *key, const math_type *
     return (Option){.tag = 0, .value = math_value_at(list, type, at)};
 }
 
-int64_t Dictionary_contains(const Dictionary *list, const void *key, const math_type *type) {
+bool Dictionary_contains(const Dictionary *list, const void *key, const math_type *type) {
     return math_find_slot(list, key, type) >= 0;
 }
 
@@ -244,10 +244,10 @@ void Dictionary_remove(Dictionary *list, const void *key, const math_type *type)
     if (at < 0) {
         return;
     }
-    if (type->release != NULL) {
+    if (type->release != nullptr) {
         type->release(math_value_at(list, type, at));
     }
-    if (type->key_release != NULL) {
+    if (type->key_release != nullptr) {
         type->key_release(math_slot(list, type, at));
     }
     list->data[at] = SLOT_GONE;
@@ -257,7 +257,7 @@ void Dictionary_remove(Dictionary *list, const void *key, const math_type *type)
 /* A new array of the keys of a dictionary. */
 Array *Dictionary_keys(const Dictionary *list, const math_type *type) {
     math_type keys_type = {type->key_size, 0, 0, type->key_size, type->key_clone,
-                              type->key_release, NULL, NULL, NULL, NULL};
+                              type->key_release, nullptr, nullptr, nullptr, nullptr};
     Array *keys = Array_new(list->count, &keys_type);
     int64_t next = 0;
     for (int64_t slot = 0; slot < list->room; slot++) {
@@ -266,7 +266,7 @@ Array *Dictionary_keys(const Dictionary *list, const math_type *type) {
         }
         unsigned char *to = keys->data + next * keys_type.size;
         memcpy(to, math_slot(list, type, slot), (size_t)type->key_size);
-        if (keys_type.clone != NULL) {
+        if (keys_type.clone != nullptr) {
             keys_type.clone(to);
         }
         next++;

@@ -7,10 +7,52 @@ use std::collections::HashSet;
 /// The words C keeps for itself. A name of the source that is one of them
 /// gets a `_` behind it.
 const KEYWORDS: &[&str] = &[
-    "auto", "break", "case", "char", "const", "continue", "default", "do", "double", "else",
-    "enum", "extern", "float", "for", "goto", "if", "inline", "int", "long", "register",
-    "restrict", "return", "short", "signed", "sizeof", "static", "struct", "switch", "typedef",
-    "union", "unsigned", "void", "volatile", "while", "bool", "true", "false", "NULL",
+    "auto",
+    "break",
+    "case",
+    "char",
+    "const",
+    "continue",
+    "default",
+    "do",
+    "double",
+    "else",
+    "enum",
+    "extern",
+    "float",
+    "for",
+    "goto",
+    "if",
+    "inline",
+    "int",
+    "long",
+    "register",
+    "restrict",
+    "return",
+    "short",
+    "signed",
+    "sizeof",
+    "static",
+    "struct",
+    "switch",
+    "typedef",
+    "union",
+    "unsigned",
+    "void",
+    "volatile",
+    "while",
+    "bool",
+    "true",
+    "false",
+    "NULL",
+    "nullptr",
+    "constexpr",
+    "typeof",
+    "typeof_unqual",
+    "static_assert",
+    "alignas",
+    "alignof",
+    "thread_local",
 ];
 
 /// Names of the C library that a C compiler knows with no header. A
@@ -41,10 +83,21 @@ impl Names {
         self.free(clean(base))
     }
 
+    /// A new name from `base` with a `_` behind it, for a name a macro of
+    /// C has.
+    pub(super) fn fresh_apart(&mut self, base: &str) -> String {
+        self.free(format!("{}_", clean(base)))
+    }
+
     /// A new name of a local from `base`, which only C keywords keep from
     /// it.
     pub(super) fn local(&mut self, base: &str) -> String {
         self.free(clean_local(base))
+    }
+
+    /// Frees a name that nothing has any more.
+    pub(super) fn give_up(&mut self, name: &str) {
+        self.taken.remove(name);
     }
 
     fn free(&mut self, base: String) -> String {

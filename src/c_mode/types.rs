@@ -7,7 +7,7 @@
 
 use std::ops::Range;
 
-use super::{Writer, emit::Out, names::Names};
+use super::{Region, Writer, emit::Out, names::Names};
 use crate::{
     cdecl::{defines_struct, std_structs},
     layout::{Cases, case_parts, cases, count, layout, live_part},
@@ -105,7 +105,7 @@ impl Writer<'_> {
         match ty {
             Type::Real => "double".to_string(),
             Type::Float32 => "float".to_string(),
-            Type::Bool => "uint8_t".to_string(),
+            Type::Bool => "bool".to_string(),
             Type::Whole(whole) => whole_type(whole).to_string(),
             Type::Text => "Text *".to_string(),
             Type::Array(_) | Type::Dict(_) => format!("{} *", list_class(ty)),
@@ -318,7 +318,7 @@ impl Writer<'_> {
         };
         let (_, address) = self.spare_part(inner);
         if address {
-            "NULL".to_string()
+            "nullptr".to_string()
         } else {
             value.to_string()
         }
@@ -405,19 +405,20 @@ impl Writer<'_> {
         match ty {
             Type::Real => "0.0".to_string(),
             Type::Float32 => "0.0f".to_string(),
-            Type::Bool | Type::Whole(_) => "0".to_string(),
+            Type::Bool => "false".to_string(),
+            Type::Whole(_) => "0".to_string(),
             Type::Text
             | Type::Array(_)
             | Type::Dict(_)
             | Type::Function(_)
             | Type::Heap(_)
             | Type::Weak(_)
-            | Type::Handle(_) => "NULL".to_string(),
+            | Type::Handle(_) => "nullptr".to_string(),
             Type::Struct(index) => match self.spared(index) {
                 Some(inner) => self.zero(inner),
                 None => {
                     self.use_struct(index);
-                    format!("({}){{0}}", self.structs[index])
+                    format!("({}){{}}", self.structs[index])
                 }
             },
             Type::Unit | Type::Unknown | Type::Open(_) | Type::Meta(_) | Type::Args(_) => {
@@ -431,11 +432,7 @@ impl Writer<'_> {
         match ty {
             Type::Struct(index) if self.spared(index).is_none() => {
                 self.use_struct(index);
-                if self.parts(ty) == 0 {
-                    "{}".to_string()
-                } else {
-                    "{0}".to_string()
-                }
+                "{}".to_string()
             }
             Type::Struct(index) => self
                 .spared(index)
@@ -486,8 +483,9 @@ impl Writer<'_> {
 
     /// The struct and enum definitions the C names, each behind the ones
     /// it holds by value, with a check that each has the size and the
-    /// alignment of its layout.
-    pub(super) fn write_types(&self, out: &mut Out) {
+    /// alignment of its layout. Gives where each struct of the Math file of
+    /// the C is.
+    pub(super) fn write_types(&self, out: &mut Out) -> Vec<Region> {
         let used: Vec<usize> = self.used.borrow().iter().copied().collect();
         if !used.is_empty() {
             out.gap();
@@ -500,13 +498,21 @@ impl Writer<'_> {
             out.line(&format!("typedef struct {name} {name};"));
         }
         let mut done = Vec::new();
+        let mut regions = Vec::new();
         for index in &used {
-            self.define(*index, &mut done, out);
+            self.define(*index, &mut done, out, &mut regions);
         }
         self.write_callables(out);
+        regions
     }
 
-    fn define(&self, index: usize, done: &mut Vec<usize>, out: &mut Out) {
+    fn define(
+        &self,
+        index: usize,
+        done: &mut Vec<usize>,
+        out: &mut Out,
+        regions: &mut Vec<Region>,
+    ) {
         if done.contains(&index) {
             return;
         }
@@ -519,7 +525,7 @@ impl Writer<'_> {
             .chain(item.cases.iter().flat_map(|case| case.data.iter().copied()));
         for ty in inner {
             if let Some(held) = self.by_value(ty) {
-                self.define(held, done, out);
+                self.define(held, done, out, regions);
             }
         }
         let name = &self.structs[index];
@@ -530,6 +536,7 @@ impl Writer<'_> {
             self.size_check(index, out);
             return;
         }
+        let first = out.at();
         out.line(&format!("struct {name} {{"));
         if item.cases.is_empty() {
             // A field with no parts, like one of an empty struct, takes no
@@ -541,7 +548,7 @@ impl Writer<'_> {
                 out.line(&format!("    {};", self.member(field.ty, field_name)));
             }
             if item.live {
-                out.line(&format!("    uint8_t {};", self.live[index]));
+                out.line(&format!("    bool {};", self.live[index]));
             }
         } else {
             let tag = if item.cases.len() <= 256 {
@@ -570,6 +577,15 @@ impl Writer<'_> {
         }
         out.line("};");
         self.size_check(index, out);
+        if let Some((pos, last)) = item.written
+            && pos.origin == self.origin
+        {
+            regions.push(Region {
+                first: pos.line,
+                last,
+                lines: first..out.at(),
+            });
+        }
     }
 
     fn size_check(&self, index: usize, out: &mut Out) {

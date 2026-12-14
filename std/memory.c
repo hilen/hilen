@@ -20,26 +20,26 @@ static int64_t math_peak = 0;
    see that no copy runs that the code does not write. */
 int64_t math_clones = 0;
 
-static void math_tell_live(void) {
+static void math_tell_live() {
     fprintf(stderr, "lists left: %lld\n", (long long)math_live);
 }
 
-static void math_tell_bytes(void) {
+static void math_tell_bytes() {
     fprintf(stderr, "most bytes: %lld\n", (long long)math_peak);
 }
 
-static void math_tell_clones(void) {
+static void math_tell_clones() {
     fprintf(stderr, "clones: %lld\n", (long long)math_clones);
 }
 
-__attribute__((constructor)) static void math_watch(void) {
-    if (getenv("MATH_LISTS") != NULL) {
+__attribute__((constructor)) static void math_watch() {
+    if (getenv("MATH_LISTS") != nullptr) {
         atexit(math_tell_live);
     }
-    if (getenv("MATH_BYTES") != NULL) {
+    if (getenv("MATH_BYTES") != nullptr) {
         atexit(math_tell_bytes);
     }
-    if (getenv("MATH_CLONES") != NULL) {
+    if (getenv("MATH_CLONES") != nullptr) {
         atexit(math_tell_clones);
     }
 }
@@ -52,7 +52,7 @@ void math_stop(const char *message) {
 
 void *math_alloc(size_t bytes) {
     void *memory = malloc(bytes > 0 ? bytes : 1);
-    if (memory == NULL) {
+    if (memory == nullptr) {
         math_stop("out of memory");
     }
     return memory;
@@ -75,7 +75,7 @@ void *math_take(size_t bytes) {
 
 void *math_retake(void *memory, size_t old, size_t bytes) {
     void *grown = realloc(memory, bytes > 0 ? bytes : 1);
-    if (grown == NULL) {
+    if (grown == nullptr) {
         math_stop("out of memory");
     }
     math_count_bytes((int64_t)bytes - (int64_t)old);
@@ -94,7 +94,7 @@ void math_add_bytes(math_bytes *to, const char *bytes, size_t length) {
             capacity *= 2;
         }
         char *grown = realloc(to->bytes, capacity);
-        if (grown == NULL) {
+        if (grown == nullptr) {
             math_stop("out of memory");
         }
         to->bytes = grown;

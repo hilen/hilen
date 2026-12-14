@@ -305,7 +305,10 @@ fn quiet(value: &Expr) -> bool {
         | ExprKind::Known(_)
         | ExprKind::Local(_) => true,
         ExprKind::Part { base, .. } | ExprKind::CaseOf(base) => quiet(base),
-        ExprKind::Negate(inner) | ExprKind::Not(inner) | ExprKind::Convert(inner) => quiet(inner),
+        ExprKind::Negate(inner)
+        | ExprKind::Not(inner)
+        | ExprKind::Convert(inner)
+        | ExprKind::Constant { value: inner, .. } => quiet(inner),
         ExprKind::Binary { left, right, .. } | ExprKind::Logic { left, right, .. } => {
             quiet(left) && quiet(right)
         }

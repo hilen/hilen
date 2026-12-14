@@ -5,7 +5,12 @@
 
 use std::mem::take;
 
-use super::names::Names;
+use super::{
+    declared::declare_late,
+    names::Names,
+    once::{GIVEN, fold},
+    parens::trim,
+};
 use crate::typed::Type;
 
 /// What a line changes.
@@ -24,11 +29,22 @@ impl Effect {
     }
 }
 
+/// A C local that holds what a call gives, and the call.
+#[derive(Clone)]
+pub(super) struct Given {
+    pub(super) name: String,
+    pub(super) value: String,
+}
+
 pub(super) enum Node {
     Line {
         text: String,
         effect: Effect,
+        /// The line of the source it stands for, None for a line math
+        /// writes on its own.
         mark: Option<usize>,
+        /// The line declares a local of a call, see `once`.
+        given: Option<Given>,
     },
     /// A statement with blocks, like an `if` and its `else`: each head with
     /// the lines of its block.
@@ -36,6 +52,8 @@ pub(super) enum Node {
         arms: Vec<(String, Vec<Self>)>,
         effect: Effect,
         mark: Option<usize>,
+        /// The line of the source its last `}` stands for.
+        end: Option<usize>,
     },
 }
 
@@ -97,11 +115,12 @@ impl CExpr {
     /// The text names a C local or a field of one, so `&` takes its
     /// address.
     pub(super) fn is_place(&self) -> bool {
-        // A name in capitals is a constant of C, like `INT64_MIN`.
-        let constant = self
-            .text
-            .chars()
-            .all(|letter| letter.is_ascii_uppercase() || letter.is_ascii_digit() || letter == '_');
+        // A name in capitals is a constant of C, like `INT64_MIN`, and so
+        // are the words of C23 for a value.
+        let constant = ["true", "false", "nullptr"].contains(&self.text.as_str())
+            || self.text.chars().all(|letter| {
+                letter.is_ascii_uppercase() || letter.is_ascii_digit() || letter == '_'
+            });
         if constant {
             return false;
         }
@@ -163,8 +182,17 @@ pub(super) struct Frame {
     /// The heaps a loop or a call works inside now.
     pub(super) holds: Vec<String>,
     pub(super) loops: Vec<Loop>,
-    /// The line of the source the next line of C stands for.
+    /// The line of the source the lines of C written now stand for, the
+    /// line of the statement written now. None for the lines math writes
+    /// on its own in front of the first statement.
     pub(super) mark: Option<usize>,
+    /// The C name and the C type of each local declared at the top of the
+    /// function, which `declare_late` can move down.
+    pub(super) declared: Vec<(String, String)>,
+    /// The mark of each block `open` started, given back by its `close`:
+    /// the code behind a block, like the head of an `if`, stands for the
+    /// statement around the block.
+    outer: Vec<Option<usize>>,
 }
 
 impl Frame {
@@ -183,6 +211,8 @@ impl Frame {
             holds: Vec::new(),
             loops: Vec::new(),
             mark: None,
+            declared: Vec::new(),
+            outer: Vec::new(),
         }
     }
 
@@ -220,12 +250,32 @@ impl Frame {
     }
 
     pub(super) fn line_with(&mut self, text: impl Into<String>, effect: Effect) {
-        let mark = self.mark.take();
         self.push(Node::Line {
             text: text.into(),
             effect,
-            mark,
+            mark: self.mark,
+            given: None,
         });
+    }
+
+    /// A new C local of the type `c_type` that holds what the call `call`
+    /// gives. The call goes back into the line that reads the local when
+    /// the function is done, where it can, see `once`.
+    pub(super) fn given(&mut self, c_type: &str, call: &str) -> CExpr {
+        let name = self.names.local(GIVEN);
+        self.push(Node::Line {
+            text: format!("{} = {call};", declare(c_type, &name)),
+            effect: Effect {
+                writes: Vec::new(),
+                memory: true,
+            },
+            mark: self.mark,
+            given: Some(Given {
+                name: name.clone(),
+                value: call.to_string(),
+            }),
+        });
+        CExpr::fixed(name)
     }
 
     /// A new C local of the type `c_type` that holds `value`, named from
@@ -259,11 +309,16 @@ impl Frame {
 
     /// Starts a block of its own, like the block of an `if`.
     pub(super) fn open(&mut self) {
+        self.outer.push(self.mark);
         self.blocks.push(Vec::new());
     }
 
-    /// Ends the block `open` started and gives its lines.
+    /// Ends the block `open` started and gives its lines. The lines behind
+    /// it stand for the statement around it again.
     pub(super) fn close(&mut self) -> Vec<Node> {
+        if let Some(mark) = self.outer.pop() {
+            self.mark = mark;
+        }
         self.blocks.pop().unwrap_or_default()
     }
 
@@ -275,13 +330,21 @@ impl Frame {
                 effect.add(node.effect());
             }
         }
-        let mark = self.mark.take();
-        self.push(Node::Nest { arms, effect, mark });
+        self.push(Node::Nest {
+            arms,
+            effect,
+            mark: self.mark,
+            end: None,
+        });
     }
 
     /// The lines of the function, when its body is done.
     pub(super) fn done(&mut self) -> Vec<Node> {
-        take(&mut self.blocks).into_iter().flatten().collect()
+        let mut nodes = take(&mut self.blocks).into_iter().flatten().collect();
+        fold(&mut nodes, &mut self.names);
+        declare_late(&mut nodes, &self.declared);
+        trim(&mut nodes);
+        nodes
     }
 
     /// A value read now that waits for the values behind it.
@@ -305,7 +368,8 @@ impl Frame {
             let line = Node::Line {
                 text: format!("{} = {};", declare(&held.c_type, &name), held.expr.text),
                 effect: Effect::default(),
-                mark: None,
+                mark: self.mark,
+                given: None,
             };
             if let Some(block) = self.blocks.last_mut() {
                 let at = held.at.min(block.len());
@@ -364,12 +428,15 @@ pub(super) fn declare(c_type: &str, name: &str) -> String {
 }
 
 /// The text of the C being written, with the line of the source each
-/// marked line stands for.
+/// marked line stands for. A line of code that stands for no line of the
+/// source is apart. A line that is neither, like the `}` of a block, goes
+/// with the line above it.
 #[derive(Default)]
 pub(super) struct Out {
     text: String,
     line: usize,
     marks: Vec<(usize, usize)>,
+    apart: Vec<usize>,
 }
 
 impl Out {
@@ -384,9 +451,29 @@ impl Out {
         self.line("");
     }
 
+    /// A line that stands for the line `source` of the source.
+    pub(super) fn marked(&mut self, text: &str, source: usize) {
+        self.mark(Some(source));
+        self.line(text);
+    }
+
+    /// The line the next text goes on, from 0.
+    pub(super) fn at(&self) -> usize {
+        self.line
+    }
+
     fn mark(&mut self, mark: Option<usize>) {
         if let Some(source) = mark {
             self.marks.push((source, self.line));
+        }
+    }
+
+    /// Marks the line written next, apart when it stands for no line of
+    /// the source.
+    fn mark_or_apart(&mut self, mark: Option<usize>) {
+        match mark {
+            Some(source) => self.marks.push((source, self.line)),
+            None => self.apart.push(self.line),
         }
     }
 
@@ -396,7 +483,7 @@ impl Out {
         for node in nodes {
             match node {
                 Node::Line { text, mark, .. } => {
-                    self.mark(*mark);
+                    self.mark_or_apart(*mark);
                     if text.is_empty() {
                         self.line("");
                     } else if text.ends_with(':') || text.ends_with(": ;") {
@@ -407,15 +494,17 @@ impl Out {
                         self.line(&format!("{pad}{text}"));
                     }
                 }
-                Node::Nest { arms, mark, .. } => {
-                    self.mark(*mark);
-                    self.arms(arms, depth);
+                Node::Nest {
+                    arms, mark, end, ..
+                } => {
+                    self.mark_or_apart(*mark);
+                    self.arms(arms, depth, *end);
                 }
             }
         }
     }
 
-    fn arms(&mut self, arms: &[(String, Vec<Node>)], depth: usize) {
+    fn arms(&mut self, arms: &[(String, Vec<Node>)], depth: usize, end: Option<usize>) {
         let pad = "    ".repeat(depth);
         let mut flat = Vec::new();
         chain(arms, &mut flat);
@@ -428,13 +517,14 @@ impl Out {
             self.line(&opening);
             self.nodes(nodes, depth + 1);
         }
+        self.mark(end);
         self.line(&format!("{pad}}}"));
     }
 
-    /// The text and the marks: each a line of the source from 1 and a
-    /// line of the text from 0.
-    pub(super) fn done(self) -> (String, Vec<(usize, usize)>) {
-        (self.text, self.marks)
+    /// The text, the marks, each a line of the source from 1 and a line
+    /// of the text from 0, and the lines apart, from 0.
+    pub(super) fn done(self) -> (String, Vec<(usize, usize)>, Vec<usize>) {
+        (self.text, self.marks, self.apart)
     }
 }
 

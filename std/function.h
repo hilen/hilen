@@ -8,12 +8,12 @@
 typedef struct {
     /* The code, which takes the value itself first. */
     void *code;
-    /* Drops the copies. NULL when none of them holds a list, a text or a
+    /* Drops the copies. nullptr when none of them holds a list, a text or a
        function. */
     math_each drop;
     /* The bytes of the copies. */
     int64_t size;
-    /* Copies the copies where they stand. NULL when none of them holds a
+    /* Copies the copies where they stand. nullptr when none of them holds a
        list, a text or a function. */
     math_each clone;
 } math_function_type;

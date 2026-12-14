@@ -19,12 +19,12 @@ Text *Text_of_c(const char *bytes);
 Text *Text_clone(const Text *text);
 void Text_drop(Text *text);
 int64_t Text_count(const Text *text);
-int64_t Text_is_empty(const Text *text);
+bool Text_is_empty(const Text *text);
 int64_t Text_size(const Text *text);
 int64_t Text_byte(const Text *text, int64_t at);
-int64_t Text_eq(const Text *first, const Text *second);
-int64_t Text_eq_bytes(const Text *text, const char *bytes, int64_t length);
-int64_t Text_lt(const Text *first, const Text *second);
+bool Text_eq(const Text *first, const Text *second);
+bool Text_eq_bytes(const Text *text, const char *bytes, int64_t length);
+bool Text_lt(const Text *first, const Text *second);
 uint64_t Text_hash(const Text *text);
 uint64_t math_hash_text(uint64_t hash, const Text *text);
 Text *Text_add(const Text *first, const Text *second);
@@ -35,14 +35,14 @@ Array *Text_lines(const Text *text);
 Array *Text_words(const Text *text);
 Array *Text_split(const Text *text, const Text *separator);
 Text *Text_trim(const Text *text);
-int64_t Text_contains(const Text *text, const Text *part);
-int64_t Text_starts_with(const Text *text, const Text *part);
-int64_t Text_ends_with(const Text *text, const Text *part);
+bool Text_contains(const Text *text, const Text *part);
+bool Text_starts_with(const Text *text, const Text *part);
+bool Text_ends_with(const Text *text, const Text *part);
 Text *Text_part(const Text *text, int64_t from, int64_t to);
 Text *math_letter(int64_t code);
 
 /* An array of texts, for the std C that gives one. */
-Array *math_texts_new(void);
+Array *math_texts_new();
 void math_texts_add(Array **list, const char *bytes, int64_t length);
 
 #endif

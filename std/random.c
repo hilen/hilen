@@ -19,7 +19,7 @@ void math_seed(uint64_t start) {
 }
 
 /* A real number from 0 up to 1, never 1 itself. */
-double math_random(void) {
+double math_random() {
     if (!math_chance_set) {
         struct timespec now;
         clock_gettime(CLOCK_REALTIME, &now);

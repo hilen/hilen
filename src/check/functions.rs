@@ -297,6 +297,7 @@ impl<'a> Scope<'a> {
             .collect();
         self.closures.push(Function {
             symbol: symbol.clone(),
+            label: None,
             pos: source.pos,
             names,
             params: locals.len(),
@@ -591,6 +592,7 @@ impl<'a> Scope<'a> {
         self.numbered += 1;
         self.closures.push(Function {
             symbol: symbol.clone(),
+            label: None,
             pos,
             locals,
             names,

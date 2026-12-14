@@ -197,6 +197,11 @@ impl Parser<'_> {
         self.tokens[self.at.saturating_sub(1)].range.end
     }
 
+    /// The line of the last token read, from 1.
+    fn read_to_line(&self) -> usize {
+        self.tokens[self.at.saturating_sub(1)].pos.line
+    }
+
     fn name(&mut self, wanted: &str) -> Result<(String, Pos), Error> {
         let Token { kind, pos, .. } = self.advance();
         match kind {
@@ -360,6 +365,7 @@ impl Parser<'_> {
             fields,
             cases: Vec::new(),
             whole: start..self.read_to(),
+            last_line: self.read_to_line(),
         })
     }
 
@@ -529,6 +535,7 @@ impl Parser<'_> {
             ty,
             value,
             whole: start..self.read_to(),
+            last_line: self.read_to_line(),
         })
     }
 }

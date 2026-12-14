@@ -119,6 +119,7 @@ pub(super) fn read<'a>(
         (body.is_some() || signature.import_c.is_some()) && (here || signature.copy.is_some());
     let function = Function {
         symbol: name,
+        label: None,
         pos: source.pos,
         // A name the checker knows has no place in the program.
         locals: scope

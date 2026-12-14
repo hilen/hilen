@@ -164,6 +164,7 @@ pub(super) fn renumber(expr: &mut Expr, new: &mut dyn FnMut(usize) -> usize) {
         | ExprKind::Not(inner)
         | ExprKind::CaseOf(inner)
         | ExprKind::Unwrap { value: inner, .. }
+        | ExprKind::Constant { value: inner, .. }
         | ExprKind::Part { base: inner, .. } => renumber(inner, new),
         ExprKind::Bits { left, right, .. }
         | ExprKind::Binary { left, right, .. }
