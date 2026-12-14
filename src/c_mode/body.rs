@@ -44,11 +44,10 @@ impl Writer<'_> {
         }
         let mut params = Vec::new();
         for local in 0..function.params {
-            let ty = function.locals[local];
-            if ty == Type::Unit {
+            if function.locals[local] == Type::Unit {
                 continue;
             }
-            params.push(declare(&self.c_type(ty), &f.locals[local]));
+            params.push(declare(&self.param_type(at, local), &f.locals[local]));
         }
         let params = params.join(", ");
         let gives = self.gives_type(at);
@@ -144,10 +143,9 @@ impl Writer<'_> {
     /// for a declaration in front of the code.
     pub(super) fn prototype(&self, at: usize) -> String {
         let function = self.function_at(at);
-        let params: Vec<String> = function.locals[..function.params]
-            .iter()
-            .filter(|ty| **ty != Type::Unit)
-            .map(|ty| self.c_type(*ty))
+        let params: Vec<String> = (0..function.params)
+            .filter(|local| function.locals[*local] != Type::Unit)
+            .map(|local| self.param_type(at, local))
             .collect();
         let params = params.join(", ");
         let linkage = if self.linked(at) { "" } else { "static " };
@@ -158,6 +156,16 @@ impl Writer<'_> {
                 &format!("{}({params})", self.functions[at])
             )
         )
+    }
+
+    /// The C type of the parameter `local` of the function at `at`. The code
+    /// of a function value gets the value itself by its address.
+    fn param_type(&self, at: usize, local: usize) -> String {
+        let function = self.function_at(at);
+        if local == 0 && function.captures.is_some() {
+            return "math_function *".to_string();
+        }
+        self.c_type(function.locals[local])
     }
 
     /// The C type the function at `at` gives back.
@@ -341,7 +349,7 @@ impl Writer<'_> {
         f.open();
         if stops {
             if let Some(reason) = &reason {
-                f.call(format!("math_fail_text({reason});"));
+                f.call(format!("math_fail_text(&{reason});"));
             }
         } else {
             // `Err` and `None` are the second case of their enums. The
@@ -549,7 +557,7 @@ impl Writer<'_> {
         let count = f.temp(
             "int64_t",
             "count",
-            &format!("Array_count({})", read.text),
+            &format!("Array_count(&{})", read.text),
             false,
         );
         let index = f.names.local("at");
@@ -568,7 +576,7 @@ impl Writer<'_> {
         f.loops.push(Loop::Plain);
         f.open();
         let item = CExpr::fixed(format!(
-            "(({}){}->data)[{index}]",
+            "(({}){}.data)[{index}]",
             pointer(&c_type),
             read.text
         ));

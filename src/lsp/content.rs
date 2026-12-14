@@ -16,7 +16,7 @@ use serde::{Deserialize, Serialize};
 use url::Url;
 
 use super::{Server, shelf::std_text};
-use crate::{build::look, library::c_file, project::Project};
+use crate::{build::look, project::Project};
 
 pub const SCHEME: &str = "math";
 const STD: &str = "std";
@@ -99,9 +99,6 @@ pub enum Named {
     Std(String),
     /// The header of the library `name` of the project in `folder`.
     Header { folder: PathBuf, name: String },
-    /// A C file of the standard library, a header or its code, by its
-    /// name, like `text.h` or `text.c`.
-    C(String),
 }
 
 /// The address of the file `name` of the standard library.
@@ -126,9 +123,6 @@ pub fn named(uri: &Uri) -> Option<Named> {
     }
     let path = url.path();
     if let Some(name) = path.strip_prefix(&format!("{STD}/")) {
-        if c_file(name).is_some() {
-            return Some(Named::C(name.to_string()));
-        }
         return Some(Named::Std(name.to_string()));
     }
     let name = path
@@ -168,9 +162,6 @@ impl Server {
         if let Some(text) = self.explicit_text(uri) {
             return Ok(ContentResult { text });
         }
-        if let Some(text) = self.c_text(uri) {
-            return Ok(ContentResult { text });
-        }
         let text = match named(uri) {
             Some(Named::Std(name)) => std_text(&name)
                 .ok_or_else(|| format!("the standard library has no file `{name}`"))?
@@ -194,10 +185,6 @@ impl Server {
                 })?;
                 header.clone()
             }
-            Some(Named::C(name)) => match c_file(&name) {
-                Some(file) => file.text.to_string(),
-                None => return Err(format!("the standard library has no header `{name}`")),
-            },
             None => return Err(format!("math has no text at {}", uri.as_str())),
         };
         Ok(ContentResult { text })
@@ -227,9 +214,6 @@ mod tests {
                 name: "geo".to_string(),
             })
         );
-        let text = std_uri("text.h").unwrap();
-        assert_eq!(text.as_str(), "math:std/text.h");
-        assert_eq!(named(&text), Some(Named::C("text.h".to_string())));
         let file = Uri::from_str("file:///project/main.math").unwrap();
         assert_eq!(named(&file), None);
         assert!(!is_content(&file));

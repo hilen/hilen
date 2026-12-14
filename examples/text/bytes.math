@@ -1,8 +1,0 @@
-main {
-    text = "aė"
-    print(text.count)
-    print(text.size)
-    print(text.byte(0))
-    print(text.part(1, 2))
-    print(letter(233) + letter(128512))
-}

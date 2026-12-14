@@ -2,4 +2,4 @@
 name = "libraries"
 
 [dependencies]
-geo = { path = "geo" }
+gm = { path = "gm" }

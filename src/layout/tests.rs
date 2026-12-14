@@ -105,7 +105,9 @@ fn every_number_takes_its_own_size() {
         (Z, 8),
         (U128, 16),
         (Type::Bool, 1),
-        (Type::Text, 8),
+        (Type::Text, 24),
+        (Type::Function(0), 16),
+        (Type::Heap(0), 8),
     ];
     for (ty, size) in sizes {
         assert_eq!(layout(&[], ty).size, size);
@@ -126,9 +128,17 @@ fn the_live_mark_stands_behind_the_fields() {
     file.live = true;
     let structs = vec![file];
     let layout = layout(&structs, Type::Struct(0));
-    assert_eq!(layout.parts, vec![at(Kind::I64, 0), at(Kind::I8, 8)]);
-    assert_eq!(layout.size, 16);
-    assert_eq!(live_part(&structs, 0), 1);
+    assert_eq!(
+        layout.parts,
+        vec![
+            at(Kind::I64, 0),
+            at(Kind::I64, 8),
+            at(Kind::I64, 16),
+            at(Kind::I8, 24)
+        ]
+    );
+    assert_eq!(layout.size, 32);
+    assert_eq!(live_part(&structs, 0), 3);
 }
 
 #[test]
@@ -154,13 +164,16 @@ fn the_cases_of_an_enum_share_the_bytes_behind_the_tag() {
 }
 
 #[test]
-fn an_optional_address_is_the_address_alone() {
+fn an_optional_text_is_the_text_alone() {
     let structs = vec![option(Type::Text)];
     let text = layout(&structs, Type::Struct(0));
-    assert_eq!(text.parts, vec![at(Kind::I64, 0)]);
-    assert_eq!(text.size, 8);
+    assert_eq!(
+        text.parts,
+        vec![at(Kind::I64, 0), at(Kind::I64, 8), at(Kind::I64, 16)]
+    );
+    assert_eq!(text.size, 24);
     assert_eq!(cases(&structs, 0), Cases::Spare { part: 0, value: 0 });
-    assert_eq!(case_parts(&structs, 0, 0), 0..1);
+    assert_eq!(case_parts(&structs, 0, 0), 0..3);
     assert_eq!(case_parts(&structs, 0, 1), 0..0);
 }
 
@@ -192,9 +205,17 @@ fn an_optional_enum_uses_a_tag_no_case_has() {
 }
 
 #[test]
-fn an_option_of_an_option_of_an_address_gets_a_tag() {
+fn an_option_of_an_optional_text_gets_a_tag() {
     let structs = vec![option(Type::Text), option(Type::Struct(0))];
     let outer = layout(&structs, Type::Struct(1));
-    assert_eq!(outer.parts, vec![at(Kind::I8, 0), at(Kind::I64, 8)]);
+    assert_eq!(
+        outer.parts,
+        vec![
+            at(Kind::I8, 0),
+            at(Kind::I64, 8),
+            at(Kind::I64, 16),
+            at(Kind::I64, 24)
+        ]
+    );
     assert_eq!(cases(&structs, 1), Cases::Tagged(Kind::I8));
 }

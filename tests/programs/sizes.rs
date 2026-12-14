@@ -1,5 +1,6 @@
 //! How many bytes values take: each type its own size, and an array its
-//! count of elements times the size of 1, plus the room it keeps.
+//! count of elements times the size of 1, plus the room it keeps. The count
+//! and the room of an array are in its value, not in its block.
 
 use std::process::Command;
 
@@ -38,7 +39,7 @@ fn an_array_of_bytes_takes_1_byte_for_each_element() {
     print(bytes.count)
 }
 ";
-    assert_eq!(most_bytes(source), 16 + 1000);
+    assert_eq!(most_bytes(source), 1000);
 }
 
 #[test]
@@ -52,7 +53,7 @@ fn an_array_that_grows_keeps_room_for_half_its_count_more() {
 }
 ";
     // The room grows from 4 by half each time: 6, 9, 13 and so on to 1066.
-    assert_eq!(most_bytes(source), 16 + 1066);
+    assert_eq!(most_bytes(source), 1066);
 }
 
 #[test]
@@ -69,7 +70,7 @@ fn shrink_to_fit_gives_the_spare_room_back() {
     print(first.count + second.count)
 }
 ";
-    assert_eq!(most_bytes(source), 2 * (16 + 1000));
+    assert_eq!(most_bytes(source), 2 * 1000);
 }
 
 #[test]
@@ -90,7 +91,7 @@ main {
     print(items[99].id)
 }
 ";
-    assert_eq!(most_bytes(source), 16 + 100 * 24);
+    assert_eq!(most_bytes(source), 100 * 24);
 }
 
 #[test]
@@ -100,10 +101,10 @@ fn an_optional_value_takes_a_tag_only_with_no_spare_value() {
             "main {{\n    xs: [{element}] = []\n    xs.reserve(10)\n    print(xs.count)\n}}\n"
         ))
     };
-    assert_eq!(room("Text?"), 16 + 10 * 8);
-    assert_eq!(room("Bool?"), 16 + 10);
-    assert_eq!(room("U8?"), 16 + 10 * 2);
-    assert_eq!(room("R?"), 16 + 10 * 16);
+    assert_eq!(room("Text?"), 10 * 24);
+    assert_eq!(room("Bool?"), 10);
+    assert_eq!(room("U8?"), 10 * 2);
+    assert_eq!(room("R?"), 10 * 16);
 }
 
 #[test]

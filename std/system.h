@@ -7,11 +7,11 @@
 
 [[noreturn]] void math_fail(const char *message);
 [[noreturn]] void math_fail_text(const Text *text);
-Text *math_env(const Text *name);
-Text *math_read_line();
-Text *math_read_input();
+Text math_env(const Text *name);
+Text math_read_line();
+Text math_read_input();
 void math_keep_args(int64_t argc, char **argv, int64_t skip);
-Array *math_args();
+Array math_args();
 [[noreturn]] void math_exit(uint8_t code);
 
 #endif

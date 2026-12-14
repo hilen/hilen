@@ -158,7 +158,7 @@ impl Writer<'_> {
         let copies = f.settle(held);
         let table = self.closure_table(at, lent);
         let made = f.temp(
-            "math_function *",
+            "math_function",
             "function",
             &format!("math_function_new(&{table})"),
             true,
@@ -173,7 +173,7 @@ impl Writer<'_> {
                 continue;
             }
             f.line(format!(
-                "(({copies_type} *){}->copies)->{name} = {value};",
+                "(({copies_type} *){}.copies)->{name} = {value};",
                 made.text
             ));
         }
@@ -269,12 +269,13 @@ impl Writer<'_> {
     }
 
     /// The C of a call of the code of the function value `block` of the
-    /// function type at `made` in `Program::callables`.
+    /// function type at `made` in `Program::callables`. The code gets the
+    /// value by its address.
     pub(super) fn held_call(&self, block: &str, made: usize, values: &[String]) -> String {
         let callable = self.callable(made);
-        let mut all = vec![block.to_string()];
+        let mut all = vec![format!("&{block}")];
         all.extend(values.iter().cloned());
-        format!("(({callable}){block}->type->code)({})", all.join(", "))
+        format!("(({callable}){block}.type->code)({})", all.join(", "))
     }
 
     /// The C type of the code of a function value of the function type at
@@ -329,7 +330,7 @@ impl Writer<'_> {
         for (at, name) in pairs {
             let function = self.function_at(at);
             out.gap();
-            out.line("typedef struct {");
+            out.line(&format!("typedef struct {name} {{"));
             out.line(&format!(
                 "    {};",
                 declare(&self.c_type(function.locals[0]), "self")
@@ -345,8 +346,9 @@ impl Writer<'_> {
             let Some(captures) = &function.captures else {
                 continue;
             };
+            let copies = self.copies_name(at);
             out.gap();
-            out.line("typedef struct {");
+            out.line(&format!("typedef struct {copies} {{"));
             for (local, name) in captures.iter().zip(self.copy_names(at)) {
                 let ty = function.locals[*local];
                 if ty == Type::Unit {
@@ -354,7 +356,7 @@ impl Writer<'_> {
                 }
                 out.line(&format!("    {};", declare(&self.c_type(ty), &name)));
             }
-            out.line(&format!("}} {};", self.copies_name(at)));
+            out.line(&format!("}} {copies};"));
         }
     }
 
@@ -438,14 +440,12 @@ impl Writer<'_> {
         Ok(made)
     }
 
-    /// A value of Math as C takes it: a text as the address of its bytes.
+    /// A value of Math as C takes it: a text as the address of its bytes,
+    /// which is null for the `None` of a `Text?`.
     fn c_value(&self, ty: Type, value: &str) -> Result<String, Error> {
         let kind = c_kind(&self.program.structs, ty).ok_or_else(refused)?;
         Ok(match kind {
-            CKind::Text { optional: true } => {
-                format!("({value} == nullptr ? nullptr : {value}->bytes)")
-            }
-            CKind::Text { optional: false } => format!("{value}->bytes"),
+            CKind::Text { .. } => format!("{value}.bytes"),
             _ => value.to_string(),
         })
     }
@@ -465,19 +465,20 @@ impl Writer<'_> {
             CKind::Real | CKind::Single | CKind::Whole(_) => CExpr::fixed(raw),
             CKind::Bool => CExpr::fixed(format!("(bool){raw}")),
             CKind::Text { optional } | CKind::Handle { optional } => {
-                let held = if matches!(kind, CKind::Text { .. }) {
-                    let copy = f.temp("Text *", "text", &format!("Text_of_c({raw})"), true);
+                let (held, address) = if matches!(kind, CKind::Text { .. }) {
+                    let copy = f.temp("Text", "text", &format!("Text_of_c({raw})"), true);
                     if let Some(free) = free {
                         self.frees.borrow_mut().insert(free.to_string());
                         f.call(format!("{free}({raw});"));
                     }
-                    copy
+                    let bytes = format!("{}.bytes", copy.text);
+                    (copy, bytes)
                 } else {
-                    CExpr::fixed(raw)
+                    (CExpr::fixed(raw), raw.to_string())
                 };
                 if !optional {
                     self.fail_if(
-                        &format!("{} == nullptr", held.text),
+                        &format!("{address} == nullptr"),
                         &format!(
                             "the C function `{name}` gave NULL, and its head has no `?` for it"
                         ),

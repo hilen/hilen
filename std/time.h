@@ -3,12 +3,10 @@
 
 #include <stdint.h>
 
-typedef struct Time Time;
-
-struct Time {
+typedef struct Time {
     int64_t stamp;
     int64_t zone;
-};
+} Time;
 
 double math_clock();
 void math_sleep(double seconds);

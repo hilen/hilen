@@ -4,9 +4,9 @@
 
 #include "memory.h"
 
-/* How many lists and texts are not freed yet. With the variable MATH_LISTS
-   set, a program tells it when it ends, so a test can see that every one
-   was freed. */
+/* How many blocks of texts, lists, function values and heaps are not
+   freed yet. With the variable MATH_LISTS set, a program tells it when it
+   ends, so a test can see that every one was freed. */
 int64_t math_live = 0;
 
 /* The bytes of the blocks of values now, and the most it held at

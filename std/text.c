@@ -5,65 +5,59 @@
 #include "memory.h"
 #include "text.h"
 
-/* Texts. A value of Math holds the address of a Text, which only that
-   value owns and frees. The bytes are UTF-8 with a 0 byte behind them, so a
-   C call can take them as a path. */
+/* Every empty text points here, so it takes no memory of its own. */
+static char math_empty_text[1] = "";
 
+/* The bytes of the block of a text of `room` bytes, with its 0 byte. */
 static size_t math_text_bytes(int64_t room) {
-    return sizeof(Text) + (size_t)room + 1;
+    return (size_t)room + 1;
 }
 
-Text *Text_with_length(int64_t length) {
-    Text *text = math_take(math_text_bytes(length));
-    text->length = length;
-    text->room = length;
-    text->bytes[length] = 0;
+Text Text_with_length(int64_t length) {
+    if (length == 0) {
+        return (Text){math_empty_text, 0, 0};
+    }
+    char *bytes = math_take(math_text_bytes(length));
+    bytes[length] = 0;
     math_live++;
-    return text;
+    return (Text){bytes, length, length};
 }
 
-Text *Text_new(const char *bytes, int64_t length) {
-    Text *text = Text_with_length(length);
+Text Text_new(const char *bytes, int64_t length) {
+    Text text = Text_with_length(length);
     if (length > 0) {
-        memcpy(text->bytes, bytes, (size_t)length);
+        memcpy(text.bytes, bytes, (size_t)length);
     }
     return text;
 }
 
-Text *Text_of_c(const char *bytes) {
+Text Text_of_c(const char *bytes) {
     if (bytes == nullptr) {
-        return nullptr;
+        return (Text){0};
     }
     return Text_new(bytes, (int64_t)strlen(bytes));
 }
 
 /* A copy of a text, which shares nothing with it. */
-Text *Text_clone(const Text *text) {
-    if (text == nullptr) {
-        return nullptr;
+Text Text_clone(const Text *text) {
+    if (text->bytes == nullptr) {
+        return *text;
     }
     math_clones++;
     return Text_new(text->bytes, text->length);
 }
 
-void Text_drop(Text *text) {
-    if (text == nullptr) {
+void Text_drop(Text text) {
+    if (text.room == 0) {
         return;
     }
-    math_give(text, math_text_bytes(text->room));
+    math_give(text.bytes, math_text_bytes(text.room));
     math_live--;
 }
 
-/* The text whose address stands at `place`. */
-static Text *math_text_in(const void *place) {
-    Text *text;
-    memcpy(&text, place, sizeof text);
-    return text;
-}
-
 bool Text_eq(const Text *first, const Text *second) {
-    return first == second || (first->length == second->length &&
-                                memcmp(first->bytes, second->bytes, (size_t)first->length) == 0);
+    return first->length == second->length &&
+           memcmp(first->bytes, second->bytes, (size_t)first->length) == 0;
 }
 
 /* The order of 2 texts by their bytes: below 0 when the first goes in
@@ -99,38 +93,41 @@ bool Text_is_empty(const Text *text) {
     return text->length == 0;
 }
 
-/* `+=`: `added` bytes at `bytes` behind the ones of `text`, which the
-   place of `text` gives up. The text grows where it is, into room that
-   doubles when it is full, so a text that grows piece by piece is copied
-   only a few times. The bytes may be the ones of `text` itself. */
-void Text_add_assign_bytes(Text **place, const char *bytes, int64_t added) {
-    Text *text = *place;
+/* `+=`: `added` bytes at `bytes` behind the ones of `text`. The text
+   grows where it is, into room that doubles when it is full, so a text that
+   grows piece by piece is copied only a few times. The bytes may be the
+   ones of `text` itself. */
+void Text_add_assign_bytes(Text *text, const char *bytes, int64_t added) {
     if (added == 0) {
         return;
     }
-    int64_t length = text->length + added;
     int64_t before = text->length;
-    if (length <= text->room) {
-        memcpy(text->bytes + before, bytes, (size_t)added);
-    } else {
+    int64_t length = before + added;
+    if (length > text->room) {
         int64_t room = text->room < 16 ? 32 : text->room * 2;
         if (room < length) {
             room = length;
         }
-        int same = bytes == text->bytes;
-        Text *grown =
-            math_retake(text, math_text_bytes(text->room), math_text_bytes(room));
-        grown->room = room;
-        memcpy(grown->bytes + before, same ? grown->bytes : bytes, (size_t)added);
-        text = grown;
+        if (text->room == 0) {
+            text->bytes = math_take(math_text_bytes(room));
+            math_live++;
+        } else {
+            int same = bytes == text->bytes;
+            text->bytes =
+                math_retake(text->bytes, math_text_bytes(text->room), math_text_bytes(room));
+            if (same) {
+                bytes = text->bytes;
+            }
+        }
+        text->room = room;
     }
+    memcpy(text->bytes + before, bytes, (size_t)added);
     text->length = length;
     text->bytes[length] = 0;
-    *place = text;
 }
 
-void Text_add_assign(Text **place, const Text *piece) {
-    Text_add_assign_bytes(place, piece->bytes, piece->length);
+void Text_add_assign(Text *text, const Text *piece) {
+    Text_add_assign_bytes(text, piece->bytes, piece->length);
 }
 
 /* 1 when the text holds exactly the `length` bytes at `bytes`. */
@@ -138,10 +135,12 @@ bool Text_eq_bytes(const Text *text, const char *bytes, int64_t length) {
     return text->length == length && memcmp(text->bytes, bytes, (size_t)length) == 0;
 }
 
-Text *Text_add(const Text *first, const Text *second) {
-    Text *text = Text_with_length(first->length + second->length);
-    memcpy(text->bytes, first->bytes, (size_t)first->length);
-    memcpy(text->bytes + first->length, second->bytes, (size_t)second->length);
+Text Text_add(const Text *first, const Text *second) {
+    Text text = Text_with_length(first->length + second->length);
+    if (text.length > 0) {
+        memcpy(text.bytes, first->bytes, (size_t)first->length);
+        memcpy(text.bytes + first->length, second->bytes, (size_t)second->length);
+    }
     return text;
 }
 
@@ -193,25 +192,25 @@ Option_R Text_number(const Text *text) {
 }
 
 static void math_text_up(void *element) {
-    Text *copy = Text_clone(math_text_in(element));
-    memcpy(element, &copy, sizeof copy);
+    Text *text = element;
+    *text = Text_clone(text);
 }
 
 static void math_text_down(void *element) {
-    Text_drop(math_text_in(element));
+    Text_drop(*(Text *)element);
 }
 
 /* The table of an array of texts. */
-static const math_type math_texts_type = {8,    0,    0,    8,    math_text_up,
-                                                math_text_down, nullptr, nullptr, nullptr, nullptr};
+static const math_type math_texts_type = {sizeof(Text), 0, 0, sizeof(Text), math_text_up,
+                                          math_text_down, nullptr, nullptr, nullptr, nullptr};
 
 /* A new empty array of texts. */
-Array *math_texts_new() {
+Array math_texts_new() {
     return Array_new(0, &math_texts_type);
 }
 
-void math_texts_add(Array **list, const char *bytes, int64_t length) {
-    Text *text = Text_new(bytes, length);
+void math_texts_add(Array *list, const char *bytes, int64_t length) {
+    Text text = Text_new(bytes, length);
     Array_append(list, &math_texts_type, &text);
 }
 
@@ -221,8 +220,8 @@ static int math_blank(char c) {
 
 /* The lines of a text, without their ends. An end is `\n` or `\r\n`, and
    the end of the last line is no start of 1 more. */
-Array *Text_lines(const Text *text) {
-    Array *lines = math_texts_new();
+Array Text_lines(const Text *text) {
+    Array lines = math_texts_new();
     int64_t start = 0;
     for (int64_t at = 0; at <= text->length; at++) {
         if (at < text->length && text->bytes[at] != '\n') {
@@ -243,8 +242,8 @@ Array *Text_lines(const Text *text) {
 
 /* The words of a text: the pieces between spaces, tabs and ends of
    lines. */
-Array *Text_words(const Text *text) {
-    Array *words = math_texts_new();
+Array Text_words(const Text *text) {
+    Array words = math_texts_new();
     int64_t at = 0;
     while (at < text->length) {
         while (at < text->length && math_blank(text->bytes[at])) {
@@ -263,8 +262,8 @@ Array *Text_words(const Text *text) {
 
 /* The pieces of a text between each 2 places of `separator`, empty ones
    too. An empty separator gives each letter. */
-Array *Text_split(const Text *text, const Text *separator) {
-    Array *pieces = math_texts_new();
+Array Text_split(const Text *text, const Text *separator) {
+    Array pieces = math_texts_new();
     int64_t width = separator->length;
     if (width == 0) {
         int64_t start = 0;
@@ -292,7 +291,7 @@ Array *Text_split(const Text *text, const Text *separator) {
 }
 
 /* The text without the spaces, tabs and ends of lines at its 2 ends. */
-Text *Text_trim(const Text *text) {
+Text Text_trim(const Text *text) {
     int64_t start = 0;
     int64_t end = text->length;
     while (start < end && math_blank(text->bytes[start])) {
@@ -331,7 +330,7 @@ int64_t Text_size(const Text *text) {
 
 int64_t Text_byte(const Text *text, int64_t at) {
     if (at < 0 || at >= text->length) {
-        char message[128];
+        char message[128] = {};
         snprintf(message, sizeof message, "the byte %lld is out of range of a text of %lld bytes",
                  (long long)at, (long long)text->length);
         math_stop(message);
@@ -347,11 +346,11 @@ static int math_inside_letter(const Text *text, int64_t at) {
 /* The bytes from `from` to `to`, both in. With `to` below `from` there are
    none. A part that cuts a letter stops the program, so every text stays
    UTF-8. */
-Text *Text_part(const Text *text, int64_t from, int64_t to) {
+Text Text_part(const Text *text, int64_t from, int64_t to) {
     if (to < from) {
         return Text_with_length(0);
     }
-    char message[160];
+    char message[160] = {};
     if (from < 0 || to >= text->length) {
         snprintf(message, sizeof message,
                  "the part %lld to %lld is out of range of a text of %lld bytes", (long long)from,
@@ -369,15 +368,15 @@ Text *Text_part(const Text *text, int64_t from, int64_t to) {
 }
 
 /* The text of the letter with the number `code`, in UTF-8. */
-Text *math_letter(int64_t code) {
+Text math_letter(int64_t code) {
     if (code < 0 || code > 0x10FFFF || (code >= 0xD800 && code <= 0xDFFF)) {
-        char message[96];
+        char message[96] = {};
         snprintf(message, sizeof message, "%lld is the number of no letter", (long long)code);
         math_stop(message);
     }
     uint32_t number = (uint32_t)code;
-    char bytes[4];
-    int64_t length;
+    char bytes[4] = {};
+    int64_t length = 0;
     if (number < 0x80) {
         bytes[0] = (char)number;
         length = 1;

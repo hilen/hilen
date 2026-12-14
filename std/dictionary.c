@@ -6,29 +6,42 @@
 
 enum { SLOT_EMPTY = 0, SLOT_FULL = 1, SLOT_GONE = 2 };
 
+/* Every empty dictionary points here, so it takes no memory of its own. */
+static unsigned char math_empty_dictionary[1] = {};
+
 static int64_t math_states(int64_t room) {
     return (room + 7) / 8 * 8;
 }
 
 static size_t math_dictionary_bytes(int64_t room, const math_type *type) {
-    return sizeof(Dictionary) + (size_t)(math_states(room) + room * type->slot);
+    return (size_t)(math_states(room) + room * type->slot);
 }
 
 static unsigned char *math_slot(const Dictionary *list, const math_type *type, int64_t at) {
-    return (unsigned char *)list->data + math_states(list->room) + at * type->slot;
+    return list->data + math_states(list->room) + at * type->slot;
 }
 
 static unsigned char *math_value_at(const Dictionary *list, const math_type *type, int64_t at) {
     return math_slot(list, type, at) + type->value_at;
 }
 
-static Dictionary *math_make(int64_t room, const math_type *type) {
-    Dictionary *list = math_take(math_dictionary_bytes(room, type));
-    list->count = 0;
-    list->room = room;
-    memset(list->data, 0, math_dictionary_bytes(room, type) - sizeof(Dictionary));
+/* A dictionary of no keys with `room` empty slots. */
+static Dictionary math_make(int64_t room, const math_type *type) {
+    if (room == 0) {
+        return (Dictionary){math_empty_dictionary, 0, 0};
+    }
+    size_t bytes = math_dictionary_bytes(room, type);
+    unsigned char *data = math_take(bytes);
+    memset(data, 0, bytes);
     math_live++;
-    return list;
+    return (Dictionary){data, 0, room};
+}
+
+static void math_free(Dictionary *list, const math_type *type) {
+    if (list->room > 0) {
+        math_give(list->data, math_dictionary_bytes(list->room, type));
+        math_live--;
+    }
 }
 
 /* Copies each key and value of a dictionary where it stands, with `up`,
@@ -52,25 +65,23 @@ static void math_each_entry(const Dictionary *list, const math_type *type, int u
     }
 }
 
-void Dictionary_drop(Dictionary *list, const math_type *type) {
-    if (list == nullptr) {
-        return;
-    }
-    math_each_entry(list, type, 0);
-    math_give(list, math_dictionary_bytes(list->room, type));
-    math_live--;
+void Dictionary_drop(Dictionary list, const math_type *type) {
+    math_each_entry(&list, type, 0);
+    math_free(&list, type);
 }
 
 /* A copy of a dictionary, whose keys and values are copies too. */
-Dictionary *Dictionary_clone(const Dictionary *list, const math_type *type) {
-    if (list == nullptr) {
-        return nullptr;
+Dictionary Dictionary_clone(const Dictionary *list, const math_type *type) {
+    if (list->data == nullptr) {
+        return *list;
     }
     math_clones++;
-    Dictionary *copy = math_make(list->room, type);
-    copy->count = list->count;
-    memcpy(copy->data, list->data, math_dictionary_bytes(list->room, type) - sizeof(Dictionary));
-    math_each_entry(copy, type, 1);
+    Dictionary copy = math_make(list->room, type);
+    copy.count = list->count;
+    if (list->room > 0) {
+        memcpy(copy.data, list->data, math_dictionary_bytes(list->room, type));
+    }
+    math_each_entry(&copy, type, 1);
     return copy;
 }
 
@@ -106,7 +117,7 @@ static uint64_t math_mix(uint64_t hash, uint64_t bits) {
    the next text, into it. The code of Math calls them for each key. */
 uint64_t math_hash_real(uint64_t hash, double real) {
     real = math_plain(real);
-    uint64_t bits;
+    uint64_t bits = 0;
     memcpy(&bits, &real, sizeof bits);
     return math_mix(hash, bits);
 }
@@ -147,7 +158,12 @@ static int64_t math_find_slot(const Dictionary *list, const void *key,
     return -1;
 }
 
-Dictionary *Dictionary_new(int64_t count, const math_type *type) {
+/* A dictionary with room for `count` keys. One of no keys holds no
+   block. */
+Dictionary Dictionary_new(int64_t count, const math_type *type) {
+    if (count == 0) {
+        return math_make(0, type);
+    }
     int64_t room = 8;
     while (room < count * 2) {
         room *= 2;
@@ -155,47 +171,45 @@ Dictionary *Dictionary_new(int64_t count, const math_type *type) {
     return math_make(room, type);
 }
 
-/* Puts the slots of a dictionary into a block with twice the room. */
-static void math_grow(Dictionary **place, const math_type *type) {
-    Dictionary *old = *place;
-    Dictionary *list = math_make(old->room * 2, type);
-    list->count = old->count;
-    for (int64_t slot = 0; slot < old->room; slot++) {
-        if (old->data[slot] != SLOT_FULL) {
+/* Puts the slots of a dictionary into a block with twice the room, 8 for
+   one with none. */
+static void math_grow(Dictionary *list, const math_type *type) {
+    Dictionary grown = math_make(list->room == 0 ? 8 : list->room * 2, type);
+    grown.count = list->count;
+    for (int64_t slot = 0; slot < list->room; slot++) {
+        if (list->data[slot] != SLOT_FULL) {
             continue;
         }
-        const unsigned char *from = math_slot(old, type, slot);
-        int64_t at = (int64_t)(type->key_hash(from) % (uint64_t)list->room);
-        while (list->data[at] == SLOT_FULL) {
-            at = (at + 1) % list->room;
+        const unsigned char *from = math_slot(list, type, slot);
+        int64_t at = (int64_t)(type->key_hash(from) % (uint64_t)grown.room);
+        while (grown.data[at] == SLOT_FULL) {
+            at = (at + 1) % grown.room;
         }
-        list->data[at] = SLOT_FULL;
-        memcpy(math_slot(list, type, at), from, (size_t)type->slot);
+        grown.data[at] = SLOT_FULL;
+        memcpy(math_slot(&grown, type, at), from, (size_t)type->slot);
     }
-    math_give(old, math_dictionary_bytes(old->room, type));
-    math_live--;
-    *place = list;
+    math_free(list, type);
+    *list = grown;
 }
 
 /* The value of a key of a dictionary. A key it does not have yet is
    added, with a value of zeros, which holds no list and no text. The key
    moves into the dictionary, and a key it has already is dropped. */
-void *Dictionary_index_mut(Dictionary **place, void *key, const math_type *type) {
-    int64_t found = math_find_slot(*place, key, type);
+void *Dictionary_index_mut(Dictionary *list, void *key, const math_type *type) {
+    int64_t found = math_find_slot(list, key, type);
     if (found >= 0) {
         if (type->key_release != nullptr) {
             type->key_release(key);
         }
-        return math_value_at(*place, type, found);
+        return math_value_at(list, type, found);
     }
     int64_t taken = 0;
-    for (int64_t slot = 0; slot < (*place)->room; slot++) {
-        taken += (*place)->data[slot] != SLOT_EMPTY;
+    for (int64_t slot = 0; slot < list->room; slot++) {
+        taken += list->data[slot] != SLOT_EMPTY;
     }
-    if ((taken + 1) * 2 > (*place)->room) {
-        math_grow(place, type);
+    if ((taken + 1) * 2 > list->room) {
+        math_grow(list, type);
     }
-    Dictionary *list = *place;
     int64_t at = (int64_t)(type->key_hash(key) % (uint64_t)list->room);
     while (list->data[at] == SLOT_FULL) {
         at = (at + 1) % list->room;
@@ -210,9 +224,8 @@ void *Dictionary_index_mut(Dictionary **place, void *key, const math_type *type)
 
 /* Gives a key of a dictionary the value at `value`, which it takes
    over. */
-void Dictionary_put(Dictionary **place, void *key, const void *value,
-                      const math_type *type) {
-    unsigned char *slot = Dictionary_index_mut(place, key, type);
+void Dictionary_put(Dictionary *list, void *key, const void *value, const math_type *type) {
+    unsigned char *slot = Dictionary_index_mut(list, key, type);
     if (type->release != nullptr) {
         type->release(slot);
     }
@@ -255,16 +268,16 @@ void Dictionary_remove(Dictionary *list, const void *key, const math_type *type)
 }
 
 /* A new array of the keys of a dictionary. */
-Array *Dictionary_keys(const Dictionary *list, const math_type *type) {
+Array Dictionary_keys(const Dictionary *list, const math_type *type) {
     math_type keys_type = {type->key_size, 0, 0, type->key_size, type->key_clone,
                               type->key_release, nullptr, nullptr, nullptr, nullptr};
-    Array *keys = Array_new(list->count, &keys_type);
+    Array keys = Array_new(list->count, &keys_type);
     int64_t next = 0;
     for (int64_t slot = 0; slot < list->room; slot++) {
         if (list->data[slot] != SLOT_FULL) {
             continue;
         }
-        unsigned char *to = keys->data + next * keys_type.size;
+        unsigned char *to = keys.data + next * keys_type.size;
         memcpy(to, math_slot(list, type, slot), (size_t)type->key_size);
         if (keys_type.clone != nullptr) {
             keys_type.clone(to);

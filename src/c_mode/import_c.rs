@@ -8,11 +8,15 @@ use super::{
     value::refused,
 };
 use crate::{
-    ast::{ARRAY, DICTIONARY, HEAP},
+    ast::{ARRAY, DICTIONARY, HEAP, TEXT},
     cdecl::{CDecl, CParam, declaration},
     error::Error,
     typed::Type,
 };
+
+/// The types of C whose value owns a block of the heap. C takes one by
+/// value when it takes it over, and by address when it reads or changes it.
+const OWNERS: [&str; 4] = [TEXT, ARRAY, DICTIONARY, "math_function"];
 
 impl Writer<'_> {
     pub(super) fn import_c(&mut self, at: usize, symbol: &str) -> Result<Vec<Node>, Error> {
@@ -158,15 +162,15 @@ impl Writer<'_> {
                     let (name, _) = written.next().ok_or_else(refused)?;
                     args.push(self.less_helper(element.ok_or_else(refused)?));
                     params.next();
-                    args.push(name.clone());
+                    args.push(format!("&{name}"));
                     continue;
                 }
                 _ => {}
             }
             let (name, _) = written.next().ok_or_else(refused)?;
-            // A `self` that C can move gets the address of its place, and
+            // A value C reads or changes gets the address of its place, and
             // an element of any type the address of its bytes.
-            if ty.pointers == 2 || ty.name == "void" {
+            if (ty.pointers == 1 && OWNERS.contains(&ty.name.as_str())) || ty.name == "void" {
                 args.push(format!("&{name}"));
             } else {
                 args.push(name.clone());

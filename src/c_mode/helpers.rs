@@ -17,7 +17,7 @@ use super::{
 use crate::{
     ast::Comparison,
     error::Error,
-    layout::{Kind as Part, layout},
+    layout::layout,
     typed::{self, Type},
 };
 
@@ -129,7 +129,11 @@ impl Writer<'_> {
 
     /// The C name of a method of the struct `ty` that `pick` names, like
     /// its own `==`, which the C then has.
-    fn own(&mut self, ty: Type, pick: impl Fn(&typed::Struct) -> Option<usize>) -> Option<String> {
+    pub(super) fn own(
+        &mut self,
+        ty: Type,
+        pick: impl Fn(&typed::Struct) -> Option<usize>,
+    ) -> Option<String> {
         let Type::Struct(index) = ty else {
             return None;
         };
@@ -376,7 +380,7 @@ impl Writer<'_> {
                 let one = format!("(*({place})first)");
                 let other = format!("(*({place})second)");
                 let less = if *ty == Type::Text {
-                    format!("Text_lt({one}, {other})")
+                    format!("Text_lt(&{one}, &{other})")
                 } else if let Some(own) = self.own(*ty, |item| item.less) {
                     format!("{own}({one}, {other})")
                 } else {
@@ -533,146 +537,6 @@ impl Writer<'_> {
         }
     }
 
-    /// Visits each part of a value of the type that says what the value
-    /// is, for a hash or with `same` a compare of 2 values: each number,
-    /// `Bool` and text, and of an enum the number of its case and then the
-    /// values of the case, which only that case has.
-    fn leaves(&mut self, ty: Type, values: &[String], same: bool, f: &mut Frame) {
-        let program = self.program;
-        let visit = |f: &mut Frame, leaf: Leaf, parts: Vec<String>| match (same, leaf) {
-            (false, Leaf::Text) => f.line(format!("hash = math_hash_text(hash, {});", parts[0])),
-            (false, Leaf::Real) => f.line(format!("hash = math_hash_real(hash, {});", parts[0])),
-            (false, Leaf::Bits) => f.line(format!("hash = math_hash_bits(hash, {});", parts[0])),
-            (true, Leaf::Text) => f.line(format!("same &= Text_eq({}, {});", parts[0], parts[1])),
-            (true, Leaf::Real) => {
-                f.line(format!("same &= math_eq_real({}, {});", parts[0], parts[1]))
-            }
-            (true, Leaf::Bits) => {
-                f.line(format!("same &= math_eq_bits({}, {});", parts[0], parts[1]))
-            }
-        };
-        match ty {
-            Type::Real => visit(f, Leaf::Real, values.to_vec()),
-            Type::Float32 => visit(
-                f,
-                Leaf::Real,
-                values
-                    .iter()
-                    .map(|value| format!("(double){value}"))
-                    .collect(),
-            ),
-            Type::Whole(_) | Type::Bool | Type::Handle(_) => {
-                let shape = layout(&program.structs, ty);
-                if shape.parts.len() == 2 {
-                    visit(
-                        f,
-                        Leaf::Bits,
-                        values
-                            .iter()
-                            .map(|value| format!("(uint64_t){value}"))
-                            .collect(),
-                    );
-                    visit(
-                        f,
-                        Leaf::Bits,
-                        values
-                            .iter()
-                            .map(|value| format!("(uint64_t)({value} >> 64)"))
-                            .collect(),
-                    );
-                    return;
-                }
-                let zero_extended = match shape.parts.first().map(|part| part.kind) {
-                    Some(Part::I8) => "(uint64_t)(uint8_t)",
-                    Some(Part::I16) => "(uint64_t)(uint16_t)",
-                    Some(Part::I32) => "(uint64_t)(uint32_t)",
-                    _ => "(uint64_t)",
-                };
-                let extra = if matches!(ty, Type::Handle(_)) {
-                    "(uintptr_t)"
-                } else {
-                    ""
-                };
-                visit(
-                    f,
-                    Leaf::Bits,
-                    values
-                        .iter()
-                        .map(|value| format!("{zero_extended}{extra}{value}"))
-                        .collect(),
-                );
-            }
-            Type::Text => visit(f, Leaf::Text, values.to_vec()),
-            // A struct with its own `==` says itself what is the same, and
-            // its `hash` goes with it.
-            Type::Struct(index) if program.structs[index].same.is_some() => {
-                if same {
-                    if let Some(own) = self.own(ty, |item| item.same) {
-                        f.line(format!("same &= {own}({}, {});", values[0], values[1]));
-                    }
-                } else if let Some(own) = self.own(ty, |item| item.hash) {
-                    f.line(format!(
-                        "hash = math_hash_bits(hash, {own}({}));",
-                        values[0]
-                    ));
-                }
-            }
-            Type::Struct(index) if program.structs[index].cases.is_empty() => {
-                for (at, field) in program.structs[index].fields.iter().enumerate() {
-                    let field = field.ty;
-                    let name = self.field_name(index, at).to_string();
-                    let parts: Vec<String> = values
-                        .iter()
-                        .map(|value| format!("{value}.{name}"))
-                        .collect();
-                    self.leaves(field, &parts, same, f);
-                }
-            }
-            Type::Struct(index) => {
-                let numbers: Vec<String> = values
-                    .iter()
-                    .map(|value| format!("(uint64_t){}", self.case_of(ty, value)))
-                    .collect();
-                visit(f, Leaf::Bits, numbers);
-                let cases = &program.structs[index].cases;
-                let mut arms = Vec::new();
-                for (case_at, case) in cases.iter().enumerate() {
-                    if case.data.is_empty() {
-                        continue;
-                    }
-                    f.open();
-                    for (data_at, data) in case.data.iter().enumerate() {
-                        let path = self.case_value(ty, case_at, data_at);
-                        let parts: Vec<String> = values
-                            .iter()
-                            .map(|value| format!("{value}{path}"))
-                            .collect();
-                        self.leaves(*data, &parts, same, f);
-                    }
-                    let inside = f.close();
-                    let head = if arms.is_empty() { "if" } else { "else if" };
-                    arms.push((
-                        format!("{head} ({})", self.is_case(ty, &values[0], case_at)),
-                        inside,
-                    ));
-                }
-                if arms.is_empty() {
-                    return;
-                }
-                // The values of 2 cases are not the same kind of thing, so
-                // the ones of the case are compared only when the 2 cases
-                // are one.
-                if same {
-                    let joined = join_arms(arms);
-                    f.nest(vec![("if (same)".to_string(), joined)]);
-                } else {
-                    f.extend(join_arms(arms));
-                }
-            }
-            _ => {}
-        }
-    }
-
     /// The declarations the code needs in front of it: the C functions it
     /// calls, the head of each function and helper, and the tables.
     /// Gives the line of the prototype of each function of `written`.
@@ -791,23 +655,4 @@ impl Writer<'_> {
             out.nodes(nodes, 0);
         }
     }
-}
-
-/// A part of a key that says what the key is.
-#[derive(Clone, Copy)]
-enum Leaf {
-    Real,
-    /// A whole number, a `Bool`, an address of C or the case of an enum.
-    Bits,
-    Text,
-}
-
-/// The arms of a chain of `if` and `else if` as 1 statement.
-fn join_arms(arms: Vec<(String, Vec<Node>)>) -> Vec<Node> {
-    vec![Node::Nest {
-        arms,
-        effect: super::emit::Effect::default(),
-        mark: None,
-        end: None,
-    }]
 }

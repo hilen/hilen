@@ -81,8 +81,8 @@ fn align_up(at: u32, align: u32) -> u32 {
     at.div_ceil(align) * align
 }
 
-/// The address of a list, a text, a function value, a heap or a handle,
-/// which is never 0 while a program holds it.
+/// The address of a heap or a handle, which is never 0 while a program
+/// holds it.
 fn address(spare: bool) -> Layout {
     Layout {
         parts: vec![Part {
@@ -92,6 +92,28 @@ fn address(spare: bool) -> Layout {
         size: 8,
         align: 8,
         spare: spare.then_some(Spare {
+            part: 0,
+            value: 0,
+            count: 1,
+        }),
+    }
+}
+
+/// A text, a list or a function value: `words` parts of 8 bytes, the first
+/// an address that is never 0 while a program holds it. A text and a list
+/// have the address of their block, the count and the room, a function value
+/// its table and the address of its copies.
+fn owner(words: u32) -> Layout {
+    Layout {
+        parts: (0..words)
+            .map(|at| Part {
+                kind: Kind::I64,
+                offset: at * 8,
+            })
+            .collect(),
+        size: words * 8,
+        align: 8,
+        spare: Some(Spare {
             part: 0,
             value: 0,
             count: 1,
@@ -142,12 +164,9 @@ pub fn layout(structs: &[Struct], ty: Type) -> Layout {
             }),
             ..one(Kind::I8)
         },
-        Type::Text
-        | Type::Array(_)
-        | Type::Dict(_)
-        | Type::Function(_)
-        | Type::Heap(_)
-        | Type::Handle(_) => address(true),
+        Type::Text | Type::Array(_) | Type::Dict(_) => owner(3),
+        Type::Function(_) => owner(2),
+        Type::Heap(_) | Type::Handle(_) => address(true),
         // An empty `Weak` is the address 0.
         Type::Weak(_) => address(false),
         Type::Struct(index) => {

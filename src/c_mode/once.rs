@@ -243,11 +243,19 @@ fn in_order(text: &str, part: &[Token], at: usize) -> bool {
     open.is_empty()
 }
 
-/// The call hands on the address of a value, which can change it.
+/// The call hands on the address of a value, which can change it. The
+/// address a function value gives the code it holds is the value itself,
+/// which the code only reads.
 fn takes_address(value: &str) -> bool {
     let tokens = tokens(value);
-    (0..tokens.len())
-        .any(|index| piece(value, &tokens[index]) == "&" && !value_before(value, &tokens, index))
+    (0..tokens.len()).any(|index| {
+        let itself = index >= 4
+            && ["->", "code", ")", "("]
+                .iter()
+                .zip(&tokens[index - 4..index])
+                .all(|(word, token)| piece(value, token) == *word);
+        piece(value, &tokens[index]) == "&" && !value_before(value, &tokens, index) && !itself
+    })
 }
 
 fn rename(nodes: &mut [Node], renamed: &HashMap<String, String>) {
@@ -308,6 +316,11 @@ mod tests {
         assert_eq!(
             back("x = (int64_t)((uint64_t *)given);").as_deref(),
             Some("x = (int64_t)((uint64_t *)f(x));")
+        );
+        // A function value gives the code it holds its own address.
+        assert_eq!(
+            put_back("show(given);", "given", "((code)f.type->code)(&f, x)").as_deref(),
+            Some("show(((code)f.type->code)(&f, x));")
         );
     }
 

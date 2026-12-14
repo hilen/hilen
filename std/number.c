@@ -194,7 +194,7 @@ void math_real_to_wide(double value, int64_t is_signed, uint64_t *out, const cha
 /* An index that is a real, which has to be a whole number. */
 int64_t math_real_index(double index) {
     if (index != floor(index) || !(index >= -9e18 && index <= 9e18)) {
-        char message[96];
+        char message[96] = {};
         snprintf(message, sizeof message, "the index %g is no whole number", index);
         math_stop(message);
     }

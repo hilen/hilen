@@ -39,7 +39,7 @@ fn fmt_prints_the_formatted_program() {
 /// Explicit code keeps its words and its heads, like `fn[step](a: R)`.
 #[test]
 fn fmt_keeps_explicit_code_as_it_is() {
-    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/examples/basics/explicit.math");
+    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/sources/explicit.math");
     let source = read_to_string(path).unwrap();
     let output = fmt(&source);
     assert!(

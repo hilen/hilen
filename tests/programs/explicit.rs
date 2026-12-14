@@ -455,7 +455,7 @@ fn main() -> Void {
 /// holds one with a `drop`.
 #[test]
 fn drops_are_written_where_they_run() {
-    let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/types/line_drops.math");
+    let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/sources/line_drops.math");
     let kept = tempdir().unwrap();
     let written = Command::new(env!("CARGO_BIN_EXE_math"))
         .args(["explicit", file.to_str().unwrap()])

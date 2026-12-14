@@ -13,7 +13,7 @@
 /* The seconds of a clock that only goes on, also when the time of the
    system is set back. */
 double math_clock() {
-    struct timespec now;
+    struct timespec now = {};
     clock_gettime(CLOCK_MONOTONIC, &now);
     return (double)now.tv_sec + (double)now.tv_nsec / 1e9;
 }
@@ -27,7 +27,7 @@ void math_sleep(double seconds) {
     if (seconds > 1e15) {
         seconds = 1e15;
     }
-    struct timespec wait;
+    struct timespec wait = {};
     wait.tv_sec = (time_t)seconds;
     wait.tv_nsec = (long)((seconds - (double)wait.tv_sec) * 1e9);
     while (nanosleep(&wait, &wait) == -1 && errno == EINTR) {
@@ -35,7 +35,7 @@ void math_sleep(double seconds) {
 }
 
 static int64_t math_stamp() {
-    struct timespec now;
+    struct timespec now = {};
     clock_gettime(CLOCK_REALTIME, &now);
     return (int64_t)now.tv_sec * 1000 + now.tv_nsec / 1000000;
 }
@@ -46,8 +46,8 @@ static int64_t math_stamp() {
 static int64_t math_zone(int64_t stamp) {
     int64_t whole = stamp / 1000 - (stamp % 1000 < 0);
     time_t seconds = (time_t)whole;
-    struct tm utc;
-    struct tm local;
+    struct tm utc = {};
+    struct tm local = {};
     if (gmtime_r(&seconds, &utc) == nullptr || localtime_r(&seconds, &local) == nullptr) {
         return 0;
     }
@@ -67,7 +67,7 @@ static int64_t math_zone(int64_t stamp) {
 static int math_time_part(int64_t part, int64_t less) {
     int64_t value = part - less;
     if (value < INT32_MIN || value > INT32_MAX) {
-        char message[96];
+        char message[96] = {};
         snprintf(message, sizeof message, "the part %lld of a time is too big", (long long)part);
         math_stop(message);
     }
@@ -79,7 +79,7 @@ static int math_time_part(int64_t part, int64_t less) {
    month. */
 static int64_t math_local(int64_t year, int64_t month, int64_t day, int64_t hour,
                           int64_t minute, int64_t second) {
-    struct tm parts;
+    struct tm parts = {};
     memset(&parts, 0, sizeof parts);
     parts.tm_year = math_time_part(year, 1900);
     parts.tm_mon = math_time_part(month, 1);

@@ -1,3 +1,4 @@
+#include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -6,20 +7,26 @@
 #include "memory.h"
 #include "text.h"
 
+/* Every empty array points here, so it takes no memory of its own. The code
+   casts this address to a pointer of the element type, and C wants such a
+   pointer aligned for its type, so it is aligned for every type. */
+static alignas(max_align_t) unsigned char math_empty_array[1] = {};
+
 static size_t math_array_bytes(int64_t room, const math_type *type) {
-    return sizeof(Array) + (size_t)(room * type->size);
+    return (size_t)(room * type->size);
 }
 
 static unsigned char *math_element(const Array *list, const math_type *type, int64_t at) {
-    return (unsigned char *)list->data + at * type->size;
+    return list->data + at * type->size;
 }
 
-static Array *math_make(int64_t room, const math_type *type) {
-    Array *list = math_take(math_array_bytes(room, type));
-    list->count = 0;
-    list->room = room;
+/* An array of no elements with room for `room`. */
+static Array math_make(int64_t room, const math_type *type) {
+    if (room == 0) {
+        return (Array){math_empty_array, 0, 0};
+    }
     math_live++;
-    return list;
+    return (Array){math_take(math_array_bytes(room, type)), 0, room};
 }
 
 /* Copies each element of an array where it stands, with `up`, or drops
@@ -34,32 +41,26 @@ static void math_each_element(const Array *list, const math_type *type, int up) 
     }
 }
 
-/* The text whose address stands at `place`. */
-static Text *math_text_in(const void *place) {
-    Text *text;
-    memcpy(&text, place, sizeof text);
-    return text;
-}
-
-void Array_drop(Array *list, const math_type *type) {
-    if (list == nullptr) {
-        return;
+void Array_drop(Array list, const math_type *type) {
+    math_each_element(&list, type, 0);
+    if (list.room > 0) {
+        math_give(list.data, math_array_bytes(list.room, type));
+        math_live--;
     }
-    math_each_element(list, type, 0);
-    math_give(list, math_array_bytes(list->room, type));
-    math_live--;
 }
 
 /* A copy of an array, whose elements are copies too. */
-Array *Array_clone(const Array *list, const math_type *type) {
-    if (list == nullptr) {
-        return nullptr;
+Array Array_clone(const Array *list, const math_type *type) {
+    if (list->data == nullptr) {
+        return *list;
     }
     math_clones++;
-    Array *copy = math_make(list->room, type);
-    copy->count = list->count;
-    memcpy(copy->data, list->data, (size_t)(list->room * type->size));
-    math_each_element(copy, type, 1);
+    Array copy = math_make(list->room, type);
+    copy.count = list->count;
+    if (list->room > 0) {
+        memcpy(copy.data, list->data, math_array_bytes(list->room, type));
+    }
+    math_each_element(&copy, type, 1);
     return copy;
 }
 
@@ -72,15 +73,14 @@ bool Array_is_empty(const Array *list) {
 }
 
 /* A new array of `count` elements, which the caller fills. */
-Array *Array_new(int64_t count, const math_type *type) {
-    Array *list = math_make(count, type);
-    list->count = count;
+Array Array_new(int64_t count, const math_type *type) {
+    Array list = math_make(count, type);
+    list.count = count;
     return list;
 }
 
-
 static void math_out_of_range(const Array *list, int64_t index) {
-    char message[128];
+    char message[128] = {};
     snprintf(message, sizeof message, "the index %lld is out of range of an array of %lld elements",
              (long long)index, (long long)list->count);
     math_stop(message);
@@ -94,74 +94,76 @@ void *Array_index(const Array *list, int64_t index, const math_type *type) {
     return math_element(list, type, index);
 }
 
-/* The element at an index of an array that only 1 value uses, for a
-   write. */
-void *Array_index_mut(Array **place, int64_t index, const math_type *type) {
-    return Array_index(*place, index, type);
+/* The element at an index of an array, for a write. */
+void *Array_index_mut(Array *list, int64_t index, const math_type *type) {
+    return Array_index(list, index, type);
 }
 
-/* Gives an array that only 1 value uses room for `room` elements. */
-static void math_resize(Array **place, int64_t room, const math_type *type) {
-    Array *list = *place;
-    list = math_retake(list, math_array_bytes(list->room, type),
-                          math_array_bytes(room, type));
+/* Gives an array room for `room` elements. */
+static void math_resize(Array *list, int64_t room, const math_type *type) {
+    if (list->room == 0) {
+        list->data = math_take(math_array_bytes(room, type));
+        math_live++;
+    } else if (room == 0) {
+        math_give(list->data, math_array_bytes(list->room, type));
+        math_live--;
+        list->data = math_empty_array;
+    } else {
+        list->data = math_retake(list->data, math_array_bytes(list->room, type),
+                                 math_array_bytes(room, type));
+    }
     list->room = room;
-    *place = list;
 }
 
-/* Room for a new last element of an array that only 1 value uses. A
-   full array grows its room by half. */
-static unsigned char *math_new_last(Array **place, const math_type *type) {
-    Array *list = *place;
+/* Room for a new last element of an array. A full array grows its room by
+   half. */
+static unsigned char *math_new_last(Array *list, const math_type *type) {
     if (list->count == list->room) {
         int64_t room = list->room < 4 ? 4 : list->room + list->room / 2;
-        math_resize(place, room, type);
-        list = *place;
+        math_resize(list, room, type);
     }
     list->count++;
     return math_element(list, type, list->count - 1);
 }
 
 /* The value moves in behind the last element. */
-void Array_append(Array **place, const math_type *type, void *value) {
-    memcpy(math_new_last(place, type), value, (size_t)type->size);
+void Array_append(Array *list, const math_type *type, void *value) {
+    memcpy(math_new_last(list, type), value, (size_t)type->size);
 }
 
 /* `reserve(n)`: room for exactly `more` elements behind the ones of an
-   array that only 1 value uses. */
-void Array_reserve(Array **place, int64_t more, const math_type *type) {
+   array. */
+void Array_reserve(Array *list, int64_t more, const math_type *type) {
     if (more < 0) {
-        char message[96];
+        char message[96] = {};
         snprintf(message, sizeof message, "`reserve` takes a count from 0 on, not %lld",
                  (long long)more);
         math_stop(message);
     }
-    int64_t room = (*place)->count + more;
-    if (room > (*place)->room) {
-        math_resize(place, room, type);
+    int64_t room = list->count + more;
+    if (room > list->room) {
+        math_resize(list, room, type);
     }
 }
 
-/* `shrink_to_fit()`: an array that only 1 value uses keeps room for its
-   elements alone. */
-void Array_shrink_to_fit(Array **place, const math_type *type) {
-    if ((*place)->room > (*place)->count) {
-        math_resize(place, (*place)->count, type);
+/* `shrink_to_fit()`: an array keeps room for its elements alone. */
+void Array_shrink_to_fit(Array *list, const math_type *type) {
+    if (list->room > list->count) {
+        math_resize(list, list->count, type);
     }
 }
 
 /* A new array with the elements of `first`, then those of `second`. */
-Array *Array_add(const Array *first, const Array *second,
-                           const math_type *type) {
-    Array *list = Array_new(first->count + second->count, type);
+Array Array_add(const Array *first, const Array *second, const math_type *type) {
+    Array list = Array_new(first->count + second->count, type);
     size_t left = (size_t)(first->count * type->size);
     if (left > 0) {
-        memcpy(list->data, first->data, left);
+        memcpy(list.data, first->data, left);
     }
     if (second->count > 0) {
-        memcpy(list->data + left, second->data, (size_t)(second->count * type->size));
+        memcpy(list.data + left, second->data, (size_t)(second->count * type->size));
     }
-    math_each_element(list, type, 1);
+    math_each_element(&list, type, 1);
     return list;
 }
 
@@ -175,7 +177,7 @@ static int64_t math_place(const Array *list, int64_t index, int64_t most) {
     return index;
 }
 
-/* Takes the element at an index out of an array that only 1 value uses. */
+/* Takes the element at an index out of an array. */
 void Array_remove(Array *list, int64_t index, const math_type *type) {
     int64_t at = math_place(list, index, list->count - 1);
     unsigned char *slot = math_element(list, type, at);
@@ -187,20 +189,19 @@ void Array_remove(Array *list, int64_t index, const math_type *type) {
     list->count--;
 }
 
-/* The value moves in at an index of an array that only 1 value uses. The
-   elements from there on move up by 1. */
-void Array_insert(Array **place, int64_t index, const math_type *type, void *value) {
-    int64_t at = math_place(*place, index, (*place)->count);
-    math_new_last(place, type);
-    Array *list = *place;
+/* The value moves in at an index of an array. The elements from there on
+   move up by 1. */
+void Array_insert(Array *list, int64_t index, const math_type *type, void *value) {
+    int64_t at = math_place(list, index, list->count);
+    math_new_last(list, type);
     unsigned char *slot = math_element(list, type, at);
     size_t behind = (size_t)((list->count - at - 1) * type->size);
     memmove(slot + type->size, slot, behind);
     memcpy(slot, value, (size_t)type->size);
 }
 
-/* Takes the last element off an array that only 1 value uses. Gives its
-   place, whose value the caller takes over. */
+/* Takes the last element off an array. Gives its place, whose value the
+   caller takes over. */
 Option Array_pop(Array *list, const math_type *type) {
     if (list->count == 0) {
         return (Option){.tag = 1};
@@ -251,25 +252,24 @@ Option_Z Array_index_of(const Array *list, const void *value, math_key_same same
 
 /* A new array with a copy of `count` elements of an array, from the
    element `from` on. */
-static Array *math_part(const Array *list, int64_t from, int64_t count,
-                                  const math_type *type) {
-    Array *part = Array_new(count, type);
+static Array math_part(const Array *list, int64_t from, int64_t count,
+                       const math_type *type) {
+    Array part = Array_new(count, type);
     if (count > 0) {
-        memcpy(part->data, math_element(list, type, from), (size_t)(count * type->size));
+        memcpy(part.data, math_element(list, type, from), (size_t)(count * type->size));
     }
-    math_each_element(part, type, 1);
+    math_each_element(&part, type, 1);
     return part;
 }
 
 /* The elements from the index `from` to the index `to`, both in. With
    `to` below `from` there are none. */
-Array *Array_slice(const Array *list, int64_t from, int64_t to,
-                            const math_type *type) {
+Array Array_slice(const Array *list, int64_t from, int64_t to, const math_type *type) {
     if (to < from) {
         return math_part(list, 0, 0, type);
     }
     if (from < 0 || to >= list->count) {
-        char message[128];
+        char message[128] = {};
         snprintf(message, sizeof message,
                  "the slice %lld to %lld is out of range of an array of %lld elements",
                  (long long)from, (long long)to, (long long)list->count);
@@ -278,10 +278,10 @@ Array *Array_slice(const Array *list, int64_t from, int64_t to,
     return math_part(list, from, to - from + 1, type);
 }
 
-Array *Array_reversed(const Array *list, const math_type *type) {
-    Array *made = math_part(list, 0, list->count, type);
+Array Array_reversed(const Array *list, const math_type *type) {
+    Array made = math_part(list, 0, list->count, type);
     for (int64_t at = 0; at < list->count; at++) {
-        memcpy(math_element(made, type, at),
+        memcpy(math_element(&made, type, at),
                math_element(list, type, list->count - 1 - at), (size_t)type->size);
     }
     return made;
@@ -289,7 +289,7 @@ Array *Array_reversed(const Array *list, const math_type *type) {
 
 /* What a sort asks to put 2 elements in order: a function value of the
    program with its adapter, or with none the order of the element type. */
-typedef struct {
+typedef struct math_order {
     int64_t size;
     math_key_less key_less;
     math_less less;
@@ -340,50 +340,48 @@ static void math_merge_sort(unsigned char *data, unsigned char *spare, int64_t c
     }
 }
 
-static Array *math_sort(const Array *list, const math_order *order,
-                                  const math_type *type) {
-    Array *sorted = math_part(list, 0, list->count, type);
+static Array math_sort(const Array *list, const math_order *order, const math_type *type) {
+    Array sorted = math_part(list, 0, list->count, type);
     unsigned char *spare = math_alloc((size_t)(list->count * type->size));
-    math_merge_sort(sorted->data, spare, sorted->count, order);
+    math_merge_sort(sorted.data, spare, sorted.count, order);
     free(spare);
     return sorted;
 }
 
 /* A new array with the elements in the order `less` says. */
-Array *Array_sorted(const Array *list, math_key_less less, const math_type *type) {
+Array Array_sorted(const Array *list, math_key_less less, const math_type *type) {
     math_order order = {type->size, less, nullptr, nullptr};
     return math_sort(list, &order, type);
 }
 
 /* A new array with the elements in the order of a function value. */
-Array *Array_sorted_by(const Array *list, math_less less, const void *closure,
-                                const math_type *type) {
+Array Array_sorted_by(const Array *list, math_less less, const void *closure,
+                      const math_type *type) {
     math_order order = {type->size, nullptr, less, closure};
     return math_sort(list, &order, type);
 }
 
 /* 1 text of the texts of an array, with `separator` between each 2. */
-Text *Array_join(const Array *list, const Text *separator) {
+Text Array_join(const Array *list, const Text *separator) {
+    const Text *pieces = (const Text *)list->data;
     int64_t length = 0;
     for (int64_t at = 0; at < list->count; at++) {
-        length += math_text_in(list->data + at * 8)->length;
+        length += pieces[at].length;
     }
     if (list->count > 1) {
         length += (list->count - 1) * separator->length;
     }
-    Text *joined = Text_with_length(length);
-    char *to = joined->bytes;
+    Text joined = Text_with_length(length);
+    char *to = joined.bytes;
     for (int64_t at = 0; at < list->count; at++) {
         if (at > 0 && separator->length > 0) {
             memcpy(to, separator->bytes, (size_t)separator->length);
             to += separator->length;
         }
-        const Text *piece = math_text_in(list->data + at * 8);
-        if (piece->length > 0) {
-            memcpy(to, piece->bytes, (size_t)piece->length);
-            to += piece->length;
+        if (pieces[at].length > 0) {
+            memcpy(to, pieces[at].bytes, (size_t)pieces[at].length);
+            to += pieces[at].length;
         }
     }
     return joined;
 }
-

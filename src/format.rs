@@ -708,22 +708,25 @@ Counter {
     fn the_standard_library_and_the_examples_are_formatted() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR"));
         let mut read = 0;
-        for folder in ["std", "examples"] {
+        for folder in ["std", "tests/sources", "examples"] {
             let mut paths = Vec::new();
             sources(&root.join(folder), &mut paths);
             for path in paths {
                 let text = read_to_string(&path).unwrap();
                 let once = formatted(&text);
                 assert_eq!(formatted(&once), once, "{}", path.display());
-                // The examples are as the formatter leaves them. The standard
-                // library keeps its comments in columns by hand.
+                // The examples and the sources of the tests are as the
+                // formatter leaves them. The standard library keeps its
+                // comments in columns by hand.
                 if folder != "std" {
                     assert_eq!(once, text, "{}", path.display());
                 }
-                read += 1;
+                if folder != "examples" {
+                    read += 1;
+                }
             }
         }
-        // 16 files of the standard library and 80 of the examples.
-        assert_eq!(read, 96);
+        // 16 files of the standard library and 7 sources of the tests.
+        assert_eq!(read, 23);
     }
 }

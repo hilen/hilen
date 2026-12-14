@@ -19,7 +19,7 @@ void math_print_uint64_line(uint64_t value);
 void math_print_bool(bool value);
 void math_print_bool_line(bool value);
 void math_print_begin();
-Text *math_print_end();
+Text math_print_end();
 void math_print_pause();
 void math_print_resume();
 void math_print_error_begin();

@@ -1,6 +1,6 @@
 //! Texts in quotes and with values in braces, `+=` and comparisons of
-//! texts, `print`, `expect` and the `!` behind a value. A text is the
-//! address of a text of the standard library, which only its value owns.
+//! texts, `print`, `expect` and the `!` behind a value. A text is a text of
+//! the standard library, which owns its bytes.
 
 use super::{
     Writer,
@@ -19,7 +19,7 @@ impl Writer<'_> {
     /// A text in quotes: a new text with its letters.
     pub(super) fn text_value(&mut self, text: &str, f: &mut Frame) -> CExpr {
         f.temp(
-            "Text *",
+            "Text",
             "text",
             &format!("Text_new({}, {})", c_string(text), text.len()),
             true,
@@ -33,9 +33,8 @@ impl Writer<'_> {
         }
     }
 
-    /// `+=` of a text: the standard library grows the text of the place,
-    /// which it can move. A text in quotes adds its bytes with no text made
-    /// for it.
+    /// `+=` of a text: the standard library grows the text of the place. A
+    /// text in quotes adds its bytes with no text made for it.
     pub(super) fn text_append(
         &mut self,
         args: &[Expr],
@@ -67,7 +66,7 @@ impl Writer<'_> {
             self.wait(piece.ty, &held, f);
         }
         let spot = self.reach(place, false, f)?;
-        let line = format!("Text_add_assign(&{}, {});", spot.text(), held.text);
+        let line = format!("Text_add_assign(&{}, &{});", spot.text(), held.text);
         self.grown(&spot, line, f);
         f.waiting.truncate(waiting);
         self.done_with(piece.ty, &held.text, owned, f);
@@ -154,7 +153,7 @@ impl Writer<'_> {
             .temp(
                 "int64_t",
                 "same",
-                &format!("Text_eq_bytes({}, {bytes}, {})", held.text, letters.len()),
+                &format!("Text_eq_bytes(&{}, {bytes}, {})", held.text, letters.len()),
                 false,
             )
             .text;
@@ -193,7 +192,7 @@ impl Writer<'_> {
                 }
             }
         }
-        let made = f.temp("Text *", "made", "math_print_end()", true);
+        let made = f.temp("Text", "made", "math_print_end()", true);
         for (value, (ty, owned)) in values.iter().zip(&kinds) {
             self.done_with(*ty, value, *owned, f);
         }

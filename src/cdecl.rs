@@ -124,9 +124,6 @@ fn take(statement: &str, headers: &mut Headers) {
         ["typedef", "struct", tag, name] if tag == name => {
             headers.structs.insert((*name).to_string());
         }
-        ["typedef", "struct", name] | ["struct", name] => {
-            headers.structs.insert((*name).to_string());
-        }
         ["typedef", ..] | ["extern", ..] | [] => {}
         _ => {
             if let Some((name, decl)) = function(statement) {
@@ -190,7 +187,7 @@ mod tests {
     fn a_header_says_what_each_function_takes_and_gives() {
         let found = declaration("Array_sorted_by").unwrap();
         assert_eq!(found.result.name, "Array");
-        assert_eq!(found.result.pointers, 1);
+        assert_eq!(found.result.pointers, 0);
         let names: Vec<&str> = found
             .params
             .iter()
@@ -200,7 +197,7 @@ mod tests {
         assert!(found.params[0].ty.constant);
         assert_eq!(found.params[1].ty.name, "math_less");
         let append = declaration("Array_append").unwrap();
-        assert_eq!(append.params[0].ty.pointers, 2);
+        assert_eq!(append.params[0].ty.pointers, 1);
         assert!(!append.params[0].ty.constant);
         assert!(declaration("math_clock").unwrap().params.is_empty());
         assert!(defines_struct("Text") && defines_struct("math_type"));

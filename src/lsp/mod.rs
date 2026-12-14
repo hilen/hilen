@@ -3,7 +3,6 @@
 
 mod body;
 mod c_code;
-mod c_names;
 mod content;
 mod explicit;
 mod heads;
@@ -43,7 +42,7 @@ use serde_json::{Value, from_value, to_value};
 use url::Url;
 
 use self::{
-    c_code::{CRequest, KeptC, c_marks, is_c},
+    c_code::{CRequest, KeptC},
     content::{
         Capabilities, ContentParams, ContentWorkspace, Started, TextDocumentContent,
         TextDocumentContentRefresh, header_uri, is_content,
@@ -408,11 +407,8 @@ impl Server {
         }
     }
 
-    /// An open file of Math. A text of C is no Math, so it has none.
+    /// An open file of Math.
     fn view(&self, uri: &Uri) -> Option<View<'_>> {
-        if is_c(uri) {
-            return None;
-        }
         let text = self.docs.get(uri)?;
         let scan = scan(text, Origin::Program);
         let shelf = self.shelf(uri);
@@ -498,11 +494,6 @@ impl Server {
 
     fn tokens(&self, params: &SemanticTokensParams) -> Option<SemanticTokensResult> {
         let uri = &params.text_document.uri;
-        if is_c(uri) {
-            let text = self.docs.get(uri)?;
-            let lines = Lines::new(text, self.encoding);
-            return encoded(&lines, &c_marks(text));
-        }
         let view = self.view(uri)?;
         encoded(&view.lines, &view.index.marks)
     }
@@ -512,9 +503,6 @@ impl Server {
     /// library or of the header of a library.
     fn definition(&self, params: &GotoDefinitionParams) -> Option<GotoDefinitionResponse> {
         let place = &params.text_document_position_params;
-        if is_c(&place.text_document.uri) {
-            return self.c_definition(place).map(GotoDefinitionResponse::Scalar);
-        }
         let (view, symbol) = self.symbol_at(place)?;
         let (home, bytes) = view.known().definition(&symbol)?;
         let location = match home {
@@ -530,9 +518,6 @@ impl Server {
 
     fn hover(&self, params: &HoverParams) -> Option<Hover> {
         let place = &params.text_document_position_params;
-        if is_c(&place.text_document.uri) {
-            return self.c_hover(place);
-        }
         let (view, symbol) = self.symbol_at(place)?;
         let value = if let Symbol::Library(library) = &symbol {
             // What a library is stands in the project file.

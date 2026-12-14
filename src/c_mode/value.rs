@@ -224,6 +224,17 @@ impl Writer<'_> {
         f.temp(&c_type, base, &value.text, false)
     }
 
+    /// The address of a value for a call of C that only reads it: the
+    /// address of the value itself when it is a place, else of a C local it
+    /// is copied into.
+    pub(super) fn address(&mut self, ty: Type, value: &CExpr, f: &mut Frame) -> String {
+        if value.is_place() {
+            return format!("&{}", value.text);
+        }
+        let c_type = self.c_type(ty);
+        format!("&{}", f.temp(&c_type, "read", &value.text, false).text)
+    }
+
     /// A value the code reads more than once, right after this: kept as it
     /// is when it is a name, else put in a C local of its own.
     pub(super) fn named(&mut self, value: CExpr, ty: Type, base: &str, f: &mut Frame) -> CExpr {
@@ -369,24 +380,26 @@ impl Writer<'_> {
         }
         let c_type = self.c_type(ty);
         match ty {
-            Type::Text => f.temp(
-                &c_type,
-                "copy",
-                &format!("Text_clone({})", value.text),
-                true,
-            ),
-            Type::Function(_) => f.temp(
-                &c_type,
-                "copy",
-                &format!("math_function_clone({})", value.text),
-                true,
-            ),
-            Type::Array(_) | Type::Dict(_) => {
-                let table = self.table(ty);
+            Type::Text => {
+                let read = self.address(ty, &value, f);
+                f.temp(&c_type, "copy", &format!("Text_clone({read})"), true)
+            }
+            Type::Function(_) => {
+                let read = self.address(ty, &value, f);
                 f.temp(
                     &c_type,
                     "copy",
-                    &format!("{}_clone({}, &{table})", list_class(ty), value.text),
+                    &format!("math_function_clone({read})"),
+                    true,
+                )
+            }
+            Type::Array(_) | Type::Dict(_) => {
+                let table = self.table(ty);
+                let read = self.address(ty, &value, f);
+                f.temp(
+                    &c_type,
+                    "copy",
+                    &format!("{}_clone({read}, &{table})", list_class(ty)),
                     true,
                 )
             }

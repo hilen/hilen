@@ -210,10 +210,10 @@ mod tests {
         (line + 1..end.max(line) + 1, shown)
     }
 
-    fn example(path: &str) -> String {
+    fn source(name: &str) -> String {
         let file = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("examples")
-            .join(path);
+            .join("tests/sources")
+            .join(name);
         fs::read_to_string(file).unwrap()
     }
 
@@ -225,7 +225,7 @@ mod tests {
     #[test]
     fn each_line_of_the_c_joins_the_line_it_stands_for() {
         let at = |path: &str, part: &str| {
-            let text = example(path);
+            let text = source(path);
             let Ok(made) = c_of_text(&text, path) else {
                 panic!("{path} has no C");
             };
@@ -233,29 +233,25 @@ mod tests {
         };
         // `main {` stands on line 9, `x: R? = 5` on line 10. `note` has a
         // drop, so the C declares it at the top, apart from every line.
-        let (lines, c) = at("collections/some.math", "static void math_main() {");
+        let (lines, c) = at("some.math", "static void math_main() {");
         assert_eq!((lines, c.len()), (9..10, 1), "{c:?}");
-        let (lines, c) = at("collections/some.math", "Note note = {};");
+        let (lines, c) = at("some.math", "Note note = {};");
         assert!(lines.is_empty(), "{lines:?} {c:?}");
-        let (lines, _) = at("collections/some.math", "Option_R x = (Option_R)");
+        let (lines, _) = at("some.math", "Option_R x = (Option_R)");
         assert_eq!(lines.start, 10);
         // The loop of line 4, its body ends with `d++` on line 8 and the
         // `}` on line 9, and line 10 gives `prime`.
-        assert_eq!(at("flow/loops.math", "while (1) {").0.start, 4);
-        assert_eq!(at("flow/loops.math", "return prime;").0, 10..11);
+        assert_eq!(at("loops.math", "while (1) {").0.start, 4);
+        assert_eq!(at("loops.math", "return prime;").0, 10..11);
         // The step of `for i = 1..10` stands on its `}` on line 20.
-        assert_eq!(at("flow/loops.math", "if (i == last) break;").0, 20..21);
+        assert_eq!(at("loops.math", "if (i == last) break;").0, 20..21);
         // The arms of `match shape` stand on lines 9 and 10.
         assert_eq!(
-            at("enums/explicit_match.math", "r = value.as.Circle._0;")
-                .0
-                .start,
+            at("explicit_match.math", "r = value.as.Circle._0;").0.start,
             9
         );
         assert_eq!(
-            at("enums/explicit_match.math", "w = value.as.Rect._0;")
-                .0
-                .start,
+            at("explicit_match.math", "w = value.as.Rect._0;").0.start,
             10
         );
     }
@@ -264,8 +260,8 @@ mod tests {
     /// value to its head, and the C of each arm to the arm.
     #[test]
     fn a_function_of_1_value_joins_its_c() {
-        let path = "enums/match.math";
-        let text = example(path);
+        let path = "match.math";
+        let text = source(path);
         let Ok(made) = c_of_text(&text, path) else {
             panic!("{path} has no C");
         };
@@ -287,28 +283,20 @@ mod tests {
     #[test]
     fn each_line_of_the_explicit_code_joins_the_line_it_came_from() {
         let at = |path: &str, part: &str| {
-            let text = example(path);
+            let text = source(path);
             let Ok(made) = explicit_of_text(&text, path) else {
                 panic!("{path} has no explicit code");
             };
             piece_of(&text, &made.text, &made.starts, part)
         };
         assert_eq!(
-            at(
-                "types/line_drops.math",
-                "Option<File>.Some(held: File) => {"
-            )
-            .0
-            .start,
-            33
-        );
-        assert_eq!(
-            at("types/line_drops.math", "Option<File>.None => {")
+            at("line_drops.math", "Option<File>.Some(held: File) => {")
                 .0
                 .start,
-            34
+            33
         );
-        assert_eq!(at("text/raw.math", "print(text)").0, 8..9);
+        assert_eq!(at("line_drops.math", "Option<File>.None => {").0.start, 34);
+        assert_eq!(at("raw.math", "print(text)").0, 8..9);
     }
 
     fn code(text: &str, marks: Vec<(usize, usize)>, regions: Vec<Region>) -> CCode {
@@ -378,7 +366,7 @@ mod tests {
     #[test]
     fn a_struct_joins_its_c_and_a_comment_makes_none() {
         let source = "Point {\n    x: R\n}\n\n// a note\nmain {\n    print(1)\n}";
-        let c = "#include \"std.h\"\n\nstruct Point {\n    double x;\n};\n\nstatic const int table = 1;\n\nstatic void math_main() {\n    math_print_real_line(1.0);\n}";
+        let c = "#include \"std.h\"\n\ntypedef struct Point {\n    double x;\n} Point;\n\nstatic const int table = 1;\n\nstatic void math_main() {\n    math_print_real_line(1.0);\n}";
         let made = code(
             c,
             vec![(6, 8), (7, 9), (8, 10)],

@@ -6,7 +6,7 @@
 
 use super::{
     Writer,
-    emit::{Frame, pointer},
+    emit::{CExpr, Frame, pointer},
     value::Way,
 };
 use crate::typed::Type;
@@ -38,7 +38,8 @@ impl Writer<'_> {
     /// the way `print` writes it.
     pub(super) fn write_alone(&mut self, ty: Type, value: &str, f: &mut Frame) {
         if ty == Type::Text {
-            f.call(format!("math_print_text({value});"));
+            let read = self.address(ty, &CExpr::fixed(value), f);
+            f.call(format!("math_print_text({read});"));
             return;
         }
         self.write_inside(ty, value, f);
@@ -61,7 +62,10 @@ impl Writer<'_> {
                 f.call(format!("math_print_{sign}({value});"));
             }
             Type::Bool => f.call(format!("math_print_bool({value});")),
-            Type::Text => f.call(format!("math_print_quoted({value});")),
+            Type::Text => {
+                let read = self.address(ty, &CExpr::fixed(value), f);
+                f.call(format!("math_print_quoted({read});"));
+            }
             // A function and a handle have no form a program could write
             // again, so the type stands for them.
             Type::Function(_) | Type::Handle(_) => {
@@ -98,13 +102,13 @@ impl Writer<'_> {
         self.ask(function);
         f.call("math_print_pause();");
         let made = f.temp(
-            "Text *",
+            "Text",
             "made",
             &format!("{}({value})", self.functions[function]),
             true,
         );
         f.call("math_print_resume();");
-        f.call(format!("math_print_text({});", made.text));
+        f.call(format!("math_print_text(&{});", made.text));
         self.release(Type::Text, &made.text, f);
     }
 
@@ -117,13 +121,13 @@ impl Writer<'_> {
                 let element = program.arrays[at];
                 self.write_text("[", f);
                 let count = f
-                    .temp("int64_t", "count", &format!("Array_count({value})"), false)
+                    .temp("int64_t", "count", &format!("Array_count(&{value})"), false)
                     .text;
                 let index = f.names.local("index");
                 let element_type = self.c_type(element);
                 f.open();
                 f.call(format!("if ({index} > 0) math_print_c(\" \");"));
-                let item = format!("(({}){value}->data)[{index}]", pointer(&element_type));
+                let item = format!("(({}){value}.data)[{index}]", pointer(&element_type));
                 self.write_inside(element, &item, f);
                 let inside = f.close();
                 f.nest(vec![(
@@ -138,14 +142,14 @@ impl Writer<'_> {
                 let table = self.table(ty);
                 let keys = f
                     .temp(
-                        "Array *",
+                        "Array",
                         "keys",
-                        &format!("Dictionary_keys({value}, &{table})"),
+                        &format!("Dictionary_keys(&{value}, &{table})"),
                         true,
                     )
                     .text;
                 let count = f
-                    .temp("int64_t", "count", &format!("Array_count({keys})"), false)
+                    .temp("int64_t", "count", &format!("Array_count(&{keys})"), false)
                     .text;
                 f.call(format!("if ({count} == 0) math_print_c(\":\");"));
                 let index = f.names.local("index");
@@ -157,7 +161,7 @@ impl Writer<'_> {
                     .temp(
                         &key_type,
                         "key",
-                        &format!("&(({key_type}){keys}->data)[{index}]"),
+                        &format!("&(({key_type}){keys}.data)[{index}]"),
                         false,
                     )
                     .text;
@@ -167,7 +171,7 @@ impl Writer<'_> {
                     .temp(
                         &value_type,
                         "found",
-                        &format!("Dictionary_index({value}, {place}, &{table})"),
+                        &format!("Dictionary_index(&{value}, {place}, &{table})"),
                         false,
                     )
                     .text;

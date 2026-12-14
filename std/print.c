@@ -14,7 +14,7 @@
    again, and a write goes to the top level. */
 enum { MATH_STDOUT, MATH_TEXT, MATH_STDERR };
 
-typedef struct {
+typedef struct math_level {
     math_bytes bytes;
     int to;
 } math_level;
@@ -69,7 +69,7 @@ void math_print_real(double value) {
     }
     /* 17 digits always read back as the same double. Fewer are tried first,
        so 0.1 prints as 0.1 and not as 0.10000000000000001. */
-    char text[64];
+    char text[64] = {};
     int digits = 1;
     for (; digits < 17; digits++) {
         snprintf(text, sizeof text, "%.*e", digits - 1, value);
@@ -102,7 +102,7 @@ void math_print_single(double value) {
         math_print_real(value);
         return;
     }
-    char text[64];
+    char text[64] = {};
     int digits = 1;
     for (; digits < 9; digits++) {
         snprintf(text, sizeof text, "%.*e", digits - 1, (double)single);
@@ -123,7 +123,7 @@ void math_print_single(double value) {
    it is below 0. */
 void math_print_whole(uint64_t low, uint64_t high, int64_t is_signed) {
     math_wide value = ((math_wide)high << 64) | low;
-    char text[48];
+    char text[48] = {};
     size_t at = sizeof text;
     int negative = is_signed && (high >> 63) != 0;
     if (negative) {
@@ -170,7 +170,7 @@ void math_print_begin() {
     math_level_push(MATH_TEXT);
 }
 
-Text *math_print_end() {
+Text math_print_end() {
     math_level *level = &math_levels[--math_depth];
     return Text_new(level->bytes.bytes, (int64_t)level->bytes.length);
 }

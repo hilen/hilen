@@ -83,7 +83,7 @@ bool Weak_alive(const Heap *heap) {
 /* Stops the program at a use of a heap that cannot be used now. `name`
    is the type of its value as the source writes it. */
 void Heap_stop(const Heap *heap, const char *name) {
-    char message[256];
+    char message[256] = {};
     if (heap == nullptr) {
         snprintf(message, sizeof message, "this `Weak<%s>` is empty", name);
     } else if (!heap->live) {

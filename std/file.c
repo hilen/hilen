@@ -14,8 +14,8 @@
 
 /* The reason of an `Err`, like `cannot read data.txt: no such file or
    directory`. `to` is the second path of a call that takes 2. */
-static Text *math_reason(const char *verb, const Text *path, const Text *to,
-                         const char *reason) {
+static Text math_reason(const char *verb, const Text *path, const Text *to,
+                        const char *reason) {
     math_bytes message = {nullptr, 0, 0};
     math_add_bytes(&message, "cannot ", 7);
     math_add_bytes(&message, verb, strlen(verb));
@@ -33,17 +33,19 @@ static Text *math_reason(const char *verb, const Text *path, const Text *to,
     if (message.length > start && message.bytes[start] >= 'A' && message.bytes[start] <= 'Z') {
         message.bytes[start] = (char)(message.bytes[start] - 'A' + 'a');
     }
-    Text *told = Text_new(message.bytes, (int64_t)message.length);
+    Text told = Text_new(message.bytes, (int64_t)message.length);
     free(message.bytes);
     return told;
 }
 
-static Text *math_reason_of(const char *verb, const Text *path, const Text *to, int error) {
+static Text math_reason_of(const char *verb, const Text *path, const Text *to, int error) {
     return math_reason(verb, path, to, strerror(error));
 }
 
-static Result math_done(Text *reason) {
-    if (reason == nullptr) {
+/* The result of a call with the reason of its fault, or with none when its
+   bytes are null. */
+static Result math_done(Text reason) {
+    if (reason.bytes == nullptr) {
         return (Result){ .tag = 0 };
     }
     return (Result){ .tag = 1, .as.Err = { reason } };
@@ -58,7 +60,7 @@ static const char *const MATH_ZERO = "the path holds a 0 byte";
 
 /* The kind of what is at a path: 0 for nothing, else the mode of stat. */
 static mode_t math_kind(const Text *path) {
-    struct stat info;
+    struct stat info = {};
     if (!math_path_fits(path) || stat(path->bytes, &info) != 0) {
         return 0;
     }
@@ -76,7 +78,7 @@ bool math_folder_exists(const Text *path) {
 /* The file at a path, opened for reading. nullptr when it cannot be read,
    with the reason at `reason`. */
 static FILE *math_open_read(const Text *path, const char *verb, const Text *to,
-                            Text **reason) {
+                            Text *reason) {
     if (!math_path_fits(path)) {
         *reason = math_reason(verb, path, to, MATH_ZERO);
         return nullptr;
@@ -94,8 +96,8 @@ static FILE *math_open_read(const Text *path, const char *verb, const Text *to,
 
 /* Reads all of a file into `into`. 0 on a fault, with errno set. */
 static int math_read_all(FILE *file, math_bytes *into) {
-    char chunk[65536];
-    size_t got;
+    char chunk[65536] = {};
+    size_t got = 0;
     while ((got = fread(chunk, 1, sizeof chunk, file)) > 0) {
         math_add_bytes(into, chunk, got);
     }
@@ -103,7 +105,7 @@ static int math_read_all(FILE *file, math_bytes *into) {
 }
 
 Result_Text math_read_file(const Text *path) {
-    Text *reason = nullptr;
+    Text reason = {0};
     FILE *file = math_open_read(path, "read", nullptr, &reason);
     if (file == nullptr) {
         return (Result_Text){ .tag = 1, .as.Err = { reason } };
@@ -113,9 +115,9 @@ Result_Text math_read_file(const Text *path) {
     int read = math_read_all(file, &content);
     int error = errno != 0 ? errno : EIO;
     fclose(file);
-    Result_Text result;
+    Result_Text result = {};
     if (read) {
-        Text *text = Text_new(content.bytes, (int64_t)content.length);
+        Text text = Text_new(content.bytes, (int64_t)content.length);
         result = (Result_Text){ .tag = 0, .as.Ok = { text } };
     } else {
         result = (Result_Text){ .tag = 1, .as.Err = { math_reason_of("read", path, nullptr, error) } };
@@ -125,8 +127,8 @@ Result_Text math_read_file(const Text *path) {
 }
 
 /* Writes the bytes into the file at a path, which `mode` opens. Gives the
-   reason of a fault, nullptr when it worked. */
-static Text *math_put(const Text *path, const char *bytes, size_t length, const char *mode,
+   reason of a fault, one with null bytes when it worked. */
+static Text math_put(const Text *path, const char *bytes, size_t length, const char *mode,
                       const char *verb) {
     if (!math_path_fits(path)) {
         return math_reason(verb, path, nullptr, MATH_ZERO);
@@ -145,7 +147,7 @@ static Text *math_put(const Text *path, const char *bytes, size_t length, const 
         error = errno != 0 ? errno : EIO;
     }
     if (written && closed) {
-        return nullptr;
+        return (Text){0};
     }
     return math_reason_of(verb, path, nullptr, error);
 }
@@ -168,11 +170,11 @@ Result math_remove_file(const Text *path) {
     if (remove(path->bytes) != 0) {
         return math_done(math_reason_of("remove", path, nullptr, errno));
     }
-    return math_done(nullptr);
+    return math_done((Text){0});
 }
 
 Result math_copy_file(const Text *from, const Text *to) {
-    Text *reason = nullptr;
+    Text reason = {0};
     FILE *file = math_open_read(from, "copy", to, &reason);
     if (file == nullptr) {
         return math_done(reason);
@@ -200,7 +202,7 @@ Result math_rename(const Text *from, const Text *to) {
     if (rename(from->bytes, to->bytes) != 0) {
         return math_done(math_reason_of("rename", from, to, errno));
     }
-    return math_done(nullptr);
+    return math_done((Text){0});
 }
 
 /* Makes the folder at a path and each folder above it that is missing.
@@ -221,7 +223,7 @@ Result math_make_folder(const Text *path) {
         char end = *at;
         *at = 0;
         if (mkdir(copy, 0777) != 0 && errno != EEXIST) {
-            Text *reason = math_reason_of("make", path, nullptr, errno);
+            Text reason = math_reason_of("make", path, nullptr, errno);
             free(copy);
             return math_done(reason);
         }
@@ -234,7 +236,7 @@ Result math_make_folder(const Text *path) {
     if (!S_ISDIR(math_kind(path))) {
         return math_done(math_reason_of("make", path, nullptr, EEXIST));
     }
-    return math_done(nullptr);
+    return math_done((Text){0});
 }
 
 /* Removes the folder at a path, which has to be empty. */
@@ -245,7 +247,7 @@ Result math_remove_folder(const Text *path) {
     if (rmdir(path->bytes) != 0) {
         return math_done(math_reason_of("remove", path, nullptr, errno));
     }
-    return math_done(nullptr);
+    return math_done((Text){0});
 }
 
 static int math_by_name(const void *first, const void *second) {
@@ -256,18 +258,18 @@ static int math_by_name(const void *first, const void *second) {
    their bytes. */
 Result_Text_list math_read_folder(const Text *path) {
     if (!math_path_fits(path)) {
-        Text *reason = math_reason("read", path, nullptr, MATH_ZERO);
+        Text reason = math_reason("read", path, nullptr, MATH_ZERO);
         return (Result_Text_list){ .tag = 1, .as.Err = { reason } };
     }
     DIR *folder = opendir(path->bytes);
     if (folder == nullptr) {
-        Text *reason = math_reason_of("read", path, nullptr, errno);
+        Text reason = math_reason_of("read", path, nullptr, errno);
         return (Result_Text_list){ .tag = 1, .as.Err = { reason } };
     }
     char **names = nullptr;
     size_t count = 0;
     size_t capacity = 0;
-    struct dirent *entry;
+    struct dirent *entry = nullptr;
     while ((entry = readdir(folder)) != nullptr) {
         if (strcmp(entry->d_name, ".") == 0 || strcmp(entry->d_name, "..") == 0) {
             continue;
@@ -289,7 +291,7 @@ Result_Text_list math_read_folder(const Text *path) {
     if (count > 0) {
         qsort(names, count, sizeof *names, math_by_name);
     }
-    Array *list = math_texts_new();
+    Array list = math_texts_new();
     for (size_t at = 0; at < count; at++) {
         math_texts_add(&list, names[at], (int64_t)strlen(names[at]));
         free(names[at]);

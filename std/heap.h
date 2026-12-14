@@ -8,7 +8,7 @@
 
 /* The code generator reads these fields by their places, so their order
    stays. */
-typedef struct {
+typedef struct Heap {
     int64_t weak;
     bool live;
     bool moved;

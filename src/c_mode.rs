@@ -12,6 +12,7 @@ mod declared;
 mod emit;
 mod helpers;
 mod import_c;
+mod leaves;
 mod lists;
 mod map;
 mod names;

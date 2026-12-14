@@ -1,9 +1,0 @@
-TAU = 2 * PI
-HALF: R = 0.5
-QUARTER = HALF / 2
-
-main {
-    print(PI)
-    print(TAU)
-    print(QUARTER)
-}

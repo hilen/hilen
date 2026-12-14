@@ -1,36 +1,45 @@
 //! The C of an open file, see `c_mode`. An editor asks for it with the
-//! request `math/c` and shows it next to the file, under an address of its
-//! own like `math:c/main.c?of=file%3A%2F%2F%2Fapp%2Fmain.math`. The server
-//! colors that text with a scanner of C. It keeps the last C of each file
-//! that built, which an editor shows while the file has a problem.
+//! request `math/c` and shows it next to the file. The server writes it as
+//! a file below the C of the standard library on its machine, so a server
+//! of C like clangd reads both. The `compile_commands.json` of that folder
+//! gives clangd the flags, also for each C below it that it does not list.
+//! The server keeps the last C of each file that built, which an editor
+//! shows while the file has a problem.
 
-use std::{collections::HashSet, fs::read_to_string, ops::Range, str::FromStr};
-
-use lsp_types::{
-    Hover, HoverContents, Location, MarkupContent, MarkupKind, TextDocumentPositionParams, Uri,
-    request::Request as RequestKind,
+use std::{
+    fs::{canonicalize, read_to_string},
+    path::{Path, PathBuf},
+    str::FromStr,
 };
+
+use lsp_types::{Uri, request::Request as RequestKind};
+use serde::Serialize;
 use url::Url;
 
 use super::{
     Server,
-    c_names::{Declared, declared, word_at},
-    content::{Named, SCHEME, named, std_uri},
     explicit::{ExplicitParams, ExplicitResult, Problem},
     file_of,
-    index::Role,
-    text::Lines,
 };
 use crate::{
     build::{Failed, c_of_project, c_of_text},
     c_mode::CCode,
+    cache::{name_of, root, store, trim_folders},
     error::Origin,
-    library::{HEADERS, SOURCES, c_file},
+    library::{CFile, HEADERS, MEMORY_HEADER, SOURCES},
+    options::C_STANDARD,
 };
 
+/// The folder of the cache with the C of each version of the standard
+/// library.
 const C: &str = "c";
-/// The key of the query that holds the address of the file.
+/// The folder below the C of the standard library with the C of each file.
 const OF: &str = "of";
+const COMMANDS: &str = "compile_commands.json";
+const STD_FOLDERS: usize = 8;
+const OF_FOLDERS: usize = 256;
+/// The C compiler clangd asks for the folders of the headers of C.
+const CC: &str = "cc";
 
 /// The editor asks for the C of the file at an address.
 pub enum CRequest {}
@@ -48,37 +57,12 @@ pub(super) struct KeptC {
     starts: Vec<(u32, u32)>,
 }
 
-/// The address of the C of the file at `uri`. Its last part is the name of
-/// the file with `.c` in place of `.math`, so an editor shows it like a
-/// file of C.
-pub fn c_uri(uri: &Uri) -> Option<Uri> {
-    let source = Url::parse(uri.as_str()).ok()?;
-    let name = source
-        .path()
-        .rsplit('/')
-        .next()
-        .filter(|name| !name.is_empty())?;
-    let name = format!("{}.c", name.strip_suffix(".math").unwrap_or(name));
-    let mut url = Url::parse(&format!("{SCHEME}:{C}/{name}")).ok()?;
-    url.query_pairs_mut().append_pair(OF, uri.as_str());
-    Uri::from_str(url.as_str()).ok()
-}
-
-/// The address of the file whose C is at `uri`, None for an address of no
-/// C.
-pub fn c_source_of(uri: &Uri) -> Option<Uri> {
-    let url = Url::parse(uri.as_str()).ok()?;
-    if url.scheme() != SCHEME || !url.path().starts_with(&format!("{C}/")) {
-        return None;
-    }
-    let (_, source) = url.query_pairs().find(|(key, _)| key == OF)?;
-    Uri::from_str(&source).ok()
-}
-
-/// The address holds C: the C of a file, or a header of the standard
-/// library.
-pub fn is_c(uri: &Uri) -> bool {
-    c_source_of(uri).is_some() || matches!(named(uri), Some(Named::C(_)))
+/// How 1 file of C compiles, an entry of `compile_commands.json`.
+#[derive(Serialize)]
+struct Command {
+    directory: String,
+    file: String,
+    arguments: Vec<String>,
 }
 
 /// The pairs of lines of the C in the numbers of the protocol. `source`
@@ -91,11 +75,88 @@ fn starts_of(made: &CCode, source: &str) -> Vec<(u32, u32)> {
         .collect()
 }
 
+fn written(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    store(bytes, path).map_err(|error| format!("cannot write {}: {error}", path.display()))
+}
+
+/// The folder of the C of the standard library, written when it is not
+/// there yet. A C server names a file by its real path, so this is one too.
+fn std_folder() -> Result<PathBuf, String> {
+    let files: Vec<&CFile> = SOURCES
+        .iter()
+        .chain(&HEADERS)
+        .chain([&MEMORY_HEADER])
+        .collect();
+    let mut parts: Vec<&[u8]> = vec![C_STANDARD.as_bytes()];
+    for file in &files {
+        parts.push(file.name.as_bytes());
+        parts.push(file.text.as_bytes());
+    }
+    let all = root()
+        .ok_or("no home folder is known to write the C in")?
+        .join(C);
+    let folder = all.join(name_of(&parts));
+    // The list is written last, so with it the folder is whole.
+    if !folder.join(COMMANDS).is_file() {
+        for file in &files {
+            written(&folder.join(file.name), file.text.as_bytes())?;
+        }
+        let real = real(&folder)?;
+        let commands: Vec<Command> = SOURCES
+            .iter()
+            .map(|file| {
+                let path = real.join(file.name).to_string_lossy().into_owned();
+                Command {
+                    directory: real.to_string_lossy().into_owned(),
+                    arguments: vec![
+                        CC.to_string(),
+                        C_STANDARD.to_string(),
+                        format!("-I{}", real.display()),
+                        "-c".to_string(),
+                        path.clone(),
+                    ],
+                    file: path,
+                }
+            })
+            .collect();
+        let json = serde_json::to_vec_pretty(&commands).map_err(|error| error.to_string())?;
+        written(&folder.join(COMMANDS), &json)?;
+        if let Err(error) = trim_folders(&all, STD_FOLDERS) {
+            eprintln!("math: {} was not trimmed: {error}", all.display());
+        }
+    }
+    real(&folder)
+}
+
+fn real(folder: &Path) -> Result<PathBuf, String> {
+    canonicalize(folder).map_err(|error| format!("cannot find {}: {error}", folder.display()))
+}
+
+/// The file of the C of the file at `uri`: in a folder of its own below
+/// `std`, named like the file with `.c` in place of `.math`.
+fn c_path(uri: &Uri, std: &Path) -> PathBuf {
+    let stem = file_of(uri)
+        .and_then(|path| Some(path.file_stem()?.to_string_lossy().into_owned()))
+        .unwrap_or_else(|| "main".to_string());
+    std.join(OF)
+        .join(name_of(&[uri.as_str().as_bytes()]))
+        .join(format!("{stem}.c"))
+}
+
+fn file_uri(path: &Path) -> Result<Uri, String> {
+    let url =
+        Url::from_file_path(path).map_err(|()| format!("{} has no address", path.display()))?;
+    Uri::from_str(url.as_str()).map_err(|error| error.to_string())
+}
+
 impl Server {
-    /// The C of the file at `uri`, made from the texts the editor has open.
-    /// A file with a problem gives the last C that built.
+    /// The C of the file at `uri`, made from the texts the editor has open
+    /// and written to its file. A file with a problem gives the last C
+    /// that built.
     pub(super) fn c_code(&self, uri: &Uri) -> Result<ExplicitResult, String> {
-        let address = c_uri(uri).ok_or_else(|| format!("{} names no file", uri.as_str()))?;
+        let std = std_folder()?;
+        let path = c_path(uri, &std);
+        let new = !path.exists();
         let made = match self.around(uri) {
             Some(around) => {
                 let source = around.project.files[around.own].text.clone();
@@ -118,90 +179,27 @@ impl Server {
             }
         };
         let mut kept = self.c.borrow_mut();
-        match made {
+        let entry = kept.entry(uri.clone()).or_default();
+        let problem = match made {
             Ok((made, source)) => {
-                let entry = kept.entry(uri.clone()).or_default();
-                entry.text.clone_from(&made.text);
                 entry.starts = starts_of(&made, &source);
-                Ok(ExplicitResult {
-                    uri: address,
-                    text: made.text,
-                    starts: entry.starts.clone(),
-                    problem: None,
-                })
+                entry.text = made.text;
+                None
             }
-            Err(failed) => {
-                let entry = kept.entry(uri.clone()).or_default();
-                Ok(ExplicitResult {
-                    uri: address,
-                    text: entry.text.clone(),
-                    starts: entry.starts.clone(),
-                    problem: Some(problem_of(&failed)),
-                })
-            }
-        }
-    }
-
-    /// The text of the C at the address `uri`, the last one the server
-    /// made.
-    pub(super) fn c_text(&self, uri: &Uri) -> Option<String> {
-        let source = c_source_of(uri)?;
-        self.c.borrow().get(&source).map(|kept| kept.text.clone())
-    }
-
-    /// Where the name at a place of a text of C is declared: in that text,
-    /// or in a C file of the standard library, its code before its
-    /// headers. Gives the address, the text and what the text says of the
-    /// name.
-    fn c_declared(&self, place: &TextDocumentPositionParams) -> Option<(Uri, String, Declared)> {
-        let uri = &place.text_document.uri;
-        let text = match self.docs.get(uri) {
-            Some(text) => text.clone(),
-            None => match named(uri) {
-                Some(Named::C(name)) => c_file(&name)?.text.to_string(),
-                _ => self.c_text(uri)?,
-            },
+            Err(failed) => Some(problem_of(&failed)),
         };
-        let byte = Lines::new(&text, self.encoding).byte(place.position);
-        let word = word_at(&text, byte)?;
-        let role = c_marks(&text)
-            .into_iter()
-            .find(|(bytes, _)| bytes.start <= word.start && word.end <= bytes.end)
-            .map(|(_, role)| role);
-        if !matches!(
-            role,
-            Some(Role::Function | Role::Variable | Role::Type | Role::Constant)
-        ) {
-            return None;
+        written(&path, entry.text.as_bytes())?;
+        if new
+            && let Some(of) = path.parent().and_then(Path::parent)
+            && let Err(error) = trim_folders(of, OF_FOLDERS)
+        {
+            eprintln!("math: {} was not trimmed: {error}", of.display());
         }
-        let name = &text[word];
-        if let Some(found) = declared(&text, name, byte) {
-            return Some((uri.clone(), text, found));
-        }
-        // A function of the standard library has its body in a `.c` file,
-        // a type only its header.
-        SOURCES.iter().chain(&HEADERS).find_map(|file| {
-            let found = declared(file.text, name, usize::MAX)?;
-            Some((std_uri(file.name)?, file.text.to_string(), found))
-        })
-    }
-
-    /// The jump from a name of a text of C to where it is declared.
-    pub(super) fn c_definition(&self, place: &TextDocumentPositionParams) -> Option<Location> {
-        let (uri, text, found) = self.c_declared(place)?;
-        let lines = Lines::new(&text, self.encoding);
-        Some(Location::new(uri, lines.range(&found.name)))
-    }
-
-    /// The hover of a name of a text of C: how the C declares it.
-    pub(super) fn c_hover(&self, place: &TextDocumentPositionParams) -> Option<Hover> {
-        let (_, _, found) = self.c_declared(place)?;
-        Some(Hover {
-            contents: HoverContents::Markup(MarkupContent {
-                kind: MarkupKind::Markdown,
-                value: format!("```{C}\n{}\n```", found.shown),
-            }),
-            range: None,
+        Ok(ExplicitResult {
+            uri: file_uri(&path)?,
+            text: entry.text.clone(),
+            starts: entry.starts.clone(),
+            problem,
         })
     }
 }
@@ -217,218 +215,5 @@ fn problem_of(failed: &Failed) -> Problem {
     Problem {
         file: None,
         line: u32::try_from(line).unwrap_or(u32::MAX),
-    }
-}
-
-/// The words of C that pick what runs.
-const CONTROL: &[&str] = &[
-    "if", "else", "while", "for", "do", "break", "continue", "return", "goto", "switch", "case",
-    "default",
-];
-
-/// The other words of C.
-const KEYWORDS: &[&str] = &[
-    "static",
-    "const",
-    "struct",
-    "union",
-    "typedef",
-    "enum",
-    "extern",
-    "sizeof",
-    "inline",
-    "_Static_assert",
-    "_Alignof",
-    "constexpr",
-    "typeof",
-    "typeof_unqual",
-    "static_assert",
-    "alignas",
-    "alignof",
-    "thread_local",
-];
-
-/// The types C has with no header, and the numbers of `stdint.h`.
-const TYPES: &[&str] = &[
-    "void", "char", "int", "long", "short", "unsigned", "signed", "float", "double", "__int128",
-    "bool",
-];
-
-/// What each word and each other character of a text of C is, for its colors,
-/// with the bytes it takes.
-pub(super) fn c_marks(text: &str) -> Vec<(Range<usize>, Role)> {
-    let types = named_types(text);
-    let bytes = text.as_bytes();
-    let mut marks = Vec::new();
-    let mut at = 0;
-    // The last word, which tells a field behind `.` or `->`.
-    let mut after_member = false;
-    while at < bytes.len() {
-        let byte = bytes[at];
-        let start = at;
-        if text[at..].starts_with("//") {
-            at = text[at..].find('\n').map_or(bytes.len(), |end| at + end);
-            marks.push((start..at, Role::Comment));
-            continue;
-        }
-        if text[at..].starts_with("/*") {
-            at = text[at + 2..]
-                .find("*/")
-                .map_or(bytes.len(), |end| at + 2 + end + 2);
-            marks.push((start..at, Role::Comment));
-            continue;
-        }
-        if byte == b'"' || byte == b'\'' {
-            at += 1;
-            while at < bytes.len() && bytes[at] != byte && bytes[at] != b'\n' {
-                at += if bytes[at] == b'\\' { 2 } else { 1 };
-            }
-            at = (at + 1).min(bytes.len());
-            marks.push((start..at, Role::Text));
-            after_member = false;
-            continue;
-        }
-        if byte == b'#' {
-            at += 1;
-            while at < bytes.len() && bytes[at].is_ascii_alphabetic() {
-                at += 1;
-            }
-            marks.push((start..at, Role::Keyword));
-            continue;
-        }
-        if byte.is_ascii_digit() {
-            while at < bytes.len()
-                && (bytes[at].is_ascii_alphanumeric()
-                    || bytes[at] == b'.'
-                    || ((bytes[at] == b'-' || bytes[at] == b'+')
-                        && matches!(bytes[at - 1], b'e' | b'E')))
-            {
-                at += 1;
-            }
-            marks.push((start..at, Role::Number));
-            after_member = false;
-            continue;
-        }
-        if byte.is_ascii_alphabetic() || byte == b'_' || byte >= 0x80 {
-            while at < bytes.len()
-                && (bytes[at].is_ascii_alphanumeric() || bytes[at] == b'_' || bytes[at] >= 0x80)
-            {
-                at += 1;
-            }
-            let word = &text[start..at];
-            let called = text[at..].trim_start().starts_with('(');
-            let role = if after_member {
-                Role::Field
-            } else if CONTROL.contains(&word) {
-                Role::Control
-            } else if KEYWORDS.contains(&word) {
-                Role::Keyword
-            } else if TYPES.contains(&word) || word.ends_with("_t") || types.contains(word) {
-                Role::Type
-            } else if ["NULL", "nullptr", "true", "false"].contains(&word)
-                || word.chars().all(|letter| {
-                    letter.is_ascii_uppercase() || letter.is_ascii_digit() || letter == '_'
-                })
-            {
-                Role::Constant
-            } else if called {
-                Role::Function
-            } else {
-                Role::Variable
-            };
-            marks.push((start..at, role));
-            after_member = false;
-            continue;
-        }
-        after_member = byte == b'.' || (byte == b'>' && at > 0 && bytes[at - 1] == b'-');
-        at += 1;
-    }
-    marks
-}
-
-/// The names a text of C gives types: each `struct`, each `typedef`, and
-/// the name behind the `}` of a `typedef struct { }` at the start of a line.
-fn named_types(text: &str) -> HashSet<&str> {
-    let mut types = HashSet::new();
-    let words: Vec<&str> = text
-        .split(|letter: char| !(letter.is_alphanumeric() || letter == '_'))
-        .filter(|word| !word.is_empty())
-        .collect();
-    for pair in words.windows(2) {
-        if pair[0] == "struct" {
-            types.insert(pair[1]);
-        }
-    }
-    for line in text.lines() {
-        if let Some(rest) = line.strip_prefix('}')
-            && let Some(name) = rest.trim().strip_suffix(';')
-            && is_word(name)
-        {
-            types.insert(name);
-        }
-        let Some(rest) = line.strip_prefix("typedef ") else {
-            continue;
-        };
-        // A type of a function names itself in `(*name)`.
-        let name = match rest.split_once("(*") {
-            Some((_, behind)) => behind.split(')').next().unwrap_or_default(),
-            None => rest
-                .trim_end_matches(';')
-                .rsplit(|letter: char| !(letter.is_alphanumeric() || letter == '_'))
-                .next()
-                .unwrap_or_default(),
-        };
-        if is_word(name) {
-            types.insert(name);
-        }
-    }
-    types
-}
-
-/// The text is 1 name of C.
-fn is_word(text: &str) -> bool {
-    !text.is_empty()
-        && text
-            .chars()
-            .all(|letter| letter.is_alphanumeric() || letter == '_')
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_address_of_c_names_its_file() {
-        let file = Uri::from_str("file:///app/main.math").unwrap();
-        let address = c_uri(&file).unwrap();
-        assert_eq!(
-            address.as_str(),
-            "math:c/main.c?of=file%3A%2F%2F%2Fapp%2Fmain.math"
-        );
-        assert_eq!(c_source_of(&address), Some(file));
-    }
-
-    #[test]
-    fn each_word_of_c_has_its_color() {
-        let text = "typedef struct Point Point;\nstatic double area(Point p) {\n    if (p.x > 0) return p.x * 2.5; // half\n    math_print_c(\"a\");\n}\n";
-        let roles: Vec<(&str, Role)> = c_marks(text)
-            .into_iter()
-            .map(|(bytes, role)| (&text[bytes], role))
-            .collect();
-        for wanted in [
-            ("typedef", Role::Keyword),
-            ("Point", Role::Type),
-            ("double", Role::Type),
-            ("area", Role::Function),
-            ("p", Role::Variable),
-            ("if", Role::Control),
-            ("x", Role::Field),
-            ("2.5", Role::Number),
-            ("// half", Role::Comment),
-            ("math_print_c", Role::Function),
-            ("\"a\"", Role::Text),
-        ] {
-            assert!(roles.contains(&wanted), "{wanted:?} in {roles:?}");
-        }
     }
 }

@@ -1,13 +1,10 @@
 //! The C of an open file, which an editor shows next to it, see C mode.
 
-use std::{path::Path, str::FromStr};
+use std::{fs::read_to_string, path::Path, str::FromStr};
 
 use lsp_types::{
-    DidOpenTextDocumentParams, GotoDefinitionParams, GotoDefinitionResponse, Location, Position,
-    SemanticTokensParams, SemanticTokensResult, TextDocumentIdentifier, TextDocumentItem,
-    TextDocumentPositionParams, Uri,
-    notification::DidOpenTextDocument,
-    request::{GotoDefinition, Request, SemanticTokensFullRequest},
+    DidOpenTextDocumentParams, TextDocumentItem, Uri, notification::DidOpenTextDocument,
+    request::Request,
 };
 use serde::{Deserialize, Serialize};
 use tempfile::tempdir;
@@ -139,19 +136,21 @@ fn a_function_value_is_named_by_its_name_or_its_line() {
     );
 }
 
+/// An entry of the `compile_commands.json` of the C of the standard library.
+#[derive(Deserialize)]
+struct Command {
+    file: String,
+    arguments: Vec<String>,
+}
+
 #[test]
-fn an_open_file_has_its_c_with_the_lines_it_became_and_its_colors() {
+fn an_open_file_has_its_c_as_a_file_with_the_lines_it_became() {
     let dir = tempdir().unwrap();
     let mut editor = Editor::start();
     let file = address(&dir.path().join("main.math"));
     open(&mut editor, &file, SOURCE);
     assert!(editor.problems().diagnostics.is_empty());
     let c = editor.ask::<CCode>(CParams { uri: file.clone() });
-    assert!(
-        c.uri.as_str().starts_with("math:c/main.c?of="),
-        "{}",
-        c.uri.as_str()
-    );
     assert!(c.text.contains("Text_new(\"labas\", 5)"), "{}", c.text);
     assert!(c.text.contains("Text_drop(word);"), "{}", c.text);
     assert_eq!(c.problem, None);
@@ -167,7 +166,7 @@ fn an_open_file_has_its_c_with_the_lines_it_became_and_its_colors() {
         .collect();
     assert_eq!(on_line_1.len(), 2, "{:?}", c.starts);
     assert!(
-        lines[on_line_1[0]].contains("Text *word = nullptr;"),
+        lines[on_line_1[0]].contains("Text word = {};"),
         "{}",
         lines[on_line_1[0]]
     );
@@ -185,29 +184,35 @@ fn an_open_file_has_its_c_with_the_lines_it_became_and_its_colors() {
         .unwrap_or_else(|| panic!("{:?}", c.starts));
     let end = usize::try_from(end).unwrap();
     assert!(lines[end].contains("Text_drop(word);"), "{}", lines[end]);
-    assert_eq!(editor.text_at(&c.uri), c.text);
 
-    // The C opens like a file, with the colors of C and no problems.
-    open(&mut editor, &c.uri, &c.text);
-    assert!(editor.problems().diagnostics.is_empty());
-    let tokens = editor
-        .ask::<SemanticTokensFullRequest>(SemanticTokensParams {
-            text_document: TextDocumentIdentifier::new(c.uri.clone()),
-            work_done_progress_params: Default::default(),
-            partial_result_params: Default::default(),
-        })
-        .unwrap();
-    let SemanticTokensResult::Tokens(tokens) = tokens else {
-        panic!("the whole list of tokens was due");
-    };
-    assert!(tokens.data.len() > 20, "{}", tokens.data.len());
+    // A server of C reads the C as a file, below the C of the standard
+    // library, whose list gives every C there its flags.
+    let path = Url::parse(c.uri.as_str()).unwrap().to_file_path().unwrap();
+    assert_eq!(path.file_name().unwrap(), "main.c");
+    assert_eq!(read_to_string(&path).unwrap(), c.text);
+    let std = path.ancestors().nth(3).unwrap();
+    assert!(std.join("std.h").is_file(), "{}", std.display());
+    let listed = read_to_string(std.join("compile_commands.json")).unwrap();
+    let commands: Vec<Command> = serde_json::from_str(&listed).unwrap();
+    let text = commands
+        .iter()
+        .find(|command| command.file.ends_with("/text.c"))
+        .unwrap_or_else(|| panic!("{listed}"));
+    assert!(Path::new(&text.file).is_file(), "{}", text.file);
+    assert!(text.arguments.contains(&"-std=c23".to_string()), "{listed}");
+    assert!(
+        text.arguments.contains(&format!("-I{}", std.display())),
+        "{listed}"
+    );
 
     // A file with a problem keeps the last C that built.
     let broken = "main {\n    word = \"labas\"\n    print(nope)\n}\n";
     super::projects::retype(&mut editor, &file, 2, broken);
     assert_eq!(editor.problems().diagnostics.len(), 1);
     let again = editor.ask::<CCode>(CParams { uri: file });
+    assert_eq!(again.uri, c.uri);
     assert_eq!(again.text, c.text);
+    assert_eq!(read_to_string(&path).unwrap(), c.text);
     assert_eq!(
         again.problem,
         Some(Problem {
@@ -215,101 +220,5 @@ fn an_open_file_has_its_c_with_the_lines_it_became_and_its_colors() {
             line: 2
         })
     );
-    editor.end();
-}
-
-/// A file with a struct, a function and locals, whose C names each of them.
-const NAMED: &str = "Point {\n    x: R\n    y: R\n}\n\nshout Text -> Text = a + \"!\"\n\nmain {\n    word = \"labas\"\n    print(shout(word))\n    p = Point { x: 1 y: 2 }\n    print(p.x)\n}\n";
-
-/// The place of the `nth` `what` in `text`, from 0.
-fn place_of(uri: &Uri, text: &str, what: &str, nth: usize) -> TextDocumentPositionParams {
-    let byte = text.match_indices(what).nth(nth).map(|(at, _)| at).unwrap();
-    let line = text[..byte].matches('\n').count();
-    let start = text[..byte].rfind('\n').map_or(0, |at| at + 1);
-    let position = Position::new(
-        u32::try_from(line).unwrap(),
-        u32::try_from(byte - start).unwrap(),
-    );
-    TextDocumentPositionParams::new(TextDocumentIdentifier::new(uri.clone()), position)
-}
-
-fn jump(editor: &mut Editor, place: &TextDocumentPositionParams) -> Location {
-    let found = editor.ask::<GotoDefinition>(GotoDefinitionParams {
-        text_document_position_params: place.clone(),
-        work_done_progress_params: Default::default(),
-        partial_result_params: Default::default(),
-    });
-    match found {
-        Some(GotoDefinitionResponse::Scalar(location)) => location,
-        other => panic!("1 place was due: {other:?}"),
-    }
-}
-
-/// The line of `text` a location starts on.
-fn line_at<'a>(text: &'a str, location: &Location) -> &'a str {
-    let row = usize::try_from(location.range.start.line).unwrap();
-    text.lines().nth(row).unwrap()
-}
-
-#[test]
-fn a_name_in_the_c_jumps_and_hovers_to_its_declaration() {
-    let dir = tempdir().unwrap();
-    let mut editor = Editor::start();
-    let file = address(&dir.path().join("main.math"));
-    open(&mut editor, &file, NAMED);
-    assert!(editor.problems().diagnostics.is_empty());
-    let c = editor.ask::<CCode>(CParams { uri: file });
-    open(&mut editor, &c.uri, &c.text);
-    assert!(editor.problems().diagnostics.is_empty());
-
-    // The call of `shout` in `math_main` jumps to the code of `shout`.
-    let call = c.text.find("math_main() {").unwrap();
-    let nth = c
-        .text
-        .match_indices("shout(")
-        .filter(|(at, _)| *at < call)
-        .count();
-    let place = place_of(&c.uri, &c.text, "shout(", nth);
-    let found = jump(&mut editor, &place);
-    assert_eq!(found.uri, c.uri);
-    assert!(
-        line_at(&c.text, &found).ends_with(") {"),
-        "{}",
-        line_at(&c.text, &found)
-    );
-    assert!(
-        line_at(&c.text, &found).contains("shout("),
-        "{}",
-        line_at(&c.text, &found)
-    );
-
-    // A use of the local `word` jumps to its line and hovers its type.
-    let place = place_of(
-        &c.uri,
-        &c.text,
-        "word",
-        c.text.match_indices("word").count() - 1,
-    );
-    let found = jump(&mut editor, &place);
-    assert_eq!(line_at(&c.text, &found).trim(), "Text *word = nullptr;");
-    assert!(super::hover(&mut editor, &place).contains("Text *word"));
-
-    // `Point` hovers its fields, and a function of the standard library
-    // jumps to its body in the C of the standard library, which the server
-    // gives under its own address.
-    let place = place_of(&c.uri, &c.text, "Point p", 0);
-    let shown = super::hover(&mut editor, &place);
-    assert!(
-        shown.contains("double x;") && shown.contains("double y;"),
-        "{shown}"
-    );
-    let place = place_of(&c.uri, &c.text, "Text_new", 0);
-    let found = jump(&mut editor, &place);
-    assert_eq!(found.uri.as_str(), "math:std/text.c");
-    let code = editor.text_at(&found.uri);
-    let line = line_at(&code, &found);
-    assert!(line.contains("Text_new(") && line.ends_with('{'), "{line}");
-    let shown = super::hover(&mut editor, &place);
-    assert!(shown.contains("Text *Text_new("), "{shown}");
     editor.end();
 }

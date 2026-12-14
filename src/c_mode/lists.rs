@@ -1,8 +1,8 @@
-//! Arrays and dictionaries. A value of either is the address of a list of the
-//! standard library: a count, the room, then the elements. Each list type has a
-//! table, which tells the standard library the bytes of an element and the
-//! functions that copy and drop one. A call that can grow a list can move it,
-//! so it takes the address of the place of the list.
+//! Arrays and dictionaries. A value of either is a list of the standard
+//! library: the address of its elements, the count and the room. Each list
+//! type has a table, which tells the standard library the bytes of an element
+//! and the functions that copy and drop one. A call that changes a list takes
+//! the address of its place.
 
 use super::{
     Writer,
@@ -37,7 +37,7 @@ impl Writer<'_> {
         let values = f.settle(held);
         let table = self.table(ty);
         let list = f.temp(
-            "Array *",
+            "Array",
             "list",
             &format!("Array_new({}, &{table})", values.len()),
             true,
@@ -47,7 +47,7 @@ impl Writer<'_> {
             if element == Type::Unit {
                 continue;
             }
-            f.line(format!("(({c_type}){}->data)[{at}] = {value};", list.text));
+            f.line(format!("(({c_type}){}.data)[{at}] = {value};", list.text));
         }
         Ok(list)
     }
@@ -78,7 +78,7 @@ impl Writer<'_> {
         let values = f.settle(held);
         let table = self.table(ty);
         let list = f.temp(
-            "Dictionary *",
+            "Dictionary",
             "dict",
             &format!("Dictionary_new({}, &{table})", entries.len()),
             true,
@@ -147,6 +147,7 @@ impl Writer<'_> {
             Type::Array(_) => {
                 let at = self.index(index, f)?;
                 let list = f.settle_one(held);
+                let list = self.address(ty, &CExpr::fixed(list), f);
                 f.temp(
                     &c_type,
                     "at",
@@ -164,6 +165,7 @@ impl Writer<'_> {
                 };
                 let placed = self.in_memory(index.ty, key.clone(), f);
                 let list = f.settle_one(held);
+                let list = self.address(ty, &CExpr::fixed(list), f);
                 let found = f
                     .temp(
                         &c_type,

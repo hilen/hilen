@@ -107,9 +107,9 @@ impl Writer<'_> {
             Type::Float32 => "float".to_string(),
             Type::Bool => "bool".to_string(),
             Type::Whole(whole) => whole_type(whole).to_string(),
-            Type::Text => "Text *".to_string(),
-            Type::Array(_) | Type::Dict(_) => format!("{} *", list_class(ty)),
-            Type::Function(_) => "math_function *".to_string(),
+            Type::Text => "Text".to_string(),
+            Type::Array(_) | Type::Dict(_) => list_class(ty).to_string(),
+            Type::Function(_) => "math_function".to_string(),
             Type::Heap(_) | Type::Weak(_) => "Heap *".to_string(),
             Type::Handle(_) => "void *".to_string(),
             Type::Struct(index) => {
@@ -303,7 +303,10 @@ impl Writer<'_> {
                 None => (format!(".{TAG}"), false),
             },
             Type::Bool | Type::Whole(_) => (String::new(), false),
-            _ => (String::new(), true),
+            _ => match spare_field(ty) {
+                Some(field) => (format!(".{field}"), true),
+                None => (String::new(), true),
+            },
         }
     }
 
@@ -385,7 +388,10 @@ impl Writer<'_> {
                     format!("({}){{ .{TAG} = {spare} }}", self.structs[index])
                 }
             },
-            _ => spare.to_string(),
+            _ => match spare_field(ty) {
+                Some(field) => format!("({}){{ .{field} = {spare} }}", self.c_type(ty)),
+                None => spare.to_string(),
+            },
         }
     }
 
@@ -407,13 +413,10 @@ impl Writer<'_> {
             Type::Float32 => "0.0f".to_string(),
             Type::Bool => "false".to_string(),
             Type::Whole(_) => "0".to_string(),
-            Type::Text
-            | Type::Array(_)
-            | Type::Dict(_)
-            | Type::Function(_)
-            | Type::Heap(_)
-            | Type::Weak(_)
-            | Type::Handle(_) => "nullptr".to_string(),
+            Type::Text | Type::Array(_) | Type::Dict(_) | Type::Function(_) => {
+                format!("({}){{}}", self.c_type(ty))
+            }
+            Type::Heap(_) | Type::Weak(_) | Type::Handle(_) => "nullptr".to_string(),
             Type::Struct(index) => match self.spared(index) {
                 Some(inner) => self.zero(inner),
                 None => {
@@ -437,6 +440,7 @@ impl Writer<'_> {
             Type::Struct(index) => self
                 .spared(index)
                 .map_or_else(String::new, |inner| self.zero_init(inner)),
+            Type::Text | Type::Array(_) | Type::Dict(_) | Type::Function(_) => "{}".to_string(),
             _ => self.zero(ty),
         }
     }
@@ -487,16 +491,6 @@ impl Writer<'_> {
     /// the C is.
     pub(super) fn write_types(&self, out: &mut Out) -> Vec<Region> {
         let used: Vec<usize> = self.used.borrow().iter().copied().collect();
-        if !used.is_empty() {
-            out.gap();
-        }
-        for index in &used {
-            if self.from_std[*index] {
-                continue;
-            }
-            let name = &self.structs[*index];
-            out.line(&format!("typedef struct {name} {name};"));
-        }
         let mut done = Vec::new();
         let mut regions = Vec::new();
         for index in &used {
@@ -537,7 +531,7 @@ impl Writer<'_> {
             return;
         }
         let first = out.at();
-        out.line(&format!("struct {name} {{"));
+        out.line(&format!("typedef struct {name} {{"));
         if item.cases.is_empty() {
             // A field with no parts, like one of an empty struct, takes no
             // room in C either.
@@ -575,7 +569,7 @@ impl Writer<'_> {
                 out.line(&format!("    }} {CASES};"));
             }
         }
-        out.line("};");
+        out.line(&format!("}} {name};"));
         self.size_check(index, out);
         if let Some((pos, last)) = item.written
             && pos.origin == self.origin
@@ -694,5 +688,16 @@ pub(super) fn whole_type(whole: Whole) -> &'static str {
         (64, false) => "uint64_t",
         (_, true) => "__int128",
         (_, false) => "unsigned __int128",
+    }
+}
+
+/// The address in a text, a list or a function value that is never 0, so 0
+/// there is the `None` of an `Option` of it.
+pub(super) fn spare_field(ty: Type) -> Option<&'static str> {
+    match ty {
+        Type::Text => Some("bytes"),
+        Type::Array(_) | Type::Dict(_) => Some("data"),
+        Type::Function(_) => Some("type"),
+        _ => None,
     }
 }

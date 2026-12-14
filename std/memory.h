@@ -16,7 +16,7 @@ void *math_take(size_t bytes);
 void *math_retake(void *memory, size_t old, size_t bytes);
 void math_give(void *memory, size_t bytes);
 
-typedef struct {
+typedef struct math_bytes {
     char *bytes;
     size_t length;
     size_t capacity;

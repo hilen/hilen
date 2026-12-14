@@ -2,15 +2,13 @@
 
 Rules for an agent that works in this repo.
 
-- The folder `examples` holds the examples, 1 file for each feature of the
-  language, in a folder for its topic, like `flow/loops.math`. Each file is a
-  program of its own with a `main`, so Cmd R in it runs only that feature. Only
-  `libraries` is a project, with `main.math` and the library `geo` it uses,
-  since only a project can use a library. A new feature of the language or of
-  the standard library gets a new file in the folder of its topic, and the
-  test `every_example_runs` gets what the file prints.
-- An example that does by hand what a new feature does is changed to use the
-  feature. A method `minus` becomes the operator `-`, for example.
+- An agent writes, changes, moves or deletes a file in the folder `examples`
+  only when the user asks for it, and then does it with no refusal. It never
+  touches an example on its own, also not for a new feature, a rename or a
+  failed test. When a change breaks an example, the agent says which one and
+  why, and leaves the file as it is.
+- A test keeps the Math programs it needs in the test itself or in
+  `tests/sources`, never in `examples`.
 - Every change of the compiler, of the language server or of the standard library
   is deployed at once, with no question: after the tests of the change pass, run
   `far cargo install --path . --locked` in this repo. It replaces
@@ -33,3 +31,11 @@ Rules for an agent that works in this repo.
   `.githooks/pre-push` runs it on the folder as it is before every push,
   untracked files too, through `far` on a machine with no cargo. A new clone
   turns the hook on with `git config core.hooksPath .githooks`.
+- Every struct of C is defined with its name in 1 place, in the headers and
+  C files of `std` and in the C that math writes:
+  `typedef struct Array { ... } Array;`. Never a separate
+  `typedef struct Array Array;`, never `struct Array { ... };` with no
+  typedef, and never `typedef struct { ... } Array;` with no name after
+  `struct`. A header that uses a type of another header includes that
+  header. When 2 headers would include each other, the function that needs
+  both goes into the one that includes the other.
