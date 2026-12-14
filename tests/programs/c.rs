@@ -209,6 +209,10 @@ fn a_library_gives_its_c_functions_and_its_c_library_to_its_users() {
             "import C \"sqlite3\" {\n    sqlite3_libversion_number -> I32\n}\n\nimport C {\n    toupper I32 -> I32\n}\n\nupper I32 -> I32 = toupper(a)\n\nversion_above I32 -> Bool = sqlite3_libversion_number > a\n",
         ),
         (
+            "chars/export.math",
+            "upper\nversion_above\ntoupper\nsqlite3_libversion_number\n",
+        ),
+        (
             "app/math.toml",
             "[package]\nname = \"app\"\n\n[dependencies]\nchars = { path = \"../chars\" }\n",
         ),
@@ -218,11 +222,11 @@ fn a_library_gives_its_c_functions_and_its_c_library_to_its_users() {
         ),
     ]);
     assert_eq!(run_in(&dir, "app"), "66\n67\ntrue\n");
-    let output = math(&dir, &["header", "chars"]);
-    let header = String::from_utf8(output.stdout).unwrap();
+    let output = math(&dir, &["export", "chars"]);
+    let export = String::from_utf8(output.stdout).unwrap();
     assert!(
-        header.contains("\nimport C {\n    toupper I32 -> I32\n}\n"),
-        "{header}"
+        export.contains("\nimport C {\n    toupper I32 -> I32\n}\n"),
+        "{export}"
     );
-    assert!(header.contains("\nimport C \"sqlite3\" {\n"), "{header}");
+    assert!(export.contains("\nimport C \"sqlite3\" {\n"), "{export}");
 }

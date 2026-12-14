@@ -7,6 +7,7 @@
 use super::{
     Writer,
     emit::{CExpr, Frame},
+    texts::view_of,
     types::list_class,
 };
 use crate::{
@@ -381,7 +382,7 @@ impl Writer<'_> {
         let c_type = self.c_type(ty);
         match ty {
             Type::Text => {
-                let read = self.address(ty, &value, f);
+                let read = view_of(&value.text, f);
                 f.temp(&c_type, "copy", &format!("Text_clone({read})"), true)
             }
             Type::Function(_) => {

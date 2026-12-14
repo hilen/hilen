@@ -11,10 +11,10 @@ fn a_failed_expect_names_its_place_its_code_and_both_values() {
         err,
         "main.math:4:5: expect(x + 0 == 5) failed, left is 4, right is 5\n"
     );
-    let (_, err) = stops("main {\n    name = \"Vilnius\"\n    expect(name != \"Vilnius\")\n}\n");
+    let (_, err) = stops("main {\n    name = \"London\"\n    expect(name != \"London\")\n}\n");
     assert_eq!(
         err,
-        "main.math:3:5: expect(name != \"Vilnius\") failed, left is \"Vilnius\", right is \"Vilnius\"\n"
+        "main.math:3:5: expect(name != \"London\") failed, left is \"London\", right is \"London\"\n"
     );
 }
 
@@ -134,6 +134,7 @@ fn math_test_runs_the_tests_of_every_file_of_a_library() {
             "shapes/more.math",
             "double R = 2 * a\n\ntest doubles {\n    expect(double(2) == 5)\n}\n",
         ),
+        ("shapes/export.math", "square\ndouble\n"),
     ]);
     let output = math(&dir, &["test", "shapes"]);
     assert_eq!(output.status.code(), Some(1));
@@ -224,7 +225,7 @@ fn a_test_is_checked_like_main() {
     );
 }
 
-/// The header of a library has no copy of a function that calls `expect`,
+/// The export of a library has no copy of a function that calls `expect`,
 /// so the code in the library runs, and its message names the file of the
 /// library.
 #[test]
@@ -235,6 +236,7 @@ fn a_failed_expect_in_a_library_names_the_file_of_the_library() {
             "geo/checks.math",
             "positive R -> R {\n    expect(a > 0)\n    a\n}\n",
         ),
+        ("geo/export.math", "positive\n"),
         (
             "app/math.toml",
             "[package]\nname = \"app\"\n\n[dependencies]\ngeo = { path = \"../geo\" }\n",
@@ -252,7 +254,7 @@ fn a_failed_expect_in_a_library_names_the_file_of_the_library() {
         told.lines().next(),
         Some("checks.math:2:5: expect(a > 0) failed, left is -1, right is 0")
     );
-    let header = math(&dir, &["header", "geo"]);
-    let header = String::from_utf8(header.stdout).unwrap();
-    assert!(header.contains("positive R -> R { .. }"), "{header}");
+    let export = math(&dir, &["export", "geo"]);
+    let export = String::from_utf8(export.stdout).unwrap();
+    assert!(export.contains("positive R -> R { .. }"), "{export}");
 }

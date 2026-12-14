@@ -751,12 +751,12 @@ const LISTS: &str = r#"main {
     primes = [2 3 5]
     empty: [Z] = []
     grid = [[1 0] [0 1]]
-    ages = ["ona": 30 "jonas": 40]
+    ages = ["ann": 30 "john": 40]
     none: [Text: Z] = [:]
     print(primes)
     print(empty.count + none.count)
     print(grid[1])
-    print(ages["ona"])
+    print(ages["ann"])
 }
 "#;
 
@@ -764,11 +764,11 @@ const LISTS_EXPLICIT: &str = r#"fn main() -> Void {
     let primes: Array<Z> = Array.new(2, 3, 5)
     let empty: Array<Z> = Array.empty()
     let grid: Array<Array<Z>> = Array.new(Array.new(1, 0), Array.new(0, 1))
-    let ages: Dictionary<Text, Z> = Dictionary.new("ona": 30, "jonas": 40)
+    let ages: Dictionary<Text, Z> = Dictionary.new("ann": 30, "john": 40)
     let none: Dictionary<Text, Z> = Dictionary.empty()
     print(primes)
     print(empty.count() + none.count())
     print(grid[1])
-    print(ages["ona"])
+    print(ages["ann"])
 }
 "#;

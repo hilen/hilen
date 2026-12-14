@@ -1,23 +1,23 @@
 //! Texts: a text as a value, a text with values in braces, the built in
 //! methods of a text, a text as the key of a dictionary, and `Result`.
 
-use std::process::Command;
+use std::{fs::read_to_string, process::Command};
 
 use super::{build, error, freed, run, stops, values};
 
 #[test]
 fn a_text_is_a_value_that_prints_and_joins() {
     let source = r#"main {
-    name = "Vilnius"
+    name = "London"
     print(name)
     print([name "a b"])
     print(name.count)
-    print("ėė".count)
-    greeting = "labas " + name
+    print("éé".count)
+    greeting = "hello " + name
     greeting += "!"
     print(greeting)
-    print(name == "Vilnius")
-    print(name != "Kaunas")
+    print(name == "London")
+    print(name != "Paris")
     print("a" == "a" == "a")
     total = 42
     print("total {total} of {[1 2]} is {total > 40} in {name}")
@@ -30,15 +30,15 @@ fn a_text_is_a_value_that_prints_and_joins() {
 "#;
     assert_eq!(
         run(source),
-        r#"Vilnius
-["Vilnius" "a b"]
-7
+        r#"London
+["London" "a b"]
+6
 2
-labas Vilnius!
+hello London!
 true
 true
 true
-total 42 of [1 2] is true in Vilnius
+total 42 of [1 2] is true in London
 a { brace and "quotes"
 ["a\{b" "q\"t" "tab\tend"]
 true
@@ -100,7 +100,7 @@ Some(inf)
 #[test]
 fn a_text_gives_its_bytes_by_their_places() {
     let source = r#"main {
-    text = "aė\{"
+    text = "aé\{"
     print(text.size)
     print(text.count)
     print(text.byte(0))
@@ -111,12 +111,12 @@ fn a_text_gives_its_bytes_by_their_places() {
     print(text.part(at, at))
     print(letter(233) + letter(65) + letter(128512))
     print(letter(0).size)
-    print(text.part(0, 0) == "a" and "ė" != text.part(1, 2))
+    print(text.part(0, 0) == "a" and "é" != text.part(1, 2))
 }
 "#;
     assert_eq!(
         freed(source),
-        "4\n3\n97\ntrue\nė\ntrue\n{\néA😀\n1\nfalse\n"
+        "4\n3\n97\ntrue\né\ntrue\n{\néA😀\n1\nfalse\n"
     );
 }
 
@@ -139,8 +139,8 @@ fn a_letter_in_single_quotes_is_its_byte() {
 #[test]
 fn a_letter_in_single_quotes_has_1_byte() {
     assert_eq!(
-        error("main {\n    print('ė')\n}\n"),
-        "main.math:2:11: a letter in `'` is 1 byte, but `ė` has 2 bytes"
+        error("main {\n    print('é')\n}\n"),
+        "main.math:2:11: a letter in `'` is 1 byte, but `é` has 2 bytes"
     );
     assert_eq!(
         error("main {\n    print('ab')\n}\n"),
@@ -242,7 +242,7 @@ fn a_place_out_of_a_text_stops_the_program() {
         "error: the part 1 to 2 is out of range of a text of 2 bytes\n"
     );
     assert_eq!(
-        told("\"aė\".part(0, 1)"),
+        told("\"aé\".part(0, 1)"),
         "error: the part 0 to 1 of a text cuts a letter\n"
     );
     assert_eq!(
@@ -546,4 +546,38 @@ fn texts_have_an_order() {
             r#"["c" "b" "a"]"#
         ]
     );
+}
+
+/// A text a function only reads comes as a `TextView`, and a text in
+/// quotes goes to it with no block of its own. A text the function changes
+/// or keeps stays a `Text`.
+#[test]
+fn a_text_a_function_only_reads_comes_as_a_view() {
+    let source = r#"first(word: Text) -> Text = word.part(0, 0)
+
+shout(word: Text) {
+    word += "!"
+    print(word)
+}
+
+keep(word: Text) -> [Text] = [word]
+
+main {
+    print(first("hey"))
+    shout("hi")
+    print(keep("x"))
+}
+"#;
+    assert_eq!(freed(source), "h\nhi!\n[\"x\"]\n");
+    let (dir, output) = build(source);
+    assert!(output.status.success());
+    let c = read_to_string(dir.path().join("target/.c/main/main.c")).unwrap();
+    for line in [
+        "static Text first(TextView word)",
+        "first((TextView){\"hey\", 3})",
+        "static void shout(Text word)",
+        "static Array keep(Text word)",
+    ] {
+        assert!(c.contains(line), "{line} is not in:\n{c}");
+    }
 }

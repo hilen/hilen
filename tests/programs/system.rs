@@ -2,6 +2,7 @@
 //! `eprint`.
 
 use std::{
+    fs::read_to_string,
     io::Write,
     process::{Command, Stdio},
 };
@@ -48,8 +49,8 @@ fn env_gives_a_variable_or_none() {
     print(env("MATH_TEST_NAME").value_or("").count)
 }
 "#;
-    let (out, _) = ran_with(source, "", &[("MATH_TEST_NAME", "labas")]);
-    assert_eq!(out, "Some(\"labas\")\nNone\n5\n");
+    let (out, _) = ran_with(source, "", &[("MATH_TEST_NAME", "hello")]);
+    assert_eq!(out, "Some(\"hello\")\nNone\n5\n");
 }
 
 #[test]
@@ -145,13 +146,69 @@ fn args_gives_what_math_run_passes_behind_the_dashes() {
     let out = |words: &[&str]| String::from_utf8(math(&dir, words).stdout).unwrap();
     assert_eq!(out(&["run", "greet.math"]), "[]\n");
     assert_eq!(
-        out(&["run", "greet.math", "--", "Vilnius", "two words"]),
-        "[\"Vilnius\" \"two words\"]\n"
+        out(&["run", "greet.math", "--", "London", "two words"]),
+        "[\"London\" \"two words\"]\n"
     );
     assert_eq!(out(&["run", "greet.math", "hello", "--", "a", "b"]), "2\n");
     // A word behind the function with no `--` in front is no argument.
     let wrong = math(&dir, &["run", "greet.math", "hello", "a"]);
     assert_eq!(wrong.status.code(), Some(2));
+}
+
+/// Only a program that calls `args` hands the arguments of the `main` of C
+/// to the standard library.
+#[test]
+fn only_a_program_that_calls_args_keeps_them() {
+    let c = |source: &str| {
+        let (dir, output) = build(source);
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        read_to_string(dir.path().join("target/.c/main/main.c")).unwrap()
+    };
+    let plain = c("main {\n    print(1)\n}\n");
+    assert!(plain.contains("\nint main() {\n"), "{plain}");
+    assert!(!plain.contains("math_keep_args"), "{plain}");
+    let asks = c("main {\n    print(args)\n}\n");
+    assert!(
+        asks.contains("\nint main(int argc, char **argv) {\n    math_keep_args(argc, argv, 0);\n"),
+        "{asks}"
+    );
+}
+
+/// The file with `main` keeps the arguments also when only another file
+/// of the project or a library calls `args`.
+#[test]
+fn args_reaches_a_call_in_another_file_or_a_library() {
+    let shout = "shout {\n    print(args.count)\n}\n";
+    let dir = folder(&[
+        ("words/math.toml", "[package]\nname = \"words\"\n"),
+        ("words/shout.math", shout),
+        ("words/export.math", "shout\n"),
+        (
+            "app/math.toml",
+            "[package]\nname = \"app\"\n\n[dependencies]\nwords = { path = \"../words\" }\n",
+        ),
+        ("app/main.math", "main {\n    words.shout()\n}\n"),
+        ("two/math.toml", "[package]\nname = \"two\"\n"),
+        ("two/main.math", "main {\n    shout()\n}\n"),
+        ("two/shout.math", shout),
+    ]);
+    for project in ["app", "two"] {
+        let output = math(&dir, &["run", project, "--", "a", "b"]);
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(
+            String::from_utf8(output.stdout).unwrap(),
+            "2\n",
+            "{project}"
+        );
+    }
 }
 
 #[test]

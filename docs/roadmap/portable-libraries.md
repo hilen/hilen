@@ -8,9 +8,10 @@ program file that runs on every system is no goal here.
 
 ## Now
 
-- A library file holds 3 parts: what it says about itself, its header as
+- A library file holds 3 parts: what it says about itself, its export as
   Math code, and its machine code as 1 object file for each Math file, see
-  `src/libfile.rs`.
+  `src/libfile.rs`. The export is what the names of `export.math` stand
+  for, written by the compiler.
 - The machine code is for the machine that built it. The `cc` of that
   machine compiles the C of each Math file, so the objects have the CPU, the
   calling convention and the object format of that machine: Mach-O on a mac,
@@ -78,8 +79,9 @@ its own system.
 
 ## What is portable already
 
-- The header is Math code. A small function ships its whole body in it, so
-  the program takes it into its callers itself.
+- The export is Math code. A small function ships its whole body in it, so
+  the program takes it into its callers itself. A body that names what
+  `export.math` does not give ships as `{ .. }`.
 - The sizes and the memory layout of the types are Math's own, see
   `src/layout.rs`. Nothing of the target is in them.
 - The C that math writes of a Math file has no code for 1 target, see
@@ -105,8 +107,9 @@ its own system.
 
 ### Math source
 
-- The header already writes Math code. It would write every body, not only
-  the bodies of the small functions.
+- The export already writes Math code. It would write every body, not only
+  the bodies of the small functions, and also the bodies of what
+  `export.math` keeps in the library.
 - It is the least work. The path that builds a library from a folder does
   the rest.
 - It keeps working with a newer compiler while the language stays the same.

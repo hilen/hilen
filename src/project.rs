@@ -15,6 +15,7 @@ use toml::Spanned;
 
 use crate::{
     error::{Error, Place},
+    export,
     lexer::is_name,
     names::is_small_case,
     options::Profiles,
@@ -79,6 +80,8 @@ pub struct Project {
     named_at: Vec<Range<usize>>,
     /// The source files, in the order of their names.
     pub files: Vec<File>,
+    /// The text of `export.math`, which names what a library gives.
+    pub export: Option<String>,
     /// How the project builds, `[profile.debug]` and `[profile.release]`.
     pub profiles: Profiles,
 }
@@ -175,8 +178,14 @@ impl Project {
             found.push((name, source));
             named_at.push(bytes);
         }
+        let mut files = sources(folder)?;
+        let export = files
+            .iter()
+            .position(|file| file.name == export::FILE)
+            .map(|at| files.remove(at).text);
         Ok(Self {
-            files: sources(folder)?,
+            files,
+            export,
             folder: folder.to_path_buf(),
             name: package,
             manifest,

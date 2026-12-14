@@ -1,6 +1,10 @@
 //! The C of an open file, which an editor shows next to it, see C mode.
 
-use std::{fs::read_to_string, path::Path, str::FromStr};
+use std::{
+    fs::{create_dir_all, read_to_string, write},
+    path::Path,
+    str::FromStr,
+};
 
 use lsp_types::{
     DidOpenTextDocumentParams, TextDocumentItem, Uri, notification::DidOpenTextDocument,
@@ -40,7 +44,7 @@ struct Problem {
     line: u32,
 }
 
-const SOURCE: &str = "main {\n    word = \"labas\"\n    print(word)\n}\n";
+const SOURCE: &str = "main {\n    word = \"hello\"\n    print(word)\n}\n";
 
 fn address(path: &Path) -> Uri {
     Uri::from_str(Url::from_file_path(path).unwrap().as_str()).unwrap()
@@ -151,7 +155,7 @@ fn an_open_file_has_its_c_as_a_file_with_the_lines_it_became() {
     open(&mut editor, &file, SOURCE);
     assert!(editor.problems().diagnostics.is_empty());
     let c = editor.ask::<CCode>(CParams { uri: file.clone() });
-    assert!(c.text.contains("Text_new(\"labas\", 5)"), "{}", c.text);
+    assert!(c.text.contains("Text_new(\"hello\", 5)"), "{}", c.text);
     assert!(c.text.contains("Text_drop(word);"), "{}", c.text);
     assert_eq!(c.problem, None);
     // Line 2 of the file, from 0 line 1, starts where `word` gets its text.
@@ -171,7 +175,7 @@ fn an_open_file_has_its_c_as_a_file_with_the_lines_it_became() {
         lines[on_line_1[0]]
     );
     assert!(
-        lines[on_line_1[1]].contains("labas"),
+        lines[on_line_1[1]].contains("hello"),
         "{}",
         lines[on_line_1[1]]
     );
@@ -206,7 +210,7 @@ fn an_open_file_has_its_c_as_a_file_with_the_lines_it_became() {
     );
 
     // A file with a problem keeps the last C that built.
-    let broken = "main {\n    word = \"labas\"\n    print(nope)\n}\n";
+    let broken = "main {\n    word = \"hello\"\n    print(nope)\n}\n";
     super::projects::retype(&mut editor, &file, 2, broken);
     assert_eq!(editor.problems().diagnostics.len(), 1);
     let again = editor.ask::<CCode>(CParams { uri: file });
@@ -220,5 +224,115 @@ fn an_open_file_has_its_c_as_a_file_with_the_lines_it_became() {
             line: 2
         })
     );
+    editor.end();
+}
+
+/// A file of the standard library shows the C its build compiles.
+#[test]
+fn a_file_of_the_standard_library_shows_its_c() {
+    let mut editor = Editor::start();
+    let text = Uri::from_str("math:std/text.math").unwrap();
+    let c = editor.ask::<CCode>(CParams { uri: text });
+    assert_eq!(c.problem, None, "{}", c.text);
+    assert!(c.text.contains("math_fn_Text_count_("), "{}", c.text);
+    assert!(!c.starts.is_empty(), "{}", c.text);
+    editor.end();
+}
+
+/// The export of a library shows its C: the export built as the code of
+/// the library, with the names the program links against.
+#[test]
+fn the_export_of_a_library_shows_its_c() {
+    let dir = tempdir().unwrap();
+    let mut editor = Editor::start();
+    // A function too big to be taken into its callers, whose body the
+    // export hides.
+    let terms: Vec<String> = (1..=30).map(|at| format!("a * {at}")).collect();
+    let shapes = format!(
+        "twice R -> R = 2 * a\n\nbig R -> R = {}\n",
+        terms.join(" + ")
+    );
+    let files = [
+        ("geo/math.toml", "[package]\nname = \"geo\"\n"),
+        ("geo/shapes.math", &shapes),
+        (
+            "app/math.toml",
+            "[package]\nname = \"app\"\n\n[dependencies]\ngeo = { path = \"../geo\" }\n",
+        ),
+        ("app/main.math", "main {\n    print(geo.twice(3))\n}\n"),
+        ("geo/export.math", "twice\nbig\n"),
+    ];
+    for (path, text) in files {
+        let path = dir.path().join(path);
+        create_dir_all(path.parent().unwrap()).unwrap();
+        write(path, text).unwrap();
+    }
+    let main = address(&dir.path().join("app/main.math"));
+    open(&mut editor, &main, files[3].1);
+    assert!(editor.problems().diagnostics.is_empty());
+    let program = editor.ask::<CCode>(CParams { uri: main });
+    let mut export = Url::parse("math:export/geo.math").unwrap();
+    export
+        .query_pairs_mut()
+        .append_pair("project", &dir.path().join("app").to_string_lossy());
+    let export = Uri::from_str(export.as_str()).unwrap();
+    let c = editor.ask::<CCode>(CParams { uri: export });
+    assert_eq!(c.problem, None, "{}", c.text);
+    assert!(c.text.contains("2.0 * a"), "{}", c.text);
+    // The program calls the function by the name the export gives it.
+    let named = program
+        .text
+        .lines()
+        .find(|line| line.contains("twice") && line.ends_with(");"))
+        .and_then(|line| line.split('(').next())
+        .and_then(|head| head.split_whitespace().last())
+        .unwrap_or_else(|| panic!("{}", program.text));
+    assert!(
+        c.text.contains(&format!("{named}(double a) {{")),
+        "{named}\n{}",
+        c.text
+    );
+    // A body the export hides is in the library file, so its C is only
+    // the head of the function.
+    let lines: Vec<&str> = c.text.lines().collect();
+    let big = c.starts.iter().any(|(_, at)| {
+        lines
+            .get(usize::try_from(*at).unwrap())
+            .is_some_and(|line| line.contains("big") && line.ends_with(");"))
+    });
+    assert!(big, "{:?}\n{}", c.starts, c.text);
+    editor.end();
+}
+
+/// `export.math` shows the C of what the library exports, each name next
+/// to its C.
+#[test]
+fn the_export_file_shows_the_c_of_its_names() {
+    let dir = tempdir().unwrap();
+    let mut editor = Editor::start();
+    let files = [
+        ("gm/math.toml", "[package]\nname = \"gm\"\n"),
+        ("gm/hello.math", "hello = \"hello from gm\"\n\nsecret = 1\n"),
+        ("gm/export.math", "hello\n"),
+    ];
+    for (path, text) in files {
+        let path = dir.path().join(path);
+        create_dir_all(path.parent().unwrap()).unwrap();
+        write(path, text).unwrap();
+    }
+    let export = address(&dir.path().join("gm/export.math"));
+    open(&mut editor, &export, files[2].1);
+    assert!(editor.problems().diagnostics.is_empty());
+    let c = editor.ask::<CCode>(CParams { uri: export });
+    assert_eq!(c.problem, None, "{}", c.text);
+    assert!(!c.text.contains("secret"), "{}", c.text);
+    let lines: Vec<&str> = c.text.lines().collect();
+    let hello = c.starts.iter().any(|(line, at)| {
+        *line == 0
+            && lines
+                .get(usize::try_from(*at).unwrap())
+                .is_some_and(|text| text.contains("math_fn_gm_hello_"))
+    });
+    assert!(hello, "{:?}\n{}", c.starts, c.text);
     editor.end();
 }

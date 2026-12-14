@@ -1,8 +1,8 @@
 main {
-    path = `C:\Users\ona`
+    path = `C:\Users\ann`
     print(path)
     text = `{
-      "name": "Ona",
+      "name": "Ann",
       "tags": ["a", "b"]
     }`
     print(text)

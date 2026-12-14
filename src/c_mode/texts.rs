@@ -15,7 +15,47 @@ use crate::{
     typed::{Expr, ExprKind, Out, Piece, Place, Type},
 };
 
+/// The C type of a text that a function only reads.
+pub(super) const VIEW: &str = "TextView";
+
+/// The C text `text` names a local that is a `TextView`.
+pub(super) fn is_view_local(text: &str, f: &Frame) -> bool {
+    f.locals
+        .iter()
+        .zip(&f.views)
+        .any(|(name, view)| *view && name == text)
+}
+
+/// The `TextView` of the text `text`: a local that is one already as it
+/// is, else the view inside the text.
+pub(super) fn view_of(text: &str, f: &Frame) -> String {
+    if is_view_local(text, f) {
+        text.to_string()
+    } else if text.starts_with(['*', '&', '!', '-']) {
+        format!("({text}).view")
+    } else {
+        format!("{text}.view")
+    }
+}
+
+/// A text in quotes as a `TextView`, which needs no block.
+pub(super) fn literal_view(letters: &str) -> String {
+    format!("({VIEW}){{{}, {}}}", c_string(letters), letters.len())
+}
+
 impl Writer<'_> {
+    /// The parameter `local` of the function at `at` is a text that the
+    /// function neither changes nor keeps, so it comes as a `TextView`.
+    pub(super) fn is_view(&self, at: usize, local: usize) -> bool {
+        let function = self.function_at(at);
+        // A method that changes its text gets it and gives it back.
+        let changed_self = local == 0 && function.changing;
+        local < function.params
+            && function.locals[local] == Type::Text
+            && !function.owns(local)
+            && !changed_self
+    }
+
     /// A text in quotes: a new text with its letters.
     pub(super) fn text_value(&mut self, text: &str, f: &mut Frame) -> CExpr {
         f.temp(
@@ -66,7 +106,11 @@ impl Writer<'_> {
             self.wait(piece.ty, &held, f);
         }
         let spot = self.reach(place, false, f)?;
-        let line = format!("Text_add_assign(&{}, &{});", spot.text(), held.text);
+        let line = format!(
+            "Text_add_assign(&{}, {});",
+            spot.text(),
+            view_of(&held.text, f)
+        );
         self.grown(&spot, line, f);
         f.waiting.truncate(waiting);
         self.done_with(piece.ty, &held.text, owned, f);
@@ -102,6 +146,14 @@ impl Writer<'_> {
                 Comparison::Greater => (right, left, false),
                 Comparison::LessEqual => (right, left, true),
             };
+            let take = |at: usize, value: &str| {
+                if self.is_view(function, at) {
+                    view_of(value, f)
+                } else {
+                    value.to_string()
+                }
+            };
+            let (one, other) = (take(0, one), take(1, other));
             let holds = f
                 .temp("bool", "holds", &format!("{name}({one}, {other})"), false)
                 .text;
@@ -153,7 +205,11 @@ impl Writer<'_> {
             .temp(
                 "int64_t",
                 "same",
-                &format!("Text_eq_bytes(&{}, {bytes}, {})", held.text, letters.len()),
+                &format!(
+                    "Text_eq_bytes({}, {bytes}, {})",
+                    view_of(&held.text, f),
+                    letters.len()
+                ),
                 false,
             )
             .text;

@@ -10,9 +10,10 @@ use std::{
 };
 
 use super::{
-    Writer,
+    Region, Writer,
     emit::{CExpr, Frame, Node, Out, declare, pointer},
     names::clean,
+    texts::VIEW,
 };
 use crate::{
     ast::Comparison,
@@ -370,8 +371,14 @@ impl Writer<'_> {
             Kind::Less(ty) => {
                 let c_type = self.c_type(*ty);
                 let place = pointer(&c_type);
+                // The code of a function value takes a text as its view.
+                let (taken, read) = if *ty == Type::Text {
+                    (VIEW.to_string(), ".view")
+                } else {
+                    (c_type.clone(), "")
+                };
                 let call = format!(
-                    "((bool (*)(math_function *, {c_type}, {c_type}))((const math_function *)function)->type->code)((math_function *)function, *({place})first, *({place})second)"
+                    "((bool (*)(math_function *, {taken}, {taken}))((const math_function *)function)->type->code)((math_function *)function, (*({place})first){read}, (*({place})second){read})"
                 );
                 f.line(format!("return {call};"));
             }
@@ -380,7 +387,7 @@ impl Writer<'_> {
                 let one = format!("(*({place})first)");
                 let other = format!("(*({place})second)");
                 let less = if *ty == Type::Text {
-                    format!("Text_lt(&{one}, &{other})")
+                    format!("Text_lt({one}.view, {other}.view)")
                 } else if let Some(own) = self.own(*ty, |item| item.less) {
                     format!("{own}({one}, {other})")
                 } else {
@@ -539,8 +546,13 @@ impl Writer<'_> {
 
     /// The declarations the code needs in front of it: the C functions it
     /// calls, the head of each function and helper, and the tables.
-    /// Gives the line of the prototype of each function of `written`.
-    pub(super) fn write_declarations(&mut self, out: &mut Out) -> Vec<(usize, usize)> {
+    /// Gives the line of the prototype of each function of `written`, and
+    /// where the head of each function of the file stands whose code is in
+    /// another unit.
+    pub(super) fn write_declarations(
+        &mut self,
+        out: &mut Out,
+    ) -> (Vec<(usize, usize)>, Vec<Region>) {
         out.gap();
         if *self.power.borrow() {
             out.line("double pow(double, double);");
@@ -557,8 +569,21 @@ impl Writer<'_> {
         }
         let linked: Vec<usize> = self.externs.borrow().iter().copied().collect();
         let across: Vec<usize> = self.called_across.borrow().iter().copied().collect();
+        let mut heads = Vec::new();
         for at in linked.into_iter().chain(across) {
-            out.line(&format!("{};", self.prototype(at)));
+            let head = format!("{};", self.prototype(at));
+            if self.mine(at) {
+                let line = self.function_at(at).pos.line;
+                let first = out.at();
+                out.marked(&head, line);
+                heads.push(Region {
+                    first: line,
+                    last: line,
+                    lines: first..out.at(),
+                });
+            } else {
+                out.line(&head);
+            }
         }
         let mut prototypes = Vec::with_capacity(self.written.len());
         for (at, _) in &self.written {
@@ -604,7 +629,7 @@ impl Writer<'_> {
             out.line(&format!("    .clone = {clone},"));
             out.line("};");
         }
-        prototypes
+        (prototypes, heads)
     }
 
     /// The table of a list type, which the standard library reads.

@@ -6,10 +6,10 @@
 //! `target` folder, and a build whose sources did not change builds
 //! nothing.
 
+pub mod c_view;
 mod objects;
 
 use std::{
-    collections::BTreeSet,
     env::current_exe,
     fs::{read, read_to_string},
     path::{Path, PathBuf},
@@ -19,18 +19,19 @@ use std::{
 
 use tempfile::{TempDir, tempdir};
 
-use self::objects::{across_of, c_files, objects};
+use self::objects::{c_files, objects};
 use crate::{
     ast,
-    c_mode::{self, CCode, Part},
     cache::{name_of, root, store, trim, trim_folders},
     check::{Tests, Used, World, check, left_out},
     error::{Error, Origin, Texts, Unit},
-    explicit, header,
+    explicit,
+    export::{self, Exports},
+    header,
     lexer::lex,
     libfile::{About, ENDING, Library, Needs},
     library::{FILES, standard},
-    link::link,
+    link::{CLinks, link},
     options::{Options, Wanted},
     parser::parse,
     project::{File, Project, SOURCE, Source},
@@ -160,6 +161,9 @@ enum Code<'a> {
     Project(&'a Project),
     /// The standard library itself.
     Standard,
+    /// The header of the library at `at` of the ones `project` loaded, as
+    /// the code of that library.
+    Header { project: &'a Project, at: usize },
 }
 
 /// The explicit code of each file of the own code, in their order.
@@ -334,24 +338,6 @@ pub fn explicit_of(path: &Path) -> Result<String, Failed> {
     Ok(written.texts.swap_remove(at))
 }
 
-/// The C of a source file, see `c_mode`: of a file that stands alone, of
-/// a file of a project with its project, or of a library by its folder.
-pub fn c_of(path: &Path) -> Result<CCode, Failed> {
-    let Some(project) = Project::find(path)? else {
-        let text = read_to_string(path)
-            .map_err(|error| Error::new(format!("cannot read the file: {error}")))?;
-        let file = path.file_name().unwrap_or_default().to_string_lossy();
-        return c_of_text(&text, &file);
-    };
-    let name = path.file_name().unwrap_or_default().to_string_lossy();
-    let at = project
-        .files
-        .iter()
-        .position(|file| file.name == name)
-        .unwrap_or(0);
-    c_of_project(&project, at)
-}
-
 /// The explicit code of the text of a source file that stands alone,
 /// named `file`, with the lines of the source each part of it stands for.
 #[cfg(test)]
@@ -367,36 +353,13 @@ pub fn explicit_of_text(text: &str, file: &str) -> Result<explicit::Explicit, Fa
     ))
 }
 
-/// The C of the text of a source file that stands alone, named `file`, the
-/// one a build compiles.
-pub fn c_of_text(text: &str, file: &str) -> Result<CCode, Failed> {
-    let session = Session::checking()?;
-    let code = Code::Single { text, file };
-    let front = session.front(&code, None, &[], Start::Main, Tests::Left)?;
-    let part = Part {
-        origin: Origin::Program,
-        across: &BTreeSet::new(),
-        entry: false,
-    };
-    Ok(c_mode::write(&front.checked, part)?)
-}
-
-/// The C of the source file at `at` of a project, the one a build
-/// compiles.
-pub fn c_of_project(project: &Project, at: usize) -> Result<CCode, Failed> {
-    let mut session = Session::checking()?;
-    let uses = session.load_all(project, &mut Vec::new())?;
-    let code = Code::Project(project);
-    let front = session.front(&code, Some(&project.name), &uses, Start::Main, Tests::Left)?;
-    let parts = parts_of(project);
-    let fail = |error| session.failed(error, project);
-    let across = across_of(&front.checked, &parts).map_err(fail)?;
-    let part = Part {
-        origin: Origin::File(at),
-        across: &across,
-        entry: false,
-    };
-    c_mode::write(&front.checked, part).map_err(fail)
+/// The Math files of the standard library, each as a part of its build.
+fn std_parts() -> Vec<(Origin, String)> {
+    FILES
+        .iter()
+        .enumerate()
+        .map(|(at, file)| (Origin::Library(at), file.name.to_string()))
+        .collect()
 }
 
 /// Trims a folder of kept files. A folder that cannot be trimmed only
@@ -428,6 +391,9 @@ pub struct Looked {
 pub struct ExplicitTexts {
     pub files: Vec<explicit::Explicit>,
     pub headers: Vec<(String, explicit::Explicit)>,
+    /// What a library exports, as the compiler writes it. None for a
+    /// program.
+    pub export: Option<String>,
 }
 
 /// Looks at a project the way a build does, and makes no program.
@@ -481,7 +447,17 @@ fn looked(project: &Project, headers: &mut Vec<(String, String)>) -> Result<Expl
             )
         })
         .collect();
-    Ok(ExplicitTexts { files, headers })
+    // An editor shows the mistakes of `export.math` too.
+    let export = if front.program {
+        None
+    } else {
+        Some(session.header(project, &uses, &front)?)
+    };
+    Ok(ExplicitTexts {
+        files,
+        headers,
+        export,
+    })
 }
 
 impl Session {
@@ -525,12 +501,7 @@ impl Session {
         };
         let new = !folder.is_dir();
         let front = self.front(&Code::Standard, None, &[], Start::Main, Tests::Left)?;
-        let parts: Vec<(Origin, String)> = FILES
-            .iter()
-            .enumerate()
-            .map(|(at, file)| (Origin::Library(at), file.name.to_string()))
-            .collect();
-        let (files, _) = c_files(&front.checked, &parts)?;
+        let (files, _) = c_files(&front.checked, &std_parts(), false)?;
         let objects = objects(&files, &folder, &self.options, STANDARD_KEPT)?;
         if new
             && let Some(kept) = &kept
@@ -587,7 +558,7 @@ impl Session {
                     written.files.into_iter().map(|file| file.text).collect(),
                 )
             }
-            Code::Standard => (front, Vec::new()),
+            Code::Standard | Code::Header { .. } => (front, Vec::new()),
         };
         if let Some(error) = left_out(&made.source, &made.checked.facts) {
             return Err(fault(error.into()));
@@ -608,7 +579,7 @@ impl Session {
         tests: Tests,
     ) -> Result<Front, Failed> {
         let fail = |error: Error| match code {
-            Code::Project(project) => self.failed(error, project),
+            Code::Project(project) | Code::Header { project, .. } => self.failed(error, project),
             Code::Single { .. } | Code::Standard => Failed::from(error),
         };
         let mut source = ast::Program::default();
@@ -631,11 +602,17 @@ impl Session {
                     parse(&file.text, tokens, &mut source).map_err(fail)?;
                 }
             }
+            Code::Header { at, .. } => {
+                let header = &self.libraries[*at].header;
+                let tokens = lex(header, Origin::Header(*at)).map_err(fail)?;
+                parse(header, tokens, &mut source).map_err(fail)?;
+            }
             Code::Standard => {}
         }
         let own = match code {
             Code::Single { .. } | Code::Project(_) => Unit::Own,
             Code::Standard => Unit::Std,
+            Code::Header { at, .. } => Unit::Library(*at),
         };
         let has_main = source
             .functions
@@ -648,7 +625,7 @@ impl Session {
         let files: Vec<String> = match code {
             Code::Single { file, .. } => vec![(*file).to_string()],
             Code::Project(project) => project.files.iter().map(|file| file.name.clone()).collect(),
-            Code::Standard => Vec::new(),
+            Code::Standard | Code::Header { .. } => Vec::new(),
         };
         // `math run` starts a test by its name too, for the run button of
         // an editor, so the tests are read then.
@@ -735,11 +712,12 @@ impl Session {
         key: &str,
     ) -> Result<Place, Failed> {
         let name = program.path.file_name().unwrap_or_default();
-        let (files, mut links) = c_files(checked, parts)?;
+        let libraries = self.library_links();
+        let (files, mut links) = c_files(checked, parts, libraries.args)?;
+        links.add(&libraries);
         let c_folder = target.join(C_FOLDER).join(name);
         let mut objects = objects(&files, &c_folder, &self.options, PROGRAM_KEPT)?;
         for loaded in &self.libraries {
-            links.add(&loaded.about.links);
             objects.extend(loaded.objects.iter().cloned());
         }
         objects.extend(self.std.iter().cloned());
@@ -754,6 +732,15 @@ impl Session {
         } else {
             Place::Loose { path, folder }
         })
+    }
+
+    /// What the C functions of the loaded libraries need.
+    fn library_links(&self) -> CLinks {
+        let mut links = CLinks::default();
+        for loaded in &self.libraries {
+            links.add(&loaded.about.links);
+        }
+        links
     }
 
     /// A name for everything a program of a project is built from: what
@@ -981,6 +968,9 @@ impl Session {
             parts.push(file.name.as_bytes());
             parts.push(file.text.as_bytes());
         }
+        // What the library exports changes its header.
+        parts.push(export::FILE.as_bytes());
+        parts.push(project.export.as_deref().unwrap_or_default().as_bytes());
         for at in uses {
             let about = &self.libraries[*at].about;
             parts.push(about.name.as_bytes());
@@ -994,7 +984,7 @@ impl Session {
     fn library(&self, project: &Project, uses: &[usize], front: &Front) -> Result<Library, Failed> {
         let header = self.header(project, uses, front)?;
         let fail = |error: Error| self.failed(error, project);
-        let (files, links) = c_files(&front.checked, &parts_of(project)).map_err(fail)?;
+        let (files, links) = c_files(&front.checked, &parts_of(project), false).map_err(fail)?;
         // The objects of a library are kept in its own `target`. A library
         // that cannot have one, like one in a folder that cannot change,
         // compiles each C file each time.
@@ -1058,12 +1048,22 @@ impl Session {
             tests: Tests::Left,
             files: &[],
         };
+        let path = project.folder.join(export::FILE);
+        let Some(text) = &project.export else {
+            return Err(fail(Error::new(format!(
+                "{}: the library `{}` has no such file, which names what it gives",
+                path.display(),
+                project.name
+            ))));
+        };
+        let exports = Exports::read(text, &path).map_err(fail)?;
         header::write(
             &project.name,
             &front.source,
             &front.checked,
             &world,
             &project.files,
+            &exports,
         )
         .map_err(fail)
     }

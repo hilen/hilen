@@ -6,8 +6,8 @@
 #include "text.h"
 
 void math_print_c(const char *text);
-void math_print_text(const Text *text);
-void math_print_quoted(const Text *text);
+void math_print_text(TextView text);
+void math_print_quoted(TextView text);
 void math_print_real(double value);
 void math_print_real_line(double value);
 void math_print_single(double value);

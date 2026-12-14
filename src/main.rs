@@ -6,6 +6,7 @@ mod cdecl;
 mod check;
 mod error;
 mod explicit;
+mod export;
 mod format;
 mod header;
 mod layout;
@@ -36,7 +37,7 @@ use std::{
 };
 
 use crate::{
-    build::{Failed, Made, Place, Start, build, c_of, explicit_of, header_of},
+    build::{Failed, Made, Place, Start, build, c_view::c_of, explicit_of, header_of},
     error::Error,
     format::{Refused, format},
     lsp::serve,
@@ -60,8 +61,8 @@ const TEST: &str = "test";
 const ARGUMENTS: &str = "--";
 /// The word after `math` that formats the program on stdin.
 const FORMAT: &str = "fmt";
-/// The word after `math` that prints the header of a library.
-const HEADER: &str = "header";
+/// The word after `math` that prints what a library exports.
+const EXPORT: &str = "export";
 /// The word after `math` that prints the explicit code of a file.
 const EXPLICIT: &str = "explicit";
 /// The word after `math` that prints the C of a file, see `c_mode`.
@@ -94,9 +95,9 @@ fn main() -> ExitCode {
             (wanted, [file]) => test(Path::new(file), &wanted).map_err(told(file)),
             _ => return usage(),
         },
-        [word, file] if word == HEADER => header_of(Path::new(file))
+        [word, file] if word == EXPORT => header_of(Path::new(file))
             .map_err(told(file))
-            .and_then(|text| print(&text, "math header")),
+            .and_then(|text| print(&text, "math export")),
         [word, file] if word == EXPLICIT => explicit_of(Path::new(file))
             .map_err(told(file))
             .and_then(|text| print(&text, "math explicit")),
@@ -129,7 +130,7 @@ fn build_flags(words: &[String]) -> (Wanted, &[String]) {
 /// Tells how to call `math`.
 fn usage() -> ExitCode {
     eprintln!(
-        "usage: math [build flags] <file.math or project folder>\n       math run [build flags] <file.math or project folder> [function that takes no value] [-- arguments]\n       math test [build flags] <file.math or project folder>\n       math header <library file or project folder>\n       math explicit <file.math>\n       math c <file.math or library folder>\n       math fmt < file.math\n       math lsp\nbuild flags: --release for the profile `release`, -O0 to -O3, -Os, -g, -g0, -flto, -fno-lto, and any other flag of cc"
+        "usage: math [build flags] <file.math or project folder>\n       math run [build flags] <file.math or project folder> [function that takes no value] [-- arguments]\n       math test [build flags] <file.math or project folder>\n       math export <library file or project folder>\n       math explicit <file.math>\n       math c <file.math or library folder>\n       math fmt < file.math\n       math lsp\nbuild flags: --release for the profile `release`, -O0 to -O3, -Os, -g, -g0, -flto, -fno-lto, and any other flag of cc"
     );
     ExitCode::from(2)
 }
@@ -203,7 +204,11 @@ fn fmt() -> Result<ExitCode, String> {
         .map_err(|error| format!("math fmt: cannot read the text: {error}"))?;
     let text = match format(&source) {
         Ok(text) => text,
-        Err(Refused::Unparsed(error)) => return Err(error.describe(STDIN)),
+        // A list of names, like `export.math`, reads as no code.
+        Err(Refused::Unparsed(error)) => match export::format(&source) {
+            Some(text) => text,
+            None => return Err(error.describe(STDIN)),
+        },
         Err(Refused::Changed) => {
             return Err(
                 "math fmt: the formatted text would not read as the same code, so it is not given"

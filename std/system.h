@@ -6,8 +6,8 @@
 #include "text.h"
 
 [[noreturn]] void math_fail(const char *message);
-[[noreturn]] void math_fail_text(const Text *text);
-Text math_env(const Text *name);
+[[noreturn]] void math_fail_text(TextView text);
+Text math_env(TextView name);
 Text math_read_line();
 Text math_read_input();
 void math_keep_args(int64_t argc, char **argv, int64_t skip);

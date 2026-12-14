@@ -6,7 +6,8 @@
 
 use super::{
     Writer,
-    emit::{CExpr, Frame, pointer},
+    emit::{Frame, pointer},
+    texts::view_of,
     value::Way,
 };
 use crate::typed::Type;
@@ -38,7 +39,7 @@ impl Writer<'_> {
     /// the way `print` writes it.
     pub(super) fn write_alone(&mut self, ty: Type, value: &str, f: &mut Frame) {
         if ty == Type::Text {
-            let read = self.address(ty, &CExpr::fixed(value), f);
+            let read = view_of(value, f);
             f.call(format!("math_print_text({read});"));
             return;
         }
@@ -63,7 +64,7 @@ impl Writer<'_> {
             }
             Type::Bool => f.call(format!("math_print_bool({value});")),
             Type::Text => {
-                let read = self.address(ty, &CExpr::fixed(value), f);
+                let read = view_of(value, f);
                 f.call(format!("math_print_quoted({read});"));
             }
             // A function and a handle have no form a program could write
@@ -108,7 +109,7 @@ impl Writer<'_> {
             true,
         );
         f.call("math_print_resume();");
-        f.call(format!("math_print_text(&{});", made.text));
+        f.call(format!("math_print_text({}.view);", made.text));
         self.release(Type::Text, &made.text, f);
     }
 

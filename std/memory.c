@@ -11,7 +11,7 @@ int64_t math_live = 0;
 
 /* The bytes of the blocks of values now, and the most it held at
    once. With the variable MATH_BYTES set, a program tells the most when it
-   ends, so a test can see how much room its values take. */
+   ends, so a test can see how much memory its values take. */
 static int64_t math_held = 0;
 static int64_t math_peak = 0;
 

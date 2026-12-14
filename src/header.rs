@@ -4,12 +4,13 @@
 //! it as the source has them. A bigger function has only its head, with a
 //! body of `..`: its code is in the library file.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use crate::{
     ast::{self, Body, EXPECT, Function, function_type},
     check::World,
     error::{Error, Origin, Pos, Unit},
+    export::{Exports, FILE},
     format::{Refused, format},
     lexer::{TokenKind, scan},
     number::name_of,
@@ -34,17 +35,35 @@ struct Writer<'a> {
     /// The functions the library gives to its users, by where the source
     /// names them. A template is not among them.
     shared: HashMap<Place, usize>,
+    exports: &'a Exports,
+    /// The names of the structs, functions and constants of the library
+    /// that `export.math` does not give, and of the methods it gives on no
+    /// struct.
+    private: HashSet<String>,
+    private_methods: HashSet<String>,
 }
 
-/// Writes the header of the library `name`. `source` is the code of the
-/// build and `checked` what the checker made of it, and `files` are the
-/// source files of the library.
+/// The things the source of the library defines, by their names.
+#[derive(Default)]
+struct Defined {
+    /// Every struct, function, constant and C type.
+    things: HashSet<String>,
+    structs: HashSet<String>,
+    /// The methods of each struct, by the name the source gives the
+    /// struct, with its library in front for a struct of another library.
+    methods: HashMap<String, HashSet<String>>,
+}
+
+/// Writes the header of the library `name`: what `exports` gives of it.
+/// `source` is the code of the build and `checked` what the checker made
+/// of it, and `files` are the source files of the library.
 pub fn write(
     name: &str,
     source: &ast::Program,
     checked: &Program,
     world: &World,
     files: &[File],
+    exports: &Exports,
 ) -> Result<String, Error> {
     let shared = checked
         .functions
@@ -53,84 +72,111 @@ pub fn write(
         .filter(|(_, function)| function.shared)
         .filter_map(|(index, function)| Some((place(function.pos)?, index)))
         .collect();
-    let writer = Writer {
+    let mut writer = Writer {
         checked,
         world,
         files,
         shared,
+        exports,
+        private: HashSet::new(),
+        private_methods: HashSet::new(),
     };
-    let mut pieces: Vec<(Place, String)> = Vec::new();
-    for item in &source.structs {
+    let defined = writer.defined(source);
+    writer.check_names(name, &defined)?;
+    writer.keep_private(&defined);
+    // The pieces stand in the order of `export.math`, each by the place of
+    // its name there, then by its place in the source.
+    let rank = |name: &str| exports.rank(name).unwrap_or(usize::MAX);
+    let mut pieces: Vec<((usize, Place), String)> = Vec::new();
+    for item in source
+        .structs
+        .iter()
+        .filter(|item| exports.gives(&item.name))
+    {
         if let Some((place, text)) = writer.own(item.pos) {
             let whole = &text[item.whole.clone()];
-            pieces.push((place, with_comments(text, item.whole.start, "", whole)));
+            writer.check_struct(item, whole)?;
+            let piece = with_comments(text, item.whole.start, "", whole);
+            pieces.push(((rank(&item.name), place), piece));
         }
     }
-    for item in &source.constants {
+    for item in source
+        .constants
+        .iter()
+        .filter(|item| exports.gives(&item.name))
+    {
         if let Some((place, text)) = writer.own(item.pos) {
             let whole = &text[item.whole.clone()];
-            pieces.push((place, with_comments(text, item.whole.start, "", whole)));
+            writer.only_given(&item.name, whole, item.pos)?;
+            let piece = with_comments(text, item.whole.start, "", whole);
+            pieces.push(((rank(&item.name), place), piece));
         }
     }
-    for block in &source.imports {
-        if let Some((place, text)) = writer.own(block.pos) {
-            let whole = &text[block.whole.clone()];
-            pieces.push((place, with_comments(text, block.whole.start, "", whole)));
+    for (index, block) in source.imports.iter().enumerate() {
+        if let Some((place, text)) = writer.own(block.pos)
+            && let Some((first, shown)) = writer.import(source, index, text)
+        {
+            let piece = with_comments(text, block.whole.start, "", &shown);
+            pieces.push(((first, place), piece));
         }
     }
     let foreign = |function: &&Function| matches!(function.body, Body::Foreign(_));
     for function in source
         .functions
         .iter()
-        .filter(|function| !foreign(function))
+        .filter(|function| !foreign(function) && exports.gives(&function.name))
     {
         if let Some((place, _)) = writer.own(function.pos) {
-            pieces.push((place, writer.function(function, "")));
+            writer.check_function(&function.name, function)?;
+            pieces.push((
+                (rank(&function.name), place),
+                writer.function(function, "")?,
+            ));
         }
     }
     for block in &source.impls {
         let Some((place, _)) = writer.own(block.target.pos) else {
             continue;
         };
-        let target = match &block.target.library {
-            Some(library) => format!("{library}.{}", block.target.name),
-            None => block.target.name.clone(),
-        };
-        let mut methods: Vec<String> = block
-            .methods
-            .iter()
-            .map(|method| writer.function(method, INDENT))
-            .collect();
+        let target = target_of(block);
+        let given = |function: &&Function| exports.gives_method(&target, &function.name);
+        let mut methods = Vec::new();
+        for method in block.methods.iter().filter(given) {
+            writer.check_function(&format!("{target}.{}", method.name), method)?;
+            methods.push(writer.function(method, INDENT)?);
+        }
         // The word `static` stands in front of the name, below its comments.
-        methods.extend(block.statics.iter().map(|function| {
-            let text = writer.function(function, INDENT);
+        for function in block.statics.iter().filter(given) {
+            writer.check_function(&format!("{target}.{}", function.name), function)?;
+            let text = writer.function(function, INDENT)?;
             let head = format!("\n{INDENT}{}", function.name);
-            match text.find(&head) {
+            methods.push(match text.find(&head) {
                 Some(at) => format!(
                     "{}\n{INDENT}static {}",
                     &text[..at],
                     &text[at + 1 + INDENT.len()..]
                 ),
                 None => text.replacen(INDENT, &format!("{INDENT}static "), 1),
-            }
-        }));
-        pieces.push((place, format!("{target} {{\n{}\n}}", methods.join("\n\n"))));
+            });
+        }
+        if !methods.is_empty() {
+            let piece = format!("{target} {{\n{}\n}}", methods.join("\n\n"));
+            pieces.push(((rank(&target), place), piece));
+        }
     }
-    pieces.sort_by_key(|(place, _)| *place);
-    let mut text =
-        format!("// The header of the library `{name}`. The compiler writes it from the source.\n");
-    for (_, piece) in pieces {
-        text.push('\n');
-        text.push_str(&piece);
+    pieces.sort_by_key(|(key, _)| *key);
+    let pieces: Vec<String> = pieces.into_iter().map(|(_, piece)| piece).collect();
+    let mut text = pieces.join("\n\n");
+    if !text.is_empty() {
         text.push('\n');
     }
     // A header that the formatter refuses is a fault of this writer.
     format(&text).map_err(|refused| {
         let why = match refused {
-            Refused::Unparsed(error) => error.describe("the header"),
+            Refused::Unparsed(error) => error.describe("the export"),
             Refused::Changed => "the formatter changed its code".to_string(),
         };
-        Error::new(format!("the header of `{name}` is no Math code: {why}"))
+        Error::new(format!("the export of `{name}` is no Math code: {why}"))
     })
 }
 
@@ -173,15 +219,18 @@ impl Writer<'_> {
     /// A function as the header has it, with the comment above it. Each
     /// line of the comment and the first line of the function start with
     /// `indent`.
-    fn function(&self, function: &Function, indent: &str) -> String {
+    fn function(&self, function: &Function, indent: &str) -> Result<String, Error> {
         let Some((place, text)) = self.own(function.pos) else {
-            return String::new();
+            return Ok(String::new());
         };
         let head = &text[function.head.clone()];
         let body = &text[function.head.end..function.whole.end];
         let shown = match self.shared.get(&place) {
             // A template: each use makes its own copy from the body.
-            None => format!("{head}{body}"),
+            None => {
+                self.only_given(&function.name, body, function.pos)?;
+                format!("{head}{body}")
+            }
             Some(&index) => {
                 let made = &self.checked.functions[index];
                 // The header says what a function gives, also where the
@@ -192,8 +241,12 @@ impl Writer<'_> {
                     String::new()
                 };
                 // A failed `expect` names its place in the source of the
-                // library, which a copy in the header would not have.
-                if small(body, &function.name) && !expects(body) {
+                // library, which a copy in the header would not have. A body
+                // that names what the library keeps stays in the library.
+                if small(body, &function.name)
+                    && !expects(body)
+                    && self.names_private(body).is_none()
+                {
                     format!("{head}{gives}{body}")
                 } else if made.changing {
                     format!("{head}{gives} {{ self = .. }}")
@@ -202,7 +255,267 @@ impl Writer<'_> {
                 }
             }
         };
-        with_comments(text, function.whole.start, indent, &shown)
+        Ok(with_comments(text, function.whole.start, indent, &shown))
+    }
+
+    /// The structs, functions, constants and methods of the library.
+    fn defined(&self, source: &ast::Program) -> Defined {
+        let mut defined = Defined::default();
+        for item in &source.structs {
+            if self.own(item.pos).is_some() {
+                defined.things.insert(item.name.clone());
+                defined.structs.insert(item.name.clone());
+            }
+        }
+        let poses = source
+            .constants
+            .iter()
+            .map(|item| (&item.name, item.pos))
+            .chain(source.functions.iter().map(|item| (&item.name, item.pos)));
+        for (name, pos) in poses {
+            if self.own(pos).is_some() {
+                defined.things.insert(name.clone());
+            }
+        }
+        for block in &source.imports {
+            if self.own(block.pos).is_some() {
+                let handles = block.handles.iter().map(|handle| handle.name.clone());
+                defined.things.extend(handles);
+            }
+        }
+        for block in &source.impls {
+            if self.own(block.target.pos).is_some() {
+                let methods = defined.methods.entry(target_of(block)).or_default();
+                let named = block.methods.iter().chain(&block.statics);
+                methods.extend(named.map(|function| function.name.clone()));
+            }
+        }
+        defined
+    }
+
+    /// Each name of `export.math` is a thing of the library, and each
+    /// method of a list a method of its struct.
+    fn check_names(&self, library: &str, defined: &Defined) -> Result<(), Error> {
+        for item in &self.exports.items {
+            let methods = defined.methods.get(&item.name);
+            let other = item.name.contains('.');
+            if !defined.things.contains(&item.name) && !(other && methods.is_some()) {
+                return Err(self.exports.told(
+                    item.bytes.clone(),
+                    &format!(
+                        "the library `{library}` has no struct, function or constant `{}`",
+                        item.name
+                    ),
+                ));
+            }
+            let Some(listed) = &item.methods else {
+                continue;
+            };
+            if !other && !defined.structs.contains(&item.name) {
+                return Err(self.exports.told(
+                    item.bytes.clone(),
+                    &format!("`{}` is no struct, so it has no methods to list", item.name),
+                ));
+            }
+            for (method, bytes) in listed {
+                if !methods.is_some_and(|methods| methods.contains(method)) {
+                    return Err(self.exports.told(
+                        bytes.clone(),
+                        &format!("`{}` has no method `{method}`", item.name),
+                    ));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Keeps the names of what `export.math` does not give.
+    fn keep_private(&mut self, defined: &Defined) {
+        self.private = defined
+            .things
+            .iter()
+            .filter(|name| !self.exports.gives(name))
+            .cloned()
+            .collect();
+        let mut given = HashSet::new();
+        let mut hidden = HashSet::new();
+        for (owner, methods) in &defined.methods {
+            for method in methods {
+                if self.exports.gives_method(owner, method) {
+                    given.insert(method.clone());
+                } else {
+                    hidden.insert(method.clone());
+                }
+            }
+        }
+        // A method name that 1 struct gives and another keeps may be the
+        // given one.
+        self.private_methods = hidden.difference(&given).cloned().collect();
+    }
+
+    /// The first thing `code` names that the library keeps: a name of its
+    /// own, or a method behind a `.`.
+    fn names_private(&self, code: &str) -> Option<String> {
+        let tokens = scan(code, Origin::Program).tokens;
+        tokens.iter().enumerate().find_map(|(at, token)| {
+            let TokenKind::Ident(word) = &token.kind else {
+                return None;
+            };
+            let method = at > 0 && tokens[at - 1].kind == TokenKind::Dot;
+            let kept = if method {
+                self.private_methods.contains(word)
+            } else {
+                self.private.contains(word)
+            };
+            kept.then(|| word.clone())
+        })
+    }
+
+    /// The code of `what`, which the header shows whole, names only what
+    /// the library gives.
+    fn only_given(&self, what: &str, code: &str, pos: Pos) -> Result<(), Error> {
+        match self.names_private(code) {
+            Some(kept) => Err(Error::at(
+                pos,
+                format!(
+                    "{FILE} gives `{what}`, but its code names `{kept}`, which {FILE} does not give"
+                ),
+            )),
+            None => Ok(()),
+        }
+    }
+
+    /// An exported function takes and gives only what the library gives.
+    /// The code of a template is checked as its text.
+    fn check_function(&self, what: &str, function: &Function) -> Result<(), Error> {
+        let Some(&index) = place(function.pos).and_then(|place| self.shared.get(&place)) else {
+            return Ok(());
+        };
+        let made = &self.checked.functions[index];
+        let takes = made.locals.iter().take(made.params);
+        for (verb, ty) in takes
+            .map(|ty| ("takes", *ty))
+            .chain([("gives", made.result)])
+        {
+            if let Some(kept) = self.private_in(ty) {
+                return Err(Error::at(
+                    function.pos,
+                    format!(
+                        "`{what}` is exported, but it {verb} a `{kept}`, which {FILE} does not name"
+                    ),
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    /// The fields and the cases of an exported struct hold only what the
+    /// library gives. A template struct is checked as its text.
+    fn check_struct(&self, item: &ast::Struct, whole: &str) -> Result<(), Error> {
+        if !item.types.is_empty() {
+            return self.only_given(&item.name, whole, item.pos);
+        }
+        let Some(made) = self
+            .checked
+            .structs
+            .iter()
+            .find(|made| made.unit == Unit::Own && made.name == item.name)
+        else {
+            return Ok(());
+        };
+        let fields = made.fields.iter().map(|field| (&field.name, field.ty));
+        let cases = made
+            .cases
+            .iter()
+            .flat_map(|case| case.data.iter().map(move |ty| (&case.name, *ty)));
+        for (part, ty) in fields.chain(cases) {
+            if let Some(kept) = self.private_in(ty) {
+                return Err(Error::at(
+                    item.pos,
+                    format!(
+                        "`{}` is exported, but its `{part}` holds a `{kept}`, which {FILE} does not name",
+                        item.name
+                    ),
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    /// A struct or a C type of the library in `ty` that it keeps.
+    fn private_in(&self, ty: Type) -> Option<String> {
+        let checked = self.checked;
+        match ty {
+            Type::Struct(index) => {
+                let item = &checked.structs[index];
+                if item.unit == Unit::Own && self.private.contains(&item.name) {
+                    return Some(item.name.clone());
+                }
+                item.of.iter().find_map(|of| self.private_in(*of))
+            }
+            Type::Array(at) => self.private_in(checked.arrays[at]),
+            Type::Dict(at) => {
+                let (key, value) = checked.dicts[at];
+                self.private_in(key).or_else(|| self.private_in(value))
+            }
+            Type::Heap(at) | Type::Weak(at) => self.private_in(checked.heaps[at]),
+            Type::Function(at) => {
+                let (takes, gives) = &checked.callables[at];
+                takes
+                    .iter()
+                    .chain([gives])
+                    .find_map(|ty| self.private_in(*ty))
+            }
+            Type::Handle(at) => {
+                let handle = &checked.handles[at];
+                (handle.unit == Unit::Own && self.private.contains(&handle.name))
+                    .then(|| handle.name.clone())
+            }
+            _ => None,
+        }
+    }
+
+    /// The `import C` block at `index` with the C types and functions the
+    /// library gives, and the first place in `export.math` of a name it
+    /// gives. None when it gives none of them.
+    fn import(&self, source: &ast::Program, index: usize, text: &str) -> Option<(usize, String)> {
+        let block = &source.imports[index];
+        let of_block = |function: &&Function| matches!(&function.body, Body::Foreign(foreign) if foreign.block == index);
+        let all: Vec<&Function> = source.functions.iter().filter(of_block).collect();
+        let functions: Vec<&Function> = all
+            .iter()
+            .copied()
+            .filter(|function| self.exports.gives(&function.name))
+            .collect();
+        let handles: Vec<&str> = block
+            .handles
+            .iter()
+            .map(|handle| handle.name.as_str())
+            .filter(|name| self.exports.gives(name))
+            .collect();
+        let first = functions
+            .iter()
+            .map(|function| function.name.as_str())
+            .chain(handles.iter().copied())
+            .filter_map(|name| self.exports.rank(name))
+            .min()?;
+        let whole = &text[block.whole.clone()];
+        if functions.len() == all.len() && handles.len() == block.handles.len() {
+            return Some((first, whole.to_string()));
+        }
+        let open = whole.find('{')?;
+        let mut shown = format!("{}\n", &whole[..=open]);
+        for handle in handles {
+            shown.push_str(&format!("{INDENT}{handle}\n"));
+        }
+        if let Some(frees) = &block.frees {
+            shown.push_str(&format!("{INDENT}{} frees {}\n", frees.name, ast::TEXT));
+        }
+        for function in functions {
+            shown.push_str(&format!("{INDENT}{}\n", &text[function.whole.clone()]));
+        }
+        shown.push('}');
+        Some((first, shown))
     }
 
     /// A type as the header writes it. The struct of another library has
@@ -260,6 +573,15 @@ impl Writer<'_> {
             Unit::Library(at) => format!("{}.{bare}", self.world.library_name(at)),
             Unit::Own | Unit::Std => bare,
         }
+    }
+}
+
+/// The name of the struct a block of methods is for, with its library in
+/// front for a struct of another library.
+fn target_of(block: &ast::Impl) -> String {
+    match &block.target.library {
+        Some(library) => format!("{library}.{}", block.target.name),
+        None => block.target.name.clone(),
     }
 }
 

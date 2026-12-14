@@ -84,6 +84,9 @@ const USES_GEO: &str = "main {
 
 const USES_GEO_PRINTS: &str = "5\n6\n6\n6\n9\nPoint { x: 6 y: 8 }\n465\nPoint { x: 466 y: 2 }\n0\n";
 
+/// What `geo` of `shapes()` gives.
+const SHAPES_EXPORT: &str = "Point\nTAU\narea\nsquare\nbig\n";
+
 #[test]
 fn every_source_file_of_a_project_is_a_part_of_it() {
     let dir = folder(&[
@@ -154,6 +157,7 @@ fn a_program_uses_a_library_by_the_folder_of_its_project() {
     let dir = folder(&[
         ("geo/math.toml", GEO),
         ("geo/shapes.math", &shapes()),
+        ("geo/export.math", SHAPES_EXPORT),
         ("app/math.toml", BY_PATH),
         ("app/main.math", USES_GEO),
     ]);
@@ -161,15 +165,17 @@ fn a_program_uses_a_library_by_the_folder_of_its_project() {
 }
 
 #[test]
-fn the_header_of_a_library_is_what_it_gives_as_math_code() {
-    let dir = folder(&[("geo/math.toml", GEO), ("geo/shapes.math", &shapes())]);
-    let output = math(&dir, &["header", "geo"]);
+fn the_export_of_a_library_is_what_it_gives_as_math_code() {
+    let dir = folder(&[
+        ("geo/math.toml", GEO),
+        ("geo/shapes.math", &shapes()),
+        ("geo/export.math", SHAPES_EXPORT),
+    ]);
+    let output = math(&dir, &["export", "geo"]);
     assert!(output.status.success());
     assert_eq!(
         String::from_utf8(output.stdout).unwrap(),
-        "// The header of the library `geo`. The compiler writes it from the source.
-
-// A point of the plane.
+        "// A point of the plane.
 Point {
     x: R
     y: R
@@ -204,6 +210,7 @@ fn a_library_file_needs_no_source_of_the_library() {
     let dir = folder(&[
         ("geo/math.toml", GEO),
         ("geo/shapes.math", &shapes()),
+        ("geo/export.math", SHAPES_EXPORT),
         ("app/math.toml", BY_FILE),
         ("app/main.math", USES_GEO),
     ]);
@@ -212,10 +219,10 @@ fn a_library_file_needs_no_source_of_the_library() {
     remove_file(dir.path().join("geo/shapes.math")).unwrap();
     remove_file(dir.path().join("geo/math.toml")).unwrap();
     assert_eq!(run_in(&dir, "app"), USES_GEO_PRINTS);
-    // The header of a library file is in the file.
-    let output = math(&dir, &["header", "geo/geo.mathlib"]);
-    let header = String::from_utf8(output.stdout).unwrap();
-    assert!(header.contains("\nbig R -> R { .. }\n"), "{header}");
+    // The export of a library file is in the file.
+    let output = math(&dir, &["export", "geo/geo.mathlib"]);
+    let export = String::from_utf8(output.stdout).unwrap();
+    assert!(export.contains("\nbig R -> R { .. }\n"), "{export}");
 }
 
 #[test]
@@ -223,6 +230,7 @@ fn a_changed_library_is_built_again() {
     let dir = folder(&[
         ("geo/math.toml", GEO),
         ("geo/shapes.math", &big("scale")),
+        ("geo/export.math", "scale\n"),
         ("app/math.toml", BY_PATH),
         ("app/main.math", "main {\n    print(scale(1))\n}\n"),
     ]);
@@ -241,11 +249,13 @@ fn the_same_name_in_2_libraries_needs_the_library_in_front() {
             "geo/a.math",
             "Point { x: R y: R }\narea(w: R, h: R) -> R = w * h\nonly_geo R = a\n",
         ),
+        ("geo/export.math", "Point\narea\nonly_geo\n"),
         ("shapes/math.toml", "[package]\nname = \"shapes\"\n"),
         (
             "shapes/a.math",
             "Point { x: R }\narea(w: R, h: R) -> R = w * h / 2\n",
         ),
+        ("shapes/export.math", "Point\narea\n"),
         ("app/math.toml", libraries),
         ("app/main.math", "main {\n    print(area(2, 3))\n}\n"),
     ]);
@@ -299,6 +309,7 @@ fn a_program_cannot_define_a_name_of_a_library_it_uses() {
             "geo/a.math",
             "Point { x: R y: R }\nLIMIT = 3\narea(w: R, h: R) -> R = w * h\n",
         ),
+        ("geo/export.math", "Point\nLIMIT\narea\n"),
         ("app/math.toml", BY_PATH),
         ("app/main.math", "area R = a\nmain { }\n"),
     ]);
@@ -329,10 +340,11 @@ fn a_program_cannot_define_a_name_of_a_library_it_uses() {
 }
 
 #[test]
-fn a_library_has_no_main_and_only_a_header_hides_a_body() {
+fn a_library_has_no_main_and_only_an_export_hides_a_body() {
     let dir = folder(&[
         ("geo/math.toml", GEO),
         ("geo/a.math", "area(w: R, h: R) -> R = w * h\nmain { }\n"),
+        ("geo/export.math", "area\n"),
         ("app/math.toml", BY_PATH),
         ("app/main.math", "main {\n    print(area(1, 2))\n}\n"),
     ]);
@@ -356,7 +368,7 @@ fn a_library_has_no_main_and_only_a_header_hides_a_body() {
     .unwrap();
     assert_eq!(
         error_in(&dir, &["run", "app"]),
-        "app/main.math:1:1: a body of `..` stands only in the header of a library"
+        "app/main.math:1:1: a body of `..` stands only in the export of a library"
     );
     // The name in the project file is the name of the library.
     let other = "[package]\nname = \"app\"\n\n[dependencies]\nshapes = { path = \"../geo\" }\n";
@@ -376,6 +388,7 @@ fn a_library_can_use_a_library() {
             "base/v.math",
             "V { x: R y: R }\nV {\n    + V = V { x: x + a.x y: y + a.y }\n}\n",
         ),
+        ("base/export.math", "V\n"),
         ("geo/math.toml", geo),
         (
             "geo/a.math",
@@ -384,6 +397,7 @@ fn a_library_can_use_a_library() {
                 big("big")
             ),
         ),
+        ("geo/export.math", "start\nshift\nbig\n"),
         ("app/math.toml", BY_PATH),
         (
             "app/main.math",
@@ -392,16 +406,16 @@ fn a_library_can_use_a_library() {
     ]);
     // The program names only `geo`, and `geo` brings `base` with it.
     assert_eq!(run_in(&dir, "app"), "V { x: 2 y: 3 }\n465\n");
-    let output = math(&dir, &["header", "geo"]);
-    let header = String::from_utf8(output.stdout).unwrap();
+    let output = math(&dir, &["export", "geo"]);
+    let export = String::from_utf8(output.stdout).unwrap();
     // What a function gives is written with the library of its struct.
     assert!(
-        header.contains("\nstart -> base.V = V { x: 1 y: 2 }\n"),
-        "{header}"
+        export.starts_with("start -> base.V = V { x: 1 y: 2 }\n"),
+        "{export}"
     );
     assert!(
-        header.contains("\nshift(v: V, by: R) -> base.V = "),
-        "{header}"
+        export.contains("\nshift(v: V, by: R) -> base.V = "),
+        "{export}"
     );
     // The program does not use `base`, so it cannot name its struct.
     write(
@@ -420,6 +434,7 @@ fn a_second_build_takes_the_kept_code_and_makes_the_same_program() {
     let dir = folder(&[
         ("geo/math.toml", GEO),
         ("geo/shapes.math", &shapes()),
+        ("geo/export.math", SHAPES_EXPORT),
         ("app/math.toml", BY_PATH),
         ("app/main.math", USES_GEO),
     ]);
@@ -526,6 +541,7 @@ fn a_run_with_no_change_starts_the_kept_program() {
     let dir = folder(&[
         ("geo/math.toml", GEO),
         ("geo/shapes.math", &shapes()),
+        ("geo/export.math", SHAPES_EXPORT),
         ("app/math.toml", BY_PATH),
         (
             "app/main.math",
@@ -550,7 +566,7 @@ fn a_run_with_no_change_starts_the_kept_program() {
         use std::os::unix::fs::MetadataExt;
         program.metadata().unwrap().ino()
     };
-    // A change behind the header of the library changes the program.
+    // A change behind the export of the library changes the program.
     write(
         dir.path().join("geo/shapes.math"),
         shapes().replace("a * 30", "a * 31"),
@@ -613,27 +629,28 @@ total Weak<Node> -> Z {
     let dir = folder(&[
         ("tree/math.toml", tree),
         ("tree/nodes.math", nodes),
+        ("tree/export.math", "Node\ntotal\n"),
         ("app/math.toml", app),
         ("app/main.math", main),
     ]);
     assert!(math(&dir, &["tree"]).status.success());
     remove_file(dir.path().join("tree/nodes.math")).unwrap();
     remove_file(dir.path().join("tree/math.toml")).unwrap();
-    let output = math(&dir, &["header", "tree/tree.mathlib"]);
-    let header = String::from_utf8(output.stdout).unwrap();
+    let output = math(&dir, &["export", "tree/tree.mathlib"]);
+    let export = String::from_utf8(output.stdout).unwrap();
     assert!(
-        header.contains("    parent: Weak<Node>\n    kids: [Heap<Node>]\n"),
-        "{header}"
+        export.contains("    parent: Weak<Node>\n    kids: [Heap<Node>]\n"),
+        "{export}"
     );
     assert!(
-        header.contains("    adopt Heap<Node> {\n        kids.append(a)\n    }\n"),
-        "{header}"
+        export.contains("    adopt Heap<Node> {\n        kids.append(a)\n    }\n"),
+        "{export}"
     );
     assert!(
-        header.contains("\ntotal Weak<Node> -> Z { .. }\n"),
-        "{header}"
+        export.contains("\ntotal Weak<Node> -> Z { .. }\n"),
+        "{export}"
     );
-    assert!(header.contains("\n    static leaf Z -> Node"), "{header}");
+    assert!(export.contains("\n    static leaf Z -> Node"), "{export}");
     assert_eq!(run_in(&dir, "app"), "3\n5\n0\n");
 }
 
@@ -642,6 +659,7 @@ fn behind_a_type_of_a_library_stands_a_static_function() {
     let dir = folder(&[
         ("geo/math.toml", GEO),
         ("geo/shapes.math", &shapes()),
+        ("geo/export.math", SHAPES_EXPORT),
         ("app/math.toml", BY_PATH),
         ("app/main.math", "main {\n    print(geo.Point.type)\n}\n"),
     ]);

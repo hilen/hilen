@@ -4,6 +4,7 @@
 use super::{
     Writer,
     emit::{CExpr, Effect, Frame, Held, Loop, Node, declare, pointer},
+    texts::{VIEW, view_of},
     value::{refused, wrapped},
 };
 use crate::{
@@ -27,6 +28,9 @@ impl Writer<'_> {
             .collect();
         f.lent = (0..function.locals.len())
             .map(|local| function.lent.contains(&local))
+            .collect();
+        f.views = (0..function.locals.len())
+            .map(|local| self.is_view(at, local))
             .collect();
         f.changing = function.changing;
         f.result = function.result;
@@ -160,10 +164,13 @@ impl Writer<'_> {
 
     /// The C type of the parameter `local` of the function at `at`. The code
     /// of a function value gets the value itself by its address.
-    fn param_type(&self, at: usize, local: usize) -> String {
+    pub(super) fn param_type(&self, at: usize, local: usize) -> String {
         let function = self.function_at(at);
         if local == 0 && function.captures.is_some() {
             return "math_function *".to_string();
+        }
+        if self.is_view(at, local) {
+            return VIEW.to_string();
         }
         self.c_type(function.locals[local])
     }
@@ -349,7 +356,7 @@ impl Writer<'_> {
         f.open();
         if stops {
             if let Some(reason) = &reason {
-                f.call(format!("math_fail_text(&{reason});"));
+                f.call(format!("math_fail_text({});", view_of(reason, f)));
             }
         } else {
             // `Err` and `None` are the second case of their enums. The

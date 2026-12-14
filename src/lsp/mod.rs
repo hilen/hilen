@@ -4,7 +4,9 @@
 mod body;
 mod c_code;
 mod content;
+mod definition;
 mod explicit;
+mod exports;
 mod heads;
 mod index;
 mod known;
@@ -20,15 +22,14 @@ use std::{borrow::Cow, cell::RefCell, collections::HashMap, mem::take, ops::Rang
 use lsp_server::{Connection, ErrorCode, Message, Notification, Request, RequestId, Response};
 use lsp_types::{
     CodeLens, CodeLensOptions, CodeLensParams, Command, CompletionItem, CompletionItemKind,
-    CompletionOptions, CompletionParams, CompletionResponse, GotoDefinitionParams,
-    GotoDefinitionResponse, Hover, HoverContents, HoverParams, HoverProviderCapability,
-    InitializeParams, InlayHint, InlayHintKind, InlayHintLabel, InlayHintParams, Location,
-    MarkupContent, MarkupKind, OneOf, Position, PublishDiagnosticsParams, ReferenceParams,
-    RenameParams, SemanticToken, SemanticTokenModifier, SemanticTokenType, SemanticTokens,
-    SemanticTokensFullOptions, SemanticTokensLegend, SemanticTokensOptions, SemanticTokensParams,
-    SemanticTokensResult, SemanticTokensServerCapabilities, ServerCapabilities, ServerInfo,
-    TextDocumentPositionParams, TextDocumentSyncCapability, TextDocumentSyncKind, TextEdit, Uri,
-    WorkspaceEdit,
+    CompletionOptions, CompletionParams, CompletionResponse, Hover, HoverContents, HoverParams,
+    HoverProviderCapability, InitializeParams, InlayHint, InlayHintKind, InlayHintLabel,
+    InlayHintParams, Location, MarkupContent, MarkupKind, OneOf, Position,
+    PublishDiagnosticsParams, ReferenceParams, RenameParams, SemanticToken, SemanticTokenModifier,
+    SemanticTokenType, SemanticTokens, SemanticTokensFullOptions, SemanticTokensLegend,
+    SemanticTokensOptions, SemanticTokensParams, SemanticTokensResult,
+    SemanticTokensServerCapabilities, ServerCapabilities, ServerInfo, TextDocumentPositionParams,
+    TextDocumentSyncCapability, TextDocumentSyncKind, TextEdit, Uri, WorkspaceEdit,
     notification::{
         DidChangeTextDocument, DidCloseTextDocument, DidOpenTextDocument,
         Notification as NotificationKind, PublishDiagnostics,
@@ -437,21 +438,11 @@ impl Server {
         let Some(mut project) = Project::find(&path)? else {
             return Ok(None);
         };
-        let open: HashMap<PathBuf, &String> = self
-            .docs
+        self.open_texts(&mut project);
+        let own = project
+            .files
             .iter()
-            .filter_map(|(uri, text)| Some((file_of(uri)?, text)))
-            .collect();
-        let mut own = None;
-        for (at, file) in project.files.iter_mut().enumerate() {
-            let place = project.folder.join(&file.name);
-            if let Some(text) = open.get(&place) {
-                file.text.clone_from(text);
-            }
-            if place == path {
-                own = Some(at);
-            }
-        }
+            .position(|file| project.folder.join(&file.name) == path);
         Ok(own.map(|own| Around { project, own }))
     }
 
@@ -496,24 +487,6 @@ impl Server {
         let uri = &params.text_document.uri;
         let view = self.view(uri)?;
         encoded(&view.lines, &view.index.marks)
-    }
-
-    /// Where the name under the cursor is defined: in its file, in another
-    /// source file of its project, or in the copy of a file of the standard
-    /// library or of the header of a library.
-    fn definition(&self, params: &GotoDefinitionParams) -> Option<GotoDefinitionResponse> {
-        let place = &params.text_document_position_params;
-        let (view, symbol) = self.symbol_at(place)?;
-        let (home, bytes) = view.known().definition(&symbol)?;
-        let location = match home {
-            Home::Here => Location::new(place.text_document.uri.clone(), view.lines.range(&bytes)),
-            Home::Library(at) => {
-                let book = view.shelf.get(at)?;
-                let lines = Lines::new(&book.text, self.encoding);
-                Location::new(book.uri.clone()?, lines.range(&bytes))
-            }
-        };
-        Some(GotoDefinitionResponse::Scalar(location))
     }
 
     fn hover(&self, params: &HoverParams) -> Option<Hover> {

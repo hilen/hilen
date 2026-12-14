@@ -73,12 +73,12 @@ fn every_example_runs() {
         let file = root.join(path);
         assert_eq!(math(&["run", file.to_str().unwrap()]), prints, "{path}");
     }
-    // The library of the example gives its header.
+    // The library of the example gives its export.
     let library = root.join("libraries").join("gm");
-    let header = math(&["header", library.to_str().unwrap()]);
+    let export = math(&["export", library.to_str().unwrap()]);
     assert!(
-        header.contains("hello -> Text = \"hello from gm\"\n"),
-        "{header}"
+        export.contains("hello -> Text = \"hello from gm\"\n"),
+        "{export}"
     );
 }
 

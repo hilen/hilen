@@ -159,7 +159,7 @@ main {
     assert_eq!(run(source), "2\n1\nt\n3\n");
 }
 
-/// A library gives a template with type names in its header as the
+/// A library gives a template with type names in its export as the
 /// source has it, and a program uses it.
 #[test]
 fn a_library_gives_its_type_names() {
@@ -183,6 +183,7 @@ keys_of<Key, Value> Table<Key, Value> -> [Key] = a.keys
     let dir = folder(&[
         ("store/math.toml", "[package]\nname = \"store\"\n"),
         ("store/table.math", library),
+        ("store/export.math", "Table\nkeys_of\n"),
         (
             "app/math.toml",
             "[package]\nname = \"app\"\n\n[dependencies]\nstore = { path = \"../store\" }\n",
@@ -190,12 +191,12 @@ keys_of<Key, Value> Table<Key, Value> -> [Key] = a.keys
         ("app/main.math", program),
     ]);
     assert_eq!(run_in(&dir, "app"), "Some(\"a\")\n[\"a\"]\n");
-    let output = math(&dir, &["header", "store"]);
-    let header = String::from_utf8(output.stdout).unwrap();
-    assert!(header.contains("\nTable<Key, Value> {\n"), "{header}");
+    let output = math(&dir, &["export", "store"]);
+    let export = String::from_utf8(output.stdout).unwrap();
+    assert!(export.starts_with("Table<Key, Value> {\n"), "{export}");
     assert!(
-        header.contains("\nkeys_of<Key, Value> Table<Key, Value> -> [Key] = a.keys\n"),
-        "{header}"
+        export.contains("\nkeys_of<Key, Value> Table<Key, Value> -> [Key] = a.keys\n"),
+        "{export}"
     );
 }
 

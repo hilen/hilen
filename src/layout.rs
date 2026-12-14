@@ -101,7 +101,7 @@ fn address(spare: bool) -> Layout {
 
 /// A text, a list or a function value: `words` parts of 8 bytes, the first
 /// an address that is never 0 while a program holds it. A text and a list
-/// have the address of their block, the count and the room, a function value
+/// have the address of their block, the count and the capacity, a function value
 /// its table and the address of its copies.
 fn owner(words: u32) -> Layout {
     Layout {
@@ -265,15 +265,15 @@ fn tagged(structs: &[Struct], item: &Struct) -> Layout {
     let biggest = data.iter().map(|case| case.size).max().unwrap_or(0);
     let align = payload.max(tag.bytes());
     let cases = u64::try_from(item.cases.len()).unwrap_or(u64::MAX);
-    let room = 1_u64 << (tag.bytes() * 8);
+    let tag_values = 1_u64 << (tag.bytes() * 8);
     Layout {
         parts,
         size: align_up(start + biggest, align),
         align,
-        spare: (cases < room).then_some(Spare {
+        spare: (cases < tag_values).then_some(Spare {
             part: 0,
             value: cases,
-            count: room - cases,
+            count: tag_values - cases,
         }),
     }
 }

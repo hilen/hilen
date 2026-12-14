@@ -111,7 +111,7 @@ impl World<'_> {
             Origin::Program => named(0),
             Origin::File(at) => named(at),
             Origin::Library(at) => format!("std/{}", FILES.get(at).map_or("?", |file| file.name)),
-            Origin::Header(at) => format!("the header of `{}`", self.library_name(at)),
+            Origin::Header(at) => format!("the export of `{}`", self.library_name(at)),
         };
         format!("{file}:{}:{}", pos.line, pos.column)
     }

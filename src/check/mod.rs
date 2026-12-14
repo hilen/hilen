@@ -330,7 +330,7 @@ fn bodiless(function: &ast::Function) -> Result<(), Error> {
     match function.body {
         Body::Hidden { .. } if !matches!(unit, Unit::Library(_)) => Err(Error::at(
             function.pos,
-            "a body of `..` stands only in the header of a library",
+            "a body of `..` stands only in the export of a library",
         )),
         Body::ImportC if unit != Unit::Std => Err(Error::at(
             function.pos,
@@ -442,7 +442,7 @@ impl<'a> Tables<'a> {
                 Body::Hidden { .. } => {
                     return Err(Error::at(
                         function.pos,
-                        format!("the template `{name}` needs its body, a header has it too"),
+                        format!("the template `{name}` needs its body, an export has it too"),
                     ));
                 }
                 Body::Foreign(_) => {

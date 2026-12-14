@@ -53,7 +53,7 @@ main {
     print(kind(500))
     print(kind(5))
     greet(\"\")
-    greet(\"Vilnius\")
+    greet(\"London\")
     print(only_returns(21))
     i = 0
     while true {
@@ -68,7 +68,7 @@ main {
 ";
     assert_eq!(
         run(source),
-        "Some(8)\nNone\n-1\n0\n1\nbig\nsmall\nnobody\nVilnius\n42\n1\n2\n3\n"
+        "Some(8)\nNone\n-1\n0\n1\nbig\nsmall\nnobody\nLondon\n42\n1\n2\n3\n"
     );
 }
 
@@ -137,7 +137,7 @@ main {
     print(quarter(-8))
     print(eighth(16))
     print(eighth(-1))
-    print(shout(\"labas rytas\"))
+    print(shout(\"good morning\"))
     print(shout(\"\"))
     print(check(1))
     print(check(-1))
@@ -150,7 +150,7 @@ main {
     let (printed, told) = stops(source);
     assert_eq!(
         printed,
-        "Ok(2)\nErr(\"-8 is below 0\")\nOk(2)\nErr(\"-1 is below 0\")\nSome(\"labas!\")\nNone\nOk\nErr(\"-1 is below 0\")\n3.5\n"
+        "Ok(2)\nErr(\"-8 is below 0\")\nOk(2)\nErr(\"-1 is below 0\")\nSome(\"good!\")\nNone\nOk\nErr(\"-1 is below 0\")\n3.5\n"
     );
     assert_eq!(told, "error: -3 is below 0\n");
 }

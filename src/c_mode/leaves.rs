@@ -5,6 +5,7 @@
 use super::{
     Writer,
     emit::{Frame, Node},
+    texts::view_of,
 };
 use crate::{
     layout::{Kind as Part, layout},
@@ -19,10 +20,16 @@ impl Writer<'_> {
     pub(super) fn leaves(&mut self, ty: Type, values: &[String], same: bool, f: &mut Frame) {
         let program = self.program;
         let visit = |f: &mut Frame, leaf: Leaf, parts: Vec<String>| match (same, leaf) {
-            (false, Leaf::Text) => f.line(format!("hash = math_hash_text(hash, &{});", parts[0])),
+            (false, Leaf::Text) => {
+                let text = view_of(&parts[0], f);
+                f.line(format!("hash = math_hash_text(hash, {text});"));
+            }
             (false, Leaf::Real) => f.line(format!("hash = math_hash_real(hash, {});", parts[0])),
             (false, Leaf::Bits) => f.line(format!("hash = math_hash_bits(hash, {});", parts[0])),
-            (true, Leaf::Text) => f.line(format!("same &= Text_eq(&{}, &{});", parts[0], parts[1])),
+            (true, Leaf::Text) => {
+                let (one, other) = (view_of(&parts[0], f), view_of(&parts[1], f));
+                f.line(format!("same &= Text_eq({one}, {other});"));
+            }
             (true, Leaf::Real) => {
                 f.line(format!("same &= math_eq_real({}, {});", parts[0], parts[1]))
             }

@@ -420,6 +420,7 @@ mod tests {
     };
 
     use super::*;
+    use crate::export;
 
     fn formatted(source: &str) -> String {
         format(source).unwrap()
@@ -713,8 +714,17 @@ Counter {
             sources(&root.join(folder), &mut paths);
             for path in paths {
                 let text = read_to_string(&path).unwrap();
-                let once = formatted(&text);
-                assert_eq!(formatted(&once), once, "{}", path.display());
+                // `export.math` is a list of names, which `math fmt` writes
+                // as such.
+                let format = |text: &str| {
+                    if path.ends_with(export::FILE) {
+                        export::format(text).unwrap()
+                    } else {
+                        formatted(text)
+                    }
+                };
+                let once = format(&text);
+                assert_eq!(format(&once), once, "{}", path.display());
                 // The examples and the sources of the tests are as the
                 // formatter leaves them. The standard library keeps its
                 // comments in columns by hand.

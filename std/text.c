@@ -8,25 +8,26 @@
 /* Every empty text points here, so it takes no memory of its own. */
 static char math_empty_text[1] = "";
 
-/* The bytes of the block of a text of `room` bytes, with its 0 byte. */
-static size_t math_text_bytes(int64_t room) {
-    return (size_t)room + 1;
+/* The bytes of the block of a text with a capacity of `capacity` bytes,
+   with its 0 byte. */
+static size_t math_text_bytes(int64_t capacity) {
+    return (size_t)capacity + 1;
 }
 
 Text Text_with_length(int64_t length) {
     if (length == 0) {
-        return (Text){math_empty_text, 0, 0};
+        return (Text){{math_empty_text, 0}, 0};
     }
     char *bytes = math_take(math_text_bytes(length));
     bytes[length] = 0;
     math_live++;
-    return (Text){bytes, length, length};
+    return (Text){{bytes, length}, length};
 }
 
 Text Text_new(const char *bytes, int64_t length) {
     Text text = Text_with_length(length);
     if (length > 0) {
-        memcpy(text.bytes, bytes, (size_t)length);
+        memcpy((char *)text.view.bytes, bytes, (size_t)length);
     }
     return text;
 }
@@ -39,107 +40,109 @@ Text Text_of_c(const char *bytes) {
 }
 
 /* A copy of a text, which shares nothing with it. */
-Text Text_clone(const Text *text) {
-    if (text->bytes == nullptr) {
-        return *text;
+Text Text_clone(TextView text) {
+    if (text.bytes == nullptr) {
+        return (Text){};
     }
     math_clones++;
-    return Text_new(text->bytes, text->length);
+    return Text_new(text.bytes, text.length);
 }
 
 void Text_drop(Text text) {
-    if (text.room == 0) {
+    if (text.capacity == 0) {
         return;
     }
-    math_give(text.bytes, math_text_bytes(text.room));
+    math_give((char *)text.view.bytes, math_text_bytes(text.capacity));
     math_live--;
 }
 
-bool Text_eq(const Text *first, const Text *second) {
-    return first->length == second->length &&
-           memcmp(first->bytes, second->bytes, (size_t)first->length) == 0;
+bool Text_eq(TextView first, TextView second) {
+    return first.length == second.length &&
+           memcmp(first.bytes, second.bytes, (size_t)first.length) == 0;
 }
 
 /* The order of 2 texts by their bytes: below 0 when the first goes in
    front, 0 when they are the same. A text that starts another one goes
    in front of it. */
-static int math_compare(const Text *first, const Text *second) {
-    int64_t shared = first->length < second->length ? first->length : second->length;
-    int found = memcmp(first->bytes, second->bytes, (size_t)shared);
+static int math_compare(TextView first, TextView second) {
+    int64_t shared = first.length < second.length ? first.length : second.length;
+    int found = memcmp(first.bytes, second.bytes, (size_t)shared);
     if (found != 0) {
         return found;
     }
-    return (first->length > second->length) - (first->length < second->length);
+    return (first.length > second.length) - (first.length < second.length);
 }
 
 /* The bytes of `first` go in front of the ones of `second`. */
-bool Text_lt(const Text *first, const Text *second) {
+bool Text_lt(TextView first, TextView second) {
     return math_compare(first, second) < 0;
 }
 
 /* The methods of a text. */
 
-int64_t Text_count(const Text *text) {
+int64_t Text_count(TextView text) {
     int64_t letters = 0;
-    for (int64_t at = 0; at < text->length; at++) {
+    for (int64_t at = 0; at < text.length; at++) {
         /* A letter of UTF-8 is 1 first byte and the bytes of the form
            10xxxxxx behind it. */
-        letters += ((unsigned char)text->bytes[at] & 0xC0) != 0x80;
+        letters += ((unsigned char)text.bytes[at] & 0xC0) != 0x80;
     }
     return letters;
 }
 
-bool Text_is_empty(const Text *text) {
-    return text->length == 0;
+bool Text_is_empty(TextView text) {
+    return text.length == 0;
 }
 
 /* `+=`: `added` bytes at `bytes` behind the ones of `text`. The text
-   grows where it is, into room that doubles when it is full, so a text that
-   grows piece by piece is copied only a few times. The bytes may be the
-   ones of `text` itself. */
+   grows where it is, into a capacity that doubles when it is full, so a
+   text that grows piece by piece is copied only a few times. The bytes
+   may be the ones of `text` itself. */
 void Text_add_assign_bytes(Text *text, const char *bytes, int64_t added) {
     if (added == 0) {
         return;
     }
-    int64_t before = text->length;
+    int64_t before = text->view.length;
     int64_t length = before + added;
-    if (length > text->room) {
-        int64_t room = text->room < 16 ? 32 : text->room * 2;
-        if (room < length) {
-            room = length;
+    char *own = (char *)text->view.bytes;
+    if (length > text->capacity) {
+        int64_t capacity = text->capacity < 16 ? 32 : text->capacity * 2;
+        if (capacity < length) {
+            capacity = length;
         }
-        if (text->room == 0) {
-            text->bytes = math_take(math_text_bytes(room));
+        if (text->capacity == 0) {
+            own = math_take(math_text_bytes(capacity));
+            memcpy(own, text->view.bytes, (size_t)before);
             math_live++;
         } else {
-            int same = bytes == text->bytes;
-            text->bytes =
-                math_retake(text->bytes, math_text_bytes(text->room), math_text_bytes(room));
+            int same = bytes == text->view.bytes;
+            own = math_retake(own, math_text_bytes(text->capacity), math_text_bytes(capacity));
             if (same) {
-                bytes = text->bytes;
+                bytes = own;
             }
         }
-        text->room = room;
+        text->capacity = capacity;
     }
-    memcpy(text->bytes + before, bytes, (size_t)added);
-    text->length = length;
-    text->bytes[length] = 0;
+    memcpy(own + before, bytes, (size_t)added);
+    own[length] = 0;
+    text->view = (TextView){own, length};
 }
 
-void Text_add_assign(Text *text, const Text *piece) {
-    Text_add_assign_bytes(text, piece->bytes, piece->length);
+void Text_add_assign(Text *text, TextView piece) {
+    Text_add_assign_bytes(text, piece.bytes, piece.length);
 }
 
 /* 1 when the text holds exactly the `length` bytes at `bytes`. */
-bool Text_eq_bytes(const Text *text, const char *bytes, int64_t length) {
-    return text->length == length && memcmp(text->bytes, bytes, (size_t)length) == 0;
+bool Text_eq_bytes(TextView text, const char *bytes, int64_t length) {
+    return text.length == length && memcmp(text.bytes, bytes, (size_t)length) == 0;
 }
 
-Text Text_add(const Text *first, const Text *second) {
-    Text text = Text_with_length(first->length + second->length);
-    if (text.length > 0) {
-        memcpy(text.bytes, first->bytes, (size_t)first->length);
-        memcpy(text.bytes + first->length, second->bytes, (size_t)second->length);
+Text Text_add(TextView first, TextView second) {
+    Text text = Text_with_length(first.length + second.length);
+    if (text.view.length > 0) {
+        char *into = (char *)text.view.bytes;
+        memcpy(into, first.bytes, (size_t)first.length);
+        memcpy(into + first.length, second.bytes, (size_t)second.length);
     }
     return text;
 }
@@ -155,12 +158,12 @@ static int math_digits(const char **at) {
 /* The number a text is: `Some` with the number, or `None`. A number is
    written as in Math, with a sign in front if any, or as `print` writes one
    that has no end, `inf` or `nan`. */
-Option_R Text_number(const Text *text) {
+Option_R Text_number(TextView text) {
     Option_R none = {.tag = 1};
-    if (strlen(text->bytes) != (size_t)text->length) {
+    if (strlen(text.bytes) != (size_t)text.length) {
         return none;
     }
-    const char *start = text->bytes;
+    const char *start = text.bytes;
     const char *at = start;
     if (*at == '+' || *at == '-') {
         at++;
@@ -193,7 +196,7 @@ Option_R Text_number(const Text *text) {
 
 static void math_text_up(void *element) {
     Text *text = element;
-    *text = Text_clone(text);
+    *text = Text_clone(text->view);
 }
 
 static void math_text_down(void *element) {
@@ -220,21 +223,21 @@ static int math_blank(char c) {
 
 /* The lines of a text, without their ends. An end is `\n` or `\r\n`, and
    the end of the last line is no start of 1 more. */
-Array Text_lines(const Text *text) {
+Array Text_lines(TextView text) {
     Array lines = math_texts_new();
     int64_t start = 0;
-    for (int64_t at = 0; at <= text->length; at++) {
-        if (at < text->length && text->bytes[at] != '\n') {
+    for (int64_t at = 0; at <= text.length; at++) {
+        if (at < text.length && text.bytes[at] != '\n') {
             continue;
         }
-        if (at == text->length && at == start) {
+        if (at == text.length && at == start) {
             break;
         }
         int64_t end = at;
-        if (end > start && text->bytes[end - 1] == '\r') {
+        if (end > start && text.bytes[end - 1] == '\r') {
             end--;
         }
-        math_texts_add(&lines, text->bytes + start, end - start);
+        math_texts_add(&lines, text.bytes + start, end - start);
         start = at + 1;
     }
     return lines;
@@ -242,19 +245,19 @@ Array Text_lines(const Text *text) {
 
 /* The words of a text: the pieces between spaces, tabs and ends of
    lines. */
-Array Text_words(const Text *text) {
+Array Text_words(TextView text) {
     Array words = math_texts_new();
     int64_t at = 0;
-    while (at < text->length) {
-        while (at < text->length && math_blank(text->bytes[at])) {
+    while (at < text.length) {
+        while (at < text.length && math_blank(text.bytes[at])) {
             at++;
         }
         int64_t start = at;
-        while (at < text->length && !math_blank(text->bytes[at])) {
+        while (at < text.length && !math_blank(text.bytes[at])) {
             at++;
         }
         if (at > start) {
-            math_texts_add(&words, text->bytes + start, at - start);
+            math_texts_add(&words, text.bytes + start, at - start);
         }
     }
     return words;
@@ -262,14 +265,14 @@ Array Text_words(const Text *text) {
 
 /* The pieces of a text between each 2 places of `separator`, empty ones
    too. An empty separator gives each letter. */
-Array Text_split(const Text *text, const Text *separator) {
+Array Text_split(TextView text, TextView separator) {
     Array pieces = math_texts_new();
-    int64_t width = separator->length;
+    int64_t width = separator.length;
     if (width == 0) {
         int64_t start = 0;
-        for (int64_t at = 1; at <= text->length; at++) {
-            if (at == text->length || ((unsigned char)text->bytes[at] & 0xC0) != 0x80) {
-                math_texts_add(&pieces, text->bytes + start, at - start);
+        for (int64_t at = 1; at <= text.length; at++) {
+            if (at == text.length || ((unsigned char)text.bytes[at] & 0xC0) != 0x80) {
+                math_texts_add(&pieces, text.bytes + start, at - start);
                 start = at;
             }
         }
@@ -277,84 +280,84 @@ Array Text_split(const Text *text, const Text *separator) {
     }
     int64_t start = 0;
     int64_t at = 0;
-    while (at + width <= text->length) {
-        if (memcmp(text->bytes + at, separator->bytes, (size_t)width) == 0) {
-            math_texts_add(&pieces, text->bytes + start, at - start);
+    while (at + width <= text.length) {
+        if (memcmp(text.bytes + at, separator.bytes, (size_t)width) == 0) {
+            math_texts_add(&pieces, text.bytes + start, at - start);
             at += width;
             start = at;
         } else {
             at++;
         }
     }
-    math_texts_add(&pieces, text->bytes + start, text->length - start);
+    math_texts_add(&pieces, text.bytes + start, text.length - start);
     return pieces;
 }
 
 /* The text without the spaces, tabs and ends of lines at its 2 ends. */
-Text Text_trim(const Text *text) {
+Text Text_trim(TextView text) {
     int64_t start = 0;
-    int64_t end = text->length;
-    while (start < end && math_blank(text->bytes[start])) {
+    int64_t end = text.length;
+    while (start < end && math_blank(text.bytes[start])) {
         start++;
     }
-    while (end > start && math_blank(text->bytes[end - 1])) {
+    while (end > start && math_blank(text.bytes[end - 1])) {
         end--;
     }
-    return Text_new(text->bytes + start, end - start);
+    return Text_new(text.bytes + start, end - start);
 }
 
-bool Text_contains(const Text *text, const Text *part) {
-    for (int64_t at = 0; at + part->length <= text->length; at++) {
-        if (memcmp(text->bytes + at, part->bytes, (size_t)part->length) == 0) {
+bool Text_contains(TextView text, TextView part) {
+    for (int64_t at = 0; at + part.length <= text.length; at++) {
+        if (memcmp(text.bytes + at, part.bytes, (size_t)part.length) == 0) {
             return true;
         }
     }
     return false;
 }
 
-bool Text_starts_with(const Text *text, const Text *part) {
-    return part->length <= text->length &&
-           memcmp(text->bytes, part->bytes, (size_t)part->length) == 0;
+bool Text_starts_with(TextView text, TextView part) {
+    return part.length <= text.length &&
+           memcmp(text.bytes, part.bytes, (size_t)part.length) == 0;
 }
 
-bool Text_ends_with(const Text *text, const Text *part) {
-    int64_t from = text->length - part->length;
-    return from >= 0 && memcmp(text->bytes + from, part->bytes, (size_t)part->length) == 0;
+bool Text_ends_with(TextView text, TextView part) {
+    int64_t from = text.length - part.length;
+    return from >= 0 && memcmp(text.bytes + from, part.bytes, (size_t)part.length) == 0;
 }
 
 /* Bytes. Each function checks that a place is in range. */
 
-int64_t Text_size(const Text *text) {
-    return text->length;
+int64_t Text_size(TextView text) {
+    return text.length;
 }
 
-int64_t Text_byte(const Text *text, int64_t at) {
-    if (at < 0 || at >= text->length) {
+int64_t Text_byte(TextView text, int64_t at) {
+    if (at < 0 || at >= text.length) {
         char message[128] = {};
         snprintf(message, sizeof message, "the byte %lld is out of range of a text of %lld bytes",
-                 (long long)at, (long long)text->length);
+                 (long long)at, (long long)text.length);
         math_stop(message);
     }
-    return (unsigned char)text->bytes[at];
+    return (unsigned char)text.bytes[at];
 }
 
 /* A byte in the middle of a letter, which is no first byte of one. */
-static int math_inside_letter(const Text *text, int64_t at) {
-    return at < text->length && ((unsigned char)text->bytes[at] & 0xC0) == 0x80;
+static int math_inside_letter(TextView text, int64_t at) {
+    return at < text.length && ((unsigned char)text.bytes[at] & 0xC0) == 0x80;
 }
 
 /* The bytes from `from` to `to`, both in. With `to` below `from` there are
    none. A part that cuts a letter stops the program, so every text stays
    UTF-8. */
-Text Text_part(const Text *text, int64_t from, int64_t to) {
+Text Text_part(TextView text, int64_t from, int64_t to) {
     if (to < from) {
         return Text_with_length(0);
     }
     char message[160] = {};
-    if (from < 0 || to >= text->length) {
+    if (from < 0 || to >= text.length) {
         snprintf(message, sizeof message,
                  "the part %lld to %lld is out of range of a text of %lld bytes", (long long)from,
-                 (long long)to, (long long)text->length);
+                 (long long)to, (long long)text.length);
         math_stop(message);
     }
     int64_t start = from;
@@ -364,7 +367,7 @@ Text Text_part(const Text *text, int64_t from, int64_t to) {
                  (long long)from, (long long)to);
         math_stop(message);
     }
-    return Text_new(text->bytes + start, end - start);
+    return Text_new(text.bytes + start, end - start);
 }
 
 /* The text of the letter with the number `code`, in UTF-8. */
@@ -409,15 +412,15 @@ static uint64_t math_mix(uint64_t hash, uint64_t bits) {
 }
 
 /* The hash so far, `hash`, with the bytes of a text. */
-uint64_t math_hash_text(uint64_t hash, const Text *text) {
+uint64_t math_hash_text(uint64_t hash, TextView text) {
     uint64_t letters = 0xcbf29ce484222325u;
-    for (int64_t at = 0; at < text->length; at++) {
-        letters ^= (unsigned char)text->bytes[at];
+    for (int64_t at = 0; at < text.length; at++) {
+        letters ^= (unsigned char)text.bytes[at];
         letters *= 0x100000001b3u;
     }
     return math_mix(hash, letters);
 }
 
-uint64_t Text_hash(const Text *text) {
+uint64_t Text_hash(TextView text) {
     return math_hash_text(MATH_HASH_START, text);
 }

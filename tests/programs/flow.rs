@@ -113,8 +113,8 @@ main {
     );
 }
 
-/// A library that gives a `Bool` writes `Bool` into its header, and a
-/// function with a loop works through the header.
+/// A library that gives a `Bool` writes `Bool` into its export, and a
+/// function with a loop works through the export.
 #[test]
 fn a_library_gives_a_bool_and_a_loop() {
     let numbers = "positive R = a > 0
@@ -131,6 +131,7 @@ sum_to R {
     let dir = folder(&[
         ("geo/math.toml", "[package]\nname = \"geo\"\n"),
         ("geo/numbers.math", numbers),
+        ("geo/export.math", "positive\nsum_to\n"),
         (
             "app/math.toml",
             "[package]\nname = \"app\"\n\n[dependencies]\ngeo = { path = \"../geo\" }\n",
@@ -138,11 +139,11 @@ sum_to R {
         ("app/main.math", app),
     ]);
     assert_eq!(run_in(&dir, "app"), "true\n10\n");
-    let output = math(&dir, &["header", "geo"]);
-    let header = String::from_utf8(output.stdout).unwrap();
+    let output = math(&dir, &["export", "geo"]);
+    let export = String::from_utf8(output.stdout).unwrap();
     assert!(
-        header.contains("\npositive R -> Bool = a > 0\n"),
-        "{header}"
+        export.starts_with("positive R -> Bool = a > 0\n"),
+        "{export}"
     );
 }
 

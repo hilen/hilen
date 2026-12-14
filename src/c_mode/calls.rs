@@ -7,6 +7,8 @@
 use super::{
     Writer,
     emit::{CExpr, Frame, Held, declare},
+    numbers::letters_of,
+    texts::{VIEW, is_view_local, literal_view, view_of},
     value::refused,
 };
 use crate::{
@@ -44,7 +46,18 @@ impl Writer<'_> {
         let holds = f.holds.len();
         let first = usize::from(changed.is_some());
         let taking = self.function_at(function).taking.clone();
+        let views: Vec<bool> = (0..given.len())
+            .map(|at| self.is_view(function, first + at))
+            .collect();
+        let mut viewed = Vec::new();
         for (at, arg) in given.iter().enumerate() {
+            if views[at]
+                && let Some(letters) = letters_of(arg)
+            {
+                held.push(f.hold(CExpr::fixed(literal_view(letters)), VIEW.to_string()));
+                viewed.push(false);
+                continue;
+            }
             // A value read from the struct that changes is a copy, so the
             // change cannot reach it. A value that holds a heap is never
             // copied, it is lent, and so is every other value.
@@ -72,11 +85,29 @@ impl Writer<'_> {
                 }
             }
             if arg.ty != Type::Unit {
+                // A text this function only reads, given to a function that
+                // keeps or changes it, becomes a text of its own there.
+                let read = if arg.ty == Type::Text && !views[at] && is_view_local(&read.text, f) {
+                    let own = if taking.contains(&(first + at)) {
+                        format!("Text_clone({})", read.text)
+                    } else {
+                        format!("(Text){{{}, 0}}", read.text)
+                    };
+                    CExpr::fixed(own)
+                } else {
+                    read
+                };
                 held.push(f.hold(read, self.c_type(arg.ty)));
+                viewed.push(views[at]);
             }
         }
         f.waiting.truncate(waiting);
         let mut values = f.settle(held);
+        for (value, view) in values.iter_mut().zip(&viewed) {
+            if *view {
+                *value = view_of(value, f);
+            }
+        }
         let name = self.functions[function].clone();
         let result = self.function_at(function).result;
         let gives = if let Some(place) = changed {
@@ -172,6 +203,12 @@ impl Writer<'_> {
             if capture.ty == Type::Unit {
                 continue;
             }
+            // A view the value only reads is kept as a text with no block.
+            let value = if is_view_local(value, f) {
+                format!("(Text){{{value}, 0}}")
+            } else {
+                value.clone()
+            };
             f.line(format!(
                 "(({copies_type} *){}.copies)->{name} = {value};",
                 made.text
@@ -238,7 +275,16 @@ impl Writer<'_> {
         let function_held = f.hold(read.clone(), self.c_type(function.ty));
         let mut held = Vec::new();
         let mut taken = Vec::new();
+        let mut viewed = Vec::new();
         for arg in args {
+            // The code of a function value only reads a text, as its view.
+            if arg.ty == Type::Text
+                && let Some(letters) = letters_of(arg)
+            {
+                held.push(f.hold(CExpr::fixed(literal_view(letters)), VIEW.to_string()));
+                viewed.push(false);
+                continue;
+            }
             let (value, own) = self.operand(arg, f)?;
             if own {
                 self.wait(arg.ty, &value, f);
@@ -248,9 +294,15 @@ impl Writer<'_> {
                 }
             }
             held.push(f.hold(value, self.c_type(arg.ty)));
+            viewed.push(arg.ty == Type::Text);
         }
         f.waiting.truncate(waiting);
-        let values = f.settle(held);
+        let mut values = f.settle(held);
+        for (value, view) in values.iter_mut().zip(&viewed) {
+            if *view {
+                *value = view_of(value, f);
+            }
+        }
         let block = f.settle_one(function_held);
         let gives = self.program.callables[made].1;
         let call = self.held_call(&block, made, &values);
@@ -312,7 +364,10 @@ impl Writer<'_> {
                 takes
                     .iter()
                     .filter(|ty| **ty != Type::Unit)
-                    .map(|ty| self.c_type(*ty)),
+                    .map(|ty| match ty {
+                        Type::Text => VIEW.to_string(),
+                        _ => self.c_type(*ty),
+                    }),
             );
             out.line(&format!(
                 "typedef {}(*{name})({});",
@@ -399,7 +454,7 @@ impl Writer<'_> {
                 slots.push(slot);
             } else {
                 let (ty, value) = inputs.next().ok_or_else(refused)?;
-                values.push(self.c_value(*ty, value)?);
+                values.push(self.c_value(*ty, value, f)?);
             }
         }
         let call = format!("{}({})", function.symbol, values.join(", "));
@@ -442,10 +497,10 @@ impl Writer<'_> {
 
     /// A value of Math as C takes it: a text as the address of its bytes,
     /// which is null for the `None` of a `Text?`.
-    fn c_value(&self, ty: Type, value: &str) -> Result<String, Error> {
+    fn c_value(&self, ty: Type, value: &str, f: &Frame) -> Result<String, Error> {
         let kind = c_kind(&self.program.structs, ty).ok_or_else(refused)?;
         Ok(match kind {
-            CKind::Text { .. } => format!("{value}.bytes"),
+            CKind::Text { .. } => format!("{}.bytes", view_of(value, f)),
             _ => value.to_string(),
         })
     }
@@ -471,7 +526,7 @@ impl Writer<'_> {
                         self.frees.borrow_mut().insert(free.to_string());
                         f.call(format!("{free}({raw});"));
                     }
-                    let bytes = format!("{}.bytes", copy.text);
+                    let bytes = format!("{}.view.bytes", copy.text);
                     (copy, bytes)
                 } else {
                     (CExpr::fixed(raw), raw.to_string())

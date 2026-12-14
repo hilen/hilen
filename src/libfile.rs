@@ -132,6 +132,7 @@ mod tests {
                 links: CLinks {
                     libraries: vec!["sqlite3".to_string()],
                     unlisted: true,
+                    args: true,
                 },
             },
             header: "area(width: R, height: R) -> R { .. }\n".to_string(),

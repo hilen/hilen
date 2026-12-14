@@ -1,6 +1,6 @@
 //! How many bytes values take: each type its own size, and an array its
-//! count of elements times the size of 1, plus the room it keeps. The count
-//! and the room of an array are in its value, not in its block.
+//! count of elements times the size of 1, plus the capacity it keeps. The count
+//! and the capacity of an array are in its value, not in its block.
 
 use std::process::Command;
 
@@ -43,7 +43,7 @@ fn an_array_of_bytes_takes_1_byte_for_each_element() {
 }
 
 #[test]
-fn an_array_that_grows_keeps_room_for_half_its_count_more() {
+fn a_growing_array_gets_capacity_for_half_its_count_more() {
     let source = r"main {
     bytes: [U8] = []
     for i = 1..1000 {
@@ -52,12 +52,12 @@ fn an_array_that_grows_keeps_room_for_half_its_count_more() {
     print(bytes.count)
 }
 ";
-    // The room grows from 4 by half each time: 6, 9, 13 and so on to 1066.
+    // The capacity grows from 4 by half each time: 6, 9, 13 and so on to 1066.
     assert_eq!(most_bytes(source), 1066);
 }
 
 #[test]
-fn shrink_to_fit_gives_the_spare_room_back() {
+fn shrink_to_fit_gives_the_unused_capacity_back() {
     let source = r"main {
     first: [U8] = []
     first.reserve(2000)
@@ -96,15 +96,15 @@ main {
 
 #[test]
 fn an_optional_value_takes_a_tag_only_with_no_spare_value() {
-    let room = |element: &str| {
+    let capacity = |element: &str| {
         most_bytes(&format!(
             "main {{\n    xs: [{element}] = []\n    xs.reserve(10)\n    print(xs.count)\n}}\n"
         ))
     };
-    assert_eq!(room("Text?"), 10 * 24);
-    assert_eq!(room("Bool?"), 10);
-    assert_eq!(room("U8?"), 10 * 2);
-    assert_eq!(room("R?"), 10 * 16);
+    assert_eq!(capacity("Text?"), 10 * 24);
+    assert_eq!(capacity("Bool?"), 10);
+    assert_eq!(capacity("U8?"), 10 * 2);
+    assert_eq!(capacity("R?"), 10 * 16);
 }
 
 #[test]

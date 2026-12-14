@@ -155,7 +155,7 @@ impl<'a> Tables<'a> {
             Body::Hidden { .. } if found.generic() => {
                 return Err(Error::at(
                     method.pos,
-                    format!("the template `{name}` needs its body, a header has it too"),
+                    format!("the template `{name}` needs its body, an export has it too"),
                 ));
             }
             Body::Hidden { .. } | Body::ImportC => bodiless(method)?,

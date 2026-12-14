@@ -14,6 +14,7 @@ use super::{
     NAME, Server,
     content::{header_uri, is_content},
     explicit::Problem,
+    exports::export_view,
     file_of,
     shelf::file_uri,
     text::Lines,
@@ -23,6 +24,7 @@ use crate::{
     check::{World, check},
     error::{Origin, Pos},
     explicit,
+    export::FILE,
     lexer::scan,
     library,
     project::{MANIFEST, Project},
@@ -136,8 +138,14 @@ impl Server {
         if is_content(uri) {
             return vec![clean(uri, version)];
         }
-        let around = match self.project_of(uri) {
-            Ok(Some(around)) => around,
+        let around = match self.export_of(uri) {
+            Some(project) => Ok(Some(project)),
+            None => self
+                .project_of(uri)
+                .map(|around| around.map(|around| around.project)),
+        };
+        let project = match around {
+            Ok(Some(project)) => project,
             Ok(None) => {
                 let found = self.alone(uri).into_iter().collect();
                 return vec![PublishDiagnosticsParams::new(uri.clone(), found, version)];
@@ -166,7 +174,6 @@ impl Server {
         };
         // The check of a project is a build of it with no program made, so
         // the editor and `math run` tell the same mistake.
-        let project = around.project;
         let looked = look(&project);
         let stale = self.stale_headers(&project.folder, &looked.headers);
         self.stale.extend(stale);
@@ -181,6 +188,11 @@ impl Server {
                 if let Some(header) = header_uri(&project.folder, name) {
                     self.built(&header, made);
                 }
+            }
+            if let (Some(export), Some(source)) = (&made.export, &project.export)
+                && let Some(file) = file_uri(&project.folder.join(FILE))
+            {
+                self.built(&file, &export_view(source, export));
             }
         }
         let mistake = looked.failed.map(|failed| mistake_of(&project, &failed));

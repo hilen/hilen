@@ -534,7 +534,7 @@ impl Writer<'_> {
         out.line(&format!("typedef struct {name} {{"));
         if item.cases.is_empty() {
             // A field with no parts, like one of an empty struct, takes no
-            // room in C either.
+            // bytes in C either.
             for (field, field_name) in item.fields.iter().zip(&self.fields[index]) {
                 if self.parts(field.ty) == 0 && !matches!(field.ty, Type::Struct(_)) {
                     continue;
@@ -695,7 +695,7 @@ pub(super) fn whole_type(whole: Whole) -> &'static str {
 /// there is the `None` of an `Option` of it.
 pub(super) fn spare_field(ty: Type) -> Option<&'static str> {
     match ty {
-        Type::Text => Some("bytes"),
+        Type::Text => Some("view.bytes"),
         Type::Array(_) | Type::Dict(_) => Some("data"),
         Type::Function(_) => Some("type"),
         _ => None,

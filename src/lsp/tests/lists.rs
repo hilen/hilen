@@ -86,8 +86,8 @@ const LONG: &str = "main {
     xs: Array<R> = Array.empty()
     first = xs[0]
     ys = Array.new(1.5, 2.5)
-    ages = Dictionary.new(\"ona\": 30.5)
-    age = ages[\"ona\"]
+    ages = Dictionary.new(\"ann\": 30.5)
+    age = ages[\"ann\"]
 }
 ";
 

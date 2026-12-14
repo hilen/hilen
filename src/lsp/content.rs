@@ -20,7 +20,7 @@ use crate::{build::look, project::Project};
 
 pub const SCHEME: &str = "math";
 const STD: &str = "std";
-const HEADER: &str = "header";
+const HEADER: &str = "export";
 /// The key of the query of a header that holds the folder of its project.
 const PROJECT: &str = "project";
 const EXTENSION: &str = ".math";
@@ -205,7 +205,7 @@ mod tests {
         let uri = header_uri(folder, "geo").unwrap();
         assert_eq!(
             uri.as_str(),
-            "math:header/geo.math?project=%2FUsers%2Fme%2Fmy+app"
+            "math:export/geo.math?project=%2FUsers%2Fme%2Fmy+app"
         );
         assert_eq!(
             named(&uri),

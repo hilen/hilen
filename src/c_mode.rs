@@ -50,6 +50,9 @@ use crate::{
 
 /// The C name of the `main` of Math. `main` is the one of C.
 const MAIN_NAME: &str = "math_main";
+/// The C function behind `args`. Only a program that calls it needs the
+/// `main` of C to keep its arguments.
+const ARGS: &str = "math_args";
 
 /// The C of 1 Math file, with the lines of the source each part of it
 /// stands for, see `starts`.
@@ -65,7 +68,8 @@ pub struct CCode {
     pub regions: Vec<Region>,
     /// The functions of the other Math files that this C calls.
     pub across: BTreeSet<usize>,
-    /// The C libraries its `import C` functions are in.
+    /// The C libraries its `import C` functions are in, and whether it
+    /// calls `args`.
     pub links: CLinks,
 }
 
@@ -78,6 +82,9 @@ pub struct Part<'a> {
     pub across: &'a BTreeSet<usize>,
     /// The C file holds the `main` of a build of the tests.
     pub entry: bool,
+    /// Another Math file of the program or a library it links calls
+    /// `args`.
+    pub args: bool,
 }
 
 /// The C of the Math file `part` names. The functions of that file come
@@ -94,6 +101,8 @@ pub(super) struct Writer<'a> {
     across: &'a BTreeSet<usize>,
     /// The C file holds the `main` of a build of the tests.
     entry: bool,
+    /// Code outside this C file calls `args`.
+    args: bool,
     /// Every name of the C outside a function.
     names: Names,
     /// The C name of each struct.
@@ -169,6 +178,7 @@ impl<'a> Writer<'a> {
             origin: part.origin,
             across: part.across,
             entry: part.entry,
+            args: part.args,
             names,
             structs: Vec::new(),
             from_std: Vec::new(),
@@ -233,8 +243,12 @@ impl<'a> Writer<'a> {
     /// each one they call, and the ones the helpers call.
     fn write_all(&mut self) -> Result<(), Error> {
         let program = self.program;
+        // A header shows the head of each function whose code only the
+        // library file holds.
+        let header = matches!(self.origin, Origin::Header(_));
         for (at, function) in program.functions.iter().enumerate() {
-            if function.pos.origin == self.origin && !function.ready && !function.on_use {
+            if function.pos.origin == self.origin && !function.on_use && (!function.ready || header)
+            {
                 self.ask(at);
             }
         }
@@ -316,7 +330,8 @@ impl<'a> Writer<'a> {
         let mut out = Out::default();
         out.line(&format!("#include \"{STD_HEADER}\""));
         let mut regions = self.write_types(&mut out);
-        let prototypes = self.write_declarations(&mut out);
+        let (prototypes, heads) = self.write_declarations(&mut out);
+        regions.extend(heads);
         let (own, other): (Vec<_>, Vec<_>) = take(&mut self.written)
             .into_iter()
             .partition(|(at, _)| self.program.functions[*at].pos.origin == self.origin);
@@ -340,18 +355,23 @@ impl<'a> Writer<'a> {
             out.nodes(nodes, 0);
         }
         self.write_helper_code(&mut out);
+        let links = self.links();
+        let keeps_args = self.args || links.args;
         if let Some(main) = self.program.main.filter(|main| self.mine(*main)) {
             out.gap();
-            out.line("int main(int argc, char **argv) {");
-            out.line("    math_keep_args(argc, argv, 0);");
+            if keeps_args {
+                out.line("int main(int argc, char **argv) {");
+                out.line("    math_keep_args(argc, argv, 0);");
+            } else {
+                out.line("int main() {");
+            }
             out.line(&format!("    {}();", self.functions[main]));
             out.line("    return 0;");
             out.line("}");
         }
         if self.entry {
-            self.write_tests_entry(&mut out);
+            self.write_tests_entry(keeps_args, &mut out);
         }
-        let links = self.links();
         let (text, mut marks, mut apart) = out.done();
         let prototypes: Vec<Prototype> = prototypes
             .into_iter()
@@ -428,7 +448,7 @@ impl<'a> Writer<'a> {
     /// The `main` of a build of the tests. With no argument it lists the
     /// names of the tests, 1 on each line. With the number of a test it
     /// runs that test.
-    fn write_tests_entry(&self, out: &mut Out) {
+    fn write_tests_entry(&self, keeps_args: bool, out: &mut Out) {
         let Some(tests) = &self.program.tests else {
             return;
         };
@@ -438,7 +458,9 @@ impl<'a> Writer<'a> {
             .collect();
         out.gap();
         out.line("int main(int argc, char **argv) {");
-        out.line("    math_keep_args(argc, argv, 1);");
+        if keeps_args {
+            out.line("    math_keep_args(argc, argv, 1);");
+        }
         out.line(&format!(
             "    int64_t picked = math_test_pick({}, argc, argv);",
             tests.len()
@@ -463,8 +485,9 @@ impl<'a> Writer<'a> {
     }
 
     /// What a link needs for the C functions this C calls: the C
-    /// libraries they are in, and whether one is a function of the system
-    /// that the standard library does not name.
+    /// libraries they are in, whether one is a function of the system
+    /// that the standard library does not name, and whether the code
+    /// calls `args`.
     fn links(&self) -> CLinks {
         let mut links = CLinks::default();
         for at in self.foreign.borrow().iter() {
@@ -480,6 +503,9 @@ impl<'a> Writer<'a> {
                 None => links.unlisted |= function.pos.origin.unit() != Unit::Std,
             }
         }
+        let args = |at: usize| self.program.functions[at].import_c.as_deref() == Some(ARGS);
+        links.args = self.externs.borrow().iter().any(|at| args(*at))
+            || (0..self.queued.len()).any(|at| self.queued[at] && args(at));
         links
     }
 }

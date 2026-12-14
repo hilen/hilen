@@ -16,11 +16,11 @@ void math_fail(const char *message) {
 
 /* The value of the environment variable `name`, or `None`. No variable
    has a 0 byte in its name. */
-Text math_env(const Text *name) {
-    if (memchr(name->bytes, 0, (size_t)name->length) != nullptr) {
+Text math_env(TextView name) {
+    if (memchr(name.bytes, 0, (size_t)name.length) != nullptr) {
         return (Text){0};
     }
-    return Text_of_c(getenv(name->bytes));
+    return Text_of_c(getenv(name.bytes));
 }
 
 /* The next line of stdin without its `\n` or `\r\n`, `None` at the end of
@@ -28,8 +28,8 @@ Text math_env(const Text *name) {
 Text math_read_line() {
     fflush(stdout);
     char *bytes = nullptr;
-    size_t room = 0;
-    ssize_t got = getline(&bytes, &room, stdin);
+    size_t capacity = 0;
+    ssize_t got = getline(&bytes, &capacity, stdin);
     if (got < 0) {
         free(bytes);
         return (Text){0};
@@ -48,9 +48,9 @@ Text math_read_line() {
 
 /* Stops the program with the letters of a text as the message, like the
    reason of an `Err` that reached `main`. */
-void math_fail_text(const Text *text) {
+void math_fail_text(TextView text) {
     fflush(stdout);
-    fprintf(stderr, "error: %.*s\n", (int)text->length, text->bytes);
+    fprintf(stderr, "error: %.*s\n", (int)text.length, text.bytes);
     exit(1);
 }
 

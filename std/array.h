@@ -34,12 +34,12 @@ typedef struct math_type {
 
 /* An array owns its elements, which stand one behind another. */
 typedef struct Array {
-    /* The elements. An array with no room holds no block, its data is the
+    /* The elements. An array with no capacity holds no block, its data is the
        empty array of `array.c`. Never null in an array, null is the `None`
        of an optional one. */
     unsigned char *data;
     int64_t count;
-    int64_t room;
+    int64_t capacity;
 } Array;
 
 /* The function the compiler makes for `sorted_by`: it gives 2 elements to

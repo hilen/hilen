@@ -33,7 +33,7 @@ main {
     print(halved)
     failed = half(-1) else { -1 }
     print(failed)
-    names = ["ona" "jonas"]
+    names = ["ann" "john"]
     while true {
         name = names.pop() else { break }
         print(name)
@@ -43,7 +43,7 @@ main {
 "#;
     assert_eq!(
         freed(source),
-        "8\n0\n5\n80\n-1\n3\n4.5\n-1\njonas\nona\nafter\n"
+        "8\n0\n5\n80\n-1\n3\n4.5\n-1\njohn\nann\nafter\n"
     );
 }
 

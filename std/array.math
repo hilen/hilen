@@ -28,10 +28,10 @@ Array {
     // Takes the last element off.
     pop -> T? { import C }
 
-    // Room for exactly `count` more elements.
+    // Capacity for exactly `count` more elements.
     reserve(count: Z) { import C }
 
-    // No room behind the elements.
+    // The capacity becomes the count.
     shrink_to_fit { import C }
 
     contains(value: T) -> Bool { import C }

@@ -7,6 +7,7 @@ mod c;
 mod calls;
 mod enums;
 mod explicit;
+mod exports;
 mod files;
 mod flow;
 mod functions;

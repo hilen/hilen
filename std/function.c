@@ -3,7 +3,7 @@
 #include "function.h"
 #include "memory.h"
 
-/* A new function value with room for the copies its table says, which the
+/* A new function value with memory for the copies its table says, which the
    caller fills. */
 math_function math_function_new(const math_function_type *type) {
     math_function made = {type, nullptr};

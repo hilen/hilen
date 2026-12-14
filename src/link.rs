@@ -44,6 +44,9 @@ pub struct CLinks {
     pub libraries: Vec<String>,
     /// A C function of the system that the standard library does not name.
     pub unlisted: bool,
+    /// The code calls `args`, so the `main` of the program keeps the
+    /// arguments of the C `main`.
+    pub args: bool,
 }
 
 impl CLinks {
@@ -54,6 +57,7 @@ impl CLinks {
             }
         }
         self.unlisted |= other.unlisted;
+        self.args |= other.args;
     }
 
     pub fn flags(&self) -> Vec<String> {

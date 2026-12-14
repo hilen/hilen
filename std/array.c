@@ -12,21 +12,21 @@
    pointer aligned for its type, so it is aligned for every type. */
 static alignas(max_align_t) unsigned char math_empty_array[1] = {};
 
-static size_t math_array_bytes(int64_t room, const math_type *type) {
-    return (size_t)(room * type->size);
+static size_t math_array_bytes(int64_t capacity, const math_type *type) {
+    return (size_t)(capacity * type->size);
 }
 
 static unsigned char *math_element(const Array *list, const math_type *type, int64_t at) {
     return list->data + at * type->size;
 }
 
-/* An array of no elements with room for `room`. */
-static Array math_make(int64_t room, const math_type *type) {
-    if (room == 0) {
+/* An array of no elements with a capacity of `capacity`. */
+static Array math_make(int64_t capacity, const math_type *type) {
+    if (capacity == 0) {
         return (Array){math_empty_array, 0, 0};
     }
     math_live++;
-    return (Array){math_take(math_array_bytes(room, type)), 0, room};
+    return (Array){math_take(math_array_bytes(capacity, type)), 0, capacity};
 }
 
 /* Copies each element of an array where it stands, with `up`, or drops
@@ -43,8 +43,8 @@ static void math_each_element(const Array *list, const math_type *type, int up) 
 
 void Array_drop(Array list, const math_type *type) {
     math_each_element(&list, type, 0);
-    if (list.room > 0) {
-        math_give(list.data, math_array_bytes(list.room, type));
+    if (list.capacity > 0) {
+        math_give(list.data, math_array_bytes(list.capacity, type));
         math_live--;
     }
 }
@@ -55,10 +55,10 @@ Array Array_clone(const Array *list, const math_type *type) {
         return *list;
     }
     math_clones++;
-    Array copy = math_make(list->room, type);
+    Array copy = math_make(list->capacity, type);
     copy.count = list->count;
-    if (list->room > 0) {
-        memcpy(copy.data, list->data, math_array_bytes(list->room, type));
+    if (list->capacity > 0) {
+        memcpy(copy.data, list->data, math_array_bytes(list->capacity, type));
     }
     math_each_element(&copy, type, 1);
     return copy;
@@ -99,28 +99,28 @@ void *Array_index_mut(Array *list, int64_t index, const math_type *type) {
     return Array_index(list, index, type);
 }
 
-/* Gives an array room for `room` elements. */
-static void math_resize(Array *list, int64_t room, const math_type *type) {
-    if (list->room == 0) {
-        list->data = math_take(math_array_bytes(room, type));
+/* Gives an array a capacity of `capacity` elements. */
+static void math_resize(Array *list, int64_t capacity, const math_type *type) {
+    if (list->capacity == 0) {
+        list->data = math_take(math_array_bytes(capacity, type));
         math_live++;
-    } else if (room == 0) {
-        math_give(list->data, math_array_bytes(list->room, type));
+    } else if (capacity == 0) {
+        math_give(list->data, math_array_bytes(list->capacity, type));
         math_live--;
         list->data = math_empty_array;
     } else {
-        list->data = math_retake(list->data, math_array_bytes(list->room, type),
-                                 math_array_bytes(room, type));
+        list->data = math_retake(list->data, math_array_bytes(list->capacity, type),
+                                 math_array_bytes(capacity, type));
     }
-    list->room = room;
+    list->capacity = capacity;
 }
 
-/* Room for a new last element of an array. A full array grows its room by
-   half. */
+/* Capacity for a new last element of an array. A full array grows its
+   capacity by half. */
 static unsigned char *math_new_last(Array *list, const math_type *type) {
-    if (list->count == list->room) {
-        int64_t room = list->room < 4 ? 4 : list->room + list->room / 2;
-        math_resize(list, room, type);
+    if (list->count == list->capacity) {
+        int64_t capacity = list->capacity < 4 ? 4 : list->capacity + list->capacity / 2;
+        math_resize(list, capacity, type);
     }
     list->count++;
     return math_element(list, type, list->count - 1);
@@ -131,7 +131,7 @@ void Array_append(Array *list, const math_type *type, void *value) {
     memcpy(math_new_last(list, type), value, (size_t)type->size);
 }
 
-/* `reserve(n)`: room for exactly `more` elements behind the ones of an
+/* `reserve(n)`: capacity for exactly `more` elements behind the ones of an
    array. */
 void Array_reserve(Array *list, int64_t more, const math_type *type) {
     if (more < 0) {
@@ -140,15 +140,15 @@ void Array_reserve(Array *list, int64_t more, const math_type *type) {
                  (long long)more);
         math_stop(message);
     }
-    int64_t room = list->count + more;
-    if (room > list->room) {
-        math_resize(list, room, type);
+    int64_t capacity = list->count + more;
+    if (capacity > list->capacity) {
+        math_resize(list, capacity, type);
     }
 }
 
-/* `shrink_to_fit()`: an array keeps room for its elements alone. */
+/* `shrink_to_fit()`: the capacity of an array becomes its count. */
 void Array_shrink_to_fit(Array *list, const math_type *type) {
-    if (list->room > list->count) {
+    if (list->capacity > list->count) {
         math_resize(list, list->count, type);
     }
 }
@@ -304,8 +304,8 @@ static int math_before(const math_order *order, const void *first, const void *s
     return order->key_less(first, second) != 0;
 }
 
-/* Sorts `count` elements of `size` bytes at `data`, with `spare` as room
-   for half of them. 2 elements that neither goes in front of the other
+/* Sorts `count` elements of `size` bytes at `data`, with `spare` as a
+   block for half of them. 2 elements that neither goes in front of the other
    keep their order. */
 static void math_merge_sort(unsigned char *data, unsigned char *spare, int64_t count,
                                const math_order *order) {
@@ -321,7 +321,7 @@ static void math_merge_sort(unsigned char *data, unsigned char *spare, int64_t c
     int64_t left = 0;
     int64_t right = half;
     int64_t to = 0;
-    /* The left half waits in the spare room, so a write never reaches an
+    /* The left half waits in `spare`, so a write never reaches an
        element of the right half that is not read yet. */
     while (left < half && right < count) {
         if (math_before(order, data + right * size, spare + left * size)) {
@@ -362,25 +362,25 @@ Array Array_sorted_by(const Array *list, math_less less, const void *closure,
 }
 
 /* 1 text of the texts of an array, with `separator` between each 2. */
-Text Array_join(const Array *list, const Text *separator) {
+Text Array_join(const Array *list, TextView separator) {
     const Text *pieces = (const Text *)list->data;
     int64_t length = 0;
     for (int64_t at = 0; at < list->count; at++) {
-        length += pieces[at].length;
+        length += pieces[at].view.length;
     }
     if (list->count > 1) {
-        length += (list->count - 1) * separator->length;
+        length += (list->count - 1) * separator.length;
     }
     Text joined = Text_with_length(length);
-    char *to = joined.bytes;
+    char *to = (char *)joined.view.bytes;
     for (int64_t at = 0; at < list->count; at++) {
-        if (at > 0 && separator->length > 0) {
-            memcpy(to, separator->bytes, (size_t)separator->length);
-            to += separator->length;
+        if (at > 0 && separator.length > 0) {
+            memcpy(to, separator.bytes, (size_t)separator.length);
+            to += separator.length;
         }
-        if (pieces[at].length > 0) {
-            memcpy(to, pieces[at].bytes, (size_t)pieces[at].length);
-            to += pieces[at].length;
+        if (pieces[at].view.length > 0) {
+            memcpy(to, pieces[at].view.bytes, (size_t)pieces[at].view.length);
+            to += pieces[at].view.length;
         }
     }
     return joined;

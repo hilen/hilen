@@ -171,6 +171,9 @@ pub(super) struct Frame {
     pub(super) owned: Vec<bool>,
     /// Whether each local reads a value where it stays.
     pub(super) lent: Vec<bool>,
+    /// Whether each local is a `TextView`: a text parameter the function
+    /// only reads.
+    pub(super) views: Vec<bool>,
     pub(super) changing: bool,
     pub(super) result: Type,
     pub(super) names: Names,
@@ -203,6 +206,7 @@ impl Frame {
             types: Vec::new(),
             owned: Vec::new(),
             lent: Vec::new(),
+            views: Vec::new(),
             changing: false,
             result: Type::Unit,
             names,

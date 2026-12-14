@@ -109,10 +109,10 @@ Person {
 }
 
 main {
-    print(json([Person { first_name: "Ona" }]))
+    print(json([Person { first_name: "Ann" }]))
 }
 "#;
-    assert_eq!(freed(source), "[{\"firstName\":\"Ona\"}]\n");
+    assert_eq!(freed(source), "[{\"firstName\":\"Ann\"}]\n");
 }
 
 #[test]

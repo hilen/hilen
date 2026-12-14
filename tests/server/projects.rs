@@ -4,6 +4,7 @@
 use std::{
     fs::{create_dir_all, write},
     path::Path,
+    process::Command,
     str::FromStr,
 };
 
@@ -25,10 +26,10 @@ fn address(path: &Path) -> Uri {
     Uri::from_str(Url::from_file_path(path).unwrap().as_str()).unwrap()
 }
 
-/// The address the server gives the header of the library `name` of the
+/// The address the server gives the export of the library `name` of the
 /// project in `folder`.
-fn header_address(folder: &Path, name: &str) -> Uri {
-    let mut url = Url::parse(&format!("math:header/{name}.math")).unwrap();
+fn export_address(folder: &Path, name: &str) -> Uri {
+    let mut url = Url::parse(&format!("math:export/{name}.math")).unwrap();
     url.query_pairs_mut()
         .append_pair("project", &folder.to_string_lossy());
     Uri::from_str(url.as_str()).unwrap()
@@ -64,6 +65,7 @@ fn a_file_of_a_project_knows_the_other_files_and_the_libraries() {
         ),
         ("app/a.math", "half R = a / 2\n"),
         ("app/b.math", "main {\n    print(half(double(3)))\n}\n"),
+        ("geo/export.math", "double\n"),
     ];
     for (path, text) in files {
         let path = dir.path().join(path);
@@ -85,12 +87,15 @@ fn a_file_of_a_project_knows_the_other_files_and_the_libraries() {
     assert_eq!(other, address(&dir.path().join("app/a.math")));
 
     assert_eq!(hover(&mut editor, &at(16)), "```math\ndouble R -> R\n```");
-    let (header, name) = target(&mut editor, &at(16));
+    let (source, name) = target(&mut editor, &at(16));
     assert_eq!(name, "double");
-    // The header of the library is a text the server gives, under an
-    // address that names the library and the project.
-    assert_eq!(header, header_address(&dir.path().join("app"), "geo"));
-    assert!(editor.text_at(&header).contains("double R -> R = 2 * a"));
+    // A library the project uses from the folder of its project leads to
+    // its source.
+    assert_eq!(source, address(&dir.path().join("geo/a.math")));
+    // What it exports is a text the server gives, under an address that
+    // names the library and the project.
+    let export = export_address(&dir.path().join("app"), "geo");
+    assert!(editor.text_at(&export).contains("double R -> R = 2 * a"));
 
     // A mistake in the other file shows in that file, at its place, also
     // when the file is not open. The file that was edited has none.
@@ -239,6 +244,49 @@ fn a_mistake_about_a_library_shows_in_the_project_file() {
     editor.end();
 }
 
+/// A library that comes as a library file has no source to lead to, so
+/// its function leads to what it exports.
+#[test]
+fn a_function_of_a_library_file_leads_to_what_it_exports() {
+    let dir = tempdir().unwrap();
+    let files = [
+        ("geo/math.toml", "[package]\nname = \"geo\"\n"),
+        ("geo/a.math", "double R = 2 * a\n"),
+        ("geo/export.math", "double\n"),
+        (
+            "app/math.toml",
+            "[package]\nname = \"app\"\n\n[dependencies]\ngeo = { lib = \"../geo/geo.mathlib\" }\n",
+        ),
+        ("app/main.math", "main {\n    print(double(3))\n}\n"),
+    ];
+    for (path, text) in files {
+        let path = dir.path().join(path);
+        create_dir_all(path.parent().unwrap()).unwrap();
+        write(path, text).unwrap();
+    }
+    let built = Command::new(env!("CARGO_BIN_EXE_math"))
+        .arg("geo")
+        .current_dir(dir.path())
+        .env("XDG_CACHE_HOME", dir.path().join(".cache"))
+        .output()
+        .unwrap();
+    assert!(
+        built.status.success(),
+        "{}",
+        String::from_utf8_lossy(&built.stderr)
+    );
+    let mut editor = Editor::start();
+    let main = address(&dir.path().join("app/main.math"));
+    open(&mut editor, &main, files[4].1);
+    assert!(editor.problems().diagnostics.is_empty());
+    let file = TextDocumentIdentifier::new(main);
+    let at = TextDocumentPositionParams::new(file, Position::new(1, 11));
+    let (export, name) = target(&mut editor, &at);
+    assert_eq!(name, "double");
+    assert_eq!(export, export_address(&dir.path().join("app"), "geo"));
+    editor.end();
+}
+
 #[test]
 fn a_name_with_its_library_in_front_leads_to_the_library() {
     let dir = tempdir().unwrap();
@@ -251,6 +299,7 @@ fn a_name_with_its_library_in_front_leads_to_the_library() {
             "[package]\nname = \"app\"\n\n[dependencies]\ngeo = { path = \"../geo\" }\n",
         ),
         ("app/b.math", text),
+        ("geo/export.math", "double\n"),
     ];
     write_files(&dir, &files);
     let mut editor = Editor::start();
@@ -262,12 +311,12 @@ fn a_name_with_its_library_in_front_leads_to_the_library() {
 
     // The name behind the dot is the one of the library.
     assert_eq!(hover(&mut editor, &at(15)), "```math\ndouble R -> R\n```");
-    let (header, name) = target(&mut editor, &at(15));
+    let (export, name) = target(&mut editor, &at(15));
     assert_eq!(name, "double");
-    assert_eq!(header, header_address(&dir.path().join("app"), "geo"));
+    assert_eq!(export, export_address(&dir.path().join("app"), "geo"));
 
     // The library itself shows the line of the project file that names
-    // it, and leads to the top of its header.
+    // it, and leads to the top of its export.
     assert_eq!(
         hover(&mut editor, &at(11)),
         "```toml\ngeo = { path = \"../geo\" }\n```"
@@ -280,7 +329,7 @@ fn a_name_with_its_library_in_front_leads_to_the_library() {
     let top = Range::new(Position::new(0, 0), Position::new(0, 0));
     assert_eq!(
         defined,
-        Some(GotoDefinitionResponse::Scalar(Location::new(header, top)))
+        Some(GotoDefinitionResponse::Scalar(Location::new(export, top)))
     );
     editor.end();
 }
@@ -345,7 +394,7 @@ fn a_rename_changes_every_file_of_the_project() {
 }
 
 #[test]
-fn an_open_header_is_read_again_when_its_library_changes() {
+fn an_open_export_is_read_again_when_its_library_changes() {
     let dir = tempdir().unwrap();
     let text = "main {\n    print(geo.double(3))\n}\n";
     let files = [
@@ -356,29 +405,30 @@ fn an_open_header_is_read_again_when_its_library_changes() {
             "[package]\nname = \"app\"\n\n[dependencies]\ngeo = { path = \"../geo\" }\n",
         ),
         ("app/b.math", text),
+        ("geo/export.math", "double\norigin\n"),
     ];
     write_files(&dir, &files);
-    let header = header_address(&dir.path().join("app"), "geo");
+    let export = export_address(&dir.path().join("app"), "geo");
 
-    // Right after the start the server knows no header yet, it looks at
+    // Right after the start the server knows no export yet, it looks at
     // the project for it.
     let mut editor = Editor::start();
-    let first = editor.text_at(&header);
+    let first = editor.text_at(&export);
     assert!(first.contains("double R -> R = 2 * a"), "{first}");
-    open(&mut editor, &header, &first);
+    open(&mut editor, &export, &first);
     assert!(editor.problems().diagnostics.is_empty());
-    // `origin` of the header takes no value, and still nothing in a
-    // header runs.
+    // `origin` of the export takes no value, and still nothing in a
+    // export runs.
     assert!(first.contains("origin -> R = 0"), "{first}");
-    assert!(lenses(&mut editor, &TextDocumentIdentifier::new(header.clone())).is_empty());
+    assert!(lenses(&mut editor, &TextDocumentIdentifier::new(export.clone())).is_empty());
 
     let b = address(&dir.path().join("app/b.math"));
     open(&mut editor, &b, text);
     assert!(editor.problems().diagnostics.is_empty());
 
     // The library changes, and the next check of the project reads its
-    // new header. The editor shows the old text, so the server asks it to
-    // read the header again.
+    // new export. The editor shows the old text, so the server asks it to
+    // read the export again.
     write(
         dir.path().join("geo/a.math"),
         "double R = 3 * a\n\norigin -> R = 0\n",
@@ -386,12 +436,12 @@ fn an_open_header_is_read_again_when_its_library_changes() {
     .unwrap();
     retype(&mut editor, &b, 2, text);
     assert!(editor.problems().diagnostics.is_empty());
-    assert_eq!(editor.refreshed(), header);
-    let second = editor.text_at(&header);
+    assert_eq!(editor.refreshed(), export);
+    let second = editor.text_at(&export);
     assert!(second.contains("double R -> R = 3 * a"), "{second}");
 
-    // A check that reads the same header again asks nothing.
-    retype(&mut editor, &header, 2, &second);
+    // A check that reads the same export again asks nothing.
+    retype(&mut editor, &export, 2, &second);
     assert!(editor.problems().diagnostics.is_empty());
     retype(&mut editor, &b, 3, text);
     assert!(editor.problems().diagnostics.is_empty());

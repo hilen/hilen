@@ -237,6 +237,7 @@ fn a_child_can_have_a_parent_of_a_library() {
     let dir = folder(&[
         ("geo/math.toml", "[package]\nname = \"geo\"\n"),
         ("geo/animals.math", &geo),
+        ("geo/export.math", "Animal\nDog\n"),
         (
             "app/math.toml",
             "[package]\nname = \"app\"\n\n[dependencies]\ngeo = { path = \"../geo\" }\n",
@@ -249,7 +250,7 @@ fn a_child_can_have_a_parent_of_a_library() {
         ("lib/main.math", app),
     ]);
     assert_eq!(run_in(&dir, "app"), prints);
-    // A user of the library file reads the parent in its header.
+    // A user of the library file reads the parent in its export.
     assert!(math(&dir, &["geo"]).status.success());
     assert_eq!(run_in(&dir, "lib"), prints);
 }

@@ -5,7 +5,7 @@ use super::{byte, full, index, known, labels, local, marked, symbol};
 use crate::lsp::index::{Role, Symbol};
 
 const TEXTS: &str = r#"main {
-    name = "Vilnius"
+    name = "London"
     label: Text = name
     line = "{name} has {name.count} letters"
     both = name + line
@@ -36,7 +36,7 @@ fn a_text_has_its_type_and_a_value_in_braces_its_names() {
     assert_eq!(
         marked(&index, TEXTS, Role::Text),
         [
-            "\"Vilnius\"",
+            "\"London\"",
             "\"{",
             "} has {",
             "} letters\"",

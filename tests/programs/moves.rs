@@ -46,7 +46,7 @@ shout Text -> Text = a + "!"
 count Pair -> Z = a.tags.count
 
 main {
-    words = ["ona" "jonas"]
+    words = ["ann" "john"]
     for word in words {
         print(shout(word))
     }
@@ -55,9 +55,9 @@ main {
     p = Pair { name: "a" tags: words }
     print(count(p))
     print(p.name)
-    ages = ["ona": 30]
-    ages["jonas"] = 40
-    print(ages["ona"])
+    ages = ["ann": 30]
+    ages["john"] = 40
+    print(ages["ann"])
     first = p.tags[0]
     print(first)
     kept = first.clone()
@@ -67,7 +67,7 @@ main {
     assert_eq!(
         copies(source),
         (
-            "ona!\njonas!\n[\"ona?\" \"jonas?\"]\n2\na\n30\nona\nona\n".to_string(),
+            "ann!\njohn!\n[\"ann?\" \"john?\"]\n2\na\n30\nann\nann\n".to_string(),
             1
         )
     );
@@ -76,7 +76,7 @@ main {
 #[test]
 fn a_text_and_a_list_move_and_a_clone_shares_nothing() {
     let source = r#"main {
-    name = "ona"
+    name = "ann"
     other = name
     print(other)
     xs = [1 2]
@@ -86,9 +86,9 @@ fn a_text_and_a_list_move_and_a_clone_shares_nothing() {
     print(ys)
 }
 "#;
-    assert_eq!(freed(source), "ona\n[1 2]\n[1 2 3]\n");
+    assert_eq!(freed(source), "ann\n[1 2]\n[1 2 3]\n");
     assert_eq!(
-        error("main {\n    name = \"ona\"\n    other = name\n    print(name)\n}\n"),
+        error("main {\n    name = \"ann\"\n    other = name\n    print(name)\n}\n"),
         "main.math:4:11: `name` moved away on line 3, so it has no value here"
     );
 }
@@ -124,16 +124,16 @@ fn an_element_moves_out_and_the_rest_of_its_list_drops() {
     let source = r#"first [Text] -> Text = a[0]
 
 main {
-    names = ["ona" "jonas"]
+    names = ["ann" "john"]
     print(first(names))
     kept = ["a" "b"]
     second = kept[1]
     print(second)
 }
 "#;
-    assert_eq!(freed(source), "ona\nb\n");
+    assert_eq!(freed(source), "ann\nb\n");
     assert_eq!(
-        error("main {\n    names = [\"ona\"]\n    t = names[0]\n    print(names)\n}\n"),
+        error("main {\n    names = [\"ann\"]\n    t = names[0]\n    print(names)\n}\n"),
         "main.math:4:11: `names` moved away on line 3, so it has no value here"
     );
 }

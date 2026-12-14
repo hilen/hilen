@@ -39,7 +39,7 @@ fn left_range(op: BinaryOp, whole: Whole) -> String {
 }
 
 /// The message for a number that a change of type cannot keep.
-fn no_room(whole: Whole) -> String {
+fn does_not_fit(whole: Whole) -> String {
     format!(
         "a number does not fit {}, which holds {} to {}",
         number::a(&whole.name()),
@@ -403,7 +403,7 @@ impl Writer<'_> {
 
     /// A real as a whole number, with what stands behind its dot dropped.
     fn real_to_whole(&mut self, real: &str, whole: Whole, f: &mut Frame) -> CExpr {
-        let message = no_room(whole);
+        let message = does_not_fit(whole);
         let c_type = super::types::whole_type(whole);
         if whole.wide() {
             let out = f.slot(c_type, "whole", "0");
@@ -436,7 +436,7 @@ impl Writer<'_> {
         if fits(Type::Whole(old), Type::Whole(new)) {
             return value.with(format!("({c_type}){}", value.text));
         }
-        let message = no_room(new);
+        let message = does_not_fit(new);
         let held = self.fixed(value, Type::Whole(old), "number", f);
         let text = held.text.clone();
         let mut outside = Vec::new();

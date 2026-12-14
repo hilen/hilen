@@ -495,6 +495,7 @@ fn a_library_gives_its_enums_with_their_methods() {
     let dir = folder(&[
         ("geo/math.toml", "[package]\nname = \"geo\"\n"),
         ("geo/shapes.math", GEO_SHAPES),
+        ("geo/export.math", "Shape\n"),
         (
             "app/math.toml",
             "[package]\nname = \"app\"\n\n[dependencies]\ngeo = { path = \"../geo\" }\n",
@@ -514,13 +515,11 @@ fn a_library_gives_its_enums_with_their_methods() {
         ),
     ]);
     assert_eq!(run_in(&dir, "app"), "9\nSquare(3)\n3\n");
-    let output = math(&dir, &["header", "geo"]);
+    let output = math(&dir, &["export", "geo"]);
     assert!(output.status.success());
     assert_eq!(
         String::from_utf8(output.stdout).unwrap(),
-        "// The header of the library `geo`. The compiler writes it from the source.
-
-// A shape of the plane.
+        "// A shape of the plane.
 Shape {
     // A circle by its radius.
     Circle(R)

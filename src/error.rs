@@ -139,7 +139,7 @@ impl Error {
             }
             Origin::File(index) => name(&texts.files, index).to_string(),
             Origin::Header(index) => {
-                format!("the header of `{}`", name(&texts.libraries, index))
+                format!("the export of `{}`", name(&texts.libraries, index))
             }
         };
         format!("{place}:{line}:{column}: {}", self.message)
@@ -182,7 +182,7 @@ mod tests {
         let told = |origin| at(origin).describe_in("orbit", &texts);
         assert_eq!(told(Origin::Program), "orbit:2:5: wrong");
         assert_eq!(told(Origin::File(1)), "b.math:2:5: wrong");
-        assert_eq!(told(Origin::Header(0)), "the header of `geo`:2:5: wrong");
+        assert_eq!(told(Origin::Header(0)), "the export of `geo`:2:5: wrong");
         assert_eq!(told(Origin::Library(0)), "std/consts.math:2:5: wrong");
         assert_eq!(
             Error::new("none").describe_in("orbit", &texts),

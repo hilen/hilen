@@ -263,7 +263,7 @@ main {
     );
 }
 
-/// A library writes list types and optional types into its header in the
+/// A library writes list types and optional types into its export in the
 /// form the source has, and a program calls its functions through it.
 #[test]
 fn a_library_gives_and_takes_lists() {
@@ -284,6 +284,7 @@ first [R] -> R? = if a.is_empty { None } else { Some(a[0]) }
     let dir = folder(&[
         ("geo/math.toml", "[package]\nname = \"geo\"\n"),
         ("geo/numbers.math", numbers),
+        ("geo/export.math", "evens\nfirst\n"),
         (
             "app/math.toml",
             "[package]\nname = \"app\"\n\n[dependencies]\ngeo = { path = \"../geo\" }\n",
@@ -291,10 +292,10 @@ first [R] -> R? = if a.is_empty { None } else { Some(a[0]) }
         ("app/main.math", app),
     ]);
     assert_eq!(run_in(&dir, "app"), "[2 4 6]\nSome(2)\nNone\n");
-    let output = math(&dir, &["header", "geo"]);
-    let header = String::from_utf8(output.stdout).unwrap();
-    assert!(header.contains("\nevens R -> [R] {\n"), "{header}");
-    assert!(header.contains("\nfirst [R] -> R? = "), "{header}");
+    let output = math(&dir, &["export", "geo"]);
+    let export = String::from_utf8(output.stdout).unwrap();
+    assert!(export.starts_with("evens R -> [R] {\n"), "{export}");
+    assert!(export.contains("\nfirst [R] -> R? = "), "{export}");
 }
 
 #[test]
@@ -432,6 +433,7 @@ scaled [R] -> [R] {
     let dir = folder(&[
         ("geo/math.toml", "[package]\nname = \"geo\"\n"),
         ("geo/values.math", values),
+        ("geo/export.math", "apply\nfolded\nadder\nmaker\nscaled\n"),
         (
             "app/math.toml",
             "[package]\nname = \"app\"\n\n[dependencies]\ngeo = { path = \"../geo\" }\n",
@@ -439,18 +441,18 @@ scaled [R] -> [R] {
         ("app/main.math", app),
     ]);
     assert_eq!(run_in(&dir, "app"), "3\n4\n156\n15\n12\n[72 144]\n");
-    let output = math(&dir, &["header", "geo"]);
-    let header = String::from_utf8(output.stdout).unwrap();
+    let output = math(&dir, &["export", "geo"]);
+    let export = String::from_utf8(output.stdout).unwrap();
     assert!(
-        header.contains("\napply(f: R -> R, x: R) -> R = f(x)\n"),
-        "{header}"
+        export.starts_with("apply(f: R -> R, x: R) -> R = f(x)\n"),
+        "{export}"
     );
     assert!(
-        header.contains("\nfolded(f: (R, R) -> R, x: R) -> R { .. }\n"),
-        "{header}"
+        export.contains("\nfolded(f: (R, R) -> R, x: R) -> R { .. }\n"),
+        "{export}"
     );
-    // The header writes the type of a function that a function gives.
-    assert!(header.contains("\nmaker R -> R -> R {\n"), "{header}");
+    // The export writes the type of a function that a function gives.
+    assert!(export.contains("\nmaker R -> R -> R {\n"), "{export}");
 }
 
 /// The long forms of a list: the types `Array<T>` and `Dictionary<K, V>`,
@@ -466,8 +468,8 @@ fn a_list_can_be_written_with_its_long_names() {
     print(empty.is_empty)
     grid: Array<[Z]> = Array.new(Array.new(1, 0), [0 1])
     print(grid)
-    ages: Dictionary<Text, Z> = Dictionary.new("ona": 30, "jonas": 40)
-    print(ages["jonas"])
+    ages: Dictionary<Text, Z> = Dictionary.new("ann": 30, "john": 40)
+    print(ages["john"])
     none: [Text: Z] = Dictionary.empty()
     print(none.count)
 }

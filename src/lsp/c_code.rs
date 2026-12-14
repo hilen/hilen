@@ -18,11 +18,17 @@ use url::Url;
 
 use super::{
     Server,
+    content::{Named, named},
     explicit::{ExplicitParams, ExplicitResult, Problem},
+    exports::export_c_starts,
     file_of,
+    shelf::std_text,
 };
 use crate::{
-    build::{Failed, c_of_project, c_of_text},
+    build::{
+        Failed,
+        c_view::{c_of_export, c_of_header, c_of_project, c_of_std, c_of_text},
+    },
     c_mode::CCode,
     cache::{name_of, root, store, trim_folders},
     error::Origin,
@@ -157,12 +163,37 @@ impl Server {
         let std = std_folder()?;
         let path = c_path(uri, &std);
         let new = !path.exists();
-        let made = match self.around(uri) {
-            Some(around) => {
+        let opened = self.docs.get(uri).cloned();
+        if let Some(project) = self.export_of(uri) {
+            let source = project.export.clone().unwrap_or_default();
+            let made = c_of_export(&project).map(|(made, export)| {
+                let starts = export_c_starts(&made, &source, &export);
+                (made, starts)
+            });
+            return self.c_answer(uri, &path, new, made);
+        }
+        let made = match (named(uri), self.around(uri)) {
+            (Some(Named::Std(name)), _) => {
+                let source = match opened {
+                    Some(text) => text,
+                    None => std_text(&name)
+                        .ok_or_else(|| format!("the standard library has no file `{name}`"))?
+                        .to_string(),
+                };
+                c_of_std(&name).map(|made| (made, source))
+            }
+            (Some(Named::Header { folder, name }), _) => {
+                let source = match opened {
+                    Some(text) => text,
+                    None => self.content(uri)?.text,
+                };
+                c_of_header(&folder, &name).map(|made| (made, source))
+            }
+            (None, Some(around)) => {
                 let source = around.project.files[around.own].text.clone();
                 c_of_project(&around.project, around.own).map(|made| (made, source))
             }
-            None => {
+            (None, None) => {
                 let text = match self.docs.get(uri) {
                     Some(text) => text.clone(),
                     None => {
@@ -178,17 +209,33 @@ impl Server {
                 c_of_text(&text, &name).map(|made| (made, text))
             }
         };
+        let made = made.map(|(made, source)| {
+            let starts = starts_of(&made, &source);
+            (made, starts)
+        });
+        self.c_answer(uri, &path, new, made)
+    }
+
+    /// The answer with the C of the file at `uri`, written to `path`, and
+    /// its starts: the C `made` builds, or the last one that built.
+    fn c_answer(
+        &self,
+        uri: &Uri,
+        path: &Path,
+        new: bool,
+        made: Result<(CCode, Vec<(u32, u32)>), Failed>,
+    ) -> Result<ExplicitResult, String> {
         let mut kept = self.c.borrow_mut();
         let entry = kept.entry(uri.clone()).or_default();
         let problem = match made {
-            Ok((made, source)) => {
-                entry.starts = starts_of(&made, &source);
+            Ok((made, starts)) => {
+                entry.starts = starts;
                 entry.text = made.text;
                 None
             }
             Err(failed) => Some(problem_of(&failed)),
         };
-        written(&path, entry.text.as_bytes())?;
+        written(path, entry.text.as_bytes())?;
         if new
             && let Some(of) = path.parent().and_then(Path::parent)
             && let Err(error) = trim_folders(of, OF_FOLDERS)
@@ -196,7 +243,7 @@ impl Server {
             eprintln!("math: {} was not trimmed: {error}", of.display());
         }
         Ok(ExplicitResult {
-            uri: file_uri(&path)?,
+            uri: file_uri(path)?,
             text: entry.text.clone(),
             starts: entry.starts.clone(),
             problem,

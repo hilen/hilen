@@ -5,6 +5,7 @@
 use super::{
     Writer,
     emit::{CExpr, Effect, Frame, Node, declare, pointer},
+    texts::VIEW,
     value::refused,
 };
 use crate::{
@@ -33,7 +34,7 @@ impl Writer<'_> {
                 .map_or_else(|| format!("local{local}"), Clone::clone);
             let name = names.local(&base);
             if ty != Type::Unit {
-                params.push(declare(&self.c_type(ty), &name));
+                params.push(declare(&self.param_type(at, local), &name));
             }
             locals.push((name, ty));
         }
@@ -46,7 +47,10 @@ impl Writer<'_> {
                 &format!("{}({params})", self.functions[at])
             )
         );
-        let args = self.c_args(decl, &locals)?;
+        let views: Vec<bool> = (0..locals.len())
+            .map(|local| self.is_view(at, local))
+            .collect();
+        let args = self.c_args(decl, &locals, &views)?;
         let call = format!("{symbol}({})", args.join(", "));
         let changing = function.changing;
         let result = function.result;
@@ -134,12 +138,17 @@ impl Writer<'_> {
     /// function and what the compiler adds: the table of a list or a heap,
     /// the `==` or the `<` of 2 elements, and the function that gives 2
     /// elements to a function value.
-    fn c_args(&mut self, decl: &CDecl, locals: &[(String, Type)]) -> Result<Vec<String>, Error> {
+    fn c_args(
+        &mut self,
+        decl: &CDecl,
+        locals: &[(String, Type)],
+        views: &[bool],
+    ) -> Result<Vec<String>, Error> {
         let element = match locals.first().map(|(_, ty)| *ty) {
             Some(Type::Array(at)) => Some(self.program.arrays[at]),
             _ => None,
         };
-        let mut written = locals.iter();
+        let mut written = locals.iter().zip(views);
         let mut args = Vec::with_capacity(decl.params.len());
         let mut params = decl.params.iter();
         while let Some(CParam { ty, .. }) = params.next() {
@@ -159,7 +168,7 @@ impl Writer<'_> {
                 }
                 // The function value goes as the closure behind it.
                 "math_less" => {
-                    let (name, _) = written.next().ok_or_else(refused)?;
+                    let ((name, _), _) = written.next().ok_or_else(refused)?;
                     args.push(self.less_helper(element.ok_or_else(refused)?));
                     params.next();
                     args.push(format!("&{name}"));
@@ -167,10 +176,21 @@ impl Writer<'_> {
                 }
                 _ => {}
             }
-            let (name, _) = written.next().ok_or_else(refused)?;
-            // A value C reads or changes gets the address of its place, and
-            // an element of any type the address of its bytes.
-            if (ty.pointers == 1 && OWNERS.contains(&ty.name.as_str())) || ty.name == "void" {
+            let ((name, _), view) = written.next().ok_or_else(refused)?;
+            // A text C only reads goes as its view. A value C reads or
+            // changes gets the address of its place, and an element of any
+            // type the address of its bytes, which for a view is a text
+            // with no block.
+            if ty.name == VIEW && ty.pointers == 0 {
+                args.push(if *view {
+                    name.clone()
+                } else {
+                    format!("{name}.view")
+                });
+            } else if ty.name == "void" && *view {
+                args.push(format!("&(Text){{{name}, 0}}"));
+            } else if (ty.pointers == 1 && OWNERS.contains(&ty.name.as_str())) || ty.name == "void"
+            {
                 args.push(format!("&{name}"));
             } else {
                 args.push(name.clone());

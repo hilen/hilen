@@ -33,15 +33,18 @@ pub(super) struct CFile {
 
 /// The C files of the Math files `parts`, each an origin with the name of
 /// its file, and what their link needs for their C functions. The first
-/// one holds the `main` of a build of the tests.
+/// one holds the `main` of a build of the tests. `args` tells that a
+/// library the program links calls `args`.
 pub(super) fn c_files(
     program: &Program,
     parts: &[(Origin, String)],
+    args: bool,
 ) -> Result<(Vec<CFile>, CLinks), Error> {
-    let across = if parts.len() > 1 {
-        across_of(program, parts)?
+    let (across, args) = if parts.len() > 1 {
+        let (across, called) = first_round(program, parts)?;
+        (across, args || called)
     } else {
-        BTreeSet::new()
+        (BTreeSet::new(), args)
     };
     let mut files = Vec::with_capacity(parts.len());
     let mut links = CLinks::default();
@@ -50,6 +53,7 @@ pub(super) fn c_files(
             origin: *origin,
             across: &across,
             entry: at == 0,
+            args,
         };
         let made = c_mode::write(program, part)?;
         links.add(&made.links);
@@ -61,24 +65,28 @@ pub(super) fn c_files(
     Ok((files, links))
 }
 
-/// The functions that a Math file of `parts` calls from another one. Such
-/// a function has the same name in both C files, so a first round of C
-/// finds them.
-pub(super) fn across_of(
+/// What a first round of C finds in the Math files of `parts`: the
+/// functions that one of them calls from another one, which have the same
+/// name in both C files, and whether one of them calls `args`.
+pub(super) fn first_round(
     program: &Program,
     parts: &[(Origin, String)],
-) -> Result<BTreeSet<usize>, Error> {
+) -> Result<(BTreeSet<usize>, bool), Error> {
     let none = BTreeSet::new();
     let mut across = BTreeSet::new();
+    let mut args = false;
     for (at, (origin, _)) in parts.iter().enumerate() {
         let part = Part {
             origin: *origin,
             across: &none,
             entry: at == 0,
+            args: false,
         };
-        across.extend(c_mode::write(program, part)?.across);
+        let made = c_mode::write(program, part)?;
+        across.extend(made.across);
+        args |= made.links.args;
     }
-    Ok(across)
+    Ok((across, args))
 }
 
 /// The name of the C file of the Math file `file`, like `main.c` for

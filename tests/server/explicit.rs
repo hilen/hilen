@@ -168,7 +168,7 @@ fn a_file_of_a_project_has_its_explicit_code_and_names_the_file_with_a_problem()
 }
 
 #[test]
-fn a_file_of_the_standard_library_and_a_header_have_explicit_code() {
+fn a_file_of_the_standard_library_and_an_export_have_explicit_code() {
     let mut editor = Editor::start();
     let time = Uri::from_str("math:std/time.math").unwrap();
     let explicit = editor.ask::<Explicit>(ExplicitParams { uri: time });
@@ -191,6 +191,7 @@ fn a_file_of_the_standard_library_and_a_header_have_explicit_code() {
             "[package]\nname = \"app\"\n\n[dependencies]\ngeo = { path = \"../geo\" }\n",
         ),
         ("app/main.math", "main {\n    print(geo.double(3))\n}\n"),
+        ("geo/export.math", "double\n"),
     ];
     for (path, text) in files {
         let path = dir.path().join(path);
@@ -200,16 +201,71 @@ fn a_file_of_the_standard_library_and_a_header_have_explicit_code() {
     let main = address(&dir.path().join("app/main.math"));
     open(&mut editor, &main, files[3].1);
     assert!(editor.problems().diagnostics.is_empty());
-    let mut header = Url::parse("math:header/geo.math").unwrap();
-    header
+    let mut export = Url::parse("math:export/geo.math").unwrap();
+    export
         .query_pairs_mut()
         .append_pair("project", &dir.path().join("app").to_string_lossy());
-    let header = Uri::from_str(header.as_str()).unwrap();
-    let explicit = editor.ask::<Explicit>(ExplicitParams { uri: header });
+    let export = Uri::from_str(export.as_str()).unwrap();
+    let explicit = editor.ask::<Explicit>(ExplicitParams { uri: export });
     assert!(
         explicit.text.contains("fn double(a: R) -> R {"),
         "{}",
         explicit.text
+    );
+    editor.end();
+}
+
+/// `export.math` names what a library gives. It has the mistakes of its
+/// names, and its explicit code is what the library exports, each name next
+/// to its code.
+#[test]
+fn the_export_file_has_the_code_of_its_names() {
+    let dir = tempdir().unwrap();
+    let mut editor = Editor::start();
+    let files = [
+        ("gm/math.toml", "[package]\nname = \"gm\"\n"),
+        ("gm/hello.math", "hello = \"hello from gm\"\n\nsecret = 1\n"),
+        ("gm/export.math", "hello\n"),
+    ];
+    for (path, text) in files {
+        let path = dir.path().join(path);
+        create_dir_all(path.parent().unwrap()).unwrap();
+        write(path, text).unwrap();
+    }
+    let export = address(&dir.path().join("gm/export.math"));
+    open(&mut editor, &export, files[2].1);
+    let problems = editor.problems();
+    assert!(
+        problems.diagnostics.is_empty(),
+        "{:?}",
+        problems.diagnostics
+    );
+    let explicit = editor.ask::<Explicit>(ExplicitParams {
+        uri: export.clone(),
+    });
+    assert_eq!(explicit.problem, None);
+    assert!(
+        explicit
+            .text
+            .starts_with("hello -> Text = \"hello from gm\"\n"),
+        "{}",
+        explicit.text
+    );
+    assert!(!explicit.text.contains("secret"), "{}", explicit.text);
+    assert_eq!(explicit.starts, [(0, 0)]);
+    // A name the library does not have is a mistake on its line.
+    super::projects::retype(&mut editor, &export, 2, "hello\nnope\n");
+    let problems = editor.problems();
+    let [found] = problems.diagnostics.as_slice() else {
+        panic!("{:?}", problems.diagnostics);
+    };
+    assert_eq!(found.range.start.line, 1);
+    assert!(
+        found
+            .message
+            .ends_with("the library `gm` has no struct, function or constant `nope`"),
+        "{}",
+        found.message
     );
     editor.end();
 }

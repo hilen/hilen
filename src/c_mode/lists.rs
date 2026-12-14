@@ -1,5 +1,5 @@
 //! Arrays and dictionaries. A value of either is a list of the standard
-//! library: the address of its elements, the count and the room. Each list
+//! library: the address of its elements, the count and the capacity. Each list
 //! type has a table, which tells the standard library the bytes of an element
 //! and the functions that copy and drop one. A call that changes a list takes
 //! the address of its place.

@@ -21,18 +21,18 @@ typedef struct math_level {
 
 static math_level *math_levels = nullptr;
 static size_t math_depth = 0;
-static size_t math_room = 0;
+static size_t math_capacity = 0;
 
 static void math_level_push(int to) {
-    if (math_depth == math_room) {
-        size_t room = math_room < 4 ? 4 : math_room * 2;
-        math_level *grown = realloc(math_levels, room * sizeof *grown);
+    if (math_depth == math_capacity) {
+        size_t capacity = math_capacity < 4 ? 4 : math_capacity * 2;
+        math_level *grown = realloc(math_levels, capacity * sizeof *grown);
         if (grown == nullptr) {
             math_stop("out of memory");
         }
-        memset(grown + math_room, 0, (room - math_room) * sizeof *grown);
+        memset(grown + math_capacity, 0, (capacity - math_capacity) * sizeof *grown);
         math_levels = grown;
-        math_room = room;
+        math_capacity = capacity;
     }
     math_level *level = &math_levels[math_depth++];
     level->to = to;
@@ -196,17 +196,17 @@ void math_print_error_end() {
 }
 
 /* A text as it is, with no quotes. */
-void math_print_text(const Text *text) {
-    math_emit(text->bytes, (size_t)text->length);
+void math_print_text(TextView text) {
+    math_emit(text.bytes, (size_t)text.length);
 }
 
 /* A text in quotes, the way the source writes it. */
-void math_print_quoted(const Text *text) {
+void math_print_quoted(TextView text) {
     math_emit("\"", 1);
     int64_t start = 0;
-    for (int64_t at = 0; at < text->length; at++) {
+    for (int64_t at = 0; at < text.length; at++) {
         const char *escape = nullptr;
-        switch (text->bytes[at]) {
+        switch (text.bytes[at]) {
         case '"':
             escape = "\\\"";
             break;
@@ -225,11 +225,11 @@ void math_print_quoted(const Text *text) {
         default:
             continue;
         }
-        math_emit(text->bytes + start, (size_t)(at - start));
+        math_emit(text.bytes + start, (size_t)(at - start));
         math_emit(escape, 2);
         start = at + 1;
     }
-    math_emit(text->bytes + start, (size_t)(text->length - start));
+    math_emit(text.bytes + start, (size_t)(text.length - start));
     math_emit("\"", 1);
 }
 
