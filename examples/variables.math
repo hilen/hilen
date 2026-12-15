@@ -2,5 +2,6 @@ main {
     name = "Peter"
     a = 5
     b = 5 + a
-    print("{name} is {b} years old")
+    c = b
+    print("{name} is {c} years old")
 }

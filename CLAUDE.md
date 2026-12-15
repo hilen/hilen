@@ -7,6 +7,10 @@ Rules for an agent that works in this repo.
   touches an example on its own, also not for a new feature, a rename or a
   failed test. When a change breaks an example, the agent says which one and
   why, and leaves the file as it is.
+- Edits of the user in `examples` are always pushed, with no question. First
+  math builds each changed example. When all of them build, the agent commits
+  and pushes them. When one does not build, the agent pushes nothing, says
+  which example fails and why, and stops.
 - A test keeps the Math programs it needs in the test itself or in
   `tests/sources`, never in `examples`.
 - Every change of the compiler, of the language server or of the standard library
