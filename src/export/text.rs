@@ -487,16 +487,15 @@ impl Writer<'_> {
             .copied()
             .filter(|function| self.exports.gives(&function.name))
             .collect();
-        let handles: Vec<&str> = block
+        let handles: Vec<&ast::CHandle> = block
             .handles
             .iter()
-            .map(|handle| handle.name.as_str())
-            .filter(|name| self.exports.gives(name))
+            .filter(|handle| self.exports.gives(&handle.name))
             .collect();
         let first = functions
             .iter()
             .map(|function| function.name.as_str())
-            .chain(handles.iter().copied())
+            .chain(handles.iter().map(|handle| handle.name.as_str()))
             .filter_map(|name| self.exports.rank(name))
             .min()?;
         let whole = &text[block.whole.clone()];
@@ -506,7 +505,7 @@ impl Writer<'_> {
         let open = whole.find('{')?;
         let mut shown = format!("{}\n", &whole[..=open]);
         for handle in handles {
-            shown.push_str(&format!("{INDENT}{handle}\n"));
+            shown.push_str(&format!("{INDENT}{} = {}\n", handle.name, handle.c_type));
         }
         if let Some(frees) = &block.frees {
             shown.push_str(&format!("{INDENT}{} frees {}\n", frees.name, ast::TEXT));

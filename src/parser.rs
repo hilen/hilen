@@ -46,6 +46,9 @@ pub struct Notes {
     /// like the 2 of `fn[step](a: R)`. They stand right at the token in
     /// front of them.
     pub lambda_heads: Vec<usize>,
+    /// Each token of a header of C behind its `<`, up to its `>`, like the
+    /// 4 of `<math.h>`. They stand right at the token in front of them.
+    pub header_tokens: Vec<usize>,
 }
 
 /// Reads the tokens of 1 text into `program`, after what it holds already.

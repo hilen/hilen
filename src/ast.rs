@@ -71,8 +71,11 @@ pub struct Program {
 pub struct Import {
     /// None for the C library of the system.
     pub library: Option<String>,
+    /// The headers of C that declare what the block names, like
+    /// `sqlite3.h`.
+    pub headers: Vec<String>,
     pub pos: Pos,
-    pub handles: Vec<Named>,
+    pub handles: Vec<CHandle>,
     /// None for `free`.
     pub frees: Option<Named>,
     pub whole: Range<usize>,
@@ -83,11 +86,22 @@ pub struct Named {
     pub pos: Pos,
 }
 
+/// A handle type of an `import C` block, like `SQLite3 = sqlite3 *`.
+pub struct CHandle {
+    pub name: String,
+    pub pos: Pos,
+    /// The type C gives it, like `sqlite3 *`.
+    pub c_type: String,
+}
+
 pub struct Foreign {
     /// The place of the block in `Program::imports`.
     pub block: usize,
     /// For each parameter, whether C gives a value back through it.
     pub outs: Vec<bool>,
+    /// A constant of C, like `SQLITE_TRANSIENT: Destructor`, which C reads
+    /// with no call.
+    pub constant: bool,
 }
 
 /// A struct, or an enum: a type whose value is 1 of its cases. An enum has

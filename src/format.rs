@@ -292,6 +292,9 @@ impl Layout<'_> {
         if self.noted(&self.notes.lambda_heads, right) {
             return false;
         }
+        if self.noted(&self.notes.header_tokens, right) {
+            return false;
+        }
         // The name `[]=` of a method is 1 word.
         if self.tokens[left].kind == TokenKind::RightBracket
             && self.tokens[right].kind == TokenKind::Equals

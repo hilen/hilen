@@ -95,7 +95,7 @@ their own style. The license of the site is in `LICENSE`.
 ## The other tests of the site
 
 - mandelbrot writes a binary image. Math has no function that writes a byte
-  above 127 to stdout, `letter(200)` gives 2 bytes of UTF-8. `import C { putchar I32 -> I32 }`
+  above 127 to stdout, `letter(200)` gives 2 bytes of UTF-8. `import C <stdio.h> { putchar I32 -> I32 }`
   writes raw bytes and works.
 - k-nucleotide and reverse-complement read stdin line by line. What they use
   is in Math: `read_line`, dictionaries and `sorted_by`, and `putchar` for the

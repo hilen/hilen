@@ -152,11 +152,16 @@ its own system.
   `CLinks::flags` of `src/link.rs`. A linker of Windows names a
   library another way. The file keeps the name, and the flag comes from the
   machine that links.
-- The C library is on the machine that links.
+- The C library is on the machine that links, and its headers on the
+  machine that compiles. Each `import C` block names its headers, like
+  `import C "sqlite3" <sqlite3.h> {`, and the C includes them.
 - `import C` has no type for the `long` of C. A C function that takes one
-  gets `I64` or `I32` in the block, and that is right on only 1 side.
-- Texts and handles go to C as `char *` and `void *`, see `foreign_head` in
-  `src/c_mode/calls.rs`, so they have the size of a pointer of the target.
+  gets `I64` or `I32` in the block. Its header gives C the real type and C
+  converts the value, so on Windows, where a `long` has 32 bits, a bigger
+  value loses its high bits.
+- Texts go to C as `char *`, and a handle as the C type its line names, like
+  `SQLite3 = sqlite3 *`, see `c_side` in `src/c_mode/calls.rs`. So they have
+  the size of a pointer of the target.
 - A library given to other people comes with no source to build it again.
   So a newer compiler reads the file of an older one, where `load` now
   refuses every other build of the compiler.

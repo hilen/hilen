@@ -1,7 +1,7 @@
 //! Projects and libraries: a folder with a `math.toml`, every source file
 //! of it as 1 program, and the libraries it names.
 
-use std::fs::{remove_file, write};
+use std::fs::{read_to_string, remove_file, write};
 #[cfg(unix)]
 use std::{
     env::var,
@@ -741,4 +741,76 @@ fn functions_whose_c_names_would_meet_are_refused() {
         error_in(&program, &["run", "app"]),
         "app/more.math:1:1: `gm.hello` and `gm_hello` get the same C name `math_fn_gm_hello`, so one of them needs another name"
     );
+}
+
+/// The header of a project defines the structs 2 of its C files name and
+/// declares the functions 1 Math file calls from another, also when 2
+/// files use the structs of each other. No C file defines or declares any
+/// of it again.
+#[test]
+fn a_project_shares_its_structs_and_functions_in_1_header() {
+    let dir = folder(&[
+        ("app/math.toml", "[package]\nname = \"app\"\n"),
+        (
+            "app/a.math",
+            "Point {\n    x: R\n    y: R\n}\n\nlength_of(l: Line) -> R = sqrt((l.end.x - l.start.x)^2 + (l.end.y - l.start.y)^2)\n",
+        ),
+        (
+            "app/b.math",
+            "Line {\n    start: Point\n    end: Point\n}\n\nline_to(p: Point) -> Line = Line { start: Point { x: 0 y: 0 } end: p }\n",
+        ),
+        (
+            "app/main.math",
+            "main {\n    print(length_of(line_to(Point { x: 3 y: 4 })))\n}\n",
+        ),
+    ]);
+    assert_eq!(run_in(&dir, "app"), "5\n");
+    let c = dir.path().join("app/target/.c/app");
+    let header = read_to_string(c.join("app.h")).unwrap();
+    for part in [
+        "#ifndef MATH_PROJECT_APP_H\n",
+        "typedef struct Point {",
+        "typedef struct Line {",
+        "double math_fn_length_of(Line);",
+        "Line math_fn_line_to(Point);",
+    ] {
+        assert!(header.contains(part), "{part} is not in:\n{header}");
+    }
+    for file in ["a.c", "b.c", "main.c"] {
+        let text = read_to_string(c.join(file)).unwrap();
+        assert!(text.contains("#include \"app.h\"\n"), "{file}:\n{text}");
+        for part in [
+            "typedef struct",
+            "math_fn_line_to(Point);",
+            "math_fn_length_of(Line);",
+        ] {
+            assert!(!text.contains(part), "{part} is in {file}:\n{text}");
+        }
+    }
+}
+
+/// A library gets a header in a folder named like it, with its structs
+/// the program names and its functions the program calls.
+#[test]
+fn a_library_gives_its_structs_and_functions_in_its_header() {
+    let dir = folder(&[
+        ("geo/math.toml", GEO),
+        ("geo/shapes.math", &shapes()),
+        ("geo/export.math", SHAPES_EXPORT),
+        ("app/math.toml", BY_PATH),
+        ("app/main.math", USES_GEO),
+    ]);
+    assert_eq!(run_in(&dir, "app"), USES_GEO_PRINTS);
+    let c = dir.path().join("app/target/.c/app");
+    let header = read_to_string(c.join("geo/geo.h")).unwrap();
+    for part in [
+        "#ifndef MATH_PROJECT_GEO_H\n",
+        "typedef struct Point {",
+        "math_fn_geo_big(double);",
+    ] {
+        assert!(header.contains(part), "{part} is not in:\n{header}");
+    }
+    let main = read_to_string(c.join("main.c")).unwrap();
+    assert!(main.contains("#include \"geo/geo.h\"\n"), "{main}");
+    assert!(!main.contains("typedef struct Point"), "{main}");
 }

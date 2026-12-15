@@ -80,6 +80,8 @@ impl<'a> Tables<'a> {
                 self.handles.push(Handle {
                     name: handle.name.clone(),
                     unit,
+                    c_type: handle.c_type.clone(),
+                    headers: block.headers.clone(),
                 });
             }
         }
@@ -168,6 +170,8 @@ impl<'a> Tables<'a> {
         flags.push(source.result.as_ref().is_some_and(kept));
         Some(Foreign {
             library: block.library.clone(),
+            headers: block.headers.clone(),
+            constant: foreign.constant,
             outs: foreign.outs.clone(),
             kept: flags,
             frees: block.frees.as_ref().map(|frees| frees.name.clone()),

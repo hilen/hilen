@@ -19,7 +19,7 @@ fn a_name_of_the_standard_library_cannot_be_defined() {
     );
     assert_eq!(
         error("cot R\n"),
-        "main.math:1:1: `cot` needs a body, a C function stands in a block like `import C { cot R -> R }`"
+        "main.math:1:1: `cot` needs a body, a C function stands in a block like `import C <math.h> { cot R -> R }`"
     );
 }
 

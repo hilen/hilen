@@ -34,7 +34,7 @@ use crate::{
     c_mode::CCode,
     cache::{keep_only, name_of, root, store, trim_folders},
     error::Origin,
-    library::{CFile, HEADERS, MEMORY_HEADER, SOURCES},
+    library::{CFile, HEADERS, MEMORY_HEADER, SOURCES, STD_FOLDER},
     options::C_STANDARD,
 };
 
@@ -124,20 +124,27 @@ fn std_folder() -> Result<PathBuf, String> {
     let missing = !folder.join(COMMANDS).is_file();
     if missing {
         for (name, text) in &files {
-            written(&folder.join(name), text.as_bytes())?;
+            written(&folder.join(STD_FOLDER).join(name), text.as_bytes())?;
         }
         written(&folder.join(CLANGD), CLANGD_SETTINGS.as_bytes())?;
         let real = real(&folder)?;
         let commands: Vec<Command> = SOURCES
             .iter()
             .map(|file| {
-                let path = real.join(file.name).to_string_lossy().into_owned();
+                let path = real
+                    .join(STD_FOLDER)
+                    .join(file.name)
+                    .to_string_lossy()
+                    .into_owned();
+                // The C of a program includes `std/std.h`, the C of a Math
+                // file of the standard library `std.h`.
                 Command {
                     directory: real.to_string_lossy().into_owned(),
                     arguments: vec![
                         CC.to_string(),
                         C_STANDARD.to_string(),
                         format!("-I{}", real.display()),
+                        format!("-I{}", real.join(STD_FOLDER).display()),
                         "-c".to_string(),
                         path.clone(),
                     ],
@@ -253,6 +260,12 @@ impl Server {
             Ok((made, starts)) => {
                 entry.starts = starts;
                 entry.text = made.text;
+                // The C includes the headers of its project from its own
+                // folder.
+                let folder = path.parent().unwrap_or(Path::new("."));
+                for (name, text) in &made.headers {
+                    written(&folder.join(name), text.as_bytes())?;
+                }
                 None
             }
             Err(failed) => Some(problem_of(&failed)),

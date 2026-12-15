@@ -556,8 +556,8 @@ impl Writer<'_> {
         }
     }
 
-    /// The declarations the code needs in front of it: the C functions it
-    /// calls, the head of each function and helper, and the tables.
+    /// The declarations the code needs in front of it: the head of each
+    /// function and helper, and the tables.
     /// Gives the line of the prototype of each function of `written`, and
     /// where the head of each function of the file stands whose code is in
     /// another unit.
@@ -566,24 +566,11 @@ impl Writer<'_> {
         out: &mut Out,
     ) -> (Vec<(usize, usize)>, Vec<Region>) {
         out.gap();
-        if *self.power.borrow() {
-            out.line("double pow(double, double);");
-        }
-        let foreign: Vec<usize> = self.foreign.borrow().iter().copied().collect();
-        for at in foreign {
-            if let Some(head) = self.foreign_head(at) {
-                out.line(&head);
-            }
-        }
-        let frees: Vec<String> = self.frees.borrow().iter().cloned().collect();
-        for free in frees {
-            out.line(&format!("void {free}(void *);"));
-        }
         let linked: Vec<usize> = self.externs.borrow().iter().copied().collect();
         let across: Vec<usize> = self.called_across.borrow().iter().copied().collect();
         let mut heads = Vec::new();
         for at in linked.into_iter().chain(across) {
-            if self.std.declares(&self.functions[at]) {
+            if self.declared_elsewhere(at) {
                 continue;
             }
             let head = format!("{};", self.prototype(at));
@@ -602,7 +589,7 @@ impl Writer<'_> {
         }
         let mut prototypes = Vec::with_capacity(self.written.len());
         for (at, _) in &self.written {
-            if self.std.declares(&self.functions[*at]) {
+            if self.declared_elsewhere(*at) {
                 continue;
             }
             prototypes.push((*at, out.at()));
@@ -648,6 +635,12 @@ impl Writer<'_> {
             out.line("};");
         }
         (prototypes, heads)
+    }
+
+    /// A header the C includes declares the function at `at`.
+    fn declared_elsewhere(&self, at: usize) -> bool {
+        let name = &self.functions[at];
+        self.std.declares(name) || self.own.declares(name)
     }
 
     /// The table of a list type, which the standard library reads. C gives

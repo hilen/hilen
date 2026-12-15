@@ -2,9 +2,16 @@
 //! it, and gets a number behind it where C or another name has it already.
 //! No name has a `_` at an end or 2 of them in a row.
 
-use std::collections::{HashMap, HashSet};
+use std::{
+    collections::{HashMap, HashSet},
+    rc::Rc,
+};
 
-use crate::error::{Error, Pos};
+use crate::{
+    error::{Error, Pos},
+    header_names::names_of,
+    macros::is_macro,
+};
 
 /// The words C keeps for itself. A name of the source that is one of them
 /// gets a number behind it.
@@ -59,22 +66,53 @@ const KEYWORDS: &[&str] = &[
 
 /// Names of the C library that a C compiler knows with no header. A
 /// function of that name would meet the one of C, so it gets a number
-/// behind it. A local can have such a name: it hides only a function the C
-/// of the file does not call.
+/// behind it. A local or a field can have such a name: it hides only a
+/// function the C of the file does not call.
 const LIBRARY: &[&str] = &[
-    "main", "abs", "acos", "asin", "atan", "atan2", "cbrt", "ceil", "copysign", "cos", "cosh",
-    "exp", "exp2", "fabs", "floor", "fmax", "fmin", "fmod", "hypot", "log", "log10", "log2", "pow",
-    "round", "sin", "sinh", "sqrt", "tan", "tanh", "trunc", "free", "malloc", "calloc", "realloc",
-    "exit", "printf", "puts", "strlen", "memcpy", "memset", "memcmp", "time", "clock", "random",
-    "index", "remove", "rename", "read", "write", "signal",
+    "main", "abs", "free", "malloc", "calloc", "realloc", "exit", "printf", "puts", "strlen",
+    "memcpy", "memset", "memcmp", "time", "clock", "random", "index", "remove", "rename", "read",
+    "write", "signal",
 ];
 
 #[derive(Clone, Default)]
 pub(super) struct Names {
     taken: HashSet<String>,
+    /// The names the headers of C the C can include give it.
+    headers: Rc<HeaderSets>,
+}
+
+/// The names of the headers of C, see `header_names`.
+#[derive(Default)]
+struct HeaderSets {
+    macros: HashSet<String>,
+    declared: HashSet<String>,
 }
 
 impl Names {
+    /// No name taken yet, and the names of the headers of C `headers`
+    /// kept from the ones of the C.
+    pub(super) fn with_headers<'h>(headers: impl IntoIterator<Item = &'h str>) -> Self {
+        let mut sets = HeaderSets::default();
+        for header in headers {
+            let names = names_of(header);
+            sets.macros.extend(names.macros.iter().cloned());
+            sets.declared.extend(names.declared.iter().cloned());
+        }
+        Self {
+            taken: HashSet::new(),
+            headers: Rc::new(sets),
+        }
+    }
+
+    /// No name taken yet, with the names of the headers of these names,
+    /// for the fields of a struct.
+    pub(super) fn apart(&self) -> Self {
+        Self {
+            taken: HashSet::new(),
+            headers: Rc::clone(&self.headers),
+        }
+    }
+
     /// Keeps a name that something has already, like a C function.
     pub(super) fn keep(&mut self, name: &str) {
         self.taken.insert(name.to_string());
@@ -83,19 +121,16 @@ impl Names {
     /// A new name from `base`, free of every name taken so far.
     pub(super) fn fresh(&mut self, base: &str) -> String {
         let (name, owned) = cleaned(base);
+        let owned =
+            owned || self.headers.declared.contains(&name) || self.headers.macros.contains(&name);
         self.free(name, owned)
     }
 
-    /// A new name from `base` with a number behind it, for a name a macro
-    /// of C has.
-    pub(super) fn fresh_apart(&mut self, base: &str) -> String {
-        self.free(cleaned(base).0, true)
-    }
-
-    /// A new name of a local from `base`, which only C keywords keep from
-    /// it.
+    /// A new name of a local or a field from `base`, which only C keywords
+    /// and macros keep from it.
     pub(super) fn local(&mut self, base: &str) -> String {
         let (name, owned) = cleaned_local(base);
+        let owned = owned || self.headers.macros.contains(&name);
         self.free(name, owned)
     }
 
@@ -204,11 +239,13 @@ const CLASSES: &[&str] = &[
     "uint128",
 ];
 
-/// A name the C of the standard library can have. None of them ends with a
-/// `_` and a number, so a number behind such a name of a program keeps the
-/// 2 apart.
+/// A name the C of the standard library can have, or a guard of a header
+/// math writes, like `MATH_PROJECT_APP_H`. None of them ends with a `_` and
+/// a number, so a number behind such a name of a program keeps the 2
+/// apart.
 fn is_std(name: &str) -> bool {
     name.starts_with("math_")
+        || name.starts_with("MATH_")
         || CLASSES.iter().any(|class| {
             name.strip_prefix(class)
                 .is_some_and(|rest| rest.is_empty() || rest.starts_with('_'))
@@ -232,8 +269,9 @@ fn cleaned(text: &str) -> (String, bool) {
     (name, owned)
 }
 
-/// `cleaned` for a local, which can have the name of a function of the C
-/// library.
+/// `cleaned` for a local or a field, which can have the name of a function
+/// of the C library. A macro of the same name, like `SIZE_MAX`, would
+/// replace it.
 fn cleaned_local(text: &str) -> (String, bool) {
     let mut name = joined(text);
     if name.is_empty() {
@@ -242,7 +280,7 @@ fn cleaned_local(text: &str) -> (String, bool) {
     if name.starts_with(|first: char| first.is_ascii_digit()) {
         name.insert(0, 'n');
     }
-    let owned = KEYWORDS.contains(&name.as_str()) || is_std(&name);
+    let owned = KEYWORDS.contains(&name.as_str()) || is_std(&name) || is_macro(&name);
     (name, owned)
 }
 
@@ -384,7 +422,15 @@ mod tests {
         assert_eq!(names.local("round"), "round");
         assert_eq!(names.fresh("round"), "round_2");
         assert_eq!(names.fresh("Text_shout"), "Text_shout_2");
-        assert_eq!(names.fresh_apart("SIZE_MAX"), "SIZE_MAX_2");
+        assert_eq!(names.fresh("SIZE_MAX"), "SIZE_MAX_2");
+        assert_eq!(names.local("MATH_PROJECT_APP_H"), "MATH_PROJECT_APP_H_2");
+        assert_eq!(names.fresh("y0"), "y0");
         assert_eq!(names.fresh("_a__b_"), "a_b");
+        let mut math = Names::with_headers(["math.h"]);
+        assert_eq!(math.local("NAN"), "NAN_2");
+        assert_eq!(math.local("hypot"), "hypot");
+        assert_eq!(math.fresh("hypot"), "hypot_2");
+        assert_eq!(math.fresh("sqrtf"), "sqrtf_2");
+        assert_eq!(math.apart().local("NAN"), "NAN_2");
     }
 }

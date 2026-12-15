@@ -195,7 +195,7 @@ impl Parser<'_> {
                 return Err(Error::at(
                     pos,
                     format!(
-                        "`{name}` needs a body, a C function stands in a block like `import C {{ {name} R -> R }}`"
+                        "`{name}` needs a body, a C function stands in a block like `import C <math.h> {{ {name} R -> R }}`"
                     ),
                 ));
             }

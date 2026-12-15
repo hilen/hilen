@@ -459,7 +459,8 @@ impl Writer<'_> {
         for (at, out) in foreign.outs.iter().enumerate() {
             if *out {
                 let kind = c_kind(&program.structs, function.locals[at]).ok_or_else(refused)?;
-                let slot = f.slot(&c_type_of(kind), "out", "nullptr");
+                let kept = foreign.kept.get(at).copied().unwrap_or(false);
+                let slot = f.slot(&self.c_side(kind, kept), "out", "nullptr");
                 values.push(format!("&{slot}"));
                 slots.push(slot);
             } else {
@@ -467,7 +468,17 @@ impl Writer<'_> {
                 values.push(self.c_value(*ty, value, &mut copies, f)?);
             }
         }
-        let call = format!("{}({})", function.symbol, values.join(", "));
+        if foreign.constant {
+            let kind = c_kind(&program.structs, function.result).ok_or_else(refused)?;
+            if !matches!(kind, CKind::Text { .. }) {
+                return Ok(CExpr::fixed(function.symbol.clone()));
+            }
+        }
+        let call = if foreign.constant {
+            function.symbol.clone()
+        } else {
+            format!("{}({})", function.symbol, values.join(", "))
+        };
         let raw = if function.result == Type::Unit {
             f.call(format!("{call};"));
             None
@@ -475,18 +486,18 @@ impl Writer<'_> {
             let kind = c_kind(&program.structs, function.result).ok_or_else(refused)?;
             // A number goes on as it is, so the call goes into the line that
             // reads it where it can. A text or a handle is read more than
-            // once, so it gets a local.
-            let c_type = c_type_of(kind);
+            // once, so it gets a local. C gives a text as `char *`, `const
+            // char *` or `const unsigned char *`, so its local takes the
+            // type of the call.
             Some(match kind {
                 CKind::Real | CKind::Single | CKind::Whole(_) | CKind::Bool => {
-                    f.given(&c_type, &call).text
+                    f.given(&self.c_side(kind, false), &call).text
                 }
-                CKind::Text { .. } | CKind::Handle { .. } => {
-                    f.temp(&c_type, "raw", &call, true).text
-                }
+                CKind::Text { .. } => f.temp("auto", "raw", &call, true).text,
+                CKind::Handle { .. } => f.temp(&self.c_side(kind, false), "raw", &call, true).text,
             })
         };
-        let free = foreign.frees.clone().unwrap_or_else(|| "free".to_string());
+        let free = foreign.frees.clone().unwrap_or_else(|| FREE.to_string());
         let owned_at = |at: usize, kind: CKind| {
             matches!(kind, CKind::Text { .. }) && !foreign.kept.get(at).copied().unwrap_or(true)
         };
@@ -558,11 +569,13 @@ impl Writer<'_> {
         Ok(match kind {
             CKind::Real | CKind::Single | CKind::Whole(_) => CExpr::fixed(raw),
             CKind::Bool => CExpr::fixed(format!("(bool){raw}")),
-            CKind::Text { optional } | CKind::Handle { optional } => {
+            CKind::Text { optional } | CKind::Handle { optional, .. } => {
                 let (held, address) = if matches!(kind, CKind::Text { .. }) {
                     let copy = f.temp("Text", "text", &format!("Text_of_c({raw})"), true);
                     if let Some(free) = free {
-                        self.frees.borrow_mut().insert(free.to_string());
+                        if free == FREE {
+                            self.include(STDLIB_H);
+                        }
                         f.call(format!("{free}({raw});"));
                     }
                     let bytes = format!("{}.view.bytes", copy.text);
@@ -581,43 +594,26 @@ impl Writer<'_> {
         })
     }
 
-    /// The head of a C function of an `import C` block, which the C
-    /// declares.
-    pub(super) fn foreign_head(&self, at: usize) -> Option<String> {
-        let program = self.program;
-        let function = &program.functions[at];
-        let foreign = function.foreign.as_ref()?;
-        let mut params = Vec::new();
-        for (local, out) in foreign.outs.iter().enumerate() {
-            let kind = c_kind(&program.structs, function.locals[local])?;
-            let c_type = c_type_of(kind);
-            params.push(if *out { format!("{c_type}*") } else { c_type });
+    /// The C type of a value a C function takes or gives. A `CText`,
+    /// `kept`, is a text C keeps for itself.
+    fn c_side(&self, kind: CKind, kept: bool) -> String {
+        match kind {
+            CKind::Real => "double".to_string(),
+            CKind::Single => "float".to_string(),
+            CKind::Whole(whole) => super::types::whole_type(whole).to_string(),
+            CKind::Bool => "bool".to_string(),
+            CKind::Text { .. } if kept => "const char *".to_string(),
+            CKind::Text { .. } => "char *".to_string(),
+            CKind::Handle { at, .. } => self.handle_type(at),
         }
-        let gives = if function.result == Type::Unit {
-            "void".to_string()
-        } else {
-            c_type_of(c_kind(&program.structs, function.result)?)
-        };
-        let params = params.join(", ");
-        Some(format!(
-            "{}{}({params});",
-            gives_prefix(&gives),
-            function.symbol
-        ))
     }
 }
 
-/// The C type of a value of a C function.
-fn c_type_of(kind: CKind) -> String {
-    match kind {
-        CKind::Real => "double".to_string(),
-        CKind::Single => "float".to_string(),
-        CKind::Whole(whole) => super::types::whole_type(whole).to_string(),
-        CKind::Bool => "uint8_t".to_string(),
-        CKind::Text { .. } => "char *".to_string(),
-        CKind::Handle { .. } => "void *".to_string(),
-    }
-}
+/// The function of the C library that frees a text C gives, when its
+/// `import C` block names no other one.
+const FREE: &str = "free";
+/// The header of C that declares `free`.
+pub(super) const STDLIB_H: &str = "stdlib.h";
 
 /// A C type in front of a name, with the space C puts there.
 pub(super) fn gives_prefix(c_type: &str) -> String {

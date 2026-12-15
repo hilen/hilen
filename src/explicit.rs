@@ -588,10 +588,13 @@ impl<'a> Printer<'a> {
         if let Some(library) = &import.library {
             head.push_str(&format!(" {library:?}"));
         }
+        for header in &import.headers {
+            head.push_str(&format!(" <{header}>"));
+        }
         let mut inside = Vec::new();
         for handle in &import.handles {
             inside.push(Doc::Hard);
-            inside.push(text(handle.name.clone()));
+            inside.push(text(format!("{} = {}", handle.name, handle.c_type)));
         }
         if let Some(frees) = &import.frees {
             inside.push(Doc::Hard);
@@ -606,6 +609,12 @@ impl<'a> Printer<'a> {
             };
             inside.push(Doc::Hard);
             inside.extend(self.comments_before(function.pos.line));
+            if foreign.constant
+                && let Some(result) = &function.result
+            {
+                inside.push(text(format!("{}: {}", function.name, type_text(result))));
+                continue;
+            }
             let params: Vec<String> = function
                 .params
                 .iter()

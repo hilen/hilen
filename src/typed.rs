@@ -131,6 +131,10 @@ pub struct Test {
 pub struct Handle {
     pub name: String,
     pub unit: Unit,
+    /// The type C gives it, like `sqlite3 *`.
+    pub c_type: String,
+    /// The headers of its `import C` block, which declare its C type.
+    pub headers: Vec<String>,
 }
 
 impl Program {
@@ -186,6 +190,8 @@ pub enum CKind {
     },
     Handle {
         optional: bool,
+        /// Its place in `Program::handles`.
+        at: usize,
     },
 }
 
@@ -197,7 +203,10 @@ pub fn c_kind(structs: &[Struct], ty: Type) -> Option<CKind> {
         Type::Whole(whole) if !whole.wide() => CKind::Whole(whole),
         Type::Bool => CKind::Bool,
         Type::Text => CKind::Text { optional: false },
-        Type::Handle(_) => CKind::Handle { optional: false },
+        Type::Handle(at) => CKind::Handle {
+            optional: false,
+            at,
+        },
         Type::Struct(index) => {
             let item = &structs[index];
             if item.name != OPTION || item.unit != Unit::Std {
@@ -205,7 +214,10 @@ pub fn c_kind(structs: &[Struct], ty: Type) -> Option<CKind> {
             }
             match item.of.first()? {
                 Type::Text => CKind::Text { optional: true },
-                Type::Handle(_) => CKind::Handle { optional: true },
+                Type::Handle(at) => CKind::Handle {
+                    optional: true,
+                    at: *at,
+                },
                 _ => return None,
             }
         }
@@ -342,6 +354,10 @@ impl Function {
 pub struct Foreign {
     /// None for the C library of the system.
     pub library: Option<String>,
+    /// The headers of its `import C` block, which declare it.
+    pub headers: Vec<String>,
+    /// A constant of C, which C reads with no call.
+    pub constant: bool,
     /// For each parameter, whether C gives a value back through it.
     pub outs: Vec<bool>,
     /// For each parameter, then for the result: a `CText`, which is never

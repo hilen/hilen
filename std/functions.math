@@ -1,4 +1,4 @@
-import C {
+import C <math.h> {
     sin R -> R
     cos R -> R
     tan R -> R

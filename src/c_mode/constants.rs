@@ -7,7 +7,6 @@
 use super::{
     Writer,
     emit::{CExpr, Frame, declare},
-    names::clean,
     numbers::letters_of,
     parens::bare,
     places::c_string,
@@ -16,7 +15,6 @@ use super::{
 use crate::{
     ast::BinaryOp,
     error::Error,
-    macros::is_macro,
     meta::Known,
     typed::{Expr, ExprKind, Type},
 };
@@ -55,12 +53,7 @@ impl Writer<'_> {
             if constant.pos.origin != self.origin {
                 continue;
             }
-            // A macro of the same name, like `SIZE_MAX`, would replace it.
-            let name = if is_macro(&clean(&constant.name)) {
-                self.names.fresh_apart(&constant.name)
-            } else {
-                self.names.fresh(&constant.name)
-            };
+            let name = self.names.fresh(&constant.name);
             self.constant_names.insert(at, name);
         }
     }

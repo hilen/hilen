@@ -57,7 +57,7 @@ fn made_standard() -> Result<Standard, Failed> {
     let parts = std_parts();
     let (across, _) = first_round(&front.checked, &parts, &StdHeaders::default())?;
     let headers = std_headers(&front.checked, &parts, &across)?;
-    let files = c_files(&front.checked, &parts, false, &[], &headers)?;
+    let files = c_files(&front.checked, &parts, false, &[], (&headers, None))?;
     Ok(Standard { headers, files })
 }
 
@@ -374,7 +374,7 @@ impl Session {
             &folder,
             &self.options,
             STANDARD_KEPT,
-            &std.headers,
+            (&std.headers, false),
         )?;
         if new
             && let Some(kept) = &kept
@@ -550,11 +550,29 @@ impl Session {
             .flat_map(|loaded| loaded.about.linked.iter().cloned())
             .collect();
         let std = &standard_c()?.headers;
-        let made = c_files(checked, parts, libraries.args, &others, std)?;
+        let named = name.to_string_lossy();
+        let library_names: Vec<String> = self
+            .libraries
+            .iter()
+            .map(|loaded| loaded.about.name.clone())
+            .collect();
+        let made = c_files(
+            checked,
+            parts,
+            libraries.args,
+            &others,
+            (std, Some((&named, &library_names))),
+        )?;
         let mut links = made.links;
         links.add(&libraries);
         let c_folder = target.join(C_FOLDER).join(name);
-        let mut objects = objects(&made.files, &c_folder, &self.options, PROGRAM_KEPT, std)?;
+        let mut objects = objects(
+            &made.files,
+            &c_folder,
+            &self.options,
+            PROGRAM_KEPT,
+            (std, true),
+        )?;
         for loaded in &self.libraries {
             objects.extend(loaded.objects.iter().cloned());
         }

@@ -152,6 +152,10 @@ macro_rules! c_file {
 /// The header the C of every Math file includes, which includes the others.
 pub const STD_HEADER: &str = "std.h";
 
+/// The folder next to the C of a program or a library that holds the
+/// headers of the standard library.
+pub const STD_FOLDER: &str = "std";
+
 /// The headers written by hand: `std.h` and the 14 it includes besides
 /// the headers of the Math files.
 pub const HEADERS: [CFile; 15] = [

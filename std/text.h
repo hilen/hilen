@@ -18,7 +18,7 @@ typedef struct Text {
 
 Text Text_new(const char *bytes, int64_t length);
 Text Text_with_length(int64_t length);
-Text Text_of_c(const char *bytes);
+Text Text_of_c(const void *bytes);
 Text Text_clone(TextView text);
 void Text_drop(Text text);
 const char *math_terminated(TextView text, Text *held);

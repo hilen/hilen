@@ -49,3 +49,10 @@ Rules for an agent that works in this repo.
   `struct`. A header that uses a type of another header includes that
   header. When 2 headers would include each other, the function that needs
   both goes into the one that includes the other.
+- C never has a prototype of a function or a declaration of a type that a
+  header can give. This holds for the C that math writes and for the C of
+  `std`. The C includes the header instead, like `<math.h>` for `sqrt` and
+  `pow`. An `import C` block names the headers of what it holds, like
+  `import C "sqlite3" <sqlite3.h> {`. The structs and functions that the C
+  files of a project share stand in 1 header named like the project, like
+  `app.h`, and a library has 1 of its own, like `gm/gm.h`.

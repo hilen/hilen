@@ -11,11 +11,10 @@ use super::{c_of_programs, code_only, std_files};
 /// with `__builtin_`.
 const WORDS_OF_C: &[&str] = &[
     "_Alignof",
+    "_DEFAULT_SOURCE",
     "_POSIX_C_SOURCE",
     "_Static_assert",
-    "__GNUC__",
     "__attribute__",
-    "__clang__",
     "__int128",
 ];
 

@@ -1,6 +1,7 @@
 //! A function of C is declared in front of the code only when a line above
 //! its code names it. The C is written with a prototype of each function,
-//! and the ones no line needs go out after.
+//! and the ones no line needs go out after. The headers of C go in last,
+//! when the C knows them all.
 
 use std::collections::HashSet;
 
@@ -77,6 +78,32 @@ pub(super) fn trimmed(
         .map(|(line, _)| *line)
         .collect::<Vec<_>>()
         .join("\n")
+}
+
+/// The C with `added` behind its first line, the `#include` of `std.h`.
+/// The marks, the lines apart and the regions move with their lines.
+pub(super) fn inserted(
+    text: &str,
+    added: &[String],
+    (marks, apart): (&mut [(usize, usize)], &mut [usize]),
+    regions: &mut [Region],
+) -> String {
+    if added.is_empty() {
+        return text.to_string();
+    }
+    let count = added.len();
+    let moved = |line: usize| if line >= 1 { line + count } else { line };
+    for (_, line) in marks.iter_mut() {
+        *line = moved(*line);
+    }
+    for line in apart.iter_mut() {
+        *line = moved(*line);
+    }
+    for region in regions {
+        region.lines = moved(region.lines.start)..moved(region.lines.end);
+    }
+    let (first, rest) = text.split_once('\n').unwrap_or((text, ""));
+    format!("{first}\n{}\n{rest}", added.join("\n"))
 }
 
 /// The line has `name` as a word of its own.

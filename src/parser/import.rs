@@ -1,12 +1,14 @@
 use super::{Parser, unexpected};
 use crate::{
-    ast::{Binding, Body, FREES, Foreign, Function, Import, Named, PARAM, Program, TEXT},
+    ast::{Binding, Body, CHandle, FREES, Foreign, Function, Import, Named, PARAM, Program, TEXT},
     error::Error,
     lexer::{Token, TokenKind},
 };
 
 const C: &str = "C";
-const LINE: &str = "a C function, a handle type like `SQLite3` or `}`";
+const LINE: &str = "a C function, a handle type like `SQLite3 = sqlite3 *`, a constant or `}`";
+/// The mistake of a block that names no header.
+const NO_HEADER: &str = "an `import C` block names the C headers of what it holds in `< >`, like `import C <string.h> {` or `import C \"sqlite3\" <sqlite3.h> {`";
 
 impl Parser<'_> {
     pub(super) fn import(&mut self, program: &mut Program) -> Result<(), Error> {
@@ -40,25 +42,34 @@ impl Parser<'_> {
         } else {
             None
         };
-        self.expect(
-            &TokenKind::LeftBrace,
-            "a C library in quotes, like `\"sqlite3\"`, or `{`",
-        )?;
+        let mut headers = Vec::new();
+        while self.peek() == &TokenKind::Less {
+            headers.push(self.header()?);
+        }
+        let Token {
+            kind, pos: brace, ..
+        } = self.advance();
+        if kind != TokenKind::LeftBrace {
+            return Err(unexpected(
+                "a C header in `< >`, like `<string.h>`",
+                &kind,
+                brace,
+            ));
+        }
+        if headers.is_empty() {
+            return Err(Error::at(brace, NO_HEADER));
+        }
         let block = program.imports.len();
         let mut handles = Vec::new();
         let mut frees: Option<Named> = None;
         while !self.eat(&TokenKind::RightBrace) {
+            if matches!(self.peek(), TokenKind::Ident(_)) && self.peek_at(1) == &TokenKind::Colon {
+                let function = self.c_constant(block)?;
+                program.functions.push(function);
+                continue;
+            }
             if self.capital_at(0) {
-                let (name, pos) = self.name("a handle type")?;
-                if !self.ends_line() {
-                    return Err(Error::at(
-                        pos,
-                        format!(
-                            "`{name}` starts with a capital letter, so it is a handle type and stands alone on its line, the name of a C function starts with a small letter"
-                        ),
-                    ));
-                }
-                handles.push(Named { name, pos });
+                handles.push(self.c_handle()?);
                 continue;
             }
             if matches!(self.peek_at(1), TokenKind::Ident(word) if word == FREES) {
@@ -89,12 +100,106 @@ impl Parser<'_> {
         }
         program.imports.push(Import {
             library,
+            headers,
             pos,
             handles,
             frees,
             whole: start..self.read_to(),
         });
         Ok(())
+    }
+
+    /// A header of C in `< >`, like `<sqlite3.h>` or `<sys/stat.h>`.
+    fn header(&mut self) -> Result<String, Error> {
+        let Token { pos, range, .. } = self.advance();
+        let start = range.end;
+        while !matches!(
+            self.peek(),
+            TokenKind::Greater | TokenKind::LeftBrace | TokenKind::End
+        ) && !self.line_ends()
+        {
+            self.notes.header_tokens.push(self.at);
+            self.advance();
+        }
+        let end = self.start();
+        if self.peek() != &TokenKind::Greater || self.line_ends() {
+            return Err(Error::at(
+                pos,
+                "a C header ends with `>`, like `<string.h>`",
+            ));
+        }
+        self.notes.header_tokens.push(self.at);
+        self.advance();
+        let name = &self.text[start..end];
+        let fits = |c: char| c.is_ascii_alphanumeric() || "_-+./".contains(c);
+        if name.is_empty() || !name.chars().all(fits) {
+            return Err(Error::at(
+                pos,
+                format!(
+                    "`{name}` is no name of a C header, a header is named like `string.h` or `sys/stat.h`"
+                ),
+            ));
+        }
+        Ok(name.to_string())
+    }
+
+    /// A handle type and its C type, like `SQLite3 = sqlite3 *`.
+    fn c_handle(&mut self) -> Result<CHandle, Error> {
+        let (name, pos) = self.name("a handle type")?;
+        let wrong = || {
+            Error::at(
+                pos,
+                format!(
+                    "`{name}` starts with a capital letter, so it is a handle type and its C type stands behind a `=`, like `{name} = {} *`. The name of a C function starts with a small letter",
+                    name.to_lowercase()
+                ),
+            )
+        };
+        if self.ends_line() || !self.eat(&TokenKind::Equals) {
+            return Err(wrong());
+        }
+        let start = self.start();
+        while !self.ends_line() {
+            self.advance();
+        }
+        let written = &self.text[start..self.read_to()];
+        let c_type = written.split_whitespace().collect::<Vec<_>>().join(" ");
+        let fits = |c: char| c.is_ascii_alphanumeric() || " _*".contains(c);
+        if c_type.is_empty() || !c_type.chars().all(fits) {
+            return Err(Error::at(
+                pos,
+                format!(
+                    "`{c_type}` is no C type of a handle, a C type is written like `sqlite3 *`"
+                ),
+            ));
+        }
+        Ok(CHandle { name, pos, c_type })
+    }
+
+    /// A constant of C and its type, like `SQLITE_TRANSIENT: Destructor`.
+    fn c_constant(&mut self, block: usize) -> Result<Function, Error> {
+        let start = self.start();
+        let (name, pos) = self.name("a C constant")?;
+        self.advance();
+        let result = self.plain_type("a type")?;
+        let head = start..self.read_to();
+        self.line_done()?;
+        Ok(Function {
+            name,
+            pos,
+            types: Vec::new(),
+            params: Vec::new(),
+            result: Some(result),
+            body: Body::Foreign(Foreign {
+                block,
+                outs: Vec::new(),
+                constant: true,
+            }),
+            whole: head.clone(),
+            head,
+            on_type: None,
+            receiver: None,
+        })
     }
 
     fn ends_line(&self) -> bool {
@@ -183,7 +288,11 @@ impl Parser<'_> {
             types: Vec::new(),
             params,
             result,
-            body: Body::Foreign(Foreign { block, outs }),
+            body: Body::Foreign(Foreign {
+                block,
+                outs,
+                constant: false,
+            }),
             whole: head.clone(),
             head,
             on_type: None,
@@ -218,13 +327,16 @@ mod tests {
     #[test]
     fn a_block_holds_handles_a_freeing_function_and_heads() {
         let program = read(
-            "import C \"sqlite3\" {\n    SQLite3\n    sqlite3_free frees Text\n    sqlite3_open(filename: Text, db -> SQLite3?) -> I32\n    sqlite3_close SQLite3 -> I32\n    sqlite3_initialize -> I32\n}\n",
+            "import C \"sqlite3\" <sqlite3.h> {\n    SQLite3 = sqlite3 *\n    Destructor = sqlite3_destructor_type\n    SQLITE_TRANSIENT: Destructor\n    sqlite3_free frees Text\n    sqlite3_open(filename: Text, db -> SQLite3?) -> I32\n    sqlite3_close SQLite3 -> I32\n    sqlite3_initialize -> I32\n}\n",
         );
         let [block] = program.imports.as_slice() else {
             panic!("1 block");
         };
         assert_eq!(block.library.as_deref(), Some("sqlite3"));
+        assert_eq!(block.headers, ["sqlite3.h"]);
         assert_eq!(block.handles[0].name, "SQLite3");
+        assert_eq!(block.handles[0].c_type, "sqlite3 *");
+        assert_eq!(block.handles[1].c_type, "sqlite3_destructor_type");
         assert_eq!(
             block.frees.as_ref().map(|frees| frees.name.as_str()),
             Some("sqlite3_free")
@@ -232,20 +344,32 @@ mod tests {
         let names: Vec<&str> = program.functions.iter().map(|f| f.name.as_str()).collect();
         assert_eq!(
             names,
-            ["sqlite3_open", "sqlite3_close", "sqlite3_initialize"]
+            [
+                "SQLITE_TRANSIENT",
+                "sqlite3_open",
+                "sqlite3_close",
+                "sqlite3_initialize"
+            ]
         );
-        let Body::Foreign(open) = &program.functions[0].body else {
+        let Body::Foreign(constant) = &program.functions[0].body else {
+            panic!("a C constant");
+        };
+        assert!(constant.constant && program.functions[0].params.is_empty());
+        let Body::Foreign(open) = &program.functions[1].body else {
             panic!("a C function");
         };
+        assert!(!open.constant);
         assert_eq!(open.outs, [false, true]);
-        assert_eq!(program.functions[1].params[0].name, "a");
-        assert!(program.functions[2].params.is_empty());
+        assert_eq!(program.functions[2].params[0].name, "a");
+        assert!(program.functions[3].params.is_empty());
     }
 
     #[test]
     fn a_head_can_be_written_out() {
-        let program =
-            read("import C {\n    fn strlen(text: Text) -> U64\n    fn time_now() -> I64\n}\n");
+        let program = read(
+            "import C <string.h> <time.h> {\n    fn strlen(text: Text) -> U64\n    fn time_now() -> I64\n}\n",
+        );
+        assert_eq!(program.imports[0].headers, ["string.h", "time.h"]);
         let names: Vec<&str> = program.functions.iter().map(|f| f.name.as_str()).collect();
         assert_eq!(names, ["strlen", "time_now"]);
         assert_eq!(program.functions[0].params[0].name, "text");
@@ -254,8 +378,9 @@ mod tests {
 
     #[test]
     fn a_block_with_no_library_is_the_c_library_of_the_system() {
-        let program = read("import C {\n    strlen Text -> U64\n}\n");
+        let program = read("import C <sys/stat.h> {\n    umask U32 -> U32\n}\n");
         assert_eq!(program.imports[0].library, None);
+        assert_eq!(program.imports[0].headers, ["sys/stat.h"]);
     }
 
     #[test]
@@ -265,20 +390,42 @@ mod tests {
             "`import` takes C functions, so `C` stands behind it"
         );
         assert_eq!(
-            refused("import C {\n    puts Text -> I32 { 0 }\n}\n"),
+            refused("import C <stdio.h> {\n    puts Text -> I32 { 0 }\n}\n"),
             "`puts` is a C function, so it has no body"
         );
         assert_eq!(
-            refused("import C {\n    SDL_Init(flags: U32, x: U32)\n}\n"),
-            "`SDL_Init` starts with a capital letter, so it is a handle type and stands alone on its line, the name of a C function starts with a small letter"
+            refused("import C <SDL.h> {\n    SDL_Init(flags: U32, x: U32)\n}\n"),
+            "`SDL_Init` starts with a capital letter, so it is a handle type and its C type stands behind a `=`, like `SDL_Init = sdl_init *`. The name of a C function starts with a small letter"
         );
         assert_eq!(
-            refused("import C {\n    free frees R\n}\n"),
+            refused("import C <sqlite3.h> {\n    SQLite3\n}\n"),
+            "`SQLite3` starts with a capital letter, so it is a handle type and its C type stands behind a `=`, like `SQLite3 = sqlite3 *`. The name of a C function starts with a small letter"
+        );
+        assert_eq!(
+            refused("import C <stdlib.h> {\n    free frees R\n}\n"),
             "a C function frees only a `Text`, like `free frees Text`"
         );
         assert_eq!(
-            refused("import C \"lib/x\" {\n}\n"),
+            refused("import C \"lib/x\" <x.h> {\n}\n"),
             "`lib/x` is no name of a C library, a library is named like `sqlite3`, with no `lib` and no path"
+        );
+    }
+
+    #[test]
+    fn a_block_names_its_headers() {
+        let no_header = "an `import C` block names the C headers of what it holds in `< >`, like `import C <string.h> {` or `import C \"sqlite3\" <sqlite3.h> {`";
+        assert_eq!(
+            refused("import C {\n    strlen Text -> U64\n}\n"),
+            no_header
+        );
+        assert_eq!(refused("import C \"sqlite3\" {\n}\n"), no_header);
+        assert_eq!(
+            refused("import C <string.h {\n}\n"),
+            "a C header ends with `>`, like `<string.h>`"
+        );
+        assert_eq!(
+            refused("import C <a b.h> {\n}\n"),
+            "`a b.h` is no name of a C header, a header is named like `string.h` or `sys/stat.h`"
         );
     }
 }

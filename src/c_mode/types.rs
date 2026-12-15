@@ -10,7 +10,6 @@ use std::ops::Range;
 use super::{
     Region, Writer,
     emit::{Out, member},
-    names::Names,
 };
 use crate::{
     cdecl::{defines_struct, std_structs},
@@ -48,7 +47,8 @@ impl Writer<'_> {
             }
             // A template, whose types are not known, is no struct of C.
             let whole = !item.of.contains(&Type::Unknown);
-            let from_std = whole && (defines_struct(&base) || self.std.defines(&base));
+            let from_std = whole
+                && (defines_struct(&base) || self.std.defines(&base) || self.own.defines(&base));
             let name = if from_std {
                 base
             } else {
@@ -56,16 +56,16 @@ impl Writer<'_> {
             };
             self.structs.push(name);
             self.from_std.push(from_std);
-            let mut inside = Names::default();
+            let mut inside = self.names.apart();
             let fields: Vec<String> = if item.cases.is_empty() {
                 item.fields
                     .iter()
-                    .map(|field| inside.fresh(&field.name))
+                    .map(|field| inside.local(&field.name))
                     .collect()
             } else {
                 item.cases
                     .iter()
-                    .map(|case| inside.fresh(&case.name))
+                    .map(|case| inside.local(&case.name))
                     .collect()
             };
             self.fields.push(fields);
@@ -121,7 +121,7 @@ impl Writer<'_> {
             Type::Array(_) | Type::Dict(_) => list_class(ty).to_string(),
             Type::Function(_) => "math_function".to_string(),
             Type::Heap(_) | Type::Weak(_) => "Heap *".to_string(),
-            Type::Handle(_) => "void *".to_string(),
+            Type::Handle(at) => self.handle_type(at),
             Type::Struct(index) => {
                 if let Some(inner) = self.spared(index) {
                     return self.c_type(inner);

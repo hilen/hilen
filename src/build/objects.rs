@@ -13,10 +13,10 @@ use std::{
 
 use super::COMPILER;
 use crate::{
-    c_mode::{self, Part, StdHeaders},
+    c_mode::{self, OwnHeaders, Part, StdHeaders, own_headers},
     cache::{name_of, trim},
     error::{Error, Origin},
-    library::HEADERS,
+    library::{HEADERS, STD_FOLDER},
     link::CLinks,
     options::Options,
     typed::Program,
@@ -29,6 +29,8 @@ const OBJECT: &str = "o";
 pub(super) struct CFile {
     pub(super) name: String,
     pub(super) text: String,
+    /// The C holds a function, see `CCode::code`.
+    pub(super) code: bool,
 }
 
 /// The C files of a build.
@@ -44,13 +46,15 @@ pub(super) struct CFiles {
 /// its file. The first one holds the `main` of a build of the tests.
 /// `args` tells that a library the program links calls `args`. `others`
 /// are the symbols the library files of the link give, and `std` what the
-/// headers of the standard library declare.
+/// headers of the standard library declare. `names` are the name of the
+/// project and of each library it uses, for their headers, see
+/// `own_headers`. The standard library has none.
 pub(super) fn c_files(
     program: &Program,
     parts: &[(Origin, String)],
     args: bool,
     others: &[String],
-    std: &StdHeaders,
+    (std, names): (&StdHeaders, Option<(&str, &[String])>),
 ) -> Result<CFiles, Error> {
     let (across, args) = if parts.len() > 1 {
         let (across, called) = first_round(program, parts, std)?;
@@ -59,7 +63,13 @@ pub(super) fn c_files(
         (BTreeSet::new(), args)
     };
     let linked = c_mode::linked_symbols(program, &across, others)?;
-    let mut files = Vec::with_capacity(parts.len());
+    let own = match names {
+        Some(names) if parts.len() > 1 || !names.1.is_empty() => {
+            own_headers(program, parts, &across, std, names)?
+        }
+        _ => OwnHeaders::default(),
+    };
+    let mut files = Vec::with_capacity(parts.len() + own.files.len());
     let mut links = CLinks::default();
     for (at, (origin, file)) in parts.iter().enumerate() {
         let part = Part {
@@ -68,14 +78,21 @@ pub(super) fn c_files(
             entry: at == 0,
             args,
             std,
+            own: &own,
         };
         let made = c_mode::write(program, part)?;
         links.add(&made.links);
         files.push(CFile {
             name: c_name(file),
             text: made.text,
+            code: made.code,
         });
     }
+    files.extend(own.files.into_iter().map(|(name, text)| CFile {
+        name,
+        text,
+        code: false,
+    }));
     Ok(CFiles {
         files,
         links,
@@ -101,6 +118,7 @@ pub(super) fn first_round(
             entry: at == 0,
             args: false,
             std,
+            own: &OwnHeaders::default(),
         };
         let made = c_mode::write(program, part)?;
         across.extend(made.across);
@@ -117,16 +135,18 @@ fn c_name(file: &str) -> String {
     format!("{}.c", stem.replace(['/', '\\'], "_"))
 }
 
-/// The object files of the C files, in their order, in `folder`. The C
-/// files stay there next to them, so a debugger finds the code of debug
-/// info. `most` is how many objects the folder keeps, and `std` holds the
-/// headers of the Math files of the standard library.
+/// The object files of the C files that hold code, in their order, in
+/// `folder`. The C files stay there next to them, so a debugger finds the
+/// code of debug info. `most` is how many objects the folder keeps, and
+/// `std` holds the headers of the Math files of the standard library. They
+/// go into the folder `std` of `folder` with `apart`, else next to the C
+/// files, where the C of the standard library includes them.
 pub(super) fn objects(
     files: &[CFile],
     folder: &Path,
     options: &Options,
     most: usize,
-    std: &StdHeaders,
+    (std, apart): (&StdHeaders, bool),
 ) -> Result<Vec<PathBuf>, Error> {
     let flags = options.compile_flags();
     let named = flags.join(" ");
@@ -142,20 +162,40 @@ pub(super) fn objects(
                 .iter()
                 .map(|(name, text)| (name.as_str(), text.as_str())),
         );
+    let std_folder = if apart {
+        folder.join(STD_FOLDER)
+    } else {
+        folder.to_path_buf()
+    };
+    create_dir_all(&std_folder).map_err(|error| cannot(&std_folder, error))?;
     for (name, text) in headers.clone() {
-        let path = folder.join(name);
+        let path = std_folder.join(name);
         write_new(&path, text).map_err(|error| cannot(&path, error))?;
     }
     let mut paths = Vec::with_capacity(files.len());
     let mut jobs = Vec::new();
+    // A header of the project or of a library is a file with no code, and
+    // the object of each C file changes with it too.
+    let no_code: Vec<&[u8]> = files
+        .iter()
+        .filter(|file| !file.code)
+        .map(|file| file.text.as_bytes())
+        .collect();
     for file in files {
         let mut parts = vec![COMPILER.as_bytes()];
         parts.extend(headers.clone().map(|(_, text)| text.as_bytes()));
+        parts.extend(no_code.iter().copied());
         parts.extend([file.text.as_bytes(), named.as_bytes()]);
         let name = name_of(&parts);
         let object = folder.join(format!("{name}.{OBJECT}"));
         let source = folder.join(&file.name);
+        if let Some(parent) = source.parent() {
+            create_dir_all(parent).map_err(|error| cannot(parent, error))?;
+        }
         write_new(&source, &file.text).map_err(|error| cannot(&source, error))?;
+        if !file.code {
+            continue;
+        }
         // 2 files with the same C, like 2 with no code, have 1 object.
         let asked = jobs.iter().any(|(_, queued)| *queued == object);
         if !object.is_file() && !asked {

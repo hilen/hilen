@@ -254,8 +254,19 @@ impl Session {
             .flat_map(|at| self.libraries[at].about.linked.iter().cloned())
             .collect();
         let std = &standard_c()?.headers;
-        let made =
-            c_files(&front.checked, &parts_of(project), false, &others, std).map_err(fail)?;
+        let library_names: Vec<String> = self
+            .libraries
+            .iter()
+            .map(|loaded| loaded.about.name.clone())
+            .collect();
+        let made = c_files(
+            &front.checked,
+            &parts_of(project),
+            false,
+            &others,
+            (std, Some((&project.name, &library_names))),
+        )
+        .map_err(fail)?;
         // The objects of a library are kept in its own `target`. A library
         // that cannot have one, like one in a folder that cannot change,
         // compiles each C file each time.
@@ -270,8 +281,14 @@ impl Session {
                 self.scratch.path().join(&project.name)
             }
         };
-        let paths =
-            objects(&made.files, &folder, &self.options, PROGRAM_KEPT, std).map_err(fail)?;
+        let paths = objects(
+            &made.files,
+            &folder,
+            &self.options,
+            PROGRAM_KEPT,
+            (std, true),
+        )
+        .map_err(fail)?;
         let mut objects = Vec::with_capacity(paths.len());
         for path in &paths {
             let bytes = read(path)

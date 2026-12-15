@@ -8,6 +8,7 @@ mod error;
 mod explicit;
 mod export;
 mod format;
+mod header_names;
 mod layout;
 mod lexer;
 mod libfile;

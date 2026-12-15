@@ -313,6 +313,8 @@ mod tests {
             regions,
             across: BTreeSet::new(),
             links: CLinks::default(),
+            code: true,
+            headers: Vec::new(),
         }
     }
 

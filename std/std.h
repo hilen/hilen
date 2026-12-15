@@ -1,12 +1,10 @@
 #ifndef MATH_STD_H
 #define MATH_STD_H
 
-#if defined(__clang__)
-#pragma clang diagnostic ignored "-Wincompatible-library-redeclaration"
-#pragma clang diagnostic ignored "-Wbuiltin-requires-header"
-#elif defined(__GNUC__)
-#pragma GCC diagnostic ignored "-Wbuiltin-declaration-mismatch"
-#endif
+/* glibc shows the POSIX functions of its headers only when the C asks for
+   them, which `-std=c23` does not. Every C of a program includes this
+   header first. */
+#define _DEFAULT_SOURCE
 
 #include <stddef.h>
 #include <stdckdint.h>

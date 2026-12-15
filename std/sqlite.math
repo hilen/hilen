@@ -1,6 +1,8 @@
-import C "sqlite3" {
-    SQLite3
-    SQLite3Stmt
+import C "sqlite3" <sqlite3.h> {
+    SQLite3 = sqlite3 *
+    SQLite3Stmt = sqlite3_stmt *
+    Destructor = sqlite3_destructor_type
+    SQLITE_TRANSIENT: Destructor
     sqlite3_free frees Text
 
     sqlite3_open(filename: Text, db -> SQLite3?) -> I32
@@ -9,7 +11,7 @@ import C "sqlite3" {
     sqlite3_prepare_v2(db: SQLite3, sql: Text, bytes: I32, statement -> SQLite3Stmt?, rest -> CText?) -> I32
     sqlite3_bind_parameter_count SQLite3Stmt -> I32
 
-    sqlite3_bind_text(statement: SQLite3Stmt, index: I32, text: Text, bytes: I32, destructor: I64) -> I32
+    sqlite3_bind_text(statement: SQLite3Stmt, index: I32, text: Text, bytes: I32, destructor: Destructor) -> I32
     sqlite3_step SQLite3Stmt -> I32
     sqlite3_column_count SQLite3Stmt -> I32
     sqlite3_column_text(statement: SQLite3Stmt, column: I32) -> CText?
@@ -61,7 +63,7 @@ Database {
                             sqlite3_finalize(statement)
                             return Err("the SQL has more `?` than the {values.count} values")
                         }
-                        sqlite3_bind_text(statement, index, values[given], -1, -1)
+                        sqlite3_bind_text(statement, index, values[given], -1, SQLITE_TRANSIENT)
                         given++
                     }
                     stepping = true

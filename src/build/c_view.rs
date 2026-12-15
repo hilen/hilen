@@ -6,7 +6,7 @@ use std::{collections::BTreeSet, fs::read_to_string, path::Path};
 
 use super::{Code, Failed, Session, Start, objects::first_round, parts_of, standard_c, std_parts};
 use crate::{
-    c_mode::{self, CCode, Part},
+    c_mode::{self, CCode, OwnHeaders, Part, own_headers},
     check::Tests,
     error::{Error, Origin},
     library::FILES,
@@ -43,6 +43,7 @@ pub fn c_of_text(text: &str, file: &str) -> Result<CCode, Failed> {
         entry: false,
         args: false,
         std: &standard_c()?.headers,
+        own: &OwnHeaders::default(),
     };
     Ok(c_mode::write(&front.checked, part)?)
 }
@@ -56,16 +57,32 @@ pub fn c_of_project(project: &Project, at: usize) -> Result<CCode, Failed> {
     let front = session.front(&code, Some(&project.name), &uses, Start::Main, Tests::Left)?;
     let parts = parts_of(project);
     let fail = |error| session.failed(error, project);
-    let (across, args) =
-        first_round(&front.checked, &parts, &standard_c()?.headers).map_err(fail)?;
+    let std = &standard_c()?.headers;
+    let (across, args) = first_round(&front.checked, &parts, std).map_err(fail)?;
+    let libraries: Vec<String> = session
+        .libraries
+        .iter()
+        .map(|loaded| loaded.about.name.clone())
+        .collect();
+    let own = own_headers(
+        &front.checked,
+        &parts,
+        &across,
+        std,
+        (&project.name, &libraries),
+    )
+    .map_err(fail)?;
     let part = Part {
         origin: Origin::File(at),
         across: &across,
         entry: false,
         args: args || session.library_links().args,
-        std: &standard_c()?.headers,
+        std,
+        own: &own,
     };
-    c_mode::write(&front.checked, part).map_err(fail)
+    let mut made = c_mode::write(&front.checked, part).map_err(fail)?;
+    made.headers = own.files;
+    Ok(made)
 }
 
 /// The C of the file `name` of the standard library, the one the build of
@@ -84,6 +101,7 @@ pub fn c_of_std(name: &str) -> Result<CCode, Failed> {
         entry: false,
         args: false,
         std: &standard_c()?.headers,
+        own: &OwnHeaders::default(),
     };
     Ok(c_mode::write(&front.checked, part)?)
 }
@@ -118,6 +136,7 @@ pub fn c_of_used_export(folder: &Path, name: &str) -> Result<CCode, Failed> {
         entry: false,
         args: false,
         std: &standard_c()?.headers,
+        own: &OwnHeaders::default(),
     };
     c_mode::write(&front.checked, part).map_err(|error| session.failed(error, &project))
 }
@@ -138,6 +157,7 @@ pub fn c_of_export(project: &Project) -> Result<(CCode, String), Failed> {
         entry: false,
         args: false,
         std: &standard_c()?.headers,
+        own: &OwnHeaders::default(),
     };
     let made =
         c_mode::write(&front.checked, part).map_err(|error| session.failed(error, project))?;

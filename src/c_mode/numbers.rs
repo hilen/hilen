@@ -109,6 +109,21 @@ fn narrowed(whole: Whole, value: &str) -> String {
     }
 }
 
+/// The header of C that declares `pow`.
+pub(super) const MATH_H: &str = "math.h";
+
+/// An operator between 2 real numbers.
+fn real_operator(op: BinaryOp, left: &str, right: &str) -> CExpr {
+    CExpr::fixed(match op {
+        BinaryOp::Add => format!("({left} + {right})"),
+        BinaryOp::Subtract => format!("({left} - {right})"),
+        BinaryOp::Multiply => format!("({left} * {right})"),
+        BinaryOp::Divide => format!("({left} / {right})"),
+        BinaryOp::Remainder => format!("math_rest({left}, {right})"),
+        BinaryOp::Power => format!("pow({left}, {right})"),
+    })
+}
+
 /// A side of `&&` or `||`: a name, a field or a word of C for a value as
 /// it is, any other value in `( )`.
 fn logic_side(value: &CExpr) -> String {
@@ -195,38 +210,24 @@ impl Writer<'_> {
         right: &str,
         f: &mut Frame,
     ) -> CExpr {
+        if matches!(op, BinaryOp::Power) && matches!(ty, Type::Real | Type::Float32) {
+            self.include(MATH_H);
+        }
         match ty {
-            Type::Real => self.real_operator(op, left, right),
+            Type::Real => real_operator(op, left, right),
             Type::Float32 => match op {
                 // C has these for 64 bits, so they run there.
                 BinaryOp::Remainder | BinaryOp::Power => {
-                    let real = self.real_operator(
-                        op,
-                        &format!("(double){left}"),
-                        &format!("(double){right}"),
-                    );
+                    let real =
+                        real_operator(op, &format!("(double){left}"), &format!("(double){right}"));
                     CExpr::fixed(format!("(float){}", real.text))
                 }
-                _ => self.real_operator(op, left, right),
+                _ => real_operator(op, left, right),
             },
             Type::Whole(whole) if whole.wide() => self.wide_operator(op, whole, left, right, f),
             Type::Whole(whole) => self.whole_operator(op, whole, left, right, f),
             _ => CExpr::fixed("0"),
         }
-    }
-
-    fn real_operator(&self, op: BinaryOp, left: &str, right: &str) -> CExpr {
-        CExpr::fixed(match op {
-            BinaryOp::Add => format!("({left} + {right})"),
-            BinaryOp::Subtract => format!("({left} - {right})"),
-            BinaryOp::Multiply => format!("({left} * {right})"),
-            BinaryOp::Divide => format!("({left} / {right})"),
-            BinaryOp::Remainder => format!("math_rest({left}, {right})"),
-            BinaryOp::Power => {
-                self.power.replace(true);
-                format!("pow({left}, {right})")
-            }
-        })
     }
 
     /// An operator between 2 whole numbers of up to 64 bits. A function of

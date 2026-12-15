@@ -174,6 +174,21 @@ impl<'a> Items<'a> {
                     self.handle();
                 }
                 _ if self.import
+                    && self.starts_line(self.at)
+                    && self.names_type(self.at)
+                    && self.kind(self.at + 1) == Some(&TokenKind::Equals) =>
+                {
+                    self.handle();
+                    self.skip_rest_of_line();
+                }
+                TokenKind::Ident(_)
+                    if self.import
+                        && self.starts_line(self.at)
+                        && self.kind(self.at + 1) == Some(&TokenKind::Colon) =>
+                {
+                    self.c_constant();
+                }
+                _ if self.import
                     && matches!(self.kind(self.at + 1), Some(TokenKind::Ident(word)) if word == FREES) =>
                 {
                     self.at += 3;
@@ -274,7 +289,7 @@ impl<'a> Items<'a> {
     }
 
     /// The start of an `import C` block: `import`, `C`, maybe a C library
-    /// in quotes, and `{`.
+    /// in quotes, its headers of C in `< >`, and `{`.
     fn import(&mut self) {
         self.owner = None;
         self.at += 1;
@@ -284,10 +299,58 @@ impl<'a> Items<'a> {
         if matches!(self.kind(self.at), Some(TokenKind::Text(_))) {
             self.at += 1;
         }
+        while self.kind(self.at) == Some(&TokenKind::Less) {
+            while !matches!(
+                self.kind(self.at),
+                Some(TokenKind::Greater | TokenKind::LeftBrace) | None
+            ) {
+                self.at += 1;
+            }
+            if self.kind(self.at) == Some(&TokenKind::Greater) {
+                self.at += 1;
+            }
+        }
         if self.kind(self.at) == Some(&TokenKind::LeftBrace) {
             self.at += 1;
             self.import = true;
         }
+    }
+
+    /// Steps over the rest of the line, like the C type of a handle.
+    fn skip_rest_of_line(&mut self) {
+        while self.kind(self.at).is_some()
+            && !self.starts_line(self.at)
+            && self.kind(self.at) != Some(&TokenKind::RightBrace)
+        {
+            self.at += 1;
+        }
+    }
+
+    /// A constant of C, like `SQLITE_TRANSIENT: Destructor`. The program
+    /// holds it as a C function that takes no value.
+    fn c_constant(&mut self) {
+        let range = self.range(self.at);
+        let name = match self.kind(self.at) {
+            Some(TokenKind::Ident(name)) => name.clone(),
+            _ => String::new(),
+        };
+        self.index
+            .name(&range, Symbol::Function(name.clone()), Role::Constant);
+        self.at += 2;
+        let result = self.type_name();
+        self.index.functions.push(Function {
+            name,
+            header: range.clone(),
+            range,
+            owner: None,
+            on_type: false,
+            types: Vec::new(),
+            result,
+            written: true,
+            locals: Vec::new(),
+            test: false,
+        });
+        self.skip_rest_of_line();
     }
 
     fn handle(&mut self) {

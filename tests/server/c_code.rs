@@ -191,7 +191,8 @@ fn an_open_file_has_its_c_as_a_file_with_the_lines_it_became() {
     assert_eq!(path.file_name().unwrap(), "main.c");
     assert_eq!(read_to_string(&path).unwrap(), c.text);
     let std = path.ancestors().nth(3).unwrap();
-    assert!(std.join("std.h").is_file(), "{}", std.display());
+    assert!(std.join("std/std.h").is_file(), "{}", std.display());
+    assert!(c.text.starts_with("#include \"std/std.h\"\n"), "{}", c.text);
     // Each C includes only `std.h`, which clangd must not call unused.
     assert_eq!(
         read_to_string(std.join(".clangd")).unwrap(),
@@ -205,10 +206,12 @@ fn an_open_file_has_its_c_as_a_file_with_the_lines_it_became() {
         .unwrap_or_else(|| panic!("{listed}"));
     assert!(Path::new(&text.file).is_file(), "{}", text.file);
     assert!(text.arguments.contains(&"-std=c23".to_string()), "{listed}");
-    assert!(
-        text.arguments.contains(&format!("-I{}", std.display())),
-        "{listed}"
-    );
+    for folder in [std.to_path_buf(), std.join("std")] {
+        assert!(
+            text.arguments.contains(&format!("-I{}", folder.display())),
+            "{listed}"
+        );
+    }
 
     // A file with a problem keeps the last C that built.
     let broken = "main {\n    word = \"hello\"\n    word += \"!\"\n    print(nope)\n}\n";
@@ -242,7 +245,7 @@ fn only_the_c_of_the_standard_library_of_the_server_stays() {
     let c = first.ask::<CCode>(CParams { uri: file.clone() });
     let path = Url::parse(c.uri.as_str()).unwrap().to_file_path().unwrap();
     let std = path.ancestors().nth(3).unwrap().to_path_buf();
-    assert!(std.join("std.h").is_file(), "{}", std.display());
+    assert!(std.join("std/std.h").is_file(), "{}", std.display());
     assert!(!old.exists());
 
     // A server that finds the folder of its version whole still removes
@@ -250,11 +253,16 @@ fn only_the_c_of_the_standard_library_of_the_server_stays() {
     let mut second = Editor::start();
     let all = second.cache.path().join("math/c");
     let whole = all.join(std.file_name().unwrap());
-    create_dir_all(&whole).unwrap();
-    for entry in read_dir(&std).unwrap() {
-        let entry = entry.unwrap();
-        if entry.path().is_file() {
-            copy(entry.path(), whole.join(entry.file_name())).unwrap();
+    for (from, to) in [
+        (std.clone(), whole.clone()),
+        (std.join("std"), whole.join("std")),
+    ] {
+        create_dir_all(&to).unwrap();
+        for entry in read_dir(&from).unwrap() {
+            let entry = entry.unwrap();
+            if entry.path().is_file() {
+                copy(entry.path(), to.join(entry.file_name())).unwrap();
+            }
         }
     }
     let old = all.join("0123456789abcdef");
@@ -263,7 +271,7 @@ fn only_the_c_of_the_standard_library_of_the_server_stays() {
     assert!(second.problems().diagnostics.is_empty());
     second.ask::<CCode>(CParams { uri: file });
     assert!(!old.exists());
-    assert!(whole.join("std.h").is_file());
+    assert!(whole.join("std/std.h").is_file());
     assert_eq!(read_dir(&all).unwrap().count(), 1);
     first.end();
     second.end();
@@ -324,10 +332,8 @@ fn the_export_of_a_library_shows_its_c() {
     // The program calls the function by the name the export gives it.
     let named = program
         .text
-        .lines()
-        .find(|line| line.contains("twice") && line.ends_with(");"))
-        .and_then(|line| line.split('(').next())
-        .and_then(|head| head.split_whitespace().last())
+        .split(|letter: char| !(letter.is_alphanumeric() || letter == '_'))
+        .find(|word| word.contains("twice"))
         .unwrap_or_else(|| panic!("{}", program.text));
     assert!(
         c.text.contains(&format!("{named}(double a) {{")),

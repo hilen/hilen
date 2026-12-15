@@ -20,6 +20,7 @@ mod moves;
 mod names;
 mod numbers;
 mod once;
+mod own_headers;
 mod parens;
 mod places;
 mod print;
@@ -41,19 +42,22 @@ use std::{
 };
 
 use self::{
+    calls::STDLIB_H,
     constants::Defined,
     emit::{Node, Out},
     helpers::Helpers,
     names::Names,
-    prototypes::{Prototype, trimmed},
+    numbers::MATH_H,
+    prototypes::{Prototype, inserted, trimmed},
 };
 pub use self::{
     headers::{StdHeaders, guard_of, std_headers},
     map::Region,
+    own_headers::{OwnHeaders, own_headers},
 };
 use crate::{
     error::{Error, Origin, Pos, Unit},
-    library::STD_HEADER,
+    library::{STD_FOLDER, STD_HEADER},
     link::CLinks,
     typed::{Function, Program},
 };
@@ -81,6 +85,13 @@ pub struct CCode {
     /// The C libraries its `import C` functions are in, and whether it
     /// calls `args`.
     pub links: CLinks,
+    /// The C holds a function. One with only types and constants gives an
+    /// object with nothing in it.
+    pub code: bool,
+    /// The headers of the project and of its libraries, by their paths
+    /// next to the C, for a C that stands alone, like the one an editor
+    /// shows.
+    pub headers: Vec<(String, String)>,
 }
 
 /// Which Math file a C file is of, and what it holds besides its code.
@@ -98,6 +109,9 @@ pub struct Part<'a> {
     /// What the headers of the standard library declare, which the C
     /// declares no more.
     pub std: &'a StdHeaders,
+    /// What the headers of the project and of its libraries give, see
+    /// `own_headers`.
+    pub own: &'a OwnHeaders,
 }
 
 /// The C of the Math file `part` names. The functions of that file come
@@ -150,6 +164,7 @@ pub(super) struct Writer<'a> {
     /// Code outside this C file calls `args`.
     args: bool,
     std: &'a StdHeaders,
+    own: &'a OwnHeaders,
     /// The text is a header of the standard library, which checks no size
     /// of a struct another header defines.
     in_header: bool,
@@ -179,17 +194,16 @@ pub(super) struct Writer<'a> {
     /// The type of a function value of each function type, by its place in
     /// `Program::callables`.
     callables: RefCell<HashMap<usize, String>>,
-    /// The C functions of `import C` blocks the code calls, and the ones
-    /// that free their texts.
+    /// The C functions of `import C` blocks the code calls.
     foreign: RefCell<BTreeSet<usize>>,
-    frees: RefCell<BTreeSet<String>>,
+    /// The headers of C the code needs besides the ones of its C
+    /// functions, like `math.h` for `pow`.
+    includes: RefCell<BTreeSet<String>>,
     /// The functions of another unit the code calls, which the C declares.
     externs: RefCell<BTreeSet<usize>>,
     /// The functions of the other Math files of the program the code
     /// calls, which the C declares too.
     called_across: RefCell<BTreeSet<usize>>,
-    /// The code calls `pow` of the C library.
-    power: RefCell<bool>,
     /// The C name of each constant of the file, by its place in
     /// `Program::constants`.
     constant_names: HashMap<usize, String>,
@@ -205,7 +219,16 @@ pub(super) struct Writer<'a> {
 
 impl<'a> Writer<'a> {
     fn new(program: &'a Program, part: Part<'a>) -> Self {
-        let mut names = Names::default();
+        let mut headers: BTreeSet<&str> = [MATH_H, STDLIB_H].into();
+        for function in &program.functions {
+            if let Some(foreign) = &function.foreign {
+                headers.extend(foreign.headers.iter().map(String::as_str));
+            }
+        }
+        for handle in &program.handles {
+            headers.extend(handle.headers.iter().map(String::as_str));
+        }
+        let mut names = Names::with_headers(headers);
         names.keep("pow");
         // A C function keeps the name C knows it by, and a function of
         // another unit the name the C of that unit gives it.
@@ -229,6 +252,7 @@ impl<'a> Writer<'a> {
             entry: part.entry,
             args: part.args,
             std: part.std,
+            own: part.own,
             in_header: false,
             names,
             structs: Vec::new(),
@@ -243,10 +267,9 @@ impl<'a> Writer<'a> {
             helpers: Helpers::default(),
             callables: RefCell::new(HashMap::new()),
             foreign: RefCell::new(BTreeSet::new()),
-            frees: RefCell::new(BTreeSet::new()),
+            includes: RefCell::new(BTreeSet::new()),
             externs: RefCell::new(BTreeSet::new()),
             called_across: RefCell::new(BTreeSet::new()),
-            power: RefCell::new(false),
             constant_names: HashMap::new(),
             decided: HashMap::new(),
             defined: Vec::new(),
@@ -385,13 +408,20 @@ impl<'a> Writer<'a> {
     /// The text of the C and its pairs of lines.
     fn finish(mut self) -> CCode {
         let mut out = Out::default();
-        out.line(&format!("#include \"{STD_HEADER}\""));
+        // The C of the standard library stands next to its headers.
+        if matches!(self.origin, Origin::Library(_)) {
+            out.line(&format!("#include \"{STD_HEADER}\""));
+        } else {
+            out.line(&format!("#include \"{STD_FOLDER}/{STD_HEADER}\""));
+        }
         let mut regions = self.write_types(&mut out);
         let (prototypes, heads) = self.write_declarations(&mut out);
         regions.extend(heads);
+        let own_includes = self.own_headers_of_c();
         let (own, other): (Vec<_>, Vec<_>) = take(&mut self.written)
             .into_iter()
             .partition(|(at, _)| self.program.functions[*at].pos.origin == self.origin);
+        let has_code = !own.is_empty() || !other.is_empty();
         let mut items: Vec<Item> = own
             .into_iter()
             .map(|(at, nodes)| Item::Function(at, nodes))
@@ -439,6 +469,17 @@ impl<'a> Writer<'a> {
             })
             .collect();
         let text = trimmed(&text, &prototypes, (&mut marks, &mut apart), &mut regions);
+        let includes: Vec<String> = self
+            .headers_of_c()
+            .iter()
+            .map(|header| format!("#include <{header}>"))
+            .chain(
+                own_includes
+                    .iter()
+                    .map(|header| format!("#include \"{header}\"")),
+            )
+            .collect();
+        let text = inserted(&text, &includes, (&mut marks, &mut apart), &mut regions);
         CCode {
             text,
             marks,
@@ -446,6 +487,8 @@ impl<'a> Writer<'a> {
             regions,
             across: take(self.called_across.get_mut()),
             links,
+            code: has_code,
+            headers: Vec::new(),
         }
     }
 
@@ -539,6 +582,52 @@ impl<'a> Writer<'a> {
         out.line("    }");
         out.line("    return 0;");
         out.line("}");
+    }
+
+    /// The headers of C this C includes: the ones of the C functions it
+    /// calls and of the handles it names, and the ones its code needs.
+    fn headers_of_c(&self) -> BTreeSet<String> {
+        let mut headers = self.includes.borrow().clone();
+        for at in self.foreign.borrow().iter() {
+            if let Some(foreign) = &self.program.functions[*at].foreign {
+                headers.extend(foreign.headers.iter().cloned());
+            }
+        }
+        headers
+    }
+
+    /// The headers of the project and of its libraries this C includes:
+    /// the ones that define a struct it names or declare a function it
+    /// calls or defines.
+    fn own_headers_of_c(&self) -> BTreeSet<String> {
+        let structs = self.used.borrow();
+        let names = structs.iter().map(|index| self.structs[*index].as_str());
+        let calls = self.externs.borrow();
+        let across = self.called_across.borrow();
+        let functions = calls
+            .iter()
+            .chain(across.iter())
+            .chain(self.written.iter().map(|(at, _)| at))
+            .map(|at| self.functions[*at].as_str());
+        names
+            .chain(functions)
+            .filter_map(|name| self.own.giving(name))
+            .map(str::to_string)
+            .collect()
+    }
+
+    /// The C type of the handle at `at`, whose headers the C includes.
+    pub(super) fn handle_type(&self, at: usize) -> String {
+        let handle = &self.program.handles[at];
+        self.includes
+            .borrow_mut()
+            .extend(handle.headers.iter().cloned());
+        handle.c_type.clone()
+    }
+
+    /// The C includes the header `name` of C.
+    pub(super) fn include(&self, name: &str) {
+        self.includes.borrow_mut().insert(name.to_string());
     }
 
     /// What a link needs for the C functions this C calls: the C

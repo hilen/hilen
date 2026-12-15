@@ -29,7 +29,7 @@ Text Text_new(const char *bytes, int64_t length) {
     return text;
 }
 
-Text Text_of_c(const char *bytes) {
+Text Text_of_c(const void *bytes) {
     if (bytes == nullptr) {
         return (Text){0};
     }

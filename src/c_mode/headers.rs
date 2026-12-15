@@ -7,7 +7,7 @@
 use std::collections::{BTreeSet, HashSet};
 
 use super::{
-    Part, Writer,
+    OwnHeaders, Part, Writer,
     emit::Out,
     tokens::{Kind, piece, tokens},
 };
@@ -56,12 +56,14 @@ pub fn std_headers(
     across: &BTreeSet<usize>,
 ) -> Result<StdHeaders, Error> {
     let none = StdHeaders::default();
+    let own = OwnHeaders::default();
     let part = |origin: Origin| Part {
         origin,
         across,
         entry: false,
         args: false,
         std: &none,
+        own: &own,
     };
     let mut writers = Vec::with_capacity(parts.len());
     let mut prototypes = Vec::with_capacity(parts.len());
@@ -143,7 +145,7 @@ pub fn std_headers(
                 body.line(line);
             }
         }
-        texts.push(body.done().0);
+        texts.push((body.done().0, writer.includes.take()));
     }
     for (at, others) in includes.iter().enumerate() {
         if let Some(other) = others.iter().find(|other| includes[**other].contains(&at)) {
@@ -153,7 +155,7 @@ pub fn std_headers(
             )));
         }
     }
-    for (at, body) in texts.iter().enumerate() {
+    for (at, (body, system)) in texts.iter().enumerate() {
         let mut names = BTreeSet::new();
         let words = tokens(body);
         for token in words.iter().filter(|token| token.kind == Kind::Word) {
@@ -167,18 +169,31 @@ pub fn std_headers(
         let file = &parts[at].1;
         headers
             .files
-            .push((header_of(file), header(file, body, ints, &names)));
+            .push((header_of(file), header(file, body, ints, system, &names)));
     }
     Ok(headers)
 }
 
 /// The text of the header of `file` around `body`. It includes `stdint.h`
-/// when `ints` says it names an int type, and the headers `names`.
-fn header(file: &str, body: &str, ints: bool, names: &[String]) -> String {
+/// when `ints` says it names an int type, the headers of C `system` and the
+/// headers `names`.
+fn header(
+    file: &str,
+    body: &str,
+    ints: bool,
+    system: &BTreeSet<String>,
+    names: &[String],
+) -> String {
     let guard = guard_of(file);
     let mut text = format!("#ifndef {guard}\n#define {guard}\n");
+    if ints || !system.is_empty() {
+        text.push('\n');
+    }
     if ints {
-        text.push_str("\n#include <stdint.h>\n");
+        text.push_str("#include <stdint.h>\n");
+    }
+    for name in system {
+        text.push_str(&format!("#include <{name}>\n"));
     }
     if !names.is_empty() {
         text.push('\n');
