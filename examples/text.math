@@ -1,0 +1,7 @@
+main {
+    text = "Hello"
+
+    message = text + " world!"
+
+    print(message)
+}
