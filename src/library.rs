@@ -102,6 +102,12 @@ pub const FILES: [File; 16] = [
     },
 ];
 
+/// The header of the C of the Math file `name` of the standard library,
+/// like `text.math.h` for `text.math`. `std.h` includes each one.
+pub fn header_of(name: &str) -> String {
+    format!("{name}.h")
+}
+
 /// Reads the standard library into `program`.
 pub fn standard(program: &mut Program) -> Result<(), Error> {
     for (index, file) in FILES.iter().enumerate() {
@@ -146,7 +152,8 @@ macro_rules! c_file {
 /// The header the C of every Math file includes, which includes the others.
 pub const STD_HEADER: &str = "std.h";
 
-/// The headers a program sees: `std.h` and the 14 it includes.
+/// The headers written by hand: `std.h` and the 14 it includes besides
+/// the headers of the Math files.
 pub const HEADERS: [CFile; 15] = [
     c_file!("std.h"),
     c_file!("array.h"),

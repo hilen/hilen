@@ -49,6 +49,7 @@ impl<'a> Scope<'a> {
             return Ok(Step::Set {
                 place,
                 value: found,
+                first: false,
             });
         };
         self.can_declare(name, target.pos)?;
@@ -235,7 +236,11 @@ impl<'a> Scope<'a> {
             kind: ExprKind::Block(typed::Block {
                 drops: Vec::new(),
                 lines: None,
-                steps: vec![Step::Set { place, value }],
+                steps: vec![Step::Set {
+                    place,
+                    value,
+                    first: false,
+                }],
                 tail: Some(Box::new(chosen)),
             }),
             ty: held_type,

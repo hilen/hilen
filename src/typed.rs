@@ -20,7 +20,7 @@ use self::heap::HeapOp;
 use crate::{
     ast::{BOOL, BinaryOp, Comparison, HEAP, Logic, OPTION, TEXT, WEAK, function_type},
     check::Facts,
-    error::{Pos, Unit},
+    error::{Origin, Pos, Unit},
     layout,
     meta::{Known, Meta},
     number::{Whole, name_of},
@@ -221,6 +221,8 @@ pub struct Struct {
     /// Whose struct it is. A copy of a template struct is of the unit of
     /// its template.
     pub unit: Unit,
+    /// The Math file of its definition, the one of its template for a copy.
+    pub origin: Origin,
     /// The types of the type names of a copy of a template struct, in
     /// their order. Empty for a struct that is no template.
     pub of: Vec<Type>,
@@ -386,6 +388,9 @@ pub enum Statement {
     Set {
         place: Place,
         value: Expr,
+        /// The first value of a new local. The local holds its zero then,
+        /// so no old value is dropped.
+        first: bool,
     },
     Run(Expr),
     /// The body runs again and again while the condition, a `Bool`, holds.

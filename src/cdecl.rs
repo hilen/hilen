@@ -3,10 +3,7 @@
 //! says what it does with each value: `const` in front of a value means it
 //! only reads it.
 
-use std::{
-    collections::{HashMap, HashSet},
-    sync::LazyLock,
-};
+use std::{collections::HashMap, sync::LazyLock};
 
 use crate::library::{CFile, HEADERS, MEMORY_HEADER};
 
@@ -38,13 +35,14 @@ pub struct CDecl {
 
 struct Headers {
     functions: HashMap<String, CDecl>,
-    structs: HashSet<String>,
+    /// The header that defines each struct.
+    structs: HashMap<String, &'static str>,
 }
 
 static READ: LazyLock<Headers> = LazyLock::new(|| {
     let mut headers = Headers {
         functions: HashMap::new(),
-        structs: HashSet::new(),
+        structs: HashMap::new(),
     };
     for file in HEADERS.iter().chain([&MEMORY_HEADER]) {
         read(file, &mut headers);
@@ -60,12 +58,17 @@ pub fn declaration(name: &str) -> Option<&'static CDecl> {
 /// A header of the standard library defines the struct `name`, so the C of
 /// a program uses it and writes none of its own.
 pub fn defines_struct(name: &str) -> bool {
-    READ.structs.contains(name)
+    READ.structs.contains_key(name)
+}
+
+/// The header of the standard library that defines the struct `name`.
+pub fn struct_header(name: &str) -> Option<&'static str> {
+    READ.structs.get(name).copied()
 }
 
 /// The structs the headers of the standard library define.
 pub fn std_structs() -> impl Iterator<Item = &'static str> {
-    READ.structs.iter().map(String::as_str)
+    READ.structs.keys().map(String::as_str)
 }
 
 /// The text with no comments, no attributes like `[[noreturn]]` and no
@@ -105,7 +108,7 @@ fn read(file: &CFile, headers: &mut Headers) {
             '{' => depth += 1,
             '}' => depth = depth.saturating_sub(1),
             ';' if depth == 0 => {
-                take(&statement, headers);
+                take(&statement, file.name, headers);
                 statement.clear();
                 continue;
             }
@@ -118,11 +121,11 @@ fn read(file: &CFile, headers: &mut Headers) {
 }
 
 /// 1 declaration outside every struct, with no `;`.
-fn take(statement: &str, headers: &mut Headers) {
+fn take(statement: &str, header: &'static str, headers: &mut Headers) {
     let words: Vec<&str> = statement.split_whitespace().collect();
     match words.as_slice() {
         ["typedef", "struct", tag, name] if tag == name => {
-            headers.structs.insert((*name).to_string());
+            headers.structs.insert((*name).to_string(), header);
         }
         ["typedef", ..] | ["extern", ..] | [] => {}
         _ => {

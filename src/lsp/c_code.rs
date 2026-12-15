@@ -29,6 +29,7 @@ use crate::{
     build::{
         Failed,
         c_view::{c_of_export, c_of_project, c_of_std, c_of_text, c_of_used_export},
+        standard_c,
     },
     c_mode::CCode,
     cache::{keep_only, name_of, root, store, trim_folders},
@@ -97,15 +98,23 @@ fn written(path: &Path, bytes: &[u8]) -> Result<(), String> {
 /// The folder of the C of the standard library, written when it is not
 /// there yet. A C server names a file by its real path, so this is one too.
 fn std_folder() -> Result<PathBuf, String> {
-    let files: Vec<&CFile> = SOURCES
+    let std = standard_c().map_err(|failed| failed.error.message().to_string())?;
+    let files: Vec<(&str, &str)> = SOURCES
         .iter()
         .chain(&HEADERS)
         .chain([&MEMORY_HEADER])
+        .map(|file: &CFile| (file.name, file.text))
+        .chain(
+            std.headers
+                .files
+                .iter()
+                .map(|(name, text)| (name.as_str(), text.as_str())),
+        )
         .collect();
     let mut parts: Vec<&[u8]> = vec![C_STANDARD.as_bytes(), CLANGD_SETTINGS.as_bytes()];
-    for file in &files {
-        parts.push(file.name.as_bytes());
-        parts.push(file.text.as_bytes());
+    for (name, text) in &files {
+        parts.push(name.as_bytes());
+        parts.push(text.as_bytes());
     }
     let all = root()
         .ok_or("no home folder is known to write the C in")?
@@ -114,8 +123,8 @@ fn std_folder() -> Result<PathBuf, String> {
     // The list is written last, so with it the folder is whole.
     let missing = !folder.join(COMMANDS).is_file();
     if missing {
-        for file in &files {
-            written(&folder.join(file.name), file.text.as_bytes())?;
+        for (name, text) in &files {
+            written(&folder.join(name), text.as_bytes())?;
         }
         written(&folder.join(CLANGD), CLANGD_SETTINGS.as_bytes())?;
         let real = real(&folder)?;

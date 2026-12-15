@@ -29,6 +29,10 @@ impl Writer<'_> {
         for name in std_structs() {
             self.names.keep(name);
         }
+        let std = self.std;
+        for name in std.struct_names() {
+            self.names.keep(name);
+        }
         for item in &program.structs {
             let mut base = item.name.clone();
             for of in &item.of {
@@ -40,7 +44,7 @@ impl Writer<'_> {
             }
             // A template, whose types are not known, is no struct of C.
             let whole = !item.of.contains(&Type::Unknown);
-            let from_std = whole && defines_struct(&base);
+            let from_std = whole && (defines_struct(&base) || self.std.defines(&base));
             let name = if from_std {
                 base
             } else {
@@ -129,7 +133,7 @@ impl Writer<'_> {
 
     /// Notes that the C names the struct at `index`, and each struct its
     /// fields hold.
-    fn use_struct(&self, index: usize) {
+    pub(super) fn use_struct(&self, index: usize) {
         if !self.used.borrow_mut().insert(index) {
             return;
         }
@@ -525,13 +529,17 @@ impl Writer<'_> {
             }
         }
         let name = &self.structs[index];
-        out.gap();
-        // The header of the standard library has the struct, and the check of
-        // its size keeps that one the same as the one Math lays out.
+        // A header of the standard library has the struct. One written by
+        // hand gets a check that its size is the one Math lays out, the
+        // header of a Math file checks its own.
         if self.from_std[index] {
-            self.size_check(index, out);
+            if !self.in_header && !self.std.defines(name) {
+                out.gap();
+                self.size_check(index, out);
+            }
             return;
         }
+        out.gap();
         let first = out.at();
         out.line(&format!("typedef struct {name} {{"));
         if item.cases.is_empty() {

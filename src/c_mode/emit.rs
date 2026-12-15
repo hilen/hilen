@@ -10,6 +10,7 @@ use super::{
     names::Names,
     once::{GIVEN, fold},
     parens::trim,
+    zeros::drop_unread_zeros,
 };
 use crate::typed::Type;
 
@@ -194,6 +195,8 @@ pub(super) struct Frame {
     /// The C name and the C type of each local declared at the top of the
     /// function, which `declare_late` can move down.
     pub(super) declared: Vec<(String, String)>,
+    /// The lines that give a dropped local its zero again.
+    pub(super) zeros: Vec<String>,
     /// The mark of each block `open` started, given back by its `close`:
     /// the code behind a block, like the head of an `if`, stands for the
     /// statement around the block.
@@ -219,6 +222,7 @@ impl Frame {
             loops: Vec::new(),
             mark: None,
             declared: Vec::new(),
+            zeros: Vec::new(),
             outer: Vec::new(),
         }
     }
@@ -349,6 +353,7 @@ impl Frame {
     pub(super) fn done(&mut self) -> Vec<Node> {
         let mut nodes = take(&mut self.blocks).into_iter().flatten().collect();
         fold(&mut nodes, &mut self.names);
+        drop_unread_zeros(&mut nodes, &self.zeros);
         declare_late(&mut nodes, &self.declared);
         trim(&mut nodes);
         nodes

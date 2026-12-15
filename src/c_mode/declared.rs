@@ -2,9 +2,8 @@
 //! When the first line that names it gives it its value, and every later
 //! line that names it stands in the same block of C or deeper in it, the
 //! declaration moves to that line: `double r = value.as.Circle.value_0;`. A
-//! local that is dropped, like a text, is named first by the drop of its
-//! old value, so it keeps its declaration at the top, where every way out
-//! of the function can drop it.
+//! local that gets its first value in a branch and is read behind it keeps
+//! its declaration at the top.
 
 use super::{
     emit::{Node, declare},
@@ -90,7 +89,7 @@ fn names_in(
     }
 }
 
-fn names(text: &str, name: &str) -> bool {
+pub(super) fn names(text: &str, name: &str) -> bool {
     tokens(text)
         .iter()
         .any(|token| token.kind == Kind::Word && piece(text, token) == name)

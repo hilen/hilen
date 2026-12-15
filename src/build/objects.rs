@@ -13,7 +13,7 @@ use std::{
 
 use super::COMPILER;
 use crate::{
-    c_mode::{self, Part},
+    c_mode::{self, Part, StdHeaders},
     cache::{name_of, trim},
     error::{Error, Origin},
     library::HEADERS,
@@ -43,15 +43,17 @@ pub(super) struct CFiles {
 /// The C files of the Math files `parts`, each an origin with the name of
 /// its file. The first one holds the `main` of a build of the tests.
 /// `args` tells that a library the program links calls `args`. `others`
-/// are the symbols the library files of the link give.
+/// are the symbols the library files of the link give, and `std` what the
+/// headers of the standard library declare.
 pub(super) fn c_files(
     program: &Program,
     parts: &[(Origin, String)],
     args: bool,
     others: &[String],
+    std: &StdHeaders,
 ) -> Result<CFiles, Error> {
     let (across, args) = if parts.len() > 1 {
-        let (across, called) = first_round(program, parts)?;
+        let (across, called) = first_round(program, parts, std)?;
         (across, args || called)
     } else {
         (BTreeSet::new(), args)
@@ -65,6 +67,7 @@ pub(super) fn c_files(
             across: &across,
             entry: at == 0,
             args,
+            std,
         };
         let made = c_mode::write(program, part)?;
         links.add(&made.links);
@@ -86,6 +89,7 @@ pub(super) fn c_files(
 pub(super) fn first_round(
     program: &Program,
     parts: &[(Origin, String)],
+    std: &StdHeaders,
 ) -> Result<(BTreeSet<usize>, bool), Error> {
     let none = BTreeSet::new();
     let mut across = BTreeSet::new();
@@ -96,6 +100,7 @@ pub(super) fn first_round(
             across: &none,
             entry: at == 0,
             args: false,
+            std,
         };
         let made = c_mode::write(program, part)?;
         across.extend(made.across);
@@ -114,12 +119,14 @@ fn c_name(file: &str) -> String {
 
 /// The object files of the C files, in their order, in `folder`. The C
 /// files stay there next to them, so a debugger finds the code of debug
-/// info. `most` is how many objects the folder keeps.
+/// info. `most` is how many objects the folder keeps, and `std` holds the
+/// headers of the Math files of the standard library.
 pub(super) fn objects(
     files: &[CFile],
     folder: &Path,
     options: &Options,
     most: usize,
+    std: &StdHeaders,
 ) -> Result<Vec<PathBuf>, Error> {
     let flags = options.compile_flags();
     let named = flags.join(" ");
@@ -127,15 +134,23 @@ pub(super) fn objects(
         Error::new(format!("cannot write {}: {error}", path.display()))
     };
     create_dir_all(folder).map_err(|error| cannot(folder, error))?;
-    for header in &HEADERS {
-        let path = folder.join(header.name);
-        write_new(&path, header.text).map_err(|error| cannot(&path, error))?;
+    let headers = HEADERS
+        .iter()
+        .map(|header| (header.name, header.text))
+        .chain(
+            std.files
+                .iter()
+                .map(|(name, text)| (name.as_str(), text.as_str())),
+        );
+    for (name, text) in headers.clone() {
+        let path = folder.join(name);
+        write_new(&path, text).map_err(|error| cannot(&path, error))?;
     }
     let mut paths = Vec::with_capacity(files.len());
     let mut jobs = Vec::new();
     for file in files {
         let mut parts = vec![COMPILER.as_bytes()];
-        parts.extend(HEADERS.iter().map(|header| header.text.as_bytes()));
+        parts.extend(headers.clone().map(|(_, text)| text.as_bytes()));
         parts.extend([file.text.as_bytes(), named.as_bytes()]);
         let name = name_of(&parts);
         let object = folder.join(format!("{name}.{OBJECT}"));

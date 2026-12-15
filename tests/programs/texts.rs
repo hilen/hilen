@@ -616,6 +616,37 @@ main {
     }
 }
 
+/// The first value of a local is its declaration: the local holds
+/// nothing before it, so no drop stands in front. A later value drops the
+/// old one, and a text a loop gives each round is freed each round. The
+/// last drop of the function has no zero behind it, nothing would read it.
+#[test]
+fn the_first_value_of_a_text_drops_nothing() {
+    let source = r#"main {
+    text = "Hello"
+    message = text + " world!"
+    print(message)
+    message = message + "!"
+    print(message)
+    for word in ["a" "b"] {
+        joined = word + text
+        print(joined)
+    }
+}
+"#;
+    assert_eq!(
+        freed(source),
+        "Hello world!\nHello world!!\naHello\nbHello\n"
+    );
+    let (dir, output) = build(source);
+    assert!(output.status.success());
+    let c = read_to_string(dir.path().join("target/.c/main/main.c")).unwrap();
+    let first = "Text message = math_op_Text_add_Text(text, (TextView){\" world!\", 7});";
+    assert!(c.contains(first), "{first} is not in:\n{c}");
+    assert_eq!(c.matches("Text_drop(message);").count(), 2, "{c}");
+    assert!(!c.contains("message = (Text){};"), "{c}");
+}
+
 /// A local set once from a text in quotes and never changed is a
 /// `TextView` with no block and no drop, and each use reads it. A local
 /// that changes or moves stays a `Text`.
@@ -653,8 +684,8 @@ main {
     for line in [
         "TextView name = {\"Ann\", 3};",
         "shout(name);",
-        "Text grown = {};",
-        "Text kept = {};",
+        "Text grown = (Text){{\"a\", 1}, 0};",
+        "Text kept = (Text){{\"k\", 1}, 0};",
     ] {
         assert!(c.contains(line), "{line} is not in:\n{c}");
     }
@@ -752,7 +783,7 @@ main {
         "Text_split_views(line.view, (TextView){\" \", 1})",
         "Text_words_views(line.view)",
         "Text_lines_views((TextView){\"x\\ny\", 3})",
-        "kept = given",
+        "Text kept = math_fn_Text_trim(line.view);",
         "Text_add_assign(&other, given",
     ] {
         assert!(c.contains(line), "{line} is not in:\n{c}");

@@ -235,18 +235,22 @@ impl Writer<'_> {
         match statement {
             // A local that reads a value where it stays gets it with no
             // copy.
-            Statement::Set { place, value } if quoted_set(place, f) => {
+            Statement::Set { place, value, .. } if quoted_set(place, f) => {
                 let letters = letters_of(value).ok_or_else(refused)?;
                 let name = f.locals[place.local].clone();
                 f.assign(place.local, format!("{name} = {};", literal_view(letters)));
             }
-            Statement::Set { place, value } if lent_local(place, f) => {
+            Statement::Set { place, value, .. } if lent_local(place, f) => {
                 let (read, _) = self.operand(value, f)?;
                 self.set(place, read, f)?;
             }
-            Statement::Set { place, value } => {
+            Statement::Set {
+                place,
+                value,
+                first,
+            } => {
                 let computed = self.value(value, f)?;
-                self.set(place, computed, f)?;
+                self.set_step(place, computed, *first, f)?;
             }
             Statement::Run(Expr {
                 kind:
@@ -317,7 +321,9 @@ impl Writer<'_> {
             }
             let name = f.locals[local].clone();
             self.release(ty, &name, f);
-            f.assign(local, format!("{name} = {};", self.zero(ty)));
+            let zero = format!("{name} = {};", self.zero(ty));
+            f.zeros.push(zero.clone());
+            f.assign(local, zero);
         }
     }
 

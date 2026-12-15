@@ -255,7 +255,7 @@ fn in_place(place: &mut Place, new: &mut dyn FnMut(usize) -> usize) {
 fn in_block(block: &mut Block, new: &mut dyn FnMut(usize) -> usize) {
     for step in &mut block.steps {
         match step {
-            Statement::Set { place, value } => {
+            Statement::Set { place, value, .. } => {
                 in_place(place, new);
                 renumber(value, new);
             }

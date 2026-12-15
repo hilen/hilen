@@ -569,6 +569,7 @@ impl<'a> Tables<'a> {
             fields: Vec::new(),
             cases: Vec::new(),
             unit: source.pos.origin.unit(),
+            origin: source.pos.origin,
             of: told.types(),
             text: None,
             live: self

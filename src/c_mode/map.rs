@@ -231,14 +231,16 @@ mod tests {
             };
             piece_of(&text, &made.text, &made.starts(&text), part)
         };
-        // `main {` stands on line 9, `x: R? = 5` on line 10. `note` has a
-        // drop, so the C declares it at the top, apart from every line.
+        // `main {` stands on line 9, `x: R? = 5` on line 10 and `note` on
+        // line 15. The local the C of `line_drops.math` declares at the top
+        // of `main` stands apart from every line.
         let (lines, c) = at("some.math", "static void math_main() {");
         assert_eq!((lines, c.len()), (9..10, 1), "{c:?}");
-        let (lines, c) = at("some.math", "Note note = {};");
+        let (lines, c) = at("line_drops.math", "Option_File value_2 = {};");
         assert!(lines.is_empty(), "{lines:?} {c:?}");
         let (lines, _) = at("some.math", "Option_R x = (Option_R)");
         assert_eq!(lines.start, 10);
+        assert_eq!(at("some.math", "Note note = (Note)").0.start, 15);
         // The loop of line 4, its body ends with `d++` on line 8 and the
         // `}` on line 9, and line 10 gives `prime`.
         assert_eq!(at("loops.math", "while (1) {").0.start, 4);

@@ -89,6 +89,7 @@ impl<'a> Tables<'a> {
                     fields: Vec::new(),
                     cases: Vec::new(),
                     unit,
+                    origin: item.pos.origin,
                     of: Vec::new(),
                     text: None,
                     live: false,

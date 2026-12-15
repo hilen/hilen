@@ -240,9 +240,30 @@ impl Writer<'_> {
     /// Gives a place a new value, which it takes over. The old value is
     /// dropped.
     pub(super) fn set(&mut self, place: &Place, value: CExpr, f: &mut Frame) -> Result<(), Error> {
+        self.give(place, value, true, f)
+    }
+
+    /// The `Set` of a statement. The first value of a local drops nothing.
+    pub(super) fn set_step(
+        &mut self,
+        place: &Place,
+        value: CExpr,
+        first: bool,
+        f: &mut Frame,
+    ) -> Result<(), Error> {
+        self.give(place, value, !first, f)
+    }
+
+    fn give(
+        &mut self,
+        place: &Place,
+        value: CExpr,
+        drop_old: bool,
+        f: &mut Frame,
+    ) -> Result<(), Error> {
         let held = f.hold(value, self.c_type(place.ty));
         let spot = self.reach(place, true, f)?;
-        if self.counted(place.ty) && !super::body::lent_local(place, f) {
+        if drop_old && self.counted(place.ty) && !super::body::lent_local(place, f) {
             let old = spot.text().to_string();
             self.release(place.ty, &old, f);
         }

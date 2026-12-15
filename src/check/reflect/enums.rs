@@ -178,7 +178,11 @@ impl<'a> Scope<'a> {
                 hops: Vec::new(),
                 ty: value.ty,
             };
-            steps.push(Statement::Set { place, value });
+            steps.push(Statement::Set {
+                place,
+                value,
+                first: false,
+            });
             self.local(held)
         };
         let other = Expr {

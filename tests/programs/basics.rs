@@ -25,7 +25,10 @@ const FORMULA_PRINTS: &str = "14\n5.344535435783466e+69\n";
 const EXAMPLES: [(&str, &str); 4] = [
     ("hello.math", "hello world\n"),
     ("libraries/main.math", "hello from gm\n"),
-    ("text.math", "Hello world!\n"),
+    (
+        "text.math",
+        "Message: Hello world! alalal is 19 characters length\n",
+    ),
     ("variables.math", "Peter is 10 years old\n"),
 ];
 

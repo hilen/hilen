@@ -87,7 +87,7 @@ impl Tally {
 
     fn statement(&mut self, statement: &Statement) {
         match statement {
-            Statement::Set { place, value } => {
+            Statement::Set { place, value, .. } => {
                 if place.hops.is_empty() && place.ty == Type::Text {
                     if let Some(sets) = self.sets.get_mut(place.local) {
                         *sets += 1;

@@ -2,6 +2,7 @@ main {
     text = "Hello"
 
     message = text + " world!"
+    message2 = message + " alalal"
 
-    print(message)
+    print("Message: {message2} is {message2.count} characters length")
 }

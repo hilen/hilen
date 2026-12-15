@@ -1,4 +1,7 @@
-use std::{fs::read, process::Command};
+use std::{
+    fs::{read, read_dir, read_to_string, write},
+    process::Command,
+};
 
 use super::{build, error, folder, freed, math, run, run_in};
 
@@ -250,4 +253,54 @@ fn a_library_gives_its_c_functions_and_its_c_library_to_its_users() {
         "{export}"
     );
     assert!(export.contains("\nimport C \"sqlite3\" {\n"), "{export}");
+}
+
+/// The C of a program declares no function and no struct of the standard
+/// library itself. `std.h` includes a header for each Math file of it, and
+/// each of those compiles alone.
+#[test]
+fn a_program_takes_the_standard_library_from_its_headers() {
+    let source =
+        "main {\n    z = 3 + 4i\n    print(z + z)\n    word = \"a\"\n    print(word + \"b\")\n}\n";
+    assert_eq!(run(source), "C { r: 6 i: 8 }\nab\n");
+    let (dir, output) = build(source);
+    assert!(output.status.success());
+    let folder = dir.path().join("target/.c/main");
+    let c = read_to_string(folder.join("main.c")).unwrap();
+    assert!(c.contains("math_op_C_add_C("), "{c}");
+    assert!(c.contains("math_op_Text_add_Text("), "{c}");
+    for line in [
+        "C math_op_C_add_C(C, C);",
+        "Text math_op_Text_add_Text(TextView, TextView);",
+        "typedef struct C {",
+    ] {
+        assert!(!c.contains(line), "{line} is in:\n{c}");
+    }
+    let mut headers = Vec::new();
+    for entry in read_dir(&folder).unwrap() {
+        let name = entry.unwrap().file_name().to_string_lossy().into_owned();
+        if name.ends_with(".math.h") {
+            headers.push(name);
+        }
+    }
+    assert!(
+        headers.contains(&"complex.math.h".to_string()),
+        "{headers:?}"
+    );
+    assert!(headers.contains(&"text.math.h".to_string()), "{headers:?}");
+    let alone = folder.join("alone.c");
+    for name in &headers {
+        write(&alone, format!("#include \"{name}\"\n")).unwrap();
+        let compiled = Command::new("cc")
+            .args(["-std=c23", "-fsyntax-only", "-iquote"])
+            .arg(&folder)
+            .arg(&alone)
+            .output()
+            .unwrap();
+        assert!(
+            compiled.status.success(),
+            "{name}: {}",
+            String::from_utf8_lossy(&compiled.stderr)
+        );
+    }
 }

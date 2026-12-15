@@ -21,9 +21,10 @@ use std::{
 
 use tempfile::{TempDir, tempdir};
 
-use self::objects::{c_files, objects};
+use self::objects::{CFiles, c_files, first_round, objects};
 use crate::{
     ast,
+    c_mode::{StdHeaders, std_headers},
     cache::{name_of, root, trim, trim_folders},
     check::{Tests, Used, World, check},
     error::{self, Error, Origin, Texts, Unit},
@@ -38,6 +39,34 @@ use crate::{
     target::{Program, TARGET, target_in},
     typed,
 };
+
+/// The C of the Math files of the standard library and their headers.
+pub(super) struct Standard {
+    pub(super) headers: StdHeaders,
+    files: CFiles,
+}
+
+/// The C of the standard library, made 1 time in a run of `math`, or why
+/// it has none.
+static STANDARD: LazyLock<Result<Standard, String>> =
+    LazyLock::new(|| made_standard().map_err(|failed| failed.error.message().to_string()));
+
+fn made_standard() -> Result<Standard, Failed> {
+    let session = Session::checking()?;
+    let front = session.front(&Code::Standard, None, &[], Start::Main, Tests::Left)?;
+    let parts = std_parts();
+    let (across, _) = first_round(&front.checked, &parts, &StdHeaders::default())?;
+    let headers = std_headers(&front.checked, &parts, &across)?;
+    let files = c_files(&front.checked, &parts, false, &[], &headers)?;
+    Ok(Standard { headers, files })
+}
+
+/// The C of the standard library.
+pub(super) fn standard_c() -> Result<&'static Standard, Failed> {
+    STANDARD
+        .as_ref()
+        .map_err(|message| Failed::from(Error::new(message.clone())))
+}
 
 /// How many object files the folder of the standard library for 1
 /// compiler and 1 set of options keeps.
@@ -339,9 +368,14 @@ impl Session {
             None => self.scratch.path().join("standard"),
         };
         let new = !folder.is_dir();
-        let front = self.front(&Code::Standard, None, &[], Start::Main, Tests::Left)?;
-        let made = c_files(&front.checked, &std_parts(), false, &[])?;
-        let objects = objects(&made.files, &folder, &self.options, STANDARD_KEPT)?;
+        let std = standard_c()?;
+        let objects = objects(
+            &std.files.files,
+            &folder,
+            &self.options,
+            STANDARD_KEPT,
+            &std.headers,
+        )?;
         if new
             && let Some(kept) = &kept
             && let Err(error) = trim_folders(kept, STANDARD_FOLDERS)
@@ -515,11 +549,12 @@ impl Session {
             .iter()
             .flat_map(|loaded| loaded.about.linked.iter().cloned())
             .collect();
-        let made = c_files(checked, parts, libraries.args, &others)?;
+        let std = &standard_c()?.headers;
+        let made = c_files(checked, parts, libraries.args, &others, std)?;
         let mut links = made.links;
         links.add(&libraries);
         let c_folder = target.join(C_FOLDER).join(name);
-        let mut objects = objects(&made.files, &c_folder, &self.options, PROGRAM_KEPT)?;
+        let mut objects = objects(&made.files, &c_folder, &self.options, PROGRAM_KEPT, std)?;
         for loaded in &self.libraries {
             objects.extend(loaded.objects.iter().cloned());
         }

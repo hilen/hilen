@@ -4,7 +4,7 @@
 
 use std::{collections::BTreeSet, fs::read_to_string, path::Path};
 
-use super::{Code, Failed, Session, Start, objects::first_round, parts_of, std_parts};
+use super::{Code, Failed, Session, Start, objects::first_round, parts_of, standard_c, std_parts};
 use crate::{
     c_mode::{self, CCode, Part},
     check::Tests,
@@ -42,6 +42,7 @@ pub fn c_of_text(text: &str, file: &str) -> Result<CCode, Failed> {
         across: &BTreeSet::new(),
         entry: false,
         args: false,
+        std: &standard_c()?.headers,
     };
     Ok(c_mode::write(&front.checked, part)?)
 }
@@ -55,12 +56,14 @@ pub fn c_of_project(project: &Project, at: usize) -> Result<CCode, Failed> {
     let front = session.front(&code, Some(&project.name), &uses, Start::Main, Tests::Left)?;
     let parts = parts_of(project);
     let fail = |error| session.failed(error, project);
-    let (across, args) = first_round(&front.checked, &parts).map_err(fail)?;
+    let (across, args) =
+        first_round(&front.checked, &parts, &standard_c()?.headers).map_err(fail)?;
     let part = Part {
         origin: Origin::File(at),
         across: &across,
         entry: false,
         args: args || session.library_links().args,
+        std: &standard_c()?.headers,
     };
     c_mode::write(&front.checked, part).map_err(fail)
 }
@@ -74,12 +77,13 @@ pub fn c_of_std(name: &str) -> Result<CCode, Failed> {
         .ok_or_else(|| Error::new(format!("the standard library has no file `{name}`")))?;
     let session = Session::checking()?;
     let front = session.front(&Code::Standard, None, &[], Start::Main, Tests::Left)?;
-    let (across, _) = first_round(&front.checked, &std_parts())?;
+    let (across, _) = first_round(&front.checked, &std_parts(), &standard_c()?.headers)?;
     let part = Part {
         origin: Origin::Library(at),
         across: &across,
         entry: false,
         args: false,
+        std: &standard_c()?.headers,
     };
     Ok(c_mode::write(&front.checked, part)?)
 }
@@ -113,6 +117,7 @@ pub fn c_of_used_export(folder: &Path, name: &str) -> Result<CCode, Failed> {
         across: &BTreeSet::new(),
         entry: false,
         args: false,
+        std: &standard_c()?.headers,
     };
     c_mode::write(&front.checked, part).map_err(|error| session.failed(error, &project))
 }
@@ -132,6 +137,7 @@ pub fn c_of_export(project: &Project) -> Result<(CCode, String), Failed> {
         across: &BTreeSet::new(),
         entry: false,
         args: false,
+        std: &standard_c()?.headers,
     };
     let made =
         c_mode::write(&front.checked, part).map_err(|error| session.failed(error, project))?;

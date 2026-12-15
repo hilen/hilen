@@ -275,9 +275,14 @@ impl Writer<'_> {
                     ) =>
             {
                 for step in &block.steps {
-                    if let Statement::Set { place, value } = step {
+                    if let Statement::Set {
+                        place,
+                        value,
+                        first,
+                    } = step
+                    {
                         let computed = self.value(value, f)?;
-                        self.set(place, computed, f)?;
+                        self.set_step(place, computed, *first, f)?;
                     }
                 }
                 match block.tail.as_deref() {

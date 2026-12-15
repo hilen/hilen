@@ -162,10 +162,8 @@ fn an_open_file_has_its_c_as_a_file_with_the_lines_it_became() {
     );
     assert!(c.text.contains("Text_drop(word);"), "{}", c.text);
     assert_eq!(c.problem, None);
-    // Line 2 of the file, from 0 line 1, starts where `word` drops its old
-    // value to get its text. In front of it the local the C declares at the
-    // top of the function stands for no line of the file: 2 starts on line
-    // 1.
+    // Line 2 of the file, from 0 line 1, is 1 line of C: the declaration
+    // of `word` with its first value.
     let lines: Vec<&str> = c.text.lines().collect();
     let on_line_1: Vec<usize> = c
         .starts
@@ -173,21 +171,11 @@ fn an_open_file_has_its_c_as_a_file_with_the_lines_it_became() {
         .filter(|(line, _)| *line == 1)
         .map(|&(_, start)| usize::try_from(start).unwrap())
         .collect();
-    assert_eq!(on_line_1.len(), 2, "{:?}", c.starts);
+    assert_eq!(on_line_1.len(), 1, "{:?}", c.starts);
     assert!(
-        lines[on_line_1[0]].contains("Text word = {};"),
+        lines[on_line_1[0]].contains("Text word = (Text){{\"hello\", 5}, 0};"),
         "{}",
         lines[on_line_1[0]]
-    );
-    assert!(
-        lines[on_line_1[1]].contains("Text_drop(word);"),
-        "{}",
-        lines[on_line_1[1]]
-    );
-    assert!(
-        lines[on_line_1[1] + 1].contains("hello"),
-        "{}",
-        lines[on_line_1[1] + 1]
     );
     // The drops at the end of a block stand on the line of its `}`.
     let (_, end) = c

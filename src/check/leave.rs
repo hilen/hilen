@@ -217,7 +217,11 @@ impl<'a> Scope<'a> {
             self.found.note_try(pos, option, ty);
         }
         let steps = vec![
-            Step::Set { place, value },
+            Step::Set {
+                place,
+                value,
+                first: false,
+            },
             Step::Bail {
                 held,
                 option,

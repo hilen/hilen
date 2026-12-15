@@ -15,8 +15,9 @@ use tempfile::tempdir;
 
 use crate::{
     build::COMPILER,
+    c_mode::guard_of,
     cache::{name_of, root, store, trim},
-    library::{HEADERS, STD_HEADER},
+    library::{FILES, HEADERS, STD_HEADER, header_of},
     options::C_STANDARD,
 };
 
@@ -61,6 +62,14 @@ fn read() -> Result<HashSet<String>, String> {
     let written = |error: std::io::Error| format!("cannot write a header: {error}");
     for header in &HEADERS {
         write(folder.path().join(header.name), header.text).map_err(written)?;
+    }
+    // The writer of the C of the standard library asks for these macros,
+    // so its headers are not made yet. A header of a Math file defines no
+    // macro but its guard, so the guard alone stands for it.
+    for file in &FILES {
+        let guard = guard_of(file.name);
+        let text = format!("#ifndef {guard}\n#define {guard}\n#endif\n");
+        write(folder.path().join(header_of(file.name)), text).map_err(written)?;
     }
     let source = folder.path().join("macros.c");
     write(&source, format!("#include \"{STD_HEADER}\"\n")).map_err(written)?;

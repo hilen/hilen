@@ -547,7 +547,11 @@ impl<'a> Scope<'a> {
                         hops: Vec::new(),
                         ty: part.ty,
                     };
-                    steps.push(Step::Set { place, value: part });
+                    steps.push(Step::Set {
+                        place,
+                        value: part,
+                        first: true,
+                    });
                 }
             }
             let mut block = self.block(&arm.body, hint.or(given))?;
@@ -650,7 +654,11 @@ impl<'a> Scope<'a> {
                 hops: Vec::new(),
                 ty: value.ty,
             };
-            vec![Step::Set { place, value }]
+            vec![Step::Set {
+                place,
+                value,
+                first: false,
+            }]
         };
         Ok(Expr {
             kind: ExprKind::Block(typed::Block {

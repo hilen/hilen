@@ -571,6 +571,9 @@ impl Writer<'_> {
         let across: Vec<usize> = self.called_across.borrow().iter().copied().collect();
         let mut heads = Vec::new();
         for at in linked.into_iter().chain(across) {
+            if self.std.declares(&self.functions[at]) {
+                continue;
+            }
             let head = format!("{};", self.prototype(at));
             if self.mine(at) {
                 let line = self.function_at(at).pos.line;
@@ -587,6 +590,9 @@ impl Writer<'_> {
         }
         let mut prototypes = Vec::with_capacity(self.written.len());
         for (at, _) in &self.written {
+            if self.std.declares(&self.functions[*at]) {
+                continue;
+            }
             prototypes.push((*at, out.at()));
             out.line(&format!("{};", self.prototype(*at)));
         }

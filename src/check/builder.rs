@@ -82,6 +82,7 @@ impl Tables<'_> {
             fields,
             cases: Vec::new(),
             unit: self.structs[made.owner].unit,
+            origin: self.structs[made.owner].origin,
             of: Vec::new(),
             text: None,
             live: false,
@@ -252,6 +253,7 @@ impl<'a> Scope<'a> {
                         steps: vec![Statement::Set {
                             place,
                             value: filled,
+                            first: false,
                         }],
                         tail: None,
                     }),
@@ -418,7 +420,11 @@ impl<'a> Scope<'a> {
             kind: ExprKind::Block(Block {
                 drops: Vec::new(),
                 lines: None,
-                steps: vec![Statement::Set { place, value: base }],
+                steps: vec![Statement::Set {
+                    place,
+                    value: base,
+                    first: false,
+                }],
                 tail: Some(Box::new(tail)),
             }),
             ty: Type::Struct(result),

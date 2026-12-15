@@ -90,7 +90,11 @@ impl<'a> Scope<'a> {
                 let (place, ty) = self.target(target, *pos)?;
                 let value = self.typed(value, ty)?;
                 let place = self.assigned(place, target.pos)?;
-                Ok(Step::Set { place, value })
+                Ok(Step::Set {
+                    place,
+                    value,
+                    first: false,
+                })
             }
             Statement::Guard {
                 target,
@@ -127,7 +131,11 @@ impl<'a> Scope<'a> {
                         ),
                     ));
                 }
-                Ok(Step::Set { place, value: sum })
+                Ok(Step::Set {
+                    place,
+                    value: sum,
+                    first: false,
+                })
             }
             Statement::Expr(expr) => {
                 let value = self.expr(expr)?;
@@ -329,6 +337,10 @@ impl<'a> Scope<'a> {
             hops: Vec::new(),
             ty,
         };
-        Ok(Step::Set { place, value })
+        Ok(Step::Set {
+            place,
+            value,
+            first: true,
+        })
     }
 }

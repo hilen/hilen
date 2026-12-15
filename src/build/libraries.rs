@@ -7,7 +7,7 @@ use super::{
     C_FOLDER, COMPILER, Code, Failed, Front, Loaded, MAIN, OBJECT, OBJECTS_KEPT, PROGRAM_KEPT,
     Session, Start,
     objects::{c_files, objects},
-    parts_of, tidy,
+    parts_of, standard_c, tidy,
 };
 use crate::{
     cache::{name_of, root, store},
@@ -253,7 +253,9 @@ impl Session {
             .into_iter()
             .flat_map(|at| self.libraries[at].about.linked.iter().cloned())
             .collect();
-        let made = c_files(&front.checked, &parts_of(project), false, &others).map_err(fail)?;
+        let std = &standard_c()?.headers;
+        let made =
+            c_files(&front.checked, &parts_of(project), false, &others, std).map_err(fail)?;
         // The objects of a library are kept in its own `target`. A library
         // that cannot have one, like one in a folder that cannot change,
         // compiles each C file each time.
@@ -268,7 +270,8 @@ impl Session {
                 self.scratch.path().join(&project.name)
             }
         };
-        let paths = objects(&made.files, &folder, &self.options, PROGRAM_KEPT).map_err(fail)?;
+        let paths =
+            objects(&made.files, &folder, &self.options, PROGRAM_KEPT, std).map_err(fail)?;
         let mut objects = Vec::with_capacity(paths.len());
         for path in &paths {
             let bytes = read(path)

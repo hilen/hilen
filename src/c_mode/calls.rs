@@ -413,6 +413,9 @@ impl Writer<'_> {
             .collect();
         pairs.sort();
         for (at, name) in pairs {
+            if self.std.defines(&name) {
+                continue;
+            }
             let function = self.function_at(at);
             out.gap();
             out.line(&format!("typedef struct {name} {{"));

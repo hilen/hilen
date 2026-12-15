@@ -10,6 +10,7 @@ mod calls;
 mod constants;
 mod declared;
 mod emit;
+mod headers;
 mod helpers;
 mod import_c;
 mod leaves;
@@ -28,6 +29,7 @@ mod tokens;
 mod types;
 mod value;
 mod views;
+mod zeros;
 
 use std::{
     cell::RefCell,
@@ -35,13 +37,16 @@ use std::{
     mem::take,
 };
 
-pub use self::map::Region;
 use self::{
     constants::Defined,
     emit::{Node, Out},
     helpers::Helpers,
     names::Names,
     prototypes::{Prototype, trimmed},
+};
+pub use self::{
+    headers::{StdHeaders, guard_of, std_headers},
+    map::Region,
 };
 use crate::{
     error::{Error, Origin, Pos, Unit},
@@ -87,6 +92,9 @@ pub struct Part<'a> {
     /// Another Math file of the program or a library it links calls
     /// `args`.
     pub args: bool,
+    /// What the headers of the standard library declare, which the C
+    /// declares no more.
+    pub std: &'a StdHeaders,
 }
 
 /// The C of the Math file `part` names. The functions of that file come
@@ -138,6 +146,10 @@ pub(super) struct Writer<'a> {
     entry: bool,
     /// Code outside this C file calls `args`.
     args: bool,
+    std: &'a StdHeaders,
+    /// The text is a header of the standard library, which checks no size
+    /// of a struct another header defines.
+    in_header: bool,
     /// Every name of the C outside a function.
     names: Names,
     /// The C name of each struct.
@@ -214,6 +226,8 @@ impl<'a> Writer<'a> {
             across: part.across,
             entry: part.entry,
             args: part.args,
+            std: part.std,
+            in_header: false,
             names,
             structs: Vec::new(),
             from_std: Vec::new(),

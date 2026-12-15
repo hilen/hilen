@@ -1,7 +1,7 @@
 use super::{Cases, Kind, Part, case_parts, cases, count, layout, live_part};
 use crate::{
     ast::OPTION,
-    error::Unit,
+    error::{Origin, Unit},
     number::Whole,
     typed::{Case, Field, Struct, Type},
 };
@@ -26,6 +26,7 @@ fn plain(name: &str) -> Struct {
         fields: Vec::new(),
         cases: Vec::new(),
         unit: Unit::Own,
+        origin: Origin::Program,
         of: Vec::new(),
         text: None,
         live: false,

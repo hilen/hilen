@@ -70,7 +70,11 @@ impl Scope<'_> {
         };
         Expr {
             kind: ExprKind::Block(typed::Block {
-                steps: vec![Step::Set { place, value }],
+                steps: vec![Step::Set {
+                    place,
+                    value,
+                    first: true,
+                }],
                 tail: Some(Box::new(self.local(local))),
                 drops: Vec::new(),
                 lines: None,
