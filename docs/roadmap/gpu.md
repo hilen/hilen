@@ -130,7 +130,7 @@ behind 1 C file, so wgpu-native can take its place there.
   `nextInChain` fields chain them.
 
 An `import C` function takes only numbers, `Bool`, texts and handles, see
-[the roadmap](index.md#c-structs-callbacks-and-pointers-in-import-c). And in
+[the C import plan](import-c.md). And in
 the browser a direct binding means Emdawnwebgpu, the port of Dawn for
 Emscripten. It is 2,218 lines of C++ and 2,813 lines of JavaScript that only
 Emscripten builds, and its waits with a timeout need Asyncify. Math's

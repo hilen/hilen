@@ -121,7 +121,7 @@ its own system.
   form needs a version.
 - The form is Math's own, so it does not change with the C compiler.
 - The WebAssembly backend could read it too, see
-  [the roadmap](index.md#a-webassembly-backend).
+  [the WebAssembly plan](webassembly.md).
 - A first use skips the parse and the check.
 - The form changes with the compiler. A newer compiler has to read the older
   forms, or the library is built again, which needs its source.
@@ -145,7 +145,7 @@ its own system.
 - The C of the standard library builds on each system. `std/file.c` and
   `std/random.c` include POSIX headers like `dirent.h`, `unistd.h` and
   `sys/stat.h`, which Windows does not have. See
-  [the roadmap](index.md#builds-for-windows-ios-and-android).
+  [the platform plan](platforms.md).
 - The C functions of the standard library that library code calls keep the
   same names and the same parameters on every system.
 - `import C "sqlite3"` becomes the flag `-lsqlite3`, the form of `cc`, in
