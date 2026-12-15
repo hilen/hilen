@@ -22,9 +22,10 @@ const FORMULA_PRINTS: &str = "14\n5.344535435783466e+69\n";
 
 /// What each example prints, by its path in the folder `examples`. A person
 /// writes the examples. `libraries` is a project that uses the library `gm`.
-const EXAMPLES: [(&str, &str); 2] = [
+const EXAMPLES: [(&str, &str); 3] = [
     ("hello.math", "hello world\n"),
     ("libraries/main.math", "hello from gm\n"),
+    ("variables.math", "Peter is 10 years old\n"),
 ];
 
 /// The programs under `folder`, as paths from `root` on. A folder with a

@@ -97,6 +97,39 @@ pub fn write(program: &Program, part: Part) -> Result<CCode, Error> {
     Ok(writer.finish())
 }
 
+/// `Writer::linked` of a C file whose program is `program` and whose
+/// functions that Math files call from each other are `across`.
+fn links(program: &Program, across: &BTreeSet<usize>, at: usize) -> bool {
+    let function = &program.functions[at];
+    function.ready || (program.main.is_none() && function.shared) || across.contains(&at)
+}
+
+/// The symbols of the functions of the unit that another unit links, once
+/// no 2 functions of the link get 1 C name. `others` are the symbols the
+/// library files of the link give.
+pub fn linked_symbols(
+    program: &Program,
+    across: &BTreeSet<usize>,
+    others: &[String],
+) -> Result<Vec<String>, Error> {
+    let mut own = Vec::new();
+    let mut symbols = Vec::new();
+    for (at, function) in program.functions.iter().enumerate() {
+        if function.foreign.is_some() || program.main == Some(at) || !links(program, across, at) {
+            continue;
+        }
+        if function.ready {
+            symbols.push((function.symbol.as_str(), None));
+        } else {
+            symbols.push((function.symbol.as_str(), Some(function.pos)));
+            own.push(function.symbol.clone());
+        }
+    }
+    symbols.extend(others.iter().map(|symbol| (symbol.as_str(), None)));
+    names::clash(symbols)?;
+    Ok(own)
+}
+
 pub(super) struct Writer<'a> {
     program: &'a Program,
     origin: Origin,
@@ -222,7 +255,8 @@ impl<'a> Writer<'a> {
             }
             if program.main == Some(at) {
                 // The standard library has no `math_main`, and a name of
-                // the program that starts with `math_` gets a `_` behind it.
+                // the program that starts with `math_` gets a number
+                // behind it.
                 self.names.keep(MAIN_NAME);
                 self.functions.push(MAIN_NAME.to_string());
                 continue;
@@ -304,10 +338,7 @@ impl<'a> Writer<'a> {
     /// it, this library gives it to the programs that use it, or another
     /// Math file of the program calls it.
     pub(super) fn linked(&self, at: usize) -> bool {
-        let function = &self.program.functions[at];
-        function.ready
-            || (self.program.main.is_none() && function.shared)
-            || self.across.contains(&at)
+        links(self.program, self.across, at)
     }
 
     /// The function at `at` is of the Math file of this C.
@@ -464,7 +495,7 @@ impl<'a> Writer<'a> {
             out.line("    math_keep_args(argc, argv, 1);");
         }
         out.line(&format!(
-            "    int64_t picked = math_test_pick({}, argc, argv);",
+            "    int64_t picked = math_pick_test({}, argc, argv);",
             tests.len()
         ));
         out.line("    if (picked == -1) {");

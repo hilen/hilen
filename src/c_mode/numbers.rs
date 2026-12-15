@@ -129,22 +129,6 @@ fn written_whole(text: &str) -> Option<i128> {
     text.strip_suffix('u').unwrap_or(text).parse().ok()
 }
 
-/// An end of the range of a whole number type as C writes it next to a
-/// value with a sign or with none.
-fn bound(value: i128, signed: bool) -> String {
-    if signed {
-        match i64::try_from(value) {
-            Ok(small) => int64_literal(small),
-            Err(_) => wide_literal(value.cast_unsigned(), true),
-        }
-    } else {
-        match u64::try_from(value) {
-            Ok(small) => format!("{small}u"),
-            Err(_) => wide_literal(value.cast_unsigned(), false),
-        }
-    }
-}
-
 impl Writer<'_> {
     /// A written number of the type `ty`: a real, a `Bool` as 1 or 0, or
     /// an address that is 0.
@@ -202,15 +186,6 @@ impl Writer<'_> {
         }
     }
 
-    /// Stops the program with a message when the condition holds.
-    pub(super) fn fail_if(&self, condition: &str, message: &str, f: &mut Frame) {
-        f.line(format!(
-            "if {} math_fail({});",
-            wrapped(condition),
-            super::places::c_string(message)
-        ));
-    }
-
     /// An operator between 2 numbers of the type `ty`.
     pub(super) fn arithmetic(
         &mut self,
@@ -254,8 +229,8 @@ impl Writer<'_> {
         })
     }
 
-    /// An operator between 2 whole numbers of up to 64 bits, which checks its
-    /// result.
+    /// An operator between 2 whole numbers of up to 64 bits. A function of
+    /// `std/number.h` computes it and checks its result.
     fn whole_operator(
         &mut self,
         op: BinaryOp,
@@ -264,51 +239,33 @@ impl Writer<'_> {
         right: &str,
         f: &mut Frame,
     ) -> CExpr {
-        let message = left_range(op, whole);
         let c_type = super::types::whole_type(whole);
+        let checked = |method: &str, f: &mut Frame| {
+            f.given(
+                c_type,
+                &format!("{}_{method}({left}, {right})", whole.name()),
+            )
+        };
         match op {
-            BinaryOp::Add | BinaryOp::Subtract | BinaryOp::Multiply => {
-                let (checked, base) = match op {
-                    BinaryOp::Add => ("add", "sum"),
-                    BinaryOp::Subtract => ("sub", "difference"),
-                    _ => ("mul", "product"),
-                };
-                let name = f.slot(c_type, base, "0");
-                self.fail_if(
-                    &format!("ckd_{checked}(&{name}, {left}, {right})"),
-                    &message,
-                    f,
-                );
-                CExpr::fixed(name)
-            }
+            BinaryOp::Add => checked("add", f),
+            BinaryOp::Subtract => checked("sub", f),
+            BinaryOp::Multiply => checked("mul", f),
             BinaryOp::Divide | BinaryOp::Remainder => {
-                // A written divisor needs only the checks that can fail.
+                // A written divisor that no check can fail on divides in
+                // place. Only the smallest number divided by -1 does not
+                // fit, and a rest of a division by -1 is 0.
                 let divisor = written_whole(right);
-                if divisor.is_none_or(|value| value == 0) {
-                    self.fail_if(&format!("{right} == 0"), "division by 0", f);
-                }
-                let minus_one = divisor.is_none_or(|value| value == -1);
-                if !whole.signed {
-                    let operator = if op == BinaryOp::Divide { "/" } else { "%" };
-                    return CExpr::fixed(narrowed(whole, &format!("({left} {operator} {right})")));
-                }
-                if op == BinaryOp::Divide {
-                    // The smallest number divided by -1 is 1 more than the
-                    // biggest one.
-                    if minus_one {
-                        let least = bound(whole.least(), true);
-                        self.fail_if(&format!("{left} == {least} && {right} == -1"), &message, f);
-                    }
-                    CExpr::fixed(narrowed(whole, &format!("({left} / {right})")))
-                } else if minus_one {
-                    // The rest of a division by -1 is 0. The machine
-                    // divides to find a rest, so it gets a 1 there.
-                    CExpr::fixed(narrowed(
-                        whole,
-                        &format!("({left} % ({right} == -1 ? 1 : {right}))"),
-                    ))
+                let safe =
+                    divisor.is_some_and(|value| value != 0 && (!whole.signed || value != -1));
+                let (method, operator) = if op == BinaryOp::Divide {
+                    ("div", "/")
                 } else {
-                    CExpr::fixed(narrowed(whole, &format!("({left} % {right})")))
+                    ("rem", "%")
+                };
+                if safe {
+                    CExpr::fixed(narrowed(whole, &format!("({left} {operator} {right})")))
+                } else {
+                    checked(method, f)
                 }
             }
             BinaryOp::Power => {
@@ -316,7 +273,7 @@ impl Writer<'_> {
                     "math_power({left}, {right}, {}, {}, {})",
                     i64::from(whole.signed),
                     whole.bits,
-                    super::places::c_string(&message)
+                    super::places::c_string(&left_range(op, whole))
                 );
                 // `math_power` gives an `int64_t`.
                 CExpr::fixed(if c_type == "int64_t" {
@@ -403,30 +360,17 @@ impl Writer<'_> {
 
     /// A real as a whole number, with what stands behind its dot dropped.
     fn real_to_whole(&mut self, real: &str, whole: Whole, f: &mut Frame) -> CExpr {
-        let message = does_not_fit(whole);
         let c_type = super::types::whole_type(whole);
         if whole.wide() {
             let out = f.slot(c_type, "whole", "0");
             f.call(format!(
                 "math_real_to_wide({real}, {}, (uint64_t *)&{out}, {});",
                 i64::from(whole.signed),
-                super::places::c_string(&message)
+                super::places::c_string(&does_not_fit(whole))
             ));
             return CExpr::fixed(out);
         }
-        let cut = f
-            .temp("double", "cut", &format!("__builtin_trunc({real})"), false)
-            .text;
-        // Both ends are powers of 2 or 0, which a real holds exactly. A
-        // real that is no number fails both tests.
-        let bottom = real_literal(whole.least() as f64);
-        let top = real_literal(whole.most() as f64 + 1.0);
-        self.fail_if(
-            &format!("!({cut} >= {bottom} && {cut} < {top})"),
-            &message,
-            f,
-        );
-        CExpr::fixed(format!("({c_type}){cut}"))
+        f.given(c_type, &format!("{}_from_R({real})", whole.name()))
     }
 
     /// A whole number of the type `old` as one of the type `new`, which
@@ -436,28 +380,11 @@ impl Writer<'_> {
         if fits(Type::Whole(old), Type::Whole(new)) {
             return value.with(format!("({c_type}){}", value.text));
         }
-        let message = does_not_fit(new);
-        let held = self.fixed(value, Type::Whole(old), "number", f);
-        let text = held.text.clone();
-        let mut outside = Vec::new();
-        if old.wide() && new.wide() {
-            // A number with its top bit set is below 0 with a sign and too
-            // big for one without.
-            outside.push(format!("(__int128){text} < 0"));
-        } else {
-            if old.signed && new.least() > old.least() {
-                outside.push(format!("{text} < {}", bound(new.least(), true)));
-            }
-            let most = i128::try_from(new.most()).unwrap_or(i128::MAX);
-            let old_most = i128::try_from(old.most()).unwrap_or(i128::MAX);
-            if most < old_most {
-                outside.push(format!("{text} > {}", bound(most, old.signed)));
-            }
-        }
-        if !outside.is_empty() {
-            self.fail_if(&outside.join(" || "), &message, f);
-        }
-        held.with(format!("({c_type}){text}"))
+        let from = if old.signed { "signed" } else { "unsigned" };
+        f.given(
+            c_type,
+            &format!("{}_from_{from}({})", new.name(), value.text),
+        )
     }
 
     /// A bit operation of 2 whole numbers. The left one is of the type
@@ -471,7 +398,7 @@ impl Writer<'_> {
         (right, right_type): (&str, Type),
         f: &mut Frame,
     ) -> CExpr {
-        let (Type::Whole(whole), Type::Whole(count)) = (ty, right_type) else {
+        let (Type::Whole(whole), Type::Whole(_)) = (ty, right_type) else {
             return CExpr::fixed("0");
         };
         let c_type = super::types::whole_type(whole);
@@ -482,44 +409,23 @@ impl Writer<'_> {
             BitOp::Or => return CExpr::fixed(narrowed(whole, &format!("({left} | {right})"))),
             BitOp::Xor => return CExpr::fixed(narrowed(whole, &format!("({left} ^ {right})"))),
         };
-        let message = format!(
-            "a shift moves {} by 0 to {} bits",
-            number::a(&whole.name()),
-            whole.bits - 1
-        );
-        // A count below 0 is a big one when it is read with no sign.
-        let by = if count.wide() {
-            self.fail_if(&format!("({right} >> 64) != 0"), &message, f);
-            format!("(uint64_t){right}")
-        } else if count.signed {
-            format!("(uint64_t)(int64_t){right}")
-        } else {
-            format!("(uint64_t){right}")
-        };
-        self.fail_if(&format!("{by} >= {}u", whole.bits), &message, f);
+        // The count goes in as 128 bits with no sign, so a count below 0
+        // is a big one, which the check refuses.
         if whole.wide() {
             let value = f.temp(c_type, "moved", left, false).text;
             let out = f.slot(c_type, "shifted", "0");
             f.call(format!(
-                "math_wide_shift({}, {}, (const uint64_t *)&{value}, {by}, (uint64_t *)&{out});",
+                "math_wide_shift({}, {}, (const uint64_t *)&{value}, {right}, (uint64_t *)&{out});",
                 i64::from(up),
                 i64::from(whole.signed)
             ));
             return CExpr::fixed(out);
         }
-        // A written number is an `int` in C, too small for a shift by up
-        // to 63 bits.
-        let wide = if whole.signed {
-            format!("(int64_t){left}")
-        } else {
-            format!("(uint64_t){left}")
-        };
-        CExpr::fixed(match (up, whole.signed) {
-            // A number with a sign moves its bits as one with none.
-            (true, true) => format!("({c_type})((uint64_t){left} << {by})"),
-            (true, false) => narrowed(whole, &format!("({wide} << {by})")),
-            (false, _) => narrowed(whole, &format!("({wide} >> {by})")),
-        })
+        let method = if up { "shl" } else { "shr" };
+        f.given(
+            c_type,
+            &format!("{}_{method}({left}, {right})", whole.name()),
+        )
     }
 
     /// Whether 2 numbers hold an operator of a comparison, as a condition of C.
@@ -750,5 +656,83 @@ pub(super) fn letters_of(expr: &Expr) -> Option<&str> {
             Some(letters)
         }
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::library::{CFile, HEADERS, SOURCES};
+
+    fn text_of(files: &[CFile], name: &str) -> &'static str {
+        files.iter().find(|file| file.name == name).unwrap().text
+    }
+
+    // The failure this guards: a check of `std/number.h` that tells
+    // another range than the type has, or a message the compiler does not
+    // write for that check.
+    #[test]
+    fn each_check_of_the_standard_library_tells_the_range_of_its_type() {
+        let header = text_of(&HEADERS, "number.h");
+        for bits in [8, 16, 32, 64] {
+            for signed in [true, false] {
+                let whole = Whole { bits, signed };
+                let named = number::a(&whole.name());
+                let range = format!("{} to {}", whole.least(), whole.most());
+                let head = format!(
+                    "({}, {}, {bits}, \"{}\", \"{named}\", \"{range}\"",
+                    whole.name(),
+                    super::super::types::whole_type(whole),
+                    bits - 1
+                );
+                let row = if signed {
+                    format!(
+                        "MATH_SIGNED{head}, INT{bits}_MIN, INT{bits}_MAX, -0x1p{}, 0x1p{})",
+                        bits - 1,
+                        bits - 1
+                    )
+                } else {
+                    format!("MATH_UNSIGNED{head}, UINT{bits}_MAX, 0x1p{bits})")
+                };
+                assert!(header.contains(&row), "{row}");
+                let ops = [
+                    BinaryOp::Add,
+                    BinaryOp::Subtract,
+                    BinaryOp::Multiply,
+                    BinaryOp::Divide,
+                ];
+                for op in ops {
+                    let message = left_range(op, whole);
+                    let template = format!(
+                        "\"the result of `{}` does not fit \" named \", which holds \" range",
+                        op.written()
+                    );
+                    assert_eq!(
+                        message,
+                        format!(
+                            "the result of `{}` does not fit {named}, which holds {range}",
+                            op.written()
+                        )
+                    );
+                    assert!(header.contains(&template), "{template}");
+                }
+                assert_eq!(
+                    does_not_fit(whole),
+                    format!("a number does not fit {named}, which holds {range}")
+                );
+            }
+        }
+        assert!(header.contains("\"a number does not fit \" named \", which holds \" range"));
+        assert!(header.contains("\"a shift moves \" named \" by 0 to \" last \" bits\""));
+        let source = text_of(&SOURCES, "number.c");
+        for signed in [true, false] {
+            let wide = Whole { bits: 128, signed };
+            assert!(header.contains(&format!("\"{}\"", does_not_fit(wide))));
+            let shift = format!(
+                "\"a shift moves {} by 0 to 127 bits\"",
+                number::a(&wide.name())
+            );
+            assert!(source.contains(&shift), "{shift}");
+        }
     }
 }

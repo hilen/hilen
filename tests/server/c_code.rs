@@ -290,7 +290,7 @@ fn a_file_of_the_standard_library_shows_its_c() {
     let text = Uri::from_str("math:std/text.math").unwrap();
     let c = editor.ask::<CCode>(CParams { uri: text });
     assert_eq!(c.problem, None, "{}", c.text);
-    assert!(c.text.contains("math_fn_Text__count("), "{}", c.text);
+    assert!(c.text.contains("math_fn_Text_count("), "{}", c.text);
     assert!(!c.starts.is_empty(), "{}", c.text);
     editor.end();
 }
@@ -387,7 +387,7 @@ fn the_export_file_shows_the_c_of_its_names() {
         *line == 0
             && lines
                 .get(usize::try_from(*at).unwrap())
-                .is_some_and(|text| text.contains("math_fn_gm__hello"))
+                .is_some_and(|text| text.contains("math_fn_gm_hello"))
     });
     assert!(hello, "{:?}\n{}", c.starts, c.text);
     editor.end();

@@ -1,7 +1,7 @@
 //! A local of Math is declared at the top of its function, with a zero.
 //! When the first line that names it gives it its value, and every later
 //! line that names it stands in the same block of C or deeper in it, the
-//! declaration moves to that line: `double r = value.as.Circle._0;`. A
+//! declaration moves to that line: `double r = value.as.Circle.value_0;`. A
 //! local that is dropped, like a text, is named first by the drop of its
 //! old value, so it keeps its declaration at the top, where every way out
 //! of the function can drop it.

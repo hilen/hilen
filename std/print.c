@@ -34,7 +34,7 @@ static void math_level_push(int to) {
     level->bytes.length = 0;
 }
 
-static void math_emit(const char *bytes, size_t length) {
+static void math_print_bytes(const char *bytes, size_t length) {
     int to = math_depth > 0 ? math_levels[math_depth - 1].to : MATH_STDOUT;
     if (to == MATH_TEXT) {
         math_add_bytes(&math_levels[math_depth - 1].bytes, bytes, length);
@@ -44,7 +44,7 @@ static void math_emit(const char *bytes, size_t length) {
 }
 
 void math_print_c(const char *text) {
-    math_emit(text, strlen(text));
+    math_print_bytes(text, strlen(text));
 }
 
 void math_print_real(double value) {
@@ -79,7 +79,7 @@ void math_print_real(double value) {
 
 void math_print_real_line(double value) {
     math_print_real(value);
-    math_emit("\n", 1);
+    math_print_bytes("\n", 1);
 }
 
 void math_print_single(double value) {
@@ -120,7 +120,7 @@ void math_print_whole(uint64_t low, uint64_t high, int64_t is_signed) {
     if (negative) {
         text[--at] = '-';
     }
-    math_emit(text + at, sizeof text - at);
+    math_print_bytes(text + at, sizeof text - at);
 }
 
 void math_print_int64(int64_t value) {
@@ -129,7 +129,7 @@ void math_print_int64(int64_t value) {
 
 void math_print_int64_line(int64_t value) {
     math_print_int64(value);
-    math_emit("\n", 1);
+    math_print_bytes("\n", 1);
 }
 
 void math_print_uint64(uint64_t value) {
@@ -138,7 +138,7 @@ void math_print_uint64(uint64_t value) {
 
 void math_print_uint64_line(uint64_t value) {
     math_print_uint64(value);
-    math_emit("\n", 1);
+    math_print_bytes("\n", 1);
 }
 
 void math_print_bool(bool value) {
@@ -147,7 +147,7 @@ void math_print_bool(bool value) {
 
 void math_print_bool_line(bool value) {
     math_print_bool(value);
-    math_emit("\n", 1);
+    math_print_bytes("\n", 1);
 }
 
 void math_print_begin() {
@@ -177,11 +177,11 @@ void math_print_error_end() {
 }
 
 void math_print_text(TextView text) {
-    math_emit(text.bytes, (size_t)text.length);
+    math_print_bytes(text.bytes, (size_t)text.length);
 }
 
 void math_print_quoted(TextView text) {
-    math_emit("\"", 1);
+    math_print_bytes("\"", 1);
     int64_t start = 0;
     for (int64_t at = 0; at < text.length; at++) {
         const char *escape = nullptr;
@@ -204,10 +204,10 @@ void math_print_quoted(TextView text) {
         default:
             continue;
         }
-        math_emit(text.bytes + start, (size_t)(at - start));
-        math_emit(escape, 2);
+        math_print_bytes(text.bytes + start, (size_t)(at - start));
+        math_print_bytes(escape, 2);
         start = at + 1;
     }
-    math_emit(text.bytes + start, (size_t)(text.length - start));
-    math_emit("\"", 1);
+    math_print_bytes(text.bytes + start, (size_t)(text.length - start));
+    math_print_bytes("\"", 1);
 }

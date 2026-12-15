@@ -104,12 +104,46 @@ main {
     assert_eq!(run(source), "81\n2\n39.0625\n");
 }
 
+/// `a` and `b` are taken only in a function that takes a value by one of
+/// them with no name written: a head of only a type, an operator and a
+/// function written in place. Where a function is wanted, `a` and `b` are
+/// its values, also next to a local of that name.
 #[test]
-fn a_and_b_are_no_names_of_a_program() {
+fn a_and_b_are_names_where_no_value_has_them() {
+    let source = "f(x: Z) -> Z {
+    a = x + 1
+    a
+}
+
+main {
+    a = 5
+    b = 2
+    print(a + b)
+    print(f(a))
+    xs = [1 2 3]
+    print(xs.map(2 * a))
+    print(xs.map(a * b))
+    print(xs.sorted_by(a > b))
+    print(a)
+}
+";
+    assert_eq!(run(source), "7\n6\n[2 4 6]\n[2 4 6]\n[3 2 1]\n5\n");
     let taken = "is the name of a value a function takes, so nothing else can have this name";
     assert_eq!(
-        error("main {\n    a = 1\n}\n"),
-        format!("main.math:2:5: `a` {taken}")
+        error("twice Z {\n    b = 1\n    a + b\n}\n\nmain {\n    print(twice(1))\n}\n"),
+        format!("main.math:2:5: `b` {taken}")
+    );
+    assert_eq!(
+        error(
+            "V { x: Z }\n\nV {\n    + V {\n        b = a.x\n        V { x: x + b }\n    }\n}\n\nmain {\n    print(V { x: 1 } + V { x: 2 })\n}\n"
+        ),
+        format!("main.math:5:9: `b` {taken}")
+    );
+    assert_eq!(
+        error(
+            "main {\n    g: Z -> Z = if a > 0 { b = a\n        b } else { 0 }\n    print(g(1))\n}\n"
+        ),
+        format!("main.math:2:28: `b` {taken}")
     );
     // A parameter written in `( )` can be `a` or `b`, the names of the
     // values of a function.

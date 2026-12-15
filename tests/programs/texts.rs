@@ -700,7 +700,7 @@ main {
         "(Person){ .name = (Text){GREETING, 0} }",
         "math_print_text((TextView){\"hello!\", 6});",
         "TextView both = {\"ab\", 2};",
-        "math_op_Text__add__Text(word, (TextView){\"!\", 1})",
+        "math_op_Text_add_Text(word, (TextView){\"!\", 1})",
     ] {
         assert!(c.contains(line), "{line} is not in:\n{c}");
     }

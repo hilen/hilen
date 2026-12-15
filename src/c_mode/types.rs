@@ -19,6 +19,8 @@ use crate::{
 const CASES: &str = "as";
 /// The name of the number of the case of an enum.
 const TAG: &str = "tag";
+/// The start of the name of a value of a case, with its place behind it.
+const VALUE: &str = "value_";
 
 impl Writer<'_> {
     /// The C name of each struct, and of its fields or cases.
@@ -215,7 +217,7 @@ impl Writer<'_> {
                 if size > 0 && reals.start >= at && reals.end <= at + size {
                     let inner = reals.start - at..reals.end - at;
                     return Some(format!(
-                        ".{CASES}.{}._{data_at}{}",
+                        ".{CASES}.{}.{VALUE}{data_at}{}",
                         self.fields[index][case_at],
                         self.find(*data, inner, target)?
                     ));
@@ -403,7 +405,7 @@ impl Writer<'_> {
         if self.spared(index).is_some() {
             return String::new();
         }
-        format!(".{CASES}.{}._{data}", self.fields[index][case])
+        format!(".{CASES}.{}.{VALUE}{data}", self.fields[index][case])
     }
 
     /// The zero of a value of the type: a value that holds nothing.
@@ -561,7 +563,7 @@ impl Writer<'_> {
                     for (at, data) in case.data.iter().enumerate() {
                         out.line(&format!(
                             "            {};",
-                            self.member(*data, &format!("_{at}"))
+                            self.member(*data, &format!("{VALUE}{at}"))
                         ));
                     }
                     out.line(&format!("        }} {case_name};"));

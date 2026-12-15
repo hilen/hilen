@@ -10,7 +10,7 @@ typedef struct Result {
     uint8_t tag;
     union {
         struct {
-            Text _0;
+            Text value_0;
         } Err;
     } as;
 } Result;
@@ -19,10 +19,10 @@ typedef struct Result_Text {
     uint8_t tag;
     union {
         struct {
-            Text _0;
+            Text value_0;
         } Ok;
         struct {
-            Text _0;
+            Text value_0;
         } Err;
     } as;
 } Result_Text;
@@ -31,10 +31,10 @@ typedef struct Result_Text_list {
     uint8_t tag;
     union {
         struct {
-            Array _0;
+            Array value_0;
         } Ok;
         struct {
-            Text _0;
+            Text value_0;
         } Err;
     } as;
 } Result_Text_list;

@@ -40,7 +40,8 @@ enum Body<'a> {
     Block(&'a ast::Block),
 }
 
-/// Refuses `a` and `b` as a name that code declares.
+/// Refuses `a` and `b` as a name that code declares in a function that
+/// takes a value by one of them with no name written.
 pub(super) fn free_name(name: &str, pos: Pos) -> Result<(), Error> {
     if VALUES.contains(&name) {
         return Err(Error::at(
@@ -497,9 +498,10 @@ impl<'a> Scope<'a> {
         let outer = self.visible.clone();
         // The names of its values in the code around it are not seen
         // inside.
+        let own = &names[..takes.len().min(names.len())];
         let locals = &self.locals;
         self.visible
-            .retain(|local| !names.contains(&locals[*local].name));
+            .retain(|local| !own.contains(&locals[*local].name));
         // A function value takes the heap of a parameter of a heap type.
         for (name, ty) in names.iter().zip(takes) {
             let kind = if matches!(ty, Type::Heap(_)) {
@@ -510,6 +512,8 @@ impl<'a> Scope<'a> {
             self.declare(name, *ty, kind);
         }
         let loops = replace(&mut self.loops, 0);
+        let unnamed = matches!(source, Body::Value(_));
+        let unnamed_around = replace(&mut self.unnamed_values, unnamed);
         let around = self.floor.replace(floor);
         let weakened = self.weaken_around(floor);
         let read = match source {
@@ -517,6 +521,7 @@ impl<'a> Scope<'a> {
             Body::Block(block) => self.body_block(block, gives, pos),
         };
         self.loops = loops;
+        self.unnamed_values = unnamed_around;
         self.floor = around;
         self.visible = outer;
         let lent: Vec<usize> = self

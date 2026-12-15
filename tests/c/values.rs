@@ -1,56 +1,10 @@
 //! Every variable of C gets its first value where it is declared, in the
 //! standard library and in the C that math writes. No warning of `cc` asks
-//! for that for every kind of variable, so this test does.
+//! for that for every kind of variable, so these tests do.
 
-use std::{
-    fs::{read_dir, read_to_string},
-    path::{Path, PathBuf},
-    process::Command,
-};
+use std::fs::read_to_string;
 
-/// The text with each comment, text in quotes and letter in quotes made
-/// spaces, so a brace or a `;` inside them counts for nothing. The lines
-/// stay where they are.
-fn code_only(text: &str) -> String {
-    let mut kept = String::with_capacity(text.len());
-    let mut letters = text.chars().peekable();
-    while let Some(letter) = letters.next() {
-        match letter {
-            '/' if letters.peek() == Some(&'*') => {
-                kept.push(' ');
-                let mut last = ' ';
-                for inside in letters.by_ref() {
-                    kept.push(if inside == '\n' { '\n' } else { ' ' });
-                    if last == '*' && inside == '/' {
-                        break;
-                    }
-                    last = inside;
-                }
-            }
-            '/' if letters.peek() == Some(&'/') => {
-                kept.push(' ');
-                while letters.peek().is_some_and(|next| *next != '\n') {
-                    letters.next();
-                    kept.push(' ');
-                }
-            }
-            '"' | '\'' => {
-                kept.push(' ');
-                while let Some(inside) = letters.next() {
-                    kept.push(' ');
-                    if inside == '\\' {
-                        letters.next();
-                        kept.push(' ');
-                    } else if inside == letter {
-                        break;
-                    }
-                }
-            }
-            _ => kept.push(letter),
-        }
-    }
-    kept
-}
+use super::{c_of_programs, code_only, std_files};
 
 /// The line declares a variable and gives it no value, like `char a[4];`
 /// or `struct stat info;`.
@@ -122,22 +76,6 @@ fn opens_fields(before: &str) -> bool {
             .any(|word| ["struct", "union", "enum"].contains(&word))
 }
 
-fn files_in(folder: &Path, endings: &[&str], found: &mut Vec<PathBuf>) {
-    for entry in read_dir(folder).unwrap() {
-        let path = entry.unwrap().path();
-        if path.is_dir() {
-            if path.file_name().is_some_and(|name| name != "target") {
-                files_in(&path, endings, found);
-            }
-        } else if path
-            .extension()
-            .is_some_and(|ending| endings.iter().any(|wanted| ending == *wanted))
-        {
-            found.push(path);
-        }
-    }
-}
-
 #[test]
 fn a_declaration_with_no_value_is_found() {
     let text = "typedef struct Pair {\n    int64_t a;\n} Pair;\n\nstatic char empty[1];\nextern int64_t count;\n\nvoid f(void) {\n    char message[96];\n    struct stat info;\n    size_t got = 0;\n    return got;\n    printf(\"{\");\n    Text *text;\n    for (int64_t at = 0; at < 2; at++) {\n        char buffer[8];\n    }\n}\n";
@@ -149,16 +87,9 @@ fn a_declaration_with_no_value_is_found() {
 /// its first value.
 #[test]
 fn the_standard_library_gives_each_variable_a_value() {
-    let mut files = Vec::new();
-    files_in(
-        &Path::new(env!("CARGO_MANIFEST_DIR")).join("std"),
-        &["c", "h"],
-        &mut files,
-    );
-    files.sort();
     let mut bare = Vec::new();
-    for file in &files {
-        for (line, text) in without_value(&read_to_string(file).unwrap()) {
+    for file in std_files() {
+        for (line, text) in without_value(&read_to_string(&file).unwrap()) {
             bare.push(format!("{}:{line}: {text}", file.display()));
         }
     }
@@ -168,37 +99,11 @@ fn the_standard_library_gives_each_variable_a_value() {
 /// Each variable of the C that math writes has its first value.
 #[test]
 fn the_c_of_math_gives_each_variable_a_value() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let mut files = Vec::new();
-    files_in(&root.join("tests").join("sources"), &["math"], &mut files);
-    files_in(&root.join("examples"), &["math"], &mut files);
-    files.retain(|file| {
-        // A file of a library is no program.
-        !file
-            .parent()
-            .is_some_and(|folder| folder.ends_with("examples/libraries/gm"))
-    });
-    files.sort();
-    let kept = tempfile::tempdir().unwrap();
     let mut bare = Vec::new();
-    for file in &files {
-        let output = Command::new(env!("CARGO_BIN_EXE_math"))
-            .args(["c", file.to_str().unwrap()])
-            .current_dir(kept.path())
-            .env("XDG_CACHE_HOME", kept.path())
-            .output()
-            .unwrap();
-        assert!(
-            output.status.success(),
-            "{}: {}",
-            file.display(),
-            String::from_utf8_lossy(&output.stderr)
-        );
-        let c = String::from_utf8(output.stdout).unwrap();
+    for (file, c) in c_of_programs(&["tests/sources", "examples"]) {
         for (line, text) in without_value(&c) {
             bare.push(format!("{}, line {line} of the C: {text}", file.display()));
         }
     }
-    assert!(files.len() >= 8, "{files:?}");
     assert!(bare.is_empty(), "{}", bare.join("\n"));
 }

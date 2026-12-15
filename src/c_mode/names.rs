@@ -1,11 +1,13 @@
 //! The names of the C. A name of the source stays as it is where C lets
-//! it, gets a `_` behind it where it is a word of C, and a number behind
-//! that where another name has it already.
+//! it, and gets a number behind it where C or another name has it already.
+//! No name has a `_` at an end or 2 of them in a row.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
+
+use crate::error::{Error, Pos};
 
 /// The words C keeps for itself. A name of the source that is one of them
-/// gets a `_` behind it.
+/// gets a number behind it.
 const KEYWORDS: &[&str] = &[
     "auto",
     "break",
@@ -56,9 +58,9 @@ const KEYWORDS: &[&str] = &[
 ];
 
 /// Names of the C library that a C compiler knows with no header. A
-/// function of that name would meet the one of C, so it gets a `_` behind
-/// it. A local can have such a name: it hides only a function the C of the
-/// file does not call.
+/// function of that name would meet the one of C, so it gets a number
+/// behind it. A local can have such a name: it hides only a function the C
+/// of the file does not call.
 const LIBRARY: &[&str] = &[
     "main", "abs", "acos", "asin", "atan", "atan2", "cbrt", "ceil", "copysign", "cos", "cosh",
     "exp", "exp2", "fabs", "floor", "fmax", "fmin", "fmod", "hypot", "log", "log10", "log2", "pow",
@@ -80,19 +82,21 @@ impl Names {
 
     /// A new name from `base`, free of every name taken so far.
     pub(super) fn fresh(&mut self, base: &str) -> String {
-        self.free(clean(base))
+        let (name, owned) = cleaned(base);
+        self.free(name, owned)
     }
 
-    /// A new name from `base` with a `_` behind it, for a name a macro of
-    /// C has.
+    /// A new name from `base` with a number behind it, for a name a macro
+    /// of C has.
     pub(super) fn fresh_apart(&mut self, base: &str) -> String {
-        self.free(format!("{}_", clean(base)))
+        self.free(cleaned(base).0, true)
     }
 
     /// A new name of a local from `base`, which only C keywords keep from
     /// it.
     pub(super) fn local(&mut self, base: &str) -> String {
-        self.free(clean_local(base))
+        let (name, owned) = cleaned_local(base);
+        self.free(name, owned)
     }
 
     /// Frees a name that nothing has any more.
@@ -100,16 +104,20 @@ impl Names {
         self.taken.remove(name);
     }
 
-    fn free(&mut self, base: String) -> String {
-        let mut name = base.clone();
-        let mut number = 2;
-        let gap = if base.ends_with('_') { "" } else { "_" };
-        while self.taken.contains(&name) {
-            name = format!("{base}{gap}{number}");
+    /// `base`, or else `base` with the first number from 2 on that no name
+    /// has. A name C has, `owned`, always gets a number.
+    fn free(&mut self, base: String, owned: bool) -> String {
+        let mut number = if owned { 2 } else { 1 };
+        loop {
+            let name = match number {
+                1 => base.clone(),
+                _ => format!("{base}_{number}"),
+            };
+            if self.taken.insert(name.clone()) {
+                return name;
+            }
             number += 1;
         }
-        self.taken.insert(name.clone());
-        name
     }
 
     /// The name of the symbol `base` with no number behind it, for a
@@ -122,36 +130,56 @@ impl Names {
 }
 
 /// The starts of the symbols of Math functions, which no name of the C of
-/// std or of a program has.
-const SYMBOL_STARTS: [&str; 4] = ["math_fn_", "math_op_", "math_static_", "math_test"];
+/// std or of a program has. A `_` or a `.` follows the start.
+const SYMBOL_STARTS: [&str; 4] = ["math_fn", "math_op", "math_static", "math_test"];
 
-/// The C name of the symbol of a function that links with another unit, so
-/// 2 symbols never share 1. Its start stays, each `.` is `__`, and a part
-/// between 2 `.` that could meet another part that way, one with a `_` at
-/// an end, a `__` inside or a digit first, is a `0` and the hex of its
-/// bytes. None for a symbol of no Math function.
-fn linked_name(symbol: &str) -> Option<String> {
-    let (start, rest) = SYMBOL_STARTS
-        .iter()
-        .find_map(|start| Some((*start, symbol.strip_prefix(start)?)))?;
-    if rest.is_empty() {
-        return None;
-    }
-    let parts: Vec<String> = rest.split('.').map(part_name).collect();
-    Some(format!("{start}{}", parts.join("__")))
+/// The start of the symbol of a Math function and the rest behind it.
+fn symbol_parts(symbol: &str) -> Option<(&str, &str)> {
+    SYMBOL_STARTS.iter().find_map(|start| {
+        let rest = symbol.strip_prefix(start)?.strip_prefix(['_', '.'])?;
+        (!rest.is_empty()).then_some((*start, rest))
+    })
 }
 
-fn part_name(part: &str) -> String {
-    let plain = !part.starts_with('_')
-        && !part.ends_with('_')
-        && !part.contains("__")
-        && !part.starts_with(|first: char| first.is_ascii_digit())
-        && part.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
-    if part.is_empty() || plain {
-        return part.to_string();
+/// The C name of the symbol of a function that links with another unit:
+/// its start and its parts, with a `_` between each 2. 2 symbols can get 1
+/// name this way, `clash` refuses such a build. None for a symbol of no
+/// Math function.
+fn linked_name(symbol: &str) -> Option<String> {
+    let (start, rest) = symbol_parts(symbol)?;
+    Some(format!("{start}_{}", joined(rest)))
+}
+
+/// Refuses a build in which 2 symbols of functions that link get 1 C name.
+/// Each symbol comes with the place of its function, None for one that a
+/// library file gives.
+pub(super) fn clash<'a>(
+    symbols: impl IntoIterator<Item = (&'a str, Option<Pos>)>,
+) -> Result<(), Error> {
+    let mut named: HashMap<String, (&str, Option<Pos>)> = HashMap::new();
+    for (symbol, pos) in symbols {
+        let Some(name) = linked_name(symbol) else {
+            continue;
+        };
+        let Some((first, first_pos)) = named.get(&name) else {
+            named.insert(name, (symbol, pos));
+            continue;
+        };
+        if *first == symbol {
+            continue;
+        }
+        let shown = |symbol: &'a str| symbol_parts(symbol).map_or(symbol, |(_, rest)| rest);
+        let message = format!(
+            "`{}` and `{}` get the same C name `{name}`, so one of them needs another name",
+            shown(first),
+            shown(symbol)
+        );
+        return Err(match pos.or(*first_pos) {
+            Some(pos) => Error::at(pos, message),
+            None => Error::new(message),
+        });
     }
-    let hex: String = part.bytes().map(|byte| format!("{byte:02x}")).collect();
-    format!("0{hex}")
+    Ok(())
 }
 
 /// The classes of the standard library. Its C names a type by its class, and
@@ -177,7 +205,8 @@ const CLASSES: &[&str] = &[
 ];
 
 /// A name the C of the standard library can have. None of them ends with a
-/// `_`, so a `_` behind such a name of a program keeps the 2 apart.
+/// `_` and a number, so a number behind such a name of a program keeps the
+/// 2 apart.
 fn is_std(name: &str) -> bool {
     name.starts_with("math_")
         || CLASSES.iter().any(|class| {
@@ -186,40 +215,50 @@ fn is_std(name: &str) -> bool {
         })
 }
 
-/// A name C takes: each character that is no letter, digit or `_` becomes a
-/// `_`, and a word of C or a name of the C library gets a `_` behind it.
+/// A name C takes, with a `_2` behind a name that C, its library or the
+/// standard library could have.
 pub(super) fn clean(text: &str) -> String {
-    let mut name = clean_local(text);
-    if LIBRARY.contains(&name.as_str()) {
-        name.push('_');
+    match cleaned(text) {
+        (name, true) => format!("{name}_2"),
+        (name, false) => name,
     }
-    name
 }
 
-/// `clean` for a local, which can have the name of a function of the C
+/// The name C takes for `text`, and whether a word of C, a name of the C
+/// library or a name of the standard library could be that name.
+fn cleaned(text: &str) -> (String, bool) {
+    let (name, owned) = cleaned_local(text);
+    let owned = owned || LIBRARY.contains(&name.as_str());
+    (name, owned)
+}
+
+/// `cleaned` for a local, which can have the name of a function of the C
 /// library.
-fn clean_local(text: &str) -> String {
-    let mut name = String::with_capacity(text.len());
-    for letter in text.chars() {
-        let kept = if letter.is_alphanumeric() || letter == '_' {
-            letter
-        } else {
-            '_'
-        };
-        if kept == '_' && name.ends_with('_') {
-            continue;
-        }
-        name.push(kept);
-    }
-    let mut name = name.trim_matches('_').to_string();
+fn cleaned_local(text: &str) -> (String, bool) {
+    let mut name = joined(text);
     if name.is_empty() {
         name.push_str("value");
     }
     if name.starts_with(|first: char| first.is_ascii_digit()) {
         name.insert(0, 'n');
     }
-    if KEYWORDS.contains(&name.as_str()) || is_std(&name) {
-        name.push('_');
+    let owned = KEYWORDS.contains(&name.as_str()) || is_std(&name);
+    (name, owned)
+}
+
+/// `text` with each run of characters that are no letter or digit made 1
+/// `_`, and none at its ends.
+fn joined(text: &str) -> String {
+    let mut name = String::with_capacity(text.len());
+    for letter in text.chars() {
+        if letter.is_alphanumeric() {
+            name.push(letter);
+        } else if !name.is_empty() && !name.ends_with('_') {
+            name.push('_');
+        }
+    }
+    if name.ends_with('_') {
+        name.pop();
     }
     name
 }
@@ -232,31 +271,41 @@ mod tests {
         library::{HEADERS, MEMORY_HEADER},
     };
 
-    // The failure this prevents: `b_c` of the library `a` and `c` of the
-    // library `a_b` were both `math_fn_a_b_c_`, and a program that used
-    // both did not link.
     #[test]
-    fn no_2_symbols_share_a_c_name() {
-        assert_eq!(
-            linked_name("math_fn_gm.hello").unwrap(),
-            "math_fn_gm__hello"
-        );
-        assert_eq!(linked_name("math_fn_a.b_c").unwrap(), "math_fn_a__b_c");
-        assert_eq!(linked_name("math_fn_a_b.c").unwrap(), "math_fn_a_b__c");
+    fn a_linked_name_joins_the_parts_of_its_symbol() {
+        assert_eq!(linked_name("math_fn_gm.hello").unwrap(), "math_fn_gm_hello");
         assert_eq!(
             linked_name("math_op_Text.add.Text").unwrap(),
-            "math_op_Text__add__Text"
+            "math_op_Text_add_Text"
         );
         assert_eq!(
             linked_name("math_fn_Array..Z.count").unwrap(),
-            "math_fn_Array____Z__count"
+            "math_fn_Array_Z_count"
         );
-        // A test is no function of the C of std, like `math_test_pick`.
-        assert_eq!(linked_name("math_test.pick").unwrap(), "math_test__pick");
-        // A part that could meet another one is written in hex.
-        assert_eq!(linked_name("math_fn_a._b").unwrap(), "math_fn_a__05f62");
-        assert_ne!(linked_name("math_fn_a_._b"), linked_name("math_fn_a.__b"));
+        assert_eq!(linked_name("math_test.pick").unwrap(), "math_test_pick");
+        assert_eq!(linked_name("math_fn_a._b_").unwrap(), "math_fn_a_b");
+        assert_eq!(linked_name("math_fnord"), None);
         assert_eq!(linked_name("free"), None);
+    }
+
+    // The failure this guards: `b_c` of the library `a` and `c` of the
+    // library `a_b` get 1 C name, and a program that uses both does not
+    // link.
+    #[test]
+    fn symbols_with_1_c_name_are_refused() {
+        let refused = clash([("math_fn_a.b_c", None), ("math_fn_a_b.c", None)]).unwrap_err();
+        assert_eq!(
+            refused.message(),
+            "`a.b_c` and `a_b.c` get the same C name `math_fn_a_b_c`, so one of them needs another name"
+        );
+        // A symbol named twice is 1 function, like one a library file
+        // gives and its export names.
+        let once = [
+            ("math_fn_gm.hello", None),
+            ("math_fn_gm.hello", None),
+            ("math_fn_gm.hi", None),
+        ];
+        assert!(clash(once).is_ok());
     }
 
     /// The names a header declares outside a struct: a function, a type, a
@@ -276,7 +325,11 @@ mod tests {
                 comment = !line.contains("*/");
                 continue;
             }
-            if line.is_empty() || line.starts_with([' ', '#']) {
+            // A call of a macro, like `MATH_SIGNED(I8, ..)`, writes
+            // functions whose names start with a class, which `is_std`
+            // keeps.
+            let macro_call = line.starts_with("MATH_");
+            if line.is_empty() || line.starts_with([' ', '#']) || macro_call {
                 continue;
             }
             let name = match (line.find("(*"), line.find('(')) {
@@ -301,7 +354,12 @@ mod tests {
             .collect();
         assert!(names.len() > 100, "{names:?}");
         for name in &names {
-            assert!(!name.ends_with('_'), "{name}");
+            assert_eq!(joined(name), *name, "{name}");
+            let numbered = name
+                .rsplit_once('_')
+                .is_some_and(|(_, end)| end.bytes().all(|byte| byte.is_ascii_digit()));
+            assert!(!numbered, "{name}");
+            assert_eq!(symbol_parts(name), None, "{name}");
             // A struct name is kept in `name_structs`, the C of a program
             // uses the struct of the header.
             if std_structs().any(|known| known == name) {
@@ -315,15 +373,18 @@ mod tests {
     fn a_name_of_the_source_stays_where_c_lets_it() {
         assert_eq!(clean("Point.length"), "Point_length");
         assert_eq!(clean("square..R"), "square_R");
-        assert_eq!(clean("int"), "int_");
+        assert_eq!(clean("int"), "int_2");
         assert_eq!(clean("län"), "län");
         let mut names = Names::default();
         assert_eq!(names.fresh("x"), "x");
         assert_eq!(names.fresh("x"), "x_2");
         assert_eq!(names.fresh("x"), "x_3");
-        assert_eq!(names.local("case"), "case_");
         assert_eq!(names.local("case"), "case_2");
+        assert_eq!(names.local("case"), "case_3");
         assert_eq!(names.local("round"), "round");
-        assert_eq!(names.fresh("round"), "round_");
+        assert_eq!(names.fresh("round"), "round_2");
+        assert_eq!(names.fresh("Text_shout"), "Text_shout_2");
+        assert_eq!(names.fresh_apart("SIZE_MAX"), "SIZE_MAX_2");
+        assert_eq!(names.fresh("_a__b_"), "a_b");
     }
 }

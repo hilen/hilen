@@ -8,7 +8,7 @@ void math_expect_failed() {
     exit(1);
 }
 
-int64_t math_test_pick(int64_t count, int64_t argc, char **argv) {
+int64_t math_pick_test(int64_t count, int64_t argc, char **argv) {
     if (argc < 2) {
         return -1;
     }

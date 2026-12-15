@@ -245,6 +245,7 @@ impl Parser<'_> {
                 ty,
                 mutable,
                 lent,
+                unnamed: false,
             });
             if owner.is_some() {
                 self.no_comma("the fields of a struct have no `,` between them")?;

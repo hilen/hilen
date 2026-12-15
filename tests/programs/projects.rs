@@ -681,25 +681,64 @@ fn behind_a_type_of_a_library_stands_a_static_function() {
     );
 }
 
-/// A `.` and a `_` of 2 symbols stay apart in C, so 2 libraries whose names
-/// would meet that way link into 1 program.
+/// The project file of a program that uses the libraries `a` and `a_b`.
+const USES_A_AND_A_B: &str = "[package]\nname = \"app\"\n\n[dependencies]\na = { path = \"../a\" }\na_b = { path = \"../a_b\" }\n";
+
+/// 2 functions of 1 link whose C names would meet stop the build: 2 that
+/// libraries give, 1 that only the library file of `a` holds, and 1 of
+/// the program that its other file calls.
 #[test]
-fn libraries_whose_names_would_meet_link() {
-    let dir = folder(&[
+fn functions_whose_c_names_would_meet_are_refused() {
+    let given = folder(&[
         ("a/math.toml", "[package]\nname = \"a\"\n"),
         ("a/a.math", "b_c -> Z = 1\n"),
         ("a/export.math", "b_c\n"),
         ("a_b/math.toml", "[package]\nname = \"a_b\"\n"),
         ("a_b/a_b.math", "c -> Z = 2\n"),
         ("a_b/export.math", "c\n"),
-        (
-            "app/math.toml",
-            "[package]\nname = \"app\"\n\n[dependencies]\na = { path = \"../a\" }\na_b = { path = \"../a_b\" }\n",
-        ),
+        ("app/math.toml", USES_A_AND_A_B),
         (
             "app/main.math",
             "main {\n    print(b_c())\n    print(c())\n}\n",
         ),
     ]);
-    assert_eq!(run_in(&dir, "app"), "1\n2\n");
+    assert_eq!(
+        error_in(&given, &["run", "app"]),
+        "app: `a.b_c` and `a_b.c` get the same C name `math_fn_a_b_c`, so one of them needs another name"
+    );
+    let inside = folder(&[
+        ("a/math.toml", "[package]\nname = \"a\"\n"),
+        ("a/a.math", "b_c -> Z = 1\n\nx -> Z = b_c() + 1\n"),
+        ("a/export.math", "x\n"),
+        ("a_b/math.toml", "[package]\nname = \"a_b\"\n"),
+        ("a_b/a_b.math", "c -> Z = 3\n"),
+        ("a_b/export.math", "c\n"),
+        ("app/math.toml", USES_A_AND_A_B),
+        (
+            "app/main.math",
+            "main {\n    print(x())\n    print(c())\n}\n",
+        ),
+    ]);
+    assert_eq!(
+        error_in(&inside, &["run", "app"]),
+        "app: `a_b.c` and `a.b_c` get the same C name `math_fn_a_b_c`, so one of them needs another name"
+    );
+    let program = folder(&[
+        ("gm/math.toml", "[package]\nname = \"gm\"\n"),
+        ("gm/gm.math", "hello -> Z = 4\n"),
+        ("gm/export.math", "hello\n"),
+        (
+            "app/math.toml",
+            "[package]\nname = \"app\"\n\n[dependencies]\ngm = { path = \"../gm\" }\n",
+        ),
+        (
+            "app/main.math",
+            "main {\n    print(hello())\n    print(gm_hello())\n}\n",
+        ),
+        ("app/more.math", "gm_hello -> Z = 5\n"),
+    ]);
+    assert_eq!(
+        error_in(&program, &["run", "app"]),
+        "app/more.math:1:1: `gm.hello` and `gm_hello` get the same C name `math_fn_gm_hello`, so one of them needs another name"
+    );
 }

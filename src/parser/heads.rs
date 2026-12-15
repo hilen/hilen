@@ -143,6 +143,7 @@ impl Parser<'_> {
                 ty,
                 mutable: false,
                 lent: false,
+                unnamed: true,
             }]
         } else {
             Vec::new()
@@ -340,6 +341,7 @@ fn element_written(mut function: Function) -> Function {
             ty,
             mutable: false,
             lent: false,
+            unnamed: true,
         });
     }
     function

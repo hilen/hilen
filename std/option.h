@@ -12,7 +12,7 @@ typedef struct Option_R {
     uint8_t tag;
     union {
         struct {
-            double _0;
+            double value_0;
         } Some;
     } as;
 } Option_R;
@@ -21,7 +21,7 @@ typedef struct Option_Z {
     uint8_t tag;
     union {
         struct {
-            int64_t _0;
+            int64_t value_0;
         } Some;
     } as;
 } Option_Z;

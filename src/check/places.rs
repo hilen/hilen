@@ -245,7 +245,9 @@ impl<'a> Scope<'a> {
                 "the value of a constant cannot declare a name",
             ));
         }
-        free_name(name, pos)?;
+        if self.unnamed_values {
+            free_name(name, pos)?;
+        }
         if !is_small_case(name) {
             return Err(Error::at(
                 pos,

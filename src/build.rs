@@ -340,8 +340,8 @@ impl Session {
         };
         let new = !folder.is_dir();
         let front = self.front(&Code::Standard, None, &[], Start::Main, Tests::Left)?;
-        let (files, _) = c_files(&front.checked, &std_parts(), false)?;
-        let objects = objects(&files, &folder, &self.options, STANDARD_KEPT)?;
+        let made = c_files(&front.checked, &std_parts(), false, &[])?;
+        let objects = objects(&made.files, &folder, &self.options, STANDARD_KEPT)?;
         if new
             && let Some(kept) = &kept
             && let Err(error) = trim_folders(kept, STANDARD_FOLDERS)
@@ -510,10 +510,16 @@ impl Session {
     ) -> Result<Place, Failed> {
         let name = program.path.file_name().unwrap_or_default();
         let libraries = self.library_links();
-        let (files, mut links) = c_files(checked, parts, libraries.args)?;
+        let others: Vec<String> = self
+            .libraries
+            .iter()
+            .flat_map(|loaded| loaded.about.linked.iter().cloned())
+            .collect();
+        let made = c_files(checked, parts, libraries.args, &others)?;
+        let mut links = made.links;
         links.add(&libraries);
         let c_folder = target.join(C_FOLDER).join(name);
-        let mut objects = objects(&files, &c_folder, &self.options, PROGRAM_KEPT)?;
+        let mut objects = objects(&made.files, &c_folder, &self.options, PROGRAM_KEPT)?;
         for loaded in &self.libraries {
             objects.extend(loaded.objects.iter().cloned());
         }

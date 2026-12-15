@@ -247,11 +247,15 @@ mod tests {
         assert_eq!(at("loops.math", "if (i == last) break;").0, 20..21);
         // The arms of `match shape` stand on lines 9 and 10.
         assert_eq!(
-            at("explicit_match.math", "r = value.as.Circle._0;").0.start,
+            at("explicit_match.math", "r = value.as.Circle.value_0;")
+                .0
+                .start,
             9
         );
         assert_eq!(
-            at("explicit_match.math", "w = value.as.Rect._0;").0.start,
+            at("explicit_match.math", "w = value.as.Rect.value_0;")
+                .0
+                .start,
             10
         );
     }
@@ -272,8 +276,8 @@ mod tests {
             made.marks, made.apart
         );
         assert_eq!(at("Shape value = self;").start, 7, "{told}");
-        assert_eq!(at("double r = value.as.Circle._0;").start, 8, "{told}");
-        assert_eq!(at("double w = value.as.Rect._0;").start, 9, "{told}");
+        assert_eq!(at("double r = value.as.Circle.value_0;").start, 8, "{told}");
+        assert_eq!(at("double w = value.as.Rect.value_0;").start, 9, "{told}");
         assert_eq!(at("return chosen;").start, 9, "{told}");
     }
 

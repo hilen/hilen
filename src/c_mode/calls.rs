@@ -581,13 +581,10 @@ impl Writer<'_> {
                     (CExpr::fixed(raw), raw.to_string())
                 };
                 if !optional {
-                    self.fail_if(
-                        &format!("{address} == nullptr"),
-                        &format!(
-                            "the C function `{name}` gave NULL, and its head has no `?` for it"
-                        ),
-                        f,
-                    );
+                    f.call(format!(
+                        "math_refuse_null({address}, {});",
+                        super::places::c_string(name)
+                    ));
                 }
                 held
             }

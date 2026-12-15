@@ -134,8 +134,12 @@ void math_wide_operator(int64_t op, int64_t is_signed, const uint64_t *left, con
     out[1] = (uint64_t)(result >> 64);
 }
 
-void math_wide_shift(int64_t up, int64_t is_signed, const uint64_t *value, uint64_t by,
+void math_wide_shift(int64_t up, int64_t is_signed, const uint64_t *value, math_wide by,
                         uint64_t *out) {
+    if (by >= 128) {
+        math_stop(is_signed ? "a shift moves an `I128` by 0 to 127 bits"
+                            : "a shift moves a `U128` by 0 to 127 bits");
+    }
     math_wide moved = ((math_wide)value[1] << 64) | value[0];
     if (up) {
         moved <<= by;

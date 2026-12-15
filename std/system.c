@@ -12,6 +12,16 @@ void math_fail(const char *message) {
     math_stop(message);
 }
 
+void math_refuse_null(const void *address, const char *function) {
+    if (address != nullptr) {
+        return;
+    }
+    char message[256] = "";
+    snprintf(message, sizeof message,
+             "the C function `%s` gave NULL, and its head has no `?` for it", function);
+    math_stop(message);
+}
+
 Text math_env(TextView name) {
     if (memchr(name.bytes, 0, (size_t)name.length) != nullptr) {
         return (Text){0};

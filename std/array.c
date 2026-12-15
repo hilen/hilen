@@ -219,7 +219,7 @@ Option_Z Array_index_of(const Array *list, const void *value, math_key_same same
     if (at < 0) {
         return (Option_Z){.tag = 1};
     }
-    return (Option_Z){.tag = 0, .as.Some._0 = at};
+    return (Option_Z){.tag = 0, .as.Some.value_0 = at};
 }
 
 static Array math_part(const Array *list, int64_t from, int64_t count,

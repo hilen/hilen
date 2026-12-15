@@ -17,7 +17,7 @@ use crate::{error::Error, link::CLinks};
 pub const ENDING: &str = "mathlib";
 /// The first bytes of every library file. The digit is the form of the
 /// file, a compiler reads only the form it writes.
-const MAGIC: &[u8; 8] = b"MATHLIB3";
+const MAGIC: &[u8; 8] = b"MATHLIB4";
 /// Each part of the file has its length in front of it, in this many bytes.
 const LENGTH: usize = 8;
 
@@ -46,6 +46,9 @@ pub struct About {
     pub uses: Vec<Needs>,
     /// What a program that links it needs for its C functions.
     pub links: CLinks,
+    /// The symbols of its functions that a program links, so a build
+    /// finds 2 functions that get 1 C name.
+    pub linked: Vec<String>,
 }
 
 pub struct Library {
@@ -134,6 +137,7 @@ mod tests {
                     unlisted: true,
                     args: true,
                 },
+                linked: vec!["math_fn_geo.area".to_string()],
             },
             export: "area(width: R, height: R) -> R { .. }\n".to_string(),
             objects: vec![vec![0, 1, 2, 255], vec![7]],

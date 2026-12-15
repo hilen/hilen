@@ -31,21 +31,32 @@ pub(super) struct CFile {
     pub(super) text: String,
 }
 
+/// The C files of a build.
+pub(super) struct CFiles {
+    pub(super) files: Vec<CFile>,
+    /// What their link needs for their C functions.
+    pub(super) links: CLinks,
+    /// The symbols of their functions that another unit links.
+    pub(super) linked: Vec<String>,
+}
+
 /// The C files of the Math files `parts`, each an origin with the name of
-/// its file, and what their link needs for their C functions. The first
-/// one holds the `main` of a build of the tests. `args` tells that a
-/// library the program links calls `args`.
+/// its file. The first one holds the `main` of a build of the tests.
+/// `args` tells that a library the program links calls `args`. `others`
+/// are the symbols the library files of the link give.
 pub(super) fn c_files(
     program: &Program,
     parts: &[(Origin, String)],
     args: bool,
-) -> Result<(Vec<CFile>, CLinks), Error> {
+    others: &[String],
+) -> Result<CFiles, Error> {
     let (across, args) = if parts.len() > 1 {
         let (across, called) = first_round(program, parts)?;
         (across, args || called)
     } else {
         (BTreeSet::new(), args)
     };
+    let linked = c_mode::linked_symbols(program, &across, others)?;
     let mut files = Vec::with_capacity(parts.len());
     let mut links = CLinks::default();
     for (at, (origin, file)) in parts.iter().enumerate() {
@@ -62,7 +73,11 @@ pub(super) fn c_files(
             text: made.text,
         });
     }
-    Ok((files, links))
+    Ok(CFiles {
+        files,
+        links,
+        linked,
+    })
 }
 
 /// What a first round of C finds in the Math files of `parts`: the

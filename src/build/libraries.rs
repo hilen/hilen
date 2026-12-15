@@ -248,7 +248,12 @@ impl Session {
     ) -> Result<Library, Failed> {
         let export = self.export(project, uses, front)?;
         let fail = |error: Error| self.failed(error, project);
-        let (files, links) = c_files(&front.checked, &parts_of(project), false).map_err(fail)?;
+        let others: Vec<String> = self
+            .reached(uses)
+            .into_iter()
+            .flat_map(|at| self.libraries[at].about.linked.iter().cloned())
+            .collect();
+        let made = c_files(&front.checked, &parts_of(project), false, &others).map_err(fail)?;
         // The objects of a library are kept in its own `target`. A library
         // that cannot have one, like one in a folder that cannot change,
         // compiles each C file each time.
@@ -263,7 +268,7 @@ impl Session {
                 self.scratch.path().join(&project.name)
             }
         };
-        let paths = objects(&files, &folder, &self.options, PROGRAM_KEPT).map_err(fail)?;
+        let paths = objects(&made.files, &folder, &self.options, PROGRAM_KEPT).map_err(fail)?;
         let mut objects = Vec::with_capacity(paths.len());
         for path in &paths {
             let bytes = read(path)
@@ -284,7 +289,8 @@ impl Session {
                 built_from: self.built_from(project, uses),
                 export: name_of(&[export.as_bytes()]),
                 uses: uses.iter().map(needs).collect(),
-                links,
+                links: made.links,
+                linked: made.linked,
             },
             export,
             objects,

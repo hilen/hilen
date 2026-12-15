@@ -113,6 +113,9 @@ pub(super) struct Scope<'a> {
     /// below this place belong to the code around it. The function has a
     /// copy of each one it uses, so it cannot change them.
     pub(super) floor: Option<usize>,
+    /// The function takes a value by `a` or `b` with no name written, so
+    /// the code declares no name `a` or `b`.
+    pub(super) unnamed_values: bool,
     /// The functions made for the function values of this code.
     pub(super) closures: Vec<Function>,
     /// The symbol of the function the code is the body of, or one for the
@@ -266,6 +269,7 @@ impl<'a> Scope<'a> {
             dropped: Vec::new(),
             took: Vec::new(),
             param_locals: Vec::new(),
+            unnamed_values: false,
             tries: Vec::new(),
             moved: Vec::new(),
             parted: Vec::new(),
@@ -330,6 +334,7 @@ impl<'a> Scope<'a> {
             Some(copy) if copy.knowns != 0 => self.tables.known_values(copy.knowns),
             _ => Vec::new(),
         };
+        self.unnamed_values = source.params.iter().any(|param| param.unnamed);
         let mut values = knowns.into_iter();
         let mut known_params = Vec::new();
         for (at, (param, ty)) in source.params.iter().zip(&signature.params).enumerate() {

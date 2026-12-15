@@ -175,7 +175,7 @@ static Option_R math_number_at(const char *start) {
             return none;
         }
     }
-    return (Option_R){.tag = 0, .as.Some._0 = strtod(start, nullptr)};
+    return (Option_R){.tag = 0, .as.Some.value_0 = strtod(start, nullptr)};
 }
 
 Option_R Text_number(TextView text) {

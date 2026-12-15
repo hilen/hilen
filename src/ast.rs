@@ -211,6 +211,9 @@ pub struct Binding {
     /// A parameter written with `&` in front of its type, which the
     /// function only reads.
     pub lent: bool,
+    /// The head writes only its type, and the language names it `a`, or
+    /// `b` for the new element of `[]=`.
+    pub unnamed: bool,
 }
 
 /// A type as the source names it: `R`, `T` or a struct. A template struct
