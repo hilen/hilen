@@ -262,10 +262,13 @@ main {
     assert!(output.status.success());
     let c = read_to_string(dir.path().join("target/.c/main/main.c")).unwrap();
     for line in [
-        "    .clone = Array_clone_at,\n    .release = Array_drop_at,\n    .inner = &table_Z_list,\n",
+        "    .clone = Array_clone_at,\n    .release = Array_drop_at,\n    .write = Array_write_at,\n    .inner = &table_Z_list,\n",
+        "    .write = math_write_int64_at,\n",
+        "    .key_write = math_write_text_at,\n",
         "    .release = Heap_drop_at,\n    .inner = &table_Node_list,\n",
     ] {
         assert!(c.contains(line), "{line} is not in:\n{c}");
     }
     assert!(!c.contains("in_place"), "{c}");
+    assert!(!c.contains("static void write_"), "{c}");
 }

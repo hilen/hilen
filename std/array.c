@@ -5,6 +5,7 @@
 
 #include "array.h"
 #include "memory.h"
+#include "print.h"
 #include "text.h"
 
 static alignas(max_align_t) unsigned char math_empty_array[1] = {};
@@ -42,6 +43,23 @@ void Array_drop(Array list, const math_type *type) {
         free(list.data);
         math_live--;
     }
+}
+
+void Array_write(Array list, const math_type *type) {
+    math_print_hold();
+    math_print_c("[");
+    for (int64_t at = 0; at < list.count; at++) {
+        if (at > 0) {
+            math_print_c(" ");
+        }
+        type->write(math_element(&list, type, at), type->inner);
+    }
+    math_print_c("]");
+    math_print_release();
+}
+
+void Array_write_at(void *at, const math_type *inner) {
+    Array_write(*(Array *)at, inner);
 }
 
 Array Array_clone(const Array *list, const math_type *type) {

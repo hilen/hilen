@@ -51,15 +51,112 @@ main {
         assert!(c.contains(line), "{line} is not in:\n{c}");
     }
     assert!(!c.contains("math_print_begin"), "{c}");
-    let list = &c[c
-        .find("static void write_Text_list(Array value) {\n")
-        .unwrap()..];
-    assert!(
-        list.starts_with("static void write_Text_list(Array value) {\n    math_print_hold();"),
-        "{c}"
-    );
+    assert!(c.contains("Array_write(words, &table_Text_list);"), "{c}");
+    assert!(c.contains("    .write = math_write_text_at,\n"), "{c}");
     // A struct that 1 `math_printf` writes has no helper of its own.
     assert!(!c.contains("write_Point"), "{c}");
+}
+
+/// A list and a dictionary are written by `Array_write` and
+/// `Dictionary_write` of the standard library, which call the function
+/// their table names for each element. Only a struct, an enum, a heap and
+/// a `Weak` have a writer of their own, which takes the address of the
+/// value, so a value that is no place goes into a local first.
+#[test]
+fn a_list_is_written_by_the_standard_library_through_its_table() {
+    let source = r#"Point {
+    x: Z
+    y: Z
+}
+
+Shape {
+    Dot(Point)
+    Pair(Point Point)
+}
+
+Tagged {
+    name: Text
+    tags: [Text]
+}
+
+make Z -> Point = Point { x: a y: a }
+
+shape_of Z -> Shape = Shape.Pair(make(a) make(a + 1))
+
+main {
+    small: [I8] = [-1 2]
+    print(small)
+    bytes: [U8] = [200 7]
+    print(bytes)
+    mid: [I16] = [-300]
+    print(mid)
+    wide: [U32] = [4000000000]
+    print(wide)
+    big: [I128] = [-7]
+    print(big)
+    huge: [U128] = [7]
+    print(huge)
+    halves: [F32] = [0.5]
+    print(halves)
+    print([2.25 -1.5])
+    print([true false])
+    print(["a" "b"])
+    print([[1] [2 3]])
+    print([make(1) make(2)])
+    print([Shape.Dot(make(1)) shape_of(2)])
+    print(["k": Tagged { name: "n" tags: ["t"] }])
+    empty: [Text: Z] = [:]
+    print(empty)
+    print(shape_of(5))
+    h = Heap.new(make(6))
+    w: Weak<Point> = h
+    print([w])
+    print([Heap.new(make(7))])
+    print("{[1 2]} and {[make(8)]}")
+}
+"#;
+    assert_eq!(
+        freed(source),
+        "[-1 2]\n[200 7]\n[-300]\n[4000000000]\n[-7]\n[7]\n[0.5]\n[2.25 -1.5]\n[true false]\n[\"a\" \"b\"]\n[[1] [2 3]]\n[Point { x: 1 y: 1 } Point { x: 2 y: 2 }]\n[Dot(Point { x: 1 y: 1 }) Pair(Point { x: 2 y: 2 } Point { x: 3 y: 3 })]\n[\"k\": Tagged { name: \"n\" tags: [\"t\"] }]\n[:]\nPair(Point { x: 5 y: 5 } Point { x: 6 y: 6 })\n[Weak<Point>]\n[Heap<Point> { x: 7 y: 7 }]\n[1 2] and [Point { x: 8 y: 8 }]\n"
+    );
+    let (dir, output) = build(source);
+    assert!(output.status.success());
+    let c = read_to_string(dir.path().join("target/.c/main/main.c")).unwrap();
+    for line in [
+        "    .write = math_write_int8_at,\n",
+        "    .write = math_write_uint8_at,\n",
+        "    .write = math_write_int16_at,\n",
+        "    .write = math_write_uint32_at,\n",
+        "    .write = math_write_int128_at,\n",
+        "    .write = math_write_uint128_at,\n",
+        "    .write = math_write_float_at,\n",
+        "    .write = math_write_double_at,\n",
+        "    .write = math_write_bool_at,\n",
+        "    .write = Array_write_at,\n    .inner = &table_Z_list,\n",
+        "    .write = write_Tagged,\n",
+        "    .key_write = math_write_text_at,\n",
+        "Dictionary_write(",
+    ] {
+        assert!(c.contains(line), "{line} is not in:\n{c}");
+    }
+    // The writer of a `Point` is 1 line, so it stands where a point is
+    // written, and only the table calls it.
+    assert!(!c.contains("write_Point(&"), "{c}");
+    let writers: Vec<&str> = c
+        .lines()
+        .filter(|line| {
+            line.starts_with("static void write_")
+                && !line.starts_with("static void write_fields_")
+                && line.ends_with(" {")
+        })
+        .collect();
+    assert!(!writers.is_empty(), "{c}");
+    for writer in writers {
+        assert!(
+            writer.ends_with("(void *at, const math_type *) {"),
+            "{writer} takes no address:\n{c}"
+        );
+    }
 }
 
 #[test]

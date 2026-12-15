@@ -3,6 +3,7 @@
 
 #include <stdint.h>
 
+#include "array.h"
 #include "text.h"
 
 typedef struct math_decimal {
@@ -29,6 +30,22 @@ void math_print_uint64(uint64_t value);
 void math_print_uint64_line(uint64_t value);
 void math_print_bool(bool value);
 void math_print_bool_line(bool value);
+/* A value at an address written the way `print` writes it inside a
+   value, for the table of a list of it. */
+void math_write_int8_at(void *at, const math_type *inner);
+void math_write_int16_at(void *at, const math_type *inner);
+void math_write_int32_at(void *at, const math_type *inner);
+void math_write_int64_at(void *at, const math_type *inner);
+void math_write_int128_at(void *at, const math_type *inner);
+void math_write_uint8_at(void *at, const math_type *inner);
+void math_write_uint16_at(void *at, const math_type *inner);
+void math_write_uint32_at(void *at, const math_type *inner);
+void math_write_uint64_at(void *at, const math_type *inner);
+void math_write_uint128_at(void *at, const math_type *inner);
+void math_write_double_at(void *at, const math_type *inner);
+void math_write_float_at(void *at, const math_type *inner);
+void math_write_bool_at(void *at, const math_type *inner);
+void math_write_text_at(void *at, const math_type *inner);
 void math_print_begin();
 Text math_print_end();
 void math_print_pause();

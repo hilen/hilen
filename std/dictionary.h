@@ -14,6 +14,8 @@ typedef struct Dictionary {
 Dictionary Dictionary_new(int64_t count, const math_type *type);
 Dictionary Dictionary_clone(const Dictionary *list, const math_type *type);
 void Dictionary_drop(Dictionary list, const math_type *type);
+void Dictionary_write(Dictionary list, const math_type *type);
+void Dictionary_write_at(void *at, const math_type *inner);
 int64_t Dictionary_count(const Dictionary *list);
 bool Dictionary_is_empty(const Dictionary *list);
 void *Dictionary_index(const Dictionary *list, const void *key, const math_type *type);

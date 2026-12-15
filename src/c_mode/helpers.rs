@@ -5,7 +5,7 @@
 //! writing of a value, and the table of each function value.
 
 use std::{
-    collections::{BTreeSet, HashMap},
+    collections::{BTreeSet, HashMap, HashSet},
     iter::repeat,
 };
 
@@ -44,7 +44,8 @@ pub(super) enum Kind {
     /// Says if the first of 2 elements is less than the second, for
     /// `sorted`.
     Order(Type),
-    /// Writes a value the way `print` writes it inside another value.
+    /// Writes the value at an address the way `print` writes it inside
+    /// another value. The table of a list of it names it too.
     Write(Type),
     /// Writes the fields of a struct in braces.
     Fields(usize),
@@ -61,7 +62,10 @@ pub(super) struct Helpers {
     /// The code of the helpers that are done, the first `asked` ones.
     code: Vec<Vec<Node>>,
     /// The table of each list type: its key and value types and its name.
-    tables: Vec<(Option<Type>, Type, String)>,
+    pub(super) tables: Vec<(Option<Type>, Type, String)>,
+    /// The tables of the list types the program writes, which name the
+    /// functions that write their elements.
+    pub(super) writes: HashSet<String>,
     /// The table of each function value: its function, the copies that are
     /// lent, and its name.
     closures: Vec<(usize, Vec<bool>, String)>,
@@ -70,6 +74,8 @@ pub(super) struct Helpers {
     /// The helpers whose code `one_line` writes now. A value that holds a
     /// value of its own type reaches its own helper again, which ends there.
     trying: Vec<Kind>,
+    /// The helpers whose code is more than 1 line.
+    apart: HashSet<Kind>,
 }
 
 impl Helpers {
@@ -100,15 +106,21 @@ impl Writer<'_> {
         value: &str,
         code: impl FnOnce(&mut Self, &mut Frame),
     ) -> Option<String> {
-        if self.helpers.named.contains_key(&kind) || self.helpers.trying.contains(&kind) {
+        let known = match kind {
+            // A table names the writer of an element, also one of 1 line.
+            Kind::Write(_) => self.helpers.apart.contains(&kind),
+            _ => self.helpers.named.contains_key(&kind),
+        };
+        if known || self.helpers.trying.contains(&kind) {
             return None;
         }
-        self.helpers.trying.push(kind);
+        self.helpers.trying.push(kind.clone());
         let mut scratch = Frame::new(self.names.clone(), usize::MAX);
         code(self, &mut scratch);
         self.helpers.trying.pop();
         let lines = scratch.done();
         let [Node::Line { text, .. }] = lines.as_slice() else {
+            self.helpers.apart.insert(kind);
             return None;
         };
         let once = CExpr::fixed(value).is_place() || text.matches(value).count() == 1;
@@ -125,65 +137,12 @@ impl Writer<'_> {
         self.helper(Kind::Drop(ty), &base)
     }
 
-    /// The function a table names to drop an element of the type where it
-    /// stands: one of the standard library, the drop of a struct, or
-    /// nullptr when the element holds nothing to drop.
-    fn in_place_drop(&mut self, ty: Type) -> String {
-        if !self.counted(ty) {
-            return "nullptr".to_string();
-        }
-        match ty {
-            Type::Text => "Text_drop_at".to_string(),
-            Type::Array(_) => "Array_drop_at".to_string(),
-            Type::Dict(_) => "Dictionary_drop_at".to_string(),
-            Type::Heap(_) => "Heap_drop_at".to_string(),
-            Type::Weak(_) => "Weak_drop_at".to_string(),
-            Type::Function(_) => "math_function_drop_at".to_string(),
-            _ => self.drop_helper(ty),
-        }
-    }
-
-    /// The function a table names to copy an element of the type where it
-    /// stands, like `in_place_drop`. A struct that runs a `drop` and has no
-    /// `clone` is never copied, like a heap.
-    fn in_place_clone(&mut self, ty: Type) -> String {
-        if !self.counted(ty) {
-            return "nullptr".to_string();
-        }
-        match ty {
-            Type::Text => "Text_clone_at".to_string(),
-            Type::Array(_) => "Array_clone_at".to_string(),
-            Type::Dict(_) => "Dictionary_clone_at".to_string(),
-            Type::Heap(_) => "Heap_clone_at".to_string(),
-            Type::Weak(_) => "Weak_copy_at".to_string(),
-            Type::Function(_) => "math_function_clone_at".to_string(),
-            Type::Struct(index)
-                if self.program.structs[index].drop.is_some()
-                    && self.program.structs[index].copy.is_none() =>
-            {
-                "Heap_clone_at".to_string()
-            }
-            _ => self.clone_helper(ty),
-        }
-    }
-
-    /// The table a table of elements of the type passes to their
-    /// functions: the one of the elements of a list or a dictionary, or of
-    /// the value of a heap. None for any other type.
-    fn inner_table(&mut self, ty: Type) -> Option<String> {
-        match ty {
-            Type::Array(_) | Type::Dict(_) => Some(self.table(ty)),
-            Type::Heap(at) => Some(self.table_of(None, self.program.heaps[at])),
-            _ => None,
-        }
-    }
-
     pub(super) fn same_helper(&mut self, ty: Type) -> String {
         let base = format!("same_{}", self.tag(ty));
         self.helper(Kind::Same(ty), &base)
     }
 
-    fn hash_helper(&mut self, ty: Type) -> String {
+    pub(super) fn hash_helper(&mut self, ty: Type) -> String {
         let base = format!("hash_{}", self.tag(ty));
         self.helper(Kind::Hash(ty), &base)
     }
@@ -221,61 +180,6 @@ impl Writer<'_> {
     pub(super) fn fields_helper(&mut self, index: usize) -> String {
         let base = format!("write_fields_{}", self.tag(Type::Struct(index)));
         self.helper(Kind::Fields(index), &base)
-    }
-
-    /// The table of the array or dictionary type `ty`.
-    pub(super) fn table(&mut self, ty: Type) -> String {
-        let (key, value) = match ty {
-            Type::Array(at) => (None, self.program.arrays[at]),
-            Type::Dict(at) => {
-                let (key, value) = self.program.dicts[at];
-                (Some(key), value)
-            }
-            _ => (None, Type::Unit),
-        };
-        self.table_of(key, value)
-    }
-
-    /// The C type of a value of the type, None for a type with no bytes.
-    fn sized(&self, ty: Type) -> Option<String> {
-        let c = self.c_type(ty);
-        (c != "void").then_some(c)
-    }
-
-    /// The table of a list of values of the type `value`, with a key of
-    /// the type `key` for a dictionary.
-    pub(super) fn table_of(&mut self, key: Option<Type>, value: Type) -> String {
-        if let Some((_, _, name)) = self
-            .helpers
-            .tables
-            .iter()
-            .find(|(known_key, known_value, _)| *known_key == key && *known_value == value)
-        {
-            return name.clone();
-        }
-        let base = match key {
-            Some(key) => format!("{}_{}_dict", self.tag(key), self.tag(value)),
-            None => format!("{}_list", self.tag(value)),
-        };
-        let name = self.names.fresh(&format!("{TABLE}{base}"));
-        // The helpers and the structs of the table are asked for now, so
-        // the C has them.
-        // An inner table goes into the list first, so the C defines it
-        // above the table that names it.
-        self.c_type(value);
-        self.in_place_clone(value);
-        self.in_place_drop(value);
-        self.inner_table(value);
-        if let Some(key) = key {
-            self.c_type(key);
-            self.in_place_clone(key);
-            self.in_place_drop(key);
-            self.inner_table(key);
-            self.hash_helper(key);
-            self.same_helper(key);
-        }
-        self.helpers.tables.push((key, value, name.clone()));
-        name
     }
 
     /// The table of the function value of the function at `at`, whose
@@ -355,12 +259,11 @@ impl Writer<'_> {
     /// The head of a helper, with the names of what it takes.
     fn helper_head(&self, kind: &Kind, name: &str) -> String {
         match kind {
-            Kind::Write(ty) => {
-                format!(
-                    "static void {name}({})",
-                    declare(&self.c_type(*ty), "value")
-                )
+            // A function value or a handle is written as its type.
+            Kind::Write(ty) if !reads_to_write(*ty) => {
+                format!("static void {name}(void *, const math_type *)")
             }
+            Kind::Write(_) => format!("static void {name}(void *at, const math_type *)"),
             Kind::Fields(index) => {
                 format!(
                     "static void {name}({})",
@@ -464,7 +367,13 @@ impl Writer<'_> {
                 };
                 f.line(format!("return {less};"));
             }
-            Kind::Write(ty) => self.write_code(*ty, "value", &mut f),
+            Kind::Write(ty) => {
+                if reads_to_write(*ty) {
+                    let place = pointer(&self.c_type(*ty));
+                    f.line(format!("{} = at;", declare(&place, "value")));
+                }
+                self.write_code(*ty, "(*value)", &mut f);
+            }
             Kind::Fields(index) => self.fields_code(*index, "value", &mut f),
             Kind::CopiesDrop(at) | Kind::CopiesClone(at) => {
                 let up = matches!(kind, Kind::CopiesClone(_));
@@ -732,62 +641,6 @@ impl Writer<'_> {
         self.std.declares(name) || self.own.declares(name)
     }
 
-    /// The table of a list type, which the standard library reads. C gives
-    /// the sizes, a dictionary keeps a key and its value in a slot struct.
-    fn write_table(&mut self, key: Option<Type>, value: Type, name: &str, out: &mut Out) {
-        let value_c = self.sized(value);
-        let size = size_of(value_c.as_deref());
-        let (key_size, value_at, slot) = match key {
-            None => ("0".to_string(), "0".to_string(), size.clone()),
-            Some(key) => match (self.sized(key), value_c) {
-                (Some(key_c), Some(value_c)) => {
-                    let slot = self.names.fresh(&format!("{name}_slot"));
-                    out.line(&format!("typedef struct {slot} {{"));
-                    out.line(&format!("    {};", declare(&key_c, "key")));
-                    out.line(&format!("    {};", declare(&value_c, "value")));
-                    out.line(&format!("}} {slot};"));
-                    out.gap();
-                    (
-                        format!("sizeof({key_c})"),
-                        format!("offsetof({slot}, value)"),
-                        format!("sizeof({slot})"),
-                    )
-                }
-                (key_c, None) => {
-                    let key_size = size_of(key_c.as_deref());
-                    (key_size.clone(), key_size.clone(), key_size)
-                }
-                (None, Some(_)) => ("0".to_string(), "0".to_string(), size.clone()),
-            },
-        };
-        let clone = self.in_place_clone(value);
-        let release = self.in_place_drop(value);
-        out.line(&format!("static const math_type {name} = {{"));
-        out.line(&format!("    .size = {size},"));
-        out.line(&format!("    .key_size = {key_size},"));
-        out.line(&format!("    .value_at = {value_at},"));
-        out.line(&format!("    .slot = {slot},"));
-        out.line(&format!("    .clone = {clone},"));
-        out.line(&format!("    .release = {release},"));
-        if let Some(inner) = self.inner_table(value) {
-            out.line(&format!("    .inner = &{inner},"));
-        }
-        if let Some(key) = key {
-            let key_clone = self.in_place_clone(key);
-            let key_release = self.in_place_drop(key);
-            let hash = self.hash_helper(key);
-            let same = self.same_helper(key);
-            out.line(&format!("    .key_clone = {key_clone},"));
-            out.line(&format!("    .key_release = {key_release},"));
-            out.line(&format!("    .key_hash = {hash},"));
-            out.line(&format!("    .key_same = {same},"));
-            if let Some(inner) = self.inner_table(key) {
-                out.line(&format!("    .key_inner = &{inner},"));
-            }
-        }
-        out.line("};");
-    }
-
     /// The code of every helper.
     pub(super) fn write_helper_code(&self, out: &mut Out) {
         for nodes in &self.helpers.code {
@@ -797,15 +650,24 @@ impl Writer<'_> {
     }
 }
 
-/// The C of the bytes of a value of the C type, 0 for a type with no bytes.
-fn size_of(c_type: Option<&str>) -> String {
-    c_type.map_or_else(|| "0".to_string(), |c_type| format!("sizeof({c_type})"))
-}
-
 /// A value at a place for a call that takes it, `*value` for `(*value)`.
 fn given_value(place: &str) -> String {
     place
         .strip_prefix("(*")
         .and_then(|inner| inner.strip_suffix(')'))
         .map_or_else(|| place.to_string(), |inner| format!("*{inner}"))
+}
+
+/// The text `print` writes for a value of the type depends on the value.
+fn reads_to_write(ty: Type) -> bool {
+    !matches!(
+        ty,
+        Type::Function(_)
+            | Type::Handle(_)
+            | Type::Unit
+            | Type::Unknown
+            | Type::Open(_)
+            | Type::Meta(_)
+            | Type::Args(_)
+    )
 }

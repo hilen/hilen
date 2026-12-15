@@ -11,9 +11,11 @@ typedef bool (*math_key_same)(const void *, const void *);
 typedef bool (*math_key_less)(const void *, const void *);
 
 /* The table of a list, a dictionary or a heap. `clone` and `release` copy
-   or drop an element where it stands, and get `inner`, the table of what an
+   or drop an element where it stands, `write` writes it the way `print`
+   writes it inside a value, and each gets `inner`, the table of what an
    element holds when it is a list, a dictionary or a heap itself. The ones
-   of a key get `key_inner`. */
+   of a key get `key_inner`. A table has `write` only when the program
+   writes the list. */
 typedef struct math_type {
     int64_t size;
     int64_t key_size;
@@ -21,8 +23,10 @@ typedef struct math_type {
     int64_t slot;
     void (*clone)(void *at, const struct math_type *inner);
     void (*release)(void *at, const struct math_type *inner);
+    void (*write)(void *at, const struct math_type *inner);
     void (*key_clone)(void *at, const struct math_type *inner);
     void (*key_release)(void *at, const struct math_type *inner);
+    void (*key_write)(void *at, const struct math_type *inner);
     math_key_hash key_hash;
     math_key_same key_same;
     const struct math_type *inner;
@@ -44,6 +48,8 @@ Array Array_clone(const Array *list, const math_type *type);
 void Array_clone_at(void *at, const math_type *inner);
 void Array_drop_at(void *at, const math_type *inner);
 void Array_drop(Array list, const math_type *type);
+void Array_write(Array list, const math_type *type);
+void Array_write_at(void *at, const math_type *inner);
 int64_t Array_count(const Array *list);
 bool Array_is_empty(const Array *list);
 void *Array_index(const Array *list, int64_t index, const math_type *type);

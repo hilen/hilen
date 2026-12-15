@@ -281,6 +281,64 @@ void math_print_bool_line(bool value) {
     math_print_bytes(value ? "true\n" : "false\n", value ? 5 : 6);
 }
 
+void math_write_int8_at(void *at, const math_type *) {
+    math_print_int64(*(int8_t *)at);
+}
+
+void math_write_int16_at(void *at, const math_type *) {
+    math_print_int64(*(int16_t *)at);
+}
+
+void math_write_int32_at(void *at, const math_type *) {
+    math_print_int64(*(int32_t *)at);
+}
+
+void math_write_int64_at(void *at, const math_type *) {
+    math_print_int64(*(int64_t *)at);
+}
+
+void math_write_int128_at(void *at, const math_type *) {
+    __int128 value = *(__int128 *)at;
+    math_print_int128((uint64_t)value, (uint64_t)(value >> 64), 1);
+}
+
+void math_write_uint8_at(void *at, const math_type *) {
+    math_print_uint64(*(uint8_t *)at);
+}
+
+void math_write_uint16_at(void *at, const math_type *) {
+    math_print_uint64(*(uint16_t *)at);
+}
+
+void math_write_uint32_at(void *at, const math_type *) {
+    math_print_uint64(*(uint32_t *)at);
+}
+
+void math_write_uint64_at(void *at, const math_type *) {
+    math_print_uint64(*(uint64_t *)at);
+}
+
+void math_write_uint128_at(void *at, const math_type *) {
+    math_uint128 value = *(math_uint128 *)at;
+    math_print_int128((uint64_t)value, (uint64_t)(value >> 64), 0);
+}
+
+void math_write_double_at(void *at, const math_type *) {
+    math_print_double(*(double *)at);
+}
+
+void math_write_float_at(void *at, const math_type *) {
+    math_print_float(*(float *)at);
+}
+
+void math_write_bool_at(void *at, const math_type *) {
+    math_print_bool(*(bool *)at);
+}
+
+void math_write_text_at(void *at, const math_type *) {
+    math_print_quoted(((Text *)at)->view);
+}
+
 void math_print_begin() {
     math_level_push(MATH_TEXT);
 }

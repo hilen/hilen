@@ -28,6 +28,7 @@ mod prototypes;
 mod pure;
 mod quoted;
 mod switch;
+mod tables;
 mod texts;
 mod tokens;
 mod types;

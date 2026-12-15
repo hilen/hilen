@@ -8,11 +8,11 @@ use std::mem::take;
 
 use super::{
     Writer,
-    emit::{Frame, member, pointer},
+    emit::{CExpr, Frame, address_of, member},
     helpers::Kind,
     places::c_string,
     texts::view_of,
-    types::whole_type,
+    types::{list_class, whole_type},
     value::{Way, wrapped},
 };
 use crate::{number::Whole, typed::Type};
@@ -199,12 +199,20 @@ impl Writer<'_> {
             Type::Struct(index) if program.structs[index].text.is_some() => {
                 self.write_by_method(index, value, line, f);
             }
-            Type::Array(_) | Type::Dict(_) | Type::Heap(_) | Type::Struct(_) => {
+            Type::Array(_) | Type::Dict(_) => {
+                line.flush(f);
+                let table = self.written_table(ty);
+                f.call(format!("{}_write({value}, &{table});", list_class(ty)));
+            }
+            Type::Heap(_) | Type::Struct(_) => {
                 line.flush(f);
                 let write = |writer: &mut Self, f: &mut Frame| writer.write_code(ty, value, f);
                 let call = match self.one_line(Kind::Write(ty), value, write) {
                     Some(written) => written,
-                    None => format!("{}({value});", self.write_helper(ty)),
+                    None => {
+                        let address = self.address_to_write(ty, value, f);
+                        format!("{}({address}, nullptr);", self.write_helper(ty))
+                    }
                 };
                 f.call(call);
             }
@@ -269,6 +277,17 @@ impl Writer<'_> {
         self.release(Type::Text, &made.text, f);
     }
 
+    /// The address of the value for the writer of its type. A value that
+    /// is no place is put in a local first.
+    fn address_to_write(&mut self, ty: Type, value: &str, f: &mut Frame) -> String {
+        let address = address_of(value);
+        if CExpr::fixed(value).is_place() || !address.starts_with('&') {
+            return address;
+        }
+        let local = f.temp(&self.c_type(ty), "printed", value, false);
+        address_of(&local.text)
+    }
+
     /// The body of the helper that writes a value of the type `ty`, named
     /// `value`.
     pub(super) fn write_code(&mut self, ty: Type, value: &str, f: &mut Frame) {
@@ -282,80 +301,6 @@ impl Writer<'_> {
     fn write_body(&mut self, ty: Type, value: &str, line: &mut Line, f: &mut Frame) {
         let program = self.program;
         match ty {
-            Type::Array(at) => {
-                let element = program.arrays[at];
-                line.letters("[");
-                line.flush(f);
-                let count = f
-                    .temp("int64_t", "count", &member(value, ".count"), false)
-                    .text;
-                let index = f.names.local("index");
-                let element_type = self.c_type(element);
-                f.open();
-                f.call(format!("if ({index} > 0) math_print_c(\" \");"));
-                let item = format!("(({}){value}.data)[{index}]", pointer(&element_type));
-                let mut inner = Line::default();
-                self.write_inside(element, &item, &mut inner, f);
-                inner.flush(f);
-                let inside = f.close();
-                f.nest(vec![(
-                    format!("for (int64_t {index} = 0; {index} < {count}; {index}++)"),
-                    inside,
-                )]);
-                line.letters("]");
-            }
-            Type::Dict(at) => {
-                let (key, held) = program.dicts[at];
-                line.letters("[");
-                line.flush(f);
-                let table = self.table(ty);
-                let keys = f
-                    .temp(
-                        "Array",
-                        "keys",
-                        &format!("Dictionary_keys(&{value}, &{table})"),
-                        true,
-                    )
-                    .text;
-                let count = f
-                    .temp("int64_t", "count", &member(&keys, ".count"), false)
-                    .text;
-                f.call(format!("if ({count} == 0) math_print_c(\":\");"));
-                let index = f.names.local("index");
-                let key_type = pointer(&self.c_type(key));
-                let value_type = pointer(&self.c_type(held));
-                f.open();
-                f.call(format!("if ({index} > 0) math_print_c(\" \");"));
-                let place = f
-                    .temp(
-                        &key_type,
-                        "key",
-                        &format!("&(({key_type}){keys}.data)[{index}]"),
-                        false,
-                    )
-                    .text;
-                let found = f
-                    .temp(
-                        &value_type,
-                        "found",
-                        &format!("Dictionary_index(&{value}, {place}, &{table})"),
-                        false,
-                    )
-                    .text;
-                let mut inner = Line::default();
-                self.write_inside(key, &format!("(*{place})"), &mut inner, f);
-                inner.letters(": ");
-                self.write_inside(held, &format!("(*{found})"), &mut inner, f);
-                inner.flush(f);
-                let inside = f.close();
-                f.nest(vec![(
-                    format!("for (int64_t {index} = 0; {index} < {count}; {index}++)"),
-                    inside,
-                )]);
-                let keys_table = self.table_of(None, key);
-                f.call(format!("Array_drop({keys}, &{keys_table});"));
-                line.letters("]");
-            }
             Type::Heap(at) => {
                 let inner = program.heaps[at];
                 line.flush(f);
@@ -383,6 +328,9 @@ impl Writer<'_> {
                         line.letters(" }");
                     }
                 }
+            }
+            Type::Struct(index) if program.structs[index].text.is_some() => {
+                self.write_by_method(index, value, line, f);
             }
             Type::Struct(index) if program.structs[index].cases.is_empty() => {
                 line.letters(&program.structs[index].name);
@@ -415,7 +363,7 @@ impl Writer<'_> {
             let before = if at == 0 { " { " } else { " " };
             line.letters(&format!("{before}{}: ", field.name));
             let name = self.field_name(index, at).to_string();
-            self.write_inside(field.ty, &format!("{value}.{name}"), line, f);
+            self.write_inside(field.ty, &member(value, &format!(".{name}")), line, f);
         }
         line.letters(" }");
     }
@@ -461,7 +409,7 @@ impl Writer<'_> {
                 line.letters(" ");
             }
             let path = self.case_value(Type::Struct(index), at, place);
-            self.write_inside(*data, &format!("{value}{path}"), line, f);
+            self.write_inside(*data, &member(value, &path), line, f);
         }
         line.letters(")");
     }

@@ -4,6 +4,7 @@
 
 #include "dictionary.h"
 #include "memory.h"
+#include "print.h"
 
 enum { SLOT_EMPTY = 0, SLOT_FULL = 1, SLOT_GONE = 2 };
 
@@ -65,6 +66,30 @@ static void math_each_entry(const Dictionary *list, const math_type *type, int u
 void Dictionary_drop(Dictionary list, const math_type *type) {
     math_each_entry(&list, type, 0);
     math_free(&list, type);
+}
+
+void Dictionary_write(Dictionary list, const math_type *type) {
+    math_print_hold();
+    math_print_c(list.count == 0 ? "[:" : "[");
+    bool first = true;
+    for (int64_t at = 0; at < list.capacity; at++) {
+        if (list.data[at] != SLOT_FULL) {
+            continue;
+        }
+        if (!first) {
+            math_print_c(" ");
+        }
+        first = false;
+        type->key_write(math_slot(&list, type, at), type->key_inner);
+        math_print_c(": ");
+        type->write(math_value_at(&list, type, at), type->inner);
+    }
+    math_print_c("]");
+    math_print_release();
+}
+
+void Dictionary_write_at(void *at, const math_type *inner) {
+    Dictionary_write(*(Dictionary *)at, inner);
 }
 
 Dictionary Dictionary_clone(const Dictionary *list, const math_type *type) {
