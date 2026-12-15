@@ -147,7 +147,7 @@ static int math_digits(const char **at) {
 }
 
 static Option_R math_number_at(const char *start) {
-    Option_R none = {.tag = 1};
+    Option_R none = {.tag = OPTION_R_NONE};
     const char *at = start;
     if (*at == '+' || *at == '-') {
         at++;
@@ -175,12 +175,12 @@ static Option_R math_number_at(const char *start) {
             return none;
         }
     }
-    return (Option_R){.tag = 0, .as.Some.value_0 = strtod(start, nullptr)};
+    return (Option_R){.tag = OPTION_R_SOME, .as.Some.value_0 = strtod(start, nullptr)};
 }
 
 Option_R Text_number(TextView text) {
     if (memchr(text.bytes, 0, (size_t)text.length) != nullptr) {
-        return (Option_R){.tag = 1};
+        return (Option_R){.tag = OPTION_R_NONE};
     }
     Text held = {};
     Option_R number = math_number_at(math_terminated(text, &held));

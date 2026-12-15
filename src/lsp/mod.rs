@@ -1,6 +1,7 @@
 //! The language server of Math. `math lsp` talks the language server
 //! protocol on its stdin and stdout.
 
+mod arms;
 mod body;
 mod c_code;
 mod content;
@@ -22,12 +23,12 @@ use std::{borrow::Cow, cell::RefCell, collections::HashMap, mem::take, ops::Rang
 use lsp_server::{Connection, ErrorCode, Message, Notification, Request, RequestId, Response};
 use lsp_types::{
     CodeLens, CodeLensOptions, CodeLensParams, Command, CompletionItem, CompletionItemKind,
-    CompletionOptions, CompletionParams, CompletionResponse, Hover, HoverContents, HoverParams,
-    HoverProviderCapability, InitializeParams, InlayHint, InlayHintKind, InlayHintLabel,
-    InlayHintParams, Location, MarkupContent, MarkupKind, OneOf, Position,
-    PublishDiagnosticsParams, ReferenceParams, RenameParams, SemanticToken, SemanticTokenModifier,
-    SemanticTokenType, SemanticTokens, SemanticTokensFullOptions, SemanticTokensLegend,
-    SemanticTokensOptions, SemanticTokensParams, SemanticTokensResult,
+    CompletionOptions, CompletionParams, CompletionResponse, DocumentOnTypeFormattingOptions,
+    Hover, HoverContents, HoverParams, HoverProviderCapability, InitializeParams, InlayHint,
+    InlayHintKind, InlayHintLabel, InlayHintParams, Location, MarkupContent, MarkupKind, OneOf,
+    Position, PublishDiagnosticsParams, ReferenceParams, RenameParams, SemanticToken,
+    SemanticTokenModifier, SemanticTokenType, SemanticTokens, SemanticTokensFullOptions,
+    SemanticTokensLegend, SemanticTokensOptions, SemanticTokensParams, SemanticTokensResult,
     SemanticTokensServerCapabilities, ServerCapabilities, ServerInfo, TextDocumentPositionParams,
     TextDocumentSyncCapability, TextDocumentSyncKind, TextEdit, Uri, WorkspaceEdit,
     notification::{
@@ -35,14 +36,15 @@ use lsp_types::{
         Notification as NotificationKind, PublishDiagnostics,
     },
     request::{
-        CodeLensRequest, Completion, GotoDefinition, HoverRequest, InlayHintRequest, References,
-        Rename, Request as RequestKind, SemanticTokensFullRequest,
+        CodeLensRequest, Completion, GotoDefinition, HoverRequest, InlayHintRequest,
+        OnTypeFormatting, References, Rename, Request as RequestKind, SemanticTokensFullRequest,
     },
 };
 use serde_json::{Value, from_value, to_value};
 use url::Url;
 
 use self::{
+    arms::NEW_LINE,
     c_code::{CRequest, KeptC},
     content::{
         Capabilities, ContentParams, ContentWorkspace, Started, TextDocumentContent,
@@ -317,6 +319,10 @@ impl Server {
                 resolve_provider: Some(false),
             }),
             inlay_hint_provider: Some(OneOf::Left(true)),
+            document_on_type_formatting_provider: Some(DocumentOnTypeFormattingOptions {
+                first_trigger_character: NEW_LINE.to_string(),
+                more_trigger_character: None,
+            }),
             ..ServerCapabilities::default()
         }
     }
@@ -392,6 +398,9 @@ impl Server {
             }
             InlayHintRequest::METHOD => {
                 reply::<InlayHintRequest>(request, |params| Ok(self.hints(&params)))
+            }
+            OnTypeFormatting::METHOD => {
+                reply::<OnTypeFormatting>(request, |params| Ok(self.arms(&params)))
             }
             TextDocumentContent::METHOD => {
                 reply::<TextDocumentContent>(request, |params| self.content(&params.uri))

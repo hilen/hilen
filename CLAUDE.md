@@ -10,10 +10,11 @@ Rules for an agent that works in this repo.
 - A misspelled word in an example, one that `typos` flags, is the 1
   exception. The agent fixes it on its own, in every place the example uses
   it, and says what it changed.
-- Edits of the user in `examples` are always pushed, with no question. First
-  math builds each changed example. When all of them build, the agent commits
-  and pushes them. When one does not build, the agent pushes nothing, says
-  which example fails and why, and stops.
+- When the user asks for a push of other changes, the edits of the user in
+  `examples` go into that push too. First math builds each changed example.
+  When one does not build, the agent pushes nothing, says which example fails
+  and why, and stops. Edits in `examples` alone are never a reason to commit
+  or push.
 - A test keeps the Math programs it needs in the test itself or in
   `tests/sources`, never in `examples`.
 - Every change of the compiler, of the language server or of the standard library
@@ -41,9 +42,12 @@ Rules for an agent that works in this repo.
   `.githooks/pre-push` runs it on the folder as it is before every push,
   untracked files too, through `far` on a machine with no cargo. A new clone
   turns the hook on with `git config core.hooksPath .githooks`.
-- Every struct of C is defined with its name in 1 place, in the headers and
-  C files of `std` and in the C that math writes:
-  `typedef struct Array { ... } Array;`. Never a separate
+- Every struct and enum of C is defined with its name in 1 place, in the
+  headers and C files of `std` and in the C that math writes:
+  `typedef struct Array { ... } Array;` and
+  `typedef enum Option_Case : uint8_t { ... } Option_Case;`. The constants of
+  an enum are in capitals, like `OPTION_SOME`, and C code names a case by its
+  constant, never by its number. Never a separate
   `typedef struct Array Array;`, never `struct Array { ... };` with no
   typedef, and never `typedef struct { ... } Array;` with no name after
   `struct`. A header that uses a type of another header includes that

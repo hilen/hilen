@@ -5,17 +5,14 @@ use std::mem::replace;
 
 use super::Body;
 use crate::{
+    ast::ANY_CASE,
     lexer::TokenKind,
     lsp::{
-        index::{Dot, Local, LocalKind, Role, Symbol, Ty},
+        index::{Dot, EmptyMatch, Local, LocalKind, Role, Symbol, Ty},
         known::Told,
     },
     names::starts_capital,
 };
-
-/// The arm for every case that has no arm of its own, and the name an arm
-/// gives to a value it leaves out.
-const ANY_CASE: &str = "_";
 
 impl Body<'_> {
     /// The arms of a match start at `at`: a case or a `_`.
@@ -33,6 +30,33 @@ impl Body<'_> {
             && self.at > 0
             && last(self.at - 1) == line(self.at)
             && self.arms_at(self.at + 1)
+    }
+
+    /// The `{` at this token stands like the one of a match, with its `}`
+    /// right behind it: a match whose arms are not written yet.
+    pub(super) fn empty_match_here(&self) -> bool {
+        let line = |at: usize| self.tokens.get(at).map(|token| token.pos.line);
+        let last = |at: usize| self.tokens.get(at).map(|token| token.last_line);
+        !self.condition
+            && self.at > 0
+            && last(self.at - 1) == line(self.at)
+            && self.kind(self.at + 1) == Some(&TokenKind::RightBrace)
+    }
+
+    /// Notes the empty match at this token, whose value starts at the
+    /// token `start`.
+    pub(super) fn empty_match(&mut self, start: usize, value: Option<&Ty>) {
+        let Some(value) = value else {
+            return;
+        };
+        let line = |at: usize| self.tokens.get(at).map(|token| token.pos.line);
+        let last = |at: usize| self.tokens.get(at).map(|token| token.last_line);
+        let gives = start > 0 && last(start - 1) == line(start);
+        self.index.empty_matches.push(EmptyMatch {
+            open: self.range(self.at).start,
+            value: value.clone(),
+            gives,
+        });
     }
 
     /// The name in front of a dot is an enum here, with a case behind the

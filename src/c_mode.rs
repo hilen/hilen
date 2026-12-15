@@ -27,6 +27,7 @@ mod print;
 mod prototypes;
 mod pure;
 mod quoted;
+mod switch;
 mod texts;
 mod tokens;
 mod types;
@@ -177,6 +178,11 @@ pub(super) struct Writer<'a> {
     from_std: Vec<bool>,
     /// The C names of the fields of each struct, of its cases for an enum.
     fields: Vec<Vec<String>>,
+    /// The constant of C of each case of each enum, none for a struct.
+    cases: Vec<Vec<String>>,
+    /// The enum of C each enum has for its cases, empty for a struct. An
+    /// enum whose cases hold no values is that enum itself.
+    case_types: Vec<String>,
     /// The C name of the live mark of each struct with a `drop`.
     live: Vec<String>,
     /// The structs the C names, which it defines.
@@ -257,6 +263,8 @@ impl<'a> Writer<'a> {
             names,
             structs: Vec::new(),
             from_std: Vec::new(),
+            cases: Vec::new(),
+            case_types: Vec::new(),
             fields: Vec::new(),
             live: Vec::new(),
             used: RefCell::new(BTreeSet::new()),

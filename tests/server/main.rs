@@ -1,6 +1,7 @@
 //! The language server as an editor talks to it: each test starts
 //! `math lsp` and sends it what an editor sends.
 
+mod arms;
 mod c_code;
 mod explicit;
 mod lenses;

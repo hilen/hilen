@@ -420,6 +420,18 @@ pub struct Literal {
     pub given: Vec<(String, usize)>,
 }
 
+/// A match with no arm yet, like `season {` with its `}` right behind it.
+#[derive(Clone)]
+pub struct EmptyMatch {
+    /// The byte of the `{`.
+    pub open: usize,
+    /// The type of the value in front of the `{`.
+    pub value: Ty,
+    /// The match gives a value, like the one of `size = shape {`: its value
+    /// does not start its line.
+    pub gives: bool,
+}
+
 #[derive(Clone, Default)]
 pub struct Index {
     pub structs: Vec<Struct>,
@@ -430,6 +442,7 @@ pub struct Index {
     pub marks: Vec<(Range<usize>, Role)>,
     /// What stands in front of each `.` of a body, by the byte of the dot.
     pub dots: Vec<(usize, Dot)>,
+    pub empty_matches: Vec<EmptyMatch>,
     pub literals: Vec<Literal>,
     /// The types the compiler settled for the written numbers. With none
     /// for a number it is a `Z`, or an `R` when it has a `.`.

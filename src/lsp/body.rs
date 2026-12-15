@@ -439,6 +439,7 @@ impl<'a> Body<'a> {
     /// A value with the fields and the method calls behind it, like
     /// `line.from.length()`. None when no value starts here.
     fn chain(&mut self) -> Option<Option<Ty>> {
+        let start = self.at;
         let mut ty = match self.kind(self.at)? {
             TokenKind::Number(_) | TokenKind::Whole(_) => {
                 let token = &self.tokens[self.at];
@@ -590,6 +591,10 @@ impl<'a> Body<'a> {
                 }
                 Some(TokenKind::LeftBracket) if self.indexes() => ty = self.element(ty.as_ref()),
                 Some(TokenKind::LeftBrace) if self.matches_here() => ty = self.arms(ty.as_ref()),
+                Some(TokenKind::LeftBrace) if self.empty_match_here() => {
+                    self.empty_match(start, ty.as_ref());
+                    return Some(ty);
+                }
                 _ => return Some(ty),
             }
         }

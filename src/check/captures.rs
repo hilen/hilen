@@ -220,6 +220,12 @@ pub(super) fn renumber(expr: &mut Expr, new: &mut dyn FnMut(usize) -> usize) {
             in_block(then, new);
             in_block(otherwise, new);
         }
+        ExprKind::Match { value, arms } => {
+            renumber(value, new);
+            for (_, block) in arms {
+                in_block(block, new);
+            }
+        }
         ExprKind::Compare { first, links, .. } => {
             renumber(first, new);
             for (_, right) in links {

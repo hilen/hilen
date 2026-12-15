@@ -11,7 +11,7 @@ main {
     value = season {
         Winter "Winter"
         Spring "Spring"
-        _ "IDK lol"
+        _ "IDK"
     }
 
     print(value)

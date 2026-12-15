@@ -47,9 +47,9 @@ Heap *Weak_new(const Heap *heap) {
 
 Option Weak_get(const Heap *heap) {
     if (heap == nullptr || !heap->live) {
-        return (Option){.tag = 1};
+        return (Option){.tag = OPTION_NONE};
     }
-    return (Option){.tag = 0, .value = (void *)heap->value};
+    return (Option){.tag = OPTION_SOME, .value = (void *)heap->value};
 }
 
 void Weak_copy(Heap *heap) {

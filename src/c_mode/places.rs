@@ -9,6 +9,7 @@ use std::ops::Range;
 use super::{
     Writer,
     emit::{CExpr, Effect, Frame, member, pointer},
+    types::ADDRESS_SOME,
     value::{Way, refused},
 };
 use crate::{
@@ -436,7 +437,10 @@ impl Writer<'_> {
         f.line(format!("{found} = {none};"));
         let gone = f.close();
         f.nest(vec![
-            (format!("if ({}.tag == 0)", address.text), there),
+            (
+                format!("if ({}.tag == {ADDRESS_SOME})", address.text),
+                there,
+            ),
             ("else".to_string(), gone),
         ]);
         CExpr::fixed(found)

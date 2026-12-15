@@ -627,6 +627,14 @@ pub enum ExprKind {
         then: Block,
         otherwise: Block,
     },
+    /// The arm of the case of an enum value runs, and its value is the
+    /// value of the whole. Each arm has the number of its case, or none
+    /// for `_`, which runs for every case no arm before it names. The arms
+    /// name every case together.
+    Match {
+        value: Box<Expr>,
+        arms: Vec<(Option<usize>, Block)>,
+    },
     /// A chain of comparisons, which holds when each pair of neighbors
     /// does. Each value is computed once, and the chain stops at the first
     /// pair that does not hold. The values are numbers, texts, structs, or

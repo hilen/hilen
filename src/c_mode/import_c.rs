@@ -6,6 +6,7 @@ use super::{
     Writer,
     emit::{CExpr, Effect, Frame, Node, address_of, declare, member, pointer},
     texts::VIEW,
+    types::ADDRESS_SOME,
     value::refused,
 };
 use crate::{
@@ -124,7 +125,7 @@ impl Writer<'_> {
         f.line(format!("{result} = {none};"));
         let missing = f.close();
         f.nest(vec![
-            (format!("if ({address}.tag == 0)"), there),
+            (format!("if ({address}.tag == {ADDRESS_SOME})"), there),
             ("else".to_string(), missing),
         ]);
         Ok(CExpr::fixed(result))

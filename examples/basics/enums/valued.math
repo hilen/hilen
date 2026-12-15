@@ -1,0 +1,19 @@
+Valued {
+    A
+    SomeInteger(I32)
+    SomeText(Text)
+}
+
+main {
+    valued = Valued.SomeText("Helloo")
+
+    valued {
+        A {}
+        SomeInteger(integer) {
+            print(integer)
+        }
+        SomeText(text) {
+            print(text)
+        }
+    }
+}

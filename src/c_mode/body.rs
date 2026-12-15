@@ -426,7 +426,7 @@ impl Writer<'_> {
         f.open();
         let holds = self.truth(condition, f)?;
         let test = f.close();
-        f.loops.push(Loop::Plain);
+        f.loops.push(Loop::Plain { exit: None });
         f.open();
         let head = if test.is_empty() {
             format!("while {}", wrapped(&holds.text))
@@ -437,8 +437,11 @@ impl Writer<'_> {
         };
         self.block(body, f)?;
         let inside = f.close();
-        f.loops.pop();
+        let Some(Loop::Plain { exit }) = f.loops.pop() else {
+            return Err(refused());
+        };
         f.nest(vec![(head, inside)]);
+        f.exit_label(exit);
         Ok(())
     }
 
@@ -507,10 +510,11 @@ impl Writer<'_> {
         f.loops.push(Loop::Count {
             next: next.clone(),
             used: false,
+            exit: None,
         });
         f.open();
         self.block(body, f)?;
-        let Some(Loop::Count { used, .. }) = f.loops.pop() else {
+        let Some(Loop::Count { used, exit, .. }) = f.loops.pop() else {
             return Err(refused());
         };
         // The step to the next number is taken at the `}` of the body.
@@ -529,6 +533,7 @@ impl Writer<'_> {
         f.assign(counter, format!("{name} = {};", step.text));
         let inside = f.close();
         f.nest(vec![(format!("while {}", wrapped(&holds)), inside)]);
+        f.exit_label(exit);
         Ok(())
     }
 
@@ -585,7 +590,7 @@ impl Writer<'_> {
             hops: Vec::new(),
             ty: held,
         };
-        f.loops.push(Loop::Plain);
+        f.loops.push(Loop::Plain { exit: None });
         f.open();
         let item = CExpr::fixed(format!(
             "(({}){}.data)[{index}]",
@@ -602,7 +607,9 @@ impl Writer<'_> {
         self.block(body, f)?;
         f.waiting.truncate(waiting);
         let inside = f.close();
-        f.loops.pop();
+        let Some(Loop::Plain { exit }) = f.loops.pop() else {
+            return Err(refused());
+        };
         f.nest(vec![(
             format!(
                 "for (int64_t {index} = 0; {index} < {}; {index}++)",
@@ -610,6 +617,7 @@ impl Writer<'_> {
             ),
             inside,
         )]);
+        f.exit_label(exit);
         if let Some(block) = holding {
             f.holds.pop();
             f.call(format!("{block}->busy -= 1;"));
@@ -621,9 +629,16 @@ impl Writer<'_> {
     /// `break`, which jumps behind the innermost loop, or with `exit`
     /// false `continue`, which goes on with its next step.
     fn leave(exit: bool, f: &mut Frame) -> Result<(), Error> {
+        let switched = f.switches.last() == Some(&f.loops.len());
         let line = match f.loops.last_mut() {
-            Some(Loop::Plain) => if exit { "break;" } else { "continue;" }.to_string(),
-            Some(Loop::Count { next, used }) => {
+            Some(Loop::Plain { exit: label } | Loop::Count { exit: label, .. })
+                if exit && switched =>
+            {
+                let label = label.get_or_insert_with(|| f.names.fresh("done"));
+                format!("goto {label};")
+            }
+            Some(Loop::Plain { .. }) => if exit { "break;" } else { "continue;" }.to_string(),
+            Some(Loop::Count { next, used, .. }) => {
                 if exit {
                     "break;".to_string()
                 } else {

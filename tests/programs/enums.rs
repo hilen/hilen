@@ -1,7 +1,9 @@
 //! Enums: a type whose value is 1 of its cases, the values a case holds,
 //! the methods of an enum, and a match, which runs the arm of the case.
 
-use super::{error, folder, math, run, run_in};
+use std::fs::read_to_string;
+
+use super::{build, error, folder, math, run, run_in};
 
 /// The enum most of the tests on mistakes work with. It takes 5 lines.
 const IP: &str = "Ip {\n    V4\n    V6\n}\n\n";
@@ -535,4 +537,169 @@ Shape {
 }
 "
     );
+}
+
+/// An enum whose cases hold no values is an enum of C, 1 byte wide. Its
+/// spare values are the `None` of an `Option` of it.
+#[test]
+fn an_enum_with_no_values_is_an_enum_of_c() {
+    let source = r"Season {
+    Winter
+    Spring
+    Summer
+    Fall
+}
+
+Day {
+    season: Season
+    warm: Bool
+}
+
+main {
+    now = Season.Summer
+    print(now)
+    later: Season? = None
+    print(later)
+    later = Season.Fall
+    print(later)
+    print(Day { season: Season.Spring warm: true })
+    rain: [Season: R] = [Winter: 90 Fall: 120]
+    print(rain[Fall])
+    print(rain.contains(Summer))
+}
+";
+    let (dir, output) = build(source);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let c = read_to_string(dir.path().join("target/.c/main/main.c")).unwrap();
+    assert!(
+        c.contains(
+            "typedef enum Season : uint8_t {\n    SEASON_WINTER,\n    SEASON_SPRING,\n    SEASON_SUMMER,\n    SEASON_FALL\n} Season;\n"
+        ),
+        "{c}"
+    );
+    assert!(!c.contains(".tag"), "{c}");
+    assert_eq!(
+        run(source),
+        "Summer\nNone\nSome(Fall)\nDay { season: Spring warm: true }\n120\nfalse\n"
+    );
+}
+
+/// A match is a `switch` of C. A `break` in an arm leaves the loop around
+/// the match, not only the `switch`, in each kind of loop.
+#[test]
+fn a_match_is_a_switch_and_its_break_leaves_the_loop() {
+    let source = r"Step {
+    Go
+    Skip
+    Stop
+}
+
+Shape {
+    Circle(R)
+    Rect(R R)
+}
+
+main {
+    steps = [Step.Go Step.Skip Step.Go Step.Stop Step.Go]
+    gone = 0
+    for step in steps {
+        step {
+            Go { gone += 1 }
+            Skip { continue }
+            Stop { break }
+        }
+    }
+    print(gone)
+    turns = 0
+    while turns < 10 {
+        turns += 1
+        now = if turns == 3 { Step.Stop } else { Step.Go }
+        now {
+            Stop { break }
+            _ {}
+        }
+    }
+    print(turns)
+    last = 0
+    for i = 1..10 {
+        last = i
+        at = if i == 4 { Step.Stop } else { Step.Skip }
+        at {
+            Stop { break }
+            _ {}
+        }
+    }
+    print(last)
+    shape = Shape.Rect(2 3)
+    area = shape {
+        Circle(r) 3 * r^2
+        Rect(w h) w * h
+    }
+    print(area)
+}
+";
+    let (dir, output) = build(source);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let c = read_to_string(dir.path().join("target/.c/main/main.c")).unwrap();
+    assert!(c.contains("case STEP_STOP: {"), "{c}");
+    assert!(c.contains(".tag) {"), "{c}");
+    assert!(c.contains("goto done"), "{c}");
+    assert_eq!(run(source), "2\n3\n4\n6\n");
+}
+
+/// The case of an enum with values is of an enum of C of its own, and so is
+/// the one of an `Option` or a `Result` of the standard library, so the C
+/// names each case.
+#[test]
+fn the_case_of_an_enum_with_values_is_an_enum_of_c() {
+    let source = r#"Valued {
+    A
+    SomeInteger(I32)
+    SomeText(Text)
+}
+
+main {
+    valued = Valued.SomeText("hi")
+    valued {
+        A {}
+        SomeInteger(integer) print(integer)
+        SomeText(text) print(text)
+    }
+    xs = [4 5]
+    xs.first {
+        Some(x) print(x)
+        None print("none")
+    }
+    read_file("no/such/file.txt") {
+        Ok(text) print(text)
+        Err(_) print("no file")
+    }
+}
+"#;
+    let (dir, output) = build(source);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let c = read_to_string(dir.path().join("target/.c/main/main.c")).unwrap();
+    for named in [
+        "typedef enum Valued_Case : uint8_t {",
+        "    Valued_Case tag;",
+        "case VALUED_SOME_TEXT: {",
+        "OPTION_Z_SOME",
+        "RESULT_TEXT_OK",
+    ] {
+        assert!(c.contains(named), "{named}: {c}");
+    }
+    assert!(!c.contains(".tag == 0") && !c.contains("case 0:"), "{c}");
+    assert_eq!(run(source), "hi\n4\nno file\n");
 }

@@ -1,10 +1,10 @@
 //! The enums of a body: a case as a value, and a match, which runs the arm
 //! of the case a value is.
 //!
-//! A match keeps its value in a local no name can mean, and asks for the
-//! number of its case with an `if` for each arm.
+//! A match keeps its value in a local no name can mean, and runs the arm
+//! of its case.
 
-use std::iter::repeat_n;
+use std::{iter::repeat_n, mem::take};
 
 use super::{
     RECEIVER,
@@ -14,7 +14,7 @@ use super::{
     template::{Named, Pattern, Want},
 };
 use crate::{
-    ast::{self, BOOL, Bind, Comparison, TypeName},
+    ast::{self, BOOL, Bind, TypeName},
     error::{Error, Pos},
     layout::case_parts,
     names::starts_capital,
@@ -616,35 +616,16 @@ impl<'a> Scope<'a> {
         }
         self.joined(&before, ends);
         let ty = given.unwrap_or(Type::Unit);
-        // The last arm runs when no arm before it did, so it asks nothing.
-        let mut chain = None;
-        for (case, block) in branches.into_iter().rev() {
-            let kind = match (chain, case) {
-                (Some(next), Some(case)) => {
-                    let wanted = number(case, open)?;
-                    let condition = Expr {
-                        kind: ExprKind::Compare {
-                            first: Box::new(case_of(base.clone())),
-                            links: vec![(Comparison::Equal, wanted)],
-                            calls: Vec::new(),
-                        },
-                        ty: Type::Bool,
-                    };
-                    ExprKind::If {
-                        condition: Box::new(condition),
-                        then: block,
-                        otherwise: typed::Block {
-                            drops: Vec::new(),
-                            lines: None,
-                            steps: Vec::new(),
-                            tail: Some(Box::new(next)),
-                        },
-                    }
-                }
-                _ => ExprKind::Block(block),
-            };
-            chain = Some(Expr { kind, ty });
-        }
+        let kind = if let [(_, block)] = branches.as_mut_slice() {
+            // 1 arm runs whatever the case is.
+            ExprKind::Block(take(block))
+        } else {
+            ExprKind::Match {
+                value: Box::new(base),
+                arms: branches,
+            }
+        };
+        let chain = Some(Expr { kind, ty });
         let steps = if in_place {
             Vec::new()
         } else {

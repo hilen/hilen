@@ -202,6 +202,7 @@ impl Writer<'_> {
                 then,
                 otherwise,
             } => self.branch(condition, then, otherwise, expr.ty, f)?,
+            ExprKind::Match { value, arms } => self.switch(value, arms, expr.ty, f)?,
             ExprKind::Compare { .. } | ExprKind::Not(_) | ExprKind::Logic { .. } => {
                 let holds = self.truth(expr, f)?;
                 if holds.is_place() {

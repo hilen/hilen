@@ -1,21 +1,23 @@
 //! The types of the C. A number is a number of C with its bits. A text, a list,
 //! a function value and a heap are the address of their block in the standard
 //! library. A struct is a struct of C with its fields in their order. An enum
-//! is the number of its case, then the values of its cases in a union. An
-//! `Option` whose value has a spare value is that value alone, and `None` is
-//! the spare value. C decides where the bytes of each lie.
+//! whose cases hold no values is an enum of C. Any other enum is its case,
+//! of an enum of C of its own, then the values of its cases in a union. An
+//! `Option` whose value has a spare value is that value alone, and `None`
+//! is the spare value. C decides where the bytes of each lie.
 
 use std::ops::Range;
 
 use super::{
     Region, Writer,
     emit::{Out, member},
+    names::capitals,
 };
 use crate::{
-    cdecl::{defines_struct, std_structs},
+    cdecl::{defines_struct, std_enums, std_structs},
     layout::{Cases, case_parts, cases, count, live_part},
     number::{Whole, name_of},
-    typed::Type,
+    typed::{Struct, Type},
 };
 
 /// The name of the union of the values of the cases of an enum.
@@ -24,12 +26,18 @@ const CASES: &str = "as";
 const TAG: &str = "tag";
 /// The start of the name of a value of a case, with its place behind it.
 const VALUE: &str = "value_";
+/// The end of the name of the enum of C of the cases of an enum, like the
+/// one of `Valued_Case`.
+const CASE_ENUM: &str = "Case";
+/// The case `Some` of the `Option` of `std/option.h`, which holds a value
+/// by its address.
+pub(super) const ADDRESS_SOME: &str = "OPTION_SOME";
 
 impl Writer<'_> {
     /// The C name of each struct, and of its fields or cases.
     pub(super) fn name_structs(&mut self) {
         let program = self.program;
-        for name in std_structs() {
+        for name in std_structs().chain(std_enums()) {
             self.names.keep(name);
         }
         let std = self.std;
@@ -54,8 +62,6 @@ impl Writer<'_> {
             } else {
                 self.names.fresh(&base)
             };
-            self.structs.push(name);
-            self.from_std.push(from_std);
             let mut inside = self.names.apart();
             let fields: Vec<String> = if item.cases.is_empty() {
                 item.fields
@@ -68,9 +74,47 @@ impl Writer<'_> {
                     .map(|case| inside.local(&case.name))
                     .collect()
             };
+            let (case_type, cases) = self.name_cases(item, &name, from_std);
+            self.structs.push(name);
+            self.from_std.push(from_std);
             self.fields.push(fields);
+            self.cases.push(cases);
+            self.case_types.push(case_type);
             self.live.push(inside.fresh("alive"));
         }
+    }
+
+    /// The enum of C of the cases of the enum `item`, whose struct of C is
+    /// `name`, and the constant of each case, like `Valued_Case` and
+    /// `VALUED_SOME_TEXT`. Empty for a struct. The constants share 1 scope
+    /// with every other name of the C, and capitals tell the C that reads
+    /// one that it has no address. A header defines the names of a struct
+    /// `from_std` as they are, with no number behind them.
+    fn name_cases(&mut self, item: &Struct, name: &str, from_std: bool) -> (String, Vec<String>) {
+        if item.cases.is_empty() {
+            return (String::new(), Vec::new());
+        }
+        let names = &mut self.names;
+        let mut named = |base: String| {
+            if from_std {
+                names.keep(&base);
+                base
+            } else {
+                names.fresh(&base)
+            }
+        };
+        let case_type = if plain(item) {
+            name.to_string()
+        } else {
+            named(format!("{name}_{CASE_ENUM}"))
+        };
+        let prefix = capitals(name);
+        let cases = item
+            .cases
+            .iter()
+            .map(|case| named(format!("{prefix}_{}", capitals(&case.name))))
+            .collect();
+        (case_type, cases)
     }
 
     /// The name of a type as a part of a C name, like `Text_list`.
@@ -163,6 +207,11 @@ impl Writer<'_> {
         }
     }
 
+    /// The struct at `index` is an enum of C.
+    fn is_plain(&self, index: usize) -> bool {
+        plain(&self.program.structs[index])
+    }
+
     /// How many parts a value of the type has, see `layout`.
     pub(super) fn parts(&self, ty: Type) -> usize {
         count(&self.program.structs, ty)
@@ -209,6 +258,9 @@ impl Writer<'_> {
             if item.live && reals.start == live_part(&program.structs, index) {
                 return Some(format!(".{}", self.live[index]));
             }
+            return whole.then(String::new);
+        }
+        if plain(item) {
             return whole.then(String::new);
         }
         if reals == (0..1) {
@@ -310,6 +362,7 @@ impl Writer<'_> {
         match ty {
             Type::Struct(index) => match self.spared(index) {
                 Some(inner) => self.spare_part(inner),
+                None if self.is_plain(index) => (String::new(), false),
                 None => (format!(".{TAG}"), false),
             },
             Type::Bool | Type::Whole(_) => (String::new(), false),
@@ -349,7 +402,8 @@ impl Writer<'_> {
                 let operator = if case == 0 { "!=" } else { "==" };
                 format!("{value}{part} {operator} {}", self.none_part(index))
             }
-            None => format!("{value}.{TAG} == {case}"),
+            None if self.is_plain(index) => format!("{value} == {}", self.cases[index][case]),
+            None => format!("{value}.{TAG} == {}", self.cases[index][case]),
         }
     }
 
@@ -360,7 +414,17 @@ impl Writer<'_> {
         };
         match self.spared(index) {
             Some(_) => format!("(uint32_t)({})", self.is_case(ty, value, 1)),
+            None if self.is_plain(index) => value.to_string(),
             None => format!("{value}.{TAG}"),
+        }
+    }
+
+    /// The label of the case `case` in a `switch` on `case_of` of the enum
+    /// `ty`: the constant of its enum of C.
+    pub(super) fn case_label(&self, ty: Type, case: usize) -> String {
+        match ty {
+            Type::Struct(index) if !self.cases[index].is_empty() => self.cases[index][case].clone(),
+            _ => case.to_string(),
         }
     }
 
@@ -378,12 +442,16 @@ impl Writer<'_> {
         }
         let name = &self.structs[index];
         self.use_struct(index);
+        let constant = &self.cases[index][case];
+        if self.is_plain(index) {
+            return constant.clone();
+        }
         if data.is_empty() {
-            return format!("({name}){{ .{TAG} = {case} }}");
+            return format!("({name}){{ .{TAG} = {constant} }}");
         }
         let case_name = &self.fields[index][case];
         format!(
-            "({name}){{ .{TAG} = {case}, .{CASES}.{case_name} = {{ {} }} }}",
+            "({name}){{ .{TAG} = {constant}, .{CASES}.{case_name} = {{ {} }} }}",
             data.join(", ")
         )
     }
@@ -393,6 +461,10 @@ impl Writer<'_> {
         match ty {
             Type::Struct(index) => match self.spared(index) {
                 Some(inner) => self.with_spare(inner, spare),
+                None if self.is_plain(index) => {
+                    self.use_struct(index);
+                    format!("({}){spare}", self.structs[index])
+                }
                 None => {
                     self.use_struct(index);
                     format!("({}){{ .{TAG} = {spare} }}", self.structs[index])
@@ -429,6 +501,10 @@ impl Writer<'_> {
             Type::Heap(_) | Type::Weak(_) | Type::Handle(_) => "nullptr".to_string(),
             Type::Struct(index) => match self.spared(index) {
                 Some(inner) => self.zero(inner),
+                None if self.is_plain(index) => {
+                    self.use_struct(index);
+                    self.cases[index][0].clone()
+                }
                 None => {
                     self.use_struct(index);
                     format!("({}){{}}", self.structs[index])
@@ -443,6 +519,7 @@ impl Writer<'_> {
     /// The zero of a value of the type in the declaration of a C local.
     pub(super) fn zero_init(&self, ty: Type) -> String {
         match ty {
+            Type::Struct(index) if self.is_plain(index) => self.zero(ty),
             Type::Struct(index) if self.spared(index).is_none() => {
                 self.use_struct(index);
                 "{}".to_string()
@@ -557,8 +634,10 @@ impl Writer<'_> {
         let name = &self.structs[index];
         out.gap();
         let first = out.at();
-        out.line(&format!("typedef struct {name} {{"));
-        if item.cases.is_empty() {
+        if plain(item) {
+            self.write_enum(index, out);
+        } else if item.cases.is_empty() {
+            out.line(&format!("typedef struct {name} {{"));
             // A field with no parts, like one of an empty struct, takes no
             // bytes in C either.
             for (field, field_name) in item.fields.iter().zip(&self.fields[index]) {
@@ -571,29 +650,26 @@ impl Writer<'_> {
                 out.line(&format!("    bool {};", self.live[index]));
             }
         } else {
-            let tag = if item.cases.len() <= 256 {
-                "uint8_t"
-            } else {
-                "uint16_t"
-            };
-            out.line(&format!("    {tag} {TAG};"));
-            if item.cases.iter().any(|case| !case.data.is_empty()) {
-                out.line("    union {");
-                for (case, case_name) in item.cases.iter().zip(&self.fields[index]) {
-                    if case.data.is_empty() {
-                        continue;
-                    }
-                    out.line("        struct {");
-                    for (at, data) in case.data.iter().enumerate() {
-                        out.line(&format!(
-                            "            {};",
-                            self.member(*data, &format!("{VALUE}{at}"))
-                        ));
-                    }
-                    out.line(&format!("        }} {case_name};"));
+            self.write_enum(index, out);
+            out.line(&format!("}} {};", self.case_types[index]));
+            out.gap();
+            out.line(&format!("typedef struct {name} {{"));
+            out.line(&format!("    {} {TAG};", self.case_types[index]));
+            out.line("    union {");
+            for (case, case_name) in item.cases.iter().zip(&self.fields[index]) {
+                if case.data.is_empty() {
+                    continue;
                 }
-                out.line(&format!("    }} {CASES};"));
+                out.line("        struct {");
+                for (at, data) in case.data.iter().enumerate() {
+                    out.line(&format!(
+                        "            {};",
+                        self.member(*data, &format!("{VALUE}{at}"))
+                    ));
+                }
+                out.line(&format!("        }} {case_name};"));
             }
+            out.line(&format!("    }} {CASES};"));
         }
         out.line(&format!("}} {name};"));
         if let Some((pos, last)) = item.written
@@ -604,6 +680,21 @@ impl Writer<'_> {
                 last,
                 lines: first..out.at(),
             });
+        }
+    }
+
+    /// The head and the constants of the enum of C of the cases of the
+    /// enum at `index`, up to its `}`.
+    fn write_enum(&self, index: usize, out: &mut Out) {
+        let tag = tag_type(self.program.structs[index].cases.len());
+        out.line(&format!(
+            "typedef enum {} : {tag} {{",
+            self.case_types[index]
+        ));
+        let constants = &self.cases[index];
+        for (at, constant) in constants.iter().enumerate() {
+            let comma = if at + 1 < constants.len() { "," } else { "" };
+            out.line(&format!("    {constant}{comma}"));
         }
     }
 
@@ -680,6 +771,16 @@ impl Writer<'_> {
             _ => false,
         }
     }
+}
+
+/// An enum whose cases hold no values.
+fn plain(item: &Struct) -> bool {
+    !item.cases.is_empty() && item.cases.iter().all(|case| case.data.is_empty())
+}
+
+/// The C type of the number of the case of an enum of `cases` cases.
+fn tag_type(cases: usize) -> &'static str {
+    if cases <= 256 { "uint8_t" } else { "uint16_t" }
 }
 
 /// The C type of a whole number.

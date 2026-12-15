@@ -214,9 +214,9 @@ void Dictionary_put(Dictionary *list, void *key, const void *value, const math_t
 Option Dictionary_get(const Dictionary *list, const void *key, const math_type *type) {
     int64_t at = math_find_slot(list, key, type);
     if (at < 0) {
-        return (Option){.tag = 1};
+        return (Option){.tag = OPTION_NONE};
     }
-    return (Option){.tag = 0, .value = math_value_at(list, type, at)};
+    return (Option){.tag = OPTION_SOME, .value = math_value_at(list, type, at)};
 }
 
 bool Dictionary_contains(const Dictionary *list, const void *key, const math_type *type) {

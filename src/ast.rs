@@ -46,6 +46,9 @@ pub const VALUE: &str = "V";
 /// What a call writes in `< >` for a type its values tell, like the `_` of
 /// `apply<_, Text>(xs, f)`.
 pub const TOLD: &str = "_";
+/// The arm of a match for every case that has no arm of its own, and the
+/// name an arm gives to a value it leaves out.
+pub const ANY_CASE: &str = "_";
 /// The word in front of the name of a test, like `test adds { .. }`. It
 /// is a word only there, so a name can still be `test`.
 pub const TEST: &str = "test";

@@ -5,15 +5,11 @@ use std::mem::replace;
 
 use super::{Parser, unexpected};
 use crate::{
-    ast::{Arm, Bind, Block, Case, Expr, ExprKind, Struct, TypeName},
+    ast::{ANY_CASE, Arm, Bind, Block, Case, Expr, ExprKind, Struct, TypeName},
     error::{Error, Pos},
     lexer::{Token, TokenKind},
     names::starts_capital,
 };
-
-/// The arm of a match for every case that has no arm of its own, and the
-/// name an arm gives to a value it leaves out.
-pub(super) const ANY_CASE: &str = "_";
 
 impl Parser<'_> {
     /// An enum, like `Ip { V4 V6 }`. Its block holds only its cases, its

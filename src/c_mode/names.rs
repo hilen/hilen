@@ -301,11 +301,26 @@ fn joined(text: &str) -> String {
     name
 }
 
+/// `text` in capitals, with a `_` where a capital follows a small letter
+/// or a digit, like `IP_ADDRESS` for `IpAddress`.
+pub(super) fn capitals(text: &str) -> String {
+    let mut name = String::with_capacity(text.len() + 4);
+    let mut after_small = false;
+    for letter in text.chars() {
+        if letter.is_ascii_uppercase() && after_small {
+            name.push('_');
+        }
+        after_small = letter.is_ascii_lowercase() || letter.is_ascii_digit();
+        name.push(letter.to_ascii_uppercase());
+    }
+    name
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::{
-        cdecl::std_structs,
+        cdecl::{std_enums, std_structs},
         library::{HEADERS, MEMORY_HEADER},
     };
 
@@ -398,9 +413,10 @@ mod tests {
                 .is_some_and(|(_, end)| end.bytes().all(|byte| byte.is_ascii_digit()));
             assert!(!numbered, "{name}");
             assert_eq!(symbol_parts(name), None, "{name}");
-            // A struct name is kept in `name_structs`, the C of a program
-            // uses the struct of the header.
-            if std_structs().any(|known| known == name) {
+            // A struct name, and an enum of C with its constants, is kept
+            // in `name_structs`, the C of a program uses the one of the
+            // header.
+            if std_structs().chain(std_enums()).any(|known| known == name) {
                 continue;
             }
             assert_ne!(clean(name), *name, "a program can name something `{name}`");
@@ -432,5 +448,14 @@ mod tests {
         assert_eq!(math.fresh("hypot"), "hypot_2");
         assert_eq!(math.fresh("sqrtf"), "sqrtf_2");
         assert_eq!(math.apart().local("NAN"), "NAN_2");
+    }
+
+    #[test]
+    fn a_constant_of_an_enum_is_in_capitals() {
+        assert_eq!(capitals("Season"), "SEASON");
+        assert_eq!(capitals("IpAddress"), "IP_ADDRESS");
+        assert_eq!(capitals("V4"), "V4");
+        assert_eq!(capitals("Pair_R"), "PAIR_R");
+        assert_eq!(capitals("v4Only"), "V4_ONLY");
     }
 }

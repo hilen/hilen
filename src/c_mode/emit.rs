@@ -164,11 +164,17 @@ pub(super) struct Held {
 /// The innermost loop around the code, which says where `break` and
 /// `continue` go.
 pub(super) enum Loop {
-    /// A loop of C, whose `break` and `continue` are the ones of C.
-    Plain,
+    /// A loop of C, whose `break` and `continue` are the ones of C. Inside
+    /// a `switch`, which takes the `break` of C for itself, `break` goes to
+    /// `exit`, a label behind the loop made when one needs it.
+    Plain { exit: Option<String> },
     /// A counting loop: `continue` goes to its label, the step behind the
-    /// body.
-    Count { next: String, used: bool },
+    /// body. `break` goes where the one of a plain loop goes.
+    Count {
+        next: String,
+        used: bool,
+        exit: Option<String>,
+    },
     /// A loop the checker wrote out, 1 block for each element.
     Unrolled {
         next: String,
@@ -206,6 +212,9 @@ pub(super) struct Frame {
     /// The heaps a loop or a call works inside now.
     pub(super) holds: Vec<String>,
     pub(super) loops: Vec<Loop>,
+    /// How many loops stand around each `switch` the code is in, the
+    /// innermost last.
+    pub(super) switches: Vec<usize>,
     /// The line of the source the lines of C written now stand for, the
     /// line of the statement written now. None for the lines math writes
     /// on its own in front of the first statement.
@@ -238,6 +247,7 @@ impl Frame {
             waiting: Vec::new(),
             holds: Vec::new(),
             loops: Vec::new(),
+            switches: Vec::new(),
             mark: None,
             declared: Vec::new(),
             zeros: Vec::new(),
@@ -508,6 +518,13 @@ impl Frame {
     /// A label of its own for a `goto`.
     pub(super) fn label(&mut self, base: &str) -> String {
         self.names.fresh(base)
+    }
+
+    /// The label a `break` inside a `switch` jumps to, behind its loop.
+    pub(super) fn exit_label(&mut self, exit: Option<String>) {
+        if let Some(exit) = exit {
+            self.line(format!("{exit}: ;"));
+        }
     }
 }
 

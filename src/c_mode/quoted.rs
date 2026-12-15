@@ -231,6 +231,12 @@ impl Tally {
                 self.block(then);
                 self.block(otherwise);
             }
+            ExprKind::Match { value, arms } => {
+                self.expr(value);
+                for (_, block) in arms {
+                    self.block(block);
+                }
+            }
             ExprKind::Compare { first, links, .. } => {
                 self.expr(first);
                 for (_, right) in links {

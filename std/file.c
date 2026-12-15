@@ -40,9 +40,9 @@ static Text math_reason_of(const char *verb, TextView path, const TextView *to, 
 
 static Result math_done(Text reason) {
     if (reason.view.bytes == nullptr) {
-        return (Result){ .tag = 0 };
+        return (Result){ .tag = RESULT_OK };
     }
-    return (Result){ .tag = 1, .as.Err = { reason } };
+    return (Result){ .tag = RESULT_ERR, .as.Err = { reason } };
 }
 
 static int math_path_fits(TextView path) {
@@ -103,7 +103,7 @@ Result_Text math_read_file(TextView path) {
     Text reason = {0};
     FILE *file = math_open_read(path, "read", nullptr, &reason);
     if (file == nullptr) {
-        return (Result_Text){ .tag = 1, .as.Err = { reason } };
+        return (Result_Text){ .tag = RESULT_TEXT_ERR, .as.Err = { reason } };
     }
     math_bytes content = {nullptr, 0, 0};
     errno = 0;
@@ -113,9 +113,9 @@ Result_Text math_read_file(TextView path) {
     Result_Text result = {};
     if (read) {
         Text text = Text_new(content.bytes, (int64_t)content.length);
-        result = (Result_Text){ .tag = 0, .as.Ok = { text } };
+        result = (Result_Text){ .tag = RESULT_TEXT_OK, .as.Ok = { text } };
     } else {
-        result = (Result_Text){ .tag = 1, .as.Err = { math_reason_of("read", path, nullptr, error) } };
+        result = (Result_Text){ .tag = RESULT_TEXT_ERR, .as.Err = { math_reason_of("read", path, nullptr, error) } };
     }
     free(content.bytes);
     return result;
@@ -263,7 +263,7 @@ static int math_by_name(const void *first, const void *second) {
 Result_Text_list math_read_folder(TextView path) {
     if (!math_path_fits(path)) {
         Text reason = math_reason("read", path, nullptr, MATH_ZERO);
-        return (Result_Text_list){ .tag = 1, .as.Err = { reason } };
+        return (Result_Text_list){ .tag = RESULT_TEXT_LIST_ERR, .as.Err = { reason } };
     }
     Text held = {};
     DIR *folder = opendir(math_terminated(path, &held));
@@ -271,7 +271,7 @@ Result_Text_list math_read_folder(TextView path) {
     Text_drop(held);
     if (folder == nullptr) {
         Text reason = math_reason_of("read", path, nullptr, error);
-        return (Result_Text_list){ .tag = 1, .as.Err = { reason } };
+        return (Result_Text_list){ .tag = RESULT_TEXT_LIST_ERR, .as.Err = { reason } };
     }
     char **names = nullptr;
     size_t count = 0;
@@ -304,5 +304,5 @@ Result_Text_list math_read_folder(TextView path) {
         free(names[at]);
     }
     free(names);
-    return (Result_Text_list){ .tag = 0, .as.Ok = { list } };
+    return (Result_Text_list){ .tag = RESULT_TEXT_LIST_OK, .as.Ok = { list } };
 }

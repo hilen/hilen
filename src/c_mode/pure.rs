@@ -140,6 +140,9 @@ impl Reader<'_, '_> {
                 then,
                 otherwise,
             } => self.expr(condition) && self.block(then) && self.block(otherwise),
+            ExprKind::Match { value, arms } => {
+                self.expr(value) && arms.iter().all(|(_, block)| self.block(block))
+            }
             ExprKind::Compare { first, links, calls } => {
                 self.expr(first)
                     && links.iter().all(|(_, value)| self.expr(value))

@@ -178,24 +178,24 @@ void Array_insert(Array *list, int64_t index, const math_type *type, void *value
 
 Option Array_pop(Array *list, const math_type *type) {
     if (list->count == 0) {
-        return (Option){.tag = 1};
+        return (Option){.tag = OPTION_NONE};
     }
     list->count--;
-    return (Option){.tag = 0, .value = math_element(list, type, list->count)};
+    return (Option){.tag = OPTION_SOME, .value = math_element(list, type, list->count)};
 }
 
 Option Array_first(const Array *list, const math_type *type) {
     if (list->count == 0) {
-        return (Option){.tag = 1};
+        return (Option){.tag = OPTION_NONE};
     }
-    return (Option){.tag = 0, .value = math_element(list, type, 0)};
+    return (Option){.tag = OPTION_SOME, .value = math_element(list, type, 0)};
 }
 
 Option Array_last(const Array *list, const math_type *type) {
     if (list->count == 0) {
-        return (Option){.tag = 1};
+        return (Option){.tag = OPTION_NONE};
     }
-    return (Option){.tag = 0, .value = math_element(list, type, list->count - 1)};
+    return (Option){.tag = OPTION_SOME, .value = math_element(list, type, list->count - 1)};
 }
 
 static int64_t math_find(const Array *list, const void *value, math_key_same same,
@@ -217,9 +217,9 @@ Option_Z Array_index_of(const Array *list, const void *value, math_key_same same
                         const math_type *type) {
     int64_t at = math_find(list, value, same, type);
     if (at < 0) {
-        return (Option_Z){.tag = 1};
+        return (Option_Z){.tag = OPTION_Z_NONE};
     }
-    return (Option_Z){.tag = 0, .as.Some.value_0 = at};
+    return (Option_Z){.tag = OPTION_Z_SOME, .as.Some.value_0 = at};
 }
 
 static Array math_part(const Array *list, int64_t from, int64_t count,
