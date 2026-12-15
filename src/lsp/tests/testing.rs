@@ -25,8 +25,8 @@ fn a_test_is_read_like_a_function_that_no_call_reaches() {
     assert_eq!(describe(&local(1, "home")), "home: Text?");
     assert_eq!(describe(&local(1, "all")), "all: Text");
     let built_in = |name: &str| describe(&Symbol::Function(name.to_string()));
-    assert_eq!(built_in("expect"), "expect Bool");
-    assert_eq!(built_in("eprint"), "eprint T");
+    assert_eq!(built_in("expect"), "fn expect(a: Bool) -> Void");
+    assert_eq!(built_in("eprint"), "fn eprint<T>(a: T) -> Void");
     assert_eq!(built_in("env"), "env(name: Text) -> Text?");
     assert_eq!(built_in("read_line"), "read_line -> Text?");
     assert_eq!(built_in("read_input"), "read_input -> Text");

@@ -6,19 +6,21 @@
 //! the explicit code too. The server keeps the last explicit code of each
 //! file that built, an editor shows it while the file has a problem.
 
-use std::str::FromStr;
+use std::{collections::HashMap, str::FromStr};
 
 use lsp_types::{Uri, request::Request as RequestKind};
 use serde::{Deserialize, Serialize};
 use url::Url;
 
 use super::{
-    Server,
+    Server, View,
     content::{Named, SCHEME, named},
+    index::{Function, LocalKind, Symbol, Ty},
+    known::Home,
     shelf::{REFLECTION_NAME, std_names, std_text},
 };
 use crate::{
-    ast::Program,
+    ast::{ANY, Program},
     check::{Facts, World, check},
     error::Origin,
     explicit::{self, Explicit},
@@ -72,6 +74,7 @@ pub struct Problem {
 
 /// The explicit code the server keeps of a file.
 pub(super) struct Kept {
+    signatures: HashMap<String, String>,
     text: String,
     starts: Vec<(u32, u32)>,
     problem: Option<Problem>,
@@ -112,10 +115,83 @@ fn starts_of(made: &Explicit) -> Vec<(u32, u32)> {
         .collect()
 }
 
+fn partial_signature(function: &Function, generic_owner: bool) -> String {
+    let mut params = Vec::new();
+    if let Some(owner) = &function.owner
+        && !function.on_type
+    {
+        params.push(format!("self: {}", owner.written()));
+    }
+    let mut types = function.types.clone();
+    for local in &function.locals {
+        if local.kind == LocalKind::Parameter {
+            if !generic_owner && types.is_empty() && local.ty.as_ref() == Some(&Ty::any()) {
+                types.push(ANY.to_string());
+            }
+            params.push(local.describe());
+        }
+    }
+    let mut head = if function.on_type {
+        "static fn "
+    } else {
+        "fn "
+    }
+    .to_string();
+    head.push_str(&function.name);
+    if !types.is_empty() {
+        head.push_str(&format!("<{}>", types.join(", ")));
+    }
+    let result = function
+        .result
+        .as_ref()
+        .map_or_else(|| "?".to_string(), Ty::written);
+    format!("{head}({}) -> {result}", params.join(", "))
+}
+
 impl Server {
+    pub(super) fn signature(&self, uri: &Uri, view: &View, symbol: &Symbol) -> Option<String> {
+        let known = view.known();
+        let (known, local) = match symbol {
+            Symbol::Of { library, symbol } => (known.within(library), symbol.as_ref()),
+            other => (known, other),
+        };
+        let (home, function) = match local {
+            Symbol::Function(name) => known.free(name)?,
+            Symbol::Method { owner, name } => known.method(owner, name)?,
+            _ => return None,
+        };
+        let owner = function.owner.as_ref().and_then(Ty::owner);
+        let key = match owner {
+            Some(owner) => format!("{owner}.{}", function.name),
+            None => function.name.clone(),
+        };
+        let checked = self.checked_signature(uri, view, home, &key);
+        Some(checked.unwrap_or_else(|| {
+            let generic_owner = owner.is_some_and(|name| known.template(name));
+            partial_signature(function, generic_owner)
+        }))
+    }
+
+    fn checked_signature(&self, uri: &Uri, view: &View, home: Home, key: &str) -> Option<String> {
+        let file = match home {
+            Home::Here => uri,
+            Home::Library(at) => view.shelf.get(at)?.uri.as_ref()?,
+        };
+        if let Some(Named::Std(name)) = named(file) {
+            return std_explicit(&name).ok()?.signatures.remove(key);
+        }
+        let source = source_of(file);
+        let kept = self.explicit.get(source.as_ref().unwrap_or(file))?;
+        if kept.problem.is_some() && source.is_none() {
+            return None;
+        }
+        kept.signatures.get(key).cloned()
+    }
+
     /// The file at `uri` built, `made` is its explicit code.
     pub(super) fn built(&mut self, uri: &Uri, made: &Explicit) {
         let kept = Kept {
+            signatures: made.signatures.clone(),
             text: made.text.clone(),
             starts: starts_of(made),
             problem: None,
@@ -127,6 +203,7 @@ impl Server {
     /// one that built.
     pub(super) fn broke(&mut self, uri: &Uri, problem: Problem) {
         let kept = self.explicit.entry(uri.clone()).or_insert_with(|| Kept {
+            signatures: HashMap::new(),
             text: String::new(),
             starts: Vec::new(),
             problem: None,

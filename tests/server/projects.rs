@@ -81,12 +81,18 @@ fn a_file_of_a_project_knows_the_other_files_and_the_libraries() {
     assert!(editor.problems().diagnostics.is_empty());
     let at = |character| TextDocumentPositionParams::new(file.clone(), Position::new(1, character));
 
-    assert_eq!(hover(&mut editor, &at(11)), "```math\nhalf R -> R\n```");
+    assert_eq!(
+        hover(&mut editor, &at(11)),
+        "```math\nfn half(a: R) -> R\n```"
+    );
     let (other, name) = target(&mut editor, &at(11));
     assert_eq!(name, "half");
     assert_eq!(other, address(&dir.path().join("app/a.math")));
 
-    assert_eq!(hover(&mut editor, &at(16)), "```math\ndouble R -> R\n```");
+    assert_eq!(
+        hover(&mut editor, &at(16)),
+        "```math\nfn double(a: R) -> R\n```"
+    );
     let (source, name) = target(&mut editor, &at(16));
     assert_eq!(name, "double");
     // A library the project uses from the folder of its project leads to
@@ -310,7 +316,10 @@ fn a_name_with_its_library_in_front_leads_to_the_library() {
     let at = |character| TextDocumentPositionParams::new(file.clone(), Position::new(1, character));
 
     // The name behind the dot is the one of the library.
-    assert_eq!(hover(&mut editor, &at(15)), "```math\ndouble R -> R\n```");
+    assert_eq!(
+        hover(&mut editor, &at(15)),
+        "```math\nfn double(a: R) -> R\n```"
+    );
     let (export, name) = target(&mut editor, &at(15));
     assert_eq!(name, "double");
     assert_eq!(export, export_address(&dir.path().join("app"), "geo"));

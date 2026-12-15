@@ -178,7 +178,7 @@ fn print_is_built_in_and_has_no_place() {
     assert_eq!(alone(&index).definition(&print.symbol), None);
     assert_eq!(
         alone(&index).describe(&print.symbol, SOURCE).unwrap(),
-        "print T"
+        "fn print<T>(a: T) -> Void"
     );
 }
 

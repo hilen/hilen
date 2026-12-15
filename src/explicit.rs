@@ -25,6 +25,7 @@ use crate::{
 
 /// The explicit text of 1 source.
 pub struct Explicit {
+    pub signatures: HashMap<String, String>,
     pub text: String,
     /// Where the code of the lines of the source starts in the text: pairs
     /// of a line of the source and a line of the text, both from 0, in
@@ -56,6 +57,7 @@ pub fn write(source: &str, origin: Origin, program: &Program, facts: &Facts) -> 
         })
         .collect();
     let mut printer = Printer {
+        signatures: HashMap::new(),
         source,
         tokens: scanned.tokens,
         at,
@@ -77,6 +79,7 @@ pub fn write(source: &str, origin: Origin, program: &Program, facts: &Facts) -> 
     Explicit {
         text,
         starts: starts(&marks),
+        signatures: printer.signatures,
     }
 }
 
@@ -108,6 +111,7 @@ enum Item<'a> {
 }
 
 pub(super) struct Printer<'a> {
+    signatures: HashMap<String, String>,
     source: &'a str,
     tokens: Vec<Token>,
     /// The place of each token in the list, by its line and its column.
@@ -198,8 +202,8 @@ impl<'a> Printer<'a> {
             docs.push(match item {
                 Item::Struct(item) => self.structure(item),
                 Item::Impl(block) => self.methods(block),
-                Item::Function(function) => self.function(function, None, ""),
-                Item::Test(test) => self.function(test, None, "test "),
+                Item::Function(function) => self.function(function, None, "", None),
+                Item::Test(test) => self.function(test, None, "test ", None),
                 Item::Constant(constant) => self.constant(constant),
                 Item::Import(index, import) => self.import(*index, import),
             });
@@ -378,7 +382,7 @@ impl<'a> Printer<'a> {
             inside.extend(self.comments_before(function.pos.line));
             let receiver = (!is_static).then_some(owner.as_str());
             let word = if is_static { "static " } else { "" };
-            inside.push(self.function(function, receiver, word));
+            inside.push(self.function(function, receiver, word, Some(&block.target.name)));
         }
         Doc::Group(
             Some(0),
@@ -427,7 +431,13 @@ impl<'a> Printer<'a> {
 
     /// The head and the body of a function. `receiver` is the type of the
     /// `self` of a method, `word` stands in front of `fn`.
-    fn function(&mut self, function: &Function, receiver: Option<&str>, word: &str) -> Doc {
+    fn function(
+        &mut self,
+        function: &Function,
+        receiver: Option<&str>,
+        word: &str,
+        owner: Option<&str>,
+    ) -> Doc {
         self.named.clear();
         self.handed.clear();
         let mark = Doc::Mark(function.pos.line);
@@ -494,6 +504,7 @@ impl<'a> Printer<'a> {
                 if lent { "&" } else { "" },
             ));
         }
+        let mut signature = format!("{head}({})", params.join(", "));
         let mut docs = vec![
             mark,
             text(head),
@@ -512,8 +523,15 @@ impl<'a> Printer<'a> {
         };
         let gives = result.as_ref().is_some_and(|result| result != VOID);
         if let Some(result) = &result {
-            docs.push(text(format!(" -> {result}")));
+            let suffix = format!(" -> {result}");
+            signature.push_str(&suffix);
+            docs.push(text(suffix));
         }
+        let key = match owner {
+            Some(owner) => format!("{owner}.{}", function.name),
+            None => function.name.clone(),
+        };
+        self.signatures.insert(key, signature);
         match &function.body {
             Body::Code(block) => {
                 docs.push(text(" "));

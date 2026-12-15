@@ -42,17 +42,24 @@ impl CCode {
         }
         let apart: HashSet<usize> = self.apart.iter().copied().collect();
         let (mut line, mut at) = (0, 0);
-        for region in &self.regions {
+        let groups = self.regions.chunk_by(|a, b| {
+            a.first == b.first && a.last == b.last && a.lines.end <= b.lines.start
+        });
+        for group in groups {
+            let region = &group[0];
             let first = region.first.saturating_sub(1);
-            let lines = region.lines.clone();
-            // A second copy of a template stands where the first one has
-            // its source already.
+            let lines = region.lines.start..group[group.len() - 1].lines.end;
             if first < line || lines.start < at {
                 continue;
             }
             map.between(line..first, at..lines.start);
             let end = region.last.max(region.first);
-            map.region(first..end, lines.clone(), (&marked, &apart));
+            if group.len() == 1 {
+                map.region(first..end, lines.clone(), (&marked, &apart));
+            } else {
+                // A funnel cannot go back to the first source line for each instance.
+                map.pieces.push((first..end, lines.clone()));
+            }
             (line, at) = (end, lines.end);
         }
         map.between(line..source.len(), at..c.len());
@@ -445,15 +452,19 @@ mod tests {
     }
 
     #[test]
-    fn a_second_copy_of_a_template_has_no_source() {
-        let source = "square T = a * a\n";
-        let c = "static double square(double a) {\n}\nstatic int64_t square_2(int64_t a) {\n}\n";
-        let made = code(
-            c,
-            vec![(1, 0), (1, 2)],
-            vec![region(1, 1, 0..2), region(1, 1, 2..4)],
-        );
-        assert_eq!(made.starts(source), [(0, 0), (1, 2), (1, 5)]);
+    fn one_funnel_covers_all_instances_of_a_template() {
+        let source =
+            "double T = a * 2\n\nmain {\n    print(double(5))\n    print(double(5.4))\n}\n";
+        let Ok(made) = c_of_text(source, "functions.math") else {
+            panic!("functions.math has no C");
+        };
+        let starts = made.starts(source);
+        let piece = |part| piece_of(source, &made.text, &starts, part);
+        let (lines, body) = piece("static int64_t double_");
+        assert_eq!(lines, 1..2);
+        assert_eq!(piece("static double double_"), (lines, body.clone()));
+        assert_eq!(body.last().unwrap(), "}");
+        assert_eq!(piece("static void math_main()").0, 3..4);
     }
 
     #[test]

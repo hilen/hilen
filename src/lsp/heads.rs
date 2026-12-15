@@ -8,12 +8,12 @@ use crate::{
 
 /// The head of `print` as a line of code. It takes a number or a struct,
 /// so its 1 value is a `T`.
-const PRINT_HEADER: &str = "print T";
+const PRINT_HEADER: &str = "fn print<T>(a: T) -> Void";
 /// The heads of `eprint`, which takes what `print` takes, and of `expect`.
-const EPRINT_HEADER: &str = "eprint T";
-const EXPECT_HEADER: &str = "expect Bool";
+const EPRINT_HEADER: &str = "fn eprint<T>(a: T) -> Void";
+const EXPECT_HEADER: &str = "fn expect(a: Bool) -> Void";
 /// The head of `refuse`, which stops the build with its text.
-const REFUSE_HEADER: &str = "refuse Text";
+const REFUSE_HEADER: &str = "fn refuse(a: Text) -> Void";
 
 /// Every built in function, by its name, with its head as a line of code.
 pub fn built_in_heads() -> Vec<(&'static str, String)> {

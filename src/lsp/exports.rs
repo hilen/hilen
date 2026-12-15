@@ -54,6 +54,7 @@ impl Server {
 /// of the file.
 pub(super) fn export_view(source: &str, export: &str) -> Explicit {
     Explicit {
+        signatures: Default::default(),
         text: export.to_string(),
         starts: once_top(pairs(source, export)),
     }

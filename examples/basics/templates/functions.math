@@ -1,0 +1,7 @@
+double T = a * 2
+
+main {
+    print(double(5))
+    print(double(5.4))
+    print(double(U8(2)))
+}

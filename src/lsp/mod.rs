@@ -506,7 +506,9 @@ impl Server {
             let line = self.named_line(&place.text_document.uri, library)?;
             format!("```{TOML}\n{line}\n```")
         } else {
-            let code = view.known().describe(&symbol, view.text)?;
+            let code = self
+                .signature(&place.text_document.uri, &view, &symbol)
+                .or_else(|| view.known().describe(&symbol, view.text))?;
             let mut value = format!("```{NAME}\n{code}\n```");
             // A built in type has no source to show, a sentence says what
             // it is.

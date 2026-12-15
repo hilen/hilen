@@ -22,7 +22,7 @@ const FORMULA_PRINTS: &str = "14\n5.344535435783466e+69\n";
 
 /// What each example prints, by its path in the folder `examples`. A person
 /// writes the examples. `libraries` is a project that uses the library `gm`.
-const EXAMPLES: [(&str, &str); 9] = [
+const EXAMPLES: [(&str, &str); 10] = [
     (
         "basics/containers/array.math",
         "7\nfalse\n[1 2 3 4 5 6 7]\n",
@@ -31,7 +31,8 @@ const EXAMPLES: [(&str, &str); 9] = [
     ("basics/enums/valued.math", "Helloo\n"),
     ("basics/functions.math", "No params\n8\nHellooy\n"),
     ("basics/hello.math", "hello world\n"),
-    ("basics/structures.math", "Point: 1 - 2\n2.23606797749979\n"),
+    ("basics/methods.math", "Point: 1 - 2\n2.23606797749979\n"),
+    ("basics/templates/functions.math", "10\n10.8\n4\n"),
     (
         "basics/text.math",
         "Message: Hello world! alalal is 19 characters length\n",
