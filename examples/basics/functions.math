@@ -1,0 +1,15 @@
+no_params {
+    print("No params")
+}
+
+implicit_param R = a * 2
+
+explicit_param(text: Text) {
+    print(text)
+}
+
+main {
+    no_params()
+    print(implicit_param(4))
+    explicit_param("Hellooy")
+}

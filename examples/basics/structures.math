@@ -1,0 +1,7 @@
+Point {
+    x: R
+    y: R
+}
+
+main {
+}
