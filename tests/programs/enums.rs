@@ -3,7 +3,7 @@
 
 use std::fs::read_to_string;
 
-use super::{build, error, folder, math, run, run_in};
+use super::{build, error, folder, freed, math, run, run_in};
 
 /// The enum most of the tests on mistakes work with. It takes 5 lines.
 const IP: &str = "Ip {\n    V4\n    V6\n}\n\n";
@@ -653,6 +653,85 @@ main {
     assert!(c.contains(".tag) {"), "{c}");
     assert!(c.contains("goto done"), "{c}");
     assert_eq!(run(source), "2\n3\n4\n6\n");
+}
+
+/// A match on a local or a field of one reads it where it is, with no
+/// copy. An arm that changes the local still has the parts of the case it
+/// matched.
+#[test]
+fn a_match_on_a_local_or_a_field_reads_it_with_no_copy() {
+    let source = r#"Season {
+    Winter
+    Spring
+}
+
+Season {
+    name = self {
+        Winter "Winter"
+        Spring "Spring"
+    }
+}
+
+Note {
+    Blank
+    Said(Text)
+}
+
+Day {
+    season: Season
+    note: Note
+}
+
+Day {
+    warm = self.season {
+        Winter false
+        Spring true
+    }
+}
+
+Shape {
+    Circle(R)
+    Rect(R R)
+}
+
+main {
+    season = Season.Spring
+    print(season.name)
+    day = Day { season: Season.Winter note: Note.Said("snow") }
+    print(day.warm)
+    day.note {
+        Blank print("blank")
+        Said(text) print(text)
+    }
+    shape = Shape.Rect(2 3)
+    area = shape {
+        Circle(r) 3 * r^2
+        Rect(w h) {
+            shape = Shape.Circle(10)
+            w * h
+        }
+    }
+    print(area)
+    print(shape)
+}
+"#;
+    let (dir, output) = build(source);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let c = read_to_string(dir.path().join("target/.c/main/main.c")).unwrap();
+    for read in [
+        "switch (self) {",
+        "switch (self.season) {",
+        "switch (day.note.tag) {",
+        "switch (shape.tag) {",
+    ] {
+        assert!(c.contains(read), "{read}: {c}");
+    }
+    assert!(!c.contains(" value = "), "{c}");
+    assert_eq!(freed(source), "Spring\nfalse\nsnow\n6\nCircle(10)\n");
 }
 
 /// The case of an enum with values is of an enum of C of its own, and so is

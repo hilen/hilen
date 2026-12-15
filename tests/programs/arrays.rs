@@ -1,6 +1,8 @@
 //! The built in methods of an array.
 
-use super::{error, freed, stops};
+use std::fs::read_to_string;
+
+use super::{build, error, freed, stops};
 
 #[test]
 fn an_array_gives_its_elements_in_another_order_and_parts_of_them() {
@@ -213,4 +215,57 @@ fn reserve_takes_no_count_below_0() {
         stops(source).1,
         "error: `reserve` takes a count from 0 on, not -1\n"
     );
+}
+
+/// A method of a list that C does is its C function, called where the
+/// method is called, and `count` and `is_empty` read the field of the list.
+/// No function of C stands in between, and a number C takes by its address
+/// is written in the call.
+#[test]
+fn a_method_of_c_is_called_where_it_stands() {
+    let source = "main {\n    array = [1 2 3]\n    array.append(4)\n    print(array.count)\n    print(array.is_empty)\n}\n";
+    assert_eq!(freed(source), "4\nfalse\n");
+    let (dir, output) = build(source);
+    assert!(output.status.success());
+    let c = read_to_string(dir.path().join("target/.c/main/main.c")).unwrap();
+    for line in [
+        "Array_append(&array, &table_Z_list, &(int64_t){4});",
+        "math_print_int64_line(array.count);",
+        "math_print_bool_line(array.count == 0);",
+    ] {
+        assert!(c.contains(line), "{line} is not in:\n{c}");
+    }
+    assert!(!c.contains("Array_Z_"), "{c}");
+}
+
+/// A list of lists, a dictionary of lists and a list of heaps name the
+/// functions of the standard library in their tables, with the table of
+/// what an element holds. The C has no function of its own for them.
+#[test]
+fn a_list_of_lists_takes_the_functions_of_the_standard_library() {
+    let source = r#"Node {
+    value: Z
+}
+
+main {
+    lists = [[1] [2 3]]
+    copy = lists.clone()
+    print(copy)
+    named: [Text: [Z]] = ["a": [4]]
+    print(named.clone())
+    nodes = [Heap.new(Node { value: 5 })]
+    print(nodes[0].value)
+}
+"#;
+    assert_eq!(freed(source), "[[1] [2 3]]\n[\"a\": [4]]\n5\n");
+    let (dir, output) = build(source);
+    assert!(output.status.success());
+    let c = read_to_string(dir.path().join("target/.c/main/main.c")).unwrap();
+    for line in [
+        "    .clone = Array_clone_at,\n    .release = Array_drop_at,\n    .inner = &table_Z_list,\n",
+        "    .release = Heap_drop_at,\n    .inner = &table_Node_list,\n",
+    ] {
+        assert!(c.contains(line), "{line} is not in:\n{c}");
+    }
+    assert!(!c.contains("in_place"), "{c}");
 }

@@ -10,18 +10,26 @@ typedef uint64_t (*math_key_hash)(const void *);
 typedef bool (*math_key_same)(const void *, const void *);
 typedef bool (*math_key_less)(const void *, const void *);
 
+/* The table of a list, a dictionary or a heap. `clone` and `release` copy
+   or drop an element where it stands, and get `inner`, the table of what an
+   element holds when it is a list, a dictionary or a heap itself. The ones
+   of a key get `key_inner`. */
 typedef struct math_type {
     int64_t size;
     int64_t key_size;
     int64_t value_at;
     int64_t slot;
-    math_each clone;
-    math_each release;
-    math_each key_clone;
-    math_each key_release;
+    void (*clone)(void *at, const struct math_type *inner);
+    void (*release)(void *at, const struct math_type *inner);
+    void (*key_clone)(void *at, const struct math_type *inner);
+    void (*key_release)(void *at, const struct math_type *inner);
     math_key_hash key_hash;
     math_key_same key_same;
+    const struct math_type *inner;
+    const struct math_type *key_inner;
 } math_type;
+
+typedef void (*math_on_element)(void *at, const math_type *inner);
 
 typedef struct Array {
     unsigned char *data;
@@ -33,6 +41,8 @@ typedef bool (*math_less)(const void *, const void *, const void *);
 
 Array Array_new(int64_t count, const math_type *type);
 Array Array_clone(const Array *list, const math_type *type);
+void Array_clone_at(void *at, const math_type *inner);
+void Array_drop_at(void *at, const math_type *inner);
 void Array_drop(Array list, const math_type *type);
 int64_t Array_count(const Array *list);
 bool Array_is_empty(const Array *list);

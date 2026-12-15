@@ -10,6 +10,7 @@ use super::{
     body::{Kind, Local, Scope},
     cases::{CASE_NUMBER, case_of},
     expr::{live, unknown},
+    heap::is_named,
     known::constant,
     template::Want,
 };
@@ -292,14 +293,22 @@ impl<'a> Scope<'a> {
         let Some(Type::Struct(result)) = self.option_of(Type::Struct(owner), pos)? else {
             return Ok(unknown());
         };
-        let held = self.locals.len();
-        self.locals.push(Local {
-            name: "",
-            ty: base.ty,
-            kind: Kind::Variable,
-            declared: None,
-            known: None,
+        // A builder that holds no heap is read where it is in a local or a
+        // field of one, nothing runs between the reads of its slots.
+        let held = (tables.moves(base.ty) || !is_named(&base)).then(|| {
+            self.locals.push(Local {
+                name: "",
+                ty: base.ty,
+                kind: Kind::Variable,
+                declared: None,
+                known: None,
+            });
+            self.locals.len() - 1
         });
+        let whole = match held {
+            Some(held) => self.local(held),
+            None => base.clone(),
+        };
         let slots = &tables.structs[builder].fields;
         let mut set: Option<Expr> = None;
         let mut values = Vec::with_capacity(slots.len());
@@ -307,7 +316,7 @@ impl<'a> Scope<'a> {
             let reals = part(&tables.structs, builder, at);
             let slot_value = Expr {
                 kind: ExprKind::Part {
-                    base: Box::new(self.local(held)),
+                    base: Box::new(whole.clone()),
                     reals: reals.clone(),
                 },
                 ty: slot.ty,
@@ -318,17 +327,17 @@ impl<'a> Scope<'a> {
                 _ => return Ok(unknown()),
             };
             let inner = reals.start + some.start..reals.start + some.end;
-            // A value that holds a heap moves out of the builder.
-            let kind = if tables.moves(field) {
-                ExprKind::Heap(HeapOp::Move {
+            // A value that holds a heap moves out of the builder, which then
+            // holds a heap too and has its local.
+            let kind = match held {
+                Some(held) if tables.moves(field) => ExprKind::Heap(HeapOp::Move {
                     local: held,
                     reals: inner,
-                })
-            } else {
-                ExprKind::Part {
-                    base: Box::new(self.local(held)),
+                }),
+                _ => ExprKind::Part {
+                    base: Box::new(whole.clone()),
                     reals: inner,
-                }
+                },
             };
             let inside = Expr { kind, ty: field };
             let value = if tables.optional(field) {
@@ -408,6 +417,9 @@ impl<'a> Scope<'a> {
                 ty: Type::Struct(result),
             },
             None => some,
+        };
+        let Some(held) = held else {
+            return Ok(tail);
         };
         let place = Place {
             local: held,

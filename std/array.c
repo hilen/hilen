@@ -27,12 +27,12 @@ static Array math_make(int64_t capacity, const math_type *type) {
 }
 
 static void math_each_element(const Array *list, const math_type *type, int up) {
-    math_each value = up ? type->clone : type->release;
+    math_on_element value = up ? type->clone : type->release;
     if (value == nullptr) {
         return;
     }
     for (int64_t at = 0; at < list->count; at++) {
-        value(math_element(list, type, at));
+        value(math_element(list, type, at), type->inner);
     }
 }
 
@@ -56,6 +56,15 @@ Array Array_clone(const Array *list, const math_type *type) {
     }
     math_each_element(&copy, type, 1);
     return copy;
+}
+
+void Array_clone_at(void *at, const math_type *inner) {
+    Array *list = at;
+    *list = Array_clone(list, inner);
+}
+
+void Array_drop_at(void *at, const math_type *inner) {
+    Array_drop(*(Array *)at, inner);
 }
 
 int64_t Array_count(const Array *list) {
@@ -160,7 +169,7 @@ void Array_remove(Array *list, int64_t index, const math_type *type) {
     int64_t at = math_place(list, index, list->count - 1);
     unsigned char *slot = math_element(list, type, at);
     if (type->release != nullptr) {
-        type->release(slot);
+        type->release(slot, type->inner);
     }
     size_t behind = (size_t)((list->count - at - 1) * type->size);
     memmove(slot, slot + type->size, behind);

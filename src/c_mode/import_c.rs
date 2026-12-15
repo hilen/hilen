@@ -1,6 +1,7 @@
-//! The C of a function whose body is `{ import C }`: a call of the C
-//! function of the standard library, which gets each value in the form its
-//! declaration takes.
+//! A function whose body is `{ import C }` is a C function of the
+//! standard library, which gets each value in the form its declaration
+//! takes. A call of it calls that C function where it stands. Only a use
+//! as a function value needs a C function of its own, which calls it.
 
 use super::{
     Writer,
@@ -57,15 +58,16 @@ impl Writer<'_> {
         let views: Vec<bool> = (0..locals.len())
             .map(|local| self.is_view(at, local))
             .collect();
-        let args = self.c_args(decl, &locals, &views)?;
-        let call = format!("{symbol}({})", args.join(", "));
         let changing = function.changing;
         let result = function.result;
         let mut f = Frame::new(names, usize::MAX);
+        let places = vec![true; locals.len()];
+        let args = self.c_args(decl, &locals, (&views, &places), &mut f)?;
+        let call = format!("{symbol}({})", args.join(", "));
         let given = if decl.result.is_void() {
             f.line(format!("{call};"));
             String::new()
-        } else if decl.result.name == "Option" && decl.result.pointers == 0 {
+        } else if address_option(decl) {
             // An element comes as its address. A method that only reads
             // the list gives a copy of it, one that changes the list takes
             // it over.
@@ -86,10 +88,32 @@ impl Writer<'_> {
         }])
     }
 
+    /// The call of the C function `symbol` for a call of a function whose
+    /// body is `import C` of it. `values` are the C of what the call gives
+    /// it with their types, first the struct a changing method changes,
+    /// `views` says which of them are views, and `places` which of them
+    /// are places whose address C gets as it is.
+    pub(super) fn c_call(
+        &mut self,
+        symbol: &str,
+        values: &[(String, Type)],
+        (views, places): (&[bool], &[bool]),
+        f: &mut Frame,
+    ) -> Result<String, Error> {
+        if let Some((list, _)) = values.first()
+            && let Some(read) = field_read(symbol, list)
+        {
+            return Ok(read);
+        }
+        let decl = declaration(symbol).ok_or_else(refused)?;
+        let args = self.c_args(decl, values, (views, places), f)?;
+        Ok(format!("{symbol}({})", args.join(", ")))
+    }
+
     /// The `Option` of the type `ty` from the `Option` of C at `address`,
     /// which holds the address of the value: a copy of the value with
     /// `copy`, else the value itself.
-    fn addressed(
+    pub(super) fn addressed(
         &mut self,
         address: &str,
         ty: Type,
@@ -139,13 +163,19 @@ impl Writer<'_> {
         &mut self,
         decl: &CDecl,
         locals: &[(String, Type)],
-        views: &[bool],
+        (views, places): (&[bool], &[bool]),
+        f: &mut Frame,
     ) -> Result<Vec<String>, Error> {
         let element = match locals.first().map(|(_, ty)| *ty) {
             Some(Type::Array(at)) => Some(self.program.arrays[at]),
             _ => None,
         };
-        let mut written = locals.iter().zip(views);
+        let mut written = locals.iter().zip(
+            views
+                .iter()
+                .zip(places)
+                .map(|(view, place)| (*view, *place)),
+        );
         let mut args = Vec::with_capacity(decl.params.len());
         let mut params = decl.params.iter();
         while let Some(CParam { ty, .. }) = params.next() {
@@ -165,35 +195,61 @@ impl Writer<'_> {
                 }
                 // The function value goes as the closure behind it.
                 "math_less" => {
-                    let ((name, _), _) = written.next().ok_or_else(refused)?;
+                    let ((name, ty), (_, place)) = written.next().ok_or_else(refused)?;
                     args.push(self.less_helper(element.ok_or_else(refused)?));
                     params.next();
-                    args.push(format!("&{name}"));
+                    args.push(self.address_in(name, *ty, place, f));
                     continue;
                 }
                 _ => {}
             }
-            let ((name, _), view) = written.next().ok_or_else(refused)?;
+            let ((name, value_type), (view, place)) = written.next().ok_or_else(refused)?;
             // A text C only reads goes as its view. A value C reads or
             // changes gets the address of its place, and an element of any
             // type the address of its bytes, which for a view is a text
             // with no block.
             if ty.name == VIEW && ty.pointers == 0 {
-                args.push(if *view {
+                args.push(if view {
                     name.clone()
                 } else {
                     member(name, ".view")
                 });
-            } else if ty.name == "void" && *view {
+            } else if ty.name == "void" && view {
                 args.push(format!("&(Text){{{name}, 0}}"));
             } else if (ty.pointers == 1 && OWNERS.contains(&ty.name.as_str())) || ty.name == "void"
             {
-                args.push(address_of(name));
+                args.push(self.address_in(name, *value_type, place, f));
             } else {
                 args.push(name.clone());
             }
         }
         Ok(args)
+    }
+
+    /// The address of a value C reads or changes where it is: of its
+    /// place, of a value of C written in the call, or of a C local it goes
+    /// into first. `place` says the value is a place, also one read through
+    /// a pointer.
+    fn address_in(&self, value: &str, ty: Type, place: bool, f: &mut Frame) -> String {
+        let address = address_of(value);
+        let c_type = self.c_type(ty);
+        if place
+            || !address.starts_with('&')
+            || CExpr::fixed(value).is_place()
+            || value.starts_with(&format!("({c_type}){{"))
+        {
+            return address;
+        }
+        // A struct of C takes a list of its fields in braces, not a value
+        // of its own type, so it goes into a local.
+        let fields = matches!(
+            ty,
+            Type::Struct(_) | Type::Text | Type::Array(_) | Type::Dict(_) | Type::Function(_)
+        );
+        if fields {
+            return format!("&{}", f.temp(&c_type, "read", value, false).text);
+        }
+        format!("&({c_type}){{{value}}}")
     }
 
     /// The table a `math_type` of the call of `decl` reads: the one of
@@ -224,5 +280,26 @@ impl Writer<'_> {
         element
             .map(|value| self.table_of(None, value))
             .ok_or_else(refused)
+    }
+}
+
+/// The C function `symbol` gives an element as an `Option` that holds its
+/// address.
+pub(super) fn gives_address(symbol: &str) -> bool {
+    declaration(symbol).is_some_and(address_option)
+}
+
+fn address_option(decl: &CDecl) -> bool {
+    decl.result.name == "Option" && decl.result.pointers == 0
+}
+
+/// The C of a C function of the standard library that only reads a field
+/// of the list `list`, as that read.
+fn field_read(symbol: &str, list: &str) -> Option<String> {
+    let count = member(list, ".count");
+    match symbol {
+        "Array_count" | "Dictionary_count" => Some(count),
+        "Array_is_empty" | "Dictionary_is_empty" => Some(format!("({count} == 0)")),
+        _ => None,
     }
 }

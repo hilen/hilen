@@ -271,10 +271,10 @@ fn a_program_takes_the_standard_library_from_its_headers() {
     let folder = dir.path().join("target/.c/main");
     let c = read_to_string(folder.join("main.c")).unwrap();
     assert!(c.contains("math_op_C_add_C("), "{c}");
-    assert!(c.contains("math_op_Text_add_Text("), "{c}");
+    assert!(c.contains("Text_add("), "{c}");
     for line in [
         "C math_op_C_add_C(C, C);",
-        "Text math_op_Text_add_Text(TextView, TextView);",
+        "Text Text_add(TextView, TextView);",
         "typedef struct C {",
     ] {
         assert!(!c.contains(line), "{line} is in:\n{c}");

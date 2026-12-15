@@ -6,7 +6,8 @@
 
 use super::{
     Writer,
-    emit::{CExpr, Frame},
+    emit::{CExpr, Frame, address_of},
+    helpers::Kind,
     texts::{is_literal_text, literal_text, view_of},
     types::list_class,
 };
@@ -440,8 +441,13 @@ impl Writer<'_> {
                     f.call("Heap_clone();");
                     return value;
                 }
-                let helper = self.clone_helper(ty);
-                f.temp(&c_type, "copy", &format!("{helper}({})", value.text), true)
+                // The bits go into a local of their own, which is then
+                // copied where it stands.
+                let copy = f.temp(&c_type, "copy", &value.text, true);
+                if let Some(line) = self.clone_line(ty, &copy.text) {
+                    f.call(line);
+                }
+                copy
             }
             _ => value,
         }
@@ -472,8 +478,19 @@ impl Writer<'_> {
                 format!("Heap_drop({value}, &{table});")
             }
             _ => {
+                let drop = |writer: &mut Self, f: &mut Frame| writer.drop_code(ty, value, f);
+                if let Some(line) = self.one_line(Kind::Drop(ty), value, drop) {
+                    return line;
+                }
                 let helper = self.drop_helper(ty);
-                format!("{helper}({value});")
+                // A value with no place goes in an array of 1, which C
+                // gives as its address and which takes a whole struct.
+                let address = if CExpr::fixed(value).is_place() {
+                    address_of(value)
+                } else {
+                    format!("({}[]){{{value}}}", self.c_type(ty))
+                };
+                format!("{helper}({address}, nullptr);")
             }
         }
     }

@@ -1,4 +1,6 @@
-use super::{error, freed, run, stops};
+use std::fs::read_to_string;
+
+use super::{build, error, freed, run, stops};
 
 /// A writer for any value, which the tests of the formats build on.
 const SHOW: &str = r#"show T -> Text = T.type {
@@ -139,6 +141,40 @@ main {
         freed(source),
         "Some(Point { x: 0 y: 0 nick: Some(\"p\") })\nNone\nSome(Point { x: 6 y: 5 nick: None })\nNone\n"
     );
+}
+
+/// `build` reads a builder in a local where it is, with no copy, and the
+/// builder stays as it was.
+#[test]
+fn a_builder_in_a_local_builds_with_no_copy() {
+    let source = r#"Point {
+    x: R
+    near: Z?
+}
+
+main {
+    Point.type {
+        Struct(info) {
+            draft = info.builder
+            draft.set(info.fields[0], 2)
+            draft.set(info.fields[1], Some(4))
+            print(draft.build)
+            print(draft.build)
+        }
+        _ {}
+    }
+}
+"#;
+    let (dir, output) = build(source);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let c = read_to_string(dir.path().join("target/.c/main/main.c")).unwrap();
+    assert!(!c.contains(" value = "), "{c}");
+    let built = "Some(Point { x: 2 near: Some(4) })\n";
+    assert_eq!(freed(source), built.repeat(2));
 }
 
 #[test]

@@ -44,7 +44,7 @@ main {
     for line in [
         "math_printf(\"%t is %d years old\\n\", name, b);",
         "math_printf(\"%d %u %D %U %F %f %b 100%%\\n\", (int64_t)small, (uint64_t)big, wide, huge, half, real, yes);",
-        "math_printf(\"Point { x: %d y: %d }\", value.x, value.y);",
+        "math_printf(\"Point { x: %d y: %d }\", p.x, p.y);",
         "math_format(\"%t: %d\", name, b)",
         "math_printf(\"%d %d %d %d\\n\", int64_add(2, 3), int64_mul(a, 0), (int64_t)5, (int64_t)(-5));",
     ] {
@@ -58,11 +58,8 @@ main {
         list.starts_with("static void write_Text_list(Array value) {\n    math_print_hold();"),
         "{c}"
     );
-    let point = &c[c.find("static void write_Point(Point value) {\n").unwrap()..];
-    assert!(
-        point.starts_with("static void write_Point(Point value) {\n    math_printf("),
-        "{c}"
-    );
+    // A struct that 1 `math_printf` writes has no helper of its own.
+    assert!(!c.contains("write_Point"), "{c}");
 }
 
 #[test]

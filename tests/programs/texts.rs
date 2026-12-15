@@ -641,7 +641,7 @@ fn the_first_value_of_a_text_drops_nothing() {
     let (dir, output) = build(source);
     assert!(output.status.success());
     let c = read_to_string(dir.path().join("target/.c/main/main.c")).unwrap();
-    let first = "Text message = math_op_Text_add_Text(text, (TextView){\" world!\", 7});";
+    let first = "Text message = Text_add(text, (TextView){\" world!\", 7});";
     assert!(c.contains(first), "{first} is not in:\n{c}");
     assert_eq!(c.matches("Text_drop(message);").count(), 2, "{c}");
     assert!(!c.contains("message = (Text){};"), "{c}");
@@ -731,7 +731,7 @@ main {
         "(Person){ .name = (Text){GREETING, 0} }",
         "math_printf(\"%t\\n\", (TextView){\"hello!\", 6});",
         "TextView both = {\"ab\", 2};",
-        "math_op_Text_add_Text(word, (TextView){\"!\", 1})",
+        "Text_add(word, (TextView){\"!\", 1})",
     ] {
         assert!(c.contains(line), "{line} is not in:\n{c}");
     }
@@ -782,7 +782,7 @@ main {
         "Text_split_views(line.view, (TextView){\" \", 1})",
         "Text_words_views(line.view)",
         "Text_lines_views((TextView){\"x\\ny\", 3})",
-        "Text kept = math_fn_Text_trim(line.view);",
+        "Text kept = Text_trim(line.view);",
         "Text_add_assign(&other, given",
     ] {
         assert!(c.contains(line), "{line} is not in:\n{c}");

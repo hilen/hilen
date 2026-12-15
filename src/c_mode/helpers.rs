@@ -11,9 +11,10 @@ use std::{
 
 use super::{
     Region, Writer,
-    emit::{CExpr, Frame, Node, Out, declare, pointer},
+    emit::{CExpr, Frame, Node, Out, address_of, declare, member, pointer},
     names::clean,
     texts::VIEW,
+    types::list_class,
 };
 use crate::{
     ast::Comparison,
@@ -28,15 +29,13 @@ pub(super) const TABLE: &str = "table_";
 /// What a helper is for.
 #[derive(Clone, PartialEq, Eq, Hash)]
 pub(super) enum Kind {
-    /// A copy of a struct value that shares nothing with it.
+    /// Copies the struct value at an address where it stands, so it shares
+    /// nothing with the value its bits came from. The table of a list of it
+    /// calls it too.
     Clone(Type),
-    /// Drops a struct value: runs its `drop`, then drops its fields.
+    /// Drops the struct value at an address: runs its `drop`, then drops
+    /// its fields. The table of a list of it calls it too.
     Drop(Type),
-    /// Copies the value at an address where it stands, for the standard
-    /// library.
-    CloneInPlace(Type),
-    /// Drops the value at an address, for the standard library.
-    DropInPlace(Type),
     Hash(Type),
     Same(Type),
     /// Gives 2 elements to a function value and says if the first goes in
@@ -68,6 +67,9 @@ pub(super) struct Helpers {
     closures: Vec<(usize, Vec<bool>, String)>,
     /// The function values whose copies have a struct of C.
     copies: BTreeSet<usize>,
+    /// The helpers whose code `one_line` writes now. A value that holds a
+    /// value of its own type reaches its own helper again, which ends there.
+    trying: Vec<Kind>,
 }
 
 impl Helpers {
@@ -88,6 +90,31 @@ impl Writer<'_> {
         name
     }
 
+    /// The line that `code` writes for `value` when it writes only 1, so
+    /// the line stands where a call of a helper would. The value is a
+    /// place, or the line reads it once, so it is computed once. None when
+    /// the code needs a helper.
+    pub(super) fn one_line(
+        &mut self,
+        kind: Kind,
+        value: &str,
+        code: impl FnOnce(&mut Self, &mut Frame),
+    ) -> Option<String> {
+        if self.helpers.named.contains_key(&kind) || self.helpers.trying.contains(&kind) {
+            return None;
+        }
+        self.helpers.trying.push(kind);
+        let mut scratch = Frame::new(self.names.clone(), usize::MAX);
+        code(self, &mut scratch);
+        self.helpers.trying.pop();
+        let lines = scratch.done();
+        let [Node::Line { text, .. }] = lines.as_slice() else {
+            return None;
+        };
+        let once = CExpr::fixed(value).is_place() || text.matches(value).count() == 1;
+        once.then(|| text.clone())
+    }
+
     pub(super) fn clone_helper(&mut self, ty: Type) -> String {
         let base = format!("clone_{}", self.tag(ty));
         self.helper(Kind::Clone(ty), &base)
@@ -98,22 +125,57 @@ impl Writer<'_> {
         self.helper(Kind::Drop(ty), &base)
     }
 
-    /// The helper that drops a value of the type where it stands, or nullptr
-    /// when the value holds nothing to drop.
-    pub(super) fn in_place_drop(&mut self, ty: Type) -> String {
+    /// The function a table names to drop an element of the type where it
+    /// stands: one of the standard library, the drop of a struct, or
+    /// nullptr when the element holds nothing to drop.
+    fn in_place_drop(&mut self, ty: Type) -> String {
         if !self.counted(ty) {
             return "nullptr".to_string();
         }
-        let base = format!("drop_in_place_{}", self.tag(ty));
-        self.helper(Kind::DropInPlace(ty), &base)
+        match ty {
+            Type::Text => "Text_drop_at".to_string(),
+            Type::Array(_) => "Array_drop_at".to_string(),
+            Type::Dict(_) => "Dictionary_drop_at".to_string(),
+            Type::Heap(_) => "Heap_drop_at".to_string(),
+            Type::Weak(_) => "Weak_drop_at".to_string(),
+            Type::Function(_) => "math_function_drop_at".to_string(),
+            _ => self.drop_helper(ty),
+        }
     }
 
+    /// The function a table names to copy an element of the type where it
+    /// stands, like `in_place_drop`. A struct that runs a `drop` and has no
+    /// `clone` is never copied, like a heap.
     fn in_place_clone(&mut self, ty: Type) -> String {
         if !self.counted(ty) {
             return "nullptr".to_string();
         }
-        let base = format!("clone_in_place_{}", self.tag(ty));
-        self.helper(Kind::CloneInPlace(ty), &base)
+        match ty {
+            Type::Text => "Text_clone_at".to_string(),
+            Type::Array(_) => "Array_clone_at".to_string(),
+            Type::Dict(_) => "Dictionary_clone_at".to_string(),
+            Type::Heap(_) => "Heap_clone_at".to_string(),
+            Type::Weak(_) => "Weak_copy_at".to_string(),
+            Type::Function(_) => "math_function_clone_at".to_string(),
+            Type::Struct(index)
+                if self.program.structs[index].drop.is_some()
+                    && self.program.structs[index].copy.is_none() =>
+            {
+                "Heap_clone_at".to_string()
+            }
+            _ => self.clone_helper(ty),
+        }
+    }
+
+    /// The table a table of elements of the type passes to their
+    /// functions: the one of the elements of a list or a dictionary, or of
+    /// the value of a heap. None for any other type.
+    fn inner_table(&mut self, ty: Type) -> Option<String> {
+        match ty {
+            Type::Array(_) | Type::Dict(_) => Some(self.table(ty)),
+            Type::Heap(at) => Some(self.table_of(None, self.program.heaps[at])),
+            _ => None,
+        }
     }
 
     pub(super) fn same_helper(&mut self, ty: Type) -> String {
@@ -198,13 +260,17 @@ impl Writer<'_> {
         let name = self.names.fresh(&format!("{TABLE}{base}"));
         // The helpers and the structs of the table are asked for now, so
         // the C has them.
+        // An inner table goes into the list first, so the C defines it
+        // above the table that names it.
         self.c_type(value);
         self.in_place_clone(value);
         self.in_place_drop(value);
+        self.inner_table(value);
         if let Some(key) = key {
             self.c_type(key);
             self.in_place_clone(key);
             self.in_place_drop(key);
+            self.inner_table(key);
             self.hash_helper(key);
             self.same_helper(key);
         }
@@ -289,14 +355,7 @@ impl Writer<'_> {
     /// The head of a helper, with the names of what it takes.
     fn helper_head(&self, kind: &Kind, name: &str) -> String {
         match kind {
-            Kind::Clone(ty) => {
-                let c_type = self.c_type(*ty);
-                format!(
-                    "static {}",
-                    declare(&c_type, &format!("{name}({})", declare(&c_type, "value")))
-                )
-            }
-            Kind::Drop(ty) | Kind::Write(ty) => {
+            Kind::Write(ty) => {
                 format!(
                     "static void {name}({})",
                     declare(&self.c_type(*ty), "value")
@@ -308,10 +367,12 @@ impl Writer<'_> {
                     declare(&self.c_type(Type::Struct(*index)), "value")
                 )
             }
-            Kind::CloneInPlace(_)
-            | Kind::DropInPlace(_)
-            | Kind::CopiesDrop(_)
-            | Kind::CopiesClone(_) => {
+            // A table passes the table of what an element holds, which a
+            // struct does not need.
+            Kind::Clone(_) | Kind::Drop(_) => {
+                format!("static void {name}(void *at, const math_type *)")
+            }
+            Kind::CopiesDrop(_) | Kind::CopiesClone(_) => {
                 format!("static void {name}(void *at)")
             }
             Kind::Hash(_) => format!("static uint64_t {name}(const void *at)"),
@@ -336,19 +397,15 @@ impl Writer<'_> {
             f.names.keep(taken);
         }
         match kind {
-            Kind::Clone(ty) => self.clone_code(*ty, &mut f),
-            Kind::Drop(ty) => self.drop_code(*ty, &mut f),
-            Kind::CloneInPlace(ty) => {
-                let c_type = self.c_type(*ty);
-                let place = pointer(&c_type);
+            Kind::Clone(ty) => {
+                let place = pointer(&self.c_type(*ty));
                 f.line(format!("{} = at;", declare(&place, "value")));
-                let copy = self.cloned(*ty, CExpr::fixed("*value"), &mut f);
-                f.line(format!("*value = {};", copy.text));
+                self.clone_code(*ty, "(*value)", &mut f);
             }
-            Kind::DropInPlace(ty) => {
-                let c_type = self.c_type(*ty);
-                let line = self.release_line(*ty, &format!("*({})at", pointer(&c_type)));
-                f.call(line);
+            Kind::Drop(ty) => {
+                let place = pointer(&self.c_type(*ty));
+                f.line(format!("{} = at;", declare(&place, "value")));
+                self.drop_code(*ty, "(*value)", &mut f);
             }
             Kind::Hash(ty) => {
                 let c_type = self.c_type(*ty);
@@ -423,24 +480,21 @@ impl Writer<'_> {
         }])
     }
 
-    /// The code of a copy of a struct value: each list, text and function
-    /// value in it is copied, then its `clone` runs on the copy.
-    fn clone_code(&mut self, ty: Type, f: &mut Frame) {
+    /// The code that copies the struct at `place` where it stands, after
+    /// its bits were copied there: each list, text and function value in it
+    /// is copied, then its `clone` runs on the copy.
+    pub(super) fn clone_code(&mut self, ty: Type, place: &str, f: &mut Frame) {
         let Type::Struct(index) = ty else {
             return;
         };
         let program = self.program;
         let item = &program.structs[index];
-        let c_type = self.c_type(ty);
-        f.line(format!("{} = value;", declare(&c_type, "copy")));
         if item.cases.is_empty() {
             for (at, field) in item.fields.iter().enumerate() {
-                if !self.counted(field.ty) {
-                    continue;
-                }
                 let name = self.field_name(index, at).to_string();
-                let copy = self.cloned(field.ty, CExpr::fixed(format!("value.{name}")), f);
-                f.line(format!("copy.{name} = {};", copy.text));
+                if let Some(line) = self.clone_line(field.ty, &member(place, &format!(".{name}"))) {
+                    f.call(line);
+                }
             }
         } else {
             for (case_at, case) in item.cases.iter().enumerate() {
@@ -449,31 +503,64 @@ impl Writer<'_> {
                 }
                 f.open();
                 for (data_at, data) in case.data.iter().enumerate() {
-                    if !self.counted(*data) {
-                        continue;
-                    }
                     let path = self.case_value(ty, case_at, data_at);
-                    let copy = self.cloned(*data, CExpr::fixed(format!("value{path}")), f);
-                    f.line(format!("copy{path} = {};", copy.text));
+                    if let Some(line) = self.clone_line(*data, &member(place, &path)) {
+                        f.call(line);
+                    }
                 }
                 let inside = f.close();
                 f.nest(vec![(
-                    format!("if ({})", self.is_case(ty, "value", case_at)),
+                    format!("if ({})", self.is_case(ty, place, case_at)),
                     inside,
                 )]);
             }
         }
         if let Some(own) = item.copy {
             self.ask(own);
-            f.call(format!("{}(copy);", self.functions[own]));
+            f.call(format!("{}({});", self.functions[own], given_value(place)));
         }
-        f.line("return copy;");
     }
 
-    /// The code of a drop of a struct value: its `drop` runs when the value
-    /// is there, then each list, text and heap inside it is dropped. The
-    /// ones of an enum depend on its case.
-    fn drop_code(&mut self, ty: Type, f: &mut Frame) {
+    /// The line that copies the value at `place` where it stands, after its
+    /// bits were copied there. None for a value that shares nothing.
+    pub(super) fn clone_line(&mut self, ty: Type, place: &str) -> Option<String> {
+        if !self.counted(ty) {
+            return None;
+        }
+        let set = given_value(place);
+        Some(match ty {
+            Type::Text => format!("{set} = Text_clone({});", member(place, ".view")),
+            Type::Function(_) => {
+                format!("{set} = math_function_clone({});", address_of(place))
+            }
+            Type::Array(_) | Type::Dict(_) => {
+                let table = self.table(ty);
+                format!(
+                    "{set} = {}_clone({}, &{table});",
+                    list_class(ty),
+                    address_of(place)
+                )
+            }
+            Type::Weak(_) => format!("Weak_copy({place});"),
+            Type::Struct(index) => {
+                let item = &self.program.structs[index];
+                if item.drop.is_some() && item.copy.is_none() {
+                    return Some("Heap_clone();".to_string());
+                }
+                let clone = |writer: &mut Self, f: &mut Frame| writer.clone_code(ty, place, f);
+                if let Some(line) = self.one_line(Kind::Clone(ty), place, clone) {
+                    return Some(line);
+                }
+                format!("{}({}, nullptr);", self.clone_helper(ty), address_of(place))
+            }
+            _ => "Heap_clone();".to_string(),
+        })
+    }
+
+    /// The code of a drop of the struct `value`: its `drop` runs when the
+    /// value is there, then each list, text and heap inside it is dropped.
+    /// The ones of an enum depend on its case.
+    pub(super) fn drop_code(&mut self, ty: Type, value: &str, f: &mut Frame) {
         let Type::Struct(index) = ty else {
             return;
         };
@@ -482,8 +569,10 @@ impl Writer<'_> {
         if let Some(drop) = item.drop {
             self.ask(drop);
             let live = self.live_name(index).to_string();
+            let given = given_value(value);
             f.call(format!(
-                "if (value.{live}) {}(value);",
+                "if ({}) {}({given});",
+                member(value, &format!(".{live}")),
                 self.functions[drop]
             ));
         }
@@ -493,7 +582,7 @@ impl Writer<'_> {
                     continue;
                 }
                 let name = self.field_name(index, at).to_string();
-                self.release(field.ty, &format!("value.{name}"), f);
+                self.release(field.ty, &member(value, &format!(".{name}")), f);
             }
             return;
         }
@@ -505,12 +594,12 @@ impl Writer<'_> {
             for (data_at, data) in case.data.iter().enumerate() {
                 if self.counted(*data) {
                     let path = self.case_value(ty, case_at, data_at);
-                    self.release(*data, &format!("value{path}"), f);
+                    self.release(*data, &member(value, &path), f);
                 }
             }
             let inside = f.close();
             f.nest(vec![(
-                format!("if ({})", self.is_case(ty, "value", case_at)),
+                format!("if ({})", self.is_case(ty, value, case_at)),
                 inside,
             )]);
         }
@@ -680,6 +769,9 @@ impl Writer<'_> {
         out.line(&format!("    .slot = {slot},"));
         out.line(&format!("    .clone = {clone},"));
         out.line(&format!("    .release = {release},"));
+        if let Some(inner) = self.inner_table(value) {
+            out.line(&format!("    .inner = &{inner},"));
+        }
         if let Some(key) = key {
             let key_clone = self.in_place_clone(key);
             let key_release = self.in_place_drop(key);
@@ -689,6 +781,9 @@ impl Writer<'_> {
             out.line(&format!("    .key_release = {key_release},"));
             out.line(&format!("    .key_hash = {hash},"));
             out.line(&format!("    .key_same = {same},"));
+            if let Some(inner) = self.inner_table(key) {
+                out.line(&format!("    .key_inner = &{inner},"));
+            }
         }
         out.line("};");
     }
@@ -705,4 +800,12 @@ impl Writer<'_> {
 /// The C of the bytes of a value of the C type, 0 for a type with no bytes.
 fn size_of(c_type: Option<&str>) -> String {
     c_type.map_or_else(|| "0".to_string(), |c_type| format!("sizeof({c_type})"))
+}
+
+/// A value at a place for a call that takes it, `*value` for `(*value)`.
+fn given_value(place: &str) -> String {
+    place
+        .strip_prefix("(*")
+        .and_then(|inner| inner.strip_suffix(')'))
+        .map_or_else(|| place.to_string(), |inner| format!("*{inner}"))
 }

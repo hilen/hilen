@@ -60,3 +60,17 @@ Rules for an agent that works in this repo.
   `import C "sqlite3" <sqlite3.h> {`. The structs and functions that the C
   files of a project share stand in 1 header named like the project, like
   `app.h`, and a library has 1 of its own, like `gm/gm.h`.
+- No C function that math writes on its own does only 1 thing. A call of
+  an `import C` method calls its C function where it stands, a helper of 1
+  line stands where it is called, and a table names the callbacks of `std`
+  with the table of what an element holds in `.inner`. The test
+  `math_writes_no_function_of_1_line` checks it. A function written in the
+  Math source keeps its own head however short it is.
+- `math compare` weighs a change of the C that math writes before it goes
+  into the compiler. Copy a C file of `target/.c/<name>/` to
+  `<file>.<label>.c`, change it, and run
+  `far math compare <file.math> <file>.<label>.c`. Each variant is built
+  like the program in the profile `release`, and the table says whether it
+  prints the same, the instructions of `main` and of all the code, the
+  bytes of the program and the best time of 5 runs. `--asm <folder>`
+  writes the disassembly of each one for a diff.

@@ -217,6 +217,90 @@ mod tests {
         fs::read_to_string(file).unwrap()
     }
 
+    /// The functions of a C text, each as its head line from 0 and the
+    /// number of lines of its body that do something. A line that only
+    /// gives the address a helper gets its type, like `Node *value = at;`,
+    /// does nothing.
+    fn functions_of(text: &str) -> Vec<(usize, usize)> {
+        let lines: Vec<&str> = text.lines().collect();
+        let mut found = Vec::new();
+        let mut at = 0;
+        while at < lines.len() {
+            let line = lines[at];
+            if line.starts_with(|first: char| first.is_ascii_alphabetic()) && line.ends_with(") {")
+            {
+                let mut depth = 1;
+                let mut body = 0;
+                let mut end = at + 1;
+                while end < lines.len() && depth > 0 {
+                    let inside = lines[end].trim();
+                    depth += inside.matches('{').count();
+                    depth -= inside.matches('}').count();
+                    let typed = ["at;", "first;", "second;"].iter().any(|given| {
+                        inside.ends_with(&format!(" = {given}"))
+                            || inside.ends_with(&format!(")){given}"))
+                            || inside.ends_with(&format!("){given}"))
+                    });
+                    if depth > 0 && !inside.is_empty() && inside != "}" && !typed {
+                        body += 1;
+                    }
+                    end += 1;
+                }
+                found.push((at, body));
+                at = end;
+            } else {
+                at += 1;
+            }
+        }
+        found
+    }
+
+    /// A function that math writes on its own, with no function of the
+    /// source behind it, does at least 2 things. A helper of 1 line stands
+    /// where it is called, and an `import C` method is a call of its C
+    /// function. A function of the source keeps its head however short.
+    #[test]
+    fn math_writes_no_function_of_1_line() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let mut paths: Vec<_> = fs::read_dir(root.join("tests/sources"))
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .collect();
+        for entry in fs::read_dir(root.join("benchmarks")).unwrap() {
+            let folder = entry.unwrap().path();
+            let Some(name) = folder.file_name() else {
+                continue;
+            };
+            let program = folder.join(name).with_extension("math");
+            if program.is_file() {
+                paths.push(program);
+            }
+        }
+        paths.retain(|path| path.extension().is_some_and(|ending| ending == "math"));
+        paths.sort();
+        assert!(paths.len() > 10, "{paths:?}");
+        for path in paths {
+            let text = fs::read_to_string(&path).unwrap();
+            let name = path.file_name().unwrap().to_string_lossy();
+            let Ok(made) = c_of_text(&text, &name) else {
+                panic!("{name} has no C");
+            };
+            let lines: Vec<&str> = made.text.lines().collect();
+            for (head, body) in functions_of(&made.text) {
+                let own = made
+                    .regions
+                    .iter()
+                    .any(|region| region.lines.contains(&head));
+                assert!(
+                    own || body >= 2,
+                    "{name}: `{}` does 1 thing:\n{}",
+                    lines[head],
+                    made.text
+                );
+            }
+        }
+    }
+
     /// A funnel joins a line of the source only to the C it became: the
     /// head of a function to its head and not to the locals math declares
     /// under it, a loop to its head, the step of a loop to its `}`, a value
@@ -232,11 +316,11 @@ mod tests {
             piece_of(&text, &made.text, &made.starts(&text), part)
         };
         // `main {` stands on line 9, `x: R? = 5` on line 10 and `note` on
-        // line 15. The local the C of `line_drops.math` declares at the top
-        // of `main` stands apart from every line.
+        // line 15. The local the C of the function value of `explicit.math`
+        // declares at its top stands apart from every line.
         let (lines, c) = at("some.math", "static void math_main() {");
         assert_eq!((lines, c.len()), (9..10, 1), "{c:?}");
-        let (lines, c) = at("line_drops.math", "Option_File value_2 = {};");
+        let (lines, c) = at("explicit.math", "double step = 0.0;");
         assert!(lines.is_empty(), "{lines:?} {c:?}");
         let (lines, _) = at("some.math", "Option_R x = (Option_R)");
         assert_eq!(lines.start, 10);
@@ -249,13 +333,13 @@ mod tests {
         assert_eq!(at("loops.math", "if (i == last) break;").0, 20..21);
         // The arms of `match shape` stand on lines 9 and 10.
         assert_eq!(
-            at("explicit_match.math", "r = value.as.Circle.value_0;")
+            at("explicit_match.math", "r = shape.as.Circle.value_0;")
                 .0
                 .start,
             9
         );
         assert_eq!(
-            at("explicit_match.math", "w = value.as.Rect.value_0;")
+            at("explicit_match.math", "w = shape.as.Rect.value_0;")
                 .0
                 .start,
             10
@@ -277,9 +361,9 @@ mod tests {
             "starts {starts:?}\nmarks {:?}\napart {:?}",
             made.marks, made.apart
         );
-        assert_eq!(at("Shape value = self;").start, 7, "{told}");
-        assert_eq!(at("double r = value.as.Circle.value_0;").start, 8, "{told}");
-        assert_eq!(at("double w = value.as.Rect.value_0;").start, 9, "{told}");
+        assert_eq!(at("switch (self.tag) {").start, 7, "{told}");
+        assert_eq!(at("double r = self.as.Circle.value_0;").start, 8, "{told}");
+        assert_eq!(at("double w = self.as.Rect.value_0;").start, 9, "{told}");
         assert_eq!(at("return chosen;").start, 9, "{told}");
     }
 

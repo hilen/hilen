@@ -4,6 +4,7 @@ mod c_mode;
 mod cache;
 mod cdecl;
 mod check;
+mod compare;
 mod error;
 mod explicit;
 mod export;
@@ -31,7 +32,7 @@ mod typed;
 use std::{
     env::args,
     io::{Read, Write, stdin, stdout},
-    path::Path,
+    path::{Path, PathBuf},
     process::{Command, ExitCode, ExitStatus},
     time::{Duration, Instant},
 };
@@ -42,6 +43,7 @@ use crate::{
         c_view::c_of,
         explicit::{explicit_of, export_of},
     },
+    compare::{Asked, RUNS, compare},
     error::Error,
     format::{Refused, format},
     lsp::serve,
@@ -71,6 +73,13 @@ const EXPORT: &str = "export";
 const EXPLICIT: &str = "explicit";
 /// The word after `math` that prints the C of a file, see `c_mode`.
 const C: &str = "c";
+/// The word after `math` that compares a program with variants of its C,
+/// see `compare`.
+const COMPARE: &str = "compare";
+/// The flag of `math compare` that says how many times each program runs.
+const RUNS_FLAG: &str = "--runs";
+/// The flag of `math compare` that names the folder for the disassembly.
+const ASM_FLAG: &str = "--asm";
 /// The name of the text on stdin in the place of a mistake, like
 /// `<stdin>:2:5`. An editor knows by it that the code only does not parse
 /// yet.
@@ -105,6 +114,18 @@ fn main() -> ExitCode {
         [word, file] if word == EXPLICIT => explicit_of(Path::new(file))
             .map_err(told(file))
             .and_then(|text| print(&text, "math explicit")),
+        [word, rest @ ..] if word == COMPARE => match compare_words(rest) {
+            Some((asked, file)) => compare(&asked)
+                .map(|same| {
+                    if same {
+                        ExitCode::SUCCESS
+                    } else {
+                        ExitCode::FAILURE
+                    }
+                })
+                .map_err(told(file)),
+            None => return usage(),
+        },
         [word, file] if word == C => c_of(Path::new(file))
             .map_err(told(file))
             .and_then(|code| print(&code.text, "math c")),
@@ -131,10 +152,44 @@ fn build_flags(words: &[String]) -> (Wanted, &[String]) {
     (wanted, &words[taken..])
 }
 
+/// What `math compare` is asked by the words behind `compare`: build
+/// flags, the program, then its variants, `--runs` and `--asm` in any
+/// order. Gives the path of the program as written too. None for words
+/// that ask nothing of it.
+fn compare_words(words: &[String]) -> Option<(Asked<'_>, &str)> {
+    let (wanted, rest) = build_flags(words);
+    let (file, mut rest) = rest.split_first()?;
+    let mut asked = Asked {
+        path: Path::new(file),
+        wanted,
+        variants: Vec::new(),
+        runs: RUNS,
+        asm: None,
+    };
+    while let Some((word, more)) = rest.split_first() {
+        rest = match (word.as_str(), more) {
+            (RUNS_FLAG, [count, more @ ..]) => {
+                asked.runs = count.parse().ok().filter(|runs| *runs > 0)?;
+                more
+            }
+            (ASM_FLAG, [folder, more @ ..]) => {
+                asked.asm = Some(PathBuf::from(folder));
+                more
+            }
+            (flag, _) if flag.starts_with('-') => return None,
+            _ => {
+                asked.variants.push(PathBuf::from(word));
+                more
+            }
+        };
+    }
+    Some((asked, file))
+}
+
 /// Tells how to call `math`.
 fn usage() -> ExitCode {
     eprintln!(
-        "usage: math [build flags] <file.math or project folder>\n       math run [build flags] <file.math or project folder> [function that takes no value] [-- arguments]\n       math test [build flags] <file.math or project folder>\n       math export <library file or project folder>\n       math explicit <file.math>\n       math c <file.math or library folder>\n       math fmt < file.math\n       math lsp\nbuild flags: --release for the profile `release`, -O0 to -O3, -Os, -g, -g0, -flto, -fno-lto, and any other flag of cc"
+        "usage: math [build flags] <file.math or project folder>\n       math run [build flags] <file.math or project folder> [function that takes no value] [-- arguments]\n       math test [build flags] <file.math or project folder>\n       math export <library file or project folder>\n       math explicit <file.math>\n       math c <file.math or library folder>\n       math compare [build flags] <file.math or project folder> [<file>.<label>.c ...] [--runs N] [--asm folder]\n       math fmt < file.math\n       math lsp\nbuild flags: --release for the profile `release`, -O0 to -O3, -Os, -g, -g0, -flto, -fno-lto, and any other flag of cc"
     );
     ExitCode::from(2)
 }

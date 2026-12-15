@@ -9,6 +9,7 @@ use std::ptr;
 use super::{
     Writer,
     emit::{CExpr, Effect, Frame, Held, address_of, declare},
+    import_c::gives_address,
     numbers::letters_of,
     texts::{VIEW, is_literal_text, is_view_local, literal_view, view_of},
     value::refused,
@@ -41,8 +42,16 @@ impl Writer<'_> {
         {
             return self.text_append(given, place, f);
         }
-        self.ask(function);
+        let direct = self.function_at(function).import_c.clone();
+        if direct.is_some() {
+            self.direct.borrow_mut().insert(function);
+        } else {
+            self.ask(function);
+        }
         let mut held: Vec<Held> = Vec::new();
+        // The type of each value and whether the function reads it as a
+        // view, for a call of C in place of the function.
+        let mut kinds: Vec<(Type, bool)> = Vec::new();
         let mut taken = Vec::new();
         let waiting = f.waiting.len();
         let holds = f.holds.len();
@@ -65,6 +74,7 @@ impl Writer<'_> {
             {
                 held.push(f.hold(CExpr::fixed(literal_view(letters)), VIEW.to_string()));
                 viewed.push(false);
+                kinds.push((arg.ty, true));
                 continue;
             }
             // A value read from the struct that changes is a copy, so the
@@ -121,6 +131,7 @@ impl Writer<'_> {
                 };
                 held.push(f.hold(read, self.c_type(arg.ty)));
                 viewed.push(views[at]);
+                kinds.push((arg.ty, views[at]));
             }
         }
         f.waiting.truncate(waiting);
@@ -132,6 +143,14 @@ impl Writer<'_> {
         }
         let name = self.functions[function].clone();
         let result = self.function_at(function).result;
+        let address = direct.as_deref().is_some_and(gives_address);
+        let typed = |values: Vec<String>| -> Vec<(String, Type)> {
+            values
+                .into_iter()
+                .zip(kinds.iter().map(|(ty, _)| *ty))
+                .collect()
+        };
+        let mut read_as_views: Vec<bool> = kinds.iter().map(|(_, view)| *view).collect();
         let gives = if let Some(place) = changed {
             let spot = self.reach(place, false, f)?;
             // The value of a heap is moved out while the method runs.
@@ -144,8 +163,21 @@ impl Writer<'_> {
                 .spread()
                 .then(|| f.temp(spot.c_type(), "whole", spot.text(), false).text);
             let me = copy.clone().unwrap_or_else(|| spot.text().to_string());
-            values.insert(0, address_of(&me));
-            let call = format!("{name}({})", values.join(", "));
+            let call = match &direct {
+                Some(symbol) => {
+                    let receiver = args.first().map_or(Type::Unit, |arg| arg.ty);
+                    let mut given = vec![(me.clone(), receiver)];
+                    given.extend(typed(values));
+                    read_as_views.insert(0, false);
+                    let mut places = vec![false; given.len()];
+                    places[0] = true;
+                    self.c_call(symbol, &given, (&read_as_views, &places), f)?
+                }
+                None => {
+                    values.insert(0, address_of(&me));
+                    format!("{name}({})", values.join(", "))
+                }
+            };
             let effect = Effect {
                 writes: spot.local().into_iter().collect(),
                 memory: true,
@@ -155,7 +187,18 @@ impl Writer<'_> {
                 CExpr::none()
             } else {
                 let changes = root_name(&f.locals[place.local]);
-                f.given_changing(&self.c_type(result), &call, &changes, effect)
+                let c_type = if address {
+                    "Option".to_string()
+                } else {
+                    self.c_type(result)
+                };
+                let given = f.given_changing(&c_type, &call, &changes, effect);
+                if address {
+                    // A method that changes the list takes the element over.
+                    self.addressed(&given.text, result, false, f)?
+                } else {
+                    given
+                }
             };
             if let Some(copy) = copy {
                 self.write_spot(&spot, &copy, f);
@@ -165,10 +208,21 @@ impl Writer<'_> {
             }
             gives
         } else {
-            let call = format!("{name}({})", values.join(", "));
+            let call = match &direct {
+                Some(symbol) => {
+                    let places = vec![false; read_as_views.len()];
+                    self.c_call(symbol, &typed(values), (&read_as_views, &places), f)?
+                }
+                None => format!("{name}({})", values.join(", ")),
+            };
             if result == Type::Unit || discard {
                 f.call(format!("{call};"));
                 CExpr::none()
+            } else if address {
+                // A method that only reads the list gives a copy of the
+                // element.
+                let given = f.temp("Option", "address", &call, false);
+                self.addressed(&given.text, result, true, f)?
             } else {
                 let c_type = self.c_type(result);
                 f.given(&c_type, &call)

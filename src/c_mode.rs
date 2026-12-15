@@ -202,6 +202,9 @@ pub(super) struct Writer<'a> {
     callables: RefCell<HashMap<usize, String>>,
     /// The C functions of `import C` blocks the code calls.
     foreign: RefCell<BTreeSet<usize>>,
+    /// The functions whose body is `import C` that the code calls, each
+    /// by a call of its C function in place of a C function of its own.
+    direct: RefCell<BTreeSet<usize>>,
     /// The headers of C the code needs besides the ones of its C
     /// functions, like `math.h` for `pow`.
     includes: RefCell<BTreeSet<String>>,
@@ -275,6 +278,7 @@ impl<'a> Writer<'a> {
             helpers: Helpers::default(),
             callables: RefCell::new(HashMap::new()),
             foreign: RefCell::new(BTreeSet::new()),
+            direct: RefCell::new(BTreeSet::new()),
             includes: RefCell::new(BTreeSet::new()),
             externs: RefCell::new(BTreeSet::new()),
             called_across: RefCell::new(BTreeSet::new()),
@@ -659,6 +663,7 @@ impl<'a> Writer<'a> {
         }
         let args = |at: usize| self.program.functions[at].import_c.as_deref() == Some(ARGS);
         links.args = self.externs.borrow().iter().any(|at| args(*at))
+            || self.direct.borrow().iter().any(|at| args(*at))
             || (0..self.queued.len()).any(|at| self.queued[at] && args(at));
         links
     }

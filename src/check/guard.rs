@@ -4,14 +4,15 @@
 //! `else` block runs. That block leaves, or it gives the value itself. The
 //! block cannot see the error of an `Err`.
 //!
-//! Like a match, a guard keeps its value in a local no name can mean and
-//! asks for the number of its case with an `if`.
+//! Like a match, a guard reads a local or a field of one where it is, but
+//! a local that holds a heap moves into a local no name can mean, like
+//! most other values. It asks for the number of its case with an `if`.
 
 use super::{
     body::{Kind, Local, Scope},
     cases::{case_of, number},
     expr::unknown,
-    heap::is_place,
+    heap::{is_named, is_place},
 };
 use crate::{
     ast::{self, Block, Comparison, ExprKind as Source, TypeName},
@@ -115,21 +116,29 @@ impl<'a> Scope<'a> {
             ));
         };
         // A value that moves and stands in a place other than a local is
-        // read where it is, and a heap there gives a `Weak` to it.
+        // read where it is, and a heap there gives a `Weak` to it. One that
+        // does not move is read where it is in a local or a field of one,
+        // only the `Some` or the `Ok` reads it.
         let moving = self.tables.moves(value.ty);
         let local = matches!(value.kind, ExprKind::Local(_));
-        let in_place = moving && !local && is_place(&value);
+        let in_place = if moving {
+            !local && is_place(&value)
+        } else {
+            is_named(&value)
+        };
         let held_type = match payload {
             Type::Heap(at) if in_place => Type::Weak(at),
             other => other,
         };
-        let held = self.locals.len();
-        self.locals.push(Local {
-            name: "",
-            ty: value.ty,
-            kind: Kind::Variable,
-            declared: None,
-            known: None,
+        let held = (!in_place).then(|| {
+            self.locals.push(Local {
+                name: "",
+                ty: value.ty,
+                kind: Kind::Variable,
+                declared: None,
+                known: None,
+            });
+            self.locals.len() - 1
         });
         let before = self.moved.clone();
         let block = self.block(otherwise, Some(wanted.unwrap_or(held_type)))?;
@@ -173,10 +182,9 @@ impl<'a> Scope<'a> {
         } else {
             value
         };
-        let base = if in_place {
-            value.clone()
-        } else {
-            self.local(held)
+        let base = match held {
+            Some(held) => self.local(held),
+            None => value.clone(),
         };
         let part = |reals| Expr {
             kind: ExprKind::Part {
@@ -193,22 +201,22 @@ impl<'a> Scope<'a> {
             },
             ty: Type::Bool,
         };
-        let given = if in_place {
-            let read = Expr {
-                ty: payload,
-                ..part(reals)
-            };
-            self.taken(read, source.pos)?
-        } else if moving {
-            Expr {
+        let given = match held {
+            None => {
+                let read = Expr {
+                    ty: payload,
+                    ..part(reals)
+                };
+                self.taken(read, source.pos)?
+            }
+            Some(held) if moving => Expr {
                 kind: ExprKind::Heap(HeapOp::Move { local: held, reals }),
                 ty: held_type,
-            }
-        } else {
-            Expr {
+            },
+            Some(_) => Expr {
                 ty: held_type,
                 ..part(reals)
-            }
+            },
         };
         let chosen = Expr {
             kind: ExprKind::If {
@@ -223,9 +231,9 @@ impl<'a> Scope<'a> {
             },
             ty: held_type,
         };
-        if in_place {
+        let Some(held) = held else {
             return Ok(chosen);
-        }
+        };
         let place = Place {
             local: held,
             reals: 0..self.size(value.ty),

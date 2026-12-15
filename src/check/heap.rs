@@ -671,6 +671,16 @@ pub(super) fn is_place(expr: &Expr) -> bool {
     }
 }
 
+/// A local or a field of one, which C reads a second time with no code,
+/// so the value needs no copy to be read twice.
+pub(super) fn is_named(expr: &Expr) -> bool {
+    match &expr.kind {
+        ExprKind::Local(_) => true,
+        ExprKind::Part { base, .. } => is_named(base),
+        _ => false,
+    }
+}
+
 /// The error for `x.drop()` of a value that no `drop` runs on.
 fn no_drop(what: String, pos: Pos) -> Error {
     Error::at(

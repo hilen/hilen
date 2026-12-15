@@ -5,7 +5,7 @@ use std::rc::Rc;
 
 use super::{
     Writer,
-    emit::{CExpr, Effect, Frame, Held, Loop, Node, declare, pointer},
+    emit::{CExpr, Effect, Frame, Held, Loop, Node, declare, member, pointer},
     numbers::letters_of,
     quoted::quoted_locals,
     texts::{VIEW, literal_view, view_of},
@@ -571,12 +571,7 @@ impl Writer<'_> {
             f.call(format!("{block}->busy += 1;"));
             f.holds.push(block.clone());
         }
-        let count = f.temp(
-            "int64_t",
-            "count",
-            &format!("Array_count(&{})", read.text),
-            false,
-        );
+        let count = f.temp("int64_t", "count", &member(&read.text, ".count"), false);
         let index = f.names.local("at");
         let c_type = self.c_type(element_type);
         // A heap stays in its array, and the element is a `Weak` to it.

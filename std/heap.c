@@ -28,7 +28,7 @@ void Heap_drop(Heap *heap, const math_type *type) {
     heap->live = false;
     heap->weak++;
     if (type->release != nullptr) {
-        type->release(heap->value);
+        type->release(heap->value, type->inner);
     }
     if (--heap->weak == 0) {
         math_heap_free(heap);
@@ -88,4 +88,20 @@ void Heap_stop(const Heap *heap, const char *name) {
 
 void Heap_clone() {
     math_stop("a heap was copied, which the checker should have refused");
+}
+
+void Heap_clone_at(void *, const math_type *) {
+    Heap_clone();
+}
+
+void Heap_drop_at(void *at, const math_type *inner) {
+    Heap_drop(*(Heap **)at, inner);
+}
+
+void Weak_copy_at(void *at, const math_type *) {
+    Weak_copy(*(Heap **)at);
+}
+
+void Weak_drop_at(void *at, const math_type *) {
+    Weak_drop(*(Heap **)at);
 }

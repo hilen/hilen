@@ -38,3 +38,12 @@ void math_function_drop(math_function function) {
     free(function.copies);
     math_live--;
 }
+
+void math_function_clone_at(void *at, const math_type *) {
+    math_function *function = at;
+    *function = math_function_clone(function);
+}
+
+void math_function_drop_at(void *at, const math_type *) {
+    math_function_drop(*(math_function *)at);
+}

@@ -188,17 +188,21 @@ Option_R Text_number(TextView text) {
     return number;
 }
 
-static void math_text_up(void *element) {
-    Text *text = element;
+void Text_clone_at(void *at, const math_type *) {
+    Text *text = at;
     *text = Text_clone(text->view);
 }
 
-static void math_text_down(void *element) {
-    Text_drop(*(Text *)element);
+void Text_drop_at(void *at, const math_type *) {
+    Text_drop(*(Text *)at);
 }
 
-static const math_type math_texts_type = {sizeof(Text), 0, 0, sizeof(Text), math_text_up,
-                                          math_text_down, nullptr, nullptr, nullptr, nullptr};
+static const math_type math_texts_type = {
+    .size = sizeof(Text),
+    .slot = sizeof(Text),
+    .clone = Text_clone_at,
+    .release = Text_drop_at,
+};
 
 Array math_texts_new() {
     return Array_new(0, &math_texts_type);

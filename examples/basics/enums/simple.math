@@ -5,6 +5,15 @@ Season {
     Fall
 }
 
+Season {
+    name = self {
+        Winter "Winter"
+        Spring "Spring"
+        Summer "Summer"
+        Fall "Fall"
+    }
+}
+
 main {
     let season = Season.Winter
 
@@ -15,4 +24,5 @@ main {
     }
 
     print(value)
+    print(season.name)
 }

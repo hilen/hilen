@@ -8,7 +8,8 @@ use std::mem::take;
 
 use super::{
     Writer,
-    emit::{Frame, pointer},
+    emit::{Frame, member, pointer},
+    helpers::Kind,
     places::c_string,
     texts::view_of,
     types::whole_type,
@@ -199,9 +200,13 @@ impl Writer<'_> {
                 self.write_by_method(index, value, line, f);
             }
             Type::Array(_) | Type::Dict(_) | Type::Heap(_) | Type::Struct(_) => {
-                let helper = self.write_helper(ty);
                 line.flush(f);
-                f.call(format!("{helper}({value});"));
+                let write = |writer: &mut Self, f: &mut Frame| writer.write_code(ty, value, f);
+                let call = match self.one_line(Kind::Write(ty), value, write) {
+                    Some(written) => written,
+                    None => format!("{}({value});", self.write_helper(ty)),
+                };
+                f.call(call);
             }
         }
     }
@@ -282,7 +287,7 @@ impl Writer<'_> {
                 line.letters("[");
                 line.flush(f);
                 let count = f
-                    .temp("int64_t", "count", &format!("Array_count(&{value})"), false)
+                    .temp("int64_t", "count", &member(value, ".count"), false)
                     .text;
                 let index = f.names.local("index");
                 let element_type = self.c_type(element);
@@ -313,7 +318,7 @@ impl Writer<'_> {
                     )
                     .text;
                 let count = f
-                    .temp("int64_t", "count", &format!("Array_count(&{keys})"), false)
+                    .temp("int64_t", "count", &member(&keys, ".count"), false)
                     .text;
                 f.call(format!("if ({count} == 0) math_print_c(\":\");"));
                 let index = f.names.local("index");
@@ -364,8 +369,13 @@ impl Writer<'_> {
                     {
                         line.letters(&label);
                         line.flush(f);
-                        let fields = self.fields_helper(index);
-                        f.call(format!("{fields}({read});"));
+                        let fields =
+                            |writer: &mut Self, f: &mut Frame| writer.fields_code(index, &read, f);
+                        let call = match self.one_line(Kind::Fields(index), &read, fields) {
+                            Some(written) => written,
+                            None => format!("{}({read});", self.fields_helper(index)),
+                        };
+                        f.call(call);
                     }
                     _ => {
                         line.letters(&format!("{label} {{ "));

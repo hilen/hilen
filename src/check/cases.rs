@@ -1,8 +1,8 @@
 //! The enums of a body: a case as a value, and a match, which runs the arm
 //! of the case a value is.
 //!
-//! A match keeps its value in a local no name can mean, and runs the arm
-//! of its case.
+//! A match reads a local or a field of one where it is. It keeps any
+//! other value in a local no name can mean, and runs the arm of its case.
 
 use std::{iter::repeat_n, mem::take};
 
@@ -10,7 +10,7 @@ use super::{
     RECEIVER,
     body::{Kind, Local, Scope},
     expr::unknown,
-    heap::is_place,
+    heap::{is_named, is_place},
     template::{Named, Pattern, Want},
 };
 use crate::{
@@ -388,13 +388,16 @@ impl<'a> Scope<'a> {
         };
         let cases = &tables.structs[owner].cases;
         // A value that holds a heap is never copied, a place of it is read
-        // where it is.
+        // where it is. A local or a field of one needs no copy either, each
+        // arm copies its parts before its code can change them.
         let moving = tables.moves(value.ty);
-        let in_place = moving && is_place(&value);
+        let in_place = is_named(&value) || moving && is_place(&value);
         // A value with no name that runs a `drop` waits for the end of its
         // line, like one a dot reads.
-        let held = if !is_place(&value) && tables.holds_drop(value.ty) {
-            self.wait(value.ty, source.pos)
+        let held = if in_place {
+            None
+        } else if !is_place(&value) && tables.holds_drop(value.ty) {
+            Some(self.wait(value.ty, source.pos))
         } else {
             self.locals.push(Local {
                 name: "",
@@ -403,12 +406,11 @@ impl<'a> Scope<'a> {
                 declared: None,
                 known: None,
             });
-            self.locals.len() - 1
+            Some(self.locals.len() - 1)
         };
-        let base = if in_place {
-            value.clone()
-        } else {
-            self.local(held)
+        let base = match held {
+            Some(held) => self.local(held),
+            None => value.clone(),
         };
         // The local an arm moves the parts that move out of: one the
         // function owns, or the one of a value of its own. None for a
@@ -427,8 +429,7 @@ impl<'a> Scope<'a> {
             {
                 Some(local)
             }
-            _ if in_place => None,
-            _ => Some(held),
+            _ => held,
         };
         // The local of a lent value whose parts an arm reads in place.
         let lender = match value.kind {
@@ -514,7 +515,7 @@ impl<'a> Scope<'a> {
                     let mut kind = Kind::Variable;
                     let part = match mover {
                         Some(local) if tables.moves(*ty) => {
-                            if local != held || self.waits(held) {
+                            if held != Some(local) || self.waits(local) {
                                 self.moved.push((local, bind.pos));
                             }
                             Expr {
@@ -626,20 +627,21 @@ impl<'a> Scope<'a> {
             }
         };
         let chain = Some(Expr { kind, ty });
-        let steps = if in_place {
-            Vec::new()
-        } else {
-            let place = Place {
-                local: held,
-                reals: 0..self.size(value.ty),
-                hops: Vec::new(),
-                ty: value.ty,
-            };
-            vec![Step::Set {
-                place,
-                value,
-                first: false,
-            }]
+        let steps = match held {
+            Some(held) => {
+                let place = Place {
+                    local: held,
+                    reals: 0..self.size(value.ty),
+                    hops: Vec::new(),
+                    ty: value.ty,
+                };
+                vec![Step::Set {
+                    place,
+                    value,
+                    first: false,
+                }]
+            }
+            None => Vec::new(),
         };
         Ok(Expr {
             kind: ExprKind::Block(typed::Block {

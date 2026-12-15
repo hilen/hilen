@@ -13,7 +13,7 @@ mod objects;
 
 use std::{
     env::current_exe,
-    fs::read_to_string,
+    fs::{create_dir_all, read_to_string},
     path::{Path, PathBuf},
     sync::LazyLock,
     time::UNIX_EPOCH,
@@ -21,7 +21,7 @@ use std::{
 
 use tempfile::{TempDir, tempdir};
 
-use self::objects::{CFiles, c_files, first_round, objects};
+use self::objects::{CFile, CFiles, c_files, first_round, objects};
 use crate::{
     ast,
     c_mode::{StdHeaders, std_headers},
@@ -80,6 +80,9 @@ const OBJECTS_KEPT: usize = 256;
 const PROGRAM_KEPT: usize = 4096;
 /// The folder of the C files and their objects in a `target` folder.
 const C_FOLDER: &str = ".c";
+/// The folder in a `target` folder that holds a build with swapped C in a
+/// folder named by its label, see `build_swapped`.
+const COMPARED: &str = "compare";
 /// The ending of an object file.
 const OBJECT: &str = "o";
 
@@ -172,6 +175,14 @@ pub enum Place {
     Loose { path: PathBuf, folder: TempDir },
 }
 
+/// C files that take the place of the ones math writes for a program.
+pub struct Swap<'a> {
+    /// The name of the folder of the build in `target/compare`.
+    pub label: &'a str,
+    /// The name of a C file of the program, like `main.c`, with its C.
+    pub files: &'a [(String, String)],
+}
+
 /// A library of the build.
 struct Loaded {
     about: About,
@@ -224,7 +235,20 @@ struct Session {
 /// says where the program starts. With a function or the tests the code
 /// is a program, also a project that has no `main`.
 pub fn build(path: &Path, start: Start, wanted: &Wanted) -> Result<Made, Failed> {
+    built(path, start, wanted, None)
+}
+
+/// Builds the program at `path` from its `main` like `build`, with the C
+/// files of `swap` in place of the ones math writes. It goes into the
+/// folder of the label of `swap` in `target/compare`, so the program in
+/// `target` stays as it is.
+pub fn build_swapped(path: &Path, wanted: &Wanted, swap: &Swap) -> Result<Made, Failed> {
+    built(path, Start::Main, wanted, Some(swap))
+}
+
+fn built(path: &Path, start: Start, wanted: &Wanted, swap: Option<&Swap>) -> Result<Made, Failed> {
     let project = Project::find(path)?;
+    let swaps = swap.map_or(&[][..], |swap| swap.files);
     let profiles = project.as_ref().map(|project| project.profiles.clone());
     let options = wanted
         .options(&profiles.unwrap_or_default())
@@ -239,7 +263,7 @@ pub fn build(path: &Path, start: Start, wanted: &Wanted) -> Result<Made, Failed>
         let folder = path.parent().unwrap_or(Path::new(""));
         let name = path.file_stem().unwrap_or_default().to_string_lossy();
         let file = path.file_name().unwrap_or_default().to_string_lossy();
-        let target = target_of(folder)?;
+        let target = swapped_target(target_of(folder)?, swap)?;
         let program = Program::new(&target, &name, start.word());
         // A failed `expect` names the file, so the name is a part of the key.
         let named = session.options.name();
@@ -250,6 +274,7 @@ pub fn build(path: &Path, start: Start, wanted: &Wanted) -> Result<Made, Failed>
             start.word().unwrap_or(MAIN).as_bytes(),
             named.as_bytes(),
         ]);
+        let key = swapped_key(key, swaps);
         if program.fresh(&key) {
             let place = Place::Target(program);
             return Ok(Made::Program { place, fresh: true });
@@ -260,16 +285,16 @@ pub fn build(path: &Path, start: Start, wanted: &Wanted) -> Result<Made, Failed>
         };
         let front = session.front(&code, None, &[], start, start.tests())?;
         let parts = [(Origin::Program, file.to_string())];
-        let place = session.put(program, &front.checked, &parts, &target, &key)?;
+        let place = session.put(program, &front.checked, &parts, &target, (&key, swaps))?;
         return Ok(Made::Program {
             place,
             fresh: false,
         });
     };
     let uses = session.load_all(&project, &mut Vec::new())?;
-    let target = target_of(&project.folder)?;
+    let target = swapped_target(target_of(&project.folder)?, swap)?;
     let program = Program::new(&target, &project.name, start.word());
-    let key = session.program_key(&project, &uses, start);
+    let key = swapped_key(session.program_key(&project, &uses, start), swaps);
     if program.fresh(&key) {
         let place = Place::Target(program);
         return Ok(Made::Program { place, fresh: true });
@@ -278,17 +303,69 @@ pub fn build(path: &Path, start: Start, wanted: &Wanted) -> Result<Made, Failed>
     let front = session.front(&code, Some(&project.name), &uses, start, start.tests())?;
     if front.program {
         let place = session
-            .put(program, &front.checked, &parts_of(&project), &target, &key)
+            .put(
+                program,
+                &front.checked,
+                &parts_of(&project),
+                &target,
+                (&key, swaps),
+            )
             .map_err(|failed| session.failed(failed.error, &project))?;
         return Ok(Made::Program {
             place,
             fresh: false,
         });
     }
+    if swap.is_some() {
+        return Err(Error::new(
+            "this project has no `main`, so it is a library and has no program",
+        )
+        .into());
+    }
     let library = session.library(&project, &uses, &front)?;
     let name = format!("{}.{ENDING}", project.name);
     library.write(&project.folder.join(name))?;
     Ok(Made::Library)
+}
+
+/// The folder a build with `swap` goes into in `target`, made when it is
+/// not there. `target` itself for a build with no swap.
+fn swapped_target(target: PathBuf, swap: Option<&Swap>) -> Result<PathBuf, Failed> {
+    let Some(swap) = swap else {
+        return Ok(target);
+    };
+    let folder = target.join(COMPARED).join(swap.label);
+    create_dir_all(&folder)
+        .map_err(|error| Error::new(format!("cannot make {}: {error}", folder.display())))?;
+    Ok(folder)
+}
+
+/// The key of a build with the C files `swaps` in place of the ones math
+/// writes.
+fn swapped_key(key: String, swaps: &[(String, String)]) -> String {
+    if swaps.is_empty() {
+        return key;
+    }
+    let mut parts = vec![key.as_bytes()];
+    for (name, text) in swaps {
+        parts.extend([name.as_bytes(), text.as_bytes()]);
+    }
+    name_of(&parts)
+}
+
+/// Puts the C of each of `swaps` in place of the C file of its name.
+fn swapped(files: &mut [CFile], swaps: &[(String, String)]) -> Result<(), Error> {
+    for (name, text) in swaps {
+        let Some(file) = files.iter_mut().find(|file| file.name == *name) else {
+            let names: Vec<&str> = files.iter().map(|file| file.name.as_str()).collect();
+            return Err(Error::new(format!(
+                "the program has no C file `{name}`, its C files are {}",
+                names.join(", ")
+            )));
+        };
+        file.text.clone_from(text);
+    }
+    Ok(())
 }
 
 /// The Math files of a project, each with its origin.
@@ -530,17 +607,18 @@ impl Session {
     }
 
     /// Builds a program from its checked code, 1 C file for each of the
-    /// Math files `parts`, in `target`. It links the objects and writes the
-    /// program over the one in `target`, with `key` as the name of what it
-    /// was built from. A run holds the one in `target`: the new program
-    /// stays in a folder of its own then.
+    /// Math files `parts`, in `target`, with the C files of `swaps` in place
+    /// of the ones math writes. It links the objects and writes the program
+    /// over the one in `target`, with `key` as the name of what it was built
+    /// from. A run holds the one in `target`: the new program stays in a
+    /// folder of its own then.
     fn put(
         &self,
         program: Program,
         checked: &typed::Program,
         parts: &[(Origin, String)],
         target: &Path,
-        key: &str,
+        (key, swaps): (&str, &[(String, String)]),
     ) -> Result<Place, Failed> {
         let name = program.path.file_name().unwrap_or_default();
         let libraries = self.library_links();
@@ -563,16 +641,12 @@ impl Session {
             &others,
             (std, Some((&named, &library_names))),
         )?;
+        let mut files = made.files;
+        swapped(&mut files, swaps)?;
         let mut links = made.links;
         links.add(&libraries);
         let c_folder = target.join(C_FOLDER).join(name);
-        let mut objects = objects(
-            &made.files,
-            &c_folder,
-            &self.options,
-            PROGRAM_KEPT,
-            (std, true),
-        )?;
+        let mut objects = objects(&files, &c_folder, &self.options, PROGRAM_KEPT, (std, true))?;
         for loaded in &self.libraries {
             objects.extend(loaded.objects.iter().cloned());
         }

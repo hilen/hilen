@@ -5,6 +5,7 @@ mod arrays;
 mod basics;
 mod c;
 mod calls;
+mod compare;
 mod enums;
 mod explicit;
 mod exports;

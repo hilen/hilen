@@ -44,8 +44,8 @@ static void math_free(Dictionary *list, const math_type *type) {
 }
 
 static void math_each_entry(const Dictionary *list, const math_type *type, int up) {
-    math_each value = up ? type->clone : type->release;
-    math_each key = up ? type->key_clone : type->key_release;
+    math_on_element value = up ? type->clone : type->release;
+    math_on_element key = up ? type->key_clone : type->key_release;
     if (value == nullptr && key == nullptr) {
         return;
     }
@@ -54,10 +54,10 @@ static void math_each_entry(const Dictionary *list, const math_type *type, int u
             continue;
         }
         if (value != nullptr) {
-            value(math_value_at(list, type, at));
+            value(math_value_at(list, type, at), type->inner);
         }
         if (key != nullptr) {
-            key(math_slot(list, type, at));
+            key(math_slot(list, type, at), type->key_inner);
         }
     }
 }
@@ -180,7 +180,7 @@ void *Dictionary_index_mut(Dictionary *list, void *key, const math_type *type) {
     int64_t found = math_find_slot(list, key, type);
     if (found >= 0) {
         if (type->key_release != nullptr) {
-            type->key_release(key);
+            type->key_release(key, type->key_inner);
         }
         return math_value_at(list, type, found);
     }
@@ -206,7 +206,7 @@ void *Dictionary_index_mut(Dictionary *list, void *key, const math_type *type) {
 void Dictionary_put(Dictionary *list, void *key, const void *value, const math_type *type) {
     unsigned char *slot = Dictionary_index_mut(list, key, type);
     if (type->release != nullptr) {
-        type->release(slot);
+        type->release(slot, type->inner);
     }
     memcpy(slot, value, (size_t)type->size);
 }
@@ -237,18 +237,23 @@ void Dictionary_remove(Dictionary *list, const void *key, const math_type *type)
         return;
     }
     if (type->release != nullptr) {
-        type->release(math_value_at(list, type, at));
+        type->release(math_value_at(list, type, at), type->inner);
     }
     if (type->key_release != nullptr) {
-        type->key_release(math_slot(list, type, at));
+        type->key_release(math_slot(list, type, at), type->key_inner);
     }
     list->data[at] = SLOT_GONE;
     list->count--;
 }
 
 Array Dictionary_keys(const Dictionary *list, const math_type *type) {
-    math_type keys_type = {type->key_size, 0, 0, type->key_size, type->key_clone,
-                              type->key_release, nullptr, nullptr, nullptr, nullptr};
+    math_type keys_type = {
+        .size = type->key_size,
+        .slot = type->key_size,
+        .clone = type->key_clone,
+        .release = type->key_release,
+        .inner = type->key_inner,
+    };
     Array keys = Array_new(list->count, &keys_type);
     int64_t next = 0;
     for (int64_t slot = 0; slot < list->capacity; slot++) {
@@ -258,7 +263,7 @@ Array Dictionary_keys(const Dictionary *list, const math_type *type) {
         unsigned char *to = keys.data + next * keys_type.size;
         memcpy(to, math_slot(list, type, slot), (size_t)type->key_size);
         if (keys_type.clone != nullptr) {
-            keys_type.clone(to);
+            keys_type.clone(to, keys_type.inner);
         }
         next++;
     }
