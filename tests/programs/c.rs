@@ -304,3 +304,37 @@ fn a_program_takes_the_standard_library_from_its_headers() {
         );
     }
 }
+
+/// A number a C function gives goes into the line that reads it, with no
+/// local of its own.
+#[test]
+fn a_number_from_c_needs_no_local() {
+    let source = "Point {\n    x: R\n    y: R\n}\n\nPoint {\n    length {\n        sqrt(x^2 + y^2)\n    }\n}\n\nmain {\n    p = Point { x: 3 y: 4 }\n    print(p.length)\n}\n";
+    assert_eq!(run(source), "5\n");
+    let (dir, output) = build(source);
+    assert!(output.status.success());
+    let c = read_to_string(dir.path().join("target/.c/main/main.c")).unwrap();
+    assert!(
+        c.contains("    return sqrt(pow(self.x, 2.0) + pow(self.y, 2.0));\n"),
+        "{c}"
+    );
+    assert!(!c.contains("raw"), "{c}");
+}
+
+/// A Math function that changes nothing and cannot stop the program goes
+/// into the line of another call. One that prints keeps its order, with a
+/// local of its own.
+#[test]
+fn a_pure_function_goes_into_the_line_of_another_call() {
+    let source = "half R = a / 2\n\nloud R -> R {\n    print(a)\n    a\n}\n\nmain {\n    x = 3.0\n    y = half(x) + half(x + 1)\n    z = loud(1) + loud(2)\n    print(y)\n    print(z)\n}\n";
+    assert_eq!(run(source), "1\n2\n3.5\n3\n");
+    let (dir, output) = build(source);
+    assert!(output.status.success());
+    let c = read_to_string(dir.path().join("target/.c/main/main.c")).unwrap();
+    for line in [
+        "    double y = half(x) + half(x + 1.0);\n",
+        "    double given = loud(1.0);\n    double z = given + loud(2.0);\n",
+    ] {
+        assert!(c.contains(line), "{line} is not in:\n{c}");
+    }
+}

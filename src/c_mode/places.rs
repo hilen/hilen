@@ -8,7 +8,7 @@ use std::ops::Range;
 
 use super::{
     Writer,
-    emit::{CExpr, Effect, Frame, pointer},
+    emit::{CExpr, Effect, Frame, member, pointer},
     value::{Way, refused},
 };
 use crate::{
@@ -54,6 +54,16 @@ impl Spot {
     pub(super) fn block(&self) -> Option<&str> {
         self.block.as_deref()
     }
+
+    /// The place is several fields, so it is no value of C.
+    pub(super) fn spread(&self) -> bool {
+        self.spread.is_some()
+    }
+
+    /// The C type of the value of the place.
+    pub(super) fn c_type(&self) -> &str {
+        &self.c_type
+    }
 }
 
 impl Writer<'_> {
@@ -97,7 +107,7 @@ impl Writer<'_> {
         let path = self.path(local_type, place.reals.clone(), None);
         // The C of the place that holds the address of the list or the heap
         // of the next hop.
-        let mut holder = format!("{local_name}{path}");
+        let mut holder = member(&local_name, &path);
         let mut block = None;
         for (at, hop) in place.hops.iter().enumerate() {
             let last = at + 1 == place.hops.len();
@@ -179,7 +189,7 @@ impl Writer<'_> {
                 let at = self.index(index, f)?;
                 let table = self.table(ty);
                 let c_type = pointer(&self.c_type(of));
-                Ok(f.temp(
+                Ok(f.element(
                     &c_type,
                     "at",
                     &format!("Array_index_mut(&{list}, {at}, &{table})"),
@@ -219,7 +229,7 @@ impl Writer<'_> {
                 };
                 fields
                     .iter()
-                    .map(|(field, path)| format!("{base}{path} = {value}.{field};"))
+                    .map(|(field, path)| format!("{} = {value}.{field};", member(base, path)))
                     .collect()
             }
         };

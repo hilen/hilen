@@ -82,11 +82,9 @@ its own system.
 - The export is Math code. A small function ships its whole body in it, so
   the program takes it into its callers itself. A body that names what
   `export.math` does not give ships as `{ .. }`.
-- The sizes and the memory layout of the types are Math's own, see
-  `src/layout.rs`. Nothing of the target is in them.
 - The C that math writes of a Math file has no code for 1 target, see
-  `src/c_mode.rs`. A `_Static_assert` of each struct stops a build where C
-  lays the struct out another way than Math.
+  `src/c_mode.rs`. The C compiler of each machine lays out every struct, and
+  the table of each list type takes its sizes from it with `sizeof`.
 - The C compiler of a machine gives each call the calling rules of that
   machine.
 - The object of each C file is kept under a name made from its C and the

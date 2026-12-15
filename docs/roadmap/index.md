@@ -66,9 +66,8 @@ An entry needs only the entries above it.
 ## C structs, callbacks and pointers in `import C`
 
 - Now: a function of an `import C` block takes and gives only numbers, `Bool`,
-  texts and handles, the `CKind` of `src/typed.rs`. A Math struct lies in
-  memory the way C lays it out, see `src/layout.rs`, but no call gives one to
-  C.
+  texts and handles, the `CKind` of `src/typed.rs`. A Math struct is a
+  struct of C, see `src/c_mode/types.rs`, but no call gives one to C.
 - Needed: structs passed to C by address, and by value as the C rules of each
   platform say, C callbacks into Math code, and pointers to raw memory, like
   the bytes of a `[U8]`.

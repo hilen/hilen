@@ -1,16 +1,20 @@
 //! The types of the C. A number is a number of C with its bits. A text, a list,
 //! a function value and a heap are the address of their block in the standard
 //! library. A struct is a struct of C with its fields in their order. An enum
-//! is the number of its case, then the values of its cases in a union, the way
-//! `layout` lays it out in memory. An `Option` whose value has a spare value is
-//! that value alone, and `None` is the spare value.
+//! is the number of its case, then the values of its cases in a union. An
+//! `Option` whose value has a spare value is that value alone, and `None` is
+//! the spare value. C decides where the bytes of each lie.
 
 use std::ops::Range;
 
-use super::{Region, Writer, emit::Out, names::Names};
+use super::{
+    Region, Writer,
+    emit::{Out, member},
+    names::Names,
+};
 use crate::{
     cdecl::{defines_struct, std_structs},
-    layout::{Cases, case_parts, cases, count, layout, live_part},
+    layout::{Cases, case_parts, cases, count, live_part},
     number::{Whole, name_of},
     typed::Type,
 };
@@ -278,11 +282,11 @@ impl Writer<'_> {
             Some(fields) => {
                 let values: Vec<String> = fields
                     .iter()
-                    .map(|(field, path)| format!(".{field} = {base}{path}"))
+                    .map(|(field, path)| format!(".{field} = {}", member(base, path)))
                     .collect();
                 format!("({}){{ {} }}", self.c_type(target), values.join(", "))
             }
-            None => format!("{base}{}", self.path(ty, reals, Some(target))),
+            None => member(base, &self.path(ty, reals, Some(target))),
         }
     }
 
@@ -491,11 +495,15 @@ impl Writer<'_> {
         &self.fields[index][field]
     }
 
-    /// The struct and enum definitions the C names, each behind the ones
-    /// it holds by value, with a check that each has the size and the
-    /// alignment of its layout. Gives where each struct of the Math file of
-    /// the C is.
+    /// The struct and enum definitions the C names, and those the Math file
+    /// of the C writes, each behind the ones it holds by value. Gives where
+    /// each struct of the Math file of the C is.
     pub(super) fn write_types(&self, out: &mut Out) -> Vec<Region> {
+        // A header defines only the structs its prototypes name, which
+        // decide the header that owns each struct.
+        if !self.in_header {
+            self.use_own_structs();
+        }
         let used: Vec<usize> = self.used.borrow().iter().copied().collect();
         let mut done = Vec::new();
         let mut regions = Vec::new();
@@ -504,6 +512,20 @@ impl Writer<'_> {
         }
         self.write_callables(out);
         regions
+    }
+
+    /// Notes each struct the Math file of the C writes, also one no code
+    /// uses. A template and its copies are left out, and so is an `Option`
+    /// with a spare value, which is no struct of C.
+    fn use_own_structs(&self) {
+        for (index, item) in self.program.structs.iter().enumerate() {
+            let own = item
+                .written
+                .is_some_and(|(pos, _)| pos.origin == self.origin);
+            if own && item.of.is_empty() && self.spared(index).is_none() {
+                self.use_struct(index);
+            }
+        }
     }
 
     fn define(
@@ -528,17 +550,11 @@ impl Writer<'_> {
                 self.define(held, done, out, regions);
             }
         }
-        let name = &self.structs[index];
-        // A header of the standard library has the struct. One written by
-        // hand gets a check that its size is the one Math lays out, the
-        // header of a Math file checks its own.
+        // A header of the standard library has the struct.
         if self.from_std[index] {
-            if !self.in_header && !self.std.defines(name) {
-                out.gap();
-                self.size_check(index, out);
-            }
             return;
         }
+        let name = &self.structs[index];
         out.gap();
         let first = out.at();
         out.line(&format!("typedef struct {name} {{"));
@@ -580,7 +596,6 @@ impl Writer<'_> {
             }
         }
         out.line(&format!("}} {name};"));
-        self.size_check(index, out);
         if let Some((pos, last)) = item.written
             && pos.origin == self.origin
         {
@@ -590,15 +605,6 @@ impl Writer<'_> {
                 lines: first..out.at(),
             });
         }
-    }
-
-    fn size_check(&self, index: usize, out: &mut Out) {
-        let name = &self.structs[index];
-        let shape = layout(&self.program.structs, Type::Struct(index));
-        out.line(&format!(
-            "_Static_assert(sizeof({name}) == {} && _Alignof({name}) == {}, \"{name} lies in memory as Math lays it out\");",
-            shape.size, shape.align
-        ));
     }
 
     /// A member of a struct of C.

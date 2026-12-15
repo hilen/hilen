@@ -46,7 +46,7 @@ main {
         "math_printf(\"%d %u %D %U %F %f %b 100%%\\n\", (int64_t)small, (uint64_t)big, wide, huge, half, real, yes);",
         "math_printf(\"Point { x: %d y: %d }\", value.x, value.y);",
         "math_format(\"%t: %d\", name, b)",
-        "math_printf(\"%d %d %d %d\\n\", given, int64_mul(a, 0), (int64_t)5, (int64_t)(-5));",
+        "math_printf(\"%d %d %d %d\\n\", int64_add(2, 3), int64_mul(a, 0), (int64_t)5, (int64_t)(-5));",
     ] {
         assert!(c.contains(line), "{line} is not in:\n{c}");
     }

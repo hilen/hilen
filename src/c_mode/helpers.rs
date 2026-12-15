@@ -18,9 +18,12 @@ use super::{
 use crate::{
     ast::Comparison,
     error::Error,
-    layout::layout,
     typed::{self, Type},
 };
+
+/// The start of the name of the table of a list type, a `static const`
+/// that no call changes.
+pub(super) const TABLE: &str = "table_";
 
 /// What a helper is for.
 #[derive(Clone, PartialEq, Eq, Hash)]
@@ -171,6 +174,12 @@ impl Writer<'_> {
         self.table_of(key, value)
     }
 
+    /// The C type of a value of the type, None for a type with no bytes.
+    fn sized(&self, ty: Type) -> Option<String> {
+        let c = self.c_type(ty);
+        (c != "void").then_some(c)
+    }
+
     /// The table of a list of values of the type `value`, with a key of
     /// the type `key` for a dictionary.
     pub(super) fn table_of(&mut self, key: Option<Type>, value: Type) -> String {
@@ -186,11 +195,14 @@ impl Writer<'_> {
             Some(key) => format!("{}_{}_dict", self.tag(key), self.tag(value)),
             None => format!("{}_list", self.tag(value)),
         };
-        let name = self.names.fresh(&format!("table_{base}"));
-        // The helpers of the table are asked for now, so the C has them.
+        let name = self.names.fresh(&format!("{TABLE}{base}"));
+        // The helpers and the structs of the table are asked for now, so
+        // the C has them.
+        self.c_type(value);
         self.in_place_clone(value);
         self.in_place_drop(value);
         if let Some(key) = key {
+            self.c_type(key);
             self.in_place_clone(key);
             self.in_place_drop(key);
             self.hash_helper(key);
@@ -638,24 +650,33 @@ impl Writer<'_> {
         (prototypes, heads)
     }
 
-    /// The table of a list type, which the standard library reads.
+    /// The table of a list type, which the standard library reads. C gives
+    /// the sizes, a dictionary keeps a key and its value in a slot struct.
     fn write_table(&mut self, key: Option<Type>, value: Type, name: &str, out: &mut Out) {
-        let program = self.program;
-        let value_layout = layout(&program.structs, value);
-        let size = i64::from(value_layout.size);
-        let align_up = |at: i64, align: i64| (at + align - 1) / align * align;
+        let value_c = self.sized(value);
+        let size = size_of(value_c.as_deref());
         let (key_size, value_at, slot) = match key {
-            Some(key) => {
-                let key_layout = layout(&program.structs, key);
-                let align = i64::from(value_layout.align.max(key_layout.align));
-                let value_at = align_up(i64::from(key_layout.size), i64::from(value_layout.align));
-                (
-                    i64::from(key_layout.size),
-                    value_at,
-                    align_up(value_at + size, align),
-                )
-            }
-            None => (0, 0, size),
+            None => ("0".to_string(), "0".to_string(), size.clone()),
+            Some(key) => match (self.sized(key), value_c) {
+                (Some(key_c), Some(value_c)) => {
+                    let slot = self.names.fresh(&format!("{name}_slot"));
+                    out.line(&format!("typedef struct {slot} {{"));
+                    out.line(&format!("    {};", declare(&key_c, "key")));
+                    out.line(&format!("    {};", declare(&value_c, "value")));
+                    out.line(&format!("}} {slot};"));
+                    out.gap();
+                    (
+                        format!("sizeof({key_c})"),
+                        format!("offsetof({slot}, value)"),
+                        format!("sizeof({slot})"),
+                    )
+                }
+                (key_c, None) => {
+                    let key_size = size_of(key_c.as_deref());
+                    (key_size.clone(), key_size.clone(), key_size)
+                }
+                (None, Some(_)) => ("0".to_string(), "0".to_string(), size.clone()),
+            },
         };
         let clone = self.in_place_clone(value);
         let release = self.in_place_drop(value);
@@ -686,4 +707,9 @@ impl Writer<'_> {
             out.nodes(nodes, 0);
         }
     }
+}
+
+/// The C of the bytes of a value of the C type, 0 for a type with no bytes.
+fn size_of(c_type: Option<&str>) -> String {
+    c_type.map_or_else(|| "0".to_string(), |c_type| format!("sizeof({c_type})"))
 }

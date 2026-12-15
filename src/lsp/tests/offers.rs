@@ -280,3 +280,24 @@ fn a_struct_value_of_a_library_offers_its_fields() {
     let known = Known::new(&index, &shelf);
     assert_eq!(labels(&known.offers(source.len(), source)), ["x"]);
 }
+
+/// At the head of a member of a block of methods only `static` stands, on
+/// the line of a word being typed and on an empty line. A body offers what
+/// a body always does, `static` not.
+#[test]
+fn the_head_of_a_member_offers_static() {
+    let source = "Point {\n    x: R\n}\n\nPoint {\n    grow {\n        print(x)\n    }\n\n    sta\n\n    half = x / 2\n}\n\nmain {\n    \n}\n";
+    let index = index(source);
+    let typed = alone(&index).offers(byte(source, "sta\n", 0) + 3, source);
+    assert_eq!(labels(&typed), ["static"]);
+    let empty = alone(&index).offers(byte(source, "\n\n    sta", 0) + 1, source);
+    assert_eq!(labels(&empty), ["static"]);
+    for inside in ["print(x)", "x / 2", "    \n}\n"] {
+        let body = alone(&index).offers(byte(source, inside, 0) + 4, source);
+        let body = labels(&body);
+        assert!(
+            body.contains(&"if") && !body.contains(&"static"),
+            "{inside}: {body:?}"
+        );
+    }
+}

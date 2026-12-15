@@ -148,11 +148,11 @@ impl Writer<'_> {
                 let at = self.index(index, f)?;
                 let list = f.settle_one(held);
                 let list = self.address(ty, &CExpr::fixed(list), f);
-                f.temp(
+                f.element(
                     &c_type,
                     "at",
                     &format!("Array_index({list}, {at}, &{table})"),
-                    false,
+                    true,
                 )
                 .text
             }
@@ -167,11 +167,11 @@ impl Writer<'_> {
                 let list = f.settle_one(held);
                 let list = self.address(ty, &CExpr::fixed(list), f);
                 let found = f
-                    .temp(
+                    .element(
                         &c_type,
                         "at",
                         &format!("Dictionary_index({list}, &{placed}, &{table})"),
-                        false,
+                        true,
                     )
                     .text;
                 self.done_with(index.ty, &key.text, owned, f);

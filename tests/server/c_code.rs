@@ -56,15 +56,16 @@ fn open(editor: &mut Editor, uri: &Uri, text: &str) {
     });
 }
 
-/// A number constant is a line of the C. The head of the C and its `main`
-/// stand for no line of the file, and a struct for no line of the C.
+/// A struct that no code uses and a number constant are lines of the C.
+/// The head of the C and its `main` stand for no line of the file. The C
+/// has every struct first, so the struct goes first in the file too.
 #[test]
 fn a_constant_is_a_line_of_the_c_and_the_head_of_the_c_has_no_source() {
     let dir = tempdir().unwrap();
     let mut editor = Editor::start();
     let file = address(&dir.path().join("main.math"));
     let source =
-        "TAU = 2 * PI\nHALF: R = 0.5\n\nPoint {\n    x: R\n}\n\nmain {\n    print(TAU + HALF)\n}\n";
+        "Point {\n    x: R\n}\n\nTAU = 2 * PI\nHALF: R = 0.5\n\nmain {\n    print(TAU + HALF)\n}\n";
     open(&mut editor, &file, source);
     assert!(editor.problems().diagnostics.is_empty());
     let c = editor.ask::<CCode>(CParams { uri: file });
@@ -75,20 +76,17 @@ fn a_constant_is_a_line_of_the_c_and_the_head_of_the_c_has_no_source() {
         "{}",
         c.text
     );
-    // 2 starts on line 0 of the file: the head of the C, then the C of TAU.
+    // 2 starts on line 0 of the file: the head of the C, then the C of Point.
     assert_eq!(c.starts[0], (0, 0));
     let (line, start) = c.starts[1];
     assert_eq!(line, 0, "{:?}", c.starts);
+    assert_eq!(at(start), "typedef struct Point {");
+    let tau = c.starts.iter().find(|start| start.0 == 4);
+    let (_, start) = *tau.unwrap_or_else(|| panic!("{:?}", c.starts));
     assert_eq!(
         at(start),
         "static constexpr double TAU = 2.0 * 3.141592653589793;"
     );
-    // The lines of Point, from 0 lines 3 to 6, have no C.
-    let struct_at = c.starts.iter().position(|start| start.0 == 3);
-    let struct_at = struct_at.unwrap_or_else(|| panic!("{:?}", c.starts));
-    assert_eq!(c.starts[struct_at + 1].0, 7, "{:?}", c.starts);
-    assert_eq!(c.starts[struct_at].1, c.starts[struct_at + 1].1);
-    assert!(at(c.starts[struct_at + 1].1).contains("math_main() {"));
     // The `main` of C starts behind the last line of the file.
     let (line, start) = c.starts[c.starts.len() - 1];
     assert_eq!(usize::try_from(line).unwrap(), source.split('\n').count());

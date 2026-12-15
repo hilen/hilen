@@ -437,6 +437,12 @@ pub struct Index {
     /// The type names the templates of the text declare in `< >`, each
     /// with the bytes of its first declaration.
     pub type_names: Vec<(String, Range<usize>)>,
+    /// The bytes inside the braces of each block of methods. One with no
+    /// `}` yet runs to the end of the text.
+    pub methods: Vec<Range<usize>>,
+    /// The bytes of the body of each function and test: its braces, or
+    /// its value behind a `=`.
+    pub bodies: Vec<Range<usize>>,
 }
 
 impl Index {

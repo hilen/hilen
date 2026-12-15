@@ -23,6 +23,8 @@ const WORDS: [&str; 15] = [
     "not", "xor", "shl", "shr",
 ];
 const SELF: &str = "self";
+/// The word in front of a function that code calls on the name of a type.
+const STATIC: &str = "static";
 /// The names of the number types, the ones of math first.
 const NUMBERS: [&str; 15] = [
     "R", "Z", "N", "F32", "F64", "I8", "I16", "I32", "I64", "I128", "U8", "U16", "U32", "U64",
@@ -416,6 +418,9 @@ impl<'a> Known<'a> {
                 Some((_, Dot::Value(None))) | None => Vec::new(),
             };
         }
+        if self.heads_member(byte, source) {
+            return vec![offer(STATIC, "", OfferKind::Keyword)];
+        }
         let mut offers: Vec<Offer> = built_in_heads()
             .iter()
             .map(|(name, head)| offer(name, head, OfferKind::Function))
@@ -450,6 +455,23 @@ impl<'a> Known<'a> {
             }
         }
         offers
+    }
+
+    /// The head of a member of a block of methods starts at `byte`: it is
+    /// in the block and in no body, with only blanks and the word being
+    /// typed in front of it on its line.
+    fn heads_member(self, byte: usize, source: &str) -> bool {
+        let before = source.get(..byte).unwrap_or_default();
+        let line = before.rsplit('\n').next().unwrap_or_default();
+        let word = |letter: char| letter.is_alphanumeric() || letter == '_';
+        let blank = line.trim_end_matches(word).trim().is_empty();
+        let index = self.index;
+        blank
+            && index.methods.iter().any(|block| block.contains(&byte))
+            && !index
+                .bodies
+                .iter()
+                .any(|body| body.start < byte && byte < body.end)
     }
 
     /// Adds the structs, the functions and the constants of some texts to

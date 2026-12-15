@@ -3,12 +3,13 @@
 //! later line changes, like `p.x` in front of a call that changes `p`. Such
 //! a value is put in a C local of its own at the place it was read.
 
-use std::mem::take;
+use std::{collections::HashSet, mem::take, rc::Rc};
 
 use super::{
     declared::declare_late,
+    moves::forward_moves,
     names::Names,
-    once::{GIVEN, fold},
+    once::{GIVEN, fold, is_call, is_cast, is_deref},
     parens::trim,
     zeros::drop_unread_zeros,
 };
@@ -30,11 +31,22 @@ impl Effect {
     }
 }
 
-/// A C local that holds what a call gives, and the call.
+/// A C local that holds what a call gives or what a place holds, and the
+/// call or the place.
 #[derive(Clone)]
 pub(super) struct Given {
     pub(super) name: String,
     pub(super) value: String,
+    /// The C local a call of a method that changes its struct changes.
+    pub(super) changes: Option<String>,
+    /// What the name of the local is made from, when it is named again.
+    pub(super) base: String,
+    /// The C type the value is cast to where it goes, for a lookup of an
+    /// element that gives a `void *`.
+    pub(super) cast: Option<String>,
+    /// The call only reads, like the lookup of an element to read it. It
+    /// changes nothing whose address it gets.
+    pub(super) lookup: bool,
 }
 
 pub(super) enum Node {
@@ -113,8 +125,8 @@ impl CExpr {
         }
     }
 
-    /// The text names a C local or a field of one, so `&` takes its
-    /// address.
+    /// The text names a C local or a field of one, also behind a pointer
+    /// like `self->x`, so `&` takes its address.
     pub(super) fn is_place(&self) -> bool {
         // A name in capitals is a constant of C, like `INT64_MIN`, and so
         // are the words of C23 for a value.
@@ -125,7 +137,12 @@ impl CExpr {
         if constant {
             return false;
         }
-        let mut parts = self.text.split('.');
+        let path = match self.text.split_once("->") {
+            Some((pointer, rest)) if is_name(pointer) => rest,
+            Some(_) => return false,
+            None => self.text.as_str(),
+        };
+        let mut parts = path.split('.');
         parts.all(|part| {
             !part.is_empty()
                 && part
@@ -177,7 +194,8 @@ pub(super) struct Frame {
     pub(super) views: Vec<bool>,
     /// Whether each local holds a text in quotes its whole life.
     pub(super) quoted: Vec<bool>,
-    pub(super) changing: bool,
+    /// The C names of the pure functions, see `pure`.
+    pub(super) pure: Rc<HashSet<String>>,
     pub(super) result: Type,
     pub(super) names: Names,
     /// The blocks being written, the innermost last.
@@ -213,7 +231,7 @@ impl Frame {
             lent: Vec::new(),
             views: Vec::new(),
             quoted: Vec::new(),
-            changing: false,
+            pure: Rc::default(),
             result: Type::Unit,
             names,
             blocks: vec![Vec::new()],
@@ -284,6 +302,36 @@ impl Frame {
             given: Some(Given {
                 name: name.clone(),
                 value: call.to_string(),
+                changes: None,
+                base: GIVEN.to_string(),
+                cast: None,
+                lookup: false,
+            }),
+        });
+        CExpr::fixed(name)
+    }
+
+    /// Like `given`, for a call of a method that changes its struct in the
+    /// C local `changes`. `effect` names the local of Math it is in.
+    pub(super) fn given_changing(
+        &mut self,
+        c_type: &str,
+        call: &str,
+        changes: &str,
+        effect: Effect,
+    ) -> CExpr {
+        let name = self.names.local(GIVEN);
+        self.push(Node::Line {
+            text: format!("{} = {call};", declare(c_type, &name)),
+            effect,
+            mark: self.mark,
+            given: Some(Given {
+                name: name.clone(),
+                value: call.to_string(),
+                changes: Some(changes.to_string()),
+                base: GIVEN.to_string(),
+                cast: None,
+                lookup: false,
             }),
         });
         CExpr::fixed(name)
@@ -293,13 +341,49 @@ impl Frame {
     /// `base`.
     pub(super) fn temp(&mut self, c_type: &str, base: &str, value: &str, memory: bool) -> CExpr {
         let name = self.names.local(base);
-        self.line_with(
-            format!("{} = {value};", declare(c_type, &name)),
-            Effect {
+        // A call, a place, a cast or a read through a pointer goes into the
+        // line that reads it where it can, see `once`.
+        let foldable =
+            is_call(value) || is_cast(value) || is_deref(value) || CExpr::fixed(value).is_place();
+        let given = foldable.then(|| Given {
+            name: name.clone(),
+            value: value.to_string(),
+            changes: None,
+            base: base.to_string(),
+            cast: None,
+            lookup: false,
+        });
+        self.push(Node::Line {
+            text: format!("{} = {value};", declare(c_type, &name)),
+            effect: Effect {
                 writes: Vec::new(),
                 memory,
             },
-        );
+            mark: self.mark,
+            given,
+        });
+        CExpr::fixed(name)
+    }
+
+    /// A C local of the pointer type `c_type` that holds the address of an
+    /// element, which the call `call` gives as a `void *`. The call goes
+    /// into the line that reads the local where it can, cast to `c_type`.
+    /// `lookup` says the call only reads the list.
+    pub(super) fn element(&mut self, c_type: &str, base: &str, call: &str, lookup: bool) -> CExpr {
+        let name = self.names.local(base);
+        self.push(Node::Line {
+            text: format!("{} = {call};", declare(c_type, &name)),
+            effect: Effect::default(),
+            mark: self.mark,
+            given: Some(Given {
+                name: name.clone(),
+                value: call.to_string(),
+                changes: None,
+                base: base.to_string(),
+                cast: Some(c_type.to_string()),
+                lookup,
+            }),
+        });
         CExpr::fixed(name)
     }
 
@@ -352,7 +436,14 @@ impl Frame {
     /// The lines of the function, when its body is done.
     pub(super) fn done(&mut self) -> Vec<Node> {
         let mut nodes = take(&mut self.blocks).into_iter().flatten().collect();
-        fold(&mut nodes, &mut self.names);
+        let pointers: Vec<String> = self
+            .locals
+            .iter()
+            .filter_map(|local| local.strip_prefix("(*")?.strip_suffix(')'))
+            .map(str::to_string)
+            .collect();
+        fold(&mut nodes, &mut self.names, &pointers, &self.pure);
+        forward_moves(&mut nodes);
         drop_unread_zeros(&mut nodes, &self.zeros);
         declare_late(&mut nodes, &self.declared);
         trim(&mut nodes);
@@ -427,6 +518,38 @@ pub(super) fn pointer(c_type: &str) -> String {
     } else {
         format!("{c_type} *")
     }
+}
+
+/// A field path behind a value, like `.x`. A value read through its
+/// address, like the `(*self)` of a method that changes its struct, takes
+/// it with `->`.
+pub(super) fn member(base: &str, path: &str) -> String {
+    let pointer = base
+        .strip_prefix("(*")
+        .and_then(|inner| inner.strip_suffix(')'));
+    match (pointer, path.strip_prefix('.')) {
+        (Some(pointer), Some(rest)) if is_name(pointer) => format!("{pointer}->{rest}"),
+        _ => format!("{base}{path}"),
+    }
+}
+
+/// The address of a place, `self` for the `(*self)` of a method that
+/// changes its struct.
+pub(super) fn address_of(place: &str) -> String {
+    match place
+        .strip_prefix("(*")
+        .and_then(|inner| inner.strip_suffix(')'))
+    {
+        Some(pointer) if is_name(pointer) => pointer.to_string(),
+        _ => format!("&{place}"),
+    }
+}
+
+fn is_name(text: &str) -> bool {
+    !text.is_empty()
+        && text
+            .chars()
+            .all(|letter| letter.is_ascii_alphanumeric() || letter == '_')
 }
 
 /// A C declaration of `name` of the type `c_type`, like `double x` or

@@ -80,14 +80,6 @@ pub fn std_headers(
             .iter()
             .map(|at| format!("{};", writer.prototype(*at)))
             .collect();
-        // A pair names only its struct in a prototype, its fields too need
-        // their types.
-        let pairs: Vec<usize> = writer.pairs.borrow().keys().copied().collect();
-        for at in pairs {
-            let function = &program.functions[at];
-            writer.c_type(function.locals[0]);
-            writer.c_type(function.result);
-        }
         prototypes.push((given, lines));
         writers.push(writer);
     }
@@ -137,9 +129,6 @@ pub fn std_headers(
                 writer.from_std[index] = true;
             }
         }
-        headers
-            .structs
-            .extend(writer.pairs.borrow().values().cloned());
         let (given, lines) = &prototypes[at];
         headers.functions.extend(
             given

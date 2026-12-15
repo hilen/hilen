@@ -16,6 +16,7 @@ mod import_c;
 mod leaves;
 mod lists;
 mod map;
+mod moves;
 mod names;
 mod numbers;
 mod once;
@@ -23,6 +24,7 @@ mod parens;
 mod places;
 mod print;
 mod prototypes;
+mod pure;
 mod quoted;
 mod texts;
 mod tokens;
@@ -33,8 +35,9 @@ mod zeros;
 
 use std::{
     cell::RefCell,
-    collections::{BTreeSet, HashMap, VecDeque},
+    collections::{BTreeSet, HashMap, HashSet, VecDeque},
     mem::take,
+    rc::Rc,
 };
 
 use self::{
@@ -176,9 +179,6 @@ pub(super) struct Writer<'a> {
     /// The type of a function value of each function type, by its place in
     /// `Program::callables`.
     callables: RefCell<HashMap<usize, String>>,
-    /// The struct a changing method that gives a value gives back, its
-    /// `self` and the value, by the place of the method.
-    pairs: RefCell<HashMap<usize, String>>,
     /// The C functions of `import C` blocks the code calls, and the ones
     /// that free their texts.
     foreign: RefCell<BTreeSet<usize>>,
@@ -199,6 +199,8 @@ pub(super) struct Writer<'a> {
     defined: Vec<Defined>,
     /// The place of the constant whose definition is being written.
     defining: Option<Pos>,
+    /// The C names of the pure functions, see `pure`.
+    pure: Rc<HashSet<String>>,
 }
 
 impl<'a> Writer<'a> {
@@ -240,7 +242,6 @@ impl<'a> Writer<'a> {
             written: Vec::new(),
             helpers: Helpers::default(),
             callables: RefCell::new(HashMap::new()),
-            pairs: RefCell::new(HashMap::new()),
             foreign: RefCell::new(BTreeSet::new()),
             frees: RefCell::new(BTreeSet::new()),
             externs: RefCell::new(BTreeSet::new()),
@@ -250,8 +251,17 @@ impl<'a> Writer<'a> {
             decided: HashMap::new(),
             defined: Vec::new(),
             defining: None,
+            pure: Rc::default(),
         };
         writer.name_functions();
+        let pure = pure::pure_functions(program);
+        writer.pure = Rc::new(
+            pure.iter()
+                .zip(&writer.functions)
+                .filter(|(pure, _)| **pure)
+                .map(|(_, name)| name.clone())
+                .collect(),
+        );
         writer.name_structs();
         writer.name_constants();
         writer

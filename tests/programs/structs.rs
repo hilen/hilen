@@ -1,4 +1,6 @@
-use super::{POINT, error, point_error, run};
+use std::fs::read_to_string;
+
+use super::{POINT, build, error, point_error, run};
 
 #[test]
 fn the_point_program_runs() {
@@ -443,4 +445,51 @@ Counter {
         error("Pont {\n    sum { 1 }\n}\n"),
         "main.math:1:1: unknown struct `Pont`"
     );
+}
+
+/// The C of a file defines every struct and enum the file writes, also one
+/// that no code uses yet, so the C view shows each next to its Math. A
+/// template has no types yet and stays out.
+#[test]
+fn the_c_defines_a_struct_that_no_code_uses() {
+    let source = "Point {\n    x: R\n    y: R\n}\n\nShape {\n    Circle(R)\n    Rect(R R)\n}\n\nPair {\n    first: T\n    second: T\n}\n\nmain {\n}\n";
+    let (dir, output) = build(source);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let c = read_to_string(dir.path().join("target/.c/main/main.c")).unwrap();
+    assert!(
+        c.contains("typedef struct Point {\n    double x;\n    double y;\n} Point;\n"),
+        "{c}"
+    );
+    assert!(c.contains("typedef struct Shape {\n"), "{c}");
+    assert!(!c.contains("Pair"), "{c}");
+}
+
+/// A method that changes its struct gets the address of it and changes it
+/// where it is, like a method of C++ or Rust. It gives back only its own
+/// value.
+#[test]
+fn a_changing_method_gets_its_struct_by_address() {
+    let source = "Point {\n    x: R\n}\n\nPoint {\n    grow R {\n        x += a\n    }\n\n    grown R -> R {\n        x += a\n        x\n    }\n}\n\nmain {\n    p = Point { x: 1 }\n    p.grow(2)\n    k = p.grown(3)\n    print(k)\n    print(p.x)\n}\n";
+    assert_eq!(run(source), "6\n6\n");
+    let (dir, output) = build(source);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let c = read_to_string(dir.path().join("target/.c/main/main.c")).unwrap();
+    for line in [
+        "static void Point_grow(Point *self, double a) {",
+        "    self->x = self->x + a;",
+        "static double Point_grown(Point *self, double a) {",
+        "    Point_grow(&p, 2.0);",
+        "    double k = Point_grown(&p, 3.0);",
+    ] {
+        assert!(c.contains(line), "{line} is not in:\n{c}");
+    }
+    assert!(!c.contains("_gives"), "{c}");
 }

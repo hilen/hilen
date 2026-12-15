@@ -24,6 +24,7 @@ pub fn read(tokens: &[Token], index: &mut Index, library: &[Book]) {
         index,
         owner: None,
         import: false,
+        block: None,
         bodies: Vec::new(),
         values: Vec::new(),
     };
@@ -130,6 +131,8 @@ struct Items<'a> {
     owner: Option<Ty>,
     /// The walk is in an `import C` block.
     import: bool,
+    /// The byte behind the `{` of the block of methods the walk is in.
+    block: Option<usize>,
     /// The tokens of the body of each function, by its place in the list.
     bodies: Vec<(usize, Range<usize>)>,
     /// The tokens of the value of each constant, by its place in the list.
@@ -182,6 +185,7 @@ impl<'a> Items<'a> {
                 // Every body is stepped over as a whole, so this `}` ends
                 // a block of methods.
                 TokenKind::RightBrace => {
+                    self.end_block(self.range(self.at).start);
                     self.owner = None;
                     self.import = false;
                     self.at += 1;
@@ -209,6 +213,29 @@ impl<'a> Items<'a> {
                 _ => self.at += 1,
             }
         }
+        self.end_block(usize::MAX);
+    }
+
+    /// The block of methods the walk is in ends in front of the byte `end`.
+    fn end_block(&mut self, end: usize) {
+        if let Some(start) = self.block.take() {
+            self.index.methods.push(start..end);
+        }
+    }
+
+    /// The bytes of a body in braces, whose first token inside is `first`
+    /// and whose end `body_end` found at `end`. One with no `}` yet runs to
+    /// the next token.
+    fn braces(&self, first: usize, end: usize) -> Range<usize> {
+        let start = self.range(first - 1).start;
+        let stop = if self.kind(end) == Some(&TokenKind::RightBrace) {
+            self.range(end).end
+        } else {
+            self.tokens
+                .get(end)
+                .map_or(usize::MAX, |token| token.range.start)
+        };
+        start..stop
     }
 
     fn keyword(&mut self, at: usize) {
@@ -592,6 +619,7 @@ impl<'a> Items<'a> {
     fn methods(&mut self) {
         let param = |name: &str| Box::new(Ty::Param(name.to_string()));
         let range = self.range(self.at);
+        self.end_block(range.start);
         self.owner = match self.type_name() {
             Some(Ty::Struct(name)) if name == ARRAY => Some(Ty::Array(param(ANY))),
             // No `< >` declares `K` and `V`, so the name of the class does.
@@ -605,6 +633,7 @@ impl<'a> Items<'a> {
             }
             owner => owner,
         };
+        self.block = self.tokens.get(self.at).map(|token| token.range.end);
         self.at += 1;
     }
 
@@ -775,6 +804,13 @@ impl<'a> Items<'a> {
         if value {
             let first = if equals { self.at } else { self.at + 1 };
             let end = self.line_end(first, column);
+            let start = self.range(self.at).start;
+            let stop = if end > first {
+                self.range(end - 1).end
+            } else {
+                start
+            };
+            self.index.bodies.push(start..stop);
             self.bodies.push((number, first..end));
             self.at = end;
             return;
@@ -784,6 +820,8 @@ impl<'a> Items<'a> {
         }
         let first = self.at + 1;
         let end = self.body_end(first, column);
+        let bytes = self.braces(first, end);
+        self.index.bodies.push(bytes);
         // A body of `{ import C }` is C of the standard library, and gives
         // no value of Math.
         let import_c = end == first + 2
@@ -826,6 +864,8 @@ impl<'a> Items<'a> {
         });
         let first = self.at + 3;
         let end = self.body_end(first, column);
+        let bytes = self.braces(first, end);
+        self.index.bodies.push(bytes);
         self.bodies.push((number, first..end));
         let closed = self.kind(end) == Some(&TokenKind::RightBrace);
         self.at = if closed { end + 1 } else { end };

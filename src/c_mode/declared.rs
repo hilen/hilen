@@ -89,10 +89,20 @@ fn names_in(
     }
 }
 
+/// The text names the local `name`. A word behind `.` or `->` is a field.
 pub(super) fn names(text: &str, name: &str) -> bool {
-    tokens(text)
-        .iter()
-        .any(|token| token.kind == Kind::Word && piece(text, token) == name)
+    times(text, name) > 0
+}
+
+/// How often the text names the local `name`.
+pub(super) fn times(text: &str, name: &str) -> usize {
+    let words = tokens(text);
+    (0..words.len())
+        .filter(|index| {
+            let field = *index > 0 && matches!(piece(text, &words[index - 1]), "." | "->");
+            words[*index].kind == Kind::Word && !field && piece(text, &words[*index]) == name
+        })
+        .count()
 }
 
 /// The line at `first` is `name = value;`, whose value does not read

@@ -4,7 +4,7 @@
 
 use super::{
     Writer,
-    emit::{CExpr, Effect, Frame, Node, declare, pointer},
+    emit::{CExpr, Effect, Frame, Node, address_of, declare, member, pointer},
     texts::VIEW,
     value::refused,
 };
@@ -36,6 +36,12 @@ impl Writer<'_> {
             if ty != Type::Unit {
                 params.push(declare(&self.param_type(at, local), &name));
             }
+            // A method that changes its struct gets the address of it.
+            let name = if local == 0 && function.changing {
+                format!("(*{name})")
+            } else {
+                name
+            };
             locals.push((name, ty));
         }
         let params = params.join(", ");
@@ -64,20 +70,10 @@ impl Writer<'_> {
             // it over.
             let address = f.temp("Option", "address", &call, false).text;
             self.addressed(&address, result, !changing, &mut f)?.text
-        } else if changing && result != Type::Unit {
-            f.temp(&self.c_type(result), "given", &call, false).text
         } else {
             call
         };
-        if changing {
-            let me = &locals[0].0;
-            if result == Type::Unit {
-                f.line(format!("return {me};"));
-            } else {
-                let pair = self.pair(at);
-                f.line(format!("return ({pair}){{ {me}, {given} }};"));
-            }
-        } else if result != Type::Unit {
+        if result != Type::Unit {
             f.line(format!("return {given};"));
         }
         let lines = f.done();
@@ -185,13 +181,13 @@ impl Writer<'_> {
                 args.push(if *view {
                     name.clone()
                 } else {
-                    format!("{name}.view")
+                    member(name, ".view")
                 });
             } else if ty.name == "void" && *view {
                 args.push(format!("&(Text){{{name}, 0}}"));
             } else if (ty.pointers == 1 && OWNERS.contains(&ty.name.as_str())) || ty.name == "void"
             {
-                args.push(format!("&{name}"));
+                args.push(address_of(name));
             } else {
                 args.push(name.clone());
             }

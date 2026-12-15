@@ -777,8 +777,7 @@ main {
     assert!(output.status.success());
     let c = read_to_string(dir.path().join("target/.c/main/main.c")).unwrap();
     for line in [
-        "TextView part = Text_trim_view(line.view);",
-        "math_printf(\"%t\\n\", part);",
+        "math_printf(\"%t\\n\", Text_trim_view(line.view));",
         "Text_part_view(line.view, 2, 2)",
         "Text_split_views(line.view, (TextView){\" \", 1})",
         "Text_words_views(line.view)",

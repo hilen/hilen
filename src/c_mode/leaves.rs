@@ -7,10 +7,7 @@ use super::{
     emit::{Frame, Node},
     texts::view_of,
 };
-use crate::{
-    layout::{Kind as Part, layout},
-    typed::Type,
-};
+use crate::{layout::count, typed::Type};
 
 impl Writer<'_> {
     /// Visits each part of a value of the type that says what the value
@@ -49,8 +46,7 @@ impl Writer<'_> {
                     .collect(),
             ),
             Type::Whole(_) | Type::Bool | Type::Handle(_) => {
-                let shape = layout(&program.structs, ty);
-                if shape.parts.len() == 2 {
+                if count(&program.structs, ty) == 2 {
                     visit(
                         f,
                         Leaf::Bits,
@@ -69,10 +65,15 @@ impl Writer<'_> {
                     );
                     return;
                 }
-                let zero_extended = match shape.parts.first().map(|part| part.kind) {
-                    Some(Part::I8) => "(uint64_t)(uint8_t)",
-                    Some(Part::I16) => "(uint64_t)(uint16_t)",
-                    Some(Part::I32) => "(uint64_t)(uint32_t)",
+                let bits = match ty {
+                    Type::Whole(whole) => whole.bits,
+                    Type::Bool => 8,
+                    _ => 64,
+                };
+                let zero_extended = match bits {
+                    8 => "(uint64_t)(uint8_t)",
+                    16 => "(uint64_t)(uint16_t)",
+                    32 => "(uint64_t)(uint32_t)",
                     _ => "(uint64_t)",
                 };
                 let extra = if matches!(ty, Type::Handle(_)) {

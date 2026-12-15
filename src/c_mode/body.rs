@@ -1,6 +1,8 @@
 //! The C of a function: its head, its locals, its statements and the
 //! drops where the code leaves a block or the function.
 
+use std::rc::Rc;
+
 use super::{
     Writer,
     emit::{CExpr, Effect, Frame, Held, Loop, Node, declare, pointer},
@@ -36,8 +38,8 @@ impl Writer<'_> {
             .map(|local| quoted[local] || self.is_view(at, local))
             .collect();
         f.quoted.clone_from(&quoted);
-        f.changing = function.changing;
         f.result = function.result;
+        f.pure = Rc::clone(&self.pure);
         for (local, ty) in function.locals.iter().enumerate() {
             let base = function
                 .names
@@ -56,6 +58,10 @@ impl Writer<'_> {
                 continue;
             }
             params.push(declare(&self.param_type(at, local), &f.locals[local]));
+        }
+        // A method that changes its struct gets the address of it.
+        if function.changing && !f.locals[0].is_empty() {
+            f.locals[0] = format!("(*{})", f.locals[0]);
         }
         let params = params.join(", ");
         let gives = self.gives_type(at);
@@ -132,20 +138,9 @@ impl Writer<'_> {
         }])
     }
 
-    /// The `return` of the function at `at` with the value `value`, and the
-    /// changed `self` of a changing method in front of it.
-    fn give_back(&mut self, at: usize, value: &str, f: &mut Frame) {
+    /// The `return` of the function at `at` with the value `value`.
+    fn give_back(&self, at: usize, value: &str, f: &mut Frame) {
         let function = self.function_at(at);
-        if function.changing {
-            let me = f.locals[0].clone();
-            if function.result == Type::Unit {
-                f.line(format!("return {me};"));
-            } else {
-                let pair = self.pair(at);
-                f.line(format!("return ({pair}){{ {me}, {value} }};"));
-            }
-            return;
-        }
         if function.result != Type::Unit && !value.is_empty() {
             f.line(format!("return {value};"));
         }
@@ -171,11 +166,15 @@ impl Writer<'_> {
     }
 
     /// The C type of the parameter `local` of the function at `at`. The code
-    /// of a function value gets the value itself by its address.
+    /// of a function value gets the value itself by its address, and so
+    /// does a method that changes its struct.
     pub(super) fn param_type(&self, at: usize, local: usize) -> String {
         let function = self.function_at(at);
         if local == 0 && function.captures.is_some() {
             return "math_function *".to_string();
+        }
+        if local == 0 && function.changing {
+            return pointer(&self.c_type(function.locals[0]));
         }
         if self.is_view(at, local) {
             return VIEW.to_string();
@@ -185,14 +184,7 @@ impl Writer<'_> {
 
     /// The C type the function at `at` gives back.
     pub(super) fn gives_type(&self, at: usize) -> String {
-        let function = self.function_at(at);
-        if function.changing {
-            if function.result == Type::Unit {
-                return self.c_type(function.locals[0]);
-            }
-            return self.pair(at);
-        }
-        self.c_type(function.result)
+        self.c_type(self.function_at(at).result)
     }
 
     /// The statements of a block, and the C of the value it ends with.
@@ -345,16 +337,6 @@ impl Writer<'_> {
             }
         }
         let value = given.map(|held| f.settle_one(held)).unwrap_or_default();
-        if f.changing {
-            let me = f.locals[0].clone();
-            if f.result == Type::Unit {
-                f.line(format!("return {me};"));
-            } else {
-                let pair = self.pair(f.function);
-                f.line(format!("return ({pair}){{ {me}, {value} }};"));
-            }
-            return;
-        }
         if value.is_empty() {
             f.line("return;");
         } else {

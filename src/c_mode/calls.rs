@@ -8,7 +8,7 @@ use std::ptr;
 
 use super::{
     Writer,
-    emit::{CExpr, Frame, Held, declare},
+    emit::{CExpr, Effect, Frame, Held, address_of, declare},
     numbers::letters_of,
     texts::{VIEW, is_literal_text, is_view_local, literal_view, view_of},
     value::refused,
@@ -134,21 +134,32 @@ impl Writer<'_> {
         let result = self.function_at(function).result;
         let gives = if let Some(place) = changed {
             let spot = self.reach(place, false, f)?;
-            values.insert(0, spot.text().to_string());
             // The value of a heap is moved out while the method runs.
             if let Some(block) = spot.block() {
                 f.call(format!("{block}->moved = 1;"));
             }
+            // A place of several fields is no value of C, so the method
+            // changes a copy, which goes back after the call.
+            let copy = spot
+                .spread()
+                .then(|| f.temp(spot.c_type(), "whole", spot.text(), false).text);
+            let me = copy.clone().unwrap_or_else(|| spot.text().to_string());
+            values.insert(0, address_of(&me));
             let call = format!("{name}({})", values.join(", "));
-            let gives = if result == Type::Unit {
-                self.write_spot(&spot, &call, f);
+            let effect = Effect {
+                writes: spot.local().into_iter().collect(),
+                memory: true,
+            };
+            let gives = if result == Type::Unit || discard {
+                f.line_with(format!("{call};"), effect);
                 CExpr::none()
             } else {
-                let pair = self.pair(function);
-                let back = f.temp(&pair, "back", &call, true).text;
-                self.write_spot(&spot, &format!("{back}.self"), f);
-                CExpr::fixed(format!("{back}.value"))
+                let changes = root_name(&f.locals[place.local]);
+                f.given_changing(&self.c_type(result), &call, &changes, effect)
             };
+            if let Some(copy) = copy {
+                self.write_spot(&spot, &copy, f);
+            }
             if let Some(block) = spot.block() {
                 f.call(format!("{block}->moved = 0;"));
             }
@@ -170,17 +181,6 @@ impl Writer<'_> {
             self.release(ty, &value, f);
         }
         Ok(gives)
-    }
-
-    /// The struct a changing method that gives a value gives back: its
-    /// changed `self`, then the value.
-    pub(super) fn pair(&self, at: usize) -> String {
-        if let Some(name) = self.pairs.borrow().get(&at) {
-            return name.clone();
-        }
-        let name = format!("{}_gives", self.functions[at]);
-        self.pairs.borrow_mut().insert(at, name.clone());
-        name
     }
 
     /// A function as a value: a new block with the table of the function
@@ -405,30 +405,6 @@ impl Writer<'_> {
                 params.join(", ")
             ));
         }
-        let mut pairs: Vec<(usize, String)> = self
-            .pairs
-            .borrow()
-            .iter()
-            .map(|(at, name)| (*at, name.clone()))
-            .collect();
-        pairs.sort();
-        for (at, name) in pairs {
-            if self.std.defines(&name) {
-                continue;
-            }
-            let function = self.function_at(at);
-            out.gap();
-            out.line(&format!("typedef struct {name} {{"));
-            out.line(&format!(
-                "    {};",
-                declare(&self.c_type(function.locals[0]), "self")
-            ));
-            out.line(&format!(
-                "    {};",
-                declare(&self.c_type(function.result), "value")
-            ));
-            out.line(&format!("}} {name};"));
-        }
         for at in self.helpers.copies_of() {
             let function = self.function_at(at);
             let Some(captures) = &function.captures else {
@@ -497,7 +473,18 @@ impl Writer<'_> {
             None
         } else {
             let kind = c_kind(&program.structs, function.result).ok_or_else(refused)?;
-            Some(f.temp(&c_type_of(kind), "raw", &call, true).text)
+            // A number goes on as it is, so the call goes into the line that
+            // reads it where it can. A text or a handle is read more than
+            // once, so it gets a local.
+            let c_type = c_type_of(kind);
+            Some(match kind {
+                CKind::Real | CKind::Single | CKind::Whole(_) | CKind::Bool => {
+                    f.given(&c_type, &call).text
+                }
+                CKind::Text { .. } | CKind::Handle { .. } => {
+                    f.temp(&c_type, "raw", &call, true).text
+                }
+            })
         };
         let free = foreign.frees.clone().unwrap_or_else(|| "free".to_string());
         let owned_at = |at: usize, kind: CKind| {
@@ -652,4 +639,14 @@ fn root_local(expr: &Expr) -> Option<usize> {
         | ExprKind::Heap(HeapOp::Deref { base, .. }) => root_local(base),
         _ => None,
     }
+}
+
+/// The C local of a local of Math, `self` for the `(*self)` of a method
+/// that changes its struct.
+fn root_name(place: &str) -> String {
+    let place = place.strip_prefix("(*").unwrap_or(place);
+    place
+        .chars()
+        .take_while(|letter| letter.is_ascii_alphanumeric() || *letter == '_')
+        .collect()
 }
