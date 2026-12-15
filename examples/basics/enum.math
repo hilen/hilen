@@ -1,0 +1,9 @@
+Season {
+    Winter
+    Spring
+    Summer
+    Fall
+}
+
+main {
+}
