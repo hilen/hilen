@@ -6,4 +6,13 @@ Season {
 }
 
 main {
+    let season = Season.Winter
+
+    value = season {
+        Winter "Winter"
+        Spring "Spring"
+        _ "IDK lol"
+    }
+
+    print(value)
 }
