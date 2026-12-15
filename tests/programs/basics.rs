@@ -25,7 +25,7 @@ const FORMULA_PRINTS: &str = "14\n5.344535435783466e+69\n";
 const EXAMPLES: [(&str, &str); 6] = [
     ("basics/functions.math", "No params\n8\nHellooy\n"),
     ("basics/hello.math", "hello world\n"),
-    ("basics/structures.math", ""),
+    ("basics/structures.math", "Point: 1 - 2\n2.23606797749979\n"),
     (
         "basics/text.math",
         "Message: Hello world! alalal is 19 characters length\n",

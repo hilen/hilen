@@ -3,5 +3,32 @@ Point {
     y: R
 }
 
+Point {
+    member_method {
+        print("Point: {x} - {y}")
+    }
+
+    method_arg R {
+        x += a
+        y += a
+    }
+
+    length {
+        sqrt(x^2 + y^2)
+    }
+
+    + R {
+        x += a
+        y += a
+    }
+
+    static static_method {
+        print("Static Point")
+    }
+}
+
 main {
+    point = Point { x: 1 y: 2 }
+    point.member_method()
+    print(point.length)
 }
