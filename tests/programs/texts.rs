@@ -696,9 +696,9 @@ main {
     for line in [
         "static const TextView GREETING = {\"hello\", 5};",
         "static const TextView FULL = {\"hello world\", 11};",
-        "math_print_text(GREETING);",
+        "math_printf(\"%t\\n\", GREETING);",
         "(Person){ .name = (Text){GREETING, 0} }",
-        "math_print_text((TextView){\"hello!\", 6});",
+        "math_printf(\"%t\\n\", (TextView){\"hello!\", 6});",
         "TextView both = {\"ab\", 2};",
         "math_op_Text_add_Text(word, (TextView){\"!\", 1})",
     ] {
@@ -747,7 +747,7 @@ main {
     let c = read_to_string(dir.path().join("target/.c/main/main.c")).unwrap();
     for line in [
         "TextView part = Text_trim_view(line.view);",
-        "math_print_text(part);",
+        "math_printf(\"%t\\n\", part);",
         "Text_part_view(line.view, 2, 2)",
         "Text_split_views(line.view, (TextView){\" \", 1})",
         "Text_words_views(line.view)",

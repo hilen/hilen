@@ -12,6 +12,7 @@ use crate::{
     cdecl::{CType, declaration},
     error::{Error, Pos},
     names::is_small_case,
+    number::c_word_of,
     typed::Type,
 };
 
@@ -238,6 +239,9 @@ impl Tables<'_> {
             Type::Dict(_) => DICTIONARY.to_string(),
             Type::Heap(_) => HEAP.to_string(),
             Type::Weak(_) => WEAK.to_string(),
+            Type::Real | Type::Float32 | Type::Whole(_) | Type::Bool => {
+                c_word_of(owner).unwrap_or_default()
+            }
             ty => self.type_name(ty),
         }
     }

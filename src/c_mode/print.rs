@@ -4,20 +4,136 @@
 //! and no text is written by a function of its type, which writes the
 //! same bytes the machine code writes.
 
+use std::mem::take;
+
 use super::{
     Writer,
     emit::{Frame, pointer},
+    places::c_string,
     texts::view_of,
-    value::Way,
+    types::whole_type,
+    value::{Way, wrapped},
 };
-use crate::typed::Type;
+use crate::{number::Whole, typed::Type};
+
+/// Letters and values that 1 call of `math_printf` writes. Each value has
+/// a code in the format, which says the C type the call reads for it.
+#[derive(Default)]
+pub(super) struct Line {
+    format: String,
+    values: Vec<(char, String)>,
+}
+
+impl Line {
+    pub(super) fn letters(&mut self, letters: &str) {
+        self.format.push_str(&letters.replace('%', "%%"));
+    }
+
+    fn value(&mut self, code: char, value: String) {
+        self.format.push('%');
+        self.format.push(code);
+        self.values.push((code, value));
+    }
+
+    /// The call of the C function `function` with the format and the values.
+    pub(super) fn call(&self, function: &str) -> String {
+        let mut call = format!("{function}({}", c_string(&self.format));
+        for (_, value) in &self.values {
+            call.push_str(", ");
+            call.push_str(value);
+        }
+        call.push(')');
+        call
+    }
+
+    /// Writes what the line holds, and it starts again empty. A line of only
+    /// letters, or of 1 value with no letters, needs no format.
+    pub(super) fn flush(&mut self, f: &mut Frame) {
+        let line = take(self);
+        if line.format.is_empty() {
+            return;
+        }
+        let alone = match line.values.as_slice() {
+            [(code, value)] if line.format.len() == 2 => alone(*code).map(|name| (name, value)),
+            _ => None,
+        };
+        let text = if line.values.is_empty() {
+            let letters = line.format.replace("%%", "%");
+            format!("math_print_c({});", c_string(&letters))
+        } else if let Some((name, value)) = alone {
+            format!("{name}({value});")
+        } else {
+            format!("{};", line.call("math_printf"))
+        };
+        f.call(text);
+    }
+}
+
+/// Ends the block of a helper that writes. When it writes more than once,
+/// `math_print_hold` keeps the bytes until `math_print_release`, which
+/// gives them to the stream at once.
+fn held(f: &mut Frame) {
+    let lines = f.close();
+    if lines.len() > 1 {
+        f.call("math_print_hold();");
+        f.extend(lines);
+        f.call("math_print_release();");
+    } else {
+        f.extend(lines);
+    }
+}
+
+/// The C function that writes 1 value of the code `code`.
+fn alone(code: char) -> Option<&'static str> {
+    Some(match code {
+        't' => "math_print_text",
+        'q' => "math_print_quoted",
+        's' => "math_print_c",
+        'd' => "math_print_int64",
+        'u' => "math_print_uint64",
+        'f' => "math_print_double",
+        'F' => "math_print_float",
+        'b' => "math_print_bool",
+        _ => return None,
+    })
+}
+
+/// A whole number of at most 64 bits as the `int64_t` or `uint64_t` that
+/// `math_printf` reads. C computes a smaller number, and a written number,
+/// as an `int`.
+fn as_64(whole: Whole, value: &str) -> String {
+    if whole.bits == 64 && !is_written(value) {
+        return value.to_string();
+    }
+    let wide = Whole {
+        bits: 64,
+        signed: whole.signed,
+    };
+    let plain = value
+        .bytes()
+        .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'.');
+    let value = if plain {
+        value.to_string()
+    } else {
+        wrapped(value)
+    };
+    format!("({}){value}", whole_type(wide))
+}
+
+/// The C text is a whole number written out, like `5`, `(-5)` or `7u`.
+fn is_written(value: &str) -> bool {
+    let digits = value
+        .trim_start_matches(['(', '-'])
+        .trim_end_matches([')', 'u']);
+    !digits.is_empty() && digits.bytes().all(|byte| byte.is_ascii_digit())
+}
 
 impl Writer<'_> {
     /// Prints a value and ends the line.
     pub(super) fn print(&mut self, ty: Type, value: &str, f: &mut Frame) {
         match ty {
             Type::Real => {
-                f.call(format!("math_print_real_line({value});"));
+                f.call(format!("math_print_double_line({value});"));
                 return;
             }
             Type::Whole(whole) if !whole.wide() => {
@@ -31,76 +147,110 @@ impl Writer<'_> {
             }
             _ => {}
         }
-        self.write_alone(ty, value, f);
-        self.write_text("\n", f);
+        let mut line = Line::default();
+        self.write_alone(ty, value, &mut line, f);
+        line.letters("\n");
+        line.flush(f);
     }
 
     /// Writes a value that stands alone: a text as it is, any other value
     /// the way `print` writes it.
-    pub(super) fn write_alone(&mut self, ty: Type, value: &str, f: &mut Frame) {
+    pub(super) fn write_alone(&mut self, ty: Type, value: &str, line: &mut Line, f: &mut Frame) {
         if ty == Type::Text {
-            let read = view_of(value, f);
-            f.call(format!("math_print_text({read});"));
+            line.value('t', view_of(value, f));
             return;
         }
-        self.write_inside(ty, value, f);
+        self.write_inside(ty, value, line, f);
     }
 
     /// Writes a value the way `print` writes it inside another value: a
     /// text in quotes.
-    pub(super) fn write_inside(&mut self, ty: Type, value: &str, f: &mut Frame) {
+    pub(super) fn write_inside(&mut self, ty: Type, value: &str, line: &mut Line, f: &mut Frame) {
         let program = self.program;
         match ty {
             Type::Unit | Type::Unknown | Type::Open(_) | Type::Meta(_) | Type::Args(_) => {}
-            Type::Real => f.call(format!("math_print_real({value});")),
-            Type::Float32 => f.call(format!("math_print_single((double){value});")),
-            Type::Whole(whole) if whole.wide() => f.call(format!(
-                "math_print_whole((uint64_t){value}, (uint64_t)({value} >> 64), {});",
-                i64::from(whole.signed)
-            )),
+            Type::Real => line.value('f', value.to_string()),
+            Type::Float32 => line.value('F', value.to_string()),
+            Type::Whole(whole) if whole.wide() => {
+                line.value(if whole.signed { 'D' } else { 'U' }, value.to_string());
+            }
             Type::Whole(whole) => {
-                let sign = if whole.signed { "int64" } else { "uint64" };
-                f.call(format!("math_print_{sign}({value});"));
+                line.value(if whole.signed { 'd' } else { 'u' }, as_64(whole, value));
             }
-            Type::Bool => f.call(format!("math_print_bool({value});")),
-            Type::Text => {
-                let read = view_of(value, f);
-                f.call(format!("math_print_quoted({read});"));
-            }
+            Type::Bool => line.value('b', value.to_string()),
+            Type::Text => line.value('q', view_of(value, f)),
             // A function and a handle have no form a program could write
             // again, so the type stands for them.
-            Type::Function(_) | Type::Handle(_) => {
-                let written = program.written(ty);
-                self.write_text(&written, f);
-            }
+            Type::Function(_) | Type::Handle(_) => line.letters(&program.written(ty)),
             // A `Weak` is never followed, so 2 values that point to each
             // other are written once. It tells only if its value is there.
             Type::Weak(_) => {
                 let written = program.written(ty);
-                f.call(format!(
-                    "math_print_c(Weak_alive({value}) != 0 ? {} : {});",
-                    super::places::c_string(&written),
-                    super::places::c_string(&format!("{written} empty"))
-                ));
+                line.value(
+                    's',
+                    format!(
+                        "Weak_alive({value}) != 0 ? {} : {}",
+                        c_string(&written),
+                        c_string(&format!("{written} empty"))
+                    ),
+                );
             }
             Type::Struct(index) if program.structs[index].text.is_some() => {
-                self.write_by_method(index, value, f);
+                self.write_by_method(index, value, line, f);
             }
             Type::Array(_) | Type::Dict(_) | Type::Heap(_) | Type::Struct(_) => {
                 let helper = self.write_helper(ty);
+                line.flush(f);
                 f.call(format!("{helper}({value});"));
             }
+        }
+    }
+
+    /// A value of the type `ty` runs a method `text` when it is written,
+    /// its own or one of a value inside it.
+    pub(super) fn runs_text_method(&self, ty: Type) -> bool {
+        self.reaches_text_method(ty, &mut Vec::new())
+    }
+
+    fn reaches_text_method(&self, ty: Type, seen: &mut Vec<Type>) -> bool {
+        if seen.contains(&ty) {
+            return false;
+        }
+        seen.push(ty);
+        let program = self.program;
+        match ty {
+            Type::Array(at) => self.reaches_text_method(program.arrays[at], seen),
+            Type::Dict(at) => {
+                let (key, held) = program.dicts[at];
+                self.reaches_text_method(key, seen) || self.reaches_text_method(held, seen)
+            }
+            Type::Heap(at) => self.reaches_text_method(program.heaps[at], seen),
+            Type::Struct(index) => {
+                let item = &program.structs[index];
+                item.text.is_some()
+                    || item
+                        .fields
+                        .iter()
+                        .any(|field| self.reaches_text_method(field.ty, seen))
+                    || item
+                        .cases
+                        .iter()
+                        .flat_map(|case| &case.data)
+                        .any(|data| self.reaches_text_method(*data, seen))
+            }
+            _ => false,
         }
     }
 
     /// Writes a struct with its method `text`. The text is written as it
     /// is, also inside another value, and freed then. While the method
     /// runs, its writes go where they go outside a text that is made.
-    fn write_by_method(&mut self, index: usize, value: &str, f: &mut Frame) {
+    fn write_by_method(&mut self, index: usize, value: &str, line: &mut Line, f: &mut Frame) {
         let Some(function) = self.program.structs[index].text else {
             return;
         };
         self.ask(function);
+        line.flush(f);
         f.call("math_print_pause();");
         let made = f.temp(
             "Text",
@@ -109,18 +259,28 @@ impl Writer<'_> {
             true,
         );
         f.call("math_print_resume();");
-        f.call(format!("math_print_text({}.view);", made.text));
+        line.value('t', format!("{}.view", made.text));
+        line.flush(f);
         self.release(Type::Text, &made.text, f);
     }
 
     /// The body of the helper that writes a value of the type `ty`, named
     /// `value`.
     pub(super) fn write_code(&mut self, ty: Type, value: &str, f: &mut Frame) {
+        f.open();
+        let mut line = Line::default();
+        self.write_body(ty, value, &mut line, f);
+        line.flush(f);
+        held(f);
+    }
+
+    fn write_body(&mut self, ty: Type, value: &str, line: &mut Line, f: &mut Frame) {
         let program = self.program;
         match ty {
             Type::Array(at) => {
                 let element = program.arrays[at];
-                self.write_text("[", f);
+                line.letters("[");
+                line.flush(f);
                 let count = f
                     .temp("int64_t", "count", &format!("Array_count(&{value})"), false)
                     .text;
@@ -129,17 +289,20 @@ impl Writer<'_> {
                 f.open();
                 f.call(format!("if ({index} > 0) math_print_c(\" \");"));
                 let item = format!("(({}){value}.data)[{index}]", pointer(&element_type));
-                self.write_inside(element, &item, f);
+                let mut inner = Line::default();
+                self.write_inside(element, &item, &mut inner, f);
+                inner.flush(f);
                 let inside = f.close();
                 f.nest(vec![(
                     format!("for (int64_t {index} = 0; {index} < {count}; {index}++)"),
                     inside,
                 )]);
-                self.write_text("]", f);
+                line.letters("]");
             }
             Type::Dict(at) => {
                 let (key, held) = program.dicts[at];
-                self.write_text("[", f);
+                line.letters("[");
+                line.flush(f);
                 let table = self.table(ty);
                 let keys = f
                     .temp(
@@ -166,8 +329,6 @@ impl Writer<'_> {
                         false,
                     )
                     .text;
-                self.write_inside(key, &format!("(*{place})"), f);
-                self.write_text(": ", f);
                 let found = f
                     .temp(
                         &value_type,
@@ -176,7 +337,11 @@ impl Writer<'_> {
                         false,
                     )
                     .text;
-                self.write_inside(held, &format!("(*{found})"), f);
+                let mut inner = Line::default();
+                self.write_inside(key, &format!("(*{place})"), &mut inner, f);
+                inner.letters(": ");
+                self.write_inside(held, &format!("(*{found})"), &mut inner, f);
+                inner.flush(f);
                 let inside = f.close();
                 f.nest(vec![(
                     format!("for (int64_t {index} = 0; {index} < {count}; {index}++)"),
@@ -184,10 +349,11 @@ impl Writer<'_> {
                 )]);
                 let keys_table = self.table_of(None, key);
                 f.call(format!("Array_drop({keys}, &{keys_table});"));
-                self.write_text("]", f);
+                line.letters("]");
             }
             Type::Heap(at) => {
                 let inner = program.heaps[at];
+                line.flush(f);
                 let address = self.block_value(value, Way::Owner, false, inner, f);
                 let label = program.written(ty);
                 let read = format!("(*{address})");
@@ -196,90 +362,97 @@ impl Writer<'_> {
                         if program.structs[index].text.is_none()
                             && program.structs[index].cases.is_empty() =>
                     {
-                        self.write_text(&label, f);
+                        line.letters(&label);
+                        line.flush(f);
                         let fields = self.fields_helper(index);
                         f.call(format!("{fields}({read});"));
                     }
                     _ => {
-                        self.write_text(&format!("{label} {{ "), f);
-                        self.write_inside(inner, &read, f);
-                        self.write_text(" }", f);
+                        line.letters(&format!("{label} {{ "));
+                        self.write_inside(inner, &read, line, f);
+                        line.letters(" }");
                     }
                 }
             }
             Type::Struct(index) if program.structs[index].cases.is_empty() => {
-                let name = program.structs[index].name.clone();
-                self.write_text(&name, f);
-                self.fields_code(index, value, f);
+                line.letters(&program.structs[index].name);
+                self.write_fields(index, value, line, f);
             }
-            Type::Struct(index) => self.case_code(index, value, f),
-            _ => self.write_inside(ty, value, f),
+            Type::Struct(index) => self.case_code(index, value, line, f),
+            _ => self.write_inside(ty, value, line, f),
         }
     }
 
-    /// Writes the fields of a struct in braces, like ` { x: 3 y: 4 }`.
+    /// The body of the helper that writes the fields of a struct, named
+    /// `value`.
     pub(super) fn fields_code(&mut self, index: usize, value: &str, f: &mut Frame) {
+        f.open();
+        let mut line = Line::default();
+        self.write_fields(index, value, &mut line, f);
+        line.flush(f);
+        held(f);
+    }
+
+    /// Writes the fields of a struct in braces, like ` { x: 3 y: 4 }`.
+    fn write_fields(&mut self, index: usize, value: &str, line: &mut Line, f: &mut Frame) {
         let program = self.program;
         let item = &program.structs[index];
         if item.fields.is_empty() {
-            self.write_text(" {}", f);
+            line.letters(" {}");
             return;
         }
         for (at, field) in item.fields.iter().enumerate() {
             let before = if at == 0 { " { " } else { " " };
-            self.write_text(&format!("{before}{}: ", field.name), f);
+            line.letters(&format!("{before}{}: ", field.name));
             let name = self.field_name(index, at).to_string();
-            self.write_inside(field.ty, &format!("{value}.{name}"), f);
+            self.write_inside(field.ty, &format!("{value}.{name}"), line, f);
         }
-        self.write_text(" }", f);
+        line.letters(" }");
     }
 
     /// Writes the value of an enum: its case, and its values in `()`. The
     /// last case is the one left when no case before it was.
-    fn case_code(&mut self, index: usize, value: &str, f: &mut Frame) {
-        let ty = Type::Struct(index);
-        let cases: Vec<(String, Vec<Type>)> = self.program.structs[index]
-            .cases
-            .iter()
-            .map(|case| (case.name.clone(), case.data.clone()))
-            .collect();
+    fn case_code(&mut self, index: usize, value: &str, line: &mut Line, f: &mut Frame) {
+        let count = self.program.structs[index].cases.len();
+        if count == 1 {
+            self.write_case(index, 0, value, line, f);
+            return;
+        }
+        line.flush(f);
         let mut arms = Vec::new();
-        for (at, (name, data_types)) in cases.iter().enumerate() {
+        for at in 0..count {
             f.open();
-            let mut piece = name.clone();
-            if data_types.is_empty() {
-                self.write_text(&piece, f);
-            } else {
-                piece.push('(');
-                self.write_text(&piece, f);
-                for (place, data) in data_types.iter().enumerate() {
-                    if place > 0 {
-                        self.write_text(" ", f);
-                    }
-                    let path = self.case_value(ty, at, place);
-                    self.write_inside(*data, &format!("{value}{path}"), f);
-                }
-                self.write_text(")", f);
-            }
+            let mut inner = Line::default();
+            self.write_case(index, at, value, &mut inner, f);
+            inner.flush(f);
             let inside = f.close();
-            let head = if at + 1 == cases.len() {
-                if at == 0 {
-                    String::new()
-                } else {
-                    "else".to_string()
-                }
+            let head = if at + 1 == count {
+                "else".to_string()
             } else {
                 let head = if at == 0 { "if" } else { "else if" };
-                format!("{head} ({})", self.is_case(ty, value, at))
+                format!("{head} ({})", self.is_case(Type::Struct(index), value, at))
             };
             arms.push((head, inside));
         }
-        if arms.len() == 1 {
-            if let Some((_, lines)) = arms.pop() {
-                f.extend(lines);
-            }
+        f.nest(arms);
+    }
+
+    /// Writes the case `at` of the enum `index` and the values it holds.
+    fn write_case(&mut self, index: usize, at: usize, value: &str, line: &mut Line, f: &mut Frame) {
+        let program = self.program;
+        let case = &program.structs[index].cases[at];
+        line.letters(&case.name);
+        if case.data.is_empty() {
             return;
         }
-        f.nest(arms);
+        line.letters("(");
+        for (place, data) in case.data.iter().enumerate() {
+            if place > 0 {
+                line.letters(" ");
+            }
+            let path = self.case_value(Type::Struct(index), at, place);
+            self.write_inside(*data, &format!("{value}{path}"), line, f);
+        }
+        line.letters(")");
     }
 }

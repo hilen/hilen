@@ -24,9 +24,9 @@ bool Dictionary_contains(const Dictionary *list, const void *key, const math_typ
 void Dictionary_remove(Dictionary *list, const void *key, const math_type *type);
 Array Dictionary_keys(const Dictionary *list, const math_type *type);
 
-uint64_t math_hash_real(uint64_t hash, double real);
+uint64_t math_hash_double(uint64_t hash, double real);
 uint64_t math_hash_bits(uint64_t hash, uint64_t bits);
-bool math_eq_real(double first, double second);
+bool math_eq_double(double first, double second);
 bool math_eq_bits(uint64_t first, uint64_t second);
 
 #endif

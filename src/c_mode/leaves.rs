@@ -24,15 +24,16 @@ impl Writer<'_> {
                 let text = view_of(&parts[0], f);
                 f.line(format!("hash = math_hash_text(hash, {text});"));
             }
-            (false, Leaf::Real) => f.line(format!("hash = math_hash_real(hash, {});", parts[0])),
+            (false, Leaf::Real) => f.line(format!("hash = math_hash_double(hash, {});", parts[0])),
             (false, Leaf::Bits) => f.line(format!("hash = math_hash_bits(hash, {});", parts[0])),
             (true, Leaf::Text) => {
                 let (one, other) = (view_of(&parts[0], f), view_of(&parts[1], f));
                 f.line(format!("same &= Text_eq({one}, {other});"));
             }
-            (true, Leaf::Real) => {
-                f.line(format!("same &= math_eq_real({}, {});", parts[0], parts[1]))
-            }
+            (true, Leaf::Real) => f.line(format!(
+                "same &= math_eq_double({}, {});",
+                parts[0], parts[1]
+            )),
             (true, Leaf::Bits) => {
                 f.line(format!("same &= math_eq_bits({}, {});", parts[0], parts[1]))
             }

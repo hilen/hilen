@@ -5,13 +5,24 @@
 
 #include "text.h"
 
+typedef struct math_decimal {
+    uint64_t digits;
+    int32_t exponent;
+} math_decimal;
+
+math_decimal math_shortest(double value);
+math_decimal math_shortest_float(float value);
+void math_print_hold();
+void math_print_release();
 void math_print_c(const char *text);
+void math_printf(const char *format, ...);
+Text math_format(const char *format, ...);
 void math_print_text(TextView text);
 void math_print_quoted(TextView text);
-void math_print_real(double value);
-void math_print_real_line(double value);
-void math_print_single(double value);
-void math_print_whole(uint64_t low, uint64_t high, int64_t is_signed);
+void math_print_double(double value);
+void math_print_double_line(double value);
+void math_print_float(double value);
+void math_print_int128(uint64_t low, uint64_t high, int64_t is_signed);
 void math_print_int64(int64_t value);
 void math_print_int64_line(int64_t value);
 void math_print_uint64(uint64_t value);

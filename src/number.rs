@@ -52,6 +52,12 @@ impl Whole {
         self.bits == 128
     }
 
+    /// The type as a part of a C name, like `int64` or `uint8`.
+    pub fn c_word(self) -> String {
+        let sign = if self.signed { "" } else { "u" };
+        format!("{sign}int{}", self.bits)
+    }
+
     pub fn name(self) -> String {
         match (self.signed, self.bits) {
             (true, 64) => "Z".to_string(),
@@ -97,6 +103,18 @@ pub fn named(name: &str) -> Option<Type> {
 }
 
 /// The name of a number type, None for any other type.
+/// A number type or `Bool` as a part of a C name, the way C names it,
+/// like `double`, `int64` or `uint8`.
+pub fn c_word_of(ty: Type) -> Option<String> {
+    match ty {
+        Type::Real => Some("double".to_string()),
+        Type::Float32 => Some("float".to_string()),
+        Type::Whole(whole) => Some(whole.c_word()),
+        Type::Bool => Some("bool".to_string()),
+        _ => None,
+    }
+}
+
 pub fn name_of(ty: Type) -> Option<String> {
     match ty {
         Type::Real => Some("R".to_string()),

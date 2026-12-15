@@ -10,20 +10,20 @@ double math_rest(double value, double by) {
     return fmod(value, by);
 }
 
-static math_wide math_most(int64_t is_signed, int64_t bits) {
+static math_uint128 math_most(int64_t is_signed, int64_t bits) {
     if (is_signed) {
-        return ((math_wide)1 << (bits - 1)) - 1;
+        return ((math_uint128)1 << (bits - 1)) - 1;
     }
-    return bits == 128 ? ~(math_wide)0 : (((math_wide)1 << bits) - 1);
+    return bits == 128 ? ~(math_uint128)0 : (((math_uint128)1 << bits) - 1);
 }
 
-static math_wide math_power_wide(math_wide base, math_wide power, int64_t is_signed,
+static math_uint128 math_power_wide(math_uint128 base, math_uint128 power, int64_t is_signed,
                                        int64_t bits, const char *message) {
     int negative = is_signed && (__int128)base < 0;
-    math_wide size = negative ? -base : base;
+    math_uint128 size = negative ? -base : base;
     int odd = (int)(power & 1);
-    math_wide limit = math_most(is_signed, bits) + (negative && odd ? 1 : 0);
-    math_wide result = 1;
+    math_uint128 limit = math_most(is_signed, bits) + (negative && odd ? 1 : 0);
+    math_uint128 result = 1;
     int high = size > limit;
     while (power != 0) {
         if (power & 1) {
@@ -49,23 +49,23 @@ int64_t math_power(int64_t base, int64_t power, int64_t is_signed, int64_t bits,
     if (is_signed && power < 0) {
         math_stop("a whole number has no power below 0");
     }
-    math_wide wide_base = is_signed ? (math_wide)(__int128)base : (math_wide)(uint64_t)base;
-    return (int64_t)math_power_wide(wide_base, (math_wide)(uint64_t)power, is_signed, bits,
+    math_uint128 wide_base = is_signed ? (math_uint128)(__int128)base : (math_uint128)(uint64_t)base;
+    return (int64_t)math_power_wide(wide_base, (math_uint128)(uint64_t)power, is_signed, bits,
                                        message);
 }
 
-static int math_times(math_wide first, math_wide second, math_wide *out) {
+static int math_times(math_uint128 first, math_uint128 second, math_uint128 *out) {
     *out = first * second;
-    return first != 0 && second > ~(math_wide)0 / first;
+    return first != 0 && second > ~(math_uint128)0 / first;
 }
 
 enum { WIDE_ADD = 0, WIDE_SUBTRACT = 1, WIDE_MULTIPLY = 2, WIDE_DIVIDE = 3, WIDE_REST = 4, WIDE_POWER = 5 };
 
-void math_wide_operator(int64_t op, int64_t is_signed, const uint64_t *left, const uint64_t *right,
+void math_int128_operator(int64_t op, int64_t is_signed, const uint64_t *left, const uint64_t *right,
                        uint64_t *out, const char *message) {
-    math_wide first = ((math_wide)left[1] << 64) | left[0];
-    math_wide second = ((math_wide)right[1] << 64) | right[0];
-    math_wide result = 0;
+    math_uint128 first = ((math_uint128)left[1] << 64) | left[0];
+    math_uint128 second = ((math_uint128)right[1] << 64) | right[0];
+    math_uint128 result = 0;
     bool over = false;
     if ((op == WIDE_DIVIDE || op == WIDE_REST) && second == 0) {
         math_stop("division by 0");
@@ -74,7 +74,7 @@ void math_wide_operator(int64_t op, int64_t is_signed, const uint64_t *left, con
         __int128 a = (__int128)first;
         __int128 b = (__int128)second;
         __int128 made = 0;
-        __int128 least = (__int128)((math_wide)1 << 127);
+        __int128 least = (__int128)((math_uint128)1 << 127);
         switch (op) {
         case WIDE_ADD:
             over = ckd_add(&made, a, b);
@@ -84,9 +84,9 @@ void math_wide_operator(int64_t op, int64_t is_signed, const uint64_t *left, con
             break;
         case WIDE_MULTIPLY: {
             int negative = (a < 0) != (b < 0);
-            math_wide size = 0;
+            math_uint128 size = 0;
             over = math_times(a < 0 ? -first : first, b < 0 ? -second : second, &size);
-            over = over || size > ((math_wide)1 << 127) - (negative ? 0 : 1);
+            over = over || size > ((math_uint128)1 << 127) - (negative ? 0 : 1);
             made = (__int128)(negative ? -size : size);
             break;
         }
@@ -104,7 +104,7 @@ void math_wide_operator(int64_t op, int64_t is_signed, const uint64_t *left, con
             made = (__int128)math_power_wide(first, second, 1, 128, message);
             break;
         }
-        result = (math_wide)made;
+        result = (math_uint128)made;
     } else {
         switch (op) {
         case WIDE_ADD:
@@ -134,17 +134,17 @@ void math_wide_operator(int64_t op, int64_t is_signed, const uint64_t *left, con
     out[1] = (uint64_t)(result >> 64);
 }
 
-void math_wide_shift(int64_t up, int64_t is_signed, const uint64_t *value, math_wide by,
+void math_int128_shift(int64_t up, int64_t is_signed, const uint64_t *value, math_uint128 by,
                         uint64_t *out) {
     if (by >= 128) {
         math_stop(is_signed ? "a shift moves an `I128` by 0 to 127 bits"
                             : "a shift moves a `U128` by 0 to 127 bits");
     }
-    math_wide moved = ((math_wide)value[1] << 64) | value[0];
+    math_uint128 moved = ((math_uint128)value[1] << 64) | value[0];
     if (up) {
         moved <<= by;
     } else if (is_signed) {
-        moved = (math_wide)((__int128)moved >> by);
+        moved = (math_uint128)((__int128)moved >> by);
     } else {
         moved >>= by;
     }
@@ -152,24 +152,24 @@ void math_wide_shift(int64_t up, int64_t is_signed, const uint64_t *value, math_
     out[1] = (uint64_t)(moved >> 64);
 }
 
-double math_wide_to_real(uint64_t low, uint64_t high, int64_t is_signed) {
-    math_wide value = ((math_wide)high << 64) | low;
+double math_int128_to_double(uint64_t low, uint64_t high, int64_t is_signed) {
+    math_uint128 value = ((math_uint128)high << 64) | low;
     return is_signed ? (double)(__int128)value : (double)value;
 }
 
-void math_real_to_wide(double value, int64_t is_signed, uint64_t *out, const char *message) {
+void math_double_to_int128(double value, int64_t is_signed, uint64_t *out, const char *message) {
     double whole = trunc(value);
     double top = is_signed ? 0x1p127 : 0x1p128;
     double bottom = is_signed ? -0x1p127 : 0.0;
     if (!(whole >= bottom && whole < top)) {
         math_stop(message);
     }
-    math_wide result = is_signed ? (math_wide)(__int128)whole : (math_wide)whole;
+    math_uint128 result = is_signed ? (math_uint128)(__int128)whole : (math_uint128)whole;
     out[0] = (uint64_t)result;
     out[1] = (uint64_t)(result >> 64);
 }
 
-int64_t math_real_index(double index) {
+int64_t math_double_index(double index) {
     if (index != floor(index) || !(index >= -9e18 && index <= 9e18)) {
         char message[96] = {};
         snprintf(message, sizeof message, "the index %g is no whole number", index);
@@ -178,55 +178,55 @@ int64_t math_real_index(double index) {
     return (int64_t)index;
 }
 
-static uint64_t math_hash_wide(unsigned __int128 value) {
+static uint64_t math_hash_int128(unsigned __int128 value) {
     uint64_t low = math_hash_bits(MATH_HASH_START, (uint64_t)value);
     return math_hash_bits(low, (uint64_t)(value >> 64));
 }
 
-uint64_t R_hash(double value) {
-    return math_hash_real(MATH_HASH_START, value);
+uint64_t double_hash(double value) {
+    return math_hash_double(MATH_HASH_START, value);
 }
 
-uint64_t F32_hash(float value) {
-    return math_hash_real(MATH_HASH_START, (double)value);
+uint64_t float_hash(float value) {
+    return math_hash_double(MATH_HASH_START, (double)value);
 }
 
-uint64_t Z_hash(int64_t value) {
+uint64_t int64_hash(int64_t value) {
     return math_hash_bits(MATH_HASH_START, (uint64_t)value);
 }
 
-uint64_t N_hash(uint64_t value) {
+uint64_t uint64_hash(uint64_t value) {
     return math_hash_bits(MATH_HASH_START, value);
 }
 
-uint64_t I8_hash(int8_t value) {
+uint64_t int8_hash(int8_t value) {
     return math_hash_bits(MATH_HASH_START, (uint64_t)(uint8_t)value);
 }
 
-uint64_t I16_hash(int16_t value) {
+uint64_t int16_hash(int16_t value) {
     return math_hash_bits(MATH_HASH_START, (uint64_t)(uint16_t)value);
 }
 
-uint64_t I32_hash(int32_t value) {
+uint64_t int32_hash(int32_t value) {
     return math_hash_bits(MATH_HASH_START, (uint64_t)(uint32_t)value);
 }
 
-uint64_t I128_hash(__int128 value) {
-    return math_hash_wide((unsigned __int128)value);
+uint64_t int128_hash(__int128 value) {
+    return math_hash_int128((unsigned __int128)value);
 }
 
-uint64_t U8_hash(uint8_t value) {
+uint64_t uint8_hash(uint8_t value) {
     return math_hash_bits(MATH_HASH_START, value);
 }
 
-uint64_t U16_hash(uint16_t value) {
+uint64_t uint16_hash(uint16_t value) {
     return math_hash_bits(MATH_HASH_START, value);
 }
 
-uint64_t U32_hash(uint32_t value) {
+uint64_t uint32_hash(uint32_t value) {
     return math_hash_bits(MATH_HASH_START, value);
 }
 
-uint64_t U128_hash(unsigned __int128 value) {
-    return math_hash_wide(value);
+uint64_t uint128_hash(unsigned __int128 value) {
+    return math_hash_int128(value);
 }

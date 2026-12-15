@@ -414,3 +414,27 @@ fn the_logic_words_work_on_the_bits_of_whole_numbers() {
         "main.math:2:5: expected a number, a name or `(`, found `xor`"
     );
 }
+
+/// A real is written with `.` up to the edge where it changes to the form
+/// with `e`, and a whole real takes the same digits.
+#[test]
+fn a_real_changes_to_the_e_form_at_its_edges() {
+    let lines = "    print(1e16)
+    print(1e17)
+    print(-1e17)
+    print(36028797018963968.0)
+    print(0.00001)
+    print(0.000001)
+    print(123456.75)
+    big: F32 = 1e8
+    print(big)
+    bigger: F32 = 1e9
+    print(bigger)
+    small: F32 = 0.00001
+    print(small)
+";
+    assert_eq!(
+        prints(lines),
+        "10000000000000000\n1e+17\n-1e+17\n36028797018963968\n0.00001\n1e-06\n123456.75\n100000000\n1e+09\n0.00001\n"
+    );
+}

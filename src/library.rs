@@ -168,7 +168,7 @@ pub const HEADERS: [CFile; 15] = [
 /// The header only the C of the standard library includes.
 pub const MEMORY_HEADER: CFile = c_file!("memory.h");
 
-pub const SOURCES: [CFile; 13] = [
+pub const SOURCES: [CFile; 14] = [
     c_file!("array.c"),
     c_file!("dictionary.c"),
     c_file!("file.c"),
@@ -178,6 +178,7 @@ pub const SOURCES: [CFile; 13] = [
     c_file!("number.c"),
     c_file!("print.c"),
     c_file!("random.c"),
+    c_file!("shortest.c"),
     c_file!("system.c"),
     c_file!("test.c"),
     c_file!("text.c"),

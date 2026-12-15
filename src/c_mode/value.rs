@@ -161,6 +161,12 @@ impl Writer<'_> {
                 outs,
             } => self.foreign_call(*function, args, outs, f)?,
             ExprKind::Print(inner, out) => {
+                if let ExprKind::Format(pieces) = &inner.kind
+                    && self.writes_straight(pieces)
+                {
+                    self.print_format(pieces, *out, f)?;
+                    return Ok(CExpr::none());
+                }
                 let (read, owned) = self.operand_read(inner, f)?;
                 let read = if owned && self.counted(inner.ty) {
                     self.fixed(read, inner.ty, "printed", f)

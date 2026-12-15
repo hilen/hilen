@@ -9,6 +9,7 @@ use super::{
     emit::{CExpr, Frame},
     numbers::letters_of,
     places::{Spot, c_string},
+    print::Line,
     value::{refused, wrapped},
 };
 use crate::{
@@ -64,6 +65,14 @@ pub(super) fn literal_text(letters: &str) -> String {
 /// quotes as `literal_text` writes it. Such a text needs no drop.
 pub(super) fn is_literal_text(text: &str) -> bool {
     text.starts_with("(Text){") && text.ends_with(", 0}")
+}
+
+/// A value in braces, computed: its C, its type, and whether the C is a
+/// value of its own that is dropped after the writes.
+struct Computed {
+    text: String,
+    ty: Type,
+    owned: bool,
 }
 
 impl Writer<'_> {
@@ -241,6 +250,57 @@ impl Writer<'_> {
     /// A text with values in braces. Each value is computed first, and then
     /// the pieces are written into the new text.
     pub(super) fn format(&mut self, pieces: &[Piece], f: &mut Frame) -> Result<CExpr, Error> {
+        let values = self.piece_values(pieces, f)?;
+        f.open();
+        let mut line = Line::default();
+        self.write_pieces(pieces, &values, &mut line, f);
+        let apart = f.close();
+        let made = if apart.is_empty() {
+            f.temp("Text", "made", &line.call("math_format"), true)
+        } else {
+            f.call("math_print_begin();");
+            f.extend(apart);
+            line.flush(f);
+            f.temp("Text", "made", "math_print_end()", true)
+        };
+        for value in &values {
+            self.done_with(value.ty, &value.text, value.owned, f);
+        }
+        Ok(made)
+    }
+
+    /// The pieces of a text can go straight to a stream: no value runs a
+    /// method `text`, whose own prints go out before the text it is in.
+    pub(super) fn writes_straight(&self, pieces: &[Piece]) -> bool {
+        pieces.iter().all(|piece| match piece {
+            Piece::Value(expr) => !self.runs_text_method(expr.ty),
+            Piece::Letters(_) => true,
+        })
+    }
+
+    /// `print` of a text with values in braces. The pieces go straight to
+    /// the stream, with no text made for them.
+    pub(super) fn print_format(
+        &mut self,
+        pieces: &[Piece],
+        out: Out,
+        f: &mut Frame,
+    ) -> Result<(), Error> {
+        let values = self.piece_values(pieces, f)?;
+        self.begin_out(out, f);
+        let mut line = Line::default();
+        self.write_pieces(pieces, &values, &mut line, f);
+        line.letters("\n");
+        line.flush(f);
+        self.end_out(out, f);
+        for value in &values {
+            self.done_with(value.ty, &value.text, value.owned, f);
+        }
+        Ok(())
+    }
+
+    /// Each value in braces, computed.
+    fn piece_values(&mut self, pieces: &[Piece], f: &mut Frame) -> Result<Vec<Computed>, Error> {
         let mut held = Vec::new();
         let mut kinds = Vec::new();
         let waiting = f.waiting.len();
@@ -270,24 +330,32 @@ impl Writer<'_> {
             }
         }
         f.waiting.truncate(waiting);
-        let values = f.settle(held);
-        f.call("math_print_begin();");
-        let mut computed = values.iter().zip(&kinds);
+        let texts = f.settle(held);
+        Ok(texts
+            .into_iter()
+            .zip(kinds)
+            .map(|(text, (ty, owned))| Computed { text, ty, owned })
+            .collect())
+    }
+
+    fn write_pieces(
+        &mut self,
+        pieces: &[Piece],
+        values: &[Computed],
+        line: &mut Line,
+        f: &mut Frame,
+    ) {
+        let mut computed = values.iter();
         for piece in pieces {
             match piece {
-                Piece::Letters(letters) => self.write_text(letters, f),
+                Piece::Letters(letters) => line.letters(letters),
                 Piece::Value(_) => {
-                    if let Some((value, (ty, _))) = computed.next() {
-                        self.write_alone(*ty, value, f);
+                    if let Some(value) = computed.next() {
+                        self.write_alone(value.ty, &value.text, line, f);
                     }
                 }
             }
         }
-        let made = f.temp("Text", "made", "math_print_end()", true);
-        for (value, (ty, owned)) in values.iter().zip(&kinds) {
-            self.done_with(*ty, value, *owned, f);
-        }
-        Ok(made)
     }
 
     /// The writes go to the stream `out` from here on.
@@ -377,7 +445,8 @@ impl Writer<'_> {
     ) {
         f.open();
         f.call("math_print_error_begin();");
-        self.write_text(message, f);
+        let mut line = Line::default();
+        line.letters(message);
         let count = values.len();
         for (at, (ty, value)) in values.iter().enumerate() {
             let before = match (chain, at) {
@@ -387,10 +456,11 @@ impl Writer<'_> {
                 (true, _) if at + 1 == count => " and ",
                 (true, _) => ", ",
             };
-            self.write_text(before, f);
-            self.write_inside(*ty, value, f);
+            line.letters(before);
+            self.write_inside(*ty, value, &mut line, f);
         }
-        self.write_text("\n", f);
+        line.letters("\n");
+        line.flush(f);
         f.call("math_expect_failed();");
         let fail = f.close();
         f.nest(vec![(format!("if (!{})", wrapped(holds)), fail)]);
@@ -433,13 +503,15 @@ impl Writer<'_> {
         let fine = self.is_case(value.ty, &whole.text, 0);
         f.open();
         f.call("math_print_error_begin();");
-        self.write_text(message, f);
+        let mut line = Line::default();
+        line.letters(message);
         if option {
-            self.write_text("`None`", f);
+            line.letters("`None`");
         } else {
-            self.write_inside(value.ty, &whole.text, f);
+            self.write_inside(value.ty, &whole.text, &mut line, f);
         }
-        self.write_text("\n", f);
+        line.letters("\n");
+        line.flush(f);
         f.call("math_expect_failed();");
         let fail = f.close();
         f.nest(vec![(format!("if (!({fine}))"), fail)]);

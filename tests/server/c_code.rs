@@ -71,7 +71,7 @@ fn a_constant_is_a_line_of_the_c_and_the_head_of_the_c_has_no_source() {
     let lines: Vec<&str> = c.text.lines().collect();
     let at = |start: u32| lines[usize::try_from(start).unwrap()];
     assert!(
-        c.text.contains("math_print_real_line(TAU + HALF);"),
+        c.text.contains("math_print_double_line(TAU + HALF);"),
         "{}",
         c.text
     );

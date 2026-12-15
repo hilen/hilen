@@ -243,7 +243,7 @@ impl Writer<'_> {
         let checked = |method: &str, f: &mut Frame| {
             f.given(
                 c_type,
-                &format!("{}_{method}({left}, {right})", whole.name()),
+                &format!("{}_{method}({left}, {right})", whole.c_word()),
             )
         };
         match op {
@@ -300,7 +300,7 @@ impl Writer<'_> {
         let second = f.temp(c_type, "right", right, false).text;
         let out = f.slot(c_type, "result", "0");
         f.call(format!(
-            "math_wide_operator({}, {}, (const uint64_t *)&{first}, (const uint64_t *)&{second}, (uint64_t *)&{out}, {});",
+            "math_int128_operator({}, {}, (const uint64_t *)&{first}, (const uint64_t *)&{second}, (uint64_t *)&{out}, {});",
             wide_code(op),
             i64::from(whole.signed),
             super::places::c_string(&left_range(op, whole))
@@ -333,7 +333,7 @@ impl Writer<'_> {
             (Type::Whole(whole), Type::Real | Type::Float32) => {
                 let real = if whole.wide() {
                     format!(
-                        "math_wide_to_real((uint64_t){text}, (uint64_t)({text} >> 64), {})",
+                        "math_int128_to_double((uint64_t){text}, (uint64_t)({text} >> 64), {})",
                         i64::from(whole.signed)
                     )
                 } else {
@@ -364,13 +364,13 @@ impl Writer<'_> {
         if whole.wide() {
             let out = f.slot(c_type, "whole", "0");
             f.call(format!(
-                "math_real_to_wide({real}, {}, (uint64_t *)&{out}, {});",
+                "math_double_to_int128({real}, {}, (uint64_t *)&{out}, {});",
                 i64::from(whole.signed),
                 super::places::c_string(&does_not_fit(whole))
             ));
             return CExpr::fixed(out);
         }
-        f.given(c_type, &format!("{}_from_R({real})", whole.name()))
+        f.given(c_type, &format!("{}_from_double({real})", whole.c_word()))
     }
 
     /// A whole number of the type `old` as one of the type `new`, which
@@ -380,10 +380,10 @@ impl Writer<'_> {
         if fits(Type::Whole(old), Type::Whole(new)) {
             return value.with(format!("({c_type}){}", value.text));
         }
-        let from = if old.signed { "signed" } else { "unsigned" };
+        let from = if old.signed { "int128" } else { "uint128" };
         f.given(
             c_type,
-            &format!("{}_from_{from}({})", new.name(), value.text),
+            &format!("{}_from_{from}({})", new.c_word(), value.text),
         )
     }
 
@@ -415,7 +415,7 @@ impl Writer<'_> {
             let value = f.temp(c_type, "moved", left, false).text;
             let out = f.slot(c_type, "shifted", "0");
             f.call(format!(
-                "math_wide_shift({}, {}, (const uint64_t *)&{value}, {right}, (uint64_t *)&{out});",
+                "math_int128_shift({}, {}, (const uint64_t *)&{value}, {right}, (uint64_t *)&{out});",
                 i64::from(up),
                 i64::from(whole.signed)
             ));
@@ -424,7 +424,7 @@ impl Writer<'_> {
         let method = if up { "shl" } else { "shr" };
         f.given(
             c_type,
-            &format!("{}_{method}({left}, {right})", whole.name()),
+            &format!("{}_{method}({left}, {right})", whole.c_word()),
         )
     }
 
@@ -465,8 +465,8 @@ impl Writer<'_> {
             }
             Type::Whole(whole) if whole.bits == 64 && whole.signed => value.text,
             Type::Whole(_) => format!("(int64_t){}", value.text),
-            Type::Float32 => format!("math_real_index((double){})", value.text),
-            _ => format!("math_real_index({})", value.text),
+            Type::Float32 => format!("math_double_index((double){})", value.text),
+            _ => format!("math_double_index({})", value.text),
         })
     }
 
@@ -681,7 +681,7 @@ mod tests {
                 let range = format!("{} to {}", whole.least(), whole.most());
                 let head = format!(
                     "({}, {}, {bits}, \"{}\", \"{named}\", \"{range}\"",
-                    whole.name(),
+                    whole.c_word(),
                     super::super::types::whole_type(whole),
                     bits - 1
                 );

@@ -321,7 +321,7 @@ mod tests {
     #[test]
     fn the_head_of_the_c_and_its_main_have_no_source() {
         let source = "A = 1\n\nmain {\n    print(A)\n}\n";
-        let c = "#include \"std.h\"\n\nstatic const double A = 1.0;\n\nstatic void math_main() {\n    math_print_real_line(A);\n}\n\nint main() {\n}\n";
+        let c = "#include \"std.h\"\n\nstatic const double A = 1.0;\n\nstatic void math_main() {\n    math_print_double_line(A);\n}\n\nint main() {\n}\n";
         let made = code(
             c,
             vec![(1, 2), (3, 4), (4, 5), (5, 6)],
@@ -347,7 +347,8 @@ mod tests {
     #[test]
     fn source_with_no_c_is_a_piece_of_no_lines_of_the_c() {
         let source = "Point {\n    x: R\n}\nmain {\n    print(1)\n}";
-        let c = "#include \"std.h\"\nstatic void math_main() {\n    math_print_real_line(1.0);\n}";
+        let c =
+            "#include \"std.h\"\nstatic void math_main() {\n    math_print_double_line(1.0);\n}";
         let made = code(c, vec![(4, 1), (5, 2), (6, 3)], vec![region(4, 6, 1..4)]);
         assert_eq!(
             made.starts(source),
@@ -370,7 +371,7 @@ mod tests {
     #[test]
     fn a_struct_joins_its_c_and_a_comment_makes_none() {
         let source = "Point {\n    x: R\n}\n\n// a note\nmain {\n    print(1)\n}";
-        let c = "#include \"std.h\"\n\ntypedef struct Point {\n    double x;\n} Point;\n\nstatic const int table = 1;\n\nstatic void math_main() {\n    math_print_real_line(1.0);\n}";
+        let c = "#include \"std.h\"\n\ntypedef struct Point {\n    double x;\n} Point;\n\nstatic const int table = 1;\n\nstatic void math_main() {\n    math_print_double_line(1.0);\n}";
         let made = code(
             c,
             vec![(6, 8), (7, 9), (8, 10)],

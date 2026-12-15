@@ -107,14 +107,14 @@ static uint64_t math_mix(uint64_t hash, uint64_t bits) {
     return hash;
 }
 
-uint64_t math_hash_real(uint64_t hash, double real) {
+uint64_t math_hash_double(uint64_t hash, double real) {
     real = math_plain(real);
     uint64_t bits = 0;
     memcpy(&bits, &real, sizeof bits);
     return math_mix(hash, bits);
 }
 
-bool math_eq_real(double first, double second) {
+bool math_eq_double(double first, double second) {
     first = math_plain(first);
     second = math_plain(second);
     return memcmp(&first, &second, sizeof first) == 0;
