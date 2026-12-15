@@ -460,9 +460,9 @@ mod tests {
         };
         let starts = made.starts(source);
         let piece = |part| piece_of(source, &made.text, &starts, part);
-        let (lines, body) = piece("static int64_t double_");
+        let (lines, body) = piece("static int64_t double_Z(");
         assert_eq!(lines, 1..2);
-        assert_eq!(piece("static double double_"), (lines, body.clone()));
+        assert_eq!(piece("static double double_R("), (lines, body.clone()));
         assert_eq!(body.last().unwrap(), "}");
         assert_eq!(piece("static void math_main()").0, 3..4);
     }

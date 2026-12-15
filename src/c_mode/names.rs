@@ -5,11 +5,13 @@
 use std::{
     collections::{HashMap, HashSet},
     rc::Rc,
+    sync::LazyLock,
 };
 
 use crate::{
     error::{Error, Pos},
     header_names::names_of,
+    library::{HEADERS, MEMORY_HEADER},
     macros::is_macro,
 };
 
@@ -217,39 +219,61 @@ pub(super) fn clash<'a>(
     Ok(())
 }
 
-/// The classes of the standard library. Its C names a type by its class, and
-/// a function of a class by the class, a `_` and the method.
-const CLASSES: &[&str] = &[
-    "Text",
-    "Array",
-    "Dictionary",
-    "Heap",
-    "Weak",
-    "double",
-    "float",
-    "int8",
-    "int16",
-    "int32",
-    "int64",
-    "int128",
-    "uint8",
-    "uint16",
-    "uint32",
-    "uint64",
-    "uint128",
-];
+/// The names a header declares outside a struct: a function, a type, a
+/// type of a function, a variable.
+fn declared_names(text: &str) -> Vec<String> {
+    let word = |text: &str| {
+        let text = text.trim_end_matches(|c: char| !(c.is_alphanumeric() || c == '_'));
+        let start = text
+            .rfind(|c: char| !(c.is_alphanumeric() || c == '_'))
+            .map_or(0, |at| at + 1);
+        text[start..].to_string()
+    };
+    let methods: HashSet<_> = text
+        .lines()
+        .filter_map(|line| line.split_once("Class##")?.1.split_once('(').map(|p| p.0))
+        .collect();
+    let mut names = Vec::new();
+    let mut comment = false;
+    for line in text.lines() {
+        if comment || line.starts_with("/*") {
+            comment = !line.contains("*/");
+            continue;
+        }
+        if line.starts_with("MATH_") {
+            if let Some((_, args)) = line.split_once('(')
+                && let Some((class, _)) = args.split_once(',')
+            {
+                names.extend(methods.iter().map(|method| format!("{class}{method}")));
+            }
+            continue;
+        }
+        if line.is_empty() || line.starts_with([' ', '#']) {
+            continue;
+        }
+        let name = match (line.find("(*"), line.find('(')) {
+            (Some(at), _) => word(&line[..at + line[at..].find(')').unwrap_or(0)]),
+            (None, Some(at)) => word(&line[..at]),
+            (None, None) => word(line),
+        };
+        if !name.is_empty() && name != "struct" {
+            names.push(name);
+        }
+    }
+    names
+}
 
-/// A name the C of the standard library can have, or a guard of a header
-/// math writes, like `MATH_PROJECT_APP_H`. None of them ends with a `_` and
-/// a number, so a number behind such a name of a program keeps the 2
-/// apart.
 fn is_std(name: &str) -> bool {
-    name.starts_with("math_")
-        || name.starts_with("MATH_")
-        || CLASSES.iter().any(|class| {
-            name.strip_prefix(class)
-                .is_some_and(|rest| rest.is_empty() || rest.starts_with('_'))
-        })
+    static NAMES: LazyLock<HashSet<String>> = LazyLock::new(|| {
+        HEADERS
+            .iter()
+            .chain([&MEMORY_HEADER])
+            .flat_map(|header| declared_names(header.text))
+            .collect()
+    });
+    NAMES.contains(name)
+        || name.starts_with("MATH_PROJECT_") && name.ends_with("_H")
+        || name.starts_with("MATH_") && name.ends_with("_MATH_H")
 }
 
 /// A name C takes, with a `_2` behind a name that C, its library or the
@@ -319,10 +343,7 @@ pub(super) fn capitals(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{
-        cdecl::{std_enums, std_structs},
-        library::{HEADERS, MEMORY_HEADER},
-    };
+    use crate::cdecl::{std_enums, std_structs};
 
     #[test]
     fn a_linked_name_joins_the_parts_of_its_symbol() {
@@ -359,42 +380,6 @@ mod tests {
             ("math_fn_gm.hi", None),
         ];
         assert!(clash(once).is_ok());
-    }
-
-    /// The names a header declares outside a struct: a function, a type, a
-    /// type of a function, a variable.
-    fn declared_names(text: &str) -> Vec<String> {
-        let word = |text: &str| {
-            let text = text.trim_end_matches(|c: char| !(c.is_alphanumeric() || c == '_'));
-            let start = text
-                .rfind(|c: char| !(c.is_alphanumeric() || c == '_'))
-                .map_or(0, |at| at + 1);
-            text[start..].to_string()
-        };
-        let mut names = Vec::new();
-        let mut comment = false;
-        for line in text.lines() {
-            if comment || line.starts_with("/*") {
-                comment = !line.contains("*/");
-                continue;
-            }
-            // A call of a macro, like `MATH_SIGNED(I8, ..)`, writes
-            // functions whose names start with a class, which `is_std`
-            // keeps.
-            let macro_call = line.starts_with("MATH_");
-            if line.is_empty() || line.starts_with([' ', '#']) || macro_call {
-                continue;
-            }
-            let name = match (line.find("(*"), line.find('(')) {
-                (Some(at), _) => word(&line[..at + line[at..].find(')').unwrap_or(0)]),
-                (None, Some(at)) => word(&line[..at]),
-                (None, None) => word(line),
-            };
-            if !name.is_empty() && name != "struct" {
-                names.push(name);
-            }
-        }
-        names
     }
 
     // The failure this guards: a function of a program with the name of
@@ -437,7 +422,22 @@ mod tests {
         assert_eq!(names.local("case"), "case_3");
         assert_eq!(names.local("round"), "round");
         assert_eq!(names.fresh("round"), "round_2");
-        assert_eq!(names.fresh("Text_shout"), "Text_shout_2");
+        for name in [
+            "Text_shout",
+            "Array_Z",
+            "Heap_R",
+            "Weak_Z",
+            "Dictionary_Z",
+            "float_R",
+            "int64_Z",
+            "uint8_R",
+            "math_score",
+            "MATH_SCORE",
+        ] {
+            assert_eq!(names.fresh(name), name);
+        }
+        assert_eq!(names.fresh("int64_mul"), "int64_mul_2");
+        assert_eq!(names.fresh("double_hash"), "double_hash_2");
         assert_eq!(names.fresh("SIZE_MAX"), "SIZE_MAX_2");
         assert_eq!(names.local("MATH_PROJECT_APP_H"), "MATH_PROJECT_APP_H_2");
         assert_eq!(names.fresh("y0"), "y0");

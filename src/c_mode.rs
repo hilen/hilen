@@ -314,9 +314,6 @@ impl<'a> Writer<'a> {
                 continue;
             }
             if program.main == Some(at) {
-                // The standard library has no `math_main`, and a name of
-                // the program that starts with `math_` gets a number
-                // behind it.
                 self.names.keep(MAIN_NAME);
                 self.functions.push(MAIN_NAME.to_string());
                 continue;
