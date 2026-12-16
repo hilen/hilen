@@ -1,0 +1,8 @@
+main {
+    step = 10
+    add: Z -> Z = a + step
+
+    step = 20
+    print(add(1))
+    print(step)
+}

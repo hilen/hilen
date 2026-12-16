@@ -309,6 +309,8 @@ pub struct Function {
     /// left to drop.
     pub dropped: Vec<usize>,
     pub result: Type,
+    pub method_of: Option<usize>,
+    pub struct_method: bool,
     /// A method that changes its struct. It gives the changed `self` back
     /// in front of its result.
     pub changing: bool,
@@ -706,6 +708,17 @@ pub enum BitOp {
 pub enum Piece {
     Letters(String),
     Value(Expr),
+}
+
+pub fn inherits(structs: &[Struct], child: usize, owner: usize) -> bool {
+    let mut at = structs[child].parent;
+    while let Some(parent) = at {
+        if parent == owner {
+            return true;
+        }
+        at = structs[parent].parent;
+    }
+    false
 }
 
 /// How many parts a value of a type holds.

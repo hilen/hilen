@@ -1,0 +1,10 @@
+show(numbers: & [Z]) {
+    print(numbers)
+}
+
+main {
+    numbers = [1 2]
+    show(& numbers)
+    moved = numbers
+    print(moved)
+}

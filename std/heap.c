@@ -94,14 +94,14 @@ void Heap_clone_at(void *, const math_type *) {
     Heap_clone();
 }
 
-void Heap_drop_at(void *at, const math_type *inner) {
-    Heap_drop(*(Heap **)at, inner);
+void Heap_drop_at(void *ptr, const math_type *inner) {
+    Heap_drop(*(Heap **)ptr, inner);
 }
 
-void Weak_copy_at(void *at, const math_type *) {
-    Weak_copy(*(Heap **)at);
+void Weak_copy_at(void *ptr, const math_type *) {
+    Weak_copy(*(Heap **)ptr);
 }
 
-void Weak_drop_at(void *at, const math_type *) {
-    Weak_drop(*(Heap **)at);
+void Weak_drop_at(void *ptr, const math_type *) {
+    Weak_drop(*(Heap **)ptr);
 }

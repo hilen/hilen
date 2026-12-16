@@ -13,13 +13,8 @@ typedef struct Option {
     void *value;
 } Option;
 
-typedef enum Option_R_Case : uint8_t {
-    OPTION_R_SOME,
-    OPTION_R_NONE
-} Option_R_Case;
-
 typedef struct Option_R {
-    Option_R_Case tag;
+    Option_Case tag;
     union {
         struct {
             double value_0;
@@ -27,13 +22,8 @@ typedef struct Option_R {
     } as;
 } Option_R;
 
-typedef enum Option_Z_Case : uint8_t {
-    OPTION_Z_SOME,
-    OPTION_Z_NONE
-} Option_Z_Case;
-
 typedef struct Option_Z {
-    Option_Z_Case tag;
+    Option_Case tag;
     union {
         struct {
             int64_t value_0;

@@ -1,7 +1,7 @@
 //! The ways out of a function before its end: `return`, and a `?` behind
 //! a value, which passes an `Err` or a `None` up to the caller.
 
-use std::process::Command;
+use std::{fs::read_to_string, process::Command};
 
 use super::{build, error, run, stops};
 
@@ -102,6 +102,34 @@ fn a_wrong_return_is_refused() {
         error("main {\n    return = 1\n}\n"),
         "main.math:2:12: expected a number, a name or `(`, found `=`"
     );
+}
+
+#[test]
+fn propagation_and_unwrapping_test_the_failure_case_directly() {
+    let source = r#"number Z -> Z? = if a > 0 { Some(a) } else { None }
+
+checked Z -> Result<Z> = if a > 0 { Ok(a) } else { Err("invalid") }
+
+optional Z -> Z? = Some(number(a)?)
+
+required Z -> Result<Z> = Ok(checked(a)?)
+
+main {
+    print(optional(1)!)
+    print(required(2)!)
+}
+"#;
+    let (dir, output) = build(source);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let c = read_to_string(dir.path().join("target/.c/main/main.c")).unwrap();
+    assert!(!c.contains("if (!("), "{c}");
+    assert_eq!(c.matches(".tag == OPTION_NONE)").count(), 2, "{c}");
+    assert_eq!(c.matches(".tag == RESULT_ERR)").count(), 2, "{c}");
+    assert!(c.contains("self->tag == RESULT_ERR"), "{c}");
 }
 
 #[test]

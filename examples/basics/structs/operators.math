@@ -1,0 +1,13 @@
+Point {
+    x: R
+    y: R
+}
+
+Point {
+    + Point = Point { x: x + a.x y: y + a.y }
+}
+
+main {
+    p = Point { x: 1 y: 2 }
+    print(p + p)
+}

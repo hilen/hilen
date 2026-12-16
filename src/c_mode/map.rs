@@ -226,7 +226,7 @@ mod tests {
 
     /// The functions of a C text, each as its head line from 0 and the
     /// number of lines of its body that do something. A line that only
-    /// gives the address a helper gets its type, like `Node *value = at;`,
+    /// gives the address a helper gets its type, like `Node *value = ptr;`,
     /// does nothing.
     fn functions_of(text: &str) -> Vec<(usize, usize)> {
         let lines: Vec<&str> = text.lines().collect();
@@ -243,7 +243,7 @@ mod tests {
                     let inside = lines[end].trim();
                     depth += inside.matches('{').count();
                     depth -= inside.matches('}').count();
-                    let typed = ["at;", "first;", "second;"].iter().any(|given| {
+                    let typed = ["ptr;", "first;", "second;"].iter().any(|given| {
                         inside.ends_with(&format!(" = {given}"))
                             || inside.ends_with(&format!(")){given}"))
                             || inside.ends_with(&format!("){given}"))
@@ -262,10 +262,7 @@ mod tests {
         found
     }
 
-    /// A function that math writes on its own, with no function of the
-    /// source behind it, does at least 2 things. A helper of 1 line stands
-    /// where it is called, and an `import C` method is a call of its C
-    /// function. A function of the source keeps its head however short.
+    /// A drop keeps its own function even for a single field.
     #[test]
     fn math_writes_no_function_of_1_line() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR"));
@@ -298,8 +295,11 @@ mod tests {
                     .regions
                     .iter()
                     .any(|region| region.lines.contains(&head));
+                let drop = lines[head].starts_with("static void drop_")
+                    && (lines[head].ends_with("*self) {")
+                        || lines[head].ends_with("(void *ptr, const math_type *) {"));
                 assert!(
-                    own || body >= 2,
+                    own || body >= 2 || (drop && body == 1),
                     "{name}: `{}` does 1 thing:\n{}",
                     lines[head],
                     made.text

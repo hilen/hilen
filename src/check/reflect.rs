@@ -21,7 +21,7 @@ use crate::{
     error::{Error, Pos},
     meta::{Known, Meta},
     number::{self, Whole},
-    typed::{Expr, ExprKind, Type},
+    typed::{Expr, ExprKind, Type, inherits},
 };
 
 /// The cases of `Type`, with how many values each holds.
@@ -480,7 +480,9 @@ impl<'a> Scope<'a> {
                 let owner = signature.owner.unwrap_or(Type::Unknown);
                 let ty = self.now(receiver.ty);
                 let child = match (owner, ty) {
-                    (Type::Struct(owner), Type::Struct(child)) => tables.inherits(child, owner),
+                    (Type::Struct(owner), Type::Struct(child)) => {
+                        inherits(&tables.structs, child, owner)
+                    }
                     _ => false,
                 };
                 if !tables.same(owner, ty) && !child {

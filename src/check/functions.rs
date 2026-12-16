@@ -308,6 +308,8 @@ impl<'a> Scope<'a> {
             dropped: Vec::new(),
             locals,
             result: gives,
+            method_of: None,
+            struct_method: false,
             changing: false,
             body: Some(Block {
                 drops: Vec::new(),
@@ -610,6 +612,8 @@ impl<'a> Scope<'a> {
             lent: lent.into_iter().chain(first..first + taken.len()).collect(),
             dropped,
             result: gives,
+            method_of: None,
+            struct_method: false,
             changing: false,
             body: Some(Block {
                 drops: Vec::new(),

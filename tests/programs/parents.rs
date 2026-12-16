@@ -2,7 +2,9 @@
 //! fields of its parents and takes their methods, but not their `text`,
 //! their `json` and their operators.
 
-use super::{error, folder, math, run, run_in};
+use std::fs::read_to_string;
+
+use super::{build, error, folder, freed, math, run, run_in};
 
 const ANIMAL: &str = "Animal {
     name: Text
@@ -24,6 +26,179 @@ Dog: Animal {
 
 fn with_animal(rest: &str) -> String {
     format!("{ANIMAL}\n{rest}")
+}
+
+#[test]
+fn each_type_keeps_its_methods_before_the_next_type() {
+    let source = with_animal(
+        r#"Puppy: Dog {
+    toy: Text
+}
+
+Dog {
+    bark = "{name} barks"
+}
+
+Puppy {
+    play = "{name} plays"
+}
+
+main {
+    puppy = Puppy { name: "Rex" legs: 4 breed: "Beagle" toy: "ball" }
+    print(puppy.walk)
+    print(puppy.bark)
+    print(puppy.play)
+}
+"#,
+    );
+    let (dir, output) = build(&source);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let c = read_to_string(dir.path().join("target/.c/main/main.c")).unwrap();
+    let mut rest = c.as_str();
+    for part in [
+        "} Animal;",
+        "drop_Animal(Animal *self) {",
+        "Text_drop(self->name);",
+        "Animal_walk(const Animal *self) {",
+        "Animal_rename(Animal *self,",
+        "} Dog;",
+        "drop_Dog(Dog *self) {",
+        "drop_Animal(&self->parent);",
+        "Text_drop(self->breed);",
+        "Dog_bark(const Dog *self) {",
+        "} Puppy;",
+        "drop_Puppy(Puppy *self) {",
+        "drop_Dog(&self->parent);",
+        "Text_drop(self->toy);",
+        "Puppy_play(const Puppy *self) {",
+        "static void math_main() {",
+        "drop_Puppy(&puppy);",
+    ] {
+        rest = rest
+            .split_once(part)
+            .unwrap_or_else(|| panic!("{part}: {c}"))
+            .1;
+    }
+    assert!(!c.contains("Text_drop(self->parent."), "{c}");
+    assert!(!c.contains("void *ptr"), "{c}");
+    assert_eq!(freed(&source), "Rex walks\nRex barks\nRex plays\n");
+}
+
+#[test]
+fn a_collection_uses_an_adapter_for_the_typed_drop() {
+    let source = with_animal(
+        r#"main {
+    dog = Dog { name: "Rex" legs: 4 breed: "Beagle" }
+    dogs = [dog.clone()]
+    print(dogs[0].walk)
+}
+"#,
+    );
+    assert_eq!(freed(&source), "Rex walks\n");
+    let (dir, output) = build(&source);
+    assert!(output.status.success());
+    let c = read_to_string(dir.path().join("target/.c/main/main.c")).unwrap();
+    assert!(c.contains("drop_Dog(Dog *self) {"), "{c}");
+    assert!(c.contains("drop_Dog(&dog);"), "{c}");
+    assert!(c.contains(".release = drop_Dog_at,"), "{c}");
+    assert!(
+        c.contains("drop_Dog_at(void *ptr, const math_type *) {\n    drop_Dog(ptr);"),
+        "{c}"
+    );
+    assert!(!c.contains("drop_Animal_at"), "{c}");
+}
+
+#[test]
+fn a_parent_drop_runs_once_after_the_child_moves() {
+    let source = r#"Animal { name: Text }
+
+Animal {
+    drop {
+        print("drop {name}")
+    }
+}
+
+Dog: Animal { breed: Text }
+Puppy: Dog { toy: Text }
+
+main {
+    puppy = Puppy { name: "Rex" breed: "Beagle" toy: "ball" }
+    moved = puppy
+    print(moved.toy)
+}
+"#;
+    assert_eq!(freed(source), "ball\ndrop Rex\n");
+}
+
+#[test]
+fn a_parent_with_one_field_receives_the_struct_for_reads_and_writes() {
+    let source = r#"Animal {
+    name: Text
+}
+
+Animal {
+    walk = "{name} walks"
+
+    rename Text {
+        name = a
+    }
+}
+
+Dog: Animal {
+    breed: Text
+}
+
+main {
+    dog = Dog { name: "Rex" breed: "Beagle" }
+    print(dog.walk)
+    dog.rename("Max")
+    print(dog.walk)
+    print(dog.breed)
+}
+"#;
+    assert_eq!(run(source), "Rex walks\nMax walks\nBeagle\n");
+    let (dir, output) = build(source);
+    assert!(output.status.success());
+    let c = read_to_string(dir.path().join("target/.c/main/main.c")).unwrap();
+    assert!(
+        c.contains("typedef struct Dog {\n    Animal parent;\n    Text breed;\n} Dog;"),
+        "{c}"
+    );
+    assert!(c.contains("Animal_walk(const Animal *self)"), "{c}");
+    assert!(c.contains("Animal_walk(&dog.parent)"), "{c}");
+    assert!(c.contains("Animal_rename(Animal *self,"), "{c}");
+    assert!(c.contains("Animal_rename(&dog.parent,"), "{c}");
+    assert!(
+        c.contains("} Dog;\n\nstatic void drop_Dog(Dog *self) {\n    drop_Animal(&self->parent);"),
+        "{c}"
+    );
+    assert_eq!(c.matches("static void drop_Dog(").count(), 1, "{c}");
+}
+
+#[test]
+fn a_field_named_parent_is_separate_from_the_embedded_parent() {
+    let source = r#"Dog: Animal {
+    parent: Text
+}
+
+Animal {
+    names: [Text]
+}
+
+main {
+    dog = Dog { names: ["Rex"] parent: "Sam" }
+    other = dog.clone()
+    other.names.append("Max")
+    print(dog.names)
+    print(other.names)
+    print(other.parent)
+}
+"#;
+    assert_eq!(freed(source), "[\"Rex\"]\n[\"Rex\" \"Max\"]\nSam\n");
 }
 
 #[test]

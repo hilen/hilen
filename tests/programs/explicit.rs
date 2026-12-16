@@ -2,7 +2,11 @@
 //! compiler finds written out. Every explicit text is implicit code too,
 //! so each form here builds as it stands.
 
-use std::{fs::write, path::Path, process::Command};
+use std::{
+    fs::{copy, read_dir, write},
+    path::Path,
+    process::Command,
+};
 
 use tempfile::tempdir;
 
@@ -555,9 +559,32 @@ fn every_example_runs_the_same_in_explicit_code() {
             continue;
         }
         let text = String::from_utf8(written.stdout).unwrap();
-        let copy = kept.path().join(path.replace('/', "_"));
-        write(&copy, &text).unwrap();
-        let explicit = math(&["run", copy.to_str().unwrap()]);
+        let project = tempdir().unwrap();
+        let folder = Path::new(file).parent().unwrap();
+        let manifest = folder.join("math.toml");
+        if manifest.is_file() {
+            copy(manifest, project.path().join("math.toml")).unwrap();
+            for entry in read_dir(folder).unwrap() {
+                let source = entry.unwrap().path();
+                if source.extension().is_some_and(|ext| ext == "math") && source != Path::new(file)
+                {
+                    let other = math(&["explicit", source.to_str().unwrap()]);
+                    assert!(
+                        other.status.success(),
+                        "{}",
+                        String::from_utf8_lossy(&other.stderr)
+                    );
+                    write(
+                        project.path().join(source.file_name().unwrap()),
+                        other.stdout,
+                    )
+                    .unwrap();
+                }
+            }
+        }
+        let main = project.path().join(Path::new(file).file_name().unwrap());
+        write(&main, &text).unwrap();
+        let explicit = math(&["run", main.to_str().unwrap()]);
         if explicit.stdout != implicit.stdout || !explicit.status.success() {
             wrong.push(format!(
                 "{path}:\n{}\n{text}",

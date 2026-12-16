@@ -58,8 +58,7 @@ impl Writer<'_> {
             }
             params.push(declare(&self.param_type(at, local), &f.locals[local]));
         }
-        // A method that changes its struct gets the address of it.
-        if function.changing && !f.locals[0].is_empty() {
+        if (function.struct_method || function.changing) && !f.locals[0].is_empty() {
             f.locals[0] = format!("(*{})", f.locals[0]);
         }
         let params = params.join(", ");
@@ -167,16 +166,18 @@ impl Writer<'_> {
         )
     }
 
-    /// The C type of the parameter `local` of the function at `at`. The code
-    /// of a function value gets the value itself by its address, and so
-    /// does a method that changes its struct.
     pub(super) fn param_type(&self, at: usize, local: usize) -> String {
         let function = self.function_at(at);
         if local == 0 && function.captures.is_some() {
-            return "math_function *".to_string();
+            return "math_closure *".to_string();
         }
-        if local == 0 && function.changing {
-            return pointer(&self.c_type(function.locals[0]));
+        if local == 0 && (function.struct_method || function.changing) {
+            let address = pointer(&self.c_type(function.locals[0]));
+            return if function.changing || function.taking.contains(&0) {
+                address
+            } else {
+                format!("const {address}")
+            };
         }
         if self.is_view(at, local) {
             return VIEW.to_string();
@@ -355,7 +356,7 @@ impl Writer<'_> {
     fn bail(&mut self, held: usize, (option, stops): (bool, bool), drops: &[usize], f: &mut Frame) {
         let held_type = f.types[held];
         let name = f.locals[held].clone();
-        let fine = self.is_case(held_type, &name, 0);
+        let failed = self.is_case(held_type, &name, 1);
         let reason = (!option).then(|| format!("{name}{}", self.case_value(held_type, 1, 0)));
         f.open();
         if stops {
@@ -379,7 +380,7 @@ impl Writer<'_> {
             self.leave_function(Some(given), f);
         }
         let out = f.close();
-        f.nest(vec![(format!("if (!({fine}))"), out)]);
+        f.nest(vec![(format!("if ({failed})"), out)]);
     }
 
     /// An `if`, which gives a value of the type `ty`.

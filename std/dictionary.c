@@ -88,8 +88,8 @@ void Dictionary_write(Dictionary list, const math_type *type) {
     math_print_release();
 }
 
-void Dictionary_write_at(void *at, const math_type *inner) {
-    Dictionary_write(*(Dictionary *)at, inner);
+void Dictionary_write_at(void *ptr, const math_type *inner) {
+    Dictionary_write(*(Dictionary *)ptr, inner);
 }
 
 Dictionary Dictionary_clone(const Dictionary *list, const math_type *type) {

@@ -1,0 +1,7 @@
+main {
+    text = `{
+        "name": "Rex",
+        "age": 3
+    }`
+    print(text)
+}

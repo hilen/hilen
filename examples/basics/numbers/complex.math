@@ -1,0 +1,5 @@
+main {
+    z = 3 + 4i
+    print(z.abs)
+    print(z.conj)
+}

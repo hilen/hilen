@@ -1,0 +1,5 @@
+factorial Z -> Z = if a <= 1 { 1 } else { a * factorial(a - 1) }
+
+main {
+    print(factorial(5))
+}

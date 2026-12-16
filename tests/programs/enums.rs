@@ -724,7 +724,7 @@ main {
     let c = read_to_string(dir.path().join("target/.c/main/main.c")).unwrap();
     for read in [
         "switch (self) {",
-        "switch (self.season) {",
+        "switch (self->season) {",
         "switch (day.note.tag) {",
         "switch (shape.tag) {",
     ] {
@@ -752,6 +752,8 @@ main {
         SomeInteger(integer) print(integer)
         SomeText(text) print(text)
     }
+    small: I32? = Some(3)
+    print(small)
     xs = [4 5]
     xs.first {
         Some(x) print(x)
@@ -774,11 +776,12 @@ main {
         "typedef enum Valued_Case : uint8_t {",
         "    Valued_Case tag;",
         "case VALUED_SOME_TEXT: {",
-        "OPTION_Z_SOME",
-        "RESULT_TEXT_OK",
+        "OPTION_SOME",
+        "RESULT_OK",
     ] {
         assert!(c.contains(named), "{named}: {c}");
     }
+    assert!(!c.contains("OPTION_I32_"), "{c}");
     assert!(!c.contains(".tag == 0") && !c.contains("case 0:"), "{c}");
-    assert_eq!(run(source), "hi\n4\nno file\n");
+    assert_eq!(run(source), "hi\nSome(3)\n4\nno file\n");
 }

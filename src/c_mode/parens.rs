@@ -4,7 +4,7 @@
 
 use super::{
     emit::Node,
-    tokens::{Token, calls, piece, tokens},
+    tokens::{Kind, Token, calls, piece, tokens},
 };
 
 pub(super) fn trim(nodes: &mut [Node]) {
@@ -16,7 +16,12 @@ pub(super) fn trim(nodes: &mut [Node]) {
                 }
             }
             Node::Nest { arms, .. } => {
-                for (_, inner) in arms {
+                for (head, inner) in arms {
+                    if head.contains("(*")
+                        && let Some(short) = bare(head)
+                    {
+                        *head = short;
+                    }
                     trim(inner);
                 }
             }
@@ -24,35 +29,72 @@ pub(super) fn trim(nodes: &mut [Node]) {
     }
 }
 
-/// The line with no `( )` around a value that stands alone, or None when
-/// it has none.
+fn pointer_field(text: &str, tokens: &[Token], start: usize, end: usize) -> bool {
+    if end < start + 3
+        || piece(text, &tokens[start + 1]) != "*"
+        || tokens
+            .get(end + 1)
+            .is_none_or(|next| piece(text, next) != ".")
+    {
+        return false;
+    }
+    // In (*a + b).x the dot belongs to the sum.
+    let mut depth = 0;
+    for token in &tokens[start + 2..end] {
+        match piece(text, token) {
+            "(" | "[" => depth += 1,
+            ")" | "]" => depth -= 1,
+            "." | "->" => {}
+            _ if depth == 0 && token.kind != Kind::Word => return false,
+            _ => {}
+        }
+    }
+    true
+}
+
 pub(super) fn bare(text: &str) -> Option<String> {
     let tokens = tokens(text);
     let mut open: Vec<(usize, bool)> = Vec::new();
     let mut closed = None;
-    let mut gone = Vec::new();
+    let mut edits = Vec::new();
     for index in 0..tokens.len() {
         match piece(text, &tokens[index]) {
             "(" => open.push((index, calls(text, &tokens, index, closed))),
             ")" => {
                 let (start, call) = open.pop()?;
                 closed = Some((start, index, call));
-                if !call && alone(text, &tokens, (start, index), open.last()) {
-                    gone.extend([tokens[start].start, tokens[index].start]);
+                if call {
+                    continue;
+                }
+                if pointer_field(text, &tokens, start, index) {
+                    let pointer = &text[tokens[start + 2].start..tokens[index].start];
+                    if pointer.starts_with('(') && !pointer.starts_with("(*") {
+                        edits.push((start + 1, ""));
+                    } else {
+                        edits.extend([(start, ""), (start + 1, ""), (index, "")]);
+                    }
+                    edits.push((index + 1, "->"));
+                } else if alone(text, &tokens, (start, index), open.last()) {
+                    edits.extend([(start, ""), (index, "")]);
                 }
             }
             _ => {}
         }
     }
-    if gone.is_empty() {
+    if edits.is_empty() {
         return None;
     }
-    Some(
-        text.char_indices()
-            .filter(|(at, _)| !gone.contains(at))
-            .map(|(_, letter)| letter)
-            .collect(),
-    )
+    edits.sort_unstable_by_key(|&(index, _)| index);
+    let mut out = String::with_capacity(text.len());
+    let mut from = 0;
+    for (index, replacement) in edits {
+        let token = tokens[index];
+        out.push_str(&text[from..token.start]);
+        out.push_str(replacement);
+        from = token.end;
+    }
+    out.push_str(&text[from..]);
+    Some(out)
 }
 
 /// Whether the group from the token `start` to the token `end` is a value
@@ -94,6 +136,24 @@ fn alone(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn fields_through_pointers_use_arrows() {
+        assert_eq!(
+            bare("if ((*value).tag == (*other).tag)").as_deref(),
+            Some("if (value->tag == other->tag)")
+        );
+        assert_eq!(
+            bare("return (*(Point *)find(i)).x;").as_deref(),
+            Some("return ((Point *)find(i))->x;")
+        );
+        assert_eq!(
+            bare("x = (*(*node).next).data;").as_deref(),
+            Some("x = node->next->data;")
+        );
+        assert_eq!(bare(r#"show("(*value).tag", copy(*value).tag);"#), None);
+        assert_eq!(bare("return (*a + b).x;"), None);
+    }
 
     #[test]
     fn a_value_that_stands_alone_has_no_parens() {

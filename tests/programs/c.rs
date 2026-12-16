@@ -319,7 +319,7 @@ fn a_number_from_c_needs_no_local() {
     assert!(output.status.success());
     let c = read_to_string(dir.path().join("target/.c/main/main.c")).unwrap();
     assert!(
-        c.contains("    return sqrt(pow(self.x, 2.0) + pow(self.y, 2.0));\n"),
+        c.contains("    return sqrt(pow(self->x, 2.0) + pow(self->y, 2.0));\n"),
         "{c}"
     );
     assert!(!c.contains("raw"), "{c}");

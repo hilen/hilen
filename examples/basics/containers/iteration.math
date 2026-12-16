@@ -1,0 +1,10 @@
+main {
+    for fruit in ["pear" "plum"] {
+        print(fruit)
+    }
+
+    prices = ["pear": 2 "plum": 3]
+    for fruit in prices.keys.sorted {
+        print("{fruit} {prices[fruit]}")
+    }
+}

@@ -1,0 +1,11 @@
+Slot {
+    Empty
+    Full(T)
+}
+
+main {
+    number: Slot<Z> = Full(7)
+    word: Slot<Text> = Full("pear")
+    print(number)
+    print(word)
+}

@@ -12,7 +12,7 @@ use crate::{
     ast::{self, BinaryOp, OWN_ONLY, TypeName},
     error::Error,
     library::is_heap_type,
-    typed::{Expr, ExprKind, Type, size},
+    typed::{Expr, ExprKind, Type, inherits, size},
 };
 
 /// The parent of each struct of the source, by its place in the list of
@@ -114,18 +114,6 @@ pub(super) fn depth(parents: &[Option<usize>], at: usize) -> usize {
 }
 
 impl<'a> Tables<'a> {
-    /// The struct `owner` is a parent of `child`, at any height.
-    pub(super) fn inherits(&self, child: usize, owner: usize) -> bool {
-        let mut at = self.structs[child].parent;
-        while let Some(parent) = at {
-            if parent == owner {
-                return true;
-            }
-            at = self.structs[parent].parent;
-        }
-        false
-    }
-
     /// The method with this name of the struct `owner`, its own or one it
     /// takes from a parent, with the struct that defines it.
     pub(super) fn method_of(&self, owner: usize, name: &str) -> Option<(Callee, usize)> {
@@ -210,7 +198,7 @@ impl Scope<'_> {
         else {
             return receiver;
         };
-        if !tables.inherits(child, owner) {
+        if !inherits(&tables.structs, child, owner) {
             return receiver;
         }
         let ty = Type::Struct(owner);

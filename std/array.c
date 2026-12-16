@@ -58,8 +58,8 @@ void Array_write(Array list, const math_type *type) {
     math_print_release();
 }
 
-void Array_write_at(void *at, const math_type *inner) {
-    Array_write(*(Array *)at, inner);
+void Array_write_at(void *ptr, const math_type *inner) {
+    Array_write(*(Array *)ptr, inner);
 }
 
 Array Array_clone(const Array *list, const math_type *type) {
@@ -76,13 +76,13 @@ Array Array_clone(const Array *list, const math_type *type) {
     return copy;
 }
 
-void Array_clone_at(void *at, const math_type *inner) {
-    Array *list = at;
+void Array_clone_at(void *ptr, const math_type *inner) {
+    Array *list = ptr;
     *list = Array_clone(list, inner);
 }
 
-void Array_drop_at(void *at, const math_type *inner) {
-    Array_drop(*(Array *)at, inner);
+void Array_drop_at(void *ptr, const math_type *inner) {
+    Array_drop(*(Array *)ptr, inner);
 }
 
 int64_t Array_count(const Array *list) {
@@ -244,9 +244,9 @@ Option_Z Array_index_of(const Array *list, const void *value, math_key_same same
                         const math_type *type) {
     int64_t at = math_find(list, value, same, type);
     if (at < 0) {
-        return (Option_Z){.tag = OPTION_Z_NONE};
+        return (Option_Z){.tag = OPTION_NONE};
     }
-    return (Option_Z){.tag = OPTION_Z_SOME, .as.Some.value_0 = at};
+    return (Option_Z){.tag = OPTION_SOME, .as.Some.value_0 = at};
 }
 
 static Array math_part(const Array *list, int64_t from, int64_t count,

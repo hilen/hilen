@@ -1,0 +1,15 @@
+Person {
+    name: Text
+    age: Z
+}
+
+main {
+    Person.type {
+        Struct(info) {
+            for field in info.fields {
+                print("{field.name} {field.type}")
+            }
+        }
+        _ {}
+    }
+}

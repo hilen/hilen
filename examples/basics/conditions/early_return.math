@@ -1,0 +1,16 @@
+check_age(age: Z) -> Result<Z> {
+    if age < 0 {
+        return Err("Age cannot be negative")
+    }
+    Ok(age)
+}
+
+next_birthday(age: Z) -> Result<Z> {
+    years = check_age(age)?
+    Ok(years + 1)
+}
+
+main {
+    print(next_birthday(12))
+    print(next_birthday(-1))
+}

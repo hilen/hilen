@@ -105,12 +105,21 @@ fn a_function_value_with_no_copies_has_no_struct_of_them() {
     assert!(editor.problems().diagnostics.is_empty());
     let c = editor.ask::<CCode>(CParams { uri: file });
     assert!(c.text.contains("double half(double a)"), "{}", c.text);
-    assert_eq!(
-        c.text.matches("math_function_new(").count(),
-        1,
+    assert!(c.text.contains("math_closure_type add_type"), "{}", c.text);
+    assert!(!c.text.contains("half_type"), "{}", c.text);
+    assert!(
+        c.text.contains(".function = (void (*)(void))half"),
         "{}",
         c.text
     );
+    assert!(c.text.contains("(*fn_R_to_R)(double)"), "{}", c.text);
+    assert!(
+        c.text
+            .contains("(*closure_fn_R_to_R)(math_closure *, double)"),
+        "{}",
+        c.text
+    );
+    assert_eq!(c.text.matches("math_closure_new(").count(), 1, "{}", c.text);
     assert_eq!(c.text.matches("_copies;").count(), 1, "{}", c.text);
     assert!(c.text.contains("    double step;\n}"), "{}", c.text);
 }
@@ -133,7 +142,7 @@ fn a_function_value_is_named_by_its_name_or_its_line() {
     );
     assert!(c.text.contains("main_line_5(double a)"), "{}", c.text);
     assert!(c.text.contains("return f(f(x));"), "{}", c.text);
-    assert!(!c.text.contains("math_function"), "{}", c.text);
+    assert!(!c.text.contains("math_closure"), "{}", c.text);
 }
 
 #[test]
@@ -158,7 +167,7 @@ main {
         c.text
     );
     assert!(c.text.contains("apply(triple, 4.0)"), "{}", c.text);
-    assert!(!c.text.contains("math_function"), "{}", c.text);
+    assert!(!c.text.contains("math_closure"), "{}", c.text);
 }
 
 /// An entry of the `compile_commands.json` of the C of the standard library.

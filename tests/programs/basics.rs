@@ -22,9 +22,15 @@ const FORMULA_PRINTS: &str = "14\n5.344535435783466e+69\n";
 
 /// What each example prints, by its path in the folder `examples`. A person
 /// writes the examples. `libraries` is a project that uses the library `gm`.
-const EXAMPLES: [(&str, &str); 21] = [
+const EXAMPLES: &[(&str, &str)] = &[
+    ("basics/closures.math", "11\n20\n"),
+    (
+        "basics/conditions/early_return.math",
+        "Ok(13)\nErr(\"Age cannot be negative\")\n",
+    ),
     ("basics/conditions/guard.math", "0\n"),
     ("basics/conditions/if.math", "Pass\n"),
+    ("basics/conditions/logic.math", "true\n"),
     ("basics/constants.math", "120\n"),
     (
         "basics/containers/array.math",
@@ -33,6 +39,14 @@ const EXAMPLES: [(&str, &str); 21] = [
     (
         "basics/containers/dictionary.math",
         "10\n3\n[\"Anna\": 12 \"Sam\": 9 \"Peter\": 8]\n",
+    ),
+    (
+        "basics/containers/iteration.math",
+        "pear\nplum\npear 2\nplum 3\n",
+    ),
+    (
+        "basics/containers/operations.math",
+        "[9 1 16 4]\n[3 4]\n10\n[1 2 3 4]\n",
     ),
     ("basics/enums/option.math", "Some(0.5)\nNone\n0.2\n"),
     (
@@ -45,6 +59,10 @@ const EXAMPLES: [(&str, &str); 21] = [
     ("basics/functions.math", "No params\n8\nHellooy\n"),
     ("basics/hello.math", "hello world\n"),
     (
+        "basics/inheritance.math",
+        "Animal { name: \"A\" legs: 7 }\nRex walks on 4 legs\nMax the Beagle barks\nMax chases the ball\n",
+    ),
+    (
         "basics/json.math",
         "{\"x\":1,\"y\":-2}\nPoint { x: 1 y: -2 }\n{\n  \"x\": 1,\n  \"y\": -2\n}\n",
     ),
@@ -53,6 +71,15 @@ const EXAMPLES: [(&str, &str); 21] = [
         "1\n2\n3\n4\n5\n4\n3\n2\n1\n1\n2\n4\n5\n",
     ),
     ("basics/methods.math", "Point: 1 - 2\n2.23606797749979\n"),
+    ("basics/numbers/complex.math", "5\nC { r: 3 i: -4 }\n"),
+    ("basics/numbers/conversions.math", "2\n2.5\n2\n"),
+    ("basics/numbers/random.math", "true\n"),
+    ("basics/ranges.math", "1\n2\n1\n2\n3\n"),
+    ("basics/recursion.math", "120\n"),
+    ("basics/structs/operators.math", "Point { x: 2 y: 4 }\n"),
+    ("basics/structs/reflection.math", "name Text\nage Z\n"),
+    ("basics/structs/static.math", "Point { x: 0 y: 0 }\n"),
+    ("basics/templates/enum.math", "Full(7)\nFull(\"pear\")\n"),
     ("basics/templates/functions.math", "10\n10.8\n4\n"),
     ("basics/templates/struct.math", "20\n55\nHello templates\n"),
     (
@@ -60,19 +87,43 @@ const EXAMPLES: [(&str, &str); 21] = [
         "Message: Hello world! alalal is 19 characters length\n",
     ),
     ("basics/text/methods.math", "Hello\nHello\nHellokokoko\n"),
+    (
+        "basics/text/multiline.math",
+        "{\n    \"name\": \"Rex\",\n    \"age\": 3\n}\n",
+    ),
     ("basics/variables.math", "Peter is 10 years old\n"),
     ("libraries/main.math", "hello from gm\n"),
+    (
+        "memory/clone_drop.math",
+        "clone hello\nhello\ndrop hello\ndrop hello\n",
+    ),
+    ("memory/heap_weak.math", "2\n"),
+    ("memory/move_borrow.math", "[1 2]\n[1 2]\n"),
+    ("projects/import_c.math", "5\n"),
+    ("projects/multiple_files/main.math", "12\n"),
+    ("projects/testing.math", "9\n"),
+    ("system/arguments.math", "[]\n"),
+    ("system/environment.math", "Hello, Sam\n"),
+    ("system/files.math", "true\nhello\n"),
+    ("system/input.math", "Hello, Guest\n"),
+    ("system/sqlite.math", "[[Some(\"PEAR\")]]\n"),
+    (
+        "system/time.math",
+        "1970-01-01 00:00:00\n1970-01-01 01:00:00\n",
+    ),
 ];
 
 /// The programs under `folder`, as paths from `root` on. A folder with a
 /// project file and no `main.math` holds a library, which is no program.
 pub(super) fn programs(root: &Path, folder: &Path, found: &mut Vec<String>) {
-    let library = folder.join("math.toml").is_file() && !folder.join("main.math").is_file();
+    let project = folder.join("math.toml").is_file();
     for entry in read_dir(folder).unwrap() {
         let path = entry.unwrap().path();
         if path.is_dir() {
             programs(root, &path, found);
-        } else if !library && path.extension().is_some_and(|ending| ending == "math") {
+        } else if path.extension().is_some_and(|ending| ending == "math")
+            && (!project || path.ends_with("main.math"))
+        {
             let from_root = path.strip_prefix(root).unwrap();
             found.push(from_root.to_string_lossy().into_owned());
         }
@@ -86,11 +137,13 @@ fn every_example_runs() {
     // What the compiler keeps goes into a folder of the test, and so do
     // the files an example makes.
     let kept = tempdir().unwrap();
+    write(kept.path().join("notes.txt"), "hello").unwrap();
     let math = |words: &[&str]| {
         let output = Command::new(env!("CARGO_BIN_EXE_math"))
             .args(words)
             .current_dir(kept.path())
             .env("XDG_CACHE_HOME", kept.path())
+            .env("MATH_NAME", "Sam")
             .output()
             .unwrap();
         assert!(
@@ -106,7 +159,7 @@ fn every_example_runs() {
     found.sort();
     let listed: Vec<&str> = EXAMPLES.iter().map(|(path, _)| *path).collect();
     assert_eq!(found, listed);
-    for (path, prints) in EXAMPLES {
+    for &(path, prints) in EXAMPLES {
         let file = root.join(path);
         assert_eq!(math(&["run", file.to_str().unwrap()]), prints, "{path}");
     }

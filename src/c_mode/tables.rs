@@ -24,8 +24,8 @@ impl Writer<'_> {
             Type::Dict(_) => "Dictionary_drop_at".to_string(),
             Type::Heap(_) => "Heap_drop_at".to_string(),
             Type::Weak(_) => "Weak_drop_at".to_string(),
-            Type::Function(_) => "math_function_drop_at".to_string(),
-            _ => self.drop_helper(ty),
+            Type::Function(_) => "math_closure_drop_at".to_string(),
+            _ => self.drop_callback(ty),
         }
     }
 
@@ -42,7 +42,7 @@ impl Writer<'_> {
             Type::Dict(_) => "Dictionary_clone_at".to_string(),
             Type::Heap(_) => "Heap_clone_at".to_string(),
             Type::Weak(_) => "Weak_copy_at".to_string(),
-            Type::Function(_) => "math_function_clone_at".to_string(),
+            Type::Function(_) => "math_closure_clone_at".to_string(),
             Type::Struct(index)
                 if self.program.structs[index].drop.is_some()
                     && self.program.structs[index].copy.is_none() =>

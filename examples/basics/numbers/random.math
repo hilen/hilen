@@ -1,0 +1,6 @@
+main {
+    seed(42)
+    first = random
+    seed(42)
+    print(first == random)
+}

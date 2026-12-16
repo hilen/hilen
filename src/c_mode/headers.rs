@@ -12,7 +12,7 @@ use super::{
     tokens::{Kind, piece, tokens},
 };
 use crate::{
-    cdecl::struct_header,
+    cdecl::type_header,
     error::{Error, Origin},
     library::header_of,
     typed::Program,
@@ -159,7 +159,7 @@ pub fn std_headers(
         let mut names = BTreeSet::new();
         let words = tokens(body);
         for token in words.iter().filter(|token| token.kind == Kind::Word) {
-            if let Some(header) = struct_header(piece(body, token)) {
+            if let Some(header) = type_header(piece(body, token)) {
                 names.insert(header.to_string());
             }
         }

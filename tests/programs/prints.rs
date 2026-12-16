@@ -141,6 +141,12 @@ main {
     }
     // The writer of a `Point` is 1 line, so it stands where a point is
     // written, and only the table calls it.
+    let point = c.split_once("} Point;").unwrap().1;
+    let before_shape = point.split_once("typedef enum Shape_Case").unwrap().0;
+    assert!(
+        before_shape.contains("static void write_Point(void *ptr, const math_type *) {"),
+        "{c}"
+    );
     assert!(!c.contains("write_Point(&"), "{c}");
     let writers: Vec<&str> = c
         .lines()
@@ -153,7 +159,7 @@ main {
     assert!(!writers.is_empty(), "{c}");
     for writer in writers {
         assert!(
-            writer.ends_with("(void *at, const math_type *) {"),
+            writer.ends_with("(void *ptr, const math_type *) {"),
             "{writer} takes no address:\n{c}"
         );
     }
@@ -334,8 +340,9 @@ fn options_and_results_share_the_standard_writers() {
     assert!(output.status.success());
     let c = read_to_string(dir.path().join("target/.c/main/main.c")).unwrap();
     assert_eq!(c.matches("Option_write((Option){").count(), 4, "{c}");
-    assert!(c.contains("(Option_Case)number.tag"), "{c}");
+    assert!(c.contains("Option_write((Option){number.tag"), "{c}");
     assert!(c.contains("? OPTION_SOME : OPTION_NONE"), "{c}");
+    assert!(c.contains("RESULT_OK") && c.contains("RESULT_ERR"), "{c}");
     assert_eq!(c.matches("Result_write(").count(), 3, "{c}");
     assert!(
         !c.contains("write_Option_") && !c.contains("write_Result_"),

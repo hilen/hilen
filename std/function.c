@@ -4,46 +4,43 @@
 #include "function.h"
 #include "memory.h"
 
-math_function math_function_new(const math_function_type *type) {
-    math_function made = {type, nullptr};
-    if (type->size > 0) {
-        made.copies = malloc((size_t)type->size);
-        math_live++;
-    }
+math_closure math_closure_new(const math_closure_type *type) {
+    math_closure made = {.type = type, .copies = malloc((size_t)type->size)};
+    math_live++;
     return made;
 }
 
-math_function math_function_clone(const math_function *function) {
-    if (function->type == nullptr) {
-        return *function;
+math_closure math_closure_clone(const math_closure *closure) {
+    if (closure->type == nullptr) {
+        return *closure;
     }
     math_clones++;
-    math_function copy = math_function_new(function->type);
+    math_closure copy = math_closure_new(closure->type);
     if (copy.copies != nullptr) {
-        memcpy(copy.copies, function->copies, (size_t)function->type->size);
-        if (function->type->clone != nullptr) {
-            function->type->clone(copy.copies);
+        memcpy(copy.copies, closure->copies, (size_t)closure->type->size);
+        if (closure->type->clone != nullptr) {
+            closure->type->clone(copy.copies);
         }
     }
     return copy;
 }
 
-void math_function_drop(math_function function) {
-    if (function.copies == nullptr) {
+void math_closure_drop(math_closure closure) {
+    if (closure.type == nullptr) {
         return;
     }
-    if (function.type->drop != nullptr) {
-        function.type->drop(function.copies);
+    if (closure.type->drop != nullptr) {
+        closure.type->drop(closure.copies);
     }
-    free(function.copies);
+    free(closure.copies);
     math_live--;
 }
 
-void math_function_clone_at(void *at, const math_type *) {
-    math_function *function = at;
-    *function = math_function_clone(function);
+void math_closure_clone_at(void *ptr, const math_type *) {
+    math_closure *closure = ptr;
+    *closure = math_closure_clone(closure);
 }
 
-void math_function_drop_at(void *at, const math_type *) {
-    math_function_drop(*(math_function *)at);
+void math_closure_drop_at(void *ptr, const math_type *) {
+    math_closure_drop(*(math_closure *)ptr);
 }

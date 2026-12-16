@@ -1,0 +1,19 @@
+Note {
+    text: Text
+}
+
+Note {
+    clone {
+        print("clone {text}")
+    }
+
+    drop {
+        print("drop {text}")
+    }
+}
+
+main {
+    note = Note { text: "hello" }
+    copy = note.clone()
+    print(copy.text)
+}

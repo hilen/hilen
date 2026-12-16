@@ -147,7 +147,7 @@ static int math_digits(const char **at) {
 }
 
 static Option_R math_number_at(const char *start) {
-    Option_R none = {.tag = OPTION_R_NONE};
+    Option_R none = {.tag = OPTION_NONE};
     const char *at = start;
     if (*at == '+' || *at == '-') {
         at++;
@@ -175,12 +175,12 @@ static Option_R math_number_at(const char *start) {
             return none;
         }
     }
-    return (Option_R){.tag = OPTION_R_SOME, .as.Some.value_0 = strtod(start, nullptr)};
+    return (Option_R){.tag = OPTION_SOME, .as.Some.value_0 = strtod(start, nullptr)};
 }
 
 Option_R Text_number(TextView text) {
     if (memchr(text.bytes, 0, (size_t)text.length) != nullptr) {
-        return (Option_R){.tag = OPTION_R_NONE};
+        return (Option_R){.tag = OPTION_NONE};
     }
     Text held = {};
     Option_R number = math_number_at(math_terminated(text, &held));
@@ -188,13 +188,13 @@ Option_R Text_number(TextView text) {
     return number;
 }
 
-void Text_clone_at(void *at, const math_type *) {
-    Text *text = at;
+void Text_clone_at(void *ptr, const math_type *) {
+    Text *text = ptr;
     *text = Text_clone(text->view);
 }
 
-void Text_drop_at(void *at, const math_type *) {
-    Text_drop(*(Text *)at);
+void Text_drop_at(void *ptr, const math_type *) {
+    Text_drop(*(Text *)ptr);
 }
 
 bool Text_same_at(const void *first, const void *second) {
@@ -203,8 +203,8 @@ bool Text_same_at(const void *first, const void *second) {
     return Text_eq(one->view, other->view);
 }
 
-uint64_t Text_hash_at(const void *at) {
-    const Text *text = at;
+uint64_t Text_hash_at(const void *ptr) {
+    const Text *text = ptr;
     return Text_hash(text->view);
 }
 

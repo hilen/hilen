@@ -60,9 +60,11 @@ Rules for an agent that works in this repo.
   `import C "sqlite3" <sqlite3.h> {`. The structs and functions that the C
   files of a project share stand in 1 header named like the project, like
   `app.h`, and a library has 1 of its own, like `gm/gm.h`.
-- No C function that math writes on its own does only 1 thing. A call of
-  an `import C` method calls its C function where it stands, a helper of 1
-  line stands where it is called, and a table names the callbacks of `std`
+- Group methods and helpers with their type in the generated C.
+  Each struct that needs cleanup has a typed drop function. Only a table
+  that needs a drop callback gets an adapter. Keep both even for 1 line.
+  Inline other 1-line helpers and call `import C` functions directly.
+  A table names the callbacks of `std`
   with the table of what an element holds in `.inner`. The test
   `math_writes_no_function_of_1_line` checks it. A function written in the
   Math source keeps its own head however short it is.

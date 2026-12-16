@@ -183,6 +183,7 @@ impl Writer<'_> {
                 }
             };
             let (one, other) = (take(0, one), take(1, other));
+            let one = self.receiver(function, &one, f);
             let holds = f
                 .temp("bool", "holds", &format!("{name}({one}, {other})"), false)
                 .text;
@@ -500,7 +501,7 @@ impl Writer<'_> {
         ty: Type,
         f: &mut Frame,
     ) -> CExpr {
-        let fine = self.is_case(value.ty, &whole.text, 0);
+        let failed = self.is_case(value.ty, &whole.text, 1);
         f.open();
         f.call("math_print_error_begin();");
         let mut line = Line::default();
@@ -514,7 +515,7 @@ impl Writer<'_> {
         line.flush(f);
         f.call("math_expect_failed();");
         let fail = f.close();
-        f.nest(vec![(format!("if (!({fine}))"), fail)]);
+        f.nest(vec![(format!("if ({failed})"), fail)]);
         if ty == Type::Unit {
             return CExpr::none();
         }

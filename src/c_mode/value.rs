@@ -7,7 +7,6 @@
 use super::{
     Writer,
     emit::{CExpr, Frame, address_of},
-    helpers::Kind,
     texts::{is_literal_text, literal_text, view_of},
     types::list_class,
 };
@@ -413,7 +412,7 @@ impl Writer<'_> {
                 f.temp(
                     &c_type,
                     "copy",
-                    &format!("math_function_clone({read})"),
+                    &format!("math_closure_clone({read})"),
                     true,
                 )
             }
@@ -466,7 +465,7 @@ impl Writer<'_> {
     pub(super) fn release_line(&mut self, ty: Type, value: &str) -> String {
         match ty {
             Type::Text => format!("Text_drop({value});"),
-            Type::Function(_) => format!("math_function_drop({value});"),
+            Type::Function(_) => format!("math_closure_drop({value});"),
             Type::Weak(_) => format!("Weak_drop({value});"),
             Type::Array(_) | Type::Dict(_) => {
                 let table = self.table(ty);
@@ -478,10 +477,6 @@ impl Writer<'_> {
                 format!("Heap_drop({value}, &{table});")
             }
             _ => {
-                let drop = |writer: &mut Self, f: &mut Frame| writer.drop_code(ty, value, f);
-                if let Some(line) = self.one_line(Kind::Drop(ty), value, drop) {
-                    return line;
-                }
                 let helper = self.drop_helper(ty);
                 // A value with no place goes in an array of 1, which C
                 // gives as its address and which takes a whole struct.
@@ -490,7 +485,7 @@ impl Writer<'_> {
                 } else {
                     format!("({}[]){{{value}}}", self.c_type(ty))
                 };
-                format!("{helper}({address}, nullptr);")
+                format!("{helper}({address});")
             }
         }
     }

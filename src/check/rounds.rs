@@ -10,7 +10,7 @@ use super::{
     facts::Found,
     foreign::on_use,
     numbers::decide,
-    template::Want,
+    template::{Named, Want},
 };
 use crate::{
     ast::{self, Body},
@@ -146,6 +146,23 @@ pub(super) fn read<'a>(
         dropped: take(&mut scope.dropped),
         params,
         result: gives,
+        method_of: match signature.owner {
+            Some(Type::Struct(at)) => Some(at),
+            _ => source.on_type.as_ref().and_then(|name| {
+                match tables.struct_names.of(unit, name)? {
+                    Named::Struct(at) => Some(at),
+                    Named::Template(template) => tables
+                        .struct_copies
+                        .get(&(template, signature.copy?.of))
+                        .copied(),
+                    Named::Handle(_) => None,
+                }
+            }),
+        },
+        struct_method: matches!(
+            signature.owner,
+            Some(Type::Struct(at)) if tables.structs[at].cases.is_empty()
+        ),
         changing: changes.is_some(),
         body,
         ready: !made,

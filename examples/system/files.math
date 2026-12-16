@@ -1,0 +1,6 @@
+main {
+    print(folder_exists("."))
+    if file_exists("notes.txt") {
+        print(read_file("notes.txt")?)
+    }
+}

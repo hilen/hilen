@@ -1,0 +1,7 @@
+main {
+    numbers = [3 1 4 2]
+    print(numbers.map(a * a))
+    print(numbers.filter(a > 2))
+    print(numbers.fold(0, a + b))
+    print(numbers.sorted)
+}

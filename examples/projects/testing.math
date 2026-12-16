@@ -1,0 +1,9 @@
+square Z = a * a
+
+test square_of_three {
+    expect(square(3) == 9)
+}
+
+main {
+    print(square(3))
+}

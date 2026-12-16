@@ -122,6 +122,8 @@ fn starter(pos: Pos, body: Block) -> Function {
         lent: Vec::new(),
         dropped: Vec::new(),
         result: Type::Unit,
+        method_of: None,
+        struct_method: false,
         changing: false,
         body: Some(body),
         ready: false,

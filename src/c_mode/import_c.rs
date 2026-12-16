@@ -19,7 +19,7 @@ use crate::{
 
 /// The types of C whose value owns a block of the heap. C takes one by
 /// value when it takes it over, and by address when it reads or changes it.
-const OWNERS: [&str; 4] = [TEXT, ARRAY, DICTIONARY, "math_function"];
+const OWNERS: [&str; 4] = [TEXT, ARRAY, DICTIONARY, "math_closure"];
 
 impl Writer<'_> {
     pub(super) fn import_c(&mut self, at: usize, symbol: &str) -> Result<Vec<Node>, Error> {
@@ -38,8 +38,7 @@ impl Writer<'_> {
             if ty != Type::Unit {
                 params.push(declare(&self.param_type(at, local), &name));
             }
-            // A method that changes its struct gets the address of it.
-            let name = if local == 0 && function.changing {
+            let name = if local == 0 && (function.struct_method || function.changing) {
                 format!("(*{name})")
             } else {
                 name
@@ -226,6 +225,15 @@ impl Writer<'_> {
             }
         }
         Ok(args)
+    }
+
+    pub(super) fn receiver(&self, at: usize, value: &str, f: &mut Frame) -> String {
+        let function = self.function_at(at);
+        if function.struct_method {
+            self.address_in(value, function.locals[0], false, f)
+        } else {
+            value.to_string()
+        }
     }
 
     /// The address of a value C reads or changes where it is: of its

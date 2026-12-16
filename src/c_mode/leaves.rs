@@ -95,14 +95,15 @@ impl Writer<'_> {
             // its `hash` goes with it.
             Type::Struct(index) if program.structs[index].same.is_some() => {
                 if same {
-                    if let Some(own) = self.own(ty, |item| item.same) {
-                        f.line(format!("same &= {own}({}, {});", values[0], values[1]));
+                    if let Some(call) =
+                        self.operator_call(ty, |item| item.same, &values[0], Some(&values[1]))
+                    {
+                        f.line(format!("same &= {call};"));
                     }
-                } else if let Some(own) = self.own(ty, |item| item.hash) {
-                    f.line(format!(
-                        "hash = math_hash_bits(hash, {own}({}));",
-                        values[0]
-                    ));
+                } else if let Some(call) =
+                    self.operator_call(ty, |item| item.hash, &values[0], None)
+                {
+                    f.line(format!("hash = math_hash_bits(hash, {call});"));
                 }
             }
             Type::Struct(index) if program.structs[index].cases.is_empty() => {

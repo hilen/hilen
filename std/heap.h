@@ -21,10 +21,10 @@ void Heap_stop(const Heap *heap, const char *name);
 void Heap_clone();
 /* A heap and a `Weak` at an address, for the table of a list of them. A
    heap is never copied, so `Heap_clone_at` stops the program. */
-void Heap_clone_at(void *at, const math_type *inner);
-void Heap_drop_at(void *at, const math_type *inner);
-void Weak_copy_at(void *at, const math_type *inner);
-void Weak_drop_at(void *at, const math_type *inner);
+void Heap_clone_at(void *ptr, const math_type *inner);
+void Heap_drop_at(void *ptr, const math_type *inner);
+void Weak_copy_at(void *ptr, const math_type *inner);
+void Weak_drop_at(void *ptr, const math_type *inner);
 Heap *Weak_empty();
 Heap *Weak_new(const Heap *heap);
 Option Weak_get(const Heap *heap);

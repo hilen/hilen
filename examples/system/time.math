@@ -1,0 +1,5 @@
+main {
+    start = Time { stamp: 0 zone: 0 }
+    print(start)
+    print(start + 3600)
+}

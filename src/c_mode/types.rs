@@ -6,16 +6,13 @@
 //! `Option` whose value has a spare value is that value alone, and `None`
 //! is the spare value. C decides where the bytes of each lie.
 
-use std::ops::Range;
+mod paths;
 
-use super::{
-    Region, Writer,
-    emit::{Out, member},
-    names::capitals,
-};
+use super::{Region, Writer, emit::Out, names::capitals};
 use crate::{
+    ast::{OPTION, RESULT},
     cdecl::{defines_struct, std_enums, std_structs},
-    layout::{Cases, case_parts, cases, count, live_part},
+    layout::{Cases, cases, count},
     number::{Whole, name_of},
     typed::{Struct, Type},
 };
@@ -24,6 +21,7 @@ use crate::{
 pub(super) const CASES: &str = "as";
 /// The name of the number of the case of an enum.
 const TAG: &str = "tag";
+pub(super) const PARENT: &str = "parent";
 /// The start of the name of a value of a case, with its place behind it.
 const VALUE: &str = "value_";
 /// The end of the name of the enum of C of the cases of an enum, like the
@@ -44,7 +42,7 @@ impl Writer<'_> {
         for name in std.struct_names() {
             self.names.keep(name);
         }
-        for item in &program.structs {
+        for (index, item) in program.structs.iter().enumerate() {
             let mut base = item.name.clone();
             for of in &item.of {
                 if matches!(of, Type::Unit | Type::Unknown) {
@@ -64,17 +62,26 @@ impl Writer<'_> {
             };
             let mut inside = self.names.apart();
             let fields: Vec<String> = if item.cases.is_empty() {
-                item.fields
-                    .iter()
-                    .map(|field| inside.local(&field.name))
-                    .collect()
+                if item.parent.is_some() {
+                    inside.keep(PARENT);
+                }
+                let inherited = self.inherited(index);
+                let mut paths = vec![String::new(); inherited];
+                for field in &item.fields[inherited..] {
+                    paths.push(inside.local(&field.name));
+                }
+                paths
             } else {
                 item.cases
                     .iter()
                     .map(|case| inside.local(&case.name))
                     .collect()
             };
-            let (case_type, cases) = self.name_cases(item, &name, from_std);
+            let (case_type, cases) = if shared_cases(item) {
+                self.name_cases(item, &item.name, true)
+            } else {
+                self.name_cases(item, &name, from_std)
+            };
             self.structs.push(name);
             self.from_std.push(from_std);
             self.fields.push(fields);
@@ -82,6 +89,7 @@ impl Writer<'_> {
             self.case_types.push(case_type);
             self.live.push(inside.fresh("alive"));
         }
+        self.name_inherited_fields();
     }
 
     /// The enum of C of the cases of the enum `item`, whose struct of C is
@@ -164,7 +172,7 @@ impl Writer<'_> {
             Type::Text => "Text".to_string(),
             Type::Array(_) | Type::Dict(_) => list_class(ty).to_string(),
             Type::Function(at) if !self.signatures[at].captured => self.callable(at),
-            Type::Function(_) => "math_function".to_string(),
+            Type::Function(_) => "math_closure".to_string(),
             Type::Heap(_) | Type::Weak(_) => "Heap *".to_string(),
             Type::Handle(at) => self.handle_type(at),
             Type::Struct(index) => {
@@ -180,19 +188,30 @@ impl Writer<'_> {
         }
     }
 
+    pub(super) fn inherited(&self, index: usize) -> usize {
+        let structs = &self.program.structs;
+        structs[index]
+            .parent
+            .map_or(0, |up| structs[up].fields.len())
+    }
+
+    fn members(&self, index: usize) -> impl Iterator<Item = Type> {
+        let item = &self.program.structs[index];
+        let own = &item.fields[self.inherited(index)..];
+        item.parent
+            .map(Type::Struct)
+            .into_iter()
+            .chain(own.iter().map(|field| field.ty))
+            .chain(item.cases.iter().flat_map(|case| case.data.iter().copied()))
+    }
+
     /// Notes that the C names the struct at `index`, and each struct its
     /// fields hold.
     pub(super) fn use_struct(&self, index: usize) {
         if !self.used.borrow_mut().insert(index) {
             return;
         }
-        let item = &self.program.structs[index];
-        let inner = item
-            .fields
-            .iter()
-            .map(|field| field.ty)
-            .chain(item.cases.iter().flat_map(|case| case.data.iter().copied()));
-        for ty in inner {
+        for ty in self.members(index) {
             self.c_type(ty);
         }
     }
@@ -216,144 +235,6 @@ impl Writer<'_> {
     /// How many parts a value of the type has, see `layout`.
     pub(super) fn parts(&self, ty: Type) -> usize {
         count(&self.program.structs, ty)
-    }
-
-    /// The C path from a value of the type `ty` to the parts `reals` of
-    /// it, like `.from.x`. `target` is the type of the value there, which
-    /// tells a struct from its only field. With none the path goes as deep
-    /// as the parts let it.
-    pub(super) fn path(&self, ty: Type, reals: Range<usize>, target: Option<Type>) -> String {
-        self.find(ty, reals, target).unwrap_or_default()
-    }
-
-    /// `path`, or None when the parts are no 1 value of C, like the fields
-    /// of the parent at the start of a child struct.
-    fn find(&self, ty: Type, reals: Range<usize>, target: Option<Type>) -> Option<String> {
-        let whole = reals.start == 0 && reals.end == self.parts(ty);
-        if whole && target.is_none_or(|target| target == ty) && !self.deeper(ty, target) {
-            return Some(String::new());
-        }
-        let program = self.program;
-        let Type::Struct(index) = ty else {
-            return whole.then(String::new);
-        };
-        if let Some(inner) = self.spared(index) {
-            return self.find(inner, reals, target);
-        }
-        let item = &program.structs[index];
-        if item.cases.is_empty() {
-            let mut at = 0;
-            for (field, name) in item.fields.iter().zip(&self.fields[index]) {
-                let size = self.parts(field.ty);
-                if size > 0 && reals.start >= at && reals.end <= at + size {
-                    let inner = reals.start - at..reals.end - at;
-                    return Some(format!(".{name}{}", self.find(field.ty, inner, target)?));
-                }
-                // A field of no parts shares its place with the next one,
-                // its type tells it.
-                if size == 0 && reals == (at..at) && target == Some(field.ty) {
-                    return Some(format!(".{name}"));
-                }
-                at += size;
-            }
-            if item.live && reals.start == live_part(&program.structs, index) {
-                return Some(format!(".{}", self.live[index]));
-            }
-            return whole.then(String::new);
-        }
-        if plain(item) {
-            return whole.then(String::new);
-        }
-        if reals == (0..1) {
-            return Some(format!(".{TAG}"));
-        }
-        for (case_at, case) in item.cases.iter().enumerate() {
-            let range = case_parts(&program.structs, index, case_at);
-            if reals.start < range.start || reals.end > range.end {
-                continue;
-            }
-            let mut at = range.start;
-            for (data_at, data) in case.data.iter().enumerate() {
-                let size = self.parts(*data);
-                if size > 0 && reals.start >= at && reals.end <= at + size {
-                    let inner = reals.start - at..reals.end - at;
-                    return Some(format!(
-                        ".{CASES}.{}.{VALUE}{data_at}{}",
-                        self.fields[index][case_at],
-                        self.find(*data, inner, target)?
-                    ));
-                }
-                at += size;
-            }
-        }
-        whole.then(String::new)
-    }
-
-    /// The fields of the struct `target` that the parts `reals` of a value
-    /// of the type `ty` hold, each with its path there, when the parts are
-    /// several fields of the value, like the fields of the parent at the
-    /// start of a child struct. None when they are 1 value of C.
-    pub(super) fn spread(
-        &self,
-        ty: Type,
-        reals: Range<usize>,
-        target: Type,
-    ) -> Option<Vec<(String, String)>> {
-        if self.find(ty, reals.clone(), Some(target)).is_some() {
-            return None;
-        }
-        let Type::Struct(index) = target else {
-            return None;
-        };
-        let item = &self.program.structs[index];
-        if !item.cases.is_empty() {
-            return None;
-        }
-        let mut at = reals.start;
-        let mut fields = Vec::new();
-        for (field, name) in item.fields.iter().zip(&self.fields[index]) {
-            let size = self.parts(field.ty);
-            if size == 0 {
-                continue;
-            }
-            fields.push((name.clone(), self.path(ty, at..at + size, Some(field.ty))));
-            at += size;
-        }
-        Some(fields)
-    }
-
-    /// The parts `reals` of the value `base` of the type `ty`, read as a
-    /// value of the type `target`.
-    pub(super) fn part_text(
-        &self,
-        ty: Type,
-        base: &str,
-        reals: Range<usize>,
-        target: Type,
-    ) -> String {
-        match self.spread(ty, reals.clone(), target) {
-            Some(fields) => {
-                let values: Vec<String> = fields
-                    .iter()
-                    .map(|(field, path)| format!(".{field} = {}", member(base, path)))
-                    .collect();
-                format!("({}){{ {} }}", self.c_type(target), values.join(", "))
-            }
-            None => member(base, &self.path(ty, reals, Some(target))),
-        }
-    }
-
-    /// With no target, a struct whose parts are all one field goes on into
-    /// that field.
-    fn deeper(&self, ty: Type, target: Option<Type>) -> bool {
-        if target.is_some() {
-            return false;
-        }
-        let Type::Struct(index) = ty else {
-            return false;
-        };
-        let item = &self.program.structs[index];
-        item.cases.is_empty() && item.fields.len() == 1 && !item.live
     }
 
     fn spare_field(&self, ty: Type) -> Option<&'static str> {
@@ -405,6 +286,16 @@ impl Writer<'_> {
         };
         match self.spared(index) {
             Some(inner) => {
+                if let Type::Function(at) = inner
+                    && self.signatures[at].plain
+                    && self.signatures[at].captured
+                {
+                    return if case == 0 {
+                        format!("({value}.type || {value}.function)")
+                    } else {
+                        format!("({value}.type == nullptr && {value}.function == nullptr)")
+                    };
+                }
                 let (part, _) = self.spare_part(inner);
                 let operator = if case == 0 { "!=" } else { "==" };
                 format!("{value}{part} {operator} {}", self.none_part(index))
@@ -550,6 +441,16 @@ impl Writer<'_> {
         let program = self.program;
         let item = &program.structs[index];
         let mut written = Vec::new();
+        let mut parent = item.parent;
+        let mut path = String::new();
+        while let Some(up) = parent {
+            path.push('.');
+            path.push_str(PARENT);
+            if program.structs[up].live {
+                written.push(format!("{path}.{} = true", self.live[up]));
+            }
+            parent = program.structs[up].parent;
+        }
         let mut at = 0;
         for (field, name) in item.fields.iter().zip(&self.fields[index]) {
             if let Some((_, value)) = fields.iter().find(|(start, _)| *start == at)
@@ -581,28 +482,22 @@ impl Writer<'_> {
         &self.fields[index][field]
     }
 
-    /// The struct and enum definitions the C names, and those the Math file
-    /// of the C writes, each behind the ones it holds by value. Gives where
-    /// each struct of the Math file of the C is.
-    pub(super) fn write_types(&self, out: &mut Out) -> Vec<Region> {
-        // A header defines only the structs its prototypes name, which
-        // decide the header that owns each struct.
+    pub(super) fn type_order(&self) -> Vec<Type> {
         if !self.in_header {
             self.use_own_structs();
         }
         let used: Vec<usize> = self.used.borrow().iter().copied().collect();
         let mut done = Vec::new();
-        let mut regions = Vec::new();
+        let mut order = Vec::new();
         for index in &used {
-            self.define(Type::Struct(*index), &mut done, out, &mut regions);
+            self.order_type(Type::Struct(*index), &mut done, &mut order);
         }
         let mut signatures: Vec<_> = self.callables.borrow().keys().copied().collect();
         signatures.sort_unstable();
         for at in signatures {
-            self.define(Type::Function(at), &mut done, out, &mut regions);
+            self.order_type(Type::Function(at), &mut done, &mut order);
         }
-        self.write_copies(out);
-        regions
+        order
     }
 
     /// Notes each struct the Math file of the C writes, also one no code
@@ -619,18 +514,43 @@ impl Writer<'_> {
         }
     }
 
-    fn define(&self, ty: Type, done: &mut Vec<Type>, out: &mut Out, regions: &mut Vec<Region>) {
+    fn order_type(&self, ty: Type, done: &mut Vec<Type>, order: &mut Vec<Type>) {
         if done.contains(&ty) {
             return;
         }
         done.push(ty);
         if let Type::Function(at) = ty {
             let (takes, gives) = &self.program.callables[at];
-            for inner in takes.iter().chain([gives]) {
-                if let Some(held) = self.by_value(*inner) {
-                    self.define(held, done, out, regions);
-                }
+            let dependencies: Vec<_> = takes
+                .iter()
+                .chain([gives])
+                .filter_map(|inner| self.by_value(*inner))
+                .collect();
+            for held in &dependencies {
+                self.order_type(*held, done, order);
             }
+            let after = order
+                .iter()
+                .rposition(|earlier| dependencies.contains(earlier))
+                .map_or(0, |index| index + 1);
+            order.insert(after, ty);
+            return;
+        }
+        let Type::Struct(index) = ty else {
+            return;
+        };
+        for ty in self.members(index) {
+            if let Some(held) = self.by_value(ty) {
+                self.order_type(held, done, order);
+            }
+        }
+        if !self.from_std[index] {
+            order.push(ty);
+        }
+    }
+
+    pub(super) fn write_type(&self, ty: Type, out: &mut Out, regions: &mut Vec<Region>) {
+        if let Type::Function(at) = ty {
             self.write_callable(at, out);
             return;
         }
@@ -638,20 +558,6 @@ impl Writer<'_> {
             return;
         };
         let item = &self.program.structs[index];
-        let inner = item
-            .fields
-            .iter()
-            .map(|field| field.ty)
-            .chain(item.cases.iter().flat_map(|case| case.data.iter().copied()));
-        for ty in inner {
-            if let Some(held) = self.by_value(ty) {
-                self.define(held, done, out, regions);
-            }
-        }
-        // A header of the standard library has the struct.
-        if self.from_std[index] {
-            return;
-        }
         let name = &self.structs[index];
         out.gap();
         let first = out.at();
@@ -659,9 +565,16 @@ impl Writer<'_> {
             self.write_enum(index, out);
         } else if item.cases.is_empty() {
             out.line(&format!("typedef struct {name} {{"));
+            if let Some(parent) = item.parent {
+                out.line(&format!("    {} {PARENT};", self.structs[parent]));
+            }
             // A field with no parts, like one of an empty struct, takes no
             // bytes in C either.
-            for (field, field_name) in item.fields.iter().zip(&self.fields[index]) {
+            let first = self.inherited(index);
+            for (field, field_name) in item.fields[first..]
+                .iter()
+                .zip(&self.fields[index][first..])
+            {
                 if self.parts(field.ty) == 0 && !matches!(field.ty, Type::Struct(_)) {
                     continue;
                 }
@@ -671,9 +584,11 @@ impl Writer<'_> {
                 out.line(&format!("    bool {};", self.live[index]));
             }
         } else {
-            self.write_enum(index, out);
-            out.line(&format!("}} {};", self.case_types[index]));
-            out.gap();
+            if !shared_cases(item) {
+                self.write_enum(index, out);
+                out.line(&format!("}} {};", self.case_types[index]));
+                out.gap();
+            }
             out.line(&format!("typedef struct {name} {{"));
             out.line(&format!("    {} {TAG};", self.case_types[index]));
             out.line("    union {");
@@ -736,6 +651,10 @@ impl Writer<'_> {
             _ => None,
         }
     }
+}
+
+fn shared_cases(item: &Struct) -> bool {
+    matches!(item.name.as_str(), OPTION | RESULT)
 }
 
 /// An enum whose cases hold no values.

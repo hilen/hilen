@@ -429,14 +429,15 @@ impl<'a> Writer<'a> {
         } else {
             out.line(&format!("#include \"{STD_FOLDER}/{STD_HEADER}\""));
         }
-        let mut regions = self.write_types(&mut out);
-        let (prototypes, heads) = self.write_declarations(&mut out);
+        let has_code = !self.written.is_empty();
+        let (mut regions, declared) = self.write_type_groups(&mut out);
+        let (prototypes, heads) = self.write_declarations(&mut out, &declared);
         regions.extend(heads);
         let own_includes = self.own_headers_of_c();
         let (own, other): (Vec<_>, Vec<_>) = take(&mut self.written)
             .into_iter()
+            .filter(|(at, _)| self.function_at(*at).method_of.is_none())
             .partition(|(at, _)| self.program.functions[*at].pos.origin == self.origin);
-        let has_code = !own.is_empty() || !other.is_empty();
         let mut items: Vec<Item> = own
             .into_iter()
             .map(|(at, nodes)| Item::Function(at, nodes))
@@ -456,7 +457,6 @@ impl<'a> Writer<'a> {
             code.insert(*at, out.at());
             out.nodes(nodes, 0);
         }
-        self.write_helper_code(&mut out);
         let links = self.links();
         let keeps_args = self.args || links.args;
         if let Some(main) = self.program.main.filter(|main| self.mine(*main)) {
@@ -507,6 +507,21 @@ impl<'a> Writer<'a> {
         }
     }
 
+    fn function_region(&self, at: usize, first: usize, end: usize) -> Region {
+        let function = self.function_at(at);
+        let last = function
+            .body
+            .as_ref()
+            .and_then(|body| body.lines.as_ref())
+            .and_then(|lines| lines.end)
+            .unwrap_or(function.pos.line);
+        Region {
+            first: function.pos.line,
+            last,
+            lines: first..end,
+        }
+    }
+
     /// Writes the functions and the constants of the file in the order
     /// of the source, and gives where each one is. `code` gets the line
     /// each function starts on.
@@ -525,18 +540,7 @@ impl<'a> Writer<'a> {
                     let first = out.at();
                     code.insert(at, first);
                     out.nodes(&nodes, 0);
-                    let function = self.function_at(at);
-                    let last = function
-                        .body
-                        .as_ref()
-                        .and_then(|body| body.lines.as_ref())
-                        .and_then(|lines| lines.end)
-                        .unwrap_or(function.pos.line);
-                    regions.push(Region {
-                        first: function.pos.line,
-                        last,
-                        lines: first..out.at(),
-                    });
+                    regions.push(self.function_region(at, first, out.at()));
                     constant_above = None;
                 }
                 Item::Constant(defined) => {

@@ -1,0 +1,5 @@
+main {
+    db = open_database(":memory:")?
+    print(db.rows("select upper(?)", ["pear"])?)
+    db.close()
+}

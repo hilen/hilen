@@ -1,0 +1,7 @@
+import C <string.h> {
+    strlen Text -> U64
+}
+
+main {
+    print(strlen("hello"))
+}

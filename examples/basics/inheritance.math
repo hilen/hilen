@@ -1,0 +1,39 @@
+Animal {
+    name: Text
+    legs: Z
+}
+
+Animal {
+    walk = "{name} walks on {legs} legs"
+
+    rename Text {
+        name = a
+    }
+}
+
+Dog: Animal {
+    breed: Text
+}
+
+Dog {
+    bark = "{name} the {breed} barks"
+}
+
+Puppy: Dog {
+    toy: Text
+}
+
+Puppy {
+    play = "{name} chases the {toy}"
+}
+
+main {
+    animal = Animal { name: "A" legs: 7 }
+    print(animal)
+
+    puppy = Puppy { name: "Rex" legs: 4 breed: "Beagle" toy: "ball" }
+    print(puppy.walk)
+    puppy.rename("Max")
+    print(puppy.bark)
+    print(puppy.play)
+}

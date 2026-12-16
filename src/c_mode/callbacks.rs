@@ -91,6 +91,7 @@ impl Writer<'_> {
         (target.params + 1 == wrapper.params
             && target.import_c.is_none()
             && !target.changing
+            && !target.struct_method
             && target.locals[..target.params] == wrapper.locals[1..wrapper.params]
             && (0..target.params).all(|i| self.is_view(function, i) == self.is_view(at, i + 1)))
         .then_some(function)

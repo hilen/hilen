@@ -315,6 +315,24 @@ main {
 }
 
 #[test]
+fn a_lookup_distinguishes_a_function_a_closure_and_none() {
+    let source = r#"double R = a * 2
+
+main {
+    step = 3
+    ops: [Text: R -> R] = ["double": double "add": a + step]
+    for key in ["double" "add" "missing"] {
+        ops.get(key) {
+            Some(op) print(op(4))
+            None print("missing")
+        }
+    }
+}
+"#;
+    assert_eq!(freed(source), "8\n7\nmissing\n");
+}
+
+#[test]
 fn a_library_accepts_plain_functions_and_captured_values() {
     let app = "[package]\nname = \"app\"\n\n[dependencies]\ngeo = { path = \"../geo\" }\n";
     let dir = folder(&[

@@ -1,0 +1,5 @@
+main {
+    hour = 14
+    weekend = false
+    print(9 <= hour < 17 and not weekend)
+}

@@ -592,6 +592,24 @@ pub(super) struct Out {
 }
 
 impl Out {
+    pub(super) fn text(&self) -> &str {
+        &self.text
+    }
+
+    pub(super) fn append(&mut self, other: Self) {
+        let offset = self.line;
+        self.text.push_str(&other.text);
+        self.marks.extend(
+            other
+                .marks
+                .into_iter()
+                .map(|(source, line)| (source, offset + line)),
+        );
+        self.apart
+            .extend(other.apart.into_iter().map(|line| offset + line));
+        self.line += other.line;
+    }
+
     pub(super) fn line(&mut self, text: &str) {
         self.text.push_str(text);
         self.text.push('\n');

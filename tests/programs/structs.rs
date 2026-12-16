@@ -3,6 +3,95 @@ use std::fs::read_to_string;
 use super::{POINT, build, error, point_error, run};
 
 #[test]
+fn grouped_methods_can_use_constants_closures_and_later_functions() {
+    let source = r"BASE = 2
+STEP = BASE + 1
+
+Counter { count: Z }
+
+Counter {
+    static start -> Counter = Counter { count: STEP }
+
+    next = advance(count)
+
+    add Z {
+        step = count
+        plus: Z -> Z = a + step
+        plus(a)
+    }
+}
+
+Other { value: Z }
+
+advance Z = a + 1
+
+main {
+    counter = Counter.start
+    print(counter.next)
+    print(counter.add(4))
+}
+";
+    assert_eq!(run(source), "4\n7\n");
+    let (dir, output) = build(source);
+    assert!(output.status.success());
+    let c = read_to_string(dir.path().join("target/.c/main/main.c")).unwrap();
+    let group = c.split_once("} Counter;").unwrap().1;
+    let group = group.split_once("typedef struct Other").unwrap().0;
+    assert!(group.contains("Counter_start() {"), "{c}");
+    assert!(group.contains("Counter_next(const Counter *self) {"), "{c}");
+    assert!(group.contains("Counter_add(const Counter *self,"), "{c}");
+}
+
+#[test]
+fn read_only_methods_take_the_address_of_a_place_or_temporary() {
+    let source = r"Point { x: Z }
+
+Point {
+    double = x * 2
+    triple = self.double + x
+}
+
+make Z -> Point = Point { x: a }
+
+main {
+    points = [make(2)]
+    print(points[0].triple)
+    print(make(3).double)
+    print(Point { x: 4 }.double)
+}
+";
+    assert_eq!(run(source), "6\n6\n8\n");
+    let (dir, output) = build(source);
+    assert!(output.status.success());
+    let c = read_to_string(dir.path().join("target/.c/main/main.c")).unwrap();
+    assert!(c.contains("Point_double(const Point *self)"), "{c}");
+    assert!(c.contains("Point_double(self)"), "{c}");
+}
+
+#[test]
+fn struct_operators_read_the_receiver_in_calls_and_collections() {
+    let source = r"Key { id: Z }
+
+Key {
+    == Key = id == a.id
+    < Key = id < a.id
+    hash -> U64 = U64(id)
+}
+
+main {
+    first = Key { id: 1 }
+    last = Key { id: 2 }
+    print(first < last)
+    print(first == last)
+    print([last first].sorted[0].id)
+    names = [first: 7]
+    print(names[first])
+}
+";
+    assert_eq!(run(source), "true\nfalse\n1\n7\n");
+}
+
+#[test]
 fn the_point_program_runs() {
     assert_eq!(
         run(r"Point {

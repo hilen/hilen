@@ -155,16 +155,11 @@ impl Writer<'_> {
             if let Some(block) = spot.block() {
                 f.call(format!("{block}->moved = 1;"));
             }
-            // A place of several fields is no value of C, so the method
-            // changes a copy, which goes back after the call.
-            let copy = spot
-                .spread()
-                .then(|| f.temp(spot.c_type(), "whole", spot.text(), false).text);
-            let me = copy.clone().unwrap_or_else(|| spot.text().to_string());
+            let me = spot.text();
             let call = match &direct {
                 Some(symbol) => {
                     let receiver = args.first().map_or(Type::Unit, |arg| arg.ty);
-                    let mut given = vec![(me.clone(), receiver)];
+                    let mut given = vec![(me.to_string(), receiver)];
                     given.extend(typed(values));
                     read_as_views.insert(0, false);
                     let mut places = vec![false; given.len()];
@@ -172,7 +167,7 @@ impl Writer<'_> {
                     self.c_call(symbol, &given, (&read_as_views, &places), f)?
                 }
                 None => {
-                    values.insert(0, address_of(&me));
+                    values.insert(0, address_of(me));
                     format!("{name}({})", values.join(", "))
                 }
             };
@@ -198,9 +193,6 @@ impl Writer<'_> {
                     given
                 }
             };
-            if let Some(copy) = copy {
-                self.write_spot(&spot, &copy, f);
-            }
             if let Some(block) = spot.block() {
                 f.call(format!("{block}->moved = 0;"));
             }
@@ -211,7 +203,12 @@ impl Writer<'_> {
                     let places = vec![false; read_as_views.len()];
                     self.c_call(symbol, &typed(values), (&read_as_views, &places), f)?
                 }
-                None => format!("{name}({})", values.join(", ")),
+                None => {
+                    if self.function_at(function).struct_method {
+                        values[0] = self.receiver(function, &values[0], f);
+                    }
+                    format!("{name}({})", values.join(", "))
+                }
             };
             if result == Type::Unit || discard {
                 f.call(format!("{call};"));
@@ -252,9 +249,9 @@ impl Writer<'_> {
             return Ok(CExpr::fixed(self.functions[at].clone()));
         }
         if !self.has_copies(at) {
-            let table = self.closure_table(at, &[]);
             return Ok(CExpr::fixed(format!(
-                "(math_function){{&{table}, nullptr}}"
+                "(math_closure){{ .function = (void (*)(void)){} }}",
+                self.functions[at]
             )));
         }
         let mut held = Vec::new();
@@ -273,9 +270,9 @@ impl Writer<'_> {
         let copies = f.settle(held);
         let table = self.closure_table(at, lent);
         let made = f.temp(
-            "math_function",
-            "function",
-            &format!("math_function_new(&{table})"),
+            "math_closure",
+            "closure",
+            &format!("math_closure_new(&{table})"),
             true,
         );
         let names = self.copy_names(at);
@@ -422,8 +419,8 @@ impl Writer<'_> {
         if !kind.plain {
             return captured;
         }
-        let plain = format!("(({name}){code})({})", values.join(", "));
-        format!("({block}.copies ? {captured} : {plain})")
+        let plain = format!("(({name}){block}.function)({})", values.join(", "));
+        format!("({block}.type ? {captured} : {plain})")
     }
 
     pub(super) fn callable(&self, made: usize) -> String {
@@ -456,7 +453,7 @@ impl Writer<'_> {
             ));
         }
         if kind.captured {
-            params.insert(0, "math_function *".to_string());
+            params.insert(0, "math_closure *".to_string());
             out.line(&format!(
                 "typedef {result}(*closure_{name})({});",
                 params.join(", ")
@@ -464,24 +461,21 @@ impl Writer<'_> {
         }
     }
 
-    pub(super) fn write_copies(&self, out: &mut super::emit::Out) {
-        for at in self.helpers.copies_of() {
-            let function = self.function_at(at);
-            let Some(captures) = &function.captures else {
+    pub(super) fn write_copies(&self, at: usize, out: &mut super::emit::Out) {
+        let function = self.function_at(at);
+        let Some(captures) = &function.captures else {
+            return;
+        };
+        let copies = self.copies_name(at);
+        out.line(&format!("typedef struct {copies} {{"));
+        for (local, name) in captures.iter().zip(self.copy_names(at)) {
+            let ty = function.locals[*local];
+            if ty == Type::Unit {
                 continue;
-            };
-            let copies = self.copies_name(at);
-            out.gap();
-            out.line(&format!("typedef struct {copies} {{"));
-            for (local, name) in captures.iter().zip(self.copy_names(at)) {
-                let ty = function.locals[*local];
-                if ty == Type::Unit {
-                    continue;
-                }
-                out.line(&format!("    {};", declare(&self.c_type(ty), &name)));
             }
-            out.line(&format!("}} {copies};"));
+            out.line(&format!("    {};", declare(&self.c_type(ty), &name)));
         }
+        out.line(&format!("}} {copies};"));
     }
 
     /// A call of a C function of an `import C` block. `args` are the

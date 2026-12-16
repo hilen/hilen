@@ -4,6 +4,8 @@
 //! and the compare of a key, the orders `sorted` and `sorted_by` ask for, the
 //! writing of a value, and the table of each function value.
 
+mod order;
+
 use std::{
     collections::{BTreeSet, HashMap, HashSet},
     iter::repeat,
@@ -13,7 +15,7 @@ use super::{
     Region, Writer,
     emit::{CExpr, Frame, Node, Out, address_of, declare, member, pointer},
     names::clean,
-    types::list_class,
+    types::{PARENT, list_class},
 };
 use crate::{
     ast::Comparison,
@@ -35,6 +37,7 @@ pub(super) enum Kind {
     /// Drops the struct value at an address: runs its `drop`, then drops
     /// its fields. The table of a list of it calls it too.
     Drop(Type),
+    DropAt(Type),
     Hash(Type),
     Same(Type),
     /// Gives 2 elements to a function value and says if the first goes in
@@ -136,6 +139,11 @@ impl Writer<'_> {
         self.helper(Kind::Drop(ty), &base)
     }
 
+    pub(super) fn drop_callback(&mut self, ty: Type) -> String {
+        let drop = self.drop_helper(ty);
+        self.helper(Kind::DropAt(ty), &format!("{drop}_at"))
+    }
+
     pub(super) fn same_helper(&mut self, ty: Type) -> String {
         if ty == Type::Text {
             return "Text_same_at".to_string();
@@ -157,19 +165,32 @@ impl Writer<'_> {
         self.helper(Kind::Less(ty, at), &base)
     }
 
-    /// The C name of a method of the struct `ty` that `pick` names, like
-    /// its own `==`, which the C then has.
-    pub(super) fn own(
+    pub(super) fn operator_call(
         &mut self,
         ty: Type,
         pick: impl Fn(&typed::Struct) -> Option<usize>,
+        place: &str,
+        other: Option<&str>,
     ) -> Option<String> {
         let Type::Struct(index) = ty else {
             return None;
         };
         let function = pick(&self.program.structs[index])?;
         self.ask(function);
-        Some(self.functions[function].clone())
+        let receiver = self.place_receiver(function, place);
+        let name = &self.functions[function];
+        Some(match other {
+            Some(right) => format!("{name}({receiver}, {right})"),
+            None => format!("{name}({receiver})"),
+        })
+    }
+
+    fn place_receiver(&self, at: usize, place: &str) -> String {
+        if self.function_at(at).struct_method {
+            address_of(place)
+        } else {
+            given_value(place)
+        }
     }
 
     pub(super) fn order_helper(&mut self, ty: Type) -> String {
@@ -187,8 +208,6 @@ impl Writer<'_> {
         self.helper(Kind::Fields(index), &base)
     }
 
-    /// The table of the function value of the function at `at`, whose
-    /// copies `lent` marks are names that stay where they are.
     pub(super) fn closure_table(&mut self, at: usize, lent: &[bool]) -> String {
         if let Some((_, _, name)) = self
             .helpers
@@ -199,9 +218,7 @@ impl Writer<'_> {
             return name.clone();
         }
         let name = self.names.fresh(&format!("{}_type", self.functions[at]));
-        if self.has_copies(at) {
-            self.helpers.copies.insert(at);
-        }
+        self.helpers.copies.insert(at);
         if self.owns_copies(at, lent) {
             let base = format!("drop_copies_{}", self.functions[at]);
             self.helper(Kind::CopiesDrop(at), &base);
@@ -268,22 +285,24 @@ impl Writer<'_> {
             Kind::Write(ty) if !reads_to_write(*ty) => {
                 format!("static void {name}(void *, const math_type *)")
             }
-            Kind::Write(_) => format!("static void {name}(void *at, const math_type *)"),
+            Kind::Write(_) => format!("static void {name}(void *ptr, const math_type *)"),
             Kind::Fields(index) => {
                 format!(
                     "static void {name}({})",
                     declare(&self.c_type(Type::Struct(*index)), "value")
                 )
             }
-            // A table passes the table of what an element holds, which a
-            // struct does not need.
-            Kind::Clone(_) | Kind::Drop(_) => {
-                format!("static void {name}(void *at, const math_type *)")
+            Kind::Drop(ty) => {
+                let receiver = declare(&pointer(&self.c_type(*ty)), "self");
+                format!("static void {name}({receiver})")
+            }
+            Kind::Clone(_) | Kind::DropAt(_) => {
+                format!("static void {name}(void *ptr, const math_type *)")
             }
             Kind::CopiesDrop(_) | Kind::CopiesClone(_) => {
-                format!("static void {name}(void *at)")
+                format!("static void {name}(void *ptr)")
             }
-            Kind::Hash(_) => format!("static uint64_t {name}(const void *at)"),
+            Kind::Hash(_) => format!("static uint64_t {name}(const void *ptr)"),
             Kind::Same(_) | Kind::Order(_) => {
                 format!("static bool {name}(const void *first, const void *second)")
             }
@@ -299,28 +318,28 @@ impl Writer<'_> {
         let head = self.helper_head(kind, name);
         let mut f = Frame::new(self.names.clone(), usize::MAX);
         for taken in [
-            "value", "at", "first", "second", "function", "copy", "copies", "one", "other", "hash",
-            "same",
+            "value", "ptr", "first", "second", "function", "copy", "copies", "one", "other",
+            "hash", "same", "self",
         ] {
             f.names.keep(taken);
         }
         match kind {
             Kind::Clone(ty) => {
                 let place = pointer(&self.c_type(*ty));
-                f.line(format!("{} = at;", declare(&place, "value")));
+                f.line(format!("{} = ptr;", declare(&place, "value")));
                 self.clone_code(*ty, "(*value)", &mut f);
             }
-            Kind::Drop(ty) => {
-                let place = pointer(&self.c_type(*ty));
-                f.line(format!("{} = at;", declare(&place, "value")));
-                self.drop_code(*ty, "(*value)", &mut f);
+            Kind::Drop(ty) => self.drop_code(*ty, "(*self)", &mut f),
+            Kind::DropAt(ty) => {
+                let drop = self.drop_helper(*ty);
+                f.call(format!("{drop}(ptr);"));
             }
             Kind::Hash(ty) => {
                 let c_type = self.c_type(*ty);
                 let place = pointer(&c_type);
-                f.line(format!("{} = ({place})at;", declare(&place, "value")));
-                if let Some(own) = self.own(*ty, |item| item.hash) {
-                    f.line(format!("return {own}(*value);"));
+                f.line(format!("{} = ({place})ptr;", declare(&place, "value")));
+                if let Some(call) = self.operator_call(*ty, |item| item.hash, "(*value)", None) {
+                    f.line(format!("return {call};"));
                 } else {
                     f.line("uint64_t hash = 0x9e3779b97f4a7c15u;");
                     self.leaves(*ty, &["(*value)".to_string()], false, &mut f);
@@ -332,8 +351,10 @@ impl Writer<'_> {
                 let place = pointer(&c_type);
                 f.line(format!("{} = ({place})first;", declare(&place, "one")));
                 f.line(format!("{} = ({place})second;", declare(&place, "other")));
-                if let Some(own) = self.own(*ty, |item| item.same) {
-                    f.line(format!("return {own}(*one, *other);"));
+                if let Some(call) =
+                    self.operator_call(*ty, |item| item.same, "(*one)", Some("*other"))
+                {
+                    f.line(format!("return {call};"));
                 } else {
                     f.line("bool same = true;");
                     self.leaves(
@@ -361,8 +382,10 @@ impl Writer<'_> {
                 let other = format!("(*({place})second)");
                 let less = if *ty == Type::Text {
                     format!("Text_lt({one}.view, {other}.view)")
-                } else if let Some(own) = self.own(*ty, |item| item.less) {
-                    format!("{own}({one}, {other})")
+                } else if let Some(call) =
+                    self.operator_call(*ty, |item| item.less, &one, Some(&other))
+                {
+                    call
                 } else {
                     self.number_holds(Comparison::Less, (&one, *ty), (&other, *ty))
                 };
@@ -371,7 +394,7 @@ impl Writer<'_> {
             Kind::Write(ty) => {
                 if reads_to_write(*ty) {
                     let place = pointer(&self.c_type(*ty));
-                    f.line(format!("{} = at;", declare(&place, "value")));
+                    f.line(format!("{} = ptr;", declare(&place, "value")));
                 }
                 self.write_code(*ty, "(*value)", &mut f);
             }
@@ -427,7 +450,8 @@ impl Writer<'_> {
         }
         if let Some(own) = item.copy {
             self.ask(own);
-            f.call(format!("{}({});", self.functions[own], given_value(place)));
+            let receiver = self.place_receiver(own, place);
+            f.call(format!("{}({receiver});", self.functions[own]));
         }
     }
 
@@ -441,7 +465,7 @@ impl Writer<'_> {
         Some(match ty {
             Type::Text => format!("{set} = Text_clone({});", member(place, ".view")),
             Type::Function(_) => {
-                format!("{set} = math_function_clone({});", address_of(place))
+                format!("{set} = math_closure_clone({});", address_of(place))
             }
             Type::Array(_) | Type::Dict(_) => {
                 let table = self.table(ty);
@@ -470,16 +494,18 @@ impl Writer<'_> {
     /// The code of a drop of the struct `value`: its `drop` runs when the
     /// value is there, then each list, text and heap inside it is dropped.
     /// The ones of an enum depend on its case.
-    pub(super) fn drop_code(&mut self, ty: Type, value: &str, f: &mut Frame) {
+    fn drop_code(&mut self, ty: Type, value: &str, f: &mut Frame) {
         let Type::Struct(index) = ty else {
             return;
         };
         let program = self.program;
         let item = &program.structs[index];
-        if let Some(drop) = item.drop {
+        if item.live
+            && let Some(drop) = item.drop
+        {
             self.ask(drop);
             let live = self.live_name(index).to_string();
-            let given = given_value(value);
+            let given = self.place_receiver(drop, value);
             f.call(format!(
                 "if ({}) {}({given});",
                 member(value, &format!(".{live}")),
@@ -487,7 +513,14 @@ impl Writer<'_> {
             ));
         }
         if item.cases.is_empty() {
-            for (at, field) in item.fields.iter().enumerate() {
+            if let Some(parent) = item.parent {
+                self.release(
+                    Type::Struct(parent),
+                    &member(value, &format!(".{PARENT}")),
+                    f,
+                );
+            }
+            for (at, field) in item.fields.iter().enumerate().skip(self.inherited(index)) {
                 if !self.counted(field.ty) {
                     continue;
                 }
@@ -527,7 +560,7 @@ impl Writer<'_> {
             .find(|(known, _, _)| *known == at)
             .map(|(_, lent, _)| lent.clone())
             .unwrap_or_default();
-        f.line(format!("{copies_type} *copies = at;"));
+        f.line(format!("{copies_type} *copies = ptr;"));
         let function = self.function_at(at);
         let names: Vec<String> = function
             .captures
@@ -555,21 +588,17 @@ impl Writer<'_> {
         }
     }
 
-    /// The declarations the code needs in front of it: the head of each
-    /// function and helper, and the tables.
-    /// Gives the line of the prototype of each function of `written`, and
-    /// where the head of each function of the file stands whose code is in
-    /// another unit.
     pub(super) fn write_declarations(
         &mut self,
         out: &mut Out,
+        declared: &HashSet<usize>,
     ) -> (Vec<(usize, usize)>, Vec<Region>) {
         out.gap();
         let linked: Vec<usize> = self.externs.borrow().iter().copied().collect();
         let across: Vec<usize> = self.called_across.borrow().iter().copied().collect();
         let mut heads = Vec::new();
         for at in linked.into_iter().chain(across) {
-            if self.declared_elsewhere(at) {
+            if declared.contains(&at) || self.declared_elsewhere(at) {
                 continue;
             }
             let head = format!("{};", self.prototype(at));
@@ -588,28 +617,20 @@ impl Writer<'_> {
         }
         let mut prototypes = Vec::with_capacity(self.written.len());
         for (at, _) in &self.written {
-            if self.declared_elsewhere(*at) {
+            if declared.contains(at) || self.declared_elsewhere(*at) {
                 continue;
             }
             prototypes.push((*at, out.at()));
             out.line(&format!("{};", self.prototype(*at)));
         }
-        for (kind, name) in &self.helpers.asked {
-            out.line(&format!("{};", self.helper_head(kind, name)));
-        }
-        let tables = self.helpers.tables.clone();
-        for (key, value, name) in tables {
-            out.gap();
-            self.write_table(key, value, &name, out);
-        }
-        let closures = self.helpers.closures.clone();
-        for (at, lent, name) in closures {
-            out.gap();
-            let copies = if self.has_copies(at) {
-                format!("sizeof({}_copies)", self.functions[at])
-            } else {
-                "0".to_string()
-            };
+        (prototypes, heads)
+    }
+
+    fn closure_tables(&self) -> Vec<(String, Out)> {
+        let mut tables = Vec::new();
+        for (at, lent, name) in self.helpers.closures.clone() {
+            let mut out = Out::default();
+            let copies = format!("sizeof({}_copies)", self.functions[at]);
             let (drop, clone) = if self.owns_copies(at, &lent) {
                 (
                     self.helpers
@@ -626,28 +647,24 @@ impl Writer<'_> {
             } else {
                 ("nullptr".to_string(), "nullptr".to_string())
             };
-            out.line(&format!("static const math_function_type {name} = {{"));
-            out.line(&format!("    .code = (void *){},", self.functions[at]));
+            out.line(&format!("static const math_closure_type {name} = {{"));
+            out.line(&format!(
+                "    .code = (void (*)(void)){},",
+                self.functions[at]
+            ));
             out.line(&format!("    .drop = {drop},"));
             out.line(&format!("    .size = {copies},"));
             out.line(&format!("    .clone = {clone},"));
             out.line("};");
+            tables.push((name, out));
         }
-        (prototypes, heads)
+        tables
     }
 
     /// A header the C includes declares the function at `at`.
     fn declared_elsewhere(&self, at: usize) -> bool {
         let name = &self.functions[at];
         self.std.declares(name) || self.own.declares(name)
-    }
-
-    /// The code of every helper.
-    pub(super) fn write_helper_code(&self, out: &mut Out) {
-        for nodes in &self.helpers.code {
-            out.gap();
-            out.nodes(nodes, 0);
-        }
     }
 }
 

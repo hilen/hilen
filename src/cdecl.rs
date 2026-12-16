@@ -38,14 +38,14 @@ struct Headers {
     /// The header that defines each struct.
     structs: HashMap<String, &'static str>,
     /// Each enum of C and each of its constants.
-    enums: Vec<String>,
+    enums: HashMap<String, &'static str>,
 }
 
 static READ: LazyLock<Headers> = LazyLock::new(|| {
     let mut headers = Headers {
         functions: HashMap::new(),
         structs: HashMap::new(),
-        enums: Vec::new(),
+        enums: HashMap::new(),
     };
     for file in HEADERS.iter().chain([&MEMORY_HEADER]) {
         read(file, &mut headers);
@@ -64,9 +64,12 @@ pub fn defines_struct(name: &str) -> bool {
     READ.structs.contains_key(name)
 }
 
-/// The header of the standard library that defines the struct `name`.
-pub fn struct_header(name: &str) -> Option<&'static str> {
-    READ.structs.get(name).copied()
+/// The header of the standard library that defines `name`.
+pub fn type_header(name: &str) -> Option<&'static str> {
+    READ.structs
+        .get(name)
+        .or_else(|| READ.enums.get(name))
+        .copied()
 }
 
 /// The structs the headers of the standard library define.
@@ -77,7 +80,7 @@ pub fn std_structs() -> impl Iterator<Item = &'static str> {
 /// The enums of C the headers of the standard library define, like the
 /// one of the cases of `Option`, and their constants.
 pub fn std_enums() -> impl Iterator<Item = &'static str> {
-    READ.enums.iter().map(String::as_str)
+    READ.enums.keys().map(String::as_str)
 }
 
 /// The text with no comments, no attributes like `[[noreturn]]` and no
@@ -142,12 +145,12 @@ fn take(statement: &str, inside: &str, header: &'static str, headers: &mut Heade
             headers.structs.insert((*name).to_string(), header);
         }
         ["typedef", "enum", tag, ":", _, name] if tag == name => {
-            headers.enums.push((*name).to_string());
+            headers.enums.insert((*name).to_string(), header);
             let constants = inside.split(',').filter_map(|constant| {
                 let name = constant.split('=').next()?.trim();
                 (!name.is_empty()).then(|| name.to_string())
             });
-            headers.enums.extend(constants);
+            headers.enums.extend(constants.map(|name| (name, header)));
         }
         ["typedef", ..] | ["extern", ..] | [] => {}
         _ => {
@@ -236,8 +239,8 @@ mod tests {
             "Option_Case",
             "OPTION_SOME",
             "OPTION_NONE",
-            "Result_Text_list_Case",
-            "RESULT_TEXT_LIST_ERR",
+            "Result_Case",
+            "RESULT_ERR",
         ] {
             assert!(enums.contains(&name), "{name}: {enums:?}");
         }

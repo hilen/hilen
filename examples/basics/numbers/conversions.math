@@ -1,0 +1,6 @@
+main {
+    count: Z = 5
+    print(count / 2)
+    print(R(count) / 2)
+    print(Z(2.9))
+}

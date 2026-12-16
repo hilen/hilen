@@ -4,8 +4,6 @@
 //! each use reads the value where it is in the block, after the checks a use
 //! needs.
 
-use std::ops::Range;
-
 use super::{
     Writer,
     emit::{CExpr, Effect, Frame, member, pointer},
@@ -17,21 +15,11 @@ use crate::{
     typed::{Expr, ExprKind, Inside, Place, Type, heap::HeapOp},
 };
 
-/// The value a place is in and the path of each field of the place there,
-/// like the fields of the parent at the start of a child struct.
-type Spread = (String, Vec<(String, String)>);
-
 /// Where the value of a place is: a local of Math or a field of one, or
 /// memory of a list or a heap. `block` is the last heap on the way, whose
 /// value the place is in.
 pub(super) struct Spot {
-    /// The C of the place, or of the value it holds when the place is
-    /// several fields.
     read: String,
-    /// Where the fields of the place are, when the place is several fields.
-    spread: Option<Spread>,
-    /// The C type of the value of the place.
-    c_type: String,
     local: Option<usize>,
     block: Option<String>,
 }
@@ -55,35 +43,9 @@ impl Spot {
     pub(super) fn block(&self) -> Option<&str> {
         self.block.as_deref()
     }
-
-    /// The place is several fields, so it is no value of C.
-    pub(super) fn spread(&self) -> bool {
-        self.spread.is_some()
-    }
-
-    /// The C type of the value of the place.
-    pub(super) fn c_type(&self) -> &str {
-        &self.c_type
-    }
 }
 
 impl Writer<'_> {
-    /// The spot of the parts `reals` of the value `base` of the type `ty`,
-    /// which holds a value of the type `target`.
-    fn spot_in(
-        &self,
-        ty: Type,
-        base: &str,
-        reals: Range<usize>,
-        target: Type,
-    ) -> (String, Option<Spread>) {
-        let read = self.part_text(ty, base, reals.clone(), target);
-        let spread = self
-            .spread(ty, reals, target)
-            .map(|fields| (base.to_string(), fields));
-        (read, spread)
-    }
-
     /// The spot of a place, ready for a change. `adds` says the change is
     /// a new value for it, so a missing key of a dictionary is added.
     pub(super) fn reach(
@@ -95,12 +57,8 @@ impl Writer<'_> {
         let local_type = f.types[place.local];
         let local_name = f.locals[place.local].clone();
         if place.hops.is_empty() {
-            let (read, spread) =
-                self.spot_in(local_type, &local_name, place.reals.clone(), place.ty);
             return Ok(Spot {
-                read,
-                spread,
-                c_type: self.c_type(place.ty),
+                read: self.part_text(local_type, &local_name, place.reals.clone(), place.ty),
                 local: Some(place.local),
                 block: None,
             });
@@ -136,11 +94,8 @@ impl Writer<'_> {
             };
             let value = format!("(*{found})");
             if last {
-                let (read, spread) = self.spot_in(hop.of, &value, hop.reals.clone(), place.ty);
                 return Ok(Spot {
-                    read,
-                    spread,
-                    c_type: self.c_type(place.ty),
+                    read: self.part_text(hop.of, &value, hop.reals.clone(), place.ty),
                     local: None,
                     block,
                 });
@@ -217,34 +172,17 @@ impl Writer<'_> {
         }
     }
 
-    /// Gives a spot a new value, which it takes over. A spot of several
-    /// fields gets each field of the value.
-    pub(super) fn write_spot(&mut self, spot: &Spot, value: &str, f: &mut Frame) {
-        let lines = match &spot.spread {
-            None => vec![format!("{} = {value};", spot.read)],
-            Some((base, fields)) => {
-                let value = if CExpr::fixed(value).is_place() {
-                    value.to_string()
-                } else {
-                    f.temp(&spot.c_type, "whole", value, true).text
-                };
-                fields
-                    .iter()
-                    .map(|(field, path)| format!("{} = {value}.{field};", member(base, path)))
-                    .collect()
-            }
-        };
-        for line in lines {
-            match spot.local {
-                Some(local) => f.assign(local, line),
-                None => f.line_with(
-                    line,
-                    Effect {
-                        writes: Vec::new(),
-                        memory: true,
-                    },
-                ),
-            }
+    pub(super) fn write_spot(&self, spot: &Spot, value: &str, f: &mut Frame) {
+        let line = format!("{} = {value};", spot.read);
+        match spot.local {
+            Some(local) => f.assign(local, line),
+            None => f.line_with(
+                line,
+                Effect {
+                    writes: Vec::new(),
+                    memory: true,
+                },
+            ),
         }
     }
 

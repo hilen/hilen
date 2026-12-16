@@ -1,0 +1,10 @@
+Counter {
+    value: Z
+}
+
+main {
+    owner = Heap.new(Counter { value: 1 })
+    link: Weak<Counter> = owner
+    link.value += 1
+    print(owner.value)
+}

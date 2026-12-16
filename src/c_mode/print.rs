@@ -270,6 +270,7 @@ impl Writer<'_> {
         self.ask(function);
         line.flush(f);
         f.call("math_print_pause();");
+        let value = self.receiver(function, value, f);
         let made = f.temp(
             "Text",
             "made",
@@ -386,7 +387,7 @@ impl Writer<'_> {
             let address = address_of(&member(value, &format!(".{CASES}")));
             if item.name == OPTION {
                 let tag = self.case_of(ty, value);
-                format!("(Option){{(Option_Case){tag}, {address}}}")
+                format!("(Option){{{tag}, {address}}}")
             } else {
                 format!("{}, {address}", self.is_case(ty, value, 0))
             }
