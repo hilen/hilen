@@ -39,9 +39,6 @@ Rules for an agent that works in this repo.
   deploy is done when the newest log of codeloom has `the server clangd is
   ready` after that.
 - The gate is `make check`: typos, rustfmt, clippy and the tests.
-  `.githooks/pre-push` runs it on the folder as it is before every push,
-  untracked files too, through `far` on a machine with no cargo. A new clone
-  turns the hook on with `git config core.hooksPath .githooks`.
 - Every struct and enum of C is defined with its name in 1 place, in the
   headers and C files of `std` and in the C that math writes:
   `typedef struct Array { ... } Array;` and

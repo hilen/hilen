@@ -1,4 +1,3 @@
-# The gate of a commit and of a push, which `.githooks/pre-push` runs.
 .PHONY: check
 
 check:

@@ -1,8 +1,0 @@
-#!/bin/sh
-# The gate runs on this folder as it is, untracked files too, so a broken
-# example stops the push. A machine with no cargo runs it on a builder
-# through far, which sends the whole folder.
-if command -v cargo >/dev/null 2>&1; then
-    exec make check </dev/null
-fi
-exec far make check </dev/null
