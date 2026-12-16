@@ -101,3 +101,90 @@ fn a_file_function_takes_texts_and_has_its_name() {
         "main.math:1:1: `read_file` belongs to the standard library, a program cannot define it"
     );
 }
+
+#[test]
+fn script_paths_metadata_and_links() {
+    let source = r#"main {
+    print(join_path("a", "b"))
+    print(join_path("a/", "b"))
+    print(join_path("a", "/b"))
+    print(file_name("one/two/"))
+    print(parent_folder("/one//two/"))
+    print(parent_folder("two"))
+    print(parent_folder("/"))
+    print(extension("a.b/file.tar.gz"))
+    print(extension(".hidden").is_empty)
+    print(home()? == "/tmp/math home")
+    print(platform())
+    print(hostname()?.is_empty)
+    start = current_folder()?
+    make_folder("sub")?
+    make_symlink("sub", "link")?
+    print(is_symlink("link"))
+    print(read_symlink("link")?)
+    print(resolve_path("link")? == join_path(start, "sub"))
+    remove_file("link")?
+    change_folder("sub")?
+    write_file("hello", "abc")?
+    info = file_info("hello")?
+    print(info.size)
+    print(info.is_file)
+    print(info.modified.stamp > 0)
+    print(file_info(".")?.is_folder)
+    make_symlink("missing", "broken")?
+    print(is_symlink("broken"))
+    print(file_exists("broken"))
+    remove_file("broken")?
+    change_folder(start)?
+    print(file_exists("sub/hello"))
+}
+"#;
+    let dir = folder(&[("main.math", source)]);
+    let out = math(&dir, &["main.math"]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let out = Command::new(dir.path().join("target/main"))
+        .current_dir(dir.path())
+        .env("HOME", "/tmp/math home")
+        .env("MATH_LISTS", "1")
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(String::from_utf8_lossy(&out.stderr), "lists left: 0\n");
+    let platform = if cfg!(target_os = "macos") {
+        "macos"
+    } else {
+        "linux"
+    };
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout),
+        format!(
+            "a/b\na/b\n/b\ntwo\n/one\n.\n/\ngz\ntrue\ntrue\n{platform}\nfalse\ntrue\nsub\ntrue\n3\ntrue\ntrue\ntrue\ntrue\nfalse\ntrue\n"
+        )
+    );
+}
+
+#[test]
+fn script_path_errors_leave_the_folder_unchanged() {
+    let source = r#"main {
+    start = current_folder()?
+    print(change_folder("absent"))
+    print(file_info("absent"))
+    print(read_symlink("."))
+    print(resolve_path("." + letter(0)))
+    print(make_symlink("absent", "." + letter(0)))
+    print(current_folder()? == start)
+}
+"#;
+    let output = super::freed(source);
+    let lines: Vec<_> = output.lines().collect();
+    assert_eq!(lines.len(), 6, "{output}");
+    assert!(
+        lines[..5].iter().all(|line| line.starts_with("Err(")),
+        "{output}"
+    );
+    assert_eq!(lines[5], "true");
+}

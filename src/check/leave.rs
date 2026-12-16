@@ -166,10 +166,7 @@ impl<'a> Scope<'a> {
         };
         let stops = self.signature.name == MAIN && self.signature.owner.is_none();
         if stops && option {
-            return Err(Error::at(
-                pos,
-                "a `?` in `main` stands behind a `Result`, whose `Err` says why the program ends, use `!` to stop the program on a `None`",
-            ));
+            return self.unwrap_value(value, owner, true, pos, '?');
         }
         self.tries.push((pos, option));
         let held = self.locals.len();

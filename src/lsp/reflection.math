@@ -55,7 +55,6 @@ StructType {
     // The method with this name.
     method(name: Text) -> Method? { .. }
 
-    // A builder with every slot empty. `Made` is this struct.
     builder<Made> -> Builder<Made> { .. }
 }
 
@@ -95,6 +94,10 @@ Field {
     type: Type
     // Its place in the struct, from 0.
     index: Z
+    description: Text
+    default: Text
+    named: Bool
+    flag: Bool
 }
 
 Field {

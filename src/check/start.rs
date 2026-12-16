@@ -2,7 +2,7 @@
 //! no value, which `math run` names after the file. And the tests, which
 //! `math test` runs.
 
-use super::{Tables, names::MAIN, template::Callee};
+use super::{Tables, names::MAIN, template::Callee, texts::BYTE};
 use crate::{
     error::{Error, Pos},
     typed::{Block, Expr, ExprKind, Function, Out, Statement, Test, Type},
@@ -65,23 +65,24 @@ pub(super) fn start(tables: &Tables, functions: &mut Vec<Function>) -> Result<us
     }
     let gives = tables.signatures[index].result;
     if name == MAIN {
-        if let Some(result) = &source.result
-            && tables.signatures[index].written != Some(Type::Unit)
-        {
+        if matches!(gives, Type::Unit | BYTE) {
+            return Ok(index);
+        }
+        if let Some(result) = &source.result {
             return Err(Error::at(
                 source.pos,
-                format!("`main` gives no value, remove `-> {}`", result.name),
+                format!(
+                    "`main` can only give `Void` or a `U8` exit code, remove `-> {}`",
+                    result.name
+                ),
             ));
         }
-        if gives != Type::Unit {
-            let tail = source.body.code().and_then(|body| body.tail.as_ref());
-            let pos = tail.map_or(source.pos, |tail| tail.pos);
-            return Err(Error::at(
-                pos,
-                "`main` gives no value, end this line with `;`",
-            ));
-        }
-        return Ok(index);
+        let tail = source.body.code().and_then(|body| body.tail.as_ref());
+        let pos = tail.map_or(source.pos, |tail| tail.pos);
+        return Err(Error::at(
+            pos,
+            "`main` can only give a `U8` exit code, end this line with `;` to discard the value",
+        ));
     }
     if gives == Type::Unit {
         return Ok(index);
@@ -136,7 +137,7 @@ fn starter(pos: Pos, body: Block) -> Function {
 }
 
 /// The tests of the build in the order of the source, each with the place
-/// of its code. A test gives no value, like `main`.
+/// of its code. A test gives no value.
 pub(super) fn tests(tables: &Tables) -> Result<Vec<Test>, Error> {
     let mut tests = Vec::with_capacity(tables.tests.len());
     for &index in &tables.tests {

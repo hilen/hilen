@@ -16,6 +16,7 @@ use crate::{
     export::{self, Exports, text},
     libfile::{About, ENDING, Library, Needs},
     project::{Project, Source},
+    script,
     target::target_in,
 };
 
@@ -270,7 +271,11 @@ impl Session {
         // The objects of a library are kept in its own `target`. A library
         // that cannot have one, like one in a folder that cannot change,
         // compiles each C file each time.
-        let folder = match target_in(&project.folder) {
+        let cached = self
+            .script
+            .then(|| script::cache(&project.folder))
+            .transpose()?;
+        let folder = match target_in(cached.as_deref().unwrap_or(&project.folder)) {
             Ok(target) => target.join(C_FOLDER).join(&project.name),
             Err(error) => {
                 eprintln!(

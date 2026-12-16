@@ -593,6 +593,7 @@ impl<'a> Tables<'a> {
         let mut fields = Vec::with_capacity(patterns.len());
         for (field, pattern) in source.fields.iter().zip(&patterns) {
             fields.push(Field {
+                source: field.details.as_ref().map(|_| field.pos),
                 name: field.name.clone(),
                 ty: self.make(pattern, &told, pos)?,
             });

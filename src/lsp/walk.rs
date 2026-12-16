@@ -2,17 +2,18 @@
 //! that does not fit is stepped over, so a line that is still being typed
 //! keeps what can be known of it.
 
+mod function;
 mod structs;
 
 use std::ops::Range;
 
 use super::{
     body::Body,
-    index::{Constant, Function, Index, Local, LocalKind, Role, Struct, Symbol, Ty, Written},
+    index::{Constant, Function, Index, Role, Struct, Symbol, Ty, Written},
     shelf::Book,
 };
 use crate::{
-    ast::{ANY, ARRAY, BinaryOp, DICTIONARY, FREES, KEY, Overload, PARAM, SECOND, TEST, VALUE},
+    ast::{ANY, ARRAY, BinaryOp, DICTIONARY, FREES, KEY, Overload, TEST, VALUE},
     lexer::{Token, TokenKind},
     names::starts_capital,
 };
@@ -256,21 +257,6 @@ impl<'a> Items<'a> {
     fn keyword(&mut self, at: usize) {
         let range = self.range(at);
         self.index.marks.push((range, Role::Keyword));
-    }
-
-    /// The first token of the head of the function whose name is at `at`:
-    /// in explicit code the `fn` in front of it, and a `test` or a
-    /// `static` in front of that.
-    fn head_start(&self, at: usize) -> usize {
-        let mut start = at;
-        if start > 0 && self.kind(start - 1) == Some(&TokenKind::Fn) {
-            start -= 1;
-            let test = matches!(self.kind(start.wrapping_sub(1)), Some(TokenKind::Ident(word)) if word == TEST);
-            if start > 0 && (test || self.kind(start - 1) == Some(&TokenKind::Static)) {
-                start -= 1;
-            }
-        }
-        start
     }
 
     /// The token at `at` is the first one of its line.
@@ -735,169 +721,6 @@ impl<'a> Items<'a> {
             whole,
             ty,
         });
-    }
-
-    /// A function, from its name on. `heads_function` saw that one starts
-    /// here.
-    fn function(&mut self) {
-        let range = self.range(self.at);
-        let start = self.head_start(self.at);
-        let column = self.tokens[start].pos.column;
-        let number = self.index.functions.len();
-        let after_static = self.at > 0 && self.kind(self.at - 1) == Some(&TokenKind::Static);
-        let on_type = after_static || self.kind(start) == Some(&TokenKind::Static);
-        let test = matches!(self.kind(start), Some(TokenKind::Ident(word)) if word == TEST);
-        let name = match self.kind(self.at) {
-            Some(TokenKind::Ident(name)) => {
-                let symbol = match self.owner.as_ref().and_then(Ty::owner) {
-                    Some(owner) => Symbol::Method {
-                        owner: owner.to_string(),
-                        name: name.clone(),
-                    },
-                    None => Symbol::Function(name.clone()),
-                };
-                self.index.name(&range, symbol, Role::Function);
-                name.clone()
-            }
-            // A method that says what an operator does, like `+ C { .. }`. A
-            // operator is no name, so it has no color and no place to jump to.
-            _ => match operator_at(self.tokens, self.at) {
-                Some((written, count)) => {
-                    self.at += count - 1;
-                    written.to_string()
-                }
-                None => String::new(),
-            },
-        };
-        self.at += 1;
-        let types = self.declare();
-        let mut function = Function {
-            name,
-            header: range.clone(),
-            range,
-            owner: self.owner.clone(),
-            on_type,
-            types,
-            result: None,
-            written: false,
-            locals: Vec::new(),
-            test,
-        };
-        // A `>=` ended the last type of the head: it holds the `=` of a
-        // body.
-        let mut equals = false;
-        if self.kind(self.at) == Some(&TokenKind::LeftParen) {
-            self.at += 1;
-            loop {
-                match (self.kind(self.at), self.kind(self.at + 1)) {
-                    // Explicit code writes `mut` in front of a parameter
-                    // the function changes, and the `self` of a method
-                    // with its type.
-                    (Some(TokenKind::Mut), _) => {
-                        self.keyword(self.at);
-                        self.at += 1;
-                    }
-                    (Some(TokenKind::SelfValue), Some(TokenKind::Colon)) => {
-                        self.keyword(self.at);
-                        self.at += 2;
-                        self.type_name();
-                    }
-                    // C gives a value back through a parameter with a `->`.
-                    (Some(TokenKind::Ident(param)), Some(TokenKind::Colon | TokenKind::Arrow)) => {
-                        let range = self.range(self.at);
-                        self.at += 2;
-                        let symbol = Symbol::Local {
-                            function: number,
-                            name: param.clone(),
-                        };
-                        self.index.name(&range, symbol, Role::Parameter);
-                        let ty = self.type_name();
-                        function.locals.push(Local {
-                            name: param.clone(),
-                            range,
-                            ty,
-                            kind: LocalKind::Parameter,
-                        });
-                    }
-                    (Some(TokenKind::Comma), _) => self.at += 1,
-                    (Some(TokenKind::RightParen), _) => {
-                        self.at += 1;
-                        break;
-                    }
-                    _ => break,
-                }
-            }
-        } else if self.takes_one(self.at) {
-            // The parameter has no name in the head, so it is defined
-            // where its type stands.
-            let range = self.range(self.at);
-            let written = self.plain();
-            equals = written.as_ref().is_some_and(|written| written.equals);
-            function.locals.push(Local {
-                name: PARAM.to_string(),
-                range,
-                ty: written.map(|written| written.ty),
-                kind: LocalKind::Parameter,
-            });
-        }
-        if !equals && self.kind(self.at) == Some(&TokenKind::Arrow) {
-            self.at += 1;
-            let written = self.written();
-            equals = written.as_ref().is_some_and(|written| written.equals);
-            function.result = written.map(|written| written.ty);
-            function.written = true;
-        }
-        // A body of Math of `[]=` gets the new element as `b`, and gives
-        // nothing.
-        let import_c = self.kind(self.at) == Some(&TokenKind::LeftBrace)
-            && self.kind(self.at + 1) == Some(&TokenKind::Import);
-        if function.name == Overload::IndexMut.written() && !import_c {
-            function.locals.push(Local {
-                name: SECOND.to_string(),
-                range: function.header.clone(),
-                ty: function.result.take(),
-                kind: LocalKind::Parameter,
-            });
-        }
-        function.header.end = self.range(self.at - 1).end - usize::from(equals);
-        let body = !equals && self.kind(self.at) == Some(&TokenKind::LeftBrace);
-        let value = equals || self.kind(self.at) == Some(&TokenKind::Equals);
-        self.index.functions.push(function);
-        // A body behind a `=` is 1 value, and ends with its line.
-        if value {
-            let first = if equals { self.at } else { self.at + 1 };
-            let end = self.line_end(first, column);
-            let start = self.range(self.at).start;
-            let stop = if end > first {
-                self.range(end - 1).end
-            } else {
-                start
-            };
-            self.index.bodies.push(start..stop);
-            self.bodies.push((number, first..end));
-            self.at = end;
-            return;
-        }
-        if !body {
-            return;
-        }
-        let first = self.at + 1;
-        let end = self.body_end(first, column);
-        let bytes = self.braces(first, end);
-        self.index.bodies.push(bytes);
-        // A body of `{ import C }` is C of the standard library, and gives
-        // no value of Math.
-        let import_c = end == first + 2
-            && self.kind(first) == Some(&TokenKind::Import)
-            && matches!(self.kind(first + 1), Some(TokenKind::Ident(word)) if word == "C");
-        if import_c {
-            self.keyword(first);
-        } else {
-            self.bodies.push((number, first..end));
-        }
-        // The `}` of a body that has its end is stepped over with it.
-        let closed = self.kind(end) == Some(&TokenKind::RightBrace);
-        self.at = if closed { end + 1 } else { end };
     }
 
     /// A test, from the word `test` on. `heads_test` saw that one starts

@@ -7,3 +7,46 @@ read_input -> Text { import C }
 args -> [Text] { import C }
 
 exit(code: U8) { import C }
+
+platform -> Text { import C }
+
+hostname -> Result<Text> { import C }
+
+Captured {
+    code: U8
+    output: Text
+    errors: Text
+}
+
+Captured {
+    static execute(program: Text, arguments: [Text], folder: Text, variables: [Text], collect: Bool) -> Result<Captured> { import C }
+
+    static entries(environment: [Text: Text]) -> Result<[Text]> {
+        entries: [Text] = []
+        for key in environment.keys {
+            if key.is_empty or key.contains("=") {
+                return Err("invalid environment name: {key}")
+            }
+            entries.append("{key}={environment[key]}")
+        }
+        Ok(entries)
+    }
+}
+
+run(program: Text, arguments: [Text]) -> Result<U8> {
+    result = Captured.execute(program, arguments, "", [], false)?
+    Ok(result.code)
+}
+
+capture(program: Text, arguments: [Text]) -> Result<Captured> {
+    Captured.execute(program, arguments, "", [], true)
+}
+
+run_with(program: Text, arguments: [Text], folder: Text, environment: [Text: Text]) -> Result<U8> {
+    result = Captured.execute(program, arguments, folder, Captured.entries(environment)?, false)?
+    Ok(result.code)
+}
+
+capture_with(program: Text, arguments: [Text], folder: Text, environment: [Text: Text]) -> Result<Captured> {
+    Captured.execute(program, arguments, folder, Captured.entries(environment)?, true)
+}

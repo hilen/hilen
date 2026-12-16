@@ -161,3 +161,34 @@ fn fmt_lays_out_the_long_names_of_lists() {
         "main {\n    xs: Array<R> = Array.new(1, 2)\n    ds: Dictionary<Text, R> = Dictionary.new(\"a\": 1, \"b\": 2)\n}\n"
     );
 }
+
+#[test]
+fn script_header_stays_on_the_first_line() {
+    let output = fmt("#!/usr/bin/env math\nmain{\nprint(1)\n}\n");
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(
+        output.stdout,
+        b"#!/usr/bin/env math\n\nmain {\n    print(1)\n}\n"
+    );
+}
+
+#[test]
+fn fmt_separates_functions_and_keeps_their_comments() {
+    let input = "#!/usr/bin/env math\n// Compute twice.\ndouble R=2*a\n// First line\n// Second line\nmain{} test adds{}\n";
+    let expected = "#!/usr/bin/env math\n\n// Compute twice.\ndouble R = 2 * a\n\n// First line\n// Second line\nmain {}\n\ntest adds {}\n";
+    for source in [input, expected] {
+        let output = fmt(source);
+        assert!(output.status.success(), "{output:?}");
+        assert_eq!(output.stdout, expected.as_bytes());
+    }
+}
+
+#[test]
+fn fmt_separates_methods_and_static_functions() {
+    let output = fmt("Point {\nx=1\nstatic y=2\nfn z() -> Z { 3 }\n}\nfn main() -> Void {}\n");
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(
+        output.stdout,
+        b"Point {\n    x = 1\n\n    static y = 2\n\n    fn z() -> Z { 3 }\n}\n\nfn main() -> Void {}\n"
+    );
+}

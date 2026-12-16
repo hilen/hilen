@@ -3,7 +3,10 @@ use std::{
     ops::Range,
 };
 
-use crate::error::{Error, Origin, Pos};
+use crate::{
+    error::{Error, Origin, Pos},
+    script,
+};
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum TokenKind {
@@ -232,6 +235,12 @@ pub fn scan(source: &str, origin: Origin) -> Scan {
         },
         comments: Vec::new(),
     };
+    if script::source(source) {
+        while lexer.peek().is_some_and(|c| c != '\n') {
+            lexer.bump();
+        }
+        lexer.comments.push(0..lexer.offset);
+    }
     let mut tokens = Vec::new();
     let mut error = None;
     // The texts whose values in braces are read now, the innermost last:

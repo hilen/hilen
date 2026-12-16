@@ -253,3 +253,23 @@ fn a_function_value_cannot_change_what_it_is_lent() {
         "main.math:3:20: `pop` changes an array, and `a` is lent to this function value, which cannot change"
     );
 }
+
+#[test]
+fn returning_a_field_in_a_struct_or_case_reads_it_before_cleanup() {
+    let source = r#"Record { code: Z note: Text }
+Status { code: Z }
+status -> Status {
+    item = Record { code: 17 note: "done" }
+    Status { code: item.code }
+}
+outcome -> Result<Z> {
+    item = Record { code: 23 note: "done" }
+    Ok(item.code)
+}
+main {
+    print(status().code)
+    print(outcome()?)
+}
+"#;
+    assert_eq!(freed(source), "17\n23\n");
+}

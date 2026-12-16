@@ -146,7 +146,11 @@ impl<'a> Scope<'a> {
     }
 
     /// The value of a constant, put in where its name stands at `pos`.
-    pub(super) fn constant_value(&mut self, index: usize, pos: Pos) -> Result<Expr, Error> {
+    pub(in crate::check) fn constant_value(
+        &mut self,
+        index: usize,
+        pos: Pos,
+    ) -> Result<Expr, Error> {
         let constants = &self.tables.constants;
         if let Some(start) = self.expanding.iter().position(|known| *known == index) {
             // Each constant of the ring needs the one behind it, and the
@@ -190,7 +194,8 @@ impl<'a> Scope<'a> {
         // A value the checker knows stays bare, it folds with what is
         // around it. A number and a text stay constants, which the C names.
         let named = value.ty.is_number() || value.ty == Type::Text;
-        if !named || matches!(value.kind, ExprKind::Known(_)) {
+        if !named || index >= tables.declared_constants || matches!(value.kind, ExprKind::Known(_))
+        {
             return Ok(value);
         }
         Ok(Expr {

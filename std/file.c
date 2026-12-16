@@ -1,7 +1,10 @@
+#define _DEFAULT_SOURCE
 #define _POSIX_C_SOURCE 200809L
+#define _DARWIN_C_SOURCE
 
 #include <dirent.h>
 #include <errno.h>
+#include <pwd.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -158,11 +161,11 @@ Result math_remove_file(TextView path) {
     if (!math_path_fits(path)) {
         return math_done(math_reason("remove", path, nullptr, MATH_ZERO));
     }
-    if (S_ISDIR(math_kind(path))) {
+    if (!math_is_symlink(path) && S_ISDIR(math_kind(path))) {
         return math_done(math_reason_of("remove", path, nullptr, EISDIR));
     }
     Text held = {};
-    int removed = remove(math_terminated(path, &held)) == 0;
+    int removed = unlink(math_terminated(path, &held)) == 0;
     int error = errno;
     Text_drop(held);
     if (!removed) {
@@ -305,4 +308,192 @@ Result_Text_list math_read_folder(TextView path) {
     }
     free(names);
     return (Result_Text_list){ .tag = RESULT_OK, .as.Ok = { list } };
+}
+
+static TextView math_trim_slashes(TextView path) {
+    while (path.length > 1 && path.bytes[path.length - 1] == '/') {
+        path.length--;
+    }
+    return path;
+}
+
+static int64_t math_name_start(TextView path) {
+    int64_t at = path.length;
+    while (at > 0 && path.bytes[at - 1] != '/') {
+        at--;
+    }
+    return at;
+}
+
+Text math_file_name(TextView path) {
+    path = math_trim_slashes(path);
+    int64_t start = math_name_start(path);
+    return Text_new(path.bytes + start, path.length - start);
+}
+
+Text math_parent_folder(TextView path) {
+    path.length = math_name_start(math_trim_slashes(path));
+    return path.length == 0 ? Text_of_c(".") : Text_clone(math_trim_slashes(path));
+}
+
+Text math_extension(TextView path) {
+    path = math_trim_slashes(path);
+    int64_t start = math_name_start(path);
+    for (int64_t at = path.length - 1; at > start; at--) {
+        if (path.bytes[at] == '.') {
+            return Text_new(path.bytes + at + 1, path.length - at - 1);
+        }
+    }
+    return Text_of_c("");
+}
+
+static Result_Text math_path_error(Text reason) {
+    return (Result_Text){ .tag = RESULT_ERR, .as.Err = { reason } };
+}
+
+static Result_Text math_path_result(char *path) {
+    Text text = Text_of_c(path);
+    free(path);
+    return (Result_Text){ .tag = RESULT_OK, .as.Ok = { text } };
+}
+
+Result_Text math_resolve_path(TextView path) {
+    if (!math_path_fits(path)) {
+        return math_path_error(math_reason("resolve", path, nullptr, MATH_ZERO));
+    }
+    Text held = {};
+    char *resolved = realpath(math_terminated(path, &held), nullptr);
+    int error = errno;
+    Text_drop(held);
+    if (resolved == nullptr) {
+        return math_path_error(math_reason_of("resolve", path, nullptr, error));
+    }
+    return math_path_result(resolved);
+}
+
+Result_Text math_home() {
+    const char *home = getenv("HOME");
+    if (home != nullptr && home[0] != 0) {
+        return (Result_Text){ .tag = RESULT_OK, .as.Ok = { Text_of_c(home) } };
+    }
+    struct passwd entry = {};
+    struct passwd *found = nullptr;
+    size_t size = 1024;
+    for (;;) {
+        char *data = malloc(size);
+        if (data == nullptr) {
+            math_stop("out of memory");
+        }
+        int error = getpwuid_r(getuid(), &entry, data, size, &found);
+        if (error == 0 && found != nullptr) {
+            Text folder = Text_of_c(entry.pw_dir);
+            free(data);
+            return (Result_Text){ .tag = RESULT_OK, .as.Ok = { folder } };
+        }
+        free(data);
+        if (error != ERANGE) {
+            return math_path_error(Text_of_c("cannot find the home folder"));
+        }
+        size *= 2;
+    }
+}
+
+Result_Text math_current_folder() {
+    char *folder = getcwd(nullptr, 0);
+    if (folder == nullptr) {
+        return math_path_error(Text_of_c(strerror(errno)));
+    }
+    return math_path_result(folder);
+}
+
+Result math_change_folder(TextView path) {
+    if (!math_path_fits(path)) {
+        return math_done(math_reason("enter", path, nullptr, MATH_ZERO));
+    }
+    Text held = {};
+    int status = chdir(math_terminated(path, &held));
+    int error = errno;
+    Text_drop(held);
+    return math_done(status == 0 ? (Text){} : math_reason_of("enter", path, nullptr, error));
+}
+
+Result_FileInfo math_file_info(TextView path) {
+    if (!math_path_fits(path)) {
+        Text reason = math_reason("inspect", path, nullptr, MATH_ZERO);
+        return (Result_FileInfo){ .tag = RESULT_ERR, .as.Err = { reason } };
+    }
+    Text held = {};
+    struct stat info = {};
+    int status = stat(math_terminated(path, &held), &info);
+    int error = errno;
+    Text_drop(held);
+    if (status != 0) {
+        Text reason = math_reason_of("inspect", path, nullptr, error);
+        return (Result_FileInfo){ .tag = RESULT_ERR, .as.Err = { reason } };
+    }
+#ifdef __APPLE__
+    struct timespec modified = info.st_mtimespec;
+#else
+    struct timespec modified = info.st_mtim;
+#endif
+    FileInfo value = {
+        .size = info.st_size,
+        .modified = { .stamp = modified.tv_sec * 1000 + modified.tv_nsec / 1000000, .zone = 0 },
+        .is_file = S_ISREG(info.st_mode),
+        .is_folder = S_ISDIR(info.st_mode),
+        .permissions = info.st_mode & 07777
+    };
+    return (Result_FileInfo){ .tag = RESULT_OK, .as.Ok = { value } };
+}
+
+bool math_is_symlink(TextView path) {
+    if (!math_path_fits(path)) {
+        return false;
+    }
+    Text held = {};
+    struct stat info = {};
+    bool link = lstat(math_terminated(path, &held), &info) == 0 && S_ISLNK(info.st_mode);
+    Text_drop(held);
+    return link;
+}
+
+Result math_make_symlink(TextView target, TextView path) {
+    if (!math_path_fits(target) || !math_path_fits(path)) {
+        return math_done(math_reason("link", path, &target, MATH_ZERO));
+    }
+    Text first = {};
+    Text second = {};
+    int status = symlink(math_terminated(target, &first), math_terminated(path, &second));
+    int error = errno;
+    Text_drop(first);
+    Text_drop(second);
+    return math_done(status == 0 ? (Text){} : math_reason_of("link", path, &target, error));
+}
+
+Result_Text math_read_symlink(TextView path) {
+    if (!math_path_fits(path)) {
+        return math_path_error(math_reason("read link", path, nullptr, MATH_ZERO));
+    }
+    Text held = {};
+    const char *name = math_terminated(path, &held);
+    size_t size = 128;
+    for (;;) {
+        char *data = malloc(size);
+        if (data == nullptr) {
+            math_stop("out of memory");
+        }
+        ssize_t got = readlink(name, data, size);
+        int error = errno;
+        if (got < 0 || (size_t)got < size) {
+            Text_drop(held);
+            if (got < 0) {
+                free(data);
+                return math_path_error(math_reason_of("read link", path, nullptr, error));
+            }
+            data[got] = 0;
+            return math_path_result(data);
+        }
+        free(data);
+        size *= 2;
+    }
 }

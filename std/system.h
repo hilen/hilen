@@ -3,6 +3,7 @@
 
 #include <stdint.h>
 
+#include "result.h"
 #include "text.h"
 
 [[noreturn]] void math_fail(const char *message);
@@ -13,6 +14,10 @@ Text math_read_line();
 Text math_read_input();
 void math_keep_args(int64_t argc, char **argv, int64_t skip);
 Array math_args();
+Text math_command_name();
 [[noreturn]] void math_exit(uint8_t code);
+
+Text math_platform();
+Result_Text math_hostname();
 
 #endif

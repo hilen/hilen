@@ -328,7 +328,19 @@ impl<'a> Printer<'a> {
         for field in &item.fields {
             inside.push(Doc::Hard);
             inside.extend(self.comments_before(field.pos.line));
-            inside.push(text(format!("{}: {}", field.name, type_text(&field.ty))));
+            let mut ty = type_text(&field.ty);
+            if let Some(details) = &field.details {
+                if details.flag {
+                    ty = "Flag".to_string();
+                } else if details.named {
+                    ty = format!("Named<{ty}>");
+                }
+                if details.default.is_some() {
+                    ty.push_str(" = ");
+                    ty.push_str(&details.spelling);
+                }
+            }
+            inside.push(text(format!("{}: {ty}", field.name)));
         }
         for case in &item.cases {
             inside.push(Doc::Hard);

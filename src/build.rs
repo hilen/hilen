@@ -27,7 +27,7 @@ use crate::{
     c_mode::{StdHeaders, std_headers},
     cache::{name_of, root, trim, trim_folders},
     check::{Tests, Used, World, check},
-    error::{self, Error, Origin, Texts, Unit},
+    error::{self, Error, Origin, Pos, Texts, Unit},
     export,
     lexer::lex,
     libfile::{About, ENDING},
@@ -36,6 +36,7 @@ use crate::{
     options::{Options, Wanted},
     parser::parse,
     project::{File, Project, SOURCE},
+    script,
     target::{Program, TARGET, target_in},
     typed,
 };
@@ -216,6 +217,7 @@ struct Front {
 }
 
 struct Session {
+    script: bool,
     /// A folder for what cannot be kept, gone with the build.
     scratch: TempDir,
     /// Every library of the build. A place in a `Unit::Library` is a place
@@ -255,16 +257,21 @@ fn built(path: &Path, start: Start, wanted: &Wanted, swap: Option<&Swap>) -> Res
         .map_err(Error::new)?;
     let mut session = Session::building(options)?;
     let Some(project) = project else {
-        if path.extension().is_none_or(|ending| ending != SOURCE) {
+        if path.extension().is_none_or(|ending| ending != SOURCE) && !script::is_script(path) {
             return Err(Error::new("a source file must end in `.math`").into());
         }
         let text = read_to_string(path)
             .map_err(|error| Error::new(format!("cannot read the file: {error}")))?;
+        let cached = script::source(&text)
+            .then(|| script::cache(path))
+            .transpose()?;
         let folder = path.parent().unwrap_or(Path::new(""));
         let name = path.file_stem().unwrap_or_default().to_string_lossy();
         let file = path.file_name().unwrap_or_default().to_string_lossy();
+        let folder = cached.as_deref().unwrap_or(folder);
+        let name = if cached.is_some() { "script" } else { &name };
         let target = swapped_target(target_of(folder)?, swap)?;
-        let program = Program::new(&target, &name, start.word());
+        let program = Program::new(&target, name, start.word());
         // A failed `expect` names the file, so the name is a part of the key.
         let named = session.options.name();
         let key = name_of(&[
@@ -291,8 +298,11 @@ fn built(path: &Path, start: Start, wanted: &Wanted, swap: Option<&Swap>) -> Res
             fresh: false,
         });
     };
+    session.script = project.script_index().is_some();
+    let cached = session.script.then(|| script::cache(path)).transpose()?;
     let uses = session.load_all(&project, &mut Vec::new())?;
-    let target = swapped_target(target_of(&project.folder)?, swap)?;
+    let folder = cached.as_deref().unwrap_or(&project.folder);
+    let target = swapped_target(target_of(folder)?, swap)?;
     let program = Program::new(&target, &project.name, start.word());
     let key = swapped_key(session.program_key(&project, &uses, start), swaps);
     if program.fresh(&key) {
@@ -410,6 +420,7 @@ impl Session {
     /// library are ready in it, as in a build.
     fn checking() -> Result<Self, Failed> {
         Ok(Self {
+            script: false,
             scratch: tempdir().map_err(Error::backend)?,
             libraries: Vec::new(),
             options: Options::debug(),
@@ -420,6 +431,7 @@ impl Session {
     /// A session that builds with `options`.
     fn building(options: Options) -> Result<Self, Failed> {
         let mut session = Self {
+            script: false,
             scratch: tempdir().map_err(Error::backend)?,
             libraries: Vec::new(),
             options,
@@ -496,6 +508,18 @@ impl Session {
                 for (at, file) in project.files.iter().enumerate() {
                     let tokens = lex(&file.text, Origin::File(at)).map_err(fail)?;
                     parse(&file.text, tokens, &mut source).map_err(fail)?;
+                    if script::source(&file.text)
+                        && !source.functions.iter().any(|function| {
+                            function.name == MAIN && function.pos.origin == Origin::File(at)
+                        })
+                    {
+                        let pos = Pos {
+                            origin: Origin::File(at),
+                            line: 1,
+                            column: 1,
+                        };
+                        return Err(fail(Error::at(pos, "a script needs a `main` block")));
+                    }
                 }
             }
             Code::Export { at, .. } => {

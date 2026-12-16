@@ -1,6 +1,7 @@
 use super::{Parser, unexpected};
 use crate::{
-    ast::{Binding, Body, CHandle, FREES, Foreign, Function, Import, Named, PARAM, Program, TEXT},
+    ast::binding::Binding,
+    ast::{Body, CHandle, FREES, Foreign, Function, Import, Named, PARAM, Program, TEXT},
     error::Error,
     lexer::{Token, TokenKind},
 };
@@ -241,6 +242,7 @@ impl Parser<'_> {
                 };
                 let ty = self.plain_type("a type")?;
                 params.push(Binding {
+                    details: None,
                     name: param,
                     pos: at,
                     ty,
@@ -257,6 +259,7 @@ impl Parser<'_> {
         } else if self.type_at(0) {
             let ty = self.plain_type("a type")?;
             params.push(Binding {
+                details: None,
                 name: PARAM.to_string(),
                 pos: ty.pos,
                 ty,

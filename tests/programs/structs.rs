@@ -452,7 +452,7 @@ fn a_value_of_the_wrong_type_is_refused() {
     );
     assert_eq!(
         point_error("main {\n    Point { x: 1 y: 2 }\n}\n"),
-        "main.math:4:5: `main` gives no value, end this line with `;`"
+        "main.math:4:5: `main` can only give a `U8` exit code, end this line with `;` to discard the value"
     );
     assert_eq!(
         point_error("main {\n    p: Point = 3\n}\n"),

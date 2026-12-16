@@ -19,3 +19,43 @@ folder_exists(path: Text) -> Bool { import C }
 rename(from: Text, to: Text) -> Result { import C }
 
 copy_file(from: Text, to: Text) -> Result { import C }
+
+join_path(folder: Text, name: Text) -> Text {
+    if name.starts_with("/") or folder.is_empty {
+        return name
+    }
+    if name.is_empty or folder.ends_with("/") {
+        return folder + name
+    }
+    "{folder}/{name}"
+}
+
+file_name(path: Text) -> Text { import C }
+
+parent_folder(path: Text) -> Text { import C }
+
+extension(path: Text) -> Text { import C }
+
+resolve_path(path: Text) -> Result<Text> { import C }
+
+home -> Result<Text> { import C }
+
+current_folder -> Result<Text> { import C }
+
+change_folder(path: Text) -> Result { import C }
+
+FileInfo {
+    size: Z
+    modified: Time
+    is_file: Bool
+    is_folder: Bool
+    permissions: Z
+}
+
+file_info(path: Text) -> Result<FileInfo> { import C }
+
+is_symlink(path: Text) -> Bool { import C }
+
+make_symlink(target: Text, path: Text) -> Result { import C }
+
+read_symlink(path: Text) -> Result<Text> { import C }

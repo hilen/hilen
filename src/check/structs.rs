@@ -178,6 +178,7 @@ impl<'a> Tables<'a> {
             };
             for (field, pattern) in item.fields.iter().zip(&field_patterns) {
                 fields.push(Field {
+                    source: field.details.as_ref().map(|_| field.pos),
                     name: field.name.clone(),
                     ty: self.make(pattern, &Told::default(), field.ty.pos)?,
                 });

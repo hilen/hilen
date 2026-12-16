@@ -1,0 +1,7 @@
+#!/usr/bin/env math
+
+main {
+    print(platform())
+    print(hostname()?)
+    print(home()?)
+}

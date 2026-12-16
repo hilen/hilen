@@ -270,6 +270,7 @@ pub struct Struct {
 
 #[derive(Clone)]
 pub struct Field {
+    pub source: Option<Pos>,
     pub name: String,
     pub ty: Type,
 }

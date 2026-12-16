@@ -98,6 +98,9 @@ impl Writer<'_> {
             let mut at = range.start;
             for (data_at, data) in case.data.iter().enumerate() {
                 let size = self.parts(*data);
+                if size == 0 && reals == (at..at) && target == Some(*data) {
+                    return Some(self.case_value(ty, case_at, data_at));
+                }
                 if size > 0 && reals.start >= at && reals.end <= at + size {
                     let inner = reals.start - at..reals.end - at;
                     return Some(format!(

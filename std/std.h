@@ -20,6 +20,7 @@
 #include "number.h"
 #include "option.h"
 #include "print.h"
+#include "process.h"
 #include "random.h"
 #include "result.h"
 #include "system.h"
@@ -45,5 +46,6 @@
 #include "sqlite.math.h"
 #include "json.math.h"
 #include "thread.math.h"
+#include "cli.math.h"
 
 #endif

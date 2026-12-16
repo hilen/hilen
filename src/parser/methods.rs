@@ -67,6 +67,9 @@ impl Parser<'_> {
                     ),
                 ));
             }
+            if !methods.is_empty() || !statics.is_empty() {
+                self.notes.function_heads.push(self.at);
+            }
             // A function called on the name of the type.
             if self.eat(&TokenKind::Static) {
                 self.eat(&TokenKind::Fn);

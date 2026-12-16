@@ -474,10 +474,24 @@ impl Frame {
     /// reads a later line changed gets a C local of its own where it was
     /// read.
     pub(super) fn settle(&mut self, held: Vec<Held>) -> Vec<String> {
+        self.settle_into(held, None)
+    }
+
+    pub(super) fn settle_parts(&mut self, held: Vec<Held>) -> (CExpr, Vec<String>) {
+        let mut whole = CExpr::none();
+        let texts = self.settle_into(held, Some(&mut whole));
+        (whole, texts)
+    }
+
+    fn settle_into(&mut self, held: Vec<Held>, mut whole: Option<&mut CExpr>) -> Vec<String> {
         let mut texts = vec![String::new(); held.len()];
         for (index, held) in held.into_iter().enumerate().rev() {
             let changed = self.changed_since(&held);
             if !changed {
+                if let Some(value) = &mut whole {
+                    value.reads.extend(held.expr.reads);
+                    value.memory |= held.expr.memory;
+                }
                 texts[index] = held.expr.text;
                 continue;
             }

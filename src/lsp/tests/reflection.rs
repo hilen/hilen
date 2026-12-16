@@ -34,7 +34,19 @@ fn a_match_on_a_type_gives_its_parts_to_an_editor() {
         ["name", "fields", "methods", "field", "method", "builder"]
     );
     let behind_field = known.offers(byte(SHOW, "field.", 0) + 6, SHOW);
-    assert_eq!(labels(&behind_field), ["name", "type", "index", "get"]);
+    assert_eq!(
+        labels(&behind_field),
+        [
+            "name",
+            "type",
+            "index",
+            "description",
+            "default",
+            "named",
+            "flag",
+            "get"
+        ]
+    );
     assert_eq!(
         symbol(&index, SHOW, "zero<", 0),
         Symbol::Function("zero".to_string())

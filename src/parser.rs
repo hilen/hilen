@@ -9,7 +9,8 @@ mod types;
 use std::{collections::HashSet, mem::replace};
 
 use crate::{
-    ast::{BinaryOp, Binding, Block, Constant, Expr, ExprKind, Program, Statement, Struct, TEST},
+    ast::binding::{Binding, FieldDetails},
+    ast::{BinaryOp, Block, Constant, Expr, ExprKind, Program, Statement, Struct, TEST, TypeName},
     error::{Error, Pos},
     lexer::{Token, TokenKind},
     names::starts_capital,
@@ -26,6 +27,7 @@ const SEMICOLON: &str =
 /// The formatter sets its spaces by it.
 #[derive(Default)]
 pub struct Notes {
+    pub function_heads: Vec<usize>,
     /// Each `-` that stands in front of a value, like the one of `-x`.
     pub negations: Vec<usize>,
     /// Each operator that is the name of a method, like the `+` of
@@ -73,6 +75,7 @@ pub fn parse(text: &str, tokens: Vec<Token>, program: &mut Program) -> Result<No
             TokenKind::Import => parser.import(program)?,
             // The words of explicit code say what an item is.
             TokenKind::Fn => {
+                parser.notes.function_heads.push(parser.at);
                 parser.advance();
                 program.functions.push(parser.function(ITEM, false)?);
             }
@@ -99,6 +102,7 @@ pub fn parse(text: &str, tokens: Vec<Token>, program: &mut Program) -> Result<No
                     && (parser.peek_at(1) == &TokenKind::Fn
                         || matches!(parser.peek_at(1), TokenKind::Ident(name) if !starts_capital(name))) =>
             {
+                parser.notes.function_heads.push(parser.at);
                 program.tests.push(parser.test()?);
             }
             // A child struct has a `{` behind its parent, where a constant
@@ -123,7 +127,10 @@ pub fn parse(text: &str, tokens: Vec<Token>, program: &mut Program) -> Result<No
                 program.impls.push(parser.methods()?);
             }
             _ if names_struct => program.structs.push(parser.structure()?),
-            _ => program.functions.push(parser.function(ITEM, false)?),
+            _ => {
+                parser.notes.function_heads.push(parser.at);
+                program.functions.push(parser.function(ITEM, false)?);
+            }
         }
     }
     program.lent.extend(parser.lent);
@@ -238,11 +245,17 @@ impl Parser<'_> {
             }
             // A parameter that the function changes has `mut` in front.
             let mutable = owner.is_none() && self.eat(&TokenKind::Mut);
+            let start = self.start();
             let (name, pos) = self.name(wanted)?;
             self.expect(&TokenKind::Colon, "`:`")?;
             let lent = owner.is_none() && self.eat(&TokenKind::Ampersand);
-            let ty = self.type_name("a type")?;
+            let mut ty = self.type_name("a type")?;
+            let details = match owner {
+                Some(owner) => self.field_details(owner, &name, start, &mut ty)?,
+                None => None,
+            };
             bindings.push(Binding {
+                details,
                 name,
                 pos,
                 ty,
@@ -257,6 +270,53 @@ impl Parser<'_> {
             }
         }
         Ok(bindings)
+    }
+
+    fn field_details(
+        &mut self,
+        owner: &str,
+        name: &str,
+        start: usize,
+        ty: &mut TypeName,
+    ) -> Result<Option<Box<FieldDetails>>, Error> {
+        let mut field = FieldDetails::default();
+        let mut lines = self.text[..start].rsplit('\n');
+        if lines.next().is_some_and(|tail| tail.trim().is_empty()) {
+            let mut docs: Vec<_> = lines
+                .map_while(|line| line.trim().strip_prefix("//").map(str::trim))
+                .collect();
+            docs.reverse();
+            field.description = docs.join(" ");
+        }
+        if ty.library.is_none() && ty.name == "Named" && !ty.args.is_empty() {
+            if ty.args.len() != 1 {
+                return Err(Error::at(ty.pos, "`Named` takes one type"));
+            }
+            field.named = true;
+            *ty = ty.args.remove(0);
+        } else if ty.library.is_none() && ty.name == "Flag" && ty.args.is_empty() {
+            field.named = true;
+            field.flag = true;
+            ty.name = "Bool".to_string();
+        }
+        if self.eat(&TokenKind::Equals) {
+            let at = self.start();
+            let value = self.expr()?;
+            let whole = at..self.read_to();
+            field.spelling = self.text[whole.clone()].to_string();
+            field.default = Some(Constant {
+                name: format!("{owner}.{name}"),
+                pos: value.pos,
+                ty: Some(ty.clone()),
+                value,
+                whole,
+                last_line: self.read_to_line(),
+            });
+        }
+        Ok(
+            (field.named || field.default.is_some() || !field.description.is_empty())
+                .then(|| Box::new(field)),
+        )
     }
 
     /// Refuses a `,` where a list has none between its pieces.

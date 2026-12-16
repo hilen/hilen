@@ -28,6 +28,7 @@ use crate::{
     lexer::scan,
     library,
     project::{MANIFEST, Project},
+    script,
 };
 
 /// Where in its file a mistake is.
@@ -66,7 +67,10 @@ fn mistake_of(project: &Project, failed: &Failed) -> Mistake {
         let file = PathBuf::from(file);
         // A source file of a library is named through the folder of the
         // project, like `app/../geo/point.math`.
-        let own = file.parent() == Some(project.folder.as_path());
+        let own = project
+            .files
+            .iter()
+            .any(|part| project.folder.join(&part.name) == file);
         let file = if own {
             file
         } else {
@@ -197,7 +201,7 @@ impl Server {
         }
         let mistake = looked.failed.map(|failed| mistake_of(&project, &failed));
         if let Some(mistake) = &mistake {
-            self.broke_in(&project.folder, mistake);
+            self.broke_in(&project.folder, mistake, uri);
         }
         self.shown(&project.folder, mistake.as_ref(), uri, version)
     }
@@ -236,7 +240,7 @@ impl Server {
     /// Each open file of the project in `folder` has the problem
     /// `mistake`: a file that has it on a line of its own, any other one in
     /// the file that has it.
-    fn broke_in(&mut self, folder: &Path, mistake: &Mistake) {
+    fn broke_in(&mut self, folder: &Path, mistake: &Mistake, changed: &Uri) {
         let text = match self
             .docs
             .iter()
@@ -254,7 +258,7 @@ impl Server {
             .docs
             .keys()
             .filter_map(|uri| Some((uri.clone(), file_of(uri)?)))
-            .filter(|(_, path)| path.parent() == Some(folder))
+            .filter(|(uri, _)| self.in_check(uri, changed, folder))
             .collect();
         for (uri, path) in open {
             let file = (path != mistake.file)
@@ -267,6 +271,12 @@ impl Server {
                 .flatten();
             self.broke(&uri, Problem { file, line });
         }
+    }
+
+    fn in_check(&self, uri: &Uri, changed: &Uri, folder: &Path) -> bool {
+        uri == changed
+            || (file_of(uri).is_some_and(|path| path.parent() == Some(folder))
+                && !self.docs.get(uri).is_some_and(|text| script::source(text)))
     }
 
     /// The problems of a project in the folder `folder` after a check:
@@ -290,7 +300,7 @@ impl Server {
         let mut open: Vec<&Uri> = self
             .docs
             .keys()
-            .filter(|uri| file_of(uri).is_some_and(|path| path.parent() == Some(folder)))
+            .filter(|uri| self.in_check(uri, changed, folder))
             .collect();
         // The order of a map differs from run to run.
         open.sort_by_key(|uri| (*uri != changed, uri.as_str()));

@@ -481,7 +481,7 @@ main {
     );
     assert_eq!(
         error("double T = a + a\n\nmain {\n    double(1)\n}\n"),
-        "main.math:4:5: `main` gives no value, end this line with `;`"
+        "main.math:4:5: `main` can only give a `U8` exit code, end this line with `;` to discard the value"
     );
     // 2 capital names compared are no type in `< >`.
     assert_eq!(

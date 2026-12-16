@@ -1,0 +1,14 @@
+#!/usr/bin/env math
+
+Command {
+    Build
+    Flash(Text)
+}
+
+main {
+    command: Command = cli()?
+    command {
+        Build print("Build")
+        Flash(disk) print("Flash {disk}")
+    }
+}

@@ -497,11 +497,17 @@ impl<'a> Scope<'a> {
             let value = self.typed(&init.value, fields[index].ty)?;
             values.push((part(structs, owner, index).start, value));
         }
-        if let Some(missing) = given.iter().position(|given| !given) {
-            return Err(Error::at(
-                pos,
-                format!("missing field `{}` of `{name}`", fields[missing].name),
-            ));
+        for (index, present) in given.iter().enumerate() {
+            if !present {
+                let Some((_, Some(default))) = self.tables.field_at(owner, index) else {
+                    return Err(Error::at(
+                        pos,
+                        format!("missing field `{}` of `{name}`", fields[index].name),
+                    ));
+                };
+                let value = self.constant_value(default, pos)?;
+                values.push((part(structs, owner, index).start, value));
+            }
         }
         if structs[owner].live {
             values.push((live_part(structs, owner), live()));
@@ -608,6 +614,18 @@ impl<'a> Scope<'a> {
                 return Err(Error::at(place, problem));
             }
             values.push((index, value));
+        }
+        for (index, field) in fields.iter().enumerate() {
+            if !given[index]
+                && let Some((_, Some(default))) = tables.field_details.get(&field.pos)
+            {
+                let value = self.constant_value(*default, pos)?;
+                if !tables.fits(&found.fields[index], value.ty, &mut told) {
+                    return Err(Error::at(field.pos, "the default does not fit this field"));
+                }
+                values.push((index, value));
+                given[index] = true;
+            }
         }
         if let Some(missing) = given.iter().position(|given| !given) {
             return Err(Error::at(

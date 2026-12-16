@@ -7,7 +7,7 @@ use std::{
     process::{Command, Stdio},
 };
 
-use super::{build, error, folder, math};
+use super::{build, error, folder, freed, math};
 
 /// What a program prints to stdout and to stderr, with `input` on stdin
 /// and the environment variables `vars` set.
@@ -253,5 +253,66 @@ fn an_exit_code_fits_in_8_bits() {
     assert_eq!(
         error("main {\n    exit(300)\n}\n"),
         "main.math:2:10: `300` does not fit a `U8`, which holds 0 to 255"
+    );
+}
+
+#[test]
+fn script_process_arguments_status_and_streams() {
+    let source = r#"main {
+    child = capture("sh", ["-c" "printf '%s' \"$1\"; printf warning >&2; exit 23" "name" "a b; *"])?
+    print(child.output)
+    print(child.errors)
+    print(child.code)
+    print(run("sh", ["-c" "exit 5"])?)
+    print(capture("missing-math-program-abc", []))
+}
+"#;
+    let out = freed(source);
+    assert!(out.starts_with("a b; *\nwarning\n23\n5\nErr("), "{out}");
+}
+
+#[test]
+fn script_process_folder_environment_and_large_output() {
+    let source = r#"main {
+    make_folder("child")?
+    make_symlink("/bin/sh", "child/local-tool")?
+    original = current_folder()?
+    before = env("HOME").value_or("")
+    settings = ["HOME": "new home" "PATH": "."]
+    child = capture_with("local-tool", ["-c" "printf '%s' \"$HOME\"; pwd >&2; exit 9"], "child", settings)?
+    print(child.output)
+    print(child.errors.trim == resolve_path("child")?)
+    print(child.code)
+    print(run_with("/bin/sh", ["-c" "printf '%s' \"$HOME\"; exit 6"], "child", settings)?)
+    print(current_folder()? == original)
+    print(env("HOME").value_or("") == before)
+    large = capture("sh", ["-c" "head -c 200000 /dev/zero >&2; head -c 180000 /dev/zero"])?
+    print(large.output.size)
+    print(large.errors.size)
+}
+"#;
+    assert_eq!(
+        freed(source),
+        "new home\ntrue\n9\nnew home6\ntrue\ntrue\n180000\n200000\n"
+    );
+}
+
+#[test]
+fn script_process_inherits_input_and_rejects_bad_names() {
+    let source = r#"main {
+    print(run("cat", [])?)
+    print(capture("echo", [letter(0)]))
+    print(run_with("pwd", [], "absent", [:]))
+    print(capture_with("echo", [], "", ["a=b": "c"]))
+}
+"#;
+    let (output, errors) = ran_with(source, "from stdin\n", &[]);
+    assert!(errors.is_empty(), "{errors}");
+    let lines: Vec<_> = output.lines().collect();
+    assert_eq!(lines.len(), 5, "{output}");
+    assert_eq!(&lines[..2], ["from stdin", "0"]);
+    assert!(
+        lines[2..].iter().all(|line| line.starts_with("Err(")),
+        "{output}"
     );
 }

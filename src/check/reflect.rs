@@ -53,7 +53,9 @@ fn fields_of(meta: Meta) -> &'static str {
         Meta::Case => "the fields `name`, `index` and `fields`",
         Meta::NumberType => "the fields `bits`, `signed` and `real`",
         Meta::FunctionType => "the fields `takes` and `gives`",
-        Meta::Field => "the fields `name`, `type` and `index`",
+        Meta::Field => {
+            "the fields `name`, `type`, `index`, `description`, `default`, `named` and `flag`"
+        }
         Meta::Method => "the fields `name`, `params`, `result` and `changes`",
         Meta::Param => "the fields `name` and `type`",
     }
@@ -256,6 +258,18 @@ impl<'a> Scope<'a> {
                 type_value(tables.slots(Made { owner, case })[index].1)
             }
             (Known::Field { index, .. }, "index") => whole(index),
+            (Known::Field { owner, case, index }, "description" | "default" | "named" | "flag") => {
+                let field = case
+                    .is_none()
+                    .then(|| tables.field_at(owner, index))
+                    .flatten();
+                match name {
+                    "description" => text(field.map_or("", |(info, _)| &info.description)),
+                    "default" => text(field.map_or("", |(info, _)| &info.spelling)),
+                    "named" => truth(field.is_some_and(|(info, _)| info.named)),
+                    _ => truth(field.is_some_and(|(info, _)| info.flag)),
+                }
+            }
             (Known::Method(function), "name") => text(tables.signatures[function].name),
             (Known::Method(function), "params") => {
                 let count = tables.signatures[function].params.len();

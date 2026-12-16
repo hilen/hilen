@@ -52,8 +52,7 @@ pub fn explicit_of(path: &Path) -> Result<String, Failed> {
         let mut written = session.explicit_front(&code, None, &[], Start::Main, Tests::Checked)?;
         return Ok(written.texts.swap_remove(0));
     };
-    let name = path.file_name().unwrap_or_default().to_string_lossy();
-    let Some(at) = project.files.iter().position(|file| file.name == name) else {
+    let Some(at) = project.requested_file(path) else {
         return Err(Error::new(format!(
             "{} is no source file of the project, name 1 of its `.math` files",
             path.display()

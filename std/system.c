@@ -1,5 +1,7 @@
 #define _POSIX_C_SOURCE 200809L
 
+#include <errno.h>
+#include <sys/utsname.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -87,6 +89,20 @@ void math_keep_args(int64_t argc, char **argv, int64_t skip) {
     math_skipped = skip;
 }
 
+Text math_command_name() {
+    if (math_argc == 0) {
+        return Text_of_c("program");
+    }
+    const char *path = math_argv[0];
+    const char *slash = strrchr(path, '/');
+    const char *name = slash == nullptr ? path : slash + 1;
+    size_t size = strlen(name);
+    if (size > 5 && strcmp(name + size - 5, ".math") == 0) {
+        size -= 5;
+    }
+    return Text_new(name, (int64_t)size);
+}
+
 Array math_args() {
     Array args = math_texts_new();
     for (int64_t at = 1 + math_skipped; at < math_argc; at++) {
@@ -97,4 +113,26 @@ Array math_args() {
 
 void math_exit(uint8_t code) {
     exit((int)code);
+}
+
+Text math_platform() {
+    struct utsname host = {};
+    if (uname(&host) != 0) {
+        return Text_of_c("unknown");
+    }
+    if (strcmp(host.sysname, "Darwin") == 0) {
+        return Text_of_c("macos");
+    }
+    if (strcmp(host.sysname, "Linux") == 0) {
+        return Text_of_c("linux");
+    }
+    return Text_of_c(host.sysname);
+}
+
+Result_Text math_hostname() {
+    struct utsname host = {};
+    if (uname(&host) != 0) {
+        return (Result_Text){ .tag = RESULT_ERR, .as.Err = { Text_of_c(strerror(errno)) } };
+    }
+    return (Result_Text){ .tag = RESULT_OK, .as.Ok = { Text_of_c(host.nodename) } };
 }

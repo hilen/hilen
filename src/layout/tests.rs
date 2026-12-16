@@ -46,6 +46,7 @@ fn with_fields(name: &str, fields: &[Type]) -> Struct {
             .iter()
             .enumerate()
             .map(|(at, ty)| Field {
+                source: None,
                 name: format!("f{at}"),
                 ty: *ty,
             })

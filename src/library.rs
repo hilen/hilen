@@ -19,7 +19,7 @@ pub struct File {
 
 /// The files in the order the compiler reads them. A constant sees only
 /// the constants above it, so a file that uses one comes after its file.
-pub const FILES: [File; 17] = [
+pub const FILES: [File; 18] = [
     File {
         name: "consts.math",
         text: include_str!("../std/consts.math"),
@@ -105,6 +105,11 @@ pub const FILES: [File; 17] = [
         text: include_str!("../std/thread.math"),
         on_use: false,
     },
+    File {
+        name: "cli.math",
+        text: include_str!("../std/cli.math"),
+        on_use: false,
+    },
 ];
 
 pub fn shared_type(name: &str) -> bool {
@@ -171,7 +176,7 @@ pub const STD_HEADER: &str = "std.h";
 /// headers of the standard library.
 pub const STD_FOLDER: &str = "std";
 
-pub const HEADERS: [CFile; 17] = [
+pub const HEADERS: [CFile; 18] = [
     c_file!("std.h"),
     c_file!("array.h"),
     c_file!("callbacks.h"),
@@ -182,6 +187,7 @@ pub const HEADERS: [CFile; 17] = [
     c_file!("number.h"),
     c_file!("option.h"),
     c_file!("print.h"),
+    c_file!("process.h"),
     c_file!("random.h"),
     c_file!("result.h"),
     c_file!("system.h"),
@@ -194,7 +200,7 @@ pub const HEADERS: [CFile; 17] = [
 /// The header only the C of the standard library includes.
 pub const MEMORY_HEADER: CFile = c_file!("memory.h");
 
-pub const SOURCES: [CFile; 16] = [
+pub const SOURCES: [CFile; 17] = [
     c_file!("array.c"),
     c_file!("callbacks.c"),
     c_file!("dictionary.c"),
@@ -204,6 +210,7 @@ pub const SOURCES: [CFile; 16] = [
     c_file!("memory.c"),
     c_file!("number.c"),
     c_file!("print.c"),
+    c_file!("process.c"),
     c_file!("random.c"),
     c_file!("shortest.c"),
     c_file!("system.c"),

@@ -49,7 +49,18 @@ impl<'a> Scope<'a> {
                 ),
             ));
         };
-        let ty = tables.structs[owner]
+        self.unwrap_value(value, owner, option, pos, '!')
+    }
+
+    pub(super) fn unwrap_value(
+        &self,
+        value: Expr,
+        owner: usize,
+        option: bool,
+        pos: Pos,
+        operator: char,
+    ) -> Result<Expr, Error> {
+        let ty = self.tables.structs[owner]
             .cases
             .first()
             .and_then(|case| case.data.first())
@@ -60,15 +71,15 @@ impl<'a> Scope<'a> {
         if let Some(Known::Option(held)) = constant(&value) {
             return match held {
                 Some(held) => Ok(known(*held, ty)),
-                None => Err(Error::at(pos, "`!` found `None`")),
+                None => Err(Error::at(pos, format!("`{operator}` found `None`"))),
             };
         }
-        let place = tables.world.place(pos);
+        let place = self.tables.world.place(pos);
         Ok(Expr {
             kind: ExprKind::Unwrap {
                 value: Box::new(value),
                 option,
-                message: format!("{place}: `!` found "),
+                message: format!("{place}: `{operator}` found "),
             },
             ty,
         })

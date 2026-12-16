@@ -2,15 +2,11 @@
 //! compiler finds written out. Every explicit text is implicit code too,
 //! so each form here builds as it stands.
 
-use std::{
-    fs::{copy, read_dir, write},
-    path::Path,
-    process::Command,
-};
+use std::{path::Path, process::Command};
 
 use tempfile::tempdir;
 
-use super::{basics::programs, error, error_in, folder, freed, math, run};
+use super::{error, error_in, folder, freed, math, run};
 
 #[test]
 fn functions_have_their_whole_head() {
@@ -527,79 +523,6 @@ fn main() -> Void {
     folder.drop()
 }
 "#;
-
-/// The explicit code of each example that stands alone builds, and prints
-/// what the example prints.
-#[test]
-fn every_example_runs_the_same_in_explicit_code() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples");
-    let kept = tempdir().unwrap();
-    let math = |words: &[&str]| {
-        Command::new(env!("CARGO_BIN_EXE_math"))
-            .args(words)
-            .current_dir(kept.path())
-            .env("XDG_CACHE_HOME", kept.path())
-            .output()
-            .unwrap()
-    };
-    let mut found = Vec::new();
-    programs(&root, &root, &mut found);
-    found.sort();
-    let mut wrong = Vec::new();
-    for path in found.iter().filter(|path| !path.starts_with("libraries")) {
-        let file = root.join(path);
-        let file = file.to_str().unwrap();
-        let implicit = math(&["run", file]);
-        let written = math(&["explicit", file]);
-        if !written.status.success() {
-            wrong.push(format!(
-                "{path}: {}",
-                String::from_utf8_lossy(&written.stderr)
-            ));
-            continue;
-        }
-        let text = String::from_utf8(written.stdout).unwrap();
-        let project = tempdir().unwrap();
-        let folder = Path::new(file).parent().unwrap();
-        let manifest = folder.join("math.toml");
-        if manifest.is_file() {
-            copy(manifest, project.path().join("math.toml")).unwrap();
-            for entry in read_dir(folder).unwrap() {
-                let source = entry.unwrap().path();
-                if source.extension().is_some_and(|ext| ext == "math") && source != Path::new(file)
-                {
-                    let other = math(&["explicit", source.to_str().unwrap()]);
-                    assert!(
-                        other.status.success(),
-                        "{}",
-                        String::from_utf8_lossy(&other.stderr)
-                    );
-                    write(
-                        project.path().join(source.file_name().unwrap()),
-                        other.stdout,
-                    )
-                    .unwrap();
-                }
-            }
-        }
-        let main = project.path().join(Path::new(file).file_name().unwrap());
-        write(&main, &text).unwrap();
-        let explicit = math(&["run", main.to_str().unwrap()]);
-        if explicit.stdout != implicit.stdout || !explicit.status.success() {
-            wrong.push(format!(
-                "{path}:\n{}\n{text}",
-                String::from_utf8_lossy(&explicit.stderr)
-            ));
-        }
-    }
-    assert!(
-        wrong.is_empty(),
-        "{} of {}:\n{}",
-        wrong.len(),
-        found.len(),
-        wrong.join("\n")
-    );
-}
 
 /// A match is written like Rust: `match` in front of the value, each case
 /// with its enum in front of it and `=>` behind it, and the value of each

@@ -74,6 +74,7 @@ impl Tables<'_> {
         for (name, ty) in slots {
             let slot = self.struct_copy(option, ty, pos)?;
             fields.push(Field {
+                source: None,
                 name,
                 ty: Type::Struct(slot),
             });
@@ -157,7 +158,6 @@ fn holds(slot: Expr) -> Expr {
 }
 
 impl<'a> Scope<'a> {
-    /// `info.builder` or `case.builder`: a builder with every slot empty.
     pub(super) fn builder_value(&mut self, made: Made, pos: Pos) -> Result<Expr, Error> {
         let tables = self.tables;
         let Some(&builder) = tables.builders.get(&made) else {
@@ -170,8 +170,15 @@ impl<'a> Scope<'a> {
             let Type::Struct(option) = slot.ty else {
                 return Ok(unknown());
             };
-            let empty = self.tagged(option, 1, Vec::new(), pos)?;
-            values.push((part(&tables.structs, builder, at).start, empty));
+            let initial = if made.case.is_none()
+                && let Some((_, Some(default))) = tables.field_at(made.owner, at)
+            {
+                let value = self.constant_value(default, pos)?;
+                self.tagged(option, 0, vec![value], pos)?
+            } else {
+                self.tagged(option, 1, Vec::new(), pos)?
+            };
+            values.push((part(&tables.structs, builder, at).start, initial));
         }
         Ok(Expr {
             kind: ExprKind::Literal(values),

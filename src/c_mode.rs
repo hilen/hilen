@@ -64,7 +64,7 @@ use crate::{
     error::{Error, Origin, Pos, Unit},
     library::{STD_FOLDER, STD_HEADER},
     link::CLinks,
-    typed::{Function, Program},
+    typed::{Function, Program, Type},
 };
 
 /// The C name of the `main` of Math. `main` is the one of C.
@@ -72,6 +72,7 @@ const MAIN_NAME: &str = "math_main";
 /// The C function behind `args`. Only a program that calls it needs the
 /// `main` of C to keep its arguments.
 const ARGS: &str = "math_args";
+const COMMAND: &str = "math_command_name";
 
 /// The C of 1 Math file, with the lines of the source each part of it
 /// stands for, see `starts`.
@@ -469,8 +470,12 @@ impl<'a> Writer<'a> {
             } else {
                 out.line("int main() {");
             }
-            out.line(&format!("    {}();", self.functions[main]));
-            out.line("    return 0;");
+            if self.function_at(main).result == Type::Unit {
+                out.line(&format!("    {}();", self.functions[main]));
+                out.line("    return 0;");
+            } else {
+                out.line(&format!("    return {}();", self.functions[main]));
+            }
             out.line("}");
         }
         if self.entry {
@@ -670,7 +675,12 @@ impl<'a> Writer<'a> {
                 None => links.unlisted |= function.pos.origin.unit() != Unit::Std,
             }
         }
-        let args = |at: usize| self.program.functions[at].import_c.as_deref() == Some(ARGS);
+        let args = |at: usize| {
+            matches!(
+                self.program.functions[at].import_c.as_deref(),
+                Some(ARGS | COMMAND)
+            )
+        };
         links.args = self.externs.borrow().iter().any(|at| args(*at))
             || self.direct.borrow().iter().any(|at| args(*at))
             || (0..self.queued.len()).any(|at| self.queued[at] && args(at));

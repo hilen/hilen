@@ -12,7 +12,10 @@ use super::{c_of_programs, code_only, std_files};
 const WORDS_OF_C: &[&str] = &[
     "_Alignof",
     "_Atomic",
+    "_DARWIN_C_SOURCE",
     "_DEFAULT_SOURCE",
+    "_GNU_SOURCE",
+    "__APPLE__",
     "_POSIX_C_SOURCE",
     "_Static_assert",
     "__attribute__",

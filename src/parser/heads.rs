@@ -2,7 +2,8 @@
 
 use super::{Parser, unexpected};
 use crate::{
-    ast::{BinaryOp, Binding, Block, Body, Function, Overload, PARAM, Receiver, SECOND},
+    ast::binding::Binding,
+    ast::{BinaryOp, Block, Body, Function, Overload, PARAM, Receiver, SECOND},
     error::Error,
     lexer::{Token, TokenKind},
     names::starts_capital,
@@ -138,6 +139,7 @@ impl Parser<'_> {
         } else if self.type_at(0) {
             let ty = self.plain_type("a type")?;
             vec![Binding {
+                details: None,
                 name: PARAM.to_string(),
                 pos: ty.pos,
                 ty,
@@ -336,6 +338,7 @@ fn element_written(mut function: Function) -> Function {
         && let Some(ty) = function.result.take()
     {
         function.params.push(Binding {
+            details: None,
             name: SECOND.to_string(),
             pos: ty.pos,
             ty,

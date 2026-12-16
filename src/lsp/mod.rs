@@ -64,6 +64,7 @@ use crate::{
     lexer::{Scan, is_name, scan},
     library,
     project::Project,
+    script,
 };
 
 const NAME: &str = "math";
@@ -444,7 +445,11 @@ impl Server {
         let Some(path) = file_of(uri) else {
             return Ok(None);
         };
-        let Some(mut project) = Project::find(&path)? else {
+        let found = match self.docs.get(uri) {
+            Some(text) if script::source(text) => Project::script(&path, text.clone())?,
+            _ => Project::find(&path)?,
+        };
+        let Some(mut project) = found else {
             return Ok(None);
         };
         self.open_texts(&mut project);

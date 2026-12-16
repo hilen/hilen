@@ -168,3 +168,30 @@ main {
     assert_eq!(describe("home"), "home: Text");
     assert_eq!(describe("letters"), "letters: Z");
 }
+
+#[test]
+fn cli_fields_expose_their_parsed_types() {
+    let source = "Args {\n    host: Named<Text> = \"local\"\n    recursive: Flag\n}\n\nmain {\n    options: Args = cli()?\n    target = options.host\n    deep = options.recursive\n}\n";
+    let index = full(source);
+    let known = Known::new(&index, books());
+    assert_eq!(
+        known.describe(&local(0, "target"), source).unwrap(),
+        "target: Text"
+    );
+    assert_eq!(
+        known.describe(&local(0, "deep"), source).unwrap(),
+        "deep: Bool"
+    );
+}
+
+#[test]
+fn cli_direct_field_keeps_its_type() {
+    let source =
+        "Args { repo: Text }\n\nmain {\n    repo = cli<Args>()?.repo\n    print(repo)\n}\n";
+    let index = full(source);
+    let known = Known::new(&index, books());
+    assert_eq!(
+        known.describe(&local(0, "repo"), source).unwrap(),
+        "repo: Text"
+    );
+}

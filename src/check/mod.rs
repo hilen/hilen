@@ -63,6 +63,7 @@ pub use self::{
     strict::left_out,
 };
 use crate::{
+    ast::binding::FieldDetails,
     ast::{self, ANY, BOOL, BinaryOp, Body, HEAP, Overload, TEXT, TypeName, VOID, WEAK},
     error::{Error, Pos, Unit},
     meta::Known,
@@ -141,6 +142,8 @@ struct Tables<'a> {
     /// The structs that are no templates, then the copies of the template
     /// structs.
     structs: Vec<Struct>,
+    declared_constants: usize,
+    field_details: HashMap<Pos, (&'a FieldDetails, Option<usize>)>,
     /// Each struct as a message names it. A copy has the type of its `T`
     /// there, like `Pair<R>`, where its name is the `Pair` a value prints
     /// with.
@@ -273,7 +276,7 @@ pub fn check<'a>(program: &'a ast::Program, world: &'a World<'a>) -> Result<Prog
             numbers.append(&mut read.numbers);
         }
     }
-    for constant in &tables.constants {
+    for constant in &tables.constants[..tables.declared_constants] {
         gathered.note_constant(&tables, constant.source.pos, constant.signature.result);
     }
     let facts = gathered.done(&tables);
@@ -293,8 +296,7 @@ pub fn check<'a>(program: &'a ast::Program, world: &'a World<'a>) -> Result<Prog
     let tests = start::tests(&tables)?;
     let tests = (world.tests == Tests::Run).then_some(tests);
     add_values(values, &mut functions);
-    let constants = tables
-        .constants
+    let constants = tables.constants[..tables.declared_constants]
         .iter()
         .map(|constant| typed::Constant {
             name: constant.source.name.clone(),
@@ -363,6 +365,8 @@ impl<'a> Tables<'a> {
         Self {
             world,
             structs: Vec::new(),
+            declared_constants: 0,
+            field_details: HashMap::new(),
             labels: Vec::new(),
             copied: Vec::new(),
             struct_names: Names::default(),
@@ -597,25 +601,46 @@ impl<'a> Tables<'a> {
                     ),
                 ));
             }
-            let signature = Signature {
-                name,
-                owner: None,
-                changes: None,
-                params: Vec::new(),
-                takes: Vec::new(),
-                projection: None,
-                result: Type::Unknown,
-                written: None,
-                copy: None,
-                test: false,
-                known: None,
-                import_c: None,
-            };
             let unit = source.pos.origin.unit();
             self.constant_names.insert(unit, name, self.constants.len());
-            self.constants.push(Constant { source, signature });
+            self.add_constant(source);
+        }
+        self.declared_constants = self.constants.len();
+        for field in program.structs.iter().flat_map(|item| &item.fields) {
+            if let Some(details) = &field.details {
+                let index = details
+                    .default
+                    .as_ref()
+                    .map(|value| self.add_constant(value));
+                self.field_details.insert(field.pos, (details, index));
+            }
         }
         Ok(())
+    }
+
+    fn add_constant(&mut self, source: &'a ast::Constant) -> usize {
+        let signature = Signature {
+            name: &source.name,
+            owner: None,
+            changes: None,
+            params: Vec::new(),
+            takes: Vec::new(),
+            projection: None,
+            result: Type::Unknown,
+            written: None,
+            copy: None,
+            test: false,
+            known: None,
+            import_c: None,
+        };
+        let index = self.constants.len();
+        self.constants.push(Constant { source, signature });
+        index
+    }
+
+    fn field_at(&self, owner: usize, index: usize) -> Option<(&'a FieldDetails, Option<usize>)> {
+        let pos = self.structs[owner].fields[index].source?;
+        self.field_details.get(&pos).copied()
     }
 
     /// A type as the source names it.

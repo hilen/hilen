@@ -1,9 +1,7 @@
 //! The formatter. `math fmt` reads a program on stdin and prints it in the
 //! form the language has for it.
 //!
-//! A line break ends a value in Math, so the formatter keeps every line
-//! break and every token as typed. It sets the spaces inside a line, the
-//! indent of a line and the empty lines between the lines.
+//! A line break can end a value, so only a new function can split a line.
 
 use std::{iter::once, ops::Range};
 
@@ -30,6 +28,7 @@ pub enum Refused {
 /// The code and the comment of 1 line of the source.
 #[derive(Clone, Default)]
 struct Line {
+    separate: bool,
     /// The tokens of the line, by their place in the list.
     tokens: Range<usize>,
     /// The bytes of the `//` comment the line ends with.
@@ -55,8 +54,10 @@ pub fn format(source: &str) -> Result<String, Refused> {
         tokens: &tokens,
         notes: &notes,
     };
-    let text = layout.text(&lines(source, &tokens, &comments));
-    if reads_the_same(source, &tokens, &notes.type_brackets, &comments, &text) {
+    let mut lines = lines(source, &tokens, &comments);
+    separate_functions(&mut lines, &tokens, &notes, source);
+    let text = layout.text(&lines);
+    if reads_the_same(source, &tokens, &notes, &comments, &text) {
         Ok(text)
     } else {
         Err(Refused::Changed)
@@ -93,6 +94,35 @@ fn lines(source: &str, tokens: &[Token], comments: &[Range<usize>]) -> Vec<Line>
         lines[home[line]].comment = Some(comment.clone());
     }
     lines
+}
+
+fn separate_functions(lines: &mut Vec<Line>, tokens: &[Token], notes: &Notes, source: &str) {
+    for &head in notes.function_heads.iter().rev() {
+        let mut at = tokens[head].pos.line - 1;
+        while lines[at].inside {
+            at -= 1;
+        }
+        if lines[at].tokens.start < head {
+            let line = &mut lines[at];
+            let next = Line {
+                tokens: head..line.tokens.end,
+                comment: line.comment.take(),
+                separate: true,
+                inside: false,
+            };
+            line.tokens.end = head;
+            lines.insert(at + 1, next);
+            continue;
+        }
+        while at > 0
+            && lines[at - 1].tokens.is_empty()
+            && let Some(comment) = &lines[at - 1].comment
+            && source[comment.clone()].starts_with("//")
+        {
+            at -= 1;
+        }
+        lines[at].separate = true;
+    }
 }
 
 fn opens(kind: &TokenKind) -> bool {
@@ -189,6 +219,7 @@ impl Layout<'_> {
             if line.inside {
                 continue;
             }
+            empty |= line.separate;
             let code = &self.tokens[line.tokens.clone()];
             let Some(last) = code.last() else {
                 if line.comment.is_none() {
@@ -369,50 +400,34 @@ impl Layout<'_> {
     }
 }
 
-/// The first and the last line of a token.
-type Lines = (usize, usize);
-
-/// The formatted text has the tokens and the comments of the source, with
-/// a line break between the same tokens. So it parses to the same program.
 fn reads_the_same(
     source: &str,
     tokens: &[Token],
-    brackets: &[usize],
+    notes: &Notes,
     comments: &[Range<usize>],
     text: &str,
 ) -> bool {
     let after = scan(text, Origin::Program);
-    // Each token with its line. A `>=` that ends a type stands in the
-    // formatted text as its `>` and a `=`.
-    let split = |at: usize, token: &Token| {
-        let glued = token.kind == TokenKind::GreaterEqual && brackets.binary_search(&at).is_ok();
-        let kinds = if glued {
-            vec![TokenKind::Greater, TokenKind::Equals]
+    let new_line = |tokens: &[Token], at: usize| {
+        at > 0
+            && tokens[at].kind != TokenKind::End
+            && tokens[at - 1].last_line < tokens[at].pos.line
+    };
+    let mut before = Vec::new();
+    for (at, token) in tokens.iter().enumerate() {
+        let starts =
+            new_line(tokens, at) || (at > 0 && notes.function_heads.binary_search(&at).is_ok());
+        if token.kind == TokenKind::GreaterEqual && notes.type_brackets.binary_search(&at).is_ok() {
+            before.push((TokenKind::Greater, starts));
+            before.push((TokenKind::Equals, false));
         } else {
-            vec![token.kind.clone()]
-        };
-        let lines = (token.pos.line, token.last_line);
-        kinds.into_iter().map(move |kind| (kind, lines))
-    };
-    let before: Vec<(TokenKind, Lines)> = tokens
-        .iter()
-        .enumerate()
-        .flat_map(|(at, token)| split(at, token))
-        .collect();
-    let after_tokens: Vec<(TokenKind, Lines)> = after
-        .tokens
-        .iter()
-        .map(|token| (token.kind.clone(), (token.pos.line, token.last_line)))
-        .collect();
-    // The parser reads the end of the file as a line break of its own.
-    let new_line = |tokens: &[(TokenKind, Lines)], at: usize| {
-        at > 0 && tokens[at].0 != TokenKind::End && tokens[at - 1].1.1 < tokens[at].1.0
-    };
+            before.push((token.kind.clone(), starts));
+        }
+    }
     after.error.is_none()
-        && before.len() == after_tokens.len()
-        && (0..before.len()).all(|at| {
-            before[at].0 == after_tokens[at].0
-                && new_line(&before, at) == new_line(&after_tokens, at)
+        && before.len() == after.tokens.len()
+        && before.iter().enumerate().all(|(at, (kind, starts))| {
+            *kind == after.tokens[at].kind && *starts == new_line(&after.tokens, at)
         })
         && comments.len() == after.comments.len()
         && comments
@@ -510,13 +525,13 @@ mod tests {
         // A `>=` behind a type is its `>` and a `=`.
         assert_eq!(
             formatted("total Pair<R>=a.first\nmain{x:Pair<Pair<R>>=p\n}\n"),
-            "total Pair<R> = a.first\nmain { x: Pair<Pair<R>> = p\n}\n"
+            "total Pair<R> = a.first\n\nmain { x: Pair<Pair<R>> = p\n}\n"
         );
         // The `>` of a type ends its line, the one of a condition has a
         // value behind it.
         assert_eq!(
             formatted("Line {\nfrom: Pair<R>\nto: Pair<R>\n}\nmain {\nif a >\nb { print(a) }\n}\n"),
-            "Line {\n    from: Pair<R>\n    to: Pair<R>\n}\nmain {\n    if a >\n        b { print(a) }\n}\n"
+            "Line {\n    from: Pair<R>\n    to: Pair<R>\n}\n\nmain {\n    if a >\n        b { print(a) }\n}\n"
         );
     }
 
@@ -606,7 +621,9 @@ P {
             "V { x: R y: R }
 V {
     + V = V { x: x + a.x y: y + a.y }
+
     - = V { x: -x y: -y }
+
     ^ R = self
 }
 "
@@ -679,6 +696,7 @@ main { // start
 
 Counter {
     bump { count = count + 1 }
+
     next { count = count + 1 count }
 }
 ";

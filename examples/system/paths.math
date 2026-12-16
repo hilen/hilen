@@ -1,0 +1,12 @@
+#!/usr/bin/env math
+
+main {
+    folder = current_folder()?
+    path = join_path(folder, "notes.txt")
+    print(file_name(path))
+    print(parent_folder(path))
+    print(extension(path))
+    print(resolve_path(".")?)
+    print(file_info(folder)?.modified)
+    print(is_symlink(path))
+}

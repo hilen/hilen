@@ -19,6 +19,7 @@ use crate::{
     lexer::is_name,
     names::is_small_case,
     options::Profiles,
+    script,
 };
 
 /// The name of the project file.
@@ -98,6 +99,11 @@ impl Project {
     /// project file itself, or a source file next to one. None for a source
     /// file that stands alone.
     pub fn find(path: &Path) -> Result<Option<Self>, Error> {
+        if script::is_script(path) {
+            let path = path.canonicalize().map_err(Error::backend)?;
+            let text = read_to_string(&path).map_err(Error::backend)?;
+            return Self::script(&path, text);
+        }
         let folder = if path.is_dir() {
             path
         } else {
@@ -119,6 +125,37 @@ impl Project {
         } else {
             Ok(None)
         }
+    }
+
+    pub fn script_index(&self) -> Option<usize> {
+        self.files
+            .iter()
+            .position(|file| script::source(&file.text))
+    }
+
+    pub fn requested_file(&self, path: &Path) -> Option<usize> {
+        self.script_index().or_else(|| {
+            let name = path.file_name()?.to_string_lossy();
+            self.files.iter().position(|file| file.name == name)
+        })
+    }
+
+    pub fn script(path: &Path, text: String) -> Result<Option<Self>, Error> {
+        let Some(folder) = path
+            .ancestors()
+            .skip(1)
+            .find(|dir| dir.join(MANIFEST).is_file())
+        else {
+            return Ok(None);
+        };
+        let mut project = Self::read(folder)?;
+        let name = path.strip_prefix(folder).expect("ancestor of script");
+        project.files.retain(|file| folder.join(&file.name) != path);
+        project.files.push(File {
+            name: name.to_string_lossy().into_owned(),
+            text,
+        });
+        Ok(Some(project))
     }
 
     /// Reads the project in a folder.
@@ -228,6 +265,9 @@ fn sources(folder: &Path) -> Result<Vec<File>, Error> {
     for path in paths {
         let text = read_to_string(&path)
             .map_err(|error| Error::new(format!("{}: {error}", path.display())))?;
+        if script::source(&text) {
+            continue;
+        }
         let name = path.file_name().unwrap_or(path.as_os_str());
         files.push(File {
             name: name.to_string_lossy().into_owned(),

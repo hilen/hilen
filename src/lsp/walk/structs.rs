@@ -60,7 +60,13 @@ impl Items<'_> {
                             name: field.clone(),
                         };
                         self.index.name(&range, symbol, Role::Field);
-                        let ty = self.type_name();
+                        let ty = self.type_name().map(|ty| match ty {
+                            Ty::Of(name, mut args) if name == "Named" && args.len() == 1 => {
+                                args.remove(0)
+                            }
+                            Ty::Struct(name) if name == "Flag" => Ty::Bool,
+                            other => other,
+                        });
                         item.fields.push(Field {
                             name: field.clone(),
                             range,

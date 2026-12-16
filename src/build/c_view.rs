@@ -22,12 +22,7 @@ pub fn c_of(path: &Path) -> Result<CCode, Failed> {
         let file = path.file_name().unwrap_or_default().to_string_lossy();
         return c_of_text(&text, &file);
     };
-    let name = path.file_name().unwrap_or_default().to_string_lossy();
-    let at = project
-        .files
-        .iter()
-        .position(|file| file.name == name)
-        .unwrap_or(0);
+    let at = project.requested_file(path).unwrap_or(0);
     c_of_project(&project, at)
 }
 

@@ -92,7 +92,7 @@ fn a_wrong_return_is_refused() {
     );
     assert_eq!(
         error("main {\n    return 5\n}\n"),
-        "main.math:1:1: `main` gives no value, end this line with `;`"
+        "main.math:1:1: `main` can only give a `U8` exit code, end this line with `;` to discard the value"
     );
     assert_eq!(
         error("X = 1\nY = return\n\nmain {\n}\n"),
@@ -206,10 +206,22 @@ fn a_wrong_question_mark_is_refused() {
         error("main {\n    x = 5\n    print(x?)\n}\n"),
         "main.math:3:12: a `?` stands behind a `Result` or an optional value, but this is a `Z`"
     );
-    assert_eq!(
-        error("main {\n    x: Z? = Some(5)\n    print(x?)\n}\n"),
-        "main.math:3:12: a `?` in `main` stands behind a `Result`, whose `Err` says why the program ends, use `!` to stop the program on a `None`"
-    );
+}
+
+#[test]
+fn main_accepts_optional_values_and_results_together() {
+    let source = r#"main {
+    x: Z? = Some(5)
+    print(x?)
+    print(read_folder(".")?.is_empty)
+    missing: Text? = None
+    print(missing?)
+    print("never")
+}
+"#;
+    let (printed, told) = stops(source);
+    assert_eq!(printed, "5\nfalse\n");
+    assert_eq!(told, "main.math:6:18: `?` found `None`\n");
 }
 
 /// A way out in the middle of a value drops the values that were

@@ -1,5 +1,8 @@
+pub mod binding;
+
 use std::{collections::HashSet, ops::Range};
 
+use self::binding::Binding;
 use crate::error::Pos;
 
 /// The function that ends the program, so a call of it leaves its block.
@@ -216,21 +219,6 @@ pub struct Constant {
     pub whole: Range<usize>,
     /// The line its value ends on, from 1.
     pub last_line: usize,
-}
-
-/// A name with its type: a field of a struct or a parameter of a function.
-pub struct Binding {
-    pub name: String,
-    pub pos: Pos,
-    pub ty: TypeName,
-    /// A parameter written with `mut`, which the function changes.
-    pub mutable: bool,
-    /// A parameter written with `&` in front of its type, which the
-    /// function only reads.
-    pub lent: bool,
-    /// The head writes only its type, and the language names it `a`, or
-    /// `b` for the new element of `[]=`.
-    pub unnamed: bool,
 }
 
 /// A type as the source names it: `R`, `T` or a struct. A template struct

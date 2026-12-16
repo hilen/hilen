@@ -111,7 +111,7 @@ impl Writer<'_> {
                     held.push(f.hold(value, self.c_type(field.ty)));
                 }
                 f.waiting.truncate(waiting);
-                let texts = f.settle(held);
+                let (whole, texts) = f.settle_parts(held);
                 // A field of no parts has the place of the next one, and
                 // nothing to set.
                 let placed: Vec<(usize, String)> = fields
@@ -120,7 +120,7 @@ impl Writer<'_> {
                     .filter(|((_, field), _)| self.parts(field.ty) > 0)
                     .map(|((start, _), text)| (*start, text))
                     .collect();
-                CExpr::fixed(self.literal(expr.ty, &placed))
+                whole.with(self.literal(expr.ty, &placed))
             }
             ExprKind::Variant { case, values } => {
                 let mut held = Vec::with_capacity(values.len());
@@ -131,8 +131,8 @@ impl Writer<'_> {
                     held.push(f.hold(computed, self.c_type(value.ty)));
                 }
                 f.waiting.truncate(waiting);
-                let data = f.settle(held);
-                CExpr::fixed(self.variant(expr.ty, *case, &data))
+                let (whole, data) = f.settle_parts(held);
+                whole.with(self.variant(expr.ty, *case, &data))
             }
             ExprKind::CaseOf(value) => {
                 let (read, owned) = self.operand(value, f)?;

@@ -456,3 +456,34 @@ fn an_open_export_is_read_again_when_its_library_changes() {
     assert!(editor.problems().diagnostics.is_empty());
     editor.end();
 }
+
+#[test]
+fn script_in_a_subfolder_sees_shared_code() {
+    let dir = tempdir().unwrap();
+    write_files(
+        &dir,
+        &[
+            ("math.toml", "[package]\nname = \"tools\"\n"),
+            ("shared.math", "half R = a / 2\n"),
+            ("other.math", "#!/usr/bin/env math\nmain { print(0) }\n"),
+        ],
+    );
+    let mut editor = Editor::start();
+    let uri = address(&dir.path().join("bin/first"));
+    open(
+        &mut editor,
+        &uri,
+        "#!/usr/bin/env math\nmain { print(half(2)) }\n",
+    );
+    let result = editor.problems();
+    assert_eq!(result.uri, uri);
+    assert!(result.diagnostics.is_empty(), "{result:?}");
+    retype(
+        &mut editor,
+        &uri,
+        2,
+        "#!/usr/bin/env math\nmain { print(nope) }\n",
+    );
+    let result = editor.problems();
+    assert_eq!(result.diagnostics[0].range.start.line, 1);
+}

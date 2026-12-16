@@ -23,12 +23,15 @@ mod number;
 mod options;
 mod parser;
 mod project;
+mod script;
 #[cfg(unix)]
 mod slot;
 mod target;
 mod testing;
 mod typed;
 
+#[cfg(unix)]
+use std::os::unix::process::CommandExt;
 use std::{
     env::args,
     io::{Read, Write, stdin, stdout},
@@ -99,7 +102,7 @@ fn main() -> ExitCode {
             };
             match run_words(rest) {
                 Some((start, passed)) => {
-                    run(Path::new(file), start, passed, &wanted).map_err(told(file))
+                    run(Path::new(file), start, passed, &wanted, true).map_err(told(file))
                 }
                 None => return usage(),
             }
@@ -129,6 +132,14 @@ fn main() -> ExitCode {
         [word, file] if word == C => c_of(Path::new(file))
             .map_err(told(file))
             .and_then(|code| print(&code.text, "math c")),
+        [file, passed @ ..] if script::is_script(Path::new(file)) => run(
+            Path::new(file),
+            Start::Main,
+            passed,
+            &Wanted::default(),
+            false,
+        )
+        .map_err(told(file)),
         words => match build_flags(words) {
             (wanted, [file]) => build(Path::new(file), Start::Main, &wanted)
                 .map(|_| ExitCode::SUCCESS)
@@ -189,7 +200,7 @@ fn compare_words(words: &[String]) -> Option<(Asked<'_>, &str)> {
 /// Tells how to call `math`.
 fn usage() -> ExitCode {
     eprintln!(
-        "usage: math [build flags] <file.math or project folder>\n       math run [build flags] <file.math or project folder> [function that takes no value] [-- arguments]\n       math test [build flags] <file.math or project folder>\n       math export <library file or project folder>\n       math explicit <file.math>\n       math c <file.math or library folder>\n       math compare [build flags] <file.math or project folder> [<file>.<label>.c ...] [--runs N] [--asm folder]\n       math fmt < file.math\n       math lsp\nbuild flags: --release for the profile `release`, -O0 to -O3, -Os, -g, -g0, -flto, -fno-lto, and any other flag of cc"
+        "usage: math <script with #!/usr/bin/env math> [arguments]\n       math [build flags] <file.math or project folder>\n       math run [build flags] <file.math or project folder> [function that takes no value] [-- arguments]\n       math test [build flags] <file.math or project folder>\n       math export <library file or project folder>\n       math explicit <file.math>\n       math c <file.math or library folder>\n       math compare [build flags] <file.math or project folder> [<file>.<label>.c ...] [--runs N] [--asm folder]\n       math fmt < file.math\n       math lsp\nbuild flags: --release for the profile `release`, -O0 to -O3, -Os, -g, -g0, -flto, -fno-lto, and any other flag of cc"
     );
     ExitCode::from(2)
 }
@@ -290,6 +301,7 @@ fn run(
     start: Start,
     passed: &[String],
     wanted: &Wanted,
+    times: bool,
 ) -> Result<ExitCode, Failed> {
     let started = Instant::now();
     let (place, fresh) = match build(source, start, wanted)? {
@@ -300,8 +312,17 @@ fn run(
         }
     };
     let built = started.elapsed();
-    let (status, ran) = with_program(place, |path| started_program(path, passed))?;
-    tell_times(fresh, built, ran);
+    let (status, ran) = with_program(place, |path| {
+        let mut command = Command::new(path);
+        #[cfg(unix)]
+        if !times || script::is_script(source) {
+            command.arg0(source);
+        }
+        started_program(command, passed)
+    })?;
+    if times {
+        tell_times(fresh, built, ran);
+    }
     // A program that a signal ended has no code.
     let code = status.code().and_then(|code| u8::try_from(code).ok());
     Ok(code.map_or(ExitCode::FAILURE, ExitCode::from))
@@ -352,11 +373,12 @@ fn with_program<T>(
     }
 }
 
-/// Starts the program at `path` with the arguments `passed` and waits for
-/// its end. Gives how it ended and how long it ran.
-fn started_program(path: &Path, passed: &[String]) -> Result<(ExitStatus, Duration), Failed> {
+fn started_program(
+    mut command: Command,
+    passed: &[String],
+) -> Result<(ExitStatus, Duration), Failed> {
     let started = Instant::now();
-    let status = Command::new(path)
+    let status = command
         .args(passed)
         .status()
         .map_err(|error| Error::new(format!("cannot start the program: {error}")))?;

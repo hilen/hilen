@@ -1,0 +1,363 @@
+command_name -> Text { import C }
+
+CliField {
+    name: Text
+    kind: Text
+    description: Text
+    fallback: Text
+    named: Bool
+    flag: Bool
+    optional: Bool
+    many: Bool
+}
+
+CliField {
+    static describe(field: Field) -> CliField {
+        optional = field.type {
+            Option(_) true
+            _ false
+        }
+        many = field.type {
+            Array(_) true
+            _ false
+        }
+        kind = field.type {
+            Option(inner) "{inner}"
+            Array(inner) "{inner}"
+            _ "{field.type}"
+        }
+        name = if field.name == "{field.index}" {
+            "arg{field.index + 1}"
+        } else {
+            if field.named { field.name.split("_").join("-") } else { field.name }
+        }
+        CliField {
+            name: name
+            kind: kind
+            description: field.description
+            fallback: field.default
+            named: field.named
+            flag: field.flag
+            optional: optional or many or field.flag or not field.default.is_empty
+            many: many
+        }
+    }
+
+    short(fields: [CliField]) -> Text {
+        first = name.part(0, 0)
+        if first == "h" {
+            return ""
+        }
+        for other in fields {
+            if other.named and other.name != name and other.name.starts_with(first) {
+                return ""
+            }
+        }
+        "-" + first
+    }
+
+    usage -> Text {
+        label = if many { "{name}..." } else { name.clone() }
+        if optional { "[{label}]" } else { "<{label}>" }
+    }
+
+    help(fields: [CliField]) -> Text {
+        line = "  "
+        if named {
+            alias = short(fields)
+            if not alias.is_empty {
+                line += "{alias}, "
+            }
+            line += "--{name}"
+            if not flag {
+                line += " <{kind}>"
+            }
+        } else {
+            line += name
+        }
+        if not description.is_empty {
+            line += "  {description}"
+        }
+        if not fallback.is_empty {
+            line += " [default: {fallback}]"
+        }
+        line
+    }
+}
+
+CliParser {
+    command: Text
+    fields: [CliField]
+}
+
+CliParser {
+    static command_word(name: Text) -> Text {
+        word = ""
+        for i = 0..name.size {
+            c = name.byte(i)
+            if 'A' <= c <= 'Z' {
+                if i > 0 and 'a' <= name.byte(i - 1) <= 'z' {
+                    word += "-"
+                }
+                word += letter(Z(c) + 32)
+            } else {
+                if c == '_' {
+                    word += "-"
+                } else {
+                    word += letter(Z(c))
+                }
+            }
+        }
+        word
+    }
+
+    usage -> Text {
+        line = "Usage: {command}"
+        for field in fields {
+            if not field.named {
+                line += " {field.usage}"
+            }
+        }
+        line + " [options]"
+    }
+
+    help {
+        print(usage)
+        first = true
+        for field in fields {
+            if not field.named {
+                if first {
+                    print("\nArguments:")
+                    first = false
+                }
+                print(field.help(fields))
+            }
+        }
+        print("\nOptions:")
+        for field in fields {
+            if field.named {
+                print(field.help(fields))
+            }
+        }
+        print("  -h, --help  Show help")
+        exit(0)
+    }
+
+    find(key: Text) -> Z? {
+        for i = 0..fields.count {
+            if fields[i].named and (key == "--{fields[i].name}" or key == fields[i].short(fields)) {
+                return Some(i)
+            }
+        }
+        None
+    }
+
+    parse(words: [Text]) -> Result<[[Text]]> {
+        values: [[Text]] = []
+        rest = false
+        for field in fields {
+            if field.named {
+                if field.name == "help" {
+                    return Err("--help is reserved")
+                }
+            } else {
+                if rest {
+                    return Err("a list must be the last positional argument")
+                }
+                rest = field.many
+            }
+            values.append([])
+        }
+        plain: [Text] = []
+        before_rest = 0
+        options = true
+        at = 0
+        while at < words.count {
+            word = words[at].clone()
+            at++
+            if options and word == "--" {
+                options = false
+                continue
+            }
+            if options and (word == "-h" or word == "--help") {
+                help()
+            }
+            if not options or not word.starts_with("-") or word == "-" or ('0' <= word.byte(1) <= '9') {
+                if options or not rest {
+                    before_rest++
+                }
+                plain.append(word)
+                continue
+            }
+            key = word.split("=")[0]
+            index = find(key) else {
+                return Err("unknown option {key}\n{usage}")
+            }
+            if not fields[index].many and not values[index].is_empty {
+                return Err("duplicate option --{fields[index].name}")
+            }
+            if fields[index].flag {
+                if word != key {
+                    return Err("{key} takes no value")
+                }
+                values[index].append("true")
+            } else {
+                if word != key {
+                    values[index].append(word.part(key.size + 1, word.size - 1))
+                } else {
+                    if at == words.count or words[at].starts_with("--") or words[at] == "-h" or find(words[at]).value_or(-1) >= 0 {
+                        return Err("missing value for {key}")
+                    }
+                    values[index].append(words[at].clone())
+                    at++
+                }
+            }
+        }
+        needed = 0
+        for field in fields {
+            if not field.named and not field.optional {
+                needed++
+            }
+        }
+        next = 0
+        for i = 0..fields.count {
+            field = fields[i].clone()
+            if not field.named {
+                if not field.optional {
+                    needed = needed - 1
+                }
+                if field.many {
+                    while next < plain.count {
+                        values[i].append(plain[next].clone())
+                        next++
+                    }
+                } else {
+                    if next < plain.count and (not field.optional or before_rest - next > needed) {
+                        values[i].append(plain[next].clone())
+                        next++
+                    }
+                }
+            }
+            if values[i].is_empty and not field.optional {
+                if field.named {
+                    return Err("missing option --{field.name}\n{usage}")
+                }
+                return Err("missing argument {field.name}\n{usage}")
+            }
+        }
+        if next < plain.count {
+            return Err("unexpected argument {plain[next]}\n{usage}")
+        }
+        Ok(values)
+    }
+}
+
+cli_value(words: [Text], name: Text) -> Result<T> = T.type {
+    Text Ok(words[0].clone())
+    Bool {
+        if words.is_empty or words[0] == "false" {
+            return Ok(false)
+        }
+        if words[0] == "true" {
+            return Ok(true)
+        }
+        Err("expected true or false for {name}, got {words[0]}")
+    }
+    Number(_) {
+        parsed: Result<T> = from_json(words[0])
+        parsed {
+            Ok(number) Ok(number)
+            Err(_) Err("expected {T.type} for {name}, got {words[0]}")
+        }
+    }
+    Option(_) {
+        if words.is_empty {
+            return Ok(None)
+        }
+        Ok(Some(cli_value(words, name)?))
+    }
+    Array(_) {
+        items: T = []
+        for word in words {
+            items.append(cli_value([word.clone()], name)?)
+        }
+        Ok(items)
+    }
+    _ refuse("cannot parse {T.type} as a command argument")
+}
+
+cli_parse(command: Text, words: [Text]) -> Result<T> = T.type {
+    Struct(info) {
+        fields: [CliField] = []
+        for field in info.fields {
+            fields.append(CliField.describe(field))
+        }
+        parser = CliParser { command: command.clone() fields: fields }
+        values = parser.parse(words)?
+        draft = info.builder
+        for field in info.fields {
+            if field.default.is_empty or not values[field.index].is_empty {
+                draft.set(field, cli_value(values[field.index], field.name)?)
+            }
+        }
+        draft.build {
+            Some(made) Ok(made)
+            None Err("missing argument\n{parser.usage}")
+        }
+    }
+    Enum(info) {
+        names: [Text] = []
+        for case in info.cases {
+            names.append(CliParser.command_word(case.name))
+        }
+        usage = "Usage: {command} <command> [arguments]\n\nCommands:\n  " + names.join("\n  ")
+        if words.is_empty {
+            return Err("missing command\n{usage}")
+        }
+        if words[0] == "--help" or words[0] == "-h" {
+            print(usage)
+            print("\nOptions:\n  -h, --help  Show help")
+            exit(0)
+        }
+        for case in info.cases {
+            if words[0] == names[case.index] {
+                subcommand = "{command} {words[0]}"
+                rest: [Text] = []
+                for i = 1..words.count {
+                    rest.append(words[i].clone())
+                }
+                draft = case.builder
+                fields: [CliField] = []
+                for field in case.fields {
+                    field.type {
+                        Struct(_) {
+                            if case.fields.count != 1 {
+                                refuse("a command with a struct needs just that struct")
+                            }
+                            draft.set(field, cli_parse(subcommand, rest)?)
+                        }
+                        _ fields.append(CliField.describe(field))
+                    }
+                }
+                if fields.count == case.fields.count {
+                    parser = CliParser { command: subcommand.clone() fields: fields }
+                    values = parser.parse(rest)?
+                    for field in case.fields {
+                        field.type {
+                            Struct(_) {}
+                            _ draft.set(field, cli_value(values[field.index], field.name)?)
+                        }
+                    }
+                }
+                draft.build {
+                    Some(made) { return Ok(made) }
+                    None { return Err("missing arguments for {subcommand}") }
+                }
+            }
+        }
+        Err("unknown command {words[0]}\n{usage}")
+    }
+    _ refuse("cli needs a struct or an enum")
+}
+
+cli -> Result<T> = cli_parse(command_name, args)
