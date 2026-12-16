@@ -1,0 +1,18 @@
+HasText {
+    text: Text
+}
+
+HasText {
+    get_text = text
+}
+
+main {
+    let a = HasText { text: "Hello" }
+
+    print(a.get_text)
+    print(a.get_text)
+
+    a.get_text += "kokoko"
+
+    print(a.get_text)
+}

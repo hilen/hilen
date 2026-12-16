@@ -200,16 +200,20 @@ pub(super) fn symbol(tables: &Tables, signature: &Signature, source: &ast::Funct
         Some(library) => format!("{library}."),
         None => String::new(),
     };
-    // Each copy of a template is a function of its own, so the type of
-    // its `T` is a part of its symbol. A `static` function has its type in
-    // its symbol, so 2 types can have one of the same name.
-    let of = match signature.copy {
-        Some(copy) if copy.knowns != 0 => {
-            format!("..{}.k{}", tables.symbol_name(copy.of), copy.knowns)
+    let mut of = String::new();
+    if let Some(copy) = signature.copy {
+        let key = if signature.owner.is_some() && source.on_type.is_none() {
+            tables.method_key(copy)
+        } else {
+            Some(copy.of)
+        };
+        if let Some(ty) = key {
+            of = format!("..{}", tables.symbol_name(ty));
         }
-        Some(copy) => format!("..{}", tables.symbol_name(copy.of)),
-        None => String::new(),
-    };
+        if copy.knowns != 0 {
+            of = format!("{of}.k{}", copy.knowns);
+        }
+    }
     if let Some(on_type) = &source.on_type {
         return format!("math_static_{library}{on_type}.{name}{of}");
     }

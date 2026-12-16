@@ -6,6 +6,55 @@ use std::process::Command;
 
 use super::{build, error, freed};
 
+#[test]
+fn getters_and_forwarders_borrow_for_reads() {
+    let source = r#"Cell { data: T }
+Cell { get = data }
+pass T = a
+name Text = pass(a)
+read Cell<Text> = name(a.get)
+main {
+    let item = Cell { data: "Hello" }
+    print(item.get)
+    print(item.get)
+    print(read(item))
+    print(read(item))
+    words = Cell { data: ["a" "b"] }
+    print(pass(words.get))
+    print(words.get)
+    nested = Cell { data: item }
+    print(nested.get.get)
+    print(nested.get.get)
+    moved = nested.get
+    print(moved.get)
+}
+"#;
+    let expected =
+        "Hello\nHello\nHello\nHello\n[\"a\" \"b\"]\n[\"a\" \"b\"]\nHello\nHello\nHello\n";
+    assert_eq!(freed(source), expected);
+    assert_eq!(copies(source), (expected.to_string(), 0));
+}
+
+#[test]
+fn getters_and_forwarders_move_for_ownership() {
+    for value in ["item.get", "pass(item.get)", "pass(item).get"] {
+        let source = format!(
+            r#"Cell {{ data: Text }}
+Cell {{ get = data }}
+pass T = a
+main {{
+    item = Cell {{ data: "Hello" }}
+    moved = {value}
+    print(moved)
+    print(item)
+}}
+"#
+        );
+        let message = error(&source);
+        assert!(message.contains("moved away on line 6"), "{message}");
+    }
+}
+
 /// What a program prints, and how many texts, lists and function values
 /// it copied.
 fn copies(source: &str) -> (String, i64) {

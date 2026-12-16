@@ -244,7 +244,12 @@ impl Tables<'_> {
                         continue;
                     }
                 };
+                let projection = super::projection::of(self, &read.function);
                 let signature = &mut self.signatures[index];
+                if signature.projection != projection {
+                    signature.projection = projection;
+                    grew = true;
+                }
                 if signature.result == Type::Unknown && read.gives != Type::Unknown {
                     signature.result = read.gives;
                     grew = true;

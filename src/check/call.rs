@@ -545,7 +545,8 @@ impl<'a> Scope<'a> {
             Callee::Function(function) => {
                 let signature = &tables.signatures[function];
                 for (at, (arg, wanted)) in args.iter().zip(&signature.params).enumerate() {
-                    values.push(self.lent(arg, *wanted, signature.takes.contains(&at))?);
+                    let takes = signature.projection.is_none() && signature.takes.contains(&at);
+                    values.push(self.lent(arg, *wanted, takes)?);
                 }
                 self.lent_args(function, args)?;
                 function
@@ -732,6 +733,12 @@ impl<'a> Scope<'a> {
         } else {
             values
         };
+        if let Some(projection) = &signature.projection
+            && let Some(base) = receiver.as_ref().or_else(|| values.first())
+            && super::heap::is_place(base)
+        {
+            return Ok(projection.read(base.clone(), signature.result));
+        }
         // A parameter the function takes moves the value of the call.
         let mut taken = Vec::with_capacity(values.len());
         for (at, value) in values.into_iter().enumerate() {

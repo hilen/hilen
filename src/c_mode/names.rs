@@ -343,7 +343,38 @@ pub(super) fn capitals(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::cdecl::{std_enums, std_structs};
+    use crate::{
+        build::c_view::c_of_text,
+        cdecl::{std_enums, std_structs},
+    };
+
+    #[test]
+    fn method_names_keep_only_their_own_type_parameters() {
+        let source = r"Cell { data: T }
+Cell {
+    get = data
+    set T { self.data = a }
+    other<U>(value: U) = value
+}
+main {
+    cell = Cell { data: 5 }
+    cell.set(6)
+    print(cell.other(7))
+    print(cell.other(true))
+    print(cell.get)
+}";
+        let Ok(made) = c_of_text(source, "cell.math") else {
+            panic!("cell.math has no C");
+        };
+        for name in [
+            "Cell_Z_get(",
+            "Cell_Z_set(",
+            "Cell_Z_other_Z(",
+            "Cell_Z_other_Bool(",
+        ] {
+            assert!(made.text.contains(name), "{}", made.text);
+        }
+    }
 
     #[test]
     fn a_linked_name_joins_the_parts_of_its_symbol() {

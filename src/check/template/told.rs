@@ -3,7 +3,7 @@
 //! name has that type as its key, so a copy of `Pair<R>` is keyed by `R`.
 //! One with more has a `Type::Args` that holds the list.
 
-use super::{super::Tables, Pattern};
+use super::{super::Tables, CopyOf, Pattern};
 use crate::typed::Type;
 
 /// The types of the type names of a template, each None while nothing has
@@ -86,6 +86,23 @@ impl<'a> Tables<'a> {
         Told {
             names: names.to_vec(),
             types: types.into_iter().map(Some).collect(),
+        }
+    }
+
+    pub(in crate::check) fn method_key(&self, copy: CopyOf) -> Option<Type> {
+        let template = &self.templates[copy.template];
+        let Some(owner) = &template.owner else {
+            return Some(copy.of);
+        };
+        let told = self.told_of(Some(copy));
+        let types: Vec<_> = (0..told.count())
+            .filter(|&at| !owner.holds(at))
+            .filter_map(|at| told.get(at))
+            .collect();
+        match types.as_slice() {
+            [] => None,
+            [only] => Some(*only),
+            _ => Some(self.args_of(types)),
         }
     }
 

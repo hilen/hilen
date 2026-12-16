@@ -1,0 +1,21 @@
+TemplateStruct { data: T }
+
+TemplateStruct {
+    get = data
+
+    set T {
+        self.data = a
+    }
+}
+
+check T {
+    something = TemplateStruct { data: a.clone() }
+    something.set(a)
+    print(something.get)
+}
+
+main {
+    check<I32>(20)
+    check<U8>(55)
+    check<Text>("Hello templates")
+}

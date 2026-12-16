@@ -129,6 +129,7 @@ impl<'a> Tables<'a> {
             changes,
             params,
             takes,
+            projection: None,
             result: written.unwrap_or(unread),
             written,
             copy,
