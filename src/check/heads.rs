@@ -197,7 +197,7 @@ fn c_facts(
         }
         // A function value comes as the function the compiler makes for
         // it and the value itself.
-        if ty.name == "hilen_less" {
+        if matches!(ty.name.as_str(), "hilen_less" | "hilen_predicate") {
             at += 1;
         }
         written.push(ty);
@@ -222,7 +222,9 @@ fn c_facts(
     let takes = rest
         .iter()
         .enumerate()
-        .filter(|(_, ty)| owned(ty) && ty.name != "hilen_less")
+        .filter(|(_, ty)| {
+            owned(ty) && !matches!(ty.name.as_str(), "hilen_less" | "hilen_predicate")
+        })
         .map(|(at, _)| at)
         .collect();
     Ok(CFacts { changes, takes })

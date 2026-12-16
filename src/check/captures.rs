@@ -29,7 +29,7 @@ pub(super) fn read_names(expr: &ast::Expr) -> Vec<String> {
 }
 
 /// Whether `seen` holds for a name the value reads.
-fn any_name(expr: &ast::Expr, seen: &mut dyn FnMut(&str) -> bool) -> bool {
+pub(super) fn any_name(expr: &ast::Expr, seen: &mut dyn FnMut(&str) -> bool) -> bool {
     let any = |values: &[ast::Expr], seen: &mut dyn FnMut(&str) -> bool| {
         values.iter().any(|value| any_name(value, seen))
     };
@@ -104,7 +104,10 @@ fn block_names(block: &ast::Block, seen: &mut dyn FnMut(&str) -> bool) -> bool {
         || tail.is_some_and(|tail| any_name(tail, seen))
 }
 
-fn statement_names(statement: &ast::Statement, seen: &mut dyn FnMut(&str) -> bool) -> bool {
+pub(super) fn statement_names(
+    statement: &ast::Statement,
+    seen: &mut dyn FnMut(&str) -> bool,
+) -> bool {
     match statement {
         ast::Statement::Declare { value, .. }
         | ast::Statement::Expr(value)

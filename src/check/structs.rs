@@ -114,6 +114,20 @@ impl<'a> Tables<'a> {
         let mut patterns = Vec::with_capacity(program.structs.len());
         for item in &program.structs {
             let mut generics = self.struct_generics(item)?;
+            for (at, param) in item.types.iter().enumerate() {
+                if let Some(default) = &param.default {
+                    let mut earlier = generics.fixed();
+                    earlier.names.truncate(at);
+                    let pattern = self.pattern(default, &mut earlier)?;
+                    only_built(&pattern, default)?;
+                    if pattern == Pattern::Unit && item.cases.is_empty() {
+                        return Err(Error::at(
+                            default.pos,
+                            "a struct field cannot default to Void",
+                        ));
+                    }
+                }
+            }
             let mut fields = Vec::with_capacity(item.fields.len());
             for (at, field) in item.fields.iter().enumerate() {
                 if !is_small_case(&field.name) {
@@ -321,7 +335,15 @@ fn names_any(
     if !ty.args.is_empty() {
         return ty.args.iter().any(inner);
     }
-    place(ty).is_some_and(|index| templates[index] && !holds_nothing(&program.structs[index]))
+    place(ty).is_some_and(|index| {
+        let item = &program.structs[index];
+        templates[index]
+            && !holds_nothing(item)
+            && !item
+                .types
+                .first()
+                .is_some_and(|param| param.default.is_some())
+    })
 }
 
 /// A struct that holds itself would be a row of parts with no end, and so
@@ -334,7 +356,7 @@ fn holds_itself(
 ) -> Result<(), Error> {
     let named = |ty: &TypeName| {
         let mut found = Vec::new();
-        structs_in(ty, place, &mut found);
+        structs_in(ty, program, place, &mut found);
         found
     };
     let inside: Vec<Vec<usize>> = program
@@ -376,15 +398,28 @@ fn holds_itself(
 
 /// The structs a written type names, by their place in the source. A heap
 /// and a `Weak` hold only the address of their value, so they end the walk.
-fn structs_in(ty: &TypeName, place: &impl Fn(&TypeName) -> Option<usize>, found: &mut Vec<usize>) {
+fn structs_in(
+    ty: &TypeName,
+    program: &ast::Program,
+    place: &impl Fn(&TypeName) -> Option<usize>,
+    found: &mut Vec<usize>,
+) {
     if ty.library.is_none() && (ty.name == HEAP || ty.name == WEAK) {
         return;
     }
     if let Some(index) = place(ty) {
         found.push(index);
+        let params = &program.structs[index].types;
+        if !ty.args.is_empty() || params.first().is_some_and(|param| param.default.is_some()) {
+            for param in params.iter().skip(ty.args.len()) {
+                if let Some(default) = &param.default {
+                    structs_in(default, program, place, found);
+                }
+            }
+        }
     }
     for arg in &ty.args {
-        structs_in(arg, place, found);
+        structs_in(arg, program, place, found);
     }
 }
 

@@ -10,6 +10,7 @@ use super::{
     heap::takes_heap,
     known::nothing,
     lines::Line,
+    loans::Loans,
     numbers::{Reading, changed},
     template::Want,
 };
@@ -77,6 +78,7 @@ pub(super) struct Scope<'a> {
     /// The locals a name can mean at this point, by their place in
     /// `locals`. The end of a block takes away what the block declared.
     pub(super) visible: Vec<usize>,
+    pub(super) loans: Loans<'a>,
     /// Where the body first changes the struct of its method.
     pub(super) changes: Option<Pos>,
     /// The parameters the code changes, by their place in `locals`.
@@ -154,7 +156,7 @@ pub(super) struct Scope<'a> {
     pub(super) param_locals: Vec<(usize, usize)>,
     /// Each `?` of the body, with its place and whether it stands behind
     /// an optional value.
-    pub(super) tries: Vec<(Pos, bool)>,
+    pub(super) tries: Vec<(Pos, bool, usize)>,
     /// The locals whose value holds a heap and moved out, each with the
     /// place of its move. A local has no value from its move on, until it
     /// gets a new one.
@@ -292,6 +294,7 @@ impl<'a> Scope<'a> {
             signature,
             locals: Vec::new(),
             visible: Vec::new(),
+            loans: Loans::default(),
             changes: None,
             changed_params: Vec::new(),
             waits: Vec::new(),

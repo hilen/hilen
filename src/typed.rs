@@ -18,7 +18,7 @@ use std::ops::Range;
 
 use self::heap::HeapOp;
 use crate::{
-    ast::{BOOL, BinaryOp, Comparison, HEAP, Logic, OPTION, TEXT, WEAK, function_type},
+    ast::{BOOL, BinaryOp, Comparison, HEAP, Logic, OPTION, TEXT, VOID, WEAK, function_type},
     check::Facts,
     error::{Origin, Pos, Unit},
     layout,
@@ -167,8 +167,13 @@ impl Program {
                     }
                     [] | [Type::Unit | Type::Unknown] => item.name.clone(),
                     types => {
-                        let written: Vec<String> =
-                            types.iter().map(|ty| self.written(*ty)).collect();
+                        let written: Vec<String> = types
+                            .iter()
+                            .map(|ty| match ty {
+                                Type::Unit => VOID.to_string(),
+                                _ => self.written(*ty),
+                            })
+                            .collect();
                         format!("{}<{}>", item.name, written.join(", "))
                     }
                 }

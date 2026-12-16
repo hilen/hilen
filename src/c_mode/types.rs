@@ -45,6 +45,9 @@ impl Writer<'_> {
         }
         for (index, item) in program.structs.iter().enumerate() {
             let mut base = item.name.clone();
+            if item.name == RESULT && item.of.len() == 2 && item.of[0] == Type::Unit {
+                base.push_str("_Void");
+            }
             for of in &item.of {
                 if matches!(of, Type::Unit | Type::Unknown) {
                     continue;

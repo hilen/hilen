@@ -6,12 +6,14 @@
 
 use super::{
     Writer,
+    calls::Use,
     emit::{CExpr, Frame, address_of},
     texts::{is_literal_text, literal_text, view_of},
     types::list_class,
 };
 use crate::{
     error::Error,
+    library::element_lookup,
     meta::Known,
     typed::{Expr, ExprKind, Statement, Type, heap::HeapOp},
 };
@@ -154,7 +156,7 @@ impl Writer<'_> {
                 function,
                 args,
                 changed,
-            } => self.invoke(*function, args, changed.as_ref(), false, f)?,
+            } => self.invoke(*function, args, changed.as_ref(), Use::Own, f)?,
             ExprKind::Foreign {
                 function,
                 args,
@@ -340,7 +342,20 @@ impl Writer<'_> {
                     value, &whole, *option, message, expr.ty, f,
                 )))
             }
-            ExprKind::Element { base, index } => {
+            ExprKind::Call {
+                function,
+                args,
+                changed: None,
+            } if self
+                .function_at(*function)
+                .import_c
+                .as_deref()
+                .is_some_and(element_lookup)
+                && args.first().is_some_and(|base| self.stable_element(base)) =>
+            {
+                Ok(Some(self.invoke(*function, args, None, Use::Read, f)?))
+            }
+            ExprKind::Element { base, index } | ExprKind::Value { base, key: index } => {
                 let Some(list) = self.borrowed(base, f)? else {
                     return Ok(None);
                 };
@@ -353,12 +368,36 @@ impl Writer<'_> {
         }
     }
 
+    fn stable_element(&self, value: &Expr) -> bool {
+        match &value.kind {
+            ExprKind::Local(_) => true,
+            ExprKind::Part { base, .. }
+            | ExprKind::Element { base, .. }
+            | ExprKind::Value { base, .. }
+            | ExprKind::Unwrap { value: base, .. } => self.stable_element(base),
+            ExprKind::Call {
+                function,
+                args,
+                changed: None,
+            } if self
+                .function_at(*function)
+                .import_c
+                .as_deref()
+                .is_some_and(element_lookup) =>
+            {
+                args.first().is_some_and(|base| self.stable_element(base))
+            }
+            _ => false,
+        }
+    }
+
     /// The value reads the value of a heap on its way.
     pub(super) fn through_heap(expr: &Expr) -> bool {
         match &expr.kind {
             ExprKind::Heap(HeapOp::Deref { .. } | HeapOp::Get(_)) => true,
             ExprKind::Part { base, .. }
             | ExprKind::Element { base, .. }
+            | ExprKind::Value { base, .. }
             | ExprKind::Unwrap { value: base, .. } => Self::through_heap(base),
             _ => false,
         }

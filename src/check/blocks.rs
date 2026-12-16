@@ -27,7 +27,11 @@ impl<'a> Scope<'a> {
         self.blocks.push(outer);
         let mut steps = Vec::with_capacity(block.statements.len());
         let mut lines = Vec::with_capacity(block.statements.len());
-        for statement in &block.statements {
+        self.loans.blocks.push((block, 0));
+        for (index, statement) in block.statements.iter().enumerate() {
+            if let Some((_, at)) = self.loans.blocks.last_mut() {
+                *at = index;
+            }
             let pos = statement.pos();
             self.open_line(Some(pos));
             let step = self.statement(statement);
@@ -46,6 +50,9 @@ impl<'a> Scope<'a> {
                 let dropped = values.iter().map(|local| self.dropped_of(*local)).collect();
                 self.found.note_drops(pos, dropped);
             }
+        }
+        if let Some((_, at)) = self.loans.blocks.last_mut() {
+            *at = block.statements.len();
         }
         let mut waiting = Vec::new();
         let tail = match &block.tail {
@@ -70,6 +77,7 @@ impl<'a> Scope<'a> {
         };
         self.depth -= 1;
         self.blocks.pop();
+        self.loans.blocks.pop();
         let own = self.visible[outer..]
             .iter()
             .copied()

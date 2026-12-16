@@ -76,26 +76,13 @@ impl Parser<'_> {
     /// next one, like the `<Key, Value>` of `Table<Key, Value>`. With no
     /// such `< >` it is `ahead` itself.
     pub(super) fn behind_declared(&self, ahead: usize) -> usize {
-        if self.peek_at(ahead) != &TokenKind::Less {
-            return ahead;
-        }
-        let mut at = ahead + 1;
-        loop {
-            if !matches!(self.peek_at(at), TokenKind::Ident(_)) {
-                return ahead;
-            }
-            match self.peek_at(at + 1) {
-                TokenKind::Comma => at += 2,
-                TokenKind::Greater => return at + 2,
-                _ => return ahead,
-            }
-        }
+        declared_end(&self.tokens[self.at..], ahead)
     }
 
     /// The type names declared in `< >` behind the name of a struct or a
     /// function, like the `<Key, Value>` of `Table<Key, Value>`. None are
     /// there with no `<`.
-    pub(super) fn declared(&mut self) -> Result<Vec<Named>, Error> {
+    pub(super) fn declared(&mut self, defaults: bool) -> Result<Vec<Named>, Error> {
         let mut types = Vec::new();
         if self.peek() != &TokenKind::Less {
             return Ok(types);
@@ -110,7 +97,21 @@ impl Parser<'_> {
         }
         loop {
             let (name, pos) = self.name("a type name")?;
-            types.push(Named { name, pos });
+            let default = if defaults && self.eat(&TokenKind::Equals) {
+                Some(self.type_name("a default type")?)
+            } else {
+                if types
+                    .last()
+                    .is_some_and(|last: &Named| last.default.is_some())
+                {
+                    return Err(Error::at(
+                        pos,
+                        "a required type must come before default types",
+                    ));
+                }
+                None
+            };
+            types.push(Named { name, pos, default });
             if !self.eat(&TokenKind::Comma) {
                 break;
             }
@@ -300,6 +301,38 @@ impl Parser<'_> {
                 _ => return None,
             }
             at += 1;
+        }
+    }
+}
+
+pub(crate) fn declared_end(tokens: &[Token], ahead: usize) -> usize {
+    let kind = |at: usize| tokens.get(at).map_or(&TokenKind::End, |token| &token.kind);
+    if kind(ahead) != &TokenKind::Less {
+        return ahead;
+    }
+    let mut at = ahead + 1;
+    loop {
+        if !matches!(kind(at), TokenKind::Ident(_)) {
+            return ahead;
+        }
+        match kind(at + 1) {
+            TokenKind::Equals => {
+                let mut depth = 1;
+                at += 2;
+                loop {
+                    match kind(at) {
+                        TokenKind::Less => depth += 1,
+                        TokenKind::Greater if depth == 1 => return at + 1,
+                        TokenKind::Greater => depth -= 1,
+                        TokenKind::End | TokenKind::LeftBrace => return ahead,
+                        _ => {}
+                    }
+                    at += 1;
+                }
+            }
+            TokenKind::Comma => at += 2,
+            TokenKind::Greater => return at + 2,
+            _ => return ahead,
         }
     }
 }

@@ -134,6 +134,13 @@ pub fn shared_type(name: &str) -> bool {
         )
 }
 
+pub fn element_lookup(symbol: &str) -> bool {
+    matches!(
+        symbol,
+        "Array_first" | "Array_last" | "Array_find" | "Dictionary_get"
+    )
+}
+
 pub fn shared_method(symbol: &str) -> bool {
     symbol
         .split_once('_')

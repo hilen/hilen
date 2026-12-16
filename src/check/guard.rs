@@ -45,7 +45,7 @@ impl<'a> Scope<'a> {
         let Some(name) = new else {
             self.changes_known(target)?;
             let (place, wanted) = self.target(target, pos)?;
-            let found = self.guarded(value, otherwise, Some(wanted))?;
+            let found = self.guarded(value, otherwise, Some(wanted), new.is_some())?;
             let found = self.fitted(found, wanted, value.pos)?;
             return Ok(Step::Set {
                 place,
@@ -61,7 +61,7 @@ impl<'a> Scope<'a> {
             ));
         }
         let Some(written) = written else {
-            let found = self.guarded(value, otherwise, None)?;
+            let found = self.guarded(value, otherwise, None, true)?;
             let found = self.taken(found, value.pos)?;
             let ty = found.ty;
             self.note_name(target.pos, ty);
@@ -74,7 +74,7 @@ impl<'a> Scope<'a> {
             ));
         }
         let wanted = self.written(written)?;
-        let found = self.guarded(value, otherwise, Some(wanted))?;
+        let found = self.guarded(value, otherwise, Some(wanted), new.is_some())?;
         let (found, fits) = self.coerce_at(found, wanted, value.pos)?;
         if !fits {
             return Err(self.declared_as(name, wanted, found.ty, value.pos));
@@ -91,6 +91,7 @@ impl<'a> Scope<'a> {
         source: &'a ast::Expr,
         otherwise: &'a Block,
         wanted: Option<Type>,
+        binding: bool,
     ) -> Result<Expr, Error> {
         let value = self.value(source)?;
         let tables = self.tables;
@@ -121,7 +122,14 @@ impl<'a> Scope<'a> {
         // only the `Some` or the `Ok` reads it.
         let moving = self.tables.moves(value.ty);
         let local = matches!(value.kind, ExprKind::Local(_));
-        let in_place = if moving {
+        let loan = if binding && otherwise.leaves() && !matches!(payload, Type::Heap(_)) {
+            self.loan_source(&value, source.pos)
+        } else {
+            None
+        };
+        let in_place = if loan.is_some() {
+            false
+        } else if moving {
             !local && is_place(&value)
         } else {
             is_named(&value)
@@ -134,12 +142,19 @@ impl<'a> Scope<'a> {
             self.locals.push(Local {
                 name: "",
                 ty: value.ty,
-                kind: Kind::Variable,
+                kind: if loan.is_some() {
+                    Kind::Lent(None)
+                } else {
+                    Kind::Variable
+                },
                 declared: None,
                 known: None,
             });
             self.locals.len() - 1
         });
+        if let (Some(local), Some(root)) = (held, loan) {
+            self.loans.add(local, root, source.pos);
+        }
         let before = self.moved.clone();
         let block = self.block(otherwise, Some(wanted.unwrap_or(held_type)))?;
         let ended = self.branch_ends(&before);
@@ -177,7 +192,11 @@ impl<'a> Scope<'a> {
         let reals = case_parts(&self.tables.structs, owner, 0);
         // A value that holds a heap is never copied: a local moves into
         // the guard, and any other value is read where it is.
-        let value = if moving && local {
+        let value = if moving
+            && loan.is_none()
+            && (local
+                || matches!(value.kind, ExprKind::Call { function, .. } if self.lookup(function)))
+        {
             self.taken(value, source.pos)?
         } else {
             value

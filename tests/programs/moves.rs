@@ -189,7 +189,9 @@ main {
 "#;
     assert_eq!(freed(source), "ann\nb\n");
     assert_eq!(
-        error("main {\n    names = [\"ann\"]\n    t = names[0]\n    print(names)\n}\n"),
+        error(
+            "main {\n    names = [\"ann\"]\n    t = names[0]\n    print(names)\n    saved = [t]\n}\n"
+        ),
         "main.hl:4:11: `names` moved away on line 3, so it has no value here"
     );
 }
@@ -272,4 +274,198 @@ main {
 }
 "#;
     assert_eq!(freed(source), "17\n23\n");
+}
+
+#[test]
+fn element_reads_borrow_through_the_last_use() {
+    let source = r#"main {
+    names = ["ann" "john"]
+    first = names.first
+    last = names.last
+    found = names.find(a.count > 3)
+    word = names[0]
+    print(first)
+    print(last)
+    print(found)
+    print(word)
+    print(names)
+    names.append("bill")
+    names.first {
+        Some(name) print(name)
+        None print("empty")
+    }
+    names.find(a.count == 4) {
+        Some(name) print(name)
+        None print("empty")
+    }
+    print(names)
+    ages = ["ann": "one"]
+    saved = ages.get("ann")
+    print(saved)
+    print(ages["ann"])
+    ages["ann"] = "two"
+    print(ages.get("ann"))
+    print(ages.get("missing"))
+}
+"#;
+    let expected = "Some(\"ann\")\nSome(\"john\")\nSome(\"john\")\nann\n[\"ann\" \"john\"]\nann\njohn\n[\"ann\" \"john\" \"bill\"]\nSome(\"one\")\none\nSome(\"two\")\nNone\n";
+    assert_eq!(copies(source), (expected.to_string(), 0));
+    assert_eq!(freed(source), expected);
+}
+
+#[test]
+fn element_reads_prevent_changes_before_the_last_use() {
+    for access in [
+        "names.first",
+        "names.last",
+        "names.find(a.count > 0)",
+        "names[0]",
+        "names.first!",
+    ] {
+        let source = format!(
+            r#"main {{
+    names = ["ann"]
+    word = {access}
+    names.append("john")
+    print(word)
+}}
+"#
+        );
+        let reason = error(&source);
+        assert!(reason.contains("borrowed by `word`"), "{access}: {reason}");
+    }
+    let source = r#"main {
+    names = ["a": "ann"]
+    word = names.get("a")
+    names.remove("a")
+    print(word)
+}
+"#;
+    assert!(error(source).contains("borrowed by `word`"));
+}
+
+#[test]
+fn element_reads_move_when_kept_and_clone_only_when_requested() {
+    let source = r#"first [Text] -> Text? {
+    word = a.first
+    word
+}
+
+lookup [Text: Text] -> Text? = a.get("a")
+
+main {
+    names = ["ann" "bill"]
+    kept = names.first.clone()
+    names.append("john")
+    print(kept)
+    print(first(names))
+    print(lookup(["a": "bob"]))
+    print(["hi" "bye"].last)
+    empty: [Text] = []
+    print(first(empty))
+}
+"#;
+    let expected = "Some(\"ann\")\nSome(\"ann\")\nSome(\"bob\")\nSome(\"bye\")\nNone\n";
+    assert_eq!(freed(source), expected);
+    assert_eq!(copies(source), (expected.to_string(), 1));
+}
+
+#[test]
+fn element_reads_allow_mutation_after_a_match_or_final_nested_read() {
+    let source = r#"main {
+    names = ["ann" "bob"]
+    first = names.first
+    if names.count == 2 {
+        print(first)
+        names.append("charlie")
+    }
+    names.last {
+        Some(name) {
+            print(name)
+            names.remove(0)
+        }
+        None {}
+    }
+    print(names)
+}
+"#;
+    let expected = "Some(\"ann\")\ncharlie\n[\"bob\" \"charlie\"]\n";
+    assert_eq!(copies(source), (expected.to_string(), 0));
+    assert_eq!(freed(source), expected);
+}
+
+#[test]
+fn element_reads_protect_a_match_a_loop_and_an_alias() {
+    for body in [
+        "names.first {\n        Some(name) {\n            names.remove(0)\n            print(name)\n        }\n        None {}\n    }",
+        "name = names[0]\n    for i = 0..2 {\n        print(name)\n        names.append(\"x\")\n    }",
+        "name = names.first\n    alias = name\n    names = []\n    print(alias)",
+    ] {
+        let reason = error(&format!("main {{\n    names = [\"a\"]\n    {body}\n}}\n"));
+        assert!(reason.contains("borrowed by"), "{reason}");
+    }
+}
+
+#[test]
+fn element_reads_support_values_with_a_drop_and_no_clone() {
+    let source = r#"File { name: Text }
+File {
+    drop { print("close {name}") }
+}
+
+main {
+    files = [File { name: "one" } File { name: "two" }]
+    files.find(a.name == "two") {
+        Some(file) print(file.name)
+        None print("missing")
+    }
+    print(files.count)
+}
+"#;
+    let out = freed(source);
+    assert!(out.starts_with("two\n2\n"), "{out}");
+    assert_eq!(out.matches("close one").count(), 1);
+    assert_eq!(out.matches("close two").count(), 1);
+}
+
+#[test]
+fn element_reads_borrow_through_early_exits() {
+    let source = r#"read [Text] -> I64? {
+    first = a.first?
+    last = a.last else { return None }
+    print(first)
+    print(last)
+    Some(a.count)
+}
+
+main {
+    names = ["ann" "bob"]
+    print(read(names))
+    print(names)
+    empty: [Text] = []
+    print(read(empty))
+}
+"#;
+    let expected = "ann\nbob\nSome(2)\n[\"ann\" \"bob\"]\nNone\n";
+    assert_eq!(copies(source), (expected.to_string(), 0));
+    assert_eq!(freed(source), expected);
+}
+
+#[test]
+fn element_reads_protect_a_borrow_in_an_earlier_argument() {
+    let source = r#"show(first: Text?, last: Text?) {
+    print(first)
+    print(last)
+}
+
+main {
+    names = ["ann"]
+    show(names.first, names.pop)
+}
+"#;
+    let reason = error(source);
+    assert!(
+        reason.contains("borrowed by an earlier argument"),
+        "{reason}"
+    );
 }

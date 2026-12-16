@@ -11,7 +11,7 @@ use super::{
     body::{Kind, Local, Scope},
     expr::unknown,
     heap::{is_named, is_place},
-    template::{Named, Pattern, Want},
+    template::{Generics, Named, Pattern, Want},
 };
 use crate::{
     ast::{self, BOOL, Bind, TypeName},
@@ -242,6 +242,21 @@ impl<'a> Scope<'a> {
                         return Err(Error::at(arg.pos, problem));
                     }
                 }
+                let found = &tables.struct_templates[template];
+                for (at, param) in found.source.types.iter().enumerate() {
+                    if told.get(at).is_none()
+                        && let Some(default) = &param.default
+                    {
+                        let mut earlier = Generics::of_struct(&found.names[..at], true);
+                        let pattern = tables.pattern(default, &mut earlier)?;
+                        if told.fills(&pattern) {
+                            let Some(ty) = self.filled(&pattern, &told, pos) else {
+                                return Ok(unknown());
+                            };
+                            told.set(at, ty);
+                        }
+                    }
+                }
                 let Some(of) = tables.key(&told) else {
                     // A value whose type is not known yet can tell it later.
                     if values.iter().any(|value| !tables.settled(value.ty)) {
@@ -390,12 +405,32 @@ impl<'a> Scope<'a> {
         // A value that holds a heap is never copied, a place of it is read
         // where it is. A local or a field of one needs no copy either, each
         // arm copies its parts before its code can change them.
+        let loan = match value.kind {
+            ExprKind::Local(local) => self.loans.source(local),
+            _ => self
+                .loan_source(&value, source.pos)
+                .map(|root| (root, source.pos)),
+        };
+        let value = if loan.is_none() && self.loans.owned.contains(&source.pos) {
+            self.taken(value, source.pos)?
+        } else {
+            value
+        };
         let moving = tables.moves(value.ty);
         let in_place = is_named(&value) || moving && is_place(&value);
         // A value with no name that runs a `drop` waits for the end of its
         // line, like one a dot reads.
         let held = if in_place {
             None
+        } else if loan.is_some() {
+            self.locals.push(Local {
+                name: "",
+                ty: value.ty,
+                kind: Kind::Lent(None),
+                declared: None,
+                known: None,
+            });
+            Some(self.locals.len() - 1)
         } else if !is_place(&value) && tables.holds_drop(value.ty) {
             Some(self.wait(value.ty, source.pos))
         } else {
@@ -417,7 +452,7 @@ impl<'a> Scope<'a> {
         // place that is lent, whose parts an arm reads where they are, and
         // whose heaps it gets as a `Weak`.
         let mover = match value.kind {
-            _ if !moving => None,
+            _ if !moving || loan.is_some() => None,
             ExprKind::Local(local)
                 if matches!(self.locals[local].kind, Kind::Variable | Kind::Taken) =>
             {
@@ -537,10 +572,19 @@ impl<'a> Scope<'a> {
                             if tables.moves(*ty) && !matches!(ty, Type::Heap(_)) {
                                 kind = Kind::Lent(lender);
                             }
-                            self.bound(name, part, bind.pos)?
+                            if loan.is_some() && matches!(kind, Kind::Lent(_)) {
+                                part
+                            } else {
+                                self.bound(name, part, bind.pos)?
+                            }
                         }
                     };
                     let local = self.declare(name, part.ty, kind);
+                    if let Some((root, origin)) = loan
+                        && matches!(kind, Kind::Lent(_))
+                    {
+                        self.loans.bind(local, root, origin);
+                    }
                     bound.push(local);
                     let place = Place {
                         local,
@@ -555,7 +599,12 @@ impl<'a> Scope<'a> {
                     });
                 }
             }
+            let leaves = arm.body.leaves();
+            let saved = leaves.then(|| self.parted.clone());
             let mut block = self.block(&arm.body, hint.or(given))?;
+            if let Some(before) = saved {
+                self.parted = before;
+            }
             // The names the arm gives drop at its end, but for the ones
             // that read a part where it stays.
             bound.retain(|local| !matches!(self.locals[*local].kind, Kind::Lent(_)));
@@ -565,7 +614,6 @@ impl<'a> Scope<'a> {
             let ty = block.ty();
             // An arm that ends with `return` or leaves its loop gives no
             // value that could differ from the other arms.
-            let leaves = arm.body.leaves();
             let ended = self.branch_ends(&before);
             arm_ends.push((!leaves).then(|| ended.clone()));
             if !leaves {

@@ -4,7 +4,7 @@
 
 use super::{
     super::{Tables, names::Seen},
-    Pattern, no_any,
+    Pattern, holds_nothing, no_any,
 };
 use crate::{
     ast::{self, ANY, BOOL, TEXT, TypeName},
@@ -36,6 +36,8 @@ pub(in crate::check) struct Generics<'a> {
     /// A head declares type names, so `T` has no meaning of its own.
     pub(in crate::check) declared: bool,
     pub(in crate::check) grows: Grows,
+    pub(in crate::check) bindings: Vec<Pattern>,
+    pub(in crate::check) expanding: Vec<usize>,
 }
 
 impl<'a> Generics<'a> {
@@ -45,7 +47,7 @@ impl<'a> Generics<'a> {
             names: names.iter().copied().map(Some).collect(),
             given: Vec::new(),
             declared,
-            grows: Grows::Never,
+            ..Self::default()
         }
     }
 
@@ -178,5 +180,57 @@ impl<'a> Tables<'a> {
             generics.declared = true;
         }
         Ok(())
+    }
+
+    pub(super) fn type_arguments(
+        &self,
+        template: usize,
+        ty: &TypeName,
+        generics: &mut Generics<'a>,
+    ) -> Result<Vec<Pattern>, Error> {
+        let found = &self.struct_templates[template];
+        let count = found.names.len();
+        let required = found
+            .source
+            .types
+            .iter()
+            .position(|param| param.default.is_some())
+            .unwrap_or(count);
+        let mut args = if !ty.args.is_empty() || required == 0 {
+            if !(required..=count).contains(&ty.args.len()) {
+                return Err(self.wrong_types(template, ty.args.len(), ty.pos));
+            }
+            let mut args = Vec::with_capacity(count);
+            for arg in &ty.args {
+                args.push(self.pattern(arg, generics)?);
+            }
+            args
+        } else if holds_nothing(found.source) {
+            vec![Pattern::Unit]
+        } else {
+            generics.bare(ty, count)?
+        };
+        while args.len() < count {
+            let at = args.len();
+            let default = found.source.types[at]
+                .default
+                .as_ref()
+                .ok_or_else(|| self.wrong_types(template, at, ty.pos))?;
+            if generics.expanding.contains(&template) {
+                return Err(Error::at(
+                    default.pos,
+                    "a default type cannot depend on itself",
+                ));
+            }
+            let mut outer = Generics::of_struct(&found.names[..at], true);
+            outer.bindings.clone_from(&args);
+            outer.expanding.clone_from(&generics.expanding);
+            outer.expanding.push(template);
+            args.push(self.pattern(default, &mut outer)?);
+        }
+        if self.is_result(template) && matches!(args.get(1), Some(Pattern::Unit)) {
+            return Err(Error::at(ty.pos, "a Result error cannot be Void"));
+        }
+        Ok(args)
     }
 }

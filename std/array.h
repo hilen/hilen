@@ -41,6 +41,7 @@ typedef struct Array {
     int64_t capacity;
 } Array;
 
+typedef bool (*hilen_predicate)(const void *, const void *);
 typedef bool (*hilen_less)(const void *, const void *, const void *);
 
 Array Array_new(int64_t count, const hilen_type *type);
@@ -58,6 +59,8 @@ Array Array_add(const Array *first, const Array *second, const hilen_type *type)
 void Array_remove(Array *list, int64_t index, const hilen_type *type);
 void Array_insert(Array *list, int64_t index, const hilen_type *type, void *value);
 Option Array_pop(Array *list, const hilen_type *type);
+Option Array_find(const Array *list, hilen_predicate wanted, const void *closure,
+                  const hilen_type *type);
 Option Array_first(const Array *list, const hilen_type *type);
 Option Array_last(const Array *list, const hilen_type *type);
 bool Array_contains(const Array *list, const void *value, hilen_key_same same,

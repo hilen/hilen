@@ -280,6 +280,10 @@ impl<'a> Scope<'a> {
                 if !tables.holds_drop(ty) {
                     return Err(no_drop(self.a(ty), pos));
                 }
+                self.loans.require_owner(local);
+                if let Some(why) = self.borrow_conflict(local) {
+                    return Err(Error::at(pos, why));
+                }
                 // A parameter the function changes is a copy it owns.
                 let owned = match self.locals[local].kind {
                     Kind::Variable | Kind::Taken => true,
@@ -377,6 +381,10 @@ impl<'a> Scope<'a> {
     /// `ty`, when the local is lent to this code. A parameter the function
     /// moves is one it takes.
     pub(super) fn movable(&mut self, local: usize, ty: Type, pos: Pos) -> Result<(), Error> {
+        self.loans.require_owner(local);
+        if let Some(why) = self.borrow_conflict(local) {
+            return Err(Error::at(pos, why));
+        }
         let local_of = &self.locals[local];
         let name = local_of.name;
         // A part of a parameter that moves makes the function take it.

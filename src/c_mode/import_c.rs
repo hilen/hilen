@@ -3,6 +3,8 @@
 //! takes. A call of it calls that C function where it stands. Only a use
 //! as a function value needs a C function of its own, which calls it.
 
+use std::slice::from_ref;
+
 use super::{
     Writer,
     emit::{CExpr, Effect, Frame, Node, address_of, declare, member, pointer},
@@ -22,6 +24,13 @@ use crate::{
 /// The types of C whose value owns a block of the heap. C takes one by
 /// value when it takes it over, and by address when it reads or changes it.
 const OWNERS: [&str; 4] = [TEXT, ARRAY, DICTIONARY, "hilen_closure"];
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Access {
+    Read,
+    Copy,
+    Take,
+}
 
 impl Writer<'_> {
     pub(super) fn import_c(&mut self, at: usize, symbol: &str) -> Result<Vec<Node>, Error> {
@@ -76,7 +85,8 @@ impl Writer<'_> {
             // the list gives a copy of it, one that changes the list takes
             // it over.
             let address = f.temp("Option", "address", &call, false).text;
-            self.addressed(&address, result, !changing, &mut f)?.text
+            let access = if changing { Access::Read } else { Access::Copy };
+            self.addressed(&address, result, access, &mut f)?.text
         } else {
             call
         };
@@ -114,14 +124,11 @@ impl Writer<'_> {
         Ok(format!("{symbol}({})", args.join(", ")))
     }
 
-    /// The `Option` of the type `ty` from the `Option` of C at `address`,
-    /// which holds the address of the value: a copy of the value with
-    /// `copy`, else the value itself.
     pub(super) fn addressed(
         &mut self,
         address: &str,
         ty: Type,
-        copy: bool,
+        access: Access,
         f: &mut Frame,
     ) -> Result<CExpr, Error> {
         let Type::Struct(option) = ty else {
@@ -140,13 +147,16 @@ impl Writer<'_> {
             reads: Vec::new(),
             memory: true,
         };
-        let read = if copy {
+        let read = if access == Access::Copy {
             self.cloned(value, read, f)
         } else {
             read
         };
-        let some = self.variant(ty, 0, &[read.text]);
+        let some = self.variant(ty, 0, from_ref(&read.text));
         f.line(format!("{result} = {some};"));
+        if access == Access::Take && self.counted(value) {
+            f.call(format!("{} = {};", read.text, self.zero(value)));
+        }
         let there = f.close();
         f.open();
         let none = self.variant(ty, 1, &[]);
@@ -197,12 +207,18 @@ impl Writer<'_> {
                     args.push(self.callback(Kind::Order(element.ok_or_else(refused)?)));
                     continue;
                 }
-                "hilen_less" => {
+                callback @ ("hilen_less" | "hilen_predicate") => {
                     let ((name, ty), (_, place)) = written.next().ok_or_else(refused)?;
                     let Type::Function(at) = *ty else {
                         return Err(refused());
                     };
-                    args.push(self.callback(Kind::Less(element.ok_or_else(refused)?, at)));
+                    let element = element.ok_or_else(refused)?;
+                    let kind = if callback == "hilen_predicate" {
+                        Kind::Predicate(element, at)
+                    } else {
+                        Kind::Less(element, at)
+                    };
+                    args.push(self.callback(kind));
                     params.next();
                     args.push(self.address_in(name, *ty, place, f));
                     continue;

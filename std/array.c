@@ -198,6 +198,17 @@ Option Array_pop(Array *list, const hilen_type *type) {
     return (Option){.tag = OPTION_SOME, .value = hilen_element(list, type, list->count)};
 }
 
+Option Array_find(const Array *list, hilen_predicate wanted, const void *closure,
+                  const hilen_type *type) {
+    for (int64_t at = 0; at < list->count; at++) {
+        void *item = hilen_element(list, type, at);
+        if (wanted(closure, item)) {
+            return (Option){.tag = OPTION_SOME, .value = item};
+        }
+    }
+    return (Option){.tag = OPTION_NONE};
+}
+
 Option Array_first(const Array *list, const hilen_type *type) {
     if (list->count == 0) {
         return (Option){.tag = OPTION_NONE};

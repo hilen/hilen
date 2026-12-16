@@ -4,7 +4,7 @@ mod flow;
 mod heads;
 mod import;
 mod methods;
-mod types;
+pub(crate) mod types;
 
 use std::{collections::HashSet, mem::replace};
 
@@ -406,7 +406,7 @@ impl Parser<'_> {
                 ),
             ));
         }
-        let types = self.declared()?;
+        let types = self.declared(true)?;
         let parent = if self.eat(&TokenKind::Colon) {
             Some(self.plain_type("a parent struct")?)
         } else {

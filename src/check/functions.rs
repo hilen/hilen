@@ -559,6 +559,7 @@ impl<'a> Scope<'a> {
         self.unnamed_values = unnamed_around;
         self.floor = around;
         self.visible = outer;
+        self.loans.leave_closure(floor);
         let lent: Vec<usize> = self
             .lent_locals(floor..self.locals.len())
             .into_iter()

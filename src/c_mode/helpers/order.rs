@@ -36,6 +36,7 @@ impl Part {
                     | Kind::Drop(Type::Struct(index))
                     | Kind::Hash(Type::Struct(index))
                     | Kind::Same(Type::Struct(index))
+                    | Kind::Predicate(Type::Struct(index), _)
                     | Kind::Less(Type::Struct(index), _)
                     | Kind::Order(Type::Struct(index))
                     | Kind::Write(Type::Struct(index)) => Some(index),

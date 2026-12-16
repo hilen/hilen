@@ -51,6 +51,7 @@ impl Known<'_> {
                 break;
             }
         }
+        self.defaults(owner, &mut told);
         self.with_told(owner, &told)
     }
 
@@ -105,6 +106,20 @@ impl Known<'_> {
         }
     }
 
+    fn defaults(self, name: &str, told: &mut Told) {
+        let Some((_, item)) = self.structure(name) else {
+            return;
+        };
+        for (param, default) in item.types.iter().zip(&item.defaults) {
+            if told.get(param).is_none()
+                && let Some(pattern) = default
+                && let Some(ty) = self.filled(pattern, told)
+            {
+                told.set(param, ty);
+            }
+        }
+    }
+
     /// The type names of a template struct in their order: the ones it
     /// declares, else `T`. None for a struct that is no template.
     pub fn type_names(self, name: &str) -> Vec<String> {
@@ -130,7 +145,11 @@ impl Known<'_> {
     /// struct, like `Key` as `Text` for a `Table<Text, F64>`.
     pub fn told_of(self, ty: &Ty) -> Told {
         match ty {
-            Ty::Of(name, args) => Told::of(&self.type_names(name), args),
+            Ty::Of(name, args) => {
+                let mut told = Told::of(&self.type_names(name), args);
+                self.defaults(name, &mut told);
+                told
+            }
             Ty::Struct(name) => {
                 let names = self.type_names(name);
                 let open: Vec<Ty> = names.iter().map(|known| Ty::Param(known.clone())).collect();

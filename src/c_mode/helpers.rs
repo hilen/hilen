@@ -39,6 +39,7 @@ pub(super) enum Kind {
     /// Gives 2 elements to a function value and says if the first goes in
     /// front, for `sorted_by`.
     Less(Type, usize),
+    Predicate(Type, usize),
     /// Says if the first of 2 elements is less than the second, for
     /// `sorted`.
     Order(Type),
@@ -145,6 +146,9 @@ impl Writer<'_> {
             Kind::Same(ty) => self.same_helper(ty),
             Kind::Hash(ty) => self.helper(kind.clone(), &format!("hash_{}", self.tag(ty))),
             Kind::Order(ty) => self.helper(kind.clone(), &format!("order_{}", self.tag(ty))),
+            Kind::Predicate(ty, _) => {
+                self.helper(kind.clone(), &format!("wanted_{}", self.tag(ty)))
+            }
             Kind::Less(ty, _) => self.helper(kind.clone(), &format!("less_{}", self.tag(ty))),
             Kind::CopiesDrop(at) => {
                 self.helper(kind.clone(), &format!("drop_copies_{}", self.functions[at]))
@@ -301,6 +305,9 @@ impl Writer<'_> {
                 Kind::Same(_) | Kind::Order(_) => {
                     format!("static bool {name}(const void *first, const void *second)")
                 }
+                Kind::Predicate(..) => {
+                    format!("static bool {name}(const void *function, const void *first)")
+                }
                 Kind::Less(..) => format!(
                     "static bool {name}(const void *function, const void *first, const void *second)"
                 ),
@@ -316,6 +323,11 @@ impl Writer<'_> {
             Kind::Same(ty) | Kind::Order(ty) => {
                 let t = self.c_type(*ty);
                 format!("static bool {name}(const {t} *one, const {t} *other)")
+            }
+            Kind::Predicate(ty, at) => {
+                let t = self.c_type(*ty);
+                let callback = self.c_type(Type::Function(*at));
+                format!("static bool {name}(const {callback} *function, const {t} *one)")
             }
             Kind::Less(ty, at) => {
                 let t = self.c_type(*ty);
@@ -398,6 +410,7 @@ impl Writer<'_> {
                 f.call(match **target {
                     Kind::Hash(_) => format!("return {call}(ptr);"),
                     Kind::Same(_) | Kind::Order(_) => format!("return {call}(first, second);"),
+                    Kind::Predicate(..) => format!("return {call}(function, first);"),
                     Kind::Less(..) => format!("return {call}(function, first, second);"),
                     Kind::Write(ty) if !reads_to_write(ty) => format!("{call}();"),
                     _ => format!("{call}(ptr);"),
@@ -427,6 +440,15 @@ impl Writer<'_> {
                     );
                     f.line("return same;");
                 }
+            }
+            Kind::Predicate(ty, at) => {
+                let read = if *ty == Type::Text {
+                    "one->view"
+                } else {
+                    "(*one)"
+                };
+                let call = self.held_call("(*function)", *at, &[read.to_string()]);
+                f.line(format!("return {call};"));
             }
             Kind::Less(ty, at) => {
                 let read = if *ty == Type::Text { ".view" } else { "" };

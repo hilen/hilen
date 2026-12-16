@@ -810,3 +810,32 @@ fn a_library_gives_its_structs_and_functions_in_its_header() {
     assert!(main.contains("#include \"geo/geo.h\"\n"), "{main}");
     assert!(!main.contains("typedef struct Point"), "{main}");
 }
+
+#[test]
+fn typed_errors_cross_a_library_boundary() {
+    let dir = folder(&[
+        ("geo/hilen.toml", GEO),
+        ("geo/export.hl", "Problem\ncheck\n"),
+        (
+            "geo/check.hl",
+            r#"Problem { code: I64 }
+
+check I64 -> Result<Void, Problem> {
+    if a < 0 {
+        return Err(Problem { code: a })
+    }
+    Ok
+}
+"#,
+        ),
+        ("app/hilen.toml", BY_FILE),
+        ("app/main.hl", "main {\n    print(check(-5))\n}\n"),
+    ]);
+    let output = hilen(&dir, &["geo"]);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(run_in(&dir, "app"), "Err(Problem { code: -5 })\n");
+}

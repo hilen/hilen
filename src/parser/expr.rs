@@ -382,7 +382,11 @@ impl Parser<'_> {
                 if lent {
                     self.lent.insert(pos);
                 }
-                names.push(Named { name, pos });
+                names.push(Named {
+                    name,
+                    pos,
+                    default: None,
+                });
                 if !self.eat(&TokenKind::Comma) {
                     break;
                 }

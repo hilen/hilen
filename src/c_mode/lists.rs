@@ -123,8 +123,14 @@ impl Writer<'_> {
             reads: Vec::new(),
             memory: true,
         };
-        let read = self.cloned(ty, read, f);
-        let read = self.fixed(read, ty, "item", f);
+        let read = if owned && self.counted(ty) {
+            let item = f.temp(&self.c_type(ty), "item", &read.text, true);
+            f.call(format!("{} = {};", read.text, self.zero(ty)));
+            item
+        } else {
+            let read = self.cloned(ty, read, f);
+            self.fixed(read, ty, "item", f)
+        };
         self.done_with(base.ty, &list.text, owned, f);
         Ok(read)
     }

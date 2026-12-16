@@ -296,6 +296,7 @@ pub struct Struct {
     /// The type names it declares in `< >`, like the `Key` and `Value` of
     /// `Table<Key, Value>`.
     pub types: Vec<String>,
+    pub defaults: Vec<Option<Ty>>,
     /// The name of the struct behind the `:`, like the `Animal` of
     /// `Dog: Animal { .. }`.
     pub parent: Option<String>,

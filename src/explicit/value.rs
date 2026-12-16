@@ -320,7 +320,7 @@ impl Printer<'_> {
                 (self.case(ty.as_ref(), name, args.as_deref(), pos), ATOM)
             }
             ExprKind::Try(inner) => match self.facts().tries.get(&pos) {
-                Some((option, gives)) => (self.try_out(inner, *option, gives, pos), ATOM),
+                Some((error, gives)) => (self.try_out(inner, error.as_ref(), gives, pos), ATOM),
                 None => (
                     Doc::Group(None, vec![self.value(inner, ATOM), text("?")]),
                     ATOM,

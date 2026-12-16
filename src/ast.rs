@@ -91,6 +91,7 @@ pub struct Import {
 }
 
 pub struct Named {
+    pub default: Option<TypeName>,
     pub name: String,
     pub pos: Pos,
 }

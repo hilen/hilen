@@ -5,8 +5,10 @@ use std::rc::Rc;
 
 use super::{
     Writer,
+    calls::Use,
     emit::{CExpr, Effect, Frame, Held, Loop, Node, declare, member, pointer},
     numbers::letters_of,
+    print::Line,
     quoted::{Locals, local_kinds},
     texts::{VIEW, literal_view, view_of},
     value::{refused, wrapped},
@@ -312,7 +314,7 @@ impl Writer<'_> {
                     },
                 ty,
             }) if !self.counted(*ty) => {
-                self.invoke(*function, args, changed.as_ref(), true, f)?;
+                self.invoke(*function, args, changed.as_ref(), Use::Discard, f)?;
             }
             Statement::Run(expr) => {
                 let computed = self.value(expr, f)?;
@@ -436,18 +438,34 @@ impl Writer<'_> {
         let held_type = f.types[held];
         let name = f.locals[held].clone();
         let failed = self.is_case(held_type, &name, 1);
-        let reason = (!option).then(|| format!("{name}{}", self.case_value(held_type, 1, 0)));
+        let reason = match held_type {
+            Type::Struct(index) if !option => {
+                let ty = self.program.structs[index].cases[1].data[0];
+                Some((ty, format!("{name}{}", self.case_value(held_type, 1, 0))))
+            }
+            _ => None,
+        };
         f.open();
         if stops {
-            if let Some(reason) = &reason {
-                f.call(format!("hilen_fail_text({});", view_of(reason, f)));
+            if let Some((ty, value)) = &reason {
+                if *ty == Type::Text {
+                    f.call(format!("hilen_fail_text({});", view_of(value, f)));
+                } else {
+                    f.call("hilen_print_error_begin();");
+                    let mut line = Line::default();
+                    line.letters("error: ");
+                    self.write_inside(*ty, value, &mut line, f);
+                    line.letters("\n");
+                    line.flush(f);
+                    f.call("hilen_expect_failed();");
+                }
             }
         } else {
             // `Err` and `None` are the second case of their enums. The
             // reason moves out of the local, which holds zeros then.
             let data = match &reason {
-                Some(reason) => {
-                    let ty = self.c_type(Type::Text);
+                Some((error, reason)) => {
+                    let ty = self.c_type(*error);
                     vec![f.temp(&ty, "reason", reason, false).text]
                 }
                 None => Vec::new(),

@@ -145,6 +145,10 @@ impl Tables<'_> {
                 let open =
                     |arg: &Pattern| matches!(arg, Pattern::Param(at) if told.get(*at).is_none());
                 match args.as_slice() {
+                    [Pattern::Unit, Pattern::Text] if self.is_result(*template) => name.clone(),
+                    [ok, Pattern::Text] if self.is_result(*template) => {
+                        format!("{name}<{}>", self.shown(ok, told))
+                    }
                     [Pattern::Unit] => name.clone(),
                     _ if args.iter().all(open) && !holds_nothing(source) => name.clone(),
                     [only] if self.is_option(*template) => format!("{}?", self.shown(only, told)),

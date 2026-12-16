@@ -319,7 +319,13 @@ impl<'a> Tables<'a> {
         }
         if ty.library.is_none() {
             if let Some(at) = generics.find(&ty.name) {
-                return plain(Pattern::Param(at));
+                return plain(
+                    generics
+                        .bindings
+                        .get(at)
+                        .cloned()
+                        .unwrap_or(Pattern::Param(at)),
+                );
             }
             if ty.name == ANY {
                 return plain(generics.any(ty)?);
@@ -392,22 +398,7 @@ impl<'a> Tables<'a> {
             Some(Named::Struct(index)) => plain(Pattern::Struct(index)),
             Some(Named::Handle(index)) => plain(Pattern::Handle(index)),
             Some(Named::Template(template)) => {
-                let found = &self.struct_templates[template];
-                let count = found.names.len();
-                let args = if !ty.args.is_empty() {
-                    if ty.args.len() != count {
-                        return Err(self.wrong_types(template, ty.args.len(), ty.pos));
-                    }
-                    let mut args = Vec::with_capacity(count);
-                    for arg in &ty.args {
-                        args.push(self.pattern(arg, generics)?);
-                    }
-                    args
-                } else if holds_nothing(found.source) {
-                    vec![Pattern::Unit]
-                } else {
-                    generics.bare(ty, count)?
-                };
+                let args = self.type_arguments(template, ty, generics)?;
                 Ok(Pattern::Of(template, args))
             }
             None => Err(Error::at(ty.pos, format!("unknown type `{}`", ty.name))),
@@ -556,19 +547,37 @@ impl<'a> Tables<'a> {
                 ),
             ));
         }
-        // With no type known the copy stands for every one of them.
+        let told = self.told(&self.struct_templates[template].names(), of);
+        let mut types = told.types();
+        if self.is_result(template) {
+            match types.get(1) {
+                Some(Type::Text) => types.truncate(1),
+                Some(Type::Unit) => return Err(Error::at(pos, "a Result error cannot be Void")),
+                _ => {}
+            }
+        }
+        let display = match types.as_slice() {
+            [only] => *only,
+            _ => of,
+        };
         let label = if of == Type::Unit && task_type(&source.name) {
             format!("{}<{VOID}>", source.name)
-        } else if matches!(of, Type::Unknown | Type::Unit) {
+        } else if matches!(display, Type::Unknown | Type::Unit) {
             source.name.clone()
         } else if self.is_option(template) {
             format!("{}?", self.type_name(of))
         } else {
-            format!("{}<{}>", source.name, self.type_name(of))
+            let args = types
+                .iter()
+                .map(|ty| match ty {
+                    Type::Unit => VOID.to_string(),
+                    _ => self.type_name(*ty),
+                })
+                .collect::<Vec<_>>();
+            format!("{}<{}>", source.name, args.join(", "))
         };
         // The copy is listed in front of its fields: one of them can name
         // the copy itself, like an array of it.
-        let told = self.told(&self.struct_templates[template].names(), of);
         let index = self.structs.len();
         self.structs.push(Struct {
             name: source.name.clone(),
@@ -576,7 +585,7 @@ impl<'a> Tables<'a> {
             cases: Vec::new(),
             unit: source.pos.origin.unit(),
             origin: source.pos.origin,
-            of: told.types(),
+            of: types,
             text: None,
             live: self
                 .method_templates

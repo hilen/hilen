@@ -221,7 +221,10 @@ impl<'a> Scope<'a> {
         };
         let first = match wanted {
             Some(element) => self.typed(first, element)?,
-            None => self.value(first)?,
+            None => {
+                let found = self.value(first)?;
+                self.stored_element(found, first.pos)?
+            }
         };
         let element = wanted
             .filter(|element| tables.settled(*element))
@@ -268,7 +271,12 @@ impl<'a> Scope<'a> {
             Some((key_type, value_type)) => {
                 (self.typed(key, key_type)?, self.typed(value, value_type)?)
             }
-            None => (self.value(key)?, self.value(value)?),
+            None => {
+                let first = self.value(key)?;
+                let first = self.stored_element(first, key.pos)?;
+                let second = self.value(value)?;
+                (first, self.stored_element(second, value.pos)?)
+            }
         };
         let settled = |ty: Type| tables.settled(ty);
         let key_type = wanted

@@ -32,7 +32,7 @@ impl<'a> Scope<'a> {
                 }
                 let wished = self.wished(*pos);
                 self.hint = wished;
-                let mut found = self.value(value)?;
+                let mut found = self.initial(value)?;
                 if let Some(wanted) = wished {
                     found = self.coerce(found, wanted, value.pos)?.0;
                 }
@@ -50,7 +50,7 @@ impl<'a> Scope<'a> {
                 self.can_declare(name, *pos)?;
                 let wanted = self.written(ty)?;
                 self.hint = Some(wanted);
-                let found = self.value(value)?;
+                let found = self.initial(value)?;
                 let (found, fits) = self.coerce_at(found, wanted, value.pos)?;
                 if !fits {
                     return Err(self.declared_as(name, wanted, found.ty, value.pos));
@@ -73,7 +73,7 @@ impl<'a> Scope<'a> {
                     // says what type the value has.
                     let wished = self.wished(target.pos);
                     self.hint = wished;
-                    let mut found = self.value(value)?;
+                    let mut found = self.initial(value)?;
                     if let Some(wanted) = wished {
                         found = self.coerce(found, wanted, value.pos)?.0;
                     }
@@ -333,7 +333,18 @@ impl<'a> Scope<'a> {
                 ),
             ));
         }
-        let local = self.declare(name, ty, Kind::Variable);
+        let source = self.loan_source(&value, pos);
+        let kind = if source.is_some() {
+            Kind::Lent(None)
+        } else {
+            Kind::Variable
+        };
+        let local = self.declare(name, ty, kind);
+        if let Some(root) = source {
+            self.loans.add(local, root, pos);
+        } else if self.loans.owned.contains(&pos) {
+            self.loans.moved_elements.push(local);
+        }
         self.locals[local].declared = declared;
         let place = Place {
             local,

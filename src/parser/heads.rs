@@ -128,7 +128,7 @@ impl Parser<'_> {
                     "an operator has no `< >`, only a method with a name declares type names, like `map<Other>`",
                 ));
             }
-            self.declared()?
+            self.declared(false)?
         } else {
             Vec::new()
         };

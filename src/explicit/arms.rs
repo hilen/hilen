@@ -8,7 +8,7 @@ use super::{
     type_text,
 };
 use crate::{
-    ast::{Arm, Expr, VOID},
+    ast::{Arm, Expr, TEXT, VOID},
     check::Written,
     error::Pos,
 };
@@ -87,14 +87,24 @@ impl Printer<'_> {
     /// match. The first case gives what it holds, the other one runs the
     /// drops and leaves the function with that case. `gives` is the type
     /// of what the first case holds.
-    pub(super) fn try_out(&mut self, inner: &Expr, option: bool, gives: &Written, pos: Pos) -> Doc {
+    pub(super) fn try_out(
+        &mut self,
+        inner: &Expr,
+        error: Option<&Written>,
+        gives: &Written,
+        pos: Pos,
+    ) -> Doc {
+        let option = error.is_none();
         let value = self.value(inner, 0);
         let found = self.free_name("found");
         let base = if option { "Option" } else { "Result" };
-        let matched = match gives {
-            Written::Is(ty) if ty == VOID => base.to_string(),
-            Written::Is(ty) => format!("{base}<{ty}>"),
-            Written::Varies => base.to_string(),
+        let matched = match (gives, error) {
+            (Written::Is(ty), Some(Written::Is(reason))) if reason != TEXT => {
+                format!("Result<{ty}, {reason}>")
+            }
+            (_, Some(Written::Varies)) => base.to_string(),
+            (Written::Is(ty), _) if ty != VOID => format!("{base}<{ty}>"),
+            _ => base.to_string(),
         };
         let first = if option { "Some" } else { "Ok" };
         let first = match gives {
@@ -107,8 +117,12 @@ impl Printer<'_> {
             (format!("{matched}.None"), format!("return {owner}.None"))
         } else {
             let why = self.free_name("why");
+            let bind = match error {
+                Some(Written::Is(ty)) => format!("{why}: {ty}"),
+                _ => why.clone(),
+            };
             (
-                format!("{matched}.Err({why}: Text)"),
+                format!("{matched}.Err({bind})"),
                 format!("return {owner}.Err({why})"),
             )
         };

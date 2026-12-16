@@ -570,7 +570,13 @@ impl Writer<'_> {
             // A bare `Result` is the one whose `Ok` holds no value.
             [] | [Type::Unit] => item.name.clone(),
             types => {
-                let written: Vec<String> = types.iter().map(|ty| self.written(*ty)).collect();
+                let written: Vec<String> = types
+                    .iter()
+                    .map(|ty| match ty {
+                        Type::Unit => ast::VOID.to_string(),
+                        _ => self.written(*ty),
+                    })
+                    .collect();
                 format!("{}<{}>", item.name, written.join(", "))
             }
         };

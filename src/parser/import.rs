@@ -93,7 +93,11 @@ impl Parser<'_> {
                     ));
                 }
                 self.line_done()?;
-                frees = Some(Named { name, pos });
+                frees = Some(Named {
+                    name,
+                    pos,
+                    default: None,
+                });
                 continue;
             }
             let function = self.c_function(block)?;

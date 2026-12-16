@@ -236,7 +236,7 @@ main {
     lists.remove(2)
     lists[1] = [7]
     print(lists.get(1))
-    print(lists.get(9).value_or([0]))
+    print(lists.get(9).clone().value_or([0]))
     total = 0
     for key in lists.keys {
         total += lists[key].count

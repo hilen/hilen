@@ -50,14 +50,7 @@ Array {
 
     sorted_by(before: (T, T) -> Bool) -> [T] { import C }
 
-    find(wanted: T -> Bool) -> T? {
-        for item in self {
-            if wanted(item) {
-                return Some(item.clone())
-            }
-        }
-        None
-    }
+    find(wanted: T -> Bool) -> T? { import C }
 
     any(holds: T -> Bool) -> Bool {
         for item in self {

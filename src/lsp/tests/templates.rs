@@ -223,3 +223,20 @@ fn a_value_of_a_template_with_type_names_has_its_types() {
     assert_eq!(describe("made"), "made: Table<Bool, Text>");
     assert_eq!(describe("shown"), "shown: Text");
 }
+
+#[test]
+fn default_type_of_a_field() {
+    let source = r#"Pair<A, B = A> { first: A second: B }
+
+main {
+    pair: Pair<Text> = Pair { first: "one" second: "two" }
+    answer = pair.second
+}
+"#;
+    let index = full(source);
+    let main = index.functions.len() - 1;
+    let description = known(&index)
+        .describe(&local(main, "answer"), source)
+        .unwrap();
+    assert_eq!(description, "answer: Text");
+}

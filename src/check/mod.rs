@@ -22,6 +22,7 @@ mod known;
 mod leave;
 mod lines;
 mod lists;
+mod loans;
 mod logic;
 mod methods;
 mod names;

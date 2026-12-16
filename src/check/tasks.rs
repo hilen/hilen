@@ -70,6 +70,9 @@ impl<'a> Scope<'a> {
         {
             return Ok(found);
         }
+        if self.loan_source(&found, pos).is_some() {
+            return Ok(found);
+        }
         self.taken(found, pos)
     }
 

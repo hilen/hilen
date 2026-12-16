@@ -80,23 +80,34 @@ pub(super) fn read<'a>(
 ) -> Result<Read, Stopped> {
     let unit = source.pos.origin.unit();
     let name = symbol(tables, signature, source);
-    let reading = decide(|reading| {
-        let mut first = Scope::new(tables, signature, None, unit, reading);
-        first.symbol.clone_from(&name);
-        // A mistake stops the first read where it stands. The second
-        // read meets it again and tells it.
-        drop(first.body(source));
-        first.reading
-    });
-    let mut scope = Scope::new(tables, signature, None, unit, reading);
-    scope.symbol.clone_from(&name);
-    let (params, body, gives) = match scope.body(source) {
-        Ok(found) => found,
-        Err(error) => {
-            return Err(Stopped {
-                error,
-                wants: scope.wants,
-            });
+    // A later use can require ownership of a binding first read as a borrow.
+    let mut owned = Vec::new();
+    let (mut scope, params, body, gives) = loop {
+        let reading = decide(|reading| {
+            let mut first = Scope::new(tables, signature, None, unit, reading);
+            first.loans.owned.clone_from(&owned);
+            first.symbol.clone_from(&name);
+            drop(first.body(source));
+            first.reading
+        });
+        let mut scope = Scope::new(tables, signature, None, unit, reading);
+        scope.symbol.clone_from(&name);
+        scope.loans.owned.clone_from(&owned);
+        let result = scope.body(source);
+        if let Some(pos) = scope.loans.retry
+            && !owned.contains(&pos)
+        {
+            owned.push(pos);
+            continue;
+        }
+        match result {
+            Ok((params, body, gives)) => break (scope, params, body, gives),
+            Err(error) => {
+                return Err(Stopped {
+                    error,
+                    wants: scope.wants,
+                });
+            }
         }
     };
     // With no code to read, the head says if the method changes its struct.

@@ -26,6 +26,23 @@ impl Scope<'_> {
             return Ok(found);
         }
         match found.kind {
+            ExprKind::Call {
+                function,
+                mut args,
+                changed: None,
+            } if self.lookup(function) => {
+                let receiver = args.remove(0);
+                let owned = self.taken(receiver, pos)?;
+                args.insert(0, owned);
+                Ok(Expr {
+                    kind: ExprKind::Call {
+                        function,
+                        args,
+                        changed: None,
+                    },
+                    ty,
+                })
+            }
             ExprKind::Local(local) => {
                 self.movable(local, ty, pos)?;
                 self.moved.push((local, pos));
@@ -42,7 +59,9 @@ impl Scope<'_> {
                 value,
                 option,
                 message,
-            } if matches!(value.kind, ExprKind::Local(_)) => {
+            } if matches!(value.kind, ExprKind::Local(_))
+                || matches!(value.kind, ExprKind::Call { function, .. } if self.lookup(function)) =>
+            {
                 let value = Box::new(self.taken(*value, pos)?);
                 Ok(Expr {
                     kind: ExprKind::Unwrap {

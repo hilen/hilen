@@ -16,6 +16,7 @@ use crate::{
     ast::{ANY, ARRAY, BinaryOp, DICTIONARY, FREES, KEY, Overload, TEST, VALUE},
     lexer::{Token, TokenKind},
     names::starts_capital,
+    parser::types::declared_end,
 };
 
 pub fn read(tokens: &[Token], index: &mut Index, library: &[Book]) {
@@ -358,6 +359,7 @@ impl<'a> Items<'a> {
                 whole: range.clone(),
                 range,
                 types: Vec::new(),
+                defaults: Vec::new(),
                 parent: None,
                 fields: Vec::new(),
                 cases: Vec::new(),
@@ -418,36 +420,30 @@ impl<'a> Items<'a> {
     /// `at`, like the `<Key, Value>` of `Table<Key, Value>`. With no such
     /// `< >` it is `at` itself.
     fn declared_end(&self, at: usize) -> usize {
-        if self.kind(at) != Some(&TokenKind::Less) {
-            return at;
-        }
-        let mut end = at + 1;
-        loop {
-            if !matches!(self.kind(end), Some(TokenKind::Ident(_))) {
-                return at;
-            }
-            match self.kind(end + 1) {
-                Some(TokenKind::Comma) => end += 2,
-                Some(TokenKind::Greater) => return end + 2,
-                _ => return at,
-            }
-        }
+        declared_end(self.tokens, at)
     }
 
-    /// Steps over the declared type names that start at the walk, each
-    /// marked as one, and gives them.
-    fn declare(&mut self) -> Vec<String> {
+    fn declare(&mut self) -> (Vec<String>, Vec<Option<Ty>>) {
         let end = self.declared_end(self.at);
         let mut names = Vec::new();
+        let mut defaults = Vec::new();
         while self.at < end {
             if let Some(TokenKind::Ident(name)) = self.kind(self.at) {
                 let range = self.range(self.at);
                 self.index.declare_type_name(name, range);
                 names.push(name.clone());
+                self.at += 1;
+                defaults.push(if self.kind(self.at) == Some(&TokenKind::Equals) {
+                    self.at += 1;
+                    self.type_name()
+                } else {
+                    None
+                });
+            } else {
+                self.at += 1;
             }
-            self.at += 1;
         }
-        names
+        (names, defaults)
     }
 
     /// The methods of a struct of a library can start at `at`: its name

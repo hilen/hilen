@@ -7,7 +7,7 @@ use std::ptr;
 use super::{
     Writer,
     emit::{CExpr, Effect, Frame, Held, address_of, declare},
-    import_c::gives_address,
+    import_c::{Access, gives_address},
     numbers::letters_of,
     texts::{VIEW, is_literal_text, is_view_local, literal_view, view_of},
     value::refused,
@@ -18,6 +18,13 @@ use crate::{
     typed::{CKind, Expr, ExprKind, Place, Type, c_kind, heap::HeapOp},
 };
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Use {
+    Read,
+    Own,
+    Discard,
+}
+
 impl Writer<'_> {
     /// A call of a function of the program. With `discard` what it gives
     /// is not kept, so the call is a line of its own.
@@ -26,9 +33,11 @@ impl Writer<'_> {
         function: usize,
         args: &[Expr],
         changed: Option<&Place>,
-        discard: bool,
+        usage: Use,
         f: &mut Frame,
     ) -> Result<CExpr, Error> {
+        let discard = usage == Use::Discard;
+        let mut owns_receiver = false;
         let given = if changed.is_some() {
             args.get(1..).unwrap_or_default()
         } else {
@@ -122,6 +131,7 @@ impl Writer<'_> {
                 f.holds.push(block);
             }
             if owned {
+                owns_receiver |= at == 0;
                 self.wait(arg.ty, &read, f);
                 // A parameter written as a heap takes it, the function
                 // drops it.
@@ -203,7 +213,7 @@ impl Writer<'_> {
                 let given = f.given_changing(&c_type, &call, &changes, effect);
                 if address {
                     // A method that changes the list takes the element over.
-                    self.addressed(&given.text, result, false, f)?
+                    self.addressed(&given.text, result, Access::Read, f)?
                 } else {
                     given
                 }
@@ -229,10 +239,15 @@ impl Writer<'_> {
                 f.call(format!("{call};"));
                 CExpr::none()
             } else if address {
-                // A method that only reads the list gives a copy of the
-                // element.
                 let given = f.temp("Option", "address", &call, false);
-                self.addressed(&given.text, result, true, f)?
+                let access = if owns_receiver {
+                    Access::Take
+                } else if usage == Use::Read {
+                    Access::Read
+                } else {
+                    Access::Copy
+                };
+                self.addressed(&given.text, result, access, f)?
             } else {
                 let c_type = self.c_type(result);
                 f.given(&c_type, &call)

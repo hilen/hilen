@@ -537,3 +537,52 @@ main {
         "main.hl:1:1: the key of a dictionary cannot hold an array, a dictionary, a function, a heap or a `Weak`"
     );
 }
+
+#[test]
+fn default_types_follow_earlier_parameters() {
+    let source = r#"Pair<A, B = A> {
+    first: A
+    second: B
+}
+
+Choice<A, B = [A]> {
+    One(A)
+    Many(B)
+}
+
+main {
+    pair: Pair<I64> = Pair { first: 3 second: 4 }
+    mixed: Pair<I64, Text> = Pair { first: 5 second: "six" }
+    choice: Choice<I64> = Many([7 8])
+    print(pair.second)
+    print(mixed.second)
+    print(choice)
+    print(Choice.One("yes"))
+    print(Result.Ok("done"))
+}
+"#;
+    assert_eq!(
+        run(source),
+        "4\nsix\nMany([7 8])\nOne(\"yes\")\nOk(\"done\")\n"
+    );
+}
+
+#[test]
+fn default_types_reject_invalid_declarations() {
+    for (params, message) in [
+        ("A = Text, B", "required type"),
+        ("A, B = B", "unknown type"),
+        ("A, B = Pair<A>", "depend on itself"),
+    ] {
+        let source = format!("Pair<{params}> {{ first: A second: B }}\nmain {{}}");
+        let reason = error(&source);
+        assert!(reason.contains(message), "{reason}");
+    }
+}
+
+#[test]
+fn default_types_cannot_hide_a_recursive_field() {
+    let source = "Box<A = Node> { item: A }\nNode { next: Box }\nmain {}";
+    let reason = error(source);
+    assert!(reason.contains("cannot hold itself"), "{reason}");
+}

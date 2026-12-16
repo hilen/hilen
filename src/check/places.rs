@@ -114,6 +114,10 @@ impl<'a> Scope<'a> {
         if let Some((_, name)) = self.walked.iter().find(|(walked, _)| meet(walked, place)) {
             return Some(format!("`{name}` is an array that a `for` loop walks"));
         }
+        self.loans.require_owner(place.local);
+        if let Some(why) = self.borrow_conflict(place.local) {
+            return Some(why);
+        }
         let local = &self.locals[place.local];
         if self.floor.is_some_and(|floor| place.local < floor) {
             return Some(format!(

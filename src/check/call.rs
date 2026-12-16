@@ -557,13 +557,21 @@ impl<'a> Scope<'a> {
             return Err(wrong_count(name, needed, args.len(), pos));
         }
         let receiver = receiver.map(|receiver| self.as_owner(callee, receiver));
+        let held = self.loans.arguments.len();
+        if let Some(base) = &receiver {
+            self.hold_argument(base, pos);
+        }
         let mut values = Vec::with_capacity(args.len());
         let function = match callee {
             Callee::Function(function) => {
                 let signature = &tables.signatures[function];
                 for (at, (arg, wanted)) in args.iter().zip(&signature.params).enumerate() {
                     let takes = signature.projection.is_none() && signature.takes.contains(&at);
-                    values.push(self.lent(arg, *wanted, takes)?);
+                    let value = self.lent(arg, *wanted, takes)?;
+                    if !takes {
+                        self.hold_argument(&value, arg.pos);
+                    }
+                    values.push(value);
                 }
                 self.lent_args(function, args)?;
                 function
@@ -617,6 +625,7 @@ impl<'a> Scope<'a> {
                         _ => {}
                     }
                     tables.fits(pattern, self.now(value.ty), &mut told);
+                    self.hold_argument(&value, arg.pos);
                     read.push(Some(value));
                 }
                 let sources: Vec<(&ast::Expr, &Pattern)> = args.iter().zip(&found.params).collect();
@@ -628,10 +637,14 @@ impl<'a> Scope<'a> {
                         self.lent_args(function, args)?;
                         function
                     }
-                    None => return Ok(unknown()),
+                    None => {
+                        self.loans.arguments.truncate(held);
+                        return Ok(unknown());
+                    }
                 }
             }
         };
+        self.loans.arguments.truncate(held);
         let places: Vec<Pos> = args.iter().map(|arg| arg.pos).collect();
         self.invoke_values(function, receiver, values, &places, pos)
     }

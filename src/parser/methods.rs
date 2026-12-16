@@ -25,7 +25,7 @@ impl Parser<'_> {
         let args = if library.is_none() && (name == ARRAY || name == DICTIONARY) {
             self.element_types()?
         } else {
-            self.declared()?
+            self.declared(false)?
                 .into_iter()
                 .map(|named| TypeName {
                     library: None,

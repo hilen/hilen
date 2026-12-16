@@ -47,7 +47,7 @@ impl Items<'_> {
             },
         };
         self.at += 1;
-        let types = self.declare();
+        let (types, _) = self.declare();
         let mut function = Function {
             name,
             header: range.clone(),

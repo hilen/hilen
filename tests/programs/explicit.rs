@@ -722,3 +722,34 @@ const LISTS_EXPLICIT: &str = r#"fn main() -> Void {
     print(ages["ann"])
 }
 "#;
+
+#[test]
+fn typed_errors_keep_their_type_when_a_question_mark_expands() {
+    let source = r#"File { name: Text }
+File {
+    drop { print(name) }
+}
+
+parse I64 -> Result<I64, I64> = Err(a)
+
+read I64 -> Result<Void, I64> {
+    f = File { name: "closed" }
+    parse(a)?
+    Ok
+}
+
+main {
+    print(read(4))
+}
+"#;
+    let dir = folder(&[("main.hl", source)]);
+    let written = hilen(&dir, &["explicit", "main.hl"]);
+    assert!(
+        written.status.success(),
+        "{}",
+        String::from_utf8_lossy(&written.stderr)
+    );
+    let explicit = String::from_utf8(written.stdout).unwrap();
+    assert!(explicit.contains("Err(why: I64)"), "{explicit}");
+    assert_eq!(run(&explicit), "closed\nErr(4)\n");
+}

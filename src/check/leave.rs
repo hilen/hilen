@@ -169,12 +169,24 @@ impl<'a> Scope<'a> {
         if stops && option {
             return self.unwrap_value(value, owner, true, pos, '?');
         }
-        self.tries.push((pos, option));
+        self.tries.push((pos, option, owner));
+        let loan = if option && self.loans.initializer == Some(pos) {
+            self.loan_source(&value, pos)
+        } else {
+            None
+        };
         let held = self.locals.len();
+        if let Some(root) = loan {
+            self.loans.add(held, root, pos);
+        }
         self.locals.push(Local {
             name: "",
             ty: found,
-            kind: Kind::Variable,
+            kind: if loan.is_some() {
+                Kind::Lent(None)
+            } else {
+                Kind::Variable
+            },
             declared: None,
             known: None,
         });
@@ -204,7 +216,11 @@ impl<'a> Scope<'a> {
             Box::new(Expr { kind, ty: *ty })
         });
         let temporary = !is_place(&value) && tables.holds_drop(found);
-        let value = self.taken(value, inner.pos)?;
+        let value = if loan.is_some() {
+            value
+        } else {
+            self.taken(value, inner.pos)?
+        };
         let ty = tail.as_ref().map_or(Type::Unit, |tail| tail.ty);
         // `main` stops the program at once and drops nothing.
         let drops = if stops {
@@ -213,7 +229,8 @@ impl<'a> Scope<'a> {
             self.left_function(pos, None)
         };
         if self.found.drops_at(pos) {
-            self.found.note_try(pos, option, ty);
+            let error = tables.structs[owner].cases[1].data.first().copied();
+            self.found.note_try(pos, error, ty);
             if temporary && let Some(line) = self.lines.last().and_then(|line| line.pos) {
                 self.found.note_temp(line, inner.pos, found);
             }
@@ -256,7 +273,7 @@ impl<'a> Scope<'a> {
             Type::Struct(owner) => tables.copied[owner].map(|(template, _)| template),
             _ => None,
         };
-        for (pos, option) in &self.tries {
+        for (pos, option, owner) in &self.tries {
             let fits = template.is_some_and(|template| {
                 if *option {
                     tables.is_option(template)
@@ -265,6 +282,20 @@ impl<'a> Scope<'a> {
                 }
             });
             if fits {
+                if !*option && let Type::Struct(target) = gives {
+                    let from = tables.structs[*owner].cases[1].data[0];
+                    let to = tables.structs[target].cases[1].data[0];
+                    if from != to && tables.settled(from) && tables.settled(to) {
+                        return Err(Error::at(
+                            *pos,
+                            format!(
+                                "this `?` passes a `{}` error, but `{name}` returns a `{}` error",
+                                tables.type_name(from),
+                                tables.type_name(to)
+                            ),
+                        ));
+                    }
+                }
                 continue;
             }
             let (passed, needed) = if *option {

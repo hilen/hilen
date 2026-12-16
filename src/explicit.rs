@@ -317,7 +317,13 @@ impl<'a> Printer<'a> {
             "enum"
         };
         let mut head = format!("{word} {}", item.name);
-        let types = self.struct_types(&item.name);
+        let mut types = self.struct_types(&item.name);
+        for (name, declared) in types.iter_mut().zip(&item.types) {
+            if let Some(default) = &declared.default {
+                name.push_str(" = ");
+                name.push_str(&type_text(default));
+            }
+        }
         if !types.is_empty() {
             head.push_str(&format!("<{}>", types.join(", ")));
         }
@@ -581,7 +587,10 @@ impl<'a> Printer<'a> {
                     .iter()
                     .any(|item| item.name == ty.name && item.pos.origin.unit() == Unit::Own);
                 let names = self.struct_types(&ty.name);
-                if !own || names.is_empty() {
+                let defaults = self.program.structs.iter().any(|item| {
+                    item.name == ty.name && item.types.first().is_some_and(|p| p.default.is_some())
+                });
+                if !own || names.is_empty() || defaults {
                     return type_text(ty);
                 }
                 bare.extend(names.iter().cloned());

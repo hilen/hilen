@@ -409,7 +409,9 @@ impl Writer<'_> {
     /// last case is the one left when no case before it was.
     fn case_code(&mut self, index: usize, value: &str, line: &mut Line, f: &mut Frame) {
         let item = &self.program.structs[index];
-        if item.unit == Unit::Std && matches!(item.name.as_str(), OPTION | RESULT) {
+        if item.unit == Unit::Std
+            && (item.name == OPTION || (item.name == RESULT && item.of.len() == 1))
+        {
             line.flush(f);
             self.write_outcome(index, value, f);
             return;

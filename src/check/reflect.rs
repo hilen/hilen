@@ -32,7 +32,7 @@ const TYPE_CASES: [(&str, usize); 13] = [
     ("Array", 1),
     ("Dict", 2),
     ("Option", 1),
-    ("Result", 1),
+    ("Result", 2),
     ("Struct", 1),
     ("Enum", 1),
     ("Function", 1),
@@ -189,11 +189,13 @@ impl<'a> Scope<'a> {
                 Some((template, of)) if tables.is_option(template) => {
                     ("Option", vec![type_value(of)])
                 }
-                Some((template, of)) if tables.is_result(template) => {
+                Some((template, _)) if tables.is_result(template) => {
+                    let of = tables.structs[index].of[0];
                     let value =
                         (of != Type::Unit).then_some((Known::Type(of), Type::Meta(Meta::Type)));
                     let option = self.known_option(value, Type::Meta(Meta::Type), pos)?;
-                    ("Result", vec![option])
+                    let error = tables.structs[index].cases[1].data[0];
+                    ("Result", vec![option, type_value(error)])
                 }
                 _ if !tables.structs[index].cases.is_empty() => (
                     "Enum",
@@ -560,7 +562,8 @@ impl<'a> Scope<'a> {
             return Ok(None);
         };
         let tables = self.tables;
-        let (cases, case, data): (&[(&str, usize)], &str, Vec<Expr>) = match (&found, value.ty) {
+        let (cases, case, mut data): (&[(&str, usize)], &str, Vec<Expr>) = match (&found, value.ty)
+        {
             (Known::Type(ty), _) => match self.type_case(*ty, open)? {
                 Some((case, data)) => (&TYPE_CASES, case, data),
                 None => {
@@ -636,6 +639,9 @@ impl<'a> Scope<'a> {
         };
         let outer = self.visible.len();
         if arm.case.is_some() {
+            if case == "Result" && arm.binds.len() == 1 {
+                data.truncate(1);
+            }
             super::cases::fits_binds(case, data.len(), &arm.binds, arm.pos)?;
             for (bind, value) in arm.binds.iter().zip(data) {
                 let Some(name) = &bind.name else {

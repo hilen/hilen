@@ -79,9 +79,7 @@ pub(super) struct Found {
     /// The locals that drop in an `else` the source does not write, by the
     /// place of its `if`.
     elses: HashMap<Pos, Vec<Dropped>>,
-    /// A `?` that drops locals on its way out, by its place: whether it
-    /// stands behind an optional value, and the type of what it gives on.
-    tries: HashMap<Pos, (bool, Type)>,
+    tries: HashMap<Pos, (Option<Type>, Type)>,
 }
 
 /// A value that drops where the code leaves a block.
@@ -141,9 +139,7 @@ pub struct Sheet<C> {
     /// The locals that drop in an `else` the source does not write, by the
     /// place of its `if`.
     pub elses: HashMap<Pos, Vec<Dropped>>,
-    /// A `?` that drops locals on its way out: whether it stands behind an
-    /// optional value, and what it gives on.
-    pub tries: HashMap<Pos, (bool, C)>,
+    pub tries: HashMap<Pos, (Option<C>, C)>,
 }
 
 impl<C> Default for Sheet<C> {
@@ -315,10 +311,8 @@ impl Found {
         self.held.insert(pos, ty);
     }
 
-    /// The `?` at `pos` drops locals on its way out. `option` says it
-    /// stands behind an optional value, `gives` is what it gives on.
-    pub(super) fn note_try(&mut self, pos: Pos, option: bool, gives: Type) {
-        self.tries.insert(pos, (option, gives));
+    pub(super) fn note_try(&mut self, pos: Pos, error: Option<Type>, gives: Type) {
+        self.tries.insert(pos, (error, gives));
     }
 
     /// A method at `pos` that changes its value.
@@ -431,8 +425,8 @@ impl<'a> Gathered<'a> {
         }
         self.facts.dropped_now.extend(copied.dropped_now);
         self.facts.elses.extend(copied.elses);
-        for (pos, (option, texts)) in copied.tries {
-            self.facts.tries.insert(pos, (option, pick(texts)));
+        for (pos, (error, texts)) in copied.tries {
+            self.facts.tries.insert(pos, (error.map(pick), pick(texts)));
         }
         self.facts
     }
@@ -500,8 +494,10 @@ fn merge<C>(sheet: &mut Sheet<C>, found: &Found, write: &dyn Fn(&[Type]) -> C) {
     for (pos, names) in &found.elses {
         sheet.elses.insert(*pos, names.clone());
     }
-    for (pos, (option, ty)) in &found.tries {
-        sheet.tries.insert(*pos, (*option, write(&[*ty])));
+    for (pos, (error, ty)) in &found.tries {
+        sheet
+            .tries
+            .insert(*pos, (error.map(|ty| write(&[ty])), write(&[*ty])));
     }
 }
 
@@ -585,11 +581,16 @@ fn fold(mut all: Sheet<Vec<String>>, one: Sheet<Vec<String>>) -> Sheet<Vec<Strin
     for (pos, names) in one.elses {
         all.elses.entry(pos).or_insert(names);
     }
-    for (pos, (option, texts)) in one.tries {
+    for (pos, (error, texts)) in one.tries {
         match all.tries.get_mut(&pos) {
-            Some(known) => both(&mut known.1, &texts),
+            Some(known) => {
+                both(&mut known.1, &texts);
+                if let (Some(left), Some(right)) = (&mut known.0, error) {
+                    both(left, &right);
+                }
+            }
             None => {
-                all.tries.insert(pos, (option, texts));
+                all.tries.insert(pos, (error, texts));
             }
         }
     }

@@ -285,3 +285,109 @@ main {
         "lists left: 0\n"
     );
 }
+
+const TYPED: &str = r#"Problem {
+    message: Text
+    line: I64
+}
+
+parse I64 -> Result<I64, Problem> {
+    if a < 0 {
+        return Err(Problem { message: "invalid {a}" line: 7 })
+    }
+    Ok(a)
+}
+
+check I64 -> Result<Void, Problem> {
+    parse(a)?
+    Ok
+}
+"#;
+
+#[test]
+fn typed_errors_move_through_different_success_types() {
+    let source = format!(
+        "{TYPED}main {{
+    print(check(1))
+    print(check(-2))
+    print(parse(3)!)
+    old: Result<I64, Text> = Ok(4)
+    compact: Result<I64> = old
+    print(compact)
+}}"
+    );
+    assert_eq!(
+        super::freed(&source),
+        "Ok\nErr(Problem { message: \"invalid -2\" line: 7 })\n3\nOk(4)\n"
+    );
+}
+
+#[test]
+fn typed_errors_reach_main_and_unwrap() {
+    let source = format!("{TYPED}main {{\n    check(-1)?\n}}");
+    assert_eq!(
+        stops(&source).1,
+        "error: Problem { message: \"invalid -1\" line: 7 }\n"
+    );
+    let source = format!("{TYPED}main {{\n    print(parse(-1)!)\n}}");
+    assert!(
+        stops(&source)
+            .1
+            .contains("Err(Problem { message: \"invalid -1\" line: 7 })")
+    );
+}
+
+#[test]
+fn typed_errors_need_the_same_error_type() {
+    let source = format!("{TYPED}other -> Result {{\n    check(-1)?\n    Ok\n}}\nmain {{}}");
+    let reason = error(&source);
+    assert!(
+        reason.contains("passes a `Problem` error") && reason.contains("`Text`"),
+        "{reason}"
+    );
+}
+
+#[test]
+fn typed_errors_reflect_both_types_and_keep_single_bindings() {
+    let source = r"numeric T = T.type {
+    Result(_ reason) reason == I64.type
+    _ false
+}
+
+has_value T = T.type {
+    Result(value) value {
+        Some(_) true
+        None false
+    }
+    _ false
+}
+
+main {
+    failure: Result<Void, I64> = Err(42)
+    success: Result<I64> = Ok(7)
+    print(failure)
+    print(numeric(failure))
+    print(numeric(success))
+    print(has_value(failure))
+    print(has_value(success))
+}
+";
+    assert_eq!(run(source), "Err(42)\ntrue\nfalse\nfalse\ntrue\n");
+}
+
+#[test]
+fn typed_errors_propagate_in_a_generic_function() {
+    let source = r#"discard<Value, Reason> Result<Value, Reason> -> Result<Void, Reason> {
+    a?
+    Ok
+}
+
+main {
+    failure: Result<I64, [Text]> = Err(["bad" "input"])
+    print(discard(failure))
+    success: Result<Bool> = Ok(true)
+    print(discard(success))
+}
+"#;
+    assert_eq!(super::freed(source), "Err([\"bad\" \"input\"])\nOk\n");
+}

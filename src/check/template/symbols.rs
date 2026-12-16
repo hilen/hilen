@@ -72,6 +72,11 @@ impl Tables<'_> {
         }
         let name = &self.structs[index].name;
         let bare = match self.copied[index] {
+            Some((template, _))
+                if self.is_result(template) && self.structs[index].of.len() == 1 =>
+            {
+                format!("{name}..{}", self.symbol_name(self.structs[index].of[0]))
+            }
             Some((_, of)) => format!("{name}..{}", self.symbol_name(of)),
             None => name.clone(),
         };

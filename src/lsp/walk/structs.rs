@@ -31,7 +31,7 @@ impl Items<'_> {
         self.at += 1;
         let symbol = Symbol::Type(Ty::Struct(name.clone()));
         self.index.name(&range, symbol, Role::Type);
-        let types = self.declare();
+        let (types, defaults) = self.declare();
         let parent = if self.kind(self.at) == Some(&TokenKind::Colon) {
             self.at += 1;
             self.type_name()
@@ -44,6 +44,7 @@ impl Items<'_> {
             whole: range.clone(),
             range,
             types,
+            defaults,
             parent,
             fields: Vec::new(),
             cases: Vec::new(),

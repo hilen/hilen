@@ -11,7 +11,7 @@ Type {
     Array(Type)
     Dict(Type Type)
     Option(Type)
-    Result(Type?)
+    Result(Type? Type)
     Struct(StructType)
     Enum(EnumType)
     Function(FunctionType)
