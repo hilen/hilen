@@ -1,0 +1,139 @@
+import C "hilen_tls" <hilen_tls.h> {
+    SettingsHandle = TlsSettings
+    ClientHandle = TlsClient
+    LookupHandle = TlsLookup
+    OutboundHandle = TlsOutbound
+    hl_tls_free frees Text
+    hl_lookup Text -> LookupHandle?
+    hl_lookup_poll LookupHandle -> Text?
+    hl_lookup_drop LookupHandle
+    hl_outbound(fd: I32, host: Text, trust: Text, request: Text) -> OutboundHandle?
+    hl_reuse(host: Text, port: I64, trust: Text, request: Text) -> OutboundHandle?
+    hl_close_idle(host: Text, port: I64, trust: Text)
+    hl_recycle OutboundHandle
+    hl_outbound_poll(handle: OutboundHandle, seconds: F64) -> Text?
+    hl_outbound_eof OutboundHandle -> Bool
+    hl_outbound_drop OutboundHandle
+    hl_tls_load(cert: Text, key: Text) -> SettingsHandle?
+    hl_tls_retain SettingsHandle
+    hl_tls_release SettingsHandle
+    hl_tls_accept(settings: SettingsHandle, fd: I32) -> ClientHandle?
+    hl_tls_close ClientHandle
+    hl_tls_begin ClientHandle
+    hl_tls_read ClientHandle -> Text?
+    hl_tls_write(client: ClientHandle, data: Text) -> I32
+    hl_tls_error -> Text
+}
+
+TlsConfig {
+    settings: SettingsHandle
+}
+
+TlsStream {
+    client: ClientHandle
+}
+
+load_certificate(cert: Text, key: Text) -> Result<TlsConfig> {
+    chain = read_file(cert)?
+    secret = read_file(key)?
+    config = certificate_from_pem(chain, secret)?
+    Ok(config)
+}
+
+certificate_from_pem(chain: Text, secret: Text) -> Result<TlsConfig> {
+    hl_tls_load(chain, secret) {
+        Some(settings) Ok(TlsConfig { settings: settings })
+        None Err(hl_tls_error)
+    }
+}
+
+TlsConfig {
+    clone { hl_tls_retain(settings) }
+    drop { hl_tls_release(settings) }
+
+    accept(socket: TcpStream) -> Result<TlsStream> {
+        hl_tls_accept(settings, socket.descriptor) {
+            Some(client) Ok(TlsStream { client: client })
+            None Err(hl_tls_error)
+        }
+    }
+}
+
+TlsStream {
+    drop { hl_tls_close(client) }
+    begin { hl_tls_begin(client) }
+
+    read -> Result<Text> {
+        hl_tls_read(client) {
+            Some(bytes) Ok(bytes)
+            None Err(hl_tls_error)
+        }
+    }
+
+    write(data: Text) -> Result {
+        if hl_tls_write(client, data) != 0 { return Err(hl_tls_error) }
+        Ok
+    }
+}
+
+Lookup {
+    handle: LookupHandle
+}
+
+Lookup {
+    drop { hl_lookup_drop(handle) }
+}
+
+async resolve(host: Text) -> Result<Text> {
+    hl_lookup(host) {
+        None Err(hl_tls_error)
+        Some(raw) {
+            query = Lookup { handle: raw }
+            end = clock + 5.0
+            while clock < end {
+                hl_lookup_poll(query.handle) {
+                    None { return Err(hl_tls_error) }
+                    Some(address) {
+                        if not address.is_empty { return Ok(address) }
+                    }
+                }
+            }
+            Err("name lookup timed out")
+        }
+    }
+}
+
+Outbound {
+    handle: OutboundHandle
+}
+
+reuse(host: Text, port: I64, trust: Text, request: Text) -> Outbound? {
+    hl_reuse(host, port, trust, request) {
+        Some(handle) Some(Outbound { handle: handle })
+        None None
+    }
+}
+
+close_idle(host: Text, port: I64, trust: Text) {
+    hl_close_idle(host, port, trust)
+}
+
+start(socket: TcpStream, host: Text, trust: Text, request: Text) -> Result<Outbound> {
+    hl_outbound(socket.descriptor, host, trust, request) {
+        Some(handle) Ok(Outbound { handle: handle })
+        None Err(hl_tls_error)
+    }
+}
+
+Outbound {
+    drop { hl_outbound_drop(handle) }
+    recycle { hl_recycle(handle) }
+    eof = hl_outbound_eof(handle)
+
+    poll(seconds: F64) -> Result<Text> {
+        hl_outbound_poll(handle, seconds) {
+            Some(data) Ok(data)
+            None Err(hl_tls_error)
+        }
+    }
+}

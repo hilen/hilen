@@ -1,6 +1,6 @@
 use super::{Signature, Tables};
 use crate::{
-    error::{Error, Pos},
+    error::{Error, Pos, Unit},
     library::shared_method,
     typed::{Expr, ExprKind, Type, size},
 };
@@ -99,6 +99,11 @@ impl Tables<'_> {
                 let item = &self.structs[at];
                 if matches!(item.name.as_str(), "Task" | "Future" | "MutexGuard") {
                     return false;
+                }
+                if item.unit == Unit::Std
+                    && matches!(item.name.as_str(), "TcpListener" | "TcpStream")
+                {
+                    return true;
                 }
                 let fields = item.fields.iter().map(|field| field.ty);
                 let cases = item.cases.iter().flat_map(|case| case.data.iter().copied());

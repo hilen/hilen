@@ -4,6 +4,7 @@
 use super::{
     body::{Kind, Local, Scope},
     expr::unknown,
+    heap::is_place,
     names::MAIN,
 };
 use crate::{
@@ -202,6 +203,7 @@ impl<'a> Scope<'a> {
             };
             Box::new(Expr { kind, ty: *ty })
         });
+        let temporary = !is_place(&value) && tables.holds_drop(found);
         let value = self.taken(value, inner.pos)?;
         let ty = tail.as_ref().map_or(Type::Unit, |tail| tail.ty);
         // `main` stops the program at once and drops nothing.
@@ -212,6 +214,9 @@ impl<'a> Scope<'a> {
         };
         if self.found.drops_at(pos) {
             self.found.note_try(pos, option, ty);
+            if temporary && let Some(line) = self.lines.last().and_then(|line| line.pos) {
+                self.found.note_temp(line, inner.pos, found);
+            }
         }
         let steps = vec![
             Step::Set {

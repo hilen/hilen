@@ -1,0 +1,111 @@
+async net_wait(fd: I32, writing: Bool, seconds: F64) -> I32 { import C }
+tcp_error -> Text { import C }
+tcp_receive I32 -> Result<Text> { import C }
+tcp_send(fd: I32, data: Text, offset: I64) -> I64 { import C }
+
+tcp_listen(address: Text, port: I64) -> Result<TcpListener> {
+    tcp_open(address, port, true) {
+        Some(s) Ok(TcpListener { handle: s })
+        None Err(tcp_error)
+    }
+}
+
+TcpListener {
+    clone { tcp_retain(handle) }
+    drop { tcp_release(handle) }
+
+    port -> Result<I64> {
+        n = tcp_port(handle)
+        if n < 0 { Err(tcp_error) } else { Ok(n) }
+    }
+
+    stopped = tcp_stopped(handle)
+    stop { tcp_stop(handle) }
+
+    async accept_async -> Result<TcpStream> {
+        peer = accept_for(0.0).await?
+        Ok(peer)
+    }
+
+    async accept_for(seconds: F64) -> Result<TcpStream> {
+        end = clock + seconds
+        while not stopped {
+            tcp_take(handle) {
+                Some(s) { return Ok(TcpStream { handle: s }) }
+                None {
+                    why = tcp_error
+                    if not why.is_empty { return Err(why) }
+                }
+            }
+            delay = if seconds > 0.0 { end - clock } else { 3600.0 }
+            ready = tcp_wait_accept(handle, delay)
+            if ready < 0 { return Err("accept cancelled") }
+            if ready == 0 and seconds > 0.0 { return Err("accept timed out") }
+        }
+        Err("listener stopped")
+    }
+
+    accept -> Result<TcpStream> = accept_async.join
+}
+
+async tcp_connect_async(address: Text, port: I64) -> Result<TcpStream> {
+    tcp_open(address, port, false) {
+        Some(s) {
+            stream = TcpStream { handle: s }
+            end = clock + 10.0
+            while clock < end {
+                ready = tcp_ready(s)
+                if ready > 0 { return Ok(stream) }
+                if ready < 0 { return Err(tcp_error) }
+                if net_wait(tcp_fd(s), true, end - clock).await < 0 { return Err("connect cancelled") }
+            }
+            Err("connect timed out")
+        }
+        None Err(tcp_error)
+    }
+}
+
+tcp_connect(address: Text, port: I64) -> Result<TcpStream> = tcp_connect_async(address, port).join
+
+TcpStream {
+    clone { tcp_retain(handle) }
+    drop { tcp_release(handle) }
+
+    cancel { tcp_cancel(handle) }
+
+    descriptor = tcp_fd(handle)
+
+    async read_async -> Result<Text> {
+        end = clock + 10.0
+        while clock < end {
+            tcp_receive(descriptor) {
+                Ok(data) { return Ok(data) }
+                Err(why) {
+                    if not why.is_empty { return Err(why) }
+                }
+            }
+            if net_wait(descriptor, false, end - clock).await < 0 { return Err("read cancelled") }
+        }
+        Err("read timed out")
+    }
+
+    async write_async(data: Text) -> Result {
+        end = clock + 10.0
+        offset = 0
+        while offset < data.size {
+            if clock >= end { return Err("write timed out") }
+            sent = tcp_send(descriptor, data, offset)
+            if sent < 0 {
+                why = tcp_error
+                if not why.is_empty { return Err(why) }
+                if net_wait(descriptor, true, end - clock).await < 0 { return Err("write cancelled") }
+            } else {
+                offset += sent
+            }
+        }
+        Ok
+    }
+
+    read -> Result<Text> = read_async.join
+    write(data: Text) -> Result = write_async(data).join
+}

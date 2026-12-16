@@ -769,6 +769,6 @@ Counter {
                 }
             }
         }
-        assert_eq!(read, FILES.len() + 7);
+        assert_eq!(read, FILES.len() + 10);
     }
 }

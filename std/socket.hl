@@ -1,0 +1,22 @@
+import C <hilen_net.h> {
+    SocketHandle = HilenSocket *
+    tcp_open(address: Text, port: I64, server: Bool) -> SocketHandle?
+    tcp_take SocketHandle -> SocketHandle?
+    tcp_retain SocketHandle
+    tcp_release SocketHandle
+    tcp_fd SocketHandle -> I32
+    tcp_port SocketHandle -> I64
+    tcp_ready SocketHandle -> I64
+    tcp_stopped SocketHandle -> Bool
+    tcp_stop SocketHandle
+    tcp_wait_accept(socket: SocketHandle, seconds: F64) -> I32
+    tcp_cancel SocketHandle
+}
+
+TcpListener {
+    handle: SocketHandle
+}
+
+TcpStream {
+    handle: SocketHandle
+}

@@ -1,0 +1,5 @@
+[package]
+name = "web"
+
+[dependencies]
+tls = { path = "../tls" }

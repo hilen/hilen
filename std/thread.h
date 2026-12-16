@@ -51,5 +51,6 @@ bool hilen_task_pause(double seconds, bool interruptible);
 bool hilen_task_running();
 void hilen_task_park(const _Atomic uint64_t *signal, uint64_t observed, bool interruptible);
 void hilen_task_notify();
+void hilen_task_park_until(const _Atomic uint64_t *signal, double deadline);
 
 #endif

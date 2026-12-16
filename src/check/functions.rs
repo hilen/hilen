@@ -259,7 +259,18 @@ impl<'a> Scope<'a> {
         let ty = tables.function_of(signature.params.clone(), gives);
         let mut locals = vec![ty];
         locals.extend(signature.params.iter().copied());
-        // A heap the function takes moves on to it.
+        // Function values borrow their arguments except for heaps.
+        for (index, &ty) in signature.params.iter().enumerate() {
+            if signature.takes.contains(&index)
+                && !matches!(ty, Type::Heap(_))
+                && let Some(why) = tables.not_cloned(ty)
+            {
+                return Err(Error::at(
+                    source.pos,
+                    format!("the argument of `{name}` cannot be cloned, {why}"),
+                ));
+            }
+        }
         let args = locals
             .iter()
             .enumerate()
@@ -267,6 +278,12 @@ impl<'a> Scope<'a> {
             .map(|(local, ty)| Expr {
                 kind: match ty {
                     Type::Heap(_) => ExprKind::Heap(HeapOp::Move { local, reals: 0..1 }),
+                    _ if signature.takes.contains(&(local - 1)) => {
+                        ExprKind::Cloned(Box::new(Expr {
+                            kind: ExprKind::Local(local),
+                            ty: *ty,
+                        }))
+                    }
                     _ => ExprKind::Local(local),
                 },
                 ty: *ty,
@@ -525,10 +542,19 @@ impl<'a> Scope<'a> {
         let unnamed_around = replace(&mut self.unnamed_values, unnamed);
         let around = self.floor.replace(floor);
         let weakened = self.weaken_around(floor);
+        // A temporary in a closure belongs to the call, never to the enclosing line.
+        let outer_lines = take(&mut self.lines);
+        let outer_waiting = take(&mut self.waiting);
+        self.open_line(None);
         let read = match source {
             Body::Value(value) => self.body_value(value, gives),
             Body::Block(block) => self.body_block(block, gives, pos),
         };
+        let pending = self.close_line();
+        self.lines = outer_lines;
+        self.waiting = outer_waiting;
+        self.dropped.extend_from_slice(&pending);
+        let drops = pending.into_iter().map(|local| 1 + local - floor).collect();
         self.loops = loops;
         self.unnamed_values = unnamed_around;
         self.floor = around;
@@ -623,7 +649,7 @@ impl<'a> Scope<'a> {
             struct_method: false,
             changing: false,
             body: Some(Block {
-                drops: Vec::new(),
+                drops,
                 lines: None,
                 steps: Vec::new(),
                 tail: Some(Box::new(body)),

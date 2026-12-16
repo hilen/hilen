@@ -240,14 +240,14 @@ impl Parser<'_> {
                 receiver,
             });
         }
-        if let Some(changes) = self.hidden_body() {
+        if let Some(body) = self.hidden_body() {
             return Ok(Function {
                 name,
                 pos,
                 types,
                 params,
                 result,
-                body: Body::Hidden { changes },
+                body,
                 head,
                 whole: start..self.read_to(),
                 asynchronous,
@@ -324,27 +324,27 @@ impl Parser<'_> {
         found
     }
 
-    /// Steps over a body of `{ .. }` or of `{ self = .. }` when one starts
-    /// here, and says if it is the one with `self`. Such a body stands in
-    /// the export of a library, in the place of code the library file
-    /// holds.
-    pub(super) fn hidden_body(&mut self) -> Option<bool> {
-        let dots = |at: usize| {
-            self.peek_at(at) == &TokenKind::DotDot && self.peek_at(at + 1) == &TokenKind::RightBrace
-        };
-        let assigns =
+    fn hidden_body(&mut self) -> Option<Body> {
+        let changes =
             self.peek_at(1) == &TokenKind::SelfValue && self.peek_at(2) == &TokenKind::Equals;
-        let (changes, length) = if dots(1) {
-            (false, 3)
-        } else if assigns && dots(3) {
-            (true, 5)
-        } else {
+        let mut at = if changes { 3 } else { 1 };
+        if self.peek_at(at) != &TokenKind::DotDot {
             return None;
-        };
-        for _ in 0..length {
+        }
+        let mut takes = Vec::new();
+        loop {
+            at += 1;
+            match self.peek_at(at) {
+                TokenKind::Ident(name) => takes.push(name.clone()),
+                TokenKind::SelfValue => takes.push("self".to_string()),
+                TokenKind::RightBrace => break,
+                _ => return None,
+            }
+        }
+        for _ in 0..=at {
             self.advance();
         }
-        Some(changes)
+        Some(Body::Hidden { changes, takes })
     }
 }
 

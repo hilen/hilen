@@ -1,0 +1,50 @@
+Message {
+    text: Text
+}
+
+Answer {
+    received: Text
+}
+
+echo(message: Message) -> Answer = Answer { received: message.text }
+
+health(request: web.Request) -> Message = Message { text: "ready" }
+
+route_message(request: web.Request) -> web.Response {
+    if request.path == "/echo" { return request.post(201, echo) }
+    if request.path == "/health" { return request.get(health) }
+    web.problem(404, "missing route")
+}
+
+App {
+    listener: TcpListener
+}
+
+App {
+    route(request: web.Request) -> web.Response {
+        if request.path == "/stop" {
+            listener.stop()
+            return web.reply(200, Message { text: "stopping" })
+        }
+        if request.path == "/cancel" {
+            request.cancel()
+            return web.problem(410, "cancelled")
+        }
+        request.params("/names/:name") {
+            Some(parts) {
+                suffix = request.query.get("suffix").value_or("")
+                return web.reply(200, Message { text: parts["name"] + suffix })
+            }
+            None {}
+        }
+        route_message(request)
+    }
+}
+
+async main {
+    listener = tcp_listen("127.0.0.1", 0)?
+    port = listener.port?
+    write_file("port", "{port}")?
+    app = App { listener: listener.clone() }
+    web.serve_async(listener, "cert.pem", "key.pem", app, 8).await?
+}

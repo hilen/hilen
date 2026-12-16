@@ -89,6 +89,8 @@ const EXAMPLES: &[(&str, &str)] = &[
     ),
     ("memory/heap_weak.hl", "2\n"),
     ("memory/move_borrow.hl", "[1 2]\n[1 2]\n"),
+    ("network/async_tcp.hl", "pong\n"),
+    ("network/tcp.hl", "received hello\n"),
     ("projects/import_c.hl", "5\n"),
     ("projects/multiple_files/main.hl", "12\n"),
     ("projects/testing.hl", "9\n"),
@@ -126,6 +128,10 @@ fn programs(root: &Path, folder: &Path, found: &mut Vec<String>) {
             && (!project || path.ends_with("main.hl"))
         {
             let from_root = path.strip_prefix(root).unwrap();
+            // network::https_example runs the server with a certificate and a client.
+            if from_root == Path::new("network/https/main.hl") {
+                continue;
+            }
             found.push(from_root.to_string_lossy().into_owned());
         }
     }

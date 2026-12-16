@@ -15,6 +15,7 @@
 #include "callbacks.h"
 #include "dictionary.h"
 #include "file.h"
+#include "hilen_net.h"
 #include "function.h"
 #include "heap.h"
 #include "number.h"
@@ -47,5 +48,7 @@
 #include "json.hl.h"
 #include "thread.hl.h"
 #include "cli.hl.h"
+#include "socket.hl.h"
+#include "net.hl.h"
 
 #endif

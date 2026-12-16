@@ -1,0 +1,5 @@
+[package]
+name = "server"
+
+[dependencies]
+web = { path = "../../../libraries/web" }

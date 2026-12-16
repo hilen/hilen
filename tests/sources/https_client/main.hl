@@ -1,0 +1,42 @@
+Message {
+    text: Text
+}
+
+Answer {
+    received: Text
+}
+
+async main {
+    port = I64(read_file("port")?.number.value_or(0))
+    certificate = read_file("cert.pem")?
+    listener = tcp_listen("127.0.0.1", 0)?
+    silent = web.HttpsClient { host: "127.0.0.1" port: listener.port? trust: "" }
+    waiting = spawn silent.get("/")
+    peer = listener.accept_async.await?
+    hello = peer.read_async.await?
+    local = web.HttpsClient { host: "localhost" port: port trust: certificate.clone() }
+    first = spawn local.get("/health")
+    second = spawn local.post("/echo", Message { text: "Labas, Žeme" })
+    health = first.await?
+    echo = second.await?
+    ready = health.decode<Message>()?
+    answer = echo.decode<Answer>()?
+    print("{health.status} {ready.text}")
+    print("{echo.status} {answer.received}")
+    print(not hello.is_empty and not waiting.finished)
+    for i = 0..101 {
+        response = local.get("/health").await?
+        if response.status != 200 { print("unexpected status") }
+    }
+    unknown = web.HttpsClient { host: "localhost" port: port trust: "" }
+    unknown.get("/health").await {
+        Ok(_) print("unexpected trust")
+        Err(reason) print(reason)
+    }
+    wrong = web.HttpsClient { host: "127.0.0.1" port: port trust: certificate }
+    wrong.get("/health").await {
+        Ok(_) print("unexpected name")
+        Err(reason) print(reason)
+    }
+    local.close_idle()
+}

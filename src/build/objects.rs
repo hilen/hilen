@@ -203,7 +203,7 @@ pub(super) fn objects(
         }
         paths.push(object);
     }
-    compile_all(&jobs, folder, &flags)?;
+    compile_all(&jobs, folder, &std_folder, &flags)?;
     if !jobs.is_empty()
         && let Err(error) = trim(folder, OBJECT, most)
     {
@@ -235,7 +235,12 @@ fn partial(path: &Path) -> PathBuf {
 /// time as the machine has cores. An object is written under a name of
 /// this build first, so a build that stops leaves no half of one, and 2
 /// builds that make the same object do not meet.
-fn compile_all(jobs: &[(PathBuf, PathBuf)], folder: &Path, flags: &[String]) -> Result<(), Error> {
+fn compile_all(
+    jobs: &[(PathBuf, PathBuf)],
+    folder: &Path,
+    std_folder: &Path,
+    flags: &[String],
+) -> Result<(), Error> {
     let cores = available_parallelism().map_or(1, usize::from);
     for wave in jobs.chunks(cores) {
         let mut running: Vec<(Child, &Path, PathBuf, &Path)> = Vec::with_capacity(wave.len());
@@ -243,6 +248,8 @@ fn compile_all(jobs: &[(PathBuf, PathBuf)], folder: &Path, flags: &[String]) -> 
             let partial = partial(object);
             let child = Command::new("cc")
                 .args(flags)
+                .arg("-idirafter")
+                .arg(std_folder)
                 .arg("-iquote")
                 .arg(folder)
                 .arg("-c")

@@ -23,6 +23,8 @@ mod library;
 mod lists;
 mod moves;
 mod names;
+#[cfg(unix)]
+mod network;
 mod numbers;
 mod options;
 mod parents;

@@ -1,4 +1,8 @@
+import C <unistd.h> {
+    isatty I32 -> I32
+}
+
 main {
-    name = read_line.value_or("Guest")
+    name = if isatty(0) == 1 { "Guest" } else { read_line.value_or("Guest") }
     print("Hello, {name}")
 }

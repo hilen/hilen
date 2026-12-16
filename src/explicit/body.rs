@@ -41,7 +41,17 @@ impl Printer<'_> {
                 statement,
                 Statement::Return { .. } | Statement::Break(_) | Statement::Continue(_)
             );
-            if !leaves {
+            if self.facts.tries.contains_key(&pos) {
+                // Named locals drop only on the error path of a standalone question mark.
+                let values = self
+                    .facts
+                    .drops
+                    .get(&pos)
+                    .into_iter()
+                    .flatten()
+                    .filter(|value| matches!(value, Dropped::Value(_)));
+                inside.extend(self.drop_lines(values));
+            } else if !leaves {
                 inside.extend(self.drops_at(pos));
             }
         }

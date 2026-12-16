@@ -2,6 +2,8 @@
 
 Rules for an agent that works in this repo.
 
+- Every example must finish and exit on its own. It must not wait for
+  user input, an external client or a manual stop.
 - Fix broken examples without asking. Keep what each example demonstrates
   and run it to verify the fix. If the compiler or standard library is at
   fault, fix it there.

@@ -2,7 +2,7 @@
 //! it can use.
 
 use super::{
-    EPRINT, PRINT, REFUSE, Signature, Tables, not_small,
+    EPRINT, PRINT, RECEIVER, REFUSE, Signature, Tables, not_small,
     template::{CopyOf, Generics, Grows, Pattern, Template, Told},
 };
 use crate::{
@@ -111,7 +111,21 @@ impl<'a> Tables<'a> {
             // A head with no body writes what it gives, so one with
             // nothing written gives no value.
             Body::Foreign(_) => (Type::Unit, None),
-            Body::Hidden { changes } => (Type::Unit, changes.then_some(source.pos)),
+            Body::Hidden {
+                changes,
+                takes: ref names,
+            } => {
+                for name in names {
+                    if name == "self" && owner.is_some() {
+                        takes.push(RECEIVER);
+                    } else if let Some(at) = source.params.iter().position(|p| p.name == *name) {
+                        takes.push(at);
+                    } else {
+                        return Err(Error::at(source.pos, format!("unknown parameter `{name}`")));
+                    }
+                }
+                (Type::Unit, changes.then_some(source.pos))
+            }
             Body::ImportC => {
                 let class = owner.map(|owner| self.c_class(owner));
                 let symbol = c_symbol(source, class);

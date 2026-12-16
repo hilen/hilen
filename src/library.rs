@@ -19,7 +19,7 @@ pub struct File {
 
 /// The files in the order the compiler reads them. A constant sees only
 /// the constants above it, so a file that uses one comes after its file.
-pub const FILES: [File; 18] = [
+pub const FILES: [File; 20] = [
     File {
         name: "consts.hl",
         text: include_str!("../std/consts.hl"),
@@ -110,6 +110,16 @@ pub const FILES: [File; 18] = [
         text: include_str!("../std/cli.hl"),
         on_use: false,
     },
+    File {
+        name: "socket.hl",
+        text: include_str!("../std/socket.hl"),
+        on_use: false,
+    },
+    File {
+        name: "net.hl",
+        text: include_str!("../std/net.hl"),
+        on_use: false,
+    },
 ];
 
 pub fn task_type(name: &str) -> bool {
@@ -184,12 +194,13 @@ pub const STD_HEADER: &str = "std.h";
 /// headers of the standard library.
 pub const STD_FOLDER: &str = "std";
 
-pub const HEADERS: [CFile; 18] = [
+pub const HEADERS: [CFile; 19] = [
     c_file!("std.h"),
     c_file!("array.h"),
     c_file!("callbacks.h"),
     c_file!("dictionary.h"),
     c_file!("file.h"),
+    c_file!("hilen_net.h"),
     c_file!("function.h"),
     c_file!("heap.h"),
     c_file!("number.h"),
@@ -208,11 +219,13 @@ pub const HEADERS: [CFile; 18] = [
 /// The header only the C of the standard library includes.
 pub const MEMORY_HEADER: CFile = c_file!("memory.h");
 
-pub const SOURCES: [CFile; 18] = [
+pub const SOURCES: [CFile; 20] = [
     c_file!("array.c"),
     c_file!("callbacks.c"),
     c_file!("dictionary.c"),
     c_file!("file.c"),
+    c_file!("net.c"),
+    c_file!("readiness.c"),
     c_file!("function.c"),
     c_file!("heap.c"),
     c_file!("memory.c"),

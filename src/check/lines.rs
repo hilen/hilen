@@ -19,7 +19,7 @@ use crate::{
 pub(super) struct Line {
     /// None for a line explicit code cannot give a `let` in front, the
     /// condition of a `while`.
-    pos: Option<Pos>,
+    pub(super) pos: Option<Pos>,
     /// How many blocks stood around the line when it started.
     depth: usize,
     /// The locals of its values with no name, in the order they are made.

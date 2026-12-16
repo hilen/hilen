@@ -16,6 +16,7 @@ const WORDS_OF_C: &[&str] = &[
     "_DEFAULT_SOURCE",
     "_GNU_SOURCE",
     "__APPLE__",
+    "__linux__",
     "_POSIX_C_SOURCE",
     "_SC_NPROCESSORS_ONLN",
     "_SC_PAGESIZE",

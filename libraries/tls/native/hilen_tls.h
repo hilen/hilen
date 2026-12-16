@@ -1,0 +1,32 @@
+#ifndef HILEN_TLS_H
+#define HILEN_TLS_H
+#include <stdint.h>
+
+typedef void *TlsSettings;
+typedef void *TlsClient;
+
+TlsSettings hl_tls_load(const char *cert, const char *key);
+void hl_tls_retain(TlsSettings settings);
+void hl_tls_release(TlsSettings settings);
+TlsClient hl_tls_accept(TlsSettings settings, int32_t fd);
+void hl_tls_close(TlsClient client);
+void hl_tls_begin(TlsClient client);
+char *hl_tls_read(TlsClient client);
+int32_t hl_tls_write(TlsClient client, const char *data);
+char *hl_tls_error(void);
+void hl_tls_free(char *text);
+
+typedef void *TlsLookup;
+typedef void *TlsOutbound;
+
+TlsLookup hl_lookup(const char *host);
+char *hl_lookup_poll(TlsLookup handle);
+void hl_lookup_drop(TlsLookup handle);
+TlsOutbound hl_outbound(int32_t fd, const char *host, const char *trust, const char *request);
+TlsOutbound hl_reuse(const char *host, int64_t port, const char *trust, const char *request);
+void hl_close_idle(const char *host, int64_t port, const char *trust);
+void hl_recycle(TlsOutbound handle);
+char *hl_outbound_poll(TlsOutbound handle, double seconds);
+bool hl_outbound_eof(TlsOutbound handle);
+void hl_outbound_drop(TlsOutbound handle);
+#endif

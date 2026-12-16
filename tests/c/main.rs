@@ -104,6 +104,7 @@ fn c_of_programs(folders: &[&str]) -> Vec<(PathBuf, String)> {
         let output = Command::new(env!("CARGO_BIN_EXE_hl"))
             .args(["c", file.to_str().unwrap()])
             .current_dir(kept.path())
+            .env("C_INCLUDE_PATH", root.join("libraries/tls/native"))
             .env("XDG_CACHE_HOME", kept.path())
             .output()
             .unwrap();

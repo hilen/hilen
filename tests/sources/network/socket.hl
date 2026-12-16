@@ -1,0 +1,12 @@
+async main {
+    listener = tcp_listen("127.0.0.1", 0)?
+    port = listener.port?
+    waiting = spawn listener.accept_async
+    client = tcp_connect_async("127.0.0.1", port).await?
+    peer = waiting.await?
+    pending = spawn peer.read_async
+    client.write_async("hello").await?
+    print(pending.await?)
+    peer.write_async("world").await?
+    print(client.read_async.await?)
+}

@@ -214,9 +214,19 @@ bool hilen_task_running() {
 }
 
 void hilen_task_park(const _Atomic uint64_t *signal, uint64_t observed, bool interruptible) {
+    current->deadline = 0;
     current->signal = signal;
     current->observed = observed;
     current->interruptible = interruptible;
+    suspend();
+    current->signal = nullptr;
+}
+
+void hilen_task_park_until(const _Atomic uint64_t *signal, double deadline) {
+    current->deadline = deadline;
+    current->signal = signal;
+    current->observed = 0;
+    current->interruptible = true;
     suspend();
     current->signal = nullptr;
 }
@@ -292,13 +302,14 @@ static Fiber *take_ready(Fiber **parked, double *delay) {
         Fiber *fiber = *link;
         bool wake = fiber->waiting ? fiber->waiting->done : fiber->deadline <= now;
         if (fiber->signal) {
-            wake = *fiber->signal != fiber->observed;
+            wake = *fiber->signal != fiber->observed || (fiber->deadline > 0 && wake);
         }
         if (wake || (fiber->interruptible && cancelled(fiber->job))) {
             *link = fiber->next;
             return fiber;
         }
-        if (!fiber->waiting && !fiber->signal && (*delay < 0 || fiber->deadline - now < *delay)) {
+        if (!fiber->waiting && (!fiber->signal || fiber->deadline > 0) &&
+            (*delay < 0 || fiber->deadline - now < *delay)) {
             *delay = fiber->deadline - now;
         }
     }

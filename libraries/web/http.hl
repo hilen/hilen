@@ -1,0 +1,157 @@
+Request {
+    method: Text
+    path: Text
+    query: [Text: Text]
+    socket: TcpStream
+    body: Text
+}
+
+Response {
+    status: I64
+    body: Text
+}
+
+Problem {
+    error: Text
+}
+
+reply(status: I64, value: T) -> Response = Response { status: status body: json(value) }
+
+problem(status: I64, message: Text) -> Response = reply(status, Problem { error: message })
+
+Request {
+    post<T, U>(status: I64, handler: T -> U) -> Response {
+        if method != "POST" { return problem(405, "expected POST") }
+        from_json<T>(body) {
+            Ok(value) reply(status, handler(value))
+            Err(_) problem(400, "invalid JSON")
+        }
+    }
+
+    get<T>(handler: Request -> T) -> Response {
+        if method != "GET" { return problem(405, "expected GET") }
+        reply(200, handler(self))
+    }
+}
+
+Response {
+    wire -> Text = wire_for(false)
+
+    wire_for(keep: Bool) -> Text {
+        connection = if keep { "keep-alive" } else { "close" }
+        crlf = letter(13) + "\n"
+        code = if status >= 200 and status <= 599 { status } else { 500 }
+        head = "HTTP/1.1 {code} {crlf}Content-Type: application/json{crlf}Content-Length: {body.size}{crlf}Connection: {connection}"
+        "{head}{crlf}{crlf}{body}"
+    }
+}
+
+lower_ascii(text: Text) -> Text {
+    out = ""
+    for i = 0..text.size {
+        c = text.byte(i)
+        if 'A' <= c <= 'Z' {
+            out += letter(I64(c) + 32)
+        } else {
+            out += letter(I64(c))
+        }
+    }
+    out
+}
+
+Head {
+    method: Text
+    path: Text
+    length: I64
+    keep: Bool
+}
+
+parse_head(text: Text) -> Result<Head> {
+    lines = text.split(letter(13) + "\n")
+    if lines.count < 2 { return Err("missing headers") }
+    words = lines[0].split(" ")
+    if words.count != 3 or words[2] != "HTTP/1.1" or not words[1].starts_with("/") {
+        return Err("invalid request line")
+    }
+    length = 0
+    sized = false
+    host = false
+    keep = true
+    for i = 1..lines.count {
+        line = lines[i].clone()
+        colon = 0
+        while colon < line.size and line.byte(colon) != ':' {
+            c = line.byte(colon)
+            if not ('a' <= c <= 'z' or 'A' <= c <= 'Z' or '0' <= c <= '9' or c == '-' or c == '_') {
+                return Err("invalid header name")
+            }
+            colon++
+        }
+        if colon == 0 or colon >= line.size { return Err("invalid header") }
+        name = lower_ascii(line.part(0, colon - 1))
+        value = if colon + 1 == line.size { "" } else { line.part(colon + 1, line.size - 1).trim }
+        if name == "transfer-encoding" or name == "expect" { return Err("unsupported framing") }
+        if name == "connection" {
+            for token in value.split(",") {
+                if lower_ascii(token.trim) == "close" { keep = false }
+            }
+        }
+        if name == "host" {
+            if host or value.is_empty { return Err("invalid host") }
+            host = true
+        }
+        if name == "content-length" {
+            if sized or value.is_empty { return Err("invalid length") }
+            sized = true
+            for j = 0..value.size {
+                digit = value.byte(j)
+                if digit < '0' or digit > '9' { return Err("invalid length") }
+                length = length * 10 + I64(digit) - 48
+                if length > 1048576 { return Err("body too large") }
+            }
+        }
+    }
+    if not host { return Err("missing host") }
+    Ok(Head { method: words[0].clone() path: words[1] length: length keep: keep })
+}
+
+Reader {
+    buffer: Text
+    keep: Bool
+}
+
+Reader {
+    next(stream: tls.TlsStream, socket: TcpStream) -> Result<Request?> {
+        at = 0
+        while true {
+            while at + 3 < buffer.size {
+                if at >= 16384 { return Err("headers too large") }
+                if buffer.byte(at) == 13 and buffer.byte(at + 1) == 10 and buffer.byte(at + 2) == 13 and buffer.byte(at + 3) == 10 {
+                    if at == 0 { return Err("empty request") }
+                    head = parse_head(buffer.part(0, at - 1))?
+                    start = at + 4
+                    end = start + head.length
+                    while buffer.size < end {
+                        more = stream.read?
+                        if more.is_empty { return Err("incomplete body") }
+                        buffer += more
+                    }
+                    if end < buffer.size and 128 <= buffer.byte(end) < 192 { return Err("invalid length") }
+                    body = buffer.part(start, end - 1)
+                    buffer = buffer.part(end, buffer.size - 1)
+                    keep = head.keep
+                    target = parse_target(head.path)?
+                    return Ok(Some(Request { method: head.method path: target.path query: target.query socket: socket.clone() body: body }))
+                }
+                at++
+            }
+            chunk = stream.read?
+            if chunk.is_empty {
+                if buffer.is_empty { return Ok(None) }
+                return Err("incomplete request")
+            }
+            buffer += chunk
+        }
+        Err("incomplete request")
+    }
+}

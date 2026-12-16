@@ -1,0 +1,99 @@
+serve_one(listener: TcpListener, config: tls.TlsConfig, route: Request -> Response) -> Result {
+    socket = listener.accept?
+    respond(socket, config, route)?
+    Ok
+}
+
+respond(socket: TcpStream, config: tls.TlsConfig, route: Request -> Response) -> Result {
+    stream = config.accept(socket)?
+    reader = Reader { buffer: "" keep: true }
+    for i = 0..100 {
+        stream.begin()
+        reader.next(stream, socket) {
+            Ok(next) {
+                next {
+                    Some(request) {
+                        response = route(request)
+                        keep = reader.keep and i < 99
+                        stream.write(response.wire_for(keep))?
+                        if not keep { return Ok }
+                    }
+                    None { return Ok }
+                }
+            }
+            Err(why) {
+                code = if why == "body too large" { 413 } else { 400 }
+                stream.write(problem(code, "invalid request").wire)?
+                return Ok
+            }
+        }
+    }
+    Ok
+}
+
+async serve_async<T>(listener: TcpListener, cert: Text, key: Text, handler: T, limit: I64) -> Result {
+    if limit < 1 or limit > 256 { return Err("expected 1 to 256 connections") }
+    if limit > 1 {
+        left = spawn serve_async(listener, cert, key, handler, limit / 2)
+        serve_async(listener, cert, key, handler, limit - limit / 2).await?
+        left.await?
+        return Ok
+    }
+    config = tls.load_certificate(cert, key)?
+    while not listener.stopped {
+        listener.accept_async.await {
+            Ok(socket) {
+                if listener.stopped { return Ok }
+                respond(socket, config, handler.route(a.clone())) {
+                    Ok {}
+                    Err(_) {}
+                }
+            }
+            Err(why) {
+                if listener.stopped { return Ok }
+                listener.stop()
+                return Err(why)
+            }
+        }
+    }
+    Ok
+}
+
+Dispatch {
+    request: Request
+    answer: Channel<Response>
+}
+
+QueueRouter {
+    inbox: Channel<Dispatch>
+}
+
+QueueRouter {
+    route(request: Request) -> Response {
+        answer: Channel<Response> = Channel.new
+        if not inbox.send(Dispatch { request: request answer: answer.clone() }) {
+            return problem(503, "server stopped")
+        }
+        answer.receive.join.value_or(problem(503, "server stopped"))
+    }
+}
+
+async forwarding(listener: TcpListener, cert: Text, key: Text, inbox: Channel<Dispatch>) -> Result {
+    handler = QueueRouter { inbox: inbox.clone() }
+    result = serve_async(listener, cert, key, handler, 16).await
+    inbox.close()
+    result
+}
+
+serve(listener: TcpListener, cert: Text, key: Text, route: Request -> Response) -> Result {
+    inbox: Channel<Dispatch> = Channel.new
+    workers = spawn forwarding(listener, cert, key, inbox)
+    while true {
+        inbox.receive.join {
+            Some(call) { call.answer.send(route(call.request)); }
+            None { break }
+        }
+    }
+    workers.join?
+    Ok
+}

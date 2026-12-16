@@ -1,0 +1,12 @@
+[package]
+name = "greetings"
+
+[dependencies]
+tls = { path = "../../../libraries/tls" }
+web = { path = "../../../libraries/web" }
+
+[profile.debug]
+flags = ["-Ilibraries/tls/native", "-Ltarget/debug"]
+
+[profile.release]
+flags = ["-Ilibraries/tls/native", "-Ltarget/release"]

@@ -1,0 +1,20 @@
+read_line_from(peer: TcpStream) -> Result<Text> {
+    line = ""
+    while not line.ends_with("\n") {
+        part = peer.read?
+        if part.is_empty { return Err("connection closed before newline") }
+        line += part
+    }
+    Ok(line.trim)
+}
+
+main {
+    listener = tcp_listen("127.0.0.1", 0)?
+    client = tcp_connect("127.0.0.1", listener.port?)?
+    server = listener.accept?
+
+    client.write("hello\n")?
+    message = read_line_from(server)?
+    server.write("received {message}\n")?
+    print(read_line_from(client)?)
+}

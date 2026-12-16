@@ -1,0 +1,33 @@
+async answer(listener: TcpListener) -> Result {
+    peer = listener.accept_async.await?
+    request = ""
+    while not request.ends_with("\n") {
+        part = peer.read_async.await?
+        if part.is_empty { return Err("connection closed before newline") }
+        request += part
+    }
+    if request == "ping\n" {
+        peer.write_async("pong\n").await?
+    }
+    Ok
+}
+
+async exchange -> Result<Text> {
+    listener = tcp_listen("127.0.0.1", 0)?
+    port = listener.port?
+    server = spawn answer(listener)
+    client = tcp_connect_async("127.0.0.1", port).await?
+    client.write_async("ping\n").await?
+    response = ""
+    while not response.ends_with("\n") {
+        part = client.read_async.await?
+        if part.is_empty { return Err("missing response") }
+        response += part
+    }
+    server.await?
+    Ok(response.trim)
+}
+
+async main {
+    print(exchange.await?)
+}

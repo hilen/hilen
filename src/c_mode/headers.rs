@@ -193,7 +193,11 @@ fn header(
         text.push_str("#include <stdint.h>\n");
     }
     for name in system {
-        text.push_str(&format!("#include <{name}>\n"));
+        if name == "hilen_net.h" {
+            text.push_str(&format!("#include \"{name}\"\n"));
+        } else {
+            text.push_str(&format!("#include <{name}>\n"));
+        }
     }
     if !names.is_empty() {
         text.push('\n');

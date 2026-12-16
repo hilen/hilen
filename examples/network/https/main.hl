@@ -1,0 +1,76 @@
+Options {
+    certificate: Text?
+    key: Text?
+    port: Named<I64> = 0
+}
+
+Person {
+    name: Text
+}
+
+Greeting {
+    message: Text
+}
+
+greet(person: Person) -> Greeting = Greeting { message: "Hello, {person.name}!" }
+
+health(request: web.Request) -> Greeting = Greeting { message: "ready" }
+
+route(request: web.Request) -> web.Response {
+    if request.path == "/hello" { return request.post(200, greet) }
+    if request.path == "/health" { return request.get(health) }
+    web.problem(404, "unknown path")
+}
+
+LocalServer {
+    config: tls.TlsConfig
+    certificate: Text
+}
+
+certificate(options: Options) -> Result<LocalServer> {
+    cert = options.certificate.value_or("")
+    key = options.key.value_or("")
+    if cert.is_empty != key.is_empty {
+        return Err("Supply both the certificate and the key, or leave both out")
+    }
+    if not cert.is_empty {
+        config = tls.load_certificate(cert, key)?
+        return Ok(LocalServer { config: config certificate: read_file(cert)? })
+    }
+    generated = capture("openssl", [
+            "req" "-x509" "-newkey" "ec" "-pkeyopt" "ec_paramgen_curve:prime256v1"
+            "-nodes" "-days" "1" "-subj" "/CN=localhost"
+            "-addext" "subjectAltName=DNS:localhost,IP:127.0.0.1"
+            "-addext" "basicConstraints=critical,CA:FALSE"
+            "-keyout" "-" "-out" "-"
+    ])?
+    if generated.code != 0 { return Err("Cannot generate a localhost certificate") }
+    config = tls.certificate_from_pem(generated.output, generated.output)?
+    marker = "-----BEGIN CERTIFICATE-----"
+    parts = generated.output.split(marker)
+    if parts.count != 2 { return Err("missing localhost certificate") }
+    Ok(LocalServer { config: config certificate: marker + parts[1] })
+}
+
+async fetch(client: web.HttpsClient) -> Result {
+    ready = client.get("/health").await?
+    print("/health {ready.body}")
+    hello = client.post("/hello", Person { name: "Sam" }).await?
+    print("/hello {hello.body}")
+    missing = client.get("/missing").await?
+    print("/missing {missing.body}")
+    client.close_idle()
+    Ok
+}
+
+main {
+    options: Options = cli()?
+    requested = options.port
+    server = certificate(options)?
+    listener = tcp_listen("127.0.0.1", requested)?
+    endpoint = web.HttpsClient { host: "localhost" port: listener.port? trust: server.certificate }
+    client = spawn fetch(endpoint)
+    socket = listener.accept_for(10.0).join?
+    web.respond(socket, server.config, route)?
+    client.join?
+}

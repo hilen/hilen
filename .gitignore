@@ -2,6 +2,8 @@
 # What `hilen` builds in the examples: their programs in the `target`
 # folders, and the library file of their library.
 /examples/**/target
+/libraries/**/target
+/tests/sources/**/target
 /examples/libraries/geo/geo.hllib
 /benchmarks/**/target
 /benchmarks/.venv

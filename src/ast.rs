@@ -1,4 +1,7 @@
 pub mod binding;
+mod body;
+
+pub use body::Body;
 
 use std::{collections::HashSet, ops::Range};
 
@@ -181,31 +184,6 @@ pub struct Receiver {
     pub ty: TypeName,
     /// `mut self`: the method changes its value.
     pub mutable: bool,
-}
-
-/// What stands behind the head of a function.
-pub enum Body {
-    /// The code of the function.
-    Code(Block),
-    /// A function of an `import C` block.
-    Foreign(Foreign),
-    /// A body of `..`, in the export of a library: the code is in the
-    /// library file. `changes` says the body is `self = ..`, which marks a
-    /// method that changes its struct.
-    Hidden { changes: bool },
-    /// A body of `{ import C }`, in the standard library: the code is the
-    /// C function its header declares under the name of the function.
-    ImportC,
-}
-
-impl Body {
-    /// The code of the body, None for a function that has none here.
-    pub fn code(&self) -> Option<&Block> {
-        match self {
-            Self::Code(block) => Some(block),
-            Self::Foreign(_) | Self::Hidden { .. } | Self::ImportC => None,
-        }
-    }
 }
 
 /// A name outside every function with its value, like `TAU = 2 * PI`. It

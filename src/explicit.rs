@@ -501,7 +501,7 @@ impl<'a> Printer<'a> {
         let mut params = Vec::new();
         if let Some(owner) = receiver {
             let changing = self.facts.changing.contains(&function.pos)
-                || matches!(function.body, Body::Hidden { changes: true });
+                || matches!(function.body, Body::Hidden { changes: true, .. });
             let written = function.receiver.as_ref();
             let mutable = written.map_or(changing, |receiver| receiver.mutable);
             let ty = written.map_or_else(|| owner.to_string(), |receiver| type_text(&receiver.ty));
@@ -552,8 +552,7 @@ impl<'a> Printer<'a> {
                 docs.push(self.block(block, gives));
                 self.gives = around;
             }
-            Body::Hidden { changes: false } => docs.push(text(" { .. }")),
-            Body::Hidden { changes: true } => docs.push(text(" { self = .. }")),
+            Body::Hidden { changes, takes } => docs.push(text(Body::hidden(*changes, takes))),
             Body::ImportC => docs.push(text(" { import C }")),
             Body::Foreign(_) => {}
         }

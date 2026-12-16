@@ -34,3 +34,25 @@ on other architectures.
 Use `lock.await`, `lock.join` or `try_lock` on a mutex. The resulting
 `MutexGuard<T>` lets its owner load, store or update the value. Dropping
 the guard releases the lock. A failed `try_lock` returns `None`.
+
+## Networking
+
+The [blocking](../../examples/network/tcp.hl) and
+[async](../../examples/network/async_tcp.hl) examples use IPv4 sockets.
+A task waits for socket readiness through kqueue on macOS and epoll on
+Linux. A blocking call outside the task pool uses poll.
+
+Build the native TLS library from the repository root with
+`cargo build -p hilen_tls --locked`. Run the [HTTPS example](../../examples/network/https/main.hl)
+with `hl run examples/network/https/main.hl` from the same folder.
+For a release build, use `--release` for both commands. The example uses
+OpenSSL to make a temporary localhost certificate in memory. It also
+accepts a certificate file and a key file after `--`.
+
+The example sends three requests over one connection and exits.
+The client shares up to 16 idle connections across the process. A request
+can reuse a connection that has been idle for less than 8 seconds if
+the host, port and trusted certificates match. `close_idle` closes the
+idle connections for that destination. The server handles up to 100
+requests per connection. Calling `stop` on its listener ends acceptance
+of new connections and lets the workers finish.

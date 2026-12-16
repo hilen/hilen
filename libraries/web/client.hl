@@ -1,0 +1,197 @@
+HttpsClient {
+    host: Text
+    port: I64
+    trust: Text
+}
+
+https(host: Text) -> HttpsClient = HttpsClient { host: host port: 443 trust: "" }
+
+HttpsClient {
+    close_idle { tls.close_idle(host, port, trust) }
+
+    async get(path: Text) -> Result<Response> {
+        response = send("GET", path, "").await?
+        Ok(response)
+    }
+
+    async post<T>(path: Text, message: T) -> Result<Response> {
+        response = send("POST", path, json(message)).await?
+        Ok(response)
+    }
+
+    async send(method: Text, path: Text, body: Text) -> Result<Response> {
+        if method != "GET" and method != "POST" { return Err("unsupported method") }
+        if not path.starts_with("/") { return Err("expected a path starting with /") }
+        for i = 0..path.size {
+            c = path.byte(i)
+            if c <= 32 or c >= 127 or c == '#' { return Err("invalid request path") }
+        }
+        if host.is_empty or host.size > 253 or port < 1 or port > 65535 {
+            return Err("invalid server address")
+        }
+        for i = 0..host.size {
+            c = host.byte(i)
+            if not ('a' <= c <= 'z' or 'A' <= c <= 'Z' or '0' <= c <= '9' or c == '-' or c == '.') {
+                return Err("invalid server name")
+            }
+        }
+        if body.size > 1048576 { return Err("request too large") }
+        crlf = letter(13) + "\n"
+        authority = if port == 443 { host.clone() } else { "{host}:{port}" }
+        request = "{method} {path} HTTP/1.1{crlf}Host: {authority}{crlf}Accept: application/json{crlf}Connection: keep-alive{crlf}"
+        if method == "POST" {
+            request += "Content-Type: application/json{crlf}Content-Length: {body.size}{crlf}"
+        }
+        request += crlf
+        request += body
+        stream = tls.reuse(host, port, trust, request) {
+            Some(idle) idle
+            None {
+                address = tls.resolve(host).await?
+                socket = tcp_connect_async(address, port).await?
+                tls.start(socket, host, trust, request)?
+            }
+        }
+        end = clock + 10.0
+        data = ""
+        start = 0
+        status = 0
+        length = -1
+        keep = false
+        at = 0
+        while clock < end {
+            piece = stream.poll(end - clock)?
+            if piece.is_empty and not stream.eof {
+                continue
+            }
+            data += piece
+            if data.size > 1048576 + 16384 { return Err("response too large") }
+            if start == 0 {
+                while at + 3 < data.size {
+                    if at >= 16384 { return Err("response headers too large") }
+                    if data.byte(at) == 13 and data.byte(at + 1) == 10 and data.byte(at + 2) == 13 and data.byte(at + 3) == 10 {
+                        if at == 0 { return Err("missing response headers") }
+                        head = response_head(data.part(0, at - 1))?
+                        status = head.status
+                        length = head.length
+                        keep = head.keep
+                        start = at + 4
+                        break
+                    }
+                    at++
+                }
+            }
+            if start > 0 {
+                count = data.size - start
+                if count > 1048576 { return Err("response too large") }
+                if length >= 0 and count > length { return Err("unexpected trailing data") }
+                if count == length or (length == -1 and stream.eof) {
+                    bytes = data.part(start, data.size - 1)
+                    if keep and length >= 0 { stream.recycle() }
+                    return Ok(Response { status: status body: bytes })
+                }
+                if length == -2 {
+                    chunks(data, start)? {
+                        Some(bytes) {
+                            if keep { stream.recycle() }
+                            return Ok(Response { status: status body: bytes })
+                        }
+                        None {}
+                    }
+                }
+            }
+            if stream.eof { return Err("incomplete response") }
+        }
+        Err("HTTPS request timed out")
+    }
+}
+
+Response {
+    decode<T> -> Result<T> {
+        decoded: T = from_json(body)?
+        Ok(decoded)
+    }
+}
+
+ResponseHead {
+    status: I64
+    length: I64
+    keep: Bool
+}
+
+size_number(text: Text, base: I64) -> Result<I64> {
+    if text.is_empty { return Err("missing number") }
+    value = 0
+    for i = 0..text.size {
+        c = text.byte(i)
+        digit = if '0' <= c <= '9' { I64(c) - 48 } else {
+            if 'a' <= c <= 'f' { I64(c) - 87 } else {
+                if 'A' <= c <= 'F' { I64(c) - 55 } else { return Err("invalid number") }
+            }
+        }
+        if digit >= base { return Err("invalid digit") }
+        value = value * base + digit
+        if value > 1048576 { return Err("response too large") }
+    }
+    Ok(value)
+}
+
+response_head(text: Text) -> Result<ResponseHead> {
+    lines = text.split(letter(13) + "\n")
+    words = lines[0].split(" ")
+    if words.count < 2 or words[0] != "HTTP/1.1" or words[1].size != 3 {
+        return Err("invalid response line")
+    }
+    status = size_number(words[1], 10)?
+    if status < 200 or status > 599 { return Err("unsupported status") }
+    length = -1
+    keep = true
+    for i = 1..lines.count {
+        line = lines[i].clone()
+        colon = 0
+        while colon < line.size and line.byte(colon) != ':' { colon++ }
+        if colon == 0 or colon == line.size { return Err("invalid response header") }
+        name = lower_ascii(line.part(0, colon - 1))
+        if name == "connection" {
+            for token in line.part(colon + 1, line.size - 1).split(",") {
+                if lower_ascii(token.trim) == "close" { keep = false }
+            }
+        }
+        if name == "content-length" or name == "transfer-encoding" {
+            if length != -1 { return Err("conflicting response lengths") }
+            field = line.part(colon + 1, line.size - 1).trim
+            if name == "content-length" {
+                length = size_number(field, 10)?
+            } else {
+                if lower_ascii(field) != "chunked" { return Err("unsupported transfer encoding") }
+                length = -2
+            }
+        }
+    }
+    if status == 204 or status == 304 { length = 0 }
+    Ok(ResponseHead { status: status length: length keep: keep })
+}
+
+chunks(data: Text, start: I64) -> Result<Text?> {
+    at = start
+    output = ""
+    while at < data.size {
+        end = at
+        while end + 1 < data.size and data.byte(end) != 13 { end++ }
+        if end + 1 >= data.size { return Ok(None) }
+        if end == at or data.byte(end + 1) != 10 { return Err("invalid chunk header") }
+        size = size_number(data.part(at, end - 1).split(";")[0], 16)?
+        at = end + 2
+        if at + size + 2 > data.size { return Ok(None) }
+        if data.byte(at + size) != 13 or data.byte(at + size + 1) != 10 {
+            return Err("invalid chunk ending")
+        }
+        if size == 0 {
+            if at + 2 != data.size { return Err("unexpected trailing data") }
+            return Ok(Some(output))
+        }
+        output += data.part(at, at + size - 1)
+        at += size + 2
+    }
+    Ok(None)
+}

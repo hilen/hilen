@@ -223,7 +223,12 @@ impl Writer<'_> {
         let Some((place, text)) = self.own(function.pos) else {
             return Ok(String::new());
         };
-        let head = &text[function.head.clone()];
+        let name = &text[function.head.clone()];
+        let head = if function.asynchronous {
+            format!("async {name}")
+        } else {
+            name.to_string()
+        };
         let body = &text[function.head.end..function.whole.end];
         let shown = match self.shared.get(&place) {
             // A template: each use makes its own copy from the body.
@@ -248,10 +253,11 @@ impl Writer<'_> {
                     && self.names_private(body).is_none()
                 {
                     format!("{head}{gives}{body}")
-                } else if made.changing {
-                    format!("{head}{gives} {{ self = .. }}")
                 } else {
-                    format!("{head}{gives} {{ .. }}")
+                    let takes: Vec<_> =
+                        made.taking.iter().map(|&i| made.names[i].clone()).collect();
+                    let hidden = Body::hidden(made.changing, &takes);
+                    format!("{head}{gives}{hidden}")
                 }
             }
         };
