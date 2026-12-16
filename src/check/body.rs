@@ -123,6 +123,9 @@ pub(super) struct Scope<'a> {
     pub(super) symbol: String,
     /// How many functions written in place the code had so far.
     pub(super) numbered: usize,
+    pub(super) asynchronous: bool,
+    pub(super) launch: Option<(Pos, bool)>,
+    pub(super) immediate: Option<Pos>,
     /// What this read does with the numbers the code writes.
     pub(super) reading: Reading,
     /// What the `return`s of the body gave so far, when the head writes
@@ -263,6 +266,9 @@ impl<'a> Scope<'a> {
             closures: Vec::new(),
             symbol,
             numbered: 0,
+            asynchronous: false,
+            launch: None,
+            immediate: None,
             reading,
             returns: None,
             lambda: None,
@@ -307,6 +313,7 @@ impl<'a> Scope<'a> {
         &mut self,
         source: &'a ast::Function,
     ) -> Result<(usize, Option<typed::Block>, Type), Error> {
+        self.asynchronous = source.asynchronous;
         let signature = self.signature;
         if let Some(owner) = signature.owner {
             // A `self` written in the head has the type of the block of

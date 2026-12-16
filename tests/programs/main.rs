@@ -40,6 +40,7 @@ mod threads;
 mod time;
 mod type_names;
 mod unwrap;
+mod waits;
 mod written;
 
 use std::{
@@ -140,18 +141,31 @@ fn error(source: &str) -> String {
 /// What a program prints, when it frees every list, text and function
 /// value it made.
 fn freed(source: &str) -> String {
+    freed_with_workers(source, None)
+}
+
+fn freed_with_workers<'a>(source: &str, workers: impl Into<Option<&'a str>>) -> String {
     let (dir, output) = build(source);
     assert!(
         output.status.success(),
         "{}",
         String::from_utf8_lossy(&output.stderr)
     );
-    let program = Command::new(dir.path().join("target").join("main"))
+    let mut command = Command::new(dir.path().join("target").join("main"));
+    if let Some(count) = workers.into() {
+        command.env("HILEN_WORKERS", count);
+    }
+    let program = command
         .current_dir(dir.path())
         .env("HILEN_LISTS", "1")
         .output()
         .unwrap();
-    assert!(program.status.success());
+    assert!(
+        program.status.success(),
+        "{}: {}",
+        program.status,
+        String::from_utf8_lossy(&program.stderr)
+    );
     assert_eq!(
         String::from_utf8(program.stderr).unwrap(),
         "lists left: 0\n"

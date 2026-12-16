@@ -1,5 +1,6 @@
 #define _POSIX_C_SOURCE 200809L
 
+#include <errno.h>
 #include <pthread.h>
 #include <stdatomic.h>
 #include <stdlib.h>
@@ -143,9 +144,53 @@ bool hilen_finished(int64_t id) {
     return job->finished;
 }
 
+typedef struct Waiters {
+    pthread_mutex_t lock;
+    pthread_cond_t ready;
+    _Atomic uint64_t signal;
+    size_t parked;
+} Waiters;
+
+static void init_waiters(Waiters *set) {
+    check(pthread_mutex_init(&set->lock, nullptr));
+    check(pthread_cond_init(&set->ready, nullptr));
+}
+
+static void destroy_waiters(Waiters *set) {
+    check(pthread_cond_destroy(&set->ready));
+    check(pthread_mutex_destroy(&set->lock));
+}
+
+static void wake(Waiters *set, bool all) {
+    if (set->parked) {
+        set->signal++;
+        hilen_task_notify();
+    }
+    check(all ? pthread_cond_broadcast(&set->ready) : pthread_cond_signal(&set->ready));
+}
+
+static bool wait_for_change(Waiters *set, bool interruptible) {
+    if (!hilen_task_running()) {
+        check(pthread_cond_wait(&set->ready, &set->lock));
+        return true;
+    }
+    if (interruptible && hilen_task_cancelled()) {
+        return false;
+    }
+    // A notification between unlocking and parking must still wake the task.
+    uint64_t observed = set->signal;
+    set->parked++;
+    check(pthread_mutex_unlock(&set->lock));
+    hilen_task_park(&set->signal, observed, interruptible);
+    check(pthread_mutex_lock(&set->lock));
+    set->parked--;
+    return !interruptible || !hilen_task_cancelled();
+}
+
 typedef struct Locked {
     Shared shared;
-    pthread_mutex_t lock;
+    Waiters waiters;
+    bool held;
     const hilen_type *type;
     void *value;
 } Locked;
@@ -153,36 +198,91 @@ typedef struct Locked {
 static void destroy_mutex(void *ptr) {
     Locked *box = ptr;
     release(box->type, box->value);
-    check(pthread_mutex_destroy(&box->lock));
+    destroy_waiters(&box->waiters);
 }
 
 int64_t hilen_mutex(const hilen_type *type, const void *value) {
     Locked *box = create(sizeof(Locked), destroy_mutex);
-    pthread_mutexattr_t attr = {};
-    check(pthread_mutexattr_init(&attr));
-    check(pthread_mutexattr_settype(&attr, PTHREAD_MUTEX_ERRORCHECK));
-    check(pthread_mutex_init(&box->lock, &attr));
-    check(pthread_mutexattr_destroy(&attr));
+    init_waiters(&box->waiters);
     box->type = type;
     box->value = keep(type, value);
     return (intptr_t)box;
 }
 
+static bool enter(Waiters *set, bool wait) {
+    int status = wait ? pthread_mutex_lock(&set->lock) : pthread_mutex_trylock(&set->lock);
+    if (!wait && status == EBUSY) {
+        return false;
+    }
+    check(status);
+    return true;
+}
+
+static bool acquire(Locked *box, bool wait, bool interruptible) {
+    Waiters *set = &box->waiters;
+    if (!enter(set, wait)) {
+        return false;
+    }
+    while (box->held) {
+        if (!wait || !wait_for_change(set, interruptible)) {
+            check(pthread_mutex_unlock(&set->lock));
+            return false;
+        }
+    }
+    // Several tasks can run on one thread while a guard owns the value.
+    box->held = true;
+    check(pthread_mutex_unlock(&set->lock));
+    return true;
+}
+
 void *hilen_lock(int64_t id) {
     Locked *box = (Locked *)(intptr_t)id;
-    check(pthread_mutex_lock(&box->lock));
+    acquire(box, true, false);
     return box->value;
 }
 
 void hilen_unlock(int64_t id) {
     Locked *box = (Locked *)(intptr_t)id;
-    check(pthread_mutex_unlock(&box->lock));
+    check(pthread_mutex_lock(&box->waiters.lock));
+    box->held = false;
+    wake(&box->waiters, false);
+    check(pthread_mutex_unlock(&box->waiters.lock));
 }
 
 void hilen_mutex_load(int64_t id, void *result) {
     Locked *box = (Locked *)(intptr_t)id;
     copy(box->type, result, hilen_lock(id));
     hilen_unlock(id);
+}
+
+int64_t hilen_guard(int64_t id, bool wait, bool interruptible) {
+    if (!acquire((Locked *)(intptr_t)id, wait, interruptible)) {
+        return 0;
+    }
+    hilen_shared_clone(id);
+    return id;
+}
+
+void hilen_guard_drop(int64_t id) {
+    hilen_unlock(id);
+    hilen_shared_drop(id);
+}
+
+void *hilen_guard_value(int64_t id) {
+    Locked *box = (Locked *)(intptr_t)id;
+    return box->value;
+}
+
+void hilen_guard_load(int64_t id, void *result) {
+    Locked *box = (Locked *)(intptr_t)id;
+    copy(box->type, result, box->value);
+}
+
+void hilen_guard_store(int64_t id, const void *value) {
+    Locked *box = (Locked *)(intptr_t)id;
+    void *old = box->value;
+    box->value = keep(box->type, value);
+    release(box->type, old);
 }
 
 typedef struct Message {
@@ -192,8 +292,7 @@ typedef struct Message {
 
 typedef struct Queue {
     Shared shared;
-    pthread_mutex_t lock;
-    pthread_cond_t ready;
+    Waiters waiters;
     const hilen_type *type;
     Message *first;
     Message *last;
@@ -210,14 +309,12 @@ static void destroy_queue(void *ptr) {
         }
         dispose(message);
     }
-    check(pthread_cond_destroy(&queue->ready));
-    check(pthread_mutex_destroy(&queue->lock));
+    destroy_waiters(&queue->waiters);
 }
 
 int64_t hilen_channel(const hilen_type *type) {
     Queue *queue = create(sizeof(Queue), destroy_queue);
-    check(pthread_mutex_init(&queue->lock, nullptr));
-    check(pthread_cond_init(&queue->ready, nullptr));
+    init_waiters(&queue->waiters);
     queue->type = type;
     return (intptr_t)queue;
 }
@@ -226,9 +323,9 @@ bool hilen_send(int64_t id, const void *value) {
     Queue *queue = (Queue *)(intptr_t)id;
     Message *message = allocate(sizeof(Message) + (size_t)queue->type->size);
     copy(queue->type, message->value, value);
-    check(pthread_mutex_lock(&queue->lock));
+    check(pthread_mutex_lock(&queue->waiters.lock));
     if (queue->closed) {
-        check(pthread_mutex_unlock(&queue->lock));
+        check(pthread_mutex_unlock(&queue->waiters.lock));
         if (queue->type->release) {
             queue->type->release(message->value, queue->type->inner);
         }
@@ -241,16 +338,21 @@ bool hilen_send(int64_t id, const void *value) {
         queue->first = message;
     }
     queue->last = message;
-    check(pthread_cond_signal(&queue->ready));
-    check(pthread_mutex_unlock(&queue->lock));
+    wake(&queue->waiters, false);
+    check(pthread_mutex_unlock(&queue->waiters.lock));
     return true;
 }
 
 bool hilen_receive(int64_t id, void *result, bool wait) {
     Queue *queue = (Queue *)(intptr_t)id;
-    check(pthread_mutex_lock(&queue->lock));
+    if (!enter(&queue->waiters, wait)) {
+        return false;
+    }
     while (wait && !queue->first && !queue->closed) {
-        check(pthread_cond_wait(&queue->ready, &queue->lock));
+        if (!wait_for_change(&queue->waiters, true)) {
+            check(pthread_mutex_unlock(&queue->waiters.lock));
+            return false;
+        }
     }
     Message *message = queue->first;
     if (message) {
@@ -259,7 +361,7 @@ bool hilen_receive(int64_t id, void *result, bool wait) {
             queue->last = nullptr;
         }
     }
-    check(pthread_mutex_unlock(&queue->lock));
+    check(pthread_mutex_unlock(&queue->waiters.lock));
     if (!message) {
         return false;
     }
@@ -270,10 +372,10 @@ bool hilen_receive(int64_t id, void *result, bool wait) {
 
 void hilen_close(int64_t id) {
     Queue *queue = (Queue *)(intptr_t)id;
-    check(pthread_mutex_lock(&queue->lock));
+    check(pthread_mutex_lock(&queue->waiters.lock));
     queue->closed = true;
-    check(pthread_cond_broadcast(&queue->ready));
-    check(pthread_mutex_unlock(&queue->lock));
+    wake(&queue->waiters, true);
+    check(pthread_mutex_unlock(&queue->waiters.lock));
 }
 
 typedef struct AtomicOwner {

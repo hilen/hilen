@@ -1,0 +1,10 @@
+async listen(inbox: Channel<Text>) -> Text = inbox.receive.await.value_or("closed")
+
+start(inbox: Channel<Text>) -> DetachedTask<Text> = detach listen(inbox)
+
+async main {
+    inbox: Channel<Text> = Channel.new
+    job = start(inbox)
+    inbox.send("Hello after start returned")
+    print(job.await)
+}

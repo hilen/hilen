@@ -47,7 +47,8 @@ fn any_name(expr: &ast::Expr, seen: &mut dyn FnMut(&str) -> bool) -> bool {
             .iter()
             .any(|piece| matches!(piece, ast::Piece::Value(value) if any_name(value, seen))),
         Source::Variable(name) => seen(name),
-        Source::Negate(inner)
+        Source::Schedule { call: inner, .. }
+        | Source::Negate(inner)
         | Source::Not(inner)
         | Source::Try(inner)
         | Source::Unwrap(inner)

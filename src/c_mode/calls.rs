@@ -49,6 +49,8 @@ impl Writer<'_> {
         {
             return self.local_atomic_call(function, *local, &args[1..], discard, f);
         }
+        let asynchronous =
+            f.function < self.program.functions.len() && self.function_at(f.function).asynchronous;
         let direct = self
             .function_at(function)
             .import_c
@@ -241,6 +243,15 @@ impl Writer<'_> {
         }
         for (ty, value) in taken {
             self.release(ty, &value, f);
+        }
+        let target = self.function_at(function);
+        let suspends = target.asynchronous
+            || matches!(
+                target.import_c.as_deref(),
+                Some("Future_await" | "Task_await" | "DetachedTask_await" | "MutexLock_await")
+            );
+        if asynchronous && suspends {
+            self.cancel_point(result, &gives, f);
         }
         Ok(gives)
     }

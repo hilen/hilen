@@ -109,6 +109,7 @@ impl<'a> Scope<'a> {
             Source::Logic { op, left, right } => self.logic(*op, left, right, pos),
             Source::Shift { up, value, by } => self.shift(*up, value, by),
             Source::Compare { first, links } => self.compare(first, links),
+            Source::Schedule { call, detached } => self.schedule(call, *detached, pos),
             Source::Call { name, args, types } => self.call(name, args, types, pos),
             Source::Array(elements) => self.array(elements, hint, pos),
             Source::Dict(entries) => self.dict(entries, hint, pos),
@@ -125,10 +126,14 @@ impl<'a> Scope<'a> {
                 // template method that takes its `T` from it.
                 let expected = self.expected.take();
                 let outer = std::mem::replace(&mut self.part_read, true);
-                let whole = self.expr(base);
+                let whole = self.wait_operand(base, name, pos);
                 self.part_read = outer;
-                let whole = whole?;
+                let (whole, direct) = whole?;
                 self.expected = expected;
+                if direct {
+                    self.note_bare_call(pos);
+                    return Ok(whole);
+                }
                 let whole = self.kept(whole, base.pos);
                 let found = self.member(whole, name, pos)?;
                 // The outermost field of a read says which part it reads.

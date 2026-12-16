@@ -101,9 +101,16 @@ const EXAMPLES: &[(&str, &str)] = &[
         "system/time.hl",
         "1970-01-01 00:00:00\n1970-01-01 01:00:00\n",
     ),
+    (
+        "threads/async.hl",
+        "before await\ngreet started\nHello, Sam\n",
+    ),
     ("threads/atomic.hl", "2000000\ntrue\n"),
     ("threads/channel.hl", "Hello from main\nclosed\n"),
+    ("threads/detach.hl", "Hello after start returned\n"),
+    ("threads/join.hl", "333833500\n"),
     ("threads/mutex.hl", "done\nHello!!\n"),
+    ("threads/spawn.hl", "25\n"),
     ("threads/thread.hl", "49\ntrue\n"),
 ];
 

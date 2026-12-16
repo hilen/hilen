@@ -1,0 +1,10 @@
+async greet(name: Text) -> Result<Text> {
+    print("greet started")
+    if name == "" { Err("missing name") } else { Ok("Hello, " + name) }
+}
+
+async main {
+    greeting = greet("Sam")
+    print("before await")
+    print(greeting.await?)
+}

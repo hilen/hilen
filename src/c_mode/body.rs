@@ -379,6 +379,26 @@ impl Writer<'_> {
         }
     }
 
+    pub(super) fn cancel_point(&mut self, ty: Type, value: &CExpr, f: &mut Frame) {
+        f.open();
+        if self.counted(ty) && !value.text.is_empty() {
+            self.release(ty, &value.text, f);
+        }
+        let function = self.function_at(f.function);
+        let drops: Vec<_> = function
+            .dropped
+            .iter()
+            .copied()
+            .filter(|&local| function.owns(local))
+            .collect();
+        self.drop_locals(&drops, f);
+        let zero = (f.result != Type::Unit)
+            .then(|| f.hold(CExpr::fixed(self.zero(f.result)), self.c_type(f.result)));
+        self.leave_function(zero, f);
+        let cleanup = f.close();
+        f.nest(vec![("if (hilen_task_cancelled())".to_string(), cleanup)]);
+    }
+
     /// Leaves the function with `given`, what it gives. The values that
     /// wait and every local the function owns are dropped first, as at
     /// the end of the body.

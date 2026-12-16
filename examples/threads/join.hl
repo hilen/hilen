@@ -1,0 +1,13 @@
+sum_squares(start: I64, end: I64) -> I64 {
+    total = 0
+    for i in start..end {
+        total += i * i
+    }
+    total
+}
+
+main {
+    first = spawn sum_squares(1, 501)
+    second = spawn sum_squares(501, 1001)
+    print(first.join + second.join)
+}

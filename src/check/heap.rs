@@ -249,6 +249,9 @@ impl<'a> Scope<'a> {
                 }
                 // A value that copies on its own is its own clone, so code
                 // of a template can clone a value of any type.
+                if self.scoped(ty) {
+                    return Err(Error::at(pos, "a scoped task cannot be cloned"));
+                }
                 if !tables.moves(ty) {
                     return Ok(Some(value));
                 }

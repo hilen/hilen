@@ -37,6 +37,7 @@ mod start;
 mod statics;
 mod strict;
 mod structs;
+mod tasks;
 mod template;
 mod texts;
 mod threads;

@@ -5,7 +5,7 @@ use super::{
 };
 use crate::{
     error::Error,
-    library::shared_type,
+    library::{shared_type, task_type},
     typed::{Expr, Type},
 };
 
@@ -16,6 +16,10 @@ pub(super) fn shared_hook(symbol: &str) -> Option<(&str, &str, &str)> {
     }
     let (runtime, field) = if class == "Atomic" {
         ("hilen_atomic", "value")
+    } else if class == "MutexGuard" {
+        ("hilen_guard", "state")
+    } else if task_type(class) {
+        ("hilen_task", "state")
     } else {
         ("hilen_shared", "state")
     };
@@ -164,6 +168,36 @@ impl Writer<'_> {
             }
         } else if constructor {
             let call = match class {
+                "Task" | "Future" | "DetachedTask" => {
+                    let work = locals[0].1;
+                    let Type::Function(made) = work else {
+                        return Err(refused());
+                    };
+                    let run = self.names.fresh("run_task");
+                    let head = format!("static void {run}(void *work, void *output)");
+                    let mut frame = Frame::new(self.names.clone(), usize::MAX);
+                    let callback = self.c_type(work);
+                    frame.line(format!("{callback} task = *({callback} *)work;"));
+                    let call = self.held_call("task", made, &[]);
+                    let out = if ty == Type::Unit {
+                        frame.call(format!("{call};"));
+                        "nullptr".to_string()
+                    } else {
+                        frame.call(format!("*({value} *)output = {call};"));
+                        format!("&{}", self.table_of(None, ty))
+                    };
+                    nodes.push(definition(head, frame));
+                    let task = self.table_of(None, work);
+                    let mode = match class {
+                        "Task" => "HILEN_SCOPED",
+                        "DetachedTask" => "HILEN_DETACHED",
+                        _ => "HILEN_LAZY",
+                    };
+                    format!(
+                        "hilen_task_new({mode}, &{task}, &{}, {out}, {run})",
+                        param(0)
+                    )
+                }
                 "Thread" => {
                     let input = locals[0].1;
                     let work = locals[1].1;
@@ -194,6 +228,69 @@ impl Writer<'_> {
         } else {
             let id = format!("{}.state", param(0));
             match method {
+                "lock" => {
+                    let Type::Struct(lock) = result else {
+                        return Err(refused());
+                    };
+                    f.call(format!("hilen_shared_clone({id});"));
+                    f.line(format!(
+                        "return ({}){{ .state = {id}, .{} = true }};",
+                        self.c_type(result),
+                        self.live_name(lock)
+                    ));
+                }
+                "try_lock" | "join" | "await" if matches!(class, "Mutex" | "MutexLock") => {
+                    let attempt = method == "try_lock";
+                    let Type::Struct(owner) = result else {
+                        return Err(refused());
+                    };
+                    let guard = if attempt {
+                        self.program.structs[owner].of[0]
+                    } else {
+                        result
+                    };
+                    let Type::Struct(index) = guard else {
+                        return Err(refused());
+                    };
+                    let wait = !attempt;
+                    let interruptible = method == "await";
+                    f.call(format!(
+                        "int64_t held = hilen_guard({id}, {wait}, {interruptible});"
+                    ));
+                    let held = format!(
+                        "({}){{ .state = held, .{} = held != 0 }}",
+                        self.c_type(guard),
+                        self.live_name(index)
+                    );
+                    if attempt {
+                        let some = self.variant(result, 0, &[held]);
+                        let none = self.variant(result, 1, &[]);
+                        f.line(format!("return held ? {some} : {none};"));
+                    } else {
+                        f.line(format!("return {held};"));
+                    }
+                }
+                "load" if class == "MutexGuard" => {
+                    f.line(format!("{value} result = {{}};"));
+                    f.call(format!("hilen_guard_load({id}, &result);"));
+                    f.line("return result;");
+                }
+                "store" if class == "MutexGuard" => {
+                    f.call(format!("hilen_guard_store({id}, {});", address(1)));
+                }
+                "finished" if class != "Thread" => {
+                    f.call(format!("return hilen_task_finished({id});"))
+                }
+                "join" | "await" if class != "Thread" => {
+                    let interruptible = method == "await";
+                    if ty == Type::Unit {
+                        f.call(format!("hilen_task_wait({id}, nullptr, {interruptible});"));
+                    } else {
+                        f.line(format!("{value} result = {{}};"));
+                        f.call(format!("hilen_task_wait({id}, &result, {interruptible});"));
+                        f.line("return result;");
+                    }
+                }
                 "finished" => f.call(format!("return hilen_finished({id});")),
                 "join" | "load" => {
                     let read = if method == "join" {
@@ -209,11 +306,18 @@ impl Writer<'_> {
                     let Type::Function(made) = locals[1].1 else {
                         return Err(refused());
                     };
-                    f.call(format!("{value} *slot = hilen_lock({id});"));
+                    let read = if class == "MutexGuard" {
+                        "hilen_guard_value"
+                    } else {
+                        "hilen_lock"
+                    };
+                    f.call(format!("{value} *slot = {read}({id});"));
                     f.line(format!("{value} old = *slot;"));
                     let call = self.held_call(param(1), made, &[argument(ty, "old")]);
                     f.call(format!("*slot = {call};"));
-                    f.call(format!("hilen_unlock({id});"));
+                    if class == "Mutex" {
+                        f.call(format!("hilen_unlock({id});"));
+                    }
                     self.release(ty, "old", &mut f);
                 }
                 "send" => f.call(format!("return hilen_send({id}, {});", address(1))),

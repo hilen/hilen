@@ -138,6 +138,13 @@ impl Printer<'_> {
                 }
                 (Doc::Group(None, docs), COMPARE)
             }
+            ExprKind::Schedule { call, detached } => {
+                let word = if *detached { "detach " } else { "spawn " };
+                (
+                    Doc::Group(None, vec![text(word), self.value(call, ATOM)]),
+                    ATOM,
+                )
+            }
             ExprKind::Call { name, args, types } => {
                 let mut head = if self.facts().of_self.contains(&pos) {
                     format!("self.{name}")

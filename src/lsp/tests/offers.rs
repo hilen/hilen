@@ -6,10 +6,10 @@ use crate::lsp::shelf::{Part, book};
 
 /// The names every place of a body offers first: the built in functions,
 /// the words of the language and the built in types.
-const BUILT_IN: [&str; 33] = [
+const BUILT_IN: [&str; 35] = [
     "print", "eprint", "expect", "refuse", "if", "else", "while", "for", "break", "continue",
-    "return", "true", "false", "and", "or", "not", "xor", "shl", "shr", "F32", "F64", "I8", "I16",
-    "I32", "I64", "I128", "U8", "U16", "U32", "U64", "U128", "Bool", "Text",
+    "return", "true", "false", "and", "or", "not", "xor", "shl", "shr", "spawn", "detach", "F32",
+    "F64", "I8", "I16", "I32", "I64", "I128", "U8", "U16", "U32", "U64", "U128", "Bool", "Text",
 ];
 
 /// The built in names, then `rest`.
@@ -226,8 +226,13 @@ fn a_name_of_the_standard_library_is_known() {
             "json_path",
             "Thread",
             "Mutex",
+            "MutexLock",
+            "MutexGuard",
             "Channel",
             "Atomic",
+            "Future",
+            "Task",
+            "DetachedTask",
             "CliField",
             "CliParser",
             "command_name",
@@ -332,4 +337,42 @@ fn the_head_of_a_member_offers_static() {
             "{inside}: {body:?}"
         );
     }
+}
+
+#[test]
+fn tasks_offer_await_and_show_the_result() {
+    let source = "async later I64 -> I64 = a\n\nasync main {\n    job = spawn later(1)\n    value = job.await\n    print(value)\n}\n";
+    let index = full(source);
+    let known = known(&index);
+    let behind = known.offers(byte(source, "job.", 0) + 4, source);
+    assert!(labels(&behind).contains(&"await"));
+    assert_eq!(
+        known.describe(&local(1, "value"), source).unwrap(),
+        "value: I64"
+    );
+}
+
+#[test]
+fn wait_operations_offer_their_result_types() {
+    let source = r"async main {
+    box: Mutex<I64> = Mutex.new(0)
+    held = box.lock.await
+    inbox: Channel<Text> = Channel.new
+    message = inbox.receive.await
+    sleep(0.01).await
+    print(held.load)
+}
+";
+    let index = full(source);
+    let known = known(&index);
+    assert_eq!(
+        known.describe(&local(0, "held"), source).unwrap(),
+        "held: MutexGuard<I64>"
+    );
+    assert_eq!(
+        known.describe(&local(0, "message"), source).unwrap(),
+        "message: Text?"
+    );
+    let timer = known.offers(byte(source, "0.01).", 0) + 6, source);
+    assert!(labels(&timer).contains(&"await"));
 }

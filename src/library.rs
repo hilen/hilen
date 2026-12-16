@@ -112,8 +112,16 @@ pub const FILES: [File; 18] = [
     },
 ];
 
+pub fn task_type(name: &str) -> bool {
+    matches!(name, "Task" | "DetachedTask" | "Future")
+}
+
 pub fn shared_type(name: &str) -> bool {
-    matches!(name, "Thread" | "Mutex" | "Channel" | "Atomic")
+    task_type(name)
+        || matches!(
+            name,
+            "Thread" | "Mutex" | "MutexLock" | "MutexGuard" | "Channel" | "Atomic"
+        )
 }
 
 pub fn shared_method(symbol: &str) -> bool {
@@ -200,7 +208,7 @@ pub const HEADERS: [CFile; 18] = [
 /// The header only the C of the standard library includes.
 pub const MEMORY_HEADER: CFile = c_file!("memory.h");
 
-pub const SOURCES: [CFile; 17] = [
+pub const SOURCES: [CFile; 18] = [
     c_file!("array.c"),
     c_file!("callbacks.c"),
     c_file!("dictionary.c"),
@@ -218,4 +226,5 @@ pub const SOURCES: [CFile; 17] = [
     c_file!("text.c"),
     c_file!("time.c"),
     c_file!("thread.c"),
+    c_file!("tasks.c"),
 ];

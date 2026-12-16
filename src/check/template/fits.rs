@@ -4,6 +4,7 @@
 use super::{super::Tables, Pattern, Told, holds_nothing};
 use crate::{
     ast::{BOOL, HEAP, TEXT, WEAK, function_type},
+    library::task_type,
     meta::BUILDER,
     number,
     typed::Type,
@@ -45,6 +46,13 @@ impl Tables<'_> {
                 };
                 if made != *template {
                     return false;
+                }
+                if of == Type::Unit
+                    && task_type(&self.structs[index].name)
+                    && let [Pattern::Param(at)] = args.as_slice()
+                {
+                    told.set(*at, Type::Unit);
+                    return true;
                 }
                 let names = self.struct_templates[made].names();
                 let types = self.told(&names, of).types();

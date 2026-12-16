@@ -68,7 +68,7 @@ Time {
 
 clock -> F64 { import C }
 
-sleep(seconds: F64) { import C }
+async sleep(seconds: F64) { import C }
 
 now -> Time { import C }
 

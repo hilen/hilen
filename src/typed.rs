@@ -335,6 +335,7 @@ pub struct Function {
     pub import_c: Option<String>,
     /// A function of a file of the standard library that a build makes
     /// only when its code calls it.
+    pub asynchronous: bool,
     pub on_use: bool,
 }
 

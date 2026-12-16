@@ -177,6 +177,7 @@ pub(super) fn read<'a>(
         captures: None,
         foreign: tables.foreign_of(source),
         import_c: signature.import_c.clone(),
+        asynchronous: source.asynchronous,
         on_use,
     };
     let mut found = take(&mut scope.found);

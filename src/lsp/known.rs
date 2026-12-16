@@ -18,9 +18,9 @@ pub use self::templates::Told;
 use crate::ast::{BOOL, BinaryOp, HEAP, OWN_ONLY, Overload, TEXT, WEAK};
 
 /// The words of the language a body can hold.
-const WORDS: [&str; 15] = [
+const WORDS: [&str; 17] = [
     "if", "else", "while", "for", "break", "continue", "return", "true", "false", "and", "or",
-    "not", "xor", "shl", "shr",
+    "not", "xor", "shl", "shr", "spawn", "detach",
 ];
 const SELF: &str = "self";
 /// The word in front of a function that code calls on the name of a type.

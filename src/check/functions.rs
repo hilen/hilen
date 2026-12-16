@@ -228,6 +228,12 @@ impl<'a> Scope<'a> {
             None => return Ok(None),
         };
         let signature = &tables.signatures[function];
+        if tables.sources[function].asynchronous {
+            return Err(Error::at(
+                source.pos,
+                "call the async function to create a future",
+            ));
+        }
         let gives = signature.result;
         if gives == Type::Unknown {
             self.waits.push(function);
@@ -322,6 +328,7 @@ impl<'a> Scope<'a> {
             captures: Some(Vec::new()),
             foreign: None,
             import_c: None,
+            asynchronous: false,
             on_use: false,
         });
         Ok(Some(Expr {
@@ -626,6 +633,7 @@ impl<'a> Scope<'a> {
             captures: Some((first..first + taken.len()).collect()),
             foreign: None,
             import_c: None,
+            asynchronous: false,
             on_use: false,
         });
         Ok((

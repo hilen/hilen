@@ -198,6 +198,7 @@ impl Parser<'_> {
             }),
             whole: head.clone(),
             head,
+            asynchronous: false,
             on_type: None,
             receiver: None,
         })
@@ -298,6 +299,7 @@ impl Parser<'_> {
             }),
             whole: head.clone(),
             head,
+            asynchronous: false,
             on_type: None,
             receiver: None,
         })

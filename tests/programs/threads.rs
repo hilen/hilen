@@ -47,7 +47,7 @@ main {
 
 #[test]
 fn channel_closes_after_messages() {
-    let source = r#"read Channel<Text> -> Text = a.receive.value_or("empty")
+    let source = r#"read Channel<Text> -> Text = a.receive.join.value_or("empty")
 
 main {
     q: Channel<Text> = Channel.new
@@ -126,7 +126,7 @@ main {
 
 #[test]
 fn close_wakes_workers_and_drops_unread_messages() {
-    let source = r#"wait Channel<I64> -> I64 = a.receive.value_or(9)
+    let source = r#"wait Channel<I64> -> I64 = a.receive.join.value_or(9)
 
 main {
     q: Channel<I64> = Channel.new
@@ -389,7 +389,7 @@ main {
 
 #[test]
 fn shared_clone_and_drop_call_the_runtime_directly() {
-    let source = r#"read Channel<Text> -> Text = a.receive.value_or("closed")
+    let source = r#"read Channel<Text> -> Text = a.receive.join.value_or("closed")
 
 main {
     inbox: Channel<Text> = Channel.new
@@ -427,4 +427,259 @@ main {
             assert!(c.contains(&format!("{runtime}_{method}(")), "{c}");
         }
     }
+}
+
+#[test]
+fn tasks_are_lazy() {
+    let source = r"async count(n: Atomic<I64>) -> I64 = n.add(1)
+
+async main {
+    n = Atomic.new(0)
+    work = count(n)
+    print(n.load)
+    print(work.await)
+    print(n.load)
+}
+";
+    assert_eq!(freed(source), "0\n0\n1\n");
+}
+
+#[test]
+fn tasks_on_workers() {
+    let source = r"sum(x: I64, y: I64) = x + y
+
+async double I64 = a * 2
+
+main {
+    one = spawn sum(10, 11)
+    two = detach double(21)
+    print(one.join)
+    print(two.join)
+}
+";
+    assert_eq!(freed(source), "21\n42\n");
+}
+
+#[test]
+fn tasks_nested_waits() {
+    let source = r"async twice(x: I64) -> I64 {
+    sleep(0.001).await
+    2 * x
+}
+
+async nested(x: I64) -> I64 {
+    job = spawn twice(x)
+    job.await
+}
+
+async fn main() -> Void {
+    job = spawn nested(21)
+    print(job.await)
+}
+";
+    assert_eq!(super::freed_with_workers(source, "1"), "42\n");
+}
+
+#[test]
+fn tasks_void_and_channel() {
+    let source = r#"async send(q: Channel<Text>) {
+    q.send("hello");
+}
+
+async exchange(q: Channel<Text>) -> Text {
+    job = spawn send(q)
+    message = q.receive.await.value_or("closed")
+    job.await
+    message
+}
+
+async main {
+    q: Channel<Text> = Channel.new
+    job = spawn exchange(q)
+    print(job.await)
+}
+"#;
+    assert_eq!(super::freed_with_workers(source, "1"), "hello\n");
+}
+
+#[test]
+fn tasks_early_exit() {
+    let source = r#"async wait(q: Channel<I64>) {
+    q.send(1)
+    sleep(0.1).await
+    print("late")
+}
+
+async failed -> Result<Text> = Err("failed")
+
+async fail(q: Channel<I64>) -> Result<Text> {
+    job = spawn wait(q)
+    print(q.receive.await.value_or(0))
+    reason = failed.await?
+    Ok(reason)
+}
+
+async main {
+    q: Channel<I64> = Channel.new
+    print(fail(q).await)
+}
+"#;
+    let out = freed(source);
+    assert!(out.starts_with("1\n") && out.contains("failed"), "{out}");
+    assert!(!out.contains("late"), "{out}");
+}
+
+#[test]
+fn tasks_methods_and_errors() {
+    let source = r#"Page { body: Text }
+
+Page {
+    async read -> Result<Text> = Ok(body)
+}
+
+async page(name: Text) -> Result<Page> {
+    if name == "" { Err("empty") } else { Ok(Page { body: name }) }
+}
+
+async check(name: Text) -> Result<Text> {
+    job = spawn page(name)
+    Ok(job.await?.read.await? + "!")
+}
+
+async main {
+    print(check("hello").await?)
+    print(check("").await)
+}
+"#;
+    let out = freed(source);
+    assert!(out.starts_with("hello!\n"), "{out}");
+    assert!(out.contains("empty"), "{out}");
+}
+
+#[test]
+fn tasks_detach_outlives_creator() {
+    let source = r#"async listen(q: Channel<Text>) -> Text = q.receive.await.value_or("closed")
+
+start(q: Channel<Text>) -> DetachedTask<Text> = detach listen(q)
+
+async main {
+    q: Channel<Text> = Channel.new
+    job = start(q)
+    q.send("message")
+    print(job.await)
+}
+"#;
+    assert_eq!(super::freed_with_workers(source, "1"), "message\n");
+}
+
+#[test]
+fn tasks_shutdown_cleans_up() {
+    let source = r#"async wait(q: Channel<I64>) {
+    text = "value " + "held"
+    q.send(1)
+    sleep(0.5).await
+    print(text)
+}
+
+main {
+    q: Channel<I64> = Channel.new
+    detach wait(q)
+    print(q.receive.join.value_or(0))
+}
+"#;
+    assert_eq!(super::freed_with_workers(source, "1"), "1\n");
+}
+
+#[test]
+fn tasks_refuse_invalid_uses() {
+    for (body, reason) in [
+        ("main { print(later(1).await) }", "needs an async function"),
+        ("main { later(1); }", "unused future"),
+        ("bad = spawn later(1)\nmain {}", "scoped task"),
+        (
+            "main {\n    job = spawn later(1)\n    other = job.clone()\n}",
+            "cannot be cloned",
+        ),
+        (
+            "async main {\n    job = spawn later(1)\n    print(job.join)\n}",
+            "ordinary function",
+        ),
+        ("main {\n    v = 1\n    job = spawn v\n}", "function call"),
+    ] {
+        let message = super::error(&format!("async later I64 = a\n\n{body}\n"));
+        assert!(message.contains(reason), "{message}");
+    }
+}
+
+#[test]
+fn tasks_explicit_round_trip() {
+    let source = "async twice I64 = 2 * a\n\nasync main {\n    job = spawn twice(21)\n    print(job.await)\n}\n";
+    let dir = super::folder(&[("main.hl", source)]);
+    let output = super::hilen(&dir, &["explicit", "main.hl"]);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let explicit = String::from_utf8(output.stdout).unwrap();
+    assert!(explicit.contains("async fn twice"), "{explicit}");
+    assert!(explicit.contains("spawn twice"), "{explicit}");
+    assert_eq!(freed(&explicit), "42\n");
+}
+
+#[test]
+fn tasks_lazy_start_and_single_evaluation() {
+    let source = r"async next(n: Atomic<I64>) -> I64 = n.add(1)
+
+async main {
+    n = Atomic.new(7)
+    f = next(n)
+    print(f.await)
+    print(f.await)
+    print(n.load)
+}
+";
+    assert_eq!(super::freed_with_workers(source, "invalid"), "7\n7\n8\n");
+}
+
+#[test]
+fn tasks_cancel_a_waiting_child() {
+    let source = r#"async listen(started: Channel<I64>, empty: Channel<Text>) {
+    held = "received " + "value"
+    started.send(1)
+    item = empty.receive.await
+    print(held)
+    print(item)
+}
+
+async parent(started: Channel<I64>, empty: Channel<Text>) {
+    job = spawn listen(started, empty)
+    print(started.receive.await.value_or(0))
+}
+
+async main {
+    started: Channel<I64> = Channel.new
+    empty: Channel<Text> = Channel.new
+    job = spawn parent(started, empty)
+    job.await
+    print("done")
+}
+"#;
+    assert_eq!(super::freed_with_workers(source, "1"), "1\ndone\n");
+}
+
+#[test]
+fn tasks_generic_and_ordinary_work() {
+    let source = r#"async identity<T>(value: T) -> T = value
+
+greet(name: Text) -> Text = "hello " + name
+
+async main {
+    first = spawn greet("one")
+    second = spawn identity("two")
+    print(first.await)
+    print(second.await)
+}
+"#;
+    assert_eq!(freed(source), "hello one\ntwo\n");
 }

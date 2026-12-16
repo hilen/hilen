@@ -74,7 +74,7 @@ fn the_values_of_a_function_in_place_have_the_color_of_a_parameter() {
 
 #[test]
 fn the_functions_of_time_have_heads_and_types() {
-    let source = "main {\n    start = clock\n    sleep(0.5)\n    today = now\n    christmas = time(2026, 12, 24, 18, 0, 0)\n}\n";
+    let source = "main {\n    start = clock\n    sleep(0.5).join\n    today = now\n    christmas = time(2026, 12, 24, 18, 0, 0)\n}\n";
     let index = full(source);
     let known = known(&index);
     let describe = |symbol: &Symbol| known.describe(symbol, source).unwrap();

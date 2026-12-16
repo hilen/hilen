@@ -13,6 +13,7 @@ use super::{Tables, body::Scope, template::Told};
 use crate::{
     ast::{ARRAY, BOOL, DICTIONARY, HEAP, TEXT, VOID, WEAK, function_type},
     error::{Pos, Unit},
+    library::task_type,
     meta::BUILDER,
     number::name_of,
     typed::{Expr, ExprKind, Type},
@@ -694,6 +695,7 @@ impl Tables<'_> {
             Unit::Own | Unit::Std => item.name.clone(),
         };
         match item.of.as_slice() {
+            [Type::Unit] if task_type(&name) => format!("{name}<{VOID}>"),
             [] | [Type::Unit] => name,
             types => {
                 let written: Vec<String> = types.iter().map(|ty| part(*ty)).collect();

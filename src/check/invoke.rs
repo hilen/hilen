@@ -26,7 +26,10 @@ impl Scope<'_> {
         let tables = self.tables;
         let signature = &tables.signatures[function];
         let name = signature.name;
+        let launch = self.launch.filter(|(at, _)| *at == pos);
+        let deferred = launch.is_some() || tables.sources[function].asynchronous;
         if let Some(symbol) = &signature.import_c {
+            self.check_task_call(symbol, pos)?;
             tables.check_shared_call(symbol, signature, &mut values, pos)?;
         }
         // A call of known values gives what the body of the function
@@ -35,13 +38,15 @@ impl Scope<'_> {
             .iter()
             .chain(&receiver)
             .all(|value| constant(value).is_some());
-        if let Some(value) = &signature.known
+        if !deferred
+            && let Some(value) = &signature.known
             && all_known
         {
             return Ok(known(value.clone(), signature.result));
         }
         // A joined text is a text in quotes, which a local keeps in its C.
-        if let Some(symbol) = &signature.import_c
+        if !deferred
+            && let Some(symbol) = &signature.import_c
             && let Some(joined) = joined_text(symbol, receiver.iter().chain(&values))
         {
             return Ok(Expr {
@@ -49,7 +54,8 @@ impl Scope<'_> {
                 ty: Type::Text,
             });
         }
-        if let Some(symbol) = &signature.import_c
+        if !deferred
+            && let Some(symbol) = &signature.import_c
             && let Some(value) = known_call(symbol, receiver.iter().chain(&values))
         {
             return Ok(known(value, signature.result));
@@ -82,7 +88,8 @@ impl Scope<'_> {
         } else {
             values
         };
-        if let Some(projection) = &signature.projection
+        if !deferred
+            && let Some(projection) = &signature.projection
             && let Some(base) = receiver.as_ref().or_else(|| values.first())
             && is_place(base)
         {
@@ -142,6 +149,19 @@ impl Scope<'_> {
             args.push(receiver);
         }
         args.extend(values);
+        if deferred {
+            if changed.is_some() {
+                return Err(Error::at(
+                    pos,
+                    "a scheduled method cannot change its receiver",
+                ));
+            }
+            if self.immediate == Some(pos) && launch.is_none() {
+                self.immediate = None;
+            } else {
+                return self.deferred(function, args, gives, launch.map(|(_, detach)| detach), pos);
+            }
+        }
         Ok(Expr {
             kind: ExprKind::Call {
                 function,

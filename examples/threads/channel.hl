@@ -1,4 +1,4 @@
-receive_message(inbox: Channel<Text>) -> Text = inbox.receive.value_or("closed")
+receive_message(inbox: Channel<Text>) -> Text = inbox.receive.join.value_or("closed")
 
 main {
     inbox: Channel<Text> = Channel.new

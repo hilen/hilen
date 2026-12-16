@@ -147,6 +147,7 @@ pub struct Impl {
 }
 
 pub struct Function {
+    pub asynchronous: bool,
     /// A method that says what an operator does has the operator as its name,
     /// like `+`.
     pub name: String,
@@ -456,6 +457,10 @@ pub struct Expr {
 }
 
 pub enum ExprKind {
+    Schedule {
+        call: Box<Expr>,
+        detached: bool,
+    },
     /// A number with a `.` or an exponent, like `0.5`.
     Number(f64),
     /// A number of digits alone, like `42`.

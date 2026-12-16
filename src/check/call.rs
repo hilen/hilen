@@ -184,7 +184,19 @@ impl<'a> Scope<'a> {
                 }
             }
         };
-        if self.tables.signatures[function].result == Type::Unit {
+        if self.tables.signatures[function].result == Type::Unit
+            && !matches!(
+                self.tables.signatures[function].import_c.as_deref(),
+                Some(
+                    "Future_await"
+                        | "Future_join"
+                        | "Task_await"
+                        | "DetachedTask_await"
+                        | "Task_join"
+                        | "DetachedTask_join"
+                )
+            )
+        {
             return Err(Error::at(
                 pos,
                 format!("`{name}` gives no value, so it is called with `()`"),
@@ -233,8 +245,15 @@ impl<'a> Scope<'a> {
             return self.invoke(function, None, args, pos);
         }
         let expected = self.expected.take();
-        let value = self.expr(base)?;
+        let (value, direct) = if args.is_empty() {
+            self.wait_operand(base, name, pos)?
+        } else {
+            (self.expr(base)?, false)
+        };
         self.expected = expected;
+        if direct {
+            return Ok(value);
+        }
         let value = self.kept(value, base.pos);
         self.method_of(value, name, args, pos)
     }

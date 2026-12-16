@@ -10,10 +10,19 @@ use crate::{
 };
 
 impl Parser<'_> {
+    fn async_head(&self, ahead: usize) -> bool {
+        matches!(self.peek_at(ahead), TokenKind::Ident(word) if word == "async")
+            && (self.peek_at(ahead + 1) == &TokenKind::Fn
+                || matches!(self.peek_at(ahead + 1), TokenKind::Ident(name) if !starts_capital(name)))
+    }
+
     /// A method starts `ahead` tokens after the next one: an operator, or a
     /// name with its parameters, a `->` or its body behind it. A field is
     /// a name with a `:` behind it.
     pub(super) fn heads_method(&self, ahead: usize) -> bool {
+        if self.async_head(ahead) {
+            return true;
+        }
         let body = |kind: &TokenKind| {
             matches!(
                 kind,
@@ -67,6 +76,7 @@ impl Parser<'_> {
             body,
             head,
             whole: start..self.read_to(),
+            asynchronous: false,
             on_type: None,
             receiver: None,
         })
@@ -79,6 +89,11 @@ impl Parser<'_> {
     /// value is `a`. A body that is 1 value can stand behind a `=` with
     /// no `{ }`, like `double F64 = 2 * a`, and ends with its line.
     pub(super) fn function(&mut self, wanted: &str, method: bool) -> Result<Function, Error> {
+        let asynchronous = self.async_head(0);
+        if asynchronous {
+            self.advance();
+            self.eat(&TokenKind::Fn);
+        }
         let at = self.at;
         let start = self.start();
         let Token { kind, pos, .. } = self.advance();
@@ -188,6 +203,7 @@ impl Parser<'_> {
                 body,
                 head,
                 whole: start..self.read_to(),
+                asynchronous,
                 on_type: None,
                 receiver,
             }));
@@ -219,6 +235,7 @@ impl Parser<'_> {
                 body: Body::ImportC,
                 head,
                 whole: start..self.read_to(),
+                asynchronous,
                 on_type: None,
                 receiver,
             });
@@ -233,6 +250,7 @@ impl Parser<'_> {
                 body: Body::Hidden { changes },
                 head,
                 whole: start..self.read_to(),
+                asynchronous,
                 on_type: None,
                 receiver,
             });
@@ -262,6 +280,7 @@ impl Parser<'_> {
             body,
             head,
             whole: start..self.read_to(),
+            asynchronous,
             on_type: None,
             receiver,
         }))

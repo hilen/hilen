@@ -370,6 +370,29 @@ impl<'a> Body<'a> {
     }
 
     fn unary(&mut self) -> Option<Option<Ty>> {
+        if let Some(TokenKind::Ident(word)) = self.kind(self.at)
+            && matches!(word.as_str(), "spawn" | "detach")
+            && matches!(
+                self.kind(self.at + 1),
+                Some(TokenKind::Ident(_) | TokenKind::SelfValue)
+            )
+        {
+            let name = if word == "spawn" {
+                "Task"
+            } else {
+                "DetachedTask"
+            };
+            self.mark(Role::Keyword);
+            return Some(self.chain()?.map(|ty| {
+                let output = match ty {
+                    Ty::Of(class, mut args) if class == "Future" && args.len() == 1 => {
+                        args.remove(0)
+                    }
+                    other => other,
+                };
+                Ty::one(name, output)
+            }));
+        }
         if self.kind(self.at) != Some(&TokenKind::Minus) {
             return self.power();
         }

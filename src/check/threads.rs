@@ -71,7 +71,7 @@ impl Tables<'_> {
         Ok(())
     }
 
-    fn transferable(&self, ty: Type, pos: Pos) -> Result<(), Error> {
+    pub(super) fn transferable(&self, ty: Type, pos: Pos) -> Result<(), Error> {
         if self.settled(ty)
             && (self.not_cloned(ty).is_some() || !self.can_send(ty, &mut Vec::new()))
         {
@@ -85,7 +85,9 @@ impl Tables<'_> {
 
     fn can_send(&self, ty: Type, seen: &mut Vec<usize>) -> bool {
         match ty {
-            Type::Real | Type::Float32 | Type::Whole(_) | Type::Bool | Type::Text => true,
+            Type::Unit | Type::Real | Type::Float32 | Type::Whole(_) | Type::Bool | Type::Text => {
+                true
+            }
             Type::Array(at) => self.can_send(self.element(at), seen),
             Type::Dict(at) => {
                 let (key, value) = self.entry(at);
@@ -95,6 +97,9 @@ impl Tables<'_> {
             Type::Struct(at) => {
                 seen.push(at);
                 let item = &self.structs[at];
+                if matches!(item.name.as_str(), "Task" | "Future" | "MutexGuard") {
+                    return false;
+                }
                 let fields = item.fields.iter().map(|field| field.ty);
                 let cases = item.cases.iter().flat_map(|case| case.data.iter().copied());
                 fields.chain(cases).all(|part| self.can_send(part, seen))

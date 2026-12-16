@@ -3,7 +3,8 @@
 
 use super::Known;
 use crate::{
-    ast::{ANY, BinaryOp, HEAP, WEAK},
+    ast::{ANY, BinaryOp, HEAP, VOID, WEAK},
+    library::shared_type,
     lsp::index::{Function, Ty},
 };
 
@@ -67,7 +68,7 @@ impl Known<'_> {
             return false;
         }
         // The value of a heap has no field, the compiler knows its `T`.
-        if name == HEAP || name == WEAK {
+        if name == HEAP || name == WEAK || shared_type(name) {
             return true;
         }
         seen.push(name.to_string());
@@ -283,7 +284,16 @@ impl Known<'_> {
         }
         // A value of another type is a mistake the compiler tells. What
         // the values in front of it said still stands.
-        self.filled(function.result.as_ref()?, &told)
+        let result = match &function.result {
+            Some(ty) => self.filled(ty, &told)?,
+            None if function.asynchronous => Ty::Struct(VOID.to_string()),
+            None => return None,
+        };
+        Some(if function.asynchronous {
+            Ty::one("Future", result)
+        } else {
+            result
+        })
     }
 
     /// The type of a struct value. The values of a template struct tell

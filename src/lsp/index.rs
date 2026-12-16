@@ -360,6 +360,7 @@ pub struct Function {
     pub owner: Option<Ty>,
     /// A `static` function of `owner`, which code calls on the name of the
     /// type, not on a value of it.
+    pub asynchronous: bool,
     pub on_type: bool,
     /// The type names its head declares in `< >`, like the `First` and
     /// `Second` of `zip<First, Second>`.

@@ -18,6 +18,7 @@ use super::{Signature, Tables, builder::Made, names::Seen};
 use crate::{
     ast::{self, ANY, BOOL, DROP, HEAP, List, OPTION, REAL, RESULT, TEXT, TypeName, VOID, WEAK},
     error::{Error, Pos, Unit},
+    library::task_type,
     meta::{BUILDER, Meta},
     number,
     typed::{Case, Field, Struct, Type},
@@ -301,7 +302,7 @@ impl<'a> Tables<'a> {
                 return Ok(Pattern::Dict(key, Box::new(self.pattern(value, generics)?)));
             }
             Some(List::Function(takes, gives)) => {
-                if takes.is_empty() {
+                if takes.is_empty() && ty.pos.origin.unit() != Unit::Std {
                     return Err(Error::at(
                         ty.pos,
                         "a function value takes a value, like `F64 -> F64`",
@@ -556,7 +557,9 @@ impl<'a> Tables<'a> {
             ));
         }
         // With no type known the copy stands for every one of them.
-        let label = if matches!(of, Type::Unknown | Type::Unit) {
+        let label = if of == Type::Unit && task_type(&source.name) {
+            format!("{}<{VOID}>", source.name)
+        } else if matches!(of, Type::Unknown | Type::Unit) {
             source.name.clone()
         } else if self.is_option(template) {
             format!("{}?", self.type_name(of))

@@ -132,6 +132,7 @@ fn starter(pos: Pos, body: Block) -> Function {
         captures: None,
         foreign: None,
         import_c: None,
+        asynchronous: false,
         on_use: false,
     }
 }

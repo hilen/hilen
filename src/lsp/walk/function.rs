@@ -9,6 +9,9 @@ impl Items<'_> {
     fn head_start(&self, at: usize) -> usize {
         let explicit = at > 0 && self.kind(at - 1) == Some(&TokenKind::Fn);
         let head = at - usize::from(explicit);
+        let asynchronous = matches!(self.kind(head.wrapping_sub(1)),
+            Some(TokenKind::Ident(word)) if word == "async");
+        let head = head - usize::from(asynchronous);
         match self.kind(head.wrapping_sub(1)) {
             Some(TokenKind::Static) => head - 1,
             Some(TokenKind::Ident(word)) if explicit && word == TEST => head - 1,
@@ -50,6 +53,8 @@ impl Items<'_> {
             header: range.clone(),
             range,
             owner: self.owner.clone(),
+            asynchronous: matches!(self.kind(start + usize::from(on_type)),
+                Some(TokenKind::Ident(word)) if word == "async"),
             on_type,
             types,
             result: None,

@@ -16,6 +16,12 @@ impl Scope<'_> {
     /// drops. A heap that is read where it is gives a `Weak` to it.
     pub(in crate::check) fn taken(&mut self, found: Expr, pos: Pos) -> Result<Expr, Error> {
         let ty = self.now(found.ty);
+        if self.scoped(ty) {
+            return Err(Error::at(
+                pos,
+                "a scoped task stays in its block, use `detach` to let it leave",
+            ));
+        }
         if !self.tables.moves(ty) {
             return Ok(found);
         }

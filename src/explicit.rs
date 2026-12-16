@@ -453,7 +453,8 @@ impl<'a> Printer<'a> {
         self.named.clear();
         self.handed.clear();
         let mark = Doc::Mark(function.pos.line);
-        let mut head = format!("{word}fn {}", function.name);
+        let mode = if function.asynchronous { "async " } else { "" };
+        let mut head = format!("{word}{mode}fn {}", function.name);
         let mut own: Vec<String> = function
             .types
             .iter()

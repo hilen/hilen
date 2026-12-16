@@ -36,7 +36,7 @@ impl<'a> Scope<'a> {
                 if let Some(wanted) = wished {
                     found = self.coerce(found, wanted, value.pos)?.0;
                 }
-                let found = self.taken(found, value.pos)?;
+                let found = self.binding_value(found, value.pos)?;
                 let ty = found.ty;
                 self.note_name(*pos, ty);
                 self.first_value(name, ty, found, Some(*pos), value.pos)
@@ -55,7 +55,7 @@ impl<'a> Scope<'a> {
                 if !fits {
                     return Err(self.declared_as(name, wanted, found.ty, value.pos));
                 }
-                let found = self.taken(found, value.pos)?;
+                let found = self.binding_value(found, value.pos)?;
                 if self.find(name).is_some() {
                     return Err(Error::at(
                         *pos,
@@ -77,7 +77,7 @@ impl<'a> Scope<'a> {
                     if let Some(wanted) = wished {
                         found = self.coerce(found, wanted, value.pos)?.0;
                     }
-                    let found = self.taken(found, value.pos)?;
+                    let found = self.binding_value(found, value.pos)?;
                     let ty = found.ty;
                     self.note_name(target.pos, ty);
                     return self.first_value(name, ty, found, Some(target.pos), value.pos);
@@ -139,11 +139,13 @@ impl<'a> Scope<'a> {
             }
             Statement::Expr(expr) => {
                 let value = self.expr(expr)?;
+                self.check_unused_task(value.ty, expr.pos)?;
                 self.unused(expr, &value);
                 Ok(ran(value))
             }
             Statement::Drop { value: source, pos } => {
                 let value = self.expr(source)?;
+                self.check_unused_task(value.ty, source.pos)?;
                 self.unused(source, &value);
                 if value.ty == Type::Unit {
                     return Err(Error::at(

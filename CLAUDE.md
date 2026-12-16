@@ -2,19 +2,17 @@
 
 Rules for an agent that works in this repo.
 
-- An agent writes, changes, moves or deletes a file in the folder `examples`
-  only when the user asks for it, and then does it with no refusal. It never
-  touches an example on its own, also not for a new feature, a rename or a
-  failed test. When a change breaks an example, the agent says which one and
-  why, and leaves the file as it is.
-- A misspelled word in an example, one that `typos` flags, is the 1
-  exception. The agent fixes it on its own, in every place the example uses
-  it, and says what it changed.
+- Fix broken examples without asking. Keep what each example demonstrates
+  and run it to verify the fix. If the compiler or standard library is at
+  fault, fix it there.
+- Fix each misspelling flagged by `typos` everywhere it occurs in the
+  example and say what changed.
+- Make other changes in `examples` only when the user asks.
 - When the user asks for a push of other changes, the edits of the user in
   `examples` go into that push too. First hl builds each changed example.
-  When one does not build, the agent pushes nothing, says which example fails
-  and why, and stops. Edits in `examples` alone are never a reason to commit
-  or push.
+  If an example still fails after repair, stop before pushing and say
+  which example fails and why. Edits in `examples` alone are never a reason
+  to commit or push.
 - A test keeps the Hilen programs it needs in the test itself or in
   `tests/sources`, never in `examples`.
 - Every change of the compiler, of the language server or of the standard library

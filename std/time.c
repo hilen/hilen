@@ -6,6 +6,7 @@
 #include <time.h>
 
 #include "memory.h"
+#include "thread.h"
 #include "time.h"
 
 double hilen_clock() {
@@ -20,6 +21,9 @@ void hilen_sleep(double seconds) {
     }
     if (seconds > 1e15) {
         seconds = 1e15;
+    }
+    if (hilen_task_pause(seconds, true)) {
+        return;
     }
     struct timespec wait = {};
     wait.tv_sec = (time_t)seconds;

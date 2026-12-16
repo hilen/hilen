@@ -1,0 +1,13 @@
+async square(inbox: Channel<I64>) -> I64 {
+    value = inbox.receive.await.value_or(0)
+    value * value
+}
+
+async main {
+    inbox: Channel<I64> = Channel.new
+    first = spawn square(inbox)
+    second = spawn square(inbox)
+    inbox.send(3)
+    inbox.send(4)
+    print(first.await + second.await)
+}

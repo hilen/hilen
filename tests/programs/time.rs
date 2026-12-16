@@ -64,9 +64,9 @@ fn now_has_the_parts_of_its_date_on_the_clock_of_this_place() {
 fn clock_goes_on_while_a_program_sleeps() {
     let source = "main {
     start = clock
-    sleep(0.05)
-    sleep(0)
-    sleep(-1)
+    sleep(0.05).join
+    sleep(0).join
+    sleep(-1).join
     print(clock - start >= 0.05)
 }
 ";

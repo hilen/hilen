@@ -159,6 +159,14 @@ impl<'a> Items<'a> {
                     self.at += 1;
                 }
                 TokenKind::Ident(word)
+                    if word == "async"
+                        && (self.kind(self.at + 1) == Some(&TokenKind::Fn)
+                            || self.heads_function(self.at + 1, self.owner.is_some())) =>
+                {
+                    self.keyword(self.at);
+                    self.at += 1;
+                }
+                TokenKind::Ident(word)
                     if word == TEST && self.kind(self.at + 1) == Some(&TokenKind::Fn) =>
                 {
                     self.keyword(self.at);
@@ -329,6 +337,7 @@ impl<'a> Items<'a> {
             header: range.clone(),
             range,
             owner: None,
+            asynchronous: false,
             on_type: false,
             types: Vec::new(),
             result,
@@ -741,6 +750,7 @@ impl<'a> Items<'a> {
             header: word.start..range.end,
             range,
             owner: None,
+            asynchronous: false,
             on_type: false,
             types: Vec::new(),
             result: None,
