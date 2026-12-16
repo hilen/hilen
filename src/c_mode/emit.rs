@@ -18,7 +18,7 @@ use crate::typed::Type;
 /// What a line changes.
 #[derive(Clone, Default)]
 pub(super) struct Effect {
-    /// The locals of Math the line gives a new value.
+    /// The locals of Hilen the line gives a new value.
     pub(super) writes: Vec<usize>,
     /// The line runs code that can change the memory of a list or a heap.
     pub(super) memory: bool,
@@ -53,7 +53,7 @@ pub(super) enum Node {
     Line {
         text: String,
         effect: Effect,
-        /// The line of the source it stands for, None for a line math
+        /// The line of the source it stands for, None for a line hilen
         /// writes on its own.
         mark: Option<usize>,
         /// The line declares a local of a call, see `once`.
@@ -83,7 +83,7 @@ impl Node {
 #[derive(Clone)]
 pub(super) struct CExpr {
     pub(super) text: String,
-    /// The locals of Math the text reads.
+    /// The locals of Hilen the text reads.
     pub(super) reads: Vec<usize>,
     /// The text reads the memory of a list or a heap.
     pub(super) memory: bool,
@@ -218,7 +218,7 @@ pub(super) struct Frame {
     /// innermost last.
     pub(super) switches: Vec<usize>,
     /// The line of the source the lines of C written now stand for, the
-    /// line of the statement written now. None for the lines math writes
+    /// line of the statement written now. None for the lines hilen writes
     /// on its own in front of the first statement.
     pub(super) mark: Option<usize>,
     /// The C name and the C type of each local declared at the top of the
@@ -326,7 +326,7 @@ impl Frame {
     }
 
     /// Like `given`, for a call of a method that changes its struct in the
-    /// C local `changes`. `effect` names the local of Math it is in.
+    /// C local `changes`. `effect` names the local of Hilen it is in.
     pub(super) fn given_changing(
         &mut self,
         c_type: &str,

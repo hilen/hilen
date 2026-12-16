@@ -21,7 +21,7 @@ use crate::{
 
 /// The types of C whose value owns a block of the heap. C takes one by
 /// value when it takes it over, and by address when it reads or changes it.
-const OWNERS: [&str; 4] = [TEXT, ARRAY, DICTIONARY, "math_closure"];
+const OWNERS: [&str; 4] = [TEXT, ARRAY, DICTIONARY, "hilen_closure"];
 
 impl Writer<'_> {
     pub(super) fn import_c(&mut self, at: usize, symbol: &str) -> Result<Vec<Node>, Error> {
@@ -184,20 +184,20 @@ impl Writer<'_> {
         let mut params = decl.params.iter();
         while let Some(CParam { ty, .. }) = params.next() {
             match ty.name.as_str() {
-                "math_type" => {
+                "hilen_type" => {
                     let table = self.c_table(decl, locals)?;
                     args.push(format!("&{table}"));
                     continue;
                 }
-                "math_key_same" => {
+                "hilen_key_same" => {
                     args.push(self.callback(Kind::Same(element.ok_or_else(refused)?)));
                     continue;
                 }
-                "math_key_less" => {
+                "hilen_key_less" => {
                     args.push(self.callback(Kind::Order(element.ok_or_else(refused)?)));
                     continue;
                 }
-                "math_less" => {
+                "hilen_less" => {
                     let ((name, ty), (_, place)) = written.next().ok_or_else(refused)?;
                     let Type::Function(at) = *ty else {
                         return Err(refused());
@@ -272,14 +272,14 @@ impl Writer<'_> {
         format!("&({c_type}){{{value}}}")
     }
 
-    /// The table a `math_type` of the call of `decl` reads: the one of
+    /// The table a `hilen_type` of the call of `decl` reads: the one of
     /// what a list or a heap holds when C gets one first, else the one of
     /// the value C gets as `void *`.
     fn c_table(&mut self, decl: &CDecl, locals: &[(String, Type)]) -> Result<String, Error> {
         let values = decl
             .params
             .iter()
-            .filter(|param| param.ty.name != "math_type");
+            .filter(|param| param.ty.name != "hilen_type");
         let mut element = None;
         for (at, CParam { ty, .. }) in values.enumerate() {
             let local = locals.get(at).map(|(_, local)| *local);

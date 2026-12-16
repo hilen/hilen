@@ -46,7 +46,7 @@ fn a_whole_number_has_the_type_its_place_names() {
 
 /// `Z` and `I64` are 1 type, and so are `N` and `U64`, and `R` and `F64`.
 #[test]
-fn a_math_letter_is_the_name_of_the_64_bit_type() {
+fn a_hilen_letter_is_the_name_of_the_64_bit_type() {
     let lines = "    z: Z = 5
     i: I64 = z
     n: N = 6
@@ -143,15 +143,15 @@ fn a_number_changes_its_type_by_itself_only_when_nothing_is_lost() {
     );
     assert_eq!(
         refused("    z: Z = 2\n    r: R = 0.5\n    print(z + r)\n"),
-        "main.math:4:13: `+` works on 2 numbers of 1 type, but these are a `Z` and an `R`. Change 1 of them, like `Z(..)`"
+        "main.hl:4:13: `+` works on 2 numbers of 1 type, but these are a `Z` and an `R`. Change 1 of them, like `Z(..)`"
     );
     assert_eq!(
         refused("    z: Z = 2\n    u: U8 = z\n"),
-        "main.math:3:13: `u` is declared as a `U8`, but this is a `Z`"
+        "main.hl:3:13: `u` is declared as a `U8`, but this is a `Z`"
     );
     assert_eq!(
         refused("    n: N = 2\n    z: Z = 3\n    print(n < z)\n"),
-        "main.math:4:15: `<` compares 2 numbers of 1 type, but these are an `N` and a `Z`. Change 1 of them, like `N(..)`"
+        "main.hl:4:15: `<` compares 2 numbers of 1 type, but these are an `N` and a `Z`. Change 1 of them, like `N(..)`"
     );
 }
 
@@ -186,7 +186,7 @@ fn a_number_type_with_brackets_changes_the_type_of_a_number() {
     );
     assert_eq!(
         refused("    print(Z(true))\n"),
-        "main.math:2:13: `Z(..)` gives a number as a `Z`, but this is a `Bool`"
+        "main.hl:2:13: `Z(..)` gives a number as a `Z`, but this is a `Bool`"
     );
 }
 
@@ -238,23 +238,23 @@ fn a_whole_number_that_leaves_its_type_stops_the_program() {
 fn a_written_number_that_does_not_fit_its_type_is_refused() {
     assert_eq!(
         refused("    x: U8 = 300\n"),
-        "main.math:2:13: `300` does not fit a `U8`, which holds 0 to 255"
+        "main.hl:2:13: `300` does not fit a `U8`, which holds 0 to 255"
     );
     assert_eq!(
         refused("    x: U8 = -1\n"),
-        "main.math:2:14: `-1` does not fit a `U8`, which holds 0 to 255"
+        "main.hl:2:14: `-1` does not fit a `U8`, which holds 0 to 255"
     );
     assert_eq!(
         refused("    x: I8 = -129\n"),
-        "main.math:2:14: `-129` does not fit an `I8`, which holds -128 to 127"
+        "main.hl:2:14: `-129` does not fit an `I8`, which holds -128 to 127"
     );
     assert_eq!(
         refused("    x: U8 = 5\n    print(-x)\n"),
-        "main.math:3:11: `-` is not defined for a `U8`, which holds no number below 0"
+        "main.hl:3:11: `-` is not defined for a `U8`, which holds no number below 0"
     );
     assert_eq!(
         refused("    x: Z = 2.5\n"),
-        "main.math:2:12: `x` is declared as a `Z`, but this is an `R`"
+        "main.hl:2:12: `x` is declared as a `Z`, but this is an `R`"
     );
 }
 
@@ -281,7 +281,7 @@ fn a_range_counts_in_the_type_of_its_ends() {
     assert_eq!(prints(lines), "253\n254\n255\n10\n20\n30\n0.5\n1.5\n");
     assert_eq!(
         refused("    z: Z = 3\n    for i = 0.5..z {\n    }\n"),
-        "main.math:3:18: the 2 ends of a range are numbers of 1 type, but these are an `R` and a `Z`"
+        "main.hl:3:18: the 2 ends of a range are numbers of 1 type, but these are an `R` and a `Z`"
     );
 }
 
@@ -300,7 +300,7 @@ fn an_index_is_a_whole_number() {
     assert_eq!(prints(lines), "30\n30\n3\n4\n");
     assert_eq!(
         refused("    xs = [1 2 3]\n    print(xs[1.5])\n"),
-        "main.math:3:14: the index of an array is a whole number, but this is an `R`"
+        "main.hl:3:14: the index of an array is a whole number, but this is an `R`"
     );
     assert_eq!(
         stopped("    xs = [1 2 3]\n    i = -1\n    print(xs[i])\n"),
@@ -349,11 +349,11 @@ main {
     assert_eq!(run(source), "Point { x: 3 y: 6 }\n");
     assert_eq!(
         error("Z {\n    + Z = self\n}\n\nmain {\n}\n"),
-        "main.math:2:5: `+` of numbers is built in and cannot be defined"
+        "main.hl:2:5: `+` of numbers is built in and cannot be defined"
     );
     assert_eq!(
         error("U8 { x: R }\n\nmain {\n}\n"),
-        "main.math:1:1: `U8` is built in and cannot be defined"
+        "main.hl:1:1: `U8` is built in and cannot be defined"
     );
 }
 
@@ -399,19 +399,19 @@ fn the_logic_words_work_on_the_bits_of_whole_numbers() {
     );
     assert_eq!(
         refused("    a1: U8 = 1\n    z: Z = 2\n    n: N = 3\n    print(z and n)\n"),
-        "main.math:5:13: `and` works bit by bit on 2 whole numbers of 1 type, but these are a `Z` and an `N`"
+        "main.hl:5:13: `and` works bit by bit on 2 whole numbers of 1 type, but these are a `Z` and an `N`"
     );
     assert_eq!(
         refused("    print(1.5 shl 2)\n"),
-        "main.math:2:11: a shift works on whole numbers, but this is an `R`"
+        "main.hl:2:11: a shift works on whole numbers, but this is an `R`"
     );
     assert_eq!(
         refused("    print(1 and true)\n"),
-        "main.math:2:11: a `Bool` is needed here, but this is a `Z`"
+        "main.hl:2:11: a `Bool` is needed here, but this is a `Z`"
     );
     assert_eq!(
         refused("    xor = 1\n"),
-        "main.math:2:5: expected a number, a name or `(`, found `xor`"
+        "main.hl:2:5: expected a number, a name or `(`, found `xor`"
     );
 }
 

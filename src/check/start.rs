@@ -1,6 +1,6 @@
 //! The function a program starts in: `main`, or any function that takes
-//! no value, which `math run` names after the file. And the tests, which
-//! `math test` runs.
+//! no value, which `hl run` names after the file. And the tests, which
+//! `hl test` runs.
 
 use super::{Tables, names::MAIN, template::Callee, texts::BYTE};
 use crate::{
@@ -10,11 +10,11 @@ use crate::{
 
 /// The symbol of the function that prints what the function a program
 /// starts in gives. No name of a program has the prefix of a symbol.
-const PRINTS: &str = "math_start";
+const PRINTS: &str = "hilen_start";
 
 /// The place in `functions` of the function the program runs. A function
 /// that gives a value gets one that prints the value, put at the end of
-/// `functions`. A test that `math run` names, for the run button of an
+/// `functions`. A test that `hl run` names, for the run button of an
 /// editor, gets one that runs it and then prints `ok` and its name.
 pub(super) fn start(tables: &Tables, functions: &mut Vec<Function>) -> Result<usize, Error> {
     let name = tables.world.start;

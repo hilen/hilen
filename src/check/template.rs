@@ -145,7 +145,7 @@ pub(super) enum Owner {
     Struct(usize),
     /// A template struct, whose every method is a template.
     Template(usize),
-    /// `Heap` and `Weak`, the built in types of `std/heap.math`.
+    /// `Heap` and `Weak`, the built in types of `std/heap.hl`.
     Heap,
     Weak,
     /// The classes `Array` and `Dictionary` of the standard library.

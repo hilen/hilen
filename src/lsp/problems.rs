@@ -66,7 +66,7 @@ fn mistake_of(project: &Project, failed: &Failed) -> Mistake {
     if let Some((pos, file)) = source {
         let file = PathBuf::from(file);
         // A source file of a library is named through the folder of the
-        // project, like `app/../geo/point.math`.
+        // project, like `app/../geo/point.hl`.
         let own = project
             .files
             .iter()
@@ -177,7 +177,7 @@ impl Server {
             }
         };
         // The check of a project is a build of it with no program made, so
-        // the editor and `math run` tell the same mistake.
+        // the editor and `hl run` tell the same mistake.
         let looked = look(&project);
         let stale = self.stale_exports(&project.folder, &looked.exports);
         self.stale.extend(stale);

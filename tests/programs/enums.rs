@@ -3,7 +3,7 @@
 
 use std::fs::read_to_string;
 
-use super::{build, error, folder, freed, math, run, run_in};
+use super::{build, error, folder, freed, hilen, run, run_in};
 
 /// The enum most of the tests on mistakes work with. It takes 5 lines.
 const IP: &str = "Ip {\n    V4\n    V6\n}\n\n";
@@ -87,15 +87,15 @@ main {
     assert_eq!(run(source), "32\nV6\n128\nV6\nV4\n");
     assert_eq!(
         error("Ip {\n    V4\n    V6\n\n    bits = 32\n}\n"),
-        "main.math:5:5: a method of `Ip` stands in a block of its own, `Ip { .. }` with no cases"
+        "main.hl:5:5: a method of `Ip` stands in a block of its own, `Ip { .. }` with no cases"
     );
     assert_eq!(
         error(&format!("{IP}Ip {{\n    bits = 32\n    V8\n}}\n")),
-        "main.math:8:5: a case of `Ip` stands in the block of its cases, `Ip { .. }` with no methods"
+        "main.hl:8:5: a case of `Ip` stands in the block of its cases, `Ip { .. }` with no methods"
     );
     assert_eq!(
         error("Ip {\n    V4\n    x: R\n}\n"),
-        "main.math:3:5: an enum holds cases, each starts with a capital letter, like `V4`"
+        "main.hl:3:5: an enum holds cases, each starts with a capital letter, like `V4`"
     );
 }
 
@@ -297,41 +297,41 @@ fn a_match_has_1_arm_for_each_case() {
     let main = |arms: &str| format!("{IP}main {{\n    ip = Ip.V4\n    ip {{\n{arms}    }}\n}}\n");
     assert_eq!(
         error(&main("        V4 print(4)\n")),
-        "main.math:8:8: this match has no arm for `V6`, add one, or `_` for every case that is left"
+        "main.hl:8:8: this match has no arm for `V6`, add one, or `_` for every case that is left"
     );
     assert_eq!(
         error(&main("        V4 print(4)\n        V4 print(5)\n")),
-        "main.math:10:9: `V4` has an arm already"
+        "main.hl:10:9: `V4` has an arm already"
     );
     assert_eq!(
         error(&main("        _ print(0)\n        V6 print(6)\n")),
-        "main.math:10:9: `_` stands for every case that is left, so no arm stands behind it"
+        "main.hl:10:9: `_` stands for every case that is left, so no arm stands behind it"
     );
     assert_eq!(
         error(&main("        V5 print(5)\n")),
-        "main.math:9:9: `Ip` has no case `V5`"
+        "main.hl:9:9: `Ip` has no case `V5`"
     );
     assert_eq!(
         error(&main("        V4\n        4\n        V6 6\n")),
-        "main.math:9:9: an arm has its value on the line of its case, like `V4 4` or `V4 { .. }`"
+        "main.hl:9:9: an arm has its value on the line of its case, like `V4 4` or `V4 { .. }`"
     );
     assert_eq!(
         error(&format!(
             "{IP}main {{\n    ip = Ip.V4\n    x = ip {{\n        V4 1\n        V6 print(1)\n    }}\n}}\n"
         )),
-        "main.math:10:12: this arm gives no value, but the arm before it gives a `Z`"
+        "main.hl:10:12: this arm gives no value, but the arm before it gives a `Z`"
     );
     assert_eq!(
         error(&format!(
             "{IP}main {{\n    x = 3\n    x {{\n        V4 print(1)\n    }}\n}}\n"
         )),
-        "main.math:8:7: a number has no cases, only the value of an enum has arms"
+        "main.hl:8:7: a number has no cases, only the value of an enum has arms"
     );
     assert_eq!(
         error(&format!(
             "{IP}N = Ip.V4 {{\n    V4 1\n    V6 2\n}}\n\nmain {{\n    print(N)\n}}\n"
         )),
-        "main.math:6:11: the value of a constant has no arms, a function can have them"
+        "main.hl:6:11: the value of a constant has no arms, a function can have them"
     );
 }
 
@@ -344,19 +344,19 @@ fn an_arm_names_every_value_of_its_case() {
     };
     assert_eq!(
         arm("Rect(w) w"),
-        "main.math:10:9: `Rect` holds 2 values, but this arm names 1"
+        "main.hl:10:9: `Rect` holds 2 values, but this arm names 1"
     );
     assert_eq!(
         arm("Circle 1"),
-        "main.math:10:9: `Circle` holds 1 value, so its arm has a name for each right behind it, like `Circle(x)`, with `_` for one it does not use"
+        "main.hl:10:9: `Circle` holds 1 value, so its arm has a name for each right behind it, like `Circle(x)`, with `_` for one it does not use"
     );
     assert_eq!(
         arm("Dot(d) 1"),
-        "main.math:10:9: `Dot` holds no value, so its arm has no `()`"
+        "main.hl:10:9: `Dot` holds no value, so its arm has no `()`"
     );
     assert_eq!(
         arm("Rect(w, h) w"),
-        "main.math:10:15: the names of a case have no `,` between them"
+        "main.hl:10:15: the names of a case have no `,` between them"
     );
 }
 
@@ -365,23 +365,23 @@ fn a_case_gets_as_many_values_as_it_holds() {
     let value = |expr: &str| error(&format!("{SHAPE}main {{\n    print({expr})\n}}\n"));
     assert_eq!(
         value("Shape.Rect(1)"),
-        "main.math:8:17: `Rect` holds 2 values, but 1 is given"
+        "main.hl:8:17: `Rect` holds 2 values, but 1 is given"
     );
     assert_eq!(
         value("Shape.Circle"),
-        "main.math:8:17: `Circle` holds 1 value, write it in `()` behind it, like `Circle(..)`"
+        "main.hl:8:17: `Circle` holds 1 value, write it in `()` behind it, like `Circle(..)`"
     );
     assert_eq!(
         value("Shape.Rect(1, 2)"),
-        "main.math:8:23: the values of a case have no `,` between them"
+        "main.hl:8:23: the values of a case have no `,` between them"
     );
     assert_eq!(
         value("Shape.Dot()"),
-        "main.math:8:20: `Dot` holds no value here, so it has no `()`"
+        "main.hl:8:20: `Dot` holds no value here, so it has no `()`"
     );
     assert_eq!(
         value("Shape.Square(1)"),
-        "main.math:8:17: `Shape` has no case `Square`"
+        "main.hl:8:17: `Shape` has no case `Square`"
     );
 }
 
@@ -432,13 +432,13 @@ fn an_arm_names_only_the_enum_of_the_value() {
         error(&format!(
             "{IP}{SHAPE}main {{\n    match Ip.V4 {{\n        Shape.Dot => print(1)\n        _ => print(2)\n    }}\n}}\n"
         )),
-        "main.math:14:9: the value of this match is `Ip`, so its arms have no case of `Shape`"
+        "main.hl:14:9: the value of this match is `Ip`, so its arms have no case of `Shape`"
     );
     assert_eq!(
         error(&format!(
             "{IP}main {{\n    match Ip.type {{\n        Ip.Enum(info) => print(1)\n        _ => print(2)\n    }}\n}}\n"
         )),
-        "main.math:8:9: a match on a type has the cases of `Type`, so its arms have no case of `Ip`"
+        "main.hl:8:9: a match on a type has the cases of `Type`, so its arms have no case of `Ip`"
     );
 }
 
@@ -446,15 +446,15 @@ fn an_arm_names_only_the_enum_of_the_value() {
 fn a_case_needs_its_enum_where_the_type_is_not_known() {
     assert_eq!(
         error(&format!("{IP}main {{\n    x = V4\n}}\n")),
-        "main.math:7:9: `V4` is a case of `Ip`, write `Ip.V4` where the type is not known"
+        "main.hl:7:9: `V4` is a case of `Ip`, write `Ip.V4` where the type is not known"
     );
     assert_eq!(
         error(&format!("{IP}main {{\n    print(Ip {{ }})\n}}\n")),
-        "main.math:7:11: `Ip` is an enum, a value of it is 1 of its cases, like `Ip.V4`"
+        "main.hl:7:11: `Ip` is an enum, a value of it is 1 of its cases, like `Ip.V4`"
     );
     assert_eq!(
         error("Point { x: R y: R }\n\nmain {\n    print(Point.X)\n}\n"),
-        "main.math:4:11: `Point` is a struct, only an enum has cases"
+        "main.hl:4:11: `Point` is a struct, only an enum has cases"
     );
 }
 
@@ -462,15 +462,15 @@ fn a_case_needs_its_enum_where_the_type_is_not_known() {
 fn an_enum_has_each_case_once_and_never_holds_itself() {
     assert_eq!(
         error("Ip {\n    V4\n    V4\n}\n"),
-        "main.math:3:5: case `V4` is defined twice"
+        "main.hl:3:5: case `V4` is defined twice"
     );
     assert_eq!(
         error("List {\n    Cons(R List)\n    Empty\n}\n"),
-        "main.math:2:5: an enum cannot hold itself, its value would never end, but `List` holds itself through this case"
+        "main.hl:2:5: an enum cannot hold itself, its value would never end, but `List` holds itself through this case"
     );
     assert_eq!(
         error("Shape {\n    Rect(R, R)\n}\n"),
-        "main.math:2:11: the types of a case have no `,` between them"
+        "main.hl:2:11: the types of a case have no `,` between them"
     );
 }
 
@@ -495,15 +495,15 @@ Shape {
 #[test]
 fn a_library_gives_its_enums_with_their_methods() {
     let dir = folder(&[
-        ("geo/math.toml", "[package]\nname = \"geo\"\n"),
-        ("geo/shapes.math", GEO_SHAPES),
-        ("geo/export.math", "Shape\n"),
+        ("geo/hilen.toml", "[package]\nname = \"geo\"\n"),
+        ("geo/shapes.hl", GEO_SHAPES),
+        ("geo/export.hl", "Shape\n"),
         (
-            "app/math.toml",
+            "app/hilen.toml",
             "[package]\nname = \"app\"\n\n[dependencies]\ngeo = { path = \"../geo\" }\n",
         ),
         (
-            "app/main.math",
+            "app/main.hl",
             "main {
     s = geo.Shape.Square(3)
     print(s.area)
@@ -517,7 +517,7 @@ fn a_library_gives_its_enums_with_their_methods() {
         ),
     ]);
     assert_eq!(run_in(&dir, "app"), "9\nSquare(3)\n3\n");
-    let output = math(&dir, &["export", "geo"]);
+    let output = hilen(&dir, &["export", "geo"]);
     assert!(output.status.success());
     assert_eq!(
         String::from_utf8(output.stdout).unwrap(),

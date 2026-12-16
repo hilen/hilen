@@ -16,21 +16,21 @@ typedef struct Shared {
 
 static void check(int status) {
     if (status != 0) {
-        math_stop("thread operation failed");
+        hilen_stop("thread operation failed");
     }
 }
 
 static void *allocate(size_t size) {
     void *ptr = calloc(1, size ? size : 1);
     if (!ptr) {
-        math_stop("out of memory");
+        hilen_stop("out of memory");
     }
-    math_live++;
+    hilen_live++;
     return ptr;
 }
 
 static void dispose(void *ptr) {
-    math_live--;
+    hilen_live--;
     free(ptr);
 }
 
@@ -41,12 +41,12 @@ static void *create(size_t size, void (*destroy)(void *)) {
     return shared;
 }
 
-void math_shared_clone(int64_t id) {
+void hilen_shared_clone(int64_t id) {
     Shared *shared = (Shared *)(intptr_t)id;
     shared->refs++;
 }
 
-void math_shared_drop(int64_t id) {
+void hilen_shared_drop(int64_t id) {
     Shared *shared = (Shared *)(intptr_t)id;
     if (shared->refs-- == 1) {
         if (shared->destroy) {
@@ -56,20 +56,20 @@ void math_shared_drop(int64_t id) {
     }
 }
 
-static void copy(const math_type *type, void *to, const void *from) {
+static void copy(const hilen_type *type, void *to, const void *from) {
     memcpy(to, from, (size_t)type->size);
     if (type->clone) {
         type->clone(to, type->inner);
     }
 }
 
-static void *keep(const math_type *type, const void *from) {
+static void *keep(const hilen_type *type, const void *from) {
     void *value = allocate((size_t)type->size);
     copy(type, value, from);
     return value;
 }
 
-static void release(const math_type *type, void *value) {
+static void release(const hilen_type *type, void *value) {
     if (type->release) {
         type->release(value, type->inner);
     }
@@ -82,10 +82,10 @@ typedef struct Worker {
     pthread_mutex_t lock;
     bool joined;
     _Atomic bool finished;
-    math_worker run;
-    const math_type *input_type;
-    const math_type *work_type;
-    const math_type *result_type;
+    hilen_worker run;
+    const hilen_type *input_type;
+    const hilen_type *work_type;
+    const hilen_type *result_type;
     void *input;
     void *work;
     void *result;
@@ -96,7 +96,7 @@ static void *start(void *ptr) {
     job->run(job->input, job->work, job->result);
     release(job->input_type, job->input);
     release(job->work_type, job->work);
-    math_print_worker_end();
+    hilen_print_worker_end();
     job->finished = true;
     return nullptr;
 }
@@ -117,8 +117,8 @@ static void destroy_worker(void *ptr) {
     check(pthread_mutex_destroy(&job->lock));
 }
 
-int64_t math_spawn(const math_type *input_type, const void *input, const math_type *work_type,
-                   const void *work, const math_type *result_type, math_worker run) {
+int64_t hilen_spawn(const hilen_type *input_type, const void *input, const hilen_type *work_type,
+                   const void *work, const hilen_type *result_type, hilen_worker run) {
     Worker *job = create(sizeof(Worker), destroy_worker);
     check(pthread_mutex_init(&job->lock, nullptr));
     job->run = run;
@@ -132,13 +132,13 @@ int64_t math_spawn(const math_type *input_type, const void *input, const math_ty
     return (intptr_t)job;
 }
 
-void math_join(int64_t id, void *result) {
+void hilen_join(int64_t id, void *result) {
     Worker *job = (Worker *)(intptr_t)id;
     finish(job);
     copy(job->result_type, result, job->result);
 }
 
-bool math_finished(int64_t id) {
+bool hilen_finished(int64_t id) {
     Worker *job = (Worker *)(intptr_t)id;
     return job->finished;
 }
@@ -146,7 +146,7 @@ bool math_finished(int64_t id) {
 typedef struct Locked {
     Shared shared;
     pthread_mutex_t lock;
-    const math_type *type;
+    const hilen_type *type;
     void *value;
 } Locked;
 
@@ -156,7 +156,7 @@ static void destroy_mutex(void *ptr) {
     check(pthread_mutex_destroy(&box->lock));
 }
 
-int64_t math_mutex(const math_type *type, const void *value) {
+int64_t hilen_mutex(const hilen_type *type, const void *value) {
     Locked *box = create(sizeof(Locked), destroy_mutex);
     pthread_mutexattr_t attr = {};
     check(pthread_mutexattr_init(&attr));
@@ -168,21 +168,21 @@ int64_t math_mutex(const math_type *type, const void *value) {
     return (intptr_t)box;
 }
 
-void *math_lock(int64_t id) {
+void *hilen_lock(int64_t id) {
     Locked *box = (Locked *)(intptr_t)id;
     check(pthread_mutex_lock(&box->lock));
     return box->value;
 }
 
-void math_unlock(int64_t id) {
+void hilen_unlock(int64_t id) {
     Locked *box = (Locked *)(intptr_t)id;
     check(pthread_mutex_unlock(&box->lock));
 }
 
-void math_mutex_load(int64_t id, void *result) {
+void hilen_mutex_load(int64_t id, void *result) {
     Locked *box = (Locked *)(intptr_t)id;
-    copy(box->type, result, math_lock(id));
-    math_unlock(id);
+    copy(box->type, result, hilen_lock(id));
+    hilen_unlock(id);
 }
 
 typedef struct Message {
@@ -194,7 +194,7 @@ typedef struct Queue {
     Shared shared;
     pthread_mutex_t lock;
     pthread_cond_t ready;
-    const math_type *type;
+    const hilen_type *type;
     Message *first;
     Message *last;
     bool closed;
@@ -214,7 +214,7 @@ static void destroy_queue(void *ptr) {
     check(pthread_mutex_destroy(&queue->lock));
 }
 
-int64_t math_channel(const math_type *type) {
+int64_t hilen_channel(const hilen_type *type) {
     Queue *queue = create(sizeof(Queue), destroy_queue);
     check(pthread_mutex_init(&queue->lock, nullptr));
     check(pthread_cond_init(&queue->ready, nullptr));
@@ -222,7 +222,7 @@ int64_t math_channel(const math_type *type) {
     return (intptr_t)queue;
 }
 
-bool math_send(int64_t id, const void *value) {
+bool hilen_send(int64_t id, const void *value) {
     Queue *queue = (Queue *)(intptr_t)id;
     Message *message = allocate(sizeof(Message) + (size_t)queue->type->size);
     copy(queue->type, message->value, value);
@@ -246,7 +246,7 @@ bool math_send(int64_t id, const void *value) {
     return true;
 }
 
-bool math_receive(int64_t id, void *result, bool wait) {
+bool hilen_receive(int64_t id, void *result, bool wait) {
     Queue *queue = (Queue *)(intptr_t)id;
     check(pthread_mutex_lock(&queue->lock));
     while (wait && !queue->first && !queue->closed) {
@@ -268,7 +268,7 @@ bool math_receive(int64_t id, void *result, bool wait) {
     return true;
 }
 
-void math_close(int64_t id) {
+void hilen_close(int64_t id) {
     Queue *queue = (Queue *)(intptr_t)id;
     check(pthread_mutex_lock(&queue->lock));
     queue->closed = true;
@@ -280,32 +280,32 @@ typedef struct AtomicOwner {
     alignas(_Atomic(unsigned __int128)) _Atomic size_t refs;
 } AtomicOwner;
 
-void *math_atomic_alloc(size_t bytes) {
+void *hilen_atomic_alloc(size_t bytes) {
     AtomicOwner *owner = allocate(sizeof(AtomicOwner) + bytes);
     owner->refs = 1;
     return owner + 1;
 }
 
-void math_atomic_clone(void *value) {
+void hilen_atomic_clone(void *value) {
     AtomicOwner *owner = (AtomicOwner *)value - 1;
     owner->refs++;
 }
 
-void math_atomic_drop(void *value) {
+void hilen_atomic_drop(void *value) {
     AtomicOwner *owner = (AtomicOwner *)value - 1;
     if (owner->refs-- == 1) {
         dispose(owner);
     }
 }
 
-float math_atomic_add_f32(_Atomic float *cell, float amount) {
+float hilen_atomic_add_f32(_Atomic float *cell, float amount) {
     float old = atomic_load(cell);
     while (!atomic_compare_exchange_weak(cell, &old, old + amount)) {
     }
     return old;
 }
 
-double math_atomic_add_f64(_Atomic double *cell, double amount) {
+double hilen_atomic_add_f64(_Atomic double *cell, double amount) {
     double old = atomic_load(cell);
     while (!atomic_compare_exchange_weak(cell, &old, old + amount)) {
     }

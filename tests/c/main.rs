@@ -1,4 +1,4 @@
-//! The C of the standard library and the C that math writes.
+//! The C of the standard library and the C that hilen writes.
 
 mod checks;
 mod names;
@@ -82,13 +82,13 @@ fn std_files() -> Vec<PathBuf> {
     files
 }
 
-/// The C that math writes of each program in the folders of the repo
-/// `folders`, with its Math file.
+/// The C that hilen writes of each program in the folders of the repo
+/// `folders`, with its Hilen file.
 fn c_of_programs(folders: &[&str]) -> Vec<(PathBuf, String)> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let mut files = Vec::new();
     for folder in folders {
-        files_in(&root.join(folder), &["math"], &mut files);
+        files_in(&root.join(folder), &["hl"], &mut files);
     }
     files.retain(|file| {
         // A file of a library is no program.
@@ -101,7 +101,7 @@ fn c_of_programs(folders: &[&str]) -> Vec<(PathBuf, String)> {
     let kept = tempfile::tempdir().unwrap();
     let mut made = Vec::with_capacity(files.len());
     for file in files {
-        let output = Command::new(env!("CARGO_BIN_EXE_math"))
+        let output = Command::new(env!("CARGO_BIN_EXE_hl"))
             .args(["c", file.to_str().unwrap()])
             .current_dir(kept.path())
             .env("XDG_CACHE_HOME", kept.path())

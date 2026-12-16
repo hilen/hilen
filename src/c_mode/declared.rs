@@ -1,4 +1,4 @@
-//! A local of Math is declared at the top of its function, with a zero.
+//! A local of Hilen is declared at the top of its function, with a zero.
 //! When the first line that names it gives it its value, and every later
 //! line that names it stands in the same block of C or deeper in it, the
 //! declaration moves to that line: `double r = value.as.Circle.value_0;`. A

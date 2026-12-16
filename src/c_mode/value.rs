@@ -412,7 +412,7 @@ impl Writer<'_> {
                 f.temp(
                     &c_type,
                     "copy",
-                    &format!("math_closure_clone({read})"),
+                    &format!("hilen_closure_clone({read})"),
                     true,
                 )
             }
@@ -465,7 +465,7 @@ impl Writer<'_> {
     pub(super) fn release_line(&mut self, ty: Type, value: &str) -> String {
         match ty {
             Type::Text => format!("Text_drop({value});"),
-            Type::Function(_) => format!("math_closure_drop({value});"),
+            Type::Function(_) => format!("hilen_closure_drop({value});"),
             Type::Weak(_) => format!("Weak_drop({value});"),
             Type::Array(_) | Type::Dict(_) => {
                 let table = self.table(ty);

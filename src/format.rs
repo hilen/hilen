@@ -1,4 +1,4 @@
-//! The formatter. `math fmt` reads a program on stdin and prints it in the
+//! The formatter. `hl fmt` reads a program on stdin and prints it in the
 //! form the language has for it.
 //!
 //! A line break can end a value, so only a new function can split a line.
@@ -722,19 +722,19 @@ Counter {
         );
     }
 
-    /// The `.math` files in a folder and in the folders below it.
+    /// The `.hl` files in a folder and in the folders below it.
     fn sources(folder: &Path, found: &mut Vec<PathBuf>) {
         for entry in read_dir(folder).unwrap() {
             let path = entry.unwrap().path();
             if path.is_dir() {
                 sources(&path, found);
-            } else if path.extension().is_some_and(|ending| ending == "math") {
+            } else if path.extension().is_some_and(|ending| ending == "hl") {
                 found.push(path);
             }
         }
     }
 
-    /// Every file of Math this repo has is formatted, and a second format
+    /// Every file of Hilen this repo has is formatted, and a second format
     /// changes nothing.
     #[test]
     fn the_standard_library_and_the_examples_are_formatted() {
@@ -745,7 +745,7 @@ Counter {
             sources(&root.join(folder), &mut paths);
             for path in paths {
                 let text = read_to_string(&path).unwrap();
-                // `export.math` is a list of names, which `math fmt` writes
+                // `export.hl` is a list of names, which `hl fmt` writes
                 // as such.
                 let format = |text: &str| {
                     if path.ends_with(export::FILE) {

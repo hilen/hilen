@@ -1,7 +1,7 @@
 //! The options of a build: how `cc` optimizes, whether it writes debug info
 //! and links with LTO, and any other flags it gets. A profile of the project
 //! file sets them, and the flags of the command win over the profile. The
-//! flags have the names `cc` gives them, and math turns each one into the
+//! flags have the names `cc` gives them, and hilen turns each one into the
 //! flag of the C compiler of the system, clang or gcc.
 
 use std::{process::Command, sync::OnceLock};
@@ -280,7 +280,7 @@ mod tests {
         assert_eq!(release.level, Level::Size);
         assert!(release.lto && !release.debug);
         assert!(release.take("-g") && release.take("-fno-lto") && release.take("-Wall"));
-        assert!(!release.take("main.math"));
+        assert!(!release.take("main.hl"));
         assert_eq!(
             release.compile_flags(),
             ["-std=c23", "-Os", "-g", "-mcpu=native", "-Wall"]
@@ -305,7 +305,7 @@ mod tests {
     fn the_words_of_a_command_pick_the_profile_and_add_flags() {
         let mut wanted = Wanted::default();
         assert!(wanted.take("--release") && wanted.take("-O1") && wanted.take("-g"));
-        assert!(!wanted.take("main.math"));
+        assert!(!wanted.take("main.hl"));
         let options = wanted.options(&Profiles::default()).unwrap();
         assert_eq!(options.level, Level::One);
         assert!(options.debug && options.lto);

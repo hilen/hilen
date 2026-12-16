@@ -49,7 +49,7 @@ pub struct Pos {
 /// The texts of a build that has more than 1, as a message names them.
 #[derive(Default)]
 pub struct Texts {
-    /// The source files of the project, like `orbit.math`.
+    /// The source files of the project, like `orbit.hl`.
     pub files: Vec<String>,
     /// The libraries the project uses, by their names.
     pub libraries: Vec<String>,
@@ -176,14 +176,14 @@ mod tests {
             )
         };
         let texts = Texts {
-            files: vec!["a.math".to_string(), "b.math".to_string()],
+            files: vec!["a.hl".to_string(), "b.hl".to_string()],
             libraries: vec!["geo".to_string()],
         };
         let told = |origin| at(origin).describe_in("orbit", &texts);
         assert_eq!(told(Origin::Program), "orbit:2:5: wrong");
-        assert_eq!(told(Origin::File(1)), "b.math:2:5: wrong");
+        assert_eq!(told(Origin::File(1)), "b.hl:2:5: wrong");
         assert_eq!(told(Origin::Export(0)), "the export of `geo`:2:5: wrong");
-        assert_eq!(told(Origin::Library(0)), "std/consts.math:2:5: wrong");
+        assert_eq!(told(Origin::Library(0)), "std/consts.hl:2:5: wrong");
         assert_eq!(
             Error::new("none").describe_in("orbit", &texts),
             "orbit: none"

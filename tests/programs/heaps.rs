@@ -107,7 +107,7 @@ fn a_moved_heap_has_no_value() {
         error(
             "B {\n    v: Z\n}\n\nmain {\n    h = Heap.new(B { v: 1 })\n    g = h\n    print(h.v)\n}\n"
         ),
-        "main.math:8:11: `h` moved away on line 7, so it has no value here"
+        "main.hl:8:11: `h` moved away on line 7, so it has no value here"
     );
 }
 
@@ -215,29 +215,29 @@ fn a_heap_moves_once() {
         error(&format!(
             "{node}main {{\n    h = Heap.new(Node {{ value: 1 next: None }})\n    nodes: [Heap<Node>] = []\n    for i in [1 2] {{\n        nodes.append(h)\n    }}\n}}\n"
         )),
-        "main.math:10:22: `h` moves in a loop, so the next round has no value for it. Give it a new value in the loop after the move"
+        "main.hl:10:22: `h` moves in a loop, so the next round has no value for it. Give it a new value in the loop after the move"
     );
     assert_eq!(
         error(&format!(
             "{node}main {{\n    h = Heap.new(Node {{ value: 1 next: None }})\n    if true {{\n        g = h\n    }}\n    print(h.value)\n}}\n"
         )),
-        "main.math:11:11: `h` moved away on line 9, so it has no value here"
+        "main.hl:11:11: `h` moved away on line 9, so it has no value here"
     );
     assert_eq!(
         error(&format!(
             "{node}main {{\n    first = Heap.new(Node {{ value: 1 next: None }})\n    second = Heap.new(Node {{ value: 2 next: first }})\n    taken: Heap<Node>? = second.next\n}}\n"
         )),
-        "main.math:9:33: a `Heap<Node>?` cannot move out of a heap, which keeps its value"
+        "main.hl:9:33: a `Heap<Node>?` cannot move out of a heap, which keeps its value"
     );
     assert_eq!(
         error(&format!(
             "{node}show Weak<Node> = a.value\n\nmain {{\n    first = Heap.new(Node {{ value: 1 next: None }})\n    print(show(first.next))\n}}\n"
         )),
-        "main.math:10:22: a `Weak<Node>` is needed here, but this is a `Heap<Node>?`"
+        "main.hl:10:22: a `Weak<Node>` is needed here, but this is a `Heap<Node>?`"
     );
     assert_eq!(
         error("main {\n    keys = [Heap.new(1): 2]\n}\n"),
-        "main.math:2:18: the key of a dictionary cannot hold an array, a dictionary, a function, a heap or a `Weak`"
+        "main.hl:2:18: the key of a dictionary cannot hold an array, a dictionary, a function, a heap or a `Weak`"
     );
 }
 
@@ -359,19 +359,19 @@ fn a_value_that_holds_a_heap_is_lent_and_never_copied() {
         error(&format!(
             "{tree}grow Tree {{\n    a.count = 1\n}}\n\nmain {{\n}}\n"
         )),
-        "main.math:11:7: `a` is lent to this function and holds a heap and cannot change"
+        "main.hl:11:7: `a` is lent to this function and holds a heap and cannot change"
     );
     assert_eq!(
         error(&format!(
             "{tree}main {{\n    t = Tree {{ root: Heap.new(Node {{ value: 1 }}) count: 0 }}\n    f: Z -> Z = a + t.count\n}}\n"
         )),
-        "main.math:12:19: a function written in place cannot keep `t`, which holds a heap"
+        "main.hl:12:19: a function written in place cannot keep `t`, which holds a heap"
     );
     assert_eq!(
         error(&format!(
             "{tree}main {{\n    t = Tree {{ root: Heap.new(Node {{ value: 1 }}) count: 0 }}\n    for i in [t] {{\n    }}\n}}\n"
         )),
-        "main.math:12:14: `for .. in` gives a copy of each element, and a `Tree` holds a heap, which is never copied"
+        "main.hl:12:14: `for .. in` gives a copy of each element, and a `Tree` holds a heap, which is never copied"
     );
 }
 
@@ -399,13 +399,13 @@ main {
         error(&format!(
             "{node}main {{\n    n = Heap.new(Node {{ value: 1 up: Weak.empty }})\n    print(json(n))\n}}\n"
         )),
-        "main.math:8:11: json cannot write the field up of Node, a `Weak` has no form in JSON. Give Node a method `json`, for the field `up`, in line 120 of `value` with `T` as `Node`"
+        "main.hl:8:11: json cannot write the field up of Node, a `Weak` has no form in JSON. Give Node a method `json`, for the field `up`, in line 120 of `value` with `T` as `Node`"
     );
     assert_eq!(
         error(&format!(
             "{node}main {{\n    back: Node = from_json(\"\")!\n}}\n"
         )),
-        "main.math:7:18: from_json cannot read the field up of Node, a `Weak` has no form in JSON, for the field `up`, in line 352 of `value` with `T` as `Node`"
+        "main.hl:7:18: from_json cannot read the field up of Node, a `Weak` has no form in JSON, for the field `up`, in line 352 of `value` with `T` as `Node`"
     );
 }
 
@@ -447,7 +447,7 @@ main {
 }
 
 #[test]
-fn the_methods_of_std_heap_math_are_there() {
+fn the_methods_of_std_heap_hilen_are_there() {
     let source = r#"Box {
     value: Z
 }
@@ -510,13 +510,13 @@ fn an_array_of_heaps_cannot_change_in_its_loop() {
         error(&format!(
             "{node}main {{\n    nodes = [Heap.new(Node {{ value: 1 kids: [] }})]\n    for n in nodes {{\n        nodes.append(Heap.new(Node {{ value: n.value kids: [] }}))\n    }}\n}}\n"
         )),
-        "main.math:9:15: `append` changes an array, and `nodes` is an array that a `for` loop walks, which cannot change"
+        "main.hl:9:15: `append` changes an array, and `nodes` is an array that a `for` loop walks, which cannot change"
     );
     assert_eq!(
         error(&format!(
             "{node}main {{\n    t = Node {{ value: 1 kids: [Heap.new(Node {{ value: 2 kids: [] }})] }}\n    for k in t.kids {{\n        t = Node {{ value: 3 kids: [] }}\n    }}\n}}\n"
         )),
-        "main.math:9:9: `t.kids` is an array that a `for` loop walks and cannot change"
+        "main.hl:9:9: `t.kids` is an array that a `for` loop walks and cannot change"
     );
 }
 

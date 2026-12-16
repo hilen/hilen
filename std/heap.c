@@ -5,23 +5,23 @@
 #include "heap.h"
 #include "memory.h"
 
-Heap *Heap_new(const math_type *type, void *value) {
+Heap *Heap_new(const hilen_type *type, void *value) {
     Heap *heap = malloc(sizeof(Heap) + (size_t)type->size);
     heap->weak = 0;
     heap->live = true;
     heap->moved = false;
     heap->busy = 0;
     memcpy(heap->value, value, (size_t)type->size);
-    math_live++;
+    hilen_live++;
     return heap;
 }
 
-static void math_heap_free(Heap *heap) {
+static void hilen_heap_free(Heap *heap) {
     free(heap);
-    math_live--;
+    hilen_live--;
 }
 
-void Heap_drop(Heap *heap, const math_type *type) {
+void Heap_drop(Heap *heap, const hilen_type *type) {
     if (heap == nullptr) {
         return;
     }
@@ -31,7 +31,7 @@ void Heap_drop(Heap *heap, const math_type *type) {
         type->release(heap->value, type->inner);
     }
     if (--heap->weak == 0) {
-        math_heap_free(heap);
+        hilen_heap_free(heap);
     }
 }
 
@@ -63,7 +63,7 @@ void Weak_drop(Heap *heap) {
         return;
     }
     if (--heap->weak == 0 && !heap->live) {
-        math_heap_free(heap);
+        hilen_heap_free(heap);
     }
 }
 
@@ -83,9 +83,9 @@ void Heap_stop(const Heap *heap, const char *name) {
         snprintf(message, sizeof message,
                  "this `%s` is in use by a loop or a call, so it cannot change now", name);
     }
-    math_stop(message);
+    hilen_stop(message);
 }
 
 void Heap_clone() {
-    math_stop("a heap was copied, which the checker should have refused");
+    hilen_stop("a heap was copied, which the checker should have refused");
 }

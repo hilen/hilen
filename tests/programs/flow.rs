@@ -1,7 +1,7 @@
 //! `Bool`, its 2 values, the comparisons and the words of logic that give
 //! one, and the 2 loops with `break` and `continue`.
 
-use super::{error, folder, math, point_error, run, run_in, values};
+use super::{error, folder, hilen, point_error, run, run_in, values};
 
 #[test]
 fn a_comparison_and_the_words_of_logic_give_a_bool() {
@@ -129,17 +129,17 @@ sum_to R {
 ";
     let app = "main {\n    print(positive(2) and not positive(-2))\n    print(sum_to(4))\n}\n";
     let dir = folder(&[
-        ("geo/math.toml", "[package]\nname = \"geo\"\n"),
-        ("geo/numbers.math", numbers),
-        ("geo/export.math", "positive\nsum_to\n"),
+        ("geo/hilen.toml", "[package]\nname = \"geo\"\n"),
+        ("geo/numbers.hl", numbers),
+        ("geo/export.hl", "positive\nsum_to\n"),
         (
-            "app/math.toml",
+            "app/hilen.toml",
             "[package]\nname = \"app\"\n\n[dependencies]\ngeo = { path = \"../geo\" }\n",
         ),
-        ("app/main.math", app),
+        ("app/main.hl", app),
     ]);
     assert_eq!(run_in(&dir, "app"), "true\n10\n");
-    let output = math(&dir, &["export", "geo"]);
+    let output = hilen(&dir, &["export", "geo"]);
     let export = String::from_utf8(output.stdout).unwrap();
     assert!(
         export.starts_with("positive R -> Bool = a > 0\n"),
@@ -266,39 +266,39 @@ fn a_wrong_bool_is_refused() {
     let main = |lines: &str| point_error(&format!("main {{\n{lines}}}\n"));
     assert_eq!(
         main("    print(1 < true)\n"),
-        "main.math:4:15: a number is needed here, but this is a `Bool`"
+        "main.hl:4:15: a number is needed here, but this is a `Bool`"
     );
     assert_eq!(
         main("    print(true < false)\n"),
-        "main.math:4:11: a number is needed here, but this is a `Bool`"
+        "main.hl:4:11: a number is needed here, but this is a `Bool`"
     );
     assert_eq!(
         main("    print(true == 1)\n"),
-        "main.math:4:19: a `Bool` is needed here, but this is a `Z`"
+        "main.hl:4:19: a `Bool` is needed here, but this is a `Z`"
     );
     assert_eq!(
         main("    print(not 1.5)\n"),
-        "main.math:4:15: a `Bool` is needed here, but this is an `R`"
+        "main.hl:4:15: a `Bool` is needed here, but this is an `R`"
     );
     assert_eq!(
         main("    print(1 and true)\n"),
-        "main.math:4:11: a `Bool` is needed here, but this is a `Z`"
+        "main.hl:4:11: a `Bool` is needed here, but this is a `Z`"
     );
     assert_eq!(
         main("    print(true + 1)\n"),
-        "main.math:4:16: `+` is not defined for a `Bool` and a `Z`"
+        "main.hl:4:16: `+` is not defined for a `Bool` and a `Z`"
     );
     assert_eq!(
         main("    print(true.x)\n"),
-        "main.math:4:16: a `Bool` has no fields"
+        "main.hl:4:16: a `Bool` has no fields"
     );
     assert_eq!(
         error("Bool {\n    on: R\n}\n"),
-        "main.math:1:1: `Bool` is built in and cannot be defined"
+        "main.hl:1:1: `Bool` is built in and cannot be defined"
     );
     assert_eq!(
         error("Bool {\n    flip = not self\n}\n"),
-        "main.math:1:1: `Bool` is built in and gets no methods"
+        "main.hl:1:1: `Bool` is built in and gets no methods"
     );
 }
 
@@ -307,43 +307,43 @@ fn a_wrong_loop_is_refused() {
     let main = |lines: &str| error(&format!("main {{\n{lines}}}\n"));
     assert_eq!(
         main("    break\n"),
-        "main.math:2:5: `break` stands only inside a loop"
+        "main.hl:2:5: `break` stands only inside a loop"
     );
     assert_eq!(
         main("    if 1 < 2 {\n        continue\n    }\n"),
-        "main.math:3:9: `continue` stands only inside a loop"
+        "main.hl:3:9: `continue` stands only inside a loop"
     );
     assert_eq!(
         main("    while 1 {\n        print(1)\n    }\n"),
-        "main.math:2:11: a `Bool` is needed here, but this is a `Z`"
+        "main.hl:2:11: a `Bool` is needed here, but this is a `Z`"
     );
     assert_eq!(
         main("    for i = true..3 {\n        print(i)\n    }\n"),
-        "main.math:2:13: the end of a range is a number, but this is a `Bool`"
+        "main.hl:2:13: the end of a range is a number, but this is a `Bool`"
     );
     assert_eq!(
         main("    for i = 1..3 {\n        i = 5\n    }\n"),
-        "main.math:3:9: `i` is the counter of its loop and cannot change"
+        "main.hl:3:9: `i` is the counter of its loop and cannot change"
     );
     assert_eq!(
         main("    for i = 1..3 {\n        i++\n    }\n"),
-        "main.math:3:9: `i` is the counter of its loop and cannot change"
+        "main.hl:3:9: `i` is the counter of its loop and cannot change"
     );
     assert_eq!(
         main("    i = 0\n    for i = 1..3 {\n        print(i)\n    }\n"),
-        "main.math:3:9: `i` is already defined in this function"
+        "main.hl:3:9: `i` is already defined in this function"
     );
     assert_eq!(
         main("    for i = 1..3 {\n        print(i)\n    }\n    print(i)\n"),
-        "main.math:5:11: unknown name `i`"
+        "main.hl:5:11: unknown name `i`"
     );
     assert_eq!(
         main("    for i = 1..3 {\n        i\n    }\n"),
-        "main.math:3:9: a loop gives no value, end this line with `;`"
+        "main.hl:3:9: a loop gives no value, end this line with `;`"
     );
     assert_eq!(
         main("    for I = 1..3 {\n        print(I)\n    }\n"),
-        "main.math:2:9: `I` is declared in a function, so it is written in small letters, like `i`"
+        "main.hl:2:9: `I` is declared in a function, so it is written in small letters, like `i`"
     );
 }
 

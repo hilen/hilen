@@ -19,20 +19,20 @@ impl Writer<'_> {
         let visit = |f: &mut Frame, leaf: Leaf, parts: Vec<String>| match (same, leaf) {
             (false, Leaf::Text) => {
                 let text = view_of(&parts[0], f);
-                f.line(format!("hash = math_hash_text(hash, {text});"));
+                f.line(format!("hash = hilen_hash_text(hash, {text});"));
             }
-            (false, Leaf::Real) => f.line(format!("hash = math_hash_double(hash, {});", parts[0])),
-            (false, Leaf::Bits) => f.line(format!("hash = math_hash_bits(hash, {});", parts[0])),
+            (false, Leaf::Real) => f.line(format!("hash = hilen_hash_double(hash, {});", parts[0])),
+            (false, Leaf::Bits) => f.line(format!("hash = hilen_hash_bits(hash, {});", parts[0])),
             (true, Leaf::Text) => {
                 let (one, other) = (view_of(&parts[0], f), view_of(&parts[1], f));
                 f.line(format!("same &= Text_eq({one}, {other});"));
             }
             (true, Leaf::Real) => f.line(format!(
-                "same &= math_eq_double({}, {});",
+                "same &= hilen_eq_double({}, {});",
                 parts[0], parts[1]
             )),
             (true, Leaf::Bits) => {
-                f.line(format!("same &= math_eq_bits({}, {});", parts[0], parts[1]))
+                f.line(format!("same &= hilen_eq_bits({}, {});", parts[0], parts[1]))
             }
         };
         match ty {
@@ -103,7 +103,7 @@ impl Writer<'_> {
                 } else if let Some(call) =
                     self.operator_call(ty, |item| item.hash, &values[0], None)
                 {
-                    f.line(format!("hash = math_hash_bits(hash, {call});"));
+                    f.line(format!("hash = hilen_hash_bits(hash, {call});"));
                 }
             }
             Type::Struct(index) if program.structs[index].cases.is_empty() => {

@@ -1,0 +1,4 @@
+main {
+    name = env("HILEN_NAME").value_or("Guest")
+    print("Hello, {name}")
+}

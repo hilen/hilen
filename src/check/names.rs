@@ -28,7 +28,7 @@ pub enum Tests {
     /// An editor checks them, and the program starts as it does with no
     /// tests.
     Checked,
-    /// `math test` checks them, and the program runs the test that its
+    /// `hl test` checks them, and the program runs the test that its
     /// first argument names.
     Run,
 }
@@ -45,7 +45,7 @@ pub struct World<'a> {
     pub libraries: &'a [Used],
     /// The libraries the own code uses, by their places in the list.
     pub uses: &'a [usize],
-    /// A program starts in its `main`, or in the function `math run`
+    /// A program starts in its `main`, or in the function `hl run`
     /// names. A library has none.
     pub program: bool,
     /// The function the program starts in.
@@ -104,7 +104,7 @@ impl World<'_> {
     }
 
     /// A place of the own code or of a library as a failed `expect` names
-    /// it, like `orbit.math:12:5`.
+    /// it, like `orbit.hl:12:5`.
     pub fn place(&self, pos: Pos) -> String {
         let named = |at: usize| self.files.get(at).map_or("?", String::as_str).to_string();
         let file = match pos.origin {

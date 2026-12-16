@@ -76,31 +76,31 @@ main {
 fn a_wrong_return_is_refused() {
     assert_eq!(
         error("f Z -> Z {\n    return\n}\n\nmain {\n}\n"),
-        "main.math:2:5: `f` must give a `Z`, so this `return` needs a value"
+        "main.hl:2:5: `f` must give a `Z`, so this `return` needs a value"
     );
     assert_eq!(
         error("f Z -> Z {\n    return true\n}\n\nmain {\n}\n"),
-        "main.math:2:12: a `Z` is needed here, but this is a `Bool`"
+        "main.hl:2:12: a `Z` is needed here, but this is a `Bool`"
     );
     assert_eq!(
         error("f Z {\n    if a > 0 {\n        return 1\n    }\n    return true\n}\n\nmain {\n}\n"),
-        "main.math:5:5: this `return` gives a `Bool`, but the one before it gives a `Z`"
+        "main.hl:5:5: this `return` gives a `Bool`, but the one before it gives a `Z`"
     );
     assert_eq!(
         error("f Z {\n    if a > 0 {\n        return 1\n    }\n    true\n}\n\nmain {\n}\n"),
-        "main.math:5:5: `f` ends with a `Bool`, but a `return` above gives a `Z`"
+        "main.hl:5:5: `f` ends with a `Bool`, but a `return` above gives a `Z`"
     );
     assert_eq!(
         error("main {\n    return 5\n}\n"),
-        "main.math:1:1: `main` can only give a `U8` exit code, end this line with `;` to discard the value"
+        "main.hl:1:1: `main` can only give a `U8` exit code, end this line with `;` to discard the value"
     );
     assert_eq!(
         error("X = 1\nY = return\n\nmain {\n}\n"),
-        "main.math:2:5: expected a number, a name or `(`, found `return`"
+        "main.hl:2:5: expected a number, a name or `(`, found `return`"
     );
     assert_eq!(
         error("main {\n    return = 1\n}\n"),
-        "main.math:2:12: expected a number, a name or `(`, found `=`"
+        "main.hl:2:12: expected a number, a name or `(`, found `=`"
     );
 }
 
@@ -190,21 +190,21 @@ fn a_wrong_question_mark_is_refused() {
         error(&format!(
             "{half}f R -> R {{\n    half(a)?\n}}\n\nmain {{\n}}\n"
         )),
-        "main.math:4:12: this `?` passes an `Err` up, so `f` has to give a `Result`, but it gives an `R`"
+        "main.hl:4:12: this `?` passes an `Err` up, so `f` has to give a `Result`, but it gives an `R`"
     );
     assert_eq!(
         error(&format!(
             "{half}f R -> R? {{\n    Some(half(a)?)\n}}\n\nmain {{\n}}\n"
         )),
-        "main.math:4:17: this `?` passes an `Err` up, so `f` has to give a `Result`, but it gives a `R?`"
+        "main.hl:4:17: this `?` passes an `Err` up, so `f` has to give a `Result`, but it gives a `R?`"
     );
     assert_eq!(
         error("f Z -> Result<Z> {\n    x: Z? = Some(a)\n    Ok(x?)\n}\n\nmain {\n}\n"),
-        "main.math:3:9: this `?` passes a `None` up, so `f` has to give an optional value, but it gives a `Result<Z>`"
+        "main.hl:3:9: this `?` passes a `None` up, so `f` has to give an optional value, but it gives a `Result<Z>`"
     );
     assert_eq!(
         error("main {\n    x = 5\n    print(x?)\n}\n"),
-        "main.math:3:12: a `?` stands behind a `Result` or an optional value, but this is a `Z`"
+        "main.hl:3:12: a `?` stands behind a `Result` or an optional value, but this is a `Z`"
     );
 }
 
@@ -221,7 +221,7 @@ fn main_accepts_optional_values_and_results_together() {
 "#;
     let (printed, told) = stops(source);
     assert_eq!(printed, "5\nfalse\n");
-    assert_eq!(told, "main.math:6:18: `?` found `None`\n");
+    assert_eq!(told, "main.hl:6:18: `?` found `None`\n");
 }
 
 /// A way out in the middle of a value drops the values that were
@@ -269,7 +269,7 @@ main {
         String::from_utf8_lossy(&output.stderr)
     );
     let program = Command::new(dir.path().join("target").join("main"))
-        .env("MATH_LISTS", "1")
+        .env("HILEN_LISTS", "1")
         .output()
         .unwrap();
     assert!(program.status.success());

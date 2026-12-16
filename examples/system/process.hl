@@ -1,0 +1,8 @@
+#!/usr/bin/env hl
+
+main {
+    result = capture_with("printenv", ["GREETING"], ".", ["GREETING": "Hello from Hilen"])?
+    print(result.output.trim)
+    print(result.code)
+    print(run("pwd", [])?)
+}

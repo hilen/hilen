@@ -1,5 +1,5 @@
 //! Builds what a path names: a program of 1 file, or a project with the
-//! libraries it uses. Each Math file becomes 1 C file, which `cc` compiles.
+//! libraries it uses. Each Hilen file becomes 1 C file, which `cc` compiles.
 //! A library is built 1 time for each set of options and kept as a library
 //! file, and the standard library the same way as object files, so a build
 //! of a program makes only the code of the program. A program goes into the
@@ -41,13 +41,13 @@ use crate::{
     typed,
 };
 
-/// The C of the Math files of the standard library and their headers.
+/// The C of the Hilen files of the standard library and their headers.
 pub(super) struct Standard {
     pub(super) headers: StdHeaders,
     files: CFiles,
 }
 
-/// The C of the standard library, made 1 time in a run of `math`, or why
+/// The C of the standard library, made 1 time in a run of `hilen`, or why
 /// it has none.
 static STANDARD: LazyLock<Result<Standard, String>> =
     LazyLock::new(|| made_standard().map_err(|failed| failed.error.message().to_string()));
@@ -99,9 +99,9 @@ const TESTS: &str = "-tests";
 pub enum Start<'a> {
     /// In `main`.
     Main,
-    /// In a function that takes no value, which `math run` names.
+    /// In a function that takes no value, which `hl run` names.
     Function(&'a str),
-    /// In the test that its first argument names, for `math test`.
+    /// In the test that its first argument names, for `hl test`.
     Tests,
 }
 
@@ -176,7 +176,7 @@ pub enum Place {
     Loose { path: PathBuf, folder: TempDir },
 }
 
-/// C files that take the place of the ones math writes for a program.
+/// C files that take the place of the ones hilen writes for a program.
 pub struct Swap<'a> {
     /// The name of the folder of the build in `target/compare`.
     pub label: &'a str,
@@ -241,7 +241,7 @@ pub fn build(path: &Path, start: Start, wanted: &Wanted) -> Result<Made, Failed>
 }
 
 /// Builds the program at `path` from its `main` like `build`, with the C
-/// files of `swap` in place of the ones math writes. It goes into the
+/// files of `swap` in place of the ones hilen writes. It goes into the
 /// folder of the label of `swap` in `target/compare`, so the program in
 /// `target` stays as it is.
 pub fn build_swapped(path: &Path, wanted: &Wanted, swap: &Swap) -> Result<Made, Failed> {
@@ -258,7 +258,7 @@ fn built(path: &Path, start: Start, wanted: &Wanted, swap: Option<&Swap>) -> Res
     let mut session = Session::building(options)?;
     let Some(project) = project else {
         if path.extension().is_none_or(|ending| ending != SOURCE) && !script::is_script(path) {
-            return Err(Error::new("a source file must end in `.math`").into());
+            return Err(Error::new("a source file must end in `.hl`").into());
         }
         let text = read_to_string(path)
             .map_err(|error| Error::new(format!("cannot read the file: {error}")))?;
@@ -350,7 +350,7 @@ fn swapped_target(target: PathBuf, swap: Option<&Swap>) -> Result<PathBuf, Faile
     Ok(folder)
 }
 
-/// The key of a build with the C files `swaps` in place of the ones math
+/// The key of a build with the C files `swaps` in place of the ones hilen
 /// writes.
 fn swapped_key(key: String, swaps: &[(String, String)]) -> String {
     if swaps.is_empty() {
@@ -378,7 +378,7 @@ fn swapped(files: &mut [CFile], swaps: &[(String, String)]) -> Result<(), Error>
     Ok(())
 }
 
-/// The Math files of a project, each with its origin.
+/// The Hilen files of a project, each with its origin.
 fn parts_of(project: &Project) -> Vec<(Origin, String)> {
     let parts = project.files.iter().enumerate();
     parts
@@ -394,7 +394,7 @@ fn target_of(folder: &Path) -> Result<PathBuf, Failed> {
     })
 }
 
-/// The Math files of the standard library, each as a part of its build.
+/// The Hilen files of the standard library, each as a part of its build.
 fn std_parts() -> Vec<(Origin, String)> {
     FILES
         .iter()
@@ -411,7 +411,7 @@ fn tidy(folder: &Path, most: usize) {
 
 fn tidy_of(folder: &Path, ending: &str, most: usize) {
     if let Err(error) = trim(folder, ending, most) {
-        eprintln!("math: {} was not trimmed: {error}", folder.display());
+        eprintln!("hl: {} was not trimmed: {error}", folder.display());
     }
 }
 
@@ -469,7 +469,7 @@ impl Session {
             && let Some(kept) = &kept
             && let Err(error) = trim_folders(kept, STANDARD_FOLDERS)
         {
-            eprintln!("math: {} was not trimmed: {error}", kept.display());
+            eprintln!("hl: {} was not trimmed: {error}", kept.display());
         }
         Ok(objects)
     }
@@ -559,7 +559,7 @@ impl Session {
             Code::Project(project) => project.files.iter().map(|file| file.name.clone()).collect(),
             Code::Standard | Code::Export { .. } => Vec::new(),
         };
-        // `math run` starts a test by its name too, for the run button of
+        // `hl run` starts a test by its name too, for the run button of
         // an editor, so the tests are read then.
         let tests = match start {
             Start::Function(name) if source.tests.iter().any(|test| test.name == name) => {
@@ -631,8 +631,8 @@ impl Session {
     }
 
     /// Builds a program from its checked code, 1 C file for each of the
-    /// Math files `parts`, in `target`, with the C files of `swaps` in place
-    /// of the ones math writes. It links the objects and writes the program
+    /// Hilen files `parts`, in `target`, with the C files of `swaps` in place
+    /// of the ones hilen writes. It links the objects and writes the program
     /// over the one in `target`, with `key` as the name of what it was built
     /// from. A run holds the one in `target`: the new program stays in a
     /// folder of its own then.

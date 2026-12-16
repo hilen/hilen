@@ -1,4 +1,4 @@
-//! The C files of a build and their object files. Each Math file is 1 C
+//! The C files of a build and their object files. Each Hilen file is 1 C
 //! file, see `c_mode`, and `cc` compiles the C files at the same time. An
 //! object is kept under a name made from its C and the flags, so a build
 //! compiles only the C files that changed.
@@ -25,7 +25,7 @@ use crate::{
 /// The ending of an object file.
 const OBJECT: &str = "o";
 
-/// The C of 1 Math file, with the name of its C file.
+/// The C of 1 Hilen file, with the name of its C file.
 pub(super) struct CFile {
     pub(super) name: String,
     pub(super) text: String,
@@ -42,7 +42,7 @@ pub(super) struct CFiles {
     pub(super) linked: Vec<String>,
 }
 
-/// The C files of the Math files `parts`, each an origin with the name of
+/// The C files of the Hilen files `parts`, each an origin with the name of
 /// its file. The first one holds the `main` of a build of the tests.
 /// `args` tells that a library the program links calls `args`. `others`
 /// are the symbols the library files of the link give, and `std` what the
@@ -100,7 +100,7 @@ pub(super) fn c_files(
     })
 }
 
-/// What a first round of C finds in the Math files of `parts`: the
+/// What a first round of C finds in the Hilen files of `parts`: the
 /// functions that one of them calls from another one, which have the same
 /// name in both C files, and whether one of them calls `args`.
 pub(super) fn first_round(
@@ -127,18 +127,18 @@ pub(super) fn first_round(
     Ok((across, args))
 }
 
-/// The name of the C file of the Math file `file`, like `main.c` for
-/// `main.math`. A file in a folder of the project gets the folder in its
+/// The name of the C file of the Hilen file `file`, like `main.c` for
+/// `main.hl`. A file in a folder of the project gets the folder in its
 /// name.
 fn c_name(file: &str) -> String {
-    let stem = file.strip_suffix(".math").unwrap_or(file);
+    let stem = file.strip_suffix(".hl").unwrap_or(file);
     format!("{}.c", stem.replace(['/', '\\'], "_"))
 }
 
 /// The object files of the C files that hold code, in their order, in
 /// `folder`. The C files stay there next to them, so a debugger finds the
 /// code of debug info. `most` is how many objects the folder keeps, and
-/// `std` holds the headers of the Math files of the standard library. They
+/// `std` holds the headers of the Hilen files of the standard library. They
 /// go into the folder `std` of `folder` with `apart`, else next to the C
 /// files, where the C of the standard library includes them.
 pub(super) fn objects(
@@ -207,7 +207,7 @@ pub(super) fn objects(
     if !jobs.is_empty()
         && let Err(error) = trim(folder, OBJECT, most)
     {
-        eprintln!("math: {} was not trimmed: {error}", folder.display());
+        eprintln!("hl: {} was not trimmed: {error}", folder.display());
     }
     Ok(paths)
 }
@@ -280,8 +280,8 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_math_file_names_its_c_file() {
-        assert_eq!(c_name("main.math"), "main.c");
-        assert_eq!(c_name("shapes/round.math"), "shapes_round.c");
+    fn a_hilen_file_names_its_c_file() {
+        assert_eq!(c_name("main.hl"), "main.c");
+        assert_eq!(c_name("shapes/round.hl"), "shapes_round.c");
     }
 }

@@ -1,6 +1,6 @@
 # Benchmarks
 
-Math against C, C++, Rust, Swift and Go on 5 tests of
+Hilen against C, C++, Rust, Swift and Go on 5 tests of
 [The Computer Language Benchmarks Game](https://benchmarksgame-team.pages.debian.net/benchmarksgame/).
 Each test folder holds 1 program per language and `expected.txt`, the output
 the site gives for the small size. The Rust programs are the bins of the cargo
@@ -23,7 +23,7 @@ Then it runs each program 3 times at the official size, with its output sent
 to `/dev/null`, and prints the best time, the CPU time of that run and the
 load of the machine when the program started.
 
-The builder needs clang, swiftc, go, cargo, uv and math. kotik has all of
+The builder needs clang, swiftc, go, cargo, uv and hl. kotik has all of
 them. Go comes from the `mac-runner` layer of `shell/data/packages.txt` in
 thing.
 
@@ -43,7 +43,7 @@ output as numbers within $10^{-8}$. The other 4 tests must give the same bytes.
 ## The programs
 
 Each program of another language is the fastest one on the site that runs on
-1 thread and has no hand-written SIMD, since Math has neither threads nor SIMD.
+1 thread and has no hand-written SIMD, since Hilen has neither threads nor SIMD.
 The number is the number of the program on the site.
 
 | test          | C      | C++    | Rust | Swift | Go |
@@ -74,31 +74,31 @@ frees its trees node by node.
 The flags are the ones of the site, with `-mcpu=native` and
 `target-cpu=native` in place of `-march=ivybridge`. C and C++ build with Apple
 clang, Swift with `-Ounchecked -wmo`, Rust with the `deploy` profile, and
-Math with `--release` and `-mcpu=native`.
+Hilen with `--release` and `-mcpu=native`.
 
 The `rust` project has its own `[workspace]`, so `make check` of the compiler
 does not format or lint the code of the site. The programs of the site keep
 their own style. The license of the site is in `LICENSE`.
 
-## Writing Math here
+## Writing Hilen here
 
-- Math has `+=` and `++` but no `-=`, so the programs write `x = x - y`.
+- Hilen has `+=` and `++` but no `-=`, so the programs write `x = x - y`.
 - A new heap given straight to a `Weak` parameter is freed before the
   function reads it. `check(tree(depth))` stops with
   `the Node of this Weak is gone`, so binarytrees keeps each tree in a local
   first.
 - A function whose head gives only the type of its value, like `tree Z`,
   calls that value `a`, so no local in it can be `a` or `b`.
-- Math prints a number in its shortest exact form. nbody and spectralnorm
+- Hilen prints a number in its shortest exact form. nbody and spectralnorm
   print 9 decimals with a small `fixed` function.
 
 ## The other tests of the site
 
-- mandelbrot writes a binary image. Math has no function that writes a byte
+- mandelbrot writes a binary image. Hilen has no function that writes a byte
   above 127 to stdout, `letter(200)` gives 2 bytes of UTF-8. `import C <stdio.h> { putchar I32 -> I32 }`
   writes raw bytes and works.
 - k-nucleotide and reverse-complement read stdin line by line. What they use
-  is in Math: `read_line`, dictionaries and `sorted_by`, and `putchar` for the
+  is in Hilen: `read_line`, dictionaries and `sorted_by`, and `putchar` for the
   bytes of reverse-complement. They are not written yet, so no run proves it.
 - pidigits needs big integers. GMP through `import C` handles works, but GMP
   is in `/opt/homebrew/lib`, where the linker does not look. It waits for the

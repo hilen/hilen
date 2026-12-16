@@ -14,7 +14,7 @@ use crate::{
 
 impl Scope<'_> {
     /// A `Weak` to the heap `heap`, which is read where it is: a call of
-    /// `Weak.new` of `std/heap.math`.
+    /// `Weak.new` of `std/heap.hl`.
     pub(in crate::check) fn weak_to(&mut self, heap: Expr, pos: Pos) -> Result<Expr, Error> {
         let Some(Callee::Template(template)) =
             self.tables.statics.get(&(Owner::Weak, NEW)).copied()

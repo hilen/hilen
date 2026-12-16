@@ -263,7 +263,7 @@ impl Writer<'_> {
         }
         if !self.has_copies(at) {
             return Ok(CExpr::fixed(format!(
-                "(math_closure){{ .function = (void (*)(void)){} }}",
+                "(hilen_closure){{ .function = (void (*)(void)){} }}",
                 self.functions[at]
             )));
         }
@@ -283,9 +283,9 @@ impl Writer<'_> {
         let copies = f.settle(held);
         let table = self.closure_table(at, lent);
         let made = f.temp(
-            "math_closure",
+            "hilen_closure",
             "closure",
-            &format!("math_closure_new(&{table})"),
+            &format!("hilen_closure_new(&{table})"),
             true,
         );
         let names = self.copy_names(at);
@@ -466,7 +466,7 @@ impl Writer<'_> {
             ));
         }
         if kind.captured {
-            params.insert(0, "math_closure *".to_string());
+            params.insert(0, "hilen_closure *".to_string());
             out.line(&format!(
                 "typedef {result}(*closure_{name})({});",
                 params.join(", ")
@@ -597,10 +597,10 @@ impl Writer<'_> {
         Ok(made)
     }
 
-    /// A value of Math as C takes it: a text as the address of its bytes,
+    /// A value of Hilen as C takes it: a text as the address of its bytes,
     /// which is null for the `None` of a `Text?`. C reads a text up to a 0
     /// byte, which only a text in quotes or a constant is sure to have, so
-    /// any other text gets one from `math_terminated`, with the copy it
+    /// any other text gets one from `hilen_terminated`, with the copy it
     /// may need in a local of `copies`.
     fn c_value(
         &self,
@@ -614,7 +614,7 @@ impl Writer<'_> {
             CKind::Text { .. } if is_literal_text(value) => format!("{}.bytes", view_of(value, f)),
             CKind::Text { .. } => {
                 let copy = f.slot("Text", "held", "{}");
-                let bytes = format!("math_terminated({}, &{copy})", view_of(value, f));
+                let bytes = format!("hilen_terminated({}, &{copy})", view_of(value, f));
                 copies.push(copy);
                 bytes
             }
@@ -622,7 +622,7 @@ impl Writer<'_> {
         })
     }
 
-    /// A value of Math from what C gave. A text is copied, and `free`
+    /// A value of Hilen from what C gave. A text is copied, and `free`
     /// frees the one of C after its copy when the program owns it.
     fn of_c(
         &mut self,
@@ -657,7 +657,7 @@ impl Writer<'_> {
                 };
                 if !optional {
                     f.call(format!(
-                        "math_refuse_null({address}, {});",
+                        "hilen_refuse_null({address}, {});",
                         super::places::c_string(name)
                     ));
                 }
@@ -709,7 +709,7 @@ fn root_local(expr: &Expr) -> Option<usize> {
     }
 }
 
-/// The C local of a local of Math, `self` for the `(*self)` of a method
+/// The C local of a local of Hilen, `self` for the `(*self)` of a method
 /// that changes its struct.
 fn root_name(place: &str) -> String {
     let place = place.strip_prefix("(*").unwrap_or(place);

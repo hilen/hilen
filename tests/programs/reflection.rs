@@ -95,7 +95,7 @@ main {{
     );
     assert_eq!(
         error(&source),
-        "main.math:28:11: show cannot write R -> R, in line 23 of `show` with `T` as `R -> R`"
+        "main.hl:28:11: show cannot write R -> R, in line 23 of `show` with `T` as `R -> R`"
     );
 }
 
@@ -316,7 +316,7 @@ main {
 "#;
     assert_eq!(
         error(source),
-        "main.math:7:39: a `Field` exists only while the program is built, so it has no text. Write a part of it, like `field.name`"
+        "main.hl:7:39: a `Field` exists only while the program is built, so it has no text. Write a part of it, like `field.name`"
     );
 }
 
@@ -324,11 +324,11 @@ main {
 fn a_struct_cannot_hold_a_value_of_reflection() {
     assert_eq!(
         error("Holder {\n    field: Field\n}\n"),
-        "main.math:2:12: a struct cannot hold a `Field`, which exists only while the program is built"
+        "main.hl:2:12: a struct cannot hold a `Field`, which exists only while the program is built"
     );
     assert_eq!(
         error("Field {\n    x: R\n}\n"),
-        "main.math:1:1: `Field` is built in and cannot be defined"
+        "main.hl:1:1: `Field` is built in and cannot be defined"
     );
 }
 
@@ -351,7 +351,7 @@ main {
 "#;
     assert_eq!(
         error(source),
-        "main.math:10:13: `field` holds a value known while the program is built, so it cannot change"
+        "main.hl:10:13: `field` holds a value known while the program is built, so it cannot change"
     );
 }
 
@@ -376,7 +376,7 @@ main {
 "#;
     assert_eq!(
         error(source),
-        "main.math:11:36: `+` is not defined for a `Text` and an `R`, for the field `name`"
+        "main.hl:11:36: `+` is not defined for a `Text` and an `R`, for the field `name`"
     );
 }
 
@@ -533,7 +533,7 @@ main {
 "#;
     assert_eq!(
         error(source),
-        "main.math:11:19: `twice` is no template method, so no `< >` stands behind it"
+        "main.hl:11:19: `twice` is no template method, so no `< >` stands behind it"
     );
 }
 
@@ -552,7 +552,7 @@ fn the_try_of_a_template_finds_a_wrong_name_with_no_use() {
 main {
 }
 "#;
-    assert_eq!(error(source), "main.math:4:19: unknown name `feld`");
+    assert_eq!(error(source), "main.hl:4:19: unknown name `feld`");
 }
 
 #[test]
@@ -598,7 +598,7 @@ main {
 "#;
     assert_eq!(
         error(source),
-        "main.math:9:28: `pick` gives a `Field`, which exists only while the program is built, so its body has to give a value known then"
+        "main.hl:9:28: `pick` gives a `Field`, which exists only while the program is built, so its body has to give a value known then"
     );
 }
 
@@ -606,7 +606,7 @@ main {
 fn a_type_in_a_call_needs_a_template() {
     assert_eq!(
         error("main {\n    print(sqrt<R>(2))\n}\n"),
-        "main.math:2:16: `sqrt` is no template, so no `< >` stands behind it"
+        "main.hl:2:16: `sqrt` is no template, so no `< >` stands behind it"
     );
 }
 
@@ -764,7 +764,7 @@ main {{
     assert_eq!(printed, "30\n");
     assert_eq!(
         told,
-        "main.math:13:51: `get` reads the field `0` of `Move.Turn`, but the value is another case\n"
+        "main.hl:13:51: `get` reads the field `0` of `Move.Turn`, but the value is another case\n"
     );
 }
 
@@ -814,12 +814,12 @@ main {
     assert_eq!(run(source), "R\nfalse\nPair<Z>\n[R]\n[Text: Z]\n");
     assert_eq!(
         error("main {\n    print(R)\n}\n"),
-        "main.math:2:11: `R` is a type, its `Type` is `R.type`"
+        "main.hl:2:11: `R` is a type, its `Type` is `R.type`"
     );
     assert_eq!(
         error(
             "Point {\n    x: R\n}\n\nmain {\n    Point {\n        Struct(info) print(info.name)\n        _ {}\n    }\n}\n"
         ),
-        "main.math:6:5: `Point` is a type, its `Type` is `Point.type`"
+        "main.hl:6:5: `Point` is a type, its `Type` is `Point.type`"
     );
 }

@@ -1,5 +1,5 @@
 //! The language server as an editor talks to it: each test starts
-//! `math lsp` and sends it what an editor sends.
+//! `hl lsp` and sends it what an editor sends.
 
 mod arms;
 mod c_code;
@@ -61,13 +61,13 @@ struct ContentResult {
 }
 
 const REFRESH: &str = "workspace/textDocumentContent/refresh";
-const SCHEME: &str = "math";
+const SCHEME: &str = "hilen";
 
 /// `heigth` in the body is the mistake. The comment has chars of 2 bytes,
 /// so a place after it tells bytes from chars.
 const SOURCE: &str = "// да\narea(width: R, height: R) {\n    width * heigth\n}\n\nmain {\n    print(area(3, 4))\n}\n";
 
-/// The side of an editor: it starts `math lsp` and talks to it.
+/// The side of an editor: it starts `hl lsp` and talks to it.
 struct Editor {
     server: Child,
     input: ChildStdin,
@@ -80,7 +80,7 @@ struct Editor {
 impl Editor {
     fn start() -> Self {
         let cache = tempdir().unwrap();
-        let mut server = Command::new(env!("CARGO_BIN_EXE_math"))
+        let mut server = Command::new(env!("CARGO_BIN_EXE_hl"))
             .arg("lsp")
             .env("XDG_CACHE_HOME", cache.path())
             .stdin(Stdio::piped())
@@ -213,13 +213,13 @@ fn rename(place: &TextDocumentPositionParams, new_name: &str) -> RenameParams {
 #[test]
 fn an_editor_gets_problems_names_and_colors() {
     let mut editor = Editor::start();
-    let uri = Uri::from_str("file:///project/main.math").unwrap();
+    let uri = Uri::from_str("file:///project/main.hl").unwrap();
     let file = TextDocumentIdentifier::new(uri.clone());
 
     editor.tell::<DidOpenTextDocument>(DidOpenTextDocumentParams {
         text_document: TextDocumentItem::new(
             uri.clone(),
-            "math".to_string(),
+            "hilen".to_string(),
             1,
             SOURCE.to_string(),
         ),
@@ -262,7 +262,7 @@ fn an_editor_gets_problems_names_and_colors() {
         hover.contents,
         HoverContents::Markup(MarkupContent {
             kind: MarkupKind::Markdown,
-            value: "```math\nfn area(width: R, height: R) -> R\n```".to_string(),
+            value: "```hilen\nfn area(width: R, height: R) -> R\n```".to_string(),
         })
     );
 
@@ -299,7 +299,7 @@ fn an_editor_gets_problems_names_and_colors() {
     assert!(edits.iter().all(|edit| edit.new_text == "surface"));
     assert_eq!(
         editor.refused::<Rename>(rename(&call, "2x")),
-        "`2x` is not a name Math can use"
+        "`2x` is not a name Hilen can use"
     );
 
     let offered = editor
@@ -534,10 +534,10 @@ fn hover(editor: &mut Editor, place: &TextDocumentPositionParams) -> String {
 #[test]
 fn an_editor_gets_what_stands_behind_a_dot() {
     let mut editor = Editor::start();
-    let uri = Uri::from_str("file:///project/main.math").unwrap();
+    let uri = Uri::from_str("file:///project/main.hl").unwrap();
     let file = TextDocumentIdentifier::new(uri.clone());
     editor.tell::<DidOpenTextDocument>(DidOpenTextDocumentParams {
-        text_document: TextDocumentItem::new(uri.clone(), "math".to_string(), 1, POINT.to_string()),
+        text_document: TextDocumentItem::new(uri.clone(), "hilen".to_string(), 1, POINT.to_string()),
     });
     assert!(editor.problems().diagnostics.is_empty());
     let at = |line, character| {
@@ -572,19 +572,19 @@ fn an_editor_gets_what_stands_behind_a_dot() {
     // A built in type has no source, its hover says what it is in words.
     assert_eq!(
         hover(&mut editor, &at(0, 11)),
-        "```math\nR\n```\n\nA built in real number, a 64 bit float. `F64` is another name of it."
+        "```hilen\nR\n```\n\nA built in real number, a 64 bit float. `F64` is another name of it."
     );
     // The `x` of `p.x`, the `p` in front of it and the `Point` of its value.
-    assert_eq!(hover(&mut editor, &at(8, 20)), "```math\nx: R\n```");
-    assert_eq!(hover(&mut editor, &at(8, 18)), "```math\np: Point\n```");
+    assert_eq!(hover(&mut editor, &at(8, 20)), "```hilen\nx: R\n```");
+    assert_eq!(hover(&mut editor, &at(8, 18)), "```hilen\np: Point\n```");
     assert_eq!(
         hover(&mut editor, &at(7, 8)),
-        "```math\nPoint { x: R y: R }\n```"
+        "```hilen\nPoint { x: R y: R }\n```"
     );
     // `sum` has no `()` and no `->`. Its hover says what it gives.
     assert_eq!(
         hover(&mut editor, &at(8, 13)),
-        "```math\nfn sum(self: Point) -> R\n```"
+        "```hilen\nfn sum(self: Point) -> R\n```"
     );
 
     // The call of `sum` leads to the method in the block of methods.
@@ -688,13 +688,13 @@ fn hints(editor: &mut Editor, file: &TextDocumentIdentifier) -> Vec<(Position, S
 #[test]
 fn a_function_with_no_written_result_gets_a_hint() {
     let mut editor = Editor::start();
-    let uri = Uri::from_str("file:///project/main.math").unwrap();
+    let uri = Uri::from_str("file:///project/main.hl").unwrap();
     let file = TextDocumentIdentifier::new(uri.clone());
     let source = "Point { x: R y: R }\n\nPoint {\n    sum { x + y }\n    same -> Point { self }\n}\n\norigin {\n    Point { x: 0 y: 0 }\n}\n\nmain {\n    print(origin.sum)\n}\n";
     editor.tell::<DidOpenTextDocument>(DidOpenTextDocumentParams {
         text_document: TextDocumentItem::new(
             uri.clone(),
-            "math".to_string(),
+            "hilen".to_string(),
             1,
             source.to_string(),
         ),

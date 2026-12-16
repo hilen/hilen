@@ -59,6 +59,6 @@ main {
 fn a_value_of_another_type_is_not_wrapped() {
     assert_eq!(
         error("f Text? = a.value_or(\"\")\n\nmain {\n    print(f(5))\n}\n"),
-        "main.math:4:13: a `Text?` is needed here, but this is a `Z`"
+        "main.hl:4:13: a `Text?` is needed here, but this is a `Z`"
     );
 }

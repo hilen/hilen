@@ -134,7 +134,7 @@ impl Session {
                             Some(library).filter(|library| library.about.built_from == built_from)
                         }
                         Err(error) => {
-                            eprintln!("math: {}, it is built again", error.message());
+                            eprintln!("hl: {}, it is built again", error.message());
                             None
                         }
                     },
@@ -156,7 +156,7 @@ impl Session {
                         if let Some(kept) = &kept
                             && let Err(error) = store(&library.to_bytes()?, kept)
                         {
-                            eprintln!("math: `{name}` was not kept for the next build: {error}");
+                            eprintln!("hl: `{name}` was not kept for the next build: {error}");
                         }
                         library
                     }
@@ -240,7 +240,7 @@ impl Session {
     }
 
     /// Makes the library of a project from its checked code, with the
-    /// object file of each of its Math files.
+    /// object file of each of its Hilen files.
     pub(super) fn library(
         &self,
         project: &Project,
@@ -279,7 +279,7 @@ impl Session {
             Ok(target) => target.join(C_FOLDER).join(&project.name),
             Err(error) => {
                 eprintln!(
-                    "math: the objects of `{}` are not kept, {}: {error}",
+                    "hl: the objects of `{}` are not kept, {}: {error}",
                     project.name,
                     project.folder.display()
                 );

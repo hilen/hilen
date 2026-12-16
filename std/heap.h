@@ -1,5 +1,5 @@
-#ifndef MATH_HEAP_H
-#define MATH_HEAP_H
+#ifndef HILEN_HEAP_H
+#define HILEN_HEAP_H
 
 #include <stddef.h>
 #include <stdint.h>
@@ -15,8 +15,8 @@ typedef struct Heap {
     alignas(max_align_t) unsigned char value[];
 } Heap;
 
-Heap *Heap_new(const math_type *type, void *value);
-void Heap_drop(Heap *heap, const math_type *type);
+Heap *Heap_new(const hilen_type *type, void *value);
+void Heap_drop(Heap *heap, const hilen_type *type);
 void Heap_stop(const Heap *heap, const char *name);
 void Heap_clone();
 Heap *Weak_empty();

@@ -66,7 +66,7 @@ fn copies(source: &str) -> (String, i64) {
     );
     let program = Command::new(dir.path().join("target").join("main"))
         .current_dir(dir.path())
-        .env("MATH_CLONES", "1")
+        .env("HILEN_CLONES", "1")
         .output()
         .unwrap();
     assert!(program.status.success());
@@ -145,7 +145,7 @@ fn a_text_and_a_list_move_and_a_clone_shares_nothing() {
     assert_eq!(freed(source), "ann\n[1 2]\n[1 2 3]\n");
     assert_eq!(
         error("main {\n    name = \"ann\"\n    other = name\n    print(name)\n}\n"),
-        "main.math:4:11: `name` moved away on line 3, so it has no value here"
+        "main.hl:4:11: `name` moved away on line 3, so it has no value here"
     );
 }
 
@@ -171,7 +171,7 @@ main {
         error(
             "keep [Text] -> [Text] {\n    a.append(\"x\")\n    a\n}\n\nmain {\n    words = [\"a\"]\n    print(keep(words))\n    print(words)\n}\n"
         ),
-        "main.math:9:11: `words` moved away on line 8, so it has no value here"
+        "main.hl:9:11: `words` moved away on line 8, so it has no value here"
     );
 }
 
@@ -190,7 +190,7 @@ main {
     assert_eq!(freed(source), "ann\nb\n");
     assert_eq!(
         error("main {\n    names = [\"ann\"]\n    t = names[0]\n    print(names)\n}\n"),
-        "main.math:4:11: `names` moved away on line 3, so it has no value here"
+        "main.hl:4:11: `names` moved away on line 3, so it has no value here"
     );
 }
 
@@ -212,7 +212,7 @@ main {
         error(
             "Pair {\n    first: Text\n    second: Text\n}\n\nmain {\n    p = Pair { first: \"a\" second: \"b\" }\n    f = p.first\n    print(p)\n}\n"
         ),
-        "main.math:9:11: a part of `p` moved away on line 8, so it has no value here"
+        "main.hl:9:11: a part of `p` moved away on line 8, so it has no value here"
     );
 }
 
@@ -222,7 +222,7 @@ fn a_part_stays_in_a_value_with_drop_code() {
         error(
             "File {\n    name: Text\n}\n\nFile {\n    drop {}\n}\n\nmain {\n    f = File { name: \"a\" }\n    n = f.name\n}\n"
         ),
-        "main.math:11:11: a `Text` cannot move out of a `File`, whose `drop` code reads all of it. A `.clone()` behind it gives a copy"
+        "main.hl:11:11: a `Text` cannot move out of a `File`, whose `drop` code reads all of it. A `.clone()` behind it gives a copy"
     );
 }
 
@@ -230,19 +230,19 @@ fn a_part_stays_in_a_value_with_drop_code() {
 fn an_and_marks_a_value_that_is_lent() {
     assert_eq!(
         error("keep(a: &Text) -> Text = a\n\nmain {\n    print(keep(\"x\"))\n}\n"),
-        "main.math:1:26: `a` is lent to this code, so a `Text` it holds cannot move. A `.clone()` behind it gives a copy"
+        "main.hl:1:26: `a` is lent to this code, so a `Text` it holds cannot move. A `.clone()` behind it gives a copy"
     );
     assert_eq!(
         error(
             "keep [Text] -> [Text] {\n    a.append(\"x\")\n    a\n}\n\nmain {\n    xs = [\"a\"]\n    print(keep(&xs))\n}\n"
         ),
-        "main.math:8:17: `keep` takes this value, so no `&` stands in front of it"
+        "main.hl:8:17: `keep` takes this value, so no `&` stands in front of it"
     );
     assert_eq!(
         error(
             "fn main() -> Void {\n    let x: Text = \"a\"\n    let f: Text -> Text = fn[&x](a: Text) -> Text { return a + x }\n    print(f(\"b\"))\n}\n"
         ),
-        "main.math:3:31: the function keeps `x`, so no `&` stands in front of it"
+        "main.hl:3:31: the function keeps `x`, so no `&` stands in front of it"
     );
 }
 
@@ -250,7 +250,7 @@ fn an_and_marks_a_value_that_is_lent() {
 fn a_function_value_cannot_change_what_it_is_lent() {
     assert_eq!(
         error("main {\n    ys = [[1 2] [3]]\n    print(ys.map(a.pop()))\n}\n"),
-        "main.math:3:20: `pop` changes an array, and `a` is lent to this function value, which cannot change"
+        "main.hl:3:20: `pop` changes an array, and `a` is lent to this function value, which cannot change"
     );
 }
 

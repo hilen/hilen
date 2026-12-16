@@ -89,9 +89,9 @@ fn indented(text: &str) -> String {
 }
 
 fn open(editor: &mut Editor, text: &str) -> TextDocumentIdentifier {
-    let uri = Uri::from_str("file:///project/main.math").unwrap();
+    let uri = Uri::from_str("file:///project/main.hl").unwrap();
     editor.tell::<DidOpenTextDocument>(DidOpenTextDocumentParams {
-        text_document: TextDocumentItem::new(uri.clone(), "math".to_string(), 1, text.to_string()),
+        text_document: TextDocumentItem::new(uri.clone(), "hilen".to_string(), 1, text.to_string()),
     });
     // A match with no arm is a mistake of the text.
     assert!(!editor.problems().diagnostics.is_empty());

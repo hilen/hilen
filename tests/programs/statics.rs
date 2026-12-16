@@ -51,11 +51,11 @@ fn a_static_function_belongs_to_a_struct_once() {
         error(
             "P {\n    v: R\n}\n\nP {\n    static one -> P = P { v: 1 }\n    static one -> P = P { v: 2 }\n}\n"
         ),
-        "main.math:7:12: `static` function `one` is defined twice for `P`"
+        "main.hl:7:12: `static` function `one` is defined twice for `P`"
     );
     assert_eq!(
         error("R {\n    static one -> R = 1\n}\n"),
-        "main.math:2:12: `R` is built in, only a struct has `static` functions"
+        "main.hl:2:12: `R` is built in, only a struct has `static` functions"
     );
 }
 
@@ -110,13 +110,13 @@ main {
 fn drop_and_copy_take_nothing() {
     assert_eq!(
         error("P {\n    v: R\n}\n\nP {\n    drop R {\n        print(a)\n    }\n}\n\nmain {\n}\n"),
-        "main.math:6:5: `drop` takes no value and gives none, the compiler calls it"
+        "main.hl:6:5: `drop` takes no value and gives none, the compiler calls it"
     );
     assert_eq!(
         error(
             "P {\n    v: T\n}\n\nP {\n    drop R {\n        print(a)\n    }\n}\n\nmain {\n    p = P { v: 1 }\n}\n"
         ),
-        "main.math:6:5: `drop` takes no value and gives none, the compiler calls it"
+        "main.hl:6:5: `drop` takes no value and gives none, the compiler calls it"
     );
 }
 
@@ -157,7 +157,7 @@ main {
         error(
             "Slot {\n    value: T\n}\n\nSlot {\n    drop {\n        print(value)\n    }\n}\n\nmain {\n    first = Slot { value: 1 }\n    second = first\n    print(first.value)\n}\n"
         ),
-        "main.math:14:11: `first` moved away on line 13, so it has no value here"
+        "main.hl:14:11: `first` moved away on line 13, so it has no value here"
     );
 }
 
@@ -165,11 +165,11 @@ main {
 fn a_type_has_only_its_static_functions_behind_a_dot() {
     assert_eq!(
         error("Point {\n    x: R\n}\n\nmain {\n    print(Point.nope)\n}\n"),
-        "main.math:6:17: `Point` has no `static` function `nope`"
+        "main.hl:6:17: `Point` has no `static` function `nope`"
     );
     assert_eq!(
         error("Pair {\n    first: T\n}\n\nmain {\n    print(Pair.nope(1))\n}\n"),
-        "main.math:6:16: `Pair` has no `static` function `nope`"
+        "main.hl:6:16: `Pair` has no `static` function `nope`"
     );
 }
 
@@ -222,7 +222,7 @@ fn drop_stands_behind_a_whole_value() {
         error(
             "File {\n    name: Text\n}\n\nFile {\n    drop {\n        print(name)\n    }\n}\n\nFolder {\n    file: File\n}\n\nmain {\n    folder = Folder { file: File { name: \"a\" } }\n    folder.file.drop()\n}\n"
         ),
-        "main.math:17:17: `drop()` stands behind the name of a value of this function, like `file.drop()`, or behind a value with no name"
+        "main.hl:17:17: `drop()` stands behind the name of a value of this function, like `file.drop()`, or behind a value with no name"
     );
 }
 

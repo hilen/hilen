@@ -3,7 +3,7 @@
 //! the project, named like it, like `app.h`. The header of a library
 //! defines its structs that the C names and declares its functions that
 //! the C calls. The header of the project defines each struct that 2 C
-//! files name and declares each function that 1 Math file calls from
+//! files name and declares each function that 1 Hilen file calls from
 //! another. A C file includes the ones it uses and defines and declares
 //! nothing of them itself.
 
@@ -64,7 +64,7 @@ struct Plan {
     functions: BTreeSet<usize>,
 }
 
-/// The headers of the build of the Math files `parts`, whose functions
+/// The headers of the build of the Hilen files `parts`, whose functions
 /// that 1 file calls from another are `across`. `project` is the name of
 /// the project and `libraries` the name of each library by its place.
 pub fn own_headers(
@@ -236,7 +236,7 @@ fn owner_of(program: &Program, index: usize) -> Owner {
     }
 }
 
-/// The guard of the header at `path`, like `MATH_PROJECT_APP_H` for
+/// The guard of the header at `path`, like `HILEN_PROJECT_APP_H` for
 /// `app.h`. No guard of the standard library has `PROJECT` in it.
 fn guard_of(path: &str) -> String {
     let stem = path
@@ -254,7 +254,7 @@ fn guard_of(path: &str) -> String {
             }
         })
         .collect();
-    format!("MATH_PROJECT_{letters}_H")
+    format!("HILEN_PROJECT_{letters}_H")
 }
 
 /// The text of a header with the guard `guard` around `body`. It includes

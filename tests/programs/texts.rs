@@ -140,19 +140,19 @@ fn a_letter_in_single_quotes_is_its_byte() {
 fn a_letter_in_single_quotes_has_1_byte() {
     assert_eq!(
         error("main {\n    print('é')\n}\n"),
-        "main.math:2:11: a letter in `'` is 1 byte, but `é` has 2 bytes"
+        "main.hl:2:11: a letter in `'` is 1 byte, but `é` has 2 bytes"
     );
     assert_eq!(
         error("main {\n    print('ab')\n}\n"),
-        "main.math:2:11: a `'` holds 1 letter and ends with `'` on its line"
+        "main.hl:2:11: a `'` holds 1 letter and ends with `'` on its line"
     );
     assert_eq!(
         error("main {\n    print('')\n}\n"),
-        "main.math:2:11: a `'` holds 1 letter and ends with `'` on its line"
+        "main.hl:2:11: a `'` holds 1 letter and ends with `'` on its line"
     );
     assert_eq!(
         error("main {\n    print('\\r')\n}\n"),
-        "main.math:2:12: a letter in `'` knows the escapes `\\'`, `\\\"`, `\\\\`, `\\{`, `\\n` and `\\t`"
+        "main.hl:2:12: a letter in `'` knows the escapes `\\'`, `\\\"`, `\\\\`, `\\{`, `\\n` and `\\t`"
     );
 }
 
@@ -222,11 +222,11 @@ fn a_raw_text_in_backticks_holds_every_letter_as_typed() {
 fn a_raw_text_needs_its_end_and_the_indent_of_its_last_line() {
     assert_eq!(
         error("main {\n    text = `a\n  b\n    c`\n}\n"),
-        "main.math:3:1: this line of a raw text has less in front of it than the line of its closing backtick"
+        "main.hl:3:1: this line of a raw text has less in front of it than the line of its closing backtick"
     );
     assert_eq!(
         error("main {\n    print(`a)\n}\n"),
-        "main.math:2:11: this raw text has no backtick at its end"
+        "main.hl:2:11: this raw text has no backtick at its end"
     );
 }
 
@@ -255,11 +255,11 @@ fn a_place_out_of_a_text_stops_the_program() {
 fn a_place_in_a_text_is_a_whole_number() {
     assert_eq!(
         error("main {\n    print(\"ab\".byte(\"a\"))\n}\n"),
-        "main.math:2:21: a `Z` is needed here, but this is a `Text`"
+        "main.hl:2:21: a `Z` is needed here, but this is a `Text`"
     );
     assert_eq!(
         error("main {\n    print(\"ab\".byte)\n}\n"),
-        "main.math:2:16: `byte` takes a value, so it is called with `()`"
+        "main.hl:2:16: `byte` takes a value, so it is called with `()`"
     );
 }
 
@@ -308,7 +308,7 @@ main {
     );
 }
 
-/// Every text a program makes is freed: with the variable `MATH_LISTS`
+/// Every text a program makes is freed: with the variable `HILEN_LISTS`
 /// set, the program tells how many lists and texts are left at its end.
 #[test]
 fn every_text_is_freed() {
@@ -368,7 +368,7 @@ main {
         String::from_utf8_lossy(&output.stderr)
     );
     let program = Command::new(dir.path().join("target").join("main"))
-        .env("MATH_LISTS", "1")
+        .env("HILEN_LISTS", "1")
         .output()
         .unwrap();
     assert!(program.status.success());
@@ -400,43 +400,43 @@ Some(4)
 fn a_text_refuses_what_it_does_not_have() {
     assert_eq!(
         error("main {\n    x = \"a\".length\n}\n"),
-        "main.math:2:13: a `Text` has no method `length`"
+        "main.hl:2:13: a `Text` has no method `length`"
     );
     assert_eq!(
         error("main {\n    x = \"a\".split\n}\n"),
-        "main.math:2:13: `split` takes a value, so it is called with `()`"
+        "main.hl:2:13: `split` takes a value, so it is called with `()`"
     );
     assert_eq!(
         error("main {\n    x = \"a\".trim(1)\n}\n"),
-        "main.math:2:13: `trim` takes no value"
+        "main.hl:2:13: `trim` takes no value"
     );
     assert_eq!(
         error("main {\n    x = \"a\" + 1\n}\n"),
-        "main.math:2:13: `+` is not defined for a `Text` and a `Z`"
+        "main.hl:2:13: `+` is not defined for a `Text` and a `Z`"
     );
     assert_eq!(
         error("main {\n    print(\"a\" == 1)\n}\n"),
-        "main.math:2:18: a `Text` is needed here, but this is a `Z`"
+        "main.hl:2:18: a `Text` is needed here, but this is a `Z`"
     );
     assert_eq!(
         error("main {\n    print(\"a\" < 1)\n}\n"),
-        "main.math:2:17: a `Text` is needed here, but this is a `Z`"
+        "main.hl:2:17: a `Text` is needed here, but this is a `Z`"
     );
     assert_eq!(
         error("main {\n    print(1 < \"a\")\n}\n"),
-        "main.math:2:15: a number is needed here, but this is a `Text`"
+        "main.hl:2:15: a number is needed here, but this is a `Text`"
     );
     assert_eq!(
         error("main {\n    print(\"a\" < true)\n}\n"),
-        "main.math:2:17: a `Text` is needed here, but this is a `Bool`"
+        "main.hl:2:17: a `Text` is needed here, but this is a `Bool`"
     );
     assert_eq!(
         error("Text {\n    size: R\n}\n"),
-        "main.math:1:1: `Text` is built in and cannot be defined"
+        "main.hl:1:1: `Text` is built in and cannot be defined"
     );
     assert_eq!(
         error("Text {\n    size = 1\n}\n"),
-        "main.math:1:1: `Text` is built in and gets no methods"
+        "main.hl:1:1: `Text` is built in and gets no methods"
     );
 }
 
@@ -444,15 +444,15 @@ fn a_text_refuses_what_it_does_not_have() {
 fn a_value_in_braces_needs_a_value_and_its_line() {
     assert_eq!(
         error("main {\n    print(\"a {} b\")\n}\n"),
-        "main.math:2:15: a `{ }` in a text holds a value, write `\\{` for a `{` as a letter"
+        "main.hl:2:15: a `{ }` in a text holds a value, write `\\{` for a `{` as a letter"
     );
     assert_eq!(
         error("main {\n    print(\"a {1\n    + 2}\")\n}\n"),
-        "main.math:2:11: this text has no `\"` at its end, a text ends on its line"
+        "main.hl:2:11: this text has no `\"` at its end, a text ends on its line"
     );
     assert_eq!(
         error("main {\n    print(\"a \\q\")\n}\n"),
-        "main.math:2:14: a text knows the escapes `\\\"`, `\\\\`, `\\{`, `\\n` and `\\t`"
+        "main.hl:2:14: a text knows the escapes `\\\"`, `\\\\`, `\\{`, `\\n` and `\\t`"
     );
     // A value in braces can hold braces of its own, and texts.
     let source = r#"Point {
@@ -514,7 +514,7 @@ main {
 "#;
     assert_eq!(
         error(source),
-        "main.math:8:17: a `Result<T>` is needed here, but this is a `Result`"
+        "main.hl:8:17: a `Result<T>` is needed here, but this is a `Result`"
     );
 }
 
@@ -727,9 +727,9 @@ main {
     for line in [
         "static const TextView GREETING = {\"hello\", 5};",
         "static const TextView FULL = {\"hello world\", 11};",
-        "math_printf(\"%t\\n\", GREETING);",
+        "hilen_printf(\"%t\\n\", GREETING);",
         "(Person){ .name = (Text){GREETING, 0} }",
-        "math_printf(\"%t\\n\", (TextView){\"hello!\", 6});",
+        "hilen_printf(\"%t\\n\", (TextView){\"hello!\", 6});",
         "TextView both = {\"ab\", 2};",
         "Text_add(word, (TextView){\"!\", 1})",
     ] {
@@ -777,7 +777,7 @@ main {
     assert!(output.status.success());
     let c = read_to_string(dir.path().join("target/.c/main/main.c")).unwrap();
     for line in [
-        "math_printf(\"%t\\n\", Text_trim_view(line.view));",
+        "hilen_printf(\"%t\\n\", Text_trim_view(line.view));",
         "Text_part_view(line.view, 2, 2)",
         "Text_split_views(line.view, (TextView){\" \", 1})",
         "Text_words_views(line.view)",

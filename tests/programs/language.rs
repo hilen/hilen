@@ -27,29 +27,29 @@ main {
 
 #[test]
 fn a_wrong_constant_is_refused() {
-    assert_eq!(error("A: R 1\n"), "main.math:1:6: expected `=`, found `1`");
+    assert_eq!(error("A: R 1\n"), "main.hl:1:6: expected `=`, found `1`");
     assert_eq!(
         error("A = 1\nA = 2\n"),
-        "main.math:2:1: constant `A` is defined twice"
+        "main.hl:2:1: constant `A` is defined twice"
     );
     // A constant sees only the ones above it.
-    assert_eq!(error("A = B\nB = 1\n"), "main.math:1:5: unknown name `B`");
+    assert_eq!(error("A = B\nB = 1\n"), "main.hl:1:5: unknown name `B`");
     assert_eq!(
         point_error("A: Point = 1\n"),
-        "main.math:3:12: `A` is declared as a `Point`, but this is a `Z`"
+        "main.hl:3:12: `A` is declared as a `Point`, but this is a `Z`"
     );
     assert_eq!(
         error("A = print(1)\n"),
-        "main.math:1:5: this call gives no value, but a value is needed here"
+        "main.hl:1:5: this call gives no value, but a value is needed here"
     );
     // A constant never gets a new value.
     assert_eq!(
         error("A = 1\n\nmain {\n    A = 2\n}\n"),
-        "main.math:4:5: `A` is a constant and cannot change"
+        "main.hl:4:5: `A` is a constant and cannot change"
     );
     assert_eq!(
         error("A = if 1 < 2 { a = 1 a } else { 2 }\n"),
-        "main.math:1:16: the value of a constant cannot declare a name"
+        "main.hl:1:16: the value of a constant cannot declare a name"
     );
 }
 
@@ -144,39 +144,39 @@ fn a_wrong_operator_is_refused() {
     };
     assert_eq!(
         main("print(v - v)"),
-        "main.math:15:13: `-` is not defined for a `V` and a `V`"
+        "main.hl:15:13: `-` is not defined for a `V` and a `V`"
     );
     assert_eq!(
         main("print(v + 1)"),
-        "main.math:15:13: `+` is not defined for a `V` and a `Z`"
+        "main.hl:15:13: `+` is not defined for a `V` and a `Z`"
     );
     assert_eq!(
         main("print(1 + v)"),
-        "main.math:15:13: `+` is not defined for a `Z` and a `V`"
+        "main.hl:15:13: `+` is not defined for a `Z` and a `V`"
     );
     assert_eq!(
         main("print(-print(1))"),
-        "main.math:15:12: this call gives no value, but a number is needed here"
+        "main.hl:15:12: this call gives no value, but a number is needed here"
     );
     assert_eq!(
         point_error("main {\n    print(-Point { x: 1 y: 2 })\n}\n"),
-        "main.math:4:11: `-` is not defined for a `Point`"
+        "main.hl:4:11: `-` is not defined for a `Point`"
     );
     assert_eq!(
         refused("V {\n    + V {\n        a\n    }\n}\n"),
-        "main.math:14:5: `+` is defined twice for these types"
+        "main.hl:14:5: `+` is defined twice for these types"
     );
     assert_eq!(
         refused("V {\n    + {\n        self\n    }\n}\n"),
-        "main.math:14:5: `+` stands between 2 values, so it takes the right one as its 1 parameter"
+        "main.hl:14:5: `+` stands between 2 values, so it takes the right one as its 1 parameter"
     );
     assert_eq!(
         refused("R {\n    + R {\n        a\n    }\n}\n"),
-        "main.math:14:5: `+` of numbers is built in and cannot be defined"
+        "main.hl:14:5: `+` of numbers is built in and cannot be defined"
     );
     assert_eq!(
         error("+ R {\n    a\n}\n"),
-        "main.math:1:1: `+` can only be defined as a method of a struct"
+        "main.hl:1:1: `+` can only be defined as a method of a struct"
     );
 }
 
@@ -222,24 +222,24 @@ fn a_wrong_if_is_refused() {
     let main = |lines: &str| point_error(&format!("main {{\n{lines}}}\n"));
     assert_eq!(
         main("    x = 1\n    if x { print(1) }\n"),
-        "main.math:5:8: a `Bool` is needed here, but this is a `Z`"
+        "main.hl:5:8: a `Bool` is needed here, but this is a `Z`"
     );
     assert_eq!(
         point_error("f -> R {\n    if 1 < 2 { 1 }\n}\n"),
-        "main.math:4:16: an `if` with no `else` gives no value, end this line with `;` or add an `else`"
+        "main.hl:4:16: an `if` with no `else` gives no value, end this line with `;` or add an `else`"
     );
     assert_eq!(
         main("    p = Point { x: 1 y: 2 }\n    print(if 1 < 2 { 1 } else { p })\n"),
-        "main.math:5:33: this `else` gives a `Point`, but its `if` gives a `Z`"
+        "main.hl:5:33: this `else` gives a `Point`, but its `if` gives a `Z`"
     );
     assert_eq!(
         main("    p = Point { x: 1 y: 2 }\n    if p < 1 { print(1) }\n"),
-        "main.math:5:8: `<` puts in order 2 numbers, 2 texts or 2 values whose type has its own `<`, but this is a `Point`"
+        "main.hl:5:8: `<` puts in order 2 numbers, 2 texts or 2 values whose type has its own `<`, but this is a `Point`"
     );
     // A name of a block ends with the block.
     assert_eq!(
         main("    if 1 < 2 { x = 1 print(x) }\n    print(x)\n"),
-        "main.math:5:11: unknown name `x`"
+        "main.hl:5:11: unknown name `x`"
     );
     // The value of an `if` with more code behind it is taken by nothing.
     assert_eq!(
@@ -248,7 +248,7 @@ fn a_wrong_if_is_refused() {
     );
     assert_eq!(
         point_error("f -> R {\n    if 1 < 2 { print(1) }\n}\n"),
-        "main.math:4:5: `f` must give a `R`, but this `if` gives no value"
+        "main.hl:4:5: `f` must give a `R`, but this `if` gives no value"
     );
 }
 
@@ -285,30 +285,30 @@ main {
         "a `;` stands only behind the last value of a block, which the block then does not give";
     assert_eq!(
         error("main {\n    x = 1;\n    print(x)\n}\n"),
-        format!("main.math:2:10: {only}")
+        format!("main.hl:2:10: {only}")
     );
     assert_eq!(
         error("main {\n    x = 1\n    x = 2;\n}\n"),
-        format!("main.math:3:10: {only}")
+        format!("main.hl:3:10: {only}")
     );
     assert_eq!(
         error("main {\n    print(1);\n    print(2)\n}\n"),
-        format!("main.math:2:13: {only}")
+        format!("main.hl:2:13: {only}")
     );
-    assert_eq!(error("X = 1;\n"), format!("main.math:1:6: {only}"));
+    assert_eq!(error("X = 1;\n"), format!("main.hl:1:6: {only}"));
     assert_eq!(
         error("double R = 2 * a;\n"),
-        format!("main.math:1:17: {only}")
+        format!("main.hl:1:17: {only}")
     );
     // A call that gives nothing has no value to drop.
     assert_eq!(
         error("main {\n    print(1);\n}\n"),
-        "main.math:2:13: this gives no value, so no `;` stands behind it"
+        "main.hl:2:13: this gives no value, so no `;` stands behind it"
     );
     // An operator at the start of a line goes on with nothing of the line above.
     assert_eq!(
         error("main {\n    x = 1\n    + 2\n}\n"),
-        "main.math:3:5: expected a number, a name or `(`, found `+`"
+        "main.hl:3:5: expected a number, a name or `(`, found `+`"
     );
 }
 
@@ -405,45 +405,45 @@ fn a_wrong_new_value_from_the_old_one_is_refused() {
     // The name has to be there, `+=` and `++` start none.
     assert_eq!(
         error("main {\n    total += 1\n}\n"),
-        "main.math:2:5: unknown name `total`"
+        "main.hl:2:5: unknown name `total`"
     );
     assert_eq!(
         error("main {\n    total++\n}\n"),
-        "main.math:2:5: unknown name `total`"
+        "main.hl:2:5: unknown name `total`"
     );
     assert_eq!(
         error("A = 1\n\nmain {\n    A += 1\n}\n"),
-        "main.math:4:5: `A` is a constant and cannot change"
+        "main.hl:4:5: `A` is a constant and cannot change"
     );
     assert_eq!(
         main("1++"),
-        "main.math:3:6: only a variable or a field of it can get a new value"
+        "main.hl:3:6: only a variable or a field of it can get a new value"
     );
     // The sum has to be of the type the name holds.
     assert_eq!(
         point_error("main {\n    p = Point { x: 1 y: 2 }\n    p++\n}\n"),
-        "main.math:5:6: `+` is not defined for a `Point` and a `Z`"
+        "main.hl:5:6: `+` is not defined for a `Point` and a `Z`"
     );
     assert_eq!(
         error("V { x: R }\nV {\n    + R = x + a\n}\n\nmain {\n    v = V { x: 1 }\n    v += 1\n}\n"),
-        "main.math:8:7: a `V` is needed here, but `+` gives an `R`"
+        "main.hl:8:7: a `V` is needed here, but `+` gives an `R`"
     );
     // Both are statements and give no value, and `++` stands only behind
     // what it changes.
     assert_eq!(
         main("print(x++)"),
-        "main.math:3:12: expected `,` or `)`, found `++`"
+        "main.hl:3:12: expected `,` or `)`, found `++`"
     );
     assert_eq!(
         main("y = x += 1"),
-        "main.math:3:11: expected a number, a name or `(`, found `+=`"
+        "main.hl:3:11: expected a number, a name or `(`, found `+=`"
     );
     assert_eq!(
         main("++x"),
-        "main.math:3:5: expected a number, a name or `(`, found `++`"
+        "main.hl:3:5: expected a number, a name or `(`, found `++`"
     );
     assert_eq!(
         main("x++;"),
-        "main.math:3:8: a `;` stands only behind the last value of a block, which the block then does not give"
+        "main.hl:3:8: a `;` stands only behind the last value of a block, which the block then does not give"
     );
 }

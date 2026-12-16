@@ -1,8 +1,0 @@
-#!/usr/bin/env math
-
-main {
-    result = capture_with("printenv", ["GREETING"], ".", ["GREETING": "Hello from Math"])?
-    print(result.output.trim)
-    print(result.code)
-    print(run("pwd", [])?)
-}

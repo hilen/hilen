@@ -34,7 +34,7 @@ pub fn small_list(folder: &Path, target: &str, objects: &[PathBuf]) -> Option<Pa
         Ok(names) => names,
         Err(error) => {
             eprintln!(
-                "math: the list of C functions was not written: {}",
+                "hl: the list of C functions was not written: {}",
                 error.message()
             );
             return None;
@@ -49,7 +49,7 @@ pub fn small_list(folder: &Path, target: &str, objects: &[PathBuf]) -> Option<Pa
     match store(text(target, &names).as_bytes(), &path) {
         Ok(()) => Some(path),
         Err(error) => {
-            eprintln!("math: the list of C functions was not written: {error}");
+            eprintln!("hl: the list of C functions was not written: {error}");
             None
         }
     }
@@ -112,7 +112,7 @@ mod tests {
         };
         assert!(named("strtod"), "{names:?}");
         // And it calls its own functions, which it defines.
-        assert!(!named("math_fail"), "{names:?}");
+        assert!(!named("hilen_fail"), "{names:?}");
         assert!(names.is_sorted());
     }
 

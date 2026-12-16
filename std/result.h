@@ -1,5 +1,5 @@
-#ifndef MATH_RESULT_H
-#define MATH_RESULT_H
+#ifndef HILEN_RESULT_H
+#define HILEN_RESULT_H
 
 #include <stdint.h>
 

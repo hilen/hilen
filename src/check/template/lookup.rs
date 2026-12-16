@@ -34,7 +34,7 @@ impl<'a> Tables<'a> {
             .map(|template| Callee::Template(*template))
     }
 
-    /// The method with this name of `std/text.math`.
+    /// The method with this name of `std/text.hl`.
     pub(in crate::check) fn text_method(&self, name: &str) -> Option<Callee> {
         self.methods
             .get(&(Owner::Type(Type::Text), name))

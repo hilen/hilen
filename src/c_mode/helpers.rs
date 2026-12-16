@@ -305,9 +305,9 @@ impl Writer<'_> {
                     "static bool {name}(const void *function, const void *first, const void *second)"
                 ),
                 Kind::Write(ty) if !reads_to_write(ty) => {
-                    format!("static void {name}(void *, const math_type *)")
+                    format!("static void {name}(void *, const hilen_type *)")
                 }
-                _ => format!("static void {name}(void *ptr, const math_type *)"),
+                _ => format!("static void {name}(void *ptr, const hilen_type *)"),
             },
             Kind::CopiesDrop(at) | Kind::CopiesClone(at) => {
                 format!("static void {name}({} *copies)", self.copies_name(*at))
@@ -510,7 +510,7 @@ impl Writer<'_> {
         Some(match ty {
             Type::Text => format!("{set} = Text_clone({});", member(place, ".view")),
             Type::Function(_) => {
-                format!("{set} = math_closure_clone({});", address_of(place))
+                format!("{set} = hilen_closure_clone({});", address_of(place))
             }
             Type::Array(_) | Type::Dict(_) => {
                 let table = self.table(ty);
@@ -677,7 +677,7 @@ impl Writer<'_> {
             } else {
                 ("nullptr".to_string(), "nullptr".to_string())
             };
-            out.line(&format!("static const math_closure_type {name} = {{"));
+            out.line(&format!("static const hilen_closure_type {name} = {{"));
             out.line(&format!(
                 "    .code = (void (*)(void)){},",
                 self.functions[at]

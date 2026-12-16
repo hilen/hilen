@@ -1,4 +1,4 @@
-//! Projects and libraries: a folder with a `math.toml`, every source file
+//! Projects and libraries: a folder with a `hilen.toml`, every source file
 //! of it as 1 program, and the libraries it names.
 
 use std::fs::{read_to_string, remove_file, write};
@@ -12,12 +12,12 @@ use std::{
 
 use tempfile::TempDir;
 
-use super::{error_in, folder, math, run_in};
+use super::{error_in, folder, hilen, run_in};
 
 const GEO: &str = "[package]\nname = \"geo\"\n";
 const BY_PATH: &str = "[package]\nname = \"app\"\n\n[dependencies]\ngeo = { path = \"../geo\" }\n";
 const BY_FILE: &str =
-    "[package]\nname = \"app\"\n\n[dependencies]\ngeo = { lib = \"../geo/geo.mathlib\" }\n";
+    "[package]\nname = \"app\"\n\n[dependencies]\ngeo = { lib = \"../geo/geo.hllib\" }\n";
 
 /// A value too big for a function that is taken into its callers: the sum
 /// of 1 to 30 times `a`.
@@ -90,88 +90,88 @@ const SHAPES_EXPORT: &str = "Point\nTAU\narea\nsquare\nbig\n";
 #[test]
 fn every_source_file_of_a_project_is_a_part_of_it() {
     let dir = folder(&[
-        ("app/math.toml", "[package]\nname = \"app\"\n"),
-        ("app/a.math", "HALF = 0.5\n\ndouble R = 2 * a\n"),
-        ("app/b.math", "main {\n    print(double(HALF))\n}\n"),
+        ("app/hilen.toml", "[package]\nname = \"app\"\n"),
+        ("app/a.hl", "HALF = 0.5\n\ndouble R = 2 * a\n"),
+        ("app/b.hl", "main {\n    print(double(HALF))\n}\n"),
         ("app/notes.txt", "no source"),
     ]);
     assert_eq!(run_in(&dir, "app"), "1\n");
     // A source file of the project names the project too.
-    assert_eq!(run_in(&dir, "app/a.math"), "1\n");
+    assert_eq!(run_in(&dir, "app/a.hl"), "1\n");
     // A build with no `run` puts the program into the `target` folder of
     // the project, by its name.
-    assert!(math(&dir, &["app"]).status.success());
+    assert!(hilen(&dir, &["app"]).status.success());
     assert!(dir.path().join("app/target/app").is_file());
 }
 
 #[test]
 fn a_mistake_in_a_project_names_its_file() {
     let dir = folder(&[
-        ("app/math.toml", "[package]\nname = \"app\"\n"),
-        ("app/a.math", "double R = 2 * a\n"),
-        ("app/b.math", "main {\n    print(nope)\n}\n"),
+        ("app/hilen.toml", "[package]\nname = \"app\"\n"),
+        ("app/a.hl", "double R = 2 * a\n"),
+        ("app/b.hl", "main {\n    print(nope)\n}\n"),
     ]);
     assert_eq!(
         error_in(&dir, &["run", "app"]),
-        "app/b.math:2:11: unknown name `nope`"
+        "app/b.hl:2:11: unknown name `nope`"
     );
     write(
-        dir.path().join("app/b.math"),
+        dir.path().join("app/b.hl"),
         "double R = 3 * a\nmain { }\n",
     )
     .unwrap();
     assert_eq!(
         error_in(&dir, &["run", "app"]),
-        "app/b.math:1:1: function `double` is defined twice"
+        "app/b.hl:1:1: function `double` is defined twice"
     );
 }
 
 #[test]
 fn a_constant_sees_the_constants_of_the_other_files() {
     let dir = folder(&[
-        ("app/math.toml", "[package]\nname = \"app\"\n"),
-        ("app/a.math", "A = B + 1\n"),
-        ("app/b.math", "B = 2\nmain {\n    print(A)\n}\n"),
+        ("app/hilen.toml", "[package]\nname = \"app\"\n"),
+        ("app/a.hl", "A = B + 1\n"),
+        ("app/b.hl", "B = 2\nmain {\n    print(A)\n}\n"),
     ]);
     assert_eq!(run_in(&dir, "app"), "3\n");
     // In its own file a constant still sees only the ones above it.
-    write(dir.path().join("app/a.math"), "A = LATER + B\nLATER = 1\n").unwrap();
+    write(dir.path().join("app/a.hl"), "A = LATER + B\nLATER = 1\n").unwrap();
     assert_eq!(
         error_in(&dir, &["run", "app"]),
-        "app/a.math:1:5: unknown name `LATER`"
+        "app/a.hl:1:5: unknown name `LATER`"
     );
-    write(dir.path().join("app/a.math"), "A = B + 1\n").unwrap();
+    write(dir.path().join("app/a.hl"), "A = B + 1\n").unwrap();
     write(
-        dir.path().join("app/b.math"),
+        dir.path().join("app/b.hl"),
         "B = A + 1\nmain {\n    print(A)\n}\n",
     )
     .unwrap();
     assert_eq!(
         error_in(&dir, &["run", "app"]),
-        "app/b.math:1:5: `A` needs `B` and `B` needs `A`, a constant cannot be defined through itself"
+        "app/b.hl:1:5: `A` needs `B` and `B` needs `A`, a constant cannot be defined through itself"
     );
 }
 
 #[test]
 fn a_program_uses_a_library_by_the_folder_of_its_project() {
     let dir = folder(&[
-        ("geo/math.toml", GEO),
-        ("geo/shapes.math", &shapes()),
-        ("geo/export.math", SHAPES_EXPORT),
-        ("app/math.toml", BY_PATH),
-        ("app/main.math", USES_GEO),
+        ("geo/hilen.toml", GEO),
+        ("geo/shapes.hl", &shapes()),
+        ("geo/export.hl", SHAPES_EXPORT),
+        ("app/hilen.toml", BY_PATH),
+        ("app/main.hl", USES_GEO),
     ]);
     assert_eq!(run_in(&dir, "app"), USES_GEO_PRINTS);
 }
 
 #[test]
-fn the_export_of_a_library_is_what_it_gives_as_math_code() {
+fn the_export_of_a_library_is_what_it_gives_as_hilen_code() {
     let dir = folder(&[
-        ("geo/math.toml", GEO),
-        ("geo/shapes.math", &shapes()),
-        ("geo/export.math", SHAPES_EXPORT),
+        ("geo/hilen.toml", GEO),
+        ("geo/shapes.hl", &shapes()),
+        ("geo/export.hl", SHAPES_EXPORT),
     ]);
-    let output = math(&dir, &["export", "geo"]);
+    let output = hilen(&dir, &["export", "geo"]);
     assert!(output.status.success());
     assert_eq!(
         String::from_utf8(output.stdout).unwrap(),
@@ -208,19 +208,19 @@ big R -> R { .. }
 #[test]
 fn a_library_file_needs_no_source_of_the_library() {
     let dir = folder(&[
-        ("geo/math.toml", GEO),
-        ("geo/shapes.math", &shapes()),
-        ("geo/export.math", SHAPES_EXPORT),
-        ("app/math.toml", BY_FILE),
-        ("app/main.math", USES_GEO),
+        ("geo/hilen.toml", GEO),
+        ("geo/shapes.hl", &shapes()),
+        ("geo/export.hl", SHAPES_EXPORT),
+        ("app/hilen.toml", BY_FILE),
+        ("app/main.hl", USES_GEO),
     ]);
     // A build of a library project makes its library file.
-    assert!(math(&dir, &["geo"]).status.success());
-    remove_file(dir.path().join("geo/shapes.math")).unwrap();
-    remove_file(dir.path().join("geo/math.toml")).unwrap();
+    assert!(hilen(&dir, &["geo"]).status.success());
+    remove_file(dir.path().join("geo/shapes.hl")).unwrap();
+    remove_file(dir.path().join("geo/hilen.toml")).unwrap();
     assert_eq!(run_in(&dir, "app"), USES_GEO_PRINTS);
     // The export of a library file is in the file.
-    let output = math(&dir, &["export", "geo/geo.mathlib"]);
+    let output = hilen(&dir, &["export", "geo/geo.hllib"]);
     let export = String::from_utf8(output.stdout).unwrap();
     assert!(export.contains("\nbig R -> R { .. }\n"), "{export}");
 }
@@ -228,15 +228,15 @@ fn a_library_file_needs_no_source_of_the_library() {
 #[test]
 fn a_changed_library_is_built_again() {
     let dir = folder(&[
-        ("geo/math.toml", GEO),
-        ("geo/shapes.math", &big("scale")),
-        ("geo/export.math", "scale\n"),
-        ("app/math.toml", BY_PATH),
-        ("app/main.math", "main {\n    print(scale(1))\n}\n"),
+        ("geo/hilen.toml", GEO),
+        ("geo/shapes.hl", &big("scale")),
+        ("geo/export.hl", "scale\n"),
+        ("app/hilen.toml", BY_PATH),
+        ("app/main.hl", "main {\n    print(scale(1))\n}\n"),
     ]);
     assert_eq!(run_in(&dir, "app"), "465\n");
     assert_eq!(run_in(&dir, "app"), "465\n");
-    write(dir.path().join("geo/shapes.math"), "scale R = 2 * a\n").unwrap();
+    write(dir.path().join("geo/shapes.hl"), "scale R = 2 * a\n").unwrap();
     assert_eq!(run_in(&dir, "app"), "2\n");
 }
 
@@ -244,24 +244,24 @@ fn a_changed_library_is_built_again() {
 fn the_same_name_in_2_libraries_needs_the_library_in_front() {
     let libraries = "[package]\nname = \"app\"\n\n[dependencies]\ngeo = { path = \"../geo\" }\nshapes = { path = \"../shapes\" }\n";
     let dir = folder(&[
-        ("geo/math.toml", GEO),
+        ("geo/hilen.toml", GEO),
         (
-            "geo/a.math",
+            "geo/a.hl",
             "Point { x: R y: R }\narea(w: R, h: R) -> R = w * h\nonly_geo R = a\n",
         ),
-        ("geo/export.math", "Point\narea\nonly_geo\n"),
-        ("shapes/math.toml", "[package]\nname = \"shapes\"\n"),
+        ("geo/export.hl", "Point\narea\nonly_geo\n"),
+        ("shapes/hilen.toml", "[package]\nname = \"shapes\"\n"),
         (
-            "shapes/a.math",
+            "shapes/a.hl",
             "Point { x: R }\narea(w: R, h: R) -> R = w * h / 2\n",
         ),
-        ("shapes/export.math", "Point\narea\n"),
-        ("app/math.toml", libraries),
-        ("app/main.math", "main {\n    print(area(2, 3))\n}\n"),
+        ("shapes/export.hl", "Point\narea\n"),
+        ("app/hilen.toml", libraries),
+        ("app/main.hl", "main {\n    print(area(2, 3))\n}\n"),
     ]);
     assert_eq!(
         error_in(&dir, &["run", "app"]),
-        "app/main.math:2:11: `area` is in the libraries `geo` and `shapes`, write `geo.area` or `shapes.area`"
+        "app/main.hl:2:11: `area` is in the libraries `geo` and `shapes`, write `geo.area` or `shapes.area`"
     );
     let long = "main {
     print(geo.area(2, 3))
@@ -272,94 +272,94 @@ fn the_same_name_in_2_libraries_needs_the_library_in_front() {
     print(shapes.Point { x: 5 })
 }
 ";
-    write(dir.path().join("app/main.math"), long).unwrap();
+    write(dir.path().join("app/main.hl"), long).unwrap();
     assert_eq!(
         run_in(&dir, "app"),
         "6\n3\n7\nPoint { x: 1 y: 2 }\nPoint { x: 5 }\n"
     );
     write(
-        dir.path().join("app/main.math"),
+        dir.path().join("app/main.hl"),
         "main {\n    print(Point { x: 5 })\n}\n",
     )
     .unwrap();
     assert_eq!(
         error_in(&dir, &["run", "app"]),
-        "app/main.math:2:11: `Point` is in the libraries `geo` and `shapes`, write `geo.Point` or `shapes.Point`"
+        "app/main.hl:2:11: `Point` is in the libraries `geo` and `shapes`, write `geo.Point` or `shapes.Point`"
     );
     // A local name comes before a library of the same name.
     let local = "Box { area: R }\nmain {\n    geo = Box { area: 9 }\n    print(geo.area)\n}\n";
-    write(dir.path().join("app/main.math"), local).unwrap();
+    write(dir.path().join("app/main.hl"), local).unwrap();
     assert_eq!(run_in(&dir, "app"), "9\n");
     write(
-        dir.path().join("app/main.math"),
+        dir.path().join("app/main.hl"),
         "main {\n    print(geo.nope(1))\n    print(far.area(1, 2))\n}\n",
     )
     .unwrap();
     assert_eq!(
         error_in(&dir, &["run", "app"]),
-        "app/main.math:2:15: the library `geo` has no function `nope`"
+        "app/main.hl:2:15: the library `geo` has no function `nope`"
     );
 }
 
 #[test]
 fn a_program_cannot_define_a_name_of_a_library_it_uses() {
     let dir = folder(&[
-        ("geo/math.toml", GEO),
+        ("geo/hilen.toml", GEO),
         (
-            "geo/a.math",
+            "geo/a.hl",
             "Point { x: R y: R }\nLIMIT = 3\narea(w: R, h: R) -> R = w * h\n",
         ),
-        ("geo/export.math", "Point\nLIMIT\narea\n"),
-        ("app/math.toml", BY_PATH),
-        ("app/main.math", "area R = a\nmain { }\n"),
+        ("geo/export.hl", "Point\nLIMIT\narea\n"),
+        ("app/hilen.toml", BY_PATH),
+        ("app/main.hl", "area R = a\nmain { }\n"),
     ]);
     let taken = "belongs to the library `geo`, a program cannot define it";
     assert_eq!(
         error_in(&dir, &["run", "app"]),
-        format!("app/main.math:1:1: `area` {taken}")
+        format!("app/main.hl:1:1: `area` {taken}")
     );
     write(
-        dir.path().join("app/main.math"),
+        dir.path().join("app/main.hl"),
         "Point { z: R }\nmain { }\n",
     )
     .unwrap();
     assert_eq!(
         error_in(&dir, &["run", "app"]),
-        format!("app/main.math:1:1: `Point` {taken}")
+        format!("app/main.hl:1:1: `Point` {taken}")
     );
-    write(dir.path().join("app/main.math"), "LIMIT = 4\nmain { }\n").unwrap();
+    write(dir.path().join("app/main.hl"), "LIMIT = 4\nmain { }\n").unwrap();
     assert_eq!(
         error_in(&dir, &["run", "app"]),
-        format!("app/main.math:1:1: `LIMIT` {taken}")
+        format!("app/main.hl:1:1: `LIMIT` {taken}")
     );
     // A method for the struct of a library is fine, a second one of the
     // same name is not.
     let method = "Point {\n    sum = x + y\n}\nmain {\n    print(Point { x: 1 y: 2 }.sum)\n}\n";
-    write(dir.path().join("app/main.math"), method).unwrap();
+    write(dir.path().join("app/main.hl"), method).unwrap();
     assert_eq!(run_in(&dir, "app"), "3\n");
 }
 
 #[test]
 fn a_library_has_no_main_and_only_an_export_hides_a_body() {
     let dir = folder(&[
-        ("geo/math.toml", GEO),
-        ("geo/a.math", "area(w: R, h: R) -> R = w * h\nmain { }\n"),
-        ("geo/export.math", "area\n"),
-        ("app/math.toml", BY_PATH),
-        ("app/main.math", "main {\n    print(area(1, 2))\n}\n"),
+        ("geo/hilen.toml", GEO),
+        ("geo/a.hl", "area(w: R, h: R) -> R = w * h\nmain { }\n"),
+        ("geo/export.hl", "area\n"),
+        ("app/hilen.toml", BY_PATH),
+        ("app/main.hl", "main {\n    print(area(1, 2))\n}\n"),
     ]);
     assert_eq!(
         error_in(&dir, &["run", "app"]),
-        "app: app/../geo/export.math: `geo` has a `main`, so it is a program, which exports nothing"
+        "app: app/../geo/export.hl: `geo` has a `main`, so it is a program, which exports nothing"
     );
-    remove_file(dir.path().join("geo/export.math")).unwrap();
+    remove_file(dir.path().join("geo/export.hl")).unwrap();
     assert_eq!(
         error_in(&dir, &["run", "app"]),
         "app: app/../geo: `geo` has a `main`, so it is a program and no library"
     );
-    write(dir.path().join("geo/export.math"), "area\n").unwrap();
+    write(dir.path().join("geo/export.hl"), "area\n").unwrap();
     write(
-        dir.path().join("geo/a.math"),
+        dir.path().join("geo/a.hl"),
         "area(w: R, h: R) -> R = w * h\n",
     )
     .unwrap();
@@ -368,17 +368,17 @@ fn a_library_has_no_main_and_only_an_export_hides_a_body() {
         "geo: this project has no `main`, so it is a library and cannot run"
     );
     write(
-        dir.path().join("app/main.math"),
+        dir.path().join("app/main.hl"),
         "hidden R -> R { .. }\nmain { }\n",
     )
     .unwrap();
     assert_eq!(
         error_in(&dir, &["run", "app"]),
-        "app/main.math:1:1: a body of `..` stands only in the export of a library"
+        "app/main.hl:1:1: a body of `..` stands only in the export of a library"
     );
     // The name in the project file is the name of the library.
     let other = "[package]\nname = \"app\"\n\n[dependencies]\nshapes = { path = \"../geo\" }\n";
-    write(dir.path().join("app/math.toml"), other).unwrap();
+    write(dir.path().join("app/hilen.toml"), other).unwrap();
     assert_eq!(
         error_in(&dir, &["run", "app"]),
         "app: app/../geo: this is the project `geo`, the project file calls it `shapes`"
@@ -389,30 +389,30 @@ fn a_library_has_no_main_and_only_an_export_hides_a_body() {
 fn a_library_can_use_a_library() {
     let geo = "[package]\nname = \"geo\"\n\n[dependencies]\nbase = { path = \"../base\" }\n";
     let dir = folder(&[
-        ("base/math.toml", "[package]\nname = \"base\"\n"),
+        ("base/hilen.toml", "[package]\nname = \"base\"\n"),
         (
-            "base/v.math",
+            "base/v.hl",
             "V { x: R y: R }\nV {\n    + V = V { x: x + a.x y: y + a.y }\n}\n",
         ),
-        ("base/export.math", "V\n"),
-        ("geo/math.toml", geo),
+        ("base/export.hl", "V\n"),
+        ("geo/hilen.toml", geo),
         (
-            "geo/a.math",
+            "geo/a.hl",
             &format!(
                 "start = V {{ x: 1 y: 2 }}\nshift(v: V, by: R) = v + V {{ x: by y: by }}\n{}",
                 big("big")
             ),
         ),
-        ("geo/export.math", "start\nshift\nbig\n"),
-        ("app/math.toml", BY_PATH),
+        ("geo/export.hl", "start\nshift\nbig\n"),
+        ("app/hilen.toml", BY_PATH),
         (
-            "app/main.math",
+            "app/main.hl",
             "main {\n    print(shift(start, 1))\n    print(big(1))\n}\n",
         ),
     ]);
     // The program names only `geo`, and `geo` brings `base` with it.
     assert_eq!(run_in(&dir, "app"), "V { x: 2 y: 3 }\n465\n");
-    let output = math(&dir, &["export", "geo"]);
+    let output = hilen(&dir, &["export", "geo"]);
     let export = String::from_utf8(output.stdout).unwrap();
     // What a function gives is written with the library of its struct.
     assert!(
@@ -425,24 +425,24 @@ fn a_library_can_use_a_library() {
     );
     // The program does not use `base`, so it cannot name its struct.
     write(
-        dir.path().join("app/main.math"),
+        dir.path().join("app/main.hl"),
         "main {\n    print(V { x: 1 y: 2 })\n}\n",
     )
     .unwrap();
     assert_eq!(
         error_in(&dir, &["run", "app"]),
-        "app/main.math:2:11: unknown struct `V`"
+        "app/main.hl:2:11: unknown struct `V`"
     );
 }
 
 #[test]
 fn a_second_build_takes_the_kept_code_and_makes_the_same_program() {
     let dir = folder(&[
-        ("geo/math.toml", GEO),
-        ("geo/shapes.math", &shapes()),
-        ("geo/export.math", SHAPES_EXPORT),
-        ("app/math.toml", BY_PATH),
-        ("app/main.math", USES_GEO),
+        ("geo/hilen.toml", GEO),
+        ("geo/shapes.hl", &shapes()),
+        ("geo/export.hl", SHAPES_EXPORT),
+        ("app/hilen.toml", BY_PATH),
+        ("app/main.hl", USES_GEO),
     ]);
     assert_eq!(run_in(&dir, "app"), USES_GEO_PRINTS);
     let kept = dir.path().join("app/target/.c/app");
@@ -462,21 +462,21 @@ fn a_second_build_takes_the_kept_code_and_makes_the_same_program() {
 #[test]
 fn a_build_of_kept_objects_links_with_no_cc() {
     let first = "main {\n    print(2 ^ 3)\n}\n";
-    let dir = folder(&[("one.math", first), ("bin/cc", "#!/bin/sh\nexit 1\n")]);
-    assert_eq!(run_in(&dir, "one.math"), "8\n");
+    let dir = folder(&[("one.hl", first), ("bin/cc", "#!/bin/sh\nexit 1\n")]);
+    assert_eq!(run_in(&dir, "one.hl"), "8\n");
     write(
-        dir.path().join("one.math"),
+        dir.path().join("one.hl"),
         "main {\n    print(sqrt(16))\n}\n",
     )
     .unwrap();
-    assert_eq!(run_in(&dir, "one.math"), "4\n");
+    assert_eq!(run_in(&dir, "one.hl"), "4\n");
     // The first program is built again from its kept object, while a `cc`
     // that always fails stands first on the path.
-    write(dir.path().join("one.math"), first).unwrap();
+    write(dir.path().join("one.hl"), first).unwrap();
     let bin = dir.path().join("bin");
     set_permissions(bin.join("cc"), Permissions::from_mode(0o755)).unwrap();
-    let output = Command::new(env!("CARGO_BIN_EXE_math"))
-        .args(["run", "one.math"])
+    let output = Command::new(env!("CARGO_BIN_EXE_hl"))
+        .args(["run", "one.hl"])
         .current_dir(dir.path())
         .env("XDG_CACHE_HOME", dir.path().join(".cache"))
         .env(
@@ -491,22 +491,22 @@ fn a_build_of_kept_objects_links_with_no_cc() {
     assert_eq!(String::from_utf8_lossy(&output.stdout), "8\n");
 }
 
-/// `math run` with a function behind the path starts the program in that
+/// `hl run` with a function behind the path starts the program in that
 /// function. It takes no value, and what it gives is printed. A project
 /// with no `main` runs a function that way too.
 #[test]
 fn run_starts_the_function_it_names() {
     let dir = folder(&[
         (
-            "one.math",
+            "one.hl",
             "main {\n    print(1)\n}\n\nhello {\n    print(\"hello\")\n}\n\nanswer = 6 * 7\n\nsquare R = a * a\n",
         ),
-        ("geo/math.toml", GEO),
-        ("geo/shapes.math", "area = 3 * 4\n"),
+        ("geo/hilen.toml", GEO),
+        ("geo/shapes.hl", "area = 3 * 4\n"),
     ]);
-    assert_eq!(run_in(&dir, "one.math"), "1\n");
+    assert_eq!(run_in(&dir, "one.hl"), "1\n");
     let started = |words: &[&str]| {
-        let output = math(&dir, words);
+        let output = hilen(&dir, words);
         assert!(
             output.status.success(),
             "{}",
@@ -514,22 +514,22 @@ fn run_starts_the_function_it_names() {
         );
         String::from_utf8(output.stdout).unwrap()
     };
-    assert_eq!(started(&["run", "one.math", "hello"]), "hello\n");
-    assert_eq!(started(&["run", "one.math", "answer"]), "42\n");
+    assert_eq!(started(&["run", "one.hl", "hello"]), "hello\n");
+    assert_eq!(started(&["run", "one.hl", "answer"]), "42\n");
     assert_eq!(started(&["run", "geo", "area"]), "12\n");
     assert_eq!(
-        error_in(&dir, &["run", "one.math", "square"]),
-        "one.math:11:1: `square` takes values, only a function that takes none can run"
+        error_in(&dir, &["run", "one.hl", "square"]),
+        "one.hl:11:1: `square` takes values, only a function that takes none can run"
     );
     assert_eq!(
-        error_in(&dir, &["run", "one.math", "nope"]),
-        "one.math: no function `nope` to run, the program has none of that name"
+        error_in(&dir, &["run", "one.hl", "nope"]),
+        "one.hl: no function `nope` to run, the program has none of that name"
     );
 }
 
-/// What `math run` says on stderr after the program ended.
+/// What `hl run` says on stderr after the program ended.
 fn told_after_run(dir: &TempDir, words: &[&str]) -> String {
-    let output = math(dir, words);
+    let output = hilen(dir, words);
     assert!(
         output.status.success(),
         "{}",
@@ -545,12 +545,12 @@ fn told_after_run(dir: &TempDir, words: &[&str]) -> String {
 #[test]
 fn a_run_with_no_change_starts_the_kept_program() {
     let dir = folder(&[
-        ("geo/math.toml", GEO),
-        ("geo/shapes.math", &shapes()),
-        ("geo/export.math", SHAPES_EXPORT),
-        ("app/math.toml", BY_PATH),
+        ("geo/hilen.toml", GEO),
+        ("geo/shapes.hl", &shapes()),
+        ("geo/export.hl", SHAPES_EXPORT),
+        ("app/hilen.toml", BY_PATH),
         (
-            "app/main.math",
+            "app/main.hl",
             "main {\n    print(big(1))\n}\n\nhello {\n    print(2)\n}\n",
         ),
     ]);
@@ -565,7 +565,7 @@ fn a_run_with_no_change_starts_the_kept_program() {
     let program = dir.path().join("app/target/app");
     assert!(program.is_file());
     assert!(dir.path().join("app/target/app-hello").is_file());
-    // The C of each Math file and its object are kept in the `target` too.
+    // The C of each Hilen file and its object are kept in the `target` too.
     assert!(dir.path().join("app/target/.c/app/main.c").is_file());
     #[cfg(unix)]
     let file = {
@@ -574,7 +574,7 @@ fn a_run_with_no_change_starts_the_kept_program() {
     };
     // A change behind the export of the library changes the program.
     write(
-        dir.path().join("geo/shapes.math"),
+        dir.path().join("geo/shapes.hl"),
         shapes().replace("a * 30", "a * 31"),
     )
     .unwrap();
@@ -587,7 +587,7 @@ fn a_run_with_no_change_starts_the_kept_program() {
     }
     // So does a change of the program itself.
     write(
-        dir.path().join("app/main.math"),
+        dir.path().join("app/main.hl"),
         "main {\n    print(3)\n}\n",
     )
     .unwrap();
@@ -599,7 +599,7 @@ fn a_run_with_no_change_starts_the_kept_program() {
 fn a_library_gives_heaps_and_takes_them() {
     let tree = "[package]\nname = \"tree\"\n";
     let app =
-        "[package]\nname = \"app\"\n\n[dependencies]\ntree = { lib = \"../tree/tree.mathlib\" }\n";
+        "[package]\nname = \"app\"\n\n[dependencies]\ntree = { lib = \"../tree/tree.hllib\" }\n";
     let nodes = "Node {
     value: Z
     parent: Weak<Node>
@@ -633,16 +633,16 @@ total Weak<Node> -> Z {
 }
 ";
     let dir = folder(&[
-        ("tree/math.toml", tree),
-        ("tree/nodes.math", nodes),
-        ("tree/export.math", "Node\ntotal\n"),
-        ("app/math.toml", app),
-        ("app/main.math", main),
+        ("tree/hilen.toml", tree),
+        ("tree/nodes.hl", nodes),
+        ("tree/export.hl", "Node\ntotal\n"),
+        ("app/hilen.toml", app),
+        ("app/main.hl", main),
     ]);
-    assert!(math(&dir, &["tree"]).status.success());
-    remove_file(dir.path().join("tree/nodes.math")).unwrap();
-    remove_file(dir.path().join("tree/math.toml")).unwrap();
-    let output = math(&dir, &["export", "tree/tree.mathlib"]);
+    assert!(hilen(&dir, &["tree"]).status.success());
+    remove_file(dir.path().join("tree/nodes.hl")).unwrap();
+    remove_file(dir.path().join("tree/hilen.toml")).unwrap();
+    let output = hilen(&dir, &["export", "tree/tree.hllib"]);
     let export = String::from_utf8(output.stdout).unwrap();
     assert!(
         export.contains("    parent: Weak<Node>\n    kids: [Heap<Node>]\n"),
@@ -663,21 +663,21 @@ total Weak<Node> -> Z {
 #[test]
 fn behind_a_type_of_a_library_stands_a_static_function() {
     let dir = folder(&[
-        ("geo/math.toml", GEO),
-        ("geo/shapes.math", &shapes()),
-        ("geo/export.math", SHAPES_EXPORT),
-        ("app/math.toml", BY_PATH),
-        ("app/main.math", "main {\n    print(geo.Point.type)\n}\n"),
+        ("geo/hilen.toml", GEO),
+        ("geo/shapes.hl", &shapes()),
+        ("geo/export.hl", SHAPES_EXPORT),
+        ("app/hilen.toml", BY_PATH),
+        ("app/main.hl", "main {\n    print(geo.Point.type)\n}\n"),
     ]);
     assert_eq!(run_in(&dir, "app"), "Point\n");
     write(
-        dir.path().join("app/main.math"),
+        dir.path().join("app/main.hl"),
         "main {\n    print(geo.Point.nope)\n}\n",
     )
     .unwrap();
     assert_eq!(
         error_in(&dir, &["run", "app"]),
-        "app/main.math:2:21: `geo.Point` has no `static` function `nope`"
+        "app/main.hl:2:21: `geo.Point` has no `static` function `nope`"
     );
 }
 
@@ -690,77 +690,77 @@ const USES_A_AND_A_B: &str = "[package]\nname = \"app\"\n\n[dependencies]\na = {
 #[test]
 fn functions_whose_c_names_would_meet_are_refused() {
     let given = folder(&[
-        ("a/math.toml", "[package]\nname = \"a\"\n"),
-        ("a/a.math", "b_c -> Z = 1\n"),
-        ("a/export.math", "b_c\n"),
-        ("a_b/math.toml", "[package]\nname = \"a_b\"\n"),
-        ("a_b/a_b.math", "c -> Z = 2\n"),
-        ("a_b/export.math", "c\n"),
-        ("app/math.toml", USES_A_AND_A_B),
+        ("a/hilen.toml", "[package]\nname = \"a\"\n"),
+        ("a/a.hl", "b_c -> Z = 1\n"),
+        ("a/export.hl", "b_c\n"),
+        ("a_b/hilen.toml", "[package]\nname = \"a_b\"\n"),
+        ("a_b/a_b.hl", "c -> Z = 2\n"),
+        ("a_b/export.hl", "c\n"),
+        ("app/hilen.toml", USES_A_AND_A_B),
         (
-            "app/main.math",
+            "app/main.hl",
             "main {\n    print(b_c())\n    print(c())\n}\n",
         ),
     ]);
     assert_eq!(
         error_in(&given, &["run", "app"]),
-        "app: `a.b_c` and `a_b.c` get the same C name `math_fn_a_b_c`, so one of them needs another name"
+        "app: `a.b_c` and `a_b.c` get the same C name `hilen_fn_a_b_c`, so one of them needs another name"
     );
     let inside = folder(&[
-        ("a/math.toml", "[package]\nname = \"a\"\n"),
-        ("a/a.math", "b_c -> Z = 1\n\nx -> Z = b_c() + 1\n"),
-        ("a/export.math", "x\n"),
-        ("a_b/math.toml", "[package]\nname = \"a_b\"\n"),
-        ("a_b/a_b.math", "c -> Z = 3\n"),
-        ("a_b/export.math", "c\n"),
-        ("app/math.toml", USES_A_AND_A_B),
+        ("a/hilen.toml", "[package]\nname = \"a\"\n"),
+        ("a/a.hl", "b_c -> Z = 1\n\nx -> Z = b_c() + 1\n"),
+        ("a/export.hl", "x\n"),
+        ("a_b/hilen.toml", "[package]\nname = \"a_b\"\n"),
+        ("a_b/a_b.hl", "c -> Z = 3\n"),
+        ("a_b/export.hl", "c\n"),
+        ("app/hilen.toml", USES_A_AND_A_B),
         (
-            "app/main.math",
+            "app/main.hl",
             "main {\n    print(x())\n    print(c())\n}\n",
         ),
     ]);
     assert_eq!(
         error_in(&inside, &["run", "app"]),
-        "app: `a_b.c` and `a.b_c` get the same C name `math_fn_a_b_c`, so one of them needs another name"
+        "app: `a_b.c` and `a.b_c` get the same C name `hilen_fn_a_b_c`, so one of them needs another name"
     );
     let program = folder(&[
-        ("gm/math.toml", "[package]\nname = \"gm\"\n"),
-        ("gm/gm.math", "hello -> Z = 4\n"),
-        ("gm/export.math", "hello\n"),
+        ("gm/hilen.toml", "[package]\nname = \"gm\"\n"),
+        ("gm/gm.hl", "hello -> Z = 4\n"),
+        ("gm/export.hl", "hello\n"),
         (
-            "app/math.toml",
+            "app/hilen.toml",
             "[package]\nname = \"app\"\n\n[dependencies]\ngm = { path = \"../gm\" }\n",
         ),
         (
-            "app/main.math",
+            "app/main.hl",
             "main {\n    print(hello())\n    print(gm_hello())\n}\n",
         ),
-        ("app/more.math", "gm_hello -> Z = 5\n"),
+        ("app/more.hl", "gm_hello -> Z = 5\n"),
     ]);
     assert_eq!(
         error_in(&program, &["run", "app"]),
-        "app/more.math:1:1: `gm.hello` and `gm_hello` get the same C name `math_fn_gm_hello`, so one of them needs another name"
+        "app/more.hl:1:1: `gm.hello` and `gm_hello` get the same C name `hilen_fn_gm_hello`, so one of them needs another name"
     );
 }
 
 /// The header of a project defines the structs 2 of its C files name and
-/// declares the functions 1 Math file calls from another, also when 2
+/// declares the functions 1 Hilen file calls from another, also when 2
 /// files use the structs of each other. No C file defines or declares any
 /// of it again.
 #[test]
 fn a_project_shares_its_structs_and_functions_in_1_header() {
     let dir = folder(&[
-        ("app/math.toml", "[package]\nname = \"app\"\n"),
+        ("app/hilen.toml", "[package]\nname = \"app\"\n"),
         (
-            "app/a.math",
+            "app/a.hl",
             "Point {\n    x: R\n    y: R\n}\n\nlength_of(l: Line) -> R = sqrt((l.end.x - l.start.x)^2 + (l.end.y - l.start.y)^2)\n",
         ),
         (
-            "app/b.math",
+            "app/b.hl",
             "Line {\n    start: Point\n    end: Point\n}\n\nline_to(p: Point) -> Line = Line { start: Point { x: 0 y: 0 } end: p }\n",
         ),
         (
-            "app/main.math",
+            "app/main.hl",
             "main {\n    print(length_of(line_to(Point { x: 3 y: 4 })))\n}\n",
         ),
     ]);
@@ -768,11 +768,11 @@ fn a_project_shares_its_structs_and_functions_in_1_header() {
     let c = dir.path().join("app/target/.c/app");
     let header = read_to_string(c.join("app.h")).unwrap();
     for part in [
-        "#ifndef MATH_PROJECT_APP_H\n",
+        "#ifndef HILEN_PROJECT_APP_H\n",
         "typedef struct Point {",
         "typedef struct Line {",
-        "double math_fn_length_of(Line);",
-        "Line math_fn_line_to(Point);",
+        "double hilen_fn_length_of(Line);",
+        "Line hilen_fn_line_to(Point);",
     ] {
         assert!(header.contains(part), "{part} is not in:\n{header}");
     }
@@ -781,8 +781,8 @@ fn a_project_shares_its_structs_and_functions_in_1_header() {
         assert!(text.contains("#include \"app.h\"\n"), "{file}:\n{text}");
         for part in [
             "typedef struct",
-            "math_fn_line_to(Point);",
-            "math_fn_length_of(Line);",
+            "hilen_fn_line_to(Point);",
+            "hilen_fn_length_of(Line);",
         ] {
             assert!(!text.contains(part), "{part} is in {file}:\n{text}");
         }
@@ -794,19 +794,19 @@ fn a_project_shares_its_structs_and_functions_in_1_header() {
 #[test]
 fn a_library_gives_its_structs_and_functions_in_its_header() {
     let dir = folder(&[
-        ("geo/math.toml", GEO),
-        ("geo/shapes.math", &shapes()),
-        ("geo/export.math", SHAPES_EXPORT),
-        ("app/math.toml", BY_PATH),
-        ("app/main.math", USES_GEO),
+        ("geo/hilen.toml", GEO),
+        ("geo/shapes.hl", &shapes()),
+        ("geo/export.hl", SHAPES_EXPORT),
+        ("app/hilen.toml", BY_PATH),
+        ("app/main.hl", USES_GEO),
     ]);
     assert_eq!(run_in(&dir, "app"), USES_GEO_PRINTS);
     let c = dir.path().join("app/target/.c/app");
     let header = read_to_string(c.join("geo/geo.h")).unwrap();
     for part in [
-        "#ifndef MATH_PROJECT_GEO_H\n",
+        "#ifndef HILEN_PROJECT_GEO_H\n",
         "typedef struct Point {",
-        "math_fn_geo_big(double);",
+        "hilen_fn_geo_big(double);",
     ] {
         assert!(header.contains(part), "{part} is not in:\n{header}");
     }

@@ -171,7 +171,7 @@ impl Tables<'_> {
     }
 
     /// A `drop` runs when a value of the type goes: its own, the one of a
-    /// value inside it, or the one of a heap or a `Weak` in `std/heap.math`.
+    /// value inside it, or the one of a heap or a `Weak` in `std/heap.hl`.
     pub(super) fn holds_drop(&self, ty: Type) -> bool {
         self.holds_drop_in(ty, &mut Vec::new())
     }

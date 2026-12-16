@@ -1,5 +1,5 @@
-#ifndef MATH_PRINT_H
-#define MATH_PRINT_H
+#ifndef HILEN_PRINT_H
+#define HILEN_PRINT_H
 
 #include <stdint.h>
 
@@ -7,38 +7,38 @@
 #include "option.h"
 #include "text.h"
 
-typedef struct math_decimal {
+typedef struct hilen_decimal {
     uint64_t digits;
     int32_t exponent;
-} math_decimal;
+} hilen_decimal;
 
-math_decimal math_shortest(double value);
-math_decimal math_shortest_float(float value);
-void math_print_worker_end();
-void math_print_hold();
-void math_print_release();
-void math_print_c(const char *text);
-void math_printf(const char *format, ...);
-Text math_format(const char *format, ...);
-void math_print_text(TextView text);
-void math_print_quoted(TextView text);
-void math_print_double(double value);
-void math_print_double_line(double value);
-void math_print_float(double value);
-void math_print_int128(uint64_t low, uint64_t high, int64_t is_signed);
-void math_print_int64(int64_t value);
-void math_print_int64_line(int64_t value);
-void math_print_uint64(uint64_t value);
-void math_print_uint64_line(uint64_t value);
-void math_print_bool(bool value);
-void math_print_bool_line(bool value);
-void Option_write(Option option, math_on_element write, const math_type *inner);
-void Result_write(bool ok, void *value, math_on_element write, const math_type *inner);
-void math_print_begin();
-Text math_print_end();
-void math_print_pause();
-void math_print_resume();
-void math_print_error_begin();
-void math_print_error_end();
+hilen_decimal hilen_shortest(double value);
+hilen_decimal hilen_shortest_float(float value);
+void hilen_print_worker_end();
+void hilen_print_hold();
+void hilen_print_release();
+void hilen_print_c(const char *text);
+void hilen_printf(const char *format, ...);
+Text hilen_format(const char *format, ...);
+void hilen_print_text(TextView text);
+void hilen_print_quoted(TextView text);
+void hilen_print_double(double value);
+void hilen_print_double_line(double value);
+void hilen_print_float(double value);
+void hilen_print_int128(uint64_t low, uint64_t high, int64_t is_signed);
+void hilen_print_int64(int64_t value);
+void hilen_print_int64_line(int64_t value);
+void hilen_print_uint64(uint64_t value);
+void hilen_print_uint64_line(uint64_t value);
+void hilen_print_bool(bool value);
+void hilen_print_bool_line(bool value);
+void Option_write(Option option, hilen_on_element write, const hilen_type *inner);
+void Result_write(bool ok, void *value, hilen_on_element write, const hilen_type *inner);
+void hilen_print_begin();
+Text hilen_print_end();
+void hilen_print_pause();
+void hilen_print_resume();
+void hilen_print_error_begin();
+void hilen_print_error_end();
 
 #endif

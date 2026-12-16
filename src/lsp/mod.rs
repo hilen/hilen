@@ -1,4 +1,4 @@
-//! The language server of Math. `math lsp` talks the language server
+//! The language server of Hilen. `hl lsp` talks the language server
 //! protocol on its stdin and stdout.
 
 mod arms;
@@ -67,7 +67,7 @@ use crate::{
     script,
 };
 
-const NAME: &str = "math";
+const NAME: &str = "hilen";
 
 /// The type of each written number of a text, as the compiler settles it
 /// from the function the number stands in. None for a text with a
@@ -94,8 +94,8 @@ const TOML: &str = "toml";
 /// The name of the function a program starts in.
 const MAIN: &str = "main";
 /// The command of the lens on `main`. An editor that knows it runs the
-/// file, with `math run`, the address of the file is its 1 argument.
-const RUN_COMMAND: &str = "math.run";
+/// file, with `hl run`, the address of the file is its 1 argument.
+const RUN_COMMAND: &str = "hilen.run";
 /// The token type of a constant and the mark of a keyword that picks what
 /// runs, like `if`. The protocol has no name for either, these are the
 /// ones rust-analyzer sends, which editors know.
@@ -197,7 +197,7 @@ fn read<N: NotificationKind>(params: Value) -> Option<N::Params> {
         Ok(params) => Some(params),
         Err(error) => {
             eprintln!(
-                "math lsp: the params of {} were not read: {error}",
+                "hl lsp: the params of {} were not read: {error}",
                 N::METHOD
             );
             None
@@ -413,12 +413,12 @@ impl Server {
             method => Response::new_err(
                 request.id.clone(),
                 ErrorCode::MethodNotFound as i32,
-                format!("math does not answer {method}"),
+                format!("hilen does not answer {method}"),
             ),
         }
     }
 
-    /// An open file of Math.
+    /// An open file of Hilen.
     fn view(&self, uri: &Uri) -> Option<View<'_>> {
         let text = self.docs.get(uri)?;
         let scan = scan(text, Origin::Program);
@@ -613,7 +613,7 @@ impl Server {
     /// A lens on the name of each function that takes no value and of each
     /// test, where an editor shows its run button. The command of the lens
     /// has the file, and the name of the function when it is not `main` or
-    /// of the test: `math run` takes the same words.
+    /// of the test: `hl run` takes the same words.
     fn lenses(&self, params: &CodeLensParams) -> Result<Option<Vec<CodeLens>>, String> {
         let uri = &params.text_document.uri;
         // A file of the standard library or the export of a library is no
@@ -684,7 +684,7 @@ impl Server {
     fn rename(&self, params: &RenameParams) -> Result<Option<WorkspaceEdit>, String> {
         let new_name = &params.new_name;
         if !is_name(new_name) {
-            return Err(format!("`{new_name}` is not a name Math can use"));
+            return Err(format!("`{new_name}` is not a name Hilen can use"));
         }
         let place = &params.text_document_position;
         let Some((view, symbol)) = self.symbol_at(place) else {

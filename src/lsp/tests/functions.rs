@@ -76,7 +76,7 @@ fn the_functions_of_time_have_heads_and_types() {
     let known = known(&index);
     let describe = |symbol: &Symbol| known.describe(symbol, source).unwrap();
     let function = |name: &str| Symbol::Function(name.to_string());
-    // `clock` and `sleep` are functions of `time.math`, `now` and `time` built in.
+    // `clock` and `sleep` are functions of `time.hl`, `now` and `time` built in.
     assert_eq!(describe(&symbol(&index, source, "clock", 0)), "clock -> R");
     assert_eq!(
         describe(&symbol(&index, source, "sleep", 0)),

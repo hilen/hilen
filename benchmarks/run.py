@@ -30,7 +30,7 @@ class Language(Enum):
     RUST = "Rust"
     SWIFT = "Swift"
     GO = "Go"
-    MATH = "Math"
+    HILEN = "Hilen"
 
 
 @dataclass(frozen=True, slots=True)
@@ -68,7 +68,7 @@ def _programs(c: str, cpp: str, rust: str, swift: str, go: str) -> tuple[Program
         Program(Language.RUST, rust),
         Program(Language.SWIFT, swift),
         Program(Language.GO, go),
-        Program(Language.MATH, "-"),
+        Program(Language.HILEN, "-"),
     )
 
 
@@ -157,9 +157,9 @@ def _build(test: Test, program: Program) -> Built:
         case Language.GO:
             source = folder / f"{test.name}.go"
             _run_ok(["go", "build", "-o", str(out), str(source)])
-        case Language.MATH:
+        case Language.HILEN:
             # The profile `release`, with the CPU flag the C programs get.
-            _run_ok(["math", "--release", "-mcpu=native", str(folder / f"{test.name}.math")])
+            _run_ok(["hl", "--release", "-mcpu=native", str(folder / f"{test.name}.hl")])
             out = folder / "target" / test.name
         case _:
             assert_never(program.language)

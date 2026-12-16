@@ -233,7 +233,7 @@ pub struct Struct {
     /// Whose struct it is. A copy of a template struct is of the unit of
     /// its template.
     pub unit: Unit,
-    /// The Math file of its definition, the one of its template for a copy.
+    /// The Hilen file of its definition, the one of its template for a copy.
     pub origin: Origin,
     /// The types of the type names of a copy of a template struct, in
     /// their order. Empty for a struct that is no template.
@@ -264,7 +264,7 @@ pub struct Struct {
     /// the parent are the first parts of the struct.
     pub parent: Option<usize>,
     /// Where the source writes it: its first line, with its file, and the
-    /// line of its `}`. None for a struct that math makes, like a builder.
+    /// line of its `}`. None for a struct that hilen makes, like a builder.
     pub written: Option<(Pos, usize)>,
 }
 

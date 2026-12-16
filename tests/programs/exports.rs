@@ -1,4 +1,4 @@
-//! `export.math`: the names of what a library gives. A struct alone gives
+//! `export.hl`: the names of what a library gives. A struct alone gives
 //! the struct with all its fields and methods, a struct with a list gives
 //! only the methods of the list. Everything else stays in the library.
 
@@ -6,7 +6,7 @@ use std::fs::{remove_file, write};
 
 use tempfile::TempDir;
 
-use super::{error_in, folder, math, run_in};
+use super::{error_in, folder, hilen, run_in};
 
 const GEO: &str = "Point { x: R y: R }
 
@@ -32,14 +32,14 @@ twice T = helper(a)
 /// it with `main`.
 fn project(export: &str, main: &str) -> TempDir {
     folder(&[
-        ("geo/math.toml", "[package]\nname = \"geo\"\n"),
-        ("geo/a.math", GEO),
-        ("geo/export.math", export),
+        ("geo/hilen.toml", "[package]\nname = \"geo\"\n"),
+        ("geo/a.hl", GEO),
+        ("geo/export.hl", export),
         (
-            "app/math.toml",
+            "app/hilen.toml",
             "[package]\nname = \"app\"\n\n[dependencies]\ngeo = { path = \"../geo\" }\n",
         ),
-        ("app/main.math", main),
+        ("app/main.hl", main),
     ])
 }
 
@@ -60,7 +60,7 @@ helper R = a * 10
 ";
     let dir = project("Point { length }\narea\nuses\n", main);
     assert_eq!(run_in(&dir, "app"), "5\n3\n6\n4\n10\n");
-    let output = math(&dir, &["export", "geo"]);
+    let output = hilen(&dir, &["export", "geo"]);
     assert_eq!(
         String::from_utf8(output.stdout).unwrap(),
         "Point { x: R y: R }
@@ -75,25 +75,25 @@ uses R -> R { .. }
 "
     );
     write(
-        dir.path().join("app/main.math"),
+        dir.path().join("app/main.hl"),
         "main {\n    print(geo.helper(1))\n}\n",
     )
     .unwrap();
     assert_eq!(
         error_in(&dir, &["run", "app"]),
-        "app/main.math:2:15: the library `geo` has no function `helper`"
+        "app/main.hl:2:15: the library `geo` has no function `helper`"
     );
     write(
-        dir.path().join("app/main.math"),
+        dir.path().join("app/main.hl"),
         "main {\n    p = geo.Point { x: 3 y: 4 }\n    print(p.scale(2))\n}\n",
     )
     .unwrap();
     assert_eq!(
         error_in(&dir, &["run", "app"]),
-        "app/main.math:3:13: `Point` has no method `scale`"
+        "app/main.hl:3:13: `Point` has no method `scale`"
     );
     // A struct alone gives every method.
-    write(dir.path().join("geo/export.math"), "Point\n").unwrap();
+    write(dir.path().join("geo/export.hl"), "Point\n").unwrap();
     assert_eq!(run_in(&dir, "app"), "Point { x: 6 y: 8 }\n");
 }
 
@@ -101,24 +101,24 @@ uses R -> R { .. }
 fn a_library_needs_its_export_file() {
     let dir = project("area\n", "main {\n    print(area(2, 3))\n}\n");
     assert_eq!(run_in(&dir, "app"), "6\n");
-    remove_file(dir.path().join("geo/export.math")).unwrap();
+    remove_file(dir.path().join("geo/export.hl")).unwrap();
     assert_eq!(
         error_in(&dir, &["run", "app"]),
-        "app: app/../geo/export.math: the library `geo` has no such file, which names what it gives"
+        "app: app/../geo/export.hl: the library `geo` has no such file, which names what it gives"
     );
     assert_eq!(
         error_in(&dir, &["geo"]),
-        "geo: geo/export.math: the library `geo` has no such file, which names what it gives"
+        "geo: geo/export.hl: the library `geo` has no such file, which names what it gives"
     );
 }
 
 #[test]
 fn a_program_has_no_export_file() {
     let dir = project("area\n", "main {\n    print(area(2, 3))\n}\n");
-    write(dir.path().join("app/export.math"), "main\n").unwrap();
+    write(dir.path().join("app/export.hl"), "main\n").unwrap();
     assert_eq!(
         error_in(&dir, &["run", "app"]),
-        "app: app/export.math: `app` has a `main`, so it is a program, which exports nothing"
+        "app: app/export.hl: `app` has a `main`, so it is a program, which exports nothing"
     );
 }
 
@@ -128,12 +128,12 @@ fn each_name_of_the_export_file_is_a_thing_of_the_library() {
     let dir = project("area\nnope\n", main);
     assert_eq!(
         error_in(&dir, &["run", "app"]),
-        "app: app/../geo/export.math: the library `geo` has no struct, function or constant `nope`"
+        "app: app/../geo/export.hl: the library `geo` has no struct, function or constant `nope`"
     );
-    write(dir.path().join("geo/export.math"), "area\nPoint { size }\n").unwrap();
+    write(dir.path().join("geo/export.hl"), "area\nPoint { size }\n").unwrap();
     assert_eq!(
         error_in(&dir, &["run", "app"]),
-        "app: app/../geo/export.math: `Point` has no method `size`"
+        "app: app/../geo/export.hl: `Point` has no method `size`"
     );
 }
 
@@ -144,9 +144,9 @@ fn an_exported_function_gives_only_exported_structs() {
     let dir = project("area\nmake\n", "main {\n    print(area(2, 3))\n}\n");
     assert_eq!(
         error_in(&dir, &["run", "app"]),
-        "app/../geo/a.math:16:1: `make` is exported, but it gives a `Shape`, which export.math does not name"
+        "app/../geo/a.hl:16:1: `make` is exported, but it gives a `Shape`, which export.hl does not name"
     );
-    write(dir.path().join("geo/export.math"), "area\nmake\nShape\n").unwrap();
+    write(dir.path().join("geo/export.hl"), "area\nmake\nShape\n").unwrap();
     assert_eq!(run_in(&dir, "app"), "6\n");
 }
 
@@ -157,8 +157,8 @@ fn an_exported_template_names_only_what_the_library_gives() {
     let dir = project("twice\n", "main {\n    print(twice(2.5))\n}\n");
     assert_eq!(
         error_in(&dir, &["run", "app"]),
-        "app/../geo/a.math:18:1: export.math gives `twice`, but its code names `helper`, which export.math does not give"
+        "app/../geo/a.hl:18:1: export.hl gives `twice`, but its code names `helper`, which export.hl does not give"
     );
-    write(dir.path().join("geo/export.math"), "twice\nhelper\n").unwrap();
+    write(dir.path().join("geo/export.hl"), "twice\nhelper\n").unwrap();
     assert_eq!(run_in(&dir, "app"), "3.5\n");
 }

@@ -55,10 +55,10 @@ main {
 }
 
 fn script(source: &str, words: &[&str]) -> (i32, String, String) {
-    let dir = super::folder(&[("tool.math", &format!("#!/usr/bin/env math\n\n{source}"))]);
-    let mut args = vec!["tool.math"];
+    let dir = super::folder(&[("tool.hl", &format!("#!/usr/bin/env hl\n\n{source}"))]);
+    let mut args = vec!["tool.hl"];
     args.extend_from_slice(words);
-    let output = super::math(&dir, &args);
+    let output = super::hilen(&dir, &args);
     (
         output.status.code().unwrap(),
         String::from_utf8(output.stdout).unwrap(),
@@ -232,8 +232,8 @@ main {
 
 #[test]
 fn cli_defaults_survive_explicit_code() {
-    let dir = super::folder(&[("tool.math", OPTIONS)]);
-    let output = super::math(&dir, &["explicit", "tool.math"]);
+    let dir = super::folder(&[("tool.hl", OPTIONS)]);
+    let output = super::hilen(&dir, &["explicit", "tool.hl"]);
     assert!(output.status.success(), "{output:?}");
     let source = String::from_utf8(output.stdout).unwrap();
     assert!(source.contains("depth: Named<Z> = 10"), "{source}");

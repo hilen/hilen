@@ -119,7 +119,7 @@ fn real_operator(op: BinaryOp, left: &str, right: &str) -> CExpr {
         BinaryOp::Subtract => format!("({left} - {right})"),
         BinaryOp::Multiply => format!("({left} * {right})"),
         BinaryOp::Divide => format!("({left} / {right})"),
-        BinaryOp::Remainder => format!("math_rest({left}, {right})"),
+        BinaryOp::Remainder => format!("hilen_rest({left}, {right})"),
         BinaryOp::Power => format!("pow({left}, {right})"),
     })
 }
@@ -263,12 +263,12 @@ impl Writer<'_> {
             }
             BinaryOp::Power => {
                 let power = format!(
-                    "math_power({left}, {right}, {}, {}, {})",
+                    "hilen_power({left}, {right}, {}, {}, {})",
                     i64::from(whole.signed),
                     whole.bits,
                     super::places::c_string(&left_range(op, whole))
                 );
-                // `math_power` gives an `int64_t`.
+                // `hilen_power` gives an `int64_t`.
                 CExpr::fixed(if c_type == "int64_t" {
                     power
                 } else {
@@ -293,7 +293,7 @@ impl Writer<'_> {
         let second = f.temp(c_type, "right", right, false).text;
         let out = f.slot(c_type, "result", "0");
         f.call(format!(
-            "math_int128_operator({}, {}, (const uint64_t *)&{first}, (const uint64_t *)&{second}, (uint64_t *)&{out}, {});",
+            "hilen_int128_operator({}, {}, (const uint64_t *)&{first}, (const uint64_t *)&{second}, (uint64_t *)&{out}, {});",
             wide_code(op),
             i64::from(whole.signed),
             super::places::c_string(&left_range(op, whole))
@@ -326,7 +326,7 @@ impl Writer<'_> {
             (Type::Whole(whole), Type::Real | Type::Float32) => {
                 let real = if whole.wide() {
                     format!(
-                        "math_int128_to_double((uint64_t){text}, (uint64_t)({text} >> 64), {})",
+                        "hilen_int128_to_double((uint64_t){text}, (uint64_t)({text} >> 64), {})",
                         i64::from(whole.signed)
                     )
                 } else {
@@ -357,7 +357,7 @@ impl Writer<'_> {
         if whole.wide() {
             let out = f.slot(c_type, "whole", "0");
             f.call(format!(
-                "math_double_to_int128({real}, {}, (uint64_t *)&{out}, {});",
+                "hilen_double_to_int128({real}, {}, (uint64_t *)&{out}, {});",
                 i64::from(whole.signed),
                 super::places::c_string(&does_not_fit(whole))
             ));
@@ -408,7 +408,7 @@ impl Writer<'_> {
             let value = f.temp(c_type, "moved", left, false).text;
             let out = f.slot(c_type, "shifted", "0");
             f.call(format!(
-                "math_int128_shift({}, {}, (const uint64_t *)&{value}, {right}, (uint64_t *)&{out});",
+                "hilen_int128_shift({}, {}, (const uint64_t *)&{value}, {right}, (uint64_t *)&{out});",
                 i64::from(up),
                 i64::from(whole.signed)
             ));
@@ -458,8 +458,8 @@ impl Writer<'_> {
             }
             Type::Whole(whole) if whole.bits == 64 && whole.signed => value.text,
             Type::Whole(_) => format!("(int64_t){}", value.text),
-            Type::Float32 => format!("math_double_index((double){})", value.text),
-            _ => format!("math_double_index({})", value.text),
+            Type::Float32 => format!("hilen_double_index((double){})", value.text),
+            _ => format!("hilen_double_index({})", value.text),
         })
     }
 
@@ -680,12 +680,12 @@ mod tests {
                 );
                 let row = if signed {
                     format!(
-                        "MATH_SIGNED{head}, INT{bits}_MIN, INT{bits}_MAX, -0x1p{}, 0x1p{})",
+                        "HILEN_SIGNED{head}, INT{bits}_MIN, INT{bits}_MAX, -0x1p{}, 0x1p{})",
                         bits - 1,
                         bits - 1
                     )
                 } else {
-                    format!("MATH_UNSIGNED{head}, UINT{bits}_MAX, 0x1p{bits})")
+                    format!("HILEN_UNSIGNED{head}, UINT{bits}_MAX, 0x1p{bits})")
                 };
                 assert!(header.contains(&row), "{row}");
                 let ops = [

@@ -38,9 +38,9 @@
 #include "number.h"
 #include "print.h"
 
-enum { MATH_POW5_BITS = 125, MATH_FLOAT_POW5_BITS = 61 };
+enum { HILEN_POW5_BITS = 125, HILEN_FLOAT_POW5_BITS = 61 };
 
-static const uint64_t math_pow5_inv[342][2] = {
+static const uint64_t hilen_pow5_inv[342][2] = {
     {1u, 2305843009213693952u},
     {11068046444225730970u, 1844674407370955161u},
     {5165088340638674453u, 1475739525896764129u},
@@ -385,7 +385,7 @@ static const uint64_t math_pow5_inv[342][2] = {
     {673562245690857633u, 1345193707530136767u},
 };
 
-static const uint64_t math_pow5[326][2] = {
+static const uint64_t hilen_pow5[326][2] = {
     {0u, 1152921504606846976u},
     {0u, 1441151880758558720u},
     {0u, 1801439850948198400u},
@@ -714,19 +714,19 @@ static const uint64_t math_pow5[326][2] = {
     {8710297504448807696u, 1780059086805761106u},
 };
 
-static int32_t math_pow5_bits(int32_t e) {
+static int32_t hilen_pow5_bits(int32_t e) {
     return (int32_t)((((uint32_t)e * 1217359) >> 19) + 1);
 }
 
-static uint32_t math_log10_pow2(int32_t e) {
+static uint32_t hilen_log10_pow2(int32_t e) {
     return ((uint32_t)e * 78913) >> 18;
 }
 
-static uint32_t math_log10_pow5(int32_t e) {
+static uint32_t hilen_log10_pow5(int32_t e) {
     return ((uint32_t)e * 732923) >> 20;
 }
 
-static bool math_divides_pow5(uint64_t value, uint32_t p) {
+static bool hilen_divides_pow5(uint64_t value, uint32_t p) {
     for (uint32_t count = 0; count < p; count++) {
         value *= 14757395258967641293u;
         if (value > 3689348814741910323u) {
@@ -736,17 +736,17 @@ static bool math_divides_pow5(uint64_t value, uint32_t p) {
     return true;
 }
 
-static bool math_divides_pow2(uint64_t value, uint32_t p) {
+static bool hilen_divides_pow2(uint64_t value, uint32_t p) {
     return (value & ((1ull << p) - 1)) == 0;
 }
 
-static uint64_t math_mul_shift(uint64_t m, const uint64_t *mul, int32_t j) {
-    math_uint128 low = (math_uint128)m * mul[0];
-    math_uint128 high = (math_uint128)m * mul[1];
+static uint64_t hilen_mul_shift(uint64_t m, const uint64_t *mul, int32_t j) {
+    hilen_uint128 low = (hilen_uint128)m * mul[0];
+    hilen_uint128 high = (hilen_uint128)m * mul[1];
     return (uint64_t)(((low >> 64) + high) >> (j - 64));
 }
 
-math_decimal math_shortest(double value) {
+hilen_decimal hilen_shortest(double value) {
     uint64_t bits = 0;
     memcpy(&bits, &value, sizeof bits);
     uint64_t mantissa = bits & ((1ull << 52) - 1);
@@ -770,31 +770,31 @@ math_decimal math_shortest(double value) {
     bool vm_zeros = false;
     bool vr_zeros = false;
     if (e2 >= 0) {
-        uint32_t q = math_log10_pow2(e2) - (e2 > 3);
+        uint32_t q = hilen_log10_pow2(e2) - (e2 > 3);
         e10 = (int32_t)q;
-        int32_t k = MATH_POW5_BITS + math_pow5_bits((int32_t)q) - 1;
+        int32_t k = HILEN_POW5_BITS + hilen_pow5_bits((int32_t)q) - 1;
         int32_t i = -e2 + (int32_t)q + k;
-        vr = math_mul_shift(4 * m2, math_pow5_inv[q], i);
-        vp = math_mul_shift(4 * m2 + 2, math_pow5_inv[q], i);
-        vm = math_mul_shift(4 * m2 - 1 - mm_shift, math_pow5_inv[q], i);
+        vr = hilen_mul_shift(4 * m2, hilen_pow5_inv[q], i);
+        vp = hilen_mul_shift(4 * m2 + 2, hilen_pow5_inv[q], i);
+        vm = hilen_mul_shift(4 * m2 - 1 - mm_shift, hilen_pow5_inv[q], i);
         if (q <= 21) {
             if (mv % 5 == 0) {
-                vr_zeros = math_divides_pow5(mv, q);
+                vr_zeros = hilen_divides_pow5(mv, q);
             } else if (even) {
-                vm_zeros = math_divides_pow5(mv - 1 - mm_shift, q);
+                vm_zeros = hilen_divides_pow5(mv - 1 - mm_shift, q);
             } else {
-                vp -= math_divides_pow5(mv + 2, q);
+                vp -= hilen_divides_pow5(mv + 2, q);
             }
         }
     } else {
-        uint32_t q = math_log10_pow5(-e2) - (-e2 > 1);
+        uint32_t q = hilen_log10_pow5(-e2) - (-e2 > 1);
         e10 = (int32_t)q + e2;
         int32_t i = -e2 - (int32_t)q;
-        int32_t k = math_pow5_bits(i) - MATH_POW5_BITS;
+        int32_t k = hilen_pow5_bits(i) - HILEN_POW5_BITS;
         int32_t j = (int32_t)q - k;
-        vr = math_mul_shift(4 * m2, math_pow5[i], j);
-        vp = math_mul_shift(4 * m2 + 2, math_pow5[i], j);
-        vm = math_mul_shift(4 * m2 - 1 - mm_shift, math_pow5[i], j);
+        vr = hilen_mul_shift(4 * m2, hilen_pow5[i], j);
+        vp = hilen_mul_shift(4 * m2 + 2, hilen_pow5[i], j);
+        vm = hilen_mul_shift(4 * m2 - 1 - mm_shift, hilen_pow5[i], j);
         if (q <= 1) {
             vr_zeros = true;
             if (even) {
@@ -803,7 +803,7 @@ math_decimal math_shortest(double value) {
                 vp--;
             }
         } else if (q < 63) {
-            vr_zeros = math_divides_pow2(mv, q);
+            vr_zeros = hilen_divides_pow2(mv, q);
         }
     }
     int32_t removed = 0;
@@ -851,24 +851,24 @@ math_decimal math_shortest(double value) {
         }
         output = vr + (vr == vm || up);
     }
-    return (math_decimal){output, e10 + removed};
+    return (hilen_decimal){output, e10 + removed};
 }
 
-static uint32_t math_mul_shift_float(uint32_t m, uint64_t factor, int32_t shift) {
+static uint32_t hilen_mul_shift_float(uint32_t m, uint64_t factor, int32_t shift) {
     uint64_t low = (uint64_t)m * (uint32_t)factor;
     uint64_t high = (uint64_t)m * (uint32_t)(factor >> 32);
     return (uint32_t)(((low >> 32) + high) >> (shift - 32));
 }
 
-static uint32_t math_pow5_inv_float(uint32_t m, uint32_t q, int32_t j) {
-    return math_mul_shift_float(m, math_pow5_inv[q][1] + 1, j);
+static uint32_t hilen_pow5_inv_float(uint32_t m, uint32_t q, int32_t j) {
+    return hilen_mul_shift_float(m, hilen_pow5_inv[q][1] + 1, j);
 }
 
-static uint32_t math_pow5_float(uint32_t m, uint32_t i, int32_t j) {
-    return math_mul_shift_float(m, math_pow5[i][1], j);
+static uint32_t hilen_pow5_float(uint32_t m, uint32_t i, int32_t j) {
+    return hilen_mul_shift_float(m, hilen_pow5[i][1], j);
 }
 
-math_decimal math_shortest_float(float value) {
+hilen_decimal hilen_shortest_float(float value) {
     uint32_t bits = 0;
     memcpy(&bits, &value, sizeof bits);
     uint32_t mantissa = bits & ((1u << 23) - 1);
@@ -895,38 +895,38 @@ math_decimal math_shortest_float(float value) {
     bool vr_zeros = false;
     uint8_t last = 0;
     if (e2 >= 0) {
-        uint32_t q = math_log10_pow2(e2);
+        uint32_t q = hilen_log10_pow2(e2);
         e10 = (int32_t)q;
-        int32_t k = MATH_FLOAT_POW5_BITS + math_pow5_bits((int32_t)q) - 1;
+        int32_t k = HILEN_FLOAT_POW5_BITS + hilen_pow5_bits((int32_t)q) - 1;
         int32_t i = -e2 + (int32_t)q + k;
-        vr = math_pow5_inv_float(mv, q, i);
-        vp = math_pow5_inv_float(mp, q, i);
-        vm = math_pow5_inv_float(mm, q, i);
+        vr = hilen_pow5_inv_float(mv, q, i);
+        vp = hilen_pow5_inv_float(mp, q, i);
+        vm = hilen_pow5_inv_float(mm, q, i);
         if (q != 0 && (vp - 1) / 10 <= vm / 10) {
-            int32_t l = MATH_FLOAT_POW5_BITS + math_pow5_bits((int32_t)(q - 1)) - 1;
-            last = (uint8_t)(math_pow5_inv_float(mv, q - 1, -e2 + (int32_t)q - 1 + l) % 10);
+            int32_t l = HILEN_FLOAT_POW5_BITS + hilen_pow5_bits((int32_t)(q - 1)) - 1;
+            last = (uint8_t)(hilen_pow5_inv_float(mv, q - 1, -e2 + (int32_t)q - 1 + l) % 10);
         }
         if (q <= 9) {
             if (mv % 5 == 0) {
-                vr_zeros = math_divides_pow5(mv, q);
+                vr_zeros = hilen_divides_pow5(mv, q);
             } else if (even) {
-                vm_zeros = math_divides_pow5(mm, q);
+                vm_zeros = hilen_divides_pow5(mm, q);
             } else {
-                vp -= math_divides_pow5(mp, q);
+                vp -= hilen_divides_pow5(mp, q);
             }
         }
     } else {
-        uint32_t q = math_log10_pow5(-e2);
+        uint32_t q = hilen_log10_pow5(-e2);
         e10 = (int32_t)q + e2;
         int32_t i = -e2 - (int32_t)q;
-        int32_t k = math_pow5_bits(i) - MATH_FLOAT_POW5_BITS;
+        int32_t k = hilen_pow5_bits(i) - HILEN_FLOAT_POW5_BITS;
         int32_t j = (int32_t)q - k;
-        vr = math_pow5_float(mv, (uint32_t)i, j);
-        vp = math_pow5_float(mp, (uint32_t)i, j);
-        vm = math_pow5_float(mm, (uint32_t)i, j);
+        vr = hilen_pow5_float(mv, (uint32_t)i, j);
+        vp = hilen_pow5_float(mp, (uint32_t)i, j);
+        vm = hilen_pow5_float(mm, (uint32_t)i, j);
         if (q != 0 && (vp - 1) / 10 <= vm / 10) {
-            j = (int32_t)q - 1 - (math_pow5_bits(i + 1) - MATH_FLOAT_POW5_BITS);
-            last = (uint8_t)(math_pow5_float(mv, (uint32_t)(i + 1), j) % 10);
+            j = (int32_t)q - 1 - (hilen_pow5_bits(i + 1) - HILEN_FLOAT_POW5_BITS);
+            last = (uint8_t)(hilen_pow5_float(mv, (uint32_t)(i + 1), j) % 10);
         }
         if (q <= 1) {
             vr_zeros = true;
@@ -936,7 +936,7 @@ math_decimal math_shortest_float(float value) {
                 vp--;
             }
         } else if (q < 31) {
-            vr_zeros = math_divides_pow2(mv, q - 1);
+            vr_zeros = hilen_divides_pow2(mv, q - 1);
         }
     }
     int32_t removed = 0;
@@ -975,5 +975,5 @@ math_decimal math_shortest_float(float value) {
         }
         output = vr + (vr == vm || last >= 5);
     }
-    return (math_decimal){output, e10 + removed};
+    return (hilen_decimal){output, e10 + removed};
 }

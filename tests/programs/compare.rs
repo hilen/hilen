@@ -1,9 +1,9 @@
-//! `math compare`: the program as math writes its C next to variants of
+//! `hl compare`: the program as hilen writes its C next to variants of
 //! its C files, each built in the same way and run.
 
 use std::fs::{read_to_string, write};
 
-use super::{error_in, folder, math};
+use super::{error_in, folder, hilen};
 
 const PROGRAM: &str = "main {\n    print(7)\n}\n";
 
@@ -26,23 +26,23 @@ fn rows(stdout: &[u8]) -> Vec<(String, String)> {
 /// of 2 programs from the same C is the same text.
 #[test]
 fn each_variant_is_built_run_and_checked() {
-    let dir = folder(&[("main.math", PROGRAM)]);
-    let alone = math(&dir, &["compare", "main.math", "--runs", "1"]);
+    let dir = folder(&[("main.hl", PROGRAM)]);
+    let alone = hilen(&dir, &["compare", "main.hl", "--runs", "1"]);
     assert!(
         alone.status.success(),
         "{}",
         String::from_utf8_lossy(&alone.stderr)
     );
-    assert_eq!(rows(&alone.stdout), [("math".to_string(), "-".to_string())]);
+    assert_eq!(rows(&alone.stdout), [("hilen".to_string(), "-".to_string())]);
     let c = read_to_string(dir.path().join("target/.c/main/main.c")).unwrap();
-    assert!(c.contains("math_print_int64_line(7);"), "{c}");
+    assert!(c.contains("hilen_print_int64_line(7);"), "{c}");
     write(dir.path().join("main.copy.c"), &c).unwrap();
     write(dir.path().join("main.eight.c"), c.replace("(7);", "(8);")).unwrap();
-    let copied = math(
+    let copied = hilen(
         &dir,
         &[
             "compare",
-            "main.math",
+            "main.hl",
             "main.copy.c",
             "--runs",
             "2",
@@ -59,15 +59,15 @@ fn each_variant_is_built_run_and_checked() {
         rows(&copied.stdout)[1],
         ("copy".to_string(), "same".to_string())
     );
-    let original = read_to_string(dir.path().join("asm/math.s")).unwrap();
+    let original = read_to_string(dir.path().join("asm/hilen.s")).unwrap();
     let copy = read_to_string(dir.path().join("asm/copy.s")).unwrap();
     assert!(original.contains("main>:\n"), "{original}");
     assert_eq!(original, copy);
-    let other = math(
+    let other = hilen(
         &dir,
         &[
             "compare",
-            "main.math",
+            "main.hl",
             "main.copy.c",
             "main.eight.c",
             "--runs",
@@ -86,8 +86,8 @@ fn each_variant_is_built_run_and_checked() {
 
 #[test]
 fn a_variant_names_a_c_file_of_the_program() {
-    let dir = folder(&[("main.math", PROGRAM), ("other.fast.c", "int x;\n")]);
-    let told = error_in(&dir, &["compare", "main.math", "other.fast.c"]);
+    let dir = folder(&[("main.hl", PROGRAM), ("other.fast.c", "int x;\n")]);
+    let told = error_in(&dir, &["compare", "main.hl", "other.fast.c"]);
     assert!(
         told.contains("the program has no C file `other.c`, its C files are main.c"),
         "{told}"

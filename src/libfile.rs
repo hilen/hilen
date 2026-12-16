@@ -1,6 +1,6 @@
 //! A library file: the export of a library and its machine code in 1 file,
 //! so a program uses the library with no source of it. The machine code is
-//! 1 object file for each Math file of the library. The export comes first
+//! 1 object file for each Hilen file of the library. The export comes first
 //! in the file, a build that only needs to know what the library holds
 //! reads no machine code.
 
@@ -14,10 +14,10 @@ use serde::{Deserialize, Serialize};
 use crate::{error::Error, link::CLinks};
 
 /// The ending of a library file.
-pub const ENDING: &str = "mathlib";
+pub const ENDING: &str = "hllib";
 /// The first bytes of every library file. The digit is the form of the
 /// file, a compiler reads only the form it writes.
-const MAGIC: &[u8; 8] = b"MATHLIB4";
+const MAGIC: &[u8; 8] = b"HILENLB4";
 /// Each part of the file has its length in front of it, in this many bytes.
 const LENGTH: usize = 8;
 
@@ -53,9 +53,9 @@ pub struct About {
 
 pub struct Library {
     pub about: About,
-    /// The export, as Math code.
+    /// The export, as Hilen code.
     pub export: String,
-    /// The machine code, the object file of each Math file.
+    /// The machine code, the object file of each Hilen file.
     pub objects: Vec<Vec<u8>>,
 }
 
@@ -137,7 +137,7 @@ mod tests {
                     unlisted: true,
                     args: true,
                 },
-                linked: vec!["math_fn_geo.area".to_string()],
+                linked: vec!["hilen_fn_geo.area".to_string()],
             },
             export: "area(width: R, height: R) -> R { .. }\n".to_string(),
             objects: vec![vec![0, 1, 2, 255], vec![7]],
@@ -148,7 +148,7 @@ mod tests {
     fn a_library_file_reads_back_as_it_was_written() {
         let made = library();
         let bytes = made.to_bytes().unwrap();
-        let read = Library::from_bytes(&bytes, Path::new("geo.mathlib")).unwrap();
+        let read = Library::from_bytes(&bytes, Path::new("geo.hllib")).unwrap();
         assert_eq!(read.about, made.about);
         assert_eq!(read.export, made.export);
         assert_eq!(read.objects, made.objects);
@@ -156,14 +156,14 @@ mod tests {
 
     #[test]
     fn a_file_that_is_no_library_says_so() {
-        let path = Path::new("geo.mathlib");
+        let path = Path::new("geo.hllib");
         let told = |bytes: &[u8]| Library::from_bytes(bytes, path).err().unwrap().describe("");
         let other =
-            "geo.mathlib: this is no library file of this compiler, build the library again";
+            "geo.hllib: this is no library file of this compiler, build the library again";
         assert!(told(b"some text").ends_with(other));
-        assert!(told(b"MATHLIB0\0\0").ends_with(other));
+        assert!(told(b"HILENLB0\0\0").ends_with(other));
         let bytes = library().to_bytes().unwrap();
         let cut = &bytes[..bytes.len() - 2];
-        assert!(told(cut).ends_with("geo.mathlib: the library file is cut off"));
+        assert!(told(cut).ends_with("geo.hllib: the library file is cut off"));
     }
 }

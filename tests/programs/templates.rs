@@ -184,7 +184,7 @@ fn a_use_that_does_not_fit_a_template_is_refused() {
         error(
             "Point { x: R y: R }\nsquare T = a * a\n\nmain {\n    print(square(Point { x: 1 y: 2 }))\n}\n"
         ),
-        "main.math:5:11: `*` is not defined for a `Point` and a `Point`, in line 2 of `square` with `T` as `Point`"
+        "main.hl:5:11: `*` is not defined for a `Point` and a `Point`, in line 2 of `square` with `T` as `Point`"
     );
     // A method of a template struct is checked only for the types it is
     // called with.
@@ -195,40 +195,40 @@ fn a_use_that_does_not_fit_a_template_is_refused() {
     );
     assert_eq!(
         pair_error(&format!("{sum}    print(p.sum)\n}}\n")),
-        "main.math:9:13: `+` is not defined for a `Empty` and a `Empty`, in line 4 of `sum` with `T` as `Empty`"
+        "main.hl:9:13: `+` is not defined for a `Empty` and a `Empty`, in line 4 of `sum` with `T` as `Empty`"
     );
     assert_eq!(
         error("mid(x: T, y: T) = x\n\nmain {\n    print(mid(1, 2i))\n}\n"),
-        "main.math:4:18: `T` is a `Z` in this call, but this is a `C`"
+        "main.hl:4:18: `T` is a `Z` in this call, but this is a `C`"
     );
     assert_eq!(
         pair_error("main {\n    print(Pair { first: 1 second: 2i })\n}\n"),
-        "main.math:3:35: `T` is a `Z` in this `Pair`, but this is a `C`"
+        "main.hl:3:35: `T` is a `Z` in this `Pair`, but this is a `C`"
     );
     assert_eq!(
         pair_error("main {\n    x: Pair<C> = Pair { first: 1 second: 2 }\n}\n"),
-        "main.math:3:32: `T` is a `C` in this `Pair`, but this is a `Z`"
+        "main.hl:3:32: `T` is a `C` in this `Pair`, but this is a `Z`"
     );
     assert_eq!(
         pair_error(
             "total Pair<R> = a.first\n\nmain {\n    print(total(Pair { first: I second: I }))\n}\n"
         ),
-        "main.math:5:31: `T` is an `R` in this `Pair`, but this is a `C`"
+        "main.hl:5:31: `T` is an `R` in this `Pair`, but this is a `C`"
     );
     assert_eq!(
         pair_error("main {\n    p = Pair { first: 1 second: 2 }\n    print(p.nope)\n}\n"),
-        "main.math:4:13: `Pair<Z>` has no field and no method `nope`"
+        "main.hl:4:13: `Pair<Z>` has no field and no method `nope`"
     );
     assert_eq!(
         error("square T = a * a\n\nmain {\n    print(square(1, 2))\n}\n"),
-        "main.math:4:11: wrong number of arguments for `square`: 1 needed, 2 given"
+        "main.hl:4:11: wrong number of arguments for `square`: 1 needed, 2 given"
     );
     // 2 operators of a template can mean the same for 1 type of `T`.
     assert_eq!(
         pair_error(
             "Pair {\n    * R = first * a\n    * T = second * a\n}\n\nmain {\n    p = Pair { first: I second: I }\n    print(p * 2)\n    print(p * I)\n    print(Pair { first: 1.0 second: 2.0 } * 2.0)\n}\n"
         ),
-        "main.math:11:43: `*` is defined twice for a `Pair<R>` and an `R`"
+        "main.hl:11:43: `*` is defined twice for a `Pair<R>` and an `R`"
     );
 }
 
@@ -238,15 +238,15 @@ fn a_use_that_does_not_fit_a_template_is_refused() {
 fn a_template_nothing_uses_is_still_read() {
     assert_eq!(
         error("broken T = a + nothing\n\nmain {\n}\n"),
-        "main.math:1:16: unknown name `nothing`"
+        "main.hl:1:16: unknown name `nothing`"
     );
     assert_eq!(
         pair_error("Pair {\n    broken = first.x + second.go(1) + gone(1)\n}\n\nmain {\n}\n"),
-        "main.math:3:39: unknown function `gone`"
+        "main.hl:3:39: unknown function `gone`"
     );
     assert_eq!(
         pair_error("flip Pair = a.third\n\nmain {\n}\n"),
-        "main.math:2:15: `Pair` has no field and no method `third`"
+        "main.hl:2:15: `Pair` has no field and no method `third`"
     );
 }
 
@@ -254,23 +254,23 @@ fn a_template_nothing_uses_is_still_read() {
 fn a_t_outside_a_template_is_refused() {
     assert_eq!(
         error("main {\n    x: T = 1\n}\n"),
-        "main.math:2:8: `T` is known only in a template, and this code is in none"
+        "main.hl:2:8: `T` is known only in a template, and this code is in none"
     );
     assert_eq!(
         pair_error("main {\n    p: Pair = Pair { first: 1 second: 2 }\n}\n"),
-        "main.math:3:8: `Pair` with no `< >` is a `Pair` of `T`, which is known only in a template, and this code is in none. Write the type in full, like `Pair<R>`"
+        "main.hl:3:8: `Pair` with no `< >` is a `Pair` of `T`, which is known only in a template, and this code is in none. Write the type in full, like `Pair<R>`"
     );
     assert_eq!(
         error("zero -> T = 0\n\nmain {\n    print(zero)\n}\n"),
-        "main.math:4:11: nothing here says what `T` of `zero` is. Give the place a type, like `p: Point = zero(..)`, or write it in the call, like `zero<Point>(..)`"
+        "main.hl:4:11: nothing here says what `T` of `zero` is. Give the place a type, like `p: Point = zero(..)`, or write it in the call, like `zero<Point>(..)`"
     );
     assert_eq!(
         error("T { x: R }\n"),
-        "main.math:1:1: `T` stands for any type in a template, so no struct can have the name"
+        "main.hl:1:1: `T` stands for any type in a template, so no struct can have the name"
     );
     assert_eq!(
         error("main T {\n}\n"),
-        "main.math:1:1: `main` takes no parameters"
+        "main.hl:1:1: `main` takes no parameters"
     );
 }
 
@@ -278,28 +278,28 @@ fn a_t_outside_a_template_is_refused() {
 fn a_wrong_type_in_angle_brackets_is_refused() {
     assert_eq!(
         error("Point { x: R }\nf Point<R> = 1\n"),
-        "main.math:2:9: `Point` is no template, so no `< >` stands behind it"
+        "main.hl:2:9: `Point` is no template, so no `< >` stands behind it"
     );
     assert_eq!(
         error("f R<R> = 1\n"),
-        "main.math:1:5: `R` is no template, so no `< >` stands behind it"
+        "main.hl:1:5: `R` is no template, so no `< >` stands behind it"
     );
     assert_eq!(
         pair_error("f Pair<Pont> = 1\n"),
-        "main.math:2:8: unknown type `Pont`"
+        "main.hl:2:8: unknown type `Pont`"
     );
     assert_eq!(
         pair_error("f Pair<R = 1\n"),
-        "main.math:2:10: expected `>`, found `=`"
+        "main.hl:2:10: expected `>`, found `=`"
     );
     // A block of methods takes the type names of its struct.
     assert_eq!(
         pair_error("Pair<R> {\n    sum = first + second\n}\n"),
-        "main.math:2:6: a block of methods writes the type names of `Pair` as `Pair` defines them, `<T>`"
+        "main.hl:2:6: a block of methods writes the type names of `Pair` as `Pair` defines them, `<T>`"
     );
     assert_eq!(
         pair_error("main {\n    p = Pair<R> { first: true second: 2 }\n}\n"),
-        "main.math:3:26: `T` is an `R` in this `Pair`, but this is a `Bool`"
+        "main.hl:3:26: `T` is an `R` in this `Pair`, but this is a `Bool`"
     );
 }
 
@@ -310,11 +310,11 @@ fn a_template_struct_cannot_hold_itself() {
     let holds = "a struct cannot hold itself, but `Node` holds itself through this field";
     assert_eq!(
         pair_error("Node { value: R next: Pair<Node> }\n"),
-        format!("main.math:2:17: {holds}")
+        format!("main.hl:2:17: {holds}")
     );
     assert_eq!(
         error("Node { value: T next: Node }\n"),
-        format!("main.math:1:17: {holds}")
+        format!("main.hl:1:17: {holds}")
     );
 }
 
@@ -324,7 +324,7 @@ fn a_template_struct_cannot_hold_itself() {
 fn a_template_that_grows_with_each_call_is_refused() {
     assert_eq!(
         pair_error("grow T = grow(Pair { first: a second: a })\n\nmain {\n    grow(1)\n}\n"),
-        "main.math:2:15: this needs a `Pair` with more than 8 templates inside each other. A template that uses itself with a bigger type each time never ends"
+        "main.hl:2:15: this needs a `Pair` with more than 8 templates inside each other. A template that uses itself with a bigger type each time never ends"
     );
 }
 
@@ -411,11 +411,11 @@ main {
     assert_eq!(run(&format!("{bad}2))\n}}\n")), "1\n");
     assert_eq!(
         error(&format!("{bad}I))\n}}\n")),
-        "main.math:4:11: `bad` must give a `C`, but this is a `Z`, in line 1 of `bad` with `T` as `C`"
+        "main.hl:4:11: `bad` must give a `C`, but this is a `Z`, in line 1 of `bad` with `T` as `C`"
     );
     assert_eq!(
         error("Tagged { tag: R value: T }\n\nmain {\n    print(Tagged { tag: I value: 1 })\n}\n"),
-        "main.math:4:25: an `R` is needed here, but this is a `C`"
+        "main.hl:4:25: an `R` is needed here, but this is a `C`"
     );
 }
 
@@ -423,13 +423,13 @@ main {
 fn a_template_defined_twice_is_refused() {
     assert_eq!(
         pair_error("Pair {\n    sum = first\n    sum = second\n}\n"),
-        "main.math:4:5: method `sum` is defined twice for `Pair`"
+        "main.hl:4:5: method `sum` is defined twice for `Pair`"
     );
     assert_eq!(
         pair_error("Pair {\n    + Pair = self\n    + Pair = a\n}\n"),
-        "main.math:4:5: `+` is defined twice for these types"
+        "main.hl:4:5: `+` is defined twice for these types"
     );
-    let function = "main.math:2:1: function `f` is defined twice";
+    let function = "main.hl:2:1: function `f` is defined twice";
     assert_eq!(error("f T = a\nf R = a\n"), function);
     assert_eq!(error("f R = a\nf T = a\n"), function);
 }
@@ -442,7 +442,7 @@ fn a_mistake_in_a_copy_of_a_copy_is_told_at_the_first_use() {
         error(
             "Empty {}\ndouble T = a + a\ntwice T = double(double(a))\n\nmain {\n    print(twice(Empty {}))\n}\n"
         ),
-        "main.math:6:11: `+` is not defined for a `Empty` and a `Empty`, in line 2 of `double` with `T` as `Empty`"
+        "main.hl:6:11: `+` is not defined for a `Empty` and a `Empty`, in line 2 of `double` with `T` as `Empty`"
     );
 }
 
@@ -477,11 +477,11 @@ main {
     );
     assert_eq!(
         error("again T = again(a)\n\nmain {\n    again(1)\n}\n"),
-        "main.math:1:1: cannot tell what `again` gives, every way through it needs what `again` gives. Write its type behind a `->`"
+        "main.hl:1:1: cannot tell what `again` gives, every way through it needs what `again` gives. Write its type behind a `->`"
     );
     assert_eq!(
         error("double T = a + a\n\nmain {\n    double(1)\n}\n"),
-        "main.math:4:5: `main` can only give a `U8` exit code, end this line with `;` to discard the value"
+        "main.hl:4:5: `main` can only give a `U8` exit code, end this line with `;` to discard the value"
     );
     // 2 capital names compared are no type in `< >`.
     assert_eq!(
@@ -534,6 +534,6 @@ main {
     );
     assert_eq!(
         error("Node { value: T by: [Node: R] }\n\nmain {\n    print(1)\n}\n"),
-        "main.math:1:1: the key of a dictionary cannot hold an array, a dictionary, a function, a heap or a `Weak`"
+        "main.hl:1:1: the key of a dictionary cannot hold an array, a dictionary, a function, a heap or a `Weak`"
     );
 }

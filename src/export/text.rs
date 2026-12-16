@@ -1,5 +1,5 @@
 //! The export of a library: what the library gives to the code that uses
-//! it, as Math code the compiler writes from the source. A struct, a
+//! it, as Hilen code the compiler writes from the source. A struct, a
 //! constant, an `import C` block, a template and a small function stand in
 //! it as the source has them. A bigger function has only its head, with a
 //! body of `..`: its code is in the library file.
@@ -37,7 +37,7 @@ struct Writer<'a> {
     shared: HashMap<Place, usize>,
     exports: &'a Exports,
     /// The names of the structs, functions and constants of the library
-    /// that `export.math` does not give, and of the methods it gives on no
+    /// that `export.hl` does not give, and of the methods it gives on no
     /// struct.
     private: HashSet<String>,
     private_methods: HashSet<String>,
@@ -84,7 +84,7 @@ pub fn write(
     let defined = writer.defined(source);
     writer.check_names(name, &defined)?;
     writer.keep_private(&defined);
-    // The pieces stand in the order of `export.math`, each by the place of
+    // The pieces stand in the order of `export.hl`, each by the place of
     // its name there, then by its place in the source.
     let rank = |name: &str| exports.rank(name).unwrap_or(usize::MAX);
     let mut pieces: Vec<((usize, Place), String)> = Vec::new();
@@ -176,7 +176,7 @@ pub fn write(
             Refused::Unparsed(error) => error.describe("the export"),
             Refused::Changed => "the formatter changed its code".to_string(),
         };
-        Error::new(format!("the export of `{name}` is no Math code: {why}"))
+        Error::new(format!("the export of `{name}` is no Hilen code: {why}"))
     })
 }
 
@@ -293,7 +293,7 @@ impl Writer<'_> {
         defined
     }
 
-    /// Each name of `export.math` is a thing of the library, and each
+    /// Each name of `export.hl` is a thing of the library, and each
     /// method of a list a method of its struct.
     fn check_names(&self, library: &str, defined: &Defined) -> Result<(), Error> {
         for item in &self.exports.items {
@@ -329,7 +329,7 @@ impl Writer<'_> {
         Ok(())
     }
 
-    /// Keeps the names of what `export.math` does not give.
+    /// Keeps the names of what `export.hl` does not give.
     fn keep_private(&mut self, defined: &Defined) {
         self.private = defined
             .things
@@ -476,7 +476,7 @@ impl Writer<'_> {
     }
 
     /// The `import C` block at `index` with the C types and functions the
-    /// library gives, and the first place in `export.math` of a name it
+    /// library gives, and the first place in `export.hl` of a name it
     /// gives. None when it gives none of them.
     fn import(&self, source: &ast::Program, index: usize, text: &str) -> Option<(usize, String)> {
         let block = &source.imports[index];

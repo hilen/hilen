@@ -1,23 +1,23 @@
-#ifndef MATH_SYSTEM_H
-#define MATH_SYSTEM_H
+#ifndef HILEN_SYSTEM_H
+#define HILEN_SYSTEM_H
 
 #include <stdint.h>
 
 #include "result.h"
 #include "text.h"
 
-[[noreturn]] void math_fail(const char *message);
-[[noreturn]] void math_fail_text(TextView text);
-void math_refuse_null(const void *address, const char *function);
-Text math_env(TextView name);
-Text math_read_line();
-Text math_read_input();
-void math_keep_args(int64_t argc, char **argv, int64_t skip);
-Array math_args();
-Text math_command_name();
-[[noreturn]] void math_exit(uint8_t code);
+[[noreturn]] void hilen_fail(const char *message);
+[[noreturn]] void hilen_fail_text(TextView text);
+void hilen_refuse_null(const void *address, const char *function);
+Text hilen_env(TextView name);
+Text hilen_read_line();
+Text hilen_read_input();
+void hilen_keep_args(int64_t argc, char **argv, int64_t skip);
+Array hilen_args();
+Text hilen_command_name();
+[[noreturn]] void hilen_exit(uint8_t code);
 
-Text math_platform();
-Result_Text math_hostname();
+Text hilen_platform();
+Result_Text hilen_hostname();
 
 #endif

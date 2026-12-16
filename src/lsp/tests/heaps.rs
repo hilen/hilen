@@ -97,7 +97,7 @@ main {
 ";
 
 #[test]
-fn the_functions_of_a_heap_lead_to_std_heap_math() {
+fn the_functions_of_a_heap_lead_to_std_heap_hilen() {
     let index = full(JUMPS);
     let known = known(&index);
     for name in ["new", "weak", "get", "empty"] {
@@ -110,7 +110,7 @@ fn the_functions_of_a_heap_lead_to_std_heap_math() {
         let book = &books()[at];
         assert_eq!(
             &*book.text,
-            include_str!("../../../std/heap.math"),
+            include_str!("../../../std/heap.hl"),
             "{name}"
         );
         assert_eq!(&book.text[bytes], name);

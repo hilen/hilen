@@ -1,7 +1,7 @@
-//! `math compare`: a program as math writes its C, next to variants with C
+//! `hl compare`: a program as hilen writes its C, next to variants with C
 //! files changed by hand. Each one is built like the program, with the
 //! same flags, the same standard library and the same link, then run and
-//! taken apart. So a change of the C that math writes is weighed before it
+//! taken apart. So a change of the C that hilen writes is weighed before it
 //! goes into the compiler.
 //!
 //! A variant is a C file named like `main.fast.c`. It takes the place of
@@ -23,13 +23,13 @@ use crate::{
     options::Wanted,
 };
 
-/// The label of the program as math writes it.
-const MATH: &str = "math";
+/// The label of the program as hilen writes it.
+const HILEN: &str = "hilen";
 /// How many times each program runs for its time when the command does
 /// not say.
 pub const RUNS: usize = 5;
 
-/// What `math compare` is asked.
+/// What `hl compare` is asked.
 pub struct Asked<'a> {
     pub path: &'a Path,
     pub wanted: Wanted,
@@ -78,7 +78,7 @@ pub fn compare(asked: &Asked) -> Result<bool, Failed> {
     wanted.release = true;
     let folder = tempdir().map_err(Error::backend)?;
     let made = build(asked.path, Start::Main, &wanted)?;
-    let mut built = vec![(MATH.to_string(), kept(made, folder.path(), MATH)?)];
+    let mut built = vec![(HILEN.to_string(), kept(made, folder.path(), HILEN)?)];
     for variant in &variants {
         let swap = Swap {
             label: &variant.label,
@@ -128,7 +128,7 @@ pub fn compare(asked: &Asked) -> Result<bool, Failed> {
             write(&path, plain(&text))
                 .map_err(|error| Error::new(format!("cannot write {}: {error}", path.display())))?;
         }
-        let output = if program.label == MATH {
+        let output = if program.label == HILEN {
             "-"
         } else if program.outcome == compared[0].outcome {
             "same"
@@ -168,9 +168,9 @@ fn variants(paths: &[PathBuf]) -> Result<Vec<Variant>, Error> {
                 "a variant is a C file named like `main.fast.c`, which takes the place of `main.c`, but this is `{name}`"
             )));
         };
-        if label == MATH {
+        if label == HILEN {
             return Err(Error::new(format!(
-                "`{MATH}` is the label of the program as math writes it, so `{name}` needs another one"
+                "`{HILEN}` is the label of the program as hilen writes it, so `{name}` needs another one"
             )));
         }
         let text = read_to_string(path)
@@ -368,7 +368,7 @@ fn table<const N: usize>(rows: &[[String; N]]) -> String {
 mod tests {
     use super::*;
 
-    const MAC: &str = "/tmp/x/math:
+    const MAC: &str = "/tmp/x/hilen:
 (__TEXT,__text) section
 _helper:
 100000460:\tret
@@ -379,7 +379,7 @@ _main:
 100000470:\tret
 ";
 
-    const LINUX: &str = "/tmp/x/math:     file format elf64-x86-64
+    const LINUX: &str = "/tmp/x/hl:     file format elf64-x86-64
 
 Disassembly of section .text:
 
@@ -423,9 +423,9 @@ Disassembly of section .text:
             )
         );
         assert_eq!(
-            error("main.math.c").as_deref(),
+            error("main.hilen.c").as_deref(),
             Some(
-                "`math` is the label of the program as math writes it, so `main.math.c` needs another one"
+                "`hilen` is the label of the program as hilen writes it, so `main.hilen.c` needs another one"
             )
         );
     }

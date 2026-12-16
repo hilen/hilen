@@ -1,5 +1,5 @@
-//! The headers of the C of the Math files of the standard library, 1 for
-//! each file, like `text.math.h` for `text.math`. A header declares each
+//! The headers of the C of the Hilen files of the standard library, 1 for
+//! each file, like `text.hl.h` for `text.hl`. A header declares each
 //! function the C of its file gives the other C files, and defines each
 //! struct its file owns. `std.h` includes them all, so no other C declares
 //! one again.
@@ -48,7 +48,7 @@ const INTS: [&str; 8] = [
     "int8_t", "int16_t", "int32_t", "int64_t", "uint8_t", "uint16_t", "uint32_t", "uint64_t",
 ];
 
-/// The headers of the Math files `parts` of the standard library, whose
+/// The headers of the Hilen files `parts` of the standard library, whose
 /// functions that 1 file calls from another are `across`.
 pub fn std_headers(
     program: &Program,
@@ -213,8 +213,8 @@ fn header(
 
 /// The guard of the header of `file`, the only macro the header defines.
 pub fn guard_of(file: &str) -> String {
-    let stem = file.strip_suffix(".math").unwrap_or(file);
-    format!("MATH_{}_MATH_H", stem.to_uppercase())
+    let stem = file.strip_suffix(".hl").unwrap_or(file);
+    format!("HILEN_{}_HILEN_H", stem.to_uppercase())
 }
 
 #[cfg(test)]
@@ -222,7 +222,7 @@ mod tests {
     use crate::library::{FILES, HEADERS, STD_HEADER, header_of};
 
     #[test]
-    fn std_h_includes_the_header_of_each_math_file() {
+    fn std_h_includes_the_header_of_each_hilen_file() {
         let std = HEADERS
             .iter()
             .find(|header| header.name == STD_HEADER)

@@ -15,7 +15,7 @@ use crate::{
     typed::{Expr, ExprKind, Inside, Place, Type, heap::HeapOp},
 };
 
-/// Where the value of a place is: a local of Math or a field of one, or
+/// Where the value of a place is: a local of Hilen or a field of one, or
 /// memory of a list or a heap. `block` is the last heap on the way, whose
 /// value the place is in.
 pub(super) struct Spot {
@@ -34,7 +34,7 @@ impl Spot {
         self.local.is_none()
     }
 
-    /// The local of Math the place is in, None for memory.
+    /// The local of Hilen the place is in, None for memory.
     pub(super) fn local(&self) -> Option<usize> {
         self.local
     }
@@ -314,9 +314,9 @@ impl Writer<'_> {
     fn block_checks(&mut self, block: &str, way: Way, change: bool, ty: Type, f: &mut Frame) {
         if let Way::Unwrapped(message) = way {
             f.open();
-            f.call("math_print_error_begin();");
+            f.call("hilen_print_error_begin();");
             self.write_text(&format!("{message}`None`\n"), f);
-            f.call("math_expect_failed();");
+            f.call("hilen_expect_failed();");
             let none = f.close();
             f.nest(vec![(format!("if ({block} == nullptr)"), none)]);
         }

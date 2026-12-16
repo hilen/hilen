@@ -1,18 +1,18 @@
-# Math scripts
+# Hilen scripts
 
-Start a script with `#!/usr/bin/env math`, leave a blank line and write a
-`main` block. The file can have any name. Run it with `math path/to/script`
+Start a script with `#!/usr/bin/env hl`, leave a blank line and write a
+`main` block. The file can have any name. Run it with `hl path/to/script`
 or make it executable and run it directly. Both forms pass every argument
 after the filename to the script and keep the caller's working folder.
 The compiler prints no timing line in script mode.
 
-The nearest `math.toml` above the real script path supplies the project
-settings and dependencies. Ordinary Math files next to the manifest are
+The nearest `hilen.toml` above the real script path supplies the project
+settings and dependencies. Ordinary Hilen files next to the manifest are
 shared. Each script has its own `main` and runs independently. Without a
 manifest the script stands alone.
 
-Compiled scripts live under `math/scripts` in the user's cache folder.
-Math reuses a build while its sources, libraries, settings and compiler
+Compiled scripts live under `hilen/scripts` in the user's cache folder.
+Hilen reuses a build while its sources, libraries, settings and compiler
 stay the same.
 
 ## Arguments
@@ -32,8 +32,8 @@ arguments can skip parsing.
 - `-h` and `--help` print usage, comments above fields and defaults.
   An enum selects a subcommand. A case can hold a struct with its own options.
 
-See [arguments and flags](../examples/system/cli.math) and
-[subcommands](../examples/system/subcommands.math).
+See [arguments and flags](../examples/system/cli.hl) and
+[subcommands](../examples/system/subcommands.hl).
 
 ## Commands and exit codes
 
@@ -47,5 +47,5 @@ A final `U8` in `main` sets the exit code. A normal return without a value
 exits with zero. In `main`, `?` reports an error or missing optional value
 and exits with code 1.
 
-See [processes](../examples/system/process.math), [paths](../examples/system/paths.math)
-and [host information](../examples/system/host.math).
+See [processes](../examples/system/process.hl), [paths](../examples/system/paths.hl)
+and [host information](../examples/system/host.hl).

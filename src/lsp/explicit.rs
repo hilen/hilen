@@ -1,7 +1,7 @@
 //! The explicit code of an open file: the same code with everything the
 //! compiler finds on its own written out. An editor asks for it with the
-//! request `math/explicit` and shows it next to the file, under an address
-//! of its own like `math:explicit/main.math?of=file%3A%2F%2F%2Fapp%2Fmain.math`.
+//! request `hilen/explicit` and shows it next to the file, under an address
+//! of its own like `hilen:explicit/main.hl?of=file%3A%2F%2F%2Fapp%2Fmain.hl`.
 //! It opens that address like a file, so colors, hovers and jumps work in
 //! the explicit code too. The server keeps the last explicit code of each
 //! file that built, an editor shows it while the file has a problem.
@@ -39,7 +39,7 @@ pub enum ExplicitRequest {}
 impl RequestKind for ExplicitRequest {
     type Params = ExplicitParams;
     type Result = ExplicitResult;
-    const METHOD: &'static str = "math/explicit";
+    const METHOD: &'static str = "hilen/explicit";
 }
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -229,7 +229,7 @@ impl Server {
         let kept = self
             .explicit
             .get(uri)
-            .ok_or_else(|| format!("math has no explicit code of {}", uri.as_str()))?;
+            .ok_or_else(|| format!("hilen has no explicit code of {}", uri.as_str()))?;
         Ok(ExplicitResult {
             uri: address,
             text: kept.text.clone(),
@@ -274,18 +274,18 @@ mod tests {
 
     #[test]
     fn the_address_of_explicit_code_names_its_file() {
-        let file = Uri::from_str("file:///my%20app/main.math").unwrap();
+        let file = Uri::from_str("file:///my%20app/main.hl").unwrap();
         let address = explicit_uri(&file).unwrap();
         assert_eq!(
             address.as_str(),
-            "math:explicit/main.math?of=file%3A%2F%2F%2Fmy%2520app%2Fmain.math"
+            "hilen:explicit/main.hl?of=file%3A%2F%2F%2Fmy%2520app%2Fmain.hl"
         );
         assert_eq!(source_of(&address), Some(file));
-        let std = Uri::from_str("math:std/heap.math").unwrap();
+        let std = Uri::from_str("hilen:std/heap.hl").unwrap();
         let address = explicit_uri(&std).unwrap();
         assert_eq!(
             address.as_str(),
-            "math:explicit/heap.math?of=math%3Astd%2Fheap.math"
+            "hilen:explicit/heap.hl?of=hilen%3Astd%2Fheap.hl"
         );
         assert_eq!(source_of(&address), Some(std.clone()));
         assert_eq!(source_of(&std), None);

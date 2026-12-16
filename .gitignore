@@ -1,7 +1,7 @@
 /target
-# What `math` builds in the examples: their programs in the `target`
+# What `hilen` builds in the examples: their programs in the `target`
 # folders, and the library file of their library.
 /examples/**/target
-/examples/libraries/geo/geo.mathlib
+/examples/libraries/geo/geo.hllib
 /benchmarks/**/target
 /benchmarks/.venv

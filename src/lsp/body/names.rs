@@ -182,7 +182,7 @@ impl Body<'_> {
     }
 
     /// `Heap` or `Weak`, when a value of `ty` is one and the struct of it
-    /// in `std/heap.math` has the method `name`. It wins over a member of
+    /// in `std/heap.hl` has the method `name`. It wins over a member of
     /// the value inside, like the `weak` of `h.weak`.
     fn heap_owner(&self, ty: &Ty, name: &str) -> Option<&'static str> {
         let Ty::Of(outer, _) = ty else {

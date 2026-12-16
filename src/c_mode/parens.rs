@@ -185,7 +185,7 @@ mod tests {
         assert_eq!(bare("f((double)a, (int64_t)(a % b));"), None);
         assert_eq!(bare("f((Point){ .x = 1, .y = 2 });"), None);
         assert_eq!(bare("f((uint64_t *)&x);"), None);
-        assert_eq!(bare("if ((a + b) > c) math_fail(\"(x)\");"), None);
+        assert_eq!(bare("if ((a + b) > c) hilen_fail(\"(x)\");"), None);
         assert_eq!(bare("x = (a ? b : c) + 1;"), None);
     }
 }

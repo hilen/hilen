@@ -1,6 +1,6 @@
 //! Which lines of the C stand for which lines of the source. The C is cut
 //! into pieces, each a run of lines of the source and the run of lines of
-//! the C it became. A piece with no lines of the source is C that math
+//! the C it became. A piece with no lines of the source is C that hilen
 //! writes on its own, like the `#include` or the `main` of C. A piece with
 //! no lines of the C is source that makes no C there: empty lines,
 //! comments, and code whose C stands out of the order of the source.
@@ -147,7 +147,7 @@ impl Map<'_> {
 
     /// The pieces between 2 regions. The empty lines and comments right
     /// behind a region meet the empty lines on the other side, 1 to 1.
-    /// Then the C comes, since math writes its own lines in front of the
+    /// Then the C comes, since hilen writes its own lines in front of the
     /// code that needs them, and then the rest of the source, which makes
     /// no C there.
     fn between(&mut self, source: Range<usize>, c: Range<usize>) {
@@ -264,7 +264,7 @@ mod tests {
 
     /// A drop keeps its own function even for a single field.
     #[test]
-    fn math_writes_no_function_of_1_line() {
+    fn hilen_writes_no_function_of_1_line() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR"));
         let mut paths: Vec<_> = fs::read_dir(root.join("tests/sources"))
             .unwrap()
@@ -275,12 +275,12 @@ mod tests {
             let Some(name) = folder.file_name() else {
                 continue;
             };
-            let program = folder.join(name).with_extension("math");
+            let program = folder.join(name).with_extension("hl");
             if program.is_file() {
                 paths.push(program);
             }
         }
-        paths.retain(|path| path.extension().is_some_and(|ending| ending == "math"));
+        paths.retain(|path| path.extension().is_some_and(|ending| ending == "hl"));
         paths.sort();
         assert!(paths.len() > 10, "{paths:?}");
         for path in paths {
@@ -298,7 +298,7 @@ mod tests {
                 let lifecycle = (lines[head].starts_with("static void drop_")
                     || lines[head].starts_with("static void clone_"))
                     && (lines[head].ends_with("*self) {")
-                        || lines[head].ends_with("(void *ptr, const math_type *) {"));
+                        || lines[head].ends_with("(void *ptr, const hilen_type *) {"));
                 assert!(
                     own || body >= 2 || (lifecycle && body == 1),
                     "{name}: `{}` does 1 thing:\n{}",
@@ -331,8 +331,8 @@ main {
     print(copy.text)
 }
 "#;
-        let Ok(made) = c_of_text(text, "main.math") else {
-            panic!("main.math has no C");
+        let Ok(made) = c_of_text(text, "main.hl") else {
+            panic!("main.hl has no C");
         };
         let starts = made.starts(text);
         for (part, line) in [("clone %t", 7), ("drop %t", 11)] {
@@ -342,7 +342,7 @@ main {
     }
 
     /// A funnel joins a line of the source only to the C it became: the
-    /// head of a function to its head and not to the locals math declares
+    /// head of a function to its head and not to the locals hilen declares
     /// under it, a loop to its head, the step of a loop to its `}`, a value
     /// to the `return` that gives it, and the names an arm of a match binds
     /// to that arm.
@@ -356,34 +356,34 @@ main {
             piece_of(&text, &made.text, &made.starts(&text), part)
         };
         // `main {` stands on line 9, `x: R? = 5` on line 10 and `note` on
-        // line 15. The local the C of the function value of `explicit.math`
+        // line 15. The local the C of the function value of `explicit.hl`
         // declares at its top stands apart from every line.
-        let (lines, c) = at("some.math", "static void math_main() {");
+        let (lines, c) = at("some.hl", "static void hilen_main() {");
         assert_eq!((lines, c.len()), (9..10, 1), "{c:?}");
-        let (lines, c) = at("explicit.math", "double step = 0.0;");
+        let (lines, c) = at("explicit.hl", "double step = 0.0;");
         assert!(lines.is_empty(), "{lines:?} {c:?}");
-        let (lines, _) = at("some.math", "Option_R x = (Option_R)");
+        let (lines, _) = at("some.hl", "Option_R x = (Option_R)");
         assert_eq!(lines.start, 10);
-        assert_eq!(at("some.math", "Note note = (Note)").0.start, 15);
+        assert_eq!(at("some.hl", "Note note = (Note)").0.start, 15);
         // The loop of line 4, its body ends with `d++` on line 8 and the
         // `}` on line 9, and line 10 gives `prime`.
-        assert_eq!(at("loops.math", "while (1) {").0.start, 4);
-        assert_eq!(at("loops.math", "return prime;").0, 10..11);
+        assert_eq!(at("loops.hl", "while (1) {").0.start, 4);
+        assert_eq!(at("loops.hl", "return prime;").0, 10..11);
         assert_eq!(
-            at("loops.math", "for (int64_t i = 1; i <= 10; i++)")
+            at("loops.hl", "for (int64_t i = 1; i <= 10; i++)")
                 .0
                 .start,
             15
         );
         // The arms of `match shape` stand on lines 9 and 10.
         assert_eq!(
-            at("explicit_match.math", "r = shape.as.Circle.value_0;")
+            at("explicit_match.hl", "r = shape.as.Circle.value_0;")
                 .0
                 .start,
             9
         );
         assert_eq!(
-            at("explicit_match.math", "w = shape.as.Rect.value_0;")
+            at("explicit_match.hl", "w = shape.as.Rect.value_0;")
                 .0
                 .start,
             10
@@ -401,8 +401,8 @@ main {
     }
 }
 ";
-        let Ok(made) = c_of_text(source, "ranges.math") else {
-            panic!("ranges.math has no C");
+        let Ok(made) = c_of_text(source, "ranges.hl") else {
+            panic!("ranges.hl has no C");
         };
         let c = made.text;
         assert!(c.contains("for (int64_t i = 1; i < 3; i++)"), "{c}");
@@ -414,7 +414,7 @@ main {
     /// value to its head, and the C of each arm to the arm.
     #[test]
     fn a_function_of_1_value_joins_its_c() {
-        let path = "match.math";
+        let path = "match.hl";
         let text = source(path);
         let Ok(made) = c_of_text(&text, path) else {
             panic!("{path} has no C");
@@ -444,13 +444,13 @@ main {
             piece_of(&text, &made.text, &made.starts, part)
         };
         assert_eq!(
-            at("line_drops.math", "Option<File>.Some(held: File) => {")
+            at("line_drops.hl", "Option<File>.Some(held: File) => {")
                 .0
                 .start,
             33
         );
-        assert_eq!(at("line_drops.math", "Option<File>.None => {").0.start, 34);
-        assert_eq!(at("raw.math", "print(text)").0, 8..9);
+        assert_eq!(at("line_drops.hl", "Option<File>.None => {").0.start, 34);
+        assert_eq!(at("raw.hl", "print(text)").0, 8..9);
     }
 
     fn code(text: &str, marks: Vec<(usize, usize)>, regions: Vec<Region>) -> CCode {
@@ -473,7 +473,7 @@ main {
     #[test]
     fn the_head_of_the_c_and_its_main_have_no_source() {
         let source = "A = 1\n\nmain {\n    print(A)\n}\n";
-        let c = "#include \"std.h\"\n\nstatic const double A = 1.0;\n\nstatic void math_main() {\n    math_print_double_line(A);\n}\n\nint main() {\n}\n";
+        let c = "#include \"std.h\"\n\nstatic const double A = 1.0;\n\nstatic void hilen_main() {\n    hilen_print_double_line(A);\n}\n\nint main() {\n}\n";
         let made = code(
             c,
             vec![(1, 2), (3, 4), (4, 5), (5, 6)],
@@ -500,7 +500,7 @@ main {
     fn source_with_no_c_is_a_piece_of_no_lines_of_the_c() {
         let source = "Point {\n    x: R\n}\nmain {\n    print(1)\n}";
         let c =
-            "#include \"std.h\"\nstatic void math_main() {\n    math_print_double_line(1.0);\n}";
+            "#include \"std.h\"\nstatic void hilen_main() {\n    hilen_print_double_line(1.0);\n}";
         let made = code(c, vec![(4, 1), (5, 2), (6, 3)], vec![region(4, 6, 1..4)]);
         assert_eq!(
             made.starts(source),
@@ -512,8 +512,8 @@ main {
     fn one_funnel_covers_all_instances_of_a_template() {
         let source =
             "double T = a * 2\n\nmain {\n    print(double(5))\n    print(double(5.4))\n}\n";
-        let Ok(made) = c_of_text(source, "functions.math") else {
-            panic!("functions.math has no C");
+        let Ok(made) = c_of_text(source, "functions.hl") else {
+            panic!("functions.hl has no C");
         };
         let starts = made.starts(source);
         let piece = |part| piece_of(source, &made.text, &starts, part);
@@ -521,13 +521,13 @@ main {
         assert_eq!(lines, 1..2);
         assert_eq!(piece("static double double_R("), (lines, body.clone()));
         assert_eq!(body.last().unwrap(), "}");
-        assert_eq!(piece("static void math_main()").0, 3..4);
+        assert_eq!(piece("static void hilen_main()").0, 3..4);
     }
 
     #[test]
     fn a_struct_joins_its_c_and_a_comment_makes_none() {
         let source = "Point {\n    x: R\n}\n\n// a note\nmain {\n    print(1)\n}";
-        let c = "#include \"std.h\"\n\ntypedef struct Point {\n    double x;\n} Point;\n\nstatic const int table = 1;\n\nstatic void math_main() {\n    math_print_double_line(1.0);\n}";
+        let c = "#include \"std.h\"\n\ntypedef struct Point {\n    double x;\n} Point;\n\nstatic const int table = 1;\n\nstatic void hilen_main() {\n    hilen_print_double_line(1.0);\n}";
         let made = code(
             c,
             vec![(6, 8), (7, 9), (8, 10)],
@@ -553,7 +553,7 @@ main {
     #[test]
     fn an_empty_line_in_a_function_makes_no_c() {
         let source = "main {\n    print(1)\n\n    print(2)\n}";
-        let c = "static void math_main() {\n    a;\n    b;\n}";
+        let c = "static void hilen_main() {\n    a;\n    b;\n}";
         let made = code(
             c,
             vec![(1, 0), (2, 1), (4, 2), (5, 3)],

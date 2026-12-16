@@ -4,34 +4,34 @@
 
 #include "memory.h"
 
-_Atomic int64_t math_live = 0;
+_Atomic int64_t hilen_live = 0;
 
-_Atomic int64_t math_clones = 0;
+_Atomic int64_t hilen_clones = 0;
 
-static void math_tell_live() {
-    fprintf(stderr, "lists left: %lld\n", (long long)math_live);
+static void hilen_tell_live() {
+    fprintf(stderr, "lists left: %lld\n", (long long)hilen_live);
 }
 
-static void math_tell_clones() {
-    fprintf(stderr, "clones: %lld\n", (long long)math_clones);
+static void hilen_tell_clones() {
+    fprintf(stderr, "clones: %lld\n", (long long)hilen_clones);
 }
 
-__attribute__((constructor)) static void math_watch() {
-    if (getenv("MATH_LISTS") != nullptr) {
-        atexit(math_tell_live);
+__attribute__((constructor)) static void hilen_watch() {
+    if (getenv("HILEN_LISTS") != nullptr) {
+        atexit(hilen_tell_live);
     }
-    if (getenv("MATH_CLONES") != nullptr) {
-        atexit(math_tell_clones);
+    if (getenv("HILEN_CLONES") != nullptr) {
+        atexit(hilen_tell_clones);
     }
 }
 
-void math_stop(const char *message) {
+void hilen_stop(const char *message) {
     fflush(stdout);
     fprintf(stderr, "error: %s\n", message);
     exit(1);
 }
 
-void math_add_bytes(math_bytes *to, const char *bytes, size_t length) {
+void hilen_add_bytes(hilen_bytes *to, const char *bytes, size_t length) {
     if (to->length + length > to->capacity) {
         size_t capacity = to->capacity < 64 ? 64 : to->capacity;
         while (capacity < to->length + length) {
@@ -39,7 +39,7 @@ void math_add_bytes(math_bytes *to, const char *bytes, size_t length) {
         }
         char *grown = realloc(to->bytes, capacity);
         if (grown == nullptr) {
-            math_stop("out of memory");
+            hilen_stop("out of memory");
         }
         to->bytes = grown;
         to->capacity = capacity;

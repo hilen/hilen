@@ -1,5 +1,5 @@
 //! The explicit code of the files of a project and the export of a
-//! library, for an editor and for `math explicit` and `math export`.
+//! library, for an editor and for `hl explicit` and `hl export`.
 
 use std::{fs::read_to_string, path::Path};
 
@@ -54,7 +54,7 @@ pub fn explicit_of(path: &Path) -> Result<String, Failed> {
     };
     let Some(at) = project.requested_file(path) else {
         return Err(Error::new(format!(
-            "{} is no source file of the project, name 1 of its `.math` files",
+            "{} is no source file of the project, name 1 of its `.hl` files",
             path.display()
         ))
         .into());
@@ -159,7 +159,7 @@ fn looked(project: &Project, exports: &mut Vec<(String, String)>) -> Result<Expl
             )
         })
         .collect();
-    // An editor shows the mistakes of `export.math` too.
+    // An editor shows the mistakes of `export.hl` too.
     let export = if front.program {
         None
     } else {

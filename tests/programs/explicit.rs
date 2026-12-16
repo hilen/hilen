@@ -6,7 +6,7 @@ use std::{path::Path, process::Command};
 
 use tempfile::tempdir;
 
-use super::{error, error_in, folder, freed, math, run};
+use super::{error, error_in, folder, freed, hilen, run};
 
 #[test]
 fn functions_have_their_whole_head() {
@@ -211,7 +211,7 @@ fn let_makes_a_new_name() {
     assert_eq!(run(source), "6\n2\n");
     assert_eq!(
         error("main {\n    let x = 1\n    let x = 2\n}\n"),
-        "main.math:3:9: `x` is already defined in this function"
+        "main.hl:3:9: `x` is already defined in this function"
     );
 }
 
@@ -230,10 +230,10 @@ fn main() -> Void {
 }
 ";
     assert_eq!(run(source), "3\n");
-    let dir = folder(&[("main.math", "test fn adds() -> R {\n    expect(true)\n}\n")]);
+    let dir = folder(&[("main.hl", "test fn adds() -> R {\n    expect(true)\n}\n")]);
     assert_eq!(
-        error_in(&dir, &["test", "main.math"]),
-        "main.math:1:19: test `adds` gives no value, so its head writes `-> Void` or nothing"
+        error_in(&dir, &["test", "main.hl"]),
+        "main.hl:1:19: test `adds` gives no value, so its head writes `-> Void` or nothing"
     );
 }
 
@@ -244,27 +244,27 @@ fn a_written_piece_has_to_be_right() {
         error(&format!(
             "{point}impl Point {{\n    fn x2(mut self: Point) -> R {{\n        return self.x * 2.0\n    }}\n}}\n"
         )),
-        "main.math:6:15: `x2` does not change its value, so its `self` has no `mut`"
+        "main.hl:6:15: `x2` does not change its value, so its `self` has no `mut`"
     );
     assert_eq!(
         error(&format!(
             "{point}impl Point {{\n    fn grow(self: Point) -> Void {{\n        self.x += 1.0\n    }}\n}}\n"
         )),
-        "main.math:6:13: `grow` changes its value, so its head writes `mut self`"
+        "main.hl:6:13: `grow` changes its value, so its head writes `mut self`"
     );
     assert_eq!(
         error(&format!(
             "{point}impl Point {{\n    fn x2(self: Text) -> R {{\n        return self.x\n    }}\n}}\n"
         )),
-        "main.math:6:17: `self` of `x2` is a `Point`, but it is written as a `Text`"
+        "main.hl:6:17: `self` of `x2` is a `Point`, but it is written as a `Text`"
     );
     assert_eq!(
         error("fn same(mut a: R) -> R {\n    return a\n}\n"),
-        "main.math:1:13: `same` does not change `a`, so `a` has no `mut`"
+        "main.hl:1:13: `same` does not change `a`, so `a` has no `mut`"
     );
     assert_eq!(
         error("main {\n    for x: Z in [1.5] {\n        print(x)\n    }\n}\n"),
-        "main.math:2:12: `x` is an `R`, but it is written as a `Z`"
+        "main.hl:2:12: `x` is an `R`, but it is written as a `Z`"
     );
 }
 
@@ -274,13 +274,13 @@ fn the_copies_of_a_function_made_in_place_are_listed_right() {
         error(
             "main {\n    step = 1.0\n    f: R -> R = fn[step](a: R) -> R { return a }\n    print(f(1.0))\n}\n"
         ),
-        "main.math:3:20: the function does not use `step` of the code around it, so `step` does not stand in its `[ ]`"
+        "main.hl:3:20: the function does not use `step` of the code around it, so `step` does not stand in its `[ ]`"
     );
     assert_eq!(
         error(
             "main {\n    step = 1.0\n    f: R -> R = fn[](a: R) -> R { return a + step }\n    print(f(1.0))\n}\n"
         ),
-        "main.math:3:17: the function uses `step` of the code around it, so `step` stands in its `[ ]`"
+        "main.hl:3:17: the function uses `step` of the code around it, so `step` stands in its `[ ]`"
     );
 }
 
@@ -290,15 +290,15 @@ fn clone_and_drop_fit_their_value() {
         error(
             "File {\n    name: Text\n}\n\nFile {\n    drop {}\n}\n\nmain {\n    f = File { name: \"a\" }\n    g = f.clone()\n}\n"
         ),
-        "main.math:11:11: a `File` cannot be cloned, `File` has `drop` code and no `clone` code, so it is never copied"
+        "main.hl:11:11: a `File` cannot be cloned, `File` has `drop` code and no `clone` code, so it is never copied"
     );
     assert_eq!(
         error("main {\n    x = 5\n    x.drop()\n}\n"),
-        "main.math:3:7: a `Z` has no `drop` of its own, so no code runs when it goes"
+        "main.hl:3:7: a `Z` has no `drop` of its own, so no code runs when it goes"
     );
     assert_eq!(
         error("main {\n    w = Weak.new(5)\n}\n"),
-        "main.math:2:18: a `Heap<T>` is needed here, but this is a `Z`"
+        "main.hl:2:18: a `Heap<T>` is needed here, but this is a `Z`"
     );
 }
 
@@ -342,13 +342,13 @@ fn main() -> Void {
         error(
             "main {\n    Point.type {\n        Struct(info) {\n            d: Builder<Text> = info.builder\n        }\n        _ {}\n    }\n}\n\nPoint {\n    x: R\n}\n"
         ),
-        "main.math:4:24: a `Builder` builds a struct or a case of an enum"
+        "main.hl:4:24: a `Builder` builds a struct or a case of an enum"
     );
     assert_eq!(
         error(
             "main {\n    Point.type {\n        Struct(info) {\n            d = info.builder()\n            print(d.build(1))\n        }\n        _ {}\n    }\n}\n\nPoint {\n    x: R\n}\n"
         ),
-        "main.math:5:21: wrong number of arguments for `build`: 0 needed, 1 given"
+        "main.hl:5:21: wrong number of arguments for `build`: 0 needed, 1 given"
     );
 }
 
@@ -375,7 +375,7 @@ fn main() -> Void {
         error(
             "Point {\n    x: R\n}\n\nmain {\n    Point.type {\n        Struct(info) {\n            print(info.fields.map(fn(a: Field) -> Text {\n                b = a.name\n                return b\n            }))\n        }\n        _ {}\n    }\n}\n"
         ),
-        "main.math:8:35: this array is known while the program is built, so its method runs then, with a function that gives 1 value, like `fn(a: Field) -> Text { return a.name }`"
+        "main.hl:8:35: this array is known while the program is built, so its method runs then, with a function that gives 1 value, like `fn(a: Field) -> Text { return a.name }`"
     );
 }
 
@@ -385,7 +385,7 @@ fn a_number_of_a_template_has_its_type_written() {
     assert_eq!(run(source), "4\n4.5\n10.5\n");
     assert_eq!(
         error("twice T -> T = a * T(2)\n\nmain {\n    print(twice(\"x\"))\n}\n"),
-        "main.math:4:11: `T(..)` gives a number, but `T` is a `Text` here, in line 1 of `twice` with `T` as `Text`"
+        "main.hl:4:11: `T(..)` gives a number, but `T` is a `Text` here, in line 1 of `twice` with `T` as `Text`"
     );
 }
 
@@ -455,9 +455,9 @@ fn main() -> Void {
 /// holds one with a `drop`.
 #[test]
 fn drops_are_written_where_they_run() {
-    let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/sources/line_drops.math");
+    let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/sources/line_drops.hl");
     let kept = tempdir().unwrap();
-    let written = Command::new(env!("CARGO_BIN_EXE_math"))
+    let written = Command::new(env!("CARGO_BIN_EXE_hl"))
         .args(["explicit", file.to_str().unwrap()])
         .current_dir(kept.path())
         .env("XDG_CACHE_HOME", kept.path())
@@ -530,8 +530,8 @@ fn main() -> Void {
 /// sides keep the same lines.
 #[test]
 fn a_match_is_written_like_rust() {
-    let dir = folder(&[("main.math", MATCHES)]);
-    let written = math(&dir, &["explicit", "main.math"]);
+    let dir = folder(&[("main.hl", MATCHES)]);
+    let written = hilen(&dir, &["explicit", "main.hl"]);
     assert!(
         written.status.success(),
         "{}",
@@ -659,8 +659,8 @@ main {
     print(double(QUARTER))
 }
 ";
-    let dir = folder(&[("main.math", source)]);
-    let written = math(&dir, &["explicit", "main.math"]);
+    let dir = folder(&[("main.hl", source)]);
+    let written = hilen(&dir, &["explicit", "main.hl"]);
     assert!(
         written.status.success(),
         "{}",
@@ -687,8 +687,8 @@ fn main() -> Void {
 /// and `Dictionary<K, V>`, and the values made by `new` and `empty`.
 #[test]
 fn a_list_is_written_with_its_long_names() {
-    let dir = folder(&[("main.math", LISTS)]);
-    let written = math(&dir, &["explicit", "main.math"]);
+    let dir = folder(&[("main.hl", LISTS)]);
+    let written = hilen(&dir, &["explicit", "main.hl"]);
     assert!(
         written.status.success(),
         "{}",

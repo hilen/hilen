@@ -1,4 +1,4 @@
-//! The macros the C of a Math file sees: the ones `std.h` and the headers
+//! The macros the C of a Hilen file sees: the ones `std.h` and the headers
 //! of C it includes define, as the `cc` of this machine reads them. A name
 //! of the C that is one of them would be replaced by the macro.
 
@@ -40,18 +40,18 @@ static DEFINED: LazyLock<HashSet<String>> = LazyLock::new(|| {
             if let Some(path) = &kept
                 && let Err(error) = keep(&names, path)
             {
-                eprintln!("math: the macros of C were not kept: {error}");
+                eprintln!("hl: the macros of C were not kept: {error}");
             }
             names
         }
         Err(error) => {
-            eprintln!("math: the macros of C are not known, {error}");
+            eprintln!("hl: the macros of C are not known, {error}");
             HashSet::new()
         }
     }
 });
 
-/// A header the C of a Math file includes defines a macro named `name`.
+/// A header the C of a Hilen file includes defines a macro named `name`.
 pub fn is_macro(name: &str) -> bool {
     DEFINED.contains(name)
 }
@@ -64,7 +64,7 @@ fn read() -> Result<HashSet<String>, String> {
         write(folder.path().join(header.name), header.text).map_err(written)?;
     }
     // The writer of the C of the standard library asks for these macros,
-    // so its headers are not made yet. A header of a Math file defines no
+    // so its headers are not made yet. A header of a Hilen file defines no
     // macro but its guard, so the guard alone stands for it.
     for file in &FILES {
         let guard = guard_of(file.name);

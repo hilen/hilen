@@ -53,19 +53,19 @@ main {
 fn a_guard_needs_an_option_or_a_result_and_an_else_that_fits() {
     assert_eq!(
         error("main {\n    x = 5 else { 0 }\n}\n"),
-        "main.math:2:9: an `else` behind a value unwraps an `Option` or a `Result`, but this is a `Z`"
+        "main.hl:2:9: an `else` behind a value unwraps an `Option` or a `Result`, but this is a `Z`"
     );
     assert_eq!(
         error("main {\n    x = [1: 2].get(1) else { print(1) }\n}\n"),
-        "main.math:2:30: this `else` leaves with `return`, `break`, `continue` or `exit`, or it gives a `Z`"
+        "main.hl:2:30: this `else` leaves with `return`, `break`, `continue` or `exit`, or it gives a `Z`"
     );
     assert_eq!(
         error("main {\n    x = [1: 2].get(1) else { \"no\" }\n}\n"),
-        "main.math:2:30: this `else` gives a `Text`, but the value in front of it holds a `Z`"
+        "main.hl:2:30: this `else` gives a `Text`, but the value in front of it holds a `Z`"
     );
     assert_eq!(
         error("main {\n    x = make_folder(\"a\") else { return }\n}\n"),
-        "main.math:2:9: a bare `Result` holds no value, so an `else` behind it has nothing to give"
+        "main.hl:2:9: a bare `Result` holds no value, so an `else` behind it has nothing to give"
     );
 }
 

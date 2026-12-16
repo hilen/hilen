@@ -17,7 +17,7 @@ use crate::{
 };
 
 impl<'a> Tables<'a> {
-    /// Takes the block of functions of `Heap` or `Weak` of `std/heap.math`
+    /// Takes the block of functions of `Heap` or `Weak` of `std/heap.hl`
     /// into the tables, and says if the block is one. Each method and each
     /// `static` function is a template by the `T` of its type. The compiler
     /// calls the C of `copy` and `drop` itself, so no code calls them.

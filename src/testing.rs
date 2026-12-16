@@ -1,4 +1,4 @@
-//! `math test`: builds the tests of a program or a project into 1 program,
+//! `hl test`: builds the tests of a program or a project into 1 program,
 //! and runs each test in a program of its own, so a test that stops cannot
 //! stop the others.
 
@@ -119,5 +119,5 @@ fn cannot_start(error: &io::Error) -> Failed {
 fn write_out(out: &mut impl Write, text: &str) -> Result<(), Failed> {
     out.write_all(text.as_bytes())
         .and_then(|()| out.flush())
-        .map_err(|error| Error::new(format!("math test: cannot write: {error}")).into())
+        .map_err(|error| Error::new(format!("hl test: cannot write: {error}")).into())
 }

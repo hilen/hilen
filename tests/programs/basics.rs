@@ -21,17 +21,17 @@ const FORMULA_PRINTS: &str = "14\n5.344535435783466e+69\n";
 /// folder builds and runs, also a second time, from the kept code.
 #[test]
 fn a_file_named_functions_runs() {
-    let dir = folder(&[("functions.math", "main {\n    print(1)\n}\n")]);
-    assert_eq!(run_in(&dir, "functions.math"), "1\n");
-    assert_eq!(run_in(&dir, "functions.math"), "1\n");
+    let dir = folder(&[("functions.hl", "main {\n    print(1)\n}\n")]);
+    assert_eq!(run_in(&dir, "functions.hl"), "1\n");
+    assert_eq!(run_in(&dir, "functions.hl"), "1\n");
 }
 
 #[test]
 fn run_builds_the_program_and_starts_it() {
     let dir = tempdir().unwrap();
-    let file = dir.path().join("main.math");
+    let file = dir.path().join("main.hl");
     write(&file, FORMULA).unwrap();
-    let output = Command::new(env!("CARGO_BIN_EXE_math"))
+    let output = Command::new(env!("CARGO_BIN_EXE_hl"))
         .arg("run")
         .arg(&file)
         .output()
@@ -60,9 +60,9 @@ fn run_builds_the_program_and_starts_it() {
 #[test]
 fn run_of_a_source_with_a_mistake_starts_nothing() {
     let dir = tempdir().unwrap();
-    let file = dir.path().join("main.math");
+    let file = dir.path().join("main.hl");
     write(&file, "f R {\n    a\n}\n").unwrap();
-    let output = Command::new(env!("CARGO_BIN_EXE_math"))
+    let output = Command::new(env!("CARGO_BIN_EXE_hl"))
         .arg("run")
         .arg(&file)
         .output()
@@ -71,7 +71,7 @@ fn run_of_a_source_with_a_mistake_starts_nothing() {
     assert!(output.stdout.is_empty());
     let told = String::from_utf8(output.stderr).unwrap();
     assert!(
-        told.ends_with("main.math: no `main` function, a program starts in `main { }`\n"),
+        told.ends_with("main.hl: no `main` function, a program starts in `main { }`\n"),
         "{told}"
     );
 }
@@ -98,7 +98,7 @@ main {
 }
 
 #[test]
-fn operators_follow_the_order_of_math() {
+fn operators_follow_the_order_of_hilen() {
     let found = values(&[
         "1 + 2 * 3",
         "(1 + 2) * 3",
@@ -151,7 +151,7 @@ fn an_unknown_function_is_refused() {
     print(g(1))
 }
 ";
-    assert_eq!(error(source), "main.math:2:11: unknown function `g`");
+    assert_eq!(error(source), "main.hl:2:11: unknown function `g`");
 }
 
 #[test]
@@ -160,7 +160,7 @@ fn an_unknown_name_is_refused() {
     y
 }
 ";
-    assert_eq!(error(source), "main.math:2:5: unknown name `y`");
+    assert_eq!(error(source), "main.hl:2:5: unknown name `y`");
 }
 
 #[test]
@@ -175,7 +175,7 @@ main {
 ";
     assert_eq!(
         error(source),
-        "main.math:6:11: wrong number of arguments for `f`: 1 needed, 2 given"
+        "main.hl:6:11: wrong number of arguments for `f`: 1 needed, 2 given"
     );
 }
 
@@ -187,7 +187,7 @@ fn a_call_without_a_value_is_not_a_number() {
 ";
     assert_eq!(
         error(source),
-        "main.math:2:15: this call gives no value, but a number is needed here"
+        "main.hl:2:15: this call gives no value, but a number is needed here"
     );
 }
 
@@ -199,7 +199,7 @@ fn a_call_without_a_value_cannot_be_printed() {
 ";
     assert_eq!(
         error(source),
-        "main.math:2:11: this call gives no value, but a value is needed here"
+        "main.hl:2:11: this call gives no value, but a value is needed here"
     );
 }
 
@@ -210,7 +210,7 @@ fn a_function_with_a_written_result_needs_a_value() {
 ";
     assert_eq!(
         error(source),
-        "main.math:2:1: `f` must give a `R`, but its body ends without a value"
+        "main.hl:2:1: `f` must give a `R`, but its body ends without a value"
     );
 }
 
@@ -222,7 +222,7 @@ fn a_broken_formula_is_refused() {
 ";
     assert_eq!(
         error(source),
-        "main.math:2:14: expected a number, a name or `(`, found `)`"
+        "main.hl:2:14: expected a number, a name or `(`, found `)`"
     );
 }
 
@@ -233,7 +233,7 @@ fn a_program_needs_a_main() {
 ";
     assert_eq!(
         error(source),
-        "main.math: no `main` function, a program starts in `main { }`"
+        "main.hl: no `main` function, a program starts in `main { }`"
     );
 }
 
@@ -241,19 +241,19 @@ fn a_program_needs_a_main() {
 fn main_rejects_other_return_types() {
     assert_eq!(
         error("main {\n    1 + 2\n}\n"),
-        "main.math:2:7: `main` can only give a `U8` exit code, end this line with `;` to discard the value"
+        "main.hl:2:7: `main` can only give a `U8` exit code, end this line with `;` to discard the value"
     );
     assert_eq!(
         error("main R {\n}\n"),
-        "main.math:1:1: `main` takes no parameters"
+        "main.hl:1:1: `main` takes no parameters"
     );
     assert_eq!(
         error("main -> R {\n    1\n}\n"),
-        "main.math:1:1: `main` can only give `Void` or a `U8` exit code, remove `-> R`"
+        "main.hl:1:1: `main` can only give `Void` or a `U8` exit code, remove `-> R`"
     );
 }
 
-/// A text in quotes stands only as the value of `print`. Math has no text
+/// A text in quotes stands only as the value of `print`. Hilen has no text
 /// values.
 #[test]
 fn print_writes_a_text() {
@@ -266,10 +266,10 @@ fn print_writes_a_text() {
     assert_eq!(run(source), "Ip V4\nsay \"hi\"\tand \\ go\nnext\n\n");
     assert_eq!(
         error("main {\n    print(\"abc\n}\n"),
-        "main.math:2:11: this text has no `\"` at its end, a text ends on its line"
+        "main.hl:2:11: this text has no `\"` at its end, a text ends on its line"
     );
     assert_eq!(
         error("main {\n    print(\"a\\q\")\n}\n"),
-        "main.math:2:13: a text knows the escapes `\\\"`, `\\\\`, `\\{`, `\\n` and `\\t`"
+        "main.hl:2:13: a text knows the escapes `\\\"`, `\\\\`, `\\{`, `\\n` and `\\t`"
     );
 }

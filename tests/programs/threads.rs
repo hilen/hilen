@@ -198,7 +198,7 @@ fn local_atomics_use_native_storage() {
     ] {
         assert!(c.contains(native), "{native} missing in {c}");
     }
-    assert!(!c.contains("math_atomic_alloc"), "{c}");
+    assert!(!c.contains("hilen_atomic_alloc"), "{c}");
 }
 
 #[test]
@@ -422,7 +422,7 @@ main {
             assert!(!c.contains(&wrapper), "unexpected {wrapper}");
         }
     }
-    for runtime in ["math_shared", "math_atomic"] {
+    for runtime in ["hilen_shared", "hilen_atomic"] {
         for method in ["clone", "drop"] {
             assert!(c.contains(&format!("{runtime}_{method}(")), "{c}");
         }

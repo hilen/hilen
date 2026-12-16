@@ -67,7 +67,7 @@ fn load(header: &str) -> HeaderNames {
     if let Some(path) = &kept
         && let Err(error) = keep(&names, path)
     {
-        eprintln!("math: the names of {header} were not kept: {error}");
+        eprintln!("hl: the names of {header} were not kept: {error}");
     }
     names
 }
@@ -98,7 +98,7 @@ fn ask(header: &str) -> Option<HeaderNames> {
 
 /// The names of the text `cc -E -dD` writes: the name of each `#define`,
 /// and the names the rest declares. A name with a `_` in front is left
-/// out, no name of Math starts with one.
+/// out, no name of Hilen starts with one.
 fn read(text: &str) -> HeaderNames {
     let mut names = HeaderNames::default();
     let mut code = String::with_capacity(text.len());
@@ -274,7 +274,7 @@ mod tests {
     }
 
     #[test]
-    fn cc_tells_the_names_of_math_h() {
+    fn cc_tells_the_names_of_hilen_h() {
         let names = names_of("math.h");
         for name in ["sqrt", "pow", "hypot", "sqrtf", "double_t"] {
             assert!(names.declared.contains(name), "{name}");

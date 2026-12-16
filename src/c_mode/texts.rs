@@ -91,7 +91,7 @@ impl Writer<'_> {
     /// Writes a piece of text.
     pub(super) fn write_text(&self, text: &str, f: &mut Frame) {
         if !text.is_empty() {
-            f.call(format!("math_print_c({});", c_string(text)));
+            f.call(format!("hilen_print_c({});", c_string(text)));
         }
     }
 
@@ -257,12 +257,12 @@ impl Writer<'_> {
         self.write_pieces(pieces, &values, &mut line, f);
         let apart = f.close();
         let made = if apart.is_empty() {
-            f.temp("Text", "made", &line.call("math_format"), true)
+            f.temp("Text", "made", &line.call("hilen_format"), true)
         } else {
-            f.call("math_print_begin();");
+            f.call("hilen_print_begin();");
             f.extend(apart);
             line.flush(f);
-            f.temp("Text", "made", "math_print_end()", true)
+            f.temp("Text", "made", "hilen_print_end()", true)
         };
         for value in &values {
             self.done_with(value.ty, &value.text, value.owned, f);
@@ -362,14 +362,14 @@ impl Writer<'_> {
     /// The writes go to the stream `out` from here on.
     pub(super) fn begin_out(&self, out: Out, f: &mut Frame) {
         if out == Out::Stderr {
-            f.call("math_print_error_begin();");
+            f.call("hilen_print_error_begin();");
         }
     }
 
     /// The writes go back to where they went before `begin_out`.
     pub(super) fn end_out(&self, out: Out, f: &mut Frame) {
         if out == Out::Stderr {
-            f.call("math_print_error_end();");
+            f.call("hilen_print_error_end();");
         }
     }
 
@@ -445,7 +445,7 @@ impl Writer<'_> {
         f: &mut Frame,
     ) {
         f.open();
-        f.call("math_print_error_begin();");
+        f.call("hilen_print_error_begin();");
         let mut line = Line::default();
         line.letters(message);
         let count = values.len();
@@ -462,7 +462,7 @@ impl Writer<'_> {
         }
         line.letters("\n");
         line.flush(f);
-        f.call("math_expect_failed();");
+        f.call("hilen_expect_failed();");
         let fail = f.close();
         f.nest(vec![(format!("if (!{})", wrapped(holds)), fail)]);
     }
@@ -503,7 +503,7 @@ impl Writer<'_> {
     ) -> CExpr {
         let failed = self.is_case(value.ty, &whole.text, 1);
         f.open();
-        f.call("math_print_error_begin();");
+        f.call("hilen_print_error_begin();");
         let mut line = Line::default();
         line.letters(message);
         if option {
@@ -513,7 +513,7 @@ impl Writer<'_> {
         }
         line.letters("\n");
         line.flush(f);
-        f.call("math_expect_failed();");
+        f.call("hilen_expect_failed();");
         let fail = f.close();
         f.nest(vec![(format!("if ({failed})"), fail)]);
         if ty == Type::Unit {

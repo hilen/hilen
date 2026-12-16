@@ -3,7 +3,7 @@ use std::{
     process::Command,
 };
 
-use super::{build, error, folder, freed, math, run, run_in};
+use super::{build, error, folder, freed, hilen, run, run_in};
 
 #[test]
 fn a_c_function_takes_and_gives_numbers_texts_and_handles() {
@@ -54,8 +54,8 @@ fn a_text_of_c_is_a_copy_and_every_text_is_freed() {
 
 main {
     print(strlen("ab" + "cd"))
-    print(getenv("MATH_LISTS"))
-    print(getenv("MATH_NO_SUCH_NAME"))
+    print(getenv("HILEN_LISTS"))
+    print(getenv("HILEN_NO_SUCH_NAME"))
     copy = strdup("x" + "y")
     print(copy + "!")
 }
@@ -113,7 +113,7 @@ main {
 #[test]
 fn a_null_where_the_head_has_no_question_mark_stops_the_program() {
     let (dir, output) = build(
-        "import C <stdlib.h> {\n    getenv Text -> CText\n}\n\nmain {\n    print(getenv(\"MATH_NO_SUCH_NAME\"))\n}\n",
+        "import C <stdlib.h> {\n    getenv Text -> CText\n}\n\nmain {\n    print(getenv(\"HILEN_NO_SUCH_NAME\"))\n}\n",
     );
     assert!(output.status.success());
     let program = Command::new(dir.path().join("target").join("main"))
@@ -132,27 +132,27 @@ fn a_head_with_a_type_c_has_no_value_for_is_refused() {
     let types = "a C function takes and gives numbers of up to 64 bits, `Bool`, `Text`, `CText` and handle types";
     assert_eq!(
         error("import C <math.h> {\n    sum [R] -> R\n}\n"),
-        format!("main.math:2:9: C has no [R], {types}")
+        format!("main.hl:2:9: C has no [R], {types}")
     );
     assert_eq!(
         error("import C <math.h> {\n    wide U128 -> R\n}\n"),
-        format!("main.math:2:10: C has no U128, {types}")
+        format!("main.hl:2:10: C has no U128, {types}")
     );
     assert_eq!(
         error("import C <stdio.h> {\n    puts CText -> I32\n}\n"),
-        "main.math:2:10: a `CText` is a text that C gives, so a value `puts` takes is a `Text`"
+        "main.hl:2:10: a `CText` is a text that C gives, so a value `puts` takes is a `Text`"
     );
     assert_eq!(
         error("import C <math.h> {\n    frexp(value: R, exponent -> I32) -> R\n}\n"),
-        "main.math:2:21: C gives only a text or a handle back through a parameter, and `frexp` gives a `I32` back here"
+        "main.hl:2:21: C gives only a text or a handle back through a parameter, and `frexp` gives a `I32` back here"
     );
     assert_eq!(
         error("import C <stdlib.h> {\n    abs I64 -> I64\n}\n"),
-        "main.math:2:5: `abs` belongs to the standard library, a program cannot define it"
+        "main.hl:2:5: `abs` belongs to the standard library, a program cannot define it"
     );
     assert_eq!(
         error("import C <stdlib.h> {\n    Memory = void *\n}\n\nMemory {\n    size: R\n}\n"),
-        "main.math:2:5: type `Memory` is defined twice"
+        "main.hl:2:5: type `Memory` is defined twice"
     );
 }
 
@@ -163,19 +163,19 @@ fn a_call_that_gets_a_value_back_needs_a_name_there() {
         error(&format!(
             "{head}main {{\n    print(posix_memalign(1, 64, 8))\n}}\n"
         )),
-        "main.math:7:26: `posix_memalign` gives a value back here, so a name stands here"
+        "main.hl:7:26: `posix_memalign` gives a value back here, so a name stands here"
     );
     assert_eq!(
         error(&format!(
             "{head}main {{\n    memory = 1\n    print(posix_memalign(memory, 64, 8))\n}}\n"
         )),
-        "main.math:8:26: `posix_memalign` gives a `Memory?` back here, but this is a `Z`"
+        "main.hl:8:26: `posix_memalign` gives a `Memory?` back here, but this is a `Z`"
     );
     assert_eq!(
         error(&format!(
             "{head}main {{\n    print([64].map(posix_memalign))\n}}\n"
         )),
-        "main.math:7:20: C gives a value back through a parameter of `posix_memalign`, so it is no function value"
+        "main.hl:7:20: C gives a value back through a parameter of `posix_memalign`, so it is no function value"
     );
 }
 
@@ -227,26 +227,26 @@ fn only_a_program_that_calls_sqlite_links_it() {
 #[test]
 fn a_library_gives_its_c_functions_and_its_c_library_to_its_users() {
     let dir = folder(&[
-        ("chars/math.toml", "[package]\nname = \"chars\"\n"),
+        ("chars/hilen.toml", "[package]\nname = \"chars\"\n"),
         (
-            "chars/chars.math",
+            "chars/chars.hl",
             "import C \"sqlite3\" <sqlite3.h> {\n    sqlite3_libversion_number -> I32\n}\n\nimport C <ctype.h> {\n    toupper I32 -> I32\n}\n\nupper I32 -> I32 = toupper(a)\n\nversion_above I32 -> Bool = sqlite3_libversion_number > a\n",
         ),
         (
-            "chars/export.math",
+            "chars/export.hl",
             "upper\nversion_above\ntoupper\nsqlite3_libversion_number\n",
         ),
         (
-            "app/math.toml",
+            "app/hilen.toml",
             "[package]\nname = \"app\"\n\n[dependencies]\nchars = { path = \"../chars\" }\n",
         ),
         (
-            "app/main.math",
+            "app/main.hl",
             "main {\n    print(chars.upper(98))\n    print(chars.toupper(99))\n    print(chars.version_above(3000000))\n}\n",
         ),
     ]);
     assert_eq!(run_in(&dir, "app"), "66\n67\ntrue\n");
-    let output = math(&dir, &["export", "chars"]);
+    let output = hilen(&dir, &["export", "chars"]);
     let export = String::from_utf8(output.stdout).unwrap();
     assert!(
         export.contains("\nimport C <ctype.h> {\n    toupper I32 -> I32\n}\n"),
@@ -259,7 +259,7 @@ fn a_library_gives_its_c_functions_and_its_c_library_to_its_users() {
 }
 
 /// The C of a program declares no function and no struct of the standard
-/// library itself. `std.h` includes a header for each Math file of it, and
+/// library itself. `std.h` includes a header for each Hilen file of it, and
 /// each of those compiles alone.
 #[test]
 fn a_program_takes_the_standard_library_from_its_headers() {
@@ -270,10 +270,10 @@ fn a_program_takes_the_standard_library_from_its_headers() {
     assert!(output.status.success());
     let folder = dir.path().join("target/.c/main");
     let c = read_to_string(folder.join("main.c")).unwrap();
-    assert!(c.contains("math_op_C_add_C("), "{c}");
+    assert!(c.contains("hilen_op_C_add_C("), "{c}");
     assert!(c.contains("Text_add("), "{c}");
     for line in [
-        "C math_op_C_add_C(C, C);",
+        "C hilen_op_C_add_C(C, C);",
         "Text Text_add(TextView, TextView);",
         "typedef struct C {",
     ] {
@@ -283,15 +283,15 @@ fn a_program_takes_the_standard_library_from_its_headers() {
     let mut headers = Vec::new();
     for entry in read_dir(&std).unwrap() {
         let name = entry.unwrap().file_name().to_string_lossy().into_owned();
-        if name.ends_with(".math.h") {
+        if name.ends_with(".hl.h") {
             headers.push(name);
         }
     }
     assert!(
-        headers.contains(&"complex.math.h".to_string()),
+        headers.contains(&"complex.hl.h".to_string()),
         "{headers:?}"
     );
-    assert!(headers.contains(&"text.math.h".to_string()), "{headers:?}");
+    assert!(headers.contains(&"text.hl.h".to_string()), "{headers:?}");
     let alone = std.join("alone.c");
     for name in &headers {
         write(&alone, format!("#include \"{name}\"\n")).unwrap();
@@ -326,10 +326,10 @@ fn a_number_from_c_needs_no_local() {
 }
 
 /// The C that uses `sqrt` and `^` includes `math.h` and declares no
-/// function of it. A Math name that `math.h` takes gets a number, a field
+/// function of it. A Hilen name that `math.h` takes gets a number, a field
 /// keeps its name.
 #[test]
-fn math_h_gives_the_c_functions_of_numbers() {
+fn hilen_h_gives_the_c_functions_of_numbers() {
     let source = "NAN = 2.5\n\nhypot R = sqrt(a) ^ 2\n\nCorner {\n    hypot: R\n}\n\nmain {\n    corner = Corner { hypot: 9 }\n    print(hypot(corner.hypot) + NAN)\n}\n";
     assert_eq!(run(source), "11.5\n");
     let (dir, output) = build(source);
@@ -349,7 +349,7 @@ fn math_h_gives_the_c_functions_of_numbers() {
 }
 
 /// The C includes the headers of the C functions it calls, and declares
-/// none of them itself. A Math name a header has gets a number.
+/// none of them itself. A Hilen name a header has gets a number.
 #[test]
 fn the_c_includes_the_headers_of_its_c_functions() {
     let source = "import C <ctype.h> <string.h> {\n    strlen Text -> U64\n    toupper I32 -> I32\n}\n\nstrchr I32 -> I32 = toupper(a)\n\nmain {\n    print(strlen(\"four\"))\n    print(strchr(97))\n}\n";
@@ -382,7 +382,7 @@ fn a_constant_of_c_is_read_by_its_name() {
     assert!(!c.contains("EOF()") && !c.contains("stdout()"), "{c}");
 }
 
-/// A Math function that changes nothing and cannot stop the program goes
+/// A Hilen function that changes nothing and cannot stop the program goes
 /// into the line of another call. One that prints keeps its order, with a
 /// local of its own.
 #[test]

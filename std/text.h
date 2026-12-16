@@ -1,5 +1,5 @@
-#ifndef MATH_TEXT_H
-#define MATH_TEXT_H
+#ifndef HILEN_TEXT_H
+#define HILEN_TEXT_H
 
 #include <stdint.h>
 
@@ -21,7 +21,7 @@ Text Text_with_length(int64_t length);
 Text Text_of_c(const char *bytes);
 Text Text_clone(TextView text);
 void Text_drop(Text text);
-const char *math_terminated(TextView text, Text *held);
+const char *hilen_terminated(TextView text, Text *held);
 int64_t Text_count(TextView text);
 bool Text_is_empty(TextView text);
 int64_t Text_size(TextView text);
@@ -30,7 +30,7 @@ bool Text_eq(TextView first, TextView second);
 bool Text_eq_bytes(TextView text, const char *bytes, int64_t length);
 bool Text_lt(TextView first, TextView second);
 uint64_t Text_hash(TextView text);
-uint64_t math_hash_text(uint64_t hash, TextView text);
+uint64_t hilen_hash_text(uint64_t hash, TextView text);
 Text Text_add(TextView first, TextView second);
 void Text_add_assign(Text *text, TextView piece);
 void Text_add_assign_bytes(Text *text, const char *bytes, int64_t added);
@@ -49,9 +49,9 @@ bool Text_starts_with(TextView text, TextView part);
 bool Text_ends_with(TextView text, TextView part);
 Text Text_part(TextView text, int64_t from, int64_t to);
 TextView Text_part_view(TextView text, int64_t from, int64_t to);
-Text math_letter(int64_t code);
+Text hilen_letter(int64_t code);
 
-Array math_texts_new();
-void math_texts_add(Array *list, const char *bytes, int64_t length);
+Array hilen_texts_new();
+void hilen_texts_add(Array *list, const char *bytes, int64_t length);
 
 #endif

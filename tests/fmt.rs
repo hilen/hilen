@@ -1,4 +1,4 @@
-//! `math fmt` reads a program on stdin and prints it formatted.
+//! `hl fmt` reads a program on stdin and prints it formatted.
 
 use std::{
     fs::read_to_string,
@@ -7,7 +7,7 @@ use std::{
 };
 
 fn fmt(source: &str) -> Output {
-    let mut child = Command::new(env!("CARGO_BIN_EXE_math"))
+    let mut child = Command::new(env!("CARGO_BIN_EXE_hl"))
         .arg("fmt")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -39,7 +39,7 @@ fn fmt_prints_the_formatted_program() {
 /// Explicit code keeps its words and its heads, like `fn[step](a: R)`.
 #[test]
 fn fmt_keeps_explicit_code_as_it_is() {
-    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/sources/explicit.math");
+    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/sources/explicit.hl");
     let source = read_to_string(path).unwrap();
     let output = fmt(&source);
     assert!(
@@ -164,18 +164,18 @@ fn fmt_lays_out_the_long_names_of_lists() {
 
 #[test]
 fn script_header_stays_on_the_first_line() {
-    let output = fmt("#!/usr/bin/env math\nmain{\nprint(1)\n}\n");
+    let output = fmt("#!/usr/bin/env hl\nmain{\nprint(1)\n}\n");
     assert!(output.status.success(), "{output:?}");
     assert_eq!(
         output.stdout,
-        b"#!/usr/bin/env math\n\nmain {\n    print(1)\n}\n"
+        b"#!/usr/bin/env hl\n\nmain {\n    print(1)\n}\n"
     );
 }
 
 #[test]
 fn fmt_separates_functions_and_keeps_their_comments() {
-    let input = "#!/usr/bin/env math\n// Compute twice.\ndouble R=2*a\n// First line\n// Second line\nmain{} test adds{}\n";
-    let expected = "#!/usr/bin/env math\n\n// Compute twice.\ndouble R = 2 * a\n\n// First line\n// Second line\nmain {}\n\ntest adds {}\n";
+    let input = "#!/usr/bin/env hl\n// Compute twice.\ndouble R=2*a\n// First line\n// Second line\nmain{} test adds{}\n";
+    let expected = "#!/usr/bin/env hl\n\n// Compute twice.\ndouble R = 2 * a\n\n// First line\n// Second line\nmain {}\n\ntest adds {}\n";
     for source in [input, expected] {
         let output = fmt(source);
         assert!(output.status.success(), "{output:?}");

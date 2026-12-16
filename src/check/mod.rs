@@ -496,7 +496,7 @@ impl<'a> Tables<'a> {
                 format!("test `{}` is defined twice", test.name),
             ));
         }
-        // `math run` starts a function or a test by the name alone.
+        // `hl run` starts a function or a test by the name alone.
         if self
             .functions
             .of(test.pos.origin.unit(), &test.name)
@@ -505,7 +505,7 @@ impl<'a> Tables<'a> {
             return Err(Error::at(
                 test.pos,
                 format!(
-                    "test `{}` has the name of a function, `math run` would start the function",
+                    "test `{}` has the name of a function, `hl run` would start the function",
                     test.name
                 ),
             ));

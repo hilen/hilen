@@ -59,29 +59,29 @@ use crate::{
     slot::{Held, take},
 };
 
-/// The word after `math` that starts the language server.
+/// The word after `hl` that starts the language server.
 const SERVER: &str = "lsp";
-/// The word after `math` that builds a program and starts it.
+/// The word after `hl` that builds a program and starts it.
 const RUN: &str = "run";
-/// The word after `math` that builds the tests of a program and runs each.
+/// The word after `hl` that builds the tests of a program and runs each.
 const TEST: &str = "test";
-/// The word in front of the arguments that `math run` passes on to the
+/// The word in front of the arguments that `hl run` passes on to the
 /// program.
 const ARGUMENTS: &str = "--";
-/// The word after `math` that formats the program on stdin.
+/// The word after `hl` that formats the program on stdin.
 const FORMAT: &str = "fmt";
-/// The word after `math` that prints what a library exports.
+/// The word after `hl` that prints what a library exports.
 const EXPORT: &str = "export";
-/// The word after `math` that prints the explicit code of a file.
+/// The word after `hl` that prints the explicit code of a file.
 const EXPLICIT: &str = "explicit";
-/// The word after `math` that prints the C of a file, see `c_mode`.
+/// The word after `hl` that prints the C of a file, see `c_mode`.
 const C: &str = "c";
-/// The word after `math` that compares a program with variants of its C,
+/// The word after `hl` that compares a program with variants of its C,
 /// see `compare`.
 const COMPARE: &str = "compare";
-/// The flag of `math compare` that says how many times each program runs.
+/// The flag of `hl compare` that says how many times each program runs.
 const RUNS_FLAG: &str = "--runs";
-/// The flag of `math compare` that names the folder for the disassembly.
+/// The flag of `hl compare` that names the folder for the disassembly.
 const ASM_FLAG: &str = "--asm";
 /// The name of the text on stdin in the place of a mistake, like
 /// `<stdin>:2:5`. An editor knows by it that the code only does not parse
@@ -93,7 +93,7 @@ fn main() -> ExitCode {
     let outcome = match arguments.as_slice() {
         [word] if word == SERVER => serve()
             .map(|()| ExitCode::SUCCESS)
-            .map_err(|error| error.describe("math lsp")),
+            .map_err(|error| error.describe("hl lsp")),
         [word] if word == FORMAT => fmt(),
         [word, rest @ ..] if word == RUN => {
             let (wanted, rest) = build_flags(rest);
@@ -113,10 +113,10 @@ fn main() -> ExitCode {
         },
         [word, file] if word == EXPORT => export_of(Path::new(file))
             .map_err(told(file))
-            .and_then(|text| print(&text, "math export")),
+            .and_then(|text| print(&text, "hl export")),
         [word, file] if word == EXPLICIT => explicit_of(Path::new(file))
             .map_err(told(file))
-            .and_then(|text| print(&text, "math explicit")),
+            .and_then(|text| print(&text, "hl explicit")),
         [word, rest @ ..] if word == COMPARE => match compare_words(rest) {
             Some((asked, file)) => compare(&asked)
                 .map(|same| {
@@ -131,7 +131,7 @@ fn main() -> ExitCode {
         },
         [word, file] if word == C => c_of(Path::new(file))
             .map_err(told(file))
-            .and_then(|code| print(&code.text, "math c")),
+            .and_then(|code| print(&code.text, "hl c")),
         [file, passed @ ..] if script::is_script(Path::new(file)) => run(
             Path::new(file),
             Start::Main,
@@ -163,7 +163,7 @@ fn build_flags(words: &[String]) -> (Wanted, &[String]) {
     (wanted, &words[taken..])
 }
 
-/// What `math compare` is asked by the words behind `compare`: build
+/// What `hl compare` is asked by the words behind `compare`: build
 /// flags, the program, then its variants, `--runs` and `--asm` in any
 /// order. Gives the path of the program as written too. None for words
 /// that ask nothing of it.
@@ -197,15 +197,15 @@ fn compare_words(words: &[String]) -> Option<(Asked<'_>, &str)> {
     Some((asked, file))
 }
 
-/// Tells how to call `math`.
+/// Tells how to call `hl`.
 fn usage() -> ExitCode {
     eprintln!(
-        "usage: math <script with #!/usr/bin/env math> [arguments]\n       math [build flags] <file.math or project folder>\n       math run [build flags] <file.math or project folder> [function that takes no value] [-- arguments]\n       math test [build flags] <file.math or project folder>\n       math export <library file or project folder>\n       math explicit <file.math>\n       math c <file.math or library folder>\n       math compare [build flags] <file.math or project folder> [<file>.<label>.c ...] [--runs N] [--asm folder]\n       math fmt < file.math\n       math lsp\nbuild flags: --release for the profile `release`, -O0 to -O3, -Os, -g, -g0, -flto, -fno-lto, and any other flag of cc"
+        "usage: hl <script with #!/usr/bin/env hl> [arguments]\n       hl [build flags] <file.hl or project folder>\n       hl run [build flags] <file.hl or project folder> [function that takes no value] [-- arguments]\n       hl test [build flags] <file.hl or project folder>\n       hl export <library file or project folder>\n       hl explicit <file.hl>\n       hl c <file.hl or library folder>\n       hl compare [build flags] <file.hl or project folder> [<file>.<label>.c ...] [--runs N] [--asm folder]\n       hl fmt < file.hl\n       hl lsp\nbuild flags: --release for the profile `release`, -O0 to -O3, -Os, -g, -g0, -flto, -fno-lto, and any other flag of cc"
     );
     ExitCode::from(2)
 }
 
-/// Where `math run` starts the program and the arguments it passes on,
+/// Where `hl run` starts the program and the arguments it passes on,
 /// from the words behind the file: a function or none, then `--` and the
 /// arguments or nothing. None for any other words.
 fn run_words(words: &[String]) -> Option<(Start<'_>, &[String])> {
@@ -258,7 +258,7 @@ fn kept_program(built: &Path) -> Option<Held> {
         Ok(held) => held,
         Err(error) => {
             eprintln!(
-                "math: the program starts from a new file, no kept one could be written: {error}"
+                "hl: the program starts from a new file, no kept one could be written: {error}"
             );
             None
         }
@@ -271,22 +271,22 @@ fn fmt() -> Result<ExitCode, String> {
     let mut source = String::new();
     stdin()
         .read_to_string(&mut source)
-        .map_err(|error| format!("math fmt: cannot read the text: {error}"))?;
+        .map_err(|error| format!("hl fmt: cannot read the text: {error}"))?;
     let text = match format(&source) {
         Ok(text) => text,
-        // A list of names, like `export.math`, reads as no code.
+        // A list of names, like `export.hl`, reads as no code.
         Err(Refused::Unparsed(error)) => match export::format(&source) {
             Some(text) => text,
             None => return Err(error.describe(STDIN)),
         },
         Err(Refused::Changed) => {
             return Err(
-                "math fmt: the formatted text would not read as the same code, so it is not given"
+                "hl fmt: the formatted text would not read as the same code, so it is not given"
                     .to_string(),
             );
         }
     };
-    print(&text, "math fmt")
+    print(&text, "hl fmt")
 }
 
 /// Builds the program into its `target` folder, starts it and gives its
@@ -351,7 +351,7 @@ fn with_program<T>(
                 .map_err(|error| Error::new(format!("cannot hold the program: {error}")))?;
             let done = job(&program.path)?;
             if let Err(error) = held.unlock() {
-                eprintln!("math: the program was not given back to the next build: {error}");
+                eprintln!("hl: the program was not given back to the next build: {error}");
             }
             Ok(done)
         }
@@ -365,7 +365,7 @@ fn with_program<T>(
             if let Some(held) = held
                 && let Err(error) = held.free()
             {
-                eprintln!("math: the kept program file was not given back: {error}");
+                eprintln!("hl: the kept program file was not given back: {error}");
             }
             drop(folder);
             Ok(done)

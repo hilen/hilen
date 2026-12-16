@@ -1,5 +1,5 @@
-#ifndef MATH_PROCESS_H
-#define MATH_PROCESS_H
+#ifndef HILEN_PROCESS_H
+#define HILEN_PROCESS_H
 
 #include "result.h"
 

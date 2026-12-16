@@ -16,13 +16,13 @@ use url::Url;
 
 use super::{Editor, hover};
 
-/// The request `math/explicit` of the server of Math.
+/// The request `hilen/explicit` of the server of Hilen.
 enum Explicit {}
 
 impl Request for Explicit {
     type Params = ExplicitParams;
     type Result = ExplicitResult;
-    const METHOD: &'static str = "math/explicit";
+    const METHOD: &'static str = "hilen/explicit";
 }
 
 #[derive(Deserialize, Serialize)]
@@ -54,7 +54,7 @@ fn address(path: &Path) -> Uri {
 
 fn open(editor: &mut Editor, uri: &Uri, text: &str) {
     editor.tell::<DidOpenTextDocument>(DidOpenTextDocumentParams {
-        text_document: TextDocumentItem::new(uri.clone(), "math".to_string(), 1, text.to_string()),
+        text_document: TextDocumentItem::new(uri.clone(), "hilen".to_string(), 1, text.to_string()),
     });
 }
 
@@ -62,7 +62,7 @@ fn open(editor: &mut Editor, uri: &Uri, text: &str) {
 fn an_open_file_has_its_explicit_code_with_the_lines_it_became() {
     let dir = tempdir().unwrap();
     let mut editor = Editor::start();
-    let file = address(&dir.path().join("main.math"));
+    let file = address(&dir.path().join("main.hl"));
     open(&mut editor, &file, SOURCE);
     assert!(editor.problems().diagnostics.is_empty());
     let explicit = editor.ask::<Explicit>(ExplicitParams { uri: file.clone() });
@@ -77,7 +77,7 @@ fn an_open_file_has_its_explicit_code_with_the_lines_it_became() {
         explicit
             .uri
             .as_str()
-            .starts_with("math:explicit/main.math?of=")
+            .starts_with("hilen:explicit/main.hl?of=")
     );
     assert_eq!(editor.text_at(&explicit.uri), WRITTEN);
 
@@ -86,7 +86,7 @@ fn an_open_file_has_its_explicit_code_with_the_lines_it_became() {
     assert!(editor.problems().diagnostics.is_empty());
     let code = TextDocumentIdentifier::new(explicit.uri.clone());
     let at = TextDocumentPositionParams::new(code, Position::new(5, 8));
-    assert_eq!(hover(&mut editor, &at), "```math\nx: R\n```");
+    assert_eq!(hover(&mut editor, &at), "```hilen\nx: R\n```");
 
     // A file with a problem keeps the last explicit code that built.
     let broken = "double R = 2 * a\n\nmain {\n    x = double(4)\n    print(y)\n}\n";
@@ -109,7 +109,7 @@ fn blank_lines_between_comments_stay() {
     let source = "// About the file.\n\n// Runs first.\n\nmain {\n    // Says hi.\n\n    // Once.\n    print(\"hi\")\n}\n";
     let dir = tempdir().unwrap();
     let mut editor = Editor::start();
-    let file = address(&dir.path().join("main.math"));
+    let file = address(&dir.path().join("main.hl"));
     open(&mut editor, &file, source);
     assert!(editor.problems().diagnostics.is_empty());
     let explicit = editor.ask::<Explicit>(ExplicitParams { uri: file });
@@ -129,9 +129,9 @@ fn blank_lines_between_comments_stay() {
 fn a_file_of_a_project_has_its_explicit_code_and_names_the_file_with_a_problem() {
     let dir = tempdir().unwrap();
     let files = [
-        ("app/math.toml", "[package]\nname = \"app\"\n"),
-        ("app/a.math", "half R = a / 2\n"),
-        ("app/b.math", "main {\n    print(half(3))\n}\n"),
+        ("app/hilen.toml", "[package]\nname = \"app\"\n"),
+        ("app/a.hl", "half R = a / 2\n"),
+        ("app/b.hl", "main {\n    print(half(3))\n}\n"),
     ];
     for (path, text) in files {
         let path = dir.path().join(path);
@@ -139,7 +139,7 @@ fn a_file_of_a_project_has_its_explicit_code_and_names_the_file_with_a_problem()
         write(path, text).unwrap();
     }
     let mut editor = Editor::start();
-    let b = address(&dir.path().join("app/b.math"));
+    let b = address(&dir.path().join("app/b.hl"));
     open(&mut editor, &b, files[2].1);
     assert!(editor.problems().diagnostics.is_empty());
     let explicit = editor.ask::<Explicit>(ExplicitParams { uri: b.clone() });
@@ -149,7 +149,7 @@ fn a_file_of_a_project_has_its_explicit_code_and_names_the_file_with_a_problem()
     );
     assert_eq!(explicit.problem, None);
     // A mistake in the other file names that file.
-    write(dir.path().join("app/a.math"), "half R = nope\n").unwrap();
+    write(dir.path().join("app/a.hl"), "half R = nope\n").unwrap();
     super::projects::retype(&mut editor, &b, 2, files[2].1);
     editor.problems_of(2);
     let explicit = editor.ask::<Explicit>(ExplicitParams { uri: b });
@@ -160,7 +160,7 @@ fn a_file_of_a_project_has_its_explicit_code_and_names_the_file_with_a_problem()
     assert_eq!(
         explicit.problem,
         Some(Problem {
-            file: Some("a.math".to_string()),
+            file: Some("a.hl".to_string()),
             line: 0
         })
     );
@@ -170,7 +170,7 @@ fn a_file_of_a_project_has_its_explicit_code_and_names_the_file_with_a_problem()
 #[test]
 fn a_file_of_the_standard_library_and_an_export_have_explicit_code() {
     let mut editor = Editor::start();
-    let time = Uri::from_str("math:std/time.math").unwrap();
+    let time = Uri::from_str("hilen:std/time.hl").unwrap();
     let explicit = editor.ask::<Explicit>(ExplicitParams { uri: time });
     assert!(
         explicit
@@ -184,24 +184,24 @@ fn a_file_of_the_standard_library_and_an_export_have_explicit_code() {
 
     let dir = tempdir().unwrap();
     let files = [
-        ("geo/math.toml", "[package]\nname = \"geo\"\n"),
-        ("geo/a.math", "double R = 2 * a\n"),
+        ("geo/hilen.toml", "[package]\nname = \"geo\"\n"),
+        ("geo/a.hl", "double R = 2 * a\n"),
         (
-            "app/math.toml",
+            "app/hilen.toml",
             "[package]\nname = \"app\"\n\n[dependencies]\ngeo = { path = \"../geo\" }\n",
         ),
-        ("app/main.math", "main {\n    print(geo.double(3))\n}\n"),
-        ("geo/export.math", "double\n"),
+        ("app/main.hl", "main {\n    print(geo.double(3))\n}\n"),
+        ("geo/export.hl", "double\n"),
     ];
     for (path, text) in files {
         let path = dir.path().join(path);
         create_dir_all(path.parent().unwrap()).unwrap();
         write(path, text).unwrap();
     }
-    let main = address(&dir.path().join("app/main.math"));
+    let main = address(&dir.path().join("app/main.hl"));
     open(&mut editor, &main, files[3].1);
     assert!(editor.problems().diagnostics.is_empty());
-    let mut export = Url::parse("math:export/geo.math").unwrap();
+    let mut export = Url::parse("hilen:export/geo.hl").unwrap();
     export
         .query_pairs_mut()
         .append_pair("project", &dir.path().join("app").to_string_lossy());
@@ -215,7 +215,7 @@ fn a_file_of_the_standard_library_and_an_export_have_explicit_code() {
     editor.end();
 }
 
-/// `export.math` names what a library gives. It has the mistakes of its
+/// `export.hl` names what a library gives. It has the mistakes of its
 /// names, and its explicit code is what the library exports, each name next
 /// to its code.
 #[test]
@@ -223,16 +223,16 @@ fn the_export_file_has_the_code_of_its_names() {
     let dir = tempdir().unwrap();
     let mut editor = Editor::start();
     let files = [
-        ("gm/math.toml", "[package]\nname = \"gm\"\n"),
-        ("gm/hello.math", "hello = \"hello from gm\"\n\nsecret = 1\n"),
-        ("gm/export.math", "hello\n"),
+        ("gm/hilen.toml", "[package]\nname = \"gm\"\n"),
+        ("gm/hello.hl", "hello = \"hello from gm\"\n\nsecret = 1\n"),
+        ("gm/export.hl", "hello\n"),
     ];
     for (path, text) in files {
         let path = dir.path().join(path);
         create_dir_all(path.parent().unwrap()).unwrap();
         write(path, text).unwrap();
     }
-    let export = address(&dir.path().join("gm/export.math"));
+    let export = address(&dir.path().join("gm/export.hl"));
     open(&mut editor, &export, files[2].1);
     let problems = editor.problems();
     assert!(

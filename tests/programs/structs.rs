@@ -163,23 +163,23 @@ fn a_struct_has_no_commas() {
     let fields = "the fields of a struct have no `,` between them";
     assert_eq!(
         error("Point { x: R, y: R }\n"),
-        format!("main.math:1:13: {fields}")
+        format!("main.hl:1:13: {fields}")
     );
     assert_eq!(
         error("Point {\n    x: R,\n}\n"),
-        format!("main.math:2:9: {fields}")
+        format!("main.hl:2:9: {fields}")
     );
     assert_eq!(
         point_error("main {\n    print(Point { x: 1, y: 2 })\n}\n"),
-        "main.math:4:23: the values of a struct have no `,` between them"
+        "main.hl:4:23: the values of a struct have no `,` between them"
     );
     assert_eq!(
         error("Point {\n    x: R\n    5\n}\n"),
-        "main.math:3:5: expected a field name, found `5`"
+        "main.hl:3:5: expected a field name, found `5`"
     );
     assert_eq!(
         point_error("main {\n    print(Point { x: 1 2 })\n}\n"),
-        "main.math:4:24: expected a field name or `}`, found `2`"
+        "main.hl:4:24: expected a field name or `}`, found `2`"
     );
 }
 
@@ -388,47 +388,47 @@ main {
 fn a_wrong_struct_is_refused() {
     assert_eq!(
         error("f Pont {\n    1\n}\n"),
-        "main.math:1:3: unknown type `Pont`"
+        "main.hl:1:3: unknown type `Pont`"
     );
     assert_eq!(
         error("Node { value: R next: Node }\n"),
-        "main.math:1:17: a struct cannot hold itself, but `Node` holds itself through this field"
+        "main.hl:1:17: a struct cannot hold itself, but `Node` holds itself through this field"
     );
     assert_eq!(
         error("A { b: B }\nB { a: A }\n"),
-        "main.math:1:5: a struct cannot hold itself, but `A` holds itself through this field"
+        "main.hl:1:5: a struct cannot hold itself, but `A` holds itself through this field"
     );
     assert_eq!(
         error("A { x: R x: R }\n"),
-        "main.math:1:10: field `x` is used twice"
+        "main.hl:1:10: field `x` is used twice"
     );
     assert_eq!(
         error("A {}\nA {}\n"),
-        "main.math:2:1: struct `A` is defined twice"
+        "main.hl:2:1: struct `A` is defined twice"
     );
     assert_eq!(
         point_error("main {\n    print(Point { x: 1 })\n}\n"),
-        "main.math:4:11: missing field `y` of `Point`"
+        "main.hl:4:11: missing field `y` of `Point`"
     );
     assert_eq!(
         point_error("main {\n    print(Point { x: 1 z: 2 })\n}\n"),
-        "main.math:4:24: `Point` has no field `z`"
+        "main.hl:4:24: `Point` has no field `z`"
     );
     assert_eq!(
         point_error("main {\n    print(Point { x: 1 x: 2 })\n}\n"),
-        "main.math:4:24: field `x` is given twice"
+        "main.hl:4:24: field `x` is given twice"
     );
     assert_eq!(
         point_error("main {\n    print(Pont { x: 1 })\n}\n"),
-        "main.math:4:11: unknown struct `Pont`"
+        "main.hl:4:11: unknown struct `Pont`"
     );
     assert_eq!(
         point_error("f Point {\n    a.z\n}\n"),
-        "main.math:4:7: `Point` has no field and no method `z`"
+        "main.hl:4:7: `Point` has no field and no method `z`"
     );
     assert_eq!(
         point_error("f R {\n    a.x\n}\n"),
-        "main.math:4:7: a number has no fields"
+        "main.hl:4:7: a number has no fields"
     );
 }
 
@@ -436,35 +436,35 @@ fn a_wrong_struct_is_refused() {
 fn a_value_of_the_wrong_type_is_refused() {
     assert_eq!(
         point_error("f Point {\n    a + 1\n}\n"),
-        "main.math:4:7: `+` is not defined for a `Point` and a `Z`"
+        "main.hl:4:7: `+` is not defined for a `Point` and a `Z`"
     );
     assert_eq!(
         point_error("f Point {\n    1\n}\n\nmain {\n    print(f(2))\n}\n"),
-        "main.math:8:13: a `Point` is needed here, but this is a `Z`"
+        "main.hl:8:13: a `Point` is needed here, but this is a `Z`"
     );
     assert_eq!(
         point_error("f -> Point {\n    1\n}\n"),
-        "main.math:4:5: `f` must give a `Point`, but this is a `Z`"
+        "main.hl:4:5: `f` must give a `Point`, but this is a `Z`"
     );
     assert_eq!(
         point_error("f -> Point {\n}\n"),
-        "main.math:4:1: `f` must give a `Point`, but its body ends without a value"
+        "main.hl:4:1: `f` must give a `Point`, but its body ends without a value"
     );
     assert_eq!(
         point_error("main {\n    Point { x: 1 y: 2 }\n}\n"),
-        "main.math:4:5: `main` can only give a `U8` exit code, end this line with `;` to discard the value"
+        "main.hl:4:5: `main` can only give a `U8` exit code, end this line with `;` to discard the value"
     );
     assert_eq!(
         point_error("main {\n    p: Point = 3\n}\n"),
-        "main.math:4:16: `p` is declared as a `Point`, but this is a `Z`"
+        "main.hl:4:16: `p` is declared as a `Point`, but this is a `Z`"
     );
     assert_eq!(
         point_error("main {\n    p = Point { x: 1 y: 2 }\n    p.x = p\n}\n"),
-        "main.math:5:11: an `R` is needed here, but this is a `Point`"
+        "main.hl:5:11: an `R` is needed here, but this is a `Point`"
     );
     assert_eq!(
         error("main {\n    x = print(1)\n}\n"),
-        "main.math:2:9: this call gives no value, but a value is needed here"
+        "main.hl:2:9: this call gives no value, but a value is needed here"
     );
 }
 
@@ -478,23 +478,23 @@ fn a_name_that_must_not_change_is_refused() {
     );
     assert_eq!(
         error("Box { v: R }\n\nR {\n    * Box {\n        self = 2\n        a\n    }\n}\n"),
-        "main.math:5:9: `self` is the number of its method and cannot change"
+        "main.hl:5:9: `self` is the number of its method and cannot change"
     );
     assert_eq!(
         point_error("origin = Point { x: 0 y: 0 }\n\nmain {\n    origin.x = 2\n}\n"),
-        "main.math:6:14: only a variable or a field of it can get a new value"
+        "main.hl:6:14: only a variable or a field of it can get a new value"
     );
     assert_eq!(
         error("main {\n    x = 1\n    x: R = 2\n}\n"),
-        "main.math:3:5: `x` is already defined in this function"
+        "main.hl:3:5: `x` is already defined in this function"
     );
     assert_eq!(
         error("main {\n    x = 1\n    x = Empty {}\n}\n\nEmpty {}\n"),
-        "main.math:3:9: a `Z` is needed here, but this is a `Empty`"
+        "main.hl:3:9: a `Z` is needed here, but this is a `Empty`"
     );
     assert_eq!(
         error("main {\n    print(x)\n    x = 1\n}\n"),
-        "main.math:2:11: unknown name `x`"
+        "main.hl:2:11: unknown name `x`"
     );
 }
 
@@ -510,44 +510,44 @@ Counter {
     let refused = |rest: &str| error(&format!("{counter}{rest}"));
     assert_eq!(
         refused("main {\n    Counter { count: 0 }.bump()\n}\n"),
-        "main.math:8:26: `bump` changes its struct in line 4 and can only be called on a variable"
+        "main.hl:8:26: `bump` changes its struct in line 4 and can only be called on a variable"
     );
     assert_eq!(
         refused("Counter {\n    peek { 1 }\n}\n"),
-        "main.math:8:5: method `peek` is defined twice for `Counter`"
+        "main.hl:8:5: method `peek` is defined twice for `Counter`"
     );
     assert_eq!(
         refused("main {\n    c = Counter { count: 0 }\n    c.go()\n}\n"),
-        "main.math:9:7: `Counter` has no method `go`"
+        "main.hl:9:7: `Counter` has no method `go`"
     );
     assert_eq!(
         refused("main {\n    c = Counter { count: 0 }\n    c.peek(1)\n}\n"),
-        "main.math:9:7: wrong number of arguments for `peek`: 0 needed, 1 given"
+        "main.hl:9:7: wrong number of arguments for `peek`: 0 needed, 1 given"
     );
     assert_eq!(
         refused("main {\n    print(count)\n}\n"),
-        "main.math:8:11: unknown name `count`"
+        "main.hl:8:11: unknown name `count`"
     );
     assert_eq!(
         error("main {\n    print(self)\n}\n"),
-        "main.math:2:11: `self` is only known inside a method"
+        "main.hl:2:11: `self` is only known inside a method"
     );
     assert_eq!(
         error("main {\n    print(1.go())\n}\n"),
-        "main.math:2:13: a number has no methods"
+        "main.hl:2:13: a number has no methods"
     );
     assert_eq!(
         error("R {\n    double {\n        2 * self\n    }\n}\n"),
-        "main.math:2:5: `R` is built in and gets only operators, like `+ C { .. }`, no method with a name"
+        "main.hl:2:5: `R` is built in and gets only operators, like `+ C { .. }`, no method with a name"
     );
     assert_eq!(
         error("Pont {\n    sum { 1 }\n}\n"),
-        "main.math:1:1: unknown struct `Pont`"
+        "main.hl:1:1: unknown struct `Pont`"
     );
 }
 
 /// The C of a file defines every struct and enum the file writes, also one
-/// that no code uses yet, so the C view shows each next to its Math. A
+/// that no code uses yet, so the C view shows each next to its Hilen. A
 /// template has no types yet and stays out.
 #[test]
 fn the_c_defines_a_struct_that_no_code_uses() {

@@ -250,14 +250,14 @@ main {{
 fn json_refuses_a_type_it_cannot_write_while_the_program_is_built() {
     assert_eq!(
         error("main {\n    half: R -> R = a / 2\n    print(json(half))\n}\n"),
-        "main.math:3:11: json cannot write R -> R, in line 176 of `value` with `T` as `R -> R`"
+        "main.hl:3:11: json cannot write R -> R, in line 176 of `value` with `T` as `R -> R`"
     );
     assert_eq!(
         error("main {\n    x: Option<Text?> = None\n    print(json(x))\n}\n"),
-        "main.math:3:11: json cannot write an option inside an option, Text??, in line 95 of `value` with `T` as `Text??`"
+        "main.hl:3:11: json cannot write an option inside an option, Text??, in line 95 of `value` with `T` as `Text??`"
     );
     assert_eq!(
         error("Shape {\n    Circle(R)\n}\n\nmain {\n    print(json([Shape.Circle(1): 1]))\n}\n"),
-        "main.math:6:11: json writes a key of an enum only when no case holds a value, and a case of Shape holds one, in line 70 of `value` with `T` as `[Shape: Z]`"
+        "main.hl:6:11: json writes a key of an enum only when no case holds a value, and a case of Shape holds one, in line 70 of `value` with `T` as `[Shape: Z]`"
     );
 }

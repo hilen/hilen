@@ -90,27 +90,27 @@ fn refused(line: &str) -> String {
 fn a_call_in_the_wrong_form_is_refused() {
     assert_eq!(
         refused("print(c.peek(1))"),
-        "main.math:10:13: wrong number of arguments for `peek`: 0 needed, 1 given"
+        "main.hl:10:13: wrong number of arguments for `peek`: 0 needed, 1 given"
     );
     assert_eq!(
         refused("c.bump"),
-        "main.math:10:7: `bump` gives no value, so it is called with `()`"
+        "main.hl:10:7: `bump` gives no value, so it is called with `()`"
     );
     assert_eq!(
         refused("print(zero(1))"),
-        "main.math:10:11: wrong number of arguments for `zero`: 0 needed, 1 given"
+        "main.hl:10:11: wrong number of arguments for `zero`: 0 needed, 1 given"
     );
     assert_eq!(
         refused("hello"),
-        "main.math:10:5: `hello` gives no value, so it is called with `()`"
+        "main.hl:10:5: `hello` gives no value, so it is called with `()`"
     );
     assert_eq!(
         refused("print(c.zero)"),
-        "main.math:10:13: `Counter` has no field and no method `zero`"
+        "main.hl:10:13: `Counter` has no field and no method `zero`"
     );
     assert_eq!(
         refused("print(print)"),
-        "main.math:10:11: unknown name `print`"
+        "main.hl:10:11: unknown name `print`"
     );
 }
 
@@ -118,7 +118,7 @@ fn a_call_in_the_wrong_form_is_refused() {
 fn a_method_read_like_a_field_cannot_have_the_name_of_a_field() {
     assert_eq!(
         error(&format!("{COUNTER}Counter {{\n    count {{ 1 }}\n}}\n")),
-        "main.math:9:5: `Counter` has a field `count`, a method that is called with no `()` cannot have its name"
+        "main.hl:9:5: `Counter` has a field `count`, a method that is called with no `()` cannot have its name"
     );
     // A method that takes a value is called with `()`, so it is no clash.
     let source = format!(

@@ -1,5 +1,5 @@
 //! `print` of a text with values in braces writes it with 1 call of
-//! `math_printf`, whose format has a code for the C type of each value.
+//! `hilen_printf`, whose format has a code for the C type of each value.
 
 use std::{fs::read_to_string, process::Command};
 
@@ -42,21 +42,21 @@ main {
         "{c}"
     );
     for line in [
-        "math_printf(\"%t is %d years old\\n\", name, b);",
-        "math_printf(\"%d %u %D %U %F %f %b 100%%\\n\", (int64_t)small, (uint64_t)big, wide, huge, half, real, yes);",
-        "math_printf(\"Point { x: %d y: %d }\", p.x, p.y);",
-        "math_format(\"%t: %d\", name, b)",
-        "math_printf(\"%d %d %d %d\\n\", int64_add(2, 3), int64_mul(a, 0), (int64_t)5, (int64_t)(-5));",
+        "hilen_printf(\"%t is %d years old\\n\", name, b);",
+        "hilen_printf(\"%d %u %D %U %F %f %b 100%%\\n\", (int64_t)small, (uint64_t)big, wide, huge, half, real, yes);",
+        "hilen_printf(\"Point { x: %d y: %d }\", p.x, p.y);",
+        "hilen_format(\"%t: %d\", name, b)",
+        "hilen_printf(\"%d %d %d %d\\n\", int64_add(2, 3), int64_mul(a, 0), (int64_t)5, (int64_t)(-5));",
     ] {
         assert!(c.contains(line), "{line} is not in:\n{c}");
     }
-    assert!(!c.contains("math_print_begin"), "{c}");
+    assert!(!c.contains("hilen_print_begin"), "{c}");
     assert!(c.contains("Array_write(words, &table_Text_list);"), "{c}");
     assert!(
-        c.contains("    .write = math_write_text_callback,\n"),
+        c.contains("    .write = hilen_write_text_callback,\n"),
         "{c}"
     );
-    // A struct that 1 `math_printf` writes has no helper of its own.
+    // A struct that 1 `hilen_printf` writes has no helper of its own.
     assert!(!c.contains("write_Point"), "{c}");
 }
 
@@ -126,18 +126,18 @@ main {
     assert!(output.status.success());
     let c = read_to_string(dir.path().join("target/.c/main/main.c")).unwrap();
     for line in [
-        "    .write = math_write_int8_callback,\n",
-        "    .write = math_write_uint8_callback,\n",
-        "    .write = math_write_int16_callback,\n",
-        "    .write = math_write_uint32_callback,\n",
-        "    .write = math_write_int128_callback,\n",
-        "    .write = math_write_uint128_callback,\n",
-        "    .write = math_write_float_callback,\n",
-        "    .write = math_write_double_callback,\n",
-        "    .write = math_write_bool_callback,\n",
+        "    .write = hilen_write_int8_callback,\n",
+        "    .write = hilen_write_uint8_callback,\n",
+        "    .write = hilen_write_int16_callback,\n",
+        "    .write = hilen_write_uint32_callback,\n",
+        "    .write = hilen_write_int128_callback,\n",
+        "    .write = hilen_write_uint128_callback,\n",
+        "    .write = hilen_write_float_callback,\n",
+        "    .write = hilen_write_double_callback,\n",
+        "    .write = hilen_write_bool_callback,\n",
         "    .write = Array_write_callback,\n    .inner = &table_Z_list,\n",
         "    .write = write_Tagged_callback,\n",
-        "    .key_write = math_write_text_callback,\n",
+        "    .key_write = hilen_write_text_callback,\n",
         "Dictionary_write(",
     ] {
         assert!(c.contains(line), "{line} is not in:\n{c}");
@@ -152,7 +152,7 @@ main {
     );
     assert!(!c.contains("write_Point(&"), "{c}");
     assert!(
-        c.contains("write_Point_callback(void *ptr, const math_type *) {"),
+        c.contains("write_Point_callback(void *ptr, const hilen_type *) {"),
         "{c}"
     );
     assert!(c.contains("write_Point(ptr);"), "{c}");

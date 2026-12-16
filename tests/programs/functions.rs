@@ -131,19 +131,19 @@ main {
     let taken = "is the name of a value a function takes, so nothing else can have this name";
     assert_eq!(
         error("twice Z {\n    b = 1\n    a + b\n}\n\nmain {\n    print(twice(1))\n}\n"),
-        format!("main.math:2:5: `b` {taken}")
+        format!("main.hl:2:5: `b` {taken}")
     );
     assert_eq!(
         error(
             "V { x: Z }\n\nV {\n    + V {\n        b = a.x\n        V { x: x + b }\n    }\n}\n\nmain {\n    print(V { x: 1 } + V { x: 2 })\n}\n"
         ),
-        format!("main.math:5:9: `b` {taken}")
+        format!("main.hl:5:9: `b` {taken}")
     );
     assert_eq!(
         error(
             "main {\n    g: Z -> Z = if a > 0 { b = a\n        b } else { 0 }\n    print(g(1))\n}\n"
         ),
-        format!("main.math:2:28: `b` {taken}")
+        format!("main.hl:2:28: `b` {taken}")
     );
     // A parameter written in `( )` can be `a` or `b`, the names of the
     // values of a function.
@@ -153,7 +153,7 @@ main {
     );
     assert_eq!(
         error("main {\n    print(a)\n}\n"),
-        "main.math:2:11: `a` is a value of a function written in place, and no function is needed here. A name that holds one has its type written, like `f: R -> R = 2 * a`"
+        "main.hl:2:11: `a` is a value of a function written in place, and no function is needed here. A name that holds one has its type written, like `f: R -> R = 2 * a`"
     );
 }
 
@@ -163,15 +163,15 @@ fn a_function_in_place_changes_nothing_around_it_and_leaves_no_function() {
         error(
             "main {\n    total = 0\n    g: R -> R = if a > 0 { total = a\n        total } else { a }\n    print(g(1))\n}\n"
         ),
-        "main.math:3:28: `total` is a name of the code around this function and cannot change"
+        "main.hl:3:28: `total` is a name of the code around this function and cannot change"
     );
     assert_eq!(
         error("main {\n    g: R -> R = if a > 0 { return 1 } else { a }\n    print(g(1))\n}\n"),
-        "main.math:2:28: `return` leaves a function, and a function written in place leaves with its value. Write its head, like `fn(a: R) -> R { return 2 * a }`"
+        "main.hl:2:28: `return` leaves a function, and a function written in place leaves with its value. Write its head, like `fn(a: R) -> R { return 2 * a }`"
     );
     assert_eq!(
         error("main {\n    r: Result<R> = Ok(1)\n    g: R -> R = r? + a\n    print(1)\n}\n"),
-        "main.math:3:18: a `?` leaves a named function, a function written in place has none"
+        "main.hl:3:18: a `?` leaves a named function, a function written in place has none"
     );
 }
 
@@ -179,19 +179,19 @@ fn a_function_in_place_changes_nothing_around_it_and_leaves_no_function() {
 fn a_wrong_function_value_is_refused() {
     assert_eq!(
         error("main {\n    h: (R, R, R) -> R = a + b\n    print(1)\n}\n"),
-        "main.math:2:27: a function written in place takes 1 or 2 values, `a` and `b`, but one of 3 values is needed here. Write a named function and pass its name"
+        "main.hl:2:27: a function written in place takes 1 or 2 values, `a` and `b`, but one of 3 values is needed here. Write a named function and pass its name"
     );
     assert_eq!(
         error("main {\n    ws: [Z] = [1 2]\n    print(ws.map(sqrt))\n}\n"),
-        "main.math:3:18: a function that takes a `Z` is needed here, but this is a `R -> R`"
+        "main.hl:3:18: a function that takes a `Z` is needed here, but this is a `R -> R`"
     );
     assert_eq!(
         error("square T = a * a\n\nmain {\n    print([1 2].map(square))\n}\n"),
-        "main.math:4:21: `square` is a template, so its name alone is no value. Write the call, like `square(a)`"
+        "main.hl:4:21: `square` is a template, so its name alone is no value. Write the call, like `square(a)`"
     );
     assert_eq!(
         error("main {\n    f: R -> R = 5\n    print(1)\n}\n"),
-        "main.math:2:17: `f` is declared as a `R -> R`, but this is a `Z`"
+        "main.hl:2:17: `f` is declared as a `R -> R`, but this is a `Z`"
     );
     let half = |line: &str| {
         error(&format!(
@@ -200,23 +200,23 @@ fn a_wrong_function_value_is_refused() {
     };
     assert_eq!(
         half("print(half(1, 2))"),
-        "main.math:3:11: wrong number of arguments for `half`: 1 needed, 2 given"
+        "main.hl:3:11: wrong number of arguments for `half`: 1 needed, 2 given"
     );
     assert_eq!(
         half("print(half == half)"),
-        "main.math:3:11: `==` compares 2 numbers, 2 `Bool` values, 2 texts or 2 structs, but this is a `R -> R`"
+        "main.hl:3:11: `==` compares 2 numbers, 2 `Bool` values, 2 texts or 2 structs, but this is a `R -> R`"
     );
     assert_eq!(
         half("print(half.x)"),
-        "main.math:3:16: a function has no fields"
+        "main.hl:3:16: a function has no fields"
     );
     assert_eq!(
         error("main {\n    d: [R -> R: R] = [:]\n    print(1)\n}\n"),
-        "main.math:2:8: the key of a dictionary cannot hold an array, a dictionary, a function, a heap or a `Weak`"
+        "main.hl:2:8: the key of a dictionary cannot hold an array, a dictionary, a function, a heap or a `Weak`"
     );
     assert_eq!(
         error("main {\n    f: () -> R = 1\n    print(1)\n}\n"),
-        "main.math:2:8: a function value takes a value, like `R -> R`"
+        "main.hl:2:8: a function value takes a value, like `R -> R`"
     );
 }
 
@@ -277,7 +277,7 @@ main {
         error(
             "Rule { name: Text test: T -> Bool }\n\nmain {\n    small = Rule { name: \"small\" test: a < 3 }\n}\n"
         ),
-        "main.math:4:42: nothing here says what `T` is, so the `a` of this function has no type. Give the function a place whose type is written, like `f: R -> R = 2 * a`"
+        "main.hl:4:42: nothing here says what `T` is, so the `a` of this function has no type. Give the function a place whose type is written, like `f: R -> R = 2 * a`"
     );
 }
 
@@ -336,12 +336,12 @@ main {
 fn a_library_accepts_plain_functions_and_captured_values() {
     let app = "[package]\nname = \"app\"\n\n[dependencies]\ngeo = { path = \"../geo\" }\n";
     let dir = folder(&[
-        ("geo/math.toml", "[package]\nname = \"geo\"\n"),
-        ("geo/export.math", "apply\n"),
-        ("geo/apply.math", "apply(f: R -> R, x: R) = f(f(x))\n"),
-        ("app/math.toml", app),
+        ("geo/hilen.toml", "[package]\nname = \"geo\"\n"),
+        ("geo/export.hl", "apply\n"),
+        ("geo/apply.hl", "apply(f: R -> R, x: R) = f(f(x))\n"),
+        ("app/hilen.toml", app),
         (
-            "app/main.math",
+            "app/main.hl",
             "double R = a * 2
 
 main {

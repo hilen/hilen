@@ -1,4 +1,4 @@
-//! The file `export.math` of a library in an editor. Its explicit code is
+//! The file `export.hl` of a library in an editor. Its explicit code is
 //! the text the compiler writes from it, and its C the C of that text, each
 //! name of the file next to its code.
 
@@ -15,7 +15,7 @@ use crate::{
 };
 
 impl Server {
-    /// The project whose `export.math` is the file at `uri`, with the text
+    /// The project whose `export.hl` is the file at `uri`, with the text
     /// of each open file as the editor has it.
     pub(super) fn export_of(&self, uri: &Uri) -> Option<Project> {
         let path = file_of(uri)?;
@@ -49,7 +49,7 @@ impl Server {
     }
 }
 
-/// The explicit code of `export.math`, whose text is `source`: `export`,
+/// The explicit code of `export.hl`, whose text is `source`: `export`,
 /// the text the compiler writes from it. Its first lines stand for no line
 /// of the file.
 pub(super) fn export_view(source: &str, export: &str) -> Explicit {
@@ -60,7 +60,7 @@ pub(super) fn export_view(source: &str, export: &str) -> Explicit {
     }
 }
 
-/// The lines of the C of `export.math`, whose text is `source`: the C of
+/// The lines of the C of `export.hl`, whose text is `source`: the C of
 /// `export`, the text the compiler writes from it. The code of each name
 /// starts at the first C of its text.
 pub(super) fn export_c_starts(made: &CCode, source: &str, export: &str) -> Vec<(u32, u32)> {
@@ -85,7 +85,7 @@ pub(super) fn export_c_starts(made: &CCode, source: &str, export: &str) -> Vec<(
         .collect()
 }
 
-/// Where the code of each name of `export.math` starts in `export`.
+/// Where the code of each name of `export.hl` starts in `export`.
 fn pairs(source: &str, export: &str) -> Vec<(usize, usize)> {
     match Exports::read(source, &PathBuf::from(FILE)) {
         Ok(exports) => exports.lines(source, export),

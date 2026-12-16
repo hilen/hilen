@@ -343,7 +343,7 @@ fn operator(
 
 /// `==`, `<` and `+=` take the value right of them, and `[ ]` and `[ ]=`
 /// the index, with the type of the element behind the `->`. The parser
-/// gives a body of Math of `[ ]=` the new element as its second value.
+/// gives a body of Hilen of `[ ]=` the new element as its second value.
 fn overload_takes(op: Overload, method: &ast::Function, params: usize) -> Result<(), Error> {
     let written = op.written();
     let code = !matches!(method.body, Body::ImportC);

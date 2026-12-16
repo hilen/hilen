@@ -25,7 +25,7 @@ const WORDS: [&str; 15] = [
 const SELF: &str = "self";
 /// The word in front of a function that code calls on the name of a type.
 const STATIC: &str = "static";
-/// The names of the number types, the ones of math first.
+/// The names of the number types, the ones of hilen first.
 const NUMBERS: [&str; 15] = [
     "R", "Z", "N", "F32", "F64", "I8", "I16", "I32", "I64", "I128", "U8", "U16", "U32", "U64",
     "U128",
@@ -387,7 +387,7 @@ impl<'a> Known<'a> {
             let known = self.index.dots.iter().find(|(at, _)| *at == dot);
             return match known {
                 // Behind a heap or a `Weak` stand its own methods of
-                // `std/heap.math`, then the members of its value. Behind any
+                // `std/heap.hl`, then the members of its value. Behind any
                 // other value stand the members of its type.
                 Some((_, Dot::Value(Some(ty)))) => {
                     let mut offers = Vec::new();

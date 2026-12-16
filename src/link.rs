@@ -123,7 +123,7 @@ pub fn link(
         // `cc` links with the very line that failed here.
         (Some(new), Some(old)) if new.same_line(&old) => {
             eprintln!(
-                "math: the linker fails with the line `cc` starts it with, every link goes through `cc` now, delete {} to try again",
+                "hl: the linker fails with the line `cc` starts it with, every link goes through `cc` now, delete {} to try again",
                 state.display()
             );
             Learned {
@@ -135,7 +135,7 @@ pub fn link(
         (None, _) => Learned::none(),
     };
     if let Err(error) = learned.keep(&state) {
-        eprintln!("math: the line of the linker was not kept for the next build: {error}");
+        eprintln!("hl: the line of the linker was not kept for the next build: {error}");
     }
     Ok(())
 }
@@ -257,7 +257,7 @@ fn std_objects(
     for (object, path) in objects.iter().zip(&made) {
         let target = kept.join(object);
         if let Err(error) = keep(path, &target) {
-            eprintln!("math: the standard library was not kept for the next build: {error}");
+            eprintln!("hl: the standard library was not kept for the next build: {error}");
             return Ok(made);
         }
         found.push(target);

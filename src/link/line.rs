@@ -190,7 +190,7 @@ fn word(text: &str) -> Part {
     Part::Word(text.to_string())
 }
 
-/// The line for the linker of Apple. Only what a Math program needs of
+/// The line for the linker of Apple. Only what a Hilen program needs of
 /// the line of `cc` stays: the CPU, the versions of the system, and where
 /// the list of the functions of the system is.
 fn mac_line(words: &[String]) -> Option<Learned> {
@@ -305,7 +305,7 @@ mod tests {
     }
 
     #[test]
-    fn the_line_of_a_mac_keeps_only_what_a_math_program_needs() {
+    fn the_line_of_a_mac_keeps_only_what_a_hilen_program_needs() {
         let said = r#"Apple clang version 17.0.0 (clang-1700.6.4.2)
 Target: arm64-apple-darwin24.6.0
  "/Xcode beta.app/usr/bin/ld" -demangle -lto_library /X/usr/lib/libLTO.dylib -dynamic -arch arm64 -platform_version macos 15.0.0 26.2 -syslibroot "/Xcode beta.app/MacOSX.sdk" -mllvm -enable-linkonceodr-outlining -o /t/out -L/usr/local/lib /t/program.o /c/geo.o /c/array.o -lm -lSystem /X/lib/darwin/libclang_rt.osx.a

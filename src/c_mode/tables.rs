@@ -24,7 +24,7 @@ impl Writer<'_> {
             Type::Dict(_) => "Dictionary_drop_callback".to_string(),
             Type::Heap(_) => "Heap_drop_callback".to_string(),
             Type::Weak(_) => "Weak_drop_callback".to_string(),
-            Type::Function(_) => "math_closure_drop_callback".to_string(),
+            Type::Function(_) => "hilen_closure_drop_callback".to_string(),
             _ => self.callback(Kind::Drop(ty)),
         }
     }
@@ -42,7 +42,7 @@ impl Writer<'_> {
             Type::Dict(_) => "Dictionary_clone_callback".to_string(),
             Type::Heap(_) => "Heap_clone_callback".to_string(),
             Type::Weak(_) => "Weak_copy_callback".to_string(),
-            Type::Function(_) => "math_closure_clone_callback".to_string(),
+            Type::Function(_) => "hilen_closure_clone_callback".to_string(),
             Type::Struct(index)
                 if self.program.structs[index].drop.is_some()
                     && self.program.structs[index].copy.is_none() =>
@@ -102,12 +102,12 @@ impl Writer<'_> {
         match ty {
             Type::Whole(whole) => {
                 let sign = if whole.signed { "int" } else { "uint" };
-                format!("math_write_{sign}{}_callback", whole.bits)
+                format!("hilen_write_{sign}{}_callback", whole.bits)
             }
-            Type::Real => "math_write_double_callback".to_string(),
-            Type::Float32 => "math_write_float_callback".to_string(),
-            Type::Bool => "math_write_bool_callback".to_string(),
-            Type::Text => "math_write_text_callback".to_string(),
+            Type::Real => "hilen_write_double_callback".to_string(),
+            Type::Float32 => "hilen_write_float_callback".to_string(),
+            Type::Bool => "hilen_write_bool_callback".to_string(),
+            Type::Text => "hilen_write_text_callback".to_string(),
             Type::Array(_) | Type::Dict(_) => {
                 self.written_table(ty);
                 format!("{}_write_callback", list_class(ty))
@@ -194,7 +194,7 @@ impl Writer<'_> {
         };
         let clone = self.in_place_clone(value);
         let release = self.in_place_drop(value);
-        out.line(&format!("static const math_type {name} = {{"));
+        out.line(&format!("static const hilen_type {name} = {{"));
         out.line(&format!("    .size = {size},"));
         out.line(&format!("    .key_size = {key_size},"));
         out.line(&format!("    .value_offset = {value_offset},"));

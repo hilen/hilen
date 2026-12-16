@@ -1,5 +1,5 @@
 //! The run buttons of an editor: a lens on each function that takes no
-//! value and on each test, with the words of `math run`.
+//! value and on each test, with the words of `hl run`.
 
 use std::str::FromStr;
 
@@ -25,16 +25,16 @@ pub fn lenses(editor: &mut Editor, file: &TextDocumentIdentifier) -> Vec<CodeLen
 }
 
 /// `main` runs with the file alone, any other function that takes no
-/// value with its name behind the file, the words of `math run`.
+/// value with its name behind the file, the words of `hl run`.
 #[test]
 fn each_function_that_takes_no_value_has_a_lens_that_runs_it() {
     let mut editor = Editor::start();
-    let uri = Uri::from_str("file:///project/main.math").unwrap();
+    let uri = Uri::from_str("file:///project/main.hl").unwrap();
     let file = TextDocumentIdentifier::new(uri.clone());
     editor.tell::<DidOpenTextDocument>(DidOpenTextDocumentParams {
         text_document: TextDocumentItem::new(
             uri.clone(),
-            "math".to_string(),
+            "hilen".to_string(),
             1,
             SOURCE.to_string(),
         ),
@@ -48,7 +48,7 @@ fn each_function_that_takes_no_value_has_a_lens_that_runs_it() {
         Range::new(Position::new(5, 0), Position::new(5, 4))
     );
     let command = lens.command.unwrap();
-    assert_eq!(command.command, "math.run");
+    assert_eq!(command.command, "hilen.run");
     assert_eq!(command.title, "Run");
     let [argument] = command.arguments.unwrap().try_into().unwrap();
     assert_eq!(from_value::<Uri>(argument).unwrap(), uri);
@@ -76,13 +76,13 @@ fn each_function_that_takes_no_value_has_a_lens_that_runs_it() {
 #[test]
 fn each_test_has_a_lens_that_runs_it() {
     let mut editor = Editor::start();
-    let uri = Uri::from_str("file:///project/calc.math").unwrap();
+    let uri = Uri::from_str("file:///project/calc.hl").unwrap();
     let file = TextDocumentIdentifier::new(uri.clone());
     let source = "test adds {\n    expect(1 + 1 == 2)\n}\n\ntest main {\n    expect(true)\n}\n";
     editor.tell::<DidOpenTextDocument>(DidOpenTextDocumentParams {
         text_document: TextDocumentItem::new(
             uri.clone(),
-            "math".to_string(),
+            "hilen".to_string(),
             1,
             source.to_string(),
         ),
@@ -92,7 +92,7 @@ fn each_test_has_a_lens_that_runs_it() {
         .into_iter()
         .map(|lens| {
             let command = lens.command.unwrap();
-            assert_eq!(command.command, "math.run");
+            assert_eq!(command.command, "hilen.run");
             let [file_argument, name] = command.arguments.unwrap().try_into().unwrap();
             assert_eq!(from_value::<Uri>(file_argument).unwrap(), uri);
             (lens.range, from_value::<String>(name).unwrap())
@@ -120,10 +120,10 @@ fn each_test_has_a_lens_that_runs_it() {
 fn a_file_with_raw_texts_keeps_its_lens_and_its_colors() {
     let source = "Point {\n    x: R\n}\n\nmain {\n    text = `{\"x\": 1}`\n    long = `[\n      1\n    ]`\n    p: Point = from_json(text)?\n    print(p)\n}\n";
     let mut editor = Editor::start();
-    let uri = Uri::from_str("file:///project/main.math").unwrap();
+    let uri = Uri::from_str("file:///project/main.hl").unwrap();
     let file = TextDocumentIdentifier::new(uri.clone());
     editor.tell::<DidOpenTextDocument>(DidOpenTextDocumentParams {
-        text_document: TextDocumentItem::new(uri, "math".to_string(), 1, source.to_string()),
+        text_document: TextDocumentItem::new(uri, "hilen".to_string(), 1, source.to_string()),
     });
     let problems = editor.problems();
     assert!(

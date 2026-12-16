@@ -15,9 +15,9 @@ pub(super) fn shared_hook(symbol: &str) -> Option<(&str, &str, &str)> {
         return None;
     }
     let (runtime, field) = if class == "Atomic" {
-        ("math_atomic", "value")
+        ("hilen_atomic", "value")
     } else {
-        ("math_shared", "state")
+        ("hilen_shared", "state")
     };
     Some((runtime, method, field))
 }
@@ -40,8 +40,8 @@ fn operation(
         ("Atomic_load", []) => format!("atomic_load({ptr})"),
         ("Atomic_store", [value]) => format!("atomic_store({ptr}, ({value}))"),
         ("Atomic_swap", [value]) => format!("atomic_exchange({ptr}, ({value}))"),
-        ("Atomic_add", [value]) if ty == "float" => format!("math_atomic_add_f32({ptr}, {value})"),
-        ("Atomic_add", [value]) if ty == "double" => format!("math_atomic_add_f64({ptr}, {value})"),
+        ("Atomic_add", [value]) if ty == "float" => format!("hilen_atomic_add_f32({ptr}, {value})"),
+        ("Atomic_add", [value]) if ty == "double" => format!("hilen_atomic_add_f64({ptr}, {value})"),
         ("Atomic_add", [value]) => format!("atomic_fetch_add({ptr}, {value})"),
         ("Atomic_compare_exchange", [expected, value]) => {
             let old = f.slot(ty, "previous", expected);
@@ -147,7 +147,7 @@ impl Writer<'_> {
                 let handle = self.c_type(result);
                 let live = self.live_name(index);
                 f.call(format!(
-                    "_Atomic({value}) *cell = math_atomic_alloc(sizeof(*cell));"
+                    "_Atomic({value}) *cell = hilen_atomic_alloc(sizeof(*cell));"
                 ));
                 f.call(format!("atomic_store(cell, {});", param(0)));
                 f.line(format!(
@@ -172,14 +172,14 @@ impl Writer<'_> {
                     let task = self.table_of(None, work);
                     let out = self.table_of(None, ty);
                     format!(
-                        "math_spawn(&{arg}, {ptr}, &{task}, &{}, &{out}, {run})",
+                        "hilen_spawn(&{arg}, {ptr}, &{task}, &{}, &{out}, {run})",
                         param(1)
                     )
                 }
-                "Channel" => format!("math_channel(&{})", self.table_of(None, ty)),
+                "Channel" => format!("hilen_channel(&{})", self.table_of(None, ty)),
                 "Mutex" => {
                     let ptr = address(0);
-                    format!("math_mutex(&{}, {ptr})", self.table_of(None, ty))
+                    format!("hilen_mutex(&{}, {ptr})", self.table_of(None, ty))
                 }
                 _ => return Err(refused()),
             };
@@ -192,12 +192,12 @@ impl Writer<'_> {
         } else {
             let id = format!("{}.state", param(0));
             match method {
-                "finished" => f.call(format!("return math_finished({id});")),
+                "finished" => f.call(format!("return hilen_finished({id});")),
                 "join" | "load" => {
                     let read = if method == "join" {
-                        "math_join"
+                        "hilen_join"
                     } else {
-                        "math_mutex_load"
+                        "hilen_mutex_load"
                     };
                     f.line(format!("{value} result = {{}};"));
                     f.call(format!("{read}({id}, &result);"));
@@ -207,22 +207,22 @@ impl Writer<'_> {
                     let Type::Function(made) = locals[1].1 else {
                         return Err(refused());
                     };
-                    f.call(format!("{value} *slot = math_lock({id});"));
+                    f.call(format!("{value} *slot = hilen_lock({id});"));
                     f.line(format!("{value} old = *slot;"));
                     let call = self.held_call(param(1), made, &[argument(ty, "old")]);
                     f.call(format!("*slot = {call};"));
-                    f.call(format!("math_unlock({id});"));
+                    f.call(format!("hilen_unlock({id});"));
                     self.release(ty, "old", &mut f);
                 }
-                "send" => f.call(format!("return math_send({id}, {});", address(1))),
-                "close" => f.call(format!("math_close({id});")),
+                "send" => f.call(format!("return hilen_send({id}, {});", address(1))),
+                "close" => f.call(format!("hilen_close({id});")),
                 "receive" | "try_receive" => {
                     let wait = method == "receive";
                     f.line(format!("{value} item = {{}};"));
                     let some = self.variant(result, 0, &["item".to_string()]);
                     let none = self.variant(result, 1, &[]);
                     f.call(format!(
-                        "return math_receive({id}, &item, {wait}) ? {some} : {none};"
+                        "return hilen_receive({id}, &item, {wait}) ? {some} : {none};"
                     ));
                 }
                 _ => return Err(refused()),

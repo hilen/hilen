@@ -1,5 +1,5 @@
 //! The C of an open file, see `c_mode`. An editor asks for it with the
-//! request `math/c` and shows it next to the file. The server writes it as
+//! request `hilen/c` and shows it next to the file. The server writes it as
 //! a file below the C of the standard library on its machine, so a server
 //! of C like clangd reads both. The `compile_commands.json` of that folder
 //! gives clangd the flags, also for each C below it that it does not list.
@@ -46,7 +46,7 @@ const C: &str = "c";
 /// The folder below the C of the standard library with the C of each file.
 const OF: &str = "of";
 const COMMANDS: &str = "compile_commands.json";
-/// The settings of clangd for the folder. A C of Math includes only `std.h`,
+/// The settings of clangd for the folder. A C of Hilen includes only `std.h`,
 /// which includes the other headers, so clangd would call it unused.
 const CLANGD: &str = ".clangd";
 const CLANGD_SETTINGS: &str = "Diagnostics:\n  UnusedIncludes: None\n";
@@ -63,7 +63,7 @@ pub enum CRequest {}
 impl RequestKind for CRequest {
     type Params = ExplicitParams;
     type Result = ExplicitResult;
-    const METHOD: &'static str = "math/c";
+    const METHOD: &'static str = "hilen/c";
 }
 
 /// The C the server keeps of a file.
@@ -136,7 +136,7 @@ fn std_folder() -> Result<PathBuf, String> {
                     .join(file.name)
                     .to_string_lossy()
                     .into_owned();
-                // The C of a program includes `std/std.h`, the C of a Math
+                // The C of a program includes `std/std.h`, the C of a Hilen
                 // file of the standard library `std.h`.
                 Command {
                     directory: real.to_string_lossy().into_owned(),
@@ -158,7 +158,7 @@ fn std_folder() -> Result<PathBuf, String> {
     if (!TRIMMED.swap(true, Ordering::Relaxed) || missing)
         && let Err(error) = keep_only(&all, &folder)
     {
-        eprintln!("math: {} was not trimmed: {error}", all.display());
+        eprintln!("hl: {} was not trimmed: {error}", all.display());
     }
     real(&folder)
 }
@@ -168,7 +168,7 @@ fn real(folder: &Path) -> Result<PathBuf, String> {
 }
 
 /// The file of the C of the file at `uri`: in a folder of its own below
-/// `std`, named like the file with `.c` in place of `.math`.
+/// `std`, named like the file with `.c` in place of `.hl`.
 fn c_path(uri: &Uri, std: &Path) -> PathBuf {
     let stem = file_of(uri)
         .and_then(|path| Some(path.file_stem()?.to_string_lossy().into_owned()))
@@ -227,14 +227,14 @@ impl Server {
                     Some(text) => text.clone(),
                     None => {
                         let path = file_of(uri)
-                            .ok_or_else(|| format!("math makes no C of {}", uri.as_str()))?;
+                            .ok_or_else(|| format!("hilen makes no C of {}", uri.as_str()))?;
                         read_to_string(&path)
                             .map_err(|error| format!("cannot read {}: {error}", path.display()))?
                     }
                 };
                 let name = file_of(uri)
                     .and_then(|path| Some(path.file_name()?.to_string_lossy().into_owned()))
-                    .unwrap_or_else(|| "main.math".to_string());
+                    .unwrap_or_else(|| "main.hl".to_string());
                 c_of_text(&text, &name).map(|made| (made, text))
             }
         };
@@ -275,7 +275,7 @@ impl Server {
             && let Some(of) = path.parent().and_then(Path::parent)
             && let Err(error) = trim_folders(of, OF_FOLDERS)
         {
-            eprintln!("math: {} was not trimmed: {error}", of.display());
+            eprintln!("hl: {} was not trimmed: {error}", of.display());
         }
         Ok(ExplicitResult {
             uri: file_uri(path)?,

@@ -73,7 +73,7 @@ main {
 ",
     );
     assert_eq!(printed, "7\n");
-    assert_eq!(told, "main.math:5:20: `!` found `None`\n");
+    assert_eq!(told, "main.hl:5:20: `!` found `None`\n");
 }
 
 #[test]
@@ -82,7 +82,7 @@ fn an_exclamation_on_an_err_stops_the_program_with_the_err() {
         "{HALF}main {{\n    print(half(2)!)\n    print(half(-3)!)\n    print(\"never\")\n}}\n"
     ));
     assert_eq!(printed, "1\n");
-    assert_eq!(told, "main.math:5:19: `!` found Err(\"-3 is below 0\")\n");
+    assert_eq!(told, "main.hl:5:19: `!` found Err(\"-3 is below 0\")\n");
 }
 
 /// The checker knows an option of reflection, so it decides its `!`.
@@ -105,13 +105,13 @@ main {{
         )
     };
     assert_eq!(run(&source("Turn")), "Turn\n");
-    assert_eq!(error(&source("Jump")), "main.math:8:43: `!` found `None`");
+    assert_eq!(error(&source("Jump")), "main.hl:8:43: `!` found `None`");
 }
 
 #[test]
 fn an_exclamation_behind_a_value_of_no_option_and_no_result_is_refused() {
     assert_eq!(
         error("main {\n    x = 5\n    print(x!)\n}\n"),
-        "main.math:3:12: a `!` stands behind a `Result` or an optional value, but this is a `Z`"
+        "main.hl:3:12: a `!` stands behind a `Result` or an optional value, but this is a `Z`"
     );
 }

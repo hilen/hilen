@@ -7,7 +7,7 @@ use std::{
     process::{Command, Stdio},
 };
 
-use super::{build, error, folder, freed, math};
+use super::{build, error, folder, freed, hilen};
 
 /// What a program prints to stdout and to stderr, with `input` on stdin
 /// and the environment variables `vars` set.
@@ -44,12 +44,12 @@ fn ran_with(source: &str, input: &str, vars: &[(&str, &str)]) -> (String, String
 #[test]
 fn env_gives_a_variable_or_none() {
     let source = r#"main {
-    print(env("MATH_TEST_NAME"))
-    print(env("MATH_NO_SUCH_NAME"))
-    print(env("MATH_TEST_NAME").value_or("").count)
+    print(env("HILEN_TEST_NAME"))
+    print(env("HILEN_NO_SUCH_NAME"))
+    print(env("HILEN_TEST_NAME").value_or("").count)
 }
 "#;
-    let (out, _) = ran_with(source, "", &[("MATH_TEST_NAME", "hello")]);
+    let (out, _) = ran_with(source, "", &[("HILEN_TEST_NAME", "hello")]);
     assert_eq!(out, "Some(\"hello\")\nNone\n5\n");
 }
 
@@ -111,47 +111,47 @@ main {
 fn the_functions_of_the_system_are_called_like_the_others() {
     assert_eq!(
         error("main {\n    print(read_line(1))\n}\n"),
-        "main.math:2:11: wrong number of arguments for `read_line`: 0 needed, 1 given"
+        "main.hl:2:11: wrong number of arguments for `read_line`: 0 needed, 1 given"
     );
     assert_eq!(
         error("main {\n    print(env)\n}\n"),
-        "main.math:2:11: wrong number of arguments for `env`: 1 needed, 0 given"
+        "main.hl:2:11: wrong number of arguments for `env`: 1 needed, 0 given"
     );
     assert_eq!(
         error("main {\n    eprint(1, 2)\n}\n"),
-        "main.math:2:5: wrong number of arguments for `eprint`: 1 needed, 2 given"
+        "main.hl:2:5: wrong number of arguments for `eprint`: 1 needed, 2 given"
     );
     for name in ["env", "read_line", "read_input"] {
         assert_eq!(
             error(&format!("{name} Text = a\n\nmain {{\n}}\n")),
             format!(
-                "main.math:1:1: `{name}` belongs to the standard library, a program cannot define it"
+                "main.hl:1:1: `{name}` belongs to the standard library, a program cannot define it"
             )
         );
     }
     for name in ["eprint", "expect"] {
         assert_eq!(
             error(&format!("{name} Text = a\n\nmain {{\n}}\n")),
-            format!("main.math:1:1: `{name}` is built in and cannot be defined")
+            format!("main.hl:1:1: `{name}` is built in and cannot be defined")
         );
     }
 }
 
 #[test]
-fn args_gives_what_math_run_passes_behind_the_dashes() {
+fn args_gives_what_hilen_run_passes_behind_the_dashes() {
     let dir = folder(&[(
-        "greet.math",
+        "greet.hl",
         "main {\n    print(args)\n}\n\nhello {\n    print(args.count)\n}\n",
     )]);
-    let out = |words: &[&str]| String::from_utf8(math(&dir, words).stdout).unwrap();
-    assert_eq!(out(&["run", "greet.math"]), "[]\n");
+    let out = |words: &[&str]| String::from_utf8(hilen(&dir, words).stdout).unwrap();
+    assert_eq!(out(&["run", "greet.hl"]), "[]\n");
     assert_eq!(
-        out(&["run", "greet.math", "--", "London", "two words"]),
+        out(&["run", "greet.hl", "--", "London", "two words"]),
         "[\"London\" \"two words\"]\n"
     );
-    assert_eq!(out(&["run", "greet.math", "hello", "--", "a", "b"]), "2\n");
+    assert_eq!(out(&["run", "greet.hl", "hello", "--", "a", "b"]), "2\n");
     // A word behind the function with no `--` in front is no argument.
-    let wrong = math(&dir, &["run", "greet.math", "hello", "a"]);
+    let wrong = hilen(&dir, &["run", "greet.hl", "hello", "a"]);
     assert_eq!(wrong.status.code(), Some(2));
 }
 
@@ -170,10 +170,10 @@ fn only_a_program_that_calls_args_keeps_them() {
     };
     let plain = c("main {\n    print(1)\n}\n");
     assert!(plain.contains("\nint main() {\n"), "{plain}");
-    assert!(!plain.contains("math_keep_args"), "{plain}");
+    assert!(!plain.contains("hilen_keep_args"), "{plain}");
     let asks = c("main {\n    print(args)\n}\n");
     assert!(
-        asks.contains("\nint main(int argc, char **argv) {\n    math_keep_args(argc, argv, 0);\n"),
+        asks.contains("\nint main(int argc, char **argv) {\n    hilen_keep_args(argc, argv, 0);\n"),
         "{asks}"
     );
 }
@@ -184,20 +184,20 @@ fn only_a_program_that_calls_args_keeps_them() {
 fn args_reaches_a_call_in_another_file_or_a_library() {
     let shout = "shout {\n    print(args.count)\n}\n";
     let dir = folder(&[
-        ("words/math.toml", "[package]\nname = \"words\"\n"),
-        ("words/shout.math", shout),
-        ("words/export.math", "shout\n"),
+        ("words/hilen.toml", "[package]\nname = \"words\"\n"),
+        ("words/shout.hl", shout),
+        ("words/export.hl", "shout\n"),
         (
-            "app/math.toml",
+            "app/hilen.toml",
             "[package]\nname = \"app\"\n\n[dependencies]\nwords = { path = \"../words\" }\n",
         ),
-        ("app/main.math", "main {\n    words.shout()\n}\n"),
-        ("two/math.toml", "[package]\nname = \"two\"\n"),
-        ("two/main.math", "main {\n    shout()\n}\n"),
-        ("two/shout.math", shout),
+        ("app/main.hl", "main {\n    words.shout()\n}\n"),
+        ("two/hilen.toml", "[package]\nname = \"two\"\n"),
+        ("two/main.hl", "main {\n    shout()\n}\n"),
+        ("two/shout.hl", shout),
     ]);
     for project in ["app", "two"] {
-        let output = math(&dir, &["run", project, "--", "a", "b"]);
+        let output = hilen(&dir, &["run", project, "--", "a", "b"]);
         assert!(
             output.status.success(),
             "{}",
@@ -214,10 +214,10 @@ fn args_reaches_a_call_in_another_file_or_a_library() {
 #[test]
 fn exit_ends_the_program_with_its_code() {
     let dir = folder(&[(
-        "main.math",
+        "main.hl",
         "main {\n    print(\"before\")\n    exit(3)\n    print(\"after\")\n}\n",
     )]);
-    let output = math(&dir, &["run", "main.math"]);
+    let output = hilen(&dir, &["run", "main.hl"]);
     assert_eq!(output.status.code(), Some(3));
     assert_eq!(String::from_utf8(output.stdout).unwrap(), "before\n");
 }
@@ -240,8 +240,8 @@ main {
     print(age("x"))
 }
 "#;
-    let dir = folder(&[("main.math", source)]);
-    let output = math(&dir, &["run", "main.math"]);
+    let dir = folder(&[("main.hl", source)]);
+    let output = hilen(&dir, &["run", "main.hl"]);
     assert_eq!(output.status.code(), Some(2));
     assert_eq!(String::from_utf8(output.stdout).unwrap(), "42\n1\n");
     let told = String::from_utf8(output.stderr).unwrap();
@@ -252,7 +252,7 @@ main {
 fn an_exit_code_fits_in_8_bits() {
     assert_eq!(
         error("main {\n    exit(300)\n}\n"),
-        "main.math:2:10: `300` does not fit a `U8`, which holds 0 to 255"
+        "main.hl:2:10: `300` does not fit a `U8`, which holds 0 to 255"
     );
 }
 
@@ -264,7 +264,7 @@ fn script_process_arguments_status_and_streams() {
     print(child.errors)
     print(child.code)
     print(run("sh", ["-c" "exit 5"])?)
-    print(capture("missing-math-program-abc", []))
+    print(capture("missing-hilen-program-abc", []))
 }
 "#;
     let out = freed(source);

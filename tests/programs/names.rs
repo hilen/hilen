@@ -11,11 +11,11 @@ fn a_definition_can_have_its_word_and_empty_brackets() {
     assert_eq!(run("main() {\n    print(1)\n}\n"), "1\n");
     assert_eq!(
         error("1 + 2\n"),
-        "main.math:1:1: expected a struct, a function, a constant or `import`, found `1`"
+        "main.hl:1:1: expected a struct, a function, a constant or `import`, found `1`"
     );
     assert_eq!(
         error("f R x\n"),
-        "main.math:1:5: expected `->`, `=` or `{`, found `x`"
+        "main.hl:1:5: expected `->`, `=` or `{`, found `x`"
     );
 }
 
@@ -23,15 +23,15 @@ fn a_definition_can_have_its_word_and_empty_brackets() {
 fn the_first_letter_tells_a_struct_from_a_function() {
     assert_eq!(
         error("Area(x: R) {\n    x\n}\n"),
-        "main.math:1:1: `Area` starts with a capital letter, so it is a struct, the name of a function starts with a small letter"
+        "main.hl:1:1: `Area` starts with a capital letter, so it is a struct, the name of a function starts with a small letter"
     );
     assert_eq!(
         error("point { x: R }\n"),
-        "main.math:1:1: `point` holds fields, so it is a struct, and the name of a struct starts with a capital letter"
+        "main.hl:1:1: `point` holds fields, so it is a struct, and the name of a struct starts with a capital letter"
     );
     assert_eq!(
         point_error("Point {\n    Sum { x + y }\n}\n"),
-        "main.math:4:5: `Sum` starts with a capital letter, the name of a method starts with a small letter"
+        "main.hl:4:5: `Sum` starts with a capital letter, the name of a method starts with a small letter"
     );
     // With nothing inside, the name alone says what it is.
     let source = "Empty {}\n\nempty {}\n\nmain {\n    empty()\n    print(Empty {})\n}\n";
@@ -46,11 +46,11 @@ fn the_methods_of_a_struct_stand_in_a_block_of_their_own() {
     assert_eq!(run(&format!("{POINT}{source}")), "3\n");
     assert_eq!(
         error("Point {\n    x: R\n    sum { x }\n}\n"),
-        "main.math:3:5: a method of `Point` stands in a block of its own, `Point { .. }` with no fields"
+        "main.hl:3:5: a method of `Point` stands in a block of its own, `Point { .. }` with no fields"
     );
     assert_eq!(
         point_error("Point {\n    sum { x + y }\n    z: R\n}\n"),
-        "main.math:5:5: a field of `Point` stands in a block of its own, `Point { .. }` with no methods"
+        "main.hl:5:5: a field of `Point` stands in a block of its own, `Point { .. }` with no methods"
     );
 }
 
@@ -93,11 +93,11 @@ main {
     );
     assert_eq!(
         error("double R = 2 * a double\n"),
-        "main.math:1:18: expected the end of the line, found `double`"
+        "main.hl:1:18: expected the end of the line, found `double`"
     );
     assert_eq!(
         error("double R =\n    2 * a\n"),
-        "main.math:1:10: the body behind a `=` stands on the line of the `=`"
+        "main.hl:1:10: the body behind a `=` stands on the line of the `=`"
     );
 }
 
@@ -131,7 +131,7 @@ main {
     );
     assert_eq!(
         error("f r {\n}\n"),
-        "main.math:1:3: expected `(`, a type, `->`, `=` or `{`, found `r`"
+        "main.hl:1:3: expected `(`, a type, `->`, `=` or `{`, found `r`"
     );
 }
 
@@ -139,40 +139,40 @@ main {
 fn a_name_is_written_in_its_case() {
     assert_eq!(
         error("Tau = 6\n"),
-        "main.math:1:1: constant `Tau` stands outside every function, so it is written in capitals, like `TAU`"
+        "main.hl:1:1: constant `Tau` stands outside every function, so it is written in capitals, like `TAU`"
     );
     assert_eq!(
         error("MaxSize = 6\n"),
-        "main.math:1:1: constant `MaxSize` stands outside every function, so it is written in capitals, like `MAX_SIZE`"
+        "main.hl:1:1: constant `MaxSize` stands outside every function, so it is written in capitals, like `MAX_SIZE`"
     );
     // A name in small letters with a value is a function that takes
     // nothing, with its body behind the `=`.
     assert_eq!(run("tau = 6\n\nmain {\n    print(tau)\n}\n"), "6\n");
     assert_eq!(
         error("main {\n    Half = 1\n}\n"),
-        "main.math:2:5: `Half` is declared in a function, so it is written in small letters, like `half`"
+        "main.hl:2:5: `Half` is declared in a function, so it is written in small letters, like `half`"
     );
     assert_eq!(
         error("main {\n    myValue = 1\n}\n"),
-        "main.math:2:5: `myValue` is declared in a function, so it is written in small letters, like `my_value`"
+        "main.hl:2:5: `myValue` is declared in a function, so it is written in small letters, like `my_value`"
     );
     assert_eq!(
         error("f(X: R, y: R) {\n    X\n}\n"),
-        "main.math:1:3: parameter `X` is written in small letters, like `x`"
+        "main.hl:1:3: parameter `X` is written in small letters, like `x`"
     );
     assert_eq!(
         error("Point { X: R }\n"),
-        "main.math:1:9: field `X` is written in small letters, like `x`"
+        "main.hl:1:9: field `X` is written in small letters, like `x`"
     );
 }
 
-/// The C names the `main` of Math `math_main`. A function of the program
+/// The C names the `main` of Hilen `hilen_main`. A function of the program
 /// with that name gets another one, like every name of the program that
 /// starts like a name of the C of the standard library.
 #[test]
 fn a_function_can_have_the_c_name_of_main() {
     let source =
-        "math_main {\n    print(\"mine\")\n}\n\nmain {\n    math_main()\n    print(1)\n}\n";
+        "hilen_main {\n    print(\"mine\")\n}\n\nmain {\n    hilen_main()\n    print(1)\n}\n";
     assert_eq!(run(source), "mine\n1\n");
 }
 
@@ -234,12 +234,12 @@ fn a_function_that_only_calls_itself_needs_its_type_written() {
     let needs = "every way through it needs what `loop_it` gives. Write its type behind a `->`";
     assert_eq!(
         error("loop_it R {\n    loop_it(a - 1)\n}\n\nmain {\n    print(loop_it(1))\n}\n"),
-        format!("main.math:1:1: cannot tell what `loop_it` gives, {needs}")
+        format!("main.hl:1:1: cannot tell what `loop_it` gives, {needs}")
     );
     // The one to blame is named, not the first one that calls it.
     assert_eq!(
         error("caller R {\n    loop_it(a)\n}\n\nloop_it R {\n    loop_it(a - 1)\n}\n"),
-        format!("main.math:5:1: cannot tell what `loop_it` gives, {needs}")
+        format!("main.hl:5:1: cannot tell what `loop_it` gives, {needs}")
     );
     let written = "loop_it R -> R {\n    loop_it(a - 1)\n}\n\nmain {\n}\n";
     let (_dir, output) = build(written);
@@ -254,11 +254,11 @@ fn a_function_that_only_calls_itself_needs_its_type_written() {
 fn a_written_result_is_checked_against_the_body() {
     assert_eq!(
         point_error("f R -> R {\n    Point { x: a y: a }\n}\n"),
-        "main.math:4:5: `f` must give a `R`, but this is a `Point`"
+        "main.hl:4:5: `f` must give a `R`, but this is a `Point`"
     );
     // The blocks of a function that calls itself have to give the same.
     assert_eq!(
         point_error("g R {\n    if a < 1 { 1 } else { Point { x: g(a - 1) y: 0 } }\n}\n"),
-        "main.math:4:27: this `else` gives a `Point`, but its `if` gives an `R`"
+        "main.hl:4:27: this `else` gives a `Point`, but its `if` gives an `R`"
     );
 }

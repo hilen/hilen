@@ -192,7 +192,7 @@ pub(super) fn symbol(tables: &Tables, signature: &Signature, source: &ast::Funct
     }
     // No name of a program has a `.`, so no function can take this symbol.
     if signature.test {
-        return format!("math_test.{name}");
+        return format!("hilen_test.{name}");
     }
     // A library has its name in front of each of its symbols, so 2
     // libraries can have a function of the same name.
@@ -215,26 +215,26 @@ pub(super) fn symbol(tables: &Tables, signature: &Signature, source: &ast::Funct
         }
     }
     if let Some(on_type) = &source.on_type {
-        return format!("math_static_{library}{on_type}.{name}{of}");
+        return format!("hilen_static_{library}{on_type}.{name}{of}");
     }
     let Some(owner) = signature.owner else {
         // The prefix keeps a function named like a C library one, `free` or `pow`,
         // from taking the place of that one at link time.
-        return format!("math_fn_{library}{name}{of}");
+        return format!("hilen_fn_{library}{name}{of}");
     };
     let owner = tables.symbol_name(owner);
     // No name of a program has a `.`, so no function can take these symbols.
     if let (Some(op), Some(right)) = (Overload::of_operator(name), signature.params.first()) {
         let right = tables.symbol_name(*right);
-        return format!("math_op_{library}{owner}.{}.{right}{of}", op.word());
+        return format!("hilen_op_{library}{owner}.{}.{right}{of}", op.word());
     }
     match (BinaryOp::of_operator(name), signature.params.first()) {
         (Some(op), Some(right)) => {
             let right = tables.symbol_name(*right);
-            format!("math_op_{library}{owner}.{}.{right}{of}", op.word())
+            format!("hilen_op_{library}{owner}.{}.{right}{of}", op.word())
         }
-        (Some(_), None) => format!("math_op_{library}{owner}.neg{of}"),
-        (None, _) => format!("math_fn_{library}{owner}.{name}{of}"),
+        (Some(_), None) => format!("hilen_op_{library}{owner}.neg{of}"),
+        (None, _) => format!("hilen_fn_{library}{owner}.{name}{of}"),
     }
 }
 
@@ -254,8 +254,8 @@ impl<'a> Scope<'a> {
         let symbol = valued.map_or_else(String::new, |index| {
             let source = tables.constants[index].source;
             match tables.world.prefix(source.pos.origin.unit()) {
-                Some(library) => format!("math_const_{library}.{}", source.name),
-                None => format!("math_const_{}", source.name),
+                Some(library) => format!("hilen_const_{library}.{}", source.name),
+                None => format!("hilen_const_{}", source.name),
             }
         });
         Self {

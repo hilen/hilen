@@ -331,7 +331,7 @@ impl Parser<'_> {
 
 /// The operator a token is, when a method can have it as its name.
 /// The head of `[]=` writes the type of the element behind its `->`. A
-/// body of Math gets the new element as its second value, `b`, and gives
+/// body of Hilen gets the new element as its second value, `b`, and gives
 /// nothing.
 fn element_written(mut function: Function) -> Function {
     if function.name == Overload::IndexMut.written()

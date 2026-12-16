@@ -1,5 +1,5 @@
 //! No name of C has a `_` at an end or 2 of them in a row, in the standard
-//! library and in the C that math writes. Only words of C and of its
+//! library and in the C that hilen writes. Only words of C and of its
 //! compilers have them.
 
 use std::fs::read_to_string;
@@ -43,9 +43,9 @@ fn broken_names(text: &str) -> Vec<(usize, String)> {
 
 #[test]
 fn a_name_with_a_broken_underscore_is_found() {
-    let text = "Text math_fn_gm__hello(void);\nint64_t case_ = 0;\n// a__b\nprint(\"_x\");\n_Static_assert(1, \"\");\ndouble _0 = __builtin_inf();\ntype Class##_add(type a);\n";
+    let text = "Text hilen_fn_gm__hello(void);\nint64_t case_ = 0;\n// a__b\nprint(\"_x\");\n_Static_assert(1, \"\");\ndouble _0 = __builtin_inf();\ntype Class##_add(type a);\n";
     let found = [
-        (1, "math_fn_gm__hello".to_string()),
+        (1, "hilen_fn_gm__hello".to_string()),
         (2, "case_".to_string()),
         (6, "_0".to_string()),
     ];
@@ -64,7 +64,7 @@ fn the_standard_library_has_no_broken_name() {
 }
 
 #[test]
-fn the_c_of_math_has_no_broken_name() {
+fn the_c_of_hilen_has_no_broken_name() {
     let mut broken = Vec::new();
     for (file, c) in c_of_programs(&["tests/sources", "examples", "benchmarks"]) {
         for (line, name) in broken_names(&c) {

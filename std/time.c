@@ -8,13 +8,13 @@
 #include "memory.h"
 #include "time.h"
 
-double math_clock() {
+double hilen_clock() {
     struct timespec now = {};
     clock_gettime(CLOCK_MONOTONIC, &now);
     return (double)now.tv_sec + (double)now.tv_nsec / 1e9;
 }
 
-void math_sleep(double seconds) {
+void hilen_sleep(double seconds) {
     if (!(seconds > 0)) {
         return;
     }
@@ -28,13 +28,13 @@ void math_sleep(double seconds) {
     }
 }
 
-static int64_t math_stamp() {
+static int64_t hilen_stamp() {
     struct timespec now = {};
     clock_gettime(CLOCK_REALTIME, &now);
     return (int64_t)now.tv_sec * 1000 + now.tv_nsec / 1000000;
 }
 
-static int64_t math_zone(int64_t stamp) {
+static int64_t hilen_zone(int64_t stamp) {
     int64_t whole = stamp / 1000 - (stamp % 1000 < 0);
     time_t seconds = (time_t)whole;
     struct tm utc = {};
@@ -51,37 +51,37 @@ static int64_t math_zone(int64_t stamp) {
     return minutes * 60 + local.tm_sec - utc.tm_sec;
 }
 
-static int math_time_part(int64_t part, int64_t less) {
+static int hilen_time_part(int64_t part, int64_t less) {
     int64_t value = part - less;
     if (value < INT32_MIN || value > INT32_MAX) {
         char message[96] = {};
         snprintf(message, sizeof message, "the part %lld of a time is too big", (long long)part);
-        math_stop(message);
+        hilen_stop(message);
     }
     return (int)value;
 }
 
-static int64_t math_local(int64_t year, int64_t month, int64_t day, int64_t hour,
+static int64_t hilen_local(int64_t year, int64_t month, int64_t day, int64_t hour,
                           int64_t minute, int64_t second) {
     struct tm parts = {};
     memset(&parts, 0, sizeof parts);
-    parts.tm_year = math_time_part(year, 1900);
-    parts.tm_mon = math_time_part(month, 1);
-    parts.tm_mday = math_time_part(day, 0);
-    parts.tm_hour = math_time_part(hour, 0);
-    parts.tm_min = math_time_part(minute, 0);
-    parts.tm_sec = math_time_part(second, 0);
+    parts.tm_year = hilen_time_part(year, 1900);
+    parts.tm_mon = hilen_time_part(month, 1);
+    parts.tm_mday = hilen_time_part(day, 0);
+    parts.tm_hour = hilen_time_part(hour, 0);
+    parts.tm_min = hilen_time_part(minute, 0);
+    parts.tm_sec = hilen_time_part(second, 0);
     parts.tm_isdst = -1;
     return (int64_t)mktime(&parts) * 1000;
 }
 
-Time math_now() {
-    int64_t stamp = math_stamp();
-    return (Time){ .stamp = stamp, .zone = math_zone(stamp) };
+Time hilen_now() {
+    int64_t stamp = hilen_stamp();
+    return (Time){ .stamp = stamp, .zone = hilen_zone(stamp) };
 }
 
-Time math_time(int64_t year, int64_t month, int64_t day, int64_t hour, int64_t minute,
+Time hilen_time(int64_t year, int64_t month, int64_t day, int64_t hour, int64_t minute,
                int64_t second) {
-    int64_t stamp = math_local(year, month, day, hour, minute, second);
-    return (Time){ .stamp = stamp, .zone = math_zone(stamp) };
+    int64_t stamp = hilen_local(year, month, day, hour, minute, second);
+    return (Time){ .stamp = stamp, .zone = hilen_zone(stamp) };
 }

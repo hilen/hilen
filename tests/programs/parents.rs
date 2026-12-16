@@ -4,7 +4,7 @@
 
 use std::fs::read_to_string;
 
-use super::{build, error, folder, freed, math, run, run_in};
+use super::{build, error, folder, freed, hilen, run, run_in};
 
 const ANIMAL: &str = "Animal {
     name: Text
@@ -75,7 +75,7 @@ main {
         "drop_Dog(&self->parent);",
         "Text_drop(self->toy);",
         "Puppy_play(const Puppy *self) {",
-        "static void math_main() {",
+        "static void hilen_main() {",
         "drop_Puppy(&puppy);",
     ] {
         rest = rest
@@ -105,7 +105,7 @@ fn a_collection_uses_adapters_for_typed_clone_and_drop() {
     assert!(c.contains("clone_Dog(Dog *self) {"), "{c}");
     assert!(c.contains(".clone = clone_Dog_callback,"), "{c}");
     assert!(
-        c.contains("clone_Dog_callback(void *ptr, const math_type *) {\n    clone_Dog(ptr);"),
+        c.contains("clone_Dog_callback(void *ptr, const hilen_type *) {\n    clone_Dog(ptr);"),
         "{c}"
     );
     assert!(!c.contains("clone_Animal_callback"), "{c}");
@@ -113,7 +113,7 @@ fn a_collection_uses_adapters_for_typed_clone_and_drop() {
     assert!(c.contains("drop_Dog(&dog);"), "{c}");
     assert!(c.contains(".release = drop_Dog_callback,"), "{c}");
     assert!(
-        c.contains("drop_Dog_callback(void *ptr, const math_type *) {\n    drop_Dog(ptr);"),
+        c.contains("drop_Dog_callback(void *ptr, const hilen_type *) {\n    drop_Dog(ptr);"),
         "{c}"
     );
     assert!(!c.contains("drop_Animal_callback"), "{c}");
@@ -310,11 +310,11 @@ Bird { name: "Kiwi" legs: 2 text: "tweet" }
     let cat = "Cat: Animal {\n    lives: Z\n}\n\nAnimal {\n    text = \"the animal {name}\"\n    - = Animal { name: name.clone() legs: -legs }\n}\n\nmain {\n    cat = Cat { name: \"Tom\" legs: 4 lives: 9 }\n";
     assert_eq!(
         error(&with_animal(&format!("{cat}    print(cat.text)\n}}\n"))),
-        "main.math:29:15: `Cat` has no field and no method `text`"
+        "main.hl:29:15: `Cat` has no field and no method `text`"
     );
     assert_eq!(
         error(&with_animal(&format!("{cat}    print(-cat)\n}}\n"))),
-        "main.math:29:11: `-` is not defined for a `Cat`"
+        "main.hl:29:11: `-` is not defined for a `Cat`"
     );
 }
 
@@ -351,21 +351,21 @@ main {
 fn a_child_has_no_name_a_parent_has() {
     assert_eq!(
         error(&with_animal("Dog {\n    walk = \"{breed}\"\n}\n")),
-        "main.math:19:5: `Dog` takes the method `walk` from `Animal`, so it cannot have its own `walk`"
+        "main.hl:19:5: `Dog` takes the method `walk` from `Animal`, so it cannot have its own `walk`"
     );
     assert_eq!(
         error(&with_animal(
             "Puppy: Dog {\n    age: Z\n}\n\nPuppy {\n    rename(first: Text, last: Text) {\n        name = first + last\n    }\n}\n"
         )),
-        "main.math:23:5: `Puppy` takes the method `rename` from `Animal`, so it cannot have its own `rename`"
+        "main.hl:23:5: `Puppy` takes the method `rename` from `Animal`, so it cannot have its own `rename`"
     );
     assert_eq!(
         error(&with_animal("Cat: Animal {\n    walk: Text\n}\n")),
-        "main.math:19:5: `Cat` takes the method `walk` from `Animal`, so it cannot have a field `walk`"
+        "main.hl:19:5: `Cat` takes the method `walk` from `Animal`, so it cannot have a field `walk`"
     );
     assert_eq!(
         error(&with_animal("Cat: Animal {\n    legs: R\n}\n")),
-        "main.math:19:5: `Animal` has a field `legs` already, so `Cat` cannot have one"
+        "main.hl:19:5: `Animal` has a field `legs` already, so `Cat` cannot have one"
     );
 }
 
@@ -373,31 +373,31 @@ fn a_child_has_no_name_a_parent_has() {
 fn a_parent_is_a_struct_with_no_template() {
     assert_eq!(
         error("Ip {\n    V4\n    V6\n}\n\nHost: Ip {\n    name: Text\n}\n"),
-        "main.math:6:7: `Ip` is an enum, so `Host` cannot have it as its parent"
+        "main.hl:6:7: `Ip` is an enum, so `Host` cannot have it as its parent"
     );
     assert_eq!(
         error("Pair {\n    first: T\n    second: T\n}\n\nNamed: Pair<R> {\n    name: Text\n}\n"),
-        "main.math:6:8: `Pair` is a template, so `Named` cannot have it as its parent"
+        "main.hl:6:8: `Pair` is a template, so `Named` cannot have it as its parent"
     );
     assert_eq!(
         error("Size: R {\n    unit: Text\n}\n"),
-        "main.math:1:7: `R` is no struct, so `Size` cannot have it as its parent"
+        "main.hl:1:7: `R` is no struct, so `Size` cannot have it as its parent"
     );
     assert_eq!(
         error(&with_animal("Box: Animal {\n    held: T\n}\n")),
-        "main.math:18:1: `Box` has a parent, so it cannot be a template"
+        "main.hl:18:1: `Box` has a parent, so it cannot be a template"
     );
     assert_eq!(
         error("A: B {\n    x: R\n}\n\nB: A {\n    y: R\n}\n"),
-        "main.math:1:1: `A` cannot be its own parent, but its parents lead back to it"
+        "main.hl:1:1: `A` cannot be its own parent, but its parents lead back to it"
     );
     assert_eq!(
         error("Base {\n    x: R\n}\n\nShape: Base {\n    Circle\n}\n"),
-        "main.math:6:5: `Shape` has a parent, so it is a struct and holds fields, no cases"
+        "main.hl:6:5: `Shape` has a parent, so it is a struct and holds fields, no cases"
     );
     assert_eq!(
         error("Animal {\n    pet: Dog\n}\n\nDog: Animal {\n    breed: Text\n}\n"),
-        "main.math:2:5: a struct cannot hold itself, but `Animal` holds itself through this field"
+        "main.hl:2:5: a struct cannot hold itself, but `Animal` holds itself through this field"
     );
 }
 
@@ -407,7 +407,7 @@ fn a_child_is_no_value_of_its_parent() {
         error(&with_animal(
             "far Animal = a.walk\n\nmain {\n    print(far(Dog { name: \"Rex\" legs: 4 breed: \"lab\" }))\n}\n"
         )),
-        "main.math:21:15: a `Animal` is needed here, but this is a `Dog`"
+        "main.hl:21:15: a `Animal` is needed here, but this is a `Dog`"
     );
 }
 
@@ -417,22 +417,22 @@ fn a_child_can_have_a_parent_of_a_library() {
     let app = "Cat: geo.Animal {\n    lives: Z\n}\n\nmain {\n    cat = Cat { name: \"Tom\" legs: 4 lives: 9 }\n    cat.rename(\"Max\")\n    print(cat.walk)\n    dog = geo.Dog { name: \"Rex\" legs: 4 breed: \"lab\" }\n    print(dog.bark)\n    print(dog.walk)\n}\n";
     let prints = "Max walks\nRex barks\nRex walks\n";
     let dir = folder(&[
-        ("geo/math.toml", "[package]\nname = \"geo\"\n"),
-        ("geo/animals.math", &geo),
-        ("geo/export.math", "Animal\nDog\n"),
+        ("geo/hilen.toml", "[package]\nname = \"geo\"\n"),
+        ("geo/animals.hl", &geo),
+        ("geo/export.hl", "Animal\nDog\n"),
         (
-            "app/math.toml",
+            "app/hilen.toml",
             "[package]\nname = \"app\"\n\n[dependencies]\ngeo = { path = \"../geo\" }\n",
         ),
-        ("app/main.math", app),
+        ("app/main.hl", app),
         (
-            "lib/math.toml",
-            "[package]\nname = \"app\"\n\n[dependencies]\ngeo = { lib = \"../geo/geo.mathlib\" }\n",
+            "lib/hilen.toml",
+            "[package]\nname = \"app\"\n\n[dependencies]\ngeo = { lib = \"../geo/geo.hllib\" }\n",
         ),
-        ("lib/main.math", app),
+        ("lib/main.hl", app),
     ]);
     assert_eq!(run_in(&dir, "app"), prints);
     // A user of the library file reads the parent in its export.
-    assert!(math(&dir, &["geo"]).status.success());
+    assert!(hilen(&dir, &["geo"]).status.success());
     assert_eq!(run_in(&dir, "lib"), prints);
 }

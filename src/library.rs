@@ -1,5 +1,5 @@
-//! The standard library: Math code that is a part of every program. It
-//! lives inside the compiler, so `math` needs no files next to it.
+//! The standard library: Hilen code that is a part of every program. It
+//! lives inside the compiler, so `hilen` needs no files next to it.
 
 use crate::{
     ast::{HEAP, Program, WEAK},
@@ -9,7 +9,7 @@ use crate::{
 };
 
 pub struct File {
-    /// The name of the file, like `complex.math`.
+    /// The name of the file, like `complex.hl`.
     pub name: &'static str,
     pub text: &'static str,
     /// Made only in a build that calls it, so only that build links its C
@@ -21,93 +21,93 @@ pub struct File {
 /// the constants above it, so a file that uses one comes after its file.
 pub const FILES: [File; 18] = [
     File {
-        name: "consts.math",
-        text: include_str!("../std/consts.math"),
+        name: "consts.hl",
+        text: include_str!("../std/consts.hl"),
         on_use: false,
     },
     File {
-        name: "functions.math",
-        text: include_str!("../std/functions.math"),
+        name: "functions.hl",
+        text: include_str!("../std/functions.hl"),
         on_use: false,
     },
     File {
-        name: "complex.math",
-        text: include_str!("../std/complex.math"),
+        name: "complex.hl",
+        text: include_str!("../std/complex.hl"),
         on_use: false,
     },
     File {
-        name: "option.math",
-        text: include_str!("../std/option.math"),
+        name: "option.hl",
+        text: include_str!("../std/option.hl"),
         on_use: false,
     },
     File {
-        name: "result.math",
-        text: include_str!("../std/result.math"),
+        name: "result.hl",
+        text: include_str!("../std/result.hl"),
         on_use: false,
     },
     File {
-        name: "heap.math",
-        text: include_str!("../std/heap.math"),
+        name: "heap.hl",
+        text: include_str!("../std/heap.hl"),
         on_use: false,
     },
     File {
-        name: "time.math",
-        text: include_str!("../std/time.math"),
+        name: "time.hl",
+        text: include_str!("../std/time.hl"),
         on_use: false,
     },
     File {
-        name: "text.math",
-        text: include_str!("../std/text.math"),
+        name: "text.hl",
+        text: include_str!("../std/text.hl"),
         on_use: false,
     },
     File {
-        name: "array.math",
-        text: include_str!("../std/array.math"),
+        name: "array.hl",
+        text: include_str!("../std/array.hl"),
         on_use: false,
     },
     File {
-        name: "dictionary.math",
-        text: include_str!("../std/dictionary.math"),
+        name: "dictionary.hl",
+        text: include_str!("../std/dictionary.hl"),
         on_use: false,
     },
     File {
-        name: "number.math",
-        text: include_str!("../std/number.math"),
+        name: "number.hl",
+        text: include_str!("../std/number.hl"),
         on_use: false,
     },
     File {
-        name: "random.math",
-        text: include_str!("../std/random.math"),
+        name: "random.hl",
+        text: include_str!("../std/random.hl"),
         on_use: false,
     },
     File {
-        name: "system.math",
-        text: include_str!("../std/system.math"),
+        name: "system.hl",
+        text: include_str!("../std/system.hl"),
         on_use: false,
     },
     File {
-        name: "file.math",
-        text: include_str!("../std/file.math"),
+        name: "file.hl",
+        text: include_str!("../std/file.hl"),
         on_use: false,
     },
     File {
-        name: "sqlite.math",
-        text: include_str!("../std/sqlite.math"),
+        name: "sqlite.hl",
+        text: include_str!("../std/sqlite.hl"),
         on_use: true,
     },
     File {
-        name: "json.math",
-        text: include_str!("../std/json.math"),
+        name: "json.hl",
+        text: include_str!("../std/json.hl"),
         on_use: false,
     },
     File {
-        name: "thread.math",
-        text: include_str!("../std/thread.math"),
+        name: "thread.hl",
+        text: include_str!("../std/thread.hl"),
         on_use: false,
     },
     File {
-        name: "cli.math",
-        text: include_str!("../std/cli.math"),
+        name: "cli.hl",
+        text: include_str!("../std/cli.hl"),
         on_use: false,
     },
 ];
@@ -122,8 +122,8 @@ pub fn shared_method(symbol: &str) -> bool {
         .is_some_and(|(name, _)| shared_type(name))
 }
 
-/// The header of the C of the Math file `name` of the standard library,
-/// like `text.math.h` for `text.math`. `std.h` includes each one.
+/// The header of the C of the Hilen file `name` of the standard library,
+/// like `text.hl.h` for `text.hl`. `std.h` includes each one.
 pub fn header_of(name: &str) -> String {
     format!("{name}.h")
 }
@@ -169,7 +169,7 @@ macro_rules! c_file {
     };
 }
 
-/// The header the C of every Math file includes, which includes the others.
+/// The header the C of every Hilen file includes, which includes the others.
 pub const STD_HEADER: &str = "std.h";
 
 /// The folder next to the C of a program or a library that holds the

@@ -22,7 +22,7 @@ use crate::{
     typed::Type,
 };
 
-/// Letters and values that 1 call of `math_printf` writes. Each value has
+/// Letters and values that 1 call of `hilen_printf` writes. Each value has
 /// a code in the format, which says the C type the call reads for it.
 #[derive(Default)]
 pub(super) struct Line {
@@ -65,25 +65,25 @@ impl Line {
         };
         let text = if line.values.is_empty() {
             let letters = line.format.replace("%%", "%");
-            format!("math_print_c({});", c_string(&letters))
+            format!("hilen_print_c({});", c_string(&letters))
         } else if let Some((name, value)) = alone {
             format!("{name}({value});")
         } else {
-            format!("{};", line.call("math_printf"))
+            format!("{};", line.call("hilen_printf"))
         };
         f.call(text);
     }
 }
 
 /// Ends the block of a helper that writes. When it writes more than once,
-/// `math_print_hold` keeps the bytes until `math_print_release`, which
+/// `hilen_print_hold` keeps the bytes until `hilen_print_release`, which
 /// gives them to the stream at once.
 fn held(f: &mut Frame) {
     let lines = f.close();
     if lines.len() > 1 {
-        f.call("math_print_hold();");
+        f.call("hilen_print_hold();");
         f.extend(lines);
-        f.call("math_print_release();");
+        f.call("hilen_print_release();");
     } else {
         f.extend(lines);
     }
@@ -92,20 +92,20 @@ fn held(f: &mut Frame) {
 /// The C function that writes 1 value of the code `code`.
 fn alone(code: char) -> Option<&'static str> {
     Some(match code {
-        't' => "math_print_text",
-        'q' => "math_print_quoted",
-        's' => "math_print_c",
-        'd' => "math_print_int64",
-        'u' => "math_print_uint64",
-        'f' => "math_print_double",
-        'F' => "math_print_float",
-        'b' => "math_print_bool",
+        't' => "hilen_print_text",
+        'q' => "hilen_print_quoted",
+        's' => "hilen_print_c",
+        'd' => "hilen_print_int64",
+        'u' => "hilen_print_uint64",
+        'f' => "hilen_print_double",
+        'F' => "hilen_print_float",
+        'b' => "hilen_print_bool",
         _ => return None,
     })
 }
 
 /// A whole number of at most 64 bits as the `int64_t` or `uint64_t` that
-/// `math_printf` reads. C computes a smaller number, and a written number,
+/// `hilen_printf` reads. C computes a smaller number, and a written number,
 /// as an `int`.
 fn as_64(whole: Whole, value: &str) -> String {
     if whole.bits == 64 && !is_written(value) {
@@ -139,16 +139,16 @@ impl Writer<'_> {
     pub(super) fn print(&mut self, ty: Type, value: &str, f: &mut Frame) {
         match ty {
             Type::Real => {
-                f.call(format!("math_print_double_line({value});"));
+                f.call(format!("hilen_print_double_line({value});"));
                 return;
             }
             Type::Whole(whole) if !whole.wide() => {
                 let sign = if whole.signed { "int64" } else { "uint64" };
-                f.call(format!("math_print_{sign}_line({value});"));
+                f.call(format!("hilen_print_{sign}_line({value});"));
                 return;
             }
             Type::Bool => {
-                f.call(format!("math_print_bool_line({value});"));
+                f.call(format!("hilen_print_bool_line({value});"));
                 return;
             }
             _ => {}
@@ -269,7 +269,7 @@ impl Writer<'_> {
         };
         self.ask(function);
         line.flush(f);
-        f.call("math_print_pause();");
+        f.call("hilen_print_pause();");
         let value = self.receiver(function, value, f);
         let made = f.temp(
             "Text",
@@ -277,7 +277,7 @@ impl Writer<'_> {
             &format!("{}({value})", self.functions[function]),
             true,
         );
-        f.call("math_print_resume();");
+        f.call("hilen_print_resume();");
         line.value('t', format!("{}.view", made.text));
         line.flush(f);
         self.release(Type::Text, &made.text, f);

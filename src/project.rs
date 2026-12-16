@@ -1,4 +1,4 @@
-//! A project: a folder with a project file, `math.toml`. Every `.math`
+//! A project: a folder with a project file, `hilen.toml`. Every `.hl`
 //! file in that folder is a part of the project, and the project file
 //! names the libraries the project uses.
 
@@ -23,9 +23,9 @@ use crate::{
 };
 
 /// The name of the project file.
-pub const MANIFEST: &str = "math.toml";
+pub const MANIFEST: &str = "hilen.toml";
 /// The ending of a source file.
-pub const SOURCE: &str = "math";
+pub const SOURCE: &str = "hl";
 /// The name of the standard library, which no project can have.
 const STANDARD: &str = "std";
 
@@ -63,7 +63,7 @@ pub enum Source {
 
 #[derive(Clone)]
 pub struct File {
-    /// The name of the file, like `orbit.math`.
+    /// The name of the file, like `orbit.hl`.
     pub name: String,
     pub text: String,
 }
@@ -81,7 +81,7 @@ pub struct Project {
     named_at: Vec<Range<usize>>,
     /// The source files, in the order of their names.
     pub files: Vec<File>,
-    /// The text of `export.math`, which names what a library gives.
+    /// The text of `export.hl`, which names what a library gives.
     pub export: Option<String>,
     /// How the project builds, `[profile.debug]` and `[profile.release]`.
     pub profiles: Profiles,
@@ -302,15 +302,15 @@ mod tests {
 name = "orbit"
 
 [dependencies]
-shapes = { lib = "libs/shapes.mathlib" }
+shapes = { lib = "libs/shapes.hllib" }
 geo = { path = "../geo" }
 "#;
         write(dir.path().join(MANIFEST), manifest).unwrap();
-        write(dir.path().join("b.math"), "B = 2\n").unwrap();
-        write(dir.path().join("a.math"), "A = 1\n").unwrap();
+        write(dir.path().join("b.hl"), "B = 2\n").unwrap();
+        write(dir.path().join("a.hl"), "A = 1\n").unwrap();
         write(dir.path().join("notes.txt"), "no source").unwrap();
         create_dir(dir.path().join("deep")).unwrap();
-        write(dir.path().join("deep").join("c.math"), "C = 3\n").unwrap();
+        write(dir.path().join("deep").join("c.hl"), "C = 3\n").unwrap();
         let project = Project::read(dir.path()).unwrap();
         assert_eq!(project.name, "orbit");
         let names: Vec<&str> = project
@@ -319,14 +319,14 @@ geo = { path = "../geo" }
             .map(|file| file.name.as_str())
             .collect();
         // Only the sources of the folder itself, in the order of their names.
-        assert_eq!(names, ["a.math", "b.math"]);
+        assert_eq!(names, ["a.hl", "b.hl"]);
         assert_eq!(
             project.dependencies,
             [
                 ("geo".to_string(), Source::Folder(dir.path().join("../geo"))),
                 (
                     "shapes".to_string(),
-                    Source::File(dir.path().join("libs/shapes.mathlib"))
+                    Source::File(dir.path().join("libs/shapes.hllib"))
                 ),
             ]
         );
@@ -337,10 +337,10 @@ geo = { path = "../geo" }
         assert_eq!(named("other"), None);
         assert!(manifest[project.named("geo").unwrap().bytes.start..].starts_with("geo = { path"));
         // A source file next to the project file is a part of the project.
-        let found = Project::find(&dir.path().join("a.math")).unwrap();
+        let found = Project::find(&dir.path().join("a.hl")).unwrap();
         assert_eq!(found.map(|project| project.name), Some("orbit".to_string()));
         // One in a folder with no project file stands alone.
-        let alone = Project::find(&dir.path().join("deep").join("c.math")).unwrap();
+        let alone = Project::find(&dir.path().join("deep").join("c.hl")).unwrap();
         assert!(alone.is_none());
     }
 
@@ -388,7 +388,7 @@ geo = { path = "../geo" }
         assert!(
             error
                 .describe("")
-                .ends_with("has no project file `math.toml`")
+                .ends_with("has no project file `hilen.toml`")
         );
     }
 }

@@ -1,4 +1,4 @@
-//! The C of 1 Math file as an editor shows it next to the file: a file that
+//! The C of 1 Hilen file as an editor shows it next to the file: a file that
 //! stands alone, a file of a project, a file of the standard library and
 //! the export of a library a project uses.
 

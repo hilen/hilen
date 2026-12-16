@@ -173,7 +173,7 @@ impl Writer<'_> {
             Type::Text => "Text".to_string(),
             Type::Array(_) | Type::Dict(_) => list_class(ty).to_string(),
             Type::Function(at) if !self.signatures[at].captured => self.callable(at),
-            Type::Function(_) => "math_closure".to_string(),
+            Type::Function(_) => "hilen_closure".to_string(),
             Type::Heap(_) | Type::Weak(_) => "Heap *".to_string(),
             Type::Handle(at) => self.handle_type(at),
             Type::Struct(index) => {
@@ -502,7 +502,7 @@ impl Writer<'_> {
         order
     }
 
-    /// Notes each struct the Math file of the C writes, also one no code
+    /// Notes each struct the Hilen file of the C writes, also one no code
     /// uses. A template and its copies are left out, and so is an `Option`
     /// with a spare value, which is no struct of C.
     fn use_own_structs(&self) {

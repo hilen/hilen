@@ -24,18 +24,18 @@ typedef struct Launch {
     size_t inherited;
 } Launch;
 
-static char *math_process_string(TextView text) {
+static char *hilen_process_string(TextView text) {
     if (memchr(text.bytes, 0, (size_t)text.length) != nullptr) {
         return nullptr;
     }
     char *copy = strndup(text.bytes, (size_t)text.length);
     if (copy == nullptr) {
-        math_stop("out of memory");
+        hilen_stop("out of memory");
     }
     return copy;
 }
 
-static void math_release_launch(Launch launch) {
+static void hilen_release_launch(Launch launch) {
     for (size_t i = 0; launch.arguments[i] != nullptr; i++) {
         free(launch.arguments[i]);
     }
@@ -47,7 +47,7 @@ static void math_release_launch(Launch launch) {
     free(launch.folder);
 }
 
-static int math_prepare_launch(Launch *launch, TextView program, const Array *arguments,
+static int hilen_prepare_launch(Launch *launch, TextView program, const Array *arguments,
                                TextView folder, const Array *variables) {
     size_t count = 0;
     while (environ[count] != nullptr) {
@@ -56,16 +56,16 @@ static int math_prepare_launch(Launch *launch, TextView program, const Array *ar
     launch->arguments = calloc((size_t)arguments->count + 2, sizeof(char *));
     launch->environment = calloc(count + (size_t)variables->count + 1, sizeof(char *));
     if (launch->arguments == nullptr || launch->environment == nullptr) {
-        math_stop("out of memory");
+        hilen_stop("out of memory");
     }
-    launch->arguments[0] = math_process_string(program);
-    launch->folder = math_process_string(folder);
+    launch->arguments[0] = hilen_process_string(program);
+    launch->folder = hilen_process_string(folder);
     if (launch->arguments[0] == nullptr || program.length == 0 || launch->folder == nullptr) {
         return EINVAL;
     }
     const Text *args = (const Text *)arguments->data;
     for (int64_t i = 0; i < arguments->count; i++) {
-        launch->arguments[i + 1] = math_process_string(args[i].view);
+        launch->arguments[i + 1] = hilen_process_string(args[i].view);
         if (launch->arguments[i + 1] == nullptr) {
             return EINVAL;
         }
@@ -93,7 +93,7 @@ static int math_prepare_launch(Launch *launch, TextView program, const Array *ar
         }
     }
     for (int64_t i = 0; i < variables->count; i++) {
-        launch->environment[launch->inherited + i] = math_process_string(vars[i].view);
+        launch->environment[launch->inherited + i] = hilen_process_string(vars[i].view);
     }
     launch->path = "/usr/bin:/bin";
     for (size_t i = 0; launch->environment[i] != nullptr; i++) {
@@ -105,7 +105,7 @@ static int math_prepare_launch(Launch *launch, TextView program, const Array *ar
 }
 
 /* Search the child's PATH, including folders relative to its working folder. */
-static int math_start_child(const Launch *launch, posix_spawn_file_actions_t *actions, pid_t *pid) {
+static int hilen_start_child(const Launch *launch, posix_spawn_file_actions_t *actions, pid_t *pid) {
     const char *name = launch->arguments[0];
     if (strchr(name, '/') != nullptr) {
         return posix_spawn(pid, name, actions, nullptr, launch->arguments, launch->environment);
@@ -113,7 +113,7 @@ static int math_start_child(const Launch *launch, posix_spawn_file_actions_t *ac
     size_t length = strlen(name);
     char *file = malloc(strlen(launch->path) + length + 2);
     if (file == nullptr) {
-        math_stop("out of memory");
+        hilen_stop("out of memory");
     }
     int error = ENOENT;
     const char *part = launch->path;
@@ -143,17 +143,17 @@ static int math_start_child(const Launch *launch, posix_spawn_file_actions_t *ac
 typedef struct Stream {
     int reader;
     int writer;
-    math_bytes data;
+    hilen_bytes data;
 } Stream;
 
-static void math_close_stream(int *fd) {
+static void hilen_close_stream(int *fd) {
     if (*fd >= 0) {
         close(*fd);
         *fd = -1;
     }
 }
 
-static int math_redirect(posix_spawn_file_actions_t *actions, Stream *stream, int target) {
+static int hilen_redirect(posix_spawn_file_actions_t *actions, Stream *stream, int target) {
     int ends[2] = {};
     if (pipe(ends) != 0) {
         return errno;
@@ -167,7 +167,7 @@ static int math_redirect(posix_spawn_file_actions_t *actions, Stream *stream, in
 }
 
 /* Drain both pipes while the child runs. Either one can fill first. */
-static int math_collect(Stream streams[2]) {
+static int hilen_collect(Stream streams[2]) {
     struct pollfd watched[2] = {
         { .fd = streams[0].reader, .events = POLLIN },
         { .fd = streams[1].reader, .events = POLLIN }
@@ -186,7 +186,7 @@ static int math_collect(Stream streams[2]) {
             }
             ssize_t n = read(watched[i].fd, bytes, sizeof bytes);
             if (n > 0) {
-                math_add_bytes(&streams[i].data, bytes, (size_t)n);
+                hilen_add_bytes(&streams[i].data, bytes, (size_t)n);
             } else if (n == 0) {
                 watched[i].fd = -1;
             } else if (errno != EINTR) {
@@ -197,7 +197,7 @@ static int math_collect(Stream streams[2]) {
     return 0;
 }
 
-static int math_process(const Launch *launch, bool collect, Stream streams[2], uint8_t *code) {
+static int hilen_process(const Launch *launch, bool collect, Stream streams[2], uint8_t *code) {
     posix_spawn_file_actions_t actions = {};
     int error = posix_spawn_file_actions_init(&actions);
     if (error != 0) {
@@ -210,24 +210,24 @@ static int math_process(const Launch *launch, bool collect, Stream streams[2], u
         error = posix_spawn_file_actions_addopen(&actions, STDIN_FILENO, "/dev/null", O_RDONLY, 0);
     }
     for (int i = 0; error == 0 && collect && i < 2; i++) {
-        error = math_redirect(&actions, &streams[i], i == 0 ? STDOUT_FILENO : STDERR_FILENO);
+        error = hilen_redirect(&actions, &streams[i], i == 0 ? STDOUT_FILENO : STDERR_FILENO);
     }
     pid_t pid = 0;
     if (error == 0) {
         fflush(stdout);
         fflush(stderr);
-        error = math_start_child(launch, &actions, &pid);
+        error = hilen_start_child(launch, &actions, &pid);
     }
     posix_spawn_file_actions_destroy(&actions);
     for (int i = 0; i < 2; i++) {
-        math_close_stream(&streams[i].writer);
+        hilen_close_stream(&streams[i].writer);
     }
     bool started = error == 0;
     if (started && collect) {
-        error = math_collect(streams);
+        error = hilen_collect(streams);
     }
     for (int i = 0; i < 2; i++) {
-        math_close_stream(&streams[i].reader);
+        hilen_close_stream(&streams[i].reader);
     }
     if (started) {
         int status = 0;
@@ -244,16 +244,16 @@ static int math_process(const Launch *launch, bool collect, Stream streams[2], u
 Result_Captured Captured_execute(TextView program, const Array *arguments, TextView folder,
                                  const Array *variables, bool collect) {
     Launch launch = {};
-    int error = math_prepare_launch(&launch, program, arguments, folder, variables);
+    int error = hilen_prepare_launch(&launch, program, arguments, folder, variables);
     Stream streams[2] = {
         { .reader = -1, .writer = -1 },
         { .reader = -1, .writer = -1 }
     };
     Captured result = {};
     if (error == 0) {
-        error = math_process(&launch, collect, streams, &result.code);
+        error = hilen_process(&launch, collect, streams, &result.code);
     }
-    math_release_launch(launch);
+    hilen_release_launch(launch);
     if (error == 0) {
         result.output = Text_new(streams[0].data.bytes, (int64_t)streams[0].data.length);
         result.errors = Text_new(streams[1].data.bytes, (int64_t)streams[1].data.length);

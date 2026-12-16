@@ -1,4 +1,4 @@
-//! The constants of the Math file of the C. A number constant whose value
+//! The constants of the Hilen file of the C. A number constant whose value
 //! C computes while it compiles, like `TAU = 2 * PI`, is a `static
 //! constexpr` that each use names, and a text constant whose letters the
 //! checker knows is a `static const TextView`. Any other constant, and a

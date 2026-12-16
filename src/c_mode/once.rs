@@ -33,7 +33,7 @@ const WRITES: &[&str] = &[
 const CHOICES: &[&str] = &["?", ":", "&&", "||"];
 
 /// The functions of the C library that only compute a number from their
-/// values. Math reads no `errno`, so the order of their calls never shows.
+/// values. Hilen reads no `errno`, so the order of their calls never shows.
 pub(super) const PURE: &[&str] = &[
     "sin", "cos", "tan", "asin", "acos", "atan", "atan2", "sinh", "cosh", "tanh", "exp", "log",
     "log2", "log10", "sqrt", "floor", "ceil", "round", "trunc", "pow",
@@ -811,7 +811,7 @@ mod tests {
         // A test that runs again and again.
         assert_eq!(back("while (given)"), None);
         // The rest of an `if` runs after its condition.
-        assert_eq!(back("if (a) math_fail(given);"), None);
+        assert_eq!(back("if (a) hilen_fail(given);"), None);
         assert_eq!(call("show(given);", "g(&a)", None), None);
         assert_eq!(
             call("Array v = given;", "Array_new(0, &table_R_list)", None).as_deref(),
@@ -932,7 +932,7 @@ mod tests {
     }
 
     /// Calls that can only stop the program run in either order, and so do
-    /// reads. A call of a Math function keeps its order.
+    /// reads. A call of a Hilen function keeps its order.
     #[test]
     fn calls_that_only_stop_run_in_either_order() {
         assert_eq!(
@@ -954,7 +954,7 @@ mod tests {
             Some("x = (*at) * (*(double *)Array_index(&v, i, &table_R_list));")
         );
         assert_eq!(
-            call("x = given + int64_add(a, 1);", "math_fn_f(a)", None),
+            call("x = given + int64_add(a, 1);", "hilen_fn_f(a)", None),
             None
         );
     }

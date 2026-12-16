@@ -1,7 +1,7 @@
-//! The kept program files of `math run`. macOS checks every new program
+//! The kept program files of `hl run`. macOS checks every new program
 //! file at its first start, which takes much longer than the build. A
 //! program written over a file that was started before is not checked
-//! again. So `math run` keeps a few program files and writes each new
+//! again. So `hl run` keeps a few program files and writes each new
 //! program over one of them.
 
 use std::{

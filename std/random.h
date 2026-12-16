@@ -1,9 +1,9 @@
-#ifndef MATH_RANDOM_H
-#define MATH_RANDOM_H
+#ifndef HILEN_RANDOM_H
+#define HILEN_RANDOM_H
 
 #include <stdint.h>
 
-void math_seed(uint64_t start);
-double math_random();
+void hilen_seed(uint64_t start);
+double hilen_random();
 
 #endif

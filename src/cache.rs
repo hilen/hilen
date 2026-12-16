@@ -1,5 +1,5 @@
 //! The folder the compiler keeps what it made once and needs again, like the
-//! object file of the C of the standard library. It is `math` in the cache
+//! object file of the C of the standard library. It is `hilen` in the cache
 //! folder of the user.
 
 use std::{
@@ -17,7 +17,7 @@ pub fn root() -> Option<PathBuf> {
         Some(cache) if !cache.is_empty() => PathBuf::from(cache),
         _ => PathBuf::from(var_os("HOME")?).join(".cache"),
     };
-    Some(cache.join("math"))
+    Some(cache.join("hilen"))
 }
 
 /// A name for some texts, 16 hex digits: other texts get another name. A

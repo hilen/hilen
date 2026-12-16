@@ -166,11 +166,11 @@ impl Names {
     }
 }
 
-/// The starts of the symbols of Math functions, which no name of the C of
+/// The starts of the symbols of Hilen functions, which no name of the C of
 /// std or of a program has. A `_` or a `.` follows the start.
-const SYMBOL_STARTS: [&str; 4] = ["math_fn", "math_op", "math_static", "math_test"];
+const SYMBOL_STARTS: [&str; 4] = ["hilen_fn", "hilen_op", "hilen_static", "hilen_test"];
 
-/// The start of the symbol of a Math function and the rest behind it.
+/// The start of the symbol of a Hilen function and the rest behind it.
 fn symbol_parts(symbol: &str) -> Option<(&str, &str)> {
     SYMBOL_STARTS.iter().find_map(|start| {
         let rest = symbol.strip_prefix(start)?.strip_prefix(['_', '.'])?;
@@ -181,7 +181,7 @@ fn symbol_parts(symbol: &str) -> Option<(&str, &str)> {
 /// The C name of the symbol of a function that links with another unit:
 /// its start and its parts, with a `_` between each 2. 2 symbols can get 1
 /// name this way, `clash` refuses such a build. None for a symbol of no
-/// Math function.
+/// Hilen function.
 fn linked_name(symbol: &str) -> Option<String> {
     let (start, rest) = symbol_parts(symbol)?;
     Some(format!("{start}_{}", joined(rest)))
@@ -240,7 +240,7 @@ fn declared_names(text: &str) -> Vec<String> {
             comment = !line.contains("*/");
             continue;
         }
-        if line.starts_with("MATH_") {
+        if line.starts_with("HILEN_") {
             if let Some((_, args)) = line.split_once('(')
                 && let Some((class, _)) = args.split_once(',')
             {
@@ -272,8 +272,8 @@ fn is_std(name: &str) -> bool {
             .collect()
     });
     NAMES.contains(name)
-        || name.starts_with("MATH_PROJECT_") && name.ends_with("_H")
-        || name.starts_with("MATH_") && name.ends_with("_MATH_H")
+        || name.starts_with("HILEN_PROJECT_") && name.ends_with("_H")
+        || name.starts_with("HILEN_") && name.ends_with("_HILEN_H")
 }
 
 /// A name C takes, with a `_2` behind a name that C, its library or the
@@ -363,8 +363,8 @@ main {
     print(cell.other(true))
     print(cell.get)
 }";
-        let Ok(made) = c_of_text(source, "cell.math") else {
-            panic!("cell.math has no C");
+        let Ok(made) = c_of_text(source, "cell.hl") else {
+            panic!("cell.hl has no C");
         };
         for name in [
             "Cell_Z_get(",
@@ -378,18 +378,18 @@ main {
 
     #[test]
     fn a_linked_name_joins_the_parts_of_its_symbol() {
-        assert_eq!(linked_name("math_fn_gm.hello").unwrap(), "math_fn_gm_hello");
+        assert_eq!(linked_name("hilen_fn_gm.hello").unwrap(), "hilen_fn_gm_hello");
         assert_eq!(
-            linked_name("math_op_Text.add.Text").unwrap(),
-            "math_op_Text_add_Text"
+            linked_name("hilen_op_Text.add.Text").unwrap(),
+            "hilen_op_Text_add_Text"
         );
         assert_eq!(
-            linked_name("math_fn_Array..Z.count").unwrap(),
-            "math_fn_Array_Z_count"
+            linked_name("hilen_fn_Array..Z.count").unwrap(),
+            "hilen_fn_Array_Z_count"
         );
-        assert_eq!(linked_name("math_test.pick").unwrap(), "math_test_pick");
-        assert_eq!(linked_name("math_fn_a._b_").unwrap(), "math_fn_a_b");
-        assert_eq!(linked_name("math_fnord"), None);
+        assert_eq!(linked_name("hilen_test.pick").unwrap(), "hilen_test_pick");
+        assert_eq!(linked_name("hilen_fn_a._b_").unwrap(), "hilen_fn_a_b");
+        assert_eq!(linked_name("hilen_fnord"), None);
         assert_eq!(linked_name("free"), None);
     }
 
@@ -398,17 +398,17 @@ main {
     // link.
     #[test]
     fn symbols_with_1_c_name_are_refused() {
-        let refused = clash([("math_fn_a.b_c", None), ("math_fn_a_b.c", None)]).unwrap_err();
+        let refused = clash([("hilen_fn_a.b_c", None), ("hilen_fn_a_b.c", None)]).unwrap_err();
         assert_eq!(
             refused.message(),
-            "`a.b_c` and `a_b.c` get the same C name `math_fn_a_b_c`, so one of them needs another name"
+            "`a.b_c` and `a_b.c` get the same C name `hilen_fn_a_b_c`, so one of them needs another name"
         );
         // A symbol named twice is 1 function, like one a library file
         // gives and its export names.
         let once = [
-            ("math_fn_gm.hello", None),
-            ("math_fn_gm.hello", None),
-            ("math_fn_gm.hi", None),
+            ("hilen_fn_gm.hello", None),
+            ("hilen_fn_gm.hello", None),
+            ("hilen_fn_gm.hi", None),
         ];
         assert!(clash(once).is_ok());
     }
@@ -462,23 +462,23 @@ main {
             "float_R",
             "int64_Z",
             "uint8_R",
-            "math_score",
-            "MATH_SCORE",
+            "hilen_score",
+            "HILEN_SCORE",
         ] {
             assert_eq!(names.fresh(name), name);
         }
         assert_eq!(names.fresh("int64_mul"), "int64_mul_2");
         assert_eq!(names.fresh("double_hash"), "double_hash_2");
         assert_eq!(names.fresh("SIZE_MAX"), "SIZE_MAX_2");
-        assert_eq!(names.local("MATH_PROJECT_APP_H"), "MATH_PROJECT_APP_H_2");
+        assert_eq!(names.local("HILEN_PROJECT_APP_H"), "HILEN_PROJECT_APP_H_2");
         assert_eq!(names.fresh("y0"), "y0");
         assert_eq!(names.fresh("_a__b_"), "a_b");
-        let mut math = Names::with_headers(["math.h"]);
-        assert_eq!(math.local("NAN"), "NAN_2");
-        assert_eq!(math.local("hypot"), "hypot");
-        assert_eq!(math.fresh("hypot"), "hypot_2");
-        assert_eq!(math.fresh("sqrtf"), "sqrtf_2");
-        assert_eq!(math.apart().local("NAN"), "NAN_2");
+        let mut hilen = Names::with_headers(["math.h"]);
+        assert_eq!(hilen.local("NAN"), "NAN_2");
+        assert_eq!(hilen.local("hypot"), "hypot");
+        assert_eq!(hilen.fresh("hypot"), "hypot_2");
+        assert_eq!(hilen.fresh("sqrtf"), "sqrtf_2");
+        assert_eq!(hilen.apart().local("NAN"), "NAN_2");
     }
 
     #[test]

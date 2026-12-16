@@ -1,13 +1,13 @@
 # GPU library
 
-A GPU library for Math that runs on Windows, macOS, Linux, iOS, Android and in
+A GPU library for Hilen that runs on Windows, macOS, Linux, iOS, Android and in
 browsers.
 
 ## The choice
 
 - The API is WebGPU.
 - On native, Dawn implements it, through its C header `webgpu.h`.
-- Math reaches it through a flat C wrapper, the way it reaches SQLite.
+- Hilen reaches it through a flat C wrapper, the way it reaches SQLite.
 - In the browser, the same flat functions are written in TypeScript over
   `navigator.gpu`.
 - Shaders are written in WGSL.
@@ -100,7 +100,7 @@ WebGPU in Chrome.
 
 [wgpu-native](https://github.com/gfx-rs/wgpu-native) is the core of the Rust
 library wgpu with `webgpu.h` on top, built into a C library. The Rust crate
-wgpu has no C API, so Math cannot call it, only this.
+wgpu has no C API, so Hilen cannot call it, only this.
 
 - It draws through Vulkan, Metal, D3D12 and GL.
 - It has ready builds for Windows, macOS, Linux, Android and iOS.
@@ -116,7 +116,7 @@ Dawn follows the stable header, and wgpu-native does not yet. The risk is the
 iOS and Android marks on its support page. The flat wrapper keeps the library
 behind 1 C file, so wgpu-native can take its place there.
 
-## How Math reaches `webgpu.h`
+## How Hilen reaches `webgpu.h`
 
 ### Why not a direct binding
 
@@ -133,19 +133,19 @@ An `import C` function takes only numbers, `Bool`, texts and handles, see
 [the C import plan](import-c.md). And in
 the browser a direct binding means Emdawnwebgpu, the port of Dawn for
 Emscripten. It is 2,218 lines of C++ and 2,813 lines of JavaScript that only
-Emscripten builds, and its waits with a timeout need Asyncify. Math's
+Emscripten builds, and its waits with a timeout need Asyncify. Hilen's
 WebAssembly would have to link with Emscripten output.
 
 ### The flat wrapper
 
-SQLite works from Math because its C API is flat: handles, numbers and C
+SQLite works from Hilen because its C API is flat: handles, numbers and C
 strings. The wrapper gives `webgpu.h` that same shape.
 
 - A C file over `webgpu.h` has flat functions, like
   `gpu_buffer(device, size, usage)` that gives a handle. The structs, the
   callbacks and the waits stay inside it.
 - On native it waits with `wgpuInstanceWaitAny`.
-- The Math library is the API Math code uses, on top of the flat functions.
+- The Hilen library is the API Hilen code uses, on top of the flat functions.
 - Changes of the header and the extras of Dawn stay in the C file.
 
 ### In the browser
@@ -153,7 +153,7 @@ strings. The wrapper gives `webgpu.h` that same shape.
 - The flat functions are written again in TypeScript over `navigator.gpu`, as
   the imports of the WebAssembly module of the program.
 - A handle is the index of a JavaScript object in a table.
-- The page gets the adapter and the device before it starts Math, so Math never
+- The page gets the adapter and the device before it starts Hilen, so Hilen never
   waits.
 - No Emscripten and no C++ run in the browser.
 - WebKit fails a pipeline when an override constant goes to an entry point that

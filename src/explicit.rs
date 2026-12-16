@@ -463,7 +463,7 @@ impl<'a> Printer<'a> {
         // function its type names, which explicit code writes out.
         let mut bare = Vec::new();
         // A head of `[]=` writes the new element, the `b` of a body of
-        // Math, as the type behind its `->`.
+        // Hilen, as the type behind its `->`.
         let element =
             function.name == Overload::IndexMut.written() && matches!(function.body, Body::Code(_));
         let shown = function.params.len() - usize::from(element);

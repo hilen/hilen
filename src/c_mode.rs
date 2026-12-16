@@ -1,8 +1,8 @@
 //! C mode: a program as C, made from the typed program, which `cc` builds.
-//! Each Math file is 1 C file. Each allocation, free, copy and check is a
+//! Each Hilen file is 1 C file. Each allocation, free, copy and check is a
 //! line of its own here: a call into the C of the standard library, which
 //! `std.h` declares, or the C of what is done in place. A function of
-//! another Math file of the program is declared, its own C file has its
+//! another Hilen file of the program is declared, its own C file has its
 //! code.
 
 mod body;
@@ -67,26 +67,26 @@ use crate::{
     typed::{Function, Program, Type},
 };
 
-/// The C name of the `main` of Math. `main` is the one of C.
-const MAIN_NAME: &str = "math_main";
+/// The C name of the `main` of Hilen. `main` is the one of C.
+const MAIN_NAME: &str = "hilen_main";
 /// The C function behind `args`. Only a program that calls it needs the
 /// `main` of C to keep its arguments.
-const ARGS: &str = "math_args";
-const COMMAND: &str = "math_command_name";
+const ARGS: &str = "hilen_args";
+const COMMAND: &str = "hilen_command_name";
 
-/// The C of 1 Math file, with the lines of the source each part of it
+/// The C of 1 Hilen file, with the lines of the source each part of it
 /// stands for, see `starts`.
 pub struct CCode {
     pub text: String,
     /// Each line of the C that stands for a line of the source: the line
     /// of the source from 1 and the line of the C from 0.
     pub marks: Vec<(usize, usize)>,
-    /// The lines of the C, from 0, that math writes on its own inside the
+    /// The lines of the C, from 0, that hilen writes on its own inside the
     /// code of the source, like the locals at the top of a function.
     pub apart: Vec<usize>,
     /// The code of the source in the C, in the order of the C.
     pub regions: Vec<Region>,
-    /// The functions of the other Math files that this C calls.
+    /// The functions of the other Hilen files that this C calls.
     pub across: BTreeSet<usize>,
     /// The C libraries its `import C` functions are in, and whether it
     /// calls `args`.
@@ -100,16 +100,16 @@ pub struct CCode {
     pub headers: Vec<(String, String)>,
 }
 
-/// Which Math file a C file is of, and what it holds besides its code.
+/// Which Hilen file a C file is of, and what it holds besides its code.
 #[derive(Clone, Copy)]
 pub struct Part<'a> {
     pub origin: Origin,
-    /// The functions some Math file calls from another one. They keep the
+    /// The functions some Hilen file calls from another one. They keep the
     /// same name in every C file and are no `static` ones.
     pub across: &'a BTreeSet<usize>,
     /// The C file holds the `main` of a build of the tests.
     pub entry: bool,
-    /// Another Math file of the program or a library it links calls
+    /// Another Hilen file of the program or a library it links calls
     /// `args`.
     pub args: bool,
     /// What the headers of the standard library declare, which the C
@@ -120,7 +120,7 @@ pub struct Part<'a> {
     pub own: &'a OwnHeaders,
 }
 
-/// The C of the Math file `part` names. The functions of that file come
+/// The C of the Hilen file `part` names. The functions of that file come
 /// first, in their order.
 pub fn write(program: &Program, part: Part) -> Result<CCode, Error> {
     let mut writer = Writer::new(program, part);
@@ -129,7 +129,7 @@ pub fn write(program: &Program, part: Part) -> Result<CCode, Error> {
 }
 
 /// `Writer::linked` of a C file whose program is `program` and whose
-/// functions that Math files call from each other are `across`.
+/// functions that Hilen files call from each other are `across`.
 fn links(program: &Program, across: &BTreeSet<usize>, at: usize) -> bool {
     let function = &program.functions[at];
     function.ready || (program.main.is_none() && function.shared) || across.contains(&at)
@@ -214,7 +214,7 @@ pub(super) struct Writer<'a> {
     includes: RefCell<BTreeSet<String>>,
     /// The functions of another unit the code calls, which the C declares.
     externs: RefCell<BTreeSet<usize>>,
-    /// The functions of the other Math files of the program the code
+    /// The functions of the other Hilen files of the program the code
     /// calls, which the C declares too.
     called_across: RefCell<BTreeSet<usize>>,
     /// The C name of each constant of the file, by its place in
@@ -387,7 +387,7 @@ impl<'a> Writer<'a> {
             self.externs.borrow_mut().insert(at);
             return;
         }
-        // The C file of its own Math file has its code.
+        // The C file of its own Hilen file has its code.
         let unit = function.pos.origin.unit();
         if !function.on_use && unit == self.origin.unit() && function.pos.origin != self.origin {
             self.called_across.borrow_mut().insert(at);
@@ -401,12 +401,12 @@ impl<'a> Writer<'a> {
 
     /// The function at `at` links with another C file: a library gives
     /// it, this library gives it to the programs that use it, or another
-    /// Math file of the program calls it.
+    /// Hilen file of the program calls it.
     pub(super) fn linked(&self, at: usize) -> bool {
         links(self.program, self.across, at)
     }
 
-    /// The function at `at` is of the Math file of this C.
+    /// The function at `at` is of the Hilen file of this C.
     fn mine(&self, at: usize) -> bool {
         self.program.functions[at].pos.origin == self.origin
     }
@@ -466,7 +466,7 @@ impl<'a> Writer<'a> {
             out.gap();
             if keeps_args {
                 out.line("int main(int argc, char **argv) {");
-                out.line("    math_keep_args(argc, argv, 0);");
+                out.line("    hilen_keep_args(argc, argv, 0);");
             } else {
                 out.line("int main() {");
             }
@@ -585,15 +585,15 @@ impl<'a> Writer<'a> {
         out.gap();
         out.line("int main(int argc, char **argv) {");
         if keeps_args {
-            out.line("    math_keep_args(argc, argv, 1);");
+            out.line("    hilen_keep_args(argc, argv, 1);");
         }
         out.line(&format!(
-            "    int64_t picked = math_pick_test({}, argc, argv);",
+            "    int64_t picked = hilen_pick_test({}, argc, argv);",
             tests.len()
         ));
         out.line("    if (picked == -1) {");
         out.line(&format!(
-            "        math_print_c({});",
+            "        hilen_print_c({});",
             places::c_string(&names)
         ));
         out.line("        return 0;");
@@ -691,7 +691,7 @@ impl<'a> Writer<'a> {
 /// The name of a function of this C alone, its symbol with no prefix. The
 /// prefix keeps a function from meeting one of the C library at link
 /// time, which a `static` function of C never does.
-/// A function or a constant of the Math file, which its C writes in the
+/// A function or a constant of the Hilen file, which its C writes in the
 /// order of the source.
 enum Item {
     Function(usize, Vec<Node>),
@@ -716,7 +716,7 @@ fn c_base(function: &Function) -> String {
 }
 
 fn own_name(symbol: &str) -> &str {
-    ["math_fn_", "math_static_", "math_op_", "math_test."]
+    ["hilen_fn_", "hilen_static_", "hilen_op_", "hilen_test."]
         .iter()
         .find_map(|prefix| symbol.strip_prefix(prefix))
         .unwrap_or(symbol)

@@ -1,5 +1,5 @@
-#ifndef MATH_STD_H
-#define MATH_STD_H
+#ifndef HILEN_STD_H
+#define HILEN_STD_H
 
 /* glibc shows the POSIX functions of its headers only when the C asks for
    them, which `-std=c23` does not. Every C of a program includes this
@@ -29,23 +29,23 @@
 #include "time.h"
 #include "thread.h"
 
-#include "consts.math.h"
-#include "functions.math.h"
-#include "complex.math.h"
-#include "option.math.h"
-#include "result.math.h"
-#include "heap.math.h"
-#include "time.math.h"
-#include "text.math.h"
-#include "array.math.h"
-#include "dictionary.math.h"
-#include "number.math.h"
-#include "random.math.h"
-#include "system.math.h"
-#include "file.math.h"
-#include "sqlite.math.h"
-#include "json.math.h"
-#include "thread.math.h"
-#include "cli.math.h"
+#include "consts.hl.h"
+#include "functions.hl.h"
+#include "complex.hl.h"
+#include "option.hl.h"
+#include "result.hl.h"
+#include "heap.hl.h"
+#include "time.hl.h"
+#include "text.hl.h"
+#include "array.hl.h"
+#include "dictionary.hl.h"
+#include "number.hl.h"
+#include "random.hl.h"
+#include "system.hl.h"
+#include "file.hl.h"
+#include "sqlite.hl.h"
+#include "json.hl.h"
+#include "thread.hl.h"
+#include "cli.hl.h"
 
 #endif

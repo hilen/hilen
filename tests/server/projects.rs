@@ -29,7 +29,7 @@ fn address(path: &Path) -> Uri {
 /// The address the server gives the export of the library `name` of the
 /// project in `folder`.
 fn export_address(folder: &Path, name: &str) -> Uri {
-    let mut url = Url::parse(&format!("math:export/{name}.math")).unwrap();
+    let mut url = Url::parse(&format!("hilen:export/{name}.hl")).unwrap();
     url.query_pairs_mut()
         .append_pair("project", &folder.to_string_lossy());
     Uri::from_str(url.as_str()).unwrap()
@@ -37,7 +37,7 @@ fn export_address(folder: &Path, name: &str) -> Uri {
 
 fn open(editor: &mut Editor, uri: &Uri, text: &str) {
     editor.tell::<DidOpenTextDocument>(DidOpenTextDocumentParams {
-        text_document: TextDocumentItem::new(uri.clone(), "math".to_string(), 1, text.to_string()),
+        text_document: TextDocumentItem::new(uri.clone(), "hilen".to_string(), 1, text.to_string()),
     });
 }
 
@@ -57,15 +57,15 @@ pub fn retype(editor: &mut Editor, uri: &Uri, version: i32, text: &str) {
 fn a_file_of_a_project_knows_the_other_files_and_the_libraries() {
     let dir = tempdir().unwrap();
     let files = [
-        ("geo/math.toml", "[package]\nname = \"geo\"\n"),
-        ("geo/a.math", "// Twice a number.\ndouble R = 2 * a\n"),
+        ("geo/hilen.toml", "[package]\nname = \"geo\"\n"),
+        ("geo/a.hl", "// Twice a number.\ndouble R = 2 * a\n"),
         (
-            "app/math.toml",
+            "app/hilen.toml",
             "[package]\nname = \"app\"\n\n[dependencies]\ngeo = { path = \"../geo\" }\n",
         ),
-        ("app/a.math", "half R = a / 2\n"),
-        ("app/b.math", "main {\n    print(half(double(3)))\n}\n"),
-        ("geo/export.math", "double\n"),
+        ("app/a.hl", "half R = a / 2\n"),
+        ("app/b.hl", "main {\n    print(half(double(3)))\n}\n"),
+        ("geo/export.hl", "double\n"),
     ];
     for (path, text) in files {
         let path = dir.path().join(path);
@@ -73,7 +73,7 @@ fn a_file_of_a_project_knows_the_other_files_and_the_libraries() {
         write(path, text).unwrap();
     }
     let mut editor = Editor::start();
-    let b = address(&dir.path().join("app/b.math"));
+    let b = address(&dir.path().join("app/b.hl"));
     let file = TextDocumentIdentifier::new(b.clone());
     let text = files[4].1;
     open(&mut editor, &b, text);
@@ -83,21 +83,21 @@ fn a_file_of_a_project_knows_the_other_files_and_the_libraries() {
 
     assert_eq!(
         hover(&mut editor, &at(11)),
-        "```math\nfn half(a: R) -> R\n```"
+        "```hilen\nfn half(a: R) -> R\n```"
     );
     let (other, name) = target(&mut editor, &at(11));
     assert_eq!(name, "half");
-    assert_eq!(other, address(&dir.path().join("app/a.math")));
+    assert_eq!(other, address(&dir.path().join("app/a.hl")));
 
     assert_eq!(
         hover(&mut editor, &at(16)),
-        "```math\nfn double(a: R) -> R\n```"
+        "```hilen\nfn double(a: R) -> R\n```"
     );
     let (source, name) = target(&mut editor, &at(16));
     assert_eq!(name, "double");
     // A library the project uses from the folder of its project leads to
     // its source.
-    assert_eq!(source, address(&dir.path().join("geo/a.math")));
+    assert_eq!(source, address(&dir.path().join("geo/a.hl")));
     // What it exports is a text the server gives, under an address that
     // names the library and the project.
     let export = export_address(&dir.path().join("app"), "geo");
@@ -105,10 +105,10 @@ fn a_file_of_a_project_knows_the_other_files_and_the_libraries() {
 
     // A mistake in the other file shows in that file, at its place, also
     // when the file is not open. The file that was edited has none.
-    let a = address(&dir.path().join("app/a.math"));
+    let a = address(&dir.path().join("app/a.hl"));
     let wrong = "half R = nope\n";
     let nope = Range::new(Position::new(0, 9), Position::new(0, 13));
-    write(dir.path().join("app/a.math"), wrong).unwrap();
+    write(dir.path().join("app/a.hl"), wrong).unwrap();
     retype(&mut editor, &b, 2, text);
     let [own, other] = editor.problems_of(2).try_into().unwrap();
     assert_eq!((&own.uri, own.version), (&b, Some(2)));
@@ -177,7 +177,7 @@ fn a_file_of_a_project_knows_the_other_files_and_the_libraries() {
 
     // With the mistake gone from the disk it leaves the file that is not
     // open.
-    write(dir.path().join("app/a.math"), "half R = a / 2\n").unwrap();
+    write(dir.path().join("app/a.hl"), "half R = a / 2\n").unwrap();
     retype(&mut editor, &b, 6, text);
     let [own, other] = editor.problems_of(2).try_into().unwrap();
     assert_eq!(own.uri, b);
@@ -201,11 +201,11 @@ const ONE: &str = "main {\n    print(1)\n}\n";
 fn a_mistake_about_a_library_shows_in_the_project_file() {
     let dir = tempdir().unwrap();
     let by_file =
-        "[package]\nname = \"app\"\n\n[dependencies]\ngeo = { lib = \"../geo/geo.mathlib\" }\n";
-    write_files(&dir, &[("app/math.toml", by_file), ("app/b.math", ONE)]);
+        "[package]\nname = \"app\"\n\n[dependencies]\ngeo = { lib = \"../geo/geo.hllib\" }\n";
+    write_files(&dir, &[("app/hilen.toml", by_file), ("app/b.hl", ONE)]);
     let mut editor = Editor::start();
-    let b = address(&dir.path().join("app/b.math"));
-    let project = address(&dir.path().join("app/math.toml"));
+    let b = address(&dir.path().join("app/b.hl"));
+    let project = address(&dir.path().join("app/hilen.toml"));
 
     // The library file is not there. The mistake stands on the name of
     // the library in the project file, and the source file has none.
@@ -218,7 +218,7 @@ fn a_mistake_about_a_library_shows_in_the_project_file() {
         panic!("1 problem was due: {:?}", other.diagnostics);
     };
     assert!(
-        problem.message.contains("geo.mathlib"),
+        problem.message.contains("geo.hllib"),
         "{}",
         problem.message
     );
@@ -227,7 +227,7 @@ fn a_mistake_about_a_library_shows_in_the_project_file() {
 
     // A project file that does not read has its mistake where it is.
     let broken = "[package]\nname = \"app\"\n\n[dependencies]\ngeo = \n";
-    write(dir.path().join("app/math.toml"), broken).unwrap();
+    write(dir.path().join("app/hilen.toml"), broken).unwrap();
     retype(&mut editor, &b, 2, ONE);
     let [own, other] = editor.problems_of(2).try_into().unwrap();
     assert!(own.diagnostics.is_empty(), "{:?}", own.diagnostics);
@@ -239,7 +239,7 @@ fn a_mistake_about_a_library_shows_in_the_project_file() {
 
     // With the project file right again its mistake goes away.
     write(
-        dir.path().join("app/math.toml"),
+        dir.path().join("app/hilen.toml"),
         "[package]\nname = \"app\"\n",
     )
     .unwrap();
@@ -256,21 +256,21 @@ fn a_mistake_about_a_library_shows_in_the_project_file() {
 fn a_function_of_a_library_file_leads_to_what_it_exports() {
     let dir = tempdir().unwrap();
     let files = [
-        ("geo/math.toml", "[package]\nname = \"geo\"\n"),
-        ("geo/a.math", "double R = 2 * a\n"),
-        ("geo/export.math", "double\n"),
+        ("geo/hilen.toml", "[package]\nname = \"geo\"\n"),
+        ("geo/a.hl", "double R = 2 * a\n"),
+        ("geo/export.hl", "double\n"),
         (
-            "app/math.toml",
-            "[package]\nname = \"app\"\n\n[dependencies]\ngeo = { lib = \"../geo/geo.mathlib\" }\n",
+            "app/hilen.toml",
+            "[package]\nname = \"app\"\n\n[dependencies]\ngeo = { lib = \"../geo/geo.hllib\" }\n",
         ),
-        ("app/main.math", "main {\n    print(double(3))\n}\n"),
+        ("app/main.hl", "main {\n    print(double(3))\n}\n"),
     ];
     for (path, text) in files {
         let path = dir.path().join(path);
         create_dir_all(path.parent().unwrap()).unwrap();
         write(path, text).unwrap();
     }
-    let built = Command::new(env!("CARGO_BIN_EXE_math"))
+    let built = Command::new(env!("CARGO_BIN_EXE_hl"))
         .arg("geo")
         .current_dir(dir.path())
         .env("XDG_CACHE_HOME", dir.path().join(".cache"))
@@ -282,7 +282,7 @@ fn a_function_of_a_library_file_leads_to_what_it_exports() {
         String::from_utf8_lossy(&built.stderr)
     );
     let mut editor = Editor::start();
-    let main = address(&dir.path().join("app/main.math"));
+    let main = address(&dir.path().join("app/main.hl"));
     open(&mut editor, &main, files[4].1);
     assert!(editor.problems().diagnostics.is_empty());
     let file = TextDocumentIdentifier::new(main);
@@ -298,18 +298,18 @@ fn a_name_with_its_library_in_front_leads_to_the_library() {
     let dir = tempdir().unwrap();
     let text = "main {\n    print(geo.double(3))\n}\n";
     let files = [
-        ("geo/math.toml", "[package]\nname = \"geo\"\n"),
-        ("geo/a.math", "// Twice a number.\ndouble R = 2 * a\n"),
+        ("geo/hilen.toml", "[package]\nname = \"geo\"\n"),
+        ("geo/a.hl", "// Twice a number.\ndouble R = 2 * a\n"),
         (
-            "app/math.toml",
+            "app/hilen.toml",
             "[package]\nname = \"app\"\n\n[dependencies]\ngeo = { path = \"../geo\" }\n",
         ),
-        ("app/b.math", text),
-        ("geo/export.math", "double\n"),
+        ("app/b.hl", text),
+        ("geo/export.hl", "double\n"),
     ];
     write_files(&dir, &files);
     let mut editor = Editor::start();
-    let b = address(&dir.path().join("app/b.math"));
+    let b = address(&dir.path().join("app/b.hl"));
     let file = TextDocumentIdentifier::new(b.clone());
     open(&mut editor, &b, text);
     assert!(editor.problems().diagnostics.is_empty());
@@ -318,7 +318,7 @@ fn a_name_with_its_library_in_front_leads_to_the_library() {
     // The name behind the dot is the one of the library.
     assert_eq!(
         hover(&mut editor, &at(15)),
-        "```math\nfn double(a: R) -> R\n```"
+        "```hilen\nfn double(a: R) -> R\n```"
     );
     let (export, name) = target(&mut editor, &at(15));
     assert_eq!(name, "double");
@@ -348,15 +348,15 @@ fn a_rename_changes_every_file_of_the_project() {
     let dir = tempdir().unwrap();
     let text = "main {\n    print(half(4))\n}\n";
     let files = [
-        ("app/math.toml", "[package]\nname = \"app\"\n"),
-        ("app/a.math", "half R = a / 2\n"),
-        ("app/b.math", text),
-        ("app/c.math", "quarter R = half(half(a))\n"),
+        ("app/hilen.toml", "[package]\nname = \"app\"\n"),
+        ("app/a.hl", "half R = a / 2\n"),
+        ("app/b.hl", text),
+        ("app/c.hl", "quarter R = half(half(a))\n"),
     ];
     write_files(&dir, &files);
     let mut editor = Editor::start();
     let [a, b, c] =
-        ["a", "b", "c"].map(|name| address(&dir.path().join(format!("app/{name}.math"))));
+        ["a", "b", "c"].map(|name| address(&dir.path().join(format!("app/{name}.hl"))));
     open(&mut editor, &b, text);
     assert!(editor.problems().diagnostics.is_empty());
     // The call of `half` in `main`. The other 2 files are not open.
@@ -407,14 +407,14 @@ fn an_open_export_is_read_again_when_its_library_changes() {
     let dir = tempdir().unwrap();
     let text = "main {\n    print(geo.double(3))\n}\n";
     let files = [
-        ("geo/math.toml", "[package]\nname = \"geo\"\n"),
-        ("geo/a.math", "double R = 2 * a\n\norigin -> R = 0\n"),
+        ("geo/hilen.toml", "[package]\nname = \"geo\"\n"),
+        ("geo/a.hl", "double R = 2 * a\n\norigin -> R = 0\n"),
         (
-            "app/math.toml",
+            "app/hilen.toml",
             "[package]\nname = \"app\"\n\n[dependencies]\ngeo = { path = \"../geo\" }\n",
         ),
-        ("app/b.math", text),
-        ("geo/export.math", "double\norigin\n"),
+        ("app/b.hl", text),
+        ("geo/export.hl", "double\norigin\n"),
     ];
     write_files(&dir, &files);
     let export = export_address(&dir.path().join("app"), "geo");
@@ -431,7 +431,7 @@ fn an_open_export_is_read_again_when_its_library_changes() {
     assert!(first.contains("origin -> R = 0"), "{first}");
     assert!(lenses(&mut editor, &TextDocumentIdentifier::new(export.clone())).is_empty());
 
-    let b = address(&dir.path().join("app/b.math"));
+    let b = address(&dir.path().join("app/b.hl"));
     open(&mut editor, &b, text);
     assert!(editor.problems().diagnostics.is_empty());
 
@@ -439,7 +439,7 @@ fn an_open_export_is_read_again_when_its_library_changes() {
     // new export. The editor shows the old text, so the server asks it to
     // read the export again.
     write(
-        dir.path().join("geo/a.math"),
+        dir.path().join("geo/a.hl"),
         "double R = 3 * a\n\norigin -> R = 0\n",
     )
     .unwrap();
@@ -463,9 +463,9 @@ fn script_in_a_subfolder_sees_shared_code() {
     write_files(
         &dir,
         &[
-            ("math.toml", "[package]\nname = \"tools\"\n"),
-            ("shared.math", "half R = a / 2\n"),
-            ("other.math", "#!/usr/bin/env math\nmain { print(0) }\n"),
+            ("hilen.toml", "[package]\nname = \"tools\"\n"),
+            ("shared.hl", "half R = a / 2\n"),
+            ("other.hl", "#!/usr/bin/env hl\nmain { print(0) }\n"),
         ],
     );
     let mut editor = Editor::start();
@@ -473,7 +473,7 @@ fn script_in_a_subfolder_sees_shared_code() {
     open(
         &mut editor,
         &uri,
-        "#!/usr/bin/env math\nmain { print(half(2)) }\n",
+        "#!/usr/bin/env hl\nmain { print(half(2)) }\n",
     );
     let result = editor.problems();
     assert_eq!(result.uri, uri);
@@ -482,7 +482,7 @@ fn script_in_a_subfolder_sees_shared_code() {
         &mut editor,
         &uri,
         2,
-        "#!/usr/bin/env math\nmain { print(nope) }\n",
+        "#!/usr/bin/env hl\nmain { print(nope) }\n",
     );
     let result = editor.problems();
     assert_eq!(result.diagnostics[0].range.start.line, 1);

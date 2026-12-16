@@ -21,7 +21,7 @@ pub const VOID: &str = "Void";
 /// braces.
 pub const TEXT_METHOD: &str = "text";
 /// The methods that write a value of the struct that defines them, like
-/// the `json` that `std/json.math` writes a struct with. A child does not
+/// the `json` that `std/json.hl` writes a struct with. A child does not
 /// take them from its parent and can have its own.
 pub const OWN_ONLY: [&str; 2] = [TEXT_METHOD, "json"];
 /// The struct of the standard library that a number like `4i` is.
@@ -42,7 +42,7 @@ pub const SECOND: &str = "b";
 /// it is a template, and no struct can have the name. A head that declares
 /// its type names in `< >` gives `T` no meaning of its own.
 pub const ANY: &str = "T";
-/// The type names of the class `Dictionary` of `std/dictionary.math`: the
+/// The type names of the class `Dictionary` of `std/dictionary.hl`: the
 /// type of a key and the type of a value.
 pub const KEY: &str = "K";
 pub const VALUE: &str = "V";

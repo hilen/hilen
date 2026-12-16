@@ -1,7 +1,7 @@
 //! The texts only the server has: the files of the standard library, which
 //! are inside the binary, and the export of each library a project uses.
-//! An editor gets each one under an address of the scheme `math`, like
-//! `math:std/heap.math`, and asks the server for its text with the request
+//! An editor gets each one under an address of the scheme `hilen`, like
+//! `hilen:std/heap.hl`, and asks the server for its text with the request
 //! `workspace/textDocumentContent` of LSP 3.18. So the editor shows the
 //! text of the server that runs, and no copy of it that can get old.
 
@@ -18,12 +18,12 @@ use url::Url;
 use super::{Server, shelf::std_text};
 use crate::{build::explicit::look, project::Project};
 
-pub const SCHEME: &str = "math";
+pub const SCHEME: &str = "hilen";
 const STD: &str = "std";
 const EXPORT: &str = "export";
 /// The key of the query of an export that holds the folder of its project.
 const PROJECT: &str = "project";
-const EXTENSION: &str = ".math";
+const EXTENSION: &str = ".hl";
 
 /// The editor asks for the text at an address of the scheme.
 pub enum TextDocumentContent {}
@@ -95,7 +95,7 @@ impl ContentWorkspace {
 /// What an address of the scheme names.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Named {
-    /// A file of the standard library, by its name, like `heap.math`.
+    /// A file of the standard library, by its name, like `heap.hl`.
     Std(String),
     /// The export of the library `name` of the project in `folder`.
     Export { folder: PathBuf, name: String },
@@ -185,7 +185,7 @@ impl Server {
                 })?;
                 export.clone()
             }
-            None => return Err(format!("math has no text at {}", uri.as_str())),
+            None => return Err(format!("hilen has no text at {}", uri.as_str())),
         };
         Ok(ContentResult { text })
     }
@@ -197,15 +197,15 @@ mod tests {
 
     #[test]
     fn an_address_tells_what_it_names() {
-        let uri = std_uri("heap.math").unwrap();
-        assert_eq!(uri.as_str(), "math:std/heap.math");
-        assert_eq!(named(&uri), Some(Named::Std("heap.math".to_string())));
+        let uri = std_uri("heap.hl").unwrap();
+        assert_eq!(uri.as_str(), "hilen:std/heap.hl");
+        assert_eq!(named(&uri), Some(Named::Std("heap.hl".to_string())));
         assert!(is_content(&uri));
         let folder = Path::new("/Users/me/my app");
         let uri = export_uri(folder, "geo").unwrap();
         assert_eq!(
             uri.as_str(),
-            "math:export/geo.math?project=%2FUsers%2Fme%2Fmy+app"
+            "hilen:export/geo.hl?project=%2FUsers%2Fme%2Fmy+app"
         );
         assert_eq!(
             named(&uri),
@@ -214,7 +214,7 @@ mod tests {
                 name: "geo".to_string(),
             })
         );
-        let file = Uri::from_str("file:///project/main.math").unwrap();
+        let file = Uri::from_str("file:///project/main.hl").unwrap();
         assert_eq!(named(&file), None);
         assert!(!is_content(&file));
     }

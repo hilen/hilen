@@ -151,7 +151,7 @@ struct CFacts {
 
 /// The C types the compiler gives a C function on its own: the table of a
 /// list type, and what it makes from the element type.
-const ADDED: [&str; 3] = ["math_type", "math_key_same", "math_key_less"];
+const ADDED: [&str; 3] = ["hilen_type", "hilen_key_same", "hilen_key_less"];
 
 /// The facts of the C function `symbol`, which a function of the standard
 /// library with a body of `{ import C }` calls.
@@ -183,7 +183,7 @@ fn c_facts(
         }
         // A function value comes as the function the compiler makes for
         // it and the value itself.
-        if ty.name == "math_less" {
+        if ty.name == "hilen_less" {
             at += 1;
         }
         written.push(ty);
@@ -208,7 +208,7 @@ fn c_facts(
     let takes = rest
         .iter()
         .enumerate()
-        .filter(|(_, ty)| owned(ty) && ty.name != "math_less")
+        .filter(|(_, ty)| owned(ty) && ty.name != "hilen_less")
         .map(|(at, _)| at)
         .collect();
     Ok(CFacts { changes, takes })
@@ -216,7 +216,7 @@ fn c_facts(
 
 /// The C name of a function with a body of `{ import C }`: the class of a
 /// method, a `_` and its name, where an operator has the name of its Rust
-/// trait method, and `math_` in front of a function of no class. A
+/// trait method, and `hilen_` in front of a function of no class. A
 /// `static` function has the class of its type.
 fn c_symbol(source: &ast::Function, class: Option<String>) -> String {
     let name = match BinaryOp::of_operator(&source.name) {
@@ -234,7 +234,7 @@ fn c_symbol(source: &ast::Function, class: Option<String>) -> String {
     };
     match class.or_else(|| source.on_type.clone()) {
         Some(class) => format!("{class}_{name}"),
-        None => format!("math_{name}"),
+        None => format!("hilen_{name}"),
     }
 }
 
@@ -258,8 +258,8 @@ impl Tables<'_> {
     }
 
     /// Refuses an element type that the C function `symbol` cannot have:
-    /// the compiler gives `math_key_same` the `==` of 2 elements, and
-    /// `math_key_less` their `<`.
+    /// the compiler gives `hilen_key_same` the `==` of 2 elements, and
+    /// `hilen_key_less` their `<`.
     fn c_needs(
         &self,
         symbol: &str,
@@ -277,7 +277,7 @@ impl Tables<'_> {
         let name = &source.name;
         for param in &decl.params {
             match param.ty.name.as_str() {
-                "math_key_same"
+                "hilen_key_same"
                     if self.holds_list(element) && !self.has_overload(Overload::Equal, element) =>
                 {
                     return Err(Error::at(
@@ -287,7 +287,7 @@ impl Tables<'_> {
                         ),
                     ));
                 }
-                "math_key_less"
+                "hilen_key_less"
                     if !element.is_number()
                         && element != Type::Text
                         && !self.has_overload(Overload::Less, element) =>

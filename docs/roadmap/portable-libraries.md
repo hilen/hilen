@@ -1,7 +1,7 @@
 # Portable library files
 
-A library file that works on every system Math builds for. A program on
-Linux, macOS or Windows uses the same `.mathlib`, and the compiler of the
+A library file that works on every system Hilen builds for. A program on
+Linux, macOS or Windows uses the same `.hllib`, and the compiler of the
 program turns it into a native object for its own machine. The program stays
 a normal program of its system, linked by the linker of that system. 1
 program file that runs on every system is no goal here.
@@ -9,11 +9,11 @@ program file that runs on every system is no goal here.
 ## Now
 
 - A library file holds 3 parts: what it says about itself, its export as
-  Math code, and its machine code as 1 object file for each Math file, see
-  `src/libfile.rs`. The export is what the names of `export.math` stand
+  Hilen code, and its machine code as 1 object file for each Hilen file, see
+  `src/libfile.rs`. The export is what the names of `export.hl` stand
   for, written by the compiler.
 - The machine code is for the machine that built it. The `cc` of that
-  machine compiles the C of each Math file, so the objects have the CPU, the
+  machine compiles the C of each Hilen file, so the objects have the CPU, the
   calling convention and the object format of that machine: Mach-O on a mac,
   ELF on Linux.
 - The file names no target, and `load` in `src/build/libraries.rs` checks
@@ -21,7 +21,7 @@ program file that runs on every system is no goal here.
   and the link fails there.
 - `load` refuses a library file that another build of the compiler made,
   with `another compiler made this library file, build the library again`.
-- A project names a library file with `lib = "libs/shapes.mathlib"` and uses
+- A project names a library file with `lib = "libs/shapes.hllib"` and uses
   it with no source of it. A library named by `path` is built from its
   folder at the first use, with the options of the program, and kept in the
   cache of the compiler once for each set of options.
@@ -73,16 +73,16 @@ one of the system.
   a program of it reaches them only with work of its own.
 - Virus scanners of Windows often flag its program files by mistake.
 
-A Math library that becomes a native object on each machine needs none of
+A Hilen library that becomes a native object on each machine needs none of
 this. The program links the C library, the system calls and the linker of
 its own system.
 
 ## What is portable already
 
-- The export is Math code. A small function ships its whole body in it, so
+- The export is Hilen code. A small function ships its whole body in it, so
   the program takes it into its callers itself. A body that names what
-  `export.math` does not give ships as `{ .. }`.
-- The C that math writes of a Math file has no code for 1 target, see
+  `export.hl` does not give ships as `{ .. }`.
+- The C that hilen writes of a Hilen file has no code for 1 target, see
   `src/c_mode.rs`. The C compiler of each machine lays out every struct, and
   the table of each list type takes its sizes from it with `sizeof`.
 - The C compiler of a machine gives each call the calling rules of that
@@ -103,11 +103,11 @@ its own system.
 
 3 forms, none of them chosen.
 
-### Math source
+### Hilen source
 
-- The export already writes Math code. It would write every body, not only
+- The export already writes Hilen code. It would write every body, not only
   the bodies of the small functions, and also the bodies of what
-  `export.math` keeps in the library.
+  `export.hl` keeps in the library.
 - It is the least work. The path that builds a library from a folder does
   the rest.
 - It keeps working with a newer compiler while the language stays the same.
@@ -119,7 +119,7 @@ its own system.
 - The typed form the compiler checks and makes code from, see
   `src/typed.rs`. Its types have no serde derives, so they need them, and the
   form needs a version.
-- The form is Math's own, so it does not change with the C compiler.
+- The form is Hilen's own, so it does not change with the C compiler.
 - The WebAssembly backend could read it too, see
   [the WebAssembly plan](webassembly.md).
 - A first use skips the parse and the check.
@@ -128,12 +128,12 @@ its own system.
 
 ### The C
 
-- The C that math writes of each Math file, the one a build compiles now,
+- The C that hilen writes of each Hilen file, the one a build compiles now,
   see `src/c_mode.rs`.
 - The `cc` of the machine that uses the library compiles it, with the
   options of that build.
 - Anyone can read the code of the library.
-- A first use runs only `cc`, with no parse and no check of Math.
+- A first use runs only `cc`, with no parse and no check of Hilen.
 - It needs the headers of the standard library it was written for, so a
   newer compiler with other headers builds the library again, which needs
   its source.
@@ -168,7 +168,7 @@ its own system.
 
 ## Open questions
 
-- Whether a library may ship its Math source in a form people can read.
+- Whether a library may ship its Hilen source in a form people can read.
 - How long the first use of a big library takes in each form. Not measured.
 - Which targets get ready objects in the file, if any.
 - How a newer compiler reads the library file of an older one.

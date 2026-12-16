@@ -154,7 +154,7 @@ pub(super) fn joined_text<'e>(
     Some(joined)
 }
 
-/// What a call of the C function `symbol` of `std/text.math` gives, when
+/// What a call of the C function `symbol` of `std/text.hl` gives, when
 /// the checker knows each text it takes and 1 of them is a value of
 /// reflection.
 pub(super) fn known_call<'e>(

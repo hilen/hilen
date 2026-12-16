@@ -3,7 +3,7 @@
 
 use std::process::Command;
 
-use super::{error, folder, math, run_in};
+use super::{error, folder, hilen, run_in};
 
 const FILES: &str = r#"main {
     print(folder_exists("data"))
@@ -55,8 +55,8 @@ false
 
 #[test]
 fn a_program_makes_reads_and_removes_files() {
-    let dir = folder(&[("main.math", FILES), ("lines.txt", "a\r\nb\n")]);
-    assert_eq!(run_in(&dir, "main.math"), PRINTS);
+    let dir = folder(&[("main.hl", FILES), ("lines.txt", "a\r\nb\n")]);
+    assert_eq!(run_in(&dir, "main.hl"), PRINTS);
     // The program removed all it made, and only the file of the test is
     // left beside it.
     assert!(!dir.path().join("data").exists());
@@ -66,8 +66,8 @@ fn a_program_makes_reads_and_removes_files() {
 /// Every text and list the file functions give is freed.
 #[test]
 fn every_text_of_a_file_is_freed() {
-    let dir = folder(&[("main.math", FILES), ("lines.txt", "a\r\nb\n")]);
-    let output = math(&dir, &["main.math"]);
+    let dir = folder(&[("main.hl", FILES), ("lines.txt", "a\r\nb\n")]);
+    let output = hilen(&dir, &["main.hl"]);
     assert!(
         output.status.success(),
         "{}",
@@ -75,7 +75,7 @@ fn every_text_of_a_file_is_freed() {
     );
     let program = Command::new(dir.path().join("target").join("main"))
         .current_dir(dir.path())
-        .env("MATH_LISTS", "1")
+        .env("HILEN_LISTS", "1")
         .output()
         .unwrap();
     assert!(program.status.success());
@@ -90,15 +90,15 @@ fn every_text_of_a_file_is_freed() {
 fn a_file_function_takes_texts_and_has_its_name() {
     assert_eq!(
         error("main {\n    print(read_file(1))\n}\n"),
-        "main.math:2:21: a `Text` is needed here, but this is a `Z`"
+        "main.hl:2:21: a `Text` is needed here, but this is a `Z`"
     );
     assert_eq!(
         error("main {\n    print(rename(\"a\"))\n}\n"),
-        "main.math:2:11: wrong number of arguments for `rename`: 2 needed, 1 given"
+        "main.hl:2:11: wrong number of arguments for `rename`: 2 needed, 1 given"
     );
     assert_eq!(
         error("read_file R = a\n\nmain {\n    print(1)\n}\n"),
-        "main.math:1:1: `read_file` belongs to the standard library, a program cannot define it"
+        "main.hl:1:1: `read_file` belongs to the standard library, a program cannot define it"
     );
 }
 
@@ -114,7 +114,7 @@ fn script_paths_metadata_and_links() {
     print(parent_folder("/"))
     print(extension("a.b/file.tar.gz"))
     print(extension(".hidden").is_empty)
-    print(home()? == "/tmp/math home")
+    print(home()? == "/tmp/hilen home")
     print(platform())
     print(hostname()?.is_empty)
     start = current_folder()?
@@ -139,8 +139,8 @@ fn script_paths_metadata_and_links() {
     print(file_exists("sub/hello"))
 }
 "#;
-    let dir = folder(&[("main.math", source)]);
-    let out = math(&dir, &["main.math"]);
+    let dir = folder(&[("main.hl", source)]);
+    let out = hilen(&dir, &["main.hl"]);
     assert!(
         out.status.success(),
         "{}",
@@ -148,8 +148,8 @@ fn script_paths_metadata_and_links() {
     );
     let out = Command::new(dir.path().join("target/main"))
         .current_dir(dir.path())
-        .env("HOME", "/tmp/math home")
-        .env("MATH_LISTS", "1")
+        .env("HOME", "/tmp/hilen home")
+        .env("HILEN_LISTS", "1")
         .output()
         .unwrap();
     assert!(out.status.success(), "{out:?}");

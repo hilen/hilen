@@ -212,7 +212,7 @@ impl Writer<'_> {
     pub(super) fn param_type(&self, at: usize, local: usize) -> String {
         let function = self.function_at(at);
         if local == 0 && function.captures.is_some() {
-            return "math_closure *".to_string();
+            return "hilen_closure *".to_string();
         }
         if local == 0 && (function.struct_method || function.changing) {
             let address = pointer(&self.c_type(function.locals[0]));
@@ -420,7 +420,7 @@ impl Writer<'_> {
         f.open();
         if stops {
             if let Some(reason) = &reason {
-                f.call(format!("math_fail_text({});", view_of(reason, f)));
+                f.call(format!("hilen_fail_text({});", view_of(reason, f)));
             }
         } else {
             // `Err` and `None` are the second case of their enums. The

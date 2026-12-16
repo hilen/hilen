@@ -95,22 +95,22 @@ fn a_part_too_big_for_a_date_stops_the_program() {
 fn a_wrong_use_of_time_is_refused() {
     assert_eq!(
         error("main {\n    print(now(1))\n}\n"),
-        "main.math:2:11: wrong number of arguments for `now`: 0 needed, 1 given"
+        "main.hl:2:11: wrong number of arguments for `now`: 0 needed, 1 given"
     );
     assert_eq!(
         error("main {\n    sleep\n}\n"),
-        "main.math:2:5: wrong number of arguments for `sleep`: 1 needed, 0 given"
+        "main.hl:2:5: wrong number of arguments for `sleep`: 1 needed, 0 given"
     );
     assert_eq!(
         error("main {\n    print(time(2026, 1))\n}\n"),
-        "main.math:2:11: wrong number of arguments for `time`: 6 needed, 2 given"
+        "main.hl:2:11: wrong number of arguments for `time`: 6 needed, 2 given"
     );
     assert_eq!(
         error("main {\n    sleep(\"a\")\n}\n"),
-        "main.math:2:11: an `R` is needed here, but this is a `Text`"
+        "main.hl:2:11: an `R` is needed here, but this is a `Text`"
     );
     assert_eq!(
         error("now = 1\n\nmain {\n    print(now)\n}\n"),
-        "main.math:1:1: `now` belongs to the standard library, a program cannot define it"
+        "main.hl:1:1: `now` belongs to the standard library, a program cannot define it"
     );
 }

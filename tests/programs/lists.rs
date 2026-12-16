@@ -4,7 +4,7 @@
 
 use std::{fs::read_to_string, process::Command};
 
-use super::{build, error, folder, math, run, run_in, stops};
+use super::{build, error, folder, hilen, run, run_in, stops};
 
 #[test]
 fn text_keys_and_elements_use_the_text_callbacks() {
@@ -268,7 +268,7 @@ main {
         String::from_utf8_lossy(&output.stderr)
     );
     let program = Command::new(dir.path().join("target").join("main"))
-        .env("MATH_LISTS", "1")
+        .env("HILEN_LISTS", "1")
         .output()
         .unwrap();
     assert!(program.status.success());
@@ -301,17 +301,17 @@ first [R] -> R? = if a.is_empty { None } else { Some(a[0]) }
     let app =
         "main {\n    print(evens(6))\n    print(first(evens(6)))\n    print(first(evens(1)))\n}\n";
     let dir = folder(&[
-        ("geo/math.toml", "[package]\nname = \"geo\"\n"),
-        ("geo/numbers.math", numbers),
-        ("geo/export.math", "evens\nfirst\n"),
+        ("geo/hilen.toml", "[package]\nname = \"geo\"\n"),
+        ("geo/numbers.hl", numbers),
+        ("geo/export.hl", "evens\nfirst\n"),
         (
-            "app/math.toml",
+            "app/hilen.toml",
             "[package]\nname = \"app\"\n\n[dependencies]\ngeo = { path = \"../geo\" }\n",
         ),
-        ("app/main.math", app),
+        ("app/main.hl", app),
     ]);
     assert_eq!(run_in(&dir, "app"), "[2 4 6]\nSome(2)\nNone\n");
-    let output = math(&dir, &["export", "geo"]);
+    let output = hilen(&dir, &["export", "geo"]);
     let export = String::from_utf8(output.stdout).unwrap();
     assert!(export.starts_with("evens R -> [R] {\n"), "{export}");
     assert!(export.contains("\nfirst [R] -> R? = "), "{export}");
@@ -328,7 +328,7 @@ fn a_wrong_index_or_key_stops_the_program() {
     );
     assert_eq!(
         error("main {\n    xs: [R] = [1 2 3]\n    print(xs[0.5])\n}\n"),
-        "main.math:3:14: the index of an array is a whole number, but this is an `R`"
+        "main.hl:3:14: the index of an array is a whole number, but this is an `R`"
     );
     let (_, told) = stops("main {\n    d: [R: R] = [1: 2]\n    print(d[2])\n}\n");
     assert_eq!(told, "error: the dictionary has no such key\n");
@@ -339,39 +339,39 @@ fn a_wrong_list_is_refused() {
     let main = |lines: &str| error(&format!("main {{\n{lines}}}\n"));
     assert_eq!(
         main("    xs = []\n"),
-        "main.math:2:10: an empty array needs its type written, like `xs: [R] = []`"
+        "main.hl:2:10: an empty array needs its type written, like `xs: [R] = []`"
     );
     assert_eq!(
         main("    print([1 true])\n"),
-        "main.math:2:14: a `Z` is needed here, but this is a `Bool`"
+        "main.hl:2:14: a `Z` is needed here, but this is a `Bool`"
     );
     assert_eq!(
         main("    xs: [R] = [1]\n    print(xs[true])\n"),
-        "main.math:3:14: the index of an array is a whole number, but this is a `Bool`"
+        "main.hl:3:14: the index of an array is a whole number, but this is a `Bool`"
     );
     assert_eq!(
         main("    d: [[R]: R] = [:]\n"),
-        "main.math:2:8: the key of a dictionary cannot hold an array, a dictionary, a function, a heap or a `Weak`"
+        "main.hl:2:8: the key of a dictionary cannot hold an array, a dictionary, a function, a heap or a `Weak`"
     );
     assert_eq!(
         main("    for x in 5 {\n        print(x)\n    }\n"),
-        "main.math:2:14: `for .. in` walks the elements of an array, but this is a `Z`"
+        "main.hl:2:14: `for .. in` walks the elements of an array, but this is a `Z`"
     );
     assert_eq!(
         main("    xs: [R] = [1]\n    for x in xs {\n        x = 2\n    }\n"),
-        "main.math:4:9: `x` is the element of its loop and cannot change"
+        "main.hl:4:9: `x` is the element of its loop and cannot change"
     );
     assert_eq!(
         main("    xs: [R] = [1]\n    xs.push(2)\n"),
-        "main.math:3:8: an array has no method `push`"
+        "main.hl:3:8: an array has no method `push`"
     );
     assert_eq!(
         main("    xs: [R] = [1]\n    print(xs == xs)\n"),
-        "main.math:3:11: `==` compares 2 numbers, 2 `Bool` values, 2 texts or 2 structs, but this is a `[R]`"
+        "main.hl:3:11: `==` compares 2 numbers, 2 `Bool` values, 2 texts or 2 structs, but this is a `[R]`"
     );
     assert_eq!(
         main("    print(5[0])\n"),
-        "main.math:2:12: a `Z` has no elements, only an array or a dictionary has `[ ]`"
+        "main.hl:2:12: a `Z` has no elements, only an array or a dictionary has `[ ]`"
     );
 }
 
@@ -450,17 +450,17 @@ scaled [R] -> [R] {
 }
 ";
     let dir = folder(&[
-        ("geo/math.toml", "[package]\nname = \"geo\"\n"),
-        ("geo/values.math", values),
-        ("geo/export.math", "apply\nfolded\nadder\nmaker\nscaled\n"),
+        ("geo/hilen.toml", "[package]\nname = \"geo\"\n"),
+        ("geo/values.hl", values),
+        ("geo/export.hl", "apply\nfolded\nadder\nmaker\nscaled\n"),
         (
-            "app/math.toml",
+            "app/hilen.toml",
             "[package]\nname = \"app\"\n\n[dependencies]\ngeo = { path = \"../geo\" }\n",
         ),
-        ("app/main.math", app),
+        ("app/main.hl", app),
     ]);
     assert_eq!(run_in(&dir, "app"), "3\n4\n156\n15\n12\n[72 144]\n");
-    let output = math(&dir, &["export", "geo"]);
+    let output = hilen(&dir, &["export", "geo"]);
     let export = String::from_utf8(output.stdout).unwrap();
     assert!(
         export.starts_with("apply(f: R -> R, x: R) -> R = f(x)\n"),
@@ -500,14 +500,14 @@ fn a_list_can_be_written_with_its_long_names() {
 fn array_takes_1_type_and_dictionary_2() {
     assert_eq!(
         error("main {\n    xs: Array<R, R> = []\n}\n"),
-        "main.math:2:9: `Array` takes 1 type, like `Array<R>`"
+        "main.hl:2:9: `Array` takes 1 type, like `Array<R>`"
     );
     assert_eq!(
         error("main {\n    xs: Dictionary<R> = [:]\n}\n"),
-        "main.math:2:9: `Dictionary` takes 2 types, like `Dictionary<Text, R>`"
+        "main.hl:2:9: `Dictionary` takes 2 types, like `Dictionary<Text, R>`"
     );
     assert_eq!(
         error("Array {\n    x: R\n}\n"),
-        "main.math:1:1: `Array` is built in and cannot be defined"
+        "main.hl:1:1: `Array` is built in and cannot be defined"
     );
 }

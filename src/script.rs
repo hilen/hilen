@@ -9,7 +9,7 @@ use crate::{
     error::Error,
 };
 
-const HEADER: &str = "#!/usr/bin/env math";
+const HEADER: &str = "#!/usr/bin/env hl";
 
 pub fn source(text: &str) -> bool {
     text.starts_with(HEADER)

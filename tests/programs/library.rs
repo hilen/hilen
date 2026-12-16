@@ -3,23 +3,23 @@ use super::{error, run};
 #[test]
 fn a_name_of_the_standard_library_cannot_be_defined() {
     let taken = "belongs to the standard library, a program cannot define it";
-    assert_eq!(error("PI = 3\n"), format!("main.math:1:1: `PI` {taken}"));
-    assert_eq!(error("C {}\n"), format!("main.math:1:1: `C` {taken}"));
+    assert_eq!(error("PI = 3\n"), format!("main.hl:1:1: `PI` {taken}"));
+    assert_eq!(error("C {}\n"), format!("main.hl:1:1: `C` {taken}"));
     assert_eq!(
         error("sin R {\n    a\n}\n"),
-        format!("main.math:1:1: `sin` {taken}")
+        format!("main.hl:1:1: `sin` {taken}")
     );
     assert_eq!(
         error("C {\n    abs {\n        1\n    }\n}\n"),
-        format!("main.math:2:5: the method `abs` of `C` {taken}")
+        format!("main.hl:2:5: the method `abs` of `C` {taken}")
     );
     assert_eq!(
         error("C {\n    + C {\n        a\n    }\n}\n"),
-        format!("main.math:2:5: `+` for these types {taken}")
+        format!("main.hl:2:5: `+` for these types {taken}")
     );
     assert_eq!(
         error("cot R\n"),
-        "main.math:1:1: `cot` needs a body, a C function stands in a block like `import C <math.h> { cot R -> R }`"
+        "main.hl:1:1: `cot` needs a body, a C function stands in a block like `import C <math.h> { cot R -> R }`"
     );
 }
 
@@ -126,27 +126,27 @@ fn a_wrong_use_of_a_number_function_is_refused() {
     // with the line of the standard library it is in.
     let unsigned = error("main {\n    u: U8 = 3\n    print(abs(u))\n}\n");
     let start =
-        "main.math:3:11: `-` is not defined for a `U8`, which holds no number below 0, in line ";
+        "main.hl:3:11: `-` is not defined for a `U8`, which holds no number below 0, in line ";
     assert!(unsigned.starts_with(start), "{unsigned}");
     assert!(
         unsigned.ends_with(" of `abs` with `T` as `U8`"),
         "{unsigned}"
     );
     let truths = error("main {\n    print(min(true, false))\n}\n");
-    let start = "main.math:2:11: a number is needed here, but this is a `Bool`, in line ";
+    let start = "main.hl:2:11: a number is needed here, but this is a `Bool`, in line ";
     assert!(truths.starts_with(start), "{truths}");
     assert!(truths.ends_with(" of `min` with `T` as `Bool`"), "{truths}");
     assert_eq!(
         error("main {\n    print(random(1))\n}\n"),
-        "main.math:2:11: wrong number of arguments for `random`: 0 needed, 1 given"
+        "main.hl:2:11: wrong number of arguments for `random`: 0 needed, 1 given"
     );
     assert_eq!(
         error("main {\n    seed\n}\n"),
-        "main.math:2:5: wrong number of arguments for `seed`: 1 needed, 0 given"
+        "main.hl:2:5: wrong number of arguments for `seed`: 1 needed, 0 given"
     );
     assert_eq!(
         error("random R = a\n\nmain {\n    print(1)\n}\n"),
-        "main.math:1:1: `random` belongs to the standard library, a program cannot define it"
+        "main.hl:1:1: `random` belongs to the standard library, a program cannot define it"
     );
 }
 

@@ -1,4 +1,4 @@
-//! The file `export.math` of a library: the names of what the library
+//! The file `export.hl` of a library: the names of what the library
 //! gives to the code that uses it. A struct alone gives the struct and all
 //! its methods, a struct with names in braces gives the struct and only
 //! those methods. Everything else of the library is its own.
@@ -18,7 +18,7 @@ use crate::{
 };
 
 /// The name of the file, next to the project file of a library.
-pub const FILE: &str = "export.math";
+pub const FILE: &str = "export.hl";
 
 /// 1 name of the file, with the bytes it stands on.
 #[derive(Debug, PartialEq, Eq)]
@@ -32,7 +32,7 @@ pub struct Export {
     pub end: usize,
 }
 
-/// What a library gives, as its `export.math` names it.
+/// What a library gives, as its `export.hl` names it.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Exports {
     pub path: PathBuf,
@@ -235,7 +235,7 @@ impl Exports {
     }
 }
 
-/// The file as `math fmt` writes it: each name on a line of its own, a
+/// The file as `hl fmt` writes it: each name on a line of its own, a
 /// list with 1 space around each method, each comment where it stands, and
 /// at most 1 empty line between 2 names. None for a text that is no list of
 /// names.
@@ -291,7 +291,7 @@ mod tests {
     use super::*;
 
     fn read(text: &str) -> Result<Exports, String> {
-        Exports::read(text, Path::new("export.math")).map_err(|error| error.message().to_string())
+        Exports::read(text, Path::new("export.hl")).map_err(|error| error.message().to_string())
     }
 
     #[test]
@@ -317,15 +317,15 @@ mod tests {
     fn a_mistake_in_the_file_is_told_with_its_place() {
         assert_eq!(
             read("Point\nPoint\n").unwrap_err(),
-            "export.math: `Point` stands twice in export.math"
+            "export.hl: `Point` stands twice in export.hl"
         );
         assert_eq!(
             read("Shape { area\n").unwrap_err(),
-            "export.math: the list of `Shape` has no `}`"
+            "export.hl: the list of `Shape` has no `}`"
         );
         assert_eq!(
             read("42\n").unwrap_err(),
-            "export.math: `42` is no name of a struct, a function or a constant"
+            "export.hl: `42` is no name of a struct, a function or a constant"
         );
     }
 
@@ -346,7 +346,7 @@ mod tests {
         assert_eq!(format("main {\n    print(1)\n}\n"), None);
         assert_eq!(
             read("Point { ( }\n").unwrap_err(),
-            "export.math: `(` is no method of `Point`"
+            "export.hl: `(` is no method of `Point`"
         );
     }
 }

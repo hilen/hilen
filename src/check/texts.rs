@@ -1,5 +1,5 @@
 //! Texts: a text with values in braces and the calls of the methods of
-//! `std/text.math`.
+//! `std/text.hl`.
 
 use super::{body::Scope, template::Callee};
 use crate::{
@@ -34,7 +34,7 @@ impl<'a> Scope<'a> {
         })
     }
 
-    /// A method of `std/text.math` called with no `()`, like `line.trim`.
+    /// A method of `std/text.hl` called with no `()`, like `line.trim`.
     pub(super) fn text_member(&mut self, base: Expr, name: &str, pos: Pos) -> Result<Expr, Error> {
         let callee = self.text_callee(name, pos)?;
         if self.tables.takes(callee) != 0 {
@@ -46,7 +46,7 @@ impl<'a> Scope<'a> {
         self.read(callee, Some(base), pos)
     }
 
-    /// A method of `std/text.math` called with `()`, like `line.split(",")`.
+    /// A method of `std/text.hl` called with `()`, like `line.split(",")`.
     pub(super) fn text_method(
         &mut self,
         base: Expr,

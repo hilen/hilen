@@ -1,7 +1,7 @@
 //! Type names declared in `< >`: a template with more than 1 type, or with
 //! a type named other than `T`, writes its type names behind its name.
 
-use super::{error, folder, math, run, run_in};
+use super::{error, folder, hilen, run, run_in};
 
 const TABLE: &str = "Table<Key, Value> { keys: [Key] values: [Value] }
 ";
@@ -181,17 +181,17 @@ keys_of<Key, Value> Table<Key, Value> -> [Key] = a.keys
 }
 ";
     let dir = folder(&[
-        ("store/math.toml", "[package]\nname = \"store\"\n"),
-        ("store/table.math", library),
-        ("store/export.math", "Table\nkeys_of\n"),
+        ("store/hilen.toml", "[package]\nname = \"store\"\n"),
+        ("store/table.hl", library),
+        ("store/export.hl", "Table\nkeys_of\n"),
         (
-            "app/math.toml",
+            "app/hilen.toml",
             "[package]\nname = \"app\"\n\n[dependencies]\nstore = { path = \"../store\" }\n",
         ),
-        ("app/main.math", program),
+        ("app/main.hl", program),
     ]);
     assert_eq!(run_in(&dir, "app"), "Some(\"a\")\n[\"a\"]\n");
-    let output = math(&dir, &["export", "store"]);
+    let output = hilen(&dir, &["export", "store"]);
     let export = String::from_utf8(output.stdout).unwrap();
     assert!(export.starts_with("Table<Key, Value> {\n"), "{export}");
     assert!(
@@ -204,39 +204,39 @@ keys_of<Key, Value> Table<Key, Value> -> [Key] = a.keys
 fn a_wrong_use_of_type_names_is_refused() {
     assert_eq!(
         table_error("f Table<R> = 1\n"),
-        "main.math:2:3: `Table` has 2 types, `Key` and `Value`, but this `< >` gives 1"
+        "main.hl:2:3: `Table` has 2 types, `Key` and `Value`, but this `< >` gives 1"
     );
     assert_eq!(
         error("f<Item>(x: Item, y: T) = 1\n"),
-        "main.math:1:21: `T` is not declared here, the `< >` of the head names every type it uses, like `<T>`"
+        "main.hl:1:21: `T` is not declared here, the `< >` of the head names every type it uses, like `<T>`"
     );
     assert_eq!(
         error("f<R>(x: R, y: R) = 1\n"),
-        "main.math:1:3: `R` is a type already, a type name needs a name of its own"
+        "main.hl:1:3: `R` is a type already, a type name needs a name of its own"
     );
     assert_eq!(
         table_error("f<Table>(x: Table, y: R) = 1\n"),
-        "main.math:2:3: `Table` is a type already, a type name needs a name of its own"
+        "main.hl:2:3: `Table` is a type already, a type name needs a name of its own"
     );
     assert_eq!(
         error("f<A, A>(x: A, y: A) = 1\n"),
-        "main.math:1:6: the type name `A` is declared twice"
+        "main.hl:1:6: the type name `A` is declared twice"
     );
     assert_eq!(
         error("f<a>(x: R, y: R) = 1\n"),
-        "main.math:1:3: the type name `a` starts with a capital letter, like a struct"
+        "main.hl:1:3: the type name `a` starts with a capital letter, like a struct"
     );
     assert_eq!(
         error("K = 1\nf<K>(x: K, y: K) = 1\n"),
-        "main.math:2:3: `K` is a constant already, a type name needs a name of its own"
+        "main.hl:2:3: `K` is a constant already, a type name needs a name of its own"
     );
     assert_eq!(
         error("f<>(x: R, y: R) = 1\n"),
-        "main.math:1:2: a `< >` behind a name holds the names of its types, like `<Key, Value>`"
+        "main.hl:1:2: a `< >` behind a name holds the names of its types, like `<Key, Value>`"
     );
     assert_eq!(
         error("Box<Item, Other> { item: Item }\n"),
-        "main.math:1:11: the type name `Other` stands in no field and no case of `Box`, so no value could tell its type"
+        "main.hl:1:11: the type name `Other` stands in no field and no case of `Box`, so no value could tell its type"
     );
 }
 
@@ -246,11 +246,11 @@ fn a_wrong_use_of_type_names_is_refused() {
 fn a_template_struct_needs_its_types_outside_a_head() {
     assert_eq!(
         table_error("Holder { table: Table }\n"),
-        "main.math:2:17: `Table` is written with its types in `< >` here, like `Table<R, R>`"
+        "main.hl:2:17: `Table` is written with its types in `< >` here, like `Table<R, R>`"
     );
     assert_eq!(
         table_error("main {\n    t: Table = Table { keys: [1] values: [2] }\n}\n"),
-        "main.math:3:8: `Table` is written with its types in `< >` here, like `Table<R, R>`"
+        "main.hl:3:8: `Table` is written with its types in `< >` here, like `Table<R, R>`"
     );
 }
 
@@ -258,14 +258,14 @@ fn a_template_struct_needs_its_types_outside_a_head() {
 fn a_call_that_tells_no_type_is_refused() {
     assert_eq!(
         error("f<A, B>(x: A, y: B) = 1\nmain {\n    print(f<R>(1, 2))\n}\n"),
-        "main.math:3:11: `f` has 2 type names, `A` and `B`, but this `< >` gives 1"
+        "main.hl:3:11: `f` has 2 type names, `A` and `B`, but this `< >` gives 1"
     );
     assert_eq!(
         error("convert<From, To> From -> To? = None\nmain {\n    print(convert(1))\n}\n"),
-        "main.math:3:11: nothing here says what `To` of `convert` is. Give the place a type, like `p: Point = convert(..)`, or write it in the call, like `convert<_, Point>(..)`"
+        "main.hl:3:11: nothing here says what `To` of `convert` is. Give the place a type, like `p: Point = convert(..)`, or write it in the call, like `convert<_, Point>(..)`"
     );
     assert_eq!(
         error("same<A, B>(x: A, y: A, z: B) = 1\nmain {\n    print(same(1, \"a\", 2))\n}\n"),
-        "main.math:3:19: `A` is a `Z` in this call, but this is a `Text`"
+        "main.hl:3:19: `A` is a `Z` in this call, but this is a `Text`"
     );
 }

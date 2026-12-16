@@ -170,37 +170,37 @@ fn a_wrong_array_method_is_refused() {
     let wrong = |line: &str| error(&format!("main {{\n    xs = [1 2]\n    {line}\n}}\n"));
     assert_eq!(
         wrong("print(xs.sorted(1))"),
-        "main.math:3:14: `sorted` takes no value"
+        "main.hl:3:14: `sorted` takes no value"
     );
     assert_eq!(
         wrong("print(xs.map)"),
-        "main.math:3:14: `map` of an array is called with `()`"
+        "main.hl:3:14: `map` of an array is called with `()`"
     );
     assert_eq!(
         wrong("print(xs.join(\",\"))"),
-        "main.math:3:14: `join` is a method of `[Text]`, but this is a `[Z]`"
+        "main.hl:3:14: `join` is a method of `[Text]`, but this is a `[Z]`"
     );
     assert_eq!(
         wrong("print(xs.map(a + 1, 2))"),
-        "main.math:3:14: wrong number of arguments for `map`: 1 needed, 2 given"
+        "main.hl:3:14: wrong number of arguments for `map`: 1 needed, 2 given"
     );
     assert_eq!(
         wrong("print(xs.filter(a + 1))"),
-        "main.math:3:23: a `Bool` is needed here, but this is a `Z`"
+        "main.hl:3:23: a `Bool` is needed here, but this is a `Z`"
     );
     assert_eq!(
         wrong("print(xs.map(xs))"),
-        "main.math:3:18: a function that takes a `Z` is needed here, but this is a `[Z]`"
+        "main.hl:3:18: a function that takes a `Z` is needed here, but this is a `[Z]`"
     );
     assert_eq!(
         error(
             "Point { x: R y: R }\n\nmain {\n    ps = [Point { x: 1 y: 2 }]\n    print(ps.sorted)\n}\n"
         ),
-        "main.math:5:14: `sorted` puts in order numbers, texts and values whose type has its own `<`, but this is a `[Point]`. Say the order with `sorted_by`, like `xs.sorted_by(a.size < b.size)`"
+        "main.hl:5:14: `sorted` puts in order numbers, texts and values whose type has its own `<`, but this is a `[Point]`. Say the order with `sorted_by`, like `xs.sorted_by(a.size < b.size)`"
     );
     assert_eq!(
         error("main {\n    xs = [[1] [2]]\n    print(xs.contains([1]))\n}\n"),
-        "main.math:3:14: `contains` compares the elements, and an element that holds an array, a dictionary or a function cannot be compared"
+        "main.hl:3:14: `contains` compares the elements, and an element that holds an array, a dictionary or a function cannot be compared"
     );
 }
 
@@ -230,8 +230,8 @@ fn a_method_of_c_is_called_where_it_stands() {
     let c = read_to_string(dir.path().join("target/.c/main/main.c")).unwrap();
     for line in [
         "Array_append(&array, &table_Z_list, &(int64_t){4});",
-        "math_print_int64_line(array.count);",
-        "math_print_bool_line(array.count == 0);",
+        "hilen_print_int64_line(array.count);",
+        "hilen_print_bool_line(array.count == 0);",
     ] {
         assert!(c.contains(line), "{line} is not in:\n{c}");
     }
@@ -268,8 +268,8 @@ main {
     let c = read_to_string(dir.path().join("target/.c/main/main.c")).unwrap();
     for line in [
         "    .clone = Array_clone_callback,\n    .release = Array_drop_callback,\n    .write = Array_write_callback,\n    .inner = &table_Z_list,\n",
-        "    .write = math_write_int64_callback,\n",
-        "    .key_write = math_write_text_callback,\n",
+        "    .write = hilen_write_int64_callback,\n",
+        "    .key_write = hilen_write_text_callback,\n",
         "    .release = Heap_drop_callback,\n    .inner = &table_Node_list,\n",
     ] {
         assert!(c.contains(line), "{line} is not in:\n{c}");

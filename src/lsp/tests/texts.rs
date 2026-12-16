@@ -1,5 +1,5 @@
 //! Texts as the server reads them: their type, a value in braces, the
-//! methods of `std/text.math`, and the file functions.
+//! methods of `std/text.hl`, and the file functions.
 
 use super::{byte, full, index, known, labels, local, marked, symbol};
 use crate::lsp::index::{Role, Symbol};

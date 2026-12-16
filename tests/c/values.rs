@@ -1,5 +1,5 @@
 //! Every variable of C gets its first value where it is declared, in the
-//! standard library and in the C that math writes. No warning of `cc` asks
+//! standard library and in the C that hilen writes. No warning of `cc` asks
 //! for that for every kind of variable, so these tests do.
 
 use std::fs::read_to_string;
@@ -96,9 +96,9 @@ fn the_standard_library_gives_each_variable_a_value() {
     assert!(bare.is_empty(), "{}", bare.join("\n"));
 }
 
-/// Each variable of the C that math writes has its first value.
+/// Each variable of the C that hilen writes has its first value.
 #[test]
-fn the_c_of_math_gives_each_variable_a_value() {
+fn the_c_of_hilen_gives_each_variable_a_value() {
     let mut bare = Vec::new();
     for (file, c) in c_of_programs(&["tests/sources", "examples"]) {
         for (line, text) in without_value(&c) {
