@@ -625,7 +625,7 @@ main {
     }
     print(turns)
     last = 0
-    for i = 1..10 {
+    for i = 1..=10 {
         last = i
         at = if i == 4 { Step.Stop } else { Step.Skip }
         at {

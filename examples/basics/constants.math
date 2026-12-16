@@ -1,0 +1,5 @@
+MINUTES_PER_HOUR = 60
+
+main {
+    print(2 * MINUTES_PER_HOUR)
+}

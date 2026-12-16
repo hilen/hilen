@@ -306,3 +306,58 @@ fn a_real_is_written_in_its_shortest_form() {
     }
     assert!(ties < 10, "{ties} ties");
 }
+
+#[test]
+fn options_and_results_share_the_standard_writers() {
+    let source = r#"main {
+    number: R? = 2.5
+    word: Text? = "pear"
+    missing: Text? = None
+    values: [Z]? = [1 2]
+    answer: Result<Z> = Ok(7)
+    failed: Result<Z> = Err("bad")
+    done: Result = Ok
+    print(number)
+    print(word)
+    print(missing)
+    print(values)
+    print(answer)
+    print(failed)
+    print(done)
+}
+"#;
+    assert_eq!(
+        freed(source),
+        "Some(2.5)\nSome(\"pear\")\nNone\nSome([1 2])\nOk(7)\nErr(\"bad\")\nOk\n"
+    );
+    let (dir, output) = build(source);
+    assert!(output.status.success());
+    let c = read_to_string(dir.path().join("target/.c/main/main.c")).unwrap();
+    assert_eq!(c.matches("Option_write((Option){").count(), 4, "{c}");
+    assert!(c.contains("(Option_Case)number.tag"), "{c}");
+    assert!(c.contains("? OPTION_SOME : OPTION_NONE"), "{c}");
+    assert_eq!(c.matches("Result_write(").count(), 3, "{c}");
+    assert!(
+        !c.contains("write_Option_") && !c.contains("write_Result_"),
+        "{c}"
+    );
+}
+
+#[test]
+fn options_and_results_print_inside_lists_and_text() {
+    let source = r#"main {
+    words: [Text?] = [Some("pear") None]
+    numbers: [Z?] = [Some(1) None]
+    answers: [Result<Z>] = [Ok(2) Err("bad")]
+    nested: Result<Text?> = Ok(Some("hi"))
+    print(words)
+    print(numbers)
+    print(answers)
+    print("answer = {nested}")
+}
+"#;
+    assert_eq!(
+        freed(source),
+        "[Some(\"pear\") None]\n[Some(1) None]\n[Ok(2) Err(\"bad\")]\nanswer = Ok(Some(\"hi\"))\n"
+    );
+}

@@ -90,6 +90,7 @@ pub enum TokenKind {
     Dot,
     /// `..`, between the 2 ends of the range of a `for`.
     DotDot,
+    DotDotEqual,
     Equals,
     EqualEqual,
     NotEqual,
@@ -168,6 +169,7 @@ impl Display for TokenKind {
             Self::FatArrow => "=>",
             Self::Dot => ".",
             Self::DotDot => "..",
+            Self::DotDotEqual => "..=",
             Self::Equals => "=",
             Self::EqualEqual => "==",
             Self::NotEqual => "!=",
@@ -661,7 +663,13 @@ impl Lexer {
             ',' => TokenKind::Comma,
             ':' => TokenKind::Colon,
             ';' => TokenKind::Semicolon,
-            '.' if self.eat('.') => TokenKind::DotDot,
+            '.' if self.eat('.') => {
+                if self.eat('=') {
+                    TokenKind::DotDotEqual
+                } else {
+                    TokenKind::DotDot
+                }
+            }
             '.' => TokenKind::Dot,
             '=' if self.eat('=') => TokenKind::EqualEqual,
             '=' if self.eat('>') => TokenKind::FatArrow,

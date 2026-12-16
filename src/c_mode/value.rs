@@ -27,7 +27,7 @@ impl Writer<'_> {
                 symbol,
                 captures,
                 lent,
-            } => self.closure(symbol, captures, lent, f)?,
+            } => self.function_value(symbol, captures, lent, f)?,
             ExprKind::CallValue { function, args } => self.call_value(function, args, f)?,
             ExprKind::Convert(inner) => {
                 let value = self.value(inner, f)?;

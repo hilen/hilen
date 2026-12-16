@@ -71,21 +71,26 @@ impl Parser<'_> {
                 } else {
                     None
                 };
-                if self.eat(&TokenKind::In) {
-                    let list = self.condition()?;
+                let in_loop = self.eat(&TokenKind::In);
+                if !in_loop {
+                    self.expect(&TokenKind::Equals, "`=` or `in`")?;
+                }
+                let from = self.condition()?;
+                if in_loop && !matches!(self.peek(), TokenKind::DotDot | TokenKind::DotDotEqual) {
                     let body = self.block()?;
                     self.no_semicolon()?;
                     return Ok(Some(Statement::Each {
                         name,
                         pos,
                         ty,
-                        list,
+                        list: from,
                         body,
                     }));
                 }
-                self.expect(&TokenKind::Equals, "`=` or `in`")?;
-                let from = self.condition()?;
-                self.expect(&TokenKind::DotDot, "`..`")?;
+                let inclusive = self.eat(&TokenKind::DotDotEqual);
+                if !inclusive {
+                    self.expect(&TokenKind::DotDot, "`..` or `..=`")?;
+                }
                 let to = self.condition()?;
                 let body = self.block()?;
                 Statement::For {
@@ -94,6 +99,7 @@ impl Parser<'_> {
                     ty,
                     from,
                     to,
+                    inclusive,
                     body,
                 }
             }

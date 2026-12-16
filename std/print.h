@@ -4,6 +4,7 @@
 #include <stdint.h>
 
 #include "array.h"
+#include "option.h"
 #include "text.h"
 
 typedef struct math_decimal {
@@ -46,6 +47,8 @@ void math_write_double_at(void *at, const math_type *inner);
 void math_write_float_at(void *at, const math_type *inner);
 void math_write_bool_at(void *at, const math_type *inner);
 void math_write_text_at(void *at, const math_type *inner);
+void Option_write(Option option, math_on_element write, const math_type *inner);
+void Result_write(bool ok, void *value, math_on_element write, const math_type *inner);
 void math_print_begin();
 Text math_print_end();
 void math_print_pause();

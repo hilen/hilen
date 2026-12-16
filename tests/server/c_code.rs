@@ -104,6 +104,13 @@ fn a_function_value_with_no_copies_has_no_struct_of_them() {
     open(&mut editor, &file, source);
     assert!(editor.problems().diagnostics.is_empty());
     let c = editor.ask::<CCode>(CParams { uri: file });
+    assert!(c.text.contains("double half(double a)"), "{}", c.text);
+    assert_eq!(
+        c.text.matches("math_function_new(").count(),
+        1,
+        "{}",
+        c.text
+    );
     assert_eq!(c.text.matches("_copies;").count(), 1, "{}", c.text);
     assert!(c.text.contains("    double step;\n}"), "{}", c.text);
 }
@@ -120,22 +127,38 @@ fn a_function_value_is_named_by_its_name_or_its_line() {
     assert!(editor.problems().diagnostics.is_empty());
     let c = editor.ask::<CCode>(CParams { uri: file });
     assert!(
-        c.text
-            .contains("static double half(math_function *itself, double a) {"),
+        c.text.contains("static double half(double a)"),
         "{}",
         c.text
     );
+    assert!(c.text.contains("main_line_5(double a)"), "{}", c.text);
+    assert!(c.text.contains("return f(f(x));"), "{}", c.text);
+    assert!(!c.text.contains("math_function"), "{}", c.text);
+}
+
+#[test]
+fn a_named_function_passes_its_address_without_a_wrapper() {
+    let dir = tempdir().unwrap();
+    let mut editor = Editor::start();
+    let file = address(&dir.path().join("main.math"));
+    let source = "triple R = a * 3
+
+apply(f: R -> R, x: R) = f(x)
+
+main {
+    print(apply(triple, 4))
+}
+";
+    open(&mut editor, &file, source);
+    assert!(editor.problems().diagnostics.is_empty());
+    let c = editor.ask::<CCode>(CParams { uri: file });
     assert!(
-        c.text
-            .contains("static double main_line_5(math_function *itself, double a) {"),
+        c.text.contains("typedef double (*fn_R_to_R)(double);"),
         "{}",
         c.text
     );
-    assert!(
-        c.text.contains("math_function_type half_type = {"),
-        "{}",
-        c.text
-    );
+    assert!(c.text.contains("apply(triple, 4.0)"), "{}", c.text);
+    assert!(!c.text.contains("math_function"), "{}", c.text);
 }
 
 /// An entry of the `compile_commands.json` of the C of the standard library.

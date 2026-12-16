@@ -6,23 +6,22 @@
 use super::numbers::letters_of;
 use crate::typed::{Block, Expr, ExprKind, Inside, Piece, Place, Statement, Type, heap::HeapOp};
 
-/// For each of the `count` locals of a function whose code is `body`,
-/// whether it holds a text in quotes its whole life. A parameter never
-/// does.
-pub(super) fn quoted_locals(body: &Block, types: &[Type], params: usize) -> Vec<bool> {
+pub(super) fn local_kinds(body: &Block, types: &[Type], params: usize) -> (Vec<bool>, Vec<usize>) {
     let mut tally = Tally {
+        counters: Vec::new(),
         sets: vec![0; types.len()],
         quoted: vec![true; types.len()],
     };
     tally.block(body);
-    (0..types.len())
+    let quoted = (0..types.len())
         .map(|local| {
             local >= params
                 && types[local] == Type::Text
                 && tally.sets[local] == 1
                 && tally.quoted[local]
         })
-        .collect()
+        .collect();
+    (quoted, tally.counters)
 }
 
 /// Whether the code of `exprs` and `blocks` sets, changes or moves any of
@@ -34,6 +33,7 @@ pub(super) fn changes<'e>(
     count: usize,
 ) -> bool {
     let mut tally = Tally {
+        counters: Vec::new(),
         sets: vec![0; count],
         quoted: vec![true; count],
     };
@@ -50,6 +50,7 @@ pub(super) fn changes<'e>(
 }
 
 struct Tally {
+    counters: Vec<usize>,
     /// How many `Set` statements give each local a whole new value.
     sets: Vec<u32>,
     /// No code but a `Set` from a text in quotes writes the local.
@@ -111,7 +112,9 @@ impl Tally {
                 from,
                 to,
                 body,
+                ..
             } => {
+                self.counters.push(*counter);
                 self.changed(*counter);
                 self.expr(from);
                 self.expr(to);

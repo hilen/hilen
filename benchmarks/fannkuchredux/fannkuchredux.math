@@ -8,7 +8,7 @@ fannkuch Z -> Score {
     perm: [Z] = []
     perm1: [Z] = []
     count: [Z] = []
-    for i = 0..n - 1 {
+    for i = 0..n {
         perm.append(0)
         perm1.append(i)
         count.append(0)
@@ -22,7 +22,7 @@ fannkuch Z -> Score {
             count[r - 1] = r
             r = r - 1
         }
-        for i = 0..n - 1 {
+        for i = 0..n {
             perm[i] = perm1[i]
         }
         flips = 0
@@ -51,7 +51,7 @@ fannkuch Z -> Score {
                 return Score { checksum: checksum flips: max_flips }
             }
             first = perm1[0]
-            for i = 0..r - 1 {
+            for i = 0..r {
                 perm1[i] = perm1[i + 1]
             }
             perm1[r] = first

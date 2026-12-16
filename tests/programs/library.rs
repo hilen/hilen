@@ -108,7 +108,7 @@ fn random_gives_numbers_that_seed_repeats() {
     seed(2)
     print(x != random)
     total = 0.0
-    for i = 1..1000 {
+    for i = 1..=1000 {
         total += random
     }
     print(400 < total < 600)

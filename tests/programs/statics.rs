@@ -264,7 +264,7 @@ main {
         print("in {inner.name}")
     }
     print("after")
-    for i = 1..3 {
+    for i = 1..=3 {
         round = File { name: "round {i}" }
         if i == 2 {
             continue

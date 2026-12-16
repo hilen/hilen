@@ -54,7 +54,7 @@ JsonWriter {
             Array(_) {
                 out += "["
                 depth++
-                for index = 0..a.count - 1 {
+                for index = 0..a.count {
                     item(index == 0)
                     value(a[index])
                 }
@@ -184,7 +184,7 @@ JsonWriter {
     quoted Text {
         out += "\""
         start = 0
-        for at = 0..a.size - 1 {
+        for at = 0..a.size {
             byte = a.byte(at)
             if byte == '"' or byte == '\\' or byte < 32 {
                 out += a.part(start, at - 1)
@@ -224,7 +224,7 @@ JsonWriter {
     line {
         if pretty {
             out += "\n"
-            for level = 1..depth {
+            for level = 1..=depth {
                 out += "  "
             }
         }
@@ -514,7 +514,7 @@ JsonReader {
                 if whole {
                     first = if negative { start + 1 } else { start }
                     biggest = not U128(0)
-                    for place = first..at - 1 {
+                    for place = first..at {
                         digit = U128(text.byte(place) - '0')
                         if size > (biggest - digit) / 10 {
                             at = start
@@ -685,7 +685,7 @@ JsonReader {
 
     hex -> Result<Z> {
         code: Z = 0
-        for index = 1..4 {
+        for index = 1..=4 {
             byte = peek
             digit: Z = 0
             if '0' <= byte <= '9' {
@@ -861,7 +861,7 @@ json_whole(size: U128, negative: Bool) -> T {
 json_error(text: Text, at: Z, why: Text) -> Text {
     line = 1
     column = 1
-    for place = 0..at - 1 {
+    for place = 0..at {
         byte = text.byte(place)
         if byte == '\n' {
             line++
@@ -926,7 +926,7 @@ json_path(text: Text, end: Z) -> Text {
         at++
     }
     path = ""
-    for level = 0..keys.count - 1 {
+    for level = 0..keys.count {
         if places[level] >= 0 {
             path += "[{places[level]}]"
         } else if not keys[level].is_empty {

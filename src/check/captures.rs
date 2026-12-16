@@ -275,6 +275,7 @@ fn in_block(block: &mut Block, new: &mut dyn FnMut(usize) -> usize) {
                 from,
                 to,
                 body,
+                ..
             } => {
                 *counter = new(*counter);
                 renumber(from, new);

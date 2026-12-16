@@ -25,6 +25,8 @@ void Text_drop(Text text);
    table of a list of texts. */
 void Text_clone_at(void *at, const math_type *inner);
 void Text_drop_at(void *at, const math_type *inner);
+bool Text_same_at(const void *first, const void *second);
+uint64_t Text_hash_at(const void *at);
 const char *math_terminated(TextView text, Text *held);
 int64_t Text_count(TextView text);
 bool Text_is_empty(TextView text);

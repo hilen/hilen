@@ -2,9 +2,28 @@
 //! by `[ ]`, their built in methods, the loop over an array, and the copy
 //! each value acts as.
 
-use std::process::Command;
+use std::{fs::read_to_string, process::Command};
 
 use super::{build, error, folder, math, run, run_in, stops};
+
+#[test]
+fn text_keys_and_elements_use_the_text_callbacks() {
+    let source = r#"main {
+    scores = ["Anna": 10]
+    names = ["Anna" "Sam"]
+    print(scores["Anna"])
+    print(names.contains("Sam"))
+}
+"#;
+    assert_eq!(run(source), "10\ntrue\n");
+    let (dir, output) = build(source);
+    assert!(output.status.success());
+    let c = read_to_string(dir.path().join("target/.c/main/main.c")).unwrap();
+    assert!(c.contains(".key_hash = Text_hash_at"), "{c}");
+    assert!(c.contains(".key_same = Text_same_at"), "{c}");
+    assert!(c.matches("Text_same_at").count() >= 2, "{c}");
+    assert!(!c.contains("same_Text") && !c.contains("hash_Text"), "{c}");
+}
 
 #[test]
 fn an_array_holds_values_and_a_clone_is_its_own_copy() {
@@ -54,7 +73,7 @@ fn a_loop_walks_an_array_and_a_function_takes_and_gives_one() {
 
 squares R -> [R] {
     found: [R] = []
-    for i = 1..a {
+    for i = 1..=a {
         found.append(i^2)
     }
     found
@@ -105,7 +124,7 @@ main {
     print(bits.get(V4).value_or(0))
     print(bits)
     squares: [R: R] = [:]
-    for i = 1..3 {
+    for i = 1..=3 {
         squares[i] = i * i
     }
     print(squares.count)
@@ -269,7 +288,7 @@ main {
 fn a_library_gives_and_takes_lists() {
     let numbers = "evens R -> [R] {
     found: [R] = []
-    for i = 1..a {
+    for i = 1..=a {
         if i / 2 == floor(i / 2) {
             found.append(i)
         }

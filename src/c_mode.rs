@@ -6,6 +6,7 @@
 //! code.
 
 mod body;
+mod callbacks;
 mod calls;
 mod constants;
 mod declared;
@@ -21,6 +22,7 @@ mod names;
 mod numbers;
 mod once;
 mod own_headers;
+mod ownership;
 mod parens;
 mod places;
 mod print;
@@ -198,8 +200,7 @@ pub(super) struct Writer<'a> {
     /// The C functions and the tables the code needs besides the functions
     /// of the program.
     helpers: Helpers,
-    /// The type of a function value of each function type, by its place in
-    /// `Program::callables`.
+    signatures: Vec<callbacks::Signature>,
     callables: RefCell<HashMap<usize, String>>,
     /// The C functions of `import C` blocks the code calls.
     foreign: RefCell<BTreeSet<usize>>,
@@ -277,6 +278,7 @@ impl<'a> Writer<'a> {
             queued: vec![false; program.functions.len()],
             written: Vec::new(),
             helpers: Helpers::default(),
+            signatures: callbacks::signatures(program),
             callables: RefCell::new(HashMap::new()),
             foreign: RefCell::new(BTreeSet::new()),
             direct: RefCell::new(BTreeSet::new()),
@@ -340,7 +342,10 @@ impl<'a> Writer<'a> {
         // library file holds.
         let export = matches!(self.origin, Origin::Export(_));
         for (at, function) in program.functions.iter().enumerate() {
-            if function.pos.origin == self.origin && !function.on_use && (!function.ready || export)
+            if function.pos.origin == self.origin
+                && !function.on_use
+                && (!function.ready || export)
+                && self.direct_target(at).is_none()
             {
                 self.ask(at);
             }

@@ -1,0 +1,7 @@
+inverse R -> R? = if a == 0 { None } else { 1 / a }
+
+main {
+    print(inverse(2))
+    print(inverse(0))
+    print(inverse(5)!)
+}

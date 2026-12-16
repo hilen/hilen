@@ -12,14 +12,14 @@ is_prime Z {
 
 main {
     total = 0
-    for i = 1..10 {
+    for i = 1..=10 {
         if not is_prime(i) {
             continue
         }
         total += i
     }
     print(total)
-    for i = 90..100 {
+    for i = 90..=100 {
         if is_prime(i) {
             print(i)
             break

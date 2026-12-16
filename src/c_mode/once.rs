@@ -926,8 +926,8 @@ mod tests {
             Some("x = (*at).y;")
         );
         assert_eq!(
-            back("return ((code_fn_R_to_R)f.type->code)(&f, given);").as_deref(),
-            Some("return ((code_fn_R_to_R)f.type->code)(&f, f(x));")
+            back("return ((closure_fn_R_to_R)f.type->code)(&f, given);").as_deref(),
+            Some("return ((closure_fn_R_to_R)f.type->code)(&f, f(x));")
         );
     }
 

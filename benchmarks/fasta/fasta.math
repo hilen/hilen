@@ -53,9 +53,9 @@ random_fasta(random: Random, table: Table, count: Z) -> Random {
     while left > 0 {
         line = min(WIDTH, left)
         out = ""
-        for i = 1..line {
+        for i = 1..=line {
             r = random.next
-            for k = 0..last {
+            for k = 0..=last {
                 if table.sums[k] >= r {
                     out += table.letters[k]
                     break

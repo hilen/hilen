@@ -336,8 +336,12 @@ mod tests {
         // `}` on line 9, and line 10 gives `prime`.
         assert_eq!(at("loops.math", "while (1) {").0.start, 4);
         assert_eq!(at("loops.math", "return prime;").0, 10..11);
-        // The step of `for i = 1..10` stands on its `}` on line 20.
-        assert_eq!(at("loops.math", "if (i == last) break;").0, 20..21);
+        assert_eq!(
+            at("loops.math", "for (int64_t i = 1; i <= 10; i++)")
+                .0
+                .start,
+            15
+        );
         // The arms of `match shape` stand on lines 9 and 10.
         assert_eq!(
             at("explicit_match.math", "r = shape.as.Circle.value_0;")
@@ -351,6 +355,26 @@ mod tests {
                 .start,
             10
         );
+    }
+
+    #[test]
+    fn a_range_uses_a_c_for_loop() {
+        let source = "main {
+    for i = 1..3 {
+        print(i)
+    }
+    for j in 1..=3 {
+        print(j)
+    }
+}
+";
+        let Ok(made) = c_of_text(source, "ranges.math") else {
+            panic!("ranges.math has no C");
+        };
+        let c = made.text;
+        assert!(c.contains("for (int64_t i = 1; i < 3; i++)"), "{c}");
+        assert!(c.contains("for (int64_t j = 1; j <= 3; j++)"), "{c}");
+        assert!(!c.contains("break;"), "{c}");
     }
 
     /// A function whose body is 1 value, like a match, joins the C of that

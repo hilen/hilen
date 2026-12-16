@@ -1,0 +1,7 @@
+double R = a * 2
+
+apply(f: R -> R, x: R) = f(f(x))
+
+main {
+    print(apply(double, 4))
+}

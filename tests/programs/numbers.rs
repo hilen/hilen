@@ -262,19 +262,19 @@ fn a_written_number_that_does_not_fit_its_type_is_refused() {
 /// at the biggest value of that type.
 #[test]
 fn a_range_counts_in_the_type_of_its_ends() {
-    let lines = "    for k = 253..255 {
+    let lines = "    for k = 253..=255 {
         last: U8 = k
         print(last)
     }
     xs = [10 20 30]
-    for i = 0..xs.count - 1 {
+    for i = 0..xs.count {
         print(xs[i])
     }
     empty: [Z] = []
-    for i = 0..empty.count - 1 {
+    for i = 0..empty.count {
         print(i)
     }
-    for x = 0.5..2 {
+    for x = 0.5..=2 {
         print(x)
     }
 ";

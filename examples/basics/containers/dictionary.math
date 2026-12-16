@@ -1,0 +1,11 @@
+main {
+    scores = ["Anna": 10 "Peter": 8]
+
+    print(scores["Anna"])
+
+    scores["Anna"] = 12
+    scores["Sam"] = 9
+
+    print(scores.count)
+    print(scores)
+}

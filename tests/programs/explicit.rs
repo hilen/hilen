@@ -108,7 +108,7 @@ fn main() -> Void {
     let shape: Shape = Shape.Rect(3.0 4.0)
     print(shape.area())
     print(HALF)
-    for i: Z = 1..2 {
+    for i: Z = 1..=2 {
         print(i)
     }
     for x: R in [1.5 2.5] {
@@ -430,7 +430,7 @@ fn label(a: Z) -> Text {
 }
 
 fn main() -> Void {
-    for i: Z = 1..2 {
+    for i: Z = 1..=2 {
         let round: File = File { name: "round {i}" }
         if i == 2 {
             round.drop()

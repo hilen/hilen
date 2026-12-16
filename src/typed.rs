@@ -421,6 +421,7 @@ pub enum Statement {
         counter: usize,
         from: Expr,
         to: Expr,
+        inclusive: bool,
         body: Block,
     },
     /// The body runs once for each element of the array `list`, which is

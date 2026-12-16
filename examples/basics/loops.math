@@ -1,0 +1,11 @@
+main {
+    for i = 1..5 {
+        print(i)
+    }
+
+    n = 5
+    while n > 0 {
+        print(n)
+        n = n - 1
+    }
+}

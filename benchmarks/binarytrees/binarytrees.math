@@ -33,7 +33,7 @@ main {
     while depth <= max_depth {
         iterations = 1 shl (max_depth - depth + MIN_DEPTH)
         total = 0
-        for i = 1..iterations {
+        for i = 1..=iterations {
             total += made_and_checked(depth)
         }
         print("{iterations}\t trees of depth {depth}\t check: {total}")

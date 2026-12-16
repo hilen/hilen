@@ -12,10 +12,15 @@ use super::{
     helpers::Kind,
     places::c_string,
     texts::view_of,
-    types::{list_class, whole_type},
+    types::{CASES, list_class, whole_type},
     value::{Way, wrapped},
 };
-use crate::{number::Whole, typed::Type};
+use crate::{
+    ast::{OPTION, RESULT},
+    error::Unit,
+    number::Whole,
+    typed::Type,
+};
 
 /// Letters and values that 1 call of `math_printf` writes. Each value has
 /// a code in the format, which says the C type the call reads for it.
@@ -368,10 +373,47 @@ impl Writer<'_> {
         line.letters(" }");
     }
 
+    fn write_outcome(&mut self, index: usize, value: &str, f: &mut Frame) {
+        let item = &self.program.structs[index];
+        let ty = Type::Struct(index);
+        let args = if self.spared(index).is_some() {
+            let some = self.is_case(ty, value, 0);
+            format!(
+                "(Option){{{some} ? OPTION_SOME : OPTION_NONE, {}}}",
+                address_of(value)
+            )
+        } else {
+            let address = address_of(&member(value, &format!(".{CASES}")));
+            if item.name == OPTION {
+                let tag = self.case_of(ty, value);
+                format!("(Option){{(Option_Case){tag}, {address}}}")
+            } else {
+                format!("{}, {address}", self.is_case(ty, value, 0))
+            }
+        };
+        let (write, inner) = match item.cases[0].data.first() {
+            Some(&ty) => {
+                let write = self.in_place_write(ty);
+                let inner = self
+                    .inner_table(ty)
+                    .map_or_else(|| "nullptr".to_string(), |table| format!("&{table}"));
+                (write, inner)
+            }
+            None => ("nullptr".to_string(), "nullptr".to_string()),
+        };
+        f.call(format!("{}_write({args}, {write}, {inner});", item.name));
+    }
+
     /// Writes the value of an enum: its case, and its values in `()`. The
     /// last case is the one left when no case before it was.
     fn case_code(&mut self, index: usize, value: &str, line: &mut Line, f: &mut Frame) {
-        let count = self.program.structs[index].cases.len();
+        let item = &self.program.structs[index];
+        if item.unit == Unit::Std && matches!(item.name.as_str(), OPTION | RESULT) {
+            line.flush(f);
+            self.write_outcome(index, value, f);
+            return;
+        }
+        let count = item.cases.len();
         if count == 1 {
             self.write_case(index, 0, value, line, f);
             return;

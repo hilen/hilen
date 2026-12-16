@@ -1,7 +1,7 @@
 //! Functions as values: a function written in place, a named function
 //! passed by its name, and a call of a function that a value holds.
 
-use super::{error, freed, run};
+use super::{error, folder, freed, run, run_in};
 
 #[test]
 fn a_function_written_in_place_is_a_value() {
@@ -295,4 +295,61 @@ main {
 }
 ";
     assert_eq!(run(source), "2\n3\n");
+}
+
+#[test]
+fn a_list_can_hold_plain_functions_and_closures_together() {
+    let source = "double R = a * 2
+
+main {
+    step = 3
+    ops: [R -> R] = [double a + step]
+    copy = ops.clone()
+    first = copy[0].clone()
+    second = copy[1].clone()
+    print(first(4))
+    print(second(4))
+}
+";
+    assert_eq!(freed(source), "8\n7\n");
+}
+
+#[test]
+fn a_library_accepts_plain_functions_and_captured_values() {
+    let app = "[package]\nname = \"app\"\n\n[dependencies]\ngeo = { path = \"../geo\" }\n";
+    let dir = folder(&[
+        ("geo/math.toml", "[package]\nname = \"geo\"\n"),
+        ("geo/export.math", "apply\n"),
+        ("geo/apply.math", "apply(f: R -> R, x: R) = f(f(x))\n"),
+        ("app/math.toml", app),
+        (
+            "app/main.math",
+            "double R = a * 2
+
+main {
+    step = 3
+    add: R -> R = a + step
+    print(geo.apply(double, 4))
+    print(geo.apply(add, 4))
+}
+",
+        ),
+    ]);
+    assert_eq!(run_in(&dir, "app"), "16\n10\n");
+}
+
+#[test]
+fn a_list_of_plain_functions_copies_the_pointers() {
+    let source = "double R = a * 2
+
+main {
+    ops: [R -> R] = [double a * a]
+    copy = ops.clone()
+    first = copy[0].clone()
+    second = copy[1].clone()
+    print(first(4))
+    print(second(4))
+}
+";
+    assert_eq!(freed(source), "8\n16\n");
 }

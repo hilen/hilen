@@ -193,10 +193,12 @@ impl Writer<'_> {
                     args.push(self.order_helper(element.ok_or_else(refused)?));
                     continue;
                 }
-                // The function value goes as the closure behind it.
                 "math_less" => {
                     let ((name, ty), (_, place)) = written.next().ok_or_else(refused)?;
-                    args.push(self.less_helper(element.ok_or_else(refused)?));
+                    let Type::Function(at) = *ty else {
+                        return Err(refused());
+                    };
+                    args.push(self.less_helper(element.ok_or_else(refused)?, at));
                     params.next();
                     args.push(self.address_in(name, *ty, place, f));
                     continue;
@@ -233,6 +235,11 @@ impl Writer<'_> {
     fn address_in(&self, value: &str, ty: Type, place: bool, f: &mut Frame) -> String {
         let address = address_of(value);
         let c_type = self.c_type(ty);
+        if let Type::Function(at) = ty
+            && !self.signatures[at].captured
+        {
+            return format!("&({c_type}){{{value}}}");
+        }
         if place
             || !address.starts_with('&')
             || CExpr::fixed(value).is_place()

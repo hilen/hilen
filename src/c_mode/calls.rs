@@ -1,8 +1,6 @@
 //! Calls: of a function of the program, of a function value and of a C
 //! function. A value a call takes from a local is lent to it, any other one is
-//! dropped after the call. A function value is the block of the standard
-//! library that holds the address of its code and a copy of each name of the
-//! code around it that the code uses.
+//! dropped after the call.
 
 use std::ptr;
 
@@ -237,10 +235,7 @@ impl Writer<'_> {
         Ok(gives)
     }
 
-    /// A function as a value: a new block with the table of the function
-    /// `symbol` and a copy of each of `captures`. A copy that `lent` marks
-    /// holds the bits of a name that stays where it is.
-    pub(super) fn closure(
+    pub(super) fn function_value(
         &mut self,
         symbol: &str,
         captures: &[Expr],
@@ -248,7 +243,20 @@ impl Writer<'_> {
         f: &mut Frame,
     ) -> Result<CExpr, Error> {
         let at = self.by_symbol(symbol).ok_or_else(refused)?;
+        let Type::Function(made) = self.function_at(at).locals[0] else {
+            return Err(refused());
+        };
+        let at = self.direct_target(at).unwrap_or(at);
         self.ask(at);
+        if !self.signatures[made].captured {
+            return Ok(CExpr::fixed(self.functions[at].clone()));
+        }
+        if !self.has_copies(at) {
+            let table = self.closure_table(at, &[]);
+            return Ok(CExpr::fixed(format!(
+                "(math_function){{&{table}, nullptr}}"
+            )));
+        }
         let mut held = Vec::new();
         let waiting = f.waiting.len();
         for (capture, lent) in captures.iter().zip(lent) {
@@ -270,9 +278,6 @@ impl Writer<'_> {
             &format!("math_function_new(&{table})"),
             true,
         );
-        if !self.has_copies(at) {
-            return Ok(made);
-        }
         let names = self.copy_names(at);
         let copies_type = self.copies_type(at);
         for ((value, name), capture) in copies.iter().zip(&names).zip(captures) {
@@ -404,61 +409,62 @@ impl Writer<'_> {
         Ok(result)
     }
 
-    /// The C of a call of the code of the function value `block` of the
-    /// function type at `made` in `Program::callables`. The code gets the
-    /// value by its address.
     pub(super) fn held_call(&self, block: &str, made: usize, values: &[String]) -> String {
-        let callable = self.callable(made);
+        let kind = self.signatures[made];
+        if !kind.captured {
+            return format!("{block}({})", values.join(", "));
+        }
+        let name = self.callable(made);
         let mut all = vec![format!("&{block}")];
         all.extend(values.iter().cloned());
-        format!("(({callable}){block}.type->code)({})", all.join(", "))
+        let code = format!("{block}.type->code");
+        let captured = format!("((closure_{name}){code})({})", all.join(", "));
+        if !kind.plain {
+            return captured;
+        }
+        let plain = format!("(({name}){code})({})", values.join(", "));
+        format!("({block}.copies ? {captured} : {plain})")
     }
 
-    /// The C type of the code of a function value of the function type at
-    /// `made`, which takes the value itself first.
     pub(super) fn callable(&self, made: usize) -> String {
         if let Some(name) = self.callables.borrow().get(&made) {
             return name.clone();
         }
-        let name = format!("code_{}", self.tag(Type::Function(made)));
+        let name = self.tag(Type::Function(made));
         self.callables.borrow_mut().insert(made, name.clone());
         name
     }
 
-    /// The types of function values, the structs changing methods give and
-    /// the copies of function values, which the functions name.
-    pub(super) fn write_callables(&self, out: &mut super::emit::Out) {
-        let callables: Vec<(usize, String)> = {
-            let mut all: Vec<(usize, String)> = self
-                .callables
-                .borrow()
-                .iter()
-                .map(|(made, name)| (*made, name.clone()))
-                .collect();
-            all.sort();
-            all
-        };
-        if !callables.is_empty() {
-            out.gap();
-        }
-        for (made, name) in callables {
-            let (takes, gives) = &self.program.callables[made];
-            let mut params = vec!["math_function *".to_string()];
-            params.extend(
-                takes
-                    .iter()
-                    .filter(|ty| **ty != Type::Unit)
-                    .map(|ty| match ty {
-                        Type::Text => VIEW.to_string(),
-                        _ => self.c_type(*ty),
-                    }),
-            );
+    pub(super) fn write_callable(&self, made: usize, out: &mut super::emit::Out) {
+        let name = self.callable(made);
+        out.gap();
+        let (takes, gives) = &self.program.callables[made];
+        let mut params: Vec<_> = takes
+            .iter()
+            .filter(|ty| **ty != Type::Unit)
+            .map(|ty| match ty {
+                Type::Text => VIEW.to_string(),
+                _ => self.c_type(*ty),
+            })
+            .collect();
+        let result = gives_prefix(&self.c_type(*gives));
+        let kind = self.signatures[made];
+        if !kind.captured || kind.plain {
             out.line(&format!(
-                "typedef {}(*{name})({});",
-                gives_prefix(&self.c_type(*gives)),
+                "typedef {result}(*{name})({});",
                 params.join(", ")
             ));
         }
+        if kind.captured {
+            params.insert(0, "math_function *".to_string());
+            out.line(&format!(
+                "typedef {result}(*closure_{name})({});",
+                params.join(", ")
+            ));
+        }
+    }
+
+    pub(super) fn write_copies(&self, out: &mut super::emit::Out) {
         for at in self.helpers.copies_of() {
             let function = self.function_at(at);
             let Some(captures) = &function.captures else {

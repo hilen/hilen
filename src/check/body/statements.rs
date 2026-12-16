@@ -164,6 +164,7 @@ impl<'a> Scope<'a> {
                 ty,
                 from,
                 to,
+                inclusive,
                 body,
             } => {
                 // A counter with its type written takes both ends as that
@@ -223,6 +224,7 @@ impl<'a> Scope<'a> {
                     counter,
                     from,
                     to,
+                    inclusive: *inclusive,
                     body,
                 })
             }

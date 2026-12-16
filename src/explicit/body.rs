@@ -243,6 +243,7 @@ impl Printer<'_> {
                 ty,
                 from,
                 to,
+                inclusive,
                 body,
             } => {
                 let ty = ty.as_ref().map(type_text).or_else(|| self.name_type(*pos));
@@ -256,7 +257,7 @@ impl Printer<'_> {
                     vec![
                         text(head),
                         from,
-                        text(".."),
+                        text(if *inclusive { "..=" } else { ".." }),
                         to,
                         text(" "),
                         self.block(body, false),

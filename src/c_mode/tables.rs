@@ -98,7 +98,7 @@ impl Writer<'_> {
 
     /// The function a table names to write an element of the type where
     /// it stands: one of the standard library, or the writer of the type.
-    fn in_place_write(&mut self, ty: Type) -> String {
+    pub(super) fn in_place_write(&mut self, ty: Type) -> String {
         match ty {
             Type::Whole(whole) => {
                 let sign = if whole.signed { "int" } else { "uint" };

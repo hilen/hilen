@@ -4,9 +4,9 @@ times [R] -> [R] {
     last = a.count - 1
     out: [R] = []
     out.reserve(a.count)
-    for i = 0..last {
+    for i = 0..=last {
         sum = 0.0
-        for j = 0..last {
+        for j = 0..=last {
             sum += eval_a(i, j) * a[j]
         }
         out.append(sum)
@@ -18,9 +18,9 @@ times_transposed [R] -> [R] {
     last = a.count - 1
     out: [R] = []
     out.reserve(a.count)
-    for i = 0..last {
+    for i = 0..=last {
         sum = 0.0
-        for j = 0..last {
+        for j = 0..=last {
             sum += eval_a(j, i) * a[j]
         }
         out.append(sum)
@@ -44,17 +44,17 @@ fixed(x: R, places: Z) -> Text {
 main {
     n = Z(args[0].number!)
     u: [R] = []
-    for i = 1..n {
+    for i = 1..=n {
         u.append(1)
     }
     v: [R] = []
-    for i = 1..10 {
+    for i = 1..=10 {
         v = times_both(u)
         u = times_both(v)
     }
     vbv = 0.0
     vv = 0.0
-    for i = 0..n - 1 {
+    for i = 0..n {
         vbv += u[i] * v[i]
         vv += v[i] * v[i]
     }

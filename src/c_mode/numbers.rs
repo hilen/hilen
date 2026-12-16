@@ -193,14 +193,6 @@ impl Writer<'_> {
         }
     }
 
-    /// The number 1 of the type `ty`, the step of a counter.
-    pub(super) fn one(&self, ty: Type) -> String {
-        match ty {
-            Type::Whole(_) => self.whole(1, ty),
-            _ => self.number(1.0, ty),
-        }
-    }
-
     /// An operator between 2 numbers of the type `ty`.
     pub(super) fn arithmetic(
         &mut self,

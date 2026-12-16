@@ -53,7 +53,7 @@ Table {
 
     pairs -> [Text] {
         out: [Text] = []
-        for at = 0..keys.count - 1 {
+        for at = 0..keys.count {
             out.append("{keys[at]}={values[at]}")
         }
         out

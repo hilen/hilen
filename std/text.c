@@ -197,6 +197,17 @@ void Text_drop_at(void *at, const math_type *) {
     Text_drop(*(Text *)at);
 }
 
+bool Text_same_at(const void *first, const void *second) {
+    const Text *one = first;
+    const Text *other = second;
+    return Text_eq(one->view, other->view);
+}
+
+uint64_t Text_hash_at(const void *at) {
+    const Text *text = at;
+    return Text_hash(text->view);
+}
+
 static const math_type math_texts_type = {
     .size = sizeof(Text),
     .slot = sizeof(Text),

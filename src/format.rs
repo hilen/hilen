@@ -131,6 +131,7 @@ fn continues(kind: &TokenKind) -> bool {
             | TokenKind::Arrow
             | TokenKind::Dot
             | TokenKind::DotDot
+            | TokenKind::DotDotEqual
             | TokenKind::And
             | TokenKind::Or
             | TokenKind::Not
@@ -321,13 +322,18 @@ impl Layout<'_> {
                 | TokenKind::Colon
                 | TokenKind::Dot
                 | TokenKind::DotDot
+                | TokenKind::DotDotEqual
                 | TokenKind::PlusPlus
                 | TokenKind::RightBracket
                 | TokenKind::Question
                 | TokenKind::Exclamation,
             )
             | (
-                TokenKind::LeftParen | TokenKind::LeftBracket | TokenKind::Dot | TokenKind::DotDot,
+                TokenKind::LeftParen
+                | TokenKind::LeftBracket
+                | TokenKind::Dot
+                | TokenKind::DotDot
+                | TokenKind::DotDotEqual,
                 _,
             )
             | (TokenKind::LeftBrace, TokenKind::RightBrace) => false,
@@ -544,6 +550,10 @@ mod tests {
 
     #[test]
     fn a_range_stands_at_its_ends_and_a_word_of_logic_has_spaces() {
+        assert_eq!(
+            formatted("main{for i=1 ..= 3{print(i)}}\n"),
+            "main { for i = 1..=3 { print(i) } }\n"
+        );
         assert_eq!(
             formatted(
                 "main{for i=1 .. n-1{if not done and(i>0 or i<=-1){break}\ncontinue}\nwhile 0<=x<1{x+=1}\n}\n"

@@ -1,0 +1,7 @@
+inverse R -> Result<R> = if a == 0 { Err("Division by zero") } else { Ok(1 / a) }
+
+main {
+    print(inverse(2))
+    print(inverse(0))
+    print(inverse(5)!)
+}

@@ -1,6 +1,6 @@
 //! The types of the C. A number is a number of C with its bits. A text, a list,
-//! a function value and a heap are the address of their block in the standard
-//! library. A struct is a struct of C with its fields in their order. An enum
+//! and a heap refer to storage in the standard library.
+//! A struct is a struct of C with its fields in their order. An enum
 //! whose cases hold no values is an enum of C. Any other enum is its case,
 //! of an enum of C of its own, then the values of its cases in a union. An
 //! `Option` whose value has a spare value is that value alone, and `None`
@@ -21,7 +21,7 @@ use crate::{
 };
 
 /// The name of the union of the values of the cases of an enum.
-const CASES: &str = "as";
+pub(super) const CASES: &str = "as";
 /// The name of the number of the case of an enum.
 const TAG: &str = "tag";
 /// The start of the name of a value of a case, with its place behind it.
@@ -163,6 +163,7 @@ impl Writer<'_> {
             Type::Whole(whole) => whole_type(whole).to_string(),
             Type::Text => "Text".to_string(),
             Type::Array(_) | Type::Dict(_) => list_class(ty).to_string(),
+            Type::Function(at) if !self.signatures[at].captured => self.callable(at),
             Type::Function(_) => "math_function".to_string(),
             Type::Heap(_) | Type::Weak(_) => "Heap *".to_string(),
             Type::Handle(at) => self.handle_type(at),
@@ -355,9 +356,15 @@ impl Writer<'_> {
         item.cases.is_empty() && item.fields.len() == 1 && !item.live
     }
 
-    /// The path of the part of a value of the type `ty` that holds the
-    /// spare value of an `Option` of it, and whether that part is an
-    /// address.
+    fn spare_field(&self, ty: Type) -> Option<&'static str> {
+        match ty {
+            Type::Text => Some("view.bytes"),
+            Type::Array(_) | Type::Dict(_) => Some("data"),
+            Type::Function(at) if self.signatures[at].captured => Some("type"),
+            _ => None,
+        }
+    }
+
     fn spare_part(&self, ty: Type) -> (String, bool) {
         match ty {
             Type::Struct(index) => match self.spared(index) {
@@ -366,7 +373,7 @@ impl Writer<'_> {
                 None => (format!(".{TAG}"), false),
             },
             Type::Bool | Type::Whole(_) => (String::new(), false),
-            _ => match spare_field(ty) {
+            _ => match self.spare_field(ty) {
                 Some(field) => (format!(".{field}"), true),
                 None => (String::new(), true),
             },
@@ -470,7 +477,7 @@ impl Writer<'_> {
                     format!("({}){{ .{TAG} = {spare} }}", self.structs[index])
                 }
             },
-            _ => match spare_field(ty) {
+            _ => match self.spare_field(ty) {
                 Some(field) => format!("({}){{ .{field} = {spare} }}", self.c_type(ty)),
                 None => spare.to_string(),
             },
@@ -495,6 +502,7 @@ impl Writer<'_> {
             Type::Float32 => "0.0f".to_string(),
             Type::Bool => "false".to_string(),
             Type::Whole(_) => "0".to_string(),
+            Type::Function(at) if !self.signatures[at].captured => "nullptr".to_string(),
             Type::Text | Type::Array(_) | Type::Dict(_) | Type::Function(_) => {
                 format!("({}){{}}", self.c_type(ty))
             }
@@ -527,6 +535,7 @@ impl Writer<'_> {
             Type::Struct(index) => self
                 .spared(index)
                 .map_or_else(String::new, |inner| self.zero_init(inner)),
+            Type::Function(at) if !self.signatures[at].captured => "nullptr".to_string(),
             Type::Text | Type::Array(_) | Type::Dict(_) | Type::Function(_) => "{}".to_string(),
             _ => self.zero(ty),
         }
@@ -585,9 +594,14 @@ impl Writer<'_> {
         let mut done = Vec::new();
         let mut regions = Vec::new();
         for index in &used {
-            self.define(*index, &mut done, out, &mut regions);
+            self.define(Type::Struct(*index), &mut done, out, &mut regions);
         }
-        self.write_callables(out);
+        let mut signatures: Vec<_> = self.callables.borrow().keys().copied().collect();
+        signatures.sort_unstable();
+        for at in signatures {
+            self.define(Type::Function(at), &mut done, out, &mut regions);
+        }
+        self.write_copies(out);
         regions
     }
 
@@ -605,17 +619,24 @@ impl Writer<'_> {
         }
     }
 
-    fn define(
-        &self,
-        index: usize,
-        done: &mut Vec<usize>,
-        out: &mut Out,
-        regions: &mut Vec<Region>,
-    ) {
-        if done.contains(&index) {
+    fn define(&self, ty: Type, done: &mut Vec<Type>, out: &mut Out, regions: &mut Vec<Region>) {
+        if done.contains(&ty) {
             return;
         }
-        done.push(index);
+        done.push(ty);
+        if let Type::Function(at) = ty {
+            let (takes, gives) = &self.program.callables[at];
+            for inner in takes.iter().chain([gives]) {
+                if let Some(held) = self.by_value(*inner) {
+                    self.define(held, done, out, regions);
+                }
+            }
+            self.write_callable(at, out);
+            return;
+        }
+        let Type::Struct(index) = ty else {
+            return;
+        };
         let item = &self.program.structs[index];
         let inner = item
             .fields
@@ -705,70 +726,14 @@ impl Writer<'_> {
 
     /// The struct a value of the type holds by value, which C defines in
     /// front of the struct that holds it.
-    fn by_value(&self, ty: Type) -> Option<usize> {
+    fn by_value(&self, ty: Type) -> Option<Type> {
         match ty {
             Type::Struct(index) => match self.spared(index) {
                 Some(inner) => self.by_value(inner),
-                None => Some(index),
+                None => Some(ty),
             },
+            Type::Function(at) if !self.signatures[at].captured => Some(ty),
             _ => None,
-        }
-    }
-
-    /// A value of the type holds a list, a text, a function value or a
-    /// heap somewhere, which a copy and a drop of it reach.
-    pub(super) fn counted(&self, ty: Type) -> bool {
-        let program = self.program;
-        match ty {
-            Type::Array(_)
-            | Type::Dict(_)
-            | Type::Text
-            | Type::Function(_)
-            | Type::Heap(_)
-            | Type::Weak(_) => true,
-            Type::Struct(index) => {
-                let item = &program.structs[index];
-                if item.drop.is_some() || item.copy.is_some() {
-                    return true;
-                }
-                let fields = item.fields.iter().map(|field| field.ty);
-                let cases = item.cases.iter().flat_map(|case| case.data.iter().copied());
-                fields.chain(cases).any(|inner| self.counted(inner))
-            }
-            _ => false,
-        }
-    }
-
-    /// A value of the type holds a heap somewhere, so it is never copied.
-    pub(super) fn holds_heap(&self, ty: Type) -> bool {
-        self.holds_heap_in(ty, &mut Vec::new())
-    }
-
-    fn holds_heap_in(&self, ty: Type, seen: &mut Vec<usize>) -> bool {
-        let program = self.program;
-        match ty {
-            Type::Heap(_) => true,
-            Type::Struct(index) => {
-                if seen.contains(&index) {
-                    return false;
-                }
-                seen.push(index);
-                let item = &program.structs[index];
-                if item.drop.is_some() && item.copy.is_none() {
-                    return true;
-                }
-                let fields = item.fields.iter().map(|field| field.ty);
-                let cases = item.cases.iter().flat_map(|case| case.data.iter().copied());
-                fields
-                    .chain(cases)
-                    .any(|inner| self.holds_heap_in(inner, seen))
-            }
-            Type::Array(at) => self.holds_heap_in(program.arrays[at], seen),
-            Type::Dict(at) => {
-                let (key, value) = program.dicts[at];
-                self.holds_heap_in(key, seen) || self.holds_heap_in(value, seen)
-            }
-            _ => false,
         }
     }
 }
@@ -805,16 +770,5 @@ pub(super) fn whole_type(whole: Whole) -> &'static str {
         (64, false) => "uint64_t",
         (_, true) => "__int128",
         (_, false) => "unsigned __int128",
-    }
-}
-
-/// The address in a text, a list or a function value that is never 0, so 0
-/// there is the `None` of an `Option` of it.
-pub(super) fn spare_field(ty: Type) -> Option<&'static str> {
-    match ty {
-        Type::Text => Some("view.bytes"),
-        Type::Array(_) | Type::Dict(_) => Some("data"),
-        Type::Function(_) => Some("type"),
-        _ => None,
     }
 }

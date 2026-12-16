@@ -170,7 +170,7 @@ Log {
 
 main {
     out = ""
-    for index = 1..1000 {
+    for index = 1..=1000 {
         out += "ab"
     }
     print(out.size)
@@ -335,7 +335,7 @@ main {
     copy.remove("a")
     print(counts.count + copy.count)
     joined = ""
-    for i = 1..3 {
+    for i = 1..=3 {
         joined += label(i)
     }
     print(joined)

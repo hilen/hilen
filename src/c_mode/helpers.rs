@@ -13,7 +13,6 @@ use super::{
     Region, Writer,
     emit::{CExpr, Frame, Node, Out, address_of, declare, member, pointer},
     names::clean,
-    texts::VIEW,
     types::list_class,
 };
 use crate::{
@@ -40,7 +39,7 @@ pub(super) enum Kind {
     Same(Type),
     /// Gives 2 elements to a function value and says if the first goes in
     /// front, for `sorted_by`.
-    Less(Type),
+    Less(Type, usize),
     /// Says if the first of 2 elements is less than the second, for
     /// `sorted`.
     Order(Type),
@@ -138,18 +137,24 @@ impl Writer<'_> {
     }
 
     pub(super) fn same_helper(&mut self, ty: Type) -> String {
+        if ty == Type::Text {
+            return "Text_same_at".to_string();
+        }
         let base = format!("same_{}", self.tag(ty));
         self.helper(Kind::Same(ty), &base)
     }
 
     pub(super) fn hash_helper(&mut self, ty: Type) -> String {
+        if ty == Type::Text {
+            return "Text_hash_at".to_string();
+        }
         let base = format!("hash_{}", self.tag(ty));
         self.helper(Kind::Hash(ty), &base)
     }
 
-    pub(super) fn less_helper(&mut self, ty: Type) -> String {
+    pub(super) fn less_helper(&mut self, ty: Type, at: usize) -> String {
         let base = format!("less_{}", self.tag(ty));
-        self.helper(Kind::Less(ty), &base)
+        self.helper(Kind::Less(ty, at), &base)
     }
 
     /// The C name of a method of the struct `ty` that `pick` names, like
@@ -282,7 +287,7 @@ impl Writer<'_> {
             Kind::Same(_) | Kind::Order(_) => {
                 format!("static bool {name}(const void *first, const void *second)")
             }
-            Kind::Less(_) => {
+            Kind::Less(..) => {
                 format!(
                     "static bool {name}(const void *function, const void *first, const void *second)"
                 )
@@ -340,18 +345,14 @@ impl Writer<'_> {
                     f.line("return same;");
                 }
             }
-            Kind::Less(ty) => {
+            Kind::Less(ty, at) => {
                 let c_type = self.c_type(*ty);
                 let place = pointer(&c_type);
-                // The code of a function value takes a text as its view.
-                let (taken, read) = if *ty == Type::Text {
-                    (VIEW.to_string(), ".view")
-                } else {
-                    (c_type.clone(), "")
-                };
-                let call = format!(
-                    "((bool (*)(math_function *, {taken}, {taken}))((const math_function *)function)->type->code)((math_function *)function, (*({place})first){read}, (*({place})second){read})"
-                );
+                let read = if *ty == Type::Text { ".view" } else { "" };
+                let callback = self.c_type(Type::Function(*at));
+                let block = format!("(*({callback} *)function)");
+                let args = ["first", "second"].map(|arg| format!("(*({place}){arg}){read}"));
+                let call = self.held_call(&block, *at, &args);
                 f.line(format!("return {call};"));
             }
             Kind::Order(ty) => {

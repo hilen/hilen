@@ -775,7 +775,7 @@ fn a_template_is_checked_for_each_t_and_not_for_one_it_does_not_know() {
 total T -> R = T.type {
     Array(_) {
         sum = 0.0
-        for index = 0..a.count - 1 {
+        for index = 0..a.count {
             sum += a[index]
         }
         sum

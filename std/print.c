@@ -339,6 +339,33 @@ void math_write_text_at(void *at, const math_type *) {
     math_print_quoted(((Text *)at)->view);
 }
 
+static void math_write_case(const char *name, void *value, math_on_element write,
+                            const math_type *inner) {
+    math_print_hold();
+    math_print_c(name);
+    write(value, inner);
+    math_print_c(")");
+    math_print_release();
+}
+
+void Option_write(Option option, math_on_element write, const math_type *inner) {
+    if (option.tag == OPTION_SOME) {
+        math_write_case("Some(", option.value, write, inner);
+    } else {
+        math_print_c("None");
+    }
+}
+
+void Result_write(bool ok, void *value, math_on_element write, const math_type *inner) {
+    if (!ok) {
+        math_write_case("Err(", value, math_write_text_at, nullptr);
+    } else if (write == nullptr) {
+        math_print_c("Ok");
+    } else {
+        math_write_case("Ok(", value, write, inner);
+    }
+}
+
 void math_print_begin() {
     math_level_push(MATH_TEXT);
 }

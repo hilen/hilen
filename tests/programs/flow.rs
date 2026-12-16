@@ -121,7 +121,7 @@ fn a_library_gives_a_bool_and_a_loop() {
 
 sum_to R {
     total = 0
-    for i = 1..a {
+    for i = 1..=a {
         total += i
     }
     total
@@ -170,7 +170,7 @@ main {
     while n < 0 {
         print(0)
     }
-    for i = 1..20 {
+    for i = 1..=20 {
         if is_prime(i) {
             print(i)
         }
@@ -184,27 +184,27 @@ main {
 fn a_for_counts_from_its_first_end_to_its_last_one() {
     let source = r"main {
     total = 0
-    for i = 1..10 {
+    for i = 1..=10 {
         total += i
     }
     print(total)
-    for i = 3..1 {
+    for i = 3..=1 {
         print(i)
     }
-    for i = 1..2.5 {
+    for i = 1..=2.5 {
         print(i)
     }
-    for i = -1..0 {
+    for i = -1..=0 {
         print(i)
     }
     n = 3
     steps = 0
-    for i = 1..n {
+    for i = 1..=n {
         n = 10
         steps++
     }
     print(steps)
-    for i = 7..7 {
+    for i = 7..=7 {
         print(i)
     }
 }
@@ -216,7 +216,7 @@ fn a_for_counts_from_its_first_end_to_its_last_one() {
 fn break_and_continue_act_on_the_innermost_loop() {
     let source = r"main {
     found = 0
-    for i = 2..100 {
+    for i = 2..=100 {
         if i * i > 50 {
             found = i
             break
@@ -224,7 +224,7 @@ fn break_and_continue_act_on_the_innermost_loop() {
     }
     print(found)
     odd = 0
-    for i = 1..10 {
+    for i = 1..=10 {
         if i / 2 == floor(i / 2) {
             continue
         }
@@ -232,8 +232,8 @@ fn break_and_continue_act_on_the_innermost_loop() {
     }
     print(odd)
     pairs = 0
-    for i = 1..3 {
-        for j = 1..3 {
+    for i = 1..=3 {
+        for j = 1..=3 {
             if j > i {
                 break
             }
@@ -251,7 +251,7 @@ fn break_and_continue_act_on_the_innermost_loop() {
         seen += k
     }
     print(seen)
-    for i = 1..3 {
+    for i = 1..=3 {
         print(i)
         break
         print(99)
@@ -345,4 +345,47 @@ fn a_wrong_loop_is_refused() {
         main("    for I = 1..3 {\n        print(I)\n    }\n"),
         "main.math:2:9: `I` is declared in a function, so it is written in small letters, like `i`"
     );
+}
+
+#[test]
+fn a_range_includes_its_end_only_with_equals() {
+    let source = "main {
+    for i = 1..3 {
+        print(i)
+    }
+    for i in 1..=3 {
+        print(i)
+    }
+    for i = 4..4 {
+        print(i)
+    }
+    for i in 4..2 {
+        print(i)
+    }
+    for i = 4..=4 {
+        print(i)
+    }
+}
+";
+    assert_eq!(run(source), "1\n2\n1\n2\n3\n4\n");
+}
+
+#[test]
+fn a_range_keeps_its_end_and_continue_advances_the_counter() {
+    let source = "main {
+    end = 4
+    for i in 1..end {
+        end = 1
+        if i == 2 {
+            continue
+        }
+        print(i)
+    }
+    for i: U8 = 254..=255 {
+        print(i)
+        continue
+    }
+}
+";
+    assert_eq!(run(source), "1\n3\n254\n255\n");
 }

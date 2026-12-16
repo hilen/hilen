@@ -43,10 +43,10 @@ System {
     energy -> R {
         total = 0.0
         last = bodies.count - 1
-        for i = 0..last {
+        for i = 0..=last {
             one = bodies[i]
             total += 0.5 * one.mass * (one.vx * one.vx + one.vy * one.vy + one.vz * one.vz)
-            for j = i + 1..last {
+            for j = i + 1..=last {
                 other = bodies[j]
                 dx = one.x - other.x
                 dy = one.y - other.y
@@ -59,8 +59,8 @@ System {
 
     advance R {
         last = bodies.count - 1
-        for i = 0..last {
-            for j = i + 1..last {
+        for i = 0..=last {
+            for j = i + 1..=last {
                 dx = bodies[i].x - bodies[j].x
                 dy = bodies[i].y - bodies[j].y
                 dz = bodies[i].z - bodies[j].z
@@ -76,7 +76,7 @@ System {
                 bodies[j].vz += dz * mi * mag
             }
         }
-        for i = 0..last {
+        for i = 0..=last {
             bodies[i].x += a * bodies[i].vx
             bodies[i].y += a * bodies[i].vy
             bodies[i].z += a * bodies[i].vz
@@ -140,7 +140,7 @@ main {
     }
     system.offset_momentum()
     print(fixed(system.energy, 9))
-    for i = 1..n {
+    for i = 1..=n {
         system.advance(0.01)
     }
     print(fixed(system.energy, 9))

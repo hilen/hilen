@@ -7,12 +7,11 @@ use super::{
     Writer,
     emit::{CExpr, Effect, Frame, Held, Loop, Node, declare, member, pointer},
     numbers::letters_of,
-    quoted::quoted_locals,
+    quoted::local_kinds,
     texts::{VIEW, literal_view, view_of},
     value::{refused, wrapped},
 };
 use crate::{
-    ast::{BinaryOp, Comparison},
     error::Error,
     typed::{Block, Expr, ExprKind, Place, Statement, Type},
 };
@@ -27,7 +26,7 @@ impl Writer<'_> {
         let body = function.body.as_ref().ok_or_else(refused)?;
         let mut f = Frame::new(self.names.clone(), at);
         f.types.clone_from(&function.locals);
-        let quoted = quoted_locals(body, &function.locals, function.params);
+        let (quoted, counters) = local_kinds(body, &function.locals, function.params);
         f.owned = (0..function.locals.len())
             .map(|local| function.drops_last(local) && !quoted[local])
             .collect();
@@ -53,7 +52,7 @@ impl Writer<'_> {
             f.locals.push(name);
         }
         let mut params = Vec::new();
-        for local in 0..function.params {
+        for local in self.first_param(at)..function.params {
             if function.locals[local] == Type::Unit {
                 continue;
             }
@@ -72,6 +71,9 @@ impl Writer<'_> {
         );
         let locals: Vec<(usize, Type)> = function.locals.iter().copied().enumerate().collect();
         for (local, ty) in locals.into_iter().skip(function.params) {
+            if counters.contains(&local) {
+                continue;
+            }
             // A value the checker knows while it builds has no C.
             let c_type = if quoted[local] {
                 VIEW.to_string()
@@ -150,7 +152,7 @@ impl Writer<'_> {
     /// for a declaration in front of the code.
     pub(super) fn prototype(&self, at: usize) -> String {
         let function = self.function_at(at);
-        let params: Vec<String> = (0..function.params)
+        let params: Vec<String> = (self.first_param(at)..function.params)
             .filter(|local| function.locals[*local] != Type::Unit)
             .map(|local| self.param_type(at, local))
             .collect();
@@ -272,8 +274,9 @@ impl Writer<'_> {
                 counter,
                 from,
                 to,
+                inclusive,
                 body,
-            } => self.count(*counter, (from, to), body, f)?,
+            } => self.count(*counter, (from, to), *inclusive, body, f)?,
             Statement::Break(drops) => {
                 self.drop_locals(drops, f);
                 Self::leave(true, f)?;
@@ -487,6 +490,7 @@ impl Writer<'_> {
         &mut self,
         counter: usize,
         (from, to): (&Expr, &Expr),
+        inclusive: bool,
         body: &Block,
         f: &mut Frame,
     ) -> Result<(), Error> {
@@ -496,43 +500,51 @@ impl Writer<'_> {
         let first = self.value(from, f)?;
         let first = f.hold(first, c_type.clone());
         let last = self.value(to, f)?;
-        let last = self.fixed(last, ty, "last", f);
+        let last = if matches!(to.kind, ExprKind::Number(_) | ExprKind::Whole(_)) {
+            last
+        } else {
+            self.fixed(last, ty, "last", f)
+        };
         let first = f.settle_one(first);
         let name = f.locals[counter].clone();
-        f.assign(counter, format!("{name} = {first};"));
-        let at = CExpr {
-            text: name.clone(),
-            reads: vec![counter],
-            memory: false,
+        let comparison = if inclusive { "<=" } else { "<" };
+        let head = format!(
+            "for ({c_type} {name} = {first}; {name} {comparison} {}; {name}++)",
+            last.text
+        );
+        let safe_step = matches!(
+            (ty, &to.kind),
+            (Type::Whole(whole), ExprKind::Whole(bits)) if *bits < whole.most()
+        );
+        let counting = if inclusive && !safe_step {
+            Loop::Count {
+                next: f.label("next"),
+                used: false,
+                exit: None,
+            }
+        } else {
+            Loop::Plain { exit: None }
         };
-        let holds = self.number_holds(Comparison::LessEqual, (&at.text, ty), (&last.text, ty));
-        let next = f.label("next");
-        f.loops.push(Loop::Count {
-            next: next.clone(),
-            used: false,
-            exit: None,
-        });
+        f.loops.push(counting);
         f.open();
         self.block(body, f)?;
-        let Some(Loop::Count { used, exit, .. }) = f.loops.pop() else {
-            return Err(refused());
+        let exit = match f.loops.pop() {
+            Some(Loop::Plain { exit }) => exit,
+            Some(Loop::Count { next, used, exit }) => {
+                if let Some(end) = body.lines.as_ref().and_then(|lines| lines.end) {
+                    f.mark = Some(end);
+                }
+                if used {
+                    f.line(format!("{next}: ;"));
+                }
+                // The inclusive end can be the largest value of the counter type.
+                f.line(format!("if ({name} == {}) break;", last.text));
+                exit
+            }
+            _ => return Err(refused()),
         };
-        // The step to the next number is taken at the `}` of the body.
-        if let Some(end) = body.lines.as_ref().and_then(|lines| lines.end) {
-            f.mark = Some(end);
-        }
-        if used {
-            f.line(format!("{next}: ;"));
-        }
-        // The step at the end is the last one. A step more could leave
-        // the type of the counter, like the one behind 255 of a `U8`.
-        let end = self.number_holds(Comparison::Equal, (&at.text, ty), (&last.text, ty));
-        f.line(format!("if {} break;", wrapped(&end)));
-        let one = self.one(ty);
-        let step = self.arithmetic(BinaryOp::Add, ty, &at.text, &one, f);
-        f.assign(counter, format!("{name} = {};", step.text));
         let inside = f.close();
-        f.nest(vec![(format!("while {}", wrapped(&holds)), inside)]);
+        f.nest(vec![(head, inside)]);
         f.exit_label(exit);
         Ok(())
     }

@@ -368,15 +368,14 @@ pub enum Statement {
     /// `while not done { .. }`: the block runs again and again while the
     /// condition holds.
     While { condition: Expr, body: Block },
-    /// `for i = 1..n { .. }`: the block runs once for each whole step from
-    /// `from` up to `to`, both ends in. The counter `name` is new by it,
-    /// with its type when one is written, like `for i: Z = 1..n`.
+    /// Only `..=` includes the upper bound.
     For {
         name: String,
         pos: Pos,
         ty: Option<TypeName>,
         from: Expr,
         to: Expr,
+        inclusive: bool,
         body: Block,
     },
     /// `for x in xs { .. }`: the block runs once for each element of the
