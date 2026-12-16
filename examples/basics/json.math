@@ -1,0 +1,16 @@
+Point {
+    x: Z
+    y: Z
+}
+
+main {
+    point = Point { x: 1 y: -2 }
+
+    text = json(point)
+    print(text)
+
+    back: Point = from_json(text)!
+    print(back)
+
+    print(pretty_json(point))
+}

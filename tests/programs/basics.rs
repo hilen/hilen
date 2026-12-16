@@ -22,8 +22,9 @@ const FORMULA_PRINTS: &str = "14\n5.344535435783466e+69\n";
 
 /// What each example prints, by its path in the folder `examples`. A person
 /// writes the examples. `libraries` is a project that uses the library `gm`.
-const EXAMPLES: [(&str, &str); 19] = [
-    ("basics/conditions.math", "Pass\n"),
+const EXAMPLES: [(&str, &str); 21] = [
+    ("basics/conditions/guard.math", "0\n"),
+    ("basics/conditions/if.math", "Pass\n"),
     ("basics/constants.math", "120\n"),
     (
         "basics/containers/array.math",
@@ -43,7 +44,14 @@ const EXAMPLES: [(&str, &str); 19] = [
     ("basics/function_types.math", "16\n"),
     ("basics/functions.math", "No params\n8\nHellooy\n"),
     ("basics/hello.math", "hello world\n"),
-    ("basics/loops.math", "1\n2\n3\n4\n5\n4\n3\n2\n1\n"),
+    (
+        "basics/json.math",
+        "{\"x\":1,\"y\":-2}\nPoint { x: 1 y: -2 }\n{\n  \"x\": 1,\n  \"y\": -2\n}\n",
+    ),
+    (
+        "basics/loops.math",
+        "1\n2\n3\n4\n5\n4\n3\n2\n1\n1\n2\n4\n5\n",
+    ),
     ("basics/methods.math", "Point: 1 - 2\n2.23606797749979\n"),
     ("basics/templates/functions.math", "10\n10.8\n4\n"),
     ("basics/templates/struct.math", "20\n55\nHello templates\n"),
