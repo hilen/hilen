@@ -14,7 +14,7 @@ use super::{
     known::constant,
     lists::list_kind,
     names::Seen,
-    template::{Callee, Owner, Pattern},
+    template::{Callee, Named, Owner, Pattern},
 };
 use crate::{
     ast::{self, BOOL, BinaryOp, EXPECT, GET, TypeName},
@@ -48,6 +48,12 @@ impl<'a> Scope<'a> {
         // Types written in the call are only for a function that is a
         // template.
         if !types.is_empty() {
+            if name == "Set"
+                && let Some(Named::Template(at)) = self.tables.struct_names.of(Unit::Std, name)
+                && let Some(&new) = self.tables.statics.get(&(Owner::Template(at), "new"))
+            {
+                return self.typed_static_call(new, name, args, types, pos);
+            }
             let expected = self.expected.take();
             let explicit = self.explicit_types(types)?;
             // Inside a method a template method of the same struct comes

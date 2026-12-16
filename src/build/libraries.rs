@@ -224,6 +224,15 @@ impl Session {
             named.as_bytes(),
             project.manifest.as_bytes(),
         ];
+        let embedded: Vec<_> = project
+            .files
+            .iter()
+            .map(|file| {
+                self.inputs
+                    .key(&project.folder.join(&file.name), &file.text)
+            })
+            .collect();
+        parts.extend(embedded.iter().map(String::as_bytes));
         for file in &project.files {
             parts.push(file.name.as_bytes());
             parts.push(file.text.as_bytes());
@@ -347,6 +356,8 @@ impl Session {
             ready_std: true,
             tests: Tests::Left,
             files: &[],
+            inputs: Some(&self.inputs),
+            base: Some(&project.folder),
         };
         let path = project.folder.join(export::FILE);
         let Some(text) = &project.export else {

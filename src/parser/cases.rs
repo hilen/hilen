@@ -1,11 +1,15 @@
 //! Enums: the block of an enum with its cases, a case as a value, and a
 //! match, which runs the arm of the case a value is.
 
+mod nested;
+
 use std::mem::replace;
+
+use nested::{Pattern, Row, expand};
 
 use super::{Parser, unexpected};
 use crate::{
-    ast::{ANY_CASE, Arm, Bind, Block, Case, Expr, ExprKind, Struct, TypeName},
+    ast::{ANY_CASE, Bind, Block, Case, Expr, ExprKind, Struct, TypeName},
     error::{Error, Pos},
     lexer::{Token, TokenKind},
     names::starts_capital,
@@ -193,7 +197,7 @@ impl Parser<'_> {
         Ok(Expr {
             kind: ExprKind::Match {
                 value: Box::new(value),
-                arms,
+                arms: expand(arms, self.text)?,
                 open,
             },
             pos,
@@ -203,7 +207,7 @@ impl Parser<'_> {
     /// 1 arm: a case with a name for each of its values in `()` right
     /// behind it, or `_`, then a `=>` or none, and on the same line a value
     /// or a block. The case can have its enum in front of it.
-    fn arm(&mut self) -> Result<Arm, Error> {
+    fn pattern(&mut self) -> Result<Pattern, Error> {
         let owner = if self.owner_at() {
             Some(self.arm_enum()?)
         } else {
@@ -229,15 +233,19 @@ impl Parser<'_> {
         {
             let open = self.advance().pos;
             loop {
+                if self.capital_at(0) || self.owner_at() {
+                    binds.push(self.pattern()?);
+                    continue;
+                }
                 let Token { kind, pos, .. } = self.advance();
                 match kind {
                     TokenKind::RightParen => break,
                     TokenKind::Ident(bind) if bind == ANY_CASE => {
-                        binds.push(Bind {
+                        binds.push(Pattern::Name(Bind {
                             name: None,
                             pos,
                             ty: None,
-                        });
+                        }));
                     }
                     // A name can have its type behind it, like `r: F64`.
                     TokenKind::Ident(bind) => {
@@ -246,11 +254,11 @@ impl Parser<'_> {
                         } else {
                             None
                         };
-                        binds.push(Bind {
+                        binds.push(Pattern::Name(Bind {
                             name: Some(bind),
                             pos,
                             ty,
-                        });
+                        }));
                     }
                     TokenKind::Comma => {
                         return Err(Error::at(
@@ -265,6 +273,17 @@ impl Parser<'_> {
                 return Err(no_values(name, open));
             }
         }
+        Ok(Pattern::Head {
+            case,
+            owner,
+            pos,
+            binds,
+        })
+    }
+
+    fn arm(&mut self) -> Result<Row, Error> {
+        let pattern = self.pattern()?;
+        let pos = pattern.pos();
         self.eat(&TokenKind::FatArrow);
         if self.line_ends() || matches!(self.peek(), TokenKind::End | TokenKind::RightBrace) {
             return Err(Error::at(
@@ -285,13 +304,7 @@ impl Parser<'_> {
                 end: pos,
             }
         };
-        Ok(Arm {
-            case,
-            owner,
-            pos,
-            binds,
-            body,
-        })
+        Ok(Row::new(pattern, body))
     }
 
     /// The enum in front of the case of an arm, with the library in front

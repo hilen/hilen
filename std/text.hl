@@ -1,6 +1,10 @@
 letter(code: I64) -> Text { import C }
 
 Text {
+    bytes -> [U8] { import C }
+
+    static from_bytes(bytes: [U8]) -> Result<Text> { import C }
+
     count -> I64 { import C }
 
     is_empty -> Bool { import C }

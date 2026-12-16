@@ -1,6 +1,7 @@
 use super::{Constant, TypeName};
 use crate::error::Pos;
 
+#[derive(Clone)]
 pub struct Binding {
     pub name: String,
     pub pos: Pos,
@@ -11,7 +12,7 @@ pub struct Binding {
     pub details: Option<Box<FieldDetails>>,
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct FieldDetails {
     pub description: String,
     pub default: Option<Constant>,

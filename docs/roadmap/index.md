@@ -1,5 +1,6 @@
 # Roadmap
 
+- [Hilen compiler in Hilen](self-hosting.md) Build a compiler that can compile itself.
 - [Project C files](c-build.md) Compile C sources and search project library folders.
 - [Native graphics](gpu.md#the-flat-wrapper) Call Dawn through a C wrapper.
 - [WebAssembly](webassembly.md) Build Hilen programs and the standard library for browsers.

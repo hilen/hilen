@@ -102,26 +102,46 @@ static int hilen_read_all(FILE *file, hilen_bytes *into) {
     return !ferror(file);
 }
 
-Result_Text hilen_read_file(TextView path) {
+static Text hilen_read_content(TextView path, hilen_bytes *content) {
     Text reason = {0};
     FILE *file = hilen_open_read(path, "read", nullptr, &reason);
     if (file == nullptr) {
-        return (Result_Text){ .tag = RESULT_ERR, .as.Err = { reason } };
+        return reason;
     }
-    hilen_bytes content = {nullptr, 0, 0};
     errno = 0;
-    int read = hilen_read_all(file, &content);
+    int read = hilen_read_all(file, content);
     int error = errno != 0 ? errno : EIO;
     fclose(file);
-    Result_Text result = {};
-    if (read) {
-        Text text = Text_new(content.bytes, (int64_t)content.length);
-        result = (Result_Text){ .tag = RESULT_OK, .as.Ok = { text } };
-    } else {
-        result = (Result_Text){ .tag = RESULT_ERR, .as.Err = { hilen_reason_of("read", path, nullptr, error) } };
+    if (!read) {
+        free(content->bytes);
+        return hilen_reason_of("read", path, nullptr, error);
     }
+    return (Text){0};
+}
+
+Result_Text hilen_read_file(TextView path) {
+    hilen_bytes content = {};
+    Text reason = hilen_read_content(path, &content);
+    if (reason.view.bytes != nullptr) {
+        return (Result_Text){ .tag = RESULT_ERR, .as.Err = { reason } };
+    }
+    Text text = Text_new(content.bytes, (int64_t)content.length);
     free(content.bytes);
-    return result;
+    return (Result_Text){ .tag = RESULT_OK, .as.Ok = { text } };
+}
+
+Result_U8_list hilen_read_bytes(TextView path) {
+    hilen_bytes content = {};
+    Text reason = hilen_read_content(path, &content);
+    if (reason.view.bytes != nullptr) {
+        return (Result_U8_list){ .tag = RESULT_ERR, .as.Err = { reason } };
+    }
+    Array bytes = Array_new(0, &(hilen_type){ .size = 1 });
+    if (content.capacity > 0) {
+        bytes = (Array){(unsigned char *)content.bytes, (int64_t)content.length, (int64_t)content.capacity};
+        hilen_live++;
+    }
+    return (Result_U8_list){ .tag = RESULT_OK, .as.Ok = { bytes } };
 }
 
 static Text hilen_put(TextView path, const char *bytes, size_t length, const char *mode,
@@ -155,6 +175,14 @@ Result hilen_write_file(TextView path, TextView text) {
 
 Result hilen_append_file(TextView path, TextView text) {
     return hilen_done(hilen_put(path, text.bytes, (size_t)text.length, "ab", "append to"));
+}
+
+Result hilen_write_bytes(TextView path, const Array *bytes) {
+    return hilen_done(hilen_put(path, (const char *)bytes->data, (size_t)bytes->count, "wb", "write"));
+}
+
+Result hilen_append_bytes(TextView path, const Array *bytes) {
+    return hilen_done(hilen_put(path, (const char *)bytes->data, (size_t)bytes->count, "ab", "append to"));
 }
 
 Result hilen_remove_file(TextView path) {

@@ -4,9 +4,54 @@
 
 #include "callbacks.h"
 #include "memory.h"
+#include "result.h"
 #include "text.h"
 
 static char hilen_empty_text[1] = "";
+
+Array Text_bytes(TextView text) {
+    Array bytes = Array_new(text.length, &(hilen_type){ .size = 1 });
+    if (text.length > 0) {
+        memcpy(bytes.data, text.bytes, (size_t)text.length);
+    }
+    return bytes;
+}
+
+static bool hilen_valid_utf8(const Array *bytes) {
+    int64_t at = 0;
+    while (at < bytes->count) {
+        uint8_t first = bytes->data[at++];
+        if (first < 0x80) {
+            continue;
+        }
+        if (first < 0xc2 || first > 0xf4) {
+            return false;
+        }
+        int extra = first < 0xe0 ? 1 : first < 0xf0 ? 2 : 3;
+        if (bytes->count - at < extra) {
+            return false;
+        }
+        uint8_t second = bytes->data[at];
+        if ((first == 0xe0 && second < 0xa0) || (first == 0xed && second >= 0xa0) ||
+            (first == 0xf0 && second < 0x90) || (first == 0xf4 && second >= 0x90)) {
+            return false;
+        }
+        for (int i = 0; i < extra; i++) {
+            if ((bytes->data[at++] & 0xc0) != 0x80) {
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
+Result_Text Text_from_bytes(const Array *bytes) {
+    if (!hilen_valid_utf8(bytes)) {
+        return (Result_Text){ .tag = RESULT_ERR, .as.Err = { Text_of_c("invalid UTF-8") } };
+    }
+    Text text = Text_new((const char *)bytes->data, bytes->count);
+    return (Result_Text){ .tag = RESULT_OK, .as.Ok = { text } };
+}
 
 static size_t hilen_text_bytes(int64_t capacity) {
     return (size_t)capacity + 1;

@@ -1,0 +1,428 @@
+toml T -> Text = toml_table(a, false, false)
+
+pretty_toml T -> Text = toml_table(a, true, false)
+
+toml_key Text -> Text {
+    if not a.is_empty {
+        plain = true
+        for i = 0..a.size {
+            if not toml_bare(a.byte(i)) {
+                plain = false
+            }
+        }
+        if plain {
+            return a
+        }
+    }
+    json(a)
+}
+
+toml_pair(key: Text, data: T, pretty: Bool) -> Text {
+    separator = if pretty { " = " } else { "=" }
+    toml_key(key) + separator + toml_value(data, pretty)
+}
+
+toml_table(data: T, pretty: Bool, inline: Bool) -> Text {
+    parts: [Text] = []
+    T.type {
+        Struct(info) {
+            for field in info.fields {
+                key = field.name.split("_").join("-")
+                field.type {
+                    Option(_) field.get(data) {
+                        Some(item) parts.append(toml_pair(key, item, pretty))
+                        None {}
+                    }
+                    _ parts.append(toml_pair(key, field.get(data), pretty))
+                }
+            }
+        }
+        Dict(key _) key {
+            Text {
+                for name in data.keys.sorted {
+                    item = data[name].clone()
+                    parts.append(toml_pair(name, item, pretty))
+                }
+            }
+            _ refuse("a TOML table needs text keys")
+        }
+        _ refuse("a TOML document needs a struct or dictionary")
+    }
+    if inline {
+        if pretty and not parts.is_empty {
+            return "\{ " + parts.join(", ") + " }"
+        }
+        return "\{" + parts.join(",") + "}"
+    }
+    parts.join("\n")
+}
+
+toml_value(data: T, pretty: Bool) -> Text = T.type {
+    Struct(_) toml_table(data, pretty, true)
+    Dict(_ _) toml_table(data, pretty, true)
+    Array(_) {
+        parts: [Text] = []
+        for item in data {
+            parts.append(toml_value(item, pretty))
+        }
+        separator = if pretty { ", " } else { "," }
+        "[" + parts.join(separator) + "]"
+    }
+    Text json(data)
+    Number(_) json(data)
+    Bool json(data)
+    _ refuse("cannot write {T.type} as a TOML value")
+}
+
+TomlNode {
+    start: I64
+    kind: Text
+    scalar: Text
+    children: [Text: I64]
+    items: [I64]
+    declared: Bool
+}
+
+TomlReader {
+    text: Text
+    at: I64
+    nodes: [TomlNode]
+}
+
+toml_bare U8 -> Bool = a >= 'a' and a <= 'z' or a >= 'A' and a <= 'Z' or a >= '0' and a <= '9' or a == '_' or a == '-'
+
+
+from_toml Text -> Result<T> {
+    nodes: [TomlNode] = []
+    reader = TomlReader { text: a.clone() at: 0 nodes: nodes }
+    reader.document?
+    reader.decode(0)
+}
+
+TomlReader {
+    peek -> U8 = if at < text.size { text.byte(at) } else { 0 }
+
+    problem(start: I64, why: Text) -> Text {
+        line = 1
+        column = 1
+        for index = 0..start {
+            byte = text.byte(index)
+            if byte == '\n' {
+                line++
+                column = 1
+            } else if byte < 128 or byte >= 192 {
+                column++
+            }
+        }
+        "{line}:{column}: {why}"
+    }
+
+    space {
+        while peek == ' ' or peek == '\t' {
+            at++
+        }
+    }
+
+    lines {
+        space()
+        while peek == '#' or peek == '\n' or peek == 13 {
+            if peek == '#' {
+                while at < text.size and peek != '\n' {
+                    at++
+                }
+            } else {
+                at++
+            }
+            space()
+        }
+    }
+
+    need(byte: U8) -> Result {
+        if peek != byte {
+            return Err(problem(at, "expected {letter(I64(byte))}"))
+        }
+        at++
+        Ok
+    }
+
+    add(kind: Text, start: I64) -> I64 {
+        children: [Text: I64] = [:]
+        items: [I64] = []
+        nodes.append(TomlNode {
+            start: start
+            kind: kind
+            scalar: ""
+            children: children
+            items: items
+            declared: false
+        })
+        nodes.count - 1
+    }
+
+    string -> Result<Text> {
+        if peek == '"' {
+            reader = JsonReader { text: text.clone() at: at }
+            reader.quoted {
+                Ok(value) {
+                    at = reader.at
+                    return Ok(value)
+                }
+                Err(why) { return Err(problem(reader.at, why)) }
+            }
+        }
+        at++
+        start = at
+        while at < text.size and peek != 39 and peek != '\n' {
+            at++
+        }
+        value = text.part(start, at - 1).clone()
+        need(39)?
+        Ok(value)
+    }
+
+    key -> Result<Text> {
+        space()
+        if peek == '"' or peek == 39 {
+            return string
+        }
+        start = at
+        while toml_bare(peek) {
+            at++
+        }
+        if start == at {
+            return Err(problem(at, "expected a key"))
+        }
+        Ok(text.part(start, at - 1).clone())
+    }
+
+    table(parent: I64, name: Text, start: I64, many: Bool) -> Result<I64> {
+        if not nodes[parent].children.contains(name) {
+            kind = if many { "tables" } else { "table" }
+            child = add(kind, start)
+            nodes[parent].children[name.clone()] = child
+        }
+        index = nodes[parent].children[name]
+        if nodes[index].kind == "tables" {
+            if many {
+                child = add("table", start)
+                nodes[index].items.append(child)
+            }
+            return Ok(nodes[index].items[nodes[index].items.count - 1])
+        }
+        if many or nodes[index].kind != "table" {
+            return Err(problem(start, "duplicate key {name}"))
+        }
+        Ok(index)
+    }
+
+    header -> Result<I64> {
+        at++
+        many = peek == '['
+        if many {
+            at++
+        }
+        parent = 0
+        while at < text.size {
+            start = at
+            name = key?
+            space()
+            last = peek == ']'
+            parent = table(parent, name, start, last and many)?
+            if last {
+                at++
+                if many {
+                    need(']')?
+                }
+                if nodes[parent].declared {
+                    return Err(problem(start, "duplicate table {name}"))
+                }
+                nodes[parent].declared = true
+                return Ok(parent)
+            }
+            need('.')?
+        }
+        Err(problem(at, "unfinished table header"))
+    }
+
+    pair(root: I64) -> Result {
+        parent = root
+        start = at
+        name = key?
+        space()
+        while peek == '.' {
+            at++
+            parent = table(parent, name, start, false)?
+            start = at
+            name = key?
+            space()
+        }
+        need('=')?
+        space()
+        if nodes[parent].children.contains(name) {
+            return Err(problem(start, "duplicate key {name}"))
+        }
+        index = value?
+        nodes[parent].children[name] = index
+        Ok
+    }
+
+    value -> Result<I64> {
+        start = at
+        if peek == '[' {
+            index = add("array", at)
+            at++
+            lines()
+            while peek != ']' {
+                child = value?
+                nodes[index].items.append(child)
+                lines()
+                if peek != ']' {
+                    need(',')?
+                    lines()
+                }
+            }
+            at++
+            return Ok(index)
+        }
+        if peek == '{' {
+            index = add("inline", at)
+            at++
+            space()
+            if peek != '}' {
+                pair(index)?
+                space()
+                while peek == ',' {
+                    at++
+                    pair(index)?
+                    space()
+                }
+            }
+            need('}')?
+            return Ok(index)
+        }
+        if peek == '"' or peek == 39 {
+            item = string?
+            index = add("text", start)
+            nodes[index].scalar = item
+            return Ok(index)
+        }
+        while at < text.size and not json_blank(peek) and peek != ',' and peek != ']' and peek != '}' and peek != '#' {
+            at++
+        }
+        if start == at {
+            return Err(problem(at, "expected a value"))
+        }
+        token = text.part(start, at - 1).clone()
+        if token == "true" or token == "false" {
+            index = add("bool", start)
+            nodes[index].scalar = token.clone()
+            return Ok(index)
+        }
+        number = token.split("_").join("")
+        if number.starts_with("+") {
+            number = number.part(1, number.size - 1).clone()
+        }
+        checked: Result<F64> = from_json(number)
+        checked {
+            Ok(_) {}
+            Err(_) { return Err(problem(start, "invalid value {token}")) }
+        }
+        index = add("number", start)
+        nodes[index].scalar = number
+        Ok(index)
+    }
+
+    document -> Result {
+        current = add("table", 0)
+        lines()
+        while at < text.size {
+            if peek == '[' {
+                current = header?
+            } else {
+                pair(current)?
+            }
+            space()
+            if at < text.size and peek != '#' and peek != '\n' and peek != 13 {
+                return Err(problem(at, "expected the end of the line"))
+            }
+            lines()
+        }
+        Ok
+    }
+
+    decode(index: I64) -> Result<T> {
+        kind = nodes[index].kind.clone()
+        start = nodes[index].start
+        table_value = kind == "table" or kind == "inline"
+        T.type {
+            Option(_) {
+                return Ok(Some(decode(index)?))
+            }
+            Text {
+                if kind == "text" {
+                    return Ok(nodes[index].scalar.clone())
+                }
+            }
+            Bool {
+                if kind == "bool" {
+                    return Ok(nodes[index].scalar == "true")
+                }
+            }
+            Number(_) {
+                if kind == "number" {
+                    parsed: Result<T> = from_json(nodes[index].scalar)
+                    parsed {
+                        Ok(data) { return Ok(data) }
+                        Err(why) { return Err(problem(start, why)) }
+                    }
+                }
+            }
+            Array(_) {
+                if kind == "array" or kind == "tables" {
+                    items: T = []
+                    for child in nodes[index].items {
+                        items.append(decode(child)?)
+                    }
+                    return Ok(items)
+                }
+            }
+            Dict(key_type _) key_type {
+                Text {
+                    if table_value {
+                        entries: T = [:]
+                        for name in nodes[index].children.keys {
+                            child = nodes[index].children[name]
+                            entries[name.clone()] = decode(child)?
+                        }
+                        return Ok(entries)
+                    }
+                }
+                _ refuse("a TOML table needs text keys")
+            }
+            Struct(info) {
+                if table_value {
+                    draft = info.builder
+                    for field in info.fields {
+                        name = field.name.split("_").join("-")
+                        if nodes[index].children.contains(field.name) {
+                            name = field.name
+                        }
+                        nodes[index].children.get(name) {
+                            Some(child) draft.set(field, decode(child)?)
+                            None field.type {
+                                Option(_) {}
+                                _ { return Err(problem(start, "missing key {name}")) }
+                            }
+                        }
+                    }
+                    draft.build {
+                        Some(data) { return Ok(data) }
+                        None { return Err(problem(start, "incomplete table")) }
+                    }
+                }
+            }
+            _ refuse("cannot read {T.type} from TOML")
+        }
+        Err(problem(start, "expected {T.type}, found {kind}"))
+    }
+}

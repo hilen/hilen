@@ -5,6 +5,7 @@ mod cache;
 mod cdecl;
 mod check;
 mod compare;
+mod embed;
 mod error;
 mod explicit;
 mod export;

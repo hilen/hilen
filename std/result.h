@@ -44,4 +44,14 @@ typedef struct Result_Text_list {
     } as;
 } Result_Text_list;
 
+typedef struct Result_U8_list {
+    Result_Case tag;
+    union {
+        struct { Array value_0; } Ok;
+        struct { Text value_0; } Err;
+    } as;
+} Result_U8_list;
+
+Result_Text Text_from_bytes(const Array *bytes);
+
 #endif

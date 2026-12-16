@@ -7,6 +7,7 @@
 use super::{
     Writer,
     emit::{CExpr, Effect, Frame, address_of, member, pointer},
+    texts::is_view_local,
     types::ADDRESS_SOME,
     value::{Way, refused},
 };
@@ -249,6 +250,9 @@ impl Writer<'_> {
 
     /// A C local that holds a value, whose address the standard library takes.
     pub(super) fn in_memory(&mut self, ty: Type, value: CExpr, f: &mut Frame) -> String {
+        if ty == Type::Text && is_view_local(&value.text, f) {
+            return format!("(Text){{{}, 0}}", value.text);
+        }
         if value.is_place() && value.reads.is_empty() && !value.memory {
             return value.text;
         }

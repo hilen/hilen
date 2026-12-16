@@ -4,6 +4,12 @@ write_file(path: Text, text: Text) -> Result { import C }
 
 append_file(path: Text, text: Text) -> Result { import C }
 
+read_bytes(path: Text) -> Result<[U8]> { import C }
+
+write_bytes(path: Text, bytes: [U8]) -> Result { import C }
+
+append_bytes(path: Text, bytes: [U8]) -> Result { import C }
+
 file_exists(path: Text) -> Bool { import C }
 
 remove_file(path: Text) -> Result { import C }

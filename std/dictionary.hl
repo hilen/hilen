@@ -15,3 +15,71 @@ Dictionary {
 
     []= K -> V { import C }
 }
+
+Set {
+    entries: [T: Bool]
+}
+
+Set {
+    static new -> Set<T> {
+        empty: [T: Bool] = [:]
+        Set<T> { entries: empty }
+    }
+
+    count -> I64 = entries.count
+
+    is_empty -> Bool = entries.is_empty
+
+    values -> [T] = entries.keys
+
+    contains(value: T) -> Bool = entries.contains(value)
+
+    insert(value: T) -> Bool {
+        if entries.contains(value) {
+            return false
+        }
+        entries[value] = true
+        true
+    }
+
+    remove(value: T) -> Bool {
+        if not entries.contains(value) {
+            return false
+        }
+        entries.remove(value)
+        true
+    }
+
+    clear {
+        empty: [T: Bool] = [:]
+        entries = empty
+    }
+
+    union(other: Set<T>) -> Set<T> {
+        result = self.clone()
+        for item in other.values {
+            result.insert(item);
+        }
+        result
+    }
+
+    intersection(other: Set<T>) -> Set<T> {
+        result = Set<T>()
+        for item in entries.keys {
+            if other.contains(item) {
+                result.insert(item);
+            }
+        }
+        result
+    }
+
+    difference(other: Set<T>) -> Set<T> {
+        result = Set<T>()
+        for item in entries.keys {
+            if not other.contains(item) {
+                result.insert(item);
+            }
+        }
+        result
+    }
+}

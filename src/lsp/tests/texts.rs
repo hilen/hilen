@@ -59,6 +59,7 @@ fn a_dot_behind_a_text_offers_its_methods() {
     assert_eq!(
         labels(&offers),
         [
+            "bytes",
             "count",
             "is_empty",
             "number",

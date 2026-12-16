@@ -785,3 +785,28 @@ main {
     assert!(!c.contains(".tag == 0") && !c.contains("case 0:"), "{c}");
     assert_eq!(run(source), "hi\nSome(3)\n4\nno file\n");
 }
+
+#[test]
+fn nested_cases_fall_through_and_bind_only_on_success() {
+    let source = r"Shape {
+    Circle(I64)
+    Rect(I64 I64)
+    Dot
+}
+
+size(value: Shape?) -> I64 = value {
+    Some(Circle(radius)) radius
+    Some(Rect(w h)) w * h
+    _ 0
+}
+
+main {
+    print(size(Some(Circle(7))))
+    print(size(Some(Rect(3 4))))
+    print(size(Some(Dot)))
+    print(size(None))
+}";
+    assert_eq!(run(source), "7\n12\n0\n0\n");
+    let missing = source.replace("_ 0", "None 0");
+    assert!(error(&missing).contains("no arm for `Dot`"));
+}

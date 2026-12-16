@@ -66,6 +66,7 @@ impl<'a> Tables<'a> {
     ) -> Result<(), Error> {
         let name = function.name.as_str();
         let key = match owner {
+            Pattern::Text if function.pos.origin.unit() == Unit::Std => Owner::Type(Type::Text),
             Pattern::Struct(index) => Owner::Struct(*index),
             Pattern::Of(template, _) => Owner::Template(*template),
             _ => {
@@ -160,6 +161,7 @@ impl<'a> Scope<'a> {
         let key = match tables.named(&ty)? {
             Some(Named::Struct(index)) => Owner::Struct(index),
             Some(Named::Template(template)) => Owner::Template(template),
+            None if ty.library.is_none() && ty.name == ast::TEXT => Owner::Type(Type::Text),
             None if ty.library.is_none() && ty.name == HEAP => Owner::Heap,
             None if ty.library.is_none() && ty.name == WEAK => Owner::Weak,
             Some(Named::Handle(_)) | None => return Ok(None),

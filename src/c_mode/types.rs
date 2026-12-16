@@ -181,6 +181,9 @@ impl Writer<'_> {
             Type::Handle(at) => self.handle_type(at),
             Type::Struct(index) => {
                 if let Some(inner) = self.spared(index) {
+                    if inner == Type::Bool {
+                        return "uint8_t".to_string();
+                    }
                     return self.c_type(inner);
                 }
                 self.use_struct(index);

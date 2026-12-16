@@ -3,9 +3,10 @@
 //! libraries it uses. So a name in the export of a library means what it
 //! meant when the library was built, whatever else the program uses.
 
-use std::collections::HashMap;
+use std::{collections::HashMap, path::Path};
 
 use crate::{
+    embed::Inputs,
     error::{Origin, Pos, Unit},
     library::FILES,
 };
@@ -35,6 +36,8 @@ pub enum Tests {
 
 /// What is built, and the libraries around it.
 pub struct World<'a> {
+    pub inputs: Option<&'a Inputs>,
+    pub base: Option<&'a Path>,
     /// The unit whose functions go into the object file: the standard
     /// library when it is built itself, else the own code.
     pub own: Unit,
@@ -72,6 +75,8 @@ impl World<'static> {
         ready_std: false,
         tests: Tests::Left,
         files: &[],
+        inputs: None,
+        base: None,
     };
 
     /// A program that uses only the standard library, as an editor

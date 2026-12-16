@@ -19,7 +19,7 @@ pub fn c_of(path: &Path) -> Result<CCode, Failed> {
     let Some(project) = Project::find(path)? else {
         let text = read_to_string(path)
             .map_err(|error| Error::new(format!("cannot read the file: {error}")))?;
-        let file = path.file_name().unwrap_or_default().to_string_lossy();
+        let file = path.to_string_lossy();
         return c_of_text(&text, &file);
     };
     let at = project.requested_file(path).unwrap_or(0);

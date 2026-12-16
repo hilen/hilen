@@ -45,6 +45,7 @@ pub fn explicit_of(path: &Path) -> Result<String, Failed> {
         let text = read_to_string(path)
             .map_err(|error| Error::new(format!("cannot read the file: {error}")))?;
         let file = path.file_name().unwrap_or_default().to_string_lossy();
+        session.single = path.to_path_buf();
         let code = Code::Single {
             text: &text,
             file: &file,

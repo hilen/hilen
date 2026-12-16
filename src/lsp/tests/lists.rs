@@ -47,6 +47,7 @@ fn a_dot_behind_a_list_offers_its_methods() {
     assert_eq!(
         labels(&offers),
         [
+            "set",
             "count",
             "is_empty",
             "append",

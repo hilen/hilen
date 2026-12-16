@@ -188,3 +188,56 @@ fn script_path_errors_leave_the_folder_unchanged() {
     );
     assert_eq!(lines[5], "true");
 }
+
+#[test]
+fn binary_files_and_text_preserve_bytes() {
+    let source = r#"check_bytes -> Result {
+    path = "bytes.bin"
+    write_bytes(path, [])?
+    empty = read_bytes(path)?
+    print(empty.count)
+    bytes: [U8] = []
+    for i = 0..256 {
+        bytes.append(U8(i))
+    }
+    write_bytes(path, bytes)?
+    append_bytes(path, [0 255])?
+    read = read_bytes(path)?
+    print(read.count)
+    for i = 0..256 {
+        if read[i] != U8(i) {
+            return Err("wrong byte")
+        }
+    }
+    print(read[256])
+    print(read[257])
+    read[0] = 9
+    write_bytes(path, [read[0]])?
+    short = read_bytes(path)?
+    print(short)
+    text = "aė水🍐"
+    copy = Text.from_bytes(text.bytes)?
+    print(copy == text)
+    zero = Text.from_bytes([0 65])?
+    print(zero.bytes)
+    print(Text.from_bytes([192 128]))
+    print(Text.from_bytes([237 160 128]))
+    print(Text.from_bytes([244 144 128 128]))
+    print(Text.from_bytes([226 130]))
+    Ok
+}
+
+main {
+    print(check_bytes())
+    print(read_bytes("missing.bin"))
+}
+"#;
+    let dir = folder(&[("main.hl", source)]);
+    let errors = "Err(\"invalid UTF-8\")\n".repeat(4);
+    assert_eq!(
+        run_in(&dir, "main.hl"),
+        format!(
+            "0\n258\n0\n255\n[9]\ntrue\n[0 65]\n{errors}Ok\nErr(\"cannot read missing.bin: no such file or directory\")\n"
+        )
+    );
+}

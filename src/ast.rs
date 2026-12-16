@@ -90,6 +90,7 @@ pub struct Import {
     pub whole: Range<usize>,
 }
 
+#[derive(Clone)]
 pub struct Named {
     pub default: Option<TypeName>,
     pub name: String,
@@ -189,6 +190,7 @@ pub struct Receiver {
 
 /// A name outside every function with its value, like `TAU = 2 * PI`. It
 /// never changes.
+#[derive(Clone)]
 pub struct Constant {
     pub name: String,
     pub pos: Pos,
@@ -291,12 +293,14 @@ pub const HASH: &str = "hash";
 /// The member of a `Weak` that gives its value as an optional one.
 pub const GET: &str = "get";
 
+#[derive(Clone)]
 pub struct Block {
     pub statements: Vec<Statement>,
     pub tail: Option<Box<Expr>>,
     pub end: Pos,
 }
 
+#[derive(Clone)]
 pub enum Statement {
     /// A new name with its type written, like `total: F64 = 0`, or with
     /// `let` in front of it, like `let total = 0` and `let total: F64 = 0`.
@@ -430,11 +434,13 @@ impl Expr {
     }
 }
 
+#[derive(Clone)]
 pub struct Expr {
     pub kind: ExprKind,
     pub pos: Pos,
 }
 
+#[derive(Clone)]
 pub enum ExprKind {
     Schedule {
         call: Box<Expr>,
@@ -582,6 +588,7 @@ pub enum ExprKind {
 /// A function made in place with its head written. `captures` are the
 /// names of the code around it that it copies, None when no `[ ]` is
 /// written. `result` is None when no `->` is written.
+#[derive(Clone)]
 pub struct Lambda {
     pub captures: Option<Vec<Named>>,
     pub params: Vec<Binding>,
@@ -590,6 +597,7 @@ pub struct Lambda {
 }
 
 /// A piece of a text with values in braces: letters, or a value.
+#[derive(Clone)]
 pub enum Piece {
     Letters(String),
     Value(Expr),
@@ -597,6 +605,7 @@ pub enum Piece {
 
 /// 1 arm of a match: a case with names for its values, or `_` for every
 /// case that has no arm, and the code that runs for it.
+#[derive(Clone)]
 pub struct Arm {
     /// None for `_`.
     pub case: Option<String>,
@@ -610,6 +619,7 @@ pub struct Arm {
 
 /// The name an arm gives to a value of its case. None for `_`, which
 /// leaves the value out.
+#[derive(Clone)]
 pub struct Bind {
     pub name: Option<String>,
     pub pos: Pos,
@@ -617,6 +627,7 @@ pub struct Bind {
     pub ty: Option<TypeName>,
 }
 
+#[derive(Clone)]
 pub struct FieldInit {
     pub name: String,
     pub pos: Pos,
@@ -625,6 +636,7 @@ pub struct FieldInit {
 
 /// 1 comparison of a chain: the operator, which stands at `pos`, and the value
 /// right of it. The value left of it is the one of the link before.
+#[derive(Clone)]
 pub struct Link {
     pub op: Comparison,
     pub pos: Pos,

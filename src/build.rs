@@ -27,6 +27,7 @@ use crate::{
     c_mode::{StdHeaders, std_headers},
     cache::{name_of, root, trim, trim_folders},
     check::{Tests, Used, World, check},
+    embed::Inputs,
     error::{self, Error, Origin, Pos, Texts, Unit},
     export,
     lexer::lex,
@@ -217,6 +218,8 @@ struct Front {
 }
 
 struct Session {
+    inputs: Inputs,
+    single: PathBuf,
     script: bool,
     /// A folder for what cannot be kept, gone with the build.
     scratch: TempDir,
@@ -274,9 +277,11 @@ fn built(path: &Path, start: Start, wanted: &Wanted, swap: Option<&Swap>) -> Res
         let program = Program::new(&target, name, start.word());
         // A failed `expect` names the file, so the name is a part of the key.
         let named = session.options.name();
+        session.single = path.to_path_buf();
         let key = name_of(&[
             COMPILER.as_bytes(),
             text.as_bytes(),
+            session.inputs.key(path, &text).as_bytes(),
             file.as_bytes(),
             start.word().unwrap_or(MAIN).as_bytes(),
             named.as_bytes(),
@@ -420,6 +425,8 @@ impl Session {
     /// library are ready in it, as in a build.
     fn checking() -> Result<Self, Failed> {
         Ok(Self {
+            inputs: Default::default(),
+            single: PathBuf::new(),
             script: false,
             scratch: tempdir().map_err(Error::backend)?,
             libraries: Vec::new(),
@@ -431,6 +438,8 @@ impl Session {
     /// A session that builds with `options`.
     fn building(options: Options) -> Result<Self, Failed> {
         let mut session = Self {
+            inputs: Default::default(),
+            single: PathBuf::new(),
             script: false,
             scratch: tempdir().map_err(Error::backend)?,
             libraries: Vec::new(),
@@ -581,6 +590,11 @@ impl Session {
             ready_std: own != Unit::Std,
             tests,
             files: &files,
+            inputs: Some(&self.inputs),
+            base: Some(match code {
+                Code::Project(project) => project.folder.as_path(),
+                _ => self.single.parent().unwrap_or(Path::new("")),
+            }),
         };
         let checked = check(&source, &world).map_err(fail)?;
         Ok(Front {

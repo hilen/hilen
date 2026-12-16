@@ -7,7 +7,7 @@ use super::{
 };
 use crate::{
     ast::{BinaryOp, ExprKind as Source, Statement},
-    error::{Error, Pos},
+    error::{Error, Pos, Unit},
     meta::Known,
     number::common,
     typed::{self, ExprKind, Place, Statement as Step, Type},
@@ -244,6 +244,16 @@ impl<'a> Scope<'a> {
                 }
                 let list = self.value(list)?;
                 let list_pos = source.pos;
+                let list = if let Type::Struct(owner) = list.ty
+                    && let Some((template, _)) = self.tables.copied[owner]
+                    && self.tables.structs[owner].unit == Unit::Std
+                    && self.tables.struct_templates[template].source.name == "Set"
+                    && let Some(values) = self.tables.method(owner, "values")
+                {
+                    self.read(values, Some(list), list_pos)?
+                } else {
+                    list
+                };
                 if let ExprKind::Known(Known::List(items)) = &list.kind {
                     return self.unrolled(name, (*pos, ty.is_some()), items.clone(), list.ty, body);
                 }

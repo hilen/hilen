@@ -46,6 +46,7 @@
 #include "file.hl.h"
 #include "sqlite.hl.h"
 #include "json.hl.h"
+#include "toml.hl.h"
 #include "thread.hl.h"
 #include "cli.hl.h"
 #include "socket.hl.h"

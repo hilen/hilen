@@ -1,4 +1,12 @@
 Array {
+    set -> Set<T> {
+        result = Set<T>()
+        for item in self {
+            result.insert(item.clone());
+        }
+        result
+    }
+
     count -> I64 { import C }
 
     is_empty -> Bool { import C }

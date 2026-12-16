@@ -26,6 +26,9 @@ typedef struct Result_FileInfo {
 bool hilen_file_exists(TextView path);
 bool hilen_folder_exists(TextView path);
 Result_Text hilen_read_file(TextView path);
+Result_U8_list hilen_read_bytes(TextView path);
+Result hilen_write_bytes(TextView path, const Array *bytes);
+Result hilen_append_bytes(TextView path, const Array *bytes);
 Result hilen_write_file(TextView path, TextView text);
 Result hilen_append_file(TextView path, TextView text);
 Result hilen_remove_file(TextView path);

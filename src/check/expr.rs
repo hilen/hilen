@@ -17,6 +17,7 @@ use crate::{
 };
 
 mod bare;
+mod embed;
 
 /// The 2 fields of the struct that a number like `4i` is.
 const REAL_PART: &str = "r";
@@ -111,6 +112,11 @@ impl<'a> Scope<'a> {
             Source::Shift { up, value, by } => self.shift(*up, value, by),
             Source::Compare { first, links } => self.compare(first, links),
             Source::Schedule { call, detached } => self.schedule(call, *detached, pos),
+            Source::Call { name, args, types }
+                if matches!(name.as_str(), "embed_text" | "embed_bytes") =>
+            {
+                self.embed(name, args, types, pos)
+            }
             Source::Call { name, args, types } => self.call(name, args, types, pos),
             Source::Array(elements) => self.array(elements, hint, pos),
             Source::Dict(entries) => self.dict(entries, hint, pos),
