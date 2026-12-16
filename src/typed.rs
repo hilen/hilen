@@ -301,11 +301,7 @@ pub struct Function {
     /// The name of each local, as the source writes it, for C mode.
     pub names: Vec<String>,
     pub params: usize,
-    /// The parameters the body changes. Each is a copy the function owns,
-    /// so a change never reaches the caller.
     pub changed_params: Vec<usize>,
-    /// The parameters written as a heap. The function takes the heap of
-    /// each and owns it, the caller gives it up.
     pub taking: Vec<usize>,
     /// The locals that read a value where it stays, like the element of a
     /// loop. The function never drops them.
@@ -345,11 +341,17 @@ pub struct Function {
 }
 
 impl Function {
+    pub fn mutates(&self, at: usize) -> bool {
+        self.captures.is_none()
+            && !self.asynchronous
+            && self.changed_params.contains(&at)
+            && !self.taking.contains(&at)
+    }
+
     /// The function drops the value of the local at `at` when it leaves:
     /// every local but a parameter the caller still holds.
     pub fn owns(&self, at: usize) -> bool {
-        !self.lent.contains(&at)
-            && (at >= self.params || self.changed_params.contains(&at) || self.taking.contains(&at))
+        !self.lent.contains(&at) && (at >= self.params || self.taking.contains(&at))
     }
 
     /// The function drops the local at `at` when it leaves, and no block
@@ -436,6 +438,7 @@ pub enum Statement {
     /// The body runs once for each element of the array `list`, which is
     /// computed once. The local `element` holds the element of the step.
     Each {
+        consuming: bool,
         element: usize,
         list: Expr,
         body: Block,
@@ -518,6 +521,12 @@ pub struct Expr {
     pub ty: Type,
 }
 
+impl Expr {
+    pub fn borrowed_branch(&self) -> bool {
+        matches!(self.kind, ExprKind::Borrowed(..))
+    }
+}
+
 #[derive(Clone)]
 pub enum ExprKind {
     /// A real number, or a `Bool` as 1 or 0.
@@ -530,6 +539,8 @@ pub enum ExprKind {
     /// `x.clone()`: a copy of a value that moves, which shares nothing
     /// with it.
     Cloned(Box<Expr>),
+    Borrowed(Box<Expr>, Pos),
+    Mutable(Place),
     /// A part of the value of a local, like an element, which moves out of
     /// it from `place`. The rest of the value drops at once, and the local
     /// has no value after it.

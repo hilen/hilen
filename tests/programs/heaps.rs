@@ -355,10 +355,10 @@ main {
 fn a_value_that_holds_a_heap_is_lent_and_never_copied() {
     let tree = "Node {\n    value: I64\n}\n\nTree {\n    root: Heap<Node>\n    count: I64\n}\n\n";
     assert_eq!(
-        error(&format!(
-            "{tree}grow Tree {{\n    a.count = 1\n}}\n\nmain {{\n}}\n"
+        freed(&format!(
+            "{tree}grow Tree {{\n    a.count = 1\n}}\nmain {{\n    t = Tree {{ root: Heap.new(Node {{ value: 3 }}) count: 0 }}\n    grow(t)\n    print(t.count)\n}}\n"
         )),
-        "main.hl:11:7: `a` is lent to this function and holds a heap and cannot change"
+        "1\n"
     );
     assert_eq!(
         error(&format!(
@@ -367,10 +367,10 @@ fn a_value_that_holds_a_heap_is_lent_and_never_copied() {
         "main.hl:12:23: a function written in place cannot keep `t`, which holds a heap"
     );
     assert_eq!(
-        error(&format!(
-            "{tree}main {{\n    t = Tree {{ root: Heap.new(Node {{ value: 1 }}) count: 0 }}\n    for i in [t] {{\n    }}\n}}\n"
+        freed(&format!(
+            "{tree}main {{\n    t = Tree {{ root: Heap.new(Node {{ value: 1 }}) count: 0 }}\n    for i in [t] {{\n        print(i.root.value)\n    }}\n}}\n"
         )),
-        "main.hl:12:14: `for .. in` gives a copy of each element, and a `Tree` holds a heap, which is never copied"
+        "1\n"
     );
 }
 
@@ -537,4 +537,125 @@ main {
 }
 "#;
     assert_eq!(freed(source), "4\n2\n");
+}
+
+#[test]
+fn take_invalidates_weak_references_and_preserves_the_value() {
+    let source = r#"Node { name: Text }
+main {
+    h = Heap.new(Node { name: "one" })
+    w = h.weak
+    other = h.weak
+    node = h.take()
+    print(w.alive)
+    print(other.get)
+    print(node.name)
+    print(Heap.new("two").take())
+}
+"#;
+    assert_eq!(freed(source), "false\nNone\none\ntwo\n");
+}
+
+#[test]
+fn take_needs_a_live_owner() {
+    let source = r#"main {
+    h = Heap.new("one")
+    w = h.weak
+    print(h.take())
+    print(h)
+}
+"#;
+    let message = error(source);
+    assert!(message.contains("moved away on line 4"), "{message}");
+    let message = error(&source.replace("h.take()", "w.take()"));
+    assert!(message.contains("take"), "{message}");
+}
+
+#[test]
+fn take_moves_nested_heaps_out_of_a_loop() {
+    let source = r#"Node { label: Text }
+Tree { root: Heap<Node> }
+main {
+    trees = [Heap.new(Tree { root: Heap.new(Node { label: "a" }) }) Heap.new(Tree { root: Heap.new(Node { label: "b" }) })]
+    for owner in trees {
+        tree = owner.take()
+        node = tree.root.take()
+        print(node.label)
+    }
+}
+"#;
+    assert_eq!(freed(source), "a\nb\n");
+}
+
+#[test]
+fn take_drops_only_the_new_owner() {
+    let source = r#"File { name: Text }
+File {
+    drop { print("close {name}") }
+}
+main {
+    h = Heap.new(File { name: "one" })
+    file = h.take()
+    print(file.name)
+}
+"#;
+    assert_eq!(freed(source), "one\nclose one\n");
+}
+
+#[test]
+fn take_preserves_child_owners_and_expires_self_references() {
+    let source = r#"Node { name: Text me: Weak<Node> child: Heap<Node>? }
+main {
+    child = Heap.new(Node { name: "child" me: Weak.empty child: None })
+    w = child.weak
+    h = Heap.new(Node { name: "parent" me: Weak.empty child: Some(child) })
+    h.me = h
+    node = h.take()
+    print(node.me.alive)
+    print(w.alive)
+    print(node.child!.name)
+}
+"#;
+    assert_eq!(freed(source), "false\ntrue\nchild\n");
+}
+
+#[test]
+fn take_rejects_borrowed_heaps() {
+    let source = r#"Node { child: Heap<Text> }
+main {
+    h = Heap.new(Node { child: Heap.new("one") })
+    print(h.child.take())
+}
+"#;
+    let message = error(source);
+    assert!(message.contains("cannot move out of a heap"), "{message}");
+    let message = error("read(a: &Heap<Text>) -> Text = a.take()\nmain {}\n");
+    assert!(message.contains("lent"), "{message}");
+}
+
+#[test]
+fn take_refuses_a_live_weak_borrow() {
+    let source = r#"Node { words: [Text] }
+main {
+    h = Heap.new(Node { words: ["one"] })
+    w = h.weak
+    for word in w.words {
+        print(h.take())
+        return
+    }
+}
+"#;
+    let (_, why) = stops(source);
+    assert!(why.contains("in use by a loop or a call"), "{why}");
+}
+
+#[test]
+fn take_chains_through_an_owned_field() {
+    let source = r#"Tree { root: Heap<Text> }
+main {
+    h = Heap.new(Tree { root: Heap.new("one") })
+    print(h.take().root.take())
+}
+"#;
+    assert_eq!(freed(source), "one\n");
 }

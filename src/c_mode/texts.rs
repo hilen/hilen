@@ -85,6 +85,7 @@ impl Writer<'_> {
         local < function.params
             && function.locals[local] == Type::Text
             && !function.owns(local)
+            && !function.mutates(local)
             && !changed_self
     }
 
@@ -410,12 +411,16 @@ impl Writer<'_> {
         let waiting = f.waiting.len();
         let left = self.value(first, f)?;
         let left = self.fixed(left, first.ty, "left", f);
-        self.wait(first.ty, &left, f);
+        if !first.borrowed_branch() {
+            self.wait(first.ty, &left, f);
+        }
         let mut values = vec![(first.ty, left.text)];
         for (at, (op, right)) in links.iter().enumerate() {
             let computed = self.value(right, f)?;
             let computed = self.fixed(computed, right.ty, "right", f);
-            self.wait(right.ty, &computed, f);
+            if !right.borrowed_branch() {
+                self.wait(right.ty, &computed, f);
+            }
             values.push((right.ty, computed.text));
             let [.., (left_type, left), (right_type, right)] = values.as_slice() else {
                 return Err(refused());
@@ -427,8 +432,9 @@ impl Writer<'_> {
             self.fail_unless(&holds, message, &values_now, chain, f);
         }
         f.waiting.truncate(waiting);
-        for (ty, value) in &values {
-            self.release(*ty, value, f);
+        for (at, (ty, value)) in values.iter().enumerate() {
+            let source = if at == 0 { first } else { &links[at - 1].1 };
+            self.done_with(*ty, value, !source.borrowed_branch(), f);
         }
         Ok(())
     }

@@ -6,7 +6,7 @@
 
 use super::{
     Writer,
-    emit::{CExpr, Effect, Frame, member, pointer},
+    emit::{CExpr, Effect, Frame, address_of, member, pointer},
     types::ADDRESS_SOME,
     value::{Way, refused},
 };
@@ -46,6 +46,29 @@ impl Spot {
 }
 
 impl Writer<'_> {
+    pub(super) fn temporary_argument(
+        &mut self,
+        arg: &Expr,
+        taken: &mut Vec<(Type, String)>,
+        f: &mut Frame,
+    ) -> Result<String, Error> {
+        let value = if matches!(arg.kind, ExprKind::Block(_)) {
+            let (value, owned) = self.operand(arg, f)?;
+            if !owned && value.is_place() {
+                return Ok(address_of(&value.text));
+            }
+            value
+        } else {
+            self.value(arg, f)?
+        };
+        let slot = f.slot(&self.c_type(arg.ty), "argument", &value.text);
+        if self.counted(arg.ty) {
+            f.waiting.push((arg.ty, slot.clone()));
+            taken.push((arg.ty, slot.clone()));
+        }
+        Ok(address_of(&slot))
+    }
+
     /// The spot of a place, ready for a change. `adds` says the change is
     /// a new value for it, so a missing key of a dictionary is added.
     pub(super) fn reach(

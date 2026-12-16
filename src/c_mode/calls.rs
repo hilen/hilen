@@ -6,7 +6,7 @@ use std::ptr;
 
 use super::{
     Writer,
-    emit::{CExpr, Effect, Frame, Held, address_of, declare},
+    emit::{CExpr, Effect, Frame, Held, address_of, declare, pointer},
     import_c::{Access, gives_address},
     numbers::letters_of,
     texts::{VIEW, is_literal_text, is_view_local, literal_view, view_of},
@@ -60,11 +60,14 @@ impl Writer<'_> {
         }
         let asynchronous =
             f.function < self.program.functions.len() && self.function_at(f.function).asynchronous;
-        let direct = self
+        let mut direct = self
             .function_at(function)
             .import_c
             .clone()
             .filter(|symbol| !shared_method(symbol));
+        if usage == Use::Read && direct.as_deref() == Some("Array_slice") {
+            direct = Some("Array_slice_view".to_string());
+        }
         if direct.is_some() {
             self.direct.borrow_mut().insert(function);
         } else {
@@ -90,7 +93,28 @@ impl Writer<'_> {
             })
             .collect();
         let mut viewed = Vec::new();
+        let mut writes = Vec::new();
+        let mut exclusive = Vec::new();
         for (at, arg) in given.iter().enumerate() {
+            if self.function_at(function).mutates(first + at) {
+                let address = match &arg.kind {
+                    ExprKind::Mutable(place) => {
+                        let spot = self.reach(place, false, f)?;
+                        writes.push(place.local);
+                        if let Some(block) = spot.block() {
+                            f.call(format!("{block}->busy += 1;"));
+                            f.holds.push(block.to_string());
+                            exclusive.push(block.to_string());
+                        }
+                        address_of(spot.text())
+                    }
+                    _ => self.temporary_argument(arg, &mut taken, f)?,
+                };
+                held.push(f.hold(CExpr::fixed(address), pointer(&self.c_type(arg.ty))));
+                viewed.push(false);
+                kinds.push((arg.ty, false));
+                continue;
+            }
             if views[at]
                 && let Some(letters) = letters_of(arg)
             {
@@ -174,6 +198,9 @@ impl Writer<'_> {
                 .collect()
         };
         let mut read_as_views: Vec<bool> = kinds.iter().map(|(_, view)| *view).collect();
+        for block in &exclusive {
+            f.call(format!("{block}->moved = 1;"));
+        }
         let gives = if let Some(place) = changed {
             let spot = self.reach(place, false, f)?;
             // The value of a heap is moved out while the method runs.
@@ -197,7 +224,7 @@ impl Writer<'_> {
                 }
             };
             let effect = Effect {
-                writes: spot.local().into_iter().collect(),
+                writes: spot.local().into_iter().chain(writes).collect(),
                 memory: true,
             };
             let gives = if result == Type::Unit || discard {
@@ -222,6 +249,8 @@ impl Writer<'_> {
                 f.call(format!("{block}->moved = 0;"));
             }
             gives
+        } else if direct.as_deref() == Some("Heap_take") {
+            self.take_heap(&typed(values), f)?
         } else {
             let call = match &direct {
                 Some(symbol) => {
@@ -235,7 +264,21 @@ impl Writer<'_> {
                     format!("{name}({})", values.join(", "))
                 }
             };
-            if result == Type::Unit || discard {
+            if !writes.is_empty() {
+                let effect = Effect {
+                    writes,
+                    memory: true,
+                };
+                if result == Type::Unit || discard {
+                    f.line_with(format!("{call};"), effect);
+                    CExpr::none()
+                } else {
+                    let result_name = f.names.local("result");
+                    let declaration = declare(&self.c_type(result), &result_name);
+                    f.line_with(format!("{declaration} = {call};"), effect);
+                    CExpr::fixed(result_name)
+                }
+            } else if result == Type::Unit || discard {
                 f.call(format!("{call};"));
                 CExpr::none()
             } else if address {
@@ -253,6 +296,9 @@ impl Writer<'_> {
                 f.given(&c_type, &call)
             }
         };
+        for block in exclusive {
+            f.call(format!("{block}->moved = 0;"));
+        }
         for block in f.holds.split_off(holds) {
             f.call(format!("{block}->busy -= 1;"));
         }

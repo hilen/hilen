@@ -344,7 +344,7 @@ impl Layout<'_> {
             // `{ self = .. }`. The `..` of a range stands right at its 2
             // ends, like `1..n`, and never at these places.
             (TokenKind::LeftBrace | TokenKind::Equals, TokenKind::DotDot)
-            | (TokenKind::DotDot, TokenKind::RightBrace) => true,
+            | (TokenKind::DotDot, TokenKind::RightBrace | TokenKind::Mut) => true,
             (
                 _,
                 TokenKind::RightParen

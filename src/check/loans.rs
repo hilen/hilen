@@ -1,12 +1,16 @@
+use std::collections::HashMap;
+
 use super::{
-    body::Scope,
+    body::{Kind, Scope},
+    branch::BranchRead,
     captures::{any_name, statement_names},
+    places::meet,
 };
 use crate::{
     ast::{self, Block, ExprKind as Source, Statement},
     error::{Error, Pos},
     library::element_lookup,
-    typed::{Expr, ExprKind, Statement as Step, Type},
+    typed::{Expr, ExprKind, Place, Statement as Step, Type},
 };
 
 struct Loan {
@@ -19,9 +23,12 @@ struct Loan {
 #[derive(Default)]
 pub(super) struct Loans<'a> {
     pub(super) blocks: Vec<(&'a Block, usize)>,
+    pub(super) branches: HashMap<Pos, BranchRead>,
+    pub(super) branch_roots: Vec<(Pos, usize)>,
     pub(super) owned: Vec<Pos>,
     pub(super) retry: Option<Pos>,
     pub(super) initializer: Option<Pos>,
+    pub(super) slices: HashMap<usize, Place>,
     active: Vec<Loan>,
     pub(super) arguments: Vec<usize>,
     pub(super) moved_elements: Vec<usize>,
@@ -54,12 +61,15 @@ impl Loans<'_> {
     }
 
     pub(super) fn leave_closure(&mut self, floor: usize) {
+        self.slices.retain(|local, _| *local < floor);
         self.active.retain(|loan| loan.local < floor);
         self.moved_elements.retain(|local| *local < floor);
     }
 
     pub(super) fn require_owner(&mut self, local: usize) {
-        if let Some((_, pos)) = self.source(local) {
+        if !self.slices.contains_key(&local)
+            && let Some((_, pos)) = self.source(local)
+        {
             self.retry = Some(pos);
         }
     }
@@ -74,7 +84,10 @@ impl<'a> Scope<'a> {
     }
 
     pub(super) fn stored_element(&mut self, value: Expr, pos: Pos) -> Result<Expr, Error> {
-        if self.loan_source(&value, pos).is_some()
+        if self.is_slice(&value)
+            || self.tables.not_cloned(self.now(value.ty)).is_some()
+            || matches!(value.kind, ExprKind::Local(local) if matches!(self.locals[local].kind, Kind::Element(_)))
+            || self.loan_source(&value, pos).is_some()
             || matches!(value.kind, ExprKind::Local(local) if self.loans.moved_elements.contains(&local))
         {
             return self.taken(value, pos);
@@ -90,6 +103,11 @@ impl<'a> Scope<'a> {
     }
 
     pub(super) fn loan_source(&self, value: &Expr, pos: Pos) -> Option<usize> {
+        if self.tables.moves(self.now(value.ty))
+            && let Some(place) = self.slice_source(value)
+        {
+            return Some(place.local);
+        }
         if self.loans.owned.contains(&pos)
             || !self.tables.moves(self.now(value.ty))
             || matches!(value.ty, Type::Heap(_))
@@ -137,12 +155,32 @@ impl<'a> Scope<'a> {
     }
 
     pub(super) fn hold_argument(&mut self, value: &Expr, pos: Pos) {
+        if let ExprKind::Borrowed(_, origin) = value.kind {
+            for &(branch, local) in &self.loans.branch_roots {
+                if branch == origin {
+                    self.loans.arguments.push(local);
+                }
+            }
+        }
         if let Some(root) = self.loan_source(value, pos) {
             self.loans.arguments.push(root);
+        } else if let ExprKind::Local(local) = value.kind
+            && self.tables.moves(self.now(value.ty))
+        {
+            self.loans.arguments.push(local);
         }
     }
 
     pub(super) fn borrow_conflict(&self, root: usize) -> Option<String> {
+        self.conflict(root, None)
+    }
+
+    pub(super) fn conflict(&self, root: usize, target: Option<&Place>) -> Option<String> {
+        if let Some((_, name)) = self.walked.iter().find(|(place, _)| place.local == root) {
+            return Some(format!(
+                "`{name}` is an array that a `for` loop walks and cannot move"
+            ));
+        }
         if self.loans.arguments.contains(&root) {
             return Some(format!(
                 "`{}` is borrowed by an earlier argument",
@@ -151,6 +189,12 @@ impl<'a> Scope<'a> {
         }
         for loan in &self.loans.active {
             if loan.root != root || !self.visible.contains(&loan.local) {
+                continue;
+            }
+            if let Some(target) = target
+                && let Some(source) = self.loans.slices.get(&loan.local)
+                && !meet(source, target)
+            {
                 continue;
             }
             let name = self.locals[loan.local].name;

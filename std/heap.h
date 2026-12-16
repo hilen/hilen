@@ -16,6 +16,7 @@ typedef struct Heap {
 } Heap;
 
 Heap *Heap_new(const hilen_type *type, void *value);
+void Heap_take(Heap *heap);
 void Heap_drop(Heap *heap, const hilen_type *type);
 void Heap_stop(const Heap *heap, const char *name);
 void Heap_clone();

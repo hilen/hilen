@@ -558,7 +558,13 @@ impl<'a> Printer<'a> {
                 docs.push(self.block(block, gives));
                 self.gives = around;
             }
-            Body::Hidden { changes, takes } => docs.push(text(Body::hidden(*changes, takes))),
+            Body::Hidden {
+                changes,
+                takes,
+                mutates,
+            } => {
+                docs.push(text(Body::hidden(*changes, takes, mutates)));
+            }
             Body::ImportC => docs.push(text(" { import C }")),
             Body::Foreign(_) => {}
         }

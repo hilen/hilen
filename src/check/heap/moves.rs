@@ -2,7 +2,12 @@
 //! was, and so does a part of one, while a heap read where it is gives a
 //! `Weak` to it.
 
-use super::{super::body::Scope, is_place};
+use std::mem::replace;
+
+use super::{
+    super::{body::Scope, slices::needs_copy},
+    is_place,
+};
 use crate::{
     ast::DROP,
     error::{Error, Pos},
@@ -25,7 +30,14 @@ impl Scope<'_> {
         if !self.tables.moves(ty) {
             return Ok(found);
         }
+        if self.is_slice(&found) {
+            return Err(needs_copy(pos));
+        }
         match found.kind {
+            ExprKind::Borrowed(_, origin) => {
+                self.loans.retry = Some(origin);
+                Ok(found)
+            }
             ExprKind::Call {
                 function,
                 mut args,
@@ -115,6 +127,61 @@ impl Scope<'_> {
         }
     }
 
+    pub(in crate::check) fn take_heap(&mut self, mut heap: Expr, pos: Pos) -> Result<Expr, Error> {
+        if self.is_slice(&heap) {
+            return Err(needs_copy(pos));
+        }
+        let ty = heap.ty;
+        // Move the field out of the temporary before its line drops it.
+        let mut base = &mut heap;
+        loop {
+            match &mut base.kind {
+                ExprKind::Part { base: inner, .. }
+                | ExprKind::Element { base: inner, .. }
+                | ExprKind::Value { base: inner, .. }
+                | ExprKind::Unwrap { value: inner, .. } => base = inner,
+                kind @ ExprKind::Block(_) => {
+                    let ExprKind::Block(block) = kind else {
+                        unreachable!()
+                    };
+                    let Some(tail) = block.tail.as_deref() else {
+                        break;
+                    };
+                    let ExprKind::Local(local) = tail.kind else {
+                        break;
+                    };
+                    if !self.waits(local) {
+                        break;
+                    }
+                    let ExprKind::Block(mut held) = replace(kind, ExprKind::Local(local)) else {
+                        unreachable!()
+                    };
+                    held.tail = Some(Box::new(self.take_heap(heap, pos)?));
+                    return Ok(Expr {
+                        kind: ExprKind::Block(held),
+                        ty,
+                    });
+                }
+                _ => break,
+            }
+        }
+        match heap.kind {
+            ExprKind::Part { .. }
+            | ExprKind::Element { .. }
+            | ExprKind::Value { .. }
+            | ExprKind::Heap(HeapOp::Deref { .. } | HeapOp::Get(_)) => {
+                self.moved_out(heap, ty, pos)
+            }
+            _ => {
+                let owner = self.taken(heap, pos)?;
+                if matches!(owner.ty, Type::Weak(_)) {
+                    return Err(Error::at(pos, "`take()` needs the owner of the heap"));
+                }
+                Ok(owner)
+            }
+        }
+    }
+
     /// A part of a local that moves out of it, like `xs[0]`. The local has
     /// no value after it, and the rest of its value drops at once. A part of
     /// a value of its own, like what a call gives, moves out the same way.
@@ -138,6 +205,10 @@ impl Scope<'_> {
             }
             match &base.kind {
                 ExprKind::Local(local) => break *local,
+                ExprKind::Borrowed(_, origin) => {
+                    self.loans.retry = Some(*origin);
+                    return Ok(part);
+                }
                 ExprKind::Part { base: inner, .. }
                 | ExprKind::Element { base: inner, .. }
                 | ExprKind::Value { base: inner, .. }

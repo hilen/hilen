@@ -36,7 +36,8 @@ impl<'a> Scope<'a> {
             (Some(source), None) => {
                 // The `return` before this one says what the place wants.
                 self.hint = self.returns;
-                Some(self.value(source)?)
+                let value = self.value(source)?;
+                Some(self.taken(value, source.pos)?)
             }
             (None, Some(wanted)) if wanted != Type::Unit => {
                 return Err(Error::at(
@@ -85,7 +86,8 @@ impl<'a> Scope<'a> {
             (Some(source), Some(wanted)) => Some(self.typed(source, wanted)?),
             (Some(source), None) => {
                 self.hint = returns;
-                Some(self.value(source)?)
+                let value = self.value(source)?;
+                Some(self.taken(value, source.pos)?)
             }
             (None, Some(wanted)) if wanted != Type::Unit => {
                 return Err(Error::at(

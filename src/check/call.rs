@@ -96,6 +96,7 @@ impl<'a> Scope<'a> {
                     ty: Type::Unit,
                 });
             }
+            self.read_branch(arg);
             let value = self.value(arg)?;
             let value = self.printable(value, arg.pos)?;
             return Ok(Expr {
@@ -245,6 +246,7 @@ impl<'a> Scope<'a> {
             return self.invoke(function, None, args, pos);
         }
         let expected = self.expected.take();
+        self.read_branch(base);
         let (value, direct) = if args.is_empty() {
             self.wait_operand(base, name, pos)?
         } else {
@@ -511,6 +513,7 @@ impl<'a> Scope<'a> {
 
     /// A value an operator works on.
     fn operand(&mut self, source: &'a ast::Expr) -> Result<Expr, Error> {
+        self.read_branch(source);
         let found = self.expr(source)?;
         match found.ty {
             Type::Real
@@ -604,6 +607,7 @@ impl<'a> Scope<'a> {
                     if filled.is_some() {
                         self.hint = filled;
                     }
+                    self.read_branch(arg);
                     let mut value = self.value(arg)?;
                     // A heap gives its value where the type is known.
                     if let Some(wanted) = filled
@@ -666,6 +670,9 @@ impl<'a> Scope<'a> {
                 ));
             }
             let ty = self.now(*ty);
+            if signature.mutates.contains(&at) {
+                continue;
+            }
             if !takes && self.tables.moves(ty) && !matches!(ty, Type::Function(_)) && arg.named() {
                 self.found.note_lent(arg.pos);
             }

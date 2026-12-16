@@ -6,12 +6,15 @@ use std::ops::Range;
 use super::{
     body::{Kind, Scope},
     functions::free_name,
+    known::constant,
     names::Seen,
+    slices::needs_copy,
 };
 use crate::{
     ast,
     error::{Error, Pos},
     layout::case_parts,
+    meta::Known,
     names::{is_small_case, small_case},
     typed::{Expr, ExprKind, Hop, Inside, Place, Type, heap::HeapOp},
 };
@@ -100,8 +103,7 @@ impl<'a> Scope<'a> {
 
     /// What the local of a place is, like ``` `x` is the counter of its
     /// loop ```, when it must stay as it is. A change of `self` is allowed
-    /// and noted: it makes the method a changing one. A change of a
-    /// parameter is allowed and noted too: the function then owns a copy.
+    /// and noted: it makes the method a changing one.
     pub(super) fn fixed(&mut self, place: &Place, pos: Pos) -> Option<String> {
         // A change in a heap leaves the local as it is.
         if place
@@ -114,8 +116,11 @@ impl<'a> Scope<'a> {
         if let Some((_, name)) = self.walked.iter().find(|(walked, _)| meet(walked, place)) {
             return Some(format!("`{name}` is an array that a `for` loop walks"));
         }
+        if self.loans.slices.contains_key(&place.local) {
+            return Some("this slice is borrowed".to_string());
+        }
         self.loans.require_owner(place.local);
-        if let Some(why) = self.borrow_conflict(place.local) {
+        if let Some(why) = self.conflict(place.local, Some(place)) {
             return Some(why);
         }
         let local = &self.locals[place.local];
@@ -133,14 +138,6 @@ impl<'a> Scope<'a> {
                 }
                 None
             }
-            // A parameter written as a heap is the own value of the
-            // function. Any other value that holds a heap is lent and is
-            // never copied.
-            Kind::Taken if self.tables.holds_heap(self.now(local.ty)) => None,
-            Kind::Parameter if self.tables.holds_heap(self.now(local.ty)) => Some(format!(
-                "`{}` is lent to this function and holds a heap",
-                local.name
-            )),
             // A function value reads its values where they are.
             Kind::Parameter
                 if self.floor.is_some_and(|floor| place.local >= floor)
@@ -152,18 +149,14 @@ impl<'a> Scope<'a> {
                 if !self.changed_params.contains(&place.local) {
                     self.changed_params.push(place.local);
                 }
-                // The function takes a value that moves to change it.
-                if matches!(local.kind, Kind::Parameter)
-                    && self.floor.is_none()
-                    && self.tables.moves(self.now(local.ty))
-                {
+                if self.asynchronous && self.tables.moves(self.now(local.ty)) {
                     self.took_param(place.local);
                 }
                 None
             }
             Kind::NumberSelf => Some("`self` is the number of its method".to_string()),
             Kind::Counter => Some(format!("`{}` is the counter of its loop", local.name)),
-            Kind::Element => Some(format!("`{}` is the element of its loop", local.name)),
+            Kind::Element(_) => Some(format!("`{}` is the element of its loop", local.name)),
             Kind::Lent(_) => Some(format!(
                 "`{}` is a part of a value that is lent to this code",
                 local.name
@@ -183,6 +176,9 @@ impl<'a> Scope<'a> {
         pos: Pos,
     ) -> Result<(Place, Type), Error> {
         let old = self.expr(target)?;
+        if self.is_slice(&old) {
+            return Err(needs_copy(target.pos));
+        }
         let Some(place) = self.place(&old) else {
             return Err(Error::at(
                 pos,
@@ -265,16 +261,20 @@ impl<'a> Scope<'a> {
     }
 }
 
-/// The 2 places may share a part. An index or a key is known only when the
-/// program runs, so 2 of them count as the same.
-fn meet(a: &Place, b: &Place) -> bool {
+/// Indices that are unknown can name the same element.
+pub(super) fn meet(a: &Place, b: &Place) -> bool {
     fn cross(a: &Range<usize>, b: &Range<usize>) -> bool {
         a.start < b.end && b.start < a.end
     }
     a.local == b.local
         && cross(&a.reals, &b.reals)
-        && a.hops
-            .iter()
-            .zip(&b.hops)
-            .all(|(x, y)| cross(&x.reals, &y.reals))
+        && a.hops.iter().zip(&b.hops).all(|(x, y)| {
+            if let (Inside::Element(i), Inside::Element(j)) = (&x.into, &y.into)
+                && let (Some(Known::Whole(i)), Some(Known::Whole(j))) = (constant(i), constant(j))
+                && i != j
+            {
+                return false;
+            }
+            cross(&x.reals, &y.reals)
+        })
 }

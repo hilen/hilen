@@ -256,7 +256,11 @@ impl Writer<'_> {
                 } else {
                     let takes: Vec<_> =
                         made.taking.iter().map(|&i| made.names[i].clone()).collect();
-                    let hidden = Body::hidden(made.changing, &takes);
+                    let mutates: Vec<_> = (0..made.params)
+                        .filter(|&at| made.mutates(at))
+                        .map(|at| made.names[at].clone())
+                        .collect();
+                    let hidden = Body::hidden(made.changing, &takes, &mutates);
                     format!("{head}{gives}{hidden}")
                 }
             }

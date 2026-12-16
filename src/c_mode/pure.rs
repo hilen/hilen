@@ -56,7 +56,7 @@ impl Reader<'_, '_> {
         if function.foreign.is_some() {
             return PURE.contains(&function.symbol.as_str());
         }
-        if function.changing || function.captures.is_some() {
+        if function.changing || function.captures.is_some() || !function.changed_params.is_empty() {
             return false;
         }
         let dropped = function.locals.iter().any(|ty| self.runs_code(*ty));
@@ -117,7 +117,8 @@ impl Reader<'_, '_> {
             ExprKind::Part { base, .. } | ExprKind::CaseOf(base) | ExprKind::Not(base) => {
                 self.expr(base)
             }
-            ExprKind::Cloned(inner) | ExprKind::Flip(inner) => self.expr(inner),
+            ExprKind::Borrowed(inner, _) | ExprKind::Cloned(inner) | ExprKind::Flip(inner) => self.expr(inner),
+            ExprKind::Mutable(_) => false,
             ExprKind::MovedOut { part, place, .. } => {
                 place.as_ref().is_none_or(|place| place.hops.is_empty()) && self.expr(part)
             }

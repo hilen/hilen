@@ -144,7 +144,7 @@ Counter {
 }
 
 #[test]
-fn a_parameter_the_function_changes_is_taken_from_the_caller() {
+fn changed_parameters_move_only_when_kept() {
     let source = "Point {
     x: F64
     tags: [I64]
@@ -204,6 +204,93 @@ main {
 ";
     assert_eq!(
         freed(source),
-        "Point { x: 10 tags: [1 9] }\nPoint { x: 1 tags: [1] }\nCounter { count: 1 }\nCounter { count: 0 }\n3\n4\n[1 2 3]\nhi!\nhi\n"
+        "Point { x: 10 tags: [1 9] }\nPoint { x: 1 tags: [1] }\nCounter { count: 1 }\nCounter { count: 1 }\n3\n4\n[1 2 3]\nhi!\nhi\n"
     );
+}
+
+#[test]
+fn separate_elements_can_change_together() {
+    let source = r#"update(x: I64, y: I64) {
+    x += 2
+    y += 3
+}
+main {
+    xs: [I64] = [1 2]
+    update(xs[0], xs[1])
+    print(xs)
+}
+"#;
+    assert_eq!(freed(source), "[3 5]\n");
+    let message = error(&source.replace("xs[1]", "xs[0]"));
+    assert!(message.contains("another argument"), "{message}");
+}
+
+#[test]
+fn changing_an_array_conflicts_with_a_live_element() {
+    let source = r#"grow [Text] { a.append("more") }
+main {
+    words = ["one"]
+    first = words[0]
+    grow(words)
+    print(first)
+}
+"#;
+    let message = error(source);
+    assert!(message.contains("borrowed by"), "{message}");
+}
+
+#[test]
+fn mutable_templates_and_early_returns_keep_the_callers_value() {
+    let source = r#"push_one(xs: [T], item: T) { xs.append(item) }
+add [Text] -> I64 {
+    push_one(a, "a")
+    if a.count == 1 { return a.count }
+    0
+}
+main {
+    xs: [Text] = []
+    print(add(xs))
+    print(add(xs))
+    print(xs)
+}
+"#;
+    assert_eq!(freed(source), "1\n0\n[\"a\" \"a\"]\n");
+}
+
+#[test]
+fn a_method_can_change_its_receiver_and_an_argument() {
+    let source = r#"Counter { value: I64 }
+Counter {
+    step(other: I64) {
+        value += 1
+        other += value
+    }
+}
+main {
+    c = Counter { value: 1 }
+    n: I64 = 10
+    c.step(n)
+    print(c.value)
+    print(n)
+}
+"#;
+    assert_eq!(freed(source), "2\n12\n");
+    let message = error(&source.replace("c.step(n)", "c.step(c.value)"));
+    assert!(message.contains("another argument"), "{message}");
+}
+
+#[test]
+fn later_arguments_cannot_invalidate_an_element() {
+    let source = r#"update(x: I64, y: I64) { x += y }
+grow [I64] -> I64 {
+    a.append(1)
+    a.count
+}
+main {
+    xs: [I64] = [1 2]
+    update(xs[0], grow(xs))
+}
+"#;
+    let message = error(source);
+    assert!(message.contains("argument"), "{message}");
 }

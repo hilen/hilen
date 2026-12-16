@@ -24,17 +24,23 @@ impl<'a> Scope<'a> {
         first: &'a ast::Expr,
         links: &'a [Link],
     ) -> Result<Expr, Error> {
+        let held = self.loans.arguments.len();
+        self.read_branch(first);
         let head = self.value(first)?;
+        let head = self.compare_operand(head, first.pos);
         // The type and the place of the value left of the next operator.
         let mut left = (head.ty, first.pos);
         let mut typed = Vec::with_capacity(links.len());
         for link in links {
+            self.read_branch(&link.right);
             let right = self.value(&link.right)?;
+            let right = self.compare_operand(right, link.right.pos);
             let here = (right.ty, link.right.pos);
             self.comparable(link.op, left, here)?;
             left = here;
             typed.push((link.op, right));
         }
+        self.loans.arguments.truncate(held);
         let mut calls = Vec::with_capacity(typed.len());
         for (at, link) in links.iter().enumerate() {
             let left = if at == 0 { &head } else { &typed[at - 1].1 };

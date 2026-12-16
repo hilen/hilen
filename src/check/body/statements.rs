@@ -238,6 +238,10 @@ impl<'a> Scope<'a> {
                 body,
             } => {
                 let source = list;
+                let consuming = self.loans.owned.contains(pos);
+                if !consuming {
+                    self.read_branch(source);
+                }
                 let list = self.value(list)?;
                 let list_pos = source.pos;
                 if let ExprKind::Known(Known::List(items)) = &list.kind {
@@ -265,9 +269,12 @@ impl<'a> Scope<'a> {
                 }
                 // The element is known only inside its loop.
                 let outer = self.visible.len();
-                let element = self.loop_element(element, list_pos)?;
+                let mut element = self.now(element);
                 if let Some(ty) = ty {
                     let wanted = self.written(ty)?;
+                    if !consuming && matches!(element, Type::Heap(at) if wanted == Type::Weak(at)) {
+                        element = wanted;
+                    }
                     if !self.meet(element, wanted) {
                         return Err(Error::at(
                             ty.pos,
@@ -282,15 +289,24 @@ impl<'a> Scope<'a> {
                 if ty.is_none() {
                     self.note_name(*pos, element);
                 }
-                let element = self.declare(name, element, Kind::Element);
-                let walks = self.walk(&list, source);
-                let body = self.looped(body);
-                if walks {
-                    self.walked.pop();
+                let (kind, list) = if consuming {
+                    (Kind::Variable, self.taken(list, list_pos)?)
+                } else {
+                    (Kind::Element(*pos), list)
+                };
+                let element = self.declare(name, element, kind);
+                let walked = self.walked.len();
+                if consuming {
+                    self.loans.moved_elements.push(element);
+                } else {
+                    self.walk(&list, source);
                 }
+                let body = self.loop_body(body, consuming);
+                self.walked.truncate(walked);
                 let body = body?;
                 self.visible.truncate(outer);
                 Ok(Step::Each {
+                    consuming,
                     element,
                     list,
                     body,
@@ -342,6 +358,9 @@ impl<'a> Scope<'a> {
         let local = self.declare(name, ty, kind);
         if let Some(root) = source {
             self.loans.add(local, root, pos);
+            if let Some(source) = self.slice_source(&value) {
+                self.loans.slices.insert(local, source);
+            }
         } else if self.loans.owned.contains(&pos) {
             self.loans.moved_elements.push(local);
         }

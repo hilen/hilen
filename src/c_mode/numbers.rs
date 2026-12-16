@@ -515,8 +515,7 @@ impl Writer<'_> {
     }
 
     /// A chain of comparisons. Each value is computed once, and the chain
-    /// stops at the first pair that does not hold. A text is a copy of its
-    /// own here, dropped once it is compared.
+    /// stops at the first pair that does not hold.
     fn compare(
         &mut self,
         first: &Expr,
@@ -540,7 +539,10 @@ impl Writer<'_> {
         let computed = self.value(first, f)?;
         let mut left = (computed, first.ty);
         let waiting = f.waiting.len();
-        self.wait(left.1, &left.0, f);
+        let mut borrowed = first.borrowed_branch();
+        if !borrowed {
+            self.wait(left.1, &left.0, f);
+        }
         let Some(((last_op, last), before)) = links.split_last() else {
             return Err(refused());
         };
@@ -554,32 +556,35 @@ impl Writer<'_> {
         for (at, (op, right)) in before.iter().enumerate() {
             let (left_read, computed) = self.next_link(&left, right, f)?;
             f.waiting.truncate(waiting);
-            self.wait(right.ty, &computed, f);
+            if !right.borrowed_branch() {
+                self.wait(right.ty, &computed, f);
+            }
             let holds = self.holds(
                 *op,
-                (&left_read, left.1),
+                (&left_read, left.1, borrowed),
                 (&computed, right.ty),
                 call(at),
                 f,
             );
             if let Some(answer) = &answer {
                 f.line(format!("{answer} = {};", wrapped(&holds)));
-                outs.push((right.ty, computed.text.clone()));
+                outs.push((right.ty, computed.text.clone(), right.borrowed_branch()));
                 f.open();
             }
+            borrowed = right.borrowed_branch();
             left = (computed, right.ty);
         }
         let (left_read, computed) = self.next_link(&left, last, f)?;
         f.waiting.truncate(waiting);
         let holds = self.holds(
             *last_op,
-            (&left_read, left.1),
+            (&left_read, left.1, borrowed),
             (&computed, last.ty),
             call(before.len()),
             f,
         );
         let Some(answer) = answer else {
-            if !self.counted(last.ty) {
+            if last.borrowed_branch() || !self.counted(last.ty) {
                 return Ok(left_read.join(&computed, holds));
             }
             let holds = f.temp("bool", "holds", &wrapped(&holds), false);
@@ -587,12 +592,12 @@ impl Writer<'_> {
             return Ok(holds);
         };
         f.line(format!("{answer} = {};", wrapped(&holds)));
-        self.release(last.ty, &computed.text, f);
+        self.done_with(last.ty, &computed.text, !last.borrowed_branch(), f);
         // The chain stops at a pair that does not hold, so the right value
         // of it is dropped on the way out too.
-        while let Some((ty, right)) = outs.pop() {
+        while let Some((ty, right, borrowed)) = outs.pop() {
             let inside = f.close();
-            if self.counted(ty) {
+            if !borrowed && self.counted(ty) {
                 f.open();
                 self.release(ty, &right, f);
                 let out = f.close();
@@ -631,13 +636,13 @@ impl Writer<'_> {
     fn holds(
         &mut self,
         op: Comparison,
-        (left, ty): (&CExpr, Type),
+        (left, ty, borrowed): (&CExpr, Type, bool),
         (right, right_type): (&CExpr, Type),
         call: Option<usize>,
         f: &mut Frame,
     ) -> String {
         let holds = self.pair_holds(op, (&left.text, ty), (&right.text, right_type), call, f);
-        self.release(ty, &left.text, f);
+        self.done_with(ty, &left.text, !borrowed, f);
         holds
     }
 }

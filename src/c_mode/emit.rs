@@ -208,6 +208,7 @@ pub(super) struct Frame {
     pub(super) names: Names,
     /// The blocks being written, the innermost last.
     blocks: Vec<Vec<Node>>,
+    pub(super) drains: Vec<(Type, String, String)>,
     /// The values that are computed and wait for the code that uses
     /// them. A way out of the function drops them.
     pub(super) waiting: Vec<(Type, String)>,
@@ -248,6 +249,7 @@ impl Frame {
             result: Type::Unit,
             names,
             blocks: vec![Vec::new()],
+            drains: Vec::new(),
             waiting: Vec::new(),
             holds: Vec::new(),
             loops: Vec::new(),

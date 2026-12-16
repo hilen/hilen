@@ -34,6 +34,7 @@ mod places;
 mod projection;
 mod reflect;
 mod rounds;
+mod slices;
 mod start;
 mod statics;
 mod strict;
@@ -109,6 +110,7 @@ struct Signature<'a> {
     /// keeps its value. No mark in the source says it, the checker reads it
     /// from the body.
     takes: Vec<usize>,
+    mutates: Vec<usize>,
     projection: Option<projection::Projection>,
     /// What a call gives. No word of the source has to say it, so it is
     /// `Type::Unknown` until the checker has read it from the body.
@@ -627,6 +629,7 @@ impl<'a> Tables<'a> {
             changes: None,
             params: Vec::new(),
             takes: Vec::new(),
+            mutates: Vec::new(),
             projection: None,
             result: Type::Unknown,
             written: None,

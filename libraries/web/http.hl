@@ -137,8 +137,8 @@ Reader {
                         buffer += more
                     }
                     if end < buffer.size and 128 <= buffer.byte(end) < 192 { return Err("invalid length") }
-                    body = buffer.part(start, end - 1)
-                    buffer = buffer.part(end, buffer.size - 1)
+                    body = buffer.part(start, end - 1).clone()
+                    buffer = buffer.part(end, buffer.size - 1).clone()
                     keep = head.keep
                     target = parse_target(head.path)?
                     return Ok(Some(Request { method: head.method path: target.path query: target.query socket: socket.clone() body: body }))

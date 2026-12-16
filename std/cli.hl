@@ -203,7 +203,7 @@ CliParser {
                 values[index].append("true")
             } else {
                 if word != key {
-                    values[index].append(word.part(key.size + 1, word.size - 1))
+                    values[index].append(word.part(key.size + 1, word.size - 1).clone())
                 } else {
                     if at == words.count or words[at].starts_with("--") or words[at] == "-h" or find(words[at]).value_or(-1) >= 0 {
                         return Err("missing value for {key}")

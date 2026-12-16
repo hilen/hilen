@@ -86,7 +86,7 @@ HttpsClient {
                 if count > 1048576 { return Err("response too large") }
                 if length >= 0 and count > length { return Err("unexpected trailing data") }
                 if count == length or (length == -1 and stream.eof) {
-                    bytes = data.part(start, data.size - 1)
+                    bytes = data.part(start, data.size - 1).clone()
                     if keep and length >= 0 { stream.recycle() }
                     return Ok(Response { status: status body: bytes })
                 }

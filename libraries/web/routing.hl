@@ -48,7 +48,7 @@ parse_target(raw: Text) -> Result<Target> {
     if raw.contains("#") { return Err("invalid target") }
     pos = 0
     while pos < raw.size and raw.byte(pos) != '?' { pos++ }
-    path = raw.part(0, pos - 1)
+    path = raw.part(0, pos - 1).clone()
     query: [Text: Text] = [:]
     if pos + 1 < raw.size {
         for pair in raw.part(pos + 1, raw.size - 1).split("&") {
@@ -74,7 +74,7 @@ Request {
             part = wanted[i].clone()
             if part.starts_with(":") {
                 if part.size < 2 or actual[i].is_empty { return None }
-                name = part.part(1, part.size - 1)
+                name = part.part(1, part.size - 1).clone()
                 decode_part(actual[i], false) {
                     Ok(value) { found[name] = value }
                     Err(_) { return None }

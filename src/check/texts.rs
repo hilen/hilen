@@ -23,6 +23,7 @@ impl<'a> Scope<'a> {
                 ast::Piece::Letters(letters) if letters.is_empty() => {}
                 ast::Piece::Letters(letters) => typed.push(Piece::Letters(letters.clone())),
                 ast::Piece::Value(value) => {
+                    self.read_branch(value);
                     let found = self.value(value)?;
                     typed.push(Piece::Value(self.printable(found, value.pos)?));
                 }

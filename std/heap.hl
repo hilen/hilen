@@ -4,6 +4,8 @@ Heap {
 Heap {
     static new T -> Heap<T> { import C }
 
+    take -> T { import C }
+
     weak -> Weak<T> = self
 
     drop { import C }

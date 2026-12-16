@@ -608,9 +608,9 @@ JsonReader {
         }
         if peek == '"' {
             at++
-            return Ok(text.part(start, at - 2))
+            return Ok(text.part(start, at - 2).clone())
         }
-        made = text.part(start, at - 1)
+        made = text.part(start, at - 1).clone()
         while at < text.size {
             byte = text.byte(at)
             if byte == '"' {
@@ -908,7 +908,7 @@ json_path(text: Text, end: I64) -> Text {
                 after++
             }
             if at < end and after < end and text.byte(after) == ':' and not keys.is_empty {
-                keys[keys.count - 1] = text.part(start, at - 1)
+                keys[keys.count - 1] = text.part(start, at - 1).clone()
             }
         } else if byte == '{' or byte == '[' {
             keys.append("")

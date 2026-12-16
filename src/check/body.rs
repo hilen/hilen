@@ -39,7 +39,7 @@ pub(super) enum Kind {
     /// The counter of a `for`, which only the loop steps.
     Counter,
     /// The element of a `for .. in`, which only the loop sets.
-    Element,
+    Element(Pos),
     /// A name for a part of a value that stays where it is, like the value
     /// a match arm binds in a value that is lent, with the local of that
     /// value. It cannot change, and a move of it moves out of that local.

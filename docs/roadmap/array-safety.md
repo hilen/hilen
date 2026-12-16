@@ -9,10 +9,13 @@ is memory safe, regardless of its length.
 
 ## Proof steps
 
-- Define a valid array. It owns a buffer large enough for its capacity
-  with the right alignment, or uses empty storage at zero capacity.
-  The count is between zero and capacity. Each element below the count
-  is initialized and follows the ownership rules of its type.
+- Distinguish an owner from a [borrowed slice](../ownership.md#slices).
+  An owner has aligned storage for its capacity and a count between zero
+  and capacity. A nonempty slice has zero capacity and points to a range
+  of initialized elements in a live owner. Dropping a slice releases
+  neither the elements nor the buffer.
+- In a consuming loop, prove that the loop takes each element once.
+  On early exit, only the unvisited elements belong to the array.
 - Prove that creation gives a valid array. Prove that each method
   accesses memory safely and leaves every live array valid. Cover size
   overflow and allocation failure. Prove that dropping an array releases

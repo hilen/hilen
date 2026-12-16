@@ -35,7 +35,10 @@ main {
 fn a_heap_and_a_weak_offer_the_members_of_their_value() {
     let index = full(HEAPS);
     let offers = known(&index).offers(byte(HEAPS, "h.value", 0) + 2, HEAPS);
-    assert_eq!(labels(&offers), ["weak", "drop", "value", "parent", "grow"]);
+    assert_eq!(
+        labels(&offers),
+        ["take", "weak", "drop", "value", "parent", "grow"]
+    );
     let offers = known(&index).offers(byte(HEAPS, "w.parent", 0) + 2, HEAPS);
     assert_eq!(
         labels(&offers),

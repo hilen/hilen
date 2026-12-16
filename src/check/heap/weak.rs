@@ -144,23 +144,4 @@ impl Scope<'_> {
             ty,
         })
     }
-
-    /// The type of the name of a loop over an array of `element`, which
-    /// reads each element where it is. A heap stays in the array, and the
-    /// name is a `Weak` to it. Another value that holds a heap cannot have
-    /// a name there.
-    pub(in crate::check) fn loop_element(&self, element: Type, pos: Pos) -> Result<Type, Error> {
-        match self.now(element) {
-            Type::Heap(at) => Ok(Type::Weak(at)),
-            ty if self.tables.not_cloned(ty).is_some() => Err(Error::at(
-                pos,
-                format!(
-                    "`for .. in` gives a copy of each element, and {} {}",
-                    self.a(ty),
-                    self.never_copied(ty)
-                ),
-            )),
-            ty => Ok(ty),
-        }
-    }
 }

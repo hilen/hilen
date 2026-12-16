@@ -55,6 +55,7 @@ pub(super) struct Read {
     pub(super) changes: Option<Pos>,
     /// The parameters the body takes, by their places in the head.
     pub(super) took: Vec<usize>,
+    mutates: Vec<usize>,
     /// The functions the body calls whose result is not known yet.
     pub(super) waits: Vec<usize>,
     /// The copies of templates the body needs that are not made yet.
@@ -128,6 +129,18 @@ pub(super) fn read<'a>(
     };
     let made =
         (body.is_some() || signature.import_c.is_some()) && (here || signature.copy.is_some());
+    if matches!(source.body, Body::Hidden { .. }) {
+        let first = usize::from(signature.owner.is_some());
+        scope
+            .changed_params
+            .extend(signature.mutates.iter().map(|at| first + at));
+    }
+    let mutates = scope
+        .param_locals
+        .iter()
+        .filter(|(local, at)| *at != RECEIVER && scope.changed_params.contains(local))
+        .map(|(_, at)| *at)
+        .collect();
     let function = Function {
         symbol: name,
         label: None,
@@ -207,7 +220,7 @@ pub(super) fn read<'a>(
             .params
             .get(at)
             .is_some_and(|ty| tables.moves(*ty) && !matches!(ty, Type::Function(_)));
-        if moves && !function.taking.contains(&(first + at)) {
+        if moves && !function.taking.contains(&(first + at)) && !function.mutates(first + at) {
             found.note_lent(param.pos);
         }
     }
@@ -216,6 +229,7 @@ pub(super) fn read<'a>(
         gives,
         changes,
         took: take(&mut scope.took),
+        mutates,
         numbers: scope.reading.known(),
         waits: scope.waits,
         wants: scope.wants,
@@ -297,6 +311,13 @@ impl Tables<'_> {
                 for at in read.took {
                     if !signature.takes.contains(&at) {
                         signature.takes.push(at);
+                        grew = true;
+                    }
+                }
+                if !read.function.asynchronous {
+                    read.mutates.retain(|at| !signature.takes.contains(at));
+                    if signature.mutates != read.mutates {
+                        signature.mutates = read.mutates;
                         grew = true;
                     }
                 }

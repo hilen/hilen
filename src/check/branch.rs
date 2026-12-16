@@ -6,7 +6,7 @@ use crate::{
     ast,
     error::{Error, Pos},
     meta::Known,
-    typed::{self, Expr, ExprKind, Type},
+    typed::{self, Expr, ExprKind, Place, Statement, Type},
 };
 
 impl<'a> Scope<'a> {
@@ -145,5 +145,133 @@ impl<'a> Scope<'a> {
             kind: ExprKind::Block(block),
             ty,
         })
+    }
+
+    pub(super) fn read_branch(&mut self, source: &ast::Expr) {
+        if !self.loans.owned.contains(&source.pos)
+            && let Some(line) = self.lines.len().checked_sub(1)
+            && matches!(
+                source.kind,
+                ast::ExprKind::If { .. } | ast::ExprKind::Match { .. }
+            )
+        {
+            let read = BranchRead {
+                origin: source.pos,
+                outer: self.locals.len(),
+                line,
+            };
+            self.read_tails(source, read);
+        }
+    }
+
+    fn read_tails(&mut self, source: &ast::Expr, context: BranchRead) {
+        self.loans.branches.insert(source.pos, context);
+        let mut read = |block: &ast::Block| {
+            if let Some(tail) = &block.tail {
+                self.read_tails(tail, context);
+            }
+        };
+        match &source.kind {
+            ast::ExprKind::If {
+                then, otherwise, ..
+            } => {
+                read(then);
+                if let Some(block) = otherwise {
+                    read(block);
+                }
+            }
+            ast::ExprKind::Match { arms, .. } => {
+                for arm in arms {
+                    read(&arm.body);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    pub(super) fn branch_read(&mut self, source: &ast::Expr, found: Expr) -> Expr {
+        if matches!(
+            source.kind,
+            ast::ExprKind::If { .. } | ast::ExprKind::Match { .. }
+        ) && self.tables.moves(self.now(found.ty))
+            && let Some(&BranchRead { origin, .. }) = self.loans.branches.get(&source.pos)
+        {
+            if self.loans.branch_roots.iter().any(|&(branch, local)| {
+                branch == origin && self.moved.iter().any(|&(at, _)| at == local)
+            }) {
+                self.loans.retry = Some(origin);
+            }
+            borrowed(found, origin)
+        } else {
+            found
+        }
+    }
+
+    pub(super) fn branch_result(&mut self, found: Expr, pos: Pos) -> Result<Expr, Error> {
+        let Some(&BranchRead {
+            origin,
+            outer,
+            line,
+        }) = self.loans.branches.get(&pos)
+        else {
+            return self.taken(found, pos);
+        };
+        let ty = self.now(found.ty);
+        if !self.tables.moves(ty) || found.borrowed_branch() {
+            return Ok(found);
+        }
+        if let Some(place) = self.slice_source(&found)
+            && place.local < outer
+        {
+            self.loans.branch_roots.push((origin, place.local));
+            return Ok(borrowed(found, origin));
+        }
+        if let Some(place) = self.place(&found)
+            && place.local < outer
+            && place.hops.is_empty()
+        {
+            let local = self
+                .loans
+                .source(place.local)
+                .map_or(place.local, |loan| loan.0);
+            self.loans.branch_roots.push((origin, local));
+            return Ok(borrowed(found, origin));
+        }
+        // A temporary in the selected arm must live through the call.
+        let value = self.taken(found, pos)?;
+        let local = self.wait_at(ty, pos, Some(line));
+        let place = Place {
+            local,
+            reals: 0..self.size(ty),
+            hops: Vec::new(),
+            ty,
+        };
+        let held = Expr {
+            kind: ExprKind::Block(typed::Block {
+                steps: vec![Statement::Set {
+                    place,
+                    value,
+                    first: true,
+                }],
+                tail: Some(Box::new(self.local(local))),
+                ..typed::Block::default()
+            }),
+            ty,
+        };
+        Ok(borrowed(held, origin))
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct BranchRead {
+    origin: Pos,
+    outer: usize,
+    line: usize,
+}
+
+fn borrowed(value: Expr, origin: Pos) -> Expr {
+    Expr {
+        ty: value.ty,
+        kind: ExprKind::Borrowed(Box::new(value), origin),
     }
 }

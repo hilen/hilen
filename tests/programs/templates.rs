@@ -468,12 +468,11 @@ main {
         run(&format!("{PAIR}{source}")),
         "Pair { first: 5 second: 2 }\nPoint { x: 1 y: 2 }\n6\nC { r: 0 i: 2 }\n"
     );
-    // A parameter is a copy the function can change, whatever its type is.
     assert_eq!(
         run(
             "Counter { count: F64 }\nCounter { bump { count += 1 } }\npush T -> T {\n    a.bump()\n    a\n}\n\nmain {\n    c = Counter { count: 0 }\n    print(push(c))\n    print(c)\n}\n"
         ),
-        "Counter { count: 1 }\nCounter { count: 0 }\n"
+        "Counter { count: 1 }\nCounter { count: 1 }\n"
     );
     assert_eq!(
         error("again T = again(a)\n\nmain {\n    again(1)\n}\n"),

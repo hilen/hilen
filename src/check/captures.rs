@@ -147,6 +147,7 @@ pub(super) fn renumber(expr: &mut Expr, new: &mut dyn FnMut(usize) -> usize) {
         ExprKind::Local(local) | ExprKind::Heap(HeapOp::Move { local, .. }) => {
             *local = new(*local);
         }
+        ExprKind::Mutable(place) => in_place(place, new),
         ExprKind::MovedOut { local, part, place } => {
             *local = new(*local);
             renumber(part, new);
@@ -158,6 +159,7 @@ pub(super) fn renumber(expr: &mut Expr, new: &mut dyn FnMut(usize) -> usize) {
             renumber(inner, new);
         }
         ExprKind::Convert(inner)
+        | ExprKind::Borrowed(inner, _)
         | ExprKind::Cloned(inner)
         | ExprKind::Flip(inner)
         | ExprKind::Negate(inner)
@@ -290,6 +292,7 @@ fn in_block(block: &mut Block, new: &mut dyn FnMut(usize) -> usize) {
                 element,
                 list,
                 body,
+                ..
             } => {
                 *element = new(*element);
                 renumber(list, new);

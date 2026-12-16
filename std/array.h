@@ -38,6 +38,7 @@ typedef void (*hilen_on_element)(void *ptr, const hilen_type *inner);
 typedef struct Array {
     unsigned char *data;
     int64_t count;
+    /* A nonempty array with zero capacity borrows its elements. */
     int64_t capacity;
 } Array;
 
@@ -67,6 +68,7 @@ bool Array_contains(const Array *list, const void *value, hilen_key_same same,
                     const hilen_type *type);
 Option_I64 Array_index_of(const Array *list, const void *value, hilen_key_same same,
                         const hilen_type *type);
+Array Array_slice_view(const Array *list, int64_t from, int64_t to, const hilen_type *type);
 Array Array_slice(const Array *list, int64_t from, int64_t to, const hilen_type *type);
 Array Array_reversed(const Array *list, const hilen_type *type);
 Array Array_sorted(const Array *list, hilen_key_less less, const hilen_type *type);

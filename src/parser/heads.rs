@@ -332,9 +332,17 @@ impl Parser<'_> {
             return None;
         }
         let mut takes = Vec::new();
+        let mut mutates = Vec::new();
         loop {
             at += 1;
             match self.peek_at(at) {
+                TokenKind::Mut => {
+                    at += 1;
+                    let TokenKind::Ident(name) = self.peek_at(at) else {
+                        return None;
+                    };
+                    mutates.push(name.clone());
+                }
                 TokenKind::Ident(name) => takes.push(name.clone()),
                 TokenKind::SelfValue => takes.push("self".to_string()),
                 TokenKind::RightBrace => break,
@@ -344,7 +352,11 @@ impl Parser<'_> {
         for _ in 0..=at {
             self.advance();
         }
-        Some(Body::Hidden { changes, takes })
+        Some(Body::Hidden {
+            changes,
+            takes,
+            mutates,
+        })
     }
 }
 

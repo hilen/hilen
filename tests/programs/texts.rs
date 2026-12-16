@@ -553,7 +553,7 @@ fn texts_have_an_order() {
 /// or keeps stays a `Text`.
 #[test]
 fn a_text_a_function_only_reads_comes_as_a_view() {
-    let source = r#"first(word: Text) -> Text = word.part(0, 0)
+    let source = r#"first(word: Text) -> Text = word.part(0, 0).clone()
 
 shout(word: Text) {
     word += "!"
@@ -575,7 +575,7 @@ main {
     for line in [
         "static Text first(TextView word)",
         "first((TextView){\"hey\", 3})",
-        "static void shout(Text word)",
+        "static void shout(Text *word)",
         "static Array keep(Text word)",
     ] {
         assert!(c.contains(line), "{line} is not in:\n{c}");

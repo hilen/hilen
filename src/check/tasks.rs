@@ -64,6 +64,7 @@ impl<'a> Scope<'a> {
     }
 
     pub(super) fn binding_value(&mut self, found: Expr, pos: Pos) -> Result<Expr, Error> {
+        self.bind_slice(&found, pos)?;
         if self.scoped(found.ty)
             && let ExprKind::Call { function, .. } = &found.kind
             && self.tables.signatures[*function].import_c.as_deref() == Some("Task_new")

@@ -105,6 +105,7 @@ impl<'a> Tables<'a> {
             None => None,
         };
         let mut takes = Vec::new();
+        let mut mutates = Vec::new();
         let mut import_c = None;
         let (unread, changes) = match source.body {
             Body::Code(_) => (Type::Unknown, None),
@@ -114,7 +115,14 @@ impl<'a> Tables<'a> {
             Body::Hidden {
                 changes,
                 takes: ref names,
+                mutates: ref changed,
             } => {
+                for name in changed {
+                    let Some(at) = source.params.iter().position(|p| p.name == *name) else {
+                        return Err(Error::at(source.pos, format!("unknown parameter `{name}`")));
+                    };
+                    mutates.push(at);
+                }
                 for name in names {
                     if name == "self" && owner.is_some() {
                         takes.push(RECEIVER);
@@ -144,6 +152,7 @@ impl<'a> Tables<'a> {
             changes,
             params,
             takes,
+            mutates,
             projection: None,
             result: written.unwrap_or(unread),
             written,
@@ -212,6 +221,12 @@ fn c_facts(
                 params + usize::from(method)
             ),
         ));
+    }
+    if symbol == "Heap_take" {
+        return Ok(CFacts {
+            changes: false,
+            takes: vec![RECEIVER],
+        });
     }
     let owned = |ty: &CType| ty.pointers > 0 && !ty.constant && ty.name != "char";
     let (changes, rest) = if method {

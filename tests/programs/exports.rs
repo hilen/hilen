@@ -162,3 +162,20 @@ fn an_exported_template_names_only_what_the_library_gives() {
     write(dir.path().join("geo/export.hl"), "twice\nhelper\n").unwrap();
     assert_eq!(run_in(&dir, "app"), "3.5\n");
 }
+
+#[test]
+fn a_hidden_function_changes_its_callers_value() {
+    let dir = project(
+        "grow\n",
+        "main {\n    xs = [1]\n    grow(xs)\n    print(xs)\n}\n",
+    );
+    write(
+        dir.path().join("geo/a.hl"),
+        "helper F64 = a + 1\ngrow [F64] { a.append(helper(1)) }\n",
+    )
+    .unwrap();
+    let output = hilen(&dir, &["export", "geo"]);
+    let shown = String::from_utf8(output.stdout).unwrap();
+    assert!(shown.contains("{ .. mut a }"), "{shown}");
+    assert_eq!(run_in(&dir, "app"), "[1 2]\n");
+}

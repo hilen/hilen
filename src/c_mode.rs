@@ -10,6 +10,7 @@ mod callbacks;
 mod calls;
 mod constants;
 mod declared;
+mod each;
 mod emit;
 mod headers;
 mod helpers;

@@ -3,13 +3,16 @@ use std::ptr;
 use super::{
     RECEIVER,
     body::Scope,
+    captures::renumber,
     heap::is_place,
     known::{constant, joined_text, known, known_call},
     lists::list_kind,
+    places::meet,
+    slices::needs_copy,
 };
 use crate::{
     error::{Error, Pos},
-    typed::{Expr, ExprKind, Type},
+    typed::{Expr, ExprKind, Inside, Place, Type},
 };
 
 impl Scope<'_> {
@@ -76,6 +79,21 @@ impl Scope<'_> {
                 ),
             ));
         }
+        if !signature.mutates.is_empty() {
+            if deferred {
+                return Err(Error::at(
+                    pos,
+                    "a scheduled call cannot borrow a value to change it",
+                ));
+            }
+            self.mutable_arguments(
+                &signature.mutates,
+                receiver.as_ref(),
+                &mut values,
+                places,
+                pos,
+            )?;
+        }
         // The values of reflection of a copy are known in it, so no call
         // passes them.
         let values: Vec<Expr> = if signature.copy.is_some_and(|copy| copy.knowns != 0) {
@@ -116,6 +134,17 @@ impl Scope<'_> {
         let mut changed = None;
         // A method that takes its `self` moves the value it is called on.
         let receiver = match receiver {
+            Some(receiver)
+                if matches!(
+                    signature.import_c.as_deref(),
+                    Some("Array_slice" | "Text_part")
+                ) =>
+            {
+                Some(self.slice_base(receiver, pos))
+            }
+            Some(receiver) if signature.import_c.as_deref() == Some("Heap_take") => {
+                Some(self.take_heap(receiver, pos)?)
+            }
             Some(receiver) if signature.takes.contains(&RECEIVER) => {
                 Some(self.taken(receiver, pos)?)
             }
@@ -123,6 +152,9 @@ impl Scope<'_> {
         };
         if let Some(receiver) = receiver {
             if let Some(change) = signature.changes {
+                if self.is_slice(&receiver) {
+                    return Err(needs_copy(pos));
+                }
                 // The method has no mark that says it changes its struct,
                 // so the message names the line that does. A method in C
                 // has no such line.
@@ -170,5 +202,92 @@ impl Scope<'_> {
             },
             ty: gives,
         })
+    }
+}
+
+impl Scope<'_> {
+    fn mutable_arguments(
+        &mut self,
+        mutates: &[usize],
+        receiver: Option<&Expr>,
+        values: &mut [Expr],
+        positions: &[Pos],
+        call: Pos,
+    ) -> Result<(), Error> {
+        for &at in mutates {
+            let pos = positions.get(at).copied().unwrap_or(call);
+            let value = &values[at];
+            if self.is_slice(value) {
+                return Err(needs_copy(pos));
+            }
+            if self.tables.written_lent.contains(&pos) {
+                return Err(Error::at(
+                    pos,
+                    "this argument changes, so it cannot be lent with `&`",
+                ));
+            }
+            if let ExprKind::Borrowed(_, origin) = value.kind {
+                self.loans.retry = Some(origin);
+                continue;
+            }
+            let Some(place) = self.place(value) else {
+                if self.loan_source(value, pos).is_some() || is_place(value) {
+                    return Err(Error::at(pos, "this value is borrowed and cannot change"));
+                }
+                continue;
+            };
+            if let Some(why) = self.fixed(&place, pos) {
+                return Err(Error::at(pos, format!("{why} and cannot change")));
+            }
+            let others = values
+                .iter()
+                .enumerate()
+                .filter_map(|(other, value)| (other != at).then_some(value));
+            if receiver
+                .into_iter()
+                .chain(others)
+                .any(|other| self.overlaps(&place, other))
+            {
+                let name = self.locals[place.local].name;
+                return Err(Error::at(
+                    pos,
+                    format!("`{name}` cannot change while another argument uses the same value"),
+                ));
+            }
+            values[at].kind = ExprKind::Mutable(place);
+        }
+        Ok(())
+    }
+
+    fn overlaps(&self, place: &Place, other: &Expr) -> bool {
+        let conflicts = |other: &Place| {
+            meet(place, other)
+                || self
+                    .loans
+                    .source(other.local)
+                    .is_some_and(|(root, _)| root == place.local)
+                || other.hops.iter().any(|hop| match &hop.into {
+                    Inside::Element(index) | Inside::Value(index) => self.overlaps(place, index),
+                    Inside::Heap { .. } => false,
+                })
+        };
+        if let ExprKind::Mutable(other) = &other.kind {
+            return conflicts(other);
+        }
+        if let Some(other) = self.place(other) {
+            return conflicts(&other);
+        }
+        if let ExprKind::Cloned(inner) = &other.kind
+            && let Some(source) = self.place(inner)
+            && source.hops.is_empty()
+        {
+            return false;
+        }
+        let mut found = false;
+        renumber(&mut other.clone(), &mut |local| {
+            found |= local == place.local;
+            local
+        });
+        found
     }
 }

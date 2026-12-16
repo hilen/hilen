@@ -11,7 +11,7 @@ use super::{
     helpers::Kind,
     texts::VIEW,
     types::ADDRESS_SOME,
-    value::refused,
+    value::{Way, refused},
 };
 use crate::{
     ast::{ARRAY, DICTIONARY, HEAP, TEXT},
@@ -77,7 +77,9 @@ impl Writer<'_> {
         let places = vec![true; locals.len()];
         let args = self.c_args(decl, &locals, (&views, &places), &mut f)?;
         let call = format!("{symbol}({})", args.join(", "));
-        let given = if decl.result.is_void() {
+        let given = if symbol == "Heap_take" {
+            self.take_heap(&locals, &mut f)?.text
+        } else if decl.result.is_void() {
             f.line(format!("{call};"));
             String::new()
         } else if address_option(decl) {
@@ -122,6 +124,22 @@ impl Writer<'_> {
         let decl = declaration(symbol).ok_or_else(refused)?;
         let args = self.c_args(decl, values, (views, places), f)?;
         Ok(format!("{symbol}({})", args.join(", ")))
+    }
+
+    pub(super) fn take_heap(
+        &mut self,
+        values: &[(String, Type)],
+        f: &mut Frame,
+    ) -> Result<CExpr, Error> {
+        let [(heap, Type::Heap(at))] = values else {
+            return Err(refused());
+        };
+        let ty = self.program.heaps[*at];
+        let block = f.temp("Heap *", "heap", heap, false);
+        let address = self.block_value(&block.text, Way::Owner, true, ty, f);
+        let value = f.slot(&self.c_type(ty), "taken", &format!("*({address})"));
+        f.call(format!("Heap_take({});", block.text));
+        Ok(CExpr::fixed(value))
     }
 
     pub(super) fn addressed(

@@ -12,5 +12,3 @@
 - [Linker cache](linker-cache.md) Keep the cached command usable after a library search fails.
 - [Performance](performance.md) Profile the benchmark where Hilen trails most.
 - [Array safety](array-safety.md) Prove memory safety for every valid sequence of calls.
-- [Branch results](branch-moves.md) Move values out of `if` and `match` branches.
-- [List loops](loop-moves.md) Let a loop take ownership of list elements.

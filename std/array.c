@@ -38,8 +38,8 @@ static void hilen_each_element(const Array *list, const hilen_type *type, int up
 }
 
 void Array_drop(Array list, const hilen_type *type) {
-    hilen_each_element(&list, type, 0);
     if (list.capacity > 0) {
+        hilen_each_element(&list, type, 0);
         free(list.data);
         hilen_live--;
     }
@@ -63,10 +63,11 @@ Array Array_clone(const Array *list, const hilen_type *type) {
         return *list;
     }
     hilen_clones++;
-    Array copy = hilen_make(list->capacity, type);
+    int64_t capacity = list->capacity > 0 ? list->capacity : list->count;
+    Array copy = hilen_make(capacity, type);
     copy.count = list->count;
-    if (list->capacity > 0) {
-        memcpy(copy.data, list->data, hilen_array_bytes(list->capacity, type));
+    if (list->count > 0) {
+        memcpy(copy.data, list->data, hilen_array_bytes(list->count, type));
     }
     hilen_each_element(&copy, type, 1);
     return copy;
@@ -257,9 +258,9 @@ static Array hilen_part(const Array *list, int64_t from, int64_t count,
     return part;
 }
 
-Array Array_slice(const Array *list, int64_t from, int64_t to, const hilen_type *type) {
+Array Array_slice_view(const Array *list, int64_t from, int64_t to, const hilen_type *type) {
     if (to < from) {
-        return hilen_part(list, 0, 0, type);
+        return (Array){hilen_empty_array, 0, 0};
     }
     if (from < 0 || to >= list->count) {
         char message[128] = {};
@@ -268,7 +269,12 @@ Array Array_slice(const Array *list, int64_t from, int64_t to, const hilen_type 
                  (long long)from, (long long)to, (long long)list->count);
         hilen_stop(message);
     }
-    return hilen_part(list, from, to - from + 1, type);
+    return (Array){hilen_element(list, type, from), to - from + 1, 0};
+}
+
+Array Array_slice(const Array *list, int64_t from, int64_t to, const hilen_type *type) {
+    Array view = Array_slice_view(list, from, to, type);
+    return hilen_part(&view, 0, view.count, type);
 }
 
 Array Array_reversed(const Array *list, const hilen_type *type) {

@@ -21,6 +21,13 @@ static void hilen_heap_free(Heap *heap) {
     hilen_live--;
 }
 
+void Heap_take(Heap *heap) {
+    heap->live = false;
+    if (heap->weak == 0) {
+        hilen_heap_free(heap);
+    }
+}
+
 void Heap_drop(Heap *heap, const hilen_type *type) {
     if (heap == nullptr) {
         return;

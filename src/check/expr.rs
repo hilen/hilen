@@ -49,7 +49,8 @@ pub(super) fn unknown() -> Expr {
 impl<'a> Scope<'a> {
     pub(super) fn expr(&mut self, source: &'a ast::Expr) -> Result<Expr, Error> {
         let found = self.expr_kind(source)?;
-        Ok(self.fold(found))
+        let found = self.fold(found);
+        Ok(self.branch_read(source, found))
     }
 
     fn expr_kind(&mut self, source: &'a ast::Expr) -> Result<Expr, Error> {
@@ -126,6 +127,7 @@ impl<'a> Scope<'a> {
                 // template method that takes its `T` from it.
                 let expected = self.expected.take();
                 let outer = std::mem::replace(&mut self.part_read, true);
+                self.read_branch(base);
                 let whole = self.wait_operand(base, name, pos);
                 self.part_read = outer;
                 let (whole, direct) = whole?;

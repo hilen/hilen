@@ -58,8 +58,20 @@ impl Writer<'_> {
         match &expr.kind {
             ExprKind::Constant { value, .. } => self.staying(value, f),
             ExprKind::Local(local) => Some(vec![*local]),
+            ExprKind::Block(block) if block.drops.is_empty() => {
+                match &block.tail.as_deref()?.kind {
+                    ExprKind::Local(local) => Some(vec![*local]),
+                    _ => None,
+                }
+            }
+            ExprKind::Call { function, args, .. }
+                if self.function_at(*function).import_c.as_deref() == Some("Array_slice") =>
+            {
+                self.staying(args.first()?, f)
+            }
             ExprKind::Part { base, .. }
             | ExprKind::Element { base, .. }
+            | ExprKind::Value { base, .. }
             | ExprKind::Unwrap { value: base, .. } => self.staying(base, f),
             _ => self.view_roots(expr, f),
         }

@@ -6,7 +6,7 @@ use std::rc::Rc;
 use super::{
     Writer,
     calls::Use,
-    emit::{CExpr, Effect, Frame, Held, Loop, Node, declare, member, pointer},
+    emit::{CExpr, Effect, Frame, Held, Loop, Node, declare, pointer},
     numbers::letters_of,
     print::Line,
     quoted::{Locals, local_kinds},
@@ -102,6 +102,9 @@ impl Writer<'_> {
                 continue;
             }
             params.push(declare(&self.param_type(at, local), &f.locals[local]));
+            if function.mutates(local) {
+                f.locals[local] = format!("(*{})", f.locals[local]);
+            }
         }
         if (function.struct_method || function.changing) && !f.locals[0].is_empty() {
             f.locals[0] = format!("(*{})", f.locals[0]);
@@ -139,22 +142,6 @@ impl Writer<'_> {
             f.line(format!("{} = {zero};", declare(&c_type, &f.locals[local])));
             f.declared.push((f.locals[local].clone(), c_type));
         }
-        for local in 0..function.params {
-            // A changed parameter the function does not take is a copy of
-            // its own.
-            if function.changed_params.contains(&local) && !function.taking.contains(&local) {
-                let ty = function.locals[local];
-                let read = CExpr {
-                    text: f.locals[local].clone(),
-                    reads: vec![local],
-                    memory: false,
-                };
-                let copy = self.cloned(ty, read, &mut f);
-                if copy.text != f.locals[local] {
-                    f.assign(local, format!("{} = {};", f.locals[local], copy.text));
-                }
-            }
-        }
         self.take_copies(at, &mut f);
         let tail = self.block(body, &mut f)?;
         // With no value at its end the body ends at its `}`, where its
@@ -165,8 +152,6 @@ impl Writer<'_> {
             f.mark = Some(end);
         }
         let tail = f.hold(tail, self.c_type(function.result));
-        // A parameter the body never changes belongs to the caller. Every
-        // other local is dropped, the ones of the blocks at their ends.
         for (local, ty) in function.locals.iter().enumerate() {
             if f.owned[local] && self.counted(*ty) {
                 let name = f.locals[local].clone();
@@ -224,6 +209,9 @@ impl Writer<'_> {
                 format!("const {address}")
             };
         }
+        if function.mutates(local) {
+            return pointer(&self.c_type(function.locals[local]));
+        }
         if self.is_view(at, local) {
             return VIEW.to_string();
         }
@@ -271,7 +259,7 @@ impl Writer<'_> {
         Ok(CExpr::fixed(f.settle_one(held)))
     }
 
-    fn statement(&mut self, statement: &Statement, f: &mut Frame) -> Result<(), Error> {
+    pub(super) fn statement(&mut self, statement: &Statement, f: &mut Frame) -> Result<(), Error> {
         match statement {
             // A local that reads a value where it stays gets it with no
             // copy.
@@ -323,10 +311,11 @@ impl Writer<'_> {
                 }
             }
             Statement::Each {
+                consuming,
                 element,
                 list,
                 body,
-            } => self.each(*element, list, body, f)?,
+            } => self.each(*consuming, *element, list, body, f)?,
             Statement::While { condition, body } => self.repeat(condition, body, f)?,
             Statement::Unrolled(bodies) => self.unrolled(bodies, f)?,
             Statement::For {
@@ -405,6 +394,9 @@ impl Writer<'_> {
     /// wait and every local the function owns are dropped first, as at
     /// the end of the body.
     fn leave_function(&mut self, given: Option<Held>, f: &mut Frame) {
+        for (ty, list, index) in f.drains.clone().into_iter().rev() {
+            self.drop_rest(ty, &list, &index, f);
+        }
         for (ty, waiting) in f.waiting.clone() {
             self.release(ty, &waiting, f);
         }
@@ -644,90 +636,6 @@ impl Writer<'_> {
         let inside = f.close();
         f.nest(vec![(head, inside)]);
         f.exit_label(exit);
-        Ok(())
-    }
-
-    /// A `for .. in`. The array is computed once, and the local `element`
-    /// gets each of its elements in turn.
-    fn each(
-        &mut self,
-        element: usize,
-        list: &Expr,
-        body: &Block,
-        f: &mut Frame,
-    ) -> Result<(), Error> {
-        let Type::Array(at) = list.ty else {
-            return Err(refused());
-        };
-        let element_type = self.program.arrays[at];
-        let (read, owned) = if self.viewable(list, [], &[body], f) {
-            self.operand_read(list, f)?
-        } else {
-            self.operand(list, f)?
-        };
-        let read = if owned || !read.reads.is_empty() || read.memory {
-            self.fixed(read, list.ty, "list", f)
-        } else {
-            read
-        };
-        // An array in a heap keeps the heap from a change while the loop
-        // walks it.
-        let holding = if Self::through_heap(list) {
-            self.held_block(list, f)?
-        } else {
-            None
-        };
-        if let Some(block) = &holding {
-            f.call(format!("{block}->busy += 1;"));
-            f.holds.push(block.clone());
-        }
-        let count = f.temp("int64_t", "count", &member(&read.text, ".count"), false);
-        let index = f.names.local("at");
-        let c_type = self.c_type(element_type);
-        // A heap stays in its array, and the element is a `Weak` to it.
-        let held = match element_type {
-            Type::Heap(at) => Type::Weak(at),
-            other => other,
-        };
-        let place = Place {
-            local: element,
-            reals: 0..self.parts(held),
-            hops: Vec::new(),
-            ty: held,
-        };
-        f.loops.push(Loop::Plain { exit: None });
-        f.open();
-        let item = CExpr::fixed(format!(
-            "(({}){}.data)[{index}]",
-            pointer(&c_type),
-            read.text
-        ));
-        self.set(&place, item, f)?;
-        // An array of its own waits while the body runs, which can leave
-        // the function.
-        let waiting = f.waiting.len();
-        if owned {
-            f.waiting.push((list.ty, read.text.clone()));
-        }
-        self.block(body, f)?;
-        f.waiting.truncate(waiting);
-        let inside = f.close();
-        let Some(Loop::Plain { exit }) = f.loops.pop() else {
-            return Err(refused());
-        };
-        f.nest(vec![(
-            format!(
-                "for (int64_t {index} = 0; {index} < {}; {index}++)",
-                count.text
-            ),
-            inside,
-        )]);
-        f.exit_label(exit);
-        if let Some(block) = holding {
-            f.holds.pop();
-            f.call(format!("{block}->busy -= 1;"));
-        }
-        self.done_with(list.ty, &read.text, owned, f);
         Ok(())
     }
 

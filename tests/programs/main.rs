@@ -32,6 +32,7 @@ mod prints;
 mod projects;
 mod reflection;
 mod scripts;
+mod slices;
 mod statics;
 mod structs;
 mod system;

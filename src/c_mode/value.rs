@@ -8,7 +8,7 @@ use super::{
     Writer,
     calls::Use,
     emit::{CExpr, Frame, address_of},
-    texts::{is_literal_text, literal_text, view_of},
+    texts::{is_literal_text, is_view_local, literal_text, view_of},
     types::list_class,
 };
 use crate::{
@@ -33,6 +33,18 @@ impl Writer<'_> {
             ExprKind::Convert(inner) => {
                 let value = self.value(inner, f)?;
                 self.convert(inner.ty, expr.ty, value, f)
+            }
+            ExprKind::Borrowed(inner, _) => {
+                let (read, _) = self.operand(inner, f)?;
+                if inner.ty == Type::Text && is_view_local(&read.text, f) {
+                    CExpr::fixed(format!("(Text){{{}, 0}}", read.text))
+                } else {
+                    read
+                }
+            }
+            ExprKind::Cloned(inner) if inner.borrowed_branch() => {
+                let read = self.value(inner, f)?;
+                self.cloned(inner.ty, read, f)
             }
             ExprKind::Cloned(inner) => self.value(inner, f)?,
             ExprKind::MovedOut { local, part, place } => {
@@ -69,6 +81,7 @@ impl Writer<'_> {
                 let value = self.value(inner, f)?;
                 value.with(format!("({})~{}", self.c_type(expr.ty), value.text))
             }
+            ExprKind::Mutable(_) => return Err(refused()),
             ExprKind::Local(_) => {
                 let read = self.borrowed(expr, f)?.ok_or_else(refused)?;
                 self.cloned(expr.ty, read, f)
@@ -263,6 +276,7 @@ impl Writer<'_> {
     /// put there first and then read there.
     pub(super) fn borrowed(&mut self, expr: &Expr, f: &mut Frame) -> Result<Option<CExpr>, Error> {
         match &expr.kind {
+            ExprKind::Borrowed(..) => self.value(expr, f).map(Some),
             ExprKind::Block(block)
                 if block.drops.is_empty()
                     && block
@@ -278,15 +292,7 @@ impl Writer<'_> {
                     ) =>
             {
                 for step in &block.steps {
-                    if let Statement::Set {
-                        place,
-                        value,
-                        first,
-                    } = step
-                    {
-                        let computed = self.value(value, f)?;
-                        self.set_step(place, computed, *first, f)?;
-                    }
+                    self.statement(step, f)?;
                 }
                 match block.tail.as_deref() {
                     Some(tail) => self.borrowed(tail, f),
@@ -346,6 +352,22 @@ impl Writer<'_> {
                 function,
                 args,
                 changed: None,
+            } if self.function_at(*function).import_c.as_deref() == Some("Array_slice")
+                && args.first().is_some_and(|base| self.stable_element(base)) =>
+            {
+                Ok(Some(self.invoke(*function, args, None, Use::Read, f)?))
+            }
+            ExprKind::Call { function, .. }
+                if self.function_at(*function).import_c.as_deref() == Some("Text_part")
+                    && self.view_roots(expr, f).is_some() =>
+            {
+                let (read, _) = self.operand_read(expr, f)?;
+                Ok(Some(read))
+            }
+            ExprKind::Call {
+                function,
+                args,
+                changed: None,
             } if self
                 .function_at(*function)
                 .import_c
@@ -371,6 +393,17 @@ impl Writer<'_> {
     fn stable_element(&self, value: &Expr) -> bool {
         match &value.kind {
             ExprKind::Local(_) => true,
+            ExprKind::Block(block) => {
+                block.drops.is_empty()
+                    && block
+                        .steps
+                        .iter()
+                        .all(|step| matches!(step, Statement::Set { .. }))
+                    && matches!(
+                        block.tail.as_deref().map(|tail| &tail.kind),
+                        Some(ExprKind::Local(_))
+                    )
+            }
             ExprKind::Part { base, .. }
             | ExprKind::Element { base, .. }
             | ExprKind::Value { base, .. }
@@ -383,7 +416,7 @@ impl Writer<'_> {
                 .function_at(*function)
                 .import_c
                 .as_deref()
-                .is_some_and(element_lookup) =>
+                .is_some_and(|name| name == "Array_slice" || element_lookup(name)) =>
             {
                 args.first().is_some_and(|base| self.stable_element(base))
             }

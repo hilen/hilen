@@ -22,7 +22,16 @@ impl<'a> Scope<'a> {
         block: &'a Block,
         hint: Option<Type>,
     ) -> Result<typed::Block, Error> {
-        let outer = self.visible.len();
+        self.block_with_element(block, hint, false)
+    }
+
+    fn block_with_element(
+        &mut self,
+        block: &'a Block,
+        hint: Option<Type>,
+        owns_element: bool,
+    ) -> Result<typed::Block, Error> {
+        let outer = self.visible.len() - usize::from(owns_element);
         self.depth += 1;
         self.blocks.push(outer);
         let mut steps = Vec::with_capacity(block.statements.len());
@@ -71,7 +80,7 @@ impl<'a> Scope<'a> {
                     None => found,
                 };
                 self.note_wrap(tail.pos, before, &found);
-                Some(Box::new(self.taken(found, tail.pos)?))
+                Some(Box::new(self.branch_result(found, tail.pos)?))
             }
             None => None,
         };
@@ -106,11 +115,20 @@ impl<'a> Scope<'a> {
 
     /// The body of a loop. A loop gives no value, so its body gives none.
     pub(super) fn looped(&mut self, body: &'a Block) -> Result<typed::Block, Error> {
-        let (outer, before) = (self.locals.len(), self.moved.clone());
+        self.loop_body(body, false)
+    }
+
+    pub(super) fn loop_body(
+        &mut self,
+        body: &'a Block,
+        owns_element: bool,
+    ) -> Result<typed::Block, Error> {
+        let outer = self.locals.len() - usize::from(owns_element);
+        let before = self.moved.clone();
         let parted = self.parted.len();
         self.loops += 1;
         self.loop_blocks.push(self.blocks.len());
-        let block = self.block(body, None);
+        let block = self.block_with_element(body, None, owns_element);
         self.loop_blocks.pop();
         let block = block?;
         self.loops -= 1;
@@ -253,8 +271,7 @@ impl<'a> Scope<'a> {
         if params {
             let first = usize::from(self.signature.owner.is_some());
             let owned = (first..first + self.signature.params.len()).filter(|local| {
-                let owned = matches!(self.locals[*local].kind, Kind::Taken)
-                    || self.changed_params.contains(local);
+                let owned = matches!(self.locals[*local].kind, Kind::Taken);
                 owned && self.drops_own(*local)
             });
             let names: Vec<Dropped> = owned

@@ -234,6 +234,12 @@ impl<'a> Scope<'a> {
                 "call the async function to create a future",
             ));
         }
+        if !signature.mutates.is_empty() {
+            return Err(Error::at(
+                source.pos,
+                format!("`{name}` changes an argument, so call it directly"),
+            ));
+        }
         let gives = signature.result;
         if gives == Type::Unknown {
             self.waits.push(function);

@@ -55,12 +55,19 @@ impl Scope<'_> {
         let ty = self.now(value.ty);
         let waits = matches!(ty, Type::Struct(_) | Type::Array(_) | Type::Dict(_))
             && !self.lines.is_empty()
+            && !value.borrowed_branch()
+            && !self.is_slice(&value)
             && !is_place(&value)
             && !self.is_waiting(&value)
             && self.tables.holds_drop(ty);
         if !waits {
             return value;
         }
+        self.keep_for_line(value, pos)
+    }
+
+    pub(super) fn keep_for_line(&mut self, value: Expr, pos: Pos) -> Expr {
+        let ty = self.now(value.ty);
         let local = self.wait(ty, pos);
         let place = Place {
             local,
@@ -86,6 +93,10 @@ impl Scope<'_> {
     /// A new local for the value with no name of the type `ty` at `pos`,
     /// which waits for the end of the line read now.
     pub(super) fn wait(&mut self, ty: Type, pos: Pos) -> usize {
+        self.wait_at(ty, pos, self.lines.len().checked_sub(1))
+    }
+
+    pub(super) fn wait_at(&mut self, ty: Type, pos: Pos, line: Option<usize>) -> usize {
         let local = self.locals.len();
         self.locals.push(Local {
             name: "",
@@ -94,7 +105,7 @@ impl Scope<'_> {
             declared: None,
             known: None,
         });
-        if let Some(line) = self.lines.last_mut() {
+        if let Some(line) = line.and_then(|at| self.lines.get_mut(at)) {
             line.values.push(local);
             if let Some(at) = line.pos {
                 self.found.note_temp(at, pos, ty);
@@ -125,7 +136,16 @@ impl Scope<'_> {
         self.waiting.iter().any(|(waiting, _)| *waiting == local)
     }
 
-    fn is_waiting(&self, value: &Expr) -> bool {
+    pub(super) fn keep_until_block_end(&mut self, local: usize) {
+        if let Some(line) = self.lines.last_mut()
+            && let Some(at) = line.values.iter().position(|&value| value == local)
+        {
+            line.values.remove(at);
+            self.visible.push(local);
+        }
+    }
+
+    pub(super) fn is_waiting(&self, value: &Expr) -> bool {
         let ExprKind::Block(block) = &value.kind else {
             return false;
         };

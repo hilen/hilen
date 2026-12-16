@@ -241,21 +241,19 @@ impl<'a> Scope<'a> {
         match name {
             CLONE => {
                 let expected = self.expected.take();
+                self.read_branch(base);
                 let value = self.expr(base)?;
                 self.expected = expected;
                 let ty = self.now(value.ty);
                 if ty == Type::Unknown {
                     return Ok(Some(unknown()));
                 }
-                // A value that copies on its own is its own clone, so code
-                // of a template can clone a value of any type.
                 if self.scoped(ty) {
                     return Err(Error::at(pos, "a scoped task cannot be cloned"));
                 }
-                if !tables.moves(ty) {
-                    return Ok(Some(value));
-                }
-                if let Some(why) = tables.not_cloned(ty) {
+                if tables.moves(ty)
+                    && let Some(why) = tables.not_cloned(ty)
+                {
                     return Err(Error::at(
                         pos,
                         format!("{} cannot be cloned, {why}", self.a(ty)),
@@ -280,14 +278,19 @@ impl<'a> Scope<'a> {
                 if !tables.holds_drop(ty) {
                     return Err(no_drop(self.a(ty), pos));
                 }
+                if let Kind::Element(origin) = self.locals[local].kind {
+                    self.loans.retry = Some(origin);
+                }
                 self.loans.require_owner(local);
                 if let Some(why) = self.borrow_conflict(local) {
                     return Err(Error::at(pos, why));
                 }
-                // A parameter the function changes is a copy it owns.
                 let owned = match self.locals[local].kind {
                     Kind::Variable | Kind::Taken => true,
-                    Kind::Parameter => self.changed_params.contains(&local),
+                    Kind::Parameter if self.floor.is_none() => {
+                        self.took_param(local);
+                        true
+                    }
                     _ => false,
                 };
                 if !owned {
@@ -387,6 +390,9 @@ impl<'a> Scope<'a> {
         }
         let local_of = &self.locals[local];
         let name = local_of.name;
+        if let Kind::Element(origin) = local_of.kind {
+            self.loans.retry = Some(origin);
+        }
         // A part of a parameter that moves makes the function take it.
         if let Kind::Lent(Some(base)) = local_of.kind
             && matches!(self.locals[base].kind, Kind::Parameter | Kind::SelfValue)
@@ -427,7 +433,8 @@ impl<'a> Scope<'a> {
                 ),
             )),
             Kind::Parameter | Kind::SelfValue
-                if self.floor.is_none() && !self.tables.holds_heap(ty) =>
+                if self.floor.is_none()
+                    && (!self.tables.holds_heap(ty) || matches!(ty, Type::Array(_))) =>
             {
                 self.took_param(local);
                 Ok(())
@@ -576,6 +583,9 @@ impl<'a> Scope<'a> {
         takes: bool,
     ) -> Result<Expr, Error> {
         let lending = !takes && !matches!(self.now(wanted), Type::Heap(_));
+        if lending {
+            self.read_branch(arg);
+        }
         let outer = std::mem::replace(&mut self.lending, lending);
         let found = self.typed(arg, wanted);
         self.lending = outer;
@@ -604,7 +614,7 @@ impl<'a> Scope<'a> {
         range
             .filter(|at| {
                 let local = &self.locals[*at];
-                matches!(local.kind, Kind::Element | Kind::Lent(_))
+                matches!(local.kind, Kind::Element(_) | Kind::Lent(_))
                     && self.tables.moves(self.now(local.ty))
             })
             .collect()
@@ -616,7 +626,7 @@ impl<'a> Scope<'a> {
         (0..params)
             .filter(|at| match self.locals[*at].kind {
                 Kind::Taken => true,
-                Kind::SelfValue => receiver,
+                Kind::SelfValue | Kind::NumberSelf => receiver,
                 _ => false,
             })
             .collect()
@@ -625,23 +635,33 @@ impl<'a> Scope<'a> {
     /// Notes the array a `for` loop walks, when a local holds it, so the
     /// loop cannot change it: the loop reads it where it is. An array in a
     /// heap is kept by the heap at run time instead.
-    pub(super) fn walk(&mut self, list: &Expr, source: &ast::Expr) -> bool {
+    pub(super) fn walk(&mut self, list: &Expr, source: &ast::Expr) {
+        if let ExprKind::Borrowed(_, origin) = list.kind {
+            for &(branch, local) in &self.loans.branch_roots {
+                if branch == origin
+                    && let Some(place) = self.place(&self.local(local))
+                {
+                    self.walked
+                        .push((place, self.locals[local].name.to_string()));
+                }
+            }
+            return;
+        }
         let Type::Array(_) = self.now(list.ty) else {
-            return false;
+            return;
         };
-        let Some(place) = self.place(list) else {
-            return false;
+        let Some(place) = self.slice_source(list).or_else(|| self.place(list)) else {
+            return;
         };
         if place
             .hops
             .iter()
             .any(|hop| matches!(hop.into, Inside::Heap { .. }))
         {
-            return false;
+            return;
         }
         let name = written(source).unwrap_or_else(|| self.locals[place.local].name.to_string());
         self.walked.push((place, name));
-        true
     }
 }
 

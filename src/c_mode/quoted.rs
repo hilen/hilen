@@ -176,6 +176,7 @@ impl Tally<'_> {
                 element,
                 list,
                 body,
+                ..
             } => {
                 self.changed(*element);
                 self.expr(list);
@@ -209,6 +210,7 @@ impl Tally<'_> {
             | ExprKind::PrintText(..)
             | ExprKind::Text(_)
             | ExprKind::Known(_) => {}
+            ExprKind::Mutable(place) => self.place(place),
             ExprKind::Local(local) => self.escapes(*local),
             ExprKind::Heap(HeapOp::Move { local, .. }) => self.changed(*local),
             ExprKind::MovedOut { local, part, place } => {
@@ -220,6 +222,7 @@ impl Tally<'_> {
             }
             ExprKind::Heap(HeapOp::Get(inner) | HeapOp::Deref { base: inner, .. })
             | ExprKind::Convert(inner)
+            | ExprKind::Borrowed(inner, _)
             | ExprKind::Cloned(inner)
             | ExprKind::Flip(inner)
             | ExprKind::Negate(inner)

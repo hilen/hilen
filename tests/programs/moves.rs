@@ -1,6 +1,5 @@
 //! Texts, lists, dictionaries and function values move, and only
-//! `clone()` copies them. A function takes the values it keeps or changes,
-//! and is lent the rest.
+//! `clone()` copies them.
 
 use std::process::Command;
 
@@ -57,7 +56,7 @@ main {{
 
 /// What a program prints, and how many texts, lists and function values
 /// it copied.
-fn copies(source: &str) -> (String, i64) {
+pub(super) fn copies(source: &str) -> (String, i64) {
     let (dir, output) = build(source);
     assert!(
         output.status.success(),
@@ -468,4 +467,328 @@ main {
         reason.contains("borrowed by an earlier argument"),
         "{reason}"
     );
+}
+
+#[test]
+fn branches_move_only_when_kept() {
+    let source = r#"main {
+    xs = ["a"]
+    ys = ["b"]
+    flag = xs.count == 1
+    print(if flag { xs } else { ys })
+    zs = if flag { xs } else { ys }
+    print(zs)
+}
+"#;
+    assert_eq!(freed(source), "[\"a\"]\n[\"a\"]\n");
+    assert_eq!(copies(source).1, 0);
+    for name in ["xs", "ys"] {
+        let message = error(&source.replace("print(zs)", &format!("print({name})")));
+        assert!(message.contains("moved away on line 6"), "{message}");
+    }
+}
+
+#[test]
+fn consuming_loops_move_without_cloning() {
+    let source = r#"collect(xs: [Text]) -> [Text] {
+    kept: [Text] = []
+    for x in xs {
+        if x == "skip" { continue }
+        if x == "stop" { break }
+        kept.append(x)
+    }
+    kept
+}
+
+main {
+    words = ["first" "skip" "second" "stop" "last"]
+    print(collect(words))
+}
+"#;
+    assert_eq!(freed(source), "[\"first\" \"second\"]\n");
+    assert_eq!(copies(source).1, 0);
+    let message = error(&source.replace(
+        "print(collect(words))",
+        "print(collect(words))\n    print(words)",
+    ));
+    assert!(message.contains("moved away"), "{message}");
+}
+
+#[test]
+fn consuming_loops_return_owned_heaps() {
+    let source = r#"Node { value: I64 }
+first(xs: [Heap<Node>]) -> Heap<Node>? {
+    for x in xs {
+        if x.value == 2 { return Some(x) }
+    }
+    None
+}
+
+main {
+    nodes = [Heap.new(Node { value: 1 }) Heap.new(Node { value: 2 }) Heap.new(Node { value: 3 })]
+    print(first(nodes)!.value)
+}
+"#;
+    assert_eq!(freed(source), "2\n");
+}
+
+#[test]
+fn nested_branches_borrow_for_calls_and_move_for_assignment() {
+    let source = r#"Side { Left Right }
+show [Text] { print(a) }
+main {
+    xs = ["a"]
+    ys = ["b"]
+    side = Side.Left
+    flag = xs.count == 1
+    show(side { Left if flag { xs } else { ys } Right ["c"] })
+    show(if flag { ["d"] } else { xs })
+    zs = side { Left if flag { xs } else { ys } Right ["c"] }
+    print(zs)
+}
+"#;
+    assert_eq!(freed(source), "[\"a\"]\n[\"d\"]\n[\"a\"]\n");
+    assert_eq!(copies(source).1, 0);
+    let message = error(&source.replace("print(zs)", "print(ys)"));
+    assert!(message.contains("moved away"), "{message}");
+}
+
+#[test]
+fn consuming_loops_drop_every_item_once_on_error() {
+    let source = r#"File { name: Text }
+File {
+    drop { print("close {name}") }
+}
+check Text -> Result {
+    if a == "two" { return Err("stop") }
+    Ok
+}
+walk(files: [File]) -> Result {
+    kept: [File] = []
+    for file in files {
+        check(file.name)?
+        kept.append(file)
+    }
+    Ok
+}
+main {
+    files = [File { name: "one" } File { name: "two" } File { name: "three" }]
+    print(walk(files))
+}
+"#;
+    let out = freed(source);
+    for name in ["one", "two", "three"] {
+        assert_eq!(out.matches(&format!("close {name}")).count(), 1, "{out}");
+    }
+    assert!(out.contains("stop"), "{out}");
+}
+
+#[test]
+fn conditional_moves_consume_but_clones_borrow() {
+    let source = r#"main {
+    words = ["a" "b"]
+    kept: [Text] = []
+    for word in words {
+        if word == "a" { kept.append(word.clone()) }
+    }
+    print(words)
+}
+"#;
+    assert_eq!(freed(source), "[\"a\" \"b\"]\n");
+    assert_eq!(copies(source).1, 1);
+    let message = error(&source.replace("word.clone()", "word"));
+    assert!(message.contains("moved away"), "{message}");
+}
+
+#[test]
+fn branch_readers_leave_sources_intact() {
+    let source = r#"show T { print(a) }
+main {
+    xs = ["a"]
+    ys = ["b"]
+    flag = xs.count == 1
+    print((if flag { xs } else { ys }).count)
+    show(if flag { xs } else { ys })
+    copy = (if flag { xs } else { ys }).clone()
+    print(copy)
+    print(xs)
+    print(ys)
+}
+"#;
+    assert_eq!(freed(source), "1\n[\"a\"]\n[\"a\"]\n[\"a\"]\n[\"b\"]\n");
+    assert_eq!(
+        copies(source).1,
+        copies(&source.replace("(if flag { xs } else { ys }).clone()", "xs.clone()")).1
+    );
+}
+
+#[test]
+fn branch_arguments_protect_all_possible_sources() {
+    let source = r#"keep(left: [Text], right: [Text]) -> [Text] {
+    print(left)
+    right
+}
+main {
+    xs = ["a"]
+    ys = ["b"]
+    print(keep(if xs.count == 1 { xs } else { ys }, ys))
+}
+"#;
+    let message = error(source);
+    assert!(
+        message.contains("borrowed by an earlier argument"),
+        "{message}"
+    );
+}
+
+#[test]
+fn loop_ownership_reaches_the_chosen_array() {
+    let source = r#"main {
+    xs = ["a"]
+    ys = ["b"]
+    flag = xs.count == 1
+    for word in (if flag { xs } else { ys }) {
+        print(word)
+    }
+    print(ys)
+}
+"#;
+    assert_eq!(freed(source), "a\n[\"b\"]\n");
+    assert_eq!(copies(source).1, 0);
+    let message = error(&source.replace("print(word)", "kept = [word]\n        print(kept)"));
+    assert!(message.contains("moved away"), "{message}");
+}
+
+#[test]
+fn consuming_nested_loops_clean_up_on_return() {
+    let source = r#"find(groups: [[Text]]) -> Text {
+    for group in groups {
+        for word in group {
+            if word == "two" { return word }
+        }
+    }
+    "none"
+}
+main {
+    print(find([["one" "two" "three"] ["four"]]))
+    print(find([]))
+}
+"#;
+    assert_eq!(freed(source), "two\nnone\n");
+    assert_eq!(copies(source).1, 0);
+}
+
+#[test]
+fn comparing_branches_borrows_their_text() {
+    let source = r#"main {
+    x = "a" + "b"
+    y = "c" + "d"
+    flag = x.count == 2
+    print((if flag { x } else { y }) < (if flag { y } else { x }))
+    expect((if flag { x } else { y }) < (if flag { y } else { x }))
+    print(x)
+    print(y)
+}
+"#;
+    assert_eq!(freed(source), "true\nab\ncd\n");
+    assert_eq!(copies(source).1, 0);
+}
+
+#[test]
+fn take_from_a_branch_moves_without_cloning() {
+    let source = r#"choose(flag: Bool, x: Heap<[Text]>, y: Heap<[Text]>) -> [Text] {
+    if flag { x.take() } else { y.take() }
+}
+main {
+    print(choose(true, Heap.new(["a"]), Heap.new(["b"])))
+    print(choose(false, Heap.new(["c"]), Heap.new(["d"])))
+}
+"#;
+    assert_eq!(freed(source), "[\"a\"]\n[\"d\"]\n");
+    assert_eq!(copies(source).1, 0);
+}
+
+#[test]
+fn mutable_arguments_propagate_through_calls_without_copies() {
+    let source = r#"State { count: I64 names: [Text] }
+forward(s: State) {
+    bump(s.count)
+    add(s.names)
+}
+bump I64 { a += 1 }
+add [Text] { a.append("new") }
+punctuate Text { a += "!" }
+main {
+    s = State { count: 1 names: ["old"] }
+    forward(s)
+    punctuate(s.names[0])
+    print(s.count)
+    print(s.names)
+}
+"#;
+    assert_eq!(freed(source), "2\n[\"old!\" \"new\"]\n");
+    assert_eq!(copies(source).1, 0);
+}
+
+#[test]
+fn mutable_dictionary_and_array_elements_stay_with_the_caller() {
+    let source = r#"bump I64 { a += 1 }
+set [Text: I64] { a["key"] = 4 }
+main {
+    xs: [I64] = [1 2]
+    items: [Text: I64] = [:]
+    set(items)
+    bump(items["key"])
+    bump(xs[1])
+    print(items["key"])
+    print(xs)
+}
+"#;
+    assert_eq!(freed(source), "5\n[1 3]\n");
+    assert_eq!(copies(source).1, 0);
+}
+
+#[test]
+fn mutable_arguments_accept_clones_and_replace_owned_values() {
+    let source = r#"replace [Text] {
+    a = ["changed"]
+    a.count
+}
+increment I64 { a += 1 }
+main {
+    xs = ["old"]
+    print(replace(xs.clone()))
+    print(xs)
+    print(replace(xs))
+    print(xs)
+    n: I64 = 4
+    increment(n.clone())
+    print(n)
+}
+"#;
+    assert_eq!(freed(source), "1\n[\"old\"]\n1\n[\"changed\"]\n4\n");
+}
+
+#[test]
+fn mutable_arguments_reject_aliases_but_allow_distinct_fields() {
+    let source = r#"Pair { x: I64 y: I64 }
+both(x: I64, y: I64) { x += 2
+    y += 3
+}
+main {
+    pair = Pair { x: 1 y: 1 }
+    both(pair.x, pair.y)
+    print(pair.x)
+    print(pair.y)
+}
+"#;
+    assert_eq!(freed(source), "3\n4\n");
+    for update in ["y += 3", "print(y)"] {
+        let message = error(
+            &source
+                .replace("pair.y)", "pair.x)")
+                .replace("y += 3", update),
+        );
+        assert!(message.contains("another argument"), "{message}");
+    }
 }
