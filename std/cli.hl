@@ -99,12 +99,12 @@ CliParser {
                 if i > 0 and 'a' <= name.byte(i - 1) <= 'z' {
                     word += "-"
                 }
-                word += letter(Z(c) + 32)
+                word += letter(I64(c) + 32)
             } else {
                 if c == '_' {
                     word += "-"
                 } else {
-                    word += letter(Z(c))
+                    word += letter(I64(c))
                 }
             }
         }
@@ -143,7 +143,7 @@ CliParser {
         exit(0)
     }
 
-    find(key: Text) -> Z? {
+    find(key: Text) -> I64? {
         for i = 0..fields.count {
             if fields[i].named and (key == "--{fields[i].name}" or key == fields[i].short(fields)) {
                 return Some(i)

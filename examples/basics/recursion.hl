@@ -1,4 +1,4 @@
-factorial Z -> Z = if a <= 1 { 1 } else { a * factorial(a - 1) }
+factorial I64 -> I64 = if a <= 1 { 1 } else { a * factorial(a - 1) }
 
 main {
     print(factorial(5))

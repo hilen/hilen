@@ -34,7 +34,7 @@ pub struct Notes {
     /// `+ C { .. }`.
     pub operator_names: Vec<usize>,
     /// Each `<` and `>` around the type of a template struct, like the 2
-    /// of `Pair<R>`. A `>=` among them is that `>` with a `=` typed right
+    /// of `Pair<F64>`. A `>=` among them is that `>` with a `=` typed right
     /// behind it.
     pub type_brackets: Vec<usize>,
     /// Each `(` that starts the value of an arm, like the one of
@@ -45,7 +45,7 @@ pub struct Notes {
     /// its value, where any other `[` starts a new value.
     pub index_brackets: Vec<usize>,
     /// Each `[` and `(` that starts the head of a function made in place,
-    /// like the 2 of `fn[step](a: R)`. They stand right at the token in
+    /// like the 2 of `fn[step](a: F64)`. They stand right at the token in
     /// front of them.
     pub lambda_heads: Vec<usize>,
     /// Each token of a header of C behind its `<`, up to its `>`, like the
@@ -344,7 +344,7 @@ impl Parser<'_> {
 
     /// A type starts `ahead` tokens after the next one: a name with a
     /// capital first letter, one with a library in front of it, like
-    /// `geo.Point`, or an array or a dictionary type, like `[R]`.
+    /// `geo.Point`, or an array or a dictionary type, like `[F64]`.
     fn type_at(&self, ahead: usize) -> bool {
         self.capital_at(ahead)
             || self.library_at(ahead)
@@ -394,7 +394,7 @@ impl Parser<'_> {
         self.library_at(0) && self.peek_at(3) == &TokenKind::LeftBrace && self.heads_method(4)
     }
 
-    /// A struct, like `Point { x: R y: R }`.
+    /// A struct, like `Point { x: F64 y: F64 }`.
     fn structure(&mut self) -> Result<Struct, Error> {
         let start = self.start();
         let (name, pos) = self.name("a struct name")?;
@@ -435,7 +435,7 @@ impl Parser<'_> {
 
     /// A `=` stands on the line of the token `ahead` tokens after the
     /// next one. A new name with a function type has it behind the type,
-    /// like `f: R -> R = 2 * a`, where a field has none.
+    /// like `f: F64 -> F64 = 2 * a`, where a field has none.
     fn line_assigns(&self, ahead: usize) -> bool {
         let start = (self.at + ahead).min(self.tokens.len() - 1);
         let line = self.tokens[start].pos.line;
@@ -542,8 +542,8 @@ impl Parser<'_> {
     }
 
     /// A new name of a function with its type written, like
-    /// `total: R = 0`, or behind `let`, which `fresh` says, like
-    /// `let total = 0` or `let total: R = 0`. Its value ends with its
+    /// `total: F64 = 0`, or behind `let`, which `fresh` says, like
+    /// `let total = 0` or `let total: F64 = 0`. Its value ends with its
     /// line, or with the block of an `else` behind it, which makes it a
     /// guard.
     fn declaration(&mut self, fresh: bool) -> Result<Statement, Error> {
@@ -580,7 +580,7 @@ impl Parser<'_> {
         })
     }
 
-    /// A constant, like `TAU = 2 * PI` or `HALF: R = 0.5`. Its value
+    /// A constant, like `TAU = 2 * PI` or `HALF: F64 = 0.5`. Its value
     /// ends with its line.
     fn named_value(&mut self) -> Result<Constant, Error> {
         let start = self.start();

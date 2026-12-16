@@ -6,15 +6,15 @@ use super::{Symbol, alone, index};
 /// nothing.
 #[test]
 fn a_new_value_from_the_old_one_gives_nothing() {
-    let source = "tick R {
+    let source = "tick F64 {
     total = a
     total++
 }
-add R {
+add F64 {
     total = a
     total += 2
 }
-next R {
+next F64 {
     total = a
     total++
     total
@@ -25,7 +25,7 @@ next R {
         let symbol = Symbol::Function(name.to_string());
         alone(&index).describe(&symbol, source).unwrap()
     };
-    assert_eq!(describe("tick"), "tick R");
-    assert_eq!(describe("add"), "add R");
-    assert_eq!(describe("next"), "next R -> R");
+    assert_eq!(describe("tick"), "tick F64");
+    assert_eq!(describe("add"), "add F64");
+    assert_eq!(describe("next"), "next F64 -> F64");
 }

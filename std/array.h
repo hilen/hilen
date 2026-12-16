@@ -62,7 +62,7 @@ Option Array_first(const Array *list, const hilen_type *type);
 Option Array_last(const Array *list, const hilen_type *type);
 bool Array_contains(const Array *list, const void *value, hilen_key_same same,
                     const hilen_type *type);
-Option_Z Array_index_of(const Array *list, const void *value, hilen_key_same same,
+Option_I64 Array_index_of(const Array *list, const void *value, hilen_key_same same,
                         const hilen_type *type);
 Array Array_slice(const Array *list, int64_t from, int64_t to, const hilen_type *type);
 Array Array_reversed(const Array *list, const hilen_type *type);

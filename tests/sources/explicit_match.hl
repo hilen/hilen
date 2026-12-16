@@ -1,17 +1,17 @@
 Shape {
-    Circle(R)
-    Rect(R R)
+    Circle(F64)
+    Rect(F64 F64)
 }
 
 main {
     shape = Shape.Rect(3 4)
     match shape {
-        Shape.Circle(r: R) => { print(r) }
-        Shape.Rect(w: R h: R) => { print(w * h) }
+        Shape.Circle(r: F64) => { print(r) }
+        Shape.Rect(w: F64 h: F64) => { print(w * h) }
     }
-    found: Z? = 7
+    found: I64? = 7
     match found {
-        Option<Z>.Some(n: Z) => { print(n) }
-        Option<Z>.None => {}
+        Option<I64>.Some(n: I64) => { print(n) }
+        Option<I64>.None => {}
     }
 }

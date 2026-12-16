@@ -118,7 +118,7 @@ fn each_test_has_a_lens_that_runs_it() {
 /// its lens and each of its lines gets colors.
 #[test]
 fn a_file_with_raw_texts_keeps_its_lens_and_its_colors() {
-    let source = "Point {\n    x: R\n}\n\nmain {\n    text = `{\"x\": 1}`\n    long = `[\n      1\n    ]`\n    p: Point = from_json(text)?\n    print(p)\n}\n";
+    let source = "Point {\n    x: F64\n}\n\nmain {\n    text = `{\"x\": 1}`\n    long = `[\n      1\n    ]`\n    p: Point = from_json(text)?\n    print(p)\n}\n";
     let mut editor = Editor::start();
     let uri = Uri::from_str("file:///project/main.hl").unwrap();
     let file = TextDocumentIdentifier::new(uri.clone());

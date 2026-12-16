@@ -72,7 +72,7 @@ const NAME: &str = "hilen";
 /// The type of each written number of a text, as the compiler settles it
 /// from the function the number stands in. None for a text with a
 /// mistake, and for a file that needs the other files of its project: a
-/// number is shown as a `Z` there, or as an `R` when it has a `.`.
+/// number is shown as an `I64` there, or as an `F64` when it has a `.`.
 fn settled(text: &str, scan: &Scan) -> Numbers {
     if scan.error.is_some() {
         return Numbers::new();
@@ -196,10 +196,7 @@ fn read<N: NotificationKind>(params: Value) -> Option<N::Params> {
     match from_value(params) {
         Ok(params) => Some(params),
         Err(error) => {
-            eprintln!(
-                "hl lsp: the params of {} were not read: {error}",
-                N::METHOD
-            );
+            eprintln!("hl lsp: the params of {} were not read: {error}", N::METHOD);
             None
         }
     }
@@ -652,7 +649,7 @@ impl Server {
     }
 
     /// What each function gives that leaves that to its body, as a hint
-    /// behind its head: an editor shows `-> R` there in gray. Only the
+    /// behind its head: an editor shows `-> F64` there in gray. Only the
     /// hints inside the asked part of the file come.
     fn hints(&self, params: &InlayHintParams) -> Option<Vec<InlayHint>> {
         let view = self.view(&params.text_document.uri)?;

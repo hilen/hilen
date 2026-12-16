@@ -1,6 +1,6 @@
 main {
-    count: Z = 5
+    count: I64 = 5
     print(count / 2)
-    print(R(count) / 2)
-    print(Z(2.9))
+    print(F64(count) / 2)
+    print(I64(2.9))
 }

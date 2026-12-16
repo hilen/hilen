@@ -13,22 +13,22 @@ typedef struct Option {
     void *value;
 } Option;
 
-typedef struct Option_R {
+typedef struct Option_F64 {
     Option_Case tag;
     union {
         struct {
             double value_0;
         } Some;
     } as;
-} Option_R;
+} Option_F64;
 
-typedef struct Option_Z {
+typedef struct Option_I64 {
     Option_Case tag;
     union {
         struct {
             int64_t value_0;
         } Some;
     } as;
-} Option_Z;
+} Option_I64;
 
 #endif

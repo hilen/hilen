@@ -205,7 +205,7 @@ mod tests {
             forwarded(&[
                 "Array moved = out;",
                 "out = (Array){};",
-                "Array_drop(out, &table_R_list);",
+                "Array_drop(out, &table_F64_list);",
                 "return moved;",
             ]),
             ["return out;"]

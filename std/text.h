@@ -34,7 +34,7 @@ uint64_t hilen_hash_text(uint64_t hash, TextView text);
 Text Text_add(TextView first, TextView second);
 void Text_add_assign(Text *text, TextView piece);
 void Text_add_assign_bytes(Text *text, const char *bytes, int64_t added);
-Option_R Text_number(TextView text);
+Option_F64 Text_number(TextView text);
 Array Text_lines(TextView text);
 Array Text_lines_views(TextView text);
 Array Text_words(TextView text);

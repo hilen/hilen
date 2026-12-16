@@ -12,18 +12,18 @@ Pair { first: T second: T }
 Pair {
     swapped = Pair { first: second second: first }
     + Pair = Pair { first: first + a.first second: second + a.second }
-    * R = Pair { first: first * a second: second * a }
+    * F64 = Pair { first: first * a second: second * a }
     sum = first + second
 }
 
 flip Pair = a.swapped
 
-total Pair<R> = a.first + a.second
+total Pair<F64> = a.first + a.second
 
 main {
     p = Pair { first: 1 second: 2 }
     q = Pair { first: 1i second: 2 + 3i }
-    typed: Pair<Pair<R>> = Pair { first: p second: p }
+    typed: Pair<Pair<F64>> = Pair { first: p second: p }
     turned = flip(q)
     both = p + p
     scaled = q * 2
@@ -61,19 +61,19 @@ fn t_is_the_type_of_a_template() {
 fn a_value_of_a_template_struct_has_the_type_of_its_values() {
     let index = full(PAIR);
     let describe = |name: &str| known(&index).describe(&local(MAIN, name), PAIR).unwrap();
-    assert_eq!(describe("p"), "p: Pair<R>");
+    assert_eq!(describe("p"), "p: Pair<F64>");
     assert_eq!(describe("q"), "q: Pair<C>");
-    assert_eq!(describe("typed"), "typed: Pair<Pair<R>>");
+    assert_eq!(describe("typed"), "typed: Pair<Pair<F64>>");
     // A field, a method and an operator of a template struct give the `T` of
     // the value they are used on.
     assert_eq!(describe("part"), "part: C");
-    assert_eq!(describe("back"), "back: Pair<R>");
-    assert_eq!(describe("deep"), "deep: R");
-    assert_eq!(describe("both"), "both: Pair<R>");
+    assert_eq!(describe("back"), "back: Pair<F64>");
+    assert_eq!(describe("deep"), "deep: F64");
+    assert_eq!(describe("both"), "both: Pair<F64>");
     assert_eq!(describe("scaled"), "scaled: Pair<C>");
     // A function takes the `T` from the value of the call.
     assert_eq!(describe("turned"), "turned: Pair<C>");
-    assert_eq!(describe("whole"), "whole: R");
+    assert_eq!(describe("whole"), "whole: F64");
 }
 
 #[test]
@@ -85,7 +85,7 @@ fn a_template_says_what_it_gives_as_far_as_the_tokens_tell() {
     };
     // A `Pair` with no `< >` is the one of `T`.
     assert_eq!(function("flip"), "flip Pair -> Pair");
-    assert_eq!(function("total"), "total Pair<R> -> R");
+    assert_eq!(function("total"), "total Pair<F64> -> F64");
     // What an operator gives for 2 values of `T` depends on the type.
     assert_eq!(function("square"), "square T");
     let of_pair = |name: &str| known(&index).describe(&method("Pair", name), PAIR).unwrap();
@@ -96,9 +96,9 @@ fn a_template_says_what_it_gives_as_far_as_the_tokens_tell() {
 #[test]
 fn a_struct_in_angle_brackets_is_a_name_like_any_other() {
     let index = full(PAIR);
-    // The `Pair` of `total Pair<R>`.
+    // The `Pair` of `total Pair<F64>`.
     let pair = index
-        .name_at(byte(PAIR, "Pair<R> =", 0))
+        .name_at(byte(PAIR, "Pair<F64> =", 0))
         .unwrap()
         .symbol
         .clone();
@@ -109,8 +109,12 @@ fn a_struct_in_angle_brackets_is_a_name_like_any_other() {
         Some((Home::Here, defined..defined + 4))
     );
     assert_eq!(index.uses(&pair).len(), PAIR.matches("Pair").count());
-    // The `R` in the `< >` too.
-    let real = index.name_at(byte(PAIR, "R> =", 0)).unwrap().symbol.clone();
+    // The `F64` in the `< >` too.
+    let real = index
+        .name_at(byte(PAIR, "F64> =", 0))
+        .unwrap()
+        .symbol
+        .clone();
     assert_eq!(real, Symbol::Type(Ty::Real));
     // A dot behind a value of a template struct offers what every `Pair`
     // has.
@@ -122,7 +126,7 @@ fn a_struct_in_angle_brackets_is_a_name_like_any_other() {
 /// nothing behind it yet ends nothing.
 #[test]
 fn a_type_that_is_still_typed_is_read() {
-    let glued = "total Pair<R>= a\nX: Pair<R>= total\n";
+    let glued = "total Pair<F64>= a\nX: Pair<F64>= total\n";
     let index = index(glued);
     let pair = Ty::one("Pair", Ty::Real);
     assert_eq!(index.functions[0].locals[0].ty, Some(pair.clone()));
@@ -131,7 +135,7 @@ fn a_type_that_is_still_typed_is_read() {
     let alone = Known::new(&index, &[]);
     assert_eq!(
         alone.describe(&total, glued).unwrap(),
-        "total Pair<R> -> Pair<R>"
+        "total Pair<F64> -> Pair<F64>"
     );
     assert_eq!(index.constants[0].ty, Some(pair));
 
@@ -157,7 +161,7 @@ zip<First, Second>(xs: [First], ys: [Second]) -> [Table<First, Second>] {
 show<Item> Item -> Text = \"{Item}\"
 
 main {
-    t: Table<Text, R> = Table { keys: [\"a\"] values: [1] }
+    t: Table<Text, F64> = Table { keys: [\"a\"] values: [1] }
     keys = t.keys
     first = t.first_key
     pairs = zip<Text, _>([\"a\"], [true])
@@ -212,7 +216,7 @@ fn a_value_of_a_template_with_type_names_has_its_types() {
     let index = full(TABLE);
     let main = index.functions.len() - 1;
     let describe = |name: &str| known(&index).describe(&local(main, name), TABLE).unwrap();
-    assert_eq!(describe("t"), "t: Table<Text, R>");
+    assert_eq!(describe("t"), "t: Table<Text, F64>");
     assert_eq!(describe("keys"), "keys: [Text]");
     assert_eq!(describe("first"), "first: Text?");
     assert_eq!(describe("pairs"), "pairs: [Table<Text, Bool>]");

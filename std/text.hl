@@ -1,11 +1,11 @@
-letter(code: Z) -> Text { import C }
+letter(code: I64) -> Text { import C }
 
 Text {
-    count -> Z { import C }
+    count -> I64 { import C }
 
     is_empty -> Bool { import C }
 
-    number -> R? { import C }
+    number -> F64? { import C }
 
     lines -> [Text] { import C }
 
@@ -13,7 +13,7 @@ Text {
 
     trim -> Text { import C }
 
-    size -> Z { import C }
+    size -> I64 { import C }
 
     split(separator: Text) -> [Text] { import C }
 
@@ -23,9 +23,9 @@ Text {
 
     ends_with(part: Text) -> Bool { import C }
 
-    byte(at: Z) -> U8 { import C }
+    byte(at: I64) -> U8 { import C }
 
-    part(from: Z, to: Z) -> Text { import C }
+    part(from: I64, to: I64) -> Text { import C }
 
     + Text -> Text { import C }
 

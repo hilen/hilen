@@ -1,14 +1,14 @@
 struct Point {
-    x: R
-    y: R
+    x: F64
+    y: F64
 }
 
 impl Point {
-    fn length(self: Point) -> R {
+    fn length(self: Point) -> F64 {
         return sqrt(self.x * self.x + self.y * self.y)
     }
 
-    fn shift(mut self: Point, a: R) -> Void {
+    fn shift(mut self: Point, a: F64) -> Void {
         self.x += a
     }
 }
@@ -18,9 +18,9 @@ enum Ip {
     V6
 }
 
-const STEP: R = 10.0
+const STEP: F64 = 10.0
 
-fn twice(f: R -> R, x: R) -> R {
+fn twice(f: F64 -> F64, x: F64) -> F64 {
     return f(f(x))
 }
 
@@ -31,8 +31,8 @@ fn main() -> Void {
     print(p)
     let ip: Ip = Ip.V6
     print(ip)
-    let step: R = STEP
-    print(twice(fn[step](a: R) -> R { return a + step }, 1.0))
-    let found: Z? = Option<Z>.Some(2)
+    let step: F64 = STEP
+    print(twice(fn[step](a: F64) -> F64 { return a + step }, 1.0))
+    let found: I64? = Option<I64>.Some(2)
     print(found)
 }

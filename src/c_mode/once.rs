@@ -814,8 +814,8 @@ mod tests {
         assert_eq!(back("if (a) hilen_fail(given);"), None);
         assert_eq!(call("show(given);", "g(&a)", None), None);
         assert_eq!(
-            call("Array v = given;", "Array_new(0, &table_R_list)", None).as_deref(),
-            Some("Array v = Array_new(0, &table_R_list);")
+            call("Array v = given;", "Array_new(0, &table_F64_list)", None).as_deref(),
+            Some("Array v = Array_new(0, &table_F64_list);")
         );
     }
 
@@ -849,7 +849,7 @@ mod tests {
     fn an_element_is_read_where_it_is_found() {
         let given = Given {
             name: "at".to_string(),
-            value: "Array_index(&v, i, &table_R_list)".to_string(),
+            value: "Array_index(&v, i, &table_F64_list)".to_string(),
             changes: None,
             base: "at".to_string(),
             cast: Some("double *".to_string()),
@@ -857,14 +857,14 @@ mod tests {
         };
         assert_eq!(
             put_back("double item = *at;", &given, &[], &HashSet::new()).as_deref(),
-            Some("double item = *(double *)Array_index(&v, i, &table_R_list);")
+            Some("double item = *(double *)Array_index(&v, i, &table_F64_list);")
         );
         assert_eq!(
             put_back("(*at) = 1.0;", &given, &[], &HashSet::new()).as_deref(),
-            Some("(*(double *)Array_index(&v, i, &table_R_list)) = 1.0;")
+            Some("(*(double *)Array_index(&v, i, &table_F64_list)) = 1.0;")
         );
         let found = Given {
-            value: "Array_index_mut(&v, i, &table_R_list)".to_string(),
+            value: "Array_index_mut(&v, i, &table_F64_list)".to_string(),
             lookup: false,
             ..given
         };
@@ -879,13 +879,13 @@ mod tests {
     #[test]
     fn a_read_of_what_the_call_gives_runs_after_it() {
         assert_eq!(
-            back("int64_t item = *(int64_t *)Array_index(&places, given, &table_Z_list);")
+            back("int64_t item = *(int64_t *)Array_index(&places, given, &table_I64_list);")
                 .as_deref(),
-            Some("int64_t item = *(int64_t *)Array_index(&places, f(x), &table_Z_list);")
+            Some("int64_t item = *(int64_t *)Array_index(&places, f(x), &table_I64_list);")
         );
         assert_eq!(
-            back("(*(int64_t *)Array_index_mut(&count, given, &table_Z_list)) = r;").as_deref(),
-            Some("(*(int64_t *)Array_index_mut(&count, f(x), &table_Z_list)) = r;")
+            back("(*(int64_t *)Array_index_mut(&count, given, &table_I64_list)) = r;").as_deref(),
+            Some("(*(int64_t *)Array_index_mut(&count, f(x), &table_I64_list)) = r;")
         );
         assert_eq!(back("x = *(int64_t *)g(y) + given;"), None);
         let lookup = Given {
@@ -926,8 +926,8 @@ mod tests {
             Some("x = (*at).y;")
         );
         assert_eq!(
-            back("return ((closure_fn_R_to_R)f.type->code)(&f, given);").as_deref(),
-            Some("return ((closure_fn_R_to_R)f.type->code)(&f, f(x));")
+            back("return ((closure_fn_F64_to_F64)f.type->code)(&f, given);").as_deref(),
+            Some("return ((closure_fn_F64_to_F64)f.type->code)(&f, f(x));")
         );
     }
 
@@ -937,21 +937,21 @@ mod tests {
     fn calls_that_only_stop_run_in_either_order() {
         assert_eq!(
             call(
-                "(*(int64_t *)Array_index_mut(&count, r, &table_Z_list)) = given;",
+                "(*(int64_t *)Array_index_mut(&count, r, &table_I64_list)) = given;",
                 "int64_sub(n, 1)",
                 None
             )
             .as_deref(),
-            Some("(*(int64_t *)Array_index_mut(&count, r, &table_Z_list)) = int64_sub(n, 1);")
+            Some("(*(int64_t *)Array_index_mut(&count, r, &table_I64_list)) = int64_sub(n, 1);")
         );
         assert_eq!(
             call(
-                "x = given * (*(double *)Array_index(&v, i, &table_R_list));",
+                "x = given * (*(double *)Array_index(&v, i, &table_F64_list));",
                 "*at",
                 None
             )
             .as_deref(),
-            Some("x = (*at) * (*(double *)Array_index(&v, i, &table_R_list));")
+            Some("x = (*at) * (*(double *)Array_index(&v, i, &table_F64_list));")
         );
         assert_eq!(
             call("x = given + int64_add(a, 1);", "hilen_fn_f(a)", None),

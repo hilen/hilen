@@ -112,7 +112,7 @@ mod tests {
     #[test]
     fn each_name_stands_next_to_its_code() {
         let source = "// what geo gives\narea\nTAU\n";
-        let export = "area(w: R, h: R) -> R = w * h\n\nTAU = 6.28\n";
+        let export = "area(w: F64, h: F64) -> F64 = w * h\n\nTAU = 6.28\n";
         assert_eq!(export_view(source, export).starts, [(0, 0), (1, 0), (2, 2)]);
         assert_eq!(export_view("area\n", export).starts, [(0, 0)]);
     }

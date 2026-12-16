@@ -36,7 +36,7 @@ pub enum TokenKind {
     Import,
     Static,
     /// `fn`, in front of a function, or of the head of a function made in
-    /// place, like `fn(a: R) -> R { return 2 * a }`.
+    /// place, like `fn(a: F64) -> F64 { return 2 * a }`.
     Fn,
     /// `struct`, in front of a struct.
     Struct,
@@ -76,10 +76,10 @@ pub enum TokenKind {
     RightBrace,
     LeftBracket,
     RightBracket,
-    /// `?` behind a type, which makes `R?` the `Option<R>`.
+    /// `?` behind a type, which makes `F64?` the `Option<F64>`.
     Question,
     /// `&` in front of a value the code reads where it is, like the type of
-    /// a parameter that is lent, `a: &[Z]`, or a value lent to a call.
+    /// a parameter that is lent, `a: &[I64]`, or a value lent to a call.
     Ampersand,
     /// `!` right behind a value, which gives what its `Some` or its `Ok`
     /// holds and stops the program on any other case.

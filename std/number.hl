@@ -1,4 +1,4 @@
-R {
+F64 {
     hash -> U64 { import C }
 }
 
@@ -6,11 +6,11 @@ F32 {
     hash -> U64 { import C }
 }
 
-Z {
+I64 {
     hash -> U64 { import C }
 }
 
-N {
+U64 {
     hash -> U64 { import C }
 }
 

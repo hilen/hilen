@@ -257,7 +257,7 @@ impl<'a> Body<'a> {
     }
 
     /// A name that gets its first value, like `total = 0` or
-    /// `total: R = 0`. It counts from the end of its value on, so the
+    /// `total: F64 = 0`. It counts from the end of its value on, so the
     /// value does not see it.
     fn declaration(&mut self, name: &str) {
         let range = self.range(self.at);
@@ -497,7 +497,7 @@ impl<'a> Body<'a> {
             TokenKind::LeftBracket => self.list_value(),
             TokenKind::Ident(name) => match self.kind(self.at + 1) {
                 // A number type with `()` gives its value as a number of
-                // that type, like `Z(x)`.
+                // that type, like `I64(x)`.
                 Some(TokenKind::LeftParen) if number::named(name).is_some() => {
                     let ty = number::named(name).and_then(Ty::number);
                     let range = self.range(self.at);

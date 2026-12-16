@@ -4,7 +4,7 @@
 use super::{error, freed, run, stops};
 
 const HALF: &str =
-    "half R -> Result<R> = if a >= 0 { Ok(a / 2) } else { Err(\"{a} is below 0\") }\n\n";
+    "half F64 -> Result<F64> = if a >= 0 { Ok(a / 2) } else { Err(\"{a} is below 0\") }\n\n";
 
 /// A `!` stands behind a call, a local, a field, another `!`, in a
 /// function written in place and in the value of a constant. Every list
@@ -12,7 +12,7 @@ const HALF: &str =
 #[test]
 fn an_exclamation_gives_what_the_some_or_the_ok_holds() {
     let source = format!(
-        "{HALF}words Z -> [Text]? = if a > 0 {{ Some([\"a\" \"bc\"]) }} else {{ None }}
+        "{HALF}words I64 -> [Text]? = if a > 0 {{ Some([\"a\" \"bc\"]) }} else {{ None }}
 
 save Text -> Result = if a == \"\" {{ Err(\"no name\") }} else {{ Ok }}
 
@@ -29,7 +29,7 @@ main {{
     print(kept!)
     print(kept![1].count)
     print(words(1)!.count)
-    sizes: [R] = [2 6]
+    sizes: [F64] = [2 6]
     print(sizes.map(half(a)!))
     print(QUARTER)
     named = Named {{ nick: Some(\"far\") }}
@@ -48,8 +48,8 @@ main {{
 #[test]
 fn an_exclamation_takes_the_type_of_its_place() {
     let source = "Point {
-    x: R
-    y: R
+    x: F64
+    y: F64
 }
 
 main {
@@ -63,7 +63,7 @@ main {
 #[test]
 fn an_exclamation_on_a_none_stops_the_program_at_its_place() {
     let (printed, told) = stops(
-        "first [Z] -> Z? = if a.count > 0 { Some(a[0]) } else { None }
+        "first [I64] -> I64? = if a.count > 0 { Some(a[0]) } else { None }
 
 main {
     print(first([7])!)
@@ -91,8 +91,8 @@ fn an_exclamation_on_a_value_of_reflection_is_decided_by_the_checker() {
     let source = |case: &str| {
         format!(
             "Move {{
-    Step(R)
-    Turn(R)
+    Step(F64)
+    Turn(F64)
 }}
 
 main {{
@@ -112,6 +112,6 @@ main {{
 fn an_exclamation_behind_a_value_of_no_option_and_no_result_is_refused() {
     assert_eq!(
         error("main {\n    x = 5\n    print(x!)\n}\n"),
-        "main.hl:3:12: a `!` stands behind a `Result` or an optional value, but this is a `Z`"
+        "main.hl:3:12: a `!` stands behind a `Result` or an optional value, but this is an `I64`"
     );
 }

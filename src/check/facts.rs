@@ -34,7 +34,7 @@ pub(super) struct Found {
     gives: HashMap<Pos, Type>,
     /// The type of each written number, by its place.
     numbers: HashMap<Pos, Vec<Type>>,
-    /// The written numbers with a dot, whose own type is `R`.
+    /// The written numbers with a dot, whose own type is `F64`.
     dotted: HashSet<Pos>,
     /// The written numbers whose type a conversion writes, like the `200`
     /// of `U8(200)`.
@@ -96,9 +96,9 @@ pub enum Dropped {
 /// How a value became another type to fit its place.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Wrap {
-    /// A number of another number type, like `Z(byte)`.
+    /// A number of another number type, like `I64(byte)`.
     Number,
-    /// The `Some` of an optional type, like `Option<R>.Some(5)`.
+    /// The `Some` of an optional type, like `Option<F64>.Some(5)`.
     Some,
     /// A `Weak` to a heap, like `Weak.new<Node>(root)`.
     Weak,
@@ -111,7 +111,7 @@ pub struct Sheet<C> {
     pub names: HashMap<Pos, C>,
     pub gives: HashMap<Pos, C>,
     pub numbers: HashMap<Pos, C>,
-    /// The written numbers with a dot, whose own type is `R`.
+    /// The written numbers with a dot, whose own type is `F64`.
     pub dotted: HashSet<Pos>,
     /// The written numbers whose type a conversion writes.
     pub converted: HashSet<Pos>,

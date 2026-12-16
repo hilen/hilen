@@ -4,7 +4,7 @@
 //! times. The first read finds the type of each written number. There
 //! each one is open, 2 open numbers that meet become one, and the first
 //! use that needs a type settles it. A number that no use settles is a
-//! `Z`, or an `R` when it has a `.`. The second read knows each type and
+//! `I64`, or an `F64` when it has a `.`. The second read knows each type and
 //! makes the program.
 //!
 //! A written number inside a value, like the ones of `[1 2 3]` or of
@@ -127,7 +127,7 @@ fn alone(dotted: bool) -> Type {
     if dotted {
         Type::Real
     } else {
-        Type::Whole(Whole::Z)
+        Type::Whole(Whole::I64)
     }
 }
 
@@ -442,7 +442,7 @@ impl<'a> Scope<'a> {
         }
     }
 
-    /// A number type with a value in `()`, like `Z(x)` or `U8(200)`: the
+    /// A number type with a value in `()`, like `I64(x)` or `U8(200)`: the
     /// same number in that type. `name` is the name of the type `target`.
     pub(super) fn conversion(
         &mut self,

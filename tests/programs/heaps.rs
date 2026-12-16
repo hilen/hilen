@@ -6,12 +6,12 @@ use super::{error, freed, stops};
 #[test]
 fn a_heap_is_read_and_changed_where_it_is() {
     let source = r#"Point {
-    x: R
-    y: R
+    x: F64
+    y: F64
 }
 
 Point {
-    shift R {
+    shift F64 {
         x += a
     }
 }
@@ -43,7 +43,7 @@ main {
 #[test]
 fn a_tree_points_up_with_weak_values() {
     let source = r#"Node {
-    value: Z
+    value: I64
     parent: Weak<Node>
     kids: [Heap<Node>]
 }
@@ -54,7 +54,7 @@ Node {
     }
 }
 
-sum Weak<Node> -> Z {
+sum Weak<Node> -> I64 {
     total = a.value
     for kid in a.kids {
         total += sum(kid)
@@ -82,10 +82,10 @@ main {
 #[test]
 fn a_weak_is_empty_once_its_heap_is_dropped() {
     let source = r#"Box {
-    value: Z
+    value: I64
 }
 
-keep Weak<Box> -> Z = a.value
+keep Weak<Box> -> I64 = a.value
 
 main {
     w: Weak<Box> = Weak.empty
@@ -105,7 +105,7 @@ main {
 fn a_moved_heap_has_no_value() {
     assert_eq!(
         error(
-            "B {\n    v: Z\n}\n\nmain {\n    h = Heap.new(B { v: 1 })\n    g = h\n    print(h.v)\n}\n"
+            "B {\n    v: I64\n}\n\nmain {\n    h = Heap.new(B { v: 1 })\n    g = h\n    print(h.v)\n}\n"
         ),
         "main.hl:8:11: `h` moved away on line 7, so it has no value here"
     );
@@ -114,7 +114,7 @@ fn a_moved_heap_has_no_value() {
 #[test]
 fn a_gone_or_empty_weak_stops_the_program() {
     let source = r#"Box {
-    value: Z
+    value: I64
 }
 
 main {
@@ -133,8 +133,7 @@ main {
             "error: the `Box` of this `Weak` is gone\n".to_string()
         )
     );
-    let empty =
-        "Box {\n    value: Z\n}\n\nmain {\n    w: Weak<Box> = Weak.empty\n    print(w.value)\n}\n";
+    let empty = "Box {\n    value: I64\n}\n\nmain {\n    w: Weak<Box> = Weak.empty\n    print(w.value)\n}\n";
     assert_eq!(
         stops(empty),
         (
@@ -147,11 +146,11 @@ main {
 #[test]
 fn a_list_of_heaps_is_walked_and_changed() {
     let source = r#"Node {
-    value: Z
+    value: I64
     next: Heap<Node>?
 }
 
-total Weak<Node> -> Z {
+total Weak<Node> -> I64 {
     sum = a.value
     next = a.next else { return sum }
     sum + total(next)
@@ -185,11 +184,11 @@ main {
 #[test]
 fn a_heap_gives_its_value_where_the_value_is_wanted() {
     let source = r#"Point {
-    x: R
-    y: R
+    x: F64
+    y: F64
 }
 
-length Point -> R = sqrt(a.x * a.x + a.y * a.y)
+length Point -> F64 = sqrt(a.x * a.x + a.y * a.y)
 
 main {
     h = Heap.new(Point { x: 3 y: 4 })
@@ -210,7 +209,7 @@ main {
 
 #[test]
 fn a_heap_moves_once() {
-    let node = "Node {\n    value: Z\n    next: Heap<Node>?\n}\n\n";
+    let node = "Node {\n    value: I64\n    next: Heap<Node>?\n}\n\n";
     assert_eq!(
         error(&format!(
             "{node}main {{\n    h = Heap.new(Node {{ value: 1 next: None }})\n    nodes: [Heap<Node>] = []\n    for i in [1 2] {{\n        nodes.append(h)\n    }}\n}}\n"
@@ -244,7 +243,7 @@ fn a_heap_moves_once() {
 #[test]
 fn a_node_in_use_cannot_be_reached_or_changed() {
     let method = r#"Node {
-    value: Z
+    value: I64
     me: Weak<Node>
 }
 
@@ -269,7 +268,7 @@ main {
         )
     );
     let looped = r#"Node {
-    items: [Z]
+    items: [I64]
     kids: [Heap<Node>]
     me: Weak<Node>
 }
@@ -296,11 +295,11 @@ main {
 #[test]
 fn a_loop_that_returns_leaves_its_node_free() {
     let source = r#"Node {
-    items: [Z]
+    items: [I64]
     kids: [Heap<Node>]
 }
 
-first Weak<Node> -> Z {
+first Weak<Node> -> I64 {
     for kid in a.kids {
         return kid.items.count
     }
@@ -320,12 +319,12 @@ main {
 #[test]
 fn a_function_written_in_place_keeps_a_weak_to_a_heap() {
     let source = r#"Counter {
-    value: Z
+    value: I64
 }
 
 main {
     c = Heap.new(Counter { value: 5 })
-    plus: Z -> Z = a + c.value
+    plus: I64 -> I64 = a + c.value
     print(plus(1))
     c.value = 10
     print(plus(1))
@@ -333,12 +332,12 @@ main {
 "#;
     assert_eq!(freed(source), "6\n11\n");
     let gone = r#"Counter {
-    value: Z
+    value: I64
 }
 
 main {
     c = Heap.new(Counter { value: 5 })
-    plus: Z -> Z = a + c.value
+    plus: I64 -> I64 = a + c.value
     c = Heap.new(Counter { value: 0 })
     print(plus(1))
 }
@@ -354,7 +353,7 @@ main {
 
 #[test]
 fn a_value_that_holds_a_heap_is_lent_and_never_copied() {
-    let tree = "Node {\n    value: Z\n}\n\nTree {\n    root: Heap<Node>\n    count: Z\n}\n\n";
+    let tree = "Node {\n    value: I64\n}\n\nTree {\n    root: Heap<Node>\n    count: I64\n}\n\n";
     assert_eq!(
         error(&format!(
             "{tree}grow Tree {{\n    a.count = 1\n}}\n\nmain {{\n}}\n"
@@ -363,9 +362,9 @@ fn a_value_that_holds_a_heap_is_lent_and_never_copied() {
     );
     assert_eq!(
         error(&format!(
-            "{tree}main {{\n    t = Tree {{ root: Heap.new(Node {{ value: 1 }}) count: 0 }}\n    f: Z -> Z = a + t.count\n}}\n"
+            "{tree}main {{\n    t = Tree {{ root: Heap.new(Node {{ value: 1 }}) count: 0 }}\n    f: I64 -> I64 = a + t.count\n}}\n"
         )),
-        "main.hl:12:19: a function written in place cannot keep `t`, which holds a heap"
+        "main.hl:12:23: a function written in place cannot keep `t`, which holds a heap"
     );
     assert_eq!(
         error(&format!(
@@ -378,7 +377,7 @@ fn a_value_that_holds_a_heap_is_lent_and_never_copied() {
 #[test]
 fn json_writes_and_reads_a_heap_and_refuses_a_weak() {
     let source = r#"Node {
-    value: Z
+    value: I64
     next: Heap<Node>?
 }
 
@@ -394,7 +393,7 @@ main {
         freed(source),
         "{\"value\":1,\"next\":{\"value\":2}}\nNode { value: 3 next: Some(Heap<Node> { value: 4 next: None }) }\n4\n"
     );
-    let node = "Node {\n    value: Z\n    up: Weak<Node>\n}\n\n";
+    let node = "Node {\n    value: I64\n    up: Weak<Node>\n}\n\n";
     assert_eq!(
         error(&format!(
             "{node}main {{\n    n = Heap.new(Node {{ value: 1 up: Weak.empty }})\n    print(json(n))\n}}\n"
@@ -412,11 +411,11 @@ main {
 #[test]
 fn get_of_a_weak_gives_its_value_while_it_is_there() {
     let source = r#"Box {
-    value: Z
+    value: I64
 }
 
 Node {
-    value: Z
+    value: I64
     kids: [Heap<Node>]
 }
 
@@ -449,7 +448,7 @@ main {
 #[test]
 fn the_methods_of_std_heap_hilen_are_there() {
     let source = r#"Box {
-    value: Z
+    value: I64
 }
 
 main {
@@ -467,13 +466,13 @@ main {
 #[test]
 fn print_shows_a_heap_as_its_type_and_its_value_in_braces() {
     let source = r#"Shape {
-    Circle(R)
-    Rect(R R)
+    Circle(F64)
+    Rect(F64 F64)
 }
 
 Spot {
-    x: R
-    y: R
+    x: F64
+    y: F64
 }
 
 Spot {
@@ -481,7 +480,7 @@ Spot {
 }
 
 Node {
-    value: Z
+    value: I64
     next: Heap<Node>?
 }
 
@@ -499,13 +498,13 @@ main {
 "#;
     assert_eq!(
         freed(source),
-        "Heap<Z> { 1 }\n[Heap<Z> { 1 } Heap<Z> { 2 }]\nHeap<[Z]> { [1 2] }\nHeap<Shape> { Rect(3 4) }\nHeap<Spot> { (1, 2) }\nHeap<Text> { \"hi\" }\nHeap<Node> { value: 1 next: Some(Heap<Node> { value: 2 next: None }) }\nWeak<Spot> empty\n"
+        "Heap<I64> { 1 }\n[Heap<I64> { 1 } Heap<I64> { 2 }]\nHeap<[I64]> { [1 2] }\nHeap<Shape> { Rect(3 4) }\nHeap<Spot> { (1, 2) }\nHeap<Text> { \"hi\" }\nHeap<Node> { value: 1 next: Some(Heap<Node> { value: 2 next: None }) }\nWeak<Spot> empty\n"
     );
 }
 
 #[test]
 fn an_array_of_heaps_cannot_change_in_its_loop() {
-    let node = "Node {\n    value: Z\n    kids: [Heap<Node>]\n}\n\n";
+    let node = "Node {\n    value: I64\n    kids: [Heap<Node>]\n}\n\n";
     assert_eq!(
         error(&format!(
             "{node}main {{\n    nodes = [Heap.new(Node {{ value: 1 kids: [] }})]\n    for n in nodes {{\n        nodes.append(Heap.new(Node {{ value: n.value kids: [] }}))\n    }}\n}}\n"
@@ -523,7 +522,7 @@ fn an_array_of_heaps_cannot_change_in_its_loop() {
 #[test]
 fn the_nodes_of_a_walked_array_can_change() {
     let source = r#"Node {
-    value: Z
+    value: I64
     kids: [Heap<Node>]
 }
 

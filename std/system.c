@@ -97,8 +97,9 @@ Text hilen_command_name() {
     const char *slash = strrchr(path, '/');
     const char *name = slash == nullptr ? path : slash + 1;
     size_t size = strlen(name);
-    if (size > 5 && strcmp(name + size - 5, ".hl") == 0) {
-        size -= 5;
+    const size_t suffix = sizeof(".hl") - 1;
+    if (size > suffix && strcmp(name + size - suffix, ".hl") == 0) {
+        size -= suffix;
     }
     return Text_new(name, (int64_t)size);
 }

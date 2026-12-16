@@ -45,11 +45,11 @@ current_folder -> Result<Text> { import C }
 change_folder(path: Text) -> Result { import C }
 
 FileInfo {
-    size: Z
+    size: I64
     modified: Time
     is_file: Bool
     is_folder: Bool
-    permissions: Z
+    permissions: I64
 }
 
 file_info(path: Text) -> Result<FileInfo> { import C }

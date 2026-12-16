@@ -75,9 +75,9 @@ impl Parser<'_> {
     /// A function, from its name on. `method` says it is a method of a
     /// struct, where its name can be an operator, like `+ C { .. }`. One that
     /// takes no value needs no `()`, like `main { .. }`. One that takes 1
-    /// value can have only the type of it, like `double R { .. }`, and the
+    /// value can have only the type of it, like `double F64 { .. }`, and the
     /// value is `a`. A body that is 1 value can stand behind a `=` with
-    /// no `{ }`, like `double R = 2 * a`, and ends with its line.
+    /// no `{ }`, like `double F64 = 2 * a`, and ends with its line.
     pub(super) fn function(&mut self, wanted: &str, method: bool) -> Result<Function, Error> {
         let at = self.at;
         let start = self.start();
@@ -121,7 +121,7 @@ impl Parser<'_> {
         let params = if self.peek() == &TokenKind::LeftParen {
             self.advance();
             // The head of a method can write its `self`, the first in the
-            // `( )`, like `fn shift(mut self: Point, a: R)`.
+            // `( )`, like `fn shift(mut self: Point, a: F64)`.
             let names_self = |at: usize| self.peek_at(at) == &TokenKind::SelfValue;
             if method && (names_self(0) || (self.peek() == &TokenKind::Mut && names_self(1))) {
                 let mutable = self.eat(&TokenKind::Mut);
@@ -197,7 +197,7 @@ impl Parser<'_> {
                 return Err(Error::at(
                     pos,
                     format!(
-                        "`{name}` needs a body, a C function stands in a block like `import C <math.h> {{ {name} R -> R }}`"
+                        "`{name}` needs a body, a C function stands in a block like `import C <math.h> {{ {name} F64 -> F64 }}`"
                     ),
                 ));
             }

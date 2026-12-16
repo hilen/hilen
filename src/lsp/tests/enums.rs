@@ -32,8 +32,8 @@ Ip {
 }
 
 Shape {
-    Circle(R)
-    Rect(R R)
+    Circle(F64)
+    Rect(F64 F64)
 }
 
 Option {
@@ -122,7 +122,7 @@ fn a_case_leads_to_its_enum_and_says_what_it_holds() {
         alone(&index)
             .describe(&case("Shape", "Rect"), ENUMS)
             .unwrap(),
-        "Shape.Rect(R R)"
+        "Shape.Rect(F64 F64)"
     );
     assert_eq!(
         alone(&index)
@@ -134,7 +134,7 @@ fn a_case_leads_to_its_enum_and_says_what_it_holds() {
     assert_eq!(symbol(&index, ENUMS, "Shape.Rect", 0), shape);
     assert_eq!(
         alone(&index).describe(&shape, ENUMS).unwrap(),
-        "Shape {\n    Circle(R)\n    Rect(R R)\n}"
+        "Shape {\n    Circle(F64)\n    Rect(F64 F64)\n}"
     );
 }
 
@@ -145,14 +145,14 @@ fn a_match_gives_the_type_of_its_arms() {
     let describe = |name: &str| known.describe(&local(MAIN, name), ENUMS).unwrap();
     assert_eq!(describe("ip"), "ip: Ip");
     assert_eq!(describe("s"), "s: Shape");
-    assert_eq!(describe("area"), "area: R");
-    assert_eq!(describe("r"), "r: R");
-    assert_eq!(describe("w"), "w: R");
+    assert_eq!(describe("area"), "area: F64");
+    assert_eq!(describe("r"), "r: F64");
+    assert_eq!(describe("w"), "w: F64");
     // The values of a case of a template enum say what its `T` is.
-    assert_eq!(describe("some"), "some: Z?");
-    assert_eq!(describe("v"), "v: Z");
-    assert_eq!(describe("value"), "value: Z");
-    // So a function that ends with a match gets its `-> R` hint.
+    assert_eq!(describe("some"), "some: I64?");
+    assert_eq!(describe("v"), "v: I64");
+    assert_eq!(describe("value"), "value: I64");
+    // So a function that ends with a match gets its `-> F64` hint.
     let gives = |at: usize| index.functions[at].result.clone();
     assert_eq!(gives(0), Some(Ty::Open(false)));
     assert_eq!(gives(1), None);
@@ -169,7 +169,7 @@ fn an_enum_offers_its_cases() {
     assert!(offers.iter().all(|offer| offer.kind == OfferKind::Case));
     let shape = known.offers(byte(ENUMS, "Shape.", 0) + 6, ENUMS);
     let details: Vec<&str> = shape.iter().map(|offer| offer.detail.as_str()).collect();
-    assert_eq!(details, ["Circle(R)", "Rect(R R)"]);
+    assert_eq!(details, ["Circle(F64)", "Rect(F64 F64)"]);
     // A method of an enum names its cases with no enum in front of them.
     let inside = known.offers(byte(ENUMS, "V4 32", 0), ENUMS);
     assert!(labels(&inside).contains(&"V6"), "{:?}", labels(&inside));
@@ -181,8 +181,8 @@ fn an_enum_offers_its_cases() {
 
 /// The export of a library with an enum.
 const GEO: &str = "Shape {
-    Circle(R)
-    Rect(R R)
+    Circle(F64)
+    Rect(F64 F64)
 }
 ";
 
@@ -222,7 +222,10 @@ fn a_case_of_an_enum_of_a_library_leads_to_its_export() {
             symbol: Box::new(case("Shape", "Rect")),
         }
     );
-    assert_eq!(known.describe(&rect, USES_GEO).unwrap(), "Shape.Rect(R R)");
+    assert_eq!(
+        known.describe(&rect, USES_GEO).unwrap(),
+        "Shape.Rect(F64 F64)"
+    );
     let (home, bytes) = known.definition(&rect).unwrap();
     assert_eq!((home, &GEO[bytes]), (Home::Library(export), "Rect"));
     // An arm names the case with no library, its value knows the enum.
@@ -234,7 +237,7 @@ fn a_case_of_an_enum_of_a_library_leads_to_its_export() {
         known.describe(&local(0, "s"), USES_GEO).unwrap(),
         "s: Shape"
     );
-    assert_eq!(known.describe(&local(0, "h"), USES_GEO).unwrap(), "h: R");
+    assert_eq!(known.describe(&local(0, "h"), USES_GEO).unwrap(), "h: F64");
     let behind = byte(USES_GEO, "Shape.", 0) + 6;
     assert_eq!(labels(&known.offers(behind, USES_GEO)), ["Circle", "Rect"]);
 }
@@ -250,15 +253,15 @@ fn a_text_has_its_own_color() {
 /// A match written like Rust, with its word, the enums in front of its
 /// cases, its `=>` and the types of the names of its arms.
 const WRITTEN: &str = "Shape {
-    Circle(R)
-    Rect(R R)
+    Circle(F64)
+    Rect(F64 F64)
 }
 
 main {
     s = Shape.Rect(3 4)
     area = match s {
-        Shape.Circle(r: R) => { r }
-        Shape.Rect(w: R _) => { w }
+        Shape.Circle(r: F64) => { r }
+        Shape.Rect(w: F64 _) => { w }
     }
 }
 ";
@@ -273,14 +276,14 @@ fn a_match_written_like_rust_has_its_colors() {
     );
     let types = marked(&index, WRITTEN, Role::Type);
     assert_eq!(types.iter().filter(|name| **name == "Shape").count(), 4);
-    assert_eq!(types.iter().filter(|name| **name == "R").count(), 5);
+    assert_eq!(types.iter().filter(|name| **name == "F64").count(), 5);
     assert_eq!(
         marked(&index, WRITTEN, Role::Variable),
         ["s", "area", "s", "r", "r", "w", "w"]
     );
     let known = alone(&index);
     let describe = |name: &str| known.describe(&local(0, name), WRITTEN).unwrap();
-    assert_eq!(describe("r"), "r: R");
-    assert_eq!(describe("w"), "w: R");
-    assert_eq!(describe("area"), "area: R");
+    assert_eq!(describe("r"), "r: F64");
+    assert_eq!(describe("w"), "w: F64");
+    assert_eq!(describe("area"), "area: F64");
 }

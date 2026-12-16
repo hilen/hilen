@@ -89,7 +89,7 @@ impl<'a> Generics<'a> {
     }
 
     /// The types of a template struct with `count` type names that a type
-    /// writes with no `< >`, like the `Table` of `size Table -> Z`.
+    /// writes with no `< >`, like the `Table` of `size Table -> I64`.
     pub(in crate::check) fn bare(
         &mut self,
         ty: &TypeName,
@@ -103,7 +103,7 @@ impl<'a> Generics<'a> {
             self.names.extend((0..count).map(|_| None));
             return Ok((first..first + count).map(Pattern::Param).collect());
         }
-        let types = vec!["R"; count].join(", ");
+        let types = vec!["F64"; count].join(", ");
         let what = if count == 1 { "its type" } else { "its types" };
         Err(Error::at(
             ty.pos,

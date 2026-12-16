@@ -4,7 +4,7 @@ use super::{error, freed};
 fn cli_defaults_work_in_literals_and_builders() {
     let source = r#"Settings {
     // Limit the number of items
-    count: Named<Z> = 10
+    count: Named<I64> = 10
     host: Text = "local"
     active: Bool = true
 }
@@ -30,7 +30,7 @@ main {
         freed(source),
         "10\nother\ntrue\nLimit the number of items\n10\nSettings { count: 5 host: \"local\" active: true }\n"
     );
-    assert!(error("Bad { amount: Z = \"no\" }\nmain {}\n").contains("Text"));
+    assert!(error("Bad { amount: I64 = \"no\" }\nmain {}\n").contains("Text"));
 }
 
 #[test]
@@ -39,7 +39,7 @@ fn cli_parses_flags_options_and_positionals() {
     repo: Text
     folder: Text?
     recursive: Flag
-    depth: Named<Z> = 10
+    depth: Named<I64> = 10
     extra: [Text]
 }
 
@@ -73,7 +73,7 @@ const OPTIONS: &str = r#"Args {
     // Clone submodules
     recursive: Flag
     // Limit commit history
-    depth: Named<Z> = 10
+    depth: Named<I64> = 10
 }
 
 main {
@@ -99,7 +99,7 @@ fn cli_uses_process_arguments_and_the_script_name() {
     assert!(out.contains("repo  Repository to clone"), "{out}");
     assert!(out.contains("-r, --recursive  Clone submodules"), "{out}");
     assert!(
-        out.contains("-d, --depth <Z>  Limit commit history [default: 10]"),
+        out.contains("-d, --depth <I64>  Limit commit history [default: 10]"),
         "{out}"
     );
     assert!(out.contains("-h, --help"), "{out}");
@@ -110,7 +110,7 @@ fn cli_maps_subcommands_to_enum_cases() {
     let source = r#"Command {
     Build
     Flash(Text)
-    TestRun(Z Text?)
+    TestRun(I64 Text?)
 }
 
 main {
@@ -132,7 +132,7 @@ fn cli_reserves_help_and_disables_colliding_short_flags() {
     debug: Flag
     dry_run: Flag
     host: Named<Text?>
-    ports: Named<[Z]>
+    ports: Named<[I64]>
 }
 
 main {
@@ -158,7 +158,7 @@ main {
 #[test]
 fn cli_checks_required_arguments_and_values() {
     let source = r#"Args {
-    level: Z = 4
+    level: I64 = 4
     path: Text
     port: Named<U8>
     tags: [Text]
@@ -236,7 +236,7 @@ fn cli_defaults_survive_explicit_code() {
     let output = super::hilen(&dir, &["explicit", "tool.hl"]);
     assert!(output.status.success(), "{output:?}");
     let source = String::from_utf8(output.stdout).unwrap();
-    assert!(source.contains("depth: Named<Z> = 10"), "{source}");
+    assert!(source.contains("depth: Named<I64> = 10"), "{source}");
     assert!(source.contains("recursive: Flag"), "{source}");
     let (code, out, err) = script(&source, &["repo"]);
     assert_eq!(code, 0, "{err}");
@@ -248,7 +248,7 @@ fn cli_defaults_work_for_inherited_and_template_fields() {
     let source = r#"DEFAULT_COUNT = 5
 
 Config {
-    count: Z = DEFAULT_COUNT * 2
+    count: I64 = DEFAULT_COUNT * 2
 }
 
 Local: Config {
@@ -257,7 +257,7 @@ Local: Config {
 
 Item<T> {
     value: T
-    count: Z = 3
+    count: I64 = 3
 }
 
 main {

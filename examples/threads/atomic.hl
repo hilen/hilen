@@ -1,4 +1,4 @@
-count(counter: Atomic<Z>) -> Z {
+count(counter: Atomic<I64>) -> I64 {
     for i in 0..1000000 {
         counter.add(1);
     }

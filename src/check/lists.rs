@@ -215,7 +215,7 @@ impl<'a> Scope<'a> {
                 Some(Type::Unknown) => Ok(unknown()),
                 _ => Err(Error::at(
                     pos,
-                    "an empty array needs its type written, like `xs: [R] = []`",
+                    "an empty array needs its type written, like `xs: [F64] = []`",
                 )),
             };
         };
@@ -260,7 +260,7 @@ impl<'a> Scope<'a> {
                 Some(Type::Unknown) => Ok(unknown()),
                 _ => Err(Error::at(
                     pos,
-                    "an empty dictionary needs its type written, like `d: [R: R] = [:]`",
+                    "an empty dictionary needs its type written, like `d: [F64: F64] = [:]`",
                 )),
             };
         };

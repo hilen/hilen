@@ -1,6 +1,6 @@
 C {
-    r: R
-    i: R
+    r: F64
+    i: F64
 }
 
 I = 1i
@@ -8,26 +8,26 @@ I = 1i
 C {
     + C = C { r: r + a.r i: i + a.i }
 
-    + R = C { r: r + a i: i }
+    + F64 = C { r: r + a i: i }
 
     - C = C { r: r - a.r i: i - a.i }
 
-    - R = C { r: r - a i: i }
+    - F64 = C { r: r - a i: i }
 
     - = C { r: -r i: -i }
 
     * C = C { r: r * a.r - i * a.i i: r * a.i + i * a.r }
 
-    * R = C { r: r * a i: i * a }
+    * F64 = C { r: r * a i: i * a }
 
     / C {
         square = a.r^2 + a.i^2
         C { r: (r * a.r + i * a.i) / square i: (i * a.r - r * a.i) / square }
     }
 
-    / R = C { r: r / a i: i / a }
+    / F64 = C { r: r / a i: i / a }
 
-    ^ R {
+    ^ F64 {
         if a == floor(a) {
             if a - a == 0 { whole(a) } else { formula(C { r: a i: 0 }) }
         } else {
@@ -50,7 +50,7 @@ C {
 
     log = C { r: log(abs) i: arg }
 
-    whole R {
+    whole F64 {
         if a < 0 {
             1 / whole(-a)
         } else if a == 0 {
@@ -72,7 +72,7 @@ C {
     }
 }
 
-R {
+F64 {
     + C = C { r: self + a.r i: a.i }
 
     - C = C { r: self - a.r i: -a.i }

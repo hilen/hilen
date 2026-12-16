@@ -25,7 +25,7 @@ impl Body<'_> {
                     }
                     _ => None,
                 };
-                // Explicit code writes the type of the name, like `for i: Z`.
+                // Explicit code writes the type of the name, like `for i: I64`.
                 let mut written = None;
                 if self.kind(self.at) == Some(&TokenKind::Colon)
                     && let Some(found) = self.index.written_type(self.tokens, self.at + 1, self.end)
@@ -53,15 +53,15 @@ impl Body<'_> {
                 if let Some((name, at)) = counter {
                     // The counter has the type of the ends of its range.
                     // A written number tells it, any other end is taken
-                    // for a `Z`.
+                    // for an `I64`.
                     let end = self.tokens.get(self.at).filter(|_| self.at < self.end);
                     let place = end.map(|token| (token.pos.line, token.pos.column));
                     let settled = place.and_then(|place| self.index.numbers.get(&place).cloned());
                     let ty = match end.map(|token| &token.kind) {
-                        _ if written.is_some() => written.unwrap_or(Ty::Whole(Whole::Z)),
+                        _ if written.is_some() => written.unwrap_or(Ty::Whole(Whole::I64)),
                         Some(TokenKind::Number(_)) => settled.unwrap_or(Ty::Open(true)),
                         Some(TokenKind::Whole(_)) => settled.unwrap_or(Ty::Open(false)),
-                        _ => Ty::Whole(Whole::Z),
+                        _ => Ty::Whole(Whole::I64),
                     };
                     self.counter(name, at, Some(ty));
                 }

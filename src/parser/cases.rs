@@ -53,7 +53,7 @@ impl Parser<'_> {
     }
 
     /// A case of an enum, with the types of its values in `()` and no `,`
-    /// between them, like `Rect(R R)`.
+    /// between them, like `Rect(F64 F64)`.
     fn case_definition(&mut self) -> Result<Case, Error> {
         let (name, pos) = self.name("a case")?;
         // A body behind the name: a method that was named like a case.
@@ -164,7 +164,7 @@ impl Parser<'_> {
     }
 
     /// The case of the next arm has its enum in front of it, like
-    /// `Shape.Circle(r)`, `Option<R>.Some(x)` or `geo.Shape.Circle(r)`.
+    /// `Shape.Circle(r)`, `Option<F64>.Some(x)` or `geo.Shape.Circle(r)`.
     fn owner_at(&self) -> bool {
         (self.capital_at(0) && matches!(self.peek_at(1), TokenKind::Dot | TokenKind::Less))
             || (self.library_at(0) && self.peek_at(3) == &TokenKind::Dot)
@@ -239,7 +239,7 @@ impl Parser<'_> {
                             ty: None,
                         });
                     }
-                    // A name can have its type behind it, like `r: R`.
+                    // A name can have its type behind it, like `r: F64`.
                     TokenKind::Ident(bind) => {
                         let ty = if self.eat(&TokenKind::Colon) {
                             Some(self.plain_type("a type")?)

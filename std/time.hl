@@ -1,14 +1,14 @@
 Time {
-    stamp: Z
-    zone: Z
+    stamp: I64
+    zone: I64
 }
 
 Time {
-    + R = Time { stamp: stamp + Z(round(a * 1000)) zone: zone }
+    + F64 = Time { stamp: stamp + I64(round(a * 1000)) zone: zone }
 
-    - R = Time { stamp: stamp - Z(round(a * 1000)) zone: zone }
+    - F64 = Time { stamp: stamp - I64(round(a * 1000)) zone: zone }
 
-    - Time = R(stamp - a.stamp) / 1000
+    - Time = F64(stamp - a.stamp) / 1000
 
     utc = Time { stamp: stamp zone: 0 }
 
@@ -66,10 +66,10 @@ Time {
     }
 }
 
-clock -> R { import C }
+clock -> F64 { import C }
 
-sleep(seconds: R) { import C }
+sleep(seconds: F64) { import C }
 
 now -> Time { import C }
 
-time(year: Z, month: Z, day: Z, hour: Z, minute: Z, second: Z) -> Time { import C }
+time(year: I64, month: I64, day: I64, hour: I64, minute: I64, second: I64) -> Time { import C }

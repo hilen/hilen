@@ -9,7 +9,7 @@ use super::{build, error, folder, freed, hilen, run, run_in};
 const IP: &str = "Ip {\n    V4\n    V6\n}\n\n";
 
 /// An enum whose cases hold values. It takes 6 lines.
-const SHAPE: &str = "Shape {\n    Circle(R)\n    Rect(R R)\n    Dot\n}\n\n";
+const SHAPE: &str = "Shape {\n    Circle(F64)\n    Rect(F64 F64)\n    Dot\n}\n\n";
 
 #[test]
 fn a_match_gives_the_value_of_the_arm_of_its_case() {
@@ -20,7 +20,7 @@ fn a_match_gives_the_value_of_the_arm_of_its_case() {
 
 main {
     ip = Ip.V4
-    number: R = ip {
+    number: F64 = ip {
         V4 4
         V6 6
     }
@@ -94,7 +94,7 @@ main {
         "main.hl:8:5: a case of `Ip` stands in the block of its cases, `Ip { .. }` with no methods"
     );
     assert_eq!(
-        error("Ip {\n    V4\n    x: R\n}\n"),
+        error("Ip {\n    V4\n    x: F64\n}\n"),
         "main.hl:3:5: an enum holds cases, each starts with a capital letter, like `V4`"
     );
 }
@@ -102,8 +102,8 @@ main {
 #[test]
 fn a_case_holds_values_and_its_arm_names_them() {
     let source = r"Shape {
-    Circle(R)
-    Rect(R R)
+    Circle(F64)
+    Rect(F64 F64)
     Dot
 }
 
@@ -114,7 +114,7 @@ Shape {
         Dot 0
     }
 
-    scaled R {
+    scaled F64 {
         self {
             Circle(r) Circle(r * a)
             Rect(w h) Rect(w * a h * a)
@@ -122,7 +122,7 @@ Shape {
         }
     }
 
-    * R = scaled(a)
+    * F64 = scaled(a)
 }
 
 main {
@@ -174,7 +174,7 @@ fn a_template_enum_takes_its_t_from_its_values_or_its_place() {
     let source = r"Maybe {
     Some(T)
     None
-    Kukareku(R)
+    Kukareku(F64)
 }
 
 Maybe {
@@ -185,7 +185,7 @@ Maybe {
     }
 }
 
-describe(o: Maybe<R>, base: R) {
+describe(o: Maybe<F64>, base: F64) {
     o {
         Some(v) v + base
         None base
@@ -215,12 +215,12 @@ main {
 #[test]
 fn enums_and_structs_hold_each_other() {
     let source = r"Point {
-    x: R
-    y: R
+    x: F64
+    y: F64
 }
 
 Shape {
-    Circle(R)
+    Circle(F64)
     Dot
 }
 
@@ -231,7 +231,7 @@ Body {
 
 Event {
     Moved(Point)
-    Hit(Body R)
+    Hit(Body F64)
     Quit
 }
 
@@ -275,11 +275,11 @@ fn a_bare_case_takes_its_enum_from_its_place() {
     Positive
 }
 
-sign_of(x: R, y: R) -> Sign {
+sign_of(x: F64, y: F64) -> Sign {
     if x < y { Negative } else if x == y { Zero } else { Positive }
 }
 
-steps R = if a <= 0 { Sign.Zero } else if a > 100 { Positive } else { steps(a - 1) }
+steps F64 = if a <= 0 { Sign.Zero } else if a > 100 { Positive } else { steps(a - 1) }
 
 main {
     print(sign_of(-2, 0))
@@ -319,7 +319,7 @@ fn a_match_has_1_arm_for_each_case() {
         error(&format!(
             "{IP}main {{\n    ip = Ip.V4\n    x = ip {{\n        V4 1\n        V6 print(1)\n    }}\n}}\n"
         )),
-        "main.hl:10:12: this arm gives no value, but the arm before it gives a `Z`"
+        "main.hl:10:12: this arm gives no value, but the arm before it gives an `I64`"
     );
     assert_eq!(
         error(&format!(
@@ -391,14 +391,14 @@ fn a_case_gets_as_many_values_as_it_holds() {
 #[test]
 fn a_match_can_write_match_its_enums_and_arrows() {
     let source = r"Shape {
-    Circle(R)
-    Rect(R R)
+    Circle(F64)
+    Rect(F64 F64)
 }
 
 main {
     shape = Shape.Rect(3 4)
     match shape {
-        Shape.Circle(r: R) => { print(r) }
+        Shape.Circle(r: F64) => { print(r) }
         Shape.Rect(w h) => {
             print(w * h)
         }
@@ -412,9 +412,9 @@ main {
         Shape.Circle(_) => print(0)
         _ print(1)
     }
-    found: Z? = 7
+    found: I64? = 7
     match found {
-        Option<Z>.Some(n) => print(n)
+        Option<I64>.Some(n) => print(n)
         Option.None => {}
     }
     match Shape.type {
@@ -453,7 +453,7 @@ fn a_case_needs_its_enum_where_the_type_is_not_known() {
         "main.hl:7:11: `Ip` is an enum, a value of it is 1 of its cases, like `Ip.V4`"
     );
     assert_eq!(
-        error("Point { x: R y: R }\n\nmain {\n    print(Point.X)\n}\n"),
+        error("Point { x: F64 y: F64 }\n\nmain {\n    print(Point.X)\n}\n"),
         "main.hl:4:11: `Point` is a struct, only an enum has cases"
     );
 }
@@ -465,12 +465,12 @@ fn an_enum_has_each_case_once_and_never_holds_itself() {
         "main.hl:3:5: case `V4` is defined twice"
     );
     assert_eq!(
-        error("List {\n    Cons(R List)\n    Empty\n}\n"),
+        error("List {\n    Cons(F64 List)\n    Empty\n}\n"),
         "main.hl:2:5: an enum cannot hold itself, its value would never end, but `List` holds itself through this case"
     );
     assert_eq!(
-        error("Shape {\n    Rect(R, R)\n}\n"),
-        "main.hl:2:11: the types of a case have no `,` between them"
+        error("Shape {\n    Rect(F64, F64)\n}\n"),
+        "main.hl:2:13: the types of a case have no `,` between them"
     );
 }
 
@@ -479,8 +479,8 @@ fn an_enum_has_each_case_once_and_never_holds_itself() {
 const GEO_SHAPES: &str = "// A shape of the plane.
 Shape {
     // A circle by its radius.
-    Circle(R)
-    Square(R)
+    Circle(F64)
+    Square(F64)
 }
 
 Shape {
@@ -524,13 +524,13 @@ fn a_library_gives_its_enums_with_their_methods() {
         "// A shape of the plane.
 Shape {
     // A circle by its radius.
-    Circle(R)
-    Square(R)
+    Circle(F64)
+    Square(F64)
 }
 
 Shape {
     // The area.
-    area -> R = self {
+    area -> F64 = self {
         Circle(r) 3 * r^2
         Square(s) s^2
     }
@@ -563,7 +563,7 @@ main {
     later = Season.Fall
     print(later)
     print(Day { season: Season.Spring warm: true })
-    rain: [Season: R] = [Winter: 90 Fall: 120]
+    rain: [Season: F64] = [Winter: 90 Fall: 120]
     print(rain[Fall])
     print(rain.contains(Summer))
 }
@@ -599,8 +599,8 @@ fn a_match_is_a_switch_and_its_break_leaves_the_loop() {
 }
 
 Shape {
-    Circle(R)
-    Rect(R R)
+    Circle(F64)
+    Rect(F64 F64)
 }
 
 main {
@@ -690,8 +690,8 @@ Day {
 }
 
 Shape {
-    Circle(R)
-    Rect(R R)
+    Circle(F64)
+    Rect(F64 F64)
 }
 
 main {

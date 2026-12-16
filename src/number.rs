@@ -1,9 +1,9 @@
-//! The number types: the reals `R` and `F32`, and the whole numbers, each
+//! The number types: the reals `F64` and `F32`, and the whole numbers, each
 //! with a count of bits, with a sign or without one.
 
 use crate::typed::Type;
 
-/// A whole number type, like `U8` or `Z`.
+/// A whole number type, like `U8` or `I64`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Whole {
     pub bits: u8,
@@ -15,11 +15,11 @@ const SIZES: [u8; 5] = [8, 16, 32, 64, 128];
 
 impl Whole {
     /// The type of a whole number that nothing gives another type.
-    pub const Z: Self = Self {
+    pub const I64: Self = Self {
         bits: 64,
         signed: true,
     };
-    pub const N: Self = Self {
+    pub const U64: Self = Self {
         bits: 64,
         signed: false,
     };
@@ -60,8 +60,6 @@ impl Whole {
 
     pub fn name(self) -> String {
         match (self.signed, self.bits) {
-            (true, 64) => "Z".to_string(),
-            (false, 64) => "N".to_string(),
             (true, bits) => format!("I{bits}"),
             (false, bits) => format!("U{bits}"),
         }
@@ -80,8 +78,6 @@ impl Whole {
     }
 }
 
-/// The number type a name means, like `Z` or `U8`. `R` and `F64` are 1
-/// type, and so are `Z` and `I64`, and `N` and `U64`.
 pub fn named(name: &str) -> Option<Type> {
     let whole = |signed: bool, bits: &str| {
         let bits: u8 = bits.parse().ok()?;
@@ -90,10 +86,8 @@ pub fn named(name: &str) -> Option<Type> {
             .then_some(Type::Whole(Whole { bits, signed }))
     };
     match name {
-        "R" | "F64" => Some(Type::Real),
+        "F64" => Some(Type::Real),
         "F32" => Some(Type::Float32),
-        "Z" => Some(Type::Whole(Whole::Z)),
-        "N" => Some(Type::Whole(Whole::N)),
         _ => match name.split_at_checked(1) {
             Some(("I", bits)) => whole(true, bits),
             Some(("U", bits)) => whole(false, bits),
@@ -117,7 +111,7 @@ pub fn c_word_of(ty: Type) -> Option<String> {
 
 pub fn name_of(ty: Type) -> Option<String> {
     match ty {
-        Type::Real => Some("R".to_string()),
+        Type::Real => Some("F64".to_string()),
         Type::Float32 => Some("F32".to_string()),
         Type::Whole(whole) => Some(whole.name()),
         _ => None,
@@ -126,7 +120,7 @@ pub fn name_of(ty: Type) -> Option<String> {
 
 /// Every number type, the 2 a number gets with nothing said first.
 pub fn all() -> Vec<Type> {
-    let mut found = vec![Type::Whole(Whole::Z), Type::Real, Type::Float32];
+    let mut found = vec![Type::Whole(Whole::I64), Type::Real, Type::Float32];
     for signed in [true, false] {
         for bits in SIZES {
             let ty = Type::Whole(Whole { bits, signed });
@@ -158,7 +152,7 @@ pub fn fits(from: Type, to: Type) -> bool {
 
 /// The type an operator between a value of `one` and a value of `other` works
 /// in: the one of the 2 that holds every value of both. None when neither
-/// does, like for a `Z` and an `R`.
+/// does, like for an `I64` and an `F64`.
 pub fn common(one: Type, other: Type) -> Option<Type> {
     if fits(one, other) {
         Some(other)
@@ -169,7 +163,7 @@ pub fn common(one: Type, other: Type) -> Option<Type> {
     }
 }
 
-/// A type name as a message names a value of it, like ``an `R` `` or
+/// A type name as a message names a value of it, like ``an `F64` `` or
 /// ``a `U8` ``.
 pub fn a(name: &str) -> String {
     let an = name
@@ -189,18 +183,18 @@ mod tests {
 
     #[test]
     fn a_name_means_its_number_type() {
-        assert!(named("R") == Some(Type::Real));
         assert!(named("F64") == Some(Type::Real));
         assert!(named("F32") == Some(Type::Float32));
-        assert!(named("Z") == Some(whole(64, true)));
         assert!(named("I64") == Some(whole(64, true)));
-        assert!(named("N") == Some(whole(64, false)));
+        assert!(named("U64") == Some(whole(64, false)));
         assert!(named("U8") == Some(whole(8, false)));
         assert!(named("I128") == Some(whole(128, true)));
         assert!(named("U15").is_none());
         assert!(named("I").is_none());
         assert!(named("Point").is_none());
-        assert_eq!(name_of(whole(64, true)).unwrap(), "Z");
+        assert_eq!(name_of(Type::Real).unwrap(), "F64");
+        assert_eq!(name_of(whole(64, false)).unwrap(), "U64");
+        assert_eq!(name_of(whole(64, true)).unwrap(), "I64");
         assert_eq!(name_of(whole(16, false)).unwrap(), "U16");
     }
 
@@ -248,10 +242,10 @@ mod tests {
 
     #[test]
     fn a_message_names_a_type_with_its_article() {
-        assert_eq!(a("R"), "an `R`");
-        assert_eq!(a("Z"), "a `Z`");
+        assert_eq!(a("F64"), "an `F64`");
+        assert_eq!(a("I64"), "an `I64`");
         assert_eq!(a("U8"), "a `U8`");
         assert_eq!(a("I8"), "an `I8`");
-        assert_eq!(a("N"), "an `N`");
+        assert_eq!(a("U64"), "a `U64`");
     }
 }

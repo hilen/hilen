@@ -61,7 +61,7 @@ impl<'a> Scope<'a> {
             Seen::None if name == PARAM || name == SECOND => Err(Error::at(
                 pos,
                 format!(
-                    "`{name}` is a value of a function written in place, and no function is needed here. A name that holds one has its type written, like `f: R -> R = 2 * {PARAM}`"
+                    "`{name}` is a value of a function written in place, and no function is needed here. A name that holds one has its type written, like `f: F64 -> F64 = 2 * {PARAM}`"
                 ),
             )),
             Seen::None => {

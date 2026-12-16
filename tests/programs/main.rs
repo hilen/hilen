@@ -160,7 +160,7 @@ fn freed(source: &str) -> String {
 }
 
 /// The structs most of the tests on structs work with.
-const POINT: &str = "Point { x: R y: R }
+const POINT: &str = "Point { x: F64 y: F64 }
 Line { from: Point to: Point }
 ";
 

@@ -22,15 +22,15 @@ use super::{
 };
 use crate::{error::Origin, lexer::scan};
 
-const SOURCE: &str = "// area\narea(width: R, height: R) {\n    width * height\n}\n\nmain {\n    print(area(3, 4))\n}\n";
+const SOURCE: &str = "// area\narea(width: F64, height: F64) {\n    width * height\n}\n\nmain {\n    print(area(3, 4))\n}\n";
 
-const POINT: &str = "Point { x: R y: R }
+const POINT: &str = "Point { x: F64 y: F64 }
 Line { from: Point to: Point }
 
 Point {
     sum { x + y }
-    grow R { x = x + a y = self.y + sum }
-    with_x R { Point { x: a y: y } }
+    grow F64 { x = x + a y = self.y + sum }
+    with_x F64 { Point { x: a y: y } }
 }
 
 corner { Line { from: Point { x: 1 y: 2 } to: Point { x: 3 y: 4 } } }
@@ -123,7 +123,7 @@ fn every_piece_gets_its_role() {
     assert_eq!(marked(&index, SOURCE, Role::Comment), ["// area"]);
     // No keyword starts a function.
     assert!(marked(&index, SOURCE, Role::Keyword).is_empty());
-    assert_eq!(marked(&index, SOURCE, Role::Type), ["R", "R"]);
+    assert_eq!(marked(&index, SOURCE, Role::Type), ["F64", "F64"]);
     assert_eq!(marked(&index, SOURCE, Role::Number), ["3", "4"]);
     assert_eq!(
         marked(&index, SOURCE, Role::Function),
@@ -149,7 +149,7 @@ fn a_call_leads_to_the_function() {
     // No `->` stands in the source, the body says what the function gives.
     assert_eq!(
         alone(&index).describe(&call.symbol, SOURCE).unwrap(),
-        "area(width: R, height: R) -> R"
+        "area(width: F64, height: F64) -> F64"
     );
     assert_eq!(index.uses(&call.symbol).len(), 2);
 }
@@ -166,7 +166,7 @@ fn a_use_of_a_parameter_leads_to_the_header() {
     );
     assert_eq!(
         alone(&index).describe(&used.symbol, SOURCE).unwrap(),
-        "width: R"
+        "width: F64"
     );
     assert_eq!(index.uses(&used.symbol).len(), 2);
 }
@@ -184,7 +184,7 @@ fn print_is_built_in_and_has_no_place() {
 
 #[test]
 fn a_parameter_belongs_to_its_own_function() {
-    let source = "f(x: R, y: R) { x }\ng(x: R, y: R) { x + x }\n";
+    let source = "f(x: F64, y: F64) { x }\ng(x: F64, y: F64) { x + x }\n";
     let index = index(source);
     let in_f = index.name_at(byte(source, "x", 1)).unwrap();
     let in_g = index.name_at(byte(source, "x", 3)).unwrap();
@@ -192,7 +192,7 @@ fn a_parameter_belongs_to_its_own_function() {
     assert_eq!(index.uses(&in_g.symbol).len(), 3);
     // The same for the `a` of 2 functions that take 1 value, which has no
     // name in the head to count.
-    let source = "f R { a }\ng R { a + a }\n";
+    let source = "f F64 { a }\ng F64 { a + a }\n";
     let index = self::index(source);
     let in_f = index.name_at(byte(source, "a", 0)).unwrap();
     let in_g = index.name_at(byte(source, "a", 1)).unwrap();
@@ -205,7 +205,7 @@ fn a_parameter_belongs_to_its_own_function() {
 /// reads like the head of a function.
 #[test]
 fn a_body_with_no_end_stops_in_front_of_the_next_function() {
-    let source = "area R {\n    a * 2\n\nmain {\n    print(area(1))\n}\n\nPoint { x: R }\n";
+    let source = "area F64 {\n    a * 2\n\nmain {\n    print(area(1))\n}\n\nPoint { x: F64 }\n";
     let index = index(source);
     let names: Vec<_> = index.functions.iter().map(|item| &item.name).collect();
     assert_eq!(names, ["area", "main"]);
@@ -217,12 +217,12 @@ fn a_body_with_no_end_stops_in_front_of_the_next_function() {
     let area = Symbol::Function("area".to_string());
     assert_eq!(
         alone(&index).describe(&area, source).unwrap(),
-        "area R -> R"
+        "area F64 -> F64"
     );
 
     // The `}` of the block of methods closes `sum` by the count of the
     // braces. The head of `double` still ends it, by its place in the line.
-    let methods = "Point { x: R y: R }\n\nPoint {\n    sum {\n        x + y\n\n    double {\n        2 * sum\n    }\n}\n\nmain {\n}\n";
+    let methods = "Point { x: F64 y: F64 }\n\nPoint {\n    sum {\n        x + y\n\n    double {\n        2 * sum\n    }\n}\n\nmain {\n}\n";
     let index = self::index(methods);
     let owners: Vec<_> = index
         .functions
@@ -234,18 +234,18 @@ fn a_body_with_no_end_stops_in_front_of_the_next_function() {
         alone(&index)
             .describe(&method("Point", "double"), methods)
             .unwrap(),
-        "double -> R"
+        "double -> F64"
     );
 }
 
 #[test]
 fn what_a_function_gives_is_read_from_its_body() {
-    let source = "far R { near(a) + 1 }
-near R { a * 2 }
-count_down R { if a <= 0 { 0 } else { count_down(a - 1) } }
-nothing R { print(a) }
-written R -> R { a }
-shout R { print(if a < 0 { 0 } else { a }) }
+    let source = "far F64 { near(a) + 1 }
+near F64 { a * 2 }
+count_down F64 { if a <= 0 { 0 } else { count_down(a - 1) } }
+nothing F64 { print(a) }
+written F64 -> F64 { a }
+shout F64 { print(if a < 0 { 0 } else { a }) }
 ";
     let index = index(source);
     let describe = |name: &str| {
@@ -253,14 +253,14 @@ shout R { print(if a < 0 { 0 } else { a }) }
         alone(&index).describe(&symbol, source).unwrap()
     };
     // `near` stands below the function that calls it.
-    assert_eq!(describe("far"), "far R -> R");
-    assert_eq!(describe("near"), "near R -> R");
+    assert_eq!(describe("far"), "far F64 -> F64");
+    assert_eq!(describe("near"), "near F64 -> F64");
     // The block that does not call the function again says what it gives.
-    assert_eq!(describe("count_down"), "count_down R -> Z");
-    assert_eq!(describe("nothing"), "nothing R");
-    assert_eq!(describe("written"), "written R -> R");
+    assert_eq!(describe("count_down"), "count_down F64 -> I64");
+    assert_eq!(describe("nothing"), "nothing F64");
+    assert_eq!(describe("written"), "written F64 -> F64");
     // The `if` is a value of the call, and `print` gives nothing.
-    assert_eq!(describe("shout"), "shout R");
+    assert_eq!(describe("shout"), "shout F64");
     let written: Vec<_> = index.functions.iter().map(|item| item.written).collect();
     assert_eq!(written, [false, false, false, false, true, false]);
 }
@@ -323,12 +323,12 @@ fn a_name_behind_a_dot_leads_to_its_struct() {
     assert_eq!(symbol(&index, POINT, "sum }", 0), method("Point", "sum"));
 
     let x = field("Point", "x");
-    let defined = byte(POINT, "x: R", 0);
+    let defined = byte(POINT, "x: F64", 0);
     assert_eq!(
         alone(&index).definition(&x),
         Some((Home::Here, defined..defined + 1))
     );
-    assert_eq!(alone(&index).describe(&x, POINT).unwrap(), "x: R");
+    assert_eq!(alone(&index).describe(&x, POINT).unwrap(), "x: F64");
     // The field, 3 bare uses, 3 in struct values and 1 behind a dot.
     assert_eq!(index.uses(&x).len(), 8);
     assert_eq!(index.uses(&method("Point", "sum")).len(), 3);
@@ -336,7 +336,7 @@ fn a_name_behind_a_dot_leads_to_its_struct() {
         alone(&index)
             .describe(&method("Point", "grow"), POINT)
             .unwrap(),
-        "grow R"
+        "grow F64"
     );
 }
 
@@ -346,7 +346,7 @@ fn a_struct_and_a_local_say_what_they_are() {
     let point = Symbol::Type(Ty::Struct("Point".to_string()));
     assert_eq!(
         alone(&index).describe(&point, POINT).unwrap(),
-        "Point { x: R y: R }"
+        "Point { x: F64 y: F64 }"
     );
     assert_eq!(alone(&index).definition(&point), Some((Home::Here, 0..5)));
     assert_eq!(index.uses(&point).len(), 8);
@@ -364,13 +364,13 @@ fn a_struct_and_a_local_say_what_they_are() {
 #[test]
 fn a_built_in_type_says_what_it_is() {
     let index = index(POINT);
-    // The `R` of the field `x: R`.
-    let real = symbol(&index, POINT, "R y", 0);
+    // The `F64` of the field `x: F64`.
+    let real = symbol(&index, POINT, "F64 y", 0);
     assert_eq!(real, Symbol::Type(Ty::Real));
-    assert_eq!(alone(&index).describe(&real, POINT).unwrap(), "R");
+    assert_eq!(alone(&index).describe(&real, POINT).unwrap(), "F64");
     assert_eq!(
         Known::about(&real),
-        Some("A built in real number, a 64 bit float. `F64` is another name of it.")
+        Some("A built in real number, a 64 bit float.")
     );
     // It has no place in the source, so no jump and no rename.
     assert_eq!(alone(&index).definition(&real), None);
@@ -391,11 +391,11 @@ fn a_dot_offers_the_fields_and_the_methods() {
     };
     let pair = |label: &str, detail: &str| (label.to_string(), detail.to_string());
     let of_point = [
-        pair("x", "x: R"),
-        pair("y", "y: R"),
-        pair("sum", "sum -> R"),
-        pair("grow", "grow R"),
-        pair("with_x", "with_x R -> Point"),
+        pair("x", "x: F64"),
+        pair("y", "y: F64"),
+        pair("sum", "sum -> F64"),
+        pair("grow", "grow F64"),
+        pair("with_x", "with_x F64 -> Point"),
     ];
     assert_eq!(behind("p.", 0), of_point);
     // In the middle of a name the list is the same, the editor filters it.
@@ -405,7 +405,7 @@ fn a_dot_offers_the_fields_and_the_methods() {
         behind("line.", 0),
         [pair("from", "from: Point"), pair("to", "to: Point")]
     );
-    // The dot of a number and a dot behind a `R` offer nothing.
+    // The dot of a number and a dot behind a `F64` offer nothing.
     let number = "main {\n    print(1.5)\n}\n";
     let numbers = self::index(number);
     assert!(
@@ -424,12 +424,12 @@ fn a_dot_offers_the_fields_and_the_methods() {
 
 /// A function that takes 1 value has only the type in its head. The value
 /// is `a`, and it is defined where the type stands.
-const PAIR: &str = "double R { 2 * a }
+const PAIR: &str = "double F64 { 2 * a }
 
-Pair { a: R b: R }
+Pair { a: F64 b: F64 }
 
 Pair {
-    scaled R { Pair { a: self.a * a b: b * a } }
+    scaled F64 { Pair { a: self.a * a b: b * a } }
     - Pair { Pair { a: self.a - a.a b: b - a.b } }
     first { a }
 }
@@ -440,22 +440,22 @@ fn a_function_that_takes_1_value_names_it_a() {
     let index = index(PAIR);
     let used = symbol(&index, PAIR, "a }", 0);
     assert_eq!(used, local(0, "a"));
-    let head = byte(PAIR, "R", 0);
+    let head = byte(PAIR, "F64", 0);
     assert_eq!(
         alone(&index).definition(&used),
-        Some((Home::Here, head..head + 1))
+        Some((Home::Here, head..head + "F64".len()))
     );
-    assert_eq!(alone(&index).describe(&used, PAIR).unwrap(), "a: R");
+    assert_eq!(alone(&index).describe(&used, PAIR).unwrap(), "a: F64");
     // The head has no name to count, the type there is a type.
     assert_eq!(index.uses(&used).len(), 1);
-    assert_eq!(symbol(&index, PAIR, "R {", 0), Symbol::Type(Ty::Real));
+    assert_eq!(symbol(&index, PAIR, "F64 {", 0), Symbol::Type(Ty::Real));
     let double = Symbol::Function("double".to_string());
     assert_eq!(
         alone(&index).describe(&double, PAIR).unwrap(),
-        "double R -> R"
+        "double F64 -> F64"
     );
     let offers = alone(&index).offers(byte(PAIR, "2 * a", 0), PAIR);
-    assert_eq!(offers.last(), Some(&offer("a", "a: R", OfferKind::Local)));
+    assert_eq!(offers.last(), Some(&offer("a", "a: F64", OfferKind::Local)));
 
     // In a method the `a` hides a field of that name, like in C++. The
     // field is still there behind a dot, and bare in a method that takes
@@ -473,8 +473,8 @@ fn a_function_that_takes_1_value_names_it_a() {
         "a: Pair"
     );
     let describe = |name: &str| alone(&index).describe(&method("Pair", name), PAIR).unwrap();
-    assert_eq!(describe("scaled"), "scaled R -> Pair");
-    assert_eq!(describe("first"), "first -> R");
+    assert_eq!(describe("scaled"), "scaled F64 -> Pair");
+    assert_eq!(describe("first"), "first -> F64");
     // The operator is a method of `Pair` too, with a `Pair` right of it.
     let minus = &index.functions[2];
     assert_eq!((minus.name.as_str(), minus.owner.is_some()), ("-", true));
@@ -497,11 +497,11 @@ fn a_block_of_methods_is_known_by_what_it_holds() {
     let pair = |name: &str, method: bool| (name.to_string(), method);
     // On 1 line, and with an operator as the first method.
     assert_eq!(
-        owners("V { x: R }\nV { double { 2 * x } }\n"),
+        owners("V { x: F64 }\nV { double { 2 * x } }\n"),
         (1, vec![pair("double", true)])
     );
     assert_eq!(
-        owners("V { x: R }\nV {\n    + V { self }\n    twice { self + self }\n}\nmain {\n}\n"),
+        owners("V { x: F64 }\nV {\n    + V { self }\n    twice { self + self }\n}\nmain {\n}\n"),
         (
             1,
             vec![pair("+", true), pair("twice", true), pair("main", false)]
@@ -510,7 +510,7 @@ fn a_block_of_methods_is_known_by_what_it_holds() {
     // A block with no `}` yet and no method yet takes nothing of the
     // function below it.
     assert_eq!(
-        owners("V { x: R }\n\nV {\n    dou\n\nmain {\n}\n"),
+        owners("V { x: F64 }\n\nV {\n    dou\n\nmain {\n}\n"),
         (2, vec![pair("main", false)])
     );
 }
@@ -519,7 +519,7 @@ fn a_block_of_methods_is_known_by_what_it_holds() {
 /// so an operator at the start of the next line is the next method.
 #[test]
 fn a_body_behind_an_equals_sign_ends_with_its_line() {
-    let source = "V { x: R y: R }\n\nV {\n    + V = V { x: x + a.x y: y + a.y }\n    - V = V {\n        x: x - a.x\n        y: y - a.y\n    }\n    - = V { x: -x y: -y }\n    size = x * x + y * y\n    twice -> V = self + self\n}\n\ndouble R = 2 * a\n\nmain {\n    print(double(1))\n}\n";
+    let source = "V { x: F64 y: F64 }\n\nV {\n    + V = V { x: x + a.x y: y + a.y }\n    - V = V {\n        x: x - a.x\n        y: y - a.y\n    }\n    - = V { x: -x y: -y }\n    size = x * x + y * y\n    twice -> V = self + self\n}\n\ndouble F64 = 2 * a\n\nmain {\n    print(double(1))\n}\n";
     let index = index(source);
     let heads = |index: &Index| {
         index
@@ -540,35 +540,35 @@ fn a_body_behind_an_equals_sign_ends_with_its_line() {
             head("+", true, Some("V")),
             head("-", true, Some("V")),
             head("-", true, Some("V")),
-            head("size", true, Some("R")),
+            head("size", true, Some("F64")),
             head("twice", true, Some("V")),
-            head("double", false, Some("R")),
+            head("double", false, Some("F64")),
             head("main", false, None),
         ]
     );
     let double = Symbol::Function("double".to_string());
     assert_eq!(
         alone(&index).describe(&double, source).unwrap(),
-        "double R -> R"
+        "double F64 -> F64"
     );
     assert_eq!(
         alone(&index)
             .describe(&method("V", "size"), source)
             .unwrap(),
-        "size -> R"
+        "size -> F64"
     );
     // The `a` of each body is the parameter of its own method.
     assert_eq!(symbol(&index, source, "a.x y: y + a.y", 0), local(0, "a"));
     assert_eq!(symbol(&index, source, "a.x\n", 0), local(1, "a"));
 
     // A `=` with no value yet takes nothing of the method below it.
-    let typed = "V { x: R }\n\nV {\n    double =\n    twice = x + x\n}\n";
+    let typed = "V { x: F64 }\n\nV {\n    double =\n    twice = x + x\n}\n";
     assert_eq!(
         heads(&self::index(typed)),
-        [head("double", true, None), head("twice", true, Some("R"))]
+        [head("double", true, None), head("twice", true, Some("F64"))]
     );
     // A value with no `}` yet ends in front of the next method.
-    let open = "V { x: R }\n\nV {\n    + V = V { x: x + a.x\n    - V = V { x: x - a.x }\n}\n";
+    let open = "V { x: F64 }\n\nV {\n    + V = V { x: x + a.x\n    - V = V { x: x - a.x }\n}\n";
     assert_eq!(
         heads(&self::index(open)),
         [head("+", true, Some("V")), head("-", true, Some("V"))]
@@ -580,7 +580,7 @@ fn a_body_behind_an_equals_sign_ends_with_its_line() {
 /// of a body drops it.
 #[test]
 fn a_statement_ends_with_its_line() {
-    let source = "HALF = 0.5\nONE = HALF * 2\n\nPoint { x: R y: R }\n\nPoint {\n    move_by(dx: R, dy: R) {\n        x = x + dx\n        y = y + dy\n    }\n    moved R {\n        x = x + a\n        self\n    }\n    sum {\n        x + y;\n    }\n}\n";
+    let source = "HALF = 0.5\nONE = HALF * 2\n\nPoint { x: F64 y: F64 }\n\nPoint {\n    move_by(dx: F64, dy: F64) {\n        x = x + dx\n        y = y + dy\n    }\n    moved F64 {\n        x = x + a\n        self\n    }\n    sum {\n        x + y;\n    }\n}\n";
     let index = index(source);
     let results: Vec<_> = index
         .functions
@@ -611,7 +611,7 @@ fn a_statement_ends_with_its_line() {
 /// value the same way. In a method a field of the struct takes the `=`.
 #[test]
 fn a_name_is_declared_by_its_first_value() {
-    let source = "LIMIT = 10\n\nPoint { x: R y: R }\n\nPoint {\n    grow R {\n        x = x + a\n        twice = a + a\n        y = y + twice\n    }\n}\n\nmain {\n    total = 0\n    total = total + LIMIT\n    p: Point = Point { x: 1 y: 2 }\n    print(total + p.x)\n}\n";
+    let source = "LIMIT = 10\n\nPoint { x: F64 y: F64 }\n\nPoint {\n    grow F64 {\n        x = x + a\n        twice = a + a\n        y = y + twice\n    }\n}\n\nmain {\n    total = 0\n    total = total + LIMIT\n    p: Point = Point { x: 1 y: 2 }\n    print(total + p.x)\n}\n";
     let index = index(source);
     let locals = |function: usize| {
         index.functions[function]
@@ -631,7 +631,7 @@ fn a_name_is_declared_by_its_first_value() {
     );
     assert_eq!(symbol(&index, source, "x = x + a", 0), field("Point", "x"));
     let describe = |name: &str| alone(&index).describe(&local(1, name), source).unwrap();
-    assert_eq!(describe("total"), "total: Z");
+    assert_eq!(describe("total"), "total: I64");
     assert_eq!(describe("p"), "p: Point");
     assert_eq!(index.uses(&local(1, "total")).len(), 4);
     // A name outside every function is a constant.
@@ -646,7 +646,7 @@ fn a_name_is_declared_by_its_first_value() {
 
 #[test]
 fn the_fields_of_a_struct_are_read_with_no_comma() {
-    let source = "Point {\n    x: R\n    y: Point\n}\n";
+    let source = "Point {\n    x: F64\n    y: Point\n}\n";
     let index = index(source);
     let fields: Vec<_> = index.structs[0]
         .fields
@@ -655,12 +655,15 @@ fn the_fields_of_a_struct_are_read_with_no_comma() {
         .collect();
     assert_eq!(fields, ["x", "y"]);
     assert_eq!(marked(&index, source, Role::Field), ["x", "y"]);
-    assert_eq!(marked(&index, source, Role::Type), ["Point", "R", "Point"]);
+    assert_eq!(
+        marked(&index, source, Role::Type),
+        ["Point", "F64", "Point"]
+    );
 }
 
 #[test]
 fn a_struct_that_is_still_typed_keeps_its_names() {
-    let source = "Point { x: R y: R }\n\nmain {\n    p = Point { x: 1 y: 2 }\n    print(p.\n";
+    let source = "Point { x: F64 y: F64 }\n\nmain {\n    p = Point { x: 1 y: 2 }\n    print(p.\n";
     let index = index(source);
     let offers = alone(&index).offers(source.len() - 1, source);
     assert_eq!(labels(&offers), ["x", "y"]);
@@ -669,7 +672,7 @@ fn a_struct_that_is_still_typed_keeps_its_names() {
 
 #[test]
 fn a_name_outside_a_function_is_a_constant() {
-    let source = "HALF = 0.5\nSTART: R = HALF * 2\n\nmain {\n    print(HALF + START)\n}\n";
+    let source = "HALF = 0.5\nSTART: F64 = HALF * 2\n\nmain {\n    print(HALF + START)\n}\n";
     let index = index(source);
     assert_eq!(
         marked(&index, source, Role::Constant),
@@ -684,7 +687,7 @@ fn a_name_outside_a_function_is_a_constant() {
     let start = Symbol::Constant("START".to_string());
     assert_eq!(
         alone(&index).describe(&start, source).unwrap(),
-        "START: R = HALF * 2"
+        "START: F64 = HALF * 2"
     );
     let offers = alone(&index).offers(byte(source, "HALF + START", 0), source);
     assert_eq!(
@@ -699,7 +702,7 @@ fn a_name_outside_a_function_is_a_constant() {
 
 #[test]
 fn an_if_is_read_for_its_names() {
-    let source = "Point { x: R y: R }\n\npick(a: R, b: R) {\n    if a < b { Point { x: a y: b } } else if a == b { Point { x: 0 y: 0 } } else { Point { x: b y: a } }\n}\n";
+    let source = "Point { x: F64 y: F64 }\n\npick(a: F64, b: F64) {\n    if a < b { Point { x: a y: b } } else if a == b { Point { x: 0 y: 0 } } else { Point { x: b y: a } }\n}\n";
     let index = index(source);
     assert_eq!(
         marked(&index, source, Role::Control),
@@ -717,6 +720,6 @@ fn an_if_is_read_for_its_names() {
     let pick = Symbol::Function("pick".to_string());
     assert_eq!(
         alone(&index).describe(&pick, source).unwrap(),
-        "pick(a: R, b: R) -> Point"
+        "pick(a: F64, b: F64) -> Point"
     );
 }

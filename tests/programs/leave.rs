@@ -7,7 +7,7 @@ use super::{build, error, run, stops};
 
 #[test]
 fn a_return_leaves_its_function_at_once() {
-    let source = "first_big(xs: [Z], limit: Z) -> Z? {
+    let source = "first_big(xs: [I64], limit: I64) -> I64? {
     for x in xs {
         if x > limit {
             return Some(x)
@@ -16,7 +16,7 @@ fn a_return_leaves_its_function_at_once() {
     None
 }
 
-sign Z {
+sign I64 {
     if a < 0 {
         return -1
     }
@@ -26,7 +26,7 @@ sign Z {
     1
 }
 
-kind Z = if a > 100 {
+kind I64 = if a > 100 {
     return \"big\"
 } else {
     \"small\"
@@ -40,7 +40,7 @@ greet Text {
     print(a)
 }
 
-only_returns Z {
+only_returns I64 {
     return a * 2
 }
 
@@ -75,20 +75,22 @@ main {
 #[test]
 fn a_wrong_return_is_refused() {
     assert_eq!(
-        error("f Z -> Z {\n    return\n}\n\nmain {\n}\n"),
-        "main.hl:2:5: `f` must give a `Z`, so this `return` needs a value"
+        error("f I64 -> I64 {\n    return\n}\n\nmain {\n}\n"),
+        "main.hl:2:5: `f` must give an `I64`, so this `return` needs a value"
     );
     assert_eq!(
-        error("f Z -> Z {\n    return true\n}\n\nmain {\n}\n"),
-        "main.hl:2:12: a `Z` is needed here, but this is a `Bool`"
+        error("f I64 -> I64 {\n    return true\n}\n\nmain {\n}\n"),
+        "main.hl:2:12: an `I64` is needed here, but this is a `Bool`"
     );
     assert_eq!(
-        error("f Z {\n    if a > 0 {\n        return 1\n    }\n    return true\n}\n\nmain {\n}\n"),
-        "main.hl:5:5: this `return` gives a `Bool`, but the one before it gives a `Z`"
+        error(
+            "f I64 {\n    if a > 0 {\n        return 1\n    }\n    return true\n}\n\nmain {\n}\n"
+        ),
+        "main.hl:5:5: this `return` gives a `Bool`, but the one before it gives an `I64`"
     );
     assert_eq!(
-        error("f Z {\n    if a > 0 {\n        return 1\n    }\n    true\n}\n\nmain {\n}\n"),
-        "main.hl:5:5: `f` ends with a `Bool`, but a `return` above gives a `Z`"
+        error("f I64 {\n    if a > 0 {\n        return 1\n    }\n    true\n}\n\nmain {\n}\n"),
+        "main.hl:5:5: `f` ends with a `Bool`, but a `return` above gives an `I64`"
     );
     assert_eq!(
         error("main {\n    return 5\n}\n"),
@@ -106,13 +108,13 @@ fn a_wrong_return_is_refused() {
 
 #[test]
 fn propagation_and_unwrapping_test_the_failure_case_directly() {
-    let source = r#"number Z -> Z? = if a > 0 { Some(a) } else { None }
+    let source = r#"number I64 -> I64? = if a > 0 { Some(a) } else { None }
 
-checked Z -> Result<Z> = if a > 0 { Ok(a) } else { Err("invalid") }
+checked I64 -> Result<I64> = if a > 0 { Ok(a) } else { Err("invalid") }
 
-optional Z -> Z? = Some(number(a)?)
+optional I64 -> I64? = Some(number(a)?)
 
-required Z -> Result<Z> = Ok(checked(a)?)
+required I64 -> Result<I64> = Ok(checked(a)?)
 
 main {
     print(optional(1)!)
@@ -134,14 +136,15 @@ main {
 
 #[test]
 fn a_question_mark_passes_an_err_or_a_none_up() {
-    let source = "half R -> Result<R> = if a >= 0 { Ok(a / 2) } else { Err(\"{a} is below 0\") }
+    let source =
+        "half F64 -> Result<F64> = if a >= 0 { Ok(a / 2) } else { Err(\"{a} is below 0\") }
 
-quarter R -> Result<R> {
+quarter F64 -> Result<F64> {
     first = half(a)?
     Ok(half(first)?)
 }
 
-eighth R -> Result<R> {
+eighth F64 -> Result<F64> {
     Ok(half(quarter(a)?)?)
 }
 
@@ -155,7 +158,7 @@ first_word Text -> Text? {
 
 shout Text -> Text? = Some(first_word(a)? + \"!\")
 
-check R -> Result {
+check F64 -> Result {
     half(a)?
     Ok
 }
@@ -185,33 +188,33 @@ main {
 
 #[test]
 fn a_wrong_question_mark_is_refused() {
-    let half = "half R -> Result<R> = if a >= 0 { Ok(a / 2) } else { Err(\"low\") }\n\n";
+    let half = "half F64 -> Result<F64> = if a >= 0 { Ok(a / 2) } else { Err(\"low\") }\n\n";
     assert_eq!(
         error(&format!(
-            "{half}f R -> R {{\n    half(a)?\n}}\n\nmain {{\n}}\n"
+            "{half}f F64 -> F64 {{\n    half(a)?\n}}\n\nmain {{\n}}\n"
         )),
-        "main.hl:4:12: this `?` passes an `Err` up, so `f` has to give a `Result`, but it gives an `R`"
+        "main.hl:4:12: this `?` passes an `Err` up, so `f` has to give a `Result`, but it gives an `F64`"
     );
     assert_eq!(
         error(&format!(
-            "{half}f R -> R? {{\n    Some(half(a)?)\n}}\n\nmain {{\n}}\n"
+            "{half}f F64 -> F64? {{\n    Some(half(a)?)\n}}\n\nmain {{\n}}\n"
         )),
-        "main.hl:4:17: this `?` passes an `Err` up, so `f` has to give a `Result`, but it gives a `R?`"
+        "main.hl:4:17: this `?` passes an `Err` up, so `f` has to give a `Result`, but it gives a `F64?`"
     );
     assert_eq!(
-        error("f Z -> Result<Z> {\n    x: Z? = Some(a)\n    Ok(x?)\n}\n\nmain {\n}\n"),
-        "main.hl:3:9: this `?` passes a `None` up, so `f` has to give an optional value, but it gives a `Result<Z>`"
+        error("f I64 -> Result<I64> {\n    x: I64? = Some(a)\n    Ok(x?)\n}\n\nmain {\n}\n"),
+        "main.hl:3:9: this `?` passes a `None` up, so `f` has to give an optional value, but it gives a `Result<I64>`"
     );
     assert_eq!(
         error("main {\n    x = 5\n    print(x?)\n}\n"),
-        "main.hl:3:12: a `?` stands behind a `Result` or an optional value, but this is a `Z`"
+        "main.hl:3:12: a `?` stands behind a `Result` or an optional value, but this is an `I64`"
     );
 }
 
 #[test]
 fn main_accepts_optional_values_and_results_together() {
     let source = r#"main {
-    x: Z? = Some(5)
+    x: I64? = Some(5)
     print(x?)
     print(read_folder(".")?.is_empty)
     missing: Text? = None
@@ -228,13 +231,13 @@ fn main_accepts_optional_values_and_results_together() {
 /// computed already, and every local of the function.
 #[test]
 fn a_way_out_frees_every_list() {
-    let source = "make Z -> [Z] = [a a]
+    let source = "make I64 -> [I64] = [a a]
 
-low Z -> Result<[Z]> = if a > 0 { Ok([a]) } else { Err(\"low {a}\") }
+low I64 -> Result<[I64]> = if a > 0 { Ok([a]) } else { Err(\"low {a}\") }
 
-both(x: [Z], y: [Z]) = x.count + y.count
+both(x: [I64], y: [I64]) = x.count + y.count
 
-sum Z -> Result<Z> {
+sum I64 -> Result<I64> {
     kept = make(a)
     names = [\"a\" \"b\"]
     for name in names {

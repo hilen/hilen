@@ -29,7 +29,7 @@ from_json Text -> Result<T> {
 JsonWriter {
     out: Text
     pretty: Bool
-    depth: Z
+    depth: I64
 }
 
 JsonWriter {
@@ -233,7 +233,7 @@ JsonWriter {
 
 JsonReader {
     text: Text
-    at: Z
+    at: I64
 }
 
 JsonReader {
@@ -466,7 +466,7 @@ JsonReader {
         _ refuse("from_json cannot read {T.type}")
     }
 
-    key_of(name: Text, start: Z) -> Result<T> = T.type {
+    key_of(name: Text, start: I64) -> Result<T> = T.type {
         Text Ok(name)
         Number(_) {
             inner = JsonReader { text: name.clone() at: 0 }
@@ -683,17 +683,17 @@ JsonReader {
         Ok(letter(65536 + (code - 55296) * 1024 + (low - 56320)))
     }
 
-    hex -> Result<Z> {
-        code: Z = 0
+    hex -> Result<I64> {
+        code: I64 = 0
         for index = 1..=4 {
             byte = peek
-            digit: Z = 0
+            digit: I64 = 0
             if '0' <= byte <= '9' {
-                digit = Z(byte - '0')
+                digit = I64(byte - '0')
             } else if 'a' <= byte <= 'f' {
-                digit = Z(byte - 'a') + 10
+                digit = I64(byte - 'a') + 10
             } else if 'A' <= byte <= 'F' {
-                digit = Z(byte - 'A') + 10
+                digit = I64(byte - 'A') + 10
             } else {
                 return Err("expected a hex digit, found {found}")
             }
@@ -818,7 +818,7 @@ json_escape U8 -> Text {
     "\\u00{hex.part(a / 16, a / 16)}{hex.part(a % 16, a % 16)}"
 }
 
-json_real R -> T = if T.type == F32.type { F32(a) } else { a }
+json_real F64 -> T = if T.type == F32.type { F32(a) } else { a }
 
 json_whole(size: U128, negative: Bool) -> T {
     if T.type == U8.type {
@@ -858,7 +858,7 @@ json_whole(size: U128, negative: Bool) -> T {
     }
 }
 
-json_error(text: Text, at: Z, why: Text) -> Text {
+json_error(text: Text, at: I64, why: Text) -> Text {
     line = 1
     column = 1
     for place = 0..at {
@@ -888,9 +888,9 @@ json_stop(why: Text, out: Text) {
     exit(1)
 }
 
-json_path(text: Text, end: Z) -> Text {
+json_path(text: Text, end: I64) -> Text {
     keys: [Text] = []
-    places: [Z] = []
+    places: [I64] = []
     at = 0
     while at < end {
         byte = text.byte(at)

@@ -2,7 +2,7 @@ no_params {
     print("No params")
 }
 
-implicit_param R = a * 2
+implicit_param F64 = a * 2
 
 explicit_param(text: Text) {
     print(text)

@@ -255,7 +255,7 @@ fn a_place_out_of_a_text_stops_the_program() {
 fn a_place_in_a_text_is_a_whole_number() {
     assert_eq!(
         error("main {\n    print(\"ab\".byte(\"a\"))\n}\n"),
-        "main.hl:2:21: a `Z` is needed here, but this is a `Text`"
+        "main.hl:2:21: an `I64` is needed here, but this is a `Text`"
     );
     assert_eq!(
         error("main {\n    print(\"ab\".byte)\n}\n"),
@@ -267,16 +267,16 @@ fn a_place_in_a_text_is_a_whole_number() {
 fn a_text_is_a_key_by_its_letters() {
     let source = r#"Pair {
     name: Text
-    size: R
+    size: F64
 }
 
 Key {
     Named(Text)
-    Number(R)
+    Number(F64)
 }
 
 main {
-    counts: [Text: R] = [:]
+    counts: [Text: F64] = [:]
     for word in "the cat and the hat and the end".words {
         counts[word.clone()] = counts.get(word).value_or(0) + 1
     }
@@ -290,12 +290,12 @@ main {
     counts.remove("cat")
     print(counts.contains("cat"))
     print(counts.count)
-    sizes: [Pair: R] = [:]
+    sizes: [Pair: F64] = [:]
     p = Pair { name: "a" size: 1 }
     sizes[p] = 10
     q = Pair { name: "" + "a" size: 1 }
     print(sizes[q])
-    keyed: [Key: R] = [Named("x"): 1 Number(2): 2]
+    keyed: [Key: F64] = [Named("x"): 1 Number(2): 2]
     print(keyed[Named("x")])
     print(keyed[Number(2)])
     print(keyed.contains(Named("y")))
@@ -314,19 +314,19 @@ main {
 fn every_text_is_freed() {
     let source = r#"Pair {
     name: Text
-    size: R
+    size: F64
 }
 
 Key {
     Named(Text)
-    Number(R)
+    Number(F64)
 }
 
-label R -> Text = "n{a}"
+label F64 -> Text = "n{a}"
 
 main {
     words = "a b a c".words
-    counts: [Text: R] = [:]
+    counts: [Text: F64] = [:]
     for word in words {
         counts[word.clone()] = counts.get(word).value_or(0) + 1
     }
@@ -347,7 +347,7 @@ main {
     print(more)
     print(texts)
     print("{texts} {more.count} {counts}".count > 0)
-    keyed: [Key: R] = [Named(label(5)): 1]
+    keyed: [Key: F64] = [Named(label(5)): 1]
     keyed[Named("n5")] = 2
     print(keyed)
     p = Pair { name: label(3) size: 1 }
@@ -412,15 +412,15 @@ fn a_text_refuses_what_it_does_not_have() {
     );
     assert_eq!(
         error("main {\n    x = \"a\" + 1\n}\n"),
-        "main.hl:2:13: `+` is not defined for a `Text` and a `Z`"
+        "main.hl:2:13: `+` is not defined for a `Text` and an `I64`"
     );
     assert_eq!(
         error("main {\n    print(\"a\" == 1)\n}\n"),
-        "main.hl:2:18: a `Text` is needed here, but this is a `Z`"
+        "main.hl:2:18: a `Text` is needed here, but this is an `I64`"
     );
     assert_eq!(
         error("main {\n    print(\"a\" < 1)\n}\n"),
-        "main.hl:2:17: a `Text` is needed here, but this is a `Z`"
+        "main.hl:2:17: a `Text` is needed here, but this is an `I64`"
     );
     assert_eq!(
         error("main {\n    print(1 < \"a\")\n}\n"),
@@ -431,7 +431,7 @@ fn a_text_refuses_what_it_does_not_have() {
         "main.hl:2:17: a `Text` is needed here, but this is a `Bool`"
     );
     assert_eq!(
-        error("Text {\n    size: R\n}\n"),
+        error("Text {\n    size: F64\n}\n"),
         "main.hl:1:1: `Text` is built in and cannot be defined"
     );
     assert_eq!(
@@ -456,8 +456,8 @@ fn a_value_in_braces_needs_a_value_and_its_line() {
     );
     // A value in braces can hold braces of its own, and texts.
     let source = r#"Point {
-    x: R
-    y: R
+    x: F64
+    y: F64
 }
 
 main {
@@ -493,7 +493,7 @@ main {
     print(check(failed))
     note = Note { text: "a" saved: Ok }
     print(note)
-    got: Result<R> = Ok(2)
+    got: Result<F64> = Ok(2)
     print(got)
     print(first(got))
 }

@@ -129,11 +129,11 @@ uint64_t uint128_hash(unsigned __int128 value);
 HILEN_SIGNED(int8, int8_t, 8, "7", "an `I8`", "-128 to 127", INT8_MIN, INT8_MAX, -0x1p7, 0x1p7)
 HILEN_SIGNED(int16, int16_t, 16, "15", "an `I16`", "-32768 to 32767", INT16_MIN, INT16_MAX, -0x1p15, 0x1p15)
 HILEN_SIGNED(int32, int32_t, 32, "31", "an `I32`", "-2147483648 to 2147483647", INT32_MIN, INT32_MAX, -0x1p31, 0x1p31)
-HILEN_SIGNED(int64, int64_t, 64, "63", "a `Z`", "-9223372036854775808 to 9223372036854775807", INT64_MIN, INT64_MAX, -0x1p63, 0x1p63)
+HILEN_SIGNED(int64, int64_t, 64, "63", "an `I64`", "-9223372036854775808 to 9223372036854775807", INT64_MIN, INT64_MAX, -0x1p63, 0x1p63)
 HILEN_UNSIGNED(uint8, uint8_t, 8, "7", "a `U8`", "0 to 255", UINT8_MAX, 0x1p8)
 HILEN_UNSIGNED(uint16, uint16_t, 16, "15", "a `U16`", "0 to 65535", UINT16_MAX, 0x1p16)
 HILEN_UNSIGNED(uint32, uint32_t, 32, "31", "a `U32`", "0 to 4294967295", UINT32_MAX, 0x1p32)
-HILEN_UNSIGNED(uint64, uint64_t, 64, "63", "an `N`", "0 to 18446744073709551615", UINT64_MAX, 0x1p64)
+HILEN_UNSIGNED(uint64, uint64_t, 64, "63", "a `U64`", "0 to 18446744073709551615", UINT64_MAX, 0x1p64)
 
 static inline __int128 int128_from_uint128(hilen_uint128 value) {
     if ((__int128)value < 0) {

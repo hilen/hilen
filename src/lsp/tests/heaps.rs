@@ -7,7 +7,7 @@ const HEAPS: &str = r#"Tree {
 }
 
 Node {
-    value: Z
+    value: I64
     parent: Weak<Node>
 }
 
@@ -56,8 +56,8 @@ fn a_heap_shows_its_type() {
 }
 
 const STATICS: &str = r#"Point {
-    x: R
-    y: R
+    x: F64
+    y: F64
 }
 
 Point {
@@ -85,7 +85,7 @@ fn a_static_function_gives_its_type() {
 }
 
 const JUMPS: &str = "Node {
-    value: Z
+    value: I64
 }
 
 main {
@@ -108,11 +108,7 @@ fn the_functions_of_a_heap_lead_to_std_heap_hilen() {
             panic!("`{name}` leads nowhere in the standard library: {symbol:?}");
         };
         let book = &books()[at];
-        assert_eq!(
-            &*book.text,
-            include_str!("../../../std/heap.hl"),
-            "{name}"
-        );
+        assert_eq!(&*book.text, include_str!("../../../std/heap.hl"), "{name}");
         assert_eq!(&book.text[bytes], name);
     }
     let describe = |name: &str| known.describe(&local(0, name), JUMPS).unwrap();

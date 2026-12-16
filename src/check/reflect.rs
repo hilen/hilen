@@ -74,7 +74,7 @@ fn methods_of(meta: Meta) -> &'static str {
 }
 
 fn whole(value: usize) -> Expr {
-    known(Known::Whole(value as i128), Type::Whole(Whole::Z))
+    known(Known::Whole(value as i128), Type::Whole(Whole::I64))
 }
 
 fn text(value: &str) -> Expr {

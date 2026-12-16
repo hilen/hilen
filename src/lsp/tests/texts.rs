@@ -27,7 +27,7 @@ fn a_text_has_its_type_and_a_value_in_braces_its_names() {
     assert_eq!(describe(&local(0, "line")), "line: Text");
     assert_eq!(describe(&local(0, "both")), "both: Text");
     assert_eq!(describe(&local(0, "parts")), "parts: [Text]");
-    assert_eq!(describe(&local(0, "found")), "found: R?");
+    assert_eq!(describe(&local(0, "found")), "found: F64?");
     assert_eq!(describe(&local(0, "notes")), "notes: Result<Text>");
     assert_eq!(describe(&local(0, "done")), "done: Result");
     assert_eq!(describe(&local(0, "there")), "there: Bool");
@@ -77,7 +77,7 @@ fn a_dot_behind_a_text_offers_its_methods() {
     );
 }
 
-const RAW: &str = "Point { x: R }
+const RAW: &str = "Point { x: F64 }
 
 main {
     text = `{\"x\": 1}`

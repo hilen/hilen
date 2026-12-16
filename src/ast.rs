@@ -9,7 +9,7 @@ use crate::error::Pos;
 const EXIT: &str = "exit";
 
 /// The name of the type of a real number.
-pub const REAL: &str = "R";
+pub const REAL: &str = "F64";
 /// The name of the type of `true` and `false`.
 pub const BOOL: &str = "Bool";
 /// The name of the type of a text.
@@ -32,7 +32,7 @@ pub const CTEXT: &str = "CText";
 /// texts, like `sqlite3_free frees Text`.
 pub const FREES: &str = "frees";
 /// The name of the parameter of a function that takes 1 value. Its head
-/// has only the type, like `double R { 2 * a }`. A function written in
+/// has only the type, like `double F64 { 2 * a }`. A function written in
 /// place takes its first value by this name too.
 pub const PARAM: &str = "a";
 /// The name a function written in place takes its second value by, like
@@ -129,7 +129,7 @@ pub struct Struct {
 }
 
 /// A case of an enum, with the types of the values it holds, like
-/// `Rect(R R)`.
+/// `Rect(F64 F64)`.
 pub struct Case {
     pub name: String,
     pub pos: Pos,
@@ -169,7 +169,7 @@ pub struct Function {
     /// `Point.origin`. None for any other function.
     pub on_type: Option<String>,
     /// The `self` the head of a method writes, like the `mut self: Point`
-    /// of `fn shift(mut self: Point, a: R)`. None where the head leaves it
+    /// of `fn shift(mut self: Point, a: F64)`. None where the head leaves it
     /// to the block of methods.
     pub receiver: Option<Receiver>,
 }
@@ -221,9 +221,9 @@ pub struct Constant {
     pub last_line: usize,
 }
 
-/// A type as the source names it: `R`, `T` or a struct. A template struct
-/// can have its types in `< >` behind it, like `Pair<R>` or
-/// `Table<Text, R>`. An array or a dictionary, like `[R]`, has `list`, and
+/// A type as the source names it: `F64`, `T` or a struct. A template struct
+/// can have its types in `< >` behind it, like `Pair<F64>` or
+/// `Table<Text, F64>`. An array or a dictionary, like `[F64]`, has `list`, and
 /// its name is the type as written, for a message.
 #[derive(Clone)]
 pub struct TypeName {
@@ -236,19 +236,19 @@ pub struct TypeName {
     pub list: Option<List>,
 }
 
-/// What an array type holds, like the `R` of `[R]`, or the keys and the
-/// values of a dictionary type, like `[Ip: R]`.
+/// What an array type holds, like the `F64` of `[F64]`, or the keys and the
+/// values of a dictionary type, like `[Ip: F64]`.
 #[derive(Clone)]
 pub enum List {
     Array(Box<TypeName>),
     Dict(Box<TypeName>, Box<TypeName>),
-    /// The type of a function, like `R -> R` or `(R, Z) -> Bool`: the
+    /// The type of a function, like `F64 -> F64` or `(F64, I64) -> Bool`: the
     /// types of the values it takes and the type of what it gives.
     Function(Vec<TypeName>, Box<TypeName>),
 }
 
-/// The type of a function as the source writes it, like `R -> R` or
-/// `(R, Z) -> Bool`. `takes` are the types of its values as written. `one`
+/// The type of a function as the source writes it, like `F64 -> F64` or
+/// `(F64, I64) -> Bool`. `takes` are the types of its values as written. `one`
 /// says it takes 1 value that is no function, which needs no `( )`.
 pub fn function_type(takes: &[String], one: bool, gives: &str) -> String {
     if one {
@@ -259,7 +259,7 @@ pub fn function_type(takes: &[String], one: bool, gives: &str) -> String {
 }
 
 /// The enum of the standard library that `get` of a dictionary gives, and
-/// that a type like `R?` is.
+/// that a type like `F64?` is.
 pub const OPTION: &str = "Option";
 
 /// The enum of the standard library that a call that can fail gives. A
@@ -274,12 +274,12 @@ pub const HEAP: &str = "Heap";
 /// what makes an empty one, `Weak()`.
 pub const WEAK: &str = "Weak";
 
-/// The long name of an array type, like `Array<R>` for `[R]`, and the type
+/// The long name of an array type, like `Array<F64>` for `[F64]`, and the type
 /// its values are made on, like `Array.new(1, 2)` for `[1 2]`.
 pub const ARRAY: &str = "Array";
 
-/// The long name of a dictionary type, like `Dictionary<Text, R>` for
-/// `[Text: R]`, and the type its values are made on, like
+/// The long name of a dictionary type, like `Dictionary<Text, F64>` for
+/// `[Text: F64]`, and the type its values are made on, like
 /// `Dictionary.new("a": 1)` for `["a": 1]`.
 pub const DICTIONARY: &str = "Dictionary";
 
@@ -318,8 +318,8 @@ pub struct Block {
 }
 
 pub enum Statement {
-    /// A new name with its type written, like `total: R = 0`, or with
-    /// `let` in front of it, like `let total = 0` and `let total: R = 0`.
+    /// A new name with its type written, like `total: F64 = 0`, or with
+    /// `let` in front of it, like `let total = 0` and `let total: F64 = 0`.
     /// With `let` and no type the value says the type.
     Declare {
         name: String,
@@ -334,7 +334,7 @@ pub enum Statement {
     /// `Option` or a `Result`, like `next = cur.next else { break }`. On
     /// `None` or an `Err` the `else` block runs, which leaves or gives the
     /// value itself. `ty` is the type of a new name when it is written,
-    /// like `x: Z = .. else { 0 }`.
+    /// like `x: I64 = .. else { 0 }`.
     Guard {
         target: Expr,
         ty: Option<TypeName>,
@@ -368,7 +368,7 @@ pub enum Statement {
     },
     /// `for x in xs { .. }`: the block runs once for each element of the
     /// array, in its order. The name `name` is new by it, with its type
-    /// when one is written, like `for x: R in xs`.
+    /// when one is written, like `for x: F64 in xs`.
     Each {
         name: String,
         pos: Pos,
@@ -472,7 +472,7 @@ pub enum ExprKind {
     Bool(bool),
     Variable(String),
     /// The `Type` of a type, like `Point.type`, `T.type` or
-    /// `Pair<R>.type`. A type name alone is no value.
+    /// `Pair<F64>.type`. A type name alone is no value.
     TypeOf(TypeName),
     /// The value a method is called on, as a whole.
     SelfValue,
@@ -540,7 +540,7 @@ pub enum ExprKind {
     /// A struct value, like `Point { x: 3 y: 4 }`. `library` is the
     /// library in front of the name, like the `geo` of `geo.Point { .. }`.
     /// `types` are the types of a template written behind the name, like
-    /// the `Z` of `Pair<Z> { first: 1 second: 2 }`.
+    /// the `I64` of `Pair<I64> { first: 1 second: 2 }`.
     Literal {
         library: Option<String>,
         name: String,
@@ -548,7 +548,7 @@ pub enum ExprKind {
         fields: Vec<FieldInit>,
     },
     /// A function made in place with its head written, like
-    /// `fn[step](a: R) -> R { return a + step }`.
+    /// `fn[step](a: F64) -> F64 { return a + step }`.
     Lambda(Box<Lambda>),
     /// A new name that a C call gives a value to, behind `let`, like the
     /// `let found: SQLite3?` of `sqlite3_open(a, let found: SQLite3?)`.
@@ -629,7 +629,7 @@ pub struct Arm {
 pub struct Bind {
     pub name: Option<String>,
     pub pos: Pos,
-    /// The type written behind the name, like the `R` of `Circle(r: R)`.
+    /// The type written behind the name, like the `F64` of `Circle(r: F64)`.
     pub ty: Option<TypeName>,
 }
 

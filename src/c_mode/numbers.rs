@@ -453,7 +453,7 @@ impl Writer<'_> {
         let value = self.value(expr, f)?;
         Ok(match expr.ty {
             Type::Whole(whole) if whole.wide() => {
-                let made = self.whole_to_whole(whole, Whole::Z, value, f);
+                let made = self.whole_to_whole(whole, Whole::I64, value, f);
                 made.text
             }
             Type::Whole(whole) if whole.bits == 64 && whole.signed => value.text,

@@ -6,7 +6,7 @@ Args {
     // Include submodules
     recursive: Flag
     // Limit commit history
-    depth: Named<Z> = 10
+    depth: Named<I64> = 10
     // Paths to include
     paths: [Text]
 }

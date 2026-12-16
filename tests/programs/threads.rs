@@ -4,7 +4,7 @@ use super::freed;
 
 #[test]
 fn joins_worker() {
-    let source = r"double Z = 2 * a
+    let source = r"double I64 = 2 * a
 
 main {
     job = Thread.spawn(21, double)
@@ -17,7 +17,7 @@ main {
 
 #[test]
 fn shared_values() {
-    let source = r"bump Atomic<Z> -> Z {
+    let source = r"bump Atomic<I64> -> I64 {
     for i in 0..1000 {
         a.add(1);
     }
@@ -83,12 +83,12 @@ fn rejects_unsafe_values() {
         ("v = Atomic.new(\"text\")", "an atomic value needs"),
         ("v = Atomic.new(true)\n    v.add(false)", "atomic addition"),
         (
-            "v: Channel<Weak<Z>> = Channel.new",
+            "v: Channel<Weak<I64>> = Channel.new",
             "cannot be copied between threads",
         ),
         ("v = Atomic { state: 0 }", "constructor"),
         (
-            "v: Weak<Z> = Weak.empty\n    job = Thread.spawn(1, if v.alive { a } else { 0 })",
+            "v: Weak<I64> = Weak.empty\n    job = Thread.spawn(1, if v.alive { a } else { 0 })",
             "cannot be copied between threads",
         ),
     ] {
@@ -99,7 +99,7 @@ fn rejects_unsafe_values() {
 
 #[test]
 fn mutex_and_thread_local_state() {
-    let source = r#"fill Mutex<Z> -> Text {
+    let source = r#"fill Mutex<I64> -> Text {
     seed(23)
     for i in 0..500 {
         a.update(a + 1)
@@ -126,10 +126,10 @@ main {
 
 #[test]
 fn close_wakes_workers_and_drops_unread_messages() {
-    let source = r#"wait Channel<Z> -> Z = a.receive.value_or(9)
+    let source = r#"wait Channel<I64> -> I64 = a.receive.value_or(9)
 
 main {
-    q: Channel<Z> = Channel.new
+    q: Channel<I64> = Channel.new
     first = Thread.spawn(q, wait)
     second = Thread.spawn(q, wait)
     print(first.finished)
@@ -203,7 +203,7 @@ fn local_atomics_use_native_storage() {
 
 #[test]
 fn shared_atomics_keep_their_type_and_lifetime() {
-    let source = r"make Z -> Atomic<I16> {
+    let source = r"make I64 -> Atomic<I16> {
     n = Atomic.new(I16(a))
     n
 }
@@ -227,7 +227,7 @@ main {
 
 #[test]
 fn rejects_atomic_dog_in_a_field() {
-    let source = r"Dog { bones: Heap<Z> }
+    let source = r"Dog { bones: Heap<I64> }
 
 Kennel { dog: Atomic<Dog> }
 
@@ -241,7 +241,7 @@ main {
 
 #[test]
 fn rejects_atomic_dog_at_construction() {
-    let source = r"Dog { bones: Heap<Z> }
+    let source = r"Dog { bones: Heap<I64> }
 
 main {
     dog = Dog { bones: Heap.new(1) }
@@ -254,7 +254,7 @@ main {
 
 #[test]
 fn rejects_unsupported_atomic_types_in_signatures() {
-    for ty in ["Text", "[Z]", "Heap<Z>", "Atomic<Z>"] {
+    for ty in ["Text", "[I64]", "Heap<I64>", "Atomic<I64>"] {
         let source = format!("read(value: Atomic<{ty}>) = 1\n\nmain {{\n    print(1)\n}}\n");
         let message = super::error(&source);
         assert!(
@@ -266,7 +266,7 @@ fn rejects_unsupported_atomic_types_in_signatures() {
 
 #[test]
 fn float_atomics_keep_fractional_updates() {
-    let source = r"bump Atomic<R> -> Z {
+    let source = r"bump Atomic<F64> -> I64 {
     for i in 0..1000 {
         a.add(0.25);
     }
@@ -315,7 +315,7 @@ fn wide_atomics_keep_the_high_bits() {
 
 #[test]
 fn plain_aggregates_can_be_atomic() {
-    let source = r"Point { x: Z y: Z }
+    let source = r"Point { x: I64 y: I64 }
 
 Light {
     Red
@@ -375,7 +375,7 @@ main {
 
 #[test]
 fn large_atomic_values_are_exchanged_whole() {
-    let source = r"Triple { x: Z y: Z z: Z }
+    let source = r"Triple { x: I64 y: I64 z: I64 }
 
 main {
     n = Atomic.new(Triple { x: 1 y: 2 z: 3 })
@@ -416,7 +416,7 @@ main {
             "{line}"
         );
     }
-    for class in ["Channel_Text", "Thread_Text", "Atomic_Z", "Mutex_Text"] {
+    for class in ["Channel_Text", "Thread_Text", "Atomic_I64", "Mutex_Text"] {
         for method in ["clone", "drop"] {
             let wrapper = format!("{class}_{method}(");
             assert!(!c.contains(&wrapper), "unexpected {wrapper}");

@@ -310,7 +310,7 @@ impl Layout<'_> {
             return false;
         }
         // The `(` of a call with its `T` written stands right at the `>`,
-        // like `zero<R>()`.
+        // like `zero<F64>()`.
         if self.bracket(left) && self.tokens[right].kind == TokenKind::LeftParen {
             return false;
         }
@@ -320,7 +320,7 @@ impl Layout<'_> {
             return false;
         }
         // The head of a function made in place stands right at its `fn`,
-        // like `fn[step](a: R)`.
+        // like `fn[step](a: F64)`.
         if self.noted(&self.notes.lambda_heads, right) {
             return false;
         }
@@ -389,7 +389,7 @@ impl Layout<'_> {
     }
 
     /// The token is a `<` or a `>` around the type of a template struct,
-    /// like the 2 of `Pair<R>`.
+    /// like the 2 of `Pair<F64>`.
     fn bracket(&self, at: usize) -> bool {
         self.noted(&self.notes.type_brackets, at)
     }
@@ -457,17 +457,17 @@ mod tests {
             "Dog: Animal { breed: Text }\n"
         );
         assert_eq!(
-            formatted("Cat : geo.Animal {\nlives:Z\n}\n"),
-            "Cat: geo.Animal {\n    lives: Z\n}\n"
+            formatted("Cat : geo.Animal {\nlives:I64\n}\n"),
+            "Cat: geo.Animal {\n    lives: I64\n}\n"
         );
     }
 
     #[test]
     fn the_spaces_of_a_line_follow_its_operators() {
-        assert_eq!(formatted("f R=a^2+3*a\n"), "f R = a^2 + 3 * a\n");
+        assert_eq!(formatted("f F64=a^2+3*a\n"), "f F64 = a^2 + 3 * a\n");
         assert_eq!(
-            formatted("area( width:R ,height :R )->R{width*height}\n"),
-            "area(width: R, height: R) -> R { width * height }\n"
+            formatted("area( width:F64 ,height :F64 )->F64{width*height}\n"),
+            "area(width: F64, height: F64) -> F64 { width * height }\n"
         );
         assert_eq!(
             formatted("main{print (f( 1,2 ) . x)}\n"),
@@ -515,23 +515,25 @@ mod tests {
     #[test]
     fn the_angle_brackets_of_a_type_stand_at_its_names() {
         assert_eq!(
-            formatted("Line{from:Pair< Pair <R> > to:Pair}\n"),
-            "Line { from: Pair<Pair<R>> to: Pair }\n"
+            formatted("Line{from:Pair< Pair <F64> > to:Pair}\n"),
+            "Line { from: Pair<Pair<F64>> to: Pair }\n"
         );
         assert_eq!(
-            formatted("scale( p:Pair < T > ,k:R )->Pair<T>{p}\n"),
-            "scale(p: Pair<T>, k: R) -> Pair<T> { p }\n"
+            formatted("scale( p:Pair < T > ,k:F64 )->Pair<T>{p}\n"),
+            "scale(p: Pair<T>, k: F64) -> Pair<T> { p }\n"
         );
         // A `>=` behind a type is its `>` and a `=`.
         assert_eq!(
-            formatted("total Pair<R>=a.first\nmain{x:Pair<Pair<R>>=p\n}\n"),
-            "total Pair<R> = a.first\n\nmain { x: Pair<Pair<R>> = p\n}\n"
+            formatted("total Pair<F64>=a.first\nmain{x:Pair<Pair<F64>>=p\n}\n"),
+            "total Pair<F64> = a.first\n\nmain { x: Pair<Pair<F64>> = p\n}\n"
         );
         // The `>` of a type ends its line, the one of a condition has a
         // value behind it.
         assert_eq!(
-            formatted("Line {\nfrom: Pair<R>\nto: Pair<R>\n}\nmain {\nif a >\nb { print(a) }\n}\n"),
-            "Line {\n    from: Pair<R>\n    to: Pair<R>\n}\n\nmain {\n    if a >\n        b { print(a) }\n}\n"
+            formatted(
+                "Line {\nfrom: Pair<F64>\nto: Pair<F64>\n}\nmain {\nif a >\nb { print(a) }\n}\n"
+            ),
+            "Line {\n    from: Pair<F64>\n    to: Pair<F64>\n}\n\nmain {\n    if a >\n        b { print(a) }\n}\n"
         );
     }
 
@@ -539,10 +541,10 @@ mod tests {
     fn a_list_stands_in_its_brackets_and_an_index_at_its_value() {
         assert_eq!(
             formatted(
-                "main{xs:[R]=[ 3 1  -4 ]\nd:[Ip:R?]=[ : ]\nprint(xs[0]+xs[ 1 ])\nfor x in xs{print(x)}\n}\n"
+                "main{xs:[F64]=[ 3 1  -4 ]\nd:[Ip:F64?]=[ : ]\nprint(xs[0]+xs[ 1 ])\nfor x in xs{print(x)}\n}\n"
             ),
-            "main { xs: [R] = [3 1 -4]
-    d: [Ip: R?] = [:]
+            "main { xs: [F64] = [3 1 -4]
+    d: [Ip: F64?] = [:]
     print(xs[0] + xs[1])
     for x in xs { print(x) }
 }
@@ -590,41 +592,41 @@ mod tests {
     fn a_hidden_body_of_an_export_keeps_its_spaces() {
         assert_eq!(
             formatted(
-                "area(w:R,h:R)->R{..}
+                "area(w:F64,h:F64)->F64{..}
 P{
-move R->R{self=..}
+move F64->F64{self=..}
 }
 "
             ),
-            "area(w: R, h: R) -> R { .. }
+            "area(w: F64, h: F64) -> F64 { .. }
 P {
-    move R -> R { self = .. }
+    move F64 -> F64 { self = .. }
 }
 "
         );
         // A type and a struct value can have their library in front.
         assert_eq!(
             formatted(
-                "f(p:geo . Point,k:R)->geo.Point=geo.Point{x:k y:geo.TAU}
+                "f(p:geo . Point,k:F64)->geo.Point=geo.Point{x:k y:geo.TAU}
 "
             ),
-            "f(p: geo.Point, k: R) -> geo.Point = geo.Point { x: k y: geo.TAU }
+            "f(p: geo.Point, k: F64) -> geo.Point = geo.Point { x: k y: geo.TAU }
 "
         );
     }
 
     #[test]
     fn an_operator_that_names_a_method_is_a_word() {
-        let source = "V{x:R y:R}\nV{\n+V=V{x:x+a.x y:y+a.y}\n-=V{x:-x y:-y}\n^R=self\n}\n";
+        let source = "V{x:F64 y:F64}\nV{\n+V=V{x:x+a.x y:y+a.y}\n-=V{x:-x y:-y}\n^F64=self\n}\n";
         assert_eq!(
             formatted(source),
-            "V { x: R y: R }
+            "V { x: F64 y: F64 }
 V {
     + V = V { x: x + a.x y: y + a.y }
 
     - = V { x: -x y: -y }
 
-    ^ R = self
+    ^ F64 = self
 }
 "
         );
@@ -634,12 +636,12 @@ V {
     /// would be the case with a name for its value.
     #[test]
     fn an_arm_keeps_the_space_in_front_of_a_value_in_brackets() {
-        let source = "Shape {\nCircle( R )\nRect(R   R)\n  Dot\n}\n\nmain {\ns = Shape.Rect(3   -4)\nx = s {\nCircle(r)   r\nDot (1+1)*2\n_ 0\n}\n}\n";
+        let source = "Shape {\nCircle( F64 )\nRect(F64   F64)\n  Dot\n}\n\nmain {\ns = Shape.Rect(3   -4)\nx = s {\nCircle(r)   r\nDot (1+1)*2\n_ 0\n}\n}\n";
         assert_eq!(
             formatted(source),
             "Shape {
-    Circle(R)
-    Rect(R R)
+    Circle(F64)
+    Rect(F64 F64)
     Dot
 }
 
@@ -692,7 +694,7 @@ main { // start
 
     #[test]
     fn the_lines_stay_as_typed() {
-        let source = "Counter { count: R }
+        let source = "Counter { count: F64 }
 
 Counter {
     bump { count = count + 1 }

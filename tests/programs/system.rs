@@ -83,7 +83,7 @@ fn read_input_gives_what_is_left_of_stdin() {
 #[test]
 fn eprint_writes_to_stderr() {
     let source = r#"Note {
-    n: R
+    n: F64
 }
 
 Note {
@@ -226,8 +226,8 @@ fn exit_ends_the_program_with_its_code() {
 /// `return`, so it fits next to a block of any type.
 #[test]
 fn a_block_that_exits_gives_no_value() {
-    let source = r#"age Text -> Z = a.number {
-    Some(n) Z(n)
+    let source = r#"age Text -> I64 = a.number {
+    Some(n) I64(n)
     None {
         eprint("{a} is no number")
         exit(2)

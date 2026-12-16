@@ -1,6 +1,6 @@
 Animal {
     name: Text
-    legs: Z
+    legs: I64
 }
 
 Animal {

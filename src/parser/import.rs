@@ -405,7 +405,7 @@ mod tests {
             "`SQLite3` starts with a capital letter, so it is a handle type and its C type stands behind a `=`, like `SQLite3 = sqlite3 *`. The name of a C function starts with a small letter"
         );
         assert_eq!(
-            refused("import C <stdlib.h> {\n    free frees R\n}\n"),
+            refused("import C <stdlib.h> {\n    free frees F64\n}\n"),
             "a C function frees only a `Text`, like `free frees Text`"
         );
         assert_eq!(

@@ -28,15 +28,15 @@ fn sum() -> String {
 
 /// A function too big to be taken into its callers.
 fn big(name: &str) -> String {
-    format!("{name} R = {}\n", sum())
+    format!("{name} F64 = {}\n", sum())
 }
 
 fn shapes() -> String {
     format!(
         "// A point of the plane.
 Point {{
-    x: R
-    y: R
+    x: F64
+    y: F64
 }}
 
 Point {{
@@ -46,7 +46,7 @@ Point {{
     + Point = Point {{ x: x + a.x y: y + a.y }}
 
     // Moves the point a long way.
-    far_away R {{
+    far_away F64 {{
         x += {}
     }}
 }}
@@ -54,7 +54,7 @@ Point {{
 // A full turn.
 TAU = 2 * PI
 
-area(width: R, height: R) -> R {{
+area(width: F64, height: F64) -> F64 {{
     width * height
 }}
 
@@ -91,7 +91,7 @@ const SHAPES_EXPORT: &str = "Point\nTAU\narea\nsquare\nbig\n";
 fn every_source_file_of_a_project_is_a_part_of_it() {
     let dir = folder(&[
         ("app/hilen.toml", "[package]\nname = \"app\"\n"),
-        ("app/a.hl", "HALF = 0.5\n\ndouble R = 2 * a\n"),
+        ("app/a.hl", "HALF = 0.5\n\ndouble F64 = 2 * a\n"),
         ("app/b.hl", "main {\n    print(double(HALF))\n}\n"),
         ("app/notes.txt", "no source"),
     ]);
@@ -108,7 +108,7 @@ fn every_source_file_of_a_project_is_a_part_of_it() {
 fn a_mistake_in_a_project_names_its_file() {
     let dir = folder(&[
         ("app/hilen.toml", "[package]\nname = \"app\"\n"),
-        ("app/a.hl", "double R = 2 * a\n"),
+        ("app/a.hl", "double F64 = 2 * a\n"),
         ("app/b.hl", "main {\n    print(nope)\n}\n"),
     ]);
     assert_eq!(
@@ -117,7 +117,7 @@ fn a_mistake_in_a_project_names_its_file() {
     );
     write(
         dir.path().join("app/b.hl"),
-        "double R = 3 * a\nmain { }\n",
+        "double F64 = 3 * a\nmain { }\n",
     )
     .unwrap();
     assert_eq!(
@@ -177,30 +177,30 @@ fn the_export_of_a_library_is_what_it_gives_as_hilen_code() {
         String::from_utf8(output.stdout).unwrap(),
         "// A point of the plane.
 Point {
-    x: R
-    y: R
+    x: F64
+    y: F64
 }
 
 Point {
     // The distance from the origin.
-    length -> R = sqrt(x^2 + y^2)
+    length -> F64 = sqrt(x^2 + y^2)
 
     + Point -> Point = Point { x: x + a.x y: y + a.y }
 
     // Moves the point a long way.
-    far_away R { self = .. }
+    far_away F64 { self = .. }
 }
 
 // A full turn.
 TAU = 2 * PI
 
-area(width: R, height: R) -> R {
+area(width: F64, height: F64) -> F64 {
     width * height
 }
 
 square T = a * a
 
-big R -> R { .. }
+big F64 -> F64 { .. }
 "
     );
 }
@@ -222,7 +222,7 @@ fn a_library_file_needs_no_source_of_the_library() {
     // The export of a library file is in the file.
     let output = hilen(&dir, &["export", "geo/geo.hllib"]);
     let export = String::from_utf8(output.stdout).unwrap();
-    assert!(export.contains("\nbig R -> R { .. }\n"), "{export}");
+    assert!(export.contains("\nbig F64 -> F64 { .. }\n"), "{export}");
 }
 
 #[test]
@@ -236,7 +236,7 @@ fn a_changed_library_is_built_again() {
     ]);
     assert_eq!(run_in(&dir, "app"), "465\n");
     assert_eq!(run_in(&dir, "app"), "465\n");
-    write(dir.path().join("geo/shapes.hl"), "scale R = 2 * a\n").unwrap();
+    write(dir.path().join("geo/shapes.hl"), "scale F64 = 2 * a\n").unwrap();
     assert_eq!(run_in(&dir, "app"), "2\n");
 }
 
@@ -247,13 +247,13 @@ fn the_same_name_in_2_libraries_needs_the_library_in_front() {
         ("geo/hilen.toml", GEO),
         (
             "geo/a.hl",
-            "Point { x: R y: R }\narea(w: R, h: R) -> R = w * h\nonly_geo R = a\n",
+            "Point { x: F64 y: F64 }\narea(w: F64, h: F64) -> F64 = w * h\nonly_geo F64 = a\n",
         ),
         ("geo/export.hl", "Point\narea\nonly_geo\n"),
         ("shapes/hilen.toml", "[package]\nname = \"shapes\"\n"),
         (
             "shapes/a.hl",
-            "Point { x: R }\narea(w: R, h: R) -> R = w * h / 2\n",
+            "Point { x: F64 }\narea(w: F64, h: F64) -> F64 = w * h / 2\n",
         ),
         ("shapes/export.hl", "Point\narea\n"),
         ("app/hilen.toml", libraries),
@@ -287,7 +287,7 @@ fn the_same_name_in_2_libraries_needs_the_library_in_front() {
         "app/main.hl:2:11: `Point` is in the libraries `geo` and `shapes`, write `geo.Point` or `shapes.Point`"
     );
     // A local name comes before a library of the same name.
-    let local = "Box { area: R }\nmain {\n    geo = Box { area: 9 }\n    print(geo.area)\n}\n";
+    let local = "Box { area: F64 }\nmain {\n    geo = Box { area: 9 }\n    print(geo.area)\n}\n";
     write(dir.path().join("app/main.hl"), local).unwrap();
     assert_eq!(run_in(&dir, "app"), "9\n");
     write(
@@ -307,11 +307,11 @@ fn a_program_cannot_define_a_name_of_a_library_it_uses() {
         ("geo/hilen.toml", GEO),
         (
             "geo/a.hl",
-            "Point { x: R y: R }\nLIMIT = 3\narea(w: R, h: R) -> R = w * h\n",
+            "Point { x: F64 y: F64 }\nLIMIT = 3\narea(w: F64, h: F64) -> F64 = w * h\n",
         ),
         ("geo/export.hl", "Point\nLIMIT\narea\n"),
         ("app/hilen.toml", BY_PATH),
-        ("app/main.hl", "area R = a\nmain { }\n"),
+        ("app/main.hl", "area F64 = a\nmain { }\n"),
     ]);
     let taken = "belongs to the library `geo`, a program cannot define it";
     assert_eq!(
@@ -320,7 +320,7 @@ fn a_program_cannot_define_a_name_of_a_library_it_uses() {
     );
     write(
         dir.path().join("app/main.hl"),
-        "Point { z: R }\nmain { }\n",
+        "Point { z: F64 }\nmain { }\n",
     )
     .unwrap();
     assert_eq!(
@@ -343,7 +343,10 @@ fn a_program_cannot_define_a_name_of_a_library_it_uses() {
 fn a_library_has_no_main_and_only_an_export_hides_a_body() {
     let dir = folder(&[
         ("geo/hilen.toml", GEO),
-        ("geo/a.hl", "area(w: R, h: R) -> R = w * h\nmain { }\n"),
+        (
+            "geo/a.hl",
+            "area(w: F64, h: F64) -> F64 = w * h\nmain { }\n",
+        ),
         ("geo/export.hl", "area\n"),
         ("app/hilen.toml", BY_PATH),
         ("app/main.hl", "main {\n    print(area(1, 2))\n}\n"),
@@ -360,7 +363,7 @@ fn a_library_has_no_main_and_only_an_export_hides_a_body() {
     write(dir.path().join("geo/export.hl"), "area\n").unwrap();
     write(
         dir.path().join("geo/a.hl"),
-        "area(w: R, h: R) -> R = w * h\n",
+        "area(w: F64, h: F64) -> F64 = w * h\n",
     )
     .unwrap();
     assert_eq!(
@@ -369,7 +372,7 @@ fn a_library_has_no_main_and_only_an_export_hides_a_body() {
     );
     write(
         dir.path().join("app/main.hl"),
-        "hidden R -> R { .. }\nmain { }\n",
+        "hidden F64 -> F64 { .. }\nmain { }\n",
     )
     .unwrap();
     assert_eq!(
@@ -392,14 +395,14 @@ fn a_library_can_use_a_library() {
         ("base/hilen.toml", "[package]\nname = \"base\"\n"),
         (
             "base/v.hl",
-            "V { x: R y: R }\nV {\n    + V = V { x: x + a.x y: y + a.y }\n}\n",
+            "V { x: F64 y: F64 }\nV {\n    + V = V { x: x + a.x y: y + a.y }\n}\n",
         ),
         ("base/export.hl", "V\n"),
         ("geo/hilen.toml", geo),
         (
             "geo/a.hl",
             &format!(
-                "start = V {{ x: 1 y: 2 }}\nshift(v: V, by: R) = v + V {{ x: by y: by }}\n{}",
+                "start = V {{ x: 1 y: 2 }}\nshift(v: V, by: F64) = v + V {{ x: by y: by }}\n{}",
                 big("big")
             ),
         ),
@@ -420,7 +423,7 @@ fn a_library_can_use_a_library() {
         "{export}"
     );
     assert!(
-        export.contains("\nshift(v: V, by: R) -> base.V = "),
+        export.contains("\nshift(v: V, by: F64) -> base.V = "),
         "{export}"
     );
     // The program does not use `base`, so it cannot name its struct.
@@ -499,7 +502,7 @@ fn run_starts_the_function_it_names() {
     let dir = folder(&[
         (
             "one.hl",
-            "main {\n    print(1)\n}\n\nhello {\n    print(\"hello\")\n}\n\nanswer = 6 * 7\n\nsquare R = a * a\n",
+            "main {\n    print(1)\n}\n\nhello {\n    print(\"hello\")\n}\n\nanswer = 6 * 7\n\nsquare F64 = a * a\n",
         ),
         ("geo/hilen.toml", GEO),
         ("geo/shapes.hl", "area = 3 * 4\n"),
@@ -586,11 +589,7 @@ fn a_run_with_no_change_starts_the_kept_program() {
         assert_eq!(program.metadata().unwrap().ino(), file);
     }
     // So does a change of the program itself.
-    write(
-        dir.path().join("app/main.hl"),
-        "main {\n    print(3)\n}\n",
-    )
-    .unwrap();
+    write(dir.path().join("app/main.hl"), "main {\n    print(3)\n}\n").unwrap();
     assert!(built(&told_after_run(&dir, &["run", "app"])));
     assert!(kept(&told_after_run(&dir, &["run", "app"])));
 }
@@ -601,7 +600,7 @@ fn a_library_gives_heaps_and_takes_them() {
     let app =
         "[package]\nname = \"app\"\n\n[dependencies]\ntree = { lib = \"../tree/tree.hllib\" }\n";
     let nodes = "Node {
-    value: Z
+    value: I64
     parent: Weak<Node>
     kids: [Heap<Node>]
 }
@@ -611,12 +610,12 @@ Node {
         kids.append(a)
     }
 
-    static leaf Z -> Node = Node { value: a parent: Weak.empty kids: [] }
+    static leaf I64 -> Node = Node { value: a parent: Weak.empty kids: [] }
 
     static zero -> Node = Node { value: 0 parent: Weak.empty kids: [] }
 }
 
-total Weak<Node> -> Z {
+total Weak<Node> -> I64 {
     sum = a.value
     for kid in a.kids {
         sum += total(kid)
@@ -653,10 +652,10 @@ total Weak<Node> -> Z {
         "{export}"
     );
     assert!(
-        export.contains("\ntotal Weak<Node> -> Z { .. }\n"),
+        export.contains("\ntotal Weak<Node> -> I64 { .. }\n"),
         "{export}"
     );
-    assert!(export.contains("\n    static leaf Z -> Node"), "{export}");
+    assert!(export.contains("\n    static leaf I64 -> Node"), "{export}");
     assert_eq!(run_in(&dir, "app"), "3\n5\n0\n");
 }
 
@@ -691,10 +690,10 @@ const USES_A_AND_A_B: &str = "[package]\nname = \"app\"\n\n[dependencies]\na = {
 fn functions_whose_c_names_would_meet_are_refused() {
     let given = folder(&[
         ("a/hilen.toml", "[package]\nname = \"a\"\n"),
-        ("a/a.hl", "b_c -> Z = 1\n"),
+        ("a/a.hl", "b_c -> I64 = 1\n"),
         ("a/export.hl", "b_c\n"),
         ("a_b/hilen.toml", "[package]\nname = \"a_b\"\n"),
-        ("a_b/a_b.hl", "c -> Z = 2\n"),
+        ("a_b/a_b.hl", "c -> I64 = 2\n"),
         ("a_b/export.hl", "c\n"),
         ("app/hilen.toml", USES_A_AND_A_B),
         (
@@ -708,16 +707,13 @@ fn functions_whose_c_names_would_meet_are_refused() {
     );
     let inside = folder(&[
         ("a/hilen.toml", "[package]\nname = \"a\"\n"),
-        ("a/a.hl", "b_c -> Z = 1\n\nx -> Z = b_c() + 1\n"),
+        ("a/a.hl", "b_c -> I64 = 1\n\nx -> I64 = b_c() + 1\n"),
         ("a/export.hl", "x\n"),
         ("a_b/hilen.toml", "[package]\nname = \"a_b\"\n"),
-        ("a_b/a_b.hl", "c -> Z = 3\n"),
+        ("a_b/a_b.hl", "c -> I64 = 3\n"),
         ("a_b/export.hl", "c\n"),
         ("app/hilen.toml", USES_A_AND_A_B),
-        (
-            "app/main.hl",
-            "main {\n    print(x())\n    print(c())\n}\n",
-        ),
+        ("app/main.hl", "main {\n    print(x())\n    print(c())\n}\n"),
     ]);
     assert_eq!(
         error_in(&inside, &["run", "app"]),
@@ -725,7 +721,7 @@ fn functions_whose_c_names_would_meet_are_refused() {
     );
     let program = folder(&[
         ("gm/hilen.toml", "[package]\nname = \"gm\"\n"),
-        ("gm/gm.hl", "hello -> Z = 4\n"),
+        ("gm/gm.hl", "hello -> I64 = 4\n"),
         ("gm/export.hl", "hello\n"),
         (
             "app/hilen.toml",
@@ -735,7 +731,7 @@ fn functions_whose_c_names_would_meet_are_refused() {
             "app/main.hl",
             "main {\n    print(hello())\n    print(gm_hello())\n}\n",
         ),
-        ("app/more.hl", "gm_hello -> Z = 5\n"),
+        ("app/more.hl", "gm_hello -> I64 = 5\n"),
     ]);
     assert_eq!(
         error_in(&program, &["run", "app"]),
@@ -753,7 +749,7 @@ fn a_project_shares_its_structs_and_functions_in_1_header() {
         ("app/hilen.toml", "[package]\nname = \"app\"\n"),
         (
             "app/a.hl",
-            "Point {\n    x: R\n    y: R\n}\n\nlength_of(l: Line) -> R = sqrt((l.end.x - l.start.x)^2 + (l.end.y - l.start.y)^2)\n",
+            "Point {\n    x: F64\n    y: F64\n}\n\nlength_of(l: Line) -> F64 = sqrt((l.end.x - l.start.x)^2 + (l.end.y - l.start.y)^2)\n",
         ),
         (
             "app/b.hl",

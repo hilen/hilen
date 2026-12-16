@@ -1,6 +1,6 @@
 Point {
-    x: R
-    y: R
+    x: F64
+    y: F64
 }
 
 Point {

@@ -48,12 +48,12 @@ fn a_chain_of_comparisons_holds_when_each_pair_holds() {
 /// first pair that does not hold.
 #[test]
 fn logic_and_a_chain_compute_only_what_they_need() {
-    let source = r"loud R {
+    let source = r"loud F64 {
     print(a)
     a > 0
 }
 
-count R {
+count F64 {
     print(a)
     a
 }
@@ -77,14 +77,14 @@ main {
 fn a_bool_is_a_value_like_a_number() {
     let source = r"Light {
     on: Bool
-    level: R
+    level: F64
 }
 
 Light {
     bright = on and level > 5
 }
 
-positive R = a > 0
+positive F64 = a > 0
 
 both(x: Bool, y: Bool) -> Bool = x and y
 
@@ -117,9 +117,9 @@ main {
 /// function with a loop works through the export.
 #[test]
 fn a_library_gives_a_bool_and_a_loop() {
-    let numbers = "positive R = a > 0
+    let numbers = "positive F64 = a > 0
 
-sum_to R {
+sum_to F64 {
     total = 0
     for i = 1..=a {
         total += i
@@ -142,14 +142,14 @@ sum_to R {
     let output = hilen(&dir, &["export", "geo"]);
     let export = String::from_utf8(output.stdout).unwrap();
     assert!(
-        export.starts_with("positive R -> Bool = a > 0\n"),
+        export.starts_with("positive F64 -> Bool = a > 0\n"),
         "{export}"
     );
 }
 
 #[test]
 fn a_while_runs_while_its_condition_holds() {
-    let source = r"is_prime R {
+    let source = r"is_prime F64 {
     prime = a >= 2
     d = 2
     while d * d <= a and prime {
@@ -274,26 +274,26 @@ fn a_wrong_bool_is_refused() {
     );
     assert_eq!(
         main("    print(true == 1)\n"),
-        "main.hl:4:19: a `Bool` is needed here, but this is a `Z`"
+        "main.hl:4:19: a `Bool` is needed here, but this is an `I64`"
     );
     assert_eq!(
         main("    print(not 1.5)\n"),
-        "main.hl:4:15: a `Bool` is needed here, but this is an `R`"
+        "main.hl:4:15: a `Bool` is needed here, but this is an `F64`"
     );
     assert_eq!(
         main("    print(1 and true)\n"),
-        "main.hl:4:11: a `Bool` is needed here, but this is a `Z`"
+        "main.hl:4:11: a `Bool` is needed here, but this is an `I64`"
     );
     assert_eq!(
         main("    print(true + 1)\n"),
-        "main.hl:4:16: `+` is not defined for a `Bool` and a `Z`"
+        "main.hl:4:16: `+` is not defined for a `Bool` and an `I64`"
     );
     assert_eq!(
         main("    print(true.x)\n"),
         "main.hl:4:16: a `Bool` has no fields"
     );
     assert_eq!(
-        error("Bool {\n    on: R\n}\n"),
+        error("Bool {\n    on: F64\n}\n"),
         "main.hl:1:1: `Bool` is built in and cannot be defined"
     );
     assert_eq!(
@@ -315,7 +315,7 @@ fn a_wrong_loop_is_refused() {
     );
     assert_eq!(
         main("    while 1 {\n        print(1)\n    }\n"),
-        "main.hl:2:11: a `Bool` is needed here, but this is a `Z`"
+        "main.hl:2:11: a `Bool` is needed here, but this is an `I64`"
     );
     assert_eq!(
         main("    for i = true..3 {\n        print(i)\n    }\n"),

@@ -1,5 +1,5 @@
 Counter {
-    value: Z
+    value: I64
 }
 
 main {

@@ -8,7 +8,7 @@ use super::{build, error, folder, freed, hilen, run, run_in};
 
 const ANIMAL: &str = "Animal {
     name: Text
-    legs: Z
+    legs: I64
 }
 
 Animal {
@@ -236,7 +236,7 @@ main {
 fn a_child_method_names_the_fields_and_methods_of_its_parents() {
     let source = with_animal(
         r#"Puppy: Dog {
-    age: Z
+    age: I64
 }
 
 Puppy {
@@ -278,7 +278,7 @@ Dog {
 }
 
 Cat: Animal {
-    lives: Z
+    lives: I64
 }
 
 Bird: Animal {
@@ -307,7 +307,7 @@ Cat { name: "Tom" legs: 4 lives: 9 }
 Bird { name: "Kiwi" legs: 2 text: "tweet" }
 "#
     );
-    let cat = "Cat: Animal {\n    lives: Z\n}\n\nAnimal {\n    text = \"the animal {name}\"\n    - = Animal { name: name.clone() legs: -legs }\n}\n\nmain {\n    cat = Cat { name: \"Tom\" legs: 4 lives: 9 }\n";
+    let cat = "Cat: Animal {\n    lives: I64\n}\n\nAnimal {\n    text = \"the animal {name}\"\n    - = Animal { name: name.clone() legs: -legs }\n}\n\nmain {\n    cat = Cat { name: \"Tom\" legs: 4 lives: 9 }\n";
     assert_eq!(
         error(&with_animal(&format!("{cat}    print(cat.text)\n}}\n"))),
         "main.hl:29:15: `Cat` has no field and no method `text`"
@@ -355,7 +355,7 @@ fn a_child_has_no_name_a_parent_has() {
     );
     assert_eq!(
         error(&with_animal(
-            "Puppy: Dog {\n    age: Z\n}\n\nPuppy {\n    rename(first: Text, last: Text) {\n        name = first + last\n    }\n}\n"
+            "Puppy: Dog {\n    age: I64\n}\n\nPuppy {\n    rename(first: Text, last: Text) {\n        name = first + last\n    }\n}\n"
         )),
         "main.hl:23:5: `Puppy` takes the method `rename` from `Animal`, so it cannot have its own `rename`"
     );
@@ -364,7 +364,7 @@ fn a_child_has_no_name_a_parent_has() {
         "main.hl:19:5: `Cat` takes the method `walk` from `Animal`, so it cannot have a field `walk`"
     );
     assert_eq!(
-        error(&with_animal("Cat: Animal {\n    legs: R\n}\n")),
+        error(&with_animal("Cat: Animal {\n    legs: F64\n}\n")),
         "main.hl:19:5: `Animal` has a field `legs` already, so `Cat` cannot have one"
     );
 }
@@ -376,23 +376,23 @@ fn a_parent_is_a_struct_with_no_template() {
         "main.hl:6:7: `Ip` is an enum, so `Host` cannot have it as its parent"
     );
     assert_eq!(
-        error("Pair {\n    first: T\n    second: T\n}\n\nNamed: Pair<R> {\n    name: Text\n}\n"),
+        error("Pair {\n    first: T\n    second: T\n}\n\nNamed: Pair<F64> {\n    name: Text\n}\n"),
         "main.hl:6:8: `Pair` is a template, so `Named` cannot have it as its parent"
     );
     assert_eq!(
-        error("Size: R {\n    unit: Text\n}\n"),
-        "main.hl:1:7: `R` is no struct, so `Size` cannot have it as its parent"
+        error("Size: F64 {\n    unit: Text\n}\n"),
+        "main.hl:1:7: `F64` is no struct, so `Size` cannot have it as its parent"
     );
     assert_eq!(
         error(&with_animal("Box: Animal {\n    held: T\n}\n")),
         "main.hl:18:1: `Box` has a parent, so it cannot be a template"
     );
     assert_eq!(
-        error("A: B {\n    x: R\n}\n\nB: A {\n    y: R\n}\n"),
+        error("A: B {\n    x: F64\n}\n\nB: A {\n    y: F64\n}\n"),
         "main.hl:1:1: `A` cannot be its own parent, but its parents lead back to it"
     );
     assert_eq!(
-        error("Base {\n    x: R\n}\n\nShape: Base {\n    Circle\n}\n"),
+        error("Base {\n    x: F64\n}\n\nShape: Base {\n    Circle\n}\n"),
         "main.hl:6:5: `Shape` has a parent, so it is a struct and holds fields, no cases"
     );
     assert_eq!(
@@ -414,7 +414,7 @@ fn a_child_is_no_value_of_its_parent() {
 #[test]
 fn a_child_can_have_a_parent_of_a_library() {
     let geo = format!("{ANIMAL}\nDog {{\n    bark = \"{{name}} barks\"\n}}\n");
-    let app = "Cat: geo.Animal {\n    lives: Z\n}\n\nmain {\n    cat = Cat { name: \"Tom\" legs: 4 lives: 9 }\n    cat.rename(\"Max\")\n    print(cat.walk)\n    dog = geo.Dog { name: \"Rex\" legs: 4 breed: \"lab\" }\n    print(dog.bark)\n    print(dog.walk)\n}\n";
+    let app = "Cat: geo.Animal {\n    lives: I64\n}\n\nmain {\n    cat = Cat { name: \"Tom\" legs: 4 lives: 9 }\n    cat.rename(\"Max\")\n    print(cat.walk)\n    dog = geo.Dog { name: \"Rex\" legs: 4 breed: \"lab\" }\n    print(dog.bark)\n    print(dog.walk)\n}\n";
     let prints = "Max walks\nRex barks\nRex walks\n";
     let dir = folder(&[
         ("geo/hilen.toml", "[package]\nname = \"geo\"\n"),

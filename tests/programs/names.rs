@@ -6,7 +6,7 @@ use super::{POINT, build, error, point_error, run};
 
 #[test]
 fn a_definition_can_have_its_word_and_empty_brackets() {
-    let source = "struct Point {\n    x: R\n    y: R\n}\n\nimpl Point {\n    fn sum(self: Point) -> R {\n        return self.x + self.y\n    }\n}\n\nfn main() -> Void {\n    print(Point { x: 1.0 y: 2.0 }.sum())\n}\n";
+    let source = "struct Point {\n    x: F64\n    y: F64\n}\n\nimpl Point {\n    fn sum(self: Point) -> F64 {\n        return self.x + self.y\n    }\n}\n\nfn main() -> Void {\n    print(Point { x: 1.0 y: 2.0 }.sum())\n}\n";
     assert_eq!(run(source), "3\n");
     assert_eq!(run("main() {\n    print(1)\n}\n"), "1\n");
     assert_eq!(
@@ -14,19 +14,19 @@ fn a_definition_can_have_its_word_and_empty_brackets() {
         "main.hl:1:1: expected a struct, a function, a constant or `import`, found `1`"
     );
     assert_eq!(
-        error("f R x\n"),
-        "main.hl:1:5: expected `->`, `=` or `{`, found `x`"
+        error("f F64 x\n"),
+        "main.hl:1:7: expected `->`, `=` or `{`, found `x`"
     );
 }
 
 #[test]
 fn the_first_letter_tells_a_struct_from_a_function() {
     assert_eq!(
-        error("Area(x: R) {\n    x\n}\n"),
+        error("Area(x: F64) {\n    x\n}\n"),
         "main.hl:1:1: `Area` starts with a capital letter, so it is a struct, the name of a function starts with a small letter"
     );
     assert_eq!(
-        error("point { x: R }\n"),
+        error("point { x: F64 }\n"),
         "main.hl:1:1: `point` holds fields, so it is a struct, and the name of a struct starts with a capital letter"
     );
     assert_eq!(
@@ -45,11 +45,11 @@ fn the_methods_of_a_struct_stand_in_a_block_of_their_own() {
     let source = "Point {\n    sum { x + y }\n}\n\nmain {\n    print(Point { x: 1 y: 2 }.sum)\n}\n";
     assert_eq!(run(&format!("{POINT}{source}")), "3\n");
     assert_eq!(
-        error("Point {\n    x: R\n    sum { x }\n}\n"),
+        error("Point {\n    x: F64\n    sum { x }\n}\n"),
         "main.hl:3:5: a method of `Point` stands in a block of its own, `Point { .. }` with no fields"
     );
     assert_eq!(
-        point_error("Point {\n    sum { x + y }\n    z: R\n}\n"),
+        point_error("Point {\n    sum { x + y }\n    z: F64\n}\n"),
         "main.hl:5:5: a field of `Point` stands in a block of its own, `Point { .. }` with no methods"
     );
 }
@@ -59,22 +59,22 @@ fn the_methods_of_a_struct_stand_in_a_block_of_their_own() {
 /// of the next method. A line that ends inside a `{` of the value goes on.
 #[test]
 fn a_body_of_1_value_can_stand_behind_an_equals_sign() {
-    let source = r"V { x: R y: R }
+    let source = r"V { x: F64 y: F64 }
 
 V {
     + V = V { x: x + a.x y: y + a.y }
     - V = V { x: x - a.x y: y - a.y }
     - = V { x: -x y: -y }
-    * R = V {
+    * F64 = V {
         x: x * a
         y: y * a
     }
-    size -> R = x * x + y * y
-    longer(k: R, m: R) = (self * k * m).size
+    size -> F64 = x * x + y * y
+    longer(k: F64, m: F64) = (self * k * m).size
 }
 
-double R = 2 * a
-sign R -> R = if a < 0 { -1 } else { 1 }
+double F64 = 2 * a
+sign F64 -> F64 = if a < 0 { -1 } else { 1 }
 hello = print(7)
 
 main {
@@ -92,12 +92,12 @@ main {
         "V { x: 1 y: 2 }\nV { x: -3 y: -6 }\n5\n180\n-2\n7\n"
     );
     assert_eq!(
-        error("double R = 2 * a double\n"),
-        "main.hl:1:18: expected the end of the line, found `double`"
+        error("double F64 = 2 * a double\n"),
+        "main.hl:1:20: expected the end of the line, found `double`"
     );
     assert_eq!(
-        error("double R =\n    2 * a\n"),
-        "main.hl:1:10: the body behind a `=` stands on the line of the `=`"
+        error("double F64 =\n    2 * a\n"),
+        "main.hl:1:12: the body behind a `=` stands on the line of the `=`"
     );
 }
 
@@ -105,13 +105,13 @@ main {
 /// the value is `a`.
 #[test]
 fn a_function_that_takes_1_value_has_only_its_type() {
-    let source = r"double R { 2 * a }
-twice R -> R { double(double(a)) }
+    let source = r"double F64 { 2 * a }
+twice F64 -> F64 { double(double(a)) }
 
-Pair { a: R b: R }
+Pair { a: F64 b: F64 }
 
 Pair {
-    scaled R { Pair { a: self.a * a b: b * a } }
+    scaled F64 { Pair { a: self.a * a b: b * a } }
     - Pair { Pair { a: self.a - a.a b: b - a.b } }
     first { a }
 }
@@ -126,7 +126,7 @@ main {
     assert_eq!(run(source), "12\nPair { a: 9 b: 18 }\n1\n");
     // A head can also write its 1 parameter in `( )`, with a name.
     assert_eq!(
-        run("f(x: R) = 2 * x\n\nmain {\n    print(f(3))\n}\n"),
+        run("f(x: F64) = 2 * x\n\nmain {\n    print(f(3))\n}\n"),
         "6\n"
     );
     assert_eq!(
@@ -157,11 +157,11 @@ fn a_name_is_written_in_its_case() {
         "main.hl:2:5: `myValue` is declared in a function, so it is written in small letters, like `my_value`"
     );
     assert_eq!(
-        error("f(X: R, y: R) {\n    X\n}\n"),
+        error("f(X: F64, y: F64) {\n    X\n}\n"),
         "main.hl:1:3: parameter `X` is written in small letters, like `x`"
     );
     assert_eq!(
-        error("Point { X: R }\n"),
+        error("Point { X: F64 }\n"),
         "main.hl:1:9: field `X` is written in small letters, like `x`"
     );
 }
@@ -185,11 +185,11 @@ fn a_function_can_stand_below_its_call() {
     print(even(10))
 }
 
-late R = a + 1
+late F64 = a + 1
 
-even Z -> Bool = if a == 0 { true } else { odd(a - 1) }
+even I64 -> Bool = if a == 0 { true } else { odd(a - 1) }
 
-odd Z -> Bool = if a == 0 { false } else { even(a - 1) }
+odd I64 -> Bool = if a == 0 { false } else { even(a - 1) }
 ";
     assert_eq!(run(source), "3\ntrue\n");
 }
@@ -204,19 +204,19 @@ fn what_a_function_gives_is_read_from_its_body() {
     print(written(2))
 }
 
-far R { middle(a) + 1 }
-middle R { near(a) * 2 }
-near R { a + 1 }
+far F64 { middle(a) + 1 }
+middle F64 { near(a) * 2 }
+near F64 { a + 1 }
 
-count_down R {
+count_down F64 {
     if a <= 0 { 0 } else { count_down(a - 1) }
 }
 
-even R {
+even F64 {
     if a == 0 { 1 } else { odd(a - 1) }
 }
 
-odd R {
+odd F64 {
     if a == 0 { 0 } else { even(a - 1) }
 }
 
@@ -224,7 +224,7 @@ corner {
     Line { from: Point { x: 1 y: 2 } to: Point { x: 3 y: 4 } }
 }
 
-written R -> R { a * 10 }
+written F64 -> F64 { a * 10 }
 ";
     assert_eq!(run(&format!("{POINT}{source}")), "5\n0\n1\n4\n20\n");
 }
@@ -233,15 +233,15 @@ written R -> R { a * 10 }
 fn a_function_that_only_calls_itself_needs_its_type_written() {
     let needs = "every way through it needs what `loop_it` gives. Write its type behind a `->`";
     assert_eq!(
-        error("loop_it R {\n    loop_it(a - 1)\n}\n\nmain {\n    print(loop_it(1))\n}\n"),
+        error("loop_it F64 {\n    loop_it(a - 1)\n}\n\nmain {\n    print(loop_it(1))\n}\n"),
         format!("main.hl:1:1: cannot tell what `loop_it` gives, {needs}")
     );
     // The one to blame is named, not the first one that calls it.
     assert_eq!(
-        error("caller R {\n    loop_it(a)\n}\n\nloop_it R {\n    loop_it(a - 1)\n}\n"),
+        error("caller F64 {\n    loop_it(a)\n}\n\nloop_it F64 {\n    loop_it(a - 1)\n}\n"),
         format!("main.hl:5:1: cannot tell what `loop_it` gives, {needs}")
     );
-    let written = "loop_it R -> R {\n    loop_it(a - 1)\n}\n\nmain {\n}\n";
+    let written = "loop_it F64 -> F64 {\n    loop_it(a - 1)\n}\n\nmain {\n}\n";
     let (_dir, output) = build(written);
     assert!(
         output.status.success(),
@@ -253,12 +253,12 @@ fn a_function_that_only_calls_itself_needs_its_type_written() {
 #[test]
 fn a_written_result_is_checked_against_the_body() {
     assert_eq!(
-        point_error("f R -> R {\n    Point { x: a y: a }\n}\n"),
-        "main.hl:4:5: `f` must give a `R`, but this is a `Point`"
+        point_error("f F64 -> F64 {\n    Point { x: a y: a }\n}\n"),
+        "main.hl:4:5: `f` must give a `F64`, but this is a `Point`"
     );
     // The blocks of a function that calls itself have to give the same.
     assert_eq!(
-        point_error("g R {\n    if a < 1 { 1 } else { Point { x: g(a - 1) y: 0 } }\n}\n"),
-        "main.hl:4:27: this `else` gives a `Point`, but its `if` gives an `R`"
+        point_error("g F64 {\n    if a < 1 { 1 } else { Point { x: g(a - 1) y: 0 } }\n}\n"),
+        "main.hl:4:27: this `else` gives a `Point`, but its `if` gives an `F64`"
     );
 }

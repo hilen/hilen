@@ -6,7 +6,7 @@ fn a_name_of_the_standard_library_cannot_be_defined() {
     assert_eq!(error("PI = 3\n"), format!("main.hl:1:1: `PI` {taken}"));
     assert_eq!(error("C {}\n"), format!("main.hl:1:1: `C` {taken}"));
     assert_eq!(
-        error("sin R {\n    a\n}\n"),
+        error("sin F64 {\n    a\n}\n"),
         format!("main.hl:1:1: `sin` {taken}")
     );
     assert_eq!(
@@ -18,14 +18,14 @@ fn a_name_of_the_standard_library_cannot_be_defined() {
         format!("main.hl:2:5: `+` for these types {taken}")
     );
     assert_eq!(
-        error("cot R\n"),
-        "main.hl:1:1: `cot` needs a body, a C function stands in a block like `import C <math.h> { cot R -> R }`"
+        error("cot F64\n"),
+        "main.hl:1:1: `cot` needs a body, a C function stands in a block like `import C <math.h> { cot F64 -> F64 }`"
     );
 }
 
 /// 6 digits behind the point, so the last digits of a C library that
 /// rounds another way do not show.
-const ROUND: &str = "near R { floor(a * 1000000 + 0.5) / 1000000 }
+const ROUND: &str = "near F64 { floor(a * 1000000 + 0.5) / 1000000 }
 ";
 
 #[test]
@@ -145,7 +145,7 @@ fn a_wrong_use_of_a_number_function_is_refused() {
         "main.hl:2:5: wrong number of arguments for `seed`: 1 needed, 0 given"
     );
     assert_eq!(
-        error("random R = a\n\nmain {\n    print(1)\n}\n"),
+        error("random F64 = a\n\nmain {\n    print(1)\n}\n"),
         "main.hl:1:1: `random` belongs to the standard library, a program cannot define it"
     );
 }
@@ -267,9 +267,9 @@ C { r: nan i: nan }
 #[test]
 fn the_triangle_program_runs() {
     assert_eq!(
-        run(r"degrees R = a * 180 / PI
+        run(r"degrees F64 = a * 180 / PI
 
-near R = floor(a * 100 + 0.5) / 100
+near F64 = floor(a * 100 + 0.5) / 100
 
 main {
     x = 3

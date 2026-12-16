@@ -227,13 +227,13 @@ bool Array_contains(const Array *list, const void *value, hilen_key_same same,
     return hilen_find(list, value, same, type) >= 0;
 }
 
-Option_Z Array_index_of(const Array *list, const void *value, hilen_key_same same,
+Option_I64 Array_index_of(const Array *list, const void *value, hilen_key_same same,
                         const hilen_type *type) {
     int64_t at = hilen_find(list, value, same, type);
     if (at < 0) {
-        return (Option_Z){.tag = OPTION_NONE};
+        return (Option_I64){.tag = OPTION_NONE};
     }
-    return (Option_Z){.tag = OPTION_SOME, .as.Some.value_0 = at};
+    return (Option_I64){.tag = OPTION_SOME, .as.Some.value_0 = at};
 }
 
 static Array hilen_part(const Array *list, int64_t from, int64_t count,

@@ -92,7 +92,7 @@ fn nothing_is_copied_that_the_code_does_not_write() {
 
 shout Text -> Text = a + "!"
 
-count Pair -> Z = a.tags.count
+count Pair -> I64 = a.tags.count
 
 main {
     words = ["ann" "john"]
@@ -256,13 +256,13 @@ fn a_function_value_cannot_change_what_it_is_lent() {
 
 #[test]
 fn returning_a_field_in_a_struct_or_case_reads_it_before_cleanup() {
-    let source = r#"Record { code: Z note: Text }
-Status { code: Z }
+    let source = r#"Record { code: I64 note: Text }
+Status { code: I64 }
 status -> Status {
     item = Record { code: 17 note: "done" }
     Status { code: item.code }
 }
-outcome -> Result<Z> {
+outcome -> Result<I64> {
     item = Record { code: 23 note: "done" }
     Ok(item.code)
 }

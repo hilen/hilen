@@ -1,4 +1,4 @@
-is_prime Z {
+is_prime I64 {
     prime = a >= 2
     d = 2
     while d * d <= a and prime {

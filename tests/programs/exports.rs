@@ -8,20 +8,20 @@ use tempfile::TempDir;
 
 use super::{error_in, folder, hilen, run_in};
 
-const GEO: &str = "Point { x: R y: R }
+const GEO: &str = "Point { x: F64 y: F64 }
 
 Point {
     length = sqrt(x^2 + y^2)
-    scale R = Point { x: x * a y: y * a }
+    scale F64 = Point { x: x * a y: y * a }
 }
 
-Shape { side: R }
+Shape { side: F64 }
 
-area(w: R, h: R) -> R = w * h
+area(w: F64, h: F64) -> F64 = w * h
 
-helper R = a + 1
+helper F64 = a + 1
 
-uses R = helper(a) * 2
+uses F64 = helper(a) * 2
 
 make -> Shape = Shape { side: 1 }
 
@@ -56,22 +56,22 @@ fn a_library_gives_only_what_its_export_names() {
     print(helper(1))
 }
 
-helper R = a * 10
+helper F64 = a * 10
 ";
     let dir = project("Point { length }\narea\nuses\n", main);
     assert_eq!(run_in(&dir, "app"), "5\n3\n6\n4\n10\n");
     let output = hilen(&dir, &["export", "geo"]);
     assert_eq!(
         String::from_utf8(output.stdout).unwrap(),
-        "Point { x: R y: R }
+        "Point { x: F64 y: F64 }
 
 Point {
-    length -> R = sqrt(x^2 + y^2)
+    length -> F64 = sqrt(x^2 + y^2)
 }
 
-area(w: R, h: R) -> R = w * h
+area(w: F64, h: F64) -> F64 = w * h
 
-uses R -> R { .. }
+uses F64 -> F64 { .. }
 "
     );
     write(

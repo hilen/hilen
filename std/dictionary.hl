@@ -1,5 +1,5 @@
 Dictionary {
-    count -> Z { import C }
+    count -> I64 { import C }
 
     is_empty -> Bool { import C }
 

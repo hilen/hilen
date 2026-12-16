@@ -9,26 +9,26 @@ fn a_value_becomes_the_some_of_the_option_its_place_wants() {
     text: Text?
 }
 
-half R -> R? = if a >= 0 { a / 2 } else { None }
+half F64 -> F64? = if a >= 0 { a / 2 } else { None }
 
-first [Z] -> Z? {
+first [I64] -> I64? {
     if a.is_empty {
         return None
     }
     return a[0]
 }
 
-named Z? -> Text? {
+named I64? -> Text? {
     a {
         Some(n) "number {n}"
         None None
     }
 }
 
-shown R? = a.value_or(-1)
+shown F64? = a.value_or(-1)
 
 main {
-    x: R? = 5
+    x: F64? = 5
     print(x)
     print(half(8))
     print(half(-8))
@@ -43,9 +43,9 @@ main {
     print(note)
     note.text = "again"
     print(note.text)
-    kept: Z? = Some(3)
+    kept: I64? = Some(3)
     print(kept)
-    either: Z? = if x.value_or(0) > 1 { 1 } else { None }
+    either: I64? = if x.value_or(0) > 1 { 1 } else { None }
     print(either)
 }
 "#;
@@ -59,6 +59,6 @@ main {
 fn a_value_of_another_type_is_not_wrapped() {
     assert_eq!(
         error("f Text? = a.value_or(\"\")\n\nmain {\n    print(f(5))\n}\n"),
-        "main.hl:4:13: a `Text?` is needed here, but this is a `Z`"
+        "main.hl:4:13: a `Text?` is needed here, but this is an `I64`"
     );
 }

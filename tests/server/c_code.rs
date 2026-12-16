@@ -64,8 +64,7 @@ fn a_constant_is_a_line_of_the_c_and_the_head_of_the_c_has_no_source() {
     let dir = tempdir().unwrap();
     let mut editor = Editor::start();
     let file = address(&dir.path().join("main.hl"));
-    let source =
-        "Point {\n    x: R\n}\n\nTAU = 2 * PI\nHALF: R = 0.5\n\nmain {\n    print(TAU + HALF)\n}\n";
+    let source = "Point {\n    x: F64\n}\n\nTAU = 2 * PI\nHALF: F64 = 0.5\n\nmain {\n    print(TAU + HALF)\n}\n";
     open(&mut editor, &file, source);
     assert!(editor.problems().diagnostics.is_empty());
     let c = editor.ask::<CCode>(CParams { uri: file });
@@ -100,7 +99,7 @@ fn a_function_value_with_no_copies_has_no_struct_of_them() {
     let dir = tempdir().unwrap();
     let mut editor = Editor::start();
     let file = address(&dir.path().join("main.hl"));
-    let source = "main {\n    half: R -> R = a / 2\n    print(half(5))\n    step = 10\n    add: R -> R = a + step\n    print(add(1))\n}\n";
+    let source = "main {\n    half: F64 -> F64 = a / 2\n    print(half(5))\n    step = 10\n    add: F64 -> F64 = a + step\n    print(add(1))\n}\n";
     open(&mut editor, &file, source);
     assert!(editor.problems().diagnostics.is_empty());
     let c = editor.ask::<CCode>(CParams { uri: file });
@@ -112,14 +111,19 @@ fn a_function_value_with_no_copies_has_no_struct_of_them() {
         "{}",
         c.text
     );
-    assert!(c.text.contains("(*fn_R_to_R)(double)"), "{}", c.text);
+    assert!(c.text.contains("(*fn_F64_to_F64)(double)"), "{}", c.text);
     assert!(
         c.text
-            .contains("(*closure_fn_R_to_R)(hilen_closure *, double)"),
+            .contains("(*closure_fn_F64_to_F64)(hilen_closure *, double)"),
         "{}",
         c.text
     );
-    assert_eq!(c.text.matches("hilen_closure_new(").count(), 1, "{}", c.text);
+    assert_eq!(
+        c.text.matches("hilen_closure_new(").count(),
+        1,
+        "{}",
+        c.text
+    );
     assert_eq!(c.text.matches("_copies;").count(), 1, "{}", c.text);
     assert!(c.text.contains("    double step;\n}"), "{}", c.text);
 }
@@ -131,7 +135,7 @@ fn a_function_value_is_named_by_its_name_or_its_line() {
     let dir = tempdir().unwrap();
     let mut editor = Editor::start();
     let file = address(&dir.path().join("main.hl"));
-    let source = "twice(f: R -> R, x: R) = f(f(x))\n\nmain {\n    half: R -> R = a / 2\n    print(twice(a + 1, 3))\n    print(half(5))\n}\n";
+    let source = "twice(f: F64 -> F64, x: F64) = f(f(x))\n\nmain {\n    half: F64 -> F64 = a / 2\n    print(twice(a + 1, 3))\n    print(half(5))\n}\n";
     open(&mut editor, &file, source);
     assert!(editor.problems().diagnostics.is_empty());
     let c = editor.ask::<CCode>(CParams { uri: file });
@@ -150,9 +154,9 @@ fn a_named_function_passes_its_address_without_a_wrapper() {
     let dir = tempdir().unwrap();
     let mut editor = Editor::start();
     let file = address(&dir.path().join("main.hl"));
-    let source = "triple R = a * 3
+    let source = "triple F64 = a * 3
 
-apply(f: R -> R, x: R) = f(x)
+apply(f: F64 -> F64, x: F64) = f(x)
 
 main {
     print(apply(triple, 4))
@@ -162,7 +166,7 @@ main {
     assert!(editor.problems().diagnostics.is_empty());
     let c = editor.ask::<CCode>(CParams { uri: file });
     assert!(
-        c.text.contains("typedef double (*fn_R_to_R)(double);"),
+        c.text.contains("typedef double (*fn_F64_to_F64)(double);"),
         "{}",
         c.text
     );
@@ -331,7 +335,7 @@ fn the_export_of_a_library_shows_its_c() {
     // export hides.
     let terms: Vec<String> = (1..=30).map(|at| format!("a * {at}")).collect();
     let shapes = format!(
-        "twice R -> R = 2 * a\n\nbig R -> R = {}\n",
+        "twice F64 -> F64 = 2 * a\n\nbig F64 -> F64 = {}\n",
         terms.join(" + ")
     );
     let files = [

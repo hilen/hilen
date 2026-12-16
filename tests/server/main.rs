@@ -65,7 +65,7 @@ const SCHEME: &str = "hilen";
 
 /// `heigth` in the body is the mistake. The comment has chars of 2 bytes,
 /// so a place after it tells bytes from chars.
-const SOURCE: &str = "// да\narea(width: R, height: R) {\n    width * heigth\n}\n\nmain {\n    print(area(3, 4))\n}\n";
+const SOURCE: &str = "// да\narea(width: F64, height: F64) {\n    width * heigth\n}\n\nmain {\n    print(area(3, 4))\n}\n";
 
 /// The side of an editor: it starts `hl lsp` and talks to it.
 struct Editor {
@@ -262,7 +262,7 @@ fn an_editor_gets_problems_names_and_colors() {
         hover.contents,
         HoverContents::Markup(MarkupContent {
             kind: MarkupKind::Markdown,
-            value: "```hilen\nfn area(width: R, height: R) -> R\n```".to_string(),
+            value: "```hilen\nfn area(width: F64, height: F64) -> F64\n```".to_string(),
         })
     );
 
@@ -336,9 +336,6 @@ fn an_editor_gets_problems_names_and_colors() {
             "xor",
             "shl",
             "shr",
-            "R",
-            "Z",
-            "N",
             "F32",
             "F64",
             "I8",
@@ -516,7 +513,7 @@ fn an_editor_gets_problems_names_and_colors() {
 }
 
 /// A struct with a method, and a `let` that holds one.
-const POINT: &str = "Point { x: R y: R }\n\nPoint {\n    sum { x + y }\n}\n\nmain {\n    p = Point { x: 1 y: 2 }\n    print(p.sum + p.x)\n}\n";
+const POINT: &str = "Point { x: F64 y: F64 }\n\nPoint {\n    sum { x + y }\n}\n\nmain {\n    p = Point { x: 1 y: 2 }\n    print(p.sum + p.x)\n}\n";
 
 fn hover(editor: &mut Editor, place: &TextDocumentPositionParams) -> String {
     let hover = editor
@@ -537,7 +534,12 @@ fn an_editor_gets_what_stands_behind_a_dot() {
     let uri = Uri::from_str("file:///project/main.hl").unwrap();
     let file = TextDocumentIdentifier::new(uri.clone());
     editor.tell::<DidOpenTextDocument>(DidOpenTextDocumentParams {
-        text_document: TextDocumentItem::new(uri.clone(), "hilen".to_string(), 1, POINT.to_string()),
+        text_document: TextDocumentItem::new(
+            uri.clone(),
+            "hilen".to_string(),
+            1,
+            POINT.to_string(),
+        ),
     });
     assert!(editor.problems().diagnostics.is_empty());
     let at = |line, character| {
@@ -572,19 +574,19 @@ fn an_editor_gets_what_stands_behind_a_dot() {
     // A built in type has no source, its hover says what it is in words.
     assert_eq!(
         hover(&mut editor, &at(0, 11)),
-        "```hilen\nR\n```\n\nA built in real number, a 64 bit float. `F64` is another name of it."
+        "```hilen\nF64\n```\n\nA built in real number, a 64 bit float."
     );
     // The `x` of `p.x`, the `p` in front of it and the `Point` of its value.
-    assert_eq!(hover(&mut editor, &at(8, 20)), "```hilen\nx: R\n```");
+    assert_eq!(hover(&mut editor, &at(8, 20)), "```hilen\nx: F64\n```");
     assert_eq!(hover(&mut editor, &at(8, 18)), "```hilen\np: Point\n```");
     assert_eq!(
         hover(&mut editor, &at(7, 8)),
-        "```hilen\nPoint { x: R y: R }\n```"
+        "```hilen\nPoint { x: F64 y: F64 }\n```"
     );
     // `sum` has no `()` and no `->`. Its hover says what it gives.
     assert_eq!(
         hover(&mut editor, &at(8, 13)),
-        "```hilen\nfn sum(self: Point) -> R\n```"
+        "```hilen\nfn sum(self: Point) -> F64\n```"
     );
 
     // The call of `sum` leads to the method in the block of methods.
@@ -629,14 +631,14 @@ fn an_editor_gets_what_stands_behind_a_dot() {
     let SemanticTokensResult::Tokens(tokens) = tokens else {
         panic!("the whole list of tokens was due");
     };
-    // `Point` is a type, `x` a field and `R` a type again.
+    // `Point` is a type, `x` a field and `F64` a type again.
     let first: Vec<_> = tokens
         .data
         .iter()
         .take(3)
         .map(|token| (token.delta_start, token.length, token.token_type))
         .collect();
-    assert_eq!(first, [(0, 5, 2), (8, 1, 7), (3, 1, 2)]);
+    assert_eq!(first, [(0, 5, 2), (8, 1, 7), (3, 3, 2)]);
     // The `p` of the `let` is a variable.
     assert!(tokens.data.iter().any(|token| token.token_type == 6));
 
@@ -660,7 +662,7 @@ fn an_editor_gets_what_stands_behind_a_dot() {
 }
 
 /// A program that uses the standard library and an `if`.
-const CIRCLE: &str = "area R {\n    if a < 0 { 0 } else { PI * a^2 }\n}\n\nmain {\n    z = 3 + 4i\n    print(area(z.abs))\n}\n";
+const CIRCLE: &str = "area F64 {\n    if a < 0 { 0 } else { PI * a^2 }\n}\n\nmain {\n    z = 3 + 4i\n    print(area(z.abs))\n}\n";
 
 /// The hints of a whole file, each as its place and its text.
 fn hints(editor: &mut Editor, file: &TextDocumentIdentifier) -> Vec<(Position, String)> {
@@ -690,7 +692,7 @@ fn a_function_with_no_written_result_gets_a_hint() {
     let mut editor = Editor::start();
     let uri = Uri::from_str("file:///project/main.hl").unwrap();
     let file = TextDocumentIdentifier::new(uri.clone());
-    let source = "Point { x: R y: R }\n\nPoint {\n    sum { x + y }\n    same -> Point { self }\n}\n\norigin {\n    Point { x: 0 y: 0 }\n}\n\nmain {\n    print(origin.sum)\n}\n";
+    let source = "Point { x: F64 y: F64 }\n\nPoint {\n    sum { x + y }\n    same -> Point { self }\n}\n\norigin {\n    Point { x: 0 y: 0 }\n}\n\nmain {\n    print(origin.sum)\n}\n";
     editor.tell::<DidOpenTextDocument>(DidOpenTextDocumentParams {
         text_document: TextDocumentItem::new(
             uri.clone(),
@@ -703,7 +705,7 @@ fn a_function_with_no_written_result_gets_a_hint() {
     assert_eq!(
         hints(&mut editor, &file),
         [
-            (Position::new(3, 7), "-> R".to_string()),
+            (Position::new(3, 7), "-> F64".to_string()),
             (Position::new(7, 6), "-> Point".to_string())
         ]
     );

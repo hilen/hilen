@@ -42,7 +42,7 @@ fn a_method_takes_a_function() {
     print(xs.any(a > 4))
     print(xs.all(a > 1))
     print(xs.fold(0, a + b))
-    print(xs.fold(0.5, a + R(b)))
+    print(xs.fold(0.5, a + F64(b)))
     words = ["pear" "apple" "fig" "app"]
     print(words.map("{a}!"))
     print(words.filter(a.count > 3))
@@ -87,7 +87,7 @@ fn remove_insert_and_pop_change_the_array() {
 #[test]
 fn an_empty_array_has_every_method() {
     let source = r"main {
-    e: [R] = []
+    e: [F64] = []
     print(e.sorted)
     print(e.reversed)
     print(e.first)
@@ -116,9 +116,9 @@ fn an_empty_array_has_every_method() {
 /// keep their places.
 #[test]
 fn elements_of_every_type_are_sorted_and_found() {
-    let source = r#"Point { x: R y: R }
+    let source = r#"Point { x: F64 y: F64 }
 
-Named { name: Text size: Z }
+Named { name: Text size: I64 }
 
 main {
     print(["pear" "apple" "fig" "app"].sorted)
@@ -127,7 +127,7 @@ main {
     print(us.sorted)
     wide: [I128] = [5 -7 2]
     print(wide.sorted)
-    big: [N] = [18446744073709551615 1]
+    big: [U64] = [18446744073709551615 1]
     print(big.sorted)
     small: [F32] = [2.5 -1.5 0.1]
     print(small.sorted)
@@ -178,7 +178,7 @@ fn a_wrong_array_method_is_refused() {
     );
     assert_eq!(
         wrong("print(xs.join(\",\"))"),
-        "main.hl:3:14: `join` is a method of `[Text]`, but this is a `[Z]`"
+        "main.hl:3:14: `join` is a method of `[Text]`, but this is a `[I64]`"
     );
     assert_eq!(
         wrong("print(xs.map(a + 1, 2))"),
@@ -186,15 +186,15 @@ fn a_wrong_array_method_is_refused() {
     );
     assert_eq!(
         wrong("print(xs.filter(a + 1))"),
-        "main.hl:3:23: a `Bool` is needed here, but this is a `Z`"
+        "main.hl:3:23: a `Bool` is needed here, but this is an `I64`"
     );
     assert_eq!(
         wrong("print(xs.map(xs))"),
-        "main.hl:3:18: a function that takes a `Z` is needed here, but this is a `[Z]`"
+        "main.hl:3:18: a function that takes an `I64` is needed here, but this is a `[I64]`"
     );
     assert_eq!(
         error(
-            "Point { x: R y: R }\n\nmain {\n    ps = [Point { x: 1 y: 2 }]\n    print(ps.sorted)\n}\n"
+            "Point { x: F64 y: F64 }\n\nmain {\n    ps = [Point { x: 1 y: 2 }]\n    print(ps.sorted)\n}\n"
         ),
         "main.hl:5:14: `sorted` puts in order numbers, texts and values whose type has its own `<`, but this is a `[Point]`. Say the order with `sorted_by`, like `xs.sorted_by(a.size < b.size)`"
     );
@@ -229,13 +229,13 @@ fn a_method_of_c_is_called_where_it_stands() {
     assert!(output.status.success());
     let c = read_to_string(dir.path().join("target/.c/main/main.c")).unwrap();
     for line in [
-        "Array_append(&array, &table_Z_list, &(int64_t){4});",
+        "Array_append(&array, &table_I64_list, &(int64_t){4});",
         "hilen_print_int64_line(array.count);",
         "hilen_print_bool_line(array.count == 0);",
     ] {
         assert!(c.contains(line), "{line} is not in:\n{c}");
     }
-    assert!(!c.contains("Array_Z_"), "{c}");
+    assert!(!c.contains("Array_I64_"), "{c}");
 }
 
 /// A list of lists, a dictionary of lists and a list of heaps name the
@@ -244,14 +244,14 @@ fn a_method_of_c_is_called_where_it_stands() {
 #[test]
 fn a_list_of_lists_takes_the_functions_of_the_standard_library() {
     let source = r#"Node {
-    value: Z
+    value: I64
 }
 
 main {
     lists = [[1] [2 3]]
     copy = lists.clone()
     print(copy)
-    named: [Text: [Z]] = ["a": [4]]
+    named: [Text: [I64]] = ["a": [4]]
     print(named.clone())
     groups = [["a": 4]]
     print(groups.clone())
@@ -267,7 +267,7 @@ main {
     assert!(output.status.success());
     let c = read_to_string(dir.path().join("target/.c/main/main.c")).unwrap();
     for line in [
-        "    .clone = Array_clone_callback,\n    .release = Array_drop_callback,\n    .write = Array_write_callback,\n    .inner = &table_Z_list,\n",
+        "    .clone = Array_clone_callback,\n    .release = Array_drop_callback,\n    .write = Array_write_callback,\n    .inner = &table_I64_list,\n",
         "    .write = hilen_write_int64_callback,\n",
         "    .key_write = hilen_write_text_callback,\n",
         "    .release = Heap_drop_callback,\n    .inner = &table_Node_list,\n",

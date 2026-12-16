@@ -332,7 +332,7 @@ mod tests {
     #[test]
     fn each_name_has_the_line_its_code_starts_on() {
         let source = "area\nPoint { length }\ntoupper\n";
-        let export = "area(w: R, h: R) -> R = w * h\n\n// A point.\nPoint { x: R y: R }\n\nPoint {\n    length -> R = 1\n}\n\nimport C {\n    toupper I32 -> I32\n}\n";
+        let export = "area(w: F64, h: F64) -> F64 = w * h\n\n// A point.\nPoint { x: F64 y: F64 }\n\nPoint {\n    length -> F64 = 1\n}\n\nimport C {\n    toupper I32 -> I32\n}\n";
         let exports = read(source).unwrap();
         assert_eq!(exports.lines(source, export), [(0, 0), (1, 2), (2, 9)]);
     }

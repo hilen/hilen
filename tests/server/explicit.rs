@@ -44,9 +44,9 @@ struct Problem {
     line: u32,
 }
 
-const SOURCE: &str = "double R = 2 * a\n\nmain {\n    x = double(4)\n    print(x)\n}\n";
+const SOURCE: &str = "double F64 = 2 * a\n\nmain {\n    x = double(4)\n    print(x)\n}\n";
 
-const WRITTEN: &str = "fn double(a: R) -> R {\n    return 2.0 * a\n}\n\nfn main() -> Void {\n    let x: R = double(4.0)\n    print(x)\n}\n";
+const WRITTEN: &str = "fn double(a: F64) -> F64 {\n    return 2.0 * a\n}\n\nfn main() -> Void {\n    let x: F64 = double(4.0)\n    print(x)\n}\n";
 
 fn address(path: &Path) -> Uri {
     Uri::from_str(Url::from_file_path(path).unwrap().as_str()).unwrap()
@@ -86,10 +86,10 @@ fn an_open_file_has_its_explicit_code_with_the_lines_it_became() {
     assert!(editor.problems().diagnostics.is_empty());
     let code = TextDocumentIdentifier::new(explicit.uri.clone());
     let at = TextDocumentPositionParams::new(code, Position::new(5, 8));
-    assert_eq!(hover(&mut editor, &at), "```hilen\nx: R\n```");
+    assert_eq!(hover(&mut editor, &at), "```hilen\nx: F64\n```");
 
     // A file with a problem keeps the last explicit code that built.
-    let broken = "double R = 2 * a\n\nmain {\n    x = double(4)\n    print(y)\n}\n";
+    let broken = "double F64 = 2 * a\n\nmain {\n    x = double(4)\n    print(y)\n}\n";
     super::projects::retype(&mut editor, &file, 2, broken);
     assert_eq!(editor.problems().diagnostics.len(), 1);
     let explicit = editor.ask::<Explicit>(ExplicitParams { uri: file });
@@ -130,7 +130,7 @@ fn a_file_of_a_project_has_its_explicit_code_and_names_the_file_with_a_problem()
     let dir = tempdir().unwrap();
     let files = [
         ("app/hilen.toml", "[package]\nname = \"app\"\n"),
-        ("app/a.hl", "half R = a / 2\n"),
+        ("app/a.hl", "half F64 = a / 2\n"),
         ("app/b.hl", "main {\n    print(half(3))\n}\n"),
     ];
     for (path, text) in files {
@@ -149,7 +149,7 @@ fn a_file_of_a_project_has_its_explicit_code_and_names_the_file_with_a_problem()
     );
     assert_eq!(explicit.problem, None);
     // A mistake in the other file names that file.
-    write(dir.path().join("app/a.hl"), "half R = nope\n").unwrap();
+    write(dir.path().join("app/a.hl"), "half F64 = nope\n").unwrap();
     super::projects::retype(&mut editor, &b, 2, files[2].1);
     editor.problems_of(2);
     let explicit = editor.ask::<Explicit>(ExplicitParams { uri: b });
@@ -175,7 +175,7 @@ fn a_file_of_the_standard_library_and_an_export_have_explicit_code() {
     assert!(
         explicit
             .text
-            .contains("impl Time {\n    fn +(self: Time, a: R) -> Time {\n"),
+            .contains("impl Time {\n    fn +(self: Time, a: F64) -> Time {\n"),
         "{}",
         explicit.text
     );
@@ -185,7 +185,7 @@ fn a_file_of_the_standard_library_and_an_export_have_explicit_code() {
     let dir = tempdir().unwrap();
     let files = [
         ("geo/hilen.toml", "[package]\nname = \"geo\"\n"),
-        ("geo/a.hl", "double R = 2 * a\n"),
+        ("geo/a.hl", "double F64 = 2 * a\n"),
         (
             "app/hilen.toml",
             "[package]\nname = \"app\"\n\n[dependencies]\ngeo = { path = \"../geo\" }\n",
@@ -208,7 +208,7 @@ fn a_file_of_the_standard_library_and_an_export_have_explicit_code() {
     let export = Uri::from_str(export.as_str()).unwrap();
     let explicit = editor.ask::<Explicit>(ExplicitParams { uri: export });
     assert!(
-        explicit.text.contains("fn double(a: R) -> R {"),
+        explicit.text.contains("fn double(a: F64) -> F64 {"),
         "{}",
         explicit.text
     );

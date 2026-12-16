@@ -1,17 +1,17 @@
-WIDTH: Z = 60
-IM: Z = 139968
-IA: Z = 3877
-IC: Z = 29573
+WIDTH: I64 = 60
+IM: I64 = 139968
+IA: I64 = 3877
+IC: I64 = 29573
 
 ALU = "GGCCGGGCGCGGTGGCTCACGCCTGTAATCCCAGCACTTTGGGAGGCCGAGGCGGGCGGATCACCTGAGGTCAGGAGTTCGAGACCAGCCTGGCCAACATGGTGAAACCCCGTCTCTACTAAAAATACAAAAATTAGCCGGGCGTGGTGGCGCGCGCCTGTAATCCCAGCTACTCGGGAGGCTGAGGCAGGAGAATCGCTTGAACCCGGGAGGCGGAGGTTGCAGTGAGCCGAGATCGCGCCACTGCACTCCAGCCTGGGCGACAGAGCGAGACTCCGTCTCAAAAA"
 
 Table {
     letters: [Text]
-    sums: [R]
+    sums: [F64]
 }
 
-table(letters: [Text], chances: [R]) -> Table {
-    sums: [R] = []
+table(letters: [Text], chances: [F64]) -> Table {
+    sums: [F64] = []
     total = 0.0
     for chance in chances {
         total += chance
@@ -21,17 +21,17 @@ table(letters: [Text], chances: [R]) -> Table {
 }
 
 Random {
-    last: Z
+    last: I64
 }
 
 Random {
-    next -> R {
+    next -> F64 {
         last = (last * IA + IC) % IM
-        R(last) / R(IM)
+        F64(last) / F64(IM)
     }
 }
 
-repeat_fasta(text: Text, count: Z) {
+repeat_fasta(text: Text, count: I64) {
     size = text.size
     twice = text + text
     at = 0
@@ -47,7 +47,7 @@ repeat_fasta(text: Text, count: Z) {
     }
 }
 
-random_fasta(random: Random, table: Table, count: Z) -> Random {
+random_fasta(random: Random, table: Table, count: I64) -> Random {
     last = table.sums.count - 1
     left = count
     while left > 0 {
@@ -69,7 +69,7 @@ random_fasta(random: Random, table: Table, count: Z) -> Random {
 }
 
 main {
-    n = Z(args[0].number!)
+    n = I64(args[0].number!)
     iub = table(
         ["a" "c" "g" "t" "B" "D" "H" "K" "M" "N" "R" "S" "V" "W" "Y"],
         [0.27 0.12 0.12 0.27 0.02 0.02 0.02 0.02 0.02 0.02 0.02 0.02 0.02 0.02 0.02]

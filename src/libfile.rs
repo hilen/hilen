@@ -139,7 +139,7 @@ mod tests {
                 },
                 linked: vec!["hilen_fn_geo.area".to_string()],
             },
-            export: "area(width: R, height: R) -> R { .. }\n".to_string(),
+            export: "area(width: F64, height: F64) -> F64 { .. }\n".to_string(),
             objects: vec![vec![0, 1, 2, 255], vec![7]],
         }
     }
@@ -158,8 +158,7 @@ mod tests {
     fn a_file_that_is_no_library_says_so() {
         let path = Path::new("geo.hllib");
         let told = |bytes: &[u8]| Library::from_bytes(bytes, path).err().unwrap().describe("");
-        let other =
-            "geo.hllib: this is no library file of this compiler, build the library again";
+        let other = "geo.hllib: this is no library file of this compiler, build the library again";
         assert!(told(b"some text").ends_with(other));
         assert!(told(b"HILENLB0\0\0").ends_with(other));
         let bytes = library().to_bytes().unwrap();

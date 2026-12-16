@@ -147,7 +147,7 @@ impl<'a> Scope<'a> {
         }
         // A written number whose type name a function written in place
         // takes stays open for it, so the body of the function tells its
-        // type, like the `0` of `xs.fold(0, a + b)` of an array of `R`.
+        // type, like the `0` of `xs.fold(0, a + b)` of an array of `F64`.
         for ((_, pattern), value) in sources.iter().zip(read.iter()) {
             let Some(value) = value else {
                 continue;
@@ -193,7 +193,7 @@ impl<'a> Scope<'a> {
                     return Err(Error::at(
                         source.pos,
                         format!(
-                            "nothing here says what `{}` is, so the `{PARAM}` of this function has no type. Give the function a place whose type is written, like `f: R -> R = 2 * {PARAM}`",
+                            "nothing here says what `{}` is, so the `{PARAM}` of this function has no type. Give the function a place whose type is written, like `f: F64 -> F64 = 2 * {PARAM}`",
                             told.name(missing)
                         ),
                     ));
@@ -381,7 +381,7 @@ impl<'a> Scope<'a> {
     }
 
     /// A function made in place with its head written, like
-    /// `fn[step](a: R) -> R { return a + step }`. `wanted` is what the
+    /// `fn[step](a: F64) -> F64 { return a + step }`. `wanted` is what the
     /// place of the value takes and gives, when it wants a function.
     pub(super) fn lambda(
         &mut self,

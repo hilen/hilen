@@ -126,7 +126,7 @@ impl Known<'_> {
     }
 
     /// The types a value of the type `ty` gives the type names of its
-    /// struct, like `Key` as `Text` for a `Table<Text, R>`.
+    /// struct, like `Key` as `Text` for a `Table<Text, F64>`.
     pub fn told_of(self, ty: &Ty) -> Told {
         match ty {
             Ty::Of(name, args) => Told::of(&self.type_names(name), args),

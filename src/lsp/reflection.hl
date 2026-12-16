@@ -22,17 +22,17 @@ Type {
     Weak(Type)
 }
 
-// A number type, like `R` or `U8`.
+// A number type, like `F64` or `U8`.
 NumberType {
     // 8, 16, 32, 64 or 128.
-    bits: Z
+    bits: I64
     // A value can be below 0.
     signed: Bool
-    // `R` or `F32`.
+    // `F64` or `F32`.
     real: Bool
 }
 
-// The type of a function value, like `R -> R`.
+// The type of a function value, like `F64 -> F64`.
 FunctionType {
     takes: [Type]
     // None when the function gives no value.
@@ -74,7 +74,7 @@ EnumType {
 Case {
     name: Text
     // Its place in the enum, from 0.
-    index: Z
+    index: I64
     // The values the case holds, each a field named by its place, like
     // "0".
     fields: [Field]
@@ -93,7 +93,7 @@ Field {
     name: Text
     type: Type
     // Its place in the struct, from 0.
-    index: Z
+    index: I64
     description: Text
     default: Text
     named: Bool

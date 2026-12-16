@@ -1,4 +1,4 @@
-square Z = a * a
+square I64 = a * a
 
 main {
     job = Thread.spawn(7, square)

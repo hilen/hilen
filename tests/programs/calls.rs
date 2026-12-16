@@ -8,8 +8,8 @@ use super::{error, freed, run};
 fn the_counter_program_runs() {
     assert_eq!(
         run(r"Counter {
-    count: R
-    step: R
+    count: F64
+    step: F64
 }
 
 Counter {
@@ -46,7 +46,7 @@ main {
 
 #[test]
 fn a_call_that_gives_a_value_has_no_brackets() {
-    let source = r"Counter { count: R }
+    let source = r"Counter { count: F64 }
 
 Counter {
     bump { count = count + 1 }
@@ -70,7 +70,7 @@ main {
 }
 
 /// A struct with a method of each kind, and a function of each kind.
-const COUNTER: &str = "Counter { count: R }
+const COUNTER: &str = "Counter { count: F64 }
 Counter {
     bump { count = count + 1 }
     peek { count }
@@ -122,14 +122,14 @@ fn a_method_read_like_a_field_cannot_have_the_name_of_a_field() {
     );
     // A method that takes a value is called with `()`, so it is no clash.
     let source = format!(
-        "{COUNTER}Counter {{\n    count R {{ count * a }}\n}}\n\nmain {{\n    c = Counter {{ count: 3 }}\n    print(c.count(2))\n    print(c.count)\n}}\n"
+        "{COUNTER}Counter {{\n    count F64 {{ count * a }}\n}}\n\nmain {{\n    c = Counter {{ count: 3 }}\n    print(c.count(2))\n    print(c.count)\n}}\n"
     );
     assert_eq!(run(&source), "6\n3\n");
 }
 
 #[test]
 fn a_call_with_no_brackets_can_change_its_struct() {
-    let source = "Counter { count: R }
+    let source = "Counter { count: F64 }
 Counter {
     next { count = count + 1 count }
 }
@@ -146,8 +146,8 @@ Counter {
 #[test]
 fn a_parameter_the_function_changes_is_taken_from_the_caller() {
     let source = "Point {
-    x: R
-    tags: [Z]
+    x: F64
+    tags: [I64]
 }
 
 Point {
@@ -158,7 +158,7 @@ Point {
     }
 }
 
-Counter { count: R }
+Counter { count: F64 }
 Counter { bump { count += 1 } }
 
 bumped Counter -> Counter {
@@ -166,14 +166,14 @@ bumped Counter -> Counter {
     a
 }
 
-grow [Z] -> Z {
+grow [I64] -> I64 {
     a.append(4)
     a = [7 8]
     a.append(5)
     a.count
 }
 
-early [Z] -> Z {
+early [I64] -> I64 {
     a.append(1)
     if a.count > 2 {
         return a.count

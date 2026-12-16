@@ -51,16 +51,16 @@ fn a_name_of_the_standard_library_leads_to_its_text_on_the_server() {
         "only a name this file or its project defines can be renamed"
     );
 
-    // The `a` of `area R`, in `if a < 0`. Its place is the type in the
+    // The `a` of `area F64`, in `if a < 0`. Its place is the type in the
     // head, and it has no name there to change.
     let value = at(1, 7);
-    assert_eq!(hover(&mut editor, &value), "```hilen\na: R\n```");
+    assert_eq!(hover(&mut editor, &value), "```hilen\na: F64\n```");
     let defined = editor.ask::<GotoDefinition>(GotoDefinitionParams {
         text_document_position_params: value.clone(),
         work_done_progress_params: Default::default(),
         partial_result_params: Default::default(),
     });
-    let head = Range::new(Position::new(0, 5), Position::new(0, 6));
+    let head = Range::new(Position::new(0, 5), Position::new(0, 8));
     assert_eq!(
         defined,
         Some(GotoDefinitionResponse::Scalar(Location::new(
@@ -74,7 +74,7 @@ fn a_name_of_the_standard_library_leads_to_its_text_on_the_server() {
     );
     assert_eq!(
         hover(&mut editor, &at(6, 10)),
-        "```hilen\nfn area(a: R) -> R\n```"
+        "```hilen\nfn area(a: F64) -> F64\n```"
     );
 
     let tokens = editor

@@ -1,6 +1,6 @@
 Point {
-    x: Z
-    y: Z
+    x: I64
+    y: I64
 }
 
 main {

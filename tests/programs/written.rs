@@ -6,8 +6,8 @@ use super::{freed, run};
 #[test]
 fn a_struct_is_written_by_its_method_text_inside_other_values() {
     let source = r#"Point {
-    x: R
-    y: R
+    x: F64
+    y: F64
 }
 
 Point {
@@ -76,8 +76,8 @@ main {
 #[test]
 fn a_method_text_that_takes_a_value_or_gives_no_text_is_a_plain_method() {
     let source = r#"Point {
-    x: R
-    y: R
+    x: F64
+    y: F64
 }
 
 Point {
@@ -85,8 +85,8 @@ Point {
 }
 
 Line {
-    from: R
-    to: R
+    from: F64
+    to: F64
 }
 
 Line {
@@ -109,8 +109,8 @@ main {
 #[test]
 fn a_print_inside_the_method_text_goes_out_before_the_text_it_is_in() {
     let source = r#"Point {
-    x: R
-    y: R
+    x: F64
+    y: F64
 }
 
 Point {

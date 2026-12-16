@@ -120,7 +120,7 @@ impl Tables<'_> {
             };
             let hashes = |at: &usize| {
                 let signature = &self.signatures[*at];
-                signature.params.is_empty() && signature.result == Type::Whole(Whole::N)
+                signature.params.is_empty() && signature.result == Type::Whole(Whole::U64)
             };
             let item = &mut self.structs[index];
             item.same = same;

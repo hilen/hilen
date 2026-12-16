@@ -2,16 +2,16 @@ SOLAR_MASS = 4 * PI * PI
 DAYS_PER_YEAR = 365.24
 
 Body {
-    x: R
-    y: R
-    z: R
-    vx: R
-    vy: R
-    vz: R
-    mass: R
+    x: F64
+    y: F64
+    z: F64
+    vx: F64
+    vy: F64
+    vz: F64
+    mass: F64
 }
 
-planet(x: R, y: R, z: R, vx: R, vy: R, vz: R, mass: R) -> Body = Body {
+planet(x: F64, y: F64, z: F64, vx: F64, vy: F64, vz: F64, mass: F64) -> Body = Body {
     x: x
     y: y
     z: z
@@ -40,7 +40,7 @@ System {
         bodies[0].vz = -pz / SOLAR_MASS
     }
 
-    energy -> R {
+    energy -> F64 {
         total = 0.0
         last = bodies.count - 1
         for i = 0..=last {
@@ -57,7 +57,7 @@ System {
         total
     }
 
-    advance R {
+    advance F64 {
         last = bodies.count - 1
         for i = 0..=last {
             for j = i + 1..=last {
@@ -84,9 +84,9 @@ System {
     }
 }
 
-fixed(x: R, places: Z) -> Text {
+fixed(x: F64, places: I64) -> Text {
     scale = 10^places
-    n = Z(round(abs(x) * R(scale)))
+    n = I64(round(abs(x) * F64(scale)))
     part = "{n % scale}"
     while part.count < places {
         part = "0" + part
@@ -96,7 +96,7 @@ fixed(x: R, places: Z) -> Text {
 }
 
 main {
-    n = Z(args[0].number!)
+    n = I64(args[0].number!)
     system = System {
         bodies: [
             planet(0, 0, 0, 0, 0, 0, 1)

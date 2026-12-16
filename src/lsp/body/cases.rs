@@ -247,7 +247,7 @@ impl Body<'_> {
 
     /// The enum in front of the case of an arm, with the library in front
     /// of it and its types in `< >`, up to the `.` behind it, like the
-    /// `Option<R>` of `Option<R>.Some(x)`. Gives its name, None when the
+    /// `Option<F64>` of `Option<F64>.Some(x)`. Gives its name, None when the
     /// case has no enum in front of it.
     fn arm_enum(&mut self) -> Option<String> {
         let library = match self.kind(self.at) {

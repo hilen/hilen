@@ -25,10 +25,8 @@ const WORDS: [&str; 15] = [
 const SELF: &str = "self";
 /// The word in front of a function that code calls on the name of a type.
 const STATIC: &str = "static";
-/// The names of the number types, the ones of hilen first.
-const NUMBERS: [&str; 15] = [
-    "R", "Z", "N", "F32", "F64", "I8", "I16", "I32", "I64", "I128", "U8", "U16", "U32", "U64",
-    "U128",
+const NUMBERS: [&str; 12] = [
+    "F32", "F64", "I8", "I16", "I32", "I64", "I128", "U8", "U16", "U32", "U64", "U128",
 ];
 
 /// The text a thing is defined in.
@@ -242,7 +240,7 @@ impl<'a> Known<'a> {
     }
 
     /// Where a symbol is defined: the text, and the bytes of its name
-    /// there. None for `print` and `R`, which are built in, and for a
+    /// there. None for `print` and `F64`, which are built in, and for a
     /// name no text defines.
     pub fn definition(self, symbol: &Symbol) -> Option<(Home, Range<usize>)> {
         let (home, range) = match symbol {

@@ -7,23 +7,23 @@ fn grouped_methods_can_use_constants_closures_and_later_functions() {
     let source = r"BASE = 2
 STEP = BASE + 1
 
-Counter { count: Z }
+Counter { count: I64 }
 
 Counter {
     static start -> Counter = Counter { count: STEP }
 
     next = advance(count)
 
-    add Z {
+    add I64 {
         step = count
-        plus: Z -> Z = a + step
+        plus: I64 -> I64 = a + step
         plus(a)
     }
 }
 
-Other { value: Z }
+Other { value: I64 }
 
-advance Z = a + 1
+advance I64 = a + 1
 
 main {
     counter = Counter.start
@@ -44,14 +44,14 @@ main {
 
 #[test]
 fn read_only_methods_take_the_address_of_a_place_or_temporary() {
-    let source = r"Point { x: Z }
+    let source = r"Point { x: I64 }
 
 Point {
     double = x * 2
     triple = self.double + x
 }
 
-make Z -> Point = Point { x: a }
+make I64 -> Point = Point { x: a }
 
 main {
     points = [make(2)]
@@ -70,7 +70,7 @@ main {
 
 #[test]
 fn struct_operators_read_the_receiver_in_calls_and_collections() {
-    let source = r"Key { id: Z }
+    let source = r"Key { id: I64 }
 
 Key {
     == Key = id == a.id
@@ -105,8 +105,8 @@ main {
 fn the_point_program_runs() {
     assert_eq!(
         run(r"Point {
-    x: R
-    y: R
+    x: F64
+    y: F64
 }
 
 Line {
@@ -117,7 +117,7 @@ Line {
 Point {
     length = sqrt(x^2 + y^2)
 
-    move_by(dx: R, dy: R) {
+    move_by(dx: F64, dy: F64) {
         x += dx
         y += dy
     }
@@ -155,26 +155,26 @@ main {
 /// fields. The same holds for the values of a struct value.
 #[test]
 fn a_struct_has_no_commas() {
-    let source = "Point {\n    x: R\n    y: R\n}\n\nLine { from: Point to: Point }\n\nmain {\n    print(Line { from: Point { x: 1 y: 2 } to: Point { x: 3 y: 4 } })\n}\n";
+    let source = "Point {\n    x: F64\n    y: F64\n}\n\nLine { from: Point to: Point }\n\nmain {\n    print(Line { from: Point { x: 1 y: 2 } to: Point { x: 3 y: 4 } })\n}\n";
     assert_eq!(
         run(source),
         "Line { from: Point { x: 1 y: 2 } to: Point { x: 3 y: 4 } }\n"
     );
     let fields = "the fields of a struct have no `,` between them";
     assert_eq!(
-        error("Point { x: R, y: R }\n"),
-        format!("main.hl:1:13: {fields}")
+        error("Point { x: F64, y: F64 }\n"),
+        format!("main.hl:1:15: {fields}")
     );
     assert_eq!(
-        error("Point {\n    x: R,\n}\n"),
-        format!("main.hl:2:9: {fields}")
+        error("Point {\n    x: F64,\n}\n"),
+        format!("main.hl:2:11: {fields}")
     );
     assert_eq!(
         point_error("main {\n    print(Point { x: 1, y: 2 })\n}\n"),
         "main.hl:4:23: the values of a struct have no `,` between them"
     );
     assert_eq!(
-        error("Point {\n    x: R\n    5\n}\n"),
+        error("Point {\n    x: F64\n    5\n}\n"),
         "main.hl:3:5: expected a field name, found `5`"
     );
     assert_eq!(
@@ -206,7 +206,7 @@ corner {
 fn a_name_of_a_function_can_get_a_new_value() {
     let source = r"main {
     n = 2
-    total: R = n * 10
+    total: F64 = n * 10
     total = total + 1
     print(total)
     p = Point { x: 1 y: 2 }
@@ -232,9 +232,9 @@ fn a_method_reads_its_struct_by_bare_names() {
     let source = r"Point {
     sum { x + y }
     double_sum { 2 * sum }
-    scaled R { Point { x: x * a y: y * a } }
+    scaled F64 { Point { x: x * a y: y * a } }
     same { self }
-    with_x R { Point { x: a y: self.y } }
+    with_x F64 { Point { x: a y: self.y } }
     plus Point { Point { x: x + a.x y: y + a.y } }
 }
 
@@ -265,7 +265,7 @@ main {
 /// from the body. `bump_right` stands above the method that makes it one.
 #[test]
 fn a_method_that_changes_its_struct_changes_the_var_it_is_called_on() {
-    let source = r"Counter { count: R step: R }
+    let source = r"Counter { count: F64 step: F64 }
 Pair { left: Counter right: Counter }
 
 Pair {
@@ -308,7 +308,7 @@ main {
 /// The struct that goes back to the caller has to be the one after it.
 #[test]
 fn a_method_that_ends_with_a_changing_call_gives_the_changed_struct_back() {
-    let source = r"Counter { count: R }
+    let source = r"Counter { count: F64 }
 
 Counter {
     bump { count = count + 1 count }
@@ -330,9 +330,9 @@ main {
 /// of the C library.
 #[test]
 fn a_bare_call_in_a_method_takes_the_function_when_only_its_count_fits() {
-    let source = r"Wrap { v: R }
+    let source = r"Wrap { v: F64 }
 
-double R { 2 * a }
+double F64 { 2 * a }
 
 Wrap {
     double { double(v) }
@@ -352,11 +352,11 @@ main {
 /// any machine.
 #[test]
 fn a_big_struct_and_an_empty_one_pass_through_functions() {
-    let source = r"Ten { a: R b: R c: R d: R e: R f: R g: R h: R i: R j: R }
+    let source = r"Ten { a: F64 b: F64 c: F64 d: F64 e: F64 f: F64 g: F64 h: F64 i: F64 j: F64 }
 Empty {}
-Wrap { before: Empty value: R after: Empty }
+Wrap { before: Empty value: F64 after: Empty }
 
-ten R {
+ten F64 {
     Ten { a: a b: a + 1 c: a + 2 d: a + 3 e: a + 4 f: a + 5 g: a + 6 h: a + 7 i: a + 8 j: a + 9 }
 }
 
@@ -391,16 +391,16 @@ fn a_wrong_struct_is_refused() {
         "main.hl:1:3: unknown type `Pont`"
     );
     assert_eq!(
-        error("Node { value: R next: Node }\n"),
-        "main.hl:1:17: a struct cannot hold itself, but `Node` holds itself through this field"
+        error("Node { value: F64 next: Node }\n"),
+        "main.hl:1:19: a struct cannot hold itself, but `Node` holds itself through this field"
     );
     assert_eq!(
         error("A { b: B }\nB { a: A }\n"),
         "main.hl:1:5: a struct cannot hold itself, but `A` holds itself through this field"
     );
     assert_eq!(
-        error("A { x: R x: R }\n"),
-        "main.hl:1:10: field `x` is used twice"
+        error("A { x: F64 x: F64 }\n"),
+        "main.hl:1:12: field `x` is used twice"
     );
     assert_eq!(
         error("A {}\nA {}\n"),
@@ -427,7 +427,7 @@ fn a_wrong_struct_is_refused() {
         "main.hl:4:7: `Point` has no field and no method `z`"
     );
     assert_eq!(
-        point_error("f R {\n    a.x\n}\n"),
+        point_error("f F64 {\n    a.x\n}\n"),
         "main.hl:4:7: a number has no fields"
     );
 }
@@ -436,15 +436,15 @@ fn a_wrong_struct_is_refused() {
 fn a_value_of_the_wrong_type_is_refused() {
     assert_eq!(
         point_error("f Point {\n    a + 1\n}\n"),
-        "main.hl:4:7: `+` is not defined for a `Point` and a `Z`"
+        "main.hl:4:7: `+` is not defined for a `Point` and an `I64`"
     );
     assert_eq!(
         point_error("f Point {\n    1\n}\n\nmain {\n    print(f(2))\n}\n"),
-        "main.hl:8:13: a `Point` is needed here, but this is a `Z`"
+        "main.hl:8:13: a `Point` is needed here, but this is an `I64`"
     );
     assert_eq!(
         point_error("f -> Point {\n    1\n}\n"),
-        "main.hl:4:5: `f` must give a `Point`, but this is a `Z`"
+        "main.hl:4:5: `f` must give a `Point`, but this is an `I64`"
     );
     assert_eq!(
         point_error("f -> Point {\n}\n"),
@@ -456,11 +456,11 @@ fn a_value_of_the_wrong_type_is_refused() {
     );
     assert_eq!(
         point_error("main {\n    p: Point = 3\n}\n"),
-        "main.hl:4:16: `p` is declared as a `Point`, but this is a `Z`"
+        "main.hl:4:16: `p` is declared as a `Point`, but this is an `I64`"
     );
     assert_eq!(
         point_error("main {\n    p = Point { x: 1 y: 2 }\n    p.x = p\n}\n"),
-        "main.hl:5:11: an `R` is needed here, but this is a `Point`"
+        "main.hl:5:11: an `F64` is needed here, but this is a `Point`"
     );
     assert_eq!(
         error("main {\n    x = print(1)\n}\n"),
@@ -477,7 +477,7 @@ fn a_name_that_must_not_change_is_refused() {
         "7\n"
     );
     assert_eq!(
-        error("Box { v: R }\n\nR {\n    * Box {\n        self = 2\n        a\n    }\n}\n"),
+        error("Box { v: F64 }\n\nF64 {\n    * Box {\n        self = 2\n        a\n    }\n}\n"),
         "main.hl:5:9: `self` is the number of its method and cannot change"
     );
     assert_eq!(
@@ -485,12 +485,12 @@ fn a_name_that_must_not_change_is_refused() {
         "main.hl:6:14: only a variable or a field of it can get a new value"
     );
     assert_eq!(
-        error("main {\n    x = 1\n    x: R = 2\n}\n"),
+        error("main {\n    x = 1\n    x: F64 = 2\n}\n"),
         "main.hl:3:5: `x` is already defined in this function"
     );
     assert_eq!(
         error("main {\n    x = 1\n    x = Empty {}\n}\n\nEmpty {}\n"),
-        "main.hl:3:9: a `Z` is needed here, but this is a `Empty`"
+        "main.hl:3:9: an `I64` is needed here, but this is a `Empty`"
     );
     assert_eq!(
         error("main {\n    print(x)\n    x = 1\n}\n"),
@@ -500,7 +500,7 @@ fn a_name_that_must_not_change_is_refused() {
 
 #[test]
 fn a_wrong_method_is_refused() {
-    let counter = "Counter { count: R }
+    let counter = "Counter { count: F64 }
 Counter {
     bump_twice { bump() bump() }
     bump { count = count + 1 }
@@ -537,8 +537,8 @@ Counter {
         "main.hl:2:13: a number has no methods"
     );
     assert_eq!(
-        error("R {\n    double {\n        2 * self\n    }\n}\n"),
-        "main.hl:2:5: `R` is built in and gets only operators, like `+ C { .. }`, no method with a name"
+        error("F64 {\n    double {\n        2 * self\n    }\n}\n"),
+        "main.hl:2:5: `F64` is built in and gets only operators, like `+ C { .. }`, no method with a name"
     );
     assert_eq!(
         error("Pont {\n    sum { 1 }\n}\n"),
@@ -551,7 +551,7 @@ Counter {
 /// template has no types yet and stays out.
 #[test]
 fn the_c_defines_a_struct_that_no_code_uses() {
-    let source = "Point {\n    x: R\n    y: R\n}\n\nShape {\n    Circle(R)\n    Rect(R R)\n}\n\nPair {\n    first: T\n    second: T\n}\n\nmain {\n}\n";
+    let source = "Point {\n    x: F64\n    y: F64\n}\n\nShape {\n    Circle(F64)\n    Rect(F64 F64)\n}\n\nPair {\n    first: T\n    second: T\n}\n\nmain {\n}\n";
     let (dir, output) = build(source);
     assert!(
         output.status.success(),
@@ -572,7 +572,7 @@ fn the_c_defines_a_struct_that_no_code_uses() {
 /// value.
 #[test]
 fn a_changing_method_gets_its_struct_by_address() {
-    let source = "Point {\n    x: R\n}\n\nPoint {\n    grow R {\n        x += a\n    }\n\n    grown R -> R {\n        x += a\n        x\n    }\n}\n\nmain {\n    p = Point { x: 1 }\n    p.grow(2)\n    k = p.grown(3)\n    print(k)\n    print(p.x)\n}\n";
+    let source = "Point {\n    x: F64\n}\n\nPoint {\n    grow F64 {\n        x += a\n    }\n\n    grown F64 -> F64 {\n        x += a\n        x\n    }\n}\n\nmain {\n    p = Point { x: 1 }\n    p.grow(2)\n    k = p.grown(3)\n    print(k)\n    print(p.x)\n}\n";
     assert_eq!(run(source), "6\n6\n");
     let (dir, output) = build(source);
     assert!(

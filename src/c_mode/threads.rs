@@ -41,7 +41,9 @@ fn operation(
         ("Atomic_store", [value]) => format!("atomic_store({ptr}, ({value}))"),
         ("Atomic_swap", [value]) => format!("atomic_exchange({ptr}, ({value}))"),
         ("Atomic_add", [value]) if ty == "float" => format!("hilen_atomic_add_f32({ptr}, {value})"),
-        ("Atomic_add", [value]) if ty == "double" => format!("hilen_atomic_add_f64({ptr}, {value})"),
+        ("Atomic_add", [value]) if ty == "double" => {
+            format!("hilen_atomic_add_f64({ptr}, {value})")
+        }
         ("Atomic_add", [value]) => format!("atomic_fetch_add({ptr}, {value})"),
         ("Atomic_compare_exchange", [expected, value]) => {
             let old = f.slot(ty, "previous", expected);

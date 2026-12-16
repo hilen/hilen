@@ -168,7 +168,7 @@ impl<'a> Scope<'a> {
                 body,
             } => {
                 // A counter with its type written takes both ends as that
-                // type, like `for i: Z = 1..n`.
+                // type, like `for i: I64 = 1..n`.
                 let (start, end) = match ty {
                     Some(ty) => {
                         let wanted = self.written(ty)?;

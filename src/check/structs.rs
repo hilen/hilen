@@ -152,7 +152,7 @@ impl<'a> Tables<'a> {
             patterns.push((fields, cases));
         }
         holds_itself(program, &place, &parents)?;
-        // A field can be the copy of a template struct, like `Pair<R>`,
+        // A field can be the copy of a template struct, like `Pair<F64>`,
         // and a copy needs the fields of its template. So every template
         // gets its fields first.
         let mut plain = Vec::new();

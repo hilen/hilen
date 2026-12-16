@@ -1,5 +1,5 @@
 Array {
-    count -> Z { import C }
+    count -> I64 { import C }
 
     is_empty -> Bool { import C }
 
@@ -13,21 +13,21 @@ Array {
 
     last -> T? { import C }
 
-    remove(index: Z) { import C }
+    remove(index: I64) { import C }
 
-    insert(index: Z, value: T) { import C }
+    insert(index: I64, value: T) { import C }
 
     pop -> T? { import C }
 
-    reserve(count: Z) { import C }
+    reserve(count: I64) { import C }
 
     shrink_to_fit { import C }
 
     contains(value: T) -> Bool { import C }
 
-    index_of(value: T) -> Z? { import C }
+    index_of(value: T) -> I64? { import C }
 
-    slice(from: Z, to: Z) -> [T] { import C }
+    slice(from: I64, to: I64) -> [T] { import C }
 
     map<U>(f: T -> U) -> [U] {
         made: [U] = []
@@ -87,9 +87,9 @@ Array {
 
     + [T] -> [T] { import C }
 
-    [] Z -> T { import C }
+    [] I64 -> T { import C }
 
-    []= Z -> T { import C }
+    []= I64 -> T { import C }
 }
 
 Array<Text> {

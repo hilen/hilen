@@ -409,7 +409,7 @@ impl Printer<'_> {
     }
 
     /// A written number, with its type where the type is not its own: an
-    /// `R` gets a `.0` and any other type is wrapped in its name. A type
+    /// `F64` gets a `.0` and any other type is wrapped in its name. A type
     /// name of a template is a type that is not its own, like `T(2)`.
     fn number(&self, pos: Pos) -> Doc {
         let source = self.token_text(pos).unwrap_or_default().to_string();
@@ -419,9 +419,9 @@ impl Printer<'_> {
             _ => return text(source),
         };
         match ty.as_str() {
-            "Z" if !dotted => text(source),
-            "R" if dotted => text(source),
-            "R" => text(format!("{source}.0")),
+            "I64" if !dotted => text(source),
+            "F64" if dotted => text(source),
+            "F64" => text(format!("{source}.0")),
             other => text(format!("{other}({source})")),
         }
     }
@@ -446,9 +446,9 @@ impl Printer<'_> {
         };
         let dotted = source.contains(['.', 'e', 'E']);
         Some(match ty.as_str() {
-            "Z" if !dotted => text(format!("-{source}")),
-            "R" if dotted => text(format!("-{source}")),
-            "R" => text(format!("-{source}.0")),
+            "I64" if !dotted => text(format!("-{source}")),
+            "F64" if dotted => text(format!("-{source}")),
+            "F64" => text(format!("-{source}.0")),
             other => text(format!("{other}(-{source})")),
         })
     }

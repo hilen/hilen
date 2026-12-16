@@ -31,9 +31,10 @@ impl Writer<'_> {
                 "same &= hilen_eq_double({}, {});",
                 parts[0], parts[1]
             )),
-            (true, Leaf::Bits) => {
-                f.line(format!("same &= hilen_eq_bits({}, {});", parts[0], parts[1]))
-            }
+            (true, Leaf::Bits) => f.line(format!(
+                "same &= hilen_eq_bits({}, {});",
+                parts[0], parts[1]
+            )),
         };
         match ty {
             Type::Real => visit(f, Leaf::Real, values.to_vec()),

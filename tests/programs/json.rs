@@ -9,21 +9,21 @@ const TYPES: &str = r#"Ip {
 }
 
 Move {
-    Step(R R)
-    Turn(R)
+    Step(F64 F64)
+    Turn(F64)
     Stop
 }
 
 Point {
-    x: R
-    y: R
+    x: F64
+    y: F64
 }
 
 Server {
     name: Text
     ip: Ip
     ports: [U16]
-    tags: [Text: R]
+    tags: [Text: F64]
     moves: [Move]
     corner: Point
     note: Text?
@@ -141,10 +141,10 @@ fn a_whole_number_is_read_only_when_it_is_whole_and_fits() {
     print(from_json<U64>("18446744073709551615"))
     print(from_json<U128>("340282366920938463463374607431768211456"))
     print(from_json<I128>("-170141183460469231731687303715884105728"))
-    print(from_json<Z>("1e3"))
-    print(from_json<Z>("2.5"))
+    print(from_json<I64>("1e3"))
+    print(from_json<I64>("2.5"))
     print(from_json<F32>("0.25"))
-    print(from_json<R>("-1.5e-3"))
+    print(from_json<F64>("-1.5e-3"))
 }
 "#;
     assert_eq!(
@@ -171,7 +171,7 @@ fn from_json_skips_a_key_no_field_has_and_fills_an_optional_one_with_none() {
     let source = format!(
         r#"{TYPES}
 Pick {{
-    id: Z
+    id: I64
     nick: Text?
 }}
 
@@ -179,8 +179,8 @@ main {{
     print(from_json<Pick>("\{{ \"skip\": [1, \{{\"a\": [true, null]}}, \"x\"], \"id\": 3 }}"))
     print(from_json<Pick>("\{{\"id\": 3, \"nick\": null}}"))
     print(from_json<Pick>("\{{\"id\": 3, \"nick\": \"n\"}}"))
-    print(from_json<[Ip: Z]>("\{{\"V4\": 4}}"))
-    print(from_json<[Z: Text]>("\{{\"7\": \"seven\"}}"))
+    print(from_json<[Ip: I64]>("\{{\"V4\": 4}}"))
+    print(from_json<[I64: Text]>("\{{\"7\": \"seven\"}}"))
 }}
 "#
     );
@@ -208,10 +208,10 @@ main {{
     print(from_json<Shape>("\{{\"points\": [\{{\"x\": 1}}]}}"))
     print(from_json<Point>("\{{\"x\": 1, \"y\": null}}"))
     print(from_json<Point>("\{{\"x\": 1, \"y\": 2}} 3"))
-    print(from_json<[R]>("[1, 2"))
+    print(from_json<[F64]>("[1, 2"))
     print(from_json<Ip>("\"V5\""))
     print(from_json<Move>("\{{\"Step\": [1]}}"))
-    print(from_json<[Z: R]>("\{{\"a\": 1}}"))
+    print(from_json<[I64: F64]>("\{{\"a\": 1}}"))
     print(from_json<Text>("\"é\n\""))
 }}
 "#
@@ -225,7 +225,7 @@ Err("1:18: expected the end of the text, found \"3\"")
 Err("[1] at 1:6: expected `,` or `]`, found the end of the text")
 Err("1:1: expected a case of Ip with no value, found \"\"\"")
 Err("Step[0] at 1:12: expected `,`, found \"]\"")
-Err("1:2: expected a key that is a number of the type Z, found \"a\"")
+Err("1:2: expected a key that is a number of the type I64, found \"a\"")
 Err("1:3: a text holds a byte below 32 only as an escape, found the byte 10")
 "#
     );
@@ -249,15 +249,15 @@ main {{
 #[test]
 fn json_refuses_a_type_it_cannot_write_while_the_program_is_built() {
     assert_eq!(
-        error("main {\n    half: R -> R = a / 2\n    print(json(half))\n}\n"),
-        "main.hl:3:11: json cannot write R -> R, in line 176 of `value` with `T` as `R -> R`"
+        error("main {\n    half: F64 -> F64 = a / 2\n    print(json(half))\n}\n"),
+        "main.hl:3:11: json cannot write F64 -> F64, in line 176 of `value` with `T` as `F64 -> F64`"
     );
     assert_eq!(
         error("main {\n    x: Option<Text?> = None\n    print(json(x))\n}\n"),
         "main.hl:3:11: json cannot write an option inside an option, Text??, in line 95 of `value` with `T` as `Text??`"
     );
     assert_eq!(
-        error("Shape {\n    Circle(R)\n}\n\nmain {\n    print(json([Shape.Circle(1): 1]))\n}\n"),
-        "main.hl:6:11: json writes a key of an enum only when no case holds a value, and a case of Shape holds one, in line 70 of `value` with `T` as `[Shape: Z]`"
+        error("Shape {\n    Circle(F64)\n}\n\nmain {\n    print(json([Shape.Circle(1): 1]))\n}\n"),
+        "main.hl:6:11: json writes a key of an enum only when no case holds a value, and a case of Shape holds one, in line 70 of `value` with `T` as `[Shape: I64]`"
     );
 }

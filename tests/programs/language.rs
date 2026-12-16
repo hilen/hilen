@@ -3,7 +3,7 @@ use super::{POINT, error, point_error, run};
 #[test]
 fn a_name_outside_a_function_is_a_constant() {
     let source = r"HALF = 0.5
-QUARTER: R = HALF / 2
+QUARTER: F64 = HALF / 2
 START = Point { x: 1 y: HALF }
 
 Point {
@@ -27,7 +27,7 @@ main {
 
 #[test]
 fn a_wrong_constant_is_refused() {
-    assert_eq!(error("A: R 1\n"), "main.hl:1:6: expected `=`, found `1`");
+    assert_eq!(error("A: F64 1\n"), "main.hl:1:8: expected `=`, found `1`");
     assert_eq!(
         error("A = 1\nA = 2\n"),
         "main.hl:2:1: constant `A` is defined twice"
@@ -36,7 +36,7 @@ fn a_wrong_constant_is_refused() {
     assert_eq!(error("A = B\nB = 1\n"), "main.hl:1:5: unknown name `B`");
     assert_eq!(
         point_error("A: Point = 1\n"),
-        "main.hl:3:12: `A` is declared as a `Point`, but this is a `Z`"
+        "main.hl:3:12: `A` is declared as a `Point`, but this is an `I64`"
     );
     assert_eq!(
         error("A = print(1)\n"),
@@ -68,7 +68,7 @@ fn a_number_constant_is_a_constant_of_the_c() {
 }
 
 SIZE_MAX = -1.5
-INT8_MIN: R = 2 * SIZE_MAX
+INT8_MIN: F64 = 2 * SIZE_MAX
 STEPS = 7
 ROOT = sqrt(2)
 HALF_ROOT = ROOT / 2
@@ -102,16 +102,16 @@ main {
 }
 
 /// A struct with operators, and a number left of it.
-const VECTOR: &str = "V { x: R y: R }
+const VECTOR: &str = "V { x: F64 y: F64 }
 
 V {
     + V { V { x: x + a.x y: y + a.y } }
-    * R { V { x: x * a y: y * a } }
+    * F64 { V { x: x * a y: y * a } }
     * V { x * a.x + y * a.y }
     - { V { x: -x y: -y } }
 }
 
-R {
+F64 {
     * V { a * self }
 }
 ";
@@ -148,11 +148,11 @@ fn a_wrong_operator_is_refused() {
     );
     assert_eq!(
         main("print(v + 1)"),
-        "main.hl:15:13: `+` is not defined for a `V` and a `Z`"
+        "main.hl:15:13: `+` is not defined for a `V` and an `I64`"
     );
     assert_eq!(
         main("print(1 + v)"),
-        "main.hl:15:13: `+` is not defined for a `Z` and a `V`"
+        "main.hl:15:13: `+` is not defined for an `I64` and a `V`"
     );
     assert_eq!(
         main("print(-print(1))"),
@@ -171,22 +171,22 @@ fn a_wrong_operator_is_refused() {
         "main.hl:14:5: `+` stands between 2 values, so it takes the right one as its 1 parameter"
     );
     assert_eq!(
-        refused("R {\n    + R {\n        a\n    }\n}\n"),
+        refused("F64 {\n    + F64 {\n        a\n    }\n}\n"),
         "main.hl:14:5: `+` of numbers is built in and cannot be defined"
     );
     assert_eq!(
-        error("+ R {\n    a\n}\n"),
+        error("+ F64 {\n    a\n}\n"),
         "main.hl:1:1: `+` can only be defined as a method of a struct"
     );
 }
 
 #[test]
 fn an_if_runs_1_of_its_blocks() {
-    let source = r"sign R {
+    let source = r"sign F64 {
     if a < 0 { -1 } else if a == 0 { 0 } else { 1 }
 }
 
-factorial R {
+factorial F64 {
     if a <= 1 { 1 } else { a * factorial(a - 1) }
 }
 
@@ -222,15 +222,15 @@ fn a_wrong_if_is_refused() {
     let main = |lines: &str| point_error(&format!("main {{\n{lines}}}\n"));
     assert_eq!(
         main("    x = 1\n    if x { print(1) }\n"),
-        "main.hl:5:8: a `Bool` is needed here, but this is a `Z`"
+        "main.hl:5:8: a `Bool` is needed here, but this is an `I64`"
     );
     assert_eq!(
-        point_error("f -> R {\n    if 1 < 2 { 1 }\n}\n"),
+        point_error("f -> F64 {\n    if 1 < 2 { 1 }\n}\n"),
         "main.hl:4:16: an `if` with no `else` gives no value, end this line with `;` or add an `else`"
     );
     assert_eq!(
         main("    p = Point { x: 1 y: 2 }\n    print(if 1 < 2 { 1 } else { p })\n"),
-        "main.hl:5:33: this `else` gives a `Point`, but its `if` gives a `Z`"
+        "main.hl:5:33: this `else` gives a `Point`, but its `if` gives an `I64`"
     );
     assert_eq!(
         main("    p = Point { x: 1 y: 2 }\n    if p < 1 { print(1) }\n"),
@@ -247,8 +247,8 @@ fn a_wrong_if_is_refused() {
         "3\n"
     );
     assert_eq!(
-        point_error("f -> R {\n    if 1 < 2 { print(1) }\n}\n"),
-        "main.hl:4:5: `f` must give a `R`, but this `if` gives no value"
+        point_error("f -> F64 {\n    if 1 < 2 { print(1) }\n}\n"),
+        "main.hl:4:5: `f` must give a `F64`, but this `if` gives no value"
     );
 }
 
@@ -256,7 +256,7 @@ fn a_wrong_if_is_refused() {
 /// behind the last value of a block, which the block then does not give.
 #[test]
 fn a_semicolon_only_drops_the_last_value_of_a_block() {
-    let source = r"Counter { count: R }
+    let source = r"Counter { count: F64 }
 
 Counter {
     next {
@@ -268,7 +268,7 @@ Counter {
     }
 }
 
-twice R = 2 * a
+twice F64 = 2 * a
 
 main {
     c = Counter { count: 0 }
@@ -297,8 +297,8 @@ main {
     );
     assert_eq!(error("X = 1;\n"), format!("main.hl:1:6: {only}"));
     assert_eq!(
-        error("double R = 2 * a;\n"),
-        format!("main.hl:1:17: {only}")
+        error("double F64 = 2 * a;\n"),
+        format!("main.hl:1:19: {only}")
     );
     // A call that gives nothing has no value to drop.
     assert_eq!(
@@ -317,9 +317,9 @@ fn the_circle_program_runs() {
     assert_eq!(
         run(r"TAU = 2 * PI
 
-area R = PI * a^2
+area F64 = PI * a^2
 
-around R = TAU * a
+around F64 = TAU * a
 
 main {
     print(area(1))
@@ -335,9 +335,9 @@ main {
 fn the_factorial_program_runs() {
     assert_eq!(
         run(
-            r"factorial R = if a <= 1 { 1 } else { a * factorial(a - 1) }
+            r"factorial F64 = if a <= 1 { 1 } else { a * factorial(a - 1) }
 
-sign R {
+sign F64 {
     if a < 0 {
         -1
     } else if a == 0 {
@@ -366,7 +366,7 @@ main {
 /// statements like a `=`, so a block that ends with one gives nothing.
 #[test]
 fn a_name_gets_a_new_value_from_its_old_one() {
-    let source = r"Counter { count: R step: R }
+    let source = r"Counter { count: F64 step: F64 }
 
 Counter {
     bump { count += step }
@@ -422,11 +422,13 @@ fn a_wrong_new_value_from_the_old_one_is_refused() {
     // The sum has to be of the type the name holds.
     assert_eq!(
         point_error("main {\n    p = Point { x: 1 y: 2 }\n    p++\n}\n"),
-        "main.hl:5:6: `+` is not defined for a `Point` and a `Z`"
+        "main.hl:5:6: `+` is not defined for a `Point` and an `I64`"
     );
     assert_eq!(
-        error("V { x: R }\nV {\n    + R = x + a\n}\n\nmain {\n    v = V { x: 1 }\n    v += 1\n}\n"),
-        "main.hl:8:7: a `V` is needed here, but `+` gives an `R`"
+        error(
+            "V { x: F64 }\nV {\n    + F64 = x + a\n}\n\nmain {\n    v = V { x: 1 }\n    v += 1\n}\n"
+        ),
+        "main.hl:8:7: a `V` is needed here, but `+` gives an `F64`"
     );
     // Both are statements and give no value, and `++` stands only behind
     // what it changes.

@@ -185,7 +185,7 @@ impl<'a> Scope<'a> {
             } => self.branch(condition, then, otherwise.as_ref(), hint, pos),
             Source::Case { ty, name, args } => {
                 // A number type with a value in `()` gives the value as a
-                // number of that type, like `Z(x)`.
+                // number of that type, like `I64(x)`.
                 if let (None, Some(args), Some(target)) = (ty, args, number::named(name)) {
                     return self.conversion(target, name, args, pos);
                 }
@@ -220,7 +220,7 @@ impl<'a> Scope<'a> {
                     return self.call_value(held, name, args, pos);
                 }
                 // The types written behind a template enum tell its types,
-                // like the `<R>` of `Option<R>.Some(5)`.
+                // like the `<F64>` of `Option<F64>.Some(5)`.
                 let hint = match ty {
                     Some(ty) if !ty.args.is_empty() => Some(self.written(ty)?),
                     _ => hint,

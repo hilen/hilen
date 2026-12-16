@@ -92,7 +92,7 @@ impl<'a> Scope<'a> {
     }
 
     /// A method with `()` of a known array, like
-    /// `info.fields.filter(a.type == R)`. None for a name that is no such
+    /// `info.fields.filter(a.type == F64)`. None for a name that is no such
     /// method.
     pub(in crate::check) fn known_list_method(
         &mut self,
@@ -122,16 +122,16 @@ impl<'a> Scope<'a> {
                 if name == "contains" {
                     truth(found.is_some())
                 } else {
-                    let value = found.map(|at| (Known::Whole(at as i128), Type::Whole(Whole::Z)));
-                    self.known_option(value, Type::Whole(Whole::Z), pos)?
+                    let value = found.map(|at| (Known::Whole(at as i128), Type::Whole(Whole::I64)));
+                    self.known_option(value, Type::Whole(Whole::I64), pos)?
                 }
             }
             "slice" => {
                 let [from, to] = args else {
                     return Err(wrong_count(name, 2, args.len(), pos));
                 };
-                let from = self.known_arg(from, Type::Whole(Whole::Z))?;
-                let to = self.known_arg(to, Type::Whole(Whole::Z))?;
+                let from = self.known_arg(from, Type::Whole(Whole::I64))?;
+                let to = self.known_arg(to, Type::Whole(Whole::I64))?;
                 match (index(&from), index(&to)) {
                     (Some(from), Some(to)) if from <= to && to < items.len() => {
                         known(Known::List(items[from..=to].to_vec()), base.ty)

@@ -1,36 +1,36 @@
 import C <math.h> {
-    sin R -> R
-    cos R -> R
-    tan R -> R
+    sin F64 -> F64
+    cos F64 -> F64
+    tan F64 -> F64
 
-    asin R -> R
+    asin F64 -> F64
 
-    acos R -> R
+    acos F64 -> F64
 
-    atan R -> R
+    atan F64 -> F64
 
-    atan2(y: R, x: R) -> R
+    atan2(y: F64, x: F64) -> F64
 
-    sinh R -> R
-    cosh R -> R
-    tanh R -> R
-    exp R -> R
+    sinh F64 -> F64
+    cosh F64 -> F64
+    tanh F64 -> F64
+    exp F64 -> F64
 
-    log R -> R
+    log F64 -> F64
 
-    log2 R -> R
+    log2 F64 -> F64
 
-    log10 R -> R
+    log10 F64 -> F64
 
-    sqrt R -> R
+    sqrt F64 -> F64
 
-    floor R -> R
+    floor F64 -> F64
 
-    ceil R -> R
+    ceil F64 -> F64
 
-    round R -> R
+    round F64 -> F64
 
-    trunc R -> R
+    trunc F64 -> F64
 }
 
 abs T {

@@ -371,12 +371,12 @@ impl Parser<'_> {
                     && self.behind_types() == Some(TokenKind::Dot)
                 {
                     // The types of a template enum in front of its case,
-                    // like the `<R>` of `Option<R>.Some(5)`.
+                    // like the `<F64>` of `Option<F64>.Some(5)`.
                     let types = self.written_types()?;
                     self.expect(&TokenKind::Dot, "`.`")?;
                     let (case, case_pos) = self.name("a case")?;
                     // The `Type` of a copy of a template or of a list type,
-                    // like `Pair<R>.type` or `Array<R>.type`.
+                    // like `Pair<F64>.type` or `Array<F64>.type`.
                     if case == TYPE_OF && self.peek() != &TokenKind::LeftParen {
                         let ty = if name == ARRAY || name == DICTIONARY {
                             long_list_type(&name, types, pos)?
@@ -408,7 +408,7 @@ impl Parser<'_> {
                     && self.behind_types() == Some(TokenKind::LeftBrace)
                 {
                     // The types of a template struct in front of its
-                    // value, like the `<Z>` of `Pair<Z> { first: 1 second: 2 }`.
+                    // value, like the `<I64>` of `Pair<I64> { first: 1 second: 2 }`.
                     let types = self.written_types()?;
                     self.expect(&TokenKind::LeftBrace, "`{`")?;
                     let fields = self.inits()?;
@@ -500,7 +500,7 @@ impl Parser<'_> {
     /// A function made in place with its head written, behind its `fn`,
     /// which stands at `pos`: the names it copies in `[ ]`, its parameters
     /// in `( )`, what it gives behind `->`, and its body, like
-    /// `fn[step](a: R) -> R { return a + step }`.
+    /// `fn[step](a: F64) -> F64 { return a + step }`.
     fn lambda(&mut self, pos: Pos) -> Result<Expr, Error> {
         let captures = if self.peek() == &TokenKind::LeftBracket && self.touches() {
             self.notes.lambda_heads.push(self.at);

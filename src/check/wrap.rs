@@ -1,5 +1,5 @@
 //! A value where an `Option` of its type is wanted becomes the `Some` of
-//! that `Option`, like the `5` of `x: R? = 5`. A value that is an `Option`
+//! that `Option`, like the `5` of `x: F64? = 5`. A value that is an `Option`
 //! itself is never wrapped again.
 
 use super::{body::Scope, cases::variant, numbers::changed};

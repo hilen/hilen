@@ -7,9 +7,9 @@ use super::{build, error, freed};
 
 #[test]
 fn a_guard_unwraps_or_runs_its_else() {
-    let source = r#"half R -> Result<R> = if a >= 0 { Ok(a / 2) } else { Err("{a} is below 0") }
+    let source = r#"half F64 -> Result<F64> = if a >= 0 { Ok(a / 2) } else { Err("{a} is below 0") }
 
-first_big(xs: [Z], limit: Z) -> Z {
+first_big(xs: [I64], limit: I64) -> I64 {
     found = xs.find(a > limit) else { return -1 }
     found * 10
 }
@@ -22,7 +22,7 @@ main {
         total += price
     }
     print(total)
-    count: Z = prices.get("plum") else { 0 }
+    count: I64 = prices.get("plum") else { 0 }
     print(count)
     known = prices.get("pear") else { 0 }
     print(known)
@@ -53,15 +53,15 @@ main {
 fn a_guard_needs_an_option_or_a_result_and_an_else_that_fits() {
     assert_eq!(
         error("main {\n    x = 5 else { 0 }\n}\n"),
-        "main.hl:2:9: an `else` behind a value unwraps an `Option` or a `Result`, but this is a `Z`"
+        "main.hl:2:9: an `else` behind a value unwraps an `Option` or a `Result`, but this is an `I64`"
     );
     assert_eq!(
         error("main {\n    x = [1: 2].get(1) else { print(1) }\n}\n"),
-        "main.hl:2:30: this `else` leaves with `return`, `break`, `continue` or `exit`, or it gives a `Z`"
+        "main.hl:2:30: this `else` leaves with `return`, `break`, `continue` or `exit`, or it gives an `I64`"
     );
     assert_eq!(
         error("main {\n    x = [1: 2].get(1) else { \"no\" }\n}\n"),
-        "main.hl:2:30: this `else` gives a `Text`, but the value in front of it holds a `Z`"
+        "main.hl:2:30: this `else` gives a `Text`, but the value in front of it holds an `I64`"
     );
     assert_eq!(
         error("main {\n    x = make_folder(\"a\") else { return }\n}\n"),
@@ -74,11 +74,11 @@ fn a_guard_needs_an_option_or_a_result_and_an_else_that_fits() {
 #[test]
 fn a_guard_on_a_local_or_a_field_reads_it_with_no_copy() {
     let source = r#"Box {
-    size: Z?
+    size: I64?
 }
 
 main {
-    count: Z? = Some(3)
+    count: I64? = Some(3)
     first = count else { 0 }
     print(first)
     again = count else { -1 }

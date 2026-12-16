@@ -95,7 +95,7 @@ pub fn left_out(program: &Program, facts: &Facts) -> Option<Error> {
 }
 
 /// The written numbers whose type is not their own and that no conversion
-/// writes. A number with a dot is an `R` on its own, any other one a `Z`.
+/// writes. A number with a dot is an `F64` on its own, any other one an `I64`.
 fn numbers(facts: &Facts) -> Vec<Pos> {
     facts
         .numbers
@@ -104,7 +104,11 @@ fn numbers(facts: &Facts) -> Vec<Pos> {
             let Written::Is(ty) = written else {
                 return None;
             };
-            let own = if facts.dotted.contains(pos) { "R" } else { "Z" };
+            let own = if facts.dotted.contains(pos) {
+                "F64"
+            } else {
+                "I64"
+            };
             (ty != own && !facts.converted.contains(pos)).then_some(*pos)
         })
         .collect()

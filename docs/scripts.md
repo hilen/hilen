@@ -24,7 +24,7 @@ arguments can skip parsing.
 - Ordinary fields take positional values in declaration order.
 - A field with an optional type or a default can be omitted. A final list
   collects remaining words. Use `--` before words that look like options.
-- `Named<Z>` reads an integer option. `Named<Text?>` reads an optional
+- `Named<I64>` reads an integer option. `Named<Text?>` reads an optional
   text option. A named list accepts repeated options.
 - `Flag` gives a boolean. It is false when absent.
 - An underscore becomes a dash in a long option. The first letter gives

@@ -1,8 +1,8 @@
-eval_a(i: Z, j: Z) -> R = 1.0 / R((i + j) * (i + j + 1) / 2 + i + 1)
+eval_a(i: I64, j: I64) -> F64 = 1.0 / F64((i + j) * (i + j + 1) / 2 + i + 1)
 
-times [R] -> [R] {
+times [F64] -> [F64] {
     last = a.count - 1
-    out: [R] = []
+    out: [F64] = []
     out.reserve(a.count)
     for i = 0..=last {
         sum = 0.0
@@ -14,9 +14,9 @@ times [R] -> [R] {
     out
 }
 
-times_transposed [R] -> [R] {
+times_transposed [F64] -> [F64] {
     last = a.count - 1
-    out: [R] = []
+    out: [F64] = []
     out.reserve(a.count)
     for i = 0..=last {
         sum = 0.0
@@ -28,11 +28,11 @@ times_transposed [R] -> [R] {
     out
 }
 
-times_both [R] -> [R] = times_transposed(times(a))
+times_both [F64] -> [F64] = times_transposed(times(a))
 
-fixed(x: R, places: Z) -> Text {
+fixed(x: F64, places: I64) -> Text {
     scale = 10^places
-    n = Z(round(abs(x) * R(scale)))
+    n = I64(round(abs(x) * F64(scale)))
     part = "{n % scale}"
     while part.count < places {
         part = "0" + part
@@ -42,12 +42,12 @@ fixed(x: R, places: Z) -> Text {
 }
 
 main {
-    n = Z(args[0].number!)
-    u: [R] = []
+    n = I64(args[0].number!)
+    u: [F64] = []
     for i = 1..=n {
         u.append(1)
     }
-    v: [R] = []
+    v: [F64] = []
     for i = 1..=10 {
         v = times_both(u)
         u = times_both(v)

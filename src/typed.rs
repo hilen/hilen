@@ -28,11 +28,11 @@ use crate::{
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Type {
-    /// A real number of 64 bits, `R`.
+    /// A real number of 64 bits, `F64`.
     Real,
     /// A real number of 32 bits, `F32`.
     Float32,
-    /// A whole number, like `Z` or `U8`.
+    /// A whole number, like `I64` or `U8`.
     Whole(Whole),
     /// `true` or `false`, 1 byte that is 1 or 0.
     Bool,
@@ -138,7 +138,7 @@ pub struct Handle {
 }
 
 impl Program {
-    /// A type as the source writes it, like `[R]`, `Pair<R>` or `R -> R`.
+    /// A type as the source writes it, like `[F64]`, `Pair<F64>` or `F64 -> F64`.
     pub fn written(&self, ty: Type) -> String {
         match ty {
             Type::Real | Type::Float32 | Type::Whole(_) => name_of(ty).unwrap_or_default(),

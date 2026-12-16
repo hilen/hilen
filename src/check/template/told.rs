@@ -1,6 +1,6 @@
 //! The types of the type names of a template: as far as a call or a struct
 //! value has told them, and as the key of a copy. A template with 1 type
-//! name has that type as its key, so a copy of `Pair<R>` is keyed by `R`.
+//! name has that type as its key, so a copy of `Pair<F64>` is keyed by `F64`.
 //! One with more has a `Type::Args` that holds the list.
 
 use super::{super::Tables, CopyOf, Pattern};

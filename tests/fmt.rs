@@ -23,7 +23,7 @@ fn fmt(source: &str) -> Output {
 
 #[test]
 fn fmt_prints_the_formatted_program() {
-    let output = fmt("f R=a^2+3*a\n\n\nmain{\nprint(f(4)/2)   // 14\n}\n");
+    let output = fmt("f F64=a^2+3*a\n\n\nmain{\nprint(f(4)/2)   // 14\n}\n");
     assert!(
         output.status.success(),
         "{}",
@@ -31,12 +31,12 @@ fn fmt_prints_the_formatted_program() {
     );
     assert_eq!(
         String::from_utf8(output.stdout).unwrap(),
-        "f R = a^2 + 3 * a\n\nmain {\n    print(f(4) / 2)   // 14\n}\n"
+        "f F64 = a^2 + 3 * a\n\nmain {\n    print(f(4) / 2)   // 14\n}\n"
     );
     assert!(output.stderr.is_empty());
 }
 
-/// Explicit code keeps its words and its heads, like `fn[step](a: R)`.
+/// Explicit code keeps its words and its heads, like `fn[step](a: F64)`.
 #[test]
 fn fmt_keeps_explicit_code_as_it_is() {
     let path = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/sources/explicit.hl");
@@ -79,7 +79,7 @@ fn fmt_lays_out_a_test_like_a_function() {
 
 #[test]
 fn fmt_keeps_a_type_written_in_a_call_at_its_name() {
-    let source = "main {\n    p: Point? = zero<Point>()\n    print(zero<[R]>( ))\n    print(reader.next<Point>( ))\n    print(1<2)\n}\n";
+    let source = "main {\n    p: Point? = zero<Point>()\n    print(zero<[F64]>( ))\n    print(reader.next<Point>( ))\n    print(1<2)\n}\n";
     let output = fmt(source);
     assert!(
         output.status.success(),
@@ -88,7 +88,7 @@ fn fmt_keeps_a_type_written_in_a_call_at_its_name() {
     );
     assert_eq!(
         String::from_utf8(output.stdout).unwrap(),
-        "main {\n    p: Point? = zero<Point>()\n    print(zero<[R]>())\n    print(reader.next<Point>())\n    print(1 < 2)\n}\n"
+        "main {\n    p: Point? = zero<Point>()\n    print(zero<[F64]>())\n    print(reader.next<Point>())\n    print(1 < 2)\n}\n"
     );
 }
 
@@ -113,7 +113,7 @@ fn fmt_moves_the_lines_of_a_raw_text_with_its_code() {
 #[test]
 fn fmt_lays_out_type_names() {
     let output = fmt(
-        "Table < Key , Value > {\nkeys: [Key]\nvalues: [Value]\n}\n\nzip<A,B>(xs: [A], ys: [B]) -> [Table<A,B>] {\nxs.count\n}\n\nmain{\nprint(zip<Z,_>([1],[2]))\n}\n",
+        "Table < Key , Value > {\nkeys: [Key]\nvalues: [Value]\n}\n\nzip<A,B>(xs: [A], ys: [B]) -> [Table<A,B>] {\nxs.count\n}\n\nmain{\nprint(zip<I64,_>([1],[2]))\n}\n",
     );
     assert!(
         output.status.success(),
@@ -122,7 +122,7 @@ fn fmt_lays_out_type_names() {
     );
     assert_eq!(
         String::from_utf8(output.stdout).unwrap(),
-        "Table<Key, Value> {\n    keys: [Key]\n    values: [Value]\n}\n\nzip<A, B>(xs: [A], ys: [B]) -> [Table<A, B>] {\n    xs.count\n}\n\nmain {\n    print(zip<Z, _>([1], [2]))\n}\n"
+        "Table<Key, Value> {\n    keys: [Key]\n    values: [Value]\n}\n\nzip<A, B>(xs: [A], ys: [B]) -> [Table<A, B>] {\n    xs.count\n}\n\nmain {\n    print(zip<I64, _>([1], [2]))\n}\n"
     );
 }
 
@@ -131,7 +131,7 @@ fn fmt_lays_out_type_names() {
 #[test]
 fn fmt_lays_out_a_match_written_like_rust() {
     let output = fmt(
-        "main {\nx: Z? = 1\nmatch   x{\nOption<Z>.Some(n)=>{print(n)}\nOption<Z>.None=>{}\n}\n}\n",
+        "main {\nx: I64? = 1\nmatch   x{\nOption<I64>.Some(n)=>{print(n)}\nOption<I64>.None=>{}\n}\n}\n",
     );
     assert!(
         output.status.success(),
@@ -140,7 +140,7 @@ fn fmt_lays_out_a_match_written_like_rust() {
     );
     assert_eq!(
         String::from_utf8(output.stdout).unwrap(),
-        "main {\n    x: Z? = 1\n    match x {\n        Option<Z>.Some(n) => { print(n) }\n        Option<Z>.None => {}\n    }\n}\n"
+        "main {\n    x: I64? = 1\n    match x {\n        Option<I64>.Some(n) => { print(n) }\n        Option<I64>.None => {}\n    }\n}\n"
     );
 }
 
@@ -149,7 +149,7 @@ fn fmt_lays_out_a_match_written_like_rust() {
 #[test]
 fn fmt_lays_out_the_long_names_of_lists() {
     let output = fmt(
-        "main {\nxs: Array < R > = Array.new(1,2)\nds: Dictionary<Text,R> = Dictionary.new(\"a\":1,\"b\" :2)\n}\n",
+        "main {\nxs: Array < F64 > = Array.new(1,2)\nds: Dictionary<Text,F64> = Dictionary.new(\"a\":1,\"b\" :2)\n}\n",
     );
     assert!(
         output.status.success(),
@@ -158,7 +158,7 @@ fn fmt_lays_out_the_long_names_of_lists() {
     );
     assert_eq!(
         String::from_utf8(output.stdout).unwrap(),
-        "main {\n    xs: Array<R> = Array.new(1, 2)\n    ds: Dictionary<Text, R> = Dictionary.new(\"a\": 1, \"b\": 2)\n}\n"
+        "main {\n    xs: Array<F64> = Array.new(1, 2)\n    ds: Dictionary<Text, F64> = Dictionary.new(\"a\": 1, \"b\": 2)\n}\n"
     );
 }
 
@@ -174,8 +174,8 @@ fn script_header_stays_on_the_first_line() {
 
 #[test]
 fn fmt_separates_functions_and_keeps_their_comments() {
-    let input = "#!/usr/bin/env hl\n// Compute twice.\ndouble R=2*a\n// First line\n// Second line\nmain{} test adds{}\n";
-    let expected = "#!/usr/bin/env hl\n\n// Compute twice.\ndouble R = 2 * a\n\n// First line\n// Second line\nmain {}\n\ntest adds {}\n";
+    let input = "#!/usr/bin/env hl\n// Compute twice.\ndouble F64=2*a\n// First line\n// Second line\nmain{} test adds{}\n";
+    let expected = "#!/usr/bin/env hl\n\n// Compute twice.\ndouble F64 = 2 * a\n\n// First line\n// Second line\nmain {}\n\ntest adds {}\n";
     for source in [input, expected] {
         let output = fmt(source);
         assert!(output.status.success(), "{output:?}");
@@ -185,10 +185,10 @@ fn fmt_separates_functions_and_keeps_their_comments() {
 
 #[test]
 fn fmt_separates_methods_and_static_functions() {
-    let output = fmt("Point {\nx=1\nstatic y=2\nfn z() -> Z { 3 }\n}\nfn main() -> Void {}\n");
+    let output = fmt("Point {\nx=1\nstatic y=2\nfn z() -> I64 { 3 }\n}\nfn main() -> Void {}\n");
     assert!(output.status.success(), "{output:?}");
     assert_eq!(
         output.stdout,
-        b"Point {\n    x = 1\n\n    static y = 2\n\n    fn z() -> Z { 3 }\n}\n\nfn main() -> Void {}\n"
+        b"Point {\n    x = 1\n\n    static y = 2\n\n    fn z() -> I64 { 3 }\n}\n\nfn main() -> Void {}\n"
     );
 }

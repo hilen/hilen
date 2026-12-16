@@ -8,8 +8,8 @@ use super::{build, freed};
 #[test]
 fn a_print_with_values_in_braces_is_1_call() {
     let source = r#"Point {
-    x: Z
-    y: Z
+    x: I64
+    y: I64
 }
 
 main {
@@ -68,8 +68,8 @@ main {
 #[test]
 fn a_list_is_written_by_the_standard_library_through_its_table() {
     let source = r#"Point {
-    x: Z
-    y: Z
+    x: I64
+    y: I64
 }
 
 Shape {
@@ -82,9 +82,9 @@ Tagged {
     tags: [Text]
 }
 
-make Z -> Point = Point { x: a y: a }
+make I64 -> Point = Point { x: a y: a }
 
-shape_of Z -> Shape = Shape.Pair(make(a) make(a + 1))
+shape_of I64 -> Shape = Shape.Pair(make(a) make(a + 1))
 
 main {
     small: [I8] = [-1 2]
@@ -108,7 +108,7 @@ main {
     print([make(1) make(2)])
     print([Shape.Dot(make(1)) shape_of(2)])
     print(["k": Tagged { name: "n" tags: ["t"] }])
-    empty: [Text: Z] = [:]
+    empty: [Text: I64] = [:]
     print(empty)
     print(shape_of(5))
     h = Heap.new(make(6))
@@ -135,7 +135,7 @@ main {
         "    .write = hilen_write_float_callback,\n",
         "    .write = hilen_write_double_callback,\n",
         "    .write = hilen_write_bool_callback,\n",
-        "    .write = Array_write_callback,\n    .inner = &table_Z_list,\n",
+        "    .write = Array_write_callback,\n    .inner = &table_I64_list,\n",
         "    .write = write_Tagged_callback,\n",
         "    .key_write = hilen_write_text_callback,\n",
         "Dictionary_write(",
@@ -309,12 +309,12 @@ fn a_real_is_written_in_its_shortest_form() {
 #[test]
 fn options_and_results_share_the_standard_writers() {
     let source = r#"main {
-    number: R? = 2.5
+    number: F64? = 2.5
     word: Text? = "pear"
     missing: Text? = None
-    values: [Z]? = [1 2]
-    answer: Result<Z> = Ok(7)
-    failed: Result<Z> = Err("bad")
+    values: [I64]? = [1 2]
+    answer: Result<I64> = Ok(7)
+    failed: Result<I64> = Err("bad")
     done: Result = Ok
     print(number)
     print(word)
@@ -347,8 +347,8 @@ fn options_and_results_share_the_standard_writers() {
 fn options_and_results_print_inside_lists_and_text() {
     let source = r#"main {
     words: [Text?] = [Some("pear") None]
-    numbers: [Z?] = [Some(1) None]
-    answers: [Result<Z>] = [Ok(2) Err("bad")]
+    numbers: [I64?] = [Some(1) None]
+    answers: [Result<I64>] = [Ok(2) Err("bad")]
     nested: Result<Text?> = Ok(Some("hi"))
     print(words)
     print(numbers)

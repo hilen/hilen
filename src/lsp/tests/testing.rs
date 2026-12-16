@@ -4,7 +4,7 @@
 use super::{byte, full, known, labels, local, marked};
 use crate::lsp::index::{Role, Symbol};
 
-const TESTED: &str = r#"double R = 2 * a
+const TESTED: &str = r#"double F64 = 2 * a
 
 test doubles {
     line = read_line

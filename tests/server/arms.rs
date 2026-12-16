@@ -19,8 +19,8 @@ const ENUMS: &str = "Season {
 }
 
 Shape {
-    Circle(R)
-    Rect(R R)
+    Circle(F64)
+    Rect(F64 F64)
 }
 
 ";
@@ -39,7 +39,7 @@ const TYPED: &str = "main {
     size = shape {
 
     }
-    found: Z? = 7
+    found: I64? = 7
     found {
 
     }
@@ -61,7 +61,7 @@ const FILLED: &str = "main {
         Circle(_) 0
         Rect(_ _) 0
     }
-    found: Z? = 7
+    found: I64? = 7
     found {
         Some(_) {}
         None {}

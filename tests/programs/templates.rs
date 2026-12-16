@@ -25,12 +25,12 @@ Pair {
 
     + Pair = Pair { first: first + a.first second: second + a.second }
 
-    * R = Pair { first: first * a second: second * a }
+    * F64 = Pair { first: first * a second: second * a }
 }
 
 flip Pair = a.swapped
 
-total Pair<R> = a.first + a.second
+total Pair<F64> = a.first + a.second
 
 main {
     p = Pair { first: 1 second: 2 }
@@ -56,13 +56,13 @@ fn a_function_with_t_works_for_every_type_its_body_fits() {
 
 twice T { double(double(a)) }
 
-pick(x: T, y: T, first: R) = if first > 0 { x } else { y }
+pick(x: T, y: T, first: F64) = if first > 0 { x } else { y }
 
-power(base: T, times: R) = if times <= 1 { base } else { base * power(base, times - 1) }
+power(base: T, times: F64) = if times <= 1 { base } else { base * power(base, times - 1) }
 
 unused T = a * a + a.x
 
-Point { x: R y: R }
+Point { x: F64 y: F64 }
 
 Point {
     + Point = Point { x: x + a.x y: y + a.y }
@@ -90,12 +90,12 @@ main {
 fn a_struct_with_t_is_a_template() {
     let source = r"Pair { first: T second: T }
 Line { from: Pair to: Pair }
-Crate { inside: Pair<R> count: R }
+Crate { inside: Pair<F64> count: F64 }
 
 Pair {
-    plus_reals Pair<R> = first + a.first
+    plus_reals Pair<F64> = first + a.first
     sum = first + second
-    scaled R = Pair { first: first * a second: second * a }
+    scaled F64 = Pair { first: first * a second: second * a }
     set_first T { first = a }
     swap {
         old = first
@@ -133,7 +133,7 @@ fn a_template_struct_holds_a_copy_of_itself() {
     p = Pair { first: 1 second: 2 }
     nested = Pair { first: p second: Pair { first: 3 second: 4 } }
     print(nested.second.first)
-    typed: Pair<Pair<R>> = nested
+    typed: Pair<Pair<F64>> = nested
     print(typed)
     print(depth(typed))
 }
@@ -155,7 +155,7 @@ fn an_operator_of_a_template_struct_is_a_template() {
     * T = first * a + second * a
 }
 
-R {
+F64 {
     * Pair = Pair { first: self * a.first second: self * a.second }
 }
 
@@ -182,7 +182,7 @@ main {
 fn a_use_that_does_not_fit_a_template_is_refused() {
     assert_eq!(
         error(
-            "Point { x: R y: R }\nsquare T = a * a\n\nmain {\n    print(square(Point { x: 1 y: 2 }))\n}\n"
+            "Point { x: F64 y: F64 }\nsquare T = a * a\n\nmain {\n    print(square(Point { x: 1 y: 2 }))\n}\n"
         ),
         "main.hl:5:11: `*` is not defined for a `Point` and a `Point`, in line 2 of `square` with `T` as `Point`"
     );
@@ -199,25 +199,25 @@ fn a_use_that_does_not_fit_a_template_is_refused() {
     );
     assert_eq!(
         error("mid(x: T, y: T) = x\n\nmain {\n    print(mid(1, 2i))\n}\n"),
-        "main.hl:4:18: `T` is a `Z` in this call, but this is a `C`"
+        "main.hl:4:18: `T` is an `I64` in this call, but this is a `C`"
     );
     assert_eq!(
         pair_error("main {\n    print(Pair { first: 1 second: 2i })\n}\n"),
-        "main.hl:3:35: `T` is a `Z` in this `Pair`, but this is a `C`"
+        "main.hl:3:35: `T` is an `I64` in this `Pair`, but this is a `C`"
     );
     assert_eq!(
         pair_error("main {\n    x: Pair<C> = Pair { first: 1 second: 2 }\n}\n"),
-        "main.hl:3:32: `T` is a `C` in this `Pair`, but this is a `Z`"
+        "main.hl:3:32: `T` is a `C` in this `Pair`, but this is an `I64`"
     );
     assert_eq!(
         pair_error(
-            "total Pair<R> = a.first\n\nmain {\n    print(total(Pair { first: I second: I }))\n}\n"
+            "total Pair<F64> = a.first\n\nmain {\n    print(total(Pair { first: I second: I }))\n}\n"
         ),
-        "main.hl:5:31: `T` is an `R` in this `Pair`, but this is a `C`"
+        "main.hl:5:31: `T` is an `F64` in this `Pair`, but this is a `C`"
     );
     assert_eq!(
         pair_error("main {\n    p = Pair { first: 1 second: 2 }\n    print(p.nope)\n}\n"),
-        "main.hl:4:13: `Pair<Z>` has no field and no method `nope`"
+        "main.hl:4:13: `Pair<I64>` has no field and no method `nope`"
     );
     assert_eq!(
         error("square T = a * a\n\nmain {\n    print(square(1, 2))\n}\n"),
@@ -226,9 +226,9 @@ fn a_use_that_does_not_fit_a_template_is_refused() {
     // 2 operators of a template can mean the same for 1 type of `T`.
     assert_eq!(
         pair_error(
-            "Pair {\n    * R = first * a\n    * T = second * a\n}\n\nmain {\n    p = Pair { first: I second: I }\n    print(p * 2)\n    print(p * I)\n    print(Pair { first: 1.0 second: 2.0 } * 2.0)\n}\n"
+            "Pair {\n    * F64 = first * a\n    * T = second * a\n}\n\nmain {\n    p = Pair { first: I second: I }\n    print(p * 2)\n    print(p * I)\n    print(Pair { first: 1.0 second: 2.0 } * 2.0)\n}\n"
         ),
-        "main.hl:11:43: `*` is defined twice for a `Pair<R>` and an `R`"
+        "main.hl:11:43: `*` is defined twice for a `Pair<F64>` and an `F64`"
     );
 }
 
@@ -258,14 +258,14 @@ fn a_t_outside_a_template_is_refused() {
     );
     assert_eq!(
         pair_error("main {\n    p: Pair = Pair { first: 1 second: 2 }\n}\n"),
-        "main.hl:3:8: `Pair` with no `< >` is a `Pair` of `T`, which is known only in a template, and this code is in none. Write the type in full, like `Pair<R>`"
+        "main.hl:3:8: `Pair` with no `< >` is a `Pair` of `T`, which is known only in a template, and this code is in none. Write the type in full, like `Pair<F64>`"
     );
     assert_eq!(
         error("zero -> T = 0\n\nmain {\n    print(zero)\n}\n"),
         "main.hl:4:11: nothing here says what `T` of `zero` is. Give the place a type, like `p: Point = zero(..)`, or write it in the call, like `zero<Point>(..)`"
     );
     assert_eq!(
-        error("T { x: R }\n"),
+        error("T { x: F64 }\n"),
         "main.hl:1:1: `T` stands for any type in a template, so no struct can have the name"
     );
     assert_eq!(
@@ -277,29 +277,29 @@ fn a_t_outside_a_template_is_refused() {
 #[test]
 fn a_wrong_type_in_angle_brackets_is_refused() {
     assert_eq!(
-        error("Point { x: R }\nf Point<R> = 1\n"),
+        error("Point { x: F64 }\nf Point<F64> = 1\n"),
         "main.hl:2:9: `Point` is no template, so no `< >` stands behind it"
     );
     assert_eq!(
-        error("f R<R> = 1\n"),
-        "main.hl:1:5: `R` is no template, so no `< >` stands behind it"
+        error("f F64<F64> = 1\n"),
+        "main.hl:1:7: `F64` is no template, so no `< >` stands behind it"
     );
     assert_eq!(
         pair_error("f Pair<Pont> = 1\n"),
         "main.hl:2:8: unknown type `Pont`"
     );
     assert_eq!(
-        pair_error("f Pair<R = 1\n"),
-        "main.hl:2:10: expected `>`, found `=`"
+        pair_error("f Pair<F64 = 1\n"),
+        "main.hl:2:12: expected `>`, found `=`"
     );
     // A block of methods takes the type names of its struct.
     assert_eq!(
-        pair_error("Pair<R> {\n    sum = first + second\n}\n"),
+        pair_error("Pair<F64> {\n    sum = first + second\n}\n"),
         "main.hl:2:6: a block of methods writes the type names of `Pair` as `Pair` defines them, `<T>`"
     );
     assert_eq!(
-        pair_error("main {\n    p = Pair<R> { first: true second: 2 }\n}\n"),
-        "main.hl:3:26: `T` is an `R` in this `Pair`, but this is a `Bool`"
+        pair_error("main {\n    p = Pair<F64> { first: true second: 2 }\n}\n"),
+        "main.hl:3:28: `T` is an `F64` in this `Pair`, but this is a `Bool`"
     );
 }
 
@@ -309,8 +309,8 @@ fn a_wrong_type_in_angle_brackets_is_refused() {
 fn a_template_struct_cannot_hold_itself() {
     let holds = "a struct cannot hold itself, but `Node` holds itself through this field";
     assert_eq!(
-        pair_error("Node { value: R next: Pair<Node> }\n"),
-        format!("main.hl:2:17: {holds}")
+        pair_error("Node { value: F64 next: Pair<Node> }\n"),
+        format!("main.hl:2:19: {holds}")
     );
     assert_eq!(
         error("Node { value: T next: Node }\n"),
@@ -335,7 +335,7 @@ fn a_constant_can_use_a_template() {
     let source = r"double T = a + a
 
 ORIGIN = Pair { first: 0 second: 0 }
-UNIT: Pair<R> = Pair { first: 1 second: 1 }
+UNIT: Pair<F64> = Pair { first: 1 second: 1 }
 FOUR = double(2.0)
 
 main {
@@ -353,7 +353,7 @@ main {
 /// A method of a struct that is no template is one by what it takes.
 #[test]
 fn a_method_of_a_plain_struct_can_be_a_template() {
-    let source = r"Point { x: R y: R }
+    let source = r"Point { x: F64 y: F64 }
 
 Point {
     shifted T = x + a
@@ -378,7 +378,7 @@ main {
 
 #[test]
 fn a_template_can_write_what_it_gives() {
-    let source = r"Tagged { tag: R value: T }
+    let source = r"Tagged { tag: F64 value: T }
 
 same T -> T = a
 
@@ -411,11 +411,11 @@ main {
     assert_eq!(run(&format!("{bad}2))\n}}\n")), "1\n");
     assert_eq!(
         error(&format!("{bad}I))\n}}\n")),
-        "main.hl:4:11: `bad` must give a `C`, but this is a `Z`, in line 1 of `bad` with `T` as `C`"
+        "main.hl:4:11: `bad` must give a `C`, but this is an `I64`, in line 1 of `bad` with `T` as `C`"
     );
     assert_eq!(
-        error("Tagged { tag: R value: T }\n\nmain {\n    print(Tagged { tag: I value: 1 })\n}\n"),
-        "main.hl:4:25: an `R` is needed here, but this is a `C`"
+        error("Tagged { tag: F64 value: T }\n\nmain {\n    print(Tagged { tag: I value: 1 })\n}\n"),
+        "main.hl:4:25: an `F64` is needed here, but this is a `C`"
     );
 }
 
@@ -430,8 +430,8 @@ fn a_template_defined_twice_is_refused() {
         "main.hl:4:5: `+` is defined twice for these types"
     );
     let function = "main.hl:2:1: function `f` is defined twice";
-    assert_eq!(error("f T = a\nf R = a\n"), function);
-    assert_eq!(error("f R = a\nf T = a\n"), function);
+    assert_eq!(error("f T = a\nf F64 = a\n"), function);
+    assert_eq!(error("f F64 = a\nf T = a\n"), function);
 }
 
 /// A copy that the body of a copy asks for is told at the use outside
@@ -449,9 +449,9 @@ fn a_mistake_in_a_copy_of_a_copy_is_told_at_the_first_use() {
 /// The rules of the language hold in a copy like in any other function.
 #[test]
 fn a_copy_keeps_the_rules_of_the_language() {
-    let source = r"Point { x: R y: R }
+    let source = r"Point { x: F64 y: F64 }
 
-R {
+F64 {
     * T = a
 }
 
@@ -471,7 +471,7 @@ main {
     // A parameter is a copy the function can change, whatever its type is.
     assert_eq!(
         run(
-            "Counter { count: R }\nCounter { bump { count += 1 } }\npush T -> T {\n    a.bump()\n    a\n}\n\nmain {\n    c = Counter { count: 0 }\n    print(push(c))\n    print(c)\n}\n"
+            "Counter { count: F64 }\nCounter { bump { count += 1 } }\npush T -> T {\n    a.bump()\n    a\n}\n\nmain {\n    c = Counter { count: 0 }\n    print(push(c))\n    print(c)\n}\n"
         ),
         "Counter { count: 1 }\nCounter { count: 0 }\n"
     );
@@ -533,7 +533,7 @@ main {
         "Node { value: \"y\" kids: [Node { value: \"x\" kids: [] } Node { value: \"x\" kids: [] }] }\n[\"x\" \"x\"]\nPair { first: [1 2] second: [] }\n"
     );
     assert_eq!(
-        error("Node { value: T by: [Node: R] }\n\nmain {\n    print(1)\n}\n"),
+        error("Node { value: T by: [Node: F64] }\n\nmain {\n    print(1)\n}\n"),
         "main.hl:1:1: the key of a dictionary cannot hold an array, a dictionary, a function, a heap or a `Weak`"
     );
 }

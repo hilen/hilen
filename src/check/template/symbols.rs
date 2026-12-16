@@ -5,13 +5,13 @@ use crate::{meta::BUILDER, typed::Type};
 
 impl Tables<'_> {
     /// A type as a part of a name in the object file. A symbol holds no
-    /// `<`, so `Pair<R>` is `Pair..R` there, which no name of a program is.
+    /// `<`, so `Pair<F64>` is `Pair..F64` there, which no name of a program is.
     /// The struct of a library has the library in front of it, like
     /// `geo.Point`, so 2 libraries can have a struct of the same name.
     pub(in crate::check) fn symbol_name(&self, ty: Type) -> String {
         let index = match ty {
             Type::Struct(index) => index,
-            // A symbol holds no `[`, so `[R]` is `Array..R` there.
+            // A symbol holds no `[`, so `[F64]` is `Array..F64` there.
             Type::Array(at) => return format!("Array..{}", self.symbol_name(self.element(at))),
             Type::Dict(at) => {
                 let (key, value) = self.entry(at);

@@ -32,8 +32,8 @@ const SHOW: &str = r#"show T -> Text = T.type {
 #[test]
 fn a_loop_over_the_fields_of_a_struct_runs_while_the_program_is_built() {
     let source = r#"Point {
-    x: R
-    y: R
+    x: F64
+    y: F64
     name: Text
 }
 
@@ -50,7 +50,7 @@ main {
     }
 }
 "#;
-    assert_eq!(run(source), "Point\n3\n0 x R\n1 y R\n2 name Text\n");
+    assert_eq!(run(source), "Point\n3\n0 x F64\n1 y F64\n2 name Text\n");
 }
 
 #[test]
@@ -58,8 +58,8 @@ fn a_template_writes_any_struct_by_its_fields() {
     let source = format!(
         r#"{SHOW}
 Point {{
-    x: R
-    y: R
+    x: F64
+    y: F64
     name: Text
 }}
 
@@ -88,22 +88,22 @@ fn refuse_stops_the_build_at_the_use_of_the_template() {
     let source = format!(
         r#"{SHOW}
 main {{
-    double: R -> R = 2 * a
+    double: F64 -> F64 = 2 * a
     print(show(double))
 }}
 "#
     );
     assert_eq!(
         error(&source),
-        "main.hl:28:11: show cannot write R -> R, in line 23 of `show` with `T` as `R -> R`"
+        "main.hl:28:11: show cannot write F64 -> F64, in line 23 of `show` with `T` as `F64 -> F64`"
     );
 }
 
 #[test]
 fn a_builder_makes_a_struct_from_fields_in_any_order() {
     let source = r#"Point {
-    x: R
-    y: R
+    x: F64
+    y: F64
     nick: Text?
 }
 
@@ -111,7 +111,7 @@ zeroed T -> T? = T.type {
     Struct(info) {
         draft = info.builder
         for field in info.fields {
-            if field.type == R.type {
+            if field.type == F64.type {
                 draft.set(field, 0)
             } else {
                 draft.set(field, field.get(a).clone())
@@ -148,8 +148,8 @@ main {
 #[test]
 fn a_builder_in_a_local_builds_with_no_copy() {
     let source = r#"Point {
-    x: R
-    near: Z?
+    x: F64
+    near: I64?
 }
 
 main {
@@ -180,13 +180,13 @@ main {
 #[test]
 fn methods_are_found_and_called_by_reflection() {
     let source = r#"Point {
-    x: R
-    y: R
+    x: F64
+    y: F64
 }
 
 Point {
     length = sqrt(x^2 + y^2)
-    scale R = Point { x: x * a y: y * a }
+    scale F64 = Point { x: x * a y: y * a }
     + Point = Point { x: x + a.x y: y + a.y }
 }
 
@@ -223,8 +223,8 @@ main {
 #[test]
 fn the_methods_of_an_array_run_on_the_fields() {
     let source = r#"Point {
-    x: R
-    y: R
+    x: F64
+    y: F64
     name: Text
 }
 
@@ -232,9 +232,9 @@ main {
     Point.type {
         Struct(info) {
             print(info.fields.map(a.name))
-            print(info.fields.filter(a.type == R.type).count)
+            print(info.fields.filter(a.type == F64.type).count)
             print(info.fields.any(a.type == Text.type))
-            print(info.fields.all(a.type == R.type))
+            print(info.fields.all(a.type == F64.type))
             print(info.fields.map(a.name).join("-"))
             print(info.fields.sorted_by(a.name < b.name).map(a.name))
             print(info.fields.fold(0, a + b.index))
@@ -276,9 +276,9 @@ main {
 #[test]
 fn a_break_in_a_loop_over_the_fields_leaves_the_whole_loop() {
     let source = r#"Point {
-    x: R
-    y: R
-    z: R
+    x: F64
+    y: F64
+    z: F64
 }
 
 main {
@@ -304,7 +304,7 @@ main {
 #[test]
 fn a_field_has_no_text() {
     let source = r#"Point {
-    x: R
+    x: F64
 }
 
 main {
@@ -327,7 +327,7 @@ fn a_struct_cannot_hold_a_value_of_reflection() {
         "main.hl:2:12: a struct cannot hold a `Field`, which exists only while the program is built"
     );
     assert_eq!(
-        error("Field {\n    x: R\n}\n"),
+        error("Field {\n    x: F64\n}\n"),
         "main.hl:1:1: `Field` is built in and cannot be defined"
     );
 }
@@ -335,8 +335,8 @@ fn a_struct_cannot_hold_a_value_of_reflection() {
 #[test]
 fn a_name_for_a_known_value_cannot_change() {
     let source = r#"Point {
-    x: R
-    y: R
+    x: F64
+    y: F64
 }
 
 main {
@@ -358,7 +358,7 @@ main {
 #[test]
 fn a_mistake_in_a_loop_over_fields_names_the_field() {
     let source = r#"Point {
-    x: R
+    x: F64
     name: Text
 }
 
@@ -376,21 +376,21 @@ main {
 "#;
     assert_eq!(
         error(source),
-        "main.hl:11:36: `+` is not defined for a `Text` and an `R`, for the field `name`"
+        "main.hl:11:36: `+` is not defined for a `Text` and an `F64`, for the field `name`"
     );
 }
 
 #[test]
 fn a_function_takes_a_field_and_gets_a_copy_for_each_one() {
     let source = r#"Point {
-    x: R
-    y: R
+    x: F64
+    y: F64
     name: Text
 }
 
 labeled(field: Field, value: Point) -> Text = "{field.name}={field.get(value)}"
 
-is_number Field = a.type == R.type
+is_number Field = a.type == F64.type
 
 first_number StructType -> Field = a.fields.find(is_number(a)) {
     Some(found) found
@@ -418,8 +418,8 @@ main {
 #[test]
 fn a_template_takes_its_t_from_the_place_of_the_call_or_from_the_call() {
     let source = r#"Point {
-    x: R
-    y: R
+    x: F64
+    y: F64
 }
 
 zero -> T? = T.type {
@@ -449,8 +449,8 @@ twice Text -> Result<Text> {
 main {
     p: Point? = zero
     print(p)
-    print(zero<R>())
-    print(zero<[R]>())
+    print(zero<F64>())
+    print(zero<[F64]>())
     print(twice("y"))
 }
 "#;
@@ -463,13 +463,13 @@ main {
 #[test]
 fn a_template_method_takes_its_t_from_the_place_or_from_the_call() {
     let source = r#"Point {
-    x: R
-    y: R
+    x: F64
+    y: F64
 }
 
 Reader {
-    items: [R]
-    at: Z
+    items: [F64]
+    at: I64
 }
 
 Reader {
@@ -505,7 +505,7 @@ main {
     reader = Reader { items: [1 2 3 4 5 6 7] at: 0 }
     whole: Result<Point> = reader.next
     print(whole)
-    print(reader.next<R>())
+    print(reader.next<F64>())
     print(reader.pair)
     print(reader.next<Point>())
 }
@@ -519,7 +519,7 @@ main {
 #[test]
 fn a_type_in_a_method_call_needs_a_template_method() {
     let source = r#"Point {
-    x: R
+    x: F64
 }
 
 Point {
@@ -528,7 +528,7 @@ Point {
 
 main {
     p = Point { x: 1 }
-    print(p.twice<R>())
+    print(p.twice<F64>())
 }
 "#;
     assert_eq!(
@@ -558,7 +558,7 @@ main {
 #[test]
 fn a_branch_for_another_type_of_field_is_not_checked() {
     let source = r#"Point {
-    x: R
+    x: F64
     name: Text
 }
 
@@ -567,7 +567,7 @@ main {
     Point.type {
         Struct(info) {
             for field in info.fields {
-                if field.type == R.type {
+                if field.type == F64.type {
                     print(field.get(p) + 1)
                 } else {
                     print(field.get(p) + "!")
@@ -584,10 +584,10 @@ main {
 #[test]
 fn a_field_is_picked_only_by_a_known_index() {
     let source = r#"Point {
-    x: R
+    x: F64
 }
 
-pick(info: StructType, at: Z) -> Field = info.fields[at]
+pick(info: StructType, at: I64) -> Field = info.fields[at]
 
 main {
     Point.type {
@@ -605,7 +605,7 @@ main {
 #[test]
 fn a_type_in_a_call_needs_a_template() {
     assert_eq!(
-        error("main {\n    print(sqrt<R>(2))\n}\n"),
+        error("main {\n    print(sqrt<F64>(2))\n}\n"),
         "main.hl:2:16: `sqrt` is no template, so no `< >` stands behind it"
     );
 }
@@ -635,8 +635,8 @@ main {
 
 /// An enum with cases that hold 2 values, 1 value and none.
 const MOVE: &str = r#"Move {
-    Step(R R)
-    Turn(R)
+    Step(F64 F64)
+    Turn(F64)
     Stop
 }
 "#;
@@ -676,7 +676,7 @@ main {{
     );
     assert_eq!(
         run(&source),
-        "Move: 0 Step [\"0\" \"1\"], 1 Turn [\"0\"], 2 Stop []\nR\nno Jump\n"
+        "Move: 0 Step [\"0\" \"1\"], 1 Turn [\"0\"], 2 Stop []\nF64\nno Jump\n"
     );
 }
 
@@ -705,7 +705,7 @@ show T -> Text = T.type {{
     _ refuse("show cannot write {{T.type}}")
 }}
 
-by_name(name: Text, value: R) -> T? = T.type {{
+by_name(name: Text, value: F64) -> T? = T.type {{
     Enum(info) {{
         for case in info.cases {{
             if case.name == name {{
@@ -770,9 +770,9 @@ main {{
 
 #[test]
 fn a_template_is_checked_for_each_t_and_not_for_one_it_does_not_know() {
-    let source = r#"convert R -> T = if T.type == F32.type { F32(a) } else { a }
+    let source = r#"convert F64 -> T = if T.type == F32.type { F32(a) } else { a }
 
-total T -> R = T.type {
+total T -> F64 = T.type {
     Array(_) {
         sum = 0.0
         for index = 0..a.count {
@@ -785,7 +785,7 @@ total T -> R = T.type {
 
 main {
     x: F32 = convert(0.5)
-    y: R = convert(1.5)
+    y: F64 = convert(1.5)
     print(x + 1)
     print(y)
     print(total([1.5 2 3]))
@@ -804,21 +804,21 @@ fn a_type_gives_its_type_only_behind_type() {
 }
 
 main {
-    print(R.type)
-    print(R.type == Z.type)
-    print(Pair<Z>.type)
-    print(Array<R>.type)
-    print(Dictionary<Text, Z>.type)
+    print(F64.type)
+    print(F64.type == I64.type)
+    print(Pair<I64>.type)
+    print(Array<F64>.type)
+    print(Dictionary<Text, I64>.type)
 }
 ";
-    assert_eq!(run(source), "R\nfalse\nPair<Z>\n[R]\n[Text: Z]\n");
+    assert_eq!(run(source), "F64\nfalse\nPair<I64>\n[F64]\n[Text: I64]\n");
     assert_eq!(
-        error("main {\n    print(R)\n}\n"),
-        "main.hl:2:11: `R` is a type, its `Type` is `R.type`"
+        error("main {\n    print(F64)\n}\n"),
+        "main.hl:2:11: `F64` is a type, its `Type` is `F64.type`"
     );
     assert_eq!(
         error(
-            "Point {\n    x: R\n}\n\nmain {\n    Point {\n        Struct(info) print(info.name)\n        _ {}\n    }\n}\n"
+            "Point {\n    x: F64\n}\n\nmain {\n    Point {\n        Struct(info) print(info.name)\n        _ {}\n    }\n}\n"
         ),
         "main.hl:6:5: `Point` is a type, its `Type` is `Point.type`"
     );

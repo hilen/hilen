@@ -9,7 +9,7 @@ use crate::{
     names::starts_capital,
 };
 
-/// An array or a dictionary type, named the way `[R]` and `[Ip: R]` write
+/// An array or a dictionary type, named the way `[F64]` and `[Ip: F64]` write
 /// it.
 fn list_type(list: List, pos: Pos) -> TypeName {
     let name = match &list {
@@ -26,7 +26,7 @@ fn list_type(list: List, pos: Pos) -> TypeName {
     }
 }
 
-/// `Array<R>` or `Dictionary<K, V>`, the long names of `[R]` and `[K: V]`,
+/// `Array<F64>` or `Dictionary<K, V>`, the long names of `[F64]` and `[K: V]`,
 /// with the types `args` written in its `< >`.
 pub(super) fn long_list_type(name: &str, args: Vec<TypeName>, pos: Pos) -> Result<TypeName, Error> {
     let mut args = args.into_iter();
@@ -34,12 +34,12 @@ pub(super) fn long_list_type(name: &str, args: Vec<TypeName>, pos: Pos) -> Resul
         (ARRAY, Some(of), None, None) => List::Array(Box::new(of)),
         (DICTIONARY, Some(key), Some(value), None) => List::Dict(Box::new(key), Box::new(value)),
         (ARRAY, ..) => {
-            return Err(Error::at(pos, "`Array` takes 1 type, like `Array<R>`"));
+            return Err(Error::at(pos, "`Array` takes 1 type, like `Array<F64>`"));
         }
         _ => {
             return Err(Error::at(
                 pos,
-                "`Dictionary` takes 2 types, like `Dictionary<Text, R>`",
+                "`Dictionary` takes 2 types, like `Dictionary<Text, F64>`",
             ));
         }
     };
@@ -61,7 +61,7 @@ fn function_type(takes: Vec<TypeName>, gives: TypeName, pos: Pos) -> TypeName {
     }
 }
 
-/// A type as a message writes it, like `Pair<R>`.
+/// A type as a message writes it, like `Pair<F64>`.
 fn shown(ty: &TypeName) -> String {
     if ty.list.is_some() || ty.args.is_empty() {
         return ty.name.clone();
@@ -121,9 +121,9 @@ impl Parser<'_> {
     }
 
     /// A type: a name, and behind the name of a template struct its types
-    /// in `< >`, like `Pair<R>` or `Table<Text, R>`. An array type is `[R]` and a
-    /// dictionary type `[Ip: R]`. A `?` behind a type makes it optional:
-    /// `R?` is `Option<R>`.
+    /// in `< >`, like `Pair<F64>` or `Table<Text, F64>`. An array type is `[F64]` and a
+    /// dictionary type `[Ip: F64]`. A `?` behind a type makes it optional:
+    /// `F64?` is `Option<F64>`.
     pub(super) fn type_name(&mut self, wanted: &str) -> Result<TypeName, Error> {
         // The types of several values of a function stand in `( )`.
         if self.peek() == &TokenKind::LeftParen {
@@ -211,7 +211,7 @@ impl Parser<'_> {
         })
     }
 
-    /// `[R]` or `[Ip: R]`, from its `[` on.
+    /// `[F64]` or `[Ip: F64]`, from its `[` on.
     fn list_type(&mut self) -> Result<TypeName, Error> {
         let pos = self.advance().pos;
         let first = self.type_name("a type")?;
@@ -226,7 +226,7 @@ impl Parser<'_> {
     }
 
     /// The `>` that ends the type in `< >`. A `>=` here is that `>` with a
-    /// `=` typed right behind it, like in `p: Pair<R>= q`, and the `=`
+    /// `=` typed right behind it, like in `p: Pair<F64>= q`, and the `=`
     /// stays as the next token.
     pub(super) fn close_type(&mut self) -> Result<(), Error> {
         match self.peek() {
@@ -294,7 +294,7 @@ impl Parser<'_> {
                 TokenKind::Greater if open > 0 => open -= 1,
                 TokenKind::GreaterEqual if open == 1 => return Some(TokenKind::Equals),
                 TokenKind::Ident(_) | TokenKind::Comma if open > 0 => {}
-                // The `?` of an optional type, like `R?`, belongs to it.
+                // The `?` of an optional type, like `F64?`, belongs to it.
                 TokenKind::Question => {}
                 other if open == 0 => return Some(other.clone()),
                 _ => return None,

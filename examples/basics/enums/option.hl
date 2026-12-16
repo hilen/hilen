@@ -1,4 +1,4 @@
-inverse R -> R? = if a == 0 { None } else { 1 / a }
+inverse F64 -> F64? = if a == 0 { None } else { 1 / a }
 
 main {
     print(inverse(2))

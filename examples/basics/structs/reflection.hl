@@ -1,6 +1,6 @@
 Person {
     name: Text
-    age: Z
+    age: I64
 }
 
 main {

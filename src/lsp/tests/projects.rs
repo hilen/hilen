@@ -10,15 +10,15 @@ use crate::{
 };
 
 /// The export of a library.
-const GEO: &str = "Point { x: R y: R }
+const GEO: &str = "Point { x: F64 y: F64 }
 
 Point {
-    length -> R { .. }
+    length -> F64 { .. }
 }
 
-TAU: R = 6
+TAU: F64 = 6
 
-area(width: R, height: R) -> R { .. }
+area(width: F64, height: F64) -> F64 { .. }
 
 origin -> Point { .. }
 ";
@@ -70,7 +70,7 @@ fn a_name_with_its_library_in_front_is_a_name_of_that_library() {
     // A call.
     let area = symbol(&index, USES, "area", 0);
     assert_eq!(area, of_geo(Symbol::Function("area".to_string())));
-    let head = "area(width: R, height: R) -> R";
+    let head = "area(width: F64, height: F64) -> F64";
     assert_eq!(known.describe(&area, USES).unwrap(), head);
     let (home, bytes) = known.definition(&area).unwrap();
     assert_eq!(home, Home::Library(export));
@@ -85,7 +85,7 @@ fn a_name_with_its_library_in_front_is_a_name_of_that_library() {
     // A constant, and a function that takes no value.
     let tau = of_geo(Symbol::Constant("TAU".to_string()));
     assert_eq!(symbol(&index, USES, "TAU", 0), tau);
-    assert_eq!(known.describe(&tau, USES).unwrap(), "TAU: R = 6");
+    assert_eq!(known.describe(&tau, USES).unwrap(), "TAU: F64 = 6");
     let origin = of_geo(Symbol::Function("origin".to_string()));
     assert_eq!(symbol(&index, USES, "origin", 0), origin);
     // What stands behind such a value is read like behind any other.
@@ -105,7 +105,7 @@ fn a_name_with_its_library_in_front_is_a_name_of_that_library() {
 
 #[test]
 fn a_local_name_comes_before_a_library() {
-    let source = "Box { area: R }\nmain {\n    geo = Box { area: 9 }\n    print(geo.area)\n}\n";
+    let source = "Box { area: F64 }\nmain {\n    geo = Box { area: 9 }\n    print(geo.area)\n}\n";
     let shelf = shelf();
     let index = read(source, &shelf);
     assert!(marked(&index, source, Role::Library).is_empty());
@@ -114,7 +114,7 @@ fn a_local_name_comes_before_a_library() {
 
 #[test]
 fn the_own_name_comes_before_the_name_of_a_library() {
-    let source = "area(width: R, height: R) = width + height
+    let source = "area(width: F64, height: F64) = width + height
 main {
     print(area(1, 2))
     print(geo.area(1, 2))
@@ -165,7 +165,7 @@ main {
     let norm = Symbol::Function("norm".to_string());
     assert_eq!(
         known.describe(&norm, source).unwrap(),
-        "norm geo.Point -> R"
+        "norm geo.Point -> F64"
     );
     let point = Some(Ty::Struct("Point".to_string()));
     assert_eq!(index.functions[0].locals[0].ty, point);
@@ -173,7 +173,7 @@ main {
     assert_eq!(index.functions[1].owner, point);
     let twice = method("Point", "twice");
     assert_eq!(symbol(&index, source, "twice", 1), twice);
-    assert_eq!(known.describe(&twice, source).unwrap(), "twice -> R");
+    assert_eq!(known.describe(&twice, source).unwrap(), "twice -> F64");
     assert!(index.structs.is_empty());
 }
 
@@ -235,10 +235,10 @@ fn a_file_knows_what_a_function_of_a_third_file_gives() {
 
 #[test]
 fn a_static_function_of_a_type_of_a_library_is_a_name_of_that_library() {
-    let export = "Point { x: R y: R }
+    let export = "Point { x: F64 y: F64 }
 
 Point {
-    static at R -> Point { .. }
+    static at F64 -> Point { .. }
 
     static zero -> Point { .. }
 }

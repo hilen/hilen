@@ -41,8 +41,8 @@ impl<'a> Scope<'a> {
                 return Err(Error::at(
                     pos,
                     format!(
-                        "`{name}` must give a `{}`, so this `return` needs a value",
-                        self.type_name(wanted)
+                        "`{name}` must give {}, so this `return` needs a value",
+                        self.a(wanted)
                     ),
                 ));
             }
@@ -76,7 +76,7 @@ impl<'a> Scope<'a> {
         let Some((written, returns)) = self.lambda else {
             return Err(Error::at(
                 pos,
-                "`return` leaves a function, and a function written in place leaves with its value. Write its head, like `fn(a: R) -> R { return 2 * a }`",
+                "`return` leaves a function, and a function written in place leaves with its value. Write its head, like `fn(a: F64) -> F64 { return 2 * a }`",
             ));
         };
         let source = value;

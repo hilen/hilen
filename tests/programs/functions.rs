@@ -6,18 +6,21 @@ use super::{error, folder, freed, run, run_in};
 #[test]
 fn a_function_written_in_place_is_a_value() {
     let source = r#"main {
-    half: R -> R = a / 2
+    half: F64 -> F64 = a / 2
     print(half(5))
-    add: (R, R) -> R = a + b
+    add: (F64, F64) -> F64 = a + b
     print(add(1, 2))
-    pick: (Text, Z) -> Text = if b > 0 { a + "{b}" } else { a.clone() }
+    pick: (Text, I64) -> Text = if b > 0 { a + "{b}" } else { a.clone() }
     print(pick("n", 2))
     print(pick("n", 0))
     print(half)
     print(add)
 }
 "#;
-    assert_eq!(run(source), "2.5\n3\nn2\nn\nR -> R\n(R, R) -> R\n");
+    assert_eq!(
+        run(source),
+        "2.5\n3\nn2\nn\nF64 -> F64\n(F64, F64) -> F64\n"
+    );
 }
 
 /// The function has a copy of each number of the code around it that it
@@ -29,7 +32,7 @@ fn a_function_keeps_the_names_around_it() {
     step = 10
     words = ["x" "yy"]
     kept = words.clone()
-    add: Z -> Z = a + step
+    add: I64 -> I64 = a + step
     greet: Text -> Text = "hi " + a + " " + kept[1]
     step = 20
     words[1] = "zz"
@@ -43,16 +46,16 @@ fn a_function_keeps_the_names_around_it() {
 
 #[test]
 fn a_named_function_is_passed_by_its_name() {
-    let source = r"double R = 2 * a
+    let source = r"double F64 = 2 * a
 
-apply(f: R -> R, x: R) = f(x)
+apply(f: F64 -> F64, x: F64) = f(x)
 
 main {
     print(apply(double, 4))
     print(apply(sqrt, 16))
-    f: R -> R = double
+    f: F64 -> F64 = double
     print(f(1.5))
-    print([4 9].map(R(a)).map(sqrt))
+    print([4 9].map(F64(a)).map(sqrt))
 }
 ";
     assert_eq!(run(source), "8\n4\n3\n[2 3]\n");
@@ -60,15 +63,15 @@ main {
 
 #[test]
 fn a_struct_an_array_and_a_function_hold_and_give_functions() {
-    let source = r#"Op { name: Text apply: R -> R }
+    let source = r#"Op { name: Text apply: F64 -> F64 }
 
-scale R -> R -> R {
+scale F64 -> F64 -> F64 {
     k = a
     k * a
 }
 
 main {
-    fs: [R -> R] = [a + 1 a * 2]
+    fs: [F64 -> F64] = [a + 1 a * 2]
     f = fs[1].clone()
     print(f(4))
     print(fs)
@@ -83,7 +86,7 @@ main {
 "#;
     assert_eq!(
         freed(source),
-        "8\n[R -> R R -> R]\n15\n4.5\nOp { name: \"half\" apply: R -> R }\n[[2 4] [6]]\n"
+        "8\n[F64 -> F64 F64 -> F64]\n15\n4.5\nOp { name: \"half\" apply: F64 -> F64 }\n[[2 4] [6]]\n"
     );
 }
 
@@ -110,7 +113,7 @@ main {
 /// its values, also next to a local of that name.
 #[test]
 fn a_and_b_are_names_where_no_value_has_them() {
-    let source = "f(x: Z) -> Z {
+    let source = "f(x: I64) -> I64 {
     a = x + 1
     a
 }
@@ -130,30 +133,30 @@ main {
     assert_eq!(run(source), "7\n6\n[2 4 6]\n[2 4 6]\n[3 2 1]\n5\n");
     let taken = "is the name of a value a function takes, so nothing else can have this name";
     assert_eq!(
-        error("twice Z {\n    b = 1\n    a + b\n}\n\nmain {\n    print(twice(1))\n}\n"),
+        error("twice I64 {\n    b = 1\n    a + b\n}\n\nmain {\n    print(twice(1))\n}\n"),
         format!("main.hl:2:5: `b` {taken}")
     );
     assert_eq!(
         error(
-            "V { x: Z }\n\nV {\n    + V {\n        b = a.x\n        V { x: x + b }\n    }\n}\n\nmain {\n    print(V { x: 1 } + V { x: 2 })\n}\n"
+            "V { x: I64 }\n\nV {\n    + V {\n        b = a.x\n        V { x: x + b }\n    }\n}\n\nmain {\n    print(V { x: 1 } + V { x: 2 })\n}\n"
         ),
         format!("main.hl:5:9: `b` {taken}")
     );
     assert_eq!(
         error(
-            "main {\n    g: Z -> Z = if a > 0 { b = a\n        b } else { 0 }\n    print(g(1))\n}\n"
+            "main {\n    g: I64 -> I64 = if a > 0 { b = a\n        b } else { 0 }\n    print(g(1))\n}\n"
         ),
-        format!("main.hl:2:28: `b` {taken}")
+        format!("main.hl:2:32: `b` {taken}")
     );
     // A parameter written in `( )` can be `a` or `b`, the names of the
     // values of a function.
     assert_eq!(
-        run("f(a: R, b: R) = a + b\n\nmain {\n    print(f(1, 2))\n}\n"),
+        run("f(a: F64, b: F64) = a + b\n\nmain {\n    print(f(1, 2))\n}\n"),
         "3\n"
     );
     assert_eq!(
         error("main {\n    print(a)\n}\n"),
-        "main.hl:2:11: `a` is a value of a function written in place, and no function is needed here. A name that holds one has its type written, like `f: R -> R = 2 * a`"
+        "main.hl:2:11: `a` is a value of a function written in place, and no function is needed here. A name that holds one has its type written, like `f: F64 -> F64 = 2 * a`"
     );
 }
 
@@ -161,41 +164,41 @@ main {
 fn a_function_in_place_changes_nothing_around_it_and_leaves_no_function() {
     assert_eq!(
         error(
-            "main {\n    total = 0\n    g: R -> R = if a > 0 { total = a\n        total } else { a }\n    print(g(1))\n}\n"
+            "main {\n    total = 0\n    g: F64 -> F64 = if a > 0 { total = a\n        total } else { a }\n    print(g(1))\n}\n"
         ),
-        "main.hl:3:28: `total` is a name of the code around this function and cannot change"
+        "main.hl:3:32: `total` is a name of the code around this function and cannot change"
     );
     assert_eq!(
-        error("main {\n    g: R -> R = if a > 0 { return 1 } else { a }\n    print(g(1))\n}\n"),
-        "main.hl:2:28: `return` leaves a function, and a function written in place leaves with its value. Write its head, like `fn(a: R) -> R { return 2 * a }`"
+        error("main {\n    g: F64 -> F64 = if a > 0 { return 1 } else { a }\n    print(g(1))\n}\n"),
+        "main.hl:2:32: `return` leaves a function, and a function written in place leaves with its value. Write its head, like `fn(a: F64) -> F64 { return 2 * a }`"
     );
     assert_eq!(
-        error("main {\n    r: Result<R> = Ok(1)\n    g: R -> R = r? + a\n    print(1)\n}\n"),
-        "main.hl:3:18: a `?` leaves a named function, a function written in place has none"
+        error("main {\n    r: Result<F64> = Ok(1)\n    g: F64 -> F64 = r? + a\n    print(1)\n}\n"),
+        "main.hl:3:22: a `?` leaves a named function, a function written in place has none"
     );
 }
 
 #[test]
 fn a_wrong_function_value_is_refused() {
     assert_eq!(
-        error("main {\n    h: (R, R, R) -> R = a + b\n    print(1)\n}\n"),
-        "main.hl:2:27: a function written in place takes 1 or 2 values, `a` and `b`, but one of 3 values is needed here. Write a named function and pass its name"
+        error("main {\n    h: (F64, F64, F64) -> F64 = a + b\n    print(1)\n}\n"),
+        "main.hl:2:35: a function written in place takes 1 or 2 values, `a` and `b`, but one of 3 values is needed here. Write a named function and pass its name"
     );
     assert_eq!(
-        error("main {\n    ws: [Z] = [1 2]\n    print(ws.map(sqrt))\n}\n"),
-        "main.hl:3:18: a function that takes a `Z` is needed here, but this is a `R -> R`"
+        error("main {\n    ws: [I64] = [1 2]\n    print(ws.map(sqrt))\n}\n"),
+        "main.hl:3:18: a function that takes an `I64` is needed here, but this is a `F64 -> F64`"
     );
     assert_eq!(
         error("square T = a * a\n\nmain {\n    print([1 2].map(square))\n}\n"),
         "main.hl:4:21: `square` is a template, so its name alone is no value. Write the call, like `square(a)`"
     );
     assert_eq!(
-        error("main {\n    f: R -> R = 5\n    print(1)\n}\n"),
-        "main.hl:2:17: `f` is declared as a `R -> R`, but this is a `Z`"
+        error("main {\n    f: F64 -> F64 = 5\n    print(1)\n}\n"),
+        "main.hl:2:21: `f` is declared as a `F64 -> F64`, but this is an `I64`"
     );
     let half = |line: &str| {
         error(&format!(
-            "main {{\n    half: R -> R = a / 2\n    {line}\n}}\n"
+            "main {{\n    half: F64 -> F64 = a / 2\n    {line}\n}}\n"
         ))
     };
     assert_eq!(
@@ -204,19 +207,19 @@ fn a_wrong_function_value_is_refused() {
     );
     assert_eq!(
         half("print(half == half)"),
-        "main.hl:3:11: `==` compares 2 numbers, 2 `Bool` values, 2 texts or 2 structs, but this is a `R -> R`"
+        "main.hl:3:11: `==` compares 2 numbers, 2 `Bool` values, 2 texts or 2 structs, but this is a `F64 -> F64`"
     );
     assert_eq!(
         half("print(half.x)"),
         "main.hl:3:16: a function has no fields"
     );
     assert_eq!(
-        error("main {\n    d: [R -> R: R] = [:]\n    print(1)\n}\n"),
+        error("main {\n    d: [F64 -> F64: F64] = [:]\n    print(1)\n}\n"),
         "main.hl:2:8: the key of a dictionary cannot hold an array, a dictionary, a function, a heap or a `Weak`"
     );
     assert_eq!(
-        error("main {\n    f: () -> R = 1\n    print(1)\n}\n"),
-        "main.hl:2:8: a function value takes a value, like `R -> R`"
+        error("main {\n    f: () -> F64 = 1\n    print(1)\n}\n"),
+        "main.hl:2:8: a function value takes a value, like `F64 -> F64`"
     );
 }
 
@@ -232,7 +235,7 @@ biggest [T] -> T? {
 
 SQUARES = [1 2 3].map(a * a)
 
-TWICE: R -> R = 2 * a
+TWICE: F64 -> F64 = 2 * a
 
 main {
     print(doubled([1 2]))
@@ -271,13 +274,13 @@ main {
 "#;
     assert_eq!(
         freed(source),
-        "true\nfalse\ntrue\nGate { limit: 2 test: R -> Bool }\ntrue\n"
+        "true\nfalse\ntrue\nGate { limit: 2 test: F64 -> Bool }\ntrue\n"
     );
     assert_eq!(
         error(
             "Rule { name: Text test: T -> Bool }\n\nmain {\n    small = Rule { name: \"small\" test: a < 3 }\n}\n"
         ),
-        "main.hl:4:42: nothing here says what `T` is, so the `a` of this function has no type. Give the function a place whose type is written, like `f: R -> R = 2 * a`"
+        "main.hl:4:42: nothing here says what `T` is, so the `a` of this function has no type. Give the function a place whose type is written, like `f: F64 -> F64 = 2 * a`"
     );
 }
 
@@ -288,9 +291,9 @@ fn a_function_type_names_a_copy_of_a_template() {
     let source = r"Pair { first: T second: T }
 
 main {
-    g: R? -> R = a.value_or(0)
+    g: F64? -> F64 = a.value_or(0)
     print(g(Some(2)))
-    h: Pair<Z> -> Z = a.first + a.second
+    h: Pair<I64> -> I64 = a.first + a.second
     print(h(Pair { first: 1 second: 2 }))
 }
 ";
@@ -299,11 +302,11 @@ main {
 
 #[test]
 fn a_list_can_hold_plain_functions_and_closures_together() {
-    let source = "double R = a * 2
+    let source = "double F64 = a * 2
 
 main {
     step = 3
-    ops: [R -> R] = [double a + step]
+    ops: [F64 -> F64] = [double a + step]
     copy = ops.clone()
     first = copy[0].clone()
     second = copy[1].clone()
@@ -316,11 +319,11 @@ main {
 
 #[test]
 fn a_lookup_distinguishes_a_function_a_closure_and_none() {
-    let source = r#"double R = a * 2
+    let source = r#"double F64 = a * 2
 
 main {
     step = 3
-    ops: [Text: R -> R] = ["double": double "add": a + step]
+    ops: [Text: F64 -> F64] = ["double": double "add": a + step]
     for key in ["double" "add" "missing"] {
         ops.get(key) {
             Some(op) print(op(4))
@@ -338,15 +341,15 @@ fn a_library_accepts_plain_functions_and_captured_values() {
     let dir = folder(&[
         ("geo/hilen.toml", "[package]\nname = \"geo\"\n"),
         ("geo/export.hl", "apply\n"),
-        ("geo/apply.hl", "apply(f: R -> R, x: R) = f(f(x))\n"),
+        ("geo/apply.hl", "apply(f: F64 -> F64, x: F64) = f(f(x))\n"),
         ("app/hilen.toml", app),
         (
             "app/main.hl",
-            "double R = a * 2
+            "double F64 = a * 2
 
 main {
     step = 3
-    add: R -> R = a + step
+    add: F64 -> F64 = a + step
     print(geo.apply(double, 4))
     print(geo.apply(add, 4))
 }
@@ -358,10 +361,10 @@ main {
 
 #[test]
 fn a_list_of_plain_functions_copies_the_pointers() {
-    let source = "double R = a * 2
+    let source = "double F64 = a * 2
 
 main {
-    ops: [R -> R] = [double a * a]
+    ops: [F64 -> F64] = [double a * a]
     copy = ops.clone()
     first = copy[0].clone()
     second = copy[1].clone()

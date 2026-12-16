@@ -360,7 +360,7 @@ fn overload_takes(op: Overload, method: &ast::Function, params: usize) -> Result
         Overload::Index | Overload::IndexMut => Err(Error::at(
             method.pos,
             format!(
-                "`{written}` takes the index as its 1 parameter and writes the type of the element behind `->`, like `{written} Z -> R`"
+                "`{written}` takes the index as its 1 parameter and writes the type of the element behind `->`, like `{written} I64 -> F64`"
             ),
         )),
     }

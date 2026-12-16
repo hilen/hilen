@@ -374,7 +374,7 @@ impl<'a> Items<'a> {
 
     /// How many tokens the name of the type at `at` takes: 1, 3 with a
     /// library in front of it, like `geo.Point`, or up to the `]` of an
-    /// array or a dictionary type, like `[R]`. None when no type starts
+    /// array or a dictionary type, like `[F64]`. None when no type starts
     /// there.
     fn type_len(&self, at: usize) -> Option<usize> {
         if self.names_type(at) {
@@ -509,7 +509,7 @@ impl<'a> Items<'a> {
                 Some(TokenKind::Greater) if open > 0 => open -= 1,
                 Some(TokenKind::GreaterEqual) if open == 1 => return Some((end + 1, true)),
                 Some(TokenKind::Ident(_) | TokenKind::Comma) if open > 0 => {}
-                // The `?` of an optional type, like `R?`, belongs to it.
+                // The `?` of an optional type, like `F64?`, belongs to it.
                 Some(TokenKind::Question) => {}
                 // The type ends here, also one with no `>` yet.
                 _ => return Some((end, false)),
@@ -555,8 +555,8 @@ impl<'a> Items<'a> {
 
     /// A function starts at `at`, inside a piece that is open and whose
     /// head stands at `column`. A head with a typed parameter, like
-    /// `area(width: R`, starts one anywhere: no call reads like that. A
-    /// head with no `(`, like `main {`, `double R {` or `double R =`,
+    /// `area(width: F64`, starts one anywhere: no call reads like that. A
+    /// head with no `(`, like `main {`, `double F64 {` or `double F64 =`,
     /// starts one when it is the first piece of a line that starts no
     /// further right than `column`: no statement starts there. A struct,
     /// a block of methods and a constant are taken the same way, only

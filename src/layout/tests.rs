@@ -18,7 +18,7 @@ const U128: Type = Type::Whole(Whole {
     bits: 128,
     signed: false,
 });
-const Z: Type = Type::Whole(Whole::Z);
+const I64: Type = Type::Whole(Whole::I64);
 
 fn plain(name: &str) -> Struct {
     Struct {
@@ -80,7 +80,7 @@ fn option(of: Type) -> Struct {
 #[test]
 fn a_struct_is_the_parts_of_its_fields() {
     let structs = vec![
-        with_fields("Item", &[Z, U8, Type::Text, Type::Bool]),
+        with_fields("Item", &[I64, U8, Type::Text, Type::Bool]),
         with_fields("Outer", &[Type::Struct(0), U128]),
     ];
     assert_eq!(count(&structs, Type::Struct(0)), 6);
@@ -92,7 +92,7 @@ fn a_wide_number_is_2_parts() {
     let counts = [
         (U8, 1),
         (U32, 1),
-        (Z, 1),
+        (I64, 1),
         (U128, 2),
         (Type::Real, 1),
         (Type::Text, 3),

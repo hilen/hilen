@@ -1,6 +1,6 @@
-double R = a * 2
+double F64 = a * 2
 
-apply(f: R -> R, x: R) = f(f(x))
+apply(f: F64 -> F64, x: F64) = f(f(x))
 
 main {
     print(apply(double, 4))

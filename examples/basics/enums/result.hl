@@ -1,4 +1,4 @@
-inverse R -> Result<R> = if a == 0 { Err("Division by zero") } else { Ok(1 / a) }
+inverse F64 -> Result<F64> = if a == 0 { Err("Division by zero") } else { Ok(1 / a) }
 
 main {
     print(inverse(2))

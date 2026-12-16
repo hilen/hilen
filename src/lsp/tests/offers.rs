@@ -6,10 +6,10 @@ use crate::lsp::shelf::{Part, book};
 
 /// The names every place of a body offers first: the built in functions,
 /// the words of the language and the built in types.
-const BUILT_IN: [&str; 36] = [
+const BUILT_IN: [&str; 33] = [
     "print", "eprint", "expect", "refuse", "if", "else", "while", "for", "break", "continue",
-    "return", "true", "false", "and", "or", "not", "xor", "shl", "shr", "R", "Z", "N", "F32",
-    "F64", "I8", "I16", "I32", "I64", "I128", "U8", "U16", "U32", "U64", "U128", "Bool", "Text",
+    "return", "true", "false", "and", "or", "not", "xor", "shl", "shr", "F32", "F64", "I8", "I16",
+    "I32", "I64", "I128", "U8", "U16", "U32", "U64", "U128", "Bool", "Text",
 ];
 
 /// The built in names, then `rest`.
@@ -19,7 +19,7 @@ fn after_built_in<'a>(rest: &[&'a str]) -> Vec<&'a str> {
 
 #[test]
 fn a_source_that_does_not_parse_still_has_its_names() {
-    let source = "area(width: R, height: R) {\n    wid\n}\n\nmain {\n    print(ar\n";
+    let source = "area(width: F64, height: F64) {\n    wid\n}\n\nmain {\n    print(ar\n";
     let index = index(source);
     let in_area = alone(&index).offers(byte(source, "wid\n", 0) + 3, source);
     assert_eq!(
@@ -32,7 +32,7 @@ fn a_source_that_does_not_parse_still_has_its_names() {
         in_main.iter().find(|offer| offer.label == "area"),
         Some(&offer(
             "area",
-            "area(width: R, height: R)",
+            "area(width: F64, height: F64)",
             OfferKind::Function
         ))
     );
@@ -101,13 +101,13 @@ fn a_name_of_the_standard_library_is_known() {
     let abs = symbol(&index, COMPLEX, "abs", 0);
     assert_eq!(abs, method("C", "abs"));
     assert_eq!(defined(&abs), (Home::Library(2), "abs"));
-    assert_eq!(known.describe(&abs, COMPLEX).unwrap(), "abs -> R");
+    assert_eq!(known.describe(&abs, COMPLEX).unwrap(), "abs -> F64");
     let part = symbol(&index, COMPLEX, "r)", 0);
     assert_eq!(part, field("C", "r"));
     assert_eq!(defined(&part), (Home::Library(2), "r"));
     let sin = symbol(&index, COMPLEX, "sin", 0);
     assert_eq!(defined(&sin), (Home::Library(1), "sin"));
-    assert_eq!(known.describe(&sin, COMPLEX).unwrap(), "sin R -> R");
+    assert_eq!(known.describe(&sin, COMPLEX).unwrap(), "sin F64 -> F64");
 
     let behind = known.offers(byte(COMPLEX, "z.", 0) + 2, COMPLEX);
     assert_eq!(
@@ -251,12 +251,12 @@ fn a_name_of_the_standard_library_is_known() {
     );
 }
 
-const CHILD: &str = "Box { v: R }
+const CHILD: &str = "Box { v: F64 }
 
 Child {
-    parent: R
+    parent: F64
     name: Text
-    age: Z
+    age: I64
 }
 
 main {
@@ -277,7 +277,7 @@ fn a_struct_value_offers_its_fields_with_no_value_yet() {
     );
     assert_eq!(
         known.offers(at("{ pa"), CHILD)[0],
-        offer("parent", "parent: R", OfferKind::Field)
+        offer("parent", "parent: F64", OfferKind::Field)
     );
     // Right behind the `{`, with no letter typed yet.
     let empty = byte(CHILD, "{ pa", 0) + 2;
@@ -302,7 +302,7 @@ fn a_struct_value_of_a_library_offers_its_fields() {
     let source = "main {\n    p = geo.Point { y: 1 \n";
     let mut shelf = books().to_vec();
     shelf.push(book(
-        "Point { x: R y: R }\n".to_string(),
+        "Point { x: F64 y: F64 }\n".to_string(),
         None,
         Part::Export("geo".to_string()),
         books(),
@@ -318,7 +318,7 @@ fn a_struct_value_of_a_library_offers_its_fields() {
 /// a body always does, `static` not.
 #[test]
 fn the_head_of_a_member_offers_static() {
-    let source = "Point {\n    x: R\n}\n\nPoint {\n    grow {\n        print(x)\n    }\n\n    sta\n\n    half = x / 2\n}\n\nmain {\n    \n}\n";
+    let source = "Point {\n    x: F64\n}\n\nPoint {\n    grow {\n        print(x)\n    }\n\n    sta\n\n    half = x / 2\n}\n\nmain {\n    \n}\n";
     let index = index(source);
     let typed = alone(&index).offers(byte(source, "sta\n", 0) + 3, source);
     assert_eq!(labels(&typed), ["static"]);

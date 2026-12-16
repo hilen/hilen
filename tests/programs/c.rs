@@ -13,7 +13,7 @@ fn a_c_function_takes_and_gives_numbers_texts_and_handles() {
     toupper I32 -> I32
     labs I64 -> I64
     sqrtf F32 -> F32
-    fabs R -> R
+    fabs F64 -> F64
     strdup Text -> Text
     fopen(path: Text, mode: Text) -> File?
     fputs(text: Text, file: File) -> I32
@@ -131,11 +131,11 @@ fn a_null_where_the_head_has_no_question_mark_stops_the_program() {
 fn a_head_with_a_type_c_has_no_value_for_is_refused() {
     let types = "a C function takes and gives numbers of up to 64 bits, `Bool`, `Text`, `CText` and handle types";
     assert_eq!(
-        error("import C <math.h> {\n    sum [R] -> R\n}\n"),
-        format!("main.hl:2:9: C has no [R], {types}")
+        error("import C <math.h> {\n    sum [F64] -> F64\n}\n"),
+        format!("main.hl:2:9: C has no [F64], {types}")
     );
     assert_eq!(
-        error("import C <math.h> {\n    wide U128 -> R\n}\n"),
+        error("import C <math.h> {\n    wide U128 -> F64\n}\n"),
         format!("main.hl:2:10: C has no U128, {types}")
     );
     assert_eq!(
@@ -143,15 +143,15 @@ fn a_head_with_a_type_c_has_no_value_for_is_refused() {
         "main.hl:2:10: a `CText` is a text that C gives, so a value `puts` takes is a `Text`"
     );
     assert_eq!(
-        error("import C <math.h> {\n    frexp(value: R, exponent -> I32) -> R\n}\n"),
-        "main.hl:2:21: C gives only a text or a handle back through a parameter, and `frexp` gives a `I32` back here"
+        error("import C <math.h> {\n    frexp(value: F64, exponent -> I32) -> F64\n}\n"),
+        "main.hl:2:23: C gives only a text or a handle back through a parameter, and `frexp` gives a `I32` back here"
     );
     assert_eq!(
         error("import C <stdlib.h> {\n    abs I64 -> I64\n}\n"),
         "main.hl:2:5: `abs` belongs to the standard library, a program cannot define it"
     );
     assert_eq!(
-        error("import C <stdlib.h> {\n    Memory = void *\n}\n\nMemory {\n    size: R\n}\n"),
+        error("import C <stdlib.h> {\n    Memory = void *\n}\n\nMemory {\n    size: F64\n}\n"),
         "main.hl:2:5: type `Memory` is defined twice"
     );
 }
@@ -169,7 +169,7 @@ fn a_call_that_gets_a_value_back_needs_a_name_there() {
         error(&format!(
             "{head}main {{\n    memory = 1\n    print(posix_memalign(memory, 64, 8))\n}}\n"
         )),
-        "main.hl:8:26: `posix_memalign` gives a `Memory?` back here, but this is a `Z`"
+        "main.hl:8:26: `posix_memalign` gives a `Memory?` back here, but this is an `I64`"
     );
     assert_eq!(
         error(&format!(
@@ -287,10 +287,7 @@ fn a_program_takes_the_standard_library_from_its_headers() {
             headers.push(name);
         }
     }
-    assert!(
-        headers.contains(&"complex.hl.h".to_string()),
-        "{headers:?}"
-    );
+    assert!(headers.contains(&"complex.hl.h".to_string()), "{headers:?}");
     assert!(headers.contains(&"text.hl.h".to_string()), "{headers:?}");
     let alone = std.join("alone.c");
     for name in &headers {
@@ -313,7 +310,7 @@ fn a_program_takes_the_standard_library_from_its_headers() {
 /// local of its own.
 #[test]
 fn a_number_from_c_needs_no_local() {
-    let source = "Point {\n    x: R\n    y: R\n}\n\nPoint {\n    length {\n        sqrt(x^2 + y^2)\n    }\n}\n\nmain {\n    p = Point { x: 3 y: 4 }\n    print(p.length)\n}\n";
+    let source = "Point {\n    x: F64\n    y: F64\n}\n\nPoint {\n    length {\n        sqrt(x^2 + y^2)\n    }\n}\n\nmain {\n    p = Point { x: 3 y: 4 }\n    print(p.length)\n}\n";
     assert_eq!(run(source), "5\n");
     let (dir, output) = build(source);
     assert!(output.status.success());
@@ -330,7 +327,7 @@ fn a_number_from_c_needs_no_local() {
 /// keeps its name.
 #[test]
 fn hilen_h_gives_the_c_functions_of_numbers() {
-    let source = "NAN = 2.5\n\nhypot R = sqrt(a) ^ 2\n\nCorner {\n    hypot: R\n}\n\nmain {\n    corner = Corner { hypot: 9 }\n    print(hypot(corner.hypot) + NAN)\n}\n";
+    let source = "NAN = 2.5\n\nhypot F64 = sqrt(a) ^ 2\n\nCorner {\n    hypot: F64\n}\n\nmain {\n    corner = Corner { hypot: 9 }\n    print(hypot(corner.hypot) + NAN)\n}\n";
     assert_eq!(run(source), "11.5\n");
     let (dir, output) = build(source);
     assert!(output.status.success());
@@ -387,7 +384,7 @@ fn a_constant_of_c_is_read_by_its_name() {
 /// local of its own.
 #[test]
 fn a_pure_function_goes_into_the_line_of_another_call() {
-    let source = "half R = a / 2\n\nloud R -> R {\n    print(a)\n    a\n}\n\nmain {\n    x = 3.0\n    y = half(x) + half(x + 1)\n    z = loud(1) + loud(2)\n    print(y)\n    print(z)\n}\n";
+    let source = "half F64 = a / 2\n\nloud F64 -> F64 {\n    print(a)\n    a\n}\n\nmain {\n    x = 3.0\n    y = half(x) + half(x + 1)\n    z = loud(1) + loud(2)\n    print(y)\n    print(z)\n}\n";
     assert_eq!(run(source), "1\n2\n3.5\n3\n");
     let (dir, output) = build(source);
     assert!(output.status.success());

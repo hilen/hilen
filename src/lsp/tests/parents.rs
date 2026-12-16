@@ -5,7 +5,7 @@ use super::*;
 
 const ANIMALS: &str = r#"Animal {
     name: Text
-    legs: Z
+    legs: I64
 }
 
 Animal {
@@ -23,7 +23,7 @@ Dog {
 }
 
 Puppy: Dog {
-    age: Z
+    age: I64
 }
 
 main {
@@ -71,7 +71,7 @@ fn a_name_a_child_takes_leads_to_its_parent() {
     assert_eq!(known.describe(&name, ANIMALS).unwrap(), "name: Text");
     // A bare name in a method of the child.
     let bare = symbol(&index, ANIMALS, "legs} legs", 0);
-    let defined = byte(ANIMALS, "legs: Z", 0);
+    let defined = byte(ANIMALS, "legs: I64", 0);
     assert_eq!(
         known.definition(&bare),
         Some((Home::Here, defined..defined + 4))

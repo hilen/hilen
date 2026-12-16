@@ -28,7 +28,7 @@ impl Printer<'_> {
     }
 
     /// An arm whose value stands on the line of its case keeps that 1
-    /// line, like `Shape.Circle(r: R) => { PI * r^2 }`.
+    /// line, like `Shape.Circle(r: F64) => { PI * r^2 }`.
     fn arm(&mut self, arm: &Arm) -> Doc {
         let head = self.arm_head(arm);
         let body = &arm.body;

@@ -24,7 +24,7 @@ use crate::{
 };
 
 /// How many template structs can stand inside each other in 1 type, like
-/// the 2 of `Pair<Pair<R>>`. A template that uses itself with a bigger type
+/// the 2 of `Pair<Pair<F64>>`. A template that uses itself with a bigger type
 /// each time would never end, this stops it.
 const DEEPEST: usize = 8;
 
@@ -32,7 +32,7 @@ const DEEPEST: usize = 8;
 /// use has.
 #[derive(Clone, PartialEq, Eq)]
 pub(super) enum Pattern {
-    /// A number type, like `R` or `U8`.
+    /// A number type, like `F64` or `U8`.
     Number(Type),
     Bool,
     Text,
@@ -46,7 +46,7 @@ pub(super) enum Pattern {
     Struct(usize),
     Handle(usize),
     /// A template struct, by its place in the list of them, with its types:
-    /// `Pair<R>`, or `Pair<T>`, which a bare `Pair` means too.
+    /// `Pair<F64>`, or `Pair<T>`, which a bare `Pair` means too.
     Of(usize, Vec<Pattern>),
     /// An array of the type, like `[T]`.
     Array(Box<Pattern>),
@@ -304,7 +304,7 @@ impl<'a> Tables<'a> {
                 if takes.is_empty() {
                     return Err(Error::at(
                         ty.pos,
-                        "a function value takes a value, like `R -> R`",
+                        "a function value takes a value, like `F64 -> F64`",
                     ));
                 }
                 let mut taken = Vec::with_capacity(takes.len());
@@ -670,7 +670,7 @@ impl<'a> Tables<'a> {
     }
 
     /// The template struct is the `Option` of the standard library, which
-    /// a type like `R?` names.
+    /// a type like `F64?` names.
     pub(super) fn is_option(&self, template: usize) -> bool {
         let source = self.struct_templates[template].source;
         source.name == OPTION && source.pos.origin.unit() == Unit::Std

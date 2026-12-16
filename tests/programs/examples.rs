@@ -28,10 +28,7 @@ const EXAMPLES: &[(&str, &str)] = &[
     ("basics/conditions/if.hl", "Pass\n"),
     ("basics/conditions/logic.hl", "true\n"),
     ("basics/constants.hl", "120\n"),
-    (
-        "basics/containers/array.hl",
-        "7\nfalse\n[1 2 3 4 5 6 7]\n",
-    ),
+    ("basics/containers/array.hl", "7\nfalse\n[1 2 3 4 5 6 7]\n"),
     (
         "basics/containers/dictionary.hl",
         "10\n3\n[\"Anna\": 12 \"Sam\": 9 \"Peter\": 8]\n",
@@ -62,10 +59,7 @@ const EXAMPLES: &[(&str, &str)] = &[
         "basics/json.hl",
         "{\"x\":1,\"y\":-2}\nPoint { x: 1 y: -2 }\n{\n  \"x\": 1,\n  \"y\": -2\n}\n",
     ),
-    (
-        "basics/loops.hl",
-        "1\n2\n3\n4\n5\n4\n3\n2\n1\n1\n2\n4\n5\n",
-    ),
+    ("basics/loops.hl", "1\n2\n3\n4\n5\n4\n3\n2\n1\n1\n2\n4\n5\n"),
     ("basics/methods.hl", "Point: 1 - 2\n2.23606797749979\n"),
     ("basics/numbers/complex.hl", "5\nC { r: 3 i: -4 }\n"),
     ("basics/numbers/conversions.hl", "2\n2.5\n2\n"),
@@ -73,7 +67,7 @@ const EXAMPLES: &[(&str, &str)] = &[
     ("basics/ranges.hl", "1\n2\n1\n2\n3\n"),
     ("basics/recursion.hl", "120\n"),
     ("basics/structs/operators.hl", "Point { x: 2 y: 4 }\n"),
-    ("basics/structs/reflection.hl", "name Text\nage Z\n"),
+    ("basics/structs/reflection.hl", "name Text\nage I64\n"),
     ("basics/structs/static.hl", "Point { x: 0 y: 0 }\n"),
     ("basics/templates/enum.hl", "Full(7)\nFull(\"pear\")\n"),
     ("basics/templates/functions.hl", "10\n10.8\n4\n"),
@@ -249,8 +243,7 @@ fn every_example_runs_the_same_in_explicit_code() {
             copy(manifest, project.path().join("hilen.toml")).unwrap();
             for entry in read_dir(folder).unwrap() {
                 let source = entry.unwrap().path();
-                if source.extension().is_some_and(|ext| ext == "hl") && source != Path::new(file)
-                {
+                if source.extension().is_some_and(|ext| ext == "hl") && source != Path::new(file) {
                     let other = hilen(&["explicit", source.to_str().unwrap()]);
                     assert!(
                         other.status.success(),

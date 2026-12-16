@@ -87,7 +87,7 @@ their own style. The license of the site is in `LICENSE`.
   function reads it. `check(tree(depth))` stops with
   `the Node of this Weak is gone`, so binarytrees keeps each tree in a local
   first.
-- A function whose head gives only the type of its value, like `tree Z`,
+- A function whose head gives only the type of its value, like `tree I64`,
   calls that value `a`, so no local in it can be `a` or `b`.
 - Hilen prints a number in its shortest exact form. nbody and spectralnorm
   print 9 decimals with a small `fixed` function.

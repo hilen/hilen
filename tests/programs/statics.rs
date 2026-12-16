@@ -8,14 +8,14 @@ use super::{build, error, run};
 #[test]
 fn a_static_function_is_called_on_its_type() {
     let source = r#"Point {
-    x: R
-    y: R
+    x: F64
+    y: F64
 }
 
 Point {
     static origin -> Point = Point { x: 0 y: 0 }
 
-    static at(x: R, y: R) -> Point = Point { x: x y: y }
+    static at(x: F64, y: F64) -> Point = Point { x: x y: y }
 
     length = sqrt(x * x + y * y)
 }
@@ -49,13 +49,13 @@ main {
 fn a_static_function_belongs_to_a_struct_once() {
     assert_eq!(
         error(
-            "P {\n    v: R\n}\n\nP {\n    static one -> P = P { v: 1 }\n    static one -> P = P { v: 2 }\n}\n"
+            "P {\n    v: F64\n}\n\nP {\n    static one -> P = P { v: 1 }\n    static one -> P = P { v: 2 }\n}\n"
         ),
         "main.hl:7:12: `static` function `one` is defined twice for `P`"
     );
     assert_eq!(
-        error("R {\n    static one -> R = 1\n}\n"),
-        "main.hl:2:12: `R` is built in, only a struct has `static` functions"
+        error("F64 {\n    static one -> F64 = 1\n}\n"),
+        "main.hl:2:12: `F64` is built in, only a struct has `static` functions"
     );
 }
 
@@ -72,7 +72,7 @@ Resource {
 }
 
 Counter {
-    value: Z
+    value: I64
 }
 
 Counter {
@@ -109,12 +109,14 @@ main {
 #[test]
 fn drop_and_copy_take_nothing() {
     assert_eq!(
-        error("P {\n    v: R\n}\n\nP {\n    drop R {\n        print(a)\n    }\n}\n\nmain {\n}\n"),
+        error(
+            "P {\n    v: F64\n}\n\nP {\n    drop F64 {\n        print(a)\n    }\n}\n\nmain {\n}\n"
+        ),
         "main.hl:6:5: `drop` takes no value and gives none, the compiler calls it"
     );
     assert_eq!(
         error(
-            "P {\n    v: T\n}\n\nP {\n    drop R {\n        print(a)\n    }\n}\n\nmain {\n    p = P { v: 1 }\n}\n"
+            "P {\n    v: T\n}\n\nP {\n    drop F64 {\n        print(a)\n    }\n}\n\nmain {\n    p = P { v: 1 }\n}\n"
         ),
         "main.hl:6:5: `drop` takes no value and gives none, the compiler calls it"
     );
@@ -164,7 +166,7 @@ main {
 #[test]
 fn a_type_has_only_its_static_functions_behind_a_dot() {
     assert_eq!(
-        error("Point {\n    x: R\n}\n\nmain {\n    print(Point.nope)\n}\n"),
+        error("Point {\n    x: F64\n}\n\nmain {\n    print(Point.nope)\n}\n"),
         "main.hl:6:17: `Point` has no `static` function `nope`"
     );
     assert_eq!(
@@ -194,7 +196,7 @@ File {
 
 make Text -> File = File { name: a }
 
-turn Z -> File = File { name: "turn {a}" }
+turn I64 -> File = File { name: "turn {a}" }
 
 first Text -> Text {
     return make(a).name.clone()
@@ -238,9 +240,9 @@ File {
     }
 }
 
-half R -> Result<R> = if a >= 0 { Ok(a / 2) } else { Err("{a} is below 0") }
+half F64 -> Result<F64> = if a >= 0 { Ok(a / 2) } else { Err("{a} is below 0") }
 
-early Z {
+early I64 {
     f = File { name: "early" }
     if a > 0 {
         g = File { name: "inner early" }
@@ -249,13 +251,13 @@ early Z {
     0
 }
 
-twice R -> Result<R> {
+twice F64 -> Result<F64> {
     f = File { name: "kept" }
     h = half(a)?
     Ok(h * 4)
 }
 
-label Z -> Text {
+label I64 -> Text {
     f = File { name: "notes {a}" }
     f.name.clone()
 }
@@ -310,7 +312,7 @@ notes 7
 fn clone_and_drop_share_the_field_operations() {
     let source = r#"Note {
     text: Text
-    numbers: [Z]
+    numbers: [I64]
 }
 
 Note {

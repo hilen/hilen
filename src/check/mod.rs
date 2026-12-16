@@ -145,7 +145,7 @@ struct Tables<'a> {
     declared_constants: usize,
     field_details: HashMap<Pos, (&'a FieldDetails, Option<usize>)>,
     /// Each struct as a message names it. A copy has the type of its `T`
-    /// there, like `Pair<R>`, where its name is the `Pair` a value prints
+    /// there, like `Pair<F64>`, where its name is the `Pair` a value prints
     /// with.
     labels: Vec<String>,
     /// The template struct and the type of its `T` that each struct is a

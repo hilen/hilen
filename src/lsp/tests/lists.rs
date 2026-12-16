@@ -4,7 +4,7 @@
 use super::{alone, byte, full, index, known, labels, local, marked, symbol};
 use crate::lsp::index::{Role, Symbol};
 
-const LISTS: &str = "total [R] {
+const LISTS: &str = "total [F64] {
     sum = 0
     for x in a {
         sum += x
@@ -13,9 +13,9 @@ const LISTS: &str = "total [R] {
 }
 
 main {
-    xs: [R] = [3 1 4]
+    xs: [F64] = [3 1 4]
     first = xs[0]
-    bits: [R: Bool] = [1: true]
+    bits: [F64: Bool] = [1: true]
     found = bits.get(1)
     n = xs.count
     ys = [xs xs]
@@ -28,15 +28,15 @@ fn a_list_has_its_type_and_its_elements_have_theirs() {
     let known = known(&index);
     let describe = |symbol: &Symbol| known.describe(symbol, LISTS).unwrap();
     assert_eq!(symbol(&index, LISTS, "x in", 0), local(0, "x"));
-    assert_eq!(describe(&local(0, "x")), "x: R");
-    assert_eq!(describe(&local(1, "xs")), "xs: [R]");
-    assert_eq!(describe(&local(1, "first")), "first: R");
-    assert_eq!(describe(&local(1, "bits")), "bits: [R: Bool]");
+    assert_eq!(describe(&local(0, "x")), "x: F64");
+    assert_eq!(describe(&local(1, "xs")), "xs: [F64]");
+    assert_eq!(describe(&local(1, "first")), "first: F64");
+    assert_eq!(describe(&local(1, "bits")), "bits: [F64: Bool]");
     assert_eq!(describe(&local(1, "found")), "found: Bool?");
-    assert_eq!(describe(&local(1, "n")), "n: Z");
-    assert_eq!(describe(&local(1, "ys")), "ys: [[R]]");
+    assert_eq!(describe(&local(1, "n")), "n: I64");
+    assert_eq!(describe(&local(1, "ys")), "ys: [[F64]]");
     let total = Symbol::Function("total".to_string());
-    assert_eq!(describe(&total), "total [R] -> R");
+    assert_eq!(describe(&total), "total [F64] -> F64");
     assert_eq!(marked(&index, LISTS, Role::Control), ["for", "in"]);
 }
 
@@ -79,11 +79,11 @@ fn a_dot_behind_a_list_offers_its_methods() {
     );
 }
 
-/// The long names of lists: a type like `Array<R>` is `[R]`, and a value
+/// The long names of lists: a type like `Array<F64>` is `[F64]`, and a value
 /// made by `Array.new` or `Dictionary.new` has the type of its first value,
 /// or its first key and value.
 const LONG: &str = "main {
-    xs: Array<R> = Array.empty()
+    xs: Array<F64> = Array.empty()
     first = xs[0]
     ys = Array.new(1.5, 2.5)
     ages = Dictionary.new(\"ann\": 30.5)
@@ -96,11 +96,11 @@ fn a_list_with_its_long_names_has_its_type() {
     let index = index(LONG);
     let known = alone(&index);
     let describe = |name: &str| known.describe(&local(0, name), LONG).unwrap();
-    assert_eq!(describe("xs"), "xs: [R]");
-    assert_eq!(describe("first"), "first: R");
-    assert_eq!(describe("ys"), "ys: [R]");
-    assert_eq!(describe("ages"), "ages: [Text: R]");
-    assert_eq!(describe("age"), "age: R");
+    assert_eq!(describe("xs"), "xs: [F64]");
+    assert_eq!(describe("first"), "first: F64");
+    assert_eq!(describe("ys"), "ys: [F64]");
+    assert_eq!(describe("ages"), "ages: [Text: F64]");
+    assert_eq!(describe("age"), "age: F64");
     let types = marked(&index, LONG, Role::Type);
     assert_eq!(
         types

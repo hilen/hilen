@@ -1,11 +1,11 @@
-check_age(age: Z) -> Result<Z> {
+check_age(age: I64) -> Result<I64> {
     if age < 0 {
         return Err("Age cannot be negative")
     }
     Ok(age)
 }
 
-next_birthday(age: Z) -> Result<Z> {
+next_birthday(age: I64) -> Result<I64> {
     years = check_age(age)?
     Ok(years + 1)
 }

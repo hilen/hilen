@@ -103,10 +103,10 @@ pub enum Ty {
     Real,
     /// `F32`.
     Float32,
-    /// A whole number type, like `Z` or `U8`.
+    /// A whole number type, like `I64` or `U8`.
     Whole(Whole),
     /// A written number whose type the compiler did not tell. It takes
-    /// the type of a number it meets. Alone it is a `Z`, or an `R` when
+    /// the type of a number it meets. Alone it is an `I64`, or an `F64` when
     /// it is written with a `.`, which the value says.
     Open(bool),
     Bool,
@@ -117,15 +117,15 @@ pub enum Ty {
     /// A struct by its name. A template struct with no `< >` is the one
     /// of its own type names, or one whose types the tokens do not tell.
     Struct(String),
-    /// A template struct with its types, like `Pair<R>` or
-    /// `Table<Text, R>`.
+    /// A template struct with its types, like `Pair<F64>` or
+    /// `Table<Text, F64>`.
     Of(String, Vec<Ty>),
-    /// An array of the type, like `[R]`.
+    /// An array of the type, like `[F64]`.
     Array(Box<Ty>),
-    /// A dictionary from the first type to the second one, like `[Ip: R]`.
+    /// A dictionary from the first type to the second one, like `[Ip: F64]`.
     Dict(Box<Ty>, Box<Ty>),
     /// A function that takes values of the first types and gives one of
-    /// the second, like `R -> R`.
+    /// the second, like `F64 -> F64`.
     Function(Vec<Ty>, Box<Ty>),
 }
 
@@ -166,14 +166,14 @@ impl Ty {
         )
     }
 
-    /// The type as the source writes it, like `Pair<R>`. A `Pair<T>` is a
-    /// bare `Pair` there, and an `Option<R>` is `R?`.
+    /// The type as the source writes it, like `Pair<F64>`. A `Pair<T>` is a
+    /// bare `Pair` there, and an `Option<F64>` is `F64?`.
     pub fn written(&self) -> String {
         match self {
             Self::Real => REAL.to_string(),
             Self::Float32 => "F32".to_string(),
             Self::Whole(whole) => whole.name(),
-            Self::Open(false) => Whole::Z.name(),
+            Self::Open(false) => Whole::I64.name(),
             Self::Open(true) => REAL.to_string(),
             Self::Bool => BOOL.to_string(),
             Self::Text => TEXT.to_string(),
@@ -209,18 +209,18 @@ impl Ty {
             Self::Text => Some(TEXT),
             Self::Array(_) => Some(ARRAY),
             Self::Dict(..) => Some(DICTIONARY),
-            Self::Real => Some("R"),
+            Self::Real => Some("F64"),
             Self::Float32 => Some("F32"),
             Self::Whole(whole) => Some(match (whole.bits, whole.signed) {
                 (8, true) => "I8",
                 (16, true) => "I16",
                 (32, true) => "I32",
-                (64, true) => "Z",
+                (64, true) => "I64",
                 (128, true) => "I128",
                 (8, false) => "U8",
                 (16, false) => "U16",
                 (32, false) => "U32",
-                (64, false) => "N",
+                (64, false) => "U64",
                 _ => "U128",
             }),
             Self::Open(_) | Self::Bool | Self::Param(_) | Self::Function(..) => None,
@@ -231,20 +231,12 @@ impl Ty {
     /// A struct says what it is with its own source.
     pub fn about(&self) -> Option<&'static str> {
         match self {
-            Self::Real | Self::Open(true) => {
-                Some("A built in real number, a 64 bit float. `F64` is another name of it.")
-            }
-            Self::Open(false) => {
-                Some("A built in whole number of 64 bits with a sign. `I64` is another name of it.")
-            }
+            Self::Real | Self::Open(true) => Some("A built in real number, a 64 bit float."),
+            Self::Open(false) => Some("A built in whole number of 64 bits with a sign."),
             Self::Float32 => Some("A built in real number, a 32 bit float."),
             Self::Whole(whole) => Some(match (whole.signed, whole.bits) {
-                (true, 64) => {
-                    "A built in whole number of 64 bits with a sign. `I64` is another name of it."
-                }
-                (false, 64) => {
-                    "A built in whole number of 64 bits with no sign, from 0 up. `U64` is another name of it."
-                }
+                (true, 64) => "A built in whole number of 64 bits with a sign.",
+                (false, 64) => "A built in whole number of 64 bits with no sign, from 0 up.",
                 (true, _) => {
                     "A built in whole number with a sign. Its name says how many bits it has."
                 }
@@ -320,7 +312,7 @@ pub struct Case {
 }
 
 impl Case {
-    /// The case as the source writes it, like `Rect(R R)`.
+    /// The case as the source writes it, like `Rect(F64 F64)`.
     pub fn describe(&self) -> String {
         if self.data.is_empty() {
             return self.name.clone();
@@ -445,7 +437,7 @@ pub struct Index {
     pub empty_matches: Vec<EmptyMatch>,
     pub literals: Vec<Literal>,
     /// The types the compiler settled for the written numbers. With none
-    /// for a number it is a `Z`, or an `R` when it has a `.`.
+    /// for a number it is an `I64`, or an `F64` when it has a `.`.
     pub numbers: Numbers,
     /// The type names the templates of the text declare in `< >`, each
     /// with the bytes of its first declaration.
@@ -540,8 +532,8 @@ impl Index {
     }
 
     /// Reads the type that starts at the token `at`. A `->` behind a type
-    /// makes it the type of a function, like `R -> R`, and the types of
-    /// several values of a function stand in `( )`, like `(R, Z) -> Bool`.
+    /// makes it the type of a function, like `F64 -> F64`, and the types of
+    /// several values of a function stand in `( )`, like `(F64, I64) -> Bool`.
     /// No token from `end` on is read. None when no type stands there.
     pub fn written_type(&mut self, tokens: &[Token], at: usize, end: usize) -> Option<Written> {
         let kind = |at: usize| tokens.get(at).filter(|_| at < end).map(|token| &token.kind);
@@ -584,8 +576,8 @@ impl Index {
         })
     }
 
-    /// Reads a type that is no function: a name, an array type like `[R]`
-    /// or a dictionary type like `[Ip: R]`, and a `?` behind it makes it
+    /// Reads a type that is no function: a name, an array type like `[F64]`
+    /// or a dictionary type like `[Ip: F64]`, and a `?` behind it makes it
     /// an `Option`. In the head of a function the `->` behind the type of
     /// its 1 value starts what the function gives.
     pub fn plain_type(&mut self, tokens: &[Token], at: usize, end: usize) -> Option<Written> {
@@ -618,7 +610,7 @@ impl Index {
     }
 
     /// A type by its name, and behind the name of a template struct its
-    /// types in `< >`, like `Pair<R>` or `Table<Text, R>`. A library can stand in
+    /// types in `< >`, like `Pair<F64>` or `Table<Text, F64>`. A library can stand in
     /// front of the name, like `geo.Point`.
     fn named_type(&mut self, tokens: &[Token], at: usize, end: usize) -> Option<Written> {
         let kind = |at: usize| tokens.get(at).filter(|_| at < end).map(|token| &token.kind);
@@ -662,7 +654,7 @@ impl Index {
                 None => return Some(plain(Ty::Struct(name.clone()), inner.next + 1)),
             }
         }
-        // `Array<R>` and `Dictionary<K, V>` are the long names of `[R]` and
+        // `Array<F64>` and `Dictionary<K, V>` are the long names of `[F64]` and
         // `[K: V]`.
         let ty = match (library, name.as_str(), args.as_slice()) {
             (None, ARRAY, [of]) => Ty::Array(Box::new(of.clone())),

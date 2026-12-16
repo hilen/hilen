@@ -98,11 +98,14 @@ impl Tables<'_> {
         }
     }
 
-    /// A pattern as a message names a value of it, like ``a `Pair<R>` ``.
+    /// A pattern as a message names a value of it, like ``a `Pair<F64>` ``.
     /// `told` holds the types of the call, as far as they are known.
     pub(in crate::check) fn wanted(&self, pattern: &Pattern, told: &Told) -> String {
         match pattern {
             Pattern::Number(number) => number::a(&self.type_name(*number)),
+            Pattern::Param(at) if told.get(*at).is_some_and(Type::is_number) => {
+                number::a(&self.shown(pattern, told))
+            }
             // What the function gives is told by the function itself.
             Pattern::Function(takes, gives)
                 if told.untold_in(gives).is_some()

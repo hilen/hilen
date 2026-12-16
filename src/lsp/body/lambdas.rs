@@ -1,5 +1,5 @@
 //! A function made in place with its head written, the way explicit code
-//! writes one: `fn[step](a: R, b: R) -> R { return a + b + step }`.
+//! writes one: `fn[step](a: F64, b: F64) -> F64 { return a + b + step }`.
 
 use super::Body;
 use crate::{

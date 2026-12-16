@@ -1,30 +1,30 @@
-MIN_DEPTH: Z = 4
+MIN_DEPTH: I64 = 4
 
 Node {
     left: Heap<Node>?
     right: Heap<Node>?
 }
 
-tree Z -> Heap<Node> {
+tree I64 -> Heap<Node> {
     if a == 0 {
         return Heap.new(Node { left: None right: None })
     }
     Heap.new(Node { left: tree(a - 1) right: tree(a - 1) })
 }
 
-check Weak<Node> -> Z {
+check Weak<Node> -> I64 {
     left = a.left else { return 1 }
     right = a.right else { return 1 }
     1 + check(left) + check(right)
 }
 
-made_and_checked Z -> Z {
+made_and_checked I64 -> I64 {
     made = tree(a)
     check(made)
 }
 
 main {
-    n = Z(args[0].number!)
+    n = I64(args[0].number!)
     max_depth = max(MIN_DEPTH + 2, n)
     stretch = max_depth + 1
     print("stretch tree of depth {stretch}\t check: {made_and_checked(stretch)}")

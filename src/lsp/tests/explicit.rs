@@ -5,8 +5,8 @@ use super::{index, marked};
 use crate::lsp::index::Role;
 
 const EXPLICIT: &str = r#"struct Point {
-    x: R
-    y: R
+    x: F64
+    y: F64
 }
 
 enum Ip {
@@ -15,26 +15,26 @@ enum Ip {
 }
 
 impl Point {
-    fn length(self: Point) -> R {
+    fn length(self: Point) -> F64 {
         return sqrt(self.x^2.0 + self.y^2.0)
     }
 
-    fn shift(mut self: Point, a: R) -> Void {
+    fn shift(mut self: Point, a: F64) -> Void {
         self.x += a
     }
 }
 
-const TAU: R = 2.0 * PI
+const TAU: F64 = 2.0 * PI
 
-fn double(a: R) -> R {
+fn double(a: F64) -> F64 {
     return 2.0 * a
 }
 
 fn main() -> Void {
     let p: Point = Point { x: 3.0 y: 4.0 }
-    let half: R -> R = fn(a: R) -> R { return a / 2.0 }
+    let half: F64 -> F64 = fn(a: F64) -> F64 { return a / 2.0 }
     print(half(p.length()))
-    for i: Z = 1..2 {
+    for i: I64 = 1..2 {
         print(i)
     }
 }
@@ -70,5 +70,5 @@ fn each_word_of_explicit_code_has_its_role() {
         ["x", "y", "x", "y", "x", "x", "y"],
         "{all:?}"
     );
-    assert!(all.contains(&("Z", Role::Type)), "{all:?}");
+    assert!(all.contains(&("I64", Role::Type)), "{all:?}");
 }

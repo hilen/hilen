@@ -5,7 +5,7 @@ use tempfile::tempdir;
 use super::{error, folder, run, run_in, values};
 
 /// A formula, and a number with more digits than a real holds.
-const FORMULA: &str = r"f R = a^2 + 3*a
+const FORMULA: &str = r"f F64 = a^2 + 3*a
 
 main {
     print(f(4) / 2)
@@ -61,7 +61,7 @@ fn run_builds_the_program_and_starts_it() {
 fn run_of_a_source_with_a_mistake_starts_nothing() {
     let dir = tempdir().unwrap();
     let file = dir.path().join("main.hl");
-    write(&file, "f R {\n    a\n}\n").unwrap();
+    write(&file, "f F64 {\n    a\n}\n").unwrap();
     let output = Command::new(env!("CARGO_BIN_EXE_hl"))
         .arg("run")
         .arg(&file)
@@ -83,11 +83,11 @@ fn a_formula_calls_another_function() {
 
 #[test]
 fn functions_take_several_values() {
-    let source = r"area(width: R, height: R) {
+    let source = r"area(width: F64, height: F64) {
     width * height
 }
 
-double R = 2 * a
+double F64 = 2 * a
 
 main {
     print(double(area(3, 4)))
@@ -156,7 +156,7 @@ fn an_unknown_function_is_refused() {
 
 #[test]
 fn an_unknown_name_is_refused() {
-    let source = r"f R {
+    let source = r"f F64 {
     y
 }
 ";
@@ -165,7 +165,7 @@ fn an_unknown_name_is_refused() {
 
 #[test]
 fn a_wrong_number_of_arguments_is_refused() {
-    let source = r"f R {
+    let source = r"f F64 {
     a
 }
 
@@ -205,12 +205,12 @@ fn a_call_without_a_value_cannot_be_printed() {
 
 #[test]
 fn a_function_with_a_written_result_needs_a_value() {
-    let source = r"f -> R {
+    let source = r"f -> F64 {
 }
 ";
     assert_eq!(
         error(source),
-        "main.hl:2:1: `f` must give a `R`, but its body ends without a value"
+        "main.hl:2:1: `f` must give a `F64`, but its body ends without a value"
     );
 }
 
@@ -244,12 +244,12 @@ fn main_rejects_other_return_types() {
         "main.hl:2:7: `main` can only give a `U8` exit code, end this line with `;` to discard the value"
     );
     assert_eq!(
-        error("main R {\n}\n"),
+        error("main F64 {\n}\n"),
         "main.hl:1:1: `main` takes no parameters"
     );
     assert_eq!(
-        error("main -> R {\n    1\n}\n"),
-        "main.hl:1:1: `main` can only give `Void` or a `U8` exit code, remove `-> R`"
+        error("main -> F64 {\n    1\n}\n"),
+        "main.hl:1:1: `main` can only give `Void` or a `U8` exit code, remove `-> F64`"
     );
 }
 

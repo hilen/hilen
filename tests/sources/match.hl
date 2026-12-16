@@ -1,6 +1,6 @@
 Shape {
-    Circle(R)
-    Rect(R R)
+    Circle(F64)
+    Rect(F64 F64)
 }
 
 Shape {

@@ -3,7 +3,7 @@
 
 use super::*;
 
-const SHOW: &str = "Point { x: R y: R }
+const SHOW: &str = "Point { x: F64 y: F64 }
 
 show T -> Text = T.type {
     Struct(info) {
@@ -57,7 +57,7 @@ fn a_match_on_a_type_gives_its_parts_to_an_editor() {
     assert!(marked(&index, SHOW, Role::Keyword).contains(&"type"));
 }
 
-const CASES: &str = "Move { Step(R R) Stop }
+const CASES: &str = "Move { Step(F64 F64) Stop }
 
 show T -> Text = T.type {
     Enum(info) {

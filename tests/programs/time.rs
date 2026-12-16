@@ -107,7 +107,7 @@ fn a_wrong_use_of_time_is_refused() {
     );
     assert_eq!(
         error("main {\n    sleep(\"a\")\n}\n"),
-        "main.hl:2:11: an `R` is needed here, but this is a `Text`"
+        "main.hl:2:11: an `F64` is needed here, but this is a `Text`"
     );
     assert_eq!(
         error("now = 1\n\nmain {\n    print(now)\n}\n"),

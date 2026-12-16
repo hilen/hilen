@@ -9,17 +9,17 @@ use crate::lsp::{
 };
 
 /// A struct with operators, and a number left of it.
-const VECTOR: &str = "V { x: R y: R }
+const VECTOR: &str = "V { x: F64 y: F64 }
 
 V {
     + V { V { x: x + a.x y: y + a.y } }
-    * R { V { x: x * a y: y * a } }
+    * F64 { V { x: x * a y: y * a } }
     * V { x * a.x + y * a.y }
     - { V { x: -x y: -y } }
     size { self * self }
 }
 
-R {
+F64 {
     * V { a * self }
 }
 
@@ -38,16 +38,16 @@ main {
 #[test]
 fn an_operator_gives_the_type_of_its_method() {
     let index = index(VECTOR);
-    // `main` is the 7th function, after the 5 methods of `V` and the 1 of `R`.
+    // `main` is the 7th function, after the 5 methods of `V` and the 1 of `F64`.
     let describe = |name: &str| alone(&index).describe(&local(6, name), VECTOR).unwrap();
     assert_eq!(describe("sum"), "sum: V");
-    assert_eq!(describe("dot"), "dot: R");
+    assert_eq!(describe("dot"), "dot: F64");
     assert_eq!(describe("scaled"), "scaled: V");
     assert_eq!(describe("left"), "left: V");
     assert_eq!(describe("turned"), "turned: V");
     assert_eq!(describe("mixed"), "mixed: V");
     assert_eq!(symbol(&index, VECTOR, "size)", 0), method("V", "size"));
-    // In a method of `R` the `self` is a number, and an operator is no name.
+    // In a method of `F64` the `self` is a number, and an operator is no name.
     assert_eq!(
         marked(&index, VECTOR, Role::Function),
         ["size", "main", "print", "size"]
@@ -56,7 +56,7 @@ fn an_operator_gives_the_type_of_its_method() {
 
 #[test]
 fn a_bare_call_in_a_method_is_the_function_when_only_its_count_fits() {
-    let source = "Wrap { v: R }\n\ndouble R { 2 * a }\n\nWrap {\n    double { double(v) }\n    twice { double }\n}\n";
+    let source = "Wrap { v: F64 }\n\ndouble F64 { 2 * a }\n\nWrap {\n    double { double(v) }\n    twice { double }\n}\n";
     let index = index(source);
     assert_eq!(
         symbol(&index, source, "double(v)", 0),
@@ -87,11 +87,11 @@ fn the_standard_library_reads_its_own_names() {
     let known = Known::new(&complex.index, books());
     let describe = |name: &str| known.describe(&method("C", name), &complex.text).unwrap();
     assert_eq!(describe("conj"), "conj -> C");
-    assert_eq!(describe("arg"), "arg -> R");
+    assert_eq!(describe("arg"), "arg -> F64");
     assert_eq!(describe("exp"), "exp -> C");
     assert_eq!(describe("log"), "log -> C");
     // `whole` calls itself, and `formula` calls methods below and above it.
-    assert_eq!(describe("whole"), "whole R -> C");
+    assert_eq!(describe("whole"), "whole F64 -> C");
     assert_eq!(describe("formula"), "formula C -> C");
     // The operators too: every one of them gives a `C`.
     let operators = complex
@@ -137,17 +137,17 @@ main {
         };
         known.describe(&local, source).unwrap()
     };
-    assert_eq!(describe("total"), "total: R");
-    assert_eq!(describe("count"), "count: Z");
+    assert_eq!(describe("total"), "total: F64");
+    assert_eq!(describe("count"), "count: I64");
     assert_eq!(describe("byte"), "byte: U8");
-    assert_eq!(describe("reals"), "reals: [R]");
+    assert_eq!(describe("reals"), "reals: [F64]");
     assert_eq!(describe("half"), "half: F32");
     assert_eq!(marked(&index, source, Role::Number).len(), 7);
 }
 
 #[test]
 fn a_value_behind_an_exclamation_has_the_type_its_some_or_its_ok_holds() {
-    let source = "half R -> Result<R> = Ok(a / 2)
+    let source = "half F64 -> Result<F64> = Ok(a / 2)
 
 main {
     whole = half(4)!
@@ -164,9 +164,9 @@ main {
         };
         known.describe(&local, source).unwrap()
     };
-    assert_eq!(describe("whole"), "whole: R");
+    assert_eq!(describe("whole"), "whole: F64");
     assert_eq!(describe("home"), "home: Text");
-    assert_eq!(describe("letters"), "letters: Z");
+    assert_eq!(describe("letters"), "letters: I64");
 }
 
 #[test]

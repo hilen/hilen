@@ -1,6 +1,6 @@
 main {
     step = 10
-    add: Z -> Z = a + step
+    add: I64 -> I64 = a + step
 
     step = 20
     print(add(1))

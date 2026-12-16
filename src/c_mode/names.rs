@@ -367,10 +367,10 @@ main {
             panic!("cell.hl has no C");
         };
         for name in [
-            "Cell_Z_get(",
-            "Cell_Z_set(",
-            "Cell_Z_other_Z(",
-            "Cell_Z_other_Bool(",
+            "Cell_I64_get(",
+            "Cell_I64_set(",
+            "Cell_I64_other_I64(",
+            "Cell_I64_other_Bool(",
         ] {
             assert!(made.text.contains(name), "{}", made.text);
         }
@@ -378,14 +378,17 @@ main {
 
     #[test]
     fn a_linked_name_joins_the_parts_of_its_symbol() {
-        assert_eq!(linked_name("hilen_fn_gm.hello").unwrap(), "hilen_fn_gm_hello");
+        assert_eq!(
+            linked_name("hilen_fn_gm.hello").unwrap(),
+            "hilen_fn_gm_hello"
+        );
         assert_eq!(
             linked_name("hilen_op_Text.add.Text").unwrap(),
             "hilen_op_Text_add_Text"
         );
         assert_eq!(
-            linked_name("hilen_fn_Array..Z.count").unwrap(),
-            "hilen_fn_Array_Z_count"
+            linked_name("hilen_fn_Array..I64.count").unwrap(),
+            "hilen_fn_Array_I64_count"
         );
         assert_eq!(linked_name("hilen_test.pick").unwrap(), "hilen_test_pick");
         assert_eq!(linked_name("hilen_fn_a._b_").unwrap(), "hilen_fn_a_b");
@@ -442,7 +445,7 @@ main {
     #[test]
     fn a_name_of_the_source_stays_where_c_lets_it() {
         assert_eq!(clean("Point.length"), "Point_length");
-        assert_eq!(clean("square..R"), "square_R");
+        assert_eq!(clean("square..F64"), "square_F64");
         assert_eq!(clean("int"), "int_2");
         assert_eq!(clean("län"), "län");
         let mut names = Names::default();
@@ -455,13 +458,13 @@ main {
         assert_eq!(names.fresh("round"), "round_2");
         for name in [
             "Text_shout",
-            "Array_Z",
-            "Heap_R",
-            "Weak_Z",
-            "Dictionary_Z",
-            "float_R",
-            "int64_Z",
-            "uint8_R",
+            "Array_I64",
+            "Heap_F64",
+            "Weak_I64",
+            "Dictionary_I64",
+            "float_F64",
+            "int64_I64",
+            "uint8_F64",
             "hilen_score",
             "HILEN_SCORE",
         ] {
@@ -486,7 +489,7 @@ main {
         assert_eq!(capitals("Season"), "SEASON");
         assert_eq!(capitals("IpAddress"), "IP_ADDRESS");
         assert_eq!(capitals("V4"), "V4");
-        assert_eq!(capitals("Pair_R"), "PAIR_R");
+        assert_eq!(capitals("Pair_F64"), "PAIR_F64");
         assert_eq!(capitals("v4Only"), "V4_ONLY");
     }
 }

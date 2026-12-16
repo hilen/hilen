@@ -355,14 +355,14 @@ main {
             };
             piece_of(&text, &made.text, &made.starts(&text), part)
         };
-        // `main {` stands on line 9, `x: R? = 5` on line 10 and `note` on
+        // `main {` stands on line 9, `x: F64? = 5` on line 10 and `note` on
         // line 15. The local the C of the function value of `explicit.hl`
         // declares at its top stands apart from every line.
         let (lines, c) = at("some.hl", "static void hilen_main() {");
         assert_eq!((lines, c.len()), (9..10, 1), "{c:?}");
         let (lines, c) = at("explicit.hl", "double step = 0.0;");
         assert!(lines.is_empty(), "{lines:?} {c:?}");
-        let (lines, _) = at("some.hl", "Option_R x = (Option_R)");
+        let (lines, _) = at("some.hl", "Option_F64 x = (Option_F64)");
         assert_eq!(lines.start, 10);
         assert_eq!(at("some.hl", "Note note = (Note)").0.start, 15);
         // The loop of line 4, its body ends with `d++` on line 8 and the
@@ -370,9 +370,7 @@ main {
         assert_eq!(at("loops.hl", "while (1) {").0.start, 4);
         assert_eq!(at("loops.hl", "return prime;").0, 10..11);
         assert_eq!(
-            at("loops.hl", "for (int64_t i = 1; i <= 10; i++)")
-                .0
-                .start,
+            at("loops.hl", "for (int64_t i = 1; i <= 10; i++)").0.start,
             15
         );
         // The arms of `match shape` stand on lines 9 and 10.
@@ -498,7 +496,7 @@ main {
 
     #[test]
     fn source_with_no_c_is_a_piece_of_no_lines_of_the_c() {
-        let source = "Point {\n    x: R\n}\nmain {\n    print(1)\n}";
+        let source = "Point {\n    x: F64\n}\nmain {\n    print(1)\n}";
         let c =
             "#include \"std.h\"\nstatic void hilen_main() {\n    hilen_print_double_line(1.0);\n}";
         let made = code(c, vec![(4, 1), (5, 2), (6, 3)], vec![region(4, 6, 1..4)]);
@@ -517,16 +515,16 @@ main {
         };
         let starts = made.starts(source);
         let piece = |part| piece_of(source, &made.text, &starts, part);
-        let (lines, body) = piece("static int64_t double_Z(");
+        let (lines, body) = piece("static int64_t double_I64(");
         assert_eq!(lines, 1..2);
-        assert_eq!(piece("static double double_R("), (lines, body.clone()));
+        assert_eq!(piece("static double double_F64("), (lines, body.clone()));
         assert_eq!(body.last().unwrap(), "}");
         assert_eq!(piece("static void hilen_main()").0, 3..4);
     }
 
     #[test]
     fn a_struct_joins_its_c_and_a_comment_makes_none() {
-        let source = "Point {\n    x: R\n}\n\n// a note\nmain {\n    print(1)\n}";
+        let source = "Point {\n    x: F64\n}\n\n// a note\nmain {\n    print(1)\n}";
         let c = "#include \"std.h\"\n\ntypedef struct Point {\n    double x;\n} Point;\n\nstatic const int table = 1;\n\nstatic void hilen_main() {\n    hilen_print_double_line(1.0);\n}";
         let made = code(
             c,

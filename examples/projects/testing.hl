@@ -1,4 +1,4 @@
-square Z = a * a
+square I64 = a * a
 
 test square_of_three {
     expect(square(3) == 9)

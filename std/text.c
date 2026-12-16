@@ -147,8 +147,8 @@ static int hilen_digits(const char **at) {
     return *at > start;
 }
 
-static Option_R hilen_parse_number(const char *start) {
-    Option_R none = {.tag = OPTION_NONE};
+static Option_F64 hilen_parse_number(const char *start) {
+    Option_F64 none = {.tag = OPTION_NONE};
     const char *at = start;
     if (*at == '+' || *at == '-') {
         at++;
@@ -176,15 +176,15 @@ static Option_R hilen_parse_number(const char *start) {
             return none;
         }
     }
-    return (Option_R){.tag = OPTION_SOME, .as.Some.value_0 = strtod(start, nullptr)};
+    return (Option_F64){.tag = OPTION_SOME, .as.Some.value_0 = strtod(start, nullptr)};
 }
 
-Option_R Text_number(TextView text) {
+Option_F64 Text_number(TextView text) {
     if (memchr(text.bytes, 0, (size_t)text.length) != nullptr) {
-        return (Option_R){.tag = OPTION_NONE};
+        return (Option_F64){.tag = OPTION_NONE};
     }
     Text held = {};
-    Option_R number = hilen_parse_number(hilen_terminated(text, &held));
+    Option_F64 number = hilen_parse_number(hilen_terminated(text, &held));
     Text_drop(held);
     return number;
 }

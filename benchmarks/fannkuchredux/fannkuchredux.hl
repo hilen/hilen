@@ -1,13 +1,13 @@
 Score {
-    checksum: Z
-    flips: Z
+    checksum: I64
+    flips: I64
 }
 
-fannkuch Z -> Score {
+fannkuch I64 -> Score {
     n = a
-    perm: [Z] = []
-    perm1: [Z] = []
-    count: [Z] = []
+    perm: [I64] = []
+    perm1: [I64] = []
+    count: [I64] = []
     for i = 0..n {
         perm.append(0)
         perm1.append(i)
@@ -67,7 +67,7 @@ fannkuch Z -> Score {
 }
 
 main {
-    n = Z(args[0].number!)
+    n = I64(args[0].number!)
     score = fannkuch(n)
     print("{score.checksum}\nPfannkuchen({n}) = {score.flips}")
 }

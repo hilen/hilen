@@ -43,7 +43,7 @@ fn a_failed_chain_writes_the_values_it_computed() {
         "main.hl:3:5: expect(0 <= x < 1) failed, the values are 0 and -1\n"
     );
     let (out, err) = stops(
-        "step R {\n    print(a)\n    a\n}\n\nmain {\n    expect(step(2) < step(1) < step(3))\n}\n",
+        "step F64 {\n    print(a)\n    a\n}\n\nmain {\n    expect(step(2) < step(1) < step(3))\n}\n",
     );
     assert_eq!(out, "2\n1\n");
     assert_eq!(
@@ -66,7 +66,7 @@ fn an_expect_that_holds_does_nothing_and_frees_its_values() {
     assert_eq!(freed(source), "done\n");
 }
 
-const TESTED: &str = "add(x: R, y: R) = x + y
+const TESTED: &str = "add(x: F64, y: F64) = x + y
 
 test adds {
     expect(add(2, 2) == 4)
@@ -128,11 +128,11 @@ fn hilen_test_runs_the_tests_of_every_file_of_a_library() {
         ("shapes/hilen.toml", "[package]\nname = \"shapes\"\n"),
         (
             "shapes/area.hl",
-            "square R = a * a\n\ntest squares {\n    expect(square(3) == 9)\n}\n",
+            "square F64 = a * a\n\ntest squares {\n    expect(square(3) == 9)\n}\n",
         ),
         (
             "shapes/more.hl",
-            "double R = 2 * a\n\ntest doubles {\n    expect(double(2) == 5)\n}\n",
+            "double F64 = 2 * a\n\ntest doubles {\n    expect(double(2) == 5)\n}\n",
         ),
         ("shapes/export.hl", "square\ndouble\n"),
     ]);
@@ -176,7 +176,7 @@ fn a_test_has_a_name_that_no_function_has() {
     );
     let clash = folder(&[(
         "main.hl",
-        "add R = a + 1\n\ntest add {\n    expect(add(1) == 2)\n}\n",
+        "add F64 = a + 1\n\ntest add {\n    expect(add(1) == 2)\n}\n",
     )]);
     assert_eq!(
         error_in(&clash, &["test", "main.hl"]),
@@ -234,7 +234,7 @@ fn a_failed_expect_in_a_library_names_the_file_of_the_library() {
         ("geo/hilen.toml", "[package]\nname = \"geo\"\n"),
         (
             "geo/checks.hl",
-            "positive R -> R {\n    expect(a > 0)\n    a\n}\n",
+            "positive F64 -> F64 {\n    expect(a > 0)\n    a\n}\n",
         ),
         ("geo/export.hl", "positive\n"),
         (
@@ -256,5 +256,5 @@ fn a_failed_expect_in_a_library_names_the_file_of_the_library() {
     );
     let export = hilen(&dir, &["export", "geo"]);
     let export = String::from_utf8(export.stdout).unwrap();
-    assert!(export.contains("positive R -> R { .. }"), "{export}");
+    assert!(export.contains("positive F64 -> F64 { .. }"), "{export}");
 }

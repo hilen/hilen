@@ -90,14 +90,14 @@ fn every_text_of_a_file_is_freed() {
 fn a_file_function_takes_texts_and_has_its_name() {
     assert_eq!(
         error("main {\n    print(read_file(1))\n}\n"),
-        "main.hl:2:21: a `Text` is needed here, but this is a `Z`"
+        "main.hl:2:21: a `Text` is needed here, but this is an `I64`"
     );
     assert_eq!(
         error("main {\n    print(rename(\"a\"))\n}\n"),
         "main.hl:2:11: wrong number of arguments for `rename`: 2 needed, 1 given"
     );
     assert_eq!(
-        error("read_file R = a\n\nmain {\n    print(1)\n}\n"),
+        error("read_file F64 = a\n\nmain {\n    print(1)\n}\n"),
         "main.hl:1:1: `read_file` belongs to the standard library, a program cannot define it"
     );
 }

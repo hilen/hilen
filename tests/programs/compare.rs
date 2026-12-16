@@ -33,7 +33,10 @@ fn each_variant_is_built_run_and_checked() {
         "{}",
         String::from_utf8_lossy(&alone.stderr)
     );
-    assert_eq!(rows(&alone.stdout), [("hilen".to_string(), "-".to_string())]);
+    assert_eq!(
+        rows(&alone.stdout),
+        [("hilen".to_string(), "-".to_string())]
+    );
     let c = read_to_string(dir.path().join("target/.c/main/main.c")).unwrap();
     assert!(c.contains("hilen_print_int64_line(7);"), "{c}");
     write(dir.path().join("main.copy.c"), &c).unwrap();
