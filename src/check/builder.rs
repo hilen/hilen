@@ -18,6 +18,7 @@ use crate::{
     ast::{self, Comparison, Logic},
     error::{Error, Pos},
     layout::{case_parts, live_part},
+    library::shared_type,
     meta::{BUILDER, Known},
     typed::{Block, Expr, ExprKind, Field, Place, Statement, Struct, Type, heap::HeapOp, part},
 };
@@ -111,6 +112,9 @@ impl Tables<'_> {
         case: Option<&str>,
         pos: Pos,
     ) -> Result<Made, Error> {
+        if shared_type(&self.structs[owner].name) {
+            return Err(Error::at(pos, "a shared value has no builder"));
+        }
         let Some(name) = case else {
             return Ok(Made { owner, case: None });
         };

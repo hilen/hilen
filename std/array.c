@@ -58,10 +58,6 @@ void Array_write(Array list, const math_type *type) {
     math_print_release();
 }
 
-void Array_write_at(void *ptr, const math_type *inner) {
-    Array_write(*(Array *)ptr, inner);
-}
-
 Array Array_clone(const Array *list, const math_type *type) {
     if (list->data == nullptr) {
         return *list;
@@ -74,15 +70,6 @@ Array Array_clone(const Array *list, const math_type *type) {
     }
     math_each_element(&copy, type, 1);
     return copy;
-}
-
-void Array_clone_at(void *ptr, const math_type *inner) {
-    Array *list = ptr;
-    *list = Array_clone(list, inner);
-}
-
-void Array_drop_at(void *ptr, const math_type *inner) {
-    Array_drop(*(Array *)ptr, inner);
 }
 
 int64_t Array_count(const Array *list) {

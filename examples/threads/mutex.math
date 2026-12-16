@@ -1,0 +1,12 @@
+append_mark(message: Mutex<Text>) -> Text {
+    message.update(a + "!")
+    "done"
+}
+
+main {
+    message = Mutex.new("Hello")
+    job = Thread.spawn(message, append_mark)
+    message.update(a + "!")
+    print(job.join)
+    print(message.load)
+}

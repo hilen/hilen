@@ -19,9 +19,9 @@ fn text_keys_and_elements_use_the_text_callbacks() {
     let (dir, output) = build(source);
     assert!(output.status.success());
     let c = read_to_string(dir.path().join("target/.c/main/main.c")).unwrap();
-    assert!(c.contains(".key_hash = Text_hash_at"), "{c}");
-    assert!(c.contains(".key_same = Text_same_at"), "{c}");
-    assert!(c.matches("Text_same_at").count() >= 2, "{c}");
+    assert!(c.contains(".key_hash = Text_hash_callback"), "{c}");
+    assert!(c.contains(".key_same = Text_same_callback"), "{c}");
+    assert!(c.matches("Text_same_callback").count() >= 2, "{c}");
     assert!(!c.contains("same_Text") && !c.contains("hash_Text"), "{c}");
 }
 

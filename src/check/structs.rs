@@ -11,7 +11,7 @@ use super::{
 use crate::{
     ast::{self, ANY, ARRAY, BOOL, DICTIONARY, HEAP, List, TEXT, TypeName, WEAK},
     error::{Error, Unit},
-    library::is_heap_type,
+    library::{is_heap_type, shared_type},
     meta::{BUILDER, Meta},
     names::is_small_case,
     number,
@@ -278,7 +278,10 @@ fn templates(program: &ast::Program, place: &impl Fn(&TypeName) -> Option<usize>
     let mut found: Vec<bool> = program
         .structs
         .iter()
-        .map(|item| !item.types.is_empty())
+        .map(|item| {
+            !item.types.is_empty()
+                || (item.pos.origin.unit() == Unit::Std && shared_type(&item.name))
+        })
         .collect();
     loop {
         let mut grew = false;

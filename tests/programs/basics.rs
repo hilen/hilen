@@ -111,6 +111,10 @@ const EXAMPLES: &[(&str, &str)] = &[
         "system/time.math",
         "1970-01-01 00:00:00\n1970-01-01 01:00:00\n",
     ),
+    ("threads/atomic.math", "2000000\ntrue\n"),
+    ("threads/channel.math", "Hello from main\nclosed\n"),
+    ("threads/mutex.math", "done\nHello!!\n"),
+    ("threads/thread.math", "49\ntrue\n"),
 ];
 
 /// The programs under `folder`, as paths from `root` on. A folder with a

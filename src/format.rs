@@ -429,7 +429,7 @@ mod tests {
     };
 
     use super::*;
-    use crate::export;
+    use crate::{export, library::FILES};
 
     fn formatted(source: &str) -> String {
         format(source).unwrap()
@@ -749,7 +749,6 @@ Counter {
                 }
             }
         }
-        // 16 files of the standard library and 7 sources of the tests.
-        assert_eq!(read, 23);
+        assert_eq!(read, FILES.len() + 7);
     }
 }

@@ -10,6 +10,7 @@ use crate::{
     ast::{self, BOOL, COMPLEX, ExprKind as Source, FieldInit, GET, TypeName},
     error::{Error, Pos, Unit},
     layout::live_part,
+    library::shared_type,
     meta::Known,
     number,
     typed::{Expr, ExprKind, Type, part, size},
@@ -526,6 +527,9 @@ impl<'a> Scope<'a> {
     ) -> Result<Expr, Error> {
         let tables = self.tables;
         let found = &tables.struct_templates[template];
+        if shared_type(name) {
+            return Err(Error::at(pos, format!("use the constructor of `{name}`")));
+        }
         let names = found.names();
         let known = match hint {
             Some(Type::Struct(owner)) => tables.copied[owner]

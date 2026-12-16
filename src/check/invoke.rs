@@ -1,0 +1,154 @@
+use std::ptr;
+
+use super::{
+    RECEIVER,
+    body::Scope,
+    heap::is_place,
+    known::{constant, joined_text, known, known_call},
+    lists::list_kind,
+};
+use crate::{
+    error::{Error, Pos},
+    typed::{Expr, ExprKind, Type},
+};
+
+impl Scope<'_> {
+    /// A call whose values have their types already. `places` are where
+    /// the values stand, when the source writes them.
+    pub(super) fn invoke_values(
+        &mut self,
+        function: usize,
+        receiver: Option<Expr>,
+        mut values: Vec<Expr>,
+        places: &[Pos],
+        pos: Pos,
+    ) -> Result<Expr, Error> {
+        let tables = self.tables;
+        let signature = &tables.signatures[function];
+        let name = signature.name;
+        if let Some(symbol) = &signature.import_c {
+            tables.check_shared_call(symbol, signature, &mut values, pos)?;
+        }
+        // A call of known values gives what the body of the function
+        // gives, when the checker knows that.
+        let all_known = values
+            .iter()
+            .chain(&receiver)
+            .all(|value| constant(value).is_some());
+        if let Some(value) = &signature.known
+            && all_known
+        {
+            return Ok(known(value.clone(), signature.result));
+        }
+        // A joined text is a text in quotes, which a local keeps in its C.
+        if let Some(symbol) = &signature.import_c
+            && let Some(joined) = joined_text(symbol, receiver.iter().chain(&values))
+        {
+            return Ok(Expr {
+                kind: ExprKind::Text(joined),
+                ty: Type::Text,
+            });
+        }
+        if let Some(symbol) = &signature.import_c
+            && let Some(value) = known_call(symbol, receiver.iter().chain(&values))
+        {
+            return Ok(known(value, signature.result));
+        }
+        if let Some(meta) = tables.meta_in(signature.result)
+            && !self.trying()
+        {
+            let needs = if all_known {
+                "its body has to give a value known then"
+            } else {
+                "each value of this call has to be known then"
+            };
+            return Err(Error::at(
+                pos,
+                format!(
+                    "`{name}` gives a `{}`, which exists only while the program is built, so {needs}",
+                    meta.name()
+                ),
+            ));
+        }
+        // The values of reflection of a copy are known in it, so no call
+        // passes them.
+        let values: Vec<Expr> = if signature.copy.is_some_and(|copy| copy.knowns != 0) {
+            values
+                .into_iter()
+                .zip(&signature.params)
+                .filter(|(_, ty)| tables.meta_in(**ty).is_none())
+                .map(|(value, _)| value)
+                .collect()
+        } else {
+            values
+        };
+        if let Some(projection) = &signature.projection
+            && let Some(base) = receiver.as_ref().or_else(|| values.first())
+            && is_place(base)
+        {
+            return Ok(projection.read(base.clone(), signature.result));
+        }
+        // A parameter the function takes moves the value of the call.
+        let mut taken = Vec::with_capacity(values.len());
+        for (at, value) in values.into_iter().enumerate() {
+            taken.push(if signature.takes.contains(&at) {
+                self.taken(value, places.get(at).copied().unwrap_or(pos))?
+            } else {
+                value
+            });
+        }
+        let values = taken;
+        let mut gives = signature.result;
+        if gives == Type::Unknown {
+            self.waits.push(function);
+            if ptr::eq(signature, self.signature) {
+                gives = self.own_result();
+            }
+        }
+        let mut args = Vec::with_capacity(values.len() + 1);
+        let mut changed = None;
+        // A method that takes its `self` moves the value it is called on.
+        let receiver = match receiver {
+            Some(receiver) if signature.takes.contains(&RECEIVER) => {
+                Some(self.taken(receiver, pos)?)
+            }
+            receiver => receiver,
+        };
+        if let Some(receiver) = receiver {
+            if let Some(change) = signature.changes {
+                // The method has no mark that says it changes its struct,
+                // so the message names the line that does. A method in C
+                // has no such line.
+                let why = match signature.owner {
+                    Some(ty @ (Type::Array(_) | Type::Dict(_))) if signature.import_c.is_some() => {
+                        format!("`{name}` changes {}", list_kind(ty))
+                    }
+                    _ => format!("`{name}` changes its struct in line {}", change.line),
+                };
+                let Some(place) = self.place(&receiver) else {
+                    return Err(Error::at(
+                        pos,
+                        format!("{why} and can only be called on a variable"),
+                    ));
+                };
+                if let Some(what) = self.fixed(&place, pos) {
+                    return Err(Error::at(
+                        pos,
+                        format!("{why}, and {what}, which cannot change"),
+                    ));
+                }
+                changed = Some(place);
+            }
+            args.push(receiver);
+        }
+        args.extend(values);
+        Ok(Expr {
+            kind: ExprKind::Call {
+                function,
+                args,
+                changed,
+            },
+            ty: gives,
+        })
+    }
+}

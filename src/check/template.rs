@@ -543,6 +543,9 @@ impl<'a> Tables<'a> {
             return Ok(index);
         }
         let source = self.struct_templates[template].source;
+        if source.pos.origin.unit() == Unit::Std && source.name == "Atomic" {
+            self.atomic_types.push((of, pos));
+        }
         if self.depth(of) >= DEEPEST {
             return Err(Error::at(
                 pos,

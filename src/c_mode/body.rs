@@ -7,7 +7,7 @@ use super::{
     Writer,
     emit::{CExpr, Effect, Frame, Held, Loop, Node, declare, member, pointer},
     numbers::letters_of,
-    quoted::local_kinds,
+    quoted::{Locals, local_kinds},
     texts::{VIEW, literal_view, view_of},
     value::{refused, wrapped},
 };
@@ -24,11 +24,52 @@ impl Writer<'_> {
         }
         let function = self.function_at(at);
         let body = function.body.as_ref().ok_or_else(refused)?;
+        let (params, lines) = self.function_parts(at, false)?;
+        let params = params.join(", ");
+        let gives = self.gives_type(at);
+        let linkage = if self.linked(at) { "" } else { "static " };
+        let head = format!(
+            "{linkage}{}",
+            declare(&gives, &format!("{}({params})", self.functions[at]))
+        );
+        let mine = function.pos.origin == self.origin;
+        Ok(vec![Node::Nest {
+            arms: vec![(head, lines)],
+            effect: Effect::default(),
+            mark: mine.then_some(function.pos.line),
+            end: body
+                .lines
+                .as_ref()
+                .and_then(|lines| lines.end)
+                .filter(|_| mine),
+        }])
+    }
+
+    pub(super) fn function_parts(
+        &mut self,
+        at: usize,
+        hook: bool,
+    ) -> Result<(Vec<String>, Vec<Node>), Error> {
+        let function = self.function_at(at);
+        let body = function.body.as_ref().ok_or_else(refused)?;
         let mut f = Frame::new(self.names.clone(), at);
+        if hook {
+            f.names.keep("self");
+            if let Some(owner) = function.method_of
+                && self.program.structs[owner].drop == Some(at)
+            {
+                f.drop_exit = Some(false);
+            }
+        }
         f.types.clone_from(&function.locals);
-        let (quoted, counters) = local_kinds(body, &function.locals, function.params);
+        let Locals {
+            quoted,
+            counters,
+            atomics,
+        } = local_kinds(body, &function.locals, function.params, self.program);
+        f.atomics = atomics;
         f.owned = (0..function.locals.len())
-            .map(|local| function.drops_last(local) && !quoted[local])
+            .map(|local| function.drops_last(local) && !quoted[local] && f.atomics[local].is_none())
             .collect();
         f.lent = (0..function.locals.len())
             .map(|local| function.lent.contains(&local))
@@ -44,7 +85,9 @@ impl Writer<'_> {
                 .names
                 .get(local)
                 .map_or_else(|| format!("local{local}"), Clone::clone);
-            let name = if *ty == Type::Unit {
+            let name = if local == 0 && hook {
+                "self".to_string()
+            } else if *ty == Type::Unit {
                 String::new()
             } else {
                 f.names.local(&base)
@@ -61,19 +104,27 @@ impl Writer<'_> {
         if (function.struct_method || function.changing) && !f.locals[0].is_empty() {
             f.locals[0] = format!("(*{})", f.locals[0]);
         }
-        let params = params.join(", ");
-        let gives = self.gives_type(at);
-        let linkage = if self.linked(at) { "" } else { "static " };
-        let head = format!(
-            "{linkage}{}",
-            declare(&gives, &format!("{}({params})", self.functions[at]))
-        );
         let locals: Vec<(usize, Type)> = function.locals.iter().copied().enumerate().collect();
         for (local, ty) in locals.into_iter().skip(function.params) {
             if counters.contains(&local) {
                 continue;
             }
             // A value the checker knows while it builds has no C.
+            if let Some(inner) = f.atomics[local] {
+                if matches!(inner, Type::Struct(_) | Type::Handle(_)) {
+                    f.line(format!(
+                        "_Atomic({}) {} = ({}){{}};",
+                        self.c_type(inner),
+                        f.locals[local],
+                        self.c_type(inner)
+                    ));
+                    continue;
+                }
+                let native = format!("_Atomic {}", self.c_type(inner));
+                f.line(format!("{native} {} = 0;", f.locals[local]));
+                f.declared.push((f.locals[local].clone(), native));
+                continue;
+            }
             let c_type = if quoted[local] {
                 VIEW.to_string()
             } else {
@@ -125,18 +176,10 @@ impl Writer<'_> {
         if !leaves {
             self.give_back(at, &tail, &mut f);
         }
-        let lines = f.done();
-        let mine = function.pos.origin == self.origin;
-        Ok(vec![Node::Nest {
-            arms: vec![(head, lines)],
-            effect: Effect::default(),
-            mark: mine.then_some(function.pos.line),
-            end: body
-                .lines
-                .as_ref()
-                .and_then(|lines| lines.end)
-                .filter(|_| mine),
-        }])
+        if f.drop_exit == Some(true) {
+            f.line("drop_fields: ;");
+        }
+        Ok((params, f.done()))
     }
 
     /// The `return` of the function at `at` with the value `value`.
@@ -230,6 +273,19 @@ impl Writer<'_> {
         match statement {
             // A local that reads a value where it stays gets it with no
             // copy.
+            Statement::Set { place, value, .. } if f.atomics[place.local].is_some() => {
+                let ExprKind::Call { args, .. } = &value.kind else {
+                    return Err(refused());
+                };
+                let input = self.value(&args[0], f)?;
+                let name = &f.locals[place.local];
+                let line = if matches!(args[0].ty, Type::Struct(_) | Type::Handle(_)) {
+                    format!("atomic_store(&{name}, ({}));", input.text)
+                } else {
+                    format!("{name} = {};", input.text)
+                };
+                f.assign(place.local, line);
+            }
             Statement::Set { place, value, .. } if quoted_set(place, f) => {
                 let letters = letters_of(value).ok_or_else(refused)?;
                 let name = f.locals[place.local].clone();
@@ -312,7 +368,7 @@ impl Writer<'_> {
     pub(super) fn drop_locals(&mut self, drops: &[usize], f: &mut Frame) {
         for &local in drops {
             let ty = f.types[local];
-            if !self.counted(ty) || f.views[local] {
+            if !self.counted(ty) || f.views[local] || f.atomics[local].is_some() {
                 continue;
             }
             let name = f.locals[local].clone();
@@ -341,7 +397,10 @@ impl Writer<'_> {
             }
         }
         let value = given.map(|held| f.settle_one(held)).unwrap_or_default();
-        if value.is_empty() {
+        if let Some(used) = &mut f.drop_exit {
+            *used = true;
+            f.line("goto drop_fields;");
+        } else if value.is_empty() {
             f.line("return;");
         } else {
             f.line(format!("return {value};"));

@@ -295,16 +295,49 @@ mod tests {
                     .regions
                     .iter()
                     .any(|region| region.lines.contains(&head));
-                let drop = lines[head].starts_with("static void drop_")
+                let lifecycle = (lines[head].starts_with("static void drop_")
+                    || lines[head].starts_with("static void clone_"))
                     && (lines[head].ends_with("*self) {")
                         || lines[head].ends_with("(void *ptr, const math_type *) {"));
                 assert!(
-                    own || body >= 2 || (drop && body == 1),
+                    own || body >= 2 || (lifecycle && body == 1),
                     "{name}: `{}` does 1 thing:\n{}",
                     lines[head],
                     made.text
                 );
             }
+        }
+    }
+
+    #[test]
+    fn clone_and_drop_join_their_generated_functions() {
+        let text = r#"Note {
+    text: Text
+}
+
+Note {
+    clone {
+        print("clone {text}")
+    }
+
+    drop {
+        print("drop {text}")
+    }
+}
+
+main {
+    note = Note { text: "hello" }
+    copy = note.clone()
+    print(copy.text)
+}
+"#;
+        let Ok(made) = c_of_text(text, "main.math") else {
+            panic!("main.math has no C");
+        };
+        let starts = made.starts(text);
+        for (part, line) in [("clone %t", 7), ("drop %t", 11)] {
+            let (lines, c) = piece_of(text, &made.text, &starts, part);
+            assert_eq!(lines.start, line, "{c:?}");
         }
     }
 

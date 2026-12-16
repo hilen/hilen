@@ -35,12 +35,3 @@ void math_closure_drop(math_closure closure) {
     free(closure.copies);
     math_live--;
 }
-
-void math_closure_clone_at(void *ptr, const math_type *) {
-    math_closure *closure = ptr;
-    *closure = math_closure_clone(closure);
-}
-
-void math_closure_drop_at(void *ptr, const math_type *) {
-    math_closure_drop(*(math_closure *)ptr);
-}

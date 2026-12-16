@@ -3,11 +3,36 @@
 //! `TextView` in C, with no block and no drop. The same walk tells whether
 //! code changes a local that a view points into.
 
-use super::numbers::letters_of;
-use crate::typed::{Block, Expr, ExprKind, Inside, Piece, Place, Statement, Type, heap::HeapOp};
+use super::{numbers::letters_of, threads::atomic_operation};
+use crate::typed::{
+    Block, Expr, ExprKind, Inside, Piece, Place, Program, Statement, Type, heap::HeapOp,
+};
 
-pub(super) fn local_kinds(body: &Block, types: &[Type], params: usize) -> (Vec<bool>, Vec<usize>) {
+pub(super) struct Locals {
+    pub(super) quoted: Vec<bool>,
+    pub(super) counters: Vec<usize>,
+    pub(super) atomics: Vec<Option<Type>>,
+}
+
+pub(super) fn local_kinds(
+    body: &Block,
+    types: &[Type],
+    params: usize,
+    program: &Program,
+) -> Locals {
+    let atomics = types
+        .iter()
+        .enumerate()
+        .map(|(local, ty)| match *ty {
+            Type::Struct(at) if local >= params && program.structs[at].name == "Atomic" => {
+                program.structs[at].of.first().copied()
+            }
+            _ => None,
+        })
+        .collect();
     let mut tally = Tally {
+        program: Some(program),
+        atomics,
         counters: Vec::new(),
         sets: vec![0; types.len()],
         quoted: vec![true; types.len()],
@@ -21,7 +46,16 @@ pub(super) fn local_kinds(body: &Block, types: &[Type], params: usize) -> (Vec<b
                 && tally.quoted[local]
         })
         .collect();
-    (quoted, tally.counters)
+    for (local, ty) in tally.atomics.iter_mut().enumerate() {
+        if tally.sets[local] != 1 {
+            *ty = None;
+        }
+    }
+    Locals {
+        quoted,
+        counters: tally.counters,
+        atomics: tally.atomics,
+    }
 }
 
 /// Whether the code of `exprs` and `blocks` sets, changes or moves any of
@@ -33,6 +67,8 @@ pub(super) fn changes<'e>(
     count: usize,
 ) -> bool {
     let mut tally = Tally {
+        program: None,
+        atomics: Vec::new(),
         counters: Vec::new(),
         sets: vec![0; count],
         quoted: vec![true; count],
@@ -49,7 +85,9 @@ pub(super) fn changes<'e>(
     })
 }
 
-struct Tally {
+struct Tally<'a> {
+    program: Option<&'a Program>,
+    atomics: Vec<Option<Type>>,
     counters: Vec<usize>,
     /// How many `Set` statements give each local a whole new value.
     sets: Vec<u32>,
@@ -57,8 +95,15 @@ struct Tally {
     quoted: Vec<bool>,
 }
 
-impl Tally {
+impl Tally<'_> {
+    fn escapes(&mut self, local: usize) {
+        if let Some(ty) = self.atomics.get_mut(local) {
+            *ty = None;
+        }
+    }
+
     fn changed(&mut self, local: usize) {
+        self.escapes(local);
         if let Some(quoted) = self.quoted.get_mut(local) {
             *quoted = false;
         }
@@ -89,7 +134,14 @@ impl Tally {
     fn statement(&mut self, statement: &Statement) {
         match statement {
             Statement::Set { place, value, .. } => {
-                if place.hops.is_empty() && place.ty == Type::Text {
+                if self.atomics.get(place.local).is_some_and(Option::is_some)
+                    && place.hops.is_empty()
+                    && let ExprKind::Call { function, .. } = &value.kind
+                    && let Some(program) = self.program
+                    && program.functions[*function].import_c.as_deref() == Some("Atomic_new")
+                {
+                    self.sets[place.local] += 1;
+                } else if place.hops.is_empty() && place.ty == Type::Text {
                     if let Some(sets) = self.sets.get_mut(place.local) {
                         *sets += 1;
                     }
@@ -156,8 +208,8 @@ impl Tally {
             | ExprKind::Whole(_)
             | ExprKind::PrintText(..)
             | ExprKind::Text(_)
-            | ExprKind::Known(_)
-            | ExprKind::Local(_) => {}
+            | ExprKind::Known(_) => {}
+            ExprKind::Local(local) => self.escapes(*local),
             ExprKind::Heap(HeapOp::Move { local, .. }) => self.changed(*local),
             ExprKind::MovedOut { local, part, place } => {
                 self.changed(*local);
@@ -205,8 +257,22 @@ impl Tally {
                 }
             }
             ExprKind::Variant { values, .. } | ExprKind::Array(values) => self.all(values),
-            ExprKind::Call { args, changed, .. } => {
-                self.all(args);
+            ExprKind::Call {
+                function,
+                args,
+                changed,
+            } => {
+                if let Some(program) = self.program
+                    && program.functions[*function]
+                        .import_c
+                        .as_deref()
+                        .is_some_and(atomic_operation)
+                    && matches!(args.first().map(|arg| &arg.kind), Some(ExprKind::Local(_)))
+                {
+                    self.all(&args[1..]);
+                } else {
+                    self.all(args);
+                }
                 if let Some(place) = changed {
                     self.place(place);
                 }

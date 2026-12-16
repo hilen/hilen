@@ -33,6 +33,7 @@ mod system;
 mod templates;
 mod testing;
 mod texts;
+mod threads;
 mod time;
 mod type_names;
 mod unwrap;

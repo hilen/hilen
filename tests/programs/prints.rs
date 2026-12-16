@@ -52,7 +52,10 @@ main {
     }
     assert!(!c.contains("math_print_begin"), "{c}");
     assert!(c.contains("Array_write(words, &table_Text_list);"), "{c}");
-    assert!(c.contains("    .write = math_write_text_at,\n"), "{c}");
+    assert!(
+        c.contains("    .write = math_write_text_callback,\n"),
+        "{c}"
+    );
     // A struct that 1 `math_printf` writes has no helper of its own.
     assert!(!c.contains("write_Point"), "{c}");
 }
@@ -123,18 +126,18 @@ main {
     assert!(output.status.success());
     let c = read_to_string(dir.path().join("target/.c/main/main.c")).unwrap();
     for line in [
-        "    .write = math_write_int8_at,\n",
-        "    .write = math_write_uint8_at,\n",
-        "    .write = math_write_int16_at,\n",
-        "    .write = math_write_uint32_at,\n",
-        "    .write = math_write_int128_at,\n",
-        "    .write = math_write_uint128_at,\n",
-        "    .write = math_write_float_at,\n",
-        "    .write = math_write_double_at,\n",
-        "    .write = math_write_bool_at,\n",
-        "    .write = Array_write_at,\n    .inner = &table_Z_list,\n",
-        "    .write = write_Tagged,\n",
-        "    .key_write = math_write_text_at,\n",
+        "    .write = math_write_int8_callback,\n",
+        "    .write = math_write_uint8_callback,\n",
+        "    .write = math_write_int16_callback,\n",
+        "    .write = math_write_uint32_callback,\n",
+        "    .write = math_write_int128_callback,\n",
+        "    .write = math_write_uint128_callback,\n",
+        "    .write = math_write_float_callback,\n",
+        "    .write = math_write_double_callback,\n",
+        "    .write = math_write_bool_callback,\n",
+        "    .write = Array_write_callback,\n    .inner = &table_Z_list,\n",
+        "    .write = write_Tagged_callback,\n",
+        "    .key_write = math_write_text_callback,\n",
         "Dictionary_write(",
     ] {
         assert!(c.contains(line), "{line} is not in:\n{c}");
@@ -144,25 +147,15 @@ main {
     let point = c.split_once("} Point;").unwrap().1;
     let before_shape = point.split_once("typedef enum Shape_Case").unwrap().0;
     assert!(
-        before_shape.contains("static void write_Point(void *ptr, const math_type *) {"),
+        before_shape.contains("static void write_Point(Point *value) {"),
         "{c}"
     );
     assert!(!c.contains("write_Point(&"), "{c}");
-    let writers: Vec<&str> = c
-        .lines()
-        .filter(|line| {
-            line.starts_with("static void write_")
-                && !line.starts_with("static void write_fields_")
-                && line.ends_with(" {")
-        })
-        .collect();
-    assert!(!writers.is_empty(), "{c}");
-    for writer in writers {
-        assert!(
-            writer.ends_with("(void *ptr, const math_type *) {"),
-            "{writer} takes no address:\n{c}"
-        );
-    }
+    assert!(
+        c.contains("write_Point_callback(void *ptr, const math_type *) {"),
+        "{c}"
+    );
+    assert!(c.contains("write_Point(ptr);"), "{c}");
 }
 
 #[test]

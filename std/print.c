@@ -4,6 +4,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "callbacks.h"
 #include "memory.h"
 #include "number.h"
 #include "print.h"
@@ -17,13 +18,13 @@ typedef struct math_level {
     size_t holds;
 } math_level;
 
-static math_level math_base = {};
-static math_level *math_levels = nullptr;
-static size_t math_depth = 0;
-static size_t math_capacity = 0;
-static char math_held[4096] = {};
-static size_t math_held_length = 0;
-static int math_held_to = MATH_STDOUT;
+static thread_local math_level math_base = {};
+static thread_local math_level *math_levels = nullptr;
+static thread_local size_t math_depth = 0;
+static thread_local size_t math_capacity = 0;
+static thread_local char math_held[4096] = {};
+static thread_local size_t math_held_length = 0;
+static thread_local int math_held_to = MATH_STDOUT;
 
 static math_level *math_top() {
     return math_depth > 0 ? &math_levels[math_depth - 1] : &math_base;
@@ -281,64 +282,6 @@ void math_print_bool_line(bool value) {
     math_print_bytes(value ? "true\n" : "false\n", value ? 5 : 6);
 }
 
-void math_write_int8_at(void *ptr, const math_type *) {
-    math_print_int64(*(int8_t *)ptr);
-}
-
-void math_write_int16_at(void *ptr, const math_type *) {
-    math_print_int64(*(int16_t *)ptr);
-}
-
-void math_write_int32_at(void *ptr, const math_type *) {
-    math_print_int64(*(int32_t *)ptr);
-}
-
-void math_write_int64_at(void *ptr, const math_type *) {
-    math_print_int64(*(int64_t *)ptr);
-}
-
-void math_write_int128_at(void *ptr, const math_type *) {
-    __int128 value = *(__int128 *)ptr;
-    math_print_int128((uint64_t)value, (uint64_t)(value >> 64), 1);
-}
-
-void math_write_uint8_at(void *ptr, const math_type *) {
-    math_print_uint64(*(uint8_t *)ptr);
-}
-
-void math_write_uint16_at(void *ptr, const math_type *) {
-    math_print_uint64(*(uint16_t *)ptr);
-}
-
-void math_write_uint32_at(void *ptr, const math_type *) {
-    math_print_uint64(*(uint32_t *)ptr);
-}
-
-void math_write_uint64_at(void *ptr, const math_type *) {
-    math_print_uint64(*(uint64_t *)ptr);
-}
-
-void math_write_uint128_at(void *ptr, const math_type *) {
-    math_uint128 value = *(math_uint128 *)ptr;
-    math_print_int128((uint64_t)value, (uint64_t)(value >> 64), 0);
-}
-
-void math_write_double_at(void *ptr, const math_type *) {
-    math_print_double(*(double *)ptr);
-}
-
-void math_write_float_at(void *ptr, const math_type *) {
-    math_print_float(*(float *)ptr);
-}
-
-void math_write_bool_at(void *ptr, const math_type *) {
-    math_print_bool(*(bool *)ptr);
-}
-
-void math_write_text_at(void *ptr, const math_type *) {
-    math_print_quoted(((Text *)ptr)->view);
-}
-
 static void math_write_case(const char *name, void *value, math_on_element write,
                             const math_type *inner) {
     math_print_hold();
@@ -358,7 +301,7 @@ void Option_write(Option option, math_on_element write, const math_type *inner) 
 
 void Result_write(bool ok, void *value, math_on_element write, const math_type *inner) {
     if (!ok) {
-        math_write_case("Err(", value, math_write_text_at, nullptr);
+        math_write_case("Err(", value, math_write_text_callback, nullptr);
     } else if (write == nullptr) {
         math_print_c("Ok");
     } else {
@@ -498,4 +441,12 @@ Text math_format(const char *format, ...) {
     math_print_values(format, values);
     va_end(values);
     return math_print_end();
+}
+
+void math_print_worker_end() {
+    math_held_flush();
+    for (size_t i = 0; i < math_capacity; i++) {
+        free(math_levels[i].bytes.bytes);
+    }
+    free(math_levels);
 }

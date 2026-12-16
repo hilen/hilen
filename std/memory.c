@@ -4,9 +4,9 @@
 
 #include "memory.h"
 
-int64_t math_live = 0;
+_Atomic int64_t math_live = 0;
 
-int64_t math_clones = 0;
+_Atomic int64_t math_clones = 0;
 
 static void math_tell_live() {
     fprintf(stderr, "lists left: %lld\n", (long long)math_live);

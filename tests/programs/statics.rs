@@ -1,7 +1,9 @@
 //! The functions behind `static` in the block of a struct, which code calls
 //! on the name of the type.
 
-use super::{error, run};
+use std::fs::read_to_string;
+
+use super::{build, error, run};
 
 #[test]
 fn a_static_function_is_called_on_its_type() {
@@ -301,5 +303,52 @@ Ok(6)
 close notes 7
 notes 7
 "#
+    );
+}
+
+#[test]
+fn clone_and_drop_share_the_field_operations() {
+    let source = r#"Note {
+    text: Text
+    numbers: [Z]
+}
+
+Note {
+    clone {
+        value = text.clone()
+        print("clone {value}")
+    }
+
+    drop {
+        if text == "hello" {
+            print("drop {text}")
+            return
+        }
+        print("empty")
+    }
+}
+
+main {
+    note = Note { text: "hello" numbers: [1 2] }
+    copy = note.clone()
+    print(copy.text)
+}
+"#;
+    let (dir, output) = build(source);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let c = read_to_string(dir.path().join("target/.c/main/main.c")).unwrap();
+    for name in ["clone_Note", "drop_Note"] {
+        assert_eq!(c.matches(&format!("static void {name}(")).count(), 1, "{c}");
+    }
+    assert!(c.contains("clone_Note(Note *self) {"), "{c}");
+    assert!(!c.contains("clone_Note_callback"), "{c}");
+    assert!(!c.contains("Note_clone") && !c.contains("Note_drop"), "{c}");
+    assert_eq!(
+        super::freed(source),
+        "clone hello\nhello\ndrop hello\ndrop hello\n"
     );
 }

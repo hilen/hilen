@@ -6,11 +6,13 @@
    header first. */
 #define _DEFAULT_SOURCE
 
+#include <stdatomic.h>
 #include <stddef.h>
 #include <stdckdint.h>
 #include <stdint.h>
 
 #include "array.h"
+#include "callbacks.h"
 #include "dictionary.h"
 #include "file.h"
 #include "function.h"
@@ -24,6 +26,7 @@
 #include "test.h"
 #include "text.h"
 #include "time.h"
+#include "thread.h"
 
 #include "consts.math.h"
 #include "functions.math.h"
@@ -41,5 +44,6 @@
 #include "file.math.h"
 #include "sqlite.math.h"
 #include "json.math.h"
+#include "thread.math.h"
 
 #endif

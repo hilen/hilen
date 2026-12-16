@@ -1,0 +1,7 @@
+square Z = a * a
+
+main {
+    job = Thread.spawn(7, square)
+    print(job.join)
+    print(job.finished)
+}

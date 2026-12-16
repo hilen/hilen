@@ -1,0 +1,15 @@
+count(counter: Atomic<Z>) -> Z {
+    for i in 0..1000000 {
+        counter.add(1);
+    }
+    1000000
+}
+
+main {
+    counter = Atomic.new(0)
+    first = Thread.spawn(counter, count)
+    second = Thread.spawn(counter, count)
+    expected = first.join + second.join
+    print(counter.load)
+    print(counter.load == expected)
+}

@@ -14,6 +14,7 @@ use super::{
 };
 use crate::{
     error::Error,
+    library::shared_method,
     typed::{CKind, Expr, ExprKind, Place, Type, c_kind, heap::HeapOp},
 };
 
@@ -40,7 +41,19 @@ impl Writer<'_> {
         {
             return self.text_append(given, place, f);
         }
-        let direct = self.function_at(function).import_c.clone();
+        if let Some(Expr {
+            kind: ExprKind::Local(local),
+            ..
+        }) = args.first()
+            && f.atomics.get(*local).is_some_and(Option::is_some)
+        {
+            return self.local_atomic_call(function, *local, &args[1..], discard, f);
+        }
+        let direct = self
+            .function_at(function)
+            .import_c
+            .clone()
+            .filter(|symbol| !shared_method(symbol));
         if direct.is_some() {
             self.direct.borrow_mut().insert(function);
         } else {
@@ -625,7 +638,12 @@ impl Writer<'_> {
             CKind::Bool => CExpr::fixed(format!("(bool){raw}")),
             CKind::Text { optional } | CKind::Handle { optional, .. } => {
                 let (held, address) = if matches!(kind, CKind::Text { .. }) {
-                    let copy = f.temp("Text", "text", &format!("Text_of_c({raw})"), true);
+                    let copy = f.temp(
+                        "Text",
+                        "text",
+                        &format!("Text_of_c((const char *){raw})"),
+                        true,
+                    );
                     if let Some(free) = free {
                         if free == FREE {
                             self.include(STDLIB_H);

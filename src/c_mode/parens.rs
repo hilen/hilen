@@ -115,11 +115,15 @@ fn alone(
             matches!(before, Some("return" | "=")) && after == Some(";") && end + 2 == tokens.len()
         }
     };
+    // A macro splits arguments at commas inside braces too.
+    let macro_arg = matches!(outer, Some((at, true)) if *at > 0
+        && piece(text, &tokens[*at - 1]).starts_with("atomic_"));
     let mut depth = 0_usize;
     whole
         && tokens[start + 1..end]
             .iter()
             .all(|token| match piece(text, token) {
+                "{" | "}" | "[" | "]" if macro_arg => true,
                 "(" | "{" | "[" => {
                     depth += 1;
                     true

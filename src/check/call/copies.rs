@@ -86,8 +86,9 @@ impl<'a> Scope<'a> {
             return Err(self.untold(template, &told, missing, pos));
         };
         let own = found.owner.as_ref().is_none_or(|owner| !owner.any());
-        if !written && own && told.count() > 0 {
-            let types = (0..told.count()).filter_map(|at| told.get(at)).collect();
+        let given = &found.generics.given;
+        if !written && own && !given.is_empty() {
+            let types = given.iter().filter_map(|&at| told.get(at)).collect();
             self.note_types(pos, types);
         }
         let Some(knowns) = self.knowns_of(template, of, values, places)? else {

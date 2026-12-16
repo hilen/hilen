@@ -6,6 +6,7 @@
 use super::{
     Writer,
     emit::{CExpr, Effect, Frame, Node, address_of, declare, member, pointer},
+    helpers::Kind,
     texts::VIEW,
     types::ADDRESS_SOME,
     value::refused,
@@ -14,6 +15,7 @@ use crate::{
     ast::{ARRAY, DICTIONARY, HEAP, TEXT},
     cdecl::{CDecl, CParam, declaration},
     error::Error,
+    library::shared_method,
     typed::Type,
 };
 
@@ -24,7 +26,6 @@ const OWNERS: [&str; 4] = [TEXT, ARRAY, DICTIONARY, "math_closure"];
 impl Writer<'_> {
     pub(super) fn import_c(&mut self, at: usize, symbol: &str) -> Result<Vec<Node>, Error> {
         let function = self.function_at(at);
-        let decl = declaration(symbol).ok_or_else(refused)?;
         let mut names = self.names.clone();
         let mut locals = Vec::with_capacity(function.params);
         let mut params = Vec::new();
@@ -54,6 +55,10 @@ impl Writer<'_> {
                 &format!("{}({params})", self.functions[at])
             )
         );
+        if shared_method(symbol) {
+            return self.shared_function(at, symbol, head, &locals);
+        }
+        let decl = declaration(symbol).ok_or_else(refused)?;
         let views: Vec<bool> = (0..locals.len())
             .map(|local| self.is_view(at, local))
             .collect();
@@ -185,11 +190,11 @@ impl Writer<'_> {
                     continue;
                 }
                 "math_key_same" => {
-                    args.push(self.same_helper(element.ok_or_else(refused)?));
+                    args.push(self.callback(Kind::Same(element.ok_or_else(refused)?)));
                     continue;
                 }
                 "math_key_less" => {
-                    args.push(self.order_helper(element.ok_or_else(refused)?));
+                    args.push(self.callback(Kind::Order(element.ok_or_else(refused)?)));
                     continue;
                 }
                 "math_less" => {
@@ -197,7 +202,7 @@ impl Writer<'_> {
                     let Type::Function(at) = *ty else {
                         return Err(refused());
                     };
-                    args.push(self.less_helper(element.ok_or_else(refused)?, at));
+                    args.push(self.callback(Kind::Less(element.ok_or_else(refused)?, at)));
                     params.next();
                     args.push(self.address_in(name, *ty, place, f));
                     continue;

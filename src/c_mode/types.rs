@@ -13,6 +13,7 @@ use crate::{
     ast::{OPTION, RESULT},
     cdecl::{defines_struct, std_enums, std_structs},
     layout::{Cases, cases, count},
+    library::shared_type,
     number::{Whole, name_of},
     typed::{Struct, Type},
 };
@@ -202,6 +203,7 @@ impl Writer<'_> {
             .map(Type::Struct)
             .into_iter()
             .chain(own.iter().map(|field| field.ty))
+            .chain(item.of.iter().copied().filter(|_| item.name == "Atomic"))
             .chain(item.cases.iter().flat_map(|case| case.data.iter().copied()))
     }
 
@@ -579,6 +581,12 @@ impl Writer<'_> {
                     continue;
                 }
                 out.line(&format!("    {};", self.member(field.ty, field_name)));
+            }
+            if item.name == "Atomic" {
+                let value = self.c_type(item.of[0]);
+                out.line(&format!("    _Atomic({value}) *value;"));
+            } else if shared_type(&item.name) {
+                out.line("    int64_t state;");
             }
             if item.live {
                 out.line(&format!("    bool {};", self.live[index]));

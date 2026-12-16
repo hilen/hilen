@@ -151,10 +151,17 @@ pub(super) fn read<'a>(
             _ => source.on_type.as_ref().and_then(|name| {
                 match tables.struct_names.of(unit, name)? {
                     Named::Struct(at) => Some(at),
-                    Named::Template(template) => tables
-                        .struct_copies
-                        .get(&(template, signature.copy?.of))
-                        .copied(),
+                    Named::Template(template) => {
+                        if let Type::Struct(at) = gives
+                            && tables.copied[at].is_some_and(|(owner, _)| owner == template)
+                        {
+                            return Some(at);
+                        }
+                        tables
+                            .struct_copies
+                            .get(&(template, signature.copy?.of))
+                            .copied()
+                    }
                     Named::Handle(_) => None,
                 }
             }),

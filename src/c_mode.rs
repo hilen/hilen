@@ -32,6 +32,7 @@ mod quoted;
 mod switch;
 mod tables;
 mod texts;
+mod threads;
 mod tokens;
 mod types;
 mod value;
@@ -346,6 +347,7 @@ impl<'a> Writer<'a> {
                 && !function.on_use
                 && (!function.ready || export)
                 && self.direct_target(at).is_none()
+                && !self.local_hook(at)
             {
                 self.ask(at);
             }

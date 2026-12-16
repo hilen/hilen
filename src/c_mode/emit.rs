@@ -188,6 +188,7 @@ pub(super) enum Loop {
 pub(super) struct Frame {
     /// The place of the function in the program.
     pub(super) function: usize,
+    pub(super) drop_exit: Option<bool>,
     /// The C name of each local.
     pub(super) locals: Vec<String>,
     pub(super) types: Vec<Type>,
@@ -200,6 +201,7 @@ pub(super) struct Frame {
     pub(super) views: Vec<bool>,
     /// Whether each local holds a text in quotes its whole life.
     pub(super) quoted: Vec<bool>,
+    pub(super) atomics: Vec<Option<Type>>,
     /// The C names of the pure functions, see `pure`.
     pub(super) pure: Rc<HashSet<String>>,
     pub(super) result: Type,
@@ -234,12 +236,14 @@ impl Frame {
     pub(super) fn new(names: Names, function: usize) -> Self {
         Self {
             function,
+            drop_exit: None,
             locals: Vec::new(),
             types: Vec::new(),
             owned: Vec::new(),
             lent: Vec::new(),
             views: Vec::new(),
             quoted: Vec::new(),
+            atomics: Vec::new(),
             pure: Rc::default(),
             result: Type::Unit,
             names,

@@ -25,7 +25,4 @@ math_closure math_closure_new(const math_closure_type *type);
 math_closure math_closure_clone(const math_closure *closure);
 void math_closure_drop(math_closure closure);
 
-void math_closure_clone_at(void *ptr, const math_type *inner);
-void math_closure_drop_at(void *ptr, const math_type *inner);
-
 #endif

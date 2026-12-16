@@ -24,18 +24,24 @@ impl Part {
     fn owner(&self, writer: &Writer<'_>) -> Option<usize> {
         match *self {
             Self::Method(at) => writer.function_at(at).method_of,
-            Self::Helper(at) => match writer.helpers.asked[at].0 {
-                Kind::Fields(index)
-                | Kind::Clone(Type::Struct(index))
-                | Kind::Drop(Type::Struct(index))
-                | Kind::DropAt(Type::Struct(index))
-                | Kind::Hash(Type::Struct(index))
-                | Kind::Same(Type::Struct(index))
-                | Kind::Less(Type::Struct(index), _)
-                | Kind::Order(Type::Struct(index))
-                | Kind::Write(Type::Struct(index)) => Some(index),
-                _ => None,
-            },
+            Self::Helper(at) => {
+                let kind = &writer.helpers.asked[at].0;
+                let target = match kind {
+                    Kind::Callback(target) => target.as_ref(),
+                    _ => kind,
+                };
+                match *target {
+                    Kind::Fields(index)
+                    | Kind::Clone(Type::Struct(index))
+                    | Kind::Drop(Type::Struct(index))
+                    | Kind::Hash(Type::Struct(index))
+                    | Kind::Same(Type::Struct(index))
+                    | Kind::Less(Type::Struct(index), _)
+                    | Kind::Order(Type::Struct(index))
+                    | Kind::Write(Type::Struct(index)) => Some(index),
+                    _ => None,
+                }
+            }
             Self::Copies | Self::Constant(_) | Self::Table => None,
         }
     }
@@ -95,11 +101,10 @@ impl Writer<'_> {
         }
         // These prototypes need the type before the first call.
         for (kind, name) in &self.helpers.asked {
-            if matches!(kind, Kind::Fields(_) | Kind::Drop(_))
-                && let Some(slot) = words(&self.helper_head(kind, name))
-                    .filter_map(|word| positions.get(word))
-                    .copied()
-                    .max()
+            if let Some(slot) = words(&self.helper_head(kind, name))
+                .filter_map(|word| positions.get(word))
+                .copied()
+                .max()
             {
                 positions.insert(name.clone(), slot);
             }
@@ -174,11 +179,6 @@ impl Writer<'_> {
             body.nodes(nodes, 0);
             let start = positions.get(&self.structs[owner]).copied().unwrap_or(last);
             let after = start.max(last_type(&body, &positions).unwrap_or(0));
-            constants.extend(
-                words(body.text())
-                    .filter(|word| names.contains(word))
-                    .map(String::from),
-            );
             sections.push(Section {
                 after,
                 body,
@@ -188,6 +188,11 @@ impl Writer<'_> {
         // Keep the entire group together when one method needs a later type.
         let mut group_end = vec![0; self.structs.len()];
         for section in &sections {
+            constants.extend(
+                words(section.body.text())
+                    .filter(|word| names.contains(word))
+                    .map(String::from),
+            );
             if let Some(owner) = section.kind.owner(self) {
                 group_end[owner] = group_end[owner].max(section.after);
             }
@@ -302,6 +307,16 @@ impl Writer<'_> {
                 match section.kind {
                     Part::Method(at) if self.mine(at) => {
                         regions.push(self.function_region(at, first, out.at()));
+                    }
+                    Part::Helper(index) => {
+                        let hook = match self.helpers.asked[index].0 {
+                            Kind::Clone(Type::Struct(i)) => self.program.structs[i].copy,
+                            Kind::Drop(Type::Struct(i)) => self.program.structs[i].drop,
+                            _ => None,
+                        };
+                        if let Some(at) = hook.filter(|at| self.mine(*at) && self.local_hook(*at)) {
+                            regions.push(self.function_region(at, first, out.at()));
+                        }
                     }
                     Part::Constant(at) => {
                         let constant = &self.program.constants[at];

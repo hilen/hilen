@@ -5,8 +5,8 @@
 
 #include "random.h"
 
-static uint64_t math_chance = 0;
-static int math_chance_set = 0;
+static thread_local uint64_t math_chance = 0;
+static thread_local int math_chance_set = 0;
 
 void math_seed(uint64_t start) {
     math_chance = start;

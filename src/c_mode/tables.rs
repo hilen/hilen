@@ -5,7 +5,7 @@
 use super::{
     Writer,
     emit::{Out, declare},
-    helpers::TABLE,
+    helpers::{Kind, TABLE},
     types::list_class,
 };
 use crate::typed::Type;
@@ -19,13 +19,13 @@ impl Writer<'_> {
             return "nullptr".to_string();
         }
         match ty {
-            Type::Text => "Text_drop_at".to_string(),
-            Type::Array(_) => "Array_drop_at".to_string(),
-            Type::Dict(_) => "Dictionary_drop_at".to_string(),
-            Type::Heap(_) => "Heap_drop_at".to_string(),
-            Type::Weak(_) => "Weak_drop_at".to_string(),
-            Type::Function(_) => "math_closure_drop_at".to_string(),
-            _ => self.drop_callback(ty),
+            Type::Text => "Text_drop_callback".to_string(),
+            Type::Array(_) => "Array_drop_callback".to_string(),
+            Type::Dict(_) => "Dictionary_drop_callback".to_string(),
+            Type::Heap(_) => "Heap_drop_callback".to_string(),
+            Type::Weak(_) => "Weak_drop_callback".to_string(),
+            Type::Function(_) => "math_closure_drop_callback".to_string(),
+            _ => self.callback(Kind::Drop(ty)),
         }
     }
 
@@ -37,19 +37,19 @@ impl Writer<'_> {
             return "nullptr".to_string();
         }
         match ty {
-            Type::Text => "Text_clone_at".to_string(),
-            Type::Array(_) => "Array_clone_at".to_string(),
-            Type::Dict(_) => "Dictionary_clone_at".to_string(),
-            Type::Heap(_) => "Heap_clone_at".to_string(),
-            Type::Weak(_) => "Weak_copy_at".to_string(),
-            Type::Function(_) => "math_closure_clone_at".to_string(),
+            Type::Text => "Text_clone_callback".to_string(),
+            Type::Array(_) => "Array_clone_callback".to_string(),
+            Type::Dict(_) => "Dictionary_clone_callback".to_string(),
+            Type::Heap(_) => "Heap_clone_callback".to_string(),
+            Type::Weak(_) => "Weak_copy_callback".to_string(),
+            Type::Function(_) => "math_closure_clone_callback".to_string(),
             Type::Struct(index)
                 if self.program.structs[index].drop.is_some()
                     && self.program.structs[index].copy.is_none() =>
             {
-                "Heap_clone_at".to_string()
+                "Heap_clone_callback".to_string()
             }
-            _ => self.clone_helper(ty),
+            _ => self.callback(Kind::Clone(ty)),
         }
     }
 
@@ -102,17 +102,17 @@ impl Writer<'_> {
         match ty {
             Type::Whole(whole) => {
                 let sign = if whole.signed { "int" } else { "uint" };
-                format!("math_write_{sign}{}_at", whole.bits)
+                format!("math_write_{sign}{}_callback", whole.bits)
             }
-            Type::Real => "math_write_double_at".to_string(),
-            Type::Float32 => "math_write_float_at".to_string(),
-            Type::Bool => "math_write_bool_at".to_string(),
-            Type::Text => "math_write_text_at".to_string(),
+            Type::Real => "math_write_double_callback".to_string(),
+            Type::Float32 => "math_write_float_callback".to_string(),
+            Type::Bool => "math_write_bool_callback".to_string(),
+            Type::Text => "math_write_text_callback".to_string(),
             Type::Array(_) | Type::Dict(_) => {
                 self.written_table(ty);
-                format!("{}_write_at", list_class(ty))
+                format!("{}_write_callback", list_class(ty))
             }
-            _ => self.write_helper(ty),
+            _ => self.callback(Kind::Write(ty)),
         }
     }
 
@@ -151,8 +151,8 @@ impl Writer<'_> {
             self.in_place_clone(key);
             self.in_place_drop(key);
             self.inner_table(key);
-            self.hash_helper(key);
-            self.same_helper(key);
+            self.callback(Kind::Hash(key));
+            self.callback(Kind::Same(key));
         }
         self.helpers.tables.push((key, value, name.clone()));
         name
@@ -169,7 +169,7 @@ impl Writer<'_> {
     ) {
         let value_c = self.sized(value);
         let size = size_of(value_c.as_deref());
-        let (key_size, value_at, slot) = match key {
+        let (key_size, value_offset, slot) = match key {
             None => ("0".to_string(), "0".to_string(), size.clone()),
             Some(key) => match (self.sized(key), value_c) {
                 (Some(key_c), Some(value_c)) => {
@@ -197,7 +197,7 @@ impl Writer<'_> {
         out.line(&format!("static const math_type {name} = {{"));
         out.line(&format!("    .size = {size},"));
         out.line(&format!("    .key_size = {key_size},"));
-        out.line(&format!("    .value_at = {value_at},"));
+        out.line(&format!("    .value_offset = {value_offset},"));
         out.line(&format!("    .slot = {slot},"));
         out.line(&format!("    .clone = {clone},"));
         out.line(&format!("    .release = {release},"));
@@ -211,8 +211,8 @@ impl Writer<'_> {
         if let Some(key) = key {
             let key_clone = self.in_place_clone(key);
             let key_release = self.in_place_drop(key);
-            let hash = self.hash_helper(key);
-            let same = self.same_helper(key);
+            let hash = self.callback(Kind::Hash(key));
+            let same = self.callback(Kind::Same(key));
             out.line(&format!("    .key_clone = {key_clone},"));
             out.line(&format!("    .key_release = {key_release},"));
             if writes {

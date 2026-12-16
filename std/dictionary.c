@@ -22,8 +22,8 @@ static unsigned char *math_slot(const Dictionary *list, const math_type *type, i
     return list->data + math_states(list->capacity) + at * type->slot;
 }
 
-static unsigned char *math_value_at(const Dictionary *list, const math_type *type, int64_t at) {
-    return math_slot(list, type, at) + type->value_at;
+static unsigned char *math_slot_value(const Dictionary *list, const math_type *type, int64_t at) {
+    return math_slot(list, type, at) + type->value_offset;
 }
 
 static Dictionary math_make(int64_t capacity, const math_type *type) {
@@ -55,7 +55,7 @@ static void math_each_entry(const Dictionary *list, const math_type *type, int u
             continue;
         }
         if (value != nullptr) {
-            value(math_value_at(list, type, at), type->inner);
+            value(math_slot_value(list, type, at), type->inner);
         }
         if (key != nullptr) {
             key(math_slot(list, type, at), type->key_inner);
@@ -82,14 +82,10 @@ void Dictionary_write(Dictionary list, const math_type *type) {
         first = false;
         type->key_write(math_slot(&list, type, at), type->key_inner);
         math_print_c(": ");
-        type->write(math_value_at(&list, type, at), type->inner);
+        type->write(math_slot_value(&list, type, at), type->inner);
     }
     math_print_c("]");
     math_print_release();
-}
-
-void Dictionary_write_at(void *ptr, const math_type *inner) {
-    Dictionary_write(*(Dictionary *)ptr, inner);
 }
 
 Dictionary Dictionary_clone(const Dictionary *list, const math_type *type) {
@@ -207,7 +203,7 @@ void *Dictionary_index_mut(Dictionary *list, void *key, const math_type *type) {
         if (type->key_release != nullptr) {
             type->key_release(key, type->key_inner);
         }
-        return math_value_at(list, type, found);
+        return math_slot_value(list, type, found);
     }
     int64_t taken = 0;
     for (int64_t slot = 0; slot < list->capacity; slot++) {
@@ -225,7 +221,7 @@ void *Dictionary_index_mut(Dictionary *list, void *key, const math_type *type) {
     memset(slot, 0, (size_t)type->slot);
     memcpy(slot, key, (size_t)type->key_size);
     list->count++;
-    return slot + type->value_at;
+    return slot + type->value_offset;
 }
 
 void Dictionary_put(Dictionary *list, void *key, const void *value, const math_type *type) {
@@ -241,7 +237,7 @@ Option Dictionary_get(const Dictionary *list, const void *key, const math_type *
     if (at < 0) {
         return (Option){.tag = OPTION_NONE};
     }
-    return (Option){.tag = OPTION_SOME, .value = math_value_at(list, type, at)};
+    return (Option){.tag = OPTION_SOME, .value = math_slot_value(list, type, at)};
 }
 
 bool Dictionary_contains(const Dictionary *list, const void *key, const math_type *type) {
@@ -253,7 +249,7 @@ void *Dictionary_index(const Dictionary *list, const void *key, const math_type 
     if (at < 0) {
         math_stop("the dictionary has no such key");
     }
-    return math_value_at(list, type, at);
+    return math_slot_value(list, type, at);
 }
 
 void Dictionary_remove(Dictionary *list, const void *key, const math_type *type) {
@@ -262,7 +258,7 @@ void Dictionary_remove(Dictionary *list, const void *key, const math_type *type)
         return;
     }
     if (type->release != nullptr) {
-        type->release(math_value_at(list, type, at), type->inner);
+        type->release(math_slot_value(list, type, at), type->inner);
     }
     if (type->key_release != nullptr) {
         type->key_release(math_slot(list, type, at), type->key_inner);

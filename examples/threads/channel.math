@@ -1,0 +1,10 @@
+receive_message(inbox: Channel<Text>) -> Text = inbox.receive.value_or("closed")
+
+main {
+    inbox: Channel<Text> = Channel.new
+    job = Thread.spawn(inbox, receive_message)
+    inbox.send("Hello from main")
+    inbox.close()
+    print(job.join)
+    print(receive_message(inbox))
+}

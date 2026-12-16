@@ -14,6 +14,7 @@ typedef struct math_decimal {
 
 math_decimal math_shortest(double value);
 math_decimal math_shortest_float(float value);
+void math_print_worker_end();
 void math_print_hold();
 void math_print_release();
 void math_print_c(const char *text);
@@ -31,22 +32,6 @@ void math_print_uint64(uint64_t value);
 void math_print_uint64_line(uint64_t value);
 void math_print_bool(bool value);
 void math_print_bool_line(bool value);
-/* A value at an address written the way `print` writes it inside a
-   value, for the table of a list of it. */
-void math_write_int8_at(void *ptr, const math_type *inner);
-void math_write_int16_at(void *ptr, const math_type *inner);
-void math_write_int32_at(void *ptr, const math_type *inner);
-void math_write_int64_at(void *ptr, const math_type *inner);
-void math_write_int128_at(void *ptr, const math_type *inner);
-void math_write_uint8_at(void *ptr, const math_type *inner);
-void math_write_uint16_at(void *ptr, const math_type *inner);
-void math_write_uint32_at(void *ptr, const math_type *inner);
-void math_write_uint64_at(void *ptr, const math_type *inner);
-void math_write_uint128_at(void *ptr, const math_type *inner);
-void math_write_double_at(void *ptr, const math_type *inner);
-void math_write_float_at(void *ptr, const math_type *inner);
-void math_write_bool_at(void *ptr, const math_type *inner);
-void math_write_text_at(void *ptr, const math_type *inner);
 void Option_write(Option option, math_on_element write, const math_type *inner);
 void Result_write(bool ok, void *value, math_on_element write, const math_type *inner);
 void math_print_begin();

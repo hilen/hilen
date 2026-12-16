@@ -4,8 +4,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
-extern int64_t math_live;
-extern int64_t math_clones;
+extern _Atomic int64_t math_live;
+extern _Atomic int64_t math_clones;
 
 [[noreturn]] void math_stop(const char *message);
 

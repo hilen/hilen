@@ -15,6 +15,7 @@ use super::{
     Region, Writer,
     emit::{CExpr, Frame, Node, Out, address_of, declare, member, pointer},
     names::clean,
+    threads::shared_hook,
     types::{PARENT, list_class},
 };
 use crate::{
@@ -30,14 +31,9 @@ pub(super) const TABLE: &str = "table_";
 /// What a helper is for.
 #[derive(Clone, PartialEq, Eq, Hash)]
 pub(super) enum Kind {
-    /// Copies the struct value at an address where it stands, so it shares
-    /// nothing with the value its bits came from. The table of a list of it
-    /// calls it too.
     Clone(Type),
-    /// Drops the struct value at an address: runs its `drop`, then drops
-    /// its fields. The table of a list of it calls it too.
+    Callback(Box<Kind>),
     Drop(Type),
-    DropAt(Type),
     Hash(Type),
     Same(Type),
     /// Gives 2 elements to a function value and says if the first goes in
@@ -129,7 +125,7 @@ impl Writer<'_> {
         once.then(|| text.clone())
     }
 
-    pub(super) fn clone_helper(&mut self, ty: Type) -> String {
+    fn clone_helper(&mut self, ty: Type) -> String {
         let base = format!("clone_{}", self.tag(ty));
         self.helper(Kind::Clone(ty), &base)
     }
@@ -139,30 +135,35 @@ impl Writer<'_> {
         self.helper(Kind::Drop(ty), &base)
     }
 
-    pub(super) fn drop_callback(&mut self, ty: Type) -> String {
-        let drop = self.drop_helper(ty);
-        self.helper(Kind::DropAt(ty), &format!("{drop}_at"))
+    pub(super) fn callback(&mut self, kind: Kind) -> String {
+        let target = match kind {
+            Kind::Clone(ty) => self.clone_helper(ty),
+            Kind::Drop(ty) => self.drop_helper(ty),
+            Kind::Write(ty) => self.write_helper(ty),
+            Kind::Same(Type::Text) => return "Text_same_callback".to_string(),
+            Kind::Hash(Type::Text) => return "Text_hash_callback".to_string(),
+            Kind::Same(ty) => self.same_helper(ty),
+            Kind::Hash(ty) => self.helper(kind.clone(), &format!("hash_{}", self.tag(ty))),
+            Kind::Order(ty) => self.helper(kind.clone(), &format!("order_{}", self.tag(ty))),
+            Kind::Less(ty, _) => self.helper(kind.clone(), &format!("less_{}", self.tag(ty))),
+            Kind::CopiesDrop(at) => {
+                self.helper(kind.clone(), &format!("drop_copies_{}", self.functions[at]))
+            }
+            Kind::CopiesClone(at) => self.helper(
+                kind.clone(),
+                &format!("clone_copies_{}", self.functions[at]),
+            ),
+            Kind::Fields(_) | Kind::Callback(_) => unreachable!(),
+        };
+        self.helper(
+            Kind::Callback(Box::new(kind)),
+            &format!("{target}_callback"),
+        )
     }
 
     pub(super) fn same_helper(&mut self, ty: Type) -> String {
-        if ty == Type::Text {
-            return "Text_same_at".to_string();
-        }
         let base = format!("same_{}", self.tag(ty));
         self.helper(Kind::Same(ty), &base)
-    }
-
-    pub(super) fn hash_helper(&mut self, ty: Type) -> String {
-        if ty == Type::Text {
-            return "Text_hash_at".to_string();
-        }
-        let base = format!("hash_{}", self.tag(ty));
-        self.helper(Kind::Hash(ty), &base)
-    }
-
-    pub(super) fn less_helper(&mut self, ty: Type, at: usize) -> String {
-        let base = format!("less_{}", self.tag(ty));
-        self.helper(Kind::Less(ty, at), &base)
     }
 
     pub(super) fn operator_call(
@@ -193,11 +194,6 @@ impl Writer<'_> {
         }
     }
 
-    pub(super) fn order_helper(&mut self, ty: Type) -> String {
-        let base = format!("order_{}", self.tag(ty));
-        self.helper(Kind::Order(ty), &base)
-    }
-
     pub(super) fn write_helper(&mut self, ty: Type) -> String {
         let base = format!("write_{}", self.tag(ty));
         self.helper(Kind::Write(ty), &base)
@@ -220,10 +216,8 @@ impl Writer<'_> {
         let name = self.names.fresh(&format!("{}_type", self.functions[at]));
         self.helpers.copies.insert(at);
         if self.owns_copies(at, lent) {
-            let base = format!("drop_copies_{}", self.functions[at]);
-            self.helper(Kind::CopiesDrop(at), &base);
-            let base = format!("clone_copies_{}", self.functions[at]);
-            self.helper(Kind::CopiesClone(at), &base);
+            self.callback(Kind::CopiesDrop(at));
+            self.callback(Kind::CopiesClone(at));
         }
         self.helpers
             .closures
@@ -281,37 +275,92 @@ impl Writer<'_> {
     /// The head of a helper, with the names of what it takes.
     fn helper_head(&self, kind: &Kind, name: &str) -> String {
         match kind {
-            // A function value or a handle is written as its type.
-            Kind::Write(ty) if !reads_to_write(*ty) => {
-                format!("static void {name}(void *, const math_type *)")
+            Kind::Write(ty) => {
+                let param = if reads_to_write(*ty) {
+                    declare(&pointer(&self.c_type(*ty)), "value")
+                } else {
+                    String::new()
+                };
+                format!("static void {name}({param})")
             }
-            Kind::Write(_) => format!("static void {name}(void *ptr, const math_type *)"),
             Kind::Fields(index) => {
                 format!(
                     "static void {name}({})",
                     declare(&self.c_type(Type::Struct(*index)), "value")
                 )
             }
-            Kind::Drop(ty) => {
+            Kind::Clone(ty) | Kind::Drop(ty) => {
                 let receiver = declare(&pointer(&self.c_type(*ty)), "self");
                 format!("static void {name}({receiver})")
             }
-            Kind::Clone(_) | Kind::DropAt(_) => {
-                format!("static void {name}(void *ptr, const math_type *)")
-            }
-            Kind::CopiesDrop(_) | Kind::CopiesClone(_) => {
-                format!("static void {name}(void *ptr)")
-            }
-            Kind::Hash(_) => format!("static uint64_t {name}(const void *ptr)"),
-            Kind::Same(_) | Kind::Order(_) => {
-                format!("static bool {name}(const void *first, const void *second)")
-            }
-            Kind::Less(..) => {
-                format!(
+            Kind::Callback(target) => match **target {
+                Kind::CopiesDrop(_) | Kind::CopiesClone(_) => {
+                    format!("static void {name}(void *ptr)")
+                }
+                Kind::Hash(_) => format!("static uint64_t {name}(const void *ptr)"),
+                Kind::Same(_) | Kind::Order(_) => {
+                    format!("static bool {name}(const void *first, const void *second)")
+                }
+                Kind::Less(..) => format!(
                     "static bool {name}(const void *function, const void *first, const void *second)"
+                ),
+                Kind::Write(ty) if !reads_to_write(ty) => {
+                    format!("static void {name}(void *, const math_type *)")
+                }
+                _ => format!("static void {name}(void *ptr, const math_type *)"),
+            },
+            Kind::CopiesDrop(at) | Kind::CopiesClone(at) => {
+                format!("static void {name}({} *copies)", self.copies_name(*at))
+            }
+            Kind::Hash(ty) => format!("static uint64_t {name}(const {} *value)", self.c_type(*ty)),
+            Kind::Same(ty) | Kind::Order(ty) => {
+                let t = self.c_type(*ty);
+                format!("static bool {name}(const {t} *one, const {t} *other)")
+            }
+            Kind::Less(ty, at) => {
+                let t = self.c_type(*ty);
+                let callback = self.c_type(Type::Function(*at));
+                format!(
+                    "static bool {name}(const {callback} *function, const {t} *one, const {t} *other)"
                 )
             }
         }
+    }
+
+    pub(super) fn local_hook(&self, at: usize) -> bool {
+        let function = self.function_at(at);
+        if function.import_c.as_deref().and_then(shared_hook).is_some() {
+            return true;
+        }
+        let Some(owner) = function.method_of else {
+            return false;
+        };
+        let item = &self.program.structs[owner];
+        (item.copy == Some(at) || item.drop == Some(at))
+            && function.struct_method
+            && function.body.is_some()
+            && !self.linked(at)
+            && (self.mine(at) || function.on_use)
+    }
+
+    fn hook(&mut self, at: usize) -> Result<Vec<Node>, Error> {
+        let mut f = Frame::new(self.names.clone(), at);
+        if let Some((runtime, method, field)) = self
+            .function_at(at)
+            .import_c
+            .as_deref()
+            .and_then(shared_hook)
+        {
+            f.call(format!("{runtime}_{method}(self->{field});"));
+        } else if self.local_hook(at) {
+            let (_, lines) = self.function_parts(at, true)?;
+            return Ok(lines);
+        } else {
+            self.ask(at);
+            let given = self.place_receiver(at, "(*self)");
+            f.call(format!("{}({given});", self.functions[at]));
+        }
+        Ok(f.done())
     }
 
     fn helper_code(&mut self, kind: &Kind, name: &str) -> Result<Vec<Node>, Error> {
@@ -325,19 +374,36 @@ impl Writer<'_> {
         }
         match kind {
             Kind::Clone(ty) => {
-                let place = pointer(&self.c_type(*ty));
-                f.line(format!("{} = ptr;", declare(&place, "value")));
-                self.clone_code(*ty, "(*value)", &mut f);
+                self.clone_fields(*ty, "(*self)", &mut f);
+                if let Type::Struct(index) = *ty
+                    && let Some(copy) = self.program.structs[index].copy
+                {
+                    f.extend(self.hook(copy)?);
+                }
             }
-            Kind::Drop(ty) => self.drop_code(*ty, "(*self)", &mut f),
-            Kind::DropAt(ty) => {
-                let drop = self.drop_helper(*ty);
-                f.call(format!("{drop}(ptr);"));
+            Kind::Drop(ty) => {
+                if let Type::Struct(index) = *ty {
+                    let item = &self.program.structs[index];
+                    if item.live
+                        && let Some(drop) = item.drop
+                    {
+                        let live = self.live_name(index).to_string();
+                        f.nest(vec![(format!("if (self->{live})"), self.hook(drop)?)]);
+                    }
+                }
+                self.drop_fields(*ty, "(*self)", &mut f);
+            }
+            Kind::Callback(target) => {
+                let call = &self.helpers.named[target.as_ref()];
+                f.call(match **target {
+                    Kind::Hash(_) => format!("return {call}(ptr);"),
+                    Kind::Same(_) | Kind::Order(_) => format!("return {call}(first, second);"),
+                    Kind::Less(..) => format!("return {call}(function, first, second);"),
+                    Kind::Write(ty) if !reads_to_write(ty) => format!("{call}();"),
+                    _ => format!("{call}(ptr);"),
+                });
             }
             Kind::Hash(ty) => {
-                let c_type = self.c_type(*ty);
-                let place = pointer(&c_type);
-                f.line(format!("{} = ({place})ptr;", declare(&place, "value")));
                 if let Some(call) = self.operator_call(*ty, |item| item.hash, "(*value)", None) {
                     f.line(format!("return {call};"));
                 } else {
@@ -347,10 +413,6 @@ impl Writer<'_> {
                 }
             }
             Kind::Same(ty) => {
-                let c_type = self.c_type(*ty);
-                let place = pointer(&c_type);
-                f.line(format!("{} = ({place})first;", declare(&place, "one")));
-                f.line(format!("{} = ({place})second;", declare(&place, "other")));
                 if let Some(call) =
                     self.operator_call(*ty, |item| item.same, "(*one)", Some("*other"))
                 {
@@ -367,35 +429,26 @@ impl Writer<'_> {
                 }
             }
             Kind::Less(ty, at) => {
-                let c_type = self.c_type(*ty);
-                let place = pointer(&c_type);
                 let read = if *ty == Type::Text { ".view" } else { "" };
-                let callback = self.c_type(Type::Function(*at));
-                let block = format!("(*({callback} *)function)");
-                let args = ["first", "second"].map(|arg| format!("(*({place}){arg}){read}"));
-                let call = self.held_call(&block, *at, &args);
+                let args = ["one", "other"].map(|arg| format!("(*{arg}){read}"));
+                let call = self.held_call("(*function)", *at, &args);
                 f.line(format!("return {call};"));
             }
             Kind::Order(ty) => {
-                let place = pointer(&self.c_type(*ty));
-                let one = format!("(*({place})first)");
-                let other = format!("(*({place})second)");
+                let one = "(*one)";
+                let other = "(*other)";
                 let less = if *ty == Type::Text {
-                    format!("Text_lt({one}.view, {other}.view)")
+                    "Text_lt(one->view, other->view)".to_string()
                 } else if let Some(call) =
-                    self.operator_call(*ty, |item| item.less, &one, Some(&other))
+                    self.operator_call(*ty, |item| item.less, one, Some(other))
                 {
                     call
                 } else {
-                    self.number_holds(Comparison::Less, (&one, *ty), (&other, *ty))
+                    self.number_holds(Comparison::Less, (one, *ty), (other, *ty))
                 };
                 f.line(format!("return {less};"));
             }
             Kind::Write(ty) => {
-                if reads_to_write(*ty) {
-                    let place = pointer(&self.c_type(*ty));
-                    f.line(format!("{} = ptr;", declare(&place, "value")));
-                }
                 self.write_code(*ty, "(*value)", &mut f);
             }
             Kind::Fields(index) => self.fields_code(*index, "value", &mut f),
@@ -413,10 +466,7 @@ impl Writer<'_> {
         }])
     }
 
-    /// The code that copies the struct at `place` where it stands, after
-    /// its bits were copied there: each list, text and function value in it
-    /// is copied, then its `clone` runs on the copy.
-    pub(super) fn clone_code(&mut self, ty: Type, place: &str, f: &mut Frame) {
+    fn clone_fields(&mut self, ty: Type, place: &str, f: &mut Frame) {
         let Type::Struct(index) = ty else {
             return;
         };
@@ -448,11 +498,6 @@ impl Writer<'_> {
                 )]);
             }
         }
-        if let Some(own) = item.copy {
-            self.ask(own);
-            let receiver = self.place_receiver(own, place);
-            f.call(format!("{}({receiver});", self.functions[own]));
-        }
     }
 
     /// The line that copies the value at `place` where it stands, after its
@@ -481,37 +526,24 @@ impl Writer<'_> {
                 if item.drop.is_some() && item.copy.is_none() {
                     return Some("Heap_clone();".to_string());
                 }
-                let clone = |writer: &mut Self, f: &mut Frame| writer.clone_code(ty, place, f);
-                if let Some(line) = self.one_line(Kind::Clone(ty), place, clone) {
+                let clone = |writer: &mut Self, f: &mut Frame| writer.clone_fields(ty, place, f);
+                if item.copy.is_none()
+                    && let Some(line) = self.one_line(Kind::Clone(ty), place, clone)
+                {
                     return Some(line);
                 }
-                format!("{}({}, nullptr);", self.clone_helper(ty), address_of(place))
+                format!("{}({});", self.clone_helper(ty), address_of(place))
             }
             _ => "Heap_clone();".to_string(),
         })
     }
 
-    /// The code of a drop of the struct `value`: its `drop` runs when the
-    /// value is there, then each list, text and heap inside it is dropped.
-    /// The ones of an enum depend on its case.
-    fn drop_code(&mut self, ty: Type, value: &str, f: &mut Frame) {
+    fn drop_fields(&mut self, ty: Type, value: &str, f: &mut Frame) {
         let Type::Struct(index) = ty else {
             return;
         };
         let program = self.program;
         let item = &program.structs[index];
-        if item.live
-            && let Some(drop) = item.drop
-        {
-            self.ask(drop);
-            let live = self.live_name(index).to_string();
-            let given = self.place_receiver(drop, value);
-            f.call(format!(
-                "if ({}) {}({given});",
-                member(value, &format!(".{live}")),
-                self.functions[drop]
-            ));
-        }
         if item.cases.is_empty() {
             if let Some(parent) = item.parent {
                 self.release(
@@ -552,7 +584,6 @@ impl Writer<'_> {
     /// with `up` copies them where they stand. A copy of a name that stays
     /// where it is is left.
     fn copies_code(&mut self, at: usize, up: bool, f: &mut Frame) {
-        let copies_type = self.copies_type(at);
         let lent = self
             .helpers
             .closures
@@ -560,7 +591,6 @@ impl Writer<'_> {
             .find(|(known, _, _)| *known == at)
             .map(|(_, lent, _)| lent.clone())
             .unwrap_or_default();
-        f.line(format!("{copies_type} *copies = ptr;"));
         let function = self.function_at(at);
         let names: Vec<String> = function
             .captures
@@ -635,12 +665,12 @@ impl Writer<'_> {
                 (
                     self.helpers
                         .named
-                        .get(&Kind::CopiesDrop(at))
+                        .get(&Kind::Callback(Box::new(Kind::CopiesDrop(at))))
                         .cloned()
                         .unwrap_or_else(|| "nullptr".to_string()),
                     self.helpers
                         .named
-                        .get(&Kind::CopiesClone(at))
+                        .get(&Kind::Callback(Box::new(Kind::CopiesClone(at))))
                         .cloned()
                         .unwrap_or_else(|| "nullptr".to_string()),
                 )

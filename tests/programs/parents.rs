@@ -89,7 +89,7 @@ main {
 }
 
 #[test]
-fn a_collection_uses_an_adapter_for_the_typed_drop() {
+fn a_collection_uses_adapters_for_typed_clone_and_drop() {
     let source = with_animal(
         r#"main {
     dog = Dog { name: "Rex" legs: 4 breed: "Beagle" }
@@ -102,14 +102,21 @@ fn a_collection_uses_an_adapter_for_the_typed_drop() {
     let (dir, output) = build(&source);
     assert!(output.status.success());
     let c = read_to_string(dir.path().join("target/.c/main/main.c")).unwrap();
-    assert!(c.contains("drop_Dog(Dog *self) {"), "{c}");
-    assert!(c.contains("drop_Dog(&dog);"), "{c}");
-    assert!(c.contains(".release = drop_Dog_at,"), "{c}");
+    assert!(c.contains("clone_Dog(Dog *self) {"), "{c}");
+    assert!(c.contains(".clone = clone_Dog_callback,"), "{c}");
     assert!(
-        c.contains("drop_Dog_at(void *ptr, const math_type *) {\n    drop_Dog(ptr);"),
+        c.contains("clone_Dog_callback(void *ptr, const math_type *) {\n    clone_Dog(ptr);"),
         "{c}"
     );
-    assert!(!c.contains("drop_Animal_at"), "{c}");
+    assert!(!c.contains("clone_Animal_callback"), "{c}");
+    assert!(c.contains("drop_Dog(Dog *self) {"), "{c}");
+    assert!(c.contains("drop_Dog(&dog);"), "{c}");
+    assert!(c.contains(".release = drop_Dog_callback,"), "{c}");
+    assert!(
+        c.contains("drop_Dog_callback(void *ptr, const math_type *) {\n    drop_Dog(ptr);"),
+        "{c}"
+    );
+    assert!(!c.contains("drop_Animal_callback"), "{c}");
 }
 
 #[test]

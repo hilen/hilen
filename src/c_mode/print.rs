@@ -216,7 +216,7 @@ impl Writer<'_> {
                     Some(written) => written,
                     None => {
                         let address = self.address_to_write(ty, value, f);
-                        format!("{}({address}, nullptr);", self.write_helper(ty))
+                        format!("{}({address});", self.write_helper(ty))
                     }
                 };
                 f.call(call);

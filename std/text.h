@@ -18,15 +18,9 @@ typedef struct Text {
 
 Text Text_new(const char *bytes, int64_t length);
 Text Text_with_length(int64_t length);
-Text Text_of_c(const void *bytes);
+Text Text_of_c(const char *bytes);
 Text Text_clone(TextView text);
 void Text_drop(Text text);
-/* The text at an address copied or dropped where it stands, for the
-   table of a list of texts. */
-void Text_clone_at(void *ptr, const math_type *inner);
-void Text_drop_at(void *ptr, const math_type *inner);
-bool Text_same_at(const void *first, const void *second);
-uint64_t Text_hash_at(const void *ptr);
 const char *math_terminated(TextView text, Text *held);
 int64_t Text_count(TextView text);
 bool Text_is_empty(TextView text);

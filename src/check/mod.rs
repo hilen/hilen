@@ -17,6 +17,7 @@ mod functions;
 mod guard;
 mod heads;
 mod heap;
+mod invoke;
 mod known;
 mod leave;
 mod lines;
@@ -38,6 +39,7 @@ mod strict;
 mod structs;
 mod template;
 mod texts;
+mod threads;
 mod unrolled;
 mod unwrap;
 mod wrap;
@@ -150,6 +152,7 @@ struct Tables<'a> {
     struct_templates: Vec<StructTemplate<'a>>,
     /// The copy of each template struct for a type of its `T`.
     struct_copies: HashMap<(usize, Type), usize>,
+    atomic_types: Vec<(Type, Pos)>,
     /// The functions that are no methods, then the methods, then the
     /// tests, then the copies of the templates.
     signatures: Vec<Signature<'a>>,
@@ -280,6 +283,7 @@ pub fn check<'a>(program: &'a ast::Program, world: &'a World<'a>) -> Result<Prog
     tables.getters_fit()?;
     tables.note_texts();
     tables.note_drops()?;
+    tables.check_atomic_types()?;
     tables.note_compares();
     let main = if world.program && world.tests != Tests::Run {
         Some(start::start(&tables, &mut functions)?)
@@ -364,6 +368,7 @@ impl<'a> Tables<'a> {
             struct_names: Names::default(),
             struct_templates: Vec::new(),
             struct_copies: HashMap::new(),
+            atomic_types: Vec::new(),
             signatures: Vec::new(),
             sources: Vec::new(),
             functions: Names::default(),

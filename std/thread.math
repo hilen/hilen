@@ -1,0 +1,44 @@
+Thread {}
+
+Thread {
+    static spawn<U>(input: U, work: U -> T) -> Thread<T> { import C }
+    join -> T { import C }
+    finished -> Bool { import C }
+    clone { import C }
+    drop { import C }
+}
+
+Mutex {}
+
+Mutex {
+    static new T -> Mutex<T> { import C }
+    load -> T { import C }
+    update(work: T -> T) { import C }
+    clone { import C }
+    drop { import C }
+}
+
+Channel {}
+
+Channel {
+    static new -> Channel<T> { import C }
+    send(value: T) -> Bool { import C }
+    receive -> T? { import C }
+    try_receive -> T? { import C }
+    close { import C }
+    clone { import C }
+    drop { import C }
+}
+
+Atomic {}
+
+Atomic {
+    static new T -> Atomic<T> { import C }
+    load -> T { import C }
+    store(value: T) { import C }
+    swap(value: T) -> T { import C }
+    compare_exchange(expected: T, value: T) -> Bool { import C }
+    add(value: T) -> T { import C }
+    clone { import C }
+    drop { import C }
+}

@@ -89,6 +89,16 @@ main {
 }
 ";
     assert_eq!(run(source), "true\nfalse\n1\n7\n");
+    let (dir, output) = build(source);
+    assert!(output.status.success());
+    let c = read_to_string(dir.path().join("target/.c/main/main.c")).unwrap();
+    for head in [
+        "hash_Key(const Key *value)",
+        "same_Key(const Key *one, const Key *other)",
+        "order_Key(const Key *one, const Key *other)",
+    ] {
+        assert!(c.contains(head), "{head} is missing in {c}");
+    }
 }
 
 #[test]

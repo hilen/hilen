@@ -11,6 +11,7 @@ use crate::{
     },
     cdecl::{CType, declaration},
     error::{Error, Pos},
+    library::{shared_method, shared_type},
     names::is_small_case,
     number::c_word_of,
     typed::Type,
@@ -160,6 +161,12 @@ fn c_facts(
     params: usize,
     source: &ast::Function,
 ) -> Result<CFacts, Error> {
+    if shared_method(symbol) {
+        return Ok(CFacts {
+            changes: false,
+            takes: Vec::new(),
+        });
+    }
     let Some(decl) = declaration(symbol) else {
         return Err(Error::at(
             source.pos,
@@ -235,6 +242,9 @@ impl Tables<'_> {
     /// The class of the type of a method, as its C names it.
     fn c_class(&self, owner: Type) -> String {
         match owner {
+            Type::Struct(at) if shared_type(&self.structs[at].name) => {
+                self.structs[at].name.clone()
+            }
             Type::Text => TEXT.to_string(),
             Type::Array(_) => ARRAY.to_string(),
             Type::Dict(_) => DICTIONARY.to_string(),

@@ -77,6 +77,10 @@ pub fn link(
     output: &Path,
 ) -> Result<(), Error> {
     let mut flags = c.flags();
+    if cfg!(target_os = "linux") {
+        flags.push("-lpthread".to_string());
+        flags.push("-latomic".to_string());
+    }
     let dir = tempdir().map_err(Error::backend)?;
     let kept = root();
     let std_kept = kept.as_ref().map(|root| root.join(STD));

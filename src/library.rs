@@ -19,7 +19,7 @@ pub struct File {
 
 /// The files in the order the compiler reads them. A constant sees only
 /// the constants above it, so a file that uses one comes after its file.
-pub const FILES: [File; 16] = [
+pub const FILES: [File; 17] = [
     File {
         name: "consts.math",
         text: include_str!("../std/consts.math"),
@@ -100,7 +100,22 @@ pub const FILES: [File; 16] = [
         text: include_str!("../std/json.math"),
         on_use: false,
     },
+    File {
+        name: "thread.math",
+        text: include_str!("../std/thread.math"),
+        on_use: false,
+    },
 ];
+
+pub fn shared_type(name: &str) -> bool {
+    matches!(name, "Thread" | "Mutex" | "Channel" | "Atomic")
+}
+
+pub fn shared_method(symbol: &str) -> bool {
+    symbol
+        .split_once('_')
+        .is_some_and(|(name, _)| shared_type(name))
+}
 
 /// The header of the C of the Math file `name` of the standard library,
 /// like `text.math.h` for `text.math`. `std.h` includes each one.
@@ -156,11 +171,10 @@ pub const STD_HEADER: &str = "std.h";
 /// headers of the standard library.
 pub const STD_FOLDER: &str = "std";
 
-/// The headers written by hand: `std.h` and the 14 it includes besides
-/// the headers of the Math files.
-pub const HEADERS: [CFile; 15] = [
+pub const HEADERS: [CFile; 17] = [
     c_file!("std.h"),
     c_file!("array.h"),
+    c_file!("callbacks.h"),
     c_file!("dictionary.h"),
     c_file!("file.h"),
     c_file!("function.h"),
@@ -174,13 +188,15 @@ pub const HEADERS: [CFile; 15] = [
     c_file!("test.h"),
     c_file!("text.h"),
     c_file!("time.h"),
+    c_file!("thread.h"),
 ];
 
 /// The header only the C of the standard library includes.
 pub const MEMORY_HEADER: CFile = c_file!("memory.h");
 
-pub const SOURCES: [CFile; 14] = [
+pub const SOURCES: [CFile; 16] = [
     c_file!("array.c"),
+    c_file!("callbacks.c"),
     c_file!("dictionary.c"),
     c_file!("file.c"),
     c_file!("function.c"),
@@ -194,4 +210,5 @@ pub const SOURCES: [CFile; 14] = [
     c_file!("test.c"),
     c_file!("text.c"),
     c_file!("time.c"),
+    c_file!("thread.c"),
 ];

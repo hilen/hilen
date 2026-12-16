@@ -2,6 +2,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "callbacks.h"
 #include "memory.h"
 #include "text.h"
 
@@ -29,7 +30,7 @@ Text Text_new(const char *bytes, int64_t length) {
     return text;
 }
 
-Text Text_of_c(const void *bytes) {
+Text Text_of_c(const char *bytes) {
     if (bytes == nullptr) {
         return (Text){0};
     }
@@ -146,7 +147,7 @@ static int math_digits(const char **at) {
     return *at > start;
 }
 
-static Option_R math_number_at(const char *start) {
+static Option_R math_parse_number(const char *start) {
     Option_R none = {.tag = OPTION_NONE};
     const char *at = start;
     if (*at == '+' || *at == '-') {
@@ -183,36 +184,16 @@ Option_R Text_number(TextView text) {
         return (Option_R){.tag = OPTION_NONE};
     }
     Text held = {};
-    Option_R number = math_number_at(math_terminated(text, &held));
+    Option_R number = math_parse_number(math_terminated(text, &held));
     Text_drop(held);
     return number;
-}
-
-void Text_clone_at(void *ptr, const math_type *) {
-    Text *text = ptr;
-    *text = Text_clone(text->view);
-}
-
-void Text_drop_at(void *ptr, const math_type *) {
-    Text_drop(*(Text *)ptr);
-}
-
-bool Text_same_at(const void *first, const void *second) {
-    const Text *one = first;
-    const Text *other = second;
-    return Text_eq(one->view, other->view);
-}
-
-uint64_t Text_hash_at(const void *ptr) {
-    const Text *text = ptr;
-    return Text_hash(text->view);
 }
 
 static const math_type math_texts_type = {
     .size = sizeof(Text),
     .slot = sizeof(Text),
-    .clone = Text_clone_at,
-    .release = Text_drop_at,
+    .clone = Text_clone_callback,
+    .release = Text_drop_callback,
 };
 
 Array math_texts_new() {
