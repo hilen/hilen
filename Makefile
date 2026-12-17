@@ -177,3 +177,7 @@ test-postgres: postgres
 	sed -e 's|../../../../libraries|$(CURDIR)/libraries|g' $(DB_TEST)/postgres/hilen.toml > "$$work/hilen.toml"; \
 	cp $(DB_TEST)/main.hl $(DB_TEST)/builder.hl $(DB_TEST)/postgres/postgres.hl "$$work/"; \
 	PGHOST="$$work" PGUSER=$$(id -un) "$(DB_COMPILER)" run -I"$(CURDIR)/$(DB_DIR)" -L"$(CURDIR)/target/native" -I"$(PG_PREFIX)/include" -L"$(PG_PREFIX)/lib" "$$work"
+
+.PHONY: view-tests
+view-tests:
+	hl -Itests/registry/views tests/registry/views

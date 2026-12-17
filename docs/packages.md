@@ -31,6 +31,20 @@ in your home directory. A cached project can build offline.
 Templates specialize at compile time. Builds without external headers or
 concurrency can reuse a separate object for package specializations.
 
+## Windows, graphics and views
+
+These packages ship native libraries for Apple silicon Macs.
+
+- [window](https://github.com/hilen/window) 0.2.0 provides windows, pointer events and display sizes.
+- [gpu](https://github.com/hilen/gpu) 0.2.0 renders to a window or an offscreen texture.
+  The [triangle](https://github.com/hilen/gpu/tree/main/examples/triangle) uses both packages.
+- [ui](https://github.com/hilen/ui) 0.1.0 creates child views before their parent runs `setup`.
+  The [counter](https://github.com/hilen/ui/tree/main/examples/counter) depends only on `ui`.
+
+From the compiler repo, `make view-tests` builds the [registry test](../tests/registry/views)
+with the installed `hl`. Run `tests/registry/views/target/views` to check layout,
+taps and offscreen rendering. The first build downloads the pinned releases.
+
 ## Serve a page
 
 In the [web library](../libraries/web), return `web.html(status, body)` for

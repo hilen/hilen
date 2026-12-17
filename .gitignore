@@ -7,3 +7,5 @@
 /examples/libraries/geo/geo.hllib
 /benchmarks/**/target
 /benchmarks/.venv
+
+/tests/registry/**/target

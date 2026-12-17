@@ -1,14 +1,14 @@
 # GPU library
 
-A GPU library for Hilen that runs on Windows, macOS, Linux, iOS, Android and in
-browsers.
+The [gpu package](https://github.com/hilen/gpu) runs on Apple silicon Macs.
+Other targets are Windows, Linux, iOS, Android and browsers.
 
 ## The choice
 
 - The API is WebGPU.
-- On native, Dawn implements it, through its C header `webgpu.h`.
+- On macOS, wgpu-native implements it through Metal.
 - Hilen reaches it through a flat C wrapper, the way it reaches SQLite.
-- In the browser, the same flat functions are written in TypeScript over
+- The browser plan uses TypeScript to provide the same functions over
   `navigator.gpu`.
 - Shaders are written in WGSL.
 
@@ -107,13 +107,12 @@ WebGPU in Chrome.
 - It does not implement the stable header yet.
 - Its own header `wgpu.h` adds native features like mesh shaders, ray query
   and subgroups.
-- hilen draws with wgpu on all 6 targets, iOS and Android among them.
 
-### Why Dawn
+### Native implementation
 
-Dawn follows the stable header, and wgpu-native does not yet. The risk is the
-iOS and Android marks on its support page. The flat wrapper keeps the library
-behind 1 C file, so wgpu-native can take its place there.
+The [native wrapper](https://github.com/hilen/gpu/tree/main/native) uses the
+headers and static library from the same wgpu-native release. The wrapper
+keeps backend types out of the Hilen interface.
 
 ## How Hilen reaches `webgpu.h`
 
@@ -140,12 +139,10 @@ WebAssembly would have to link with Emscripten output.
 SQLite works from Hilen because its C API is flat: handles, numbers and C
 strings. The wrapper gives `webgpu.h` that same shape.
 
-- A C file over `webgpu.h` has flat functions, like
-  `gpu_buffer(device, size, usage)` that gives a handle. The structs, the
-  callbacks and the waits stay inside it.
-- On native it waits with `wgpuInstanceWaitAny`.
-- The Hilen library is the API Hilen code uses, on top of the flat functions.
-- Changes of the header and the extras of Dawn stay in the C file.
+- The wrapper stores the adapter and device returned by the native callbacks.
+- Hilen code calls `device.ready?` to check whether initialization has finished.
+- `surface.present_bgra` takes a byte array, width and height. The wrapper
+  uploads the pixels to a texture and draws it with a full-screen triangle.
 
 ### In the browser
 
@@ -182,7 +179,6 @@ later, like the FXC error X3511 "unable to unroll loop" that bgfx met in Dawn.
 - How many users run Safari 26, or Firefox on Linux.
 - Bug counts and crash rates of Dawn and wgpu.
 - The speed cost of the flat wrapper per draw.
-- Whether the bytes of a `[U8]` can cross into C.
 
 ## Sources
 

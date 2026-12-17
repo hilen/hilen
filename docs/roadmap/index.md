@@ -1,7 +1,7 @@
 # Roadmap
 
 - [Project C files](c-build.md) Compile C sources and search project library folders.
-- [Native graphics](gpu.md#the-flat-wrapper) Call Dawn through a C wrapper.
+- [Native graphics](gpu.md#the-flat-wrapper) Use wgpu-native through a C wrapper on macOS.
 - [WebAssembly](webassembly.md) Build Hilen programs and the standard library for browsers.
 - [Browser graphics](gpu.md#in-the-browser) Implement the same wrapper in TypeScript over WebGPU.
 - [Windows, iOS and Android](platforms.md) Compile, link and package apps for each target.
