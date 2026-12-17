@@ -66,4 +66,8 @@ int32_t hl_file_write(HilenFile *file, const uint8_t *data, size_t count);
 int64_t hl_file_seek(HilenFile *file, int64_t offset, int32_t origin);
 int32_t hl_file_flush(HilenFile *file);
 const char *hl_file_problem(void);
+int32_t hl_file_lock(HilenFile *file, bool release, bool wait);
+bool hl_file_matches(const char *pattern, const char *path);
+int32_t hl_file_permissions(const char *path, int64_t mode);
+const char *hl_temp_path(bool folder);
 #endif

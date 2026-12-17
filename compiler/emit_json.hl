@@ -15,7 +15,7 @@ CEmitter {
         }
         if reads.is_empty and writes.is_empty { return Ok }
         source += JSON_RUNTIME
-        for ty in writes { source += "static void j_write{ty}(HJson *j, {type_name(ty)} v);\n" }
+        for ty in writes { source += "static inline void j_write{ty}(HJson *j, {type_name(ty)} v);\n" }
         for ty in reads { source += "static bool j_read{ty}(HJson *j, {type_name(ty)} *out);\n" }
         for ty in writes { write_json_type(ty) }
         for ty in reads { read_json_type(ty)? }
@@ -52,7 +52,7 @@ CEmitter {
     write_json_type(ty: I64) {
         item = program.types[ty].clone()
         method = json_method(program, ty)
-        source += "\nstatic void j_write{ty}(HJson *j, {type_name(ty)} v) \{\n"
+        source += "\nstatic inline void j_write{ty}(HJson *j, {type_name(ty)} v) \{\n"
         if ty == TEXT_TYPE {
             source += "    j_quoted(j, v);\n"
         } else if ty <= LAST_BUILTIN {

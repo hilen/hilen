@@ -1,0 +1,37 @@
+import C <hilen_machine.h> {
+    hl_date_part(input: Text, offset: Bool) -> I64
+    hl_local_zone(stamp: I64) -> I64
+    hl_date_format(stamp: I64, zone: I64, format: Text) -> CText
+}
+
+parse_iso8601(input: Text) -> Result<Time> {
+    stamp = hl_date_part(input, false)
+    if input.contains(letter(0)) or stamp < -62135683200000 { return Err("invalid timestamp") }
+    Ok(Time { stamp: stamp zone: hl_date_part(input, true) })
+}
+
+from_unix(seconds: I64) -> Result<Time> {
+    if seconds < -9223372036854775 or seconds > 9223372036854775 { return Err("timestamp out of range") }
+    Ok(Time { stamp: seconds * 1000 zone: 0 })
+}
+
+Time {
+    unix_seconds = stamp / 1000 - if stamp % 1000 < 0 { 1 } else { 0 }
+    local_time = Time { stamp: stamp zone: hl_local_zone(stamp) }
+
+    format_time(pattern: Text) -> Result<Text> {
+        value: Text = hl_date_format(stamp, zone, pattern)
+        if value.is_empty and not pattern.is_empty { return Err("invalid time format") }
+        Ok(value)
+    }
+
+    iso8601 -> Result<Text> {
+        date = format_time("%Y-%m-%dT%H:%M:%S")?
+        ms = (stamp % 1000 + 1000) % 1000
+        if ms != 0 { date += ".{ms / 100}{ms / 10 % 10}{ms % 10}" }
+        if zone == 0 { return Ok(date + "Z") }
+        offset = format_time("%z")?
+        if offset.size != 5 { return Err("invalid zone") }
+        Ok(date + offset.part(0, 2) + ":" + offset.part(3, 4))
+    }
+}

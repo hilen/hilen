@@ -147,3 +147,92 @@ TcpStream {
     read -> Result<Text> = read_async.join
     write(data: Text) -> Result = write_async(data).join
 }
+
+HostLookup { handle: NetLookupHandle }
+HostLookup {
+    drop { hl_net_lookup_drop(handle) }
+}
+
+async resolve_host(host: Text, version: I32, seconds: F64) -> Result<Text> {
+    if version != 0 and version != 4 and version != 6 { return Err("invalid IP version") }
+    if host.contains(letter(0)) { return Err("invalid hostname") }
+    hl_net_lookup(host, version) {
+        None Err(hl_net_lookup_error)
+        Some(raw) {
+            query = HostLookup { handle: raw }
+            end = clock + seconds
+            while clock < end {
+                hl_net_lookup_poll(query.handle, end - clock) {
+                    None { return Err(hl_net_lookup_error) }
+                    Some(address) {
+                        if not address.is_empty { return Ok(address) }
+                    }
+                }
+            }
+            Err("name lookup timed out")
+        }
+    }
+}
+
+network_interfaces -> Result<[Text]> {
+    entries: [Text] = []
+    i = 0
+    while true {
+        hl_interface(i) {
+            None { return Err(tcp_error) }
+            Some(entry) {
+                if entry.is_empty { return Ok(entries) }
+                entries.append(entry)
+            }
+        }
+        i++
+    }
+    Ok(entries)
+}
+
+TcpStream {
+    address(remote: Bool) -> Result<Text> {
+        ip: Text = hl_address(handle, remote)
+        if ip.is_empty { return Err(tcp_error) }
+        Ok(ip)
+    }
+}
+
+UdpSocket { handle: SocketHandle }
+
+udp_open(address: Text, port: I64, server: Bool) -> Result<UdpSocket> {
+    hl_udp_open(address, port, server) {
+        None Err(tcp_error)
+        Some(raw) Ok(UdpSocket { handle: raw })
+    }
+}
+
+UdpSocket {
+    clone { tcp_retain(handle) }
+    drop { tcp_release(handle) }
+
+    address(remote: Bool) -> Result<Text> {
+        ip: Text = hl_address(handle, remote)
+        if ip.is_empty { return Err(tcp_error) }
+        Ok(ip)
+    }
+
+    port -> Result<I64> {
+        n = tcp_port(handle)
+        if n < 0 { return Err(tcp_error) }
+        Ok(n)
+    }
+
+    send(data: [U8]) -> Result {
+        if tcp_send_buffer(tcp_fd(handle), data, 0) != data.count { return Err(tcp_error) }
+        Ok
+    }
+
+    receive(data: [U8], seconds: F64) -> Result<I64> {
+        fd = tcp_fd(handle)
+        if net_wait(fd, false, seconds).join <= 0 { return Err("receive timed out") }
+        count = tcp_read_buffer(fd, data)
+        if count < 0 { return Err(tcp_error) }
+        Ok(count)
+    }
+}

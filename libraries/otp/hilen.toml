@@ -1,0 +1,6 @@
+[package]
+name = "otp"
+version = "0.1.0"
+
+[dependencies]
+crypto = { path = "../crypto" }

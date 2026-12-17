@@ -348,3 +348,34 @@ HttpStream {
         finish_body
     }
 }
+
+HttpStream {
+    download_to(file: FileStream, progress: I64 -> Void) -> Result {
+        total = 0
+        while more_body? {
+            chunk = read_chunk?
+            file.write(chunk)?
+            total += chunk.count
+            progress(total)
+        }
+        file.flush
+    }
+
+    upload_from(head: HttpHead, file: FileStream, progress: I64 -> Void) -> Result {
+        message = head.clone()
+        length = file.seek_end?
+        file.seek(0)?
+        message.length = if message.chunked { 0 } else { length }
+        write_head(message)?
+        data = http_buffer
+        total = 0
+        while total < length {
+            n = file.read_into(data)?
+            if n == 0 or n > length - total { return Err("file size changed during transfer") }
+            write_chunk(data.slice(0, n - 1))?
+            total += n
+            progress(total)
+        }
+        finish_body
+    }
+}

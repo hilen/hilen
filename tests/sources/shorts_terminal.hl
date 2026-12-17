@@ -1,0 +1,21 @@
+import std.terminal
+
+main {
+    if not is_terminal(0) or not is_terminal(1) {
+        exit(1)
+    }
+    size = terminal_size(1)?
+    if size.columns != 90 or size.rows != 30 {
+        exit(1)
+    }
+    terminal_raw(true)?
+    key = read_key(20)
+    terminal_raw(false)?
+    if key? != None {
+        exit(1)
+    }
+    if terminal_style(31) != letter(27) + "[31m" {
+        exit(1)
+    }
+    print("terminal passed")
+}

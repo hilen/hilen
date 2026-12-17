@@ -1,0 +1,22 @@
+import std.net
+
+main {
+    host = resolve_host("localhost", 6, 3.0).join?
+    listener = tcp_listen(host, 0)?
+    client = tcp_connect(host, listener.port?)?
+    peer = listener.accept?
+    if client.address(true)? != "::1" or peer.address(false)? != "::1" {
+        exit(1)
+    }
+    server = udp_open("127.0.0.1", 0, true)?
+    sender = udp_open("127.0.0.1", server.port?, false)?
+    sender.send("ok".bytes)?
+    bytes: [U8] = [0 0]
+    if server.receive(bytes, 2.0)? != 2 or Text.from_bytes(bytes)? != "ok" {
+        exit(1)
+    }
+    if network_interfaces?.is_empty {
+        exit(1)
+    }
+    print("network passed")
+}

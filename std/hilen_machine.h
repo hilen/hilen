@@ -37,4 +37,15 @@ void hl_restore_signals();
 #define hl_build_time() __DATE__ " " __TIME__
 #define hl_build_compiler() HILEN_COMPILER_VERSION
 
+const char *hl_env_at(int64_t index);
+bool hl_executable(const char *path);
+const char *hl_account(bool group);
+int32_t hl_dimension(int32_t fd, bool width);
+bool hl_terminal_raw(bool enable);
+int32_t hl_key(int32_t timeout);
+const char *hl_background(int32_t timeout);
+
+int64_t hl_date_part(const char *input, bool offset);
+int64_t hl_local_zone(int64_t stamp);
+const char *hl_date_format(int64_t stamp, int64_t zone, const char *format);
 #endif

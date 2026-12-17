@@ -1,0 +1,49 @@
+import std.json
+
+Header { alg: Text typ: Text kid: Text }
+Expiration { exp: I64 }
+
+prefix_for<T>(claims: T, key_id: Text, algorithm: Text) -> Result<Text> {
+    header = Header { alg: algorithm typ: "JWT" kid: key_id }
+    prefix = crypto.base64url(json(header).bytes)? + "." + crypto.base64url(json(claims).bytes)?
+    Ok(prefix)
+}
+
+sign_ed25519<T>(claims: T, key_id: Text, seed_bytes: [U8]) -> Result<Text> {
+    prefix = prefix_for(claims, key_id, "EdDSA")?
+    signature = crypto.ed25519_sign(seed_bytes, prefix.bytes)?
+    Ok(prefix + "." + crypto.base64url(signature)?)
+}
+
+sign<T>(claims: T, key_id: Text, private_key: Text) -> Result<Text> {
+    prefix = prefix_for(claims, key_id, "ES256")?
+    signature = crypto.p256_sign(private_key, prefix.bytes)?
+    Ok(prefix + "." + crypto.base64url(signature)?)
+}
+
+verify<T>(token: Text, public_key: Text, seconds: I64) -> Result<T> {
+    verify_signature<T>(token, "ES256", public_key, [], seconds)
+}
+
+verify_ed25519<T>(token: Text, public_key: [U8], seconds: I64) -> Result<T> {
+    verify_signature<T>(token, "EdDSA", "", public_key, seconds)
+}
+
+verify_signature<T>(token: Text, algorithm: Text, pem: Text, key: [U8], seconds: I64) -> Result<T> {
+    parts = token.split(".")
+    if parts.count != 3 { return Err("malformed token") }
+    payload = parts[0] + "." + parts[1]
+    signature = crypto.unbase64url(parts[2])?
+    valid = if algorithm == "ES256" {
+        crypto.p256_verify(pem, payload.bytes, signature)?
+    } else if algorithm == "EdDSA" {
+        crypto.ed25519_verify(key, payload.bytes, signature)?
+    } else { return Err("unsupported algorithm") }
+    if not valid { return Err("invalid signature") }
+    header: Header = from_json(Text.from_bytes(crypto.unbase64url(parts[0])?)?)?
+    if header.alg != algorithm or header.typ != "JWT" { return Err("unexpected token type") }
+    body = Text.from_bytes(crypto.unbase64url(parts[1])?)?
+    expiry: Expiration = from_json(body)?
+    if expiry.exp <= seconds { return Err("expired token") }
+    from_json<T>(body)
+}

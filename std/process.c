@@ -76,7 +76,7 @@ static int hilen_prepare_launch(Launch *launch, TextView program, const Array *a
     for (int64_t i = 0; i < variables->count; i++) {
         TextView entry = vars[i].view;
         const char *equals = memchr(entry.bytes, '=', (size_t)entry.length);
-        if (equals == nullptr || equals == entry.bytes || memchr(entry.bytes, 0, (size_t)entry.length)) {
+        if (!entry.length || equals == entry.bytes || memchr(entry.bytes, 0, (size_t)entry.length)) {
             return EINVAL;
         }
     }
@@ -85,7 +85,8 @@ static int hilen_prepare_launch(Launch *launch, TextView program, const Array *a
         for (int64_t j = 0; j < variables->count; j++) {
             TextView entry = vars[j].view;
             const char *equals = memchr(entry.bytes, '=', (size_t)entry.length);
-            if (strncmp(environ[i], entry.bytes, (size_t)(equals - entry.bytes) + 1) == 0) {
+            size_t length = equals ? (size_t)(equals - entry.bytes) : (size_t)entry.length;
+            if (strncmp(environ[i], entry.bytes, length) == 0 && environ[i][length] == '=') {
                 keep = false;
                 break;
             }
@@ -94,8 +95,10 @@ static int hilen_prepare_launch(Launch *launch, TextView program, const Array *a
             launch->environment[launch->inherited++] = environ[i];
         }
     }
+    size_t next = launch->inherited;
     for (int64_t i = 0; i < variables->count; i++) {
-        launch->environment[launch->inherited + i] = hilen_process_string(vars[i].view);
+        if (memchr(vars[i].view.bytes, '=', vars[i].view.length))
+            launch->environment[next++] = hilen_process_string(vars[i].view);
     }
     launch->path = "/usr/bin:/bin";
     for (size_t i = 0; launch->environment[i] != nullptr; i++) {
@@ -107,10 +110,10 @@ static int hilen_prepare_launch(Launch *launch, TextView program, const Array *a
 }
 
 /* Search the child's PATH, including folders relative to its working folder. */
-static int hilen_start_child(const Launch *launch, posix_spawn_file_actions_t *actions, pid_t *pid) {
+static int hilen_start_child(const Launch *launch, posix_spawn_file_actions_t *actions, pid_t *pid, posix_spawnattr_t *attrs) {
     const char *name = launch->arguments[0];
     if (strchr(name, '/') != nullptr) {
-        return posix_spawn(pid, name, actions, nullptr, launch->arguments, launch->environment);
+        return posix_spawn(pid, name, actions, attrs, launch->arguments, launch->environment);
     }
     size_t length = strlen(name);
     char *file = malloc(strlen(launch->path) + length + 2);
@@ -126,7 +129,7 @@ static int hilen_start_child(const Launch *launch, posix_spawn_file_actions_t *a
             file[size] = '/';
         }
         memcpy(file + size + (size > 0), name, length + 1);
-        int status = posix_spawn(pid, file, actions, nullptr, launch->arguments, launch->environment);
+        int status = posix_spawn(pid, file, actions, attrs, launch->arguments, launch->environment);
         if (status == EACCES) {
             error = EACCES;
         } else if (status != ENOENT && status != ENOTDIR) {
@@ -218,7 +221,7 @@ static int hilen_process(const Launch *launch, bool collect, Stream streams[2], 
     if (error == 0) {
         fflush(stdout);
         fflush(stderr);
-        error = hilen_start_child(launch, &actions, &pid);
+        error = hilen_start_child(launch, &actions, &pid, NULL);
     }
     posix_spawn_file_actions_destroy(&actions);
     for (int i = 0; i < 2; i++) {
@@ -297,8 +300,16 @@ static int nonblocking(int fd) {
     return flags < 0 || fcntl(fd, F_SETFL, flags | O_NONBLOCK) < 0 ? errno : 0;
 }
 
+static int redirect_path(posix_spawn_file_actions_t *actions, int fd, const char *path) {
+    if (!strcmp(path, "inherit")) return 0;
+    if (!strcmp(path, "null")) path = "/dev/null";
+    int flags = fd == STDIN_FILENO ? O_RDONLY : O_WRONLY | O_CREAT | O_TRUNC;
+    return posix_spawn_file_actions_addopen(actions, fd, path, flags, 0600);
+}
+
 HilenChild *hl_child_open(const char *program, const uint8_t *args, size_t count,
-                          const char *folder, const uint8_t *vars, size_t size) {
+                          const char *folder, const uint8_t *vars, size_t size,
+                          const char *in, const char *out_path, const char *err_path, bool detached) {
     Array arguments = split_arguments(args, count);
     Array variables = split_arguments(vars, size);
     Launch launch = {};
@@ -312,22 +323,38 @@ HilenChild *hl_child_open(const char *program, const uint8_t *args, size_t count
     if (!error && *folder) error = posix_spawn_file_actions_addchdir_np(&actions, folder);
     int input[2] = {-1, -1};
     Stream out = {.reader = -1, .writer = -1}, err = {.reader = -1, .writer = -1};
-    if (!error && socketpair(AF_UNIX, SOCK_STREAM, 0, input)) error = errno;
-    for (int i = 0; !error && i < 2; i++) {
-        if (fcntl(input[i], F_SETFD, FD_CLOEXEC) < 0) error = errno;
-    }
+    if (strcmp(in, "pipe")) {
+        if (!error) error = redirect_path(&actions, STDIN_FILENO, in);
+    } else {
+        if (!error && socketpair(AF_UNIX, SOCK_STREAM, 0, input)) error = errno;
+        for (int i = 0; !error && i < 2; i++) {
+            if (fcntl(input[i], F_SETFD, FD_CLOEXEC) < 0) error = errno;
+        }
 #ifdef SO_NOSIGPIPE
-    int yes = 1;
-    if (!error && setsockopt(input[0], SOL_SOCKET, SO_NOSIGPIPE, &yes, sizeof yes)) error = errno;
+        int yes = 1;
+        if (!error && setsockopt(input[0], SOL_SOCKET, SO_NOSIGPIPE, &yes, sizeof yes)) error = errno;
 #endif
-    if (!error) error = posix_spawn_file_actions_adddup2(&actions, input[1], STDIN_FILENO);
-    if (!error) error = hilen_redirect(&actions, &out, STDOUT_FILENO);
-    if (!error) error = hilen_redirect(&actions, &err, STDERR_FILENO);
-    if (!error) error = nonblocking(input[0]);
-    if (!error) error = nonblocking(out.reader);
-    if (!error) error = nonblocking(err.reader);
+        if (!error) error = posix_spawn_file_actions_adddup2(&actions, input[1], STDIN_FILENO);
+    }
+    if (!error) error = strcmp(out_path, "pipe") ? redirect_path(&actions, STDOUT_FILENO, out_path) : hilen_redirect(&actions, &out, STDOUT_FILENO);
+    if (!error) error = strcmp(err_path, "pipe") ? redirect_path(&actions, STDERR_FILENO, err_path) : hilen_redirect(&actions, &err, STDERR_FILENO);
+    if (!error && input[0] >= 0) error = nonblocking(input[0]);
+    if (!error && out.reader >= 0) error = nonblocking(out.reader);
+    if (!error && err.reader >= 0) error = nonblocking(err.reader);
     pid_t pid = 0;
-    if (!error) error = hilen_start_child(&launch, &actions, &pid);
+    posix_spawnattr_t attrs = {};
+    bool ready = false;
+    if (!error && detached) {
+        error = posix_spawnattr_init(&attrs);
+        ready = !error;
+#ifdef POSIX_SPAWN_SETSID
+        if (!error) error = posix_spawnattr_setflags(&attrs, POSIX_SPAWN_SETSID);
+#else
+        error = ENOTSUP;
+#endif
+    }
+    if (!error) error = hilen_start_child(&launch, &actions, &pid, ready ? &attrs : NULL);
+    if (ready) posix_spawnattr_destroy(&attrs);
     if (initialized) posix_spawn_file_actions_destroy(&actions);
     hilen_release_launch(launch);
     hilen_close_stream(&input[1]);
@@ -343,7 +370,8 @@ HilenChild *hl_child_open(const char *program, const uint8_t *args, size_t count
     HilenChild *child = calloc(1, sizeof *child);
     if (!child || pthread_mutex_init(&child->lock, NULL)) hilen_stop("cannot allocate child");
     child->refs = 1;
-    child->pid = pid;
+    child->pid = child->original = pid;
+    child->detached = detached;
     child->input = input[0];
     child->output = out.reader;
     child->errors = err.reader;
@@ -352,12 +380,25 @@ HilenChild *hl_child_open(const char *program, const uint8_t *args, size_t count
 
 void hl_child_retain(HilenChild *child) { child->refs++; }
 
+int32_t hl_child_id(HilenChild *child) { return child->original; }
+
+static void *reap_child(void *raw) {
+    pid_t pid = (pid_t)(intptr_t)raw;
+    while (waitpid(pid, NULL, 0) < 0 && errno == EINTR) {}
+    return NULL;
+}
+
 void hl_child_drop(HilenChild *child) {
     if (!child || child->refs-- != 1) return;
     hilen_close_stream(&child->input);
-    close(child->output);
-    close(child->errors);
-    if (child->pid > 0) {
+    hilen_close_stream(&child->output);
+    hilen_close_stream(&child->errors);
+    if (child->pid > 0 && child->detached) {
+        pthread_t thread = 0;
+        if (!pthread_create(&thread, NULL, reap_child, (void *)(intptr_t)child->pid))
+            pthread_detach(thread);
+        else reap_child((void *)(intptr_t)child->pid);
+    } else if (child->pid > 0) {
         kill(child->pid, SIGKILL);
         while (waitpid(child->pid, NULL, 0) < 0 && errno == EINTR) {}
     }
@@ -393,8 +434,12 @@ void hl_child_eof(HilenChild *child) {
 }
 
 int32_t hl_child_signal(HilenChild *child, bool force) {
+    return hl_child_send(child, force ? SIGKILL : SIGTERM);
+}
+
+int32_t hl_child_send(HilenChild *child, int32_t number) {
     pthread_mutex_lock(&child->lock);
-    int status = child->pid > 0 ? kill(child->pid, force ? SIGKILL : SIGTERM) : 0;
+    int status = child->pid > 0 ? kill(child->pid, number) : 0;
     if (status) child_error = errno;
     pthread_mutex_unlock(&child->lock);
     return status;

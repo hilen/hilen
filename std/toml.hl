@@ -75,6 +75,11 @@ toml_value(data: T, pretty: Bool) -> Text = T.type {
 }
 
 TomlNode {
+    key_start: I64 = -1
+    key_end: I64 = -1
+    first: I64 = -1
+    end: I64 = -1
+    after: I64 = -1
     start: I64
     kind: Text
     scalar: Text
@@ -407,7 +412,8 @@ TomlReader {
         Err(problem(at, "unfinished table header"))
     }
 
-    pair(root: I64) -> Result {
+    pair(root: I64) -> Result<I64> {
+        first = at
         parent = root
         start = at
         name = key?
@@ -419,14 +425,20 @@ TomlReader {
             name = key?
             space()
         }
+        key_end = at
+        while key_end > first and (text.byte(key_end - 1) == 32 or text.byte(key_end - 1) == 9) { key_end = key_end - 1 }
         need('=')?
         space()
         if nodes[parent].children.contains(name) {
             return Err(problem(start, "duplicate key {name}"))
         }
         index = value?
+        nodes[index].key_start = first
+        nodes[index].key_end = key_end
+        nodes[index].first = first
+        nodes[index].end = at
         nodes[parent].children[name] = index
-        Ok
+        Ok(index)
     }
 
     value -> Result<I64> {
@@ -513,11 +525,23 @@ TomlReader {
         current = add("table", 0)
         lines()
         while at < text.size {
+            first = at
+            entry = current
             if peek == '[' {
                 current = header?
+                entry = current
+                nodes[entry].key_start = first
+                nodes[entry].key_end = at
+                nodes[entry].end = at
             } else {
-                pair(current)?
+                entry = pair(current)?
             }
+            while first > 0 and text.byte(first - 1) != 10 { first = first - 1 }
+            nodes[entry].first = first
+            after = at
+            while after < text.size and text.byte(after) != 10 { after++ }
+            if after < text.size { after++ }
+            nodes[entry].after = after
             space()
             if at < text.size and peek != '#' and peek != '\n' and peek != 13 {
                 return Err(problem(at, "expected the end of the line"))
@@ -602,4 +626,98 @@ TomlReader {
         }
         Err(problem(start, "expected {T.type}, found {kind}"))
     }
+}
+
+TomlDocument {
+    text: Text
+    nodes: [TomlNode]
+}
+
+toml_document(text: Text) -> Result<TomlDocument> {
+    reader = TomlReader { text: text.clone() at: 0 nodes: [] }
+    reader.document?
+    Ok(TomlDocument { text: text nodes: reader.nodes })
+}
+
+TomlDocument {
+    lookup(path: [Text]) -> Result<I64> {
+        index = 0
+        for key in path {
+            if not nodes[index].children.contains(key) { return Err("missing key {key}") }
+            index = nodes[index].children[key]
+        }
+        Ok(index)
+    }
+
+    change(first: I64, after: I64, replacement: Text) -> Result {
+        if first < 0 or first > after or after > text.size { return Err("invalid edit range") }
+        updated = ""
+        if first > 0 { updated = text.part(0, first - 1).clone() }
+        updated += replacement
+        if after < text.size { updated += text.part(after, text.size - 1) }
+        parsed = toml_document(updated)?
+        text = parsed.text
+        nodes = parsed.nodes
+        Ok
+    }
+
+    newline_text = if text.contains(letter(13) + "\n") { letter(13) + "\n" } else { "\n" }
+
+    insert_line(pos: I64, line: Text) -> Result {
+        prefix = if pos > 0 and text.byte(pos - 1) != 10 { newline_text } else { "" }
+        change(pos, pos, prefix + line + newline_text)
+    }
+
+    set(section: [Text], key: Text, data: T) -> Result {
+        index = lookup(section)?
+        if nodes[index].kind != "table" { return Err("expected a table") }
+        encoded = toml_value(data, true)
+        if nodes[index].children.contains(key) {
+            item = nodes[index].children[key]
+            if nodes[item].kind == "table" or nodes[item].kind == "tables" { return Err("expected a value") }
+            return change(nodes[item].start, nodes[item].end, encoded)
+        }
+        if index != 0 and not nodes[index].declared { return Err("implicit table") }
+        pos = if index == 0 { 0 } else { nodes[index].after }
+        for child in nodes[index].children.keys {
+            item = nodes[index].children[child]
+            if nodes[item].kind != "table" and nodes[item].after > pos { pos = nodes[item].after }
+        }
+        insert_line(pos, toml_key(key) + " = " + encoded)
+    }
+
+    add_section(path: [Text]) -> Result {
+        if path.is_empty { return Err("missing section name") }
+        names: [Text] = []
+        for key in path { names.append(toml_key(key.clone())) }
+        insert_line(text.size, "[" + names.join(".") + "]")
+    }
+
+    remove(path: [Text]) -> Result {
+        if path.is_empty { return Err("missing key") }
+        pending = [lookup(path)?]
+        starts: [I64: I64] = [:]
+        while not pending.is_empty {
+            index = pending[pending.count - 1]
+            pending.remove(pending.count - 1)
+            if nodes[index].after >= 0 { starts[nodes[index].first] = nodes[index].after }
+            if nodes[index].kind == "table" {
+                for key in nodes[index].children.keys { pending.append(nodes[index].children[key]) }
+            }
+            if nodes[index].kind == "tables" {
+                for child in nodes[index].items { pending.append(child) }
+            }
+        }
+        if starts.keys.is_empty { return Err("cannot remove inline field") }
+        updated = ""
+        pos = 0
+        for first in starts.keys.sorted {
+            if first > pos { updated += text.part(pos, first - 1) }
+            pos = starts[first]
+        }
+        if pos < text.size { updated += text.part(pos, text.size - 1) }
+        change(0, text.size, updated)
+    }
+
+    save(path: Text) -> Result = write_file(path, text)
 }

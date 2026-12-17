@@ -1,6 +1,8 @@
 import C <hilen_process.h> {
     ChildHandle = HilenChild *
-    hl_child_open(program: Text, arguments: [U8], folder: Text, variables: [U8]) -> ChildHandle?
+    hl_child_open(program: Text, arguments: [U8], folder: Text, variables: [U8], input: Text, output: Text, errors: Text, detached: Bool) -> ChildHandle?
+    hl_child_id ChildHandle -> I32
+    hl_child_send(child: ChildHandle, number: I32) -> I32
     hl_child_retain ChildHandle
     hl_child_drop ChildHandle
     hl_child_read(child: ChildHandle, errors: Bool, mut data: [U8]) -> I64
@@ -9,6 +11,16 @@ import C <hilen_process.h> {
     hl_child_signal(child: ChildHandle, force: Bool) -> I32
     hl_child_poll ChildHandle -> I32
     hl_child_error -> CText
+}
+
+ProcessOptions {
+    folder: Text = ""
+    environment: [Text: Text] = [:]
+    unset: [Text] = []
+    input: Text = "pipe"
+    output: Text = "pipe"
+    errors: Text = "pipe"
+    detached: Bool = false
 }
 
 Child { handle: ChildHandle }
@@ -31,16 +43,53 @@ start_process(program: Text, arguments: [Text]) -> Result<Child> {
 
 Child {
     static start(program: Text, arguments: [Text], folder: Text, environment: [Text: Text]) -> Result<Child> {
-        if program.contains(letter(0)) or folder.contains(letter(0)) { return Err("zero byte in process path") }
-        vars: [Text] = []
-        for key in environment.keys {
-            if key.is_empty or key.contains("=") { return Err("invalid environment name") }
-            vars.append("{key}={environment[key]}")
+        Child.launch(program, arguments, ProcessOptions { folder: folder environment: environment })
+    }
+
+    static launch(program: Text, arguments: [Text], options: ProcessOptions) -> Result<Child> {
+        for path in [program.clone() options.folder.clone() options.input.clone() options.output.clone() options.errors.clone()] {
+            if path.contains(letter(0)) { return Err("zero byte in process path") }
         }
-        hl_child_open(program, child_arguments(arguments)?, folder, child_arguments(vars)?) {
+        if options.detached and (options.input == "pipe" or options.output == "pipe" or options.errors == "pipe") {
+            return Err("detached processes require explicit redirection")
+        }
+        vars: [Text] = []
+        for key in options.environment.keys {
+            if key.is_empty or key.contains("=") { return Err("invalid environment name") }
+            vars.append("{key}={options.environment[key]}")
+        }
+        for key in options.unset {
+            if key.is_empty or key.contains("=") or options.environment.contains(key) { return Err("invalid environment removal") }
+            vars.append(key.clone())
+        }
+        hl_child_open(program, child_arguments(arguments)?, options.folder, child_arguments(vars)?, options.input, options.output, options.errors, options.detached) {
             Some(raw) Ok(Child { handle: raw })
             None Err(hl_child_error)
         }
+    }
+
+    pid -> I32 = hl_child_id(handle)
+
+    send_signal(number: I32) -> Result {
+        if hl_child_send(handle, number) != 0 { return Err(hl_child_error) }
+        Ok
+    }
+
+    poll -> Result<I32?> {
+        code = hl_child_poll(handle)
+        if code == -1 { return Err(hl_child_error) }
+        if code == -2 { return Ok(None) }
+        Ok(Some(code))
+    }
+
+    async wait_for(seconds: F64) -> Result<I32?> {
+        end = clock + seconds
+        while true {
+            code = poll?
+            if code != None or clock >= end { return Ok(code) }
+            sleep(0.005).await
+        }
+        Ok(None)
     }
 
     clone { hl_child_retain(handle) }

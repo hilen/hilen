@@ -1,0 +1,34 @@
+import C <hilen_machine.h> <unistd.h> {
+    isatty(fd: I32) -> I32
+    hl_dimension(fd: I32, width: Bool) -> I32
+    hl_terminal_raw(enable: Bool) -> Bool
+    hl_key(timeout: I32) -> I32
+    hl_background(timeout: I32) -> CText
+}
+
+is_terminal(fd: I32) -> Bool = isatty(fd) == 1
+
+TerminalSize { columns: I32 rows: I32 }
+
+terminal_size(fd: I32) -> Result<TerminalSize> {
+    width = hl_dimension(fd, true)
+    height = hl_dimension(fd, false)
+    if width < 0 or height < 0 { return Err("cannot read terminal size") }
+    Ok(TerminalSize { columns: width rows: height })
+}
+
+terminal_raw(enable: Bool) -> Result {
+    if not hl_terminal_raw(enable) { return Err("cannot change terminal mode") }
+    Ok
+}
+
+read_key(milliseconds: I32) -> Result<I32?> {
+    code = hl_key(milliseconds)
+    if code == -2 { return Ok(None) }
+    if code < 0 { return Err("cannot read terminal") }
+    Ok(Some(code))
+}
+
+terminal_background(milliseconds: I32) -> Text = hl_background(milliseconds)
+cursor_at(row: I64, column: I64) -> Text = letter(27) + "[{row};{column}H"
+terminal_style(code: I64) -> Text = letter(27) + "[{code}m"

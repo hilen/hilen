@@ -10,3 +10,13 @@ hex
 unhex
 base64
 unbase64
+sha1
+sha384
+sha512
+hmac
+p256_sign
+p256_verify
+base64url
+unbase64url
+base32
+unbase32

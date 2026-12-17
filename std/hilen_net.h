@@ -27,4 +27,11 @@ int64_t tcp_send_buffer(int32_t fd, const uint8_t *data, size_t count, int64_t o
 Text hilen_tcp_error(void);
 Result_Text hilen_tcp_receive(int32_t fd);
 int64_t hilen_tcp_send(int32_t fd, TextView data, int64_t offset);
+void *hl_net_lookup(const char *host, int32_t version);
+const char *hl_net_lookup_poll(void *handle, double seconds);
+void hl_net_lookup_drop(void *handle);
+const char *hl_net_lookup_error(void);
+const char *hl_address(HilenSocket *s, bool remote);
+const char *hl_interface(int64_t index);
+HilenSocket *hl_udp_open(const char *address, int64_t port, bool server);
 #endif

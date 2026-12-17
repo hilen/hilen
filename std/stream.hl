@@ -11,6 +11,10 @@ import C <hilen_file.h> <stdio.h> {
     hl_file_seek(handle: FileHandle, offset: I64, origin: I32) -> I64
     hl_file_read(handle: FileHandle, mut data: [U8]) -> I64
     hl_file_write(handle: FileHandle, data: [U8]) -> I32
+    hl_file_lock(handle: FileHandle, release: Bool, wait: Bool) -> I32
+    hl_file_matches(pattern: Text, path: Text) -> Bool
+    hl_file_permissions(path: Text, mode: I64) -> I32
+    hl_temp_path(folder: Bool) -> CText
     hl_file_problem -> CText
 }
 
@@ -31,6 +35,16 @@ open_file(path: Text, mode: Text) -> Result<FileStream> {
 FileStream {
     clone { hl_file_retain(handle) }
     drop { hl_file_drop(handle) }
+
+    lock(wait: Bool) -> Result {
+        if hl_file_lock(handle, false, wait) != 0 { return Err(hl_file_problem) }
+        Ok
+    }
+
+    unlock -> Result {
+        if hl_file_lock(handle, true, false) != 0 { return Err(hl_file_problem) }
+        Ok
+    }
 
     close -> Result {
         if hl_file_close(handle) != 0 { return Err(hl_file_problem) }
@@ -62,4 +76,84 @@ FileStream {
         if hl_file_write(handle, data) != 0 { return Err(hl_file_problem) }
         Ok
     }
+}
+
+temp_path(folder: Bool) -> Result<Text> {
+    path: Text = hl_temp_path(folder)
+    if path.is_empty { return Err(hl_file_problem) }
+    Ok(path)
+}
+
+set_permissions(path: Text, mode: I64) -> Result {
+    if path.contains(letter(0)) { return Err("invalid path") }
+    if hl_file_permissions(path, mode) != 0 { return Err(hl_file_problem) }
+    Ok
+}
+
+walk_folder(root: Text) -> Result<[Text]> {
+    paths: [Text] = []
+    for name in read_folder(root)? {
+        path = join_path(root, name)
+        paths.append(path.clone())
+        if not is_symlink(path) and folder_exists(path) {
+            for item in walk_folder(path)? { paths.append(item.clone()) }
+        }
+    }
+    Ok(paths)
+}
+
+glob(root: Text, pattern: Text) -> Result<[Text]> {
+    paths: [Text] = []
+    parts = pattern.split("/")
+    if parts.is_empty or pattern.is_empty { return Err("missing pattern") }
+    if parts[0] == "**" and parts.count > 1 {
+        for item in glob(root, parts.slice(1, parts.count - 1).join("/"))? { paths.append(item.clone()) }
+    }
+    for name in read_folder(root)? {
+        path = join_path(root, name)
+        if parts[0] == "**" {
+            if parts.count == 1 { paths.append(path.clone()) }
+            if not is_symlink(path) and folder_exists(path) {
+                for item in glob(path, pattern)? { paths.append(item.clone()) }
+            }
+        } else if hl_file_matches(parts[0], name) {
+            if parts.count == 1 {
+                paths.append(path.clone())
+            } else if not is_symlink(path) and folder_exists(path) {
+                for item in glob(path, parts.slice(1, parts.count - 1).join("/"))? { paths.append(item.clone()) }
+            }
+        }
+    }
+    Ok(paths.sorted)
+}
+
+remove_tree(path: Text) -> Result {
+    if path.ends_with("/") or file_name(path) == "." or file_name(path) == ".." { return Err("expected a folder name") }
+    if is_symlink(path) { return remove_file(path) }
+    if path.is_empty or resolve_path(path)? == "/" { return Err("invalid removal path") }
+    for item in walk_folder(path)?.reversed {
+        if is_symlink(item) or not folder_exists(item) {
+            remove_file(item)?
+        } else {
+            remove_folder(item)?
+        }
+    }
+    remove_folder(path)
+}
+
+copy_tree(source: Text, target: Text) -> Result {
+    if is_symlink(source) or is_symlink(target) or folder_exists(target) or file_exists(target) { return Err("expected a new destination") }
+    items = walk_folder(source)?
+    make_folder(target)?
+    for item in items {
+        dest = join_path(target, item.part(source.size, item.size - 1).split("/").filter(not a.is_empty).join("/"))
+        if is_symlink(item) {
+            make_symlink(read_symlink(item)?, dest)?
+        } else if folder_exists(item) {
+            make_folder(dest)?
+        } else {
+            copy_file(item, dest)?
+        }
+    }
+    Ok
 }

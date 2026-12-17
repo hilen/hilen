@@ -1,0 +1,8 @@
+Header
+sign
+verify
+Expiration
+sign_ed25519
+verify_ed25519
+prefix_for
+verify_signature

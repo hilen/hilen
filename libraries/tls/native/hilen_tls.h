@@ -22,14 +22,10 @@ int32_t hl_tls_write(TlsClient client, const char *data);
 char *hl_tls_error(void);
 void hl_tls_free(char *text);
 
-typedef void *TlsLookup;
 typedef void *TlsOutbound;
 
-TlsLookup hl_lookup(const char *host);
-char *hl_lookup_poll(TlsLookup handle, double seconds);
 int32_t hl_outbound_handshake(TlsOutbound handle, double seconds);
 int32_t hl_handshake(TlsClient client, double seconds);
-void hl_lookup_drop(TlsLookup handle);
 TlsOutbound hl_outbound(int32_t fd, const char *host, const char *trust, const char *request);
 TlsOutbound hl_reuse(const char *host, int64_t port, const char *trust, const char *request);
 void hl_close_idle(const char *host, int64_t port, const char *trust);

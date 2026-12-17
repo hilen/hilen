@@ -35,9 +35,9 @@ CEmitter {
             name = type_name(ty)
             extra = ""
             if owning.contains(ty) {
-                source += "static void h_duplicate{ty}(void *slot, const hilen_type *inner) \{\n"
+                source += "static inline void h_duplicate{ty}(void *slot, const hilen_type *inner) \{\n"
                 copy_member(ty, "*({name}*)slot")
-                source += "}\nstatic void h_release{ty}(void *slot, const hilen_type *inner) \{\n"
+                source += "}\nstatic inline void h_release{ty}(void *slot, const hilen_type *inner) \{\n"
                 source += "    h_drop{ty}(*({name}*)slot);\n}\n"
                 extra = ", .clone = h_duplicate{ty}, .release = h_release{ty}"
             }
@@ -70,14 +70,14 @@ CEmitter {
             header += "    {ty} arg{arg};\n"
         }
         header += "} HWork{id};\n"
-        source += "static void h_free_work{id}(void *ptr, const hilen_type *inner) \{\n    HWork{id} *work = ptr;\n"
+        source += "static inline void h_free_work{id}(void *ptr, const hilen_type *inner) \{\n    HWork{id} *work = ptr;\n"
         for arg in expr.args {
             ty = program.expressions[arg].ty
             if owning.contains(ty) { source += "    h_drop{ty}(work->arg{arg});\n" }
         }
         source += "}\nstatic const hilen_type h_work{id} = \{.size = sizeof(HWork{id}), .release = h_free_work{id}};\n"
         input = if thread { "void *input, " } else { "" }
-        source += "static void h_worker{id}({input}void *ptr, void *out) \{\n    HWork{id} *work = ptr;\n"
+        source += "static inline void h_worker{id}({input}void *ptr, void *out) \{\n    HWork{id} *work = ptr;\n"
         if expr.target >= 0 {
             params: [Text] = []
             for i = 0..expr.args.count {

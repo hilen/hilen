@@ -1,5 +1,8 @@
 import C "hilen_crypto" <hilen_crypto.h> {
     HashHandle = HashState
+    hl_digest(bits: I32, keyed: Bool, key: [U8], data: [U8], mut out: [U8]) -> Bool
+    hl_p256_sign(pem: [U8], message: [U8], mut signature: [U8]) -> Bool
+    hl_p256_verify(pem: [U8], message: [U8], signature: [U8]) -> I32
     hl_sha_start -> HashHandle?
     hl_sha_free HashHandle
     hl_sha_update(handle: HashHandle, data: [U8]) -> Bool
@@ -120,4 +123,86 @@ unbase64(text: Text) -> Result<[U8]> {
     while data.count > count { data.remove(data.count - 1) }
     if base64(data)? != text { return Err("invalid base64 padding") }
     Ok(data)
+}
+
+digest(bits: I32, keyed: Bool, key: [U8], data: [U8]) -> Result<[U8]> {
+    if bits != 160 and bits != 256 and bits != 384 and bits != 512 { return Err("unsupported digest") }
+    out = zeros(I64(bits) / 8)
+    if not hl_digest(bits, keyed, key, data, out) { return Err("digest failed") }
+    Ok(out)
+}
+
+sha1(data: [U8]) -> Result<[U8]> = digest(160, false, [], data)
+sha384(data: [U8]) -> Result<[U8]> = digest(384, false, [], data)
+sha512(data: [U8]) -> Result<[U8]> = digest(512, false, [], data)
+hmac(bits: I32, key: [U8], data: [U8]) -> Result<[U8]> = digest(bits, true, key, data)
+
+p256_sign(pem: Text, message: [U8]) -> Result<[U8]> {
+    sig = zeros(64)
+    if not hl_p256_sign(pem.bytes, message, sig) { return Err("P-256 signing failed") }
+    Ok(sig)
+}
+
+p256_verify(pem: Text, message: [U8], signature: [U8]) -> Result<Bool> {
+    status = hl_p256_verify(pem.bytes, message, signature)
+    if status < 0 { return Err("P-256 verification failed") }
+    Ok(status == 1)
+}
+
+base64url(data: [U8]) -> Result<Text> {
+    standard = base64(data)?
+    Ok(standard.replace("+", "-").replace("/", "_").replace("=", ""))
+}
+
+unbase64url(text: Text) -> Result<[U8]> {
+    if text.size % 4 == 1 or text.contains("=") or text.contains("+") or text.contains("/") { return Err("invalid base64url") }
+    standard = text.replace("-", "+").replace("_", "/")
+    while standard.size % 4 != 0 { standard += "=" }
+    unbase64(standard)
+}
+
+base32(data: [U8]) -> Text {
+    alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567"
+    result = ""
+    value = 0
+    scale = 1
+    for byte in data {
+        value = value * 256 + I64(byte)
+        scale = scale * 256
+        while scale >= 32 {
+            scale = scale / 32
+            index = value / scale
+            result += alphabet.part(index, index)
+            value = value % scale
+        }
+    }
+    if scale > 1 {
+        index = value * 32 / scale
+        result += alphabet.part(index, index)
+    }
+    while result.size % 8 != 0 { result += "=" }
+    result
+}
+
+unbase32(text: Text) -> Result<[U8]> {
+    source = text.uppercase
+    result: [U8] = []
+    value = 0
+    scale = 1
+    for c in source.bytes {
+        if c == '=' { break }
+        digit = if 'A' <= c <= 'Z' { I64(c) - 65 } else {
+            if '2' <= c <= '7' { I64(c) - 24 } else { return Err("invalid base32") }
+        }
+        value = value * 32 + digit
+        scale = scale * 32
+        if scale >= 256 {
+            scale = scale / 256
+            result.append(U8(value / scale))
+            value = value % scale
+        }
+    }
+    encoded = base32(result)
+    if source != encoded and source != encoded.replace("=", "") { return Err("invalid base32 padding") }
+    Ok(result)
 }

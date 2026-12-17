@@ -89,3 +89,56 @@ system_info -> Result<SystemInfo> {
         }
     }
 }
+
+import C <hilen_machine.h> <unistd.h> <stdlib.h> {
+    getpid -> I32
+    getuid -> U32
+    getgid -> U32
+    setenv(name: Text, value: Text, replace: I32) -> I32
+    unsetenv(name: Text) -> I32
+    hl_env_at(index: I64) -> CText
+    hl_executable(path: Text) -> Bool
+    hl_account(group: Bool) -> CText
+}
+
+process_id -> I32 = getpid
+user_id -> U32 = getuid
+group_id -> U32 = getgid
+user_name -> Text = hl_account(false)
+group_name -> Text = hl_account(true)
+
+environment -> [Text: Text] {
+    result: [Text: Text] = [:]
+    i = 0
+    while true {
+        entry: Text = hl_env_at(i)
+        if entry.is_empty { break }
+        parts = entry.split("=")
+        if parts.count > 1 { result[parts[0]] = parts.slice(1, parts.count - 1).join("=") }
+        i++
+    }
+    result
+}
+
+set_env(name: Text, value: Text) -> Result {
+    if name.contains(letter(0)) or value.contains(letter(0)) or setenv(name, value, 1) != 0 { return Err("invalid environment variable") }
+    Ok
+}
+
+unset_env(name: Text) -> Result {
+    if name.contains(letter(0)) or unsetenv(name) != 0 { return Err("invalid environment variable") }
+    Ok
+}
+
+find_executable(name: Text) -> Text? {
+    if name.contains(letter(0)) { return None }
+    if name.contains("/") {
+        if hl_executable(name) { return Some(name) }
+        return None
+    }
+    for folder in env("PATH").value_or("/usr/bin:/bin").split(":") {
+        path = join_path(folder, name)
+        if hl_executable(path) { return Some(path) }
+    }
+    None
+}

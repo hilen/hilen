@@ -1,0 +1,40 @@
+main {
+    options = ProcessOptions { input: "null" errors: "inherit" unset: ["HOME"] }
+    child = Child.launch("sh", ["-c" "test -z \"$HOME\" && printf ok"], options)?
+    if child.pid <= 0 {
+        exit(1)
+    }
+    if Text.from_bytes(child.stdout.join?)? != "ok" {
+        exit(1)
+    }
+    if child.wait.join? != 0 {
+        exit(1)
+    }
+    sleeper = start_process("sleep", ["5"])?
+    if sleeper.wait_for(0.01).join? != None {
+        exit(1)
+    }
+    sleeper.send_signal(15)?
+    if sleeper.wait.join? == 0 {
+        exit(1)
+    }
+    path = temp_path(false)?
+    start_detached(path.clone())?
+    end = clock + 3.0
+    while clock < end and read_file(path)?.is_empty { sleep(0.01).join }
+    done = read_file(path)?
+    remove_file(path)?
+    if done != "finished" {
+        exit(1)
+    }
+    print("process passed")
+}
+
+start_detached(path: Text) -> Result {
+    options = ProcessOptions { input: "null" output: path errors: "null" detached: true }
+    child = Child.launch("sh", ["-c" "sleep 0.05 && printf finished"], options)?
+    if child.pid <= 0 {
+        return Err("invalid pid")
+    }
+    Ok
+}

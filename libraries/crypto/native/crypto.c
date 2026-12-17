@@ -78,3 +78,81 @@ int64_t hl_decode64(const uint8_t *data, size_t count, uint8_t *out, size_t size
     if (n <= 0) return -1;
     return n - (data[count - 1] == '=') - (data[count - 2] == '=');
 }
+
+#include <openssl/ec.h>
+#include <openssl/hmac.h>
+#include <openssl/pem.h>
+#include <string.h>
+
+bool hl_digest(int32_t bits, bool keyed, const uint8_t *key, size_t length,
+               const uint8_t *data, size_t count, uint8_t *out, size_t size) {
+    const EVP_MD *md = bits == 160 ? EVP_sha1() : bits == 256 ? EVP_sha256() :
+                       bits == 384 ? EVP_sha384() : bits == 512 ? EVP_sha512() : NULL;
+    if (!md || length > INT_MAX || size != (size_t)EVP_MD_get_size(md)) return false;
+    unsigned n = 0;
+    if (keyed) return HMAC(md, key ? key : (const uint8_t *)"", (int)length, data, count, out, &n) && n == size;
+    return EVP_Digest(data, count, out, &n, md, NULL) == 1 && n == size;
+}
+
+static int no_password(char *buf, int size, int rw, void *arg) { return 0; }
+
+static EVP_PKEY *p256_key(const uint8_t *pem, size_t len, bool signing) {
+    if (!len || len > INT_MAX) return NULL;
+    BIO *bio = BIO_new_mem_buf(pem, (int)len);
+    if (!bio) return NULL;
+    EVP_PKEY *key = signing ? PEM_read_bio_PrivateKey(bio, NULL, no_password, NULL)
+                            : PEM_read_bio_PUBKEY(bio, NULL, no_password, NULL);
+    BIO_free(bio);
+    char group[80];
+    if (!key || !EVP_PKEY_is_a(key, "EC") ||
+        !EVP_PKEY_get_group_name(key, group, sizeof group, NULL) ||
+        OBJ_txt2nid(group) != NID_X9_62_prime256v1) {
+        EVP_PKEY_free(key);
+        return NULL;
+    }
+    return key;
+}
+
+bool hl_p256_sign(const uint8_t *pem, size_t len, const uint8_t *data, size_t count,
+                  uint8_t *out, size_t size) {
+    if (size != 64) return false;
+    EVP_PKEY *key = p256_key(pem, len, true);
+    EVP_MD_CTX *ctx = EVP_MD_CTX_new();
+    unsigned char der[80];
+    size_t n = sizeof der;
+    const unsigned char *p = der;
+    ECDSA_SIG *sig = NULL;
+    bool ok = key && ctx && EVP_DigestSignInit(ctx, NULL, EVP_sha256(), NULL, key) == 1 &&
+              EVP_DigestSign(ctx, der, &n, data, count) == 1 &&
+              (sig = d2i_ECDSA_SIG(NULL, &p, n)) &&
+              BN_bn2binpad(ECDSA_SIG_get0_r(sig), out, 32) == 32 &&
+              BN_bn2binpad(ECDSA_SIG_get0_s(sig), out + 32, 32) == 32;
+    ECDSA_SIG_free(sig);
+    EVP_MD_CTX_free(ctx);
+    EVP_PKEY_free(key);
+    return ok;
+}
+
+int32_t hl_p256_verify(const uint8_t *pem, size_t len, const uint8_t *data, size_t count,
+                       const uint8_t *bytes, size_t size) {
+    if (size != 64) return 0;
+    EVP_PKEY *key = p256_key(pem, len, false);
+    EVP_MD_CTX *ctx = EVP_MD_CTX_new();
+    ECDSA_SIG *sig = ECDSA_SIG_new();
+    BIGNUM *r = BN_bin2bn(bytes, 32, NULL), *s = BN_bin2bn(bytes + 32, 32, NULL);
+    int status = -1;
+    if (sig && r && s && ECDSA_SIG_set0(sig, r, s)) {
+        unsigned char *der = NULL;
+        int n = i2d_ECDSA_SIG(sig, &der);
+        if (key && ctx && n > 0 && EVP_DigestVerifyInit(ctx, NULL, EVP_sha256(), NULL, key) == 1)
+            status = EVP_DigestVerify(ctx, der, n, data, count);
+        OPENSSL_free(der);
+    } else {
+        BN_free(r);
+        BN_free(s);
+    }
+    ECDSA_SIG_free(sig);
+    EVP_MD_CTX_free(ctx);
+    EVP_PKEY_free(key);
+    return status;
+}

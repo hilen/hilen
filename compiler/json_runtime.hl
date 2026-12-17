@@ -10,7 +10,7 @@ typedef struct HJson {
     bool pretty;
 } HJson;
 
-static void j_put(HJson *j, const char *s) {
+static inline void j_put(HJson *j, const char *s) {
     h_extend(&j->out, s, strlen(s));
 }
 
@@ -124,11 +124,11 @@ static bool j_expected(HJson *j, const char *what) {
     return j_error(j, "expected %s, found \"%.*s\"", what, (int)(end - j->at), j->input.bytes + j->at);
 }
 
-static unsigned char j_peek(HJson *j) {
+static inline unsigned char j_peek(HJson *j) {
     return j->at < j->input.size ? j->input.bytes[j->at] : 0;
 }
 
-static void j_space(HJson *j) {
+static inline void j_space(HJson *j) {
     while (j_peek(j) && strchr(" \t\r\n", j_peek(j))) ++j->at;
 }
 
@@ -199,7 +199,7 @@ static bool j_string(HJson *j, HText *text) {
     return j_expected(j, "a closing quote");
 }
 
-static bool j_digit(HJson *j) {
+static inline bool j_digit(HJson *j) {
     return j_peek(j) >= '0' && j_peek(j) <= '9';
 }
 
@@ -260,7 +260,7 @@ overflow:
     return j_error(j, "expected a number that fits in %s, found %.*s", name, (int)length, first);
 }
 
-static bool j_named(HText key, const char *name) {
+static inline bool j_named(HText key, const char *name) {
     return key.size == strlen(name) && (!key.size || !memcmp(key.bytes, name, key.size));
 }
 

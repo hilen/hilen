@@ -1,0 +1,103 @@
+import C "hilen_regex" <hilen_regex.h> {
+    PatternHandle = RegexHandle
+    GroupsHandle = MatchHandle
+    hl_regex_compile Text -> PatternHandle?
+    hl_regex_retain PatternHandle
+    hl_regex_free PatternHandle
+    hl_regex_error -> CText
+    hl_regex_find(handle: PatternHandle, input: Text, start: I64) -> GroupsHandle?
+    hl_match_count PatternHandle -> I64
+    hl_match_offset(handle: GroupsHandle, index: I64, end: Bool) -> I64
+    hl_matches_free GroupsHandle
+}
+
+Pattern { handle: PatternHandle }
+Groups { handle: GroupsHandle }
+Groups {
+    drop { hl_matches_free(handle) }
+}
+Match { start: I64 end: I64 groups: [Text?] }
+
+compile(pattern: Text) -> Result<Pattern> {
+    if pattern.contains(letter(0)) { return Err("invalid pattern") }
+    hl_regex_compile(pattern) {
+        Some(handle) Ok(Pattern { handle: handle })
+        None Err(hl_regex_error)
+    }
+}
+
+segment(input: Text, start: I64, end: I64) -> Text {
+    if start >= end { return "" }
+    input.part(start, end - 1).clone()
+}
+
+Pattern {
+    clone { hl_regex_retain(handle) }
+    drop { hl_regex_free(handle) }
+
+    search(input: Text, start: I64) -> Result<Match?> {
+        if start < 0 or start > input.size or input.contains(letter(0)) { return Err("invalid search input") }
+        hl_regex_find(handle, input, start) {
+            None {
+                reason: Text = hl_regex_error
+                if reason.is_empty { return Ok(None) }
+                Err(reason)
+            }
+            Some(raw) {
+                held = Groups { handle: raw }
+                groups: [Text?] = []
+                for i = 0..hl_match_count(handle) {
+                    first = hl_match_offset(held.handle, i, false)
+                    after = hl_match_offset(held.handle, i, true)
+                    if first < 0 {
+                        groups.append(None)
+                    } else {
+                        groups.append(Some(segment(input, start + first, start + after)))
+                    }
+                }
+                Ok(Some(Match { start: start + hl_match_offset(held.handle, 0, false) end: start + hl_match_offset(held.handle, 0, true) groups: groups }))
+            }
+        }
+    }
+
+    matches(input: Text) -> Result<Bool> {
+        search(input, 0)? {
+            Some(found) Ok(found.start == 0 and found.end == input.size)
+            None Ok(false)
+        }
+    }
+
+    find_all(input: Text) -> Result<[Match]> {
+        hits: [Match] = []
+        at = 0
+        while at <= input.size {
+            search(input, at)? {
+                None { break }
+                Some(found) {
+                    at = found.end
+                    if at == found.start {
+                        at++
+                        while at < input.size and 128 <= input.byte(at) < 192 { at++ }
+                    }
+                    hits.append(found)
+                }
+            }
+        }
+        Ok(hits)
+    }
+
+    split(input: Text) -> Result<[Text]> {
+        parts: [Text] = []
+        start = 0
+        for found in find_all(input)? {
+            parts.append(segment(input, start, found.start))
+            start = found.end
+        }
+        parts.append(segment(input, start, input.size))
+        Ok(parts)
+    }
+
+    replace(input: Text, replacement: Text) -> Result<Text> {
+        Ok(split(input)?.join(replacement))
+    }
+}

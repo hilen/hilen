@@ -1,0 +1,72 @@
+import std.file
+import std.system
+Claims { iss: Text exp: I64 }
+
+main {
+    parser = xml.reader?
+    events = parser.feed("<p:item xmlns:p='urn:test' value='&amp;'>ab".bytes, false)?
+    for item in parser.feed("c</p:item>".bytes, true)? { events.append(item.clone()) }
+    if events[1].namespace != "urn:test" or events[1].attributes["value"] != "&" {
+        exit(1)
+    }
+    if xml.serialize(events)? != `<p:item xmlns:p="urn:test" value="&amp;">abc</p:item>` {
+        exit(1)
+    }
+    xml.parse("<bad>") { Ok(_) exit(1) Err(_) {} }
+    xml.parse("<!DOCTYPE x><x/>") { Ok(_) exit(1) Err(_) {} }
+    pattern = regex.compile("([A-Z]+)-([0-9]+)")?
+    hits = pattern.find_all("a ABC-123 and TT-9")?
+    if hits.count != 2 or hits[0].groups[2].value_or("") != "123" {
+        exit(1)
+    }
+    if pattern.replace("ABC-1 TT-2", "#")? != "# #" or not pattern.matches("AA-1")? {
+        exit(1)
+    }
+    if regex.compile("a*")?.find_all("b")?.count != 2 {
+        exit(1)
+    }
+    regex.compile("(") { Ok(_) exit(1) Err(_) {} }
+    key = "12345678901234567890".bytes
+    if otp.hotp(key, 0, 6)? != "755224" {
+        exit(1)
+    }
+    if otp.totp(crypto.base32(key), 59, 30, 8)? != "94287082" {
+        exit(1)
+    }
+    if crypto.base32("foo".bytes) != "MZXW6===" or crypto.base64url([255 255])? != "__8" {
+        exit(1)
+    }
+    if crypto.hex(crypto.sha1("abc".bytes)?) != "a9993e364706816aba3e25717850c26c9cd0d89d" {
+        exit(1)
+    }
+    if crypto.sha384(key)?.count != 48 or crypto.sha512(key)?.count != 64 {
+        exit(1)
+    }
+    if not otp.provision("Company", "test user", "MZXW6")?.contains("test%20user") {
+        exit(1)
+    }
+    private = capture("openssl", ["genpkey" "-algorithm" "EC" "-pkeyopt" "ec_paramgen_curve:P-256"])?
+    if private.code != 0 {
+        exit(1)
+    }
+    file = temp_path(false)?
+    write_file(file, private.output)?
+    public = capture("openssl", ["pkey" "-in" file "-pubout"])?
+    remove_file(file)?
+    if public.code != 0 {
+        exit(1)
+    }
+    token = jwt.sign(Claims { iss: "issuer" exp: 60 }, "test", private.output)?
+    result: Claims = jwt.verify<Claims>(token, public.output, 59)?
+    if result.iss != "issuer" {
+        exit(1)
+    }
+    jwt.verify<Claims>(token, public.output, 60) { Ok(_) exit(1) Err(_) {} }
+    jwt.verify<Claims>(token + "x", public.output, 59) { Ok(_) exit(1) Err(_) {} }
+    seed_bytes = crypto.secure_bytes(32)?
+    signed = jwt.sign_ed25519(Claims { iss: "example" exp: 60 }, "test", seed_bytes)?
+    if jwt.verify_ed25519<Claims>(signed, crypto.ed25519_public(seed_bytes)?, 59)?.iss != "example" {
+        exit(1)
+    }
+    print("packages passed")
+}

@@ -1,0 +1,35 @@
+import std.file
+import std.system
+import std.terminal
+
+main {
+    set_env("SHORTS_TEST", "a=b")?
+    if environment["SHORTS_TEST"] != "a=b" {
+        exit(1)
+    }
+    unset_env("SHORTS_TEST")?
+    if process_id <= 0 or find_executable("sh") == None {
+        exit(1)
+    }
+    if is_terminal(-1) or cursor_at(1, 2) != letter(27) + "[1;2H" {
+        exit(1)
+    }
+    root = temp_path(true)?
+    make_folder(root + "/a/b")?
+    path = root + "/a/b/test.txt"
+    write_file(path, "hello")?
+    set_permissions(path, 384)?
+    stream = open_file(path, "r")?
+    stream.lock(false)?
+    stream.unlock?
+    stream.close?
+    if glob(root, "**/*.txt")?.count != 1 {
+        exit(1)
+    }
+    copy_tree(root + "/a", root + "/c")?
+    if read_file(root + "/c/b/test.txt")? != "hello" {
+        exit(1)
+    }
+    remove_tree(root)?
+    print("system passed")
+}

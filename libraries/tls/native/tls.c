@@ -46,84 +46,6 @@ static bool wait_for(int fd, bool writing, double seconds) {
     return false;
 }
 
-typedef struct Lookup {
-    char name[254];
-    int wake[2];
-    char address[INET_ADDRSTRLEN];
-    int error;
-    atomic_int refs;
-    atomic_bool ready;
-} Lookup;
-
-static atomic_int outstanding;
-
-void hl_lookup_drop(TlsLookup handle) {
-    Lookup *query = handle;
-    if (atomic_fetch_sub(&query->refs, 1) == 1) {
-        close(query->wake[0]);
-        close(query->wake[1]);
-        free(query);
-    }
-}
-
-static void *resolve(void *handle) {
-    Lookup *query = handle;
-    struct addrinfo hints = { .ai_family = AF_INET, .ai_socktype = SOCK_STREAM };
-    struct addrinfo *answer = NULL;
-    query->error = getaddrinfo(query->name, NULL, &hints, &answer);
-    if (!query->error) {
-        struct sockaddr_in *ip = (struct sockaddr_in *)answer->ai_addr;
-        if (!inet_ntop(AF_INET, &ip->sin_addr, query->address, sizeof query->address))
-            query->error = EAI_FAIL;
-        freeaddrinfo(answer);
-    }
-    atomic_store(&query->ready, true);
-    shutdown(query->wake[1], SHUT_WR);
-    atomic_fetch_sub(&outstanding, 1);
-    hl_lookup_drop(query);
-    return NULL;
-}
-
-TlsLookup hl_lookup(const char *host) {
-    if (!*host || strlen(host) > 253) return failed("invalid server name");
-    Lookup *query = calloc(1, sizeof *query);
-    if (!query) return failed("out of memory");
-    if (socketpair(AF_UNIX, SOCK_STREAM, 0, query->wake)) {
-        free(query);
-        return failed(strerror(errno));
-    }
-    query->refs = 1;
-    if (fcntl(query->wake[0], F_SETFD, FD_CLOEXEC) || fcntl(query->wake[1], F_SETFD, FD_CLOEXEC)) {
-        int error = errno;
-        hl_lookup_drop(query);
-        return failed(strerror(error));
-    }
-    strcpy(query->name, host);
-    struct in_addr ip;
-    if (inet_pton(AF_INET, host, &ip) == 1) {
-        inet_ntop(AF_INET, &ip, query->address, sizeof query->address);
-        query->ready = true;
-        return query;
-    }
-    pthread_t worker;
-    query->refs = 2;
-    if (atomic_fetch_add(&outstanding, 1) >= 128 || pthread_create(&worker, NULL, resolve, query)) {
-        atomic_fetch_sub(&outstanding, 1);
-        query->refs = 1;
-        hl_lookup_drop(query);
-        return failed("resolver unavailable");
-    }
-    pthread_detach(worker);
-    return query;
-}
-
-char *hl_lookup_poll(TlsLookup handle, double seconds) {
-    Lookup *query = handle;
-    if (!atomic_load(&query->ready)) return wait_for(query->wake[0], false, seconds) ? strdup("") : NULL;
-    if (query->error) return failed(gai_strerror(query->error));
-    return strdup(query->address);
-}
-
 typedef struct Stream {
     atomic_int refs;
     SSL *ssl;
@@ -368,10 +290,10 @@ char *hl_tls_read(TlsClient client) { return receive(client, false); }
 
 TlsOutbound hl_outbound(int32_t fd, const char *host, const char *trust, const char *request) {
     if (!*host) return failed("invalid server name");
-    struct sockaddr_in peer;
+    struct sockaddr_storage peer;
     socklen_t size = sizeof peer;
-    if (getpeername(fd, (struct sockaddr *)&peer, &size) || peer.sin_family != AF_INET)
-        return failed("expected an IPv4 peer");
+    if (getpeername(fd, (struct sockaddr *)&peer, &size) || (peer.ss_family != AF_INET && peer.ss_family != AF_INET6))
+        return failed("expected an IP peer");
     ERR_clear_error();
     SSL_CTX *ctx = SSL_CTX_new(TLS_client_method());
     if (!ctx) return ssl_failure();
@@ -386,8 +308,8 @@ TlsOutbound hl_outbound(int32_t fd, const char *host, const char *trust, const c
     if (!s) return NULL;
     SSL_set_connect_state(s->ssl);
     SSL_set_hostflags(s->ssl, X509_CHECK_FLAG_NO_PARTIAL_WILDCARDS | X509_CHECK_FLAG_NEVER_CHECK_SUBJECT);
-    struct in_addr ip;
-    int valid = inet_pton(AF_INET, host, &ip) == 1
+    struct in6_addr ip;
+    int valid = (inet_pton(AF_INET, host, &ip) == 1 || inet_pton(AF_INET6, host, &ip) == 1)
         ? X509_VERIFY_PARAM_set1_ip_asc(SSL_get0_param(s->ssl), host)
         : SSL_set1_host(s->ssl, host) && SSL_set_tlsext_host_name(s->ssl, host);
     if (!valid || SSL_set_alpn_protos(s->ssl, http, sizeof http - 1)) {
@@ -395,7 +317,7 @@ TlsOutbound hl_outbound(int32_t fd, const char *host, const char *trust, const c
         return ssl_failure();
     }
     s->host = strdup(host);
-    s->port = ntohs(peer.sin_port);
+    s->port = ntohs(peer.ss_family == AF_INET ? ((struct sockaddr_in *)&peer)->sin_port : ((struct sockaddr_in6 *)&peer)->sin6_port);
     s->trust = strdup(trust);
     s->request = strdup(request);
     if (!s->host || !s->trust || !s->request) {

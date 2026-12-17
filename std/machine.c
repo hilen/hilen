@@ -184,3 +184,179 @@ void hl_restore_signals() {
     }
     pthread_mutex_unlock(&shutdown_lock);
 }
+
+#include <errno.h>
+#include <grp.h>
+#include <poll.h>
+#include <pwd.h>
+#include <sys/ioctl.h>
+#include <sys/stat.h>
+#include <termios.h>
+
+extern char **environ;
+
+const char *hl_env_at(int64_t index) {
+    if (index < 0) return "";
+    for (int64_t i = 0; environ[i]; i++) if (i == index) return environ[i];
+    return "";
+}
+
+bool hl_executable(const char *path) {
+    struct stat status = {};
+    return stat(path, &status) == 0 && S_ISREG(status.st_mode) && access(path, X_OK) == 0;
+}
+
+const char *hl_account(bool group) {
+    static thread_local char buf[16384] = {};
+    if (group) {
+        struct group item = {}, *found = NULL;
+        if (!getgrgid_r(getgid(), &item, buf, sizeof buf, &found) && found) return item.gr_name;
+    } else {
+        struct passwd item = {}, *found = NULL;
+        if (!getpwuid_r(getuid(), &item, buf, sizeof buf, &found) && found) return item.pw_name;
+    }
+    return "";
+}
+
+int32_t hl_dimension(int32_t fd, bool width) {
+    struct winsize size = {};
+    if (ioctl(fd, TIOCGWINSZ, &size)) return -1;
+    return width ? size.ws_col : size.ws_row;
+}
+
+static struct termios saved_mode = {};
+static bool raw_active = 0;
+static pthread_mutex_t mode_lock = PTHREAD_MUTEX_INITIALIZER;
+
+static void restore_mode(void) {
+    if (raw_active && !tcsetattr(0, TCSANOW, &saved_mode)) raw_active = false;
+}
+
+bool hl_terminal_raw(bool enable) {
+    pthread_mutex_lock(&mode_lock);
+    bool ok = false;
+    if (!enable) {
+        restore_mode();
+        ok = !raw_active;
+    } else if (!raw_active && !tcgetattr(0, &saved_mode)) {
+        static bool registered = false;
+        if (!registered) registered = atexit(restore_mode) == 0;
+        struct termios mode = saved_mode;
+        cfmakeraw(&mode);
+        if (registered && !tcsetattr(0, TCSANOW, &mode)) ok = raw_active = true;
+    }
+    pthread_mutex_unlock(&mode_lock);
+    return ok;
+}
+
+int32_t hl_key(int32_t timeout) {
+    struct pollfd p = {.fd = 0, .events = POLLIN};
+    int ready = poll(&p, 1, timeout);
+    if (!ready) return -2;
+    unsigned char byte = 0;
+    if (ready < 0 || read(0, &byte, 1) != 1) return -1;
+    return byte;
+}
+
+const char *hl_background(int32_t timeout) {
+    static thread_local char reply[128] = {};
+    reply[0] = 0;
+    if (!isatty(1) || timeout < 1 || !hl_terminal_raw(true)) return reply;
+    if (write(1, "\033]11;?\007", 7) == 7) {
+        double end = hilen_clock() + timeout / 1000.0;
+        for (size_t i = 0; i + 1 < sizeof reply; i++) {
+            double left = end - hilen_clock();
+            if (left <= 0) break;
+            int c = hl_key((int)(left * 1000 + 1));
+            if (c < 0) break;
+            if (c == 7 || c == 92) {
+                reply[i && reply[i-1] == 27 ? i-1 : i] = 0;
+                if (hl_terminal_raw(false) && !strncmp(reply, "\033]11;rgb:", 9)) return reply + 9;
+                return "";
+            }
+            reply[i] = (char)c;
+        }
+    }
+    hl_terminal_raw(false);
+    return "";
+}
+
+#include <ctype.h>
+#include <limits.h>
+
+static int digits(const char **at, int n) {
+    int value = 0;
+    while (n--) {
+        if (!isdigit((unsigned char)**at)) return -1;
+        value = value * 10 + *(*at)++ - '0';
+    }
+    return value;
+}
+
+static bool split_date(const char *p, int64_t *stamp, int64_t *zone) {
+    int year = digits(&p, 4);
+    if (year < 1 || *p++ != '-') return false;
+    int month = digits(&p, 2);
+    if (month < 1 || month > 12 || *p++ != '-') return false;
+    int day = digits(&p, 2);
+    if (day < 1 || day > 31 || (*p != 'T' && *p != ' ')) return false;
+    p++;
+    int hour = digits(&p, 2);
+    if (hour < 0 || hour > 23 || *p++ != ':') return false;
+    int minute = digits(&p, 2);
+    if (minute < 0 || minute > 59 || *p++ != ':') return false;
+    int second = digits(&p, 2);
+    if (second < 0 || second > 59) return false;
+    int ms = 0;
+    if (*p == '.') {
+        p++;
+        if (!isdigit((unsigned char)*p)) return false;
+        int scale = 100;
+        while (isdigit((unsigned char)*p)) {
+            ms += (*p++ - '0') * scale;
+            scale /= 10;
+        }
+    }
+    *zone = 0;
+    if (*p == 'Z') p++;
+    else if (*p == '+' || *p == '-') {
+        int sign = *p++ == '+' ? 1 : -1;
+        int h = digits(&p, 2);
+        if (h < 0 || h > 23) return false;
+        if (*p == ':') p++;
+        int m = digits(&p, 2);
+        if (m < 0 || m > 59) return false;
+        *zone = sign * (h * 3600 + m * 60);
+    } else return false;
+    if (*p) return false;
+    struct tm parts = {.tm_year = year - 1900, .tm_mon = month - 1, .tm_mday = day,
+                       .tm_hour = hour, .tm_min = minute, .tm_sec = second};
+    time_t utc = timegm(&parts);
+    if (parts.tm_mon != month - 1 || parts.tm_mday != day) return false;
+    *stamp = ((int64_t)utc - *zone) * 1000 + ms;
+    return true;
+}
+
+int64_t hl_date_part(const char *input, bool offset) {
+    int64_t stamp = 0, zone = 0;
+    if (!split_date(input, &stamp, &zone)) return INT64_MIN;
+    return offset ? zone : stamp;
+}
+
+int64_t hl_local_zone(int64_t stamp) {
+    time_t seconds = stamp / 1000 - (stamp % 1000 < 0);
+    struct tm parts = {};
+    return localtime_r(&seconds, &parts) ? parts.tm_gmtoff : 0;
+}
+
+const char *hl_date_format(int64_t stamp, int64_t zone, const char *format) {
+    static thread_local char result[4096] = {};
+    if (zone < -86400 || zone > 86400) return "";
+    time_t seconds = stamp / 1000 - (stamp % 1000 < 0) + zone;
+    struct tm parts = {};
+    if (!gmtime_r(&seconds, &parts)) return "";
+    parts.tm_gmtoff = zone;
+    parts.tm_zone = zone ? "" : "UTC";
+    if (!strftime(result, sizeof result, format, &parts)) return "";
+    return result;
+}

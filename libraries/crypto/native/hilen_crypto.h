@@ -15,4 +15,7 @@ bool hl_ed_sign(const uint8_t *seed, size_t count, const uint8_t *message, size_
 int32_t hl_ed_verify(const uint8_t *key, size_t count, const uint8_t *data, size_t length, const uint8_t *sig, size_t size);
 bool hl_encode64(const uint8_t *data, size_t count, uint8_t *out, size_t size);
 int64_t hl_decode64(const uint8_t *data, size_t count, uint8_t *out, size_t size);
+bool hl_digest(int32_t bits, bool keyed, const uint8_t *key, size_t length, const uint8_t *data, size_t count, uint8_t *out, size_t size);
+bool hl_p256_sign(const uint8_t *pem, size_t len, const uint8_t *data, size_t count, uint8_t *out, size_t size);
+int32_t hl_p256_verify(const uint8_t *pem, size_t len, const uint8_t *data, size_t count, const uint8_t *bytes, size_t size);
 #endif

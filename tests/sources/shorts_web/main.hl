@@ -1,0 +1,53 @@
+async test_server(listener: TcpListener) -> Result {
+    for i = 0..3 {
+        peer = listener.accept_for(4.0).await?
+        if i == 2 {
+            header = peer.read_async.await?
+            if not header.starts_with("CONNECT example.test:80 HTTP/1.1") {
+                return Err("wrong tunnel target")
+            }
+            peer.write("HTTP/1.1 200 OK{letter(13)}\n{letter(13)}\n")?
+        }
+        stream = web.plain_stream(peer, web.HttpLimits {})
+        request = stream.read_head?
+        if i == 0 {
+            stream.write_body(web.HttpHead { status: 302 headers: ["Location": "/next"] }, [])?
+        } else if i == 1 {
+            if request.target != "/next" {
+                return Err("wrong redirect")
+            }
+            stream.write_body(web.HttpHead { status: 200 }, "done".bytes)?
+        } else {
+            data = stream.read_body?
+            stream.write_body(web.HttpHead { status: 200 }, data)?
+        }
+    }
+    Ok
+}
+
+progress(bytes: I64) { print(bytes) }
+
+async main {
+    listener = tcp_listen("::1", 0)?
+    port = listener.port?
+    task = spawn test_server(listener)
+    client = web.HttpsClient { host: "::1" ip_version: 6 port: port trust: "" secure: false }
+    if client.get_follow("/start", 1).await?.body != "done" {
+        exit(1)
+    }
+    proxied = web.HttpsClient { host: "example.test" port: 80 trust: "" secure: false proxy_host: "::1" proxy_port: port }
+    stream = proxied.open_stream.await?
+    file = temp_path(false)?
+    write_file(file, "sample")?
+    stream.upload_from(proxied.request_head("POST", "/upload")?, open_file(file, "r")?, progress)?
+    if stream.read_head?.status != 200 {
+        exit(1)
+    }
+    stream.download_to(open_file(file, "w")?, progress)?
+    if read_file(file)? != "sample" {
+        exit(1)
+    }
+    remove_file(file)?
+    task.await?
+    print("web passed")
+}

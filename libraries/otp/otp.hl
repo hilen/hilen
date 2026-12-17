@@ -1,0 +1,39 @@
+hotp(key: [U8], counter: I64, digits: I64) -> Result<Text> {
+    if key.is_empty or counter < 0 or digits < 6 or digits > 8 { return Err("invalid OTP settings") }
+    block: [U8] = []
+    remaining = counter
+    for i = 0..8 {
+        block.insert(0, U8(remaining % 256))
+        remaining = remaining / 256
+    }
+    digest = crypto.hmac(160, key, block)?
+    offset = I64(digest[19]) % 16
+    value = I64(digest[offset]) % 128
+    for i = 1..4 { value = value * 256 + I64(digest[offset + i]) }
+    code = "00000000{value}"
+    Ok(code.part(code.size - digits, code.size - 1).clone())
+}
+
+totp(secret: Text, seconds: I64, period: I64, digits: I64) -> Result<Text> {
+    if seconds < 0 or period <= 0 { return Err("invalid time") }
+    hotp(crypto.unbase32(secret)?, seconds / period, digits)
+}
+
+component(value: Text) -> Text {
+    out = ""
+    for byte in value.bytes {
+        if '0' <= byte <= '9' or 'A' <= byte <= 'Z' or 'a' <= byte <= 'z' or byte == '-' or byte == '_' or byte == '.' {
+            out += letter(I64(byte))
+        } else {
+            out += "%" + crypto.hex([byte]).uppercase
+        }
+    }
+    out
+}
+
+provision(issuer: Text, account: Text, secret: Text) -> Result<Text> {
+    if issuer.is_empty or account.is_empty or secret.is_empty or issuer.contains(":") or account.contains(":") { return Err("invalid account") }
+    key = crypto.base32(crypto.unbase32(secret)?).replace("=", "")
+    provider = component(issuer)
+    Ok("otpauth://totp/{provider}:{component(account)}?secret={key}&issuer={provider}")
+}

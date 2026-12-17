@@ -11,6 +11,7 @@ editor_books -> [EditorBook] {
         EditorBook { name: "option.hl" text: embed_text("../std/option.hl") }
         EditorBook { name: "result.hl" text: embed_text("../std/result.hl") }
         EditorBook { name: "heap.hl" text: embed_text("../std/heap.hl") }
+        EditorBook { name: "calendar.hl" text: embed_text("../std/calendar.hl") }
         EditorBook { name: "time.hl" text: embed_text("../std/time.hl") }
         EditorBook { name: "text.hl" text: embed_text("../std/text.hl") }
         EditorBook { name: "array.hl" text: embed_text("../std/array.hl") }
@@ -18,6 +19,7 @@ editor_books -> [EditorBook] {
         EditorBook { name: "number.hl" text: embed_text("../std/number.hl") }
         EditorBook { name: "random.hl" text: embed_text("../std/random.hl") }
         EditorBook { name: "system.hl" text: embed_text("../std/system.hl") }
+        EditorBook { name: "terminal.hl" text: TERMINAL_SOURCE }
         EditorBook { name: "machine.hl" text: MACHINE_SOURCE }
         EditorBook { name: "stream.hl" text: embed_text("../std/stream.hl") }
         EditorBook { name: "file.hl" text: embed_text("../std/file.hl") }

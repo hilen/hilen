@@ -6,14 +6,10 @@ import std.thread
 import C "hilen_tls" <hilen_tls.h> {
     SettingsHandle = TlsSettings
     ClientHandle = TlsClient
-    LookupHandle = TlsLookup
     OutboundHandle = TlsOutbound
     hl_tls_free frees Text
-    hl_lookup Text -> LookupHandle?
-    hl_lookup_poll(handle: LookupHandle, seconds: F64) -> Text?
     hl_outbound_handshake(handle: OutboundHandle, seconds: F64) -> I32
     hl_handshake(client: ClientHandle, seconds: F64) -> I32
-    hl_lookup_drop LookupHandle
     hl_outbound(fd: I32, host: Text, trust: Text, request: Text) -> OutboundHandle?
     hl_reuse(host: Text, port: I64, trust: Text, request: Text) -> OutboundHandle?
     hl_close_idle(host: Text, port: I64, trust: Text)
@@ -110,36 +106,14 @@ TlsStream {
     }
 }
 
-Lookup {
-    handle: LookupHandle
-}
-
-Lookup {
-    drop { hl_lookup_drop(handle) }
-}
-
 async resolve(host: Text) -> Result<Text> {
-    address = resolve_for(host, 5.0).await?
+    address = resolve_host(host, 0, 5.0).await?
     Ok(address)
 }
 
 async resolve_for(host: Text, seconds: F64) -> Result<Text> {
-    hl_lookup(host) {
-        None Err(hl_tls_error)
-        Some(raw) {
-            query = Lookup { handle: raw }
-            end = clock + seconds
-            while clock < end {
-                hl_lookup_poll(query.handle, end - clock) {
-                    None { return Err(hl_tls_error) }
-                    Some(address) {
-                        if not address.is_empty { return Ok(address) }
-                    }
-                }
-            }
-            Err("name lookup timed out")
-        }
-    }
+    address = resolve_host(host, 0, seconds).await?
+    Ok(address)
 }
 
 Outbound {

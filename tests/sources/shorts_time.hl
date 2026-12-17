@@ -1,0 +1,16 @@
+import std.time
+
+main {
+    date = parse_iso8601("1970-01-01T02:00:00.123+02:00")?
+    if date.stamp != 123 or date.iso8601? != "1970-01-01T02:00:00.123+02:00" {
+        exit(1)
+    }
+    if from_unix(-1)?.iso8601? != "1969-12-31T23:59:59Z" {
+        exit(1)
+    }
+    parse_iso8601("2025-02-29T00:00:00Z") { Ok(_) exit(1) Err(_) {} }
+    if now.local_time.stamp <= 0 or date.unix_seconds != 0 {
+        exit(1)
+    }
+    print("time passed")
+}

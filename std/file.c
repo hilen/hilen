@@ -609,3 +609,41 @@ int32_t hl_file_flush(HilenFile *file) {
     pthread_mutex_unlock(&file->lock);
     return status;
 }
+
+#include <fnmatch.h>
+#include <sys/file.h>
+
+int32_t hl_file_lock(HilenFile *file, bool release, bool wait) {
+    pthread_mutex_lock(&file->lock);
+    int flags = release ? LOCK_UN : LOCK_EX | (wait ? 0 : LOCK_NB);
+    int status = file->stream ? flock(fileno(file->stream), flags) : -1;
+    if (status) file_error = file->stream ? errno : EBADF;
+    pthread_mutex_unlock(&file->lock);
+    return status;
+}
+
+bool hl_file_matches(const char *pattern, const char *path) {
+    return fnmatch(pattern, path, FNM_PATHNAME) == 0;
+}
+
+int32_t hl_file_permissions(const char *path, int64_t mode) {
+    if (mode < 0 || mode > 07777) { file_error = EINVAL; return -1; }
+    int status = chmod(path, (mode_t)mode);
+    if (status) file_error = errno;
+    return status;
+}
+
+const char *hl_temp_path(bool folder) {
+    static thread_local char path[4096] = {};
+    const char *root = getenv("TMPDIR");
+    int n = snprintf(path, sizeof path, "%s/hilen-XXXXXX", root && *root ? root : "/tmp");
+    if (n < 0 || n >= (int)sizeof path) { file_error = ENAMETOOLONG; return ""; }
+    if (folder) {
+        if (mkdtemp(path)) return path;
+    } else {
+        int fd = mkstemp(path);
+        if (fd >= 0) { close(fd); return path; }
+    }
+    file_error = errno;
+    return "";
+}

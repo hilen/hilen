@@ -1,0 +1,31 @@
+main {
+    doc = toml_document("# sample\n[one]\n  a  = 'old' # keep\n[two]\nb = 3")?
+    doc.set(["one"], "a", "new")?
+    doc.set(["one"], "extra", 42)?
+    doc.add_section(["hooks" "a.b"])?
+    doc.set(["hooks" "a.b"], "active", true)?
+    doc.remove(["two"])?
+    if doc.text != "# sample\n[one]\n  a  = \"new\" # keep\nextra = 42\n[hooks.\"a.b\"]\nactive = true\n" {
+        print(doc.text) exit(1)
+    }
+    doc.remove(["one" "extra"])?
+    if doc.text.contains("extra") {
+        exit(1)
+    }
+    crlf = letter(13) + "\n"
+    original = "# before{crlf}name = [1, 2] # same{crlf}[a]{crlf}value = 3{crlf}[a.nested]{crlf}k = 1{crlf}[b]{crlf}keep = 1"
+    edited = toml_document(original)?
+    edited.set([], "name", [4 5])?
+    edited.remove(["a"])?
+    if edited.text != "# before{crlf}name = [4, 5] # same{crlf}[b]{crlf}keep = 1" {
+        exit(1)
+    }
+    edited.add_section(["b"]) { Ok exit(1) Err(_) {} }
+    file = temp_path(false)?
+    edited.save(file)?
+    if read_file(file)? != edited.text {
+        exit(1)
+    }
+    remove_file(file)?
+    print("toml edits passed")
+}

@@ -4,6 +4,9 @@ import std.time
 
 HttpsClient {
     secure: Bool = true
+    ip_version: I32 = 0
+    proxy_host: Text = ""
+    proxy_port: I64 = 8080
     host: Text
     port: I64
     trust: Text
@@ -17,12 +20,13 @@ https(host: Text) -> HttpsClient = HttpsClient { host: host port: 443 trust: "" 
 
 HttpsClient {
     validate -> Result {
+        if ip_version != 0 and ip_version != 4 and ip_version != 6 { return Err("invalid IP version") }
         if host.is_empty or host.size > 253 or port < 1 or port > 65535 {
             return Err("invalid server address")
         }
         for i = 0..host.size {
             c = host.byte(i)
-            if not ('a' <= c <= 'z' or 'A' <= c <= 'Z' or '0' <= c <= '9' or c == '-' or c == '.') {
+            if not ('a' <= c <= 'z' or 'A' <= c <= 'Z' or '0' <= c <= '9' or c == '-' or c == '.' or c == ':') {
                 return Err("invalid server name")
             }
         }
@@ -42,12 +46,55 @@ HttpsClient {
             }
             fields[name] = headers[key].clone()
         }
+        authority = if host.contains(":") { "[{host}]" } else { host.clone() }
         fields["host"] = if secure and port == 443 or not secure and port == 80 {
-            host.clone()
+            authority.clone()
         } else {
-            "{host}:{port}"
+            "{authority}:{port}"
         }
         Ok(HttpHead { method: method target: path headers: fields })
+    }
+
+    async dial(until: F64) -> Result<TcpStream> {
+        via = not proxy_host.is_empty
+        destination = if via { proxy_host.clone() } else { host.clone() }
+        number = if via { proxy_port } else { port }
+        address = resolve_host(destination, ip_version, until - clock).await?
+        socket = tcp_connect_for(address, number, until - clock).await?
+        if via {
+            authority = if host.contains(":") { "[{host}]:{port}" } else { "{host}:{port}" }
+            line = letter(13) + "\n"
+            socket.write_for("CONNECT {authority} HTTP/1.1{line}Host: {authority}{line}{line}".bytes, until - clock)?
+            reply: [U8] = []
+            byte: [U8] = [0]
+            while reply.count < limits.headers {
+                if socket.read_for(byte, until - clock)? != 1 { return Err("proxy disconnected") }
+                reply.append(byte[0])
+                n = reply.count
+                if n >= 4 and reply[n - 4] == 13 and reply[n - 3] == 10 and reply[n - 2] == 13 and reply[n - 1] == 10 {
+                    status = Text.from_bytes(reply)?.lines[0].words
+                    if status.count < 2 or status[1] != "200" { return Err("proxy refused connection") }
+                    return Ok(socket)
+                }
+            }
+            return Err("proxy headers too large")
+        }
+        Ok(socket)
+    }
+
+    async get_follow(path: Text, limit: I64) -> Result<Response> {
+        target = path.clone()
+        left = limit
+        while true {
+            response = get(target.clone()).await?
+            if not [301 302 303 307 308].contains(response.status) { return Ok(response) }
+            if left <= 0 or not response.headers.contains("location") { return Err("invalid redirect") }
+            next = response.headers["location"].clone()
+            if not next.starts_with("/") or next.starts_with("//") { return Err("expected same-origin redirect path") }
+            target = next
+            left = left - 1
+        }
+        Err("invalid redirect")
     }
 
     async open_stream -> Result<HttpStream> {
@@ -55,8 +102,7 @@ HttpsClient {
         end = clock + total_timeout
         until = clock + connect_timeout
         if until > end { until = end }
-        address = tls.resolve_for(host, until - clock).await?
-        socket = tcp_connect_for(address, port, until - clock).await?
+        socket = dial(until).await?
         if not secure {
             plain = plain_stream(socket, limits)
             plain.deadline = end
@@ -91,7 +137,7 @@ HttpsClient {
     async send(method: Text, path: Text, body: Text) -> Result<Response> {
         if method != "GET" and method != "POST" { return Err("unsupported method") }
         validate?
-        if not secure {
+        if not secure or ip_version != 0 or not proxy_host.is_empty {
             if method == "GET" and not body.is_empty {
                 return Err("unexpected GET body")
             }

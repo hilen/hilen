@@ -31,3 +31,15 @@ Call `watch_shutdown` to catch interrupt and termination signals. Check
 `shutdown_signal` for a nonzero signal number and call `restore_signals`
 after cleanup. Use `on_failure` for a process-wide unhandled error callback.
 The callback runs once. Remove it with `clear_failure_handler`.
+
+## Scripts
+
+Use `Child.launch` with `ProcessOptions` for separate input, output and error
+streams. Each accepts `pipe`, `inherit`, `null` or a file path. A detached
+child needs three explicit streams without pipes and survives handle release.
+
+Use `std.terminal` for raw input, timed reads and terminal size. Use `std.file`
+for temporary paths, directory trees, glob patterns and file locks.
+`std.time` reads timestamps with offsets. `std.net` supports both IP versions
+and datagrams. Use `toml_document` in `std.toml` to edit keys and sections
+while preserving the surrounding source.

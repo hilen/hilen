@@ -86,7 +86,7 @@ PG_PREFIX ?= $(CURDIR)/target/pg
 PG_LICENSE ?= $(wildcard target/pg-build/postgresql-*/COPYRIGHT)
 
 .PHONY: package-libraries package-inputs
-package-inputs: sqlite postgres
+package-inputs: sqlite postgres package-scripts
 	mkdir -p target/package-crypto target/package-tls target/package-db target/package-sqlite target/package-postgres
 	cp $(DB_DIR)/hilen_db.h target/package-db/
 	cp target/native/libhilen_sqlite.a target/package-sqlite/
@@ -95,10 +95,10 @@ package-inputs: sqlite postgres
 		cp libraries/$$driver/driver.h target/package-$$driver/; \
 		sed "s|../../$$driver/driver.h|driver.h|" $(DB_DIR)/database.c > target/package-$$driver/database.c; \
 	done
-	@set -eu; for name in sqlite postgres web; do \
+	@set -eu; for name in sqlite postgres web jwt otp; do \
 		dest=target/release-$$name; mkdir -p "$$dest"; \
 		cp libraries/$$name/*.hl "$$dest/"; \
-		dep=db; if test "$$name" = web; then dep=tls; fi; \
+		case "$$name" in web) dep=tls;; jwt|otp) dep=crypto;; *) dep=db;; esac; \
 		version=$$(awk -F'"' '/^version =/ {print $$2}' libraries/$$dep/hilen.toml); \
 		sed "s|^$$dep = .*|$$dep = \"$$version\"|" libraries/$$name/hilen.toml > "$$dest/hilen.toml"; \
 	done
@@ -181,3 +181,28 @@ test-postgres: postgres
 .PHONY: view-tests
 view-tests:
 	hl -Itests/registry/views tests/registry/views
+
+.PHONY: regex xml
+regex: target/native/libhilen_regex.a
+xml: target/native/libhilen_xml.a
+
+target/native/libhilen_regex.a: libraries/regex/native/regex.c libraries/regex/native/hilen_regex.h
+target/native/libhilen_xml.a: libraries/xml/native/xml.c libraries/xml/native/hilen_xml.h
+target/native/libhilen_regex.a target/native/libhilen_xml.a:
+	mkdir -p $(@D)
+	$(CC) -std=c23 -fPIC -O2 -c $< -o $@.o
+	$(AR) rcs $@ $@.o
+
+.PHONY: package-scripts test-scripts
+package-scripts: regex xml
+	@set -eu; for name in regex xml; do \
+		dir=target/package-$$name; mkdir -p "$$dir"; \
+		cp libraries/$$name/native/* target/native/libhilen_$$name.a "$$dir/"; \
+	done
+
+test-scripts: regex xml tls crypto
+	@set -eu; for name in process system time net toml; do \
+		"$(HL_BUILD)/hl" run tests/sources/shorts_$$name.hl; \
+	done
+	"$(HL_BUILD)/hl" run -Ilibraries/tls/native -Ltarget/native tests/sources/shorts_web
+	"$(HL_BUILD)/hl" run -Ilibraries/crypto/native -Ilibraries/regex/native -Ilibraries/xml/native -Ltarget/native tests/sources/shorts_packages

@@ -112,3 +112,10 @@ Publish `tls`, `crypto` and `db` from `libraries/<name>`. Then publish
 `web`, `sqlite` and `postgres` from `target/release-<name>`. These copies
 pin the versions of their dependencies. For every package except `web`,
 pass `target/package-<name>` as the native folder to `hl publish --official`.
+
+## Script libraries
+
+Use `regex` for extended regular expressions and `xml` for streaming events.
+The XML library links Expat. Both `jwt` and `otp` depend on `crypto`.
+Run `make package-scripts` for the native regex and XML files. Publish
+`jwt` and `otp` from their versioned release folders after `crypto`.
