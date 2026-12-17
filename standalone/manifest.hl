@@ -103,13 +103,14 @@ parse_manifest(text: Text, expected: Text) -> Result<Manifest> {
         at = deps.children[name]
         start = manifest_key(reader, at)
         if name == manifest.name { return Err(reader.problem(start, "`{name}` cannot use itself as a library")) }
-        if not project_name(name.clone()) { return Err(reader.problem(start, "invalid library name {name}")) }
         if reader.nodes[at].kind == "text" {
+            if package_id(name.clone())? != name or file_name(name) == manifest.name { return Err(reader.problem(start, "invalid package name {name}")) }
             version = reader.nodes[at].scalar.clone()
             if not valid_version(version) { return Err(reader.problem(start, "expected a version like 1.0.0")) }
             manifest.versions[name.clone()] = version
             continue
         }
+        if not project_name(name.clone()) { return Err(reader.problem(start, "invalid library name {name}")) }
         if reader.nodes[at].children.is_empty {
             return Err(reader.problem(start, "the library `{name}` needs 1 of `path`, the folder of its project, and `lib`, its library file"))
         }

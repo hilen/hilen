@@ -10,3 +10,11 @@ https
 serve_async
 Dispatch
 QueueRouter
+HttpLimits
+HttpHead
+HttpStream
+Transport
+plain_stream
+secure_stream
+FormPart
+PartInfo

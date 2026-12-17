@@ -1,0 +1,123 @@
+import C "hilen_crypto" <hilen_crypto.h> {
+    HashHandle = HashState
+    hl_sha_start -> HashHandle?
+    hl_sha_free HashHandle
+    hl_sha_update(handle: HashHandle, data: [U8]) -> Bool
+    hl_sha_finish(handle: HashHandle, mut data: [U8]) -> Bool
+    hl_secure_bytes(mut data: [U8]) -> Bool
+    hl_ed_public(seed_bytes: [U8], mut key: [U8]) -> Bool
+    hl_ed_sign(seed_bytes: [U8], message: [U8], mut signature: [U8]) -> Bool
+    hl_ed_verify(key: [U8], message: [U8], signature: [U8]) -> I32
+    hl_encode64(data: [U8], mut encoded: [U8]) -> Bool
+    hl_decode64(encoded: [U8], mut data: [U8]) -> I64
+}
+
+zeros(count: I64) -> [U8] {
+    data: [U8] = []
+    data.reserve(count)
+    for i = 0..count { data.append(0) }
+    data
+}
+
+Sha256 {
+    handle: HashHandle
+}
+
+sha256_start -> Result<Sha256> {
+    hl_sha_start {
+        Some(handle) Ok(Sha256 { handle: handle })
+        None Err("cannot start sha256")
+    }
+}
+
+Sha256 {
+    drop { hl_sha_free(handle) }
+
+    update(data: [U8]) -> Result {
+        if not hl_sha_update(handle, data) { return Err("cannot update sha256") }
+        Ok
+    }
+
+    digest -> Result<[U8]> {
+        data = zeros(32)
+        if not hl_sha_finish(handle, data) { return Err("cannot finish sha256") }
+        Ok(data)
+    }
+}
+
+sha256(data: [U8]) -> Result<[U8]> {
+    state = sha256_start?
+    state.update(data)?
+    state.digest
+}
+
+secure_bytes(count: I64) -> Result<[U8]> {
+    if count < 0 { return Err("negative byte count") }
+    data = zeros(count)
+    if not hl_secure_bytes(data) { return Err("cannot generate random bytes") }
+    Ok(data)
+}
+
+ed25519_public(seed_bytes: [U8]) -> Result<[U8]> {
+    key = zeros(32)
+    if not hl_ed_public(seed_bytes, key) { return Err("cannot derive key from ed25519 seed") }
+    Ok(key)
+}
+
+ed25519_sign(seed_bytes: [U8], message: [U8]) -> Result<[U8]> {
+    signature = zeros(64)
+    if not hl_ed_sign(seed_bytes, message, signature) { return Err("cannot sign ed25519 message") }
+    Ok(signature)
+}
+
+ed25519_verify(key: [U8], message: [U8], signature: [U8]) -> Result<Bool> {
+    status = hl_ed_verify(key, message, signature)
+    if status < 0 { return Err("cannot verify ed25519 signature") }
+    Ok(status == 1)
+}
+
+hex(data: [U8]) -> Text {
+    digits = "0123456789abcdef"
+    text = ""
+    for byte in data {
+        text += letter(I64(digits.byte(I64(byte) / 16)))
+        text += letter(I64(digits.byte(I64(byte) % 16)))
+    }
+    text
+}
+
+nibble(byte: U8) -> Result<I64> {
+    if '0' <= byte <= '9' { return Ok(I64(byte) - 48) }
+    if 'a' <= byte <= 'f' { return Ok(I64(byte) - 87) }
+    if 'A' <= byte <= 'F' { return Ok(I64(byte) - 55) }
+    Err("invalid hex digit")
+}
+
+unhex(text: Text) -> Result<[U8]> {
+    if text.size % 2 != 0 { return Err("odd number of hex digits") }
+    data: [U8] = []
+    data.reserve(text.size / 2)
+    for i = 0..text.size / 2 {
+        high = nibble(text.byte(i * 2))?
+        low = nibble(text.byte(i * 2 + 1))?
+        data.append(U8(high * 16 + low))
+    }
+    Ok(data)
+}
+
+base64(data: [U8]) -> Result<Text> {
+    count = (data.count + 2) / 3 * 4
+    encoded = zeros(count + 1)
+    if not hl_encode64(data, encoded) { return Err("base64 encoding failed") }
+    Text.from_bytes(encoded.slice(0, count - 1))
+}
+
+unbase64(text: Text) -> Result<[U8]> {
+    if text.size % 4 != 0 { return Err("invalid base64 length") }
+    data = zeros(text.size / 4 * 3)
+    count = hl_decode64(text.bytes, data)
+    if count < 0 { return Err("invalid base64") }
+    while data.count > count { data.remove(data.count - 1) }
+    if base64(data)? != text { return Err("invalid base64 padding") }
+    Ok(data)
+}

@@ -1,0 +1,48 @@
+stream_roundtrip(driver: Driver) -> Result {
+    output = driver.success(["run" "main.hl"])?
+    if output != "4\n2\n2\n255\n128\n0\nclosed\n" { return Err(output) }
+    Ok
+}
+
+test file_streams_read_seek_and_close {
+    driver_case(["main.hl": `import std.file
+    main {
+        file = open_file("sample", "w+")?
+        file.write([1 0 255 128])?
+        file.flush?
+        print(file.position?)
+        print(file.seek(2)?)
+        data: [U8] = [0 0 0]
+        print(file.read_into(data)?)
+        print(data[0])
+        print(data[1])
+        print(file.read_into(data)?)
+        file.close?
+        file.read_into(data) {
+            Ok(_) print("unexpected read")
+            Err(_) print("closed")
+        }
+    }`], stream_roundtrip)!
+}
+
+socket_roundtrip(driver: Driver) -> Result {
+    output = driver.success(["run" "main.hl"])?
+    if output != "0\n255\n128\n" { return Err(output) }
+    Ok
+}
+
+test sockets_transfer_binary_data {
+    driver_case(["main.hl": `import std.net
+    main {
+        listener = tcp_listen("127.0.0.1", 0)?
+        client = tcp_connect("127.0.0.1", listener.port?)?
+        peer = listener.accept?
+        client.write_bytes([0 255 128])?
+        data: [U8] = [0]
+        for i = 0..3 {
+            n = peer.read_into(data)?
+            if n != 1 { print("short read") }
+            print(data[0])
+        }
+    }`], socket_roundtrip)!
+}

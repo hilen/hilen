@@ -2,11 +2,14 @@
 
 See [Databases](databases.md) for the SQLite and PostgreSQL libraries.
 
-Set `HILEN_REGISTRY` to a local folder or an HTTPS address.
-The default is the `.hilen/registry` folder in your home directory.
-Publish to a local folder. A web server can serve that folder as static files.
-Use a registry you trust. The lock file checks later downloads against the
-first index you accepted.
+Hilen uses [the Hilen registry](https://libs.hilen.dev) by default.
+The client verifies the signature on each public release index and checks
+the files against its checksums. Set `HILEN_REGISTRY` to a local folder
+or a trusted registry address to use another source. Only the default
+registry uses the built-in public key.
+
+Search with `hl search geo` and list versions with `hl info anna/geo`.
+Use `hl add anna/geo` to install the latest available version.
 
 ## Use a package
 
@@ -29,6 +32,16 @@ Templates specialize at compile time. Builds without external headers or
 concurrency can reuse a separate object for package specializations.
 
 ## Publish a library
+
+Run `hl login` and enter the code on the GitHub page in your browser.
+Community package names start with your GitHub login at first sign-in.
+That name stays fixed when your login changes. The registry tracks ownership
+by account number. Only the official publisher can use `hl publish --official`.
+
+Public releases require Apple silicon on macOS and allow 100 MB combined,
+including the index. The client splits large uploads across requests.
+Use `hl withdraw anna/geo 1.0.0` to hide a release from new installations
+and updates. Projects that already locked it can still download it.
 
 Give the package a name and a version such as `1.0.0` in the `[package]`
 section of `hilen.toml`. List public names in `export.hl`. Use exact versions

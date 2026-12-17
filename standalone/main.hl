@@ -46,10 +46,21 @@ build(output: Text, generated: compiler.GeneratedC, arguments: [Text], version: 
 }
 
 compile(words: [Text]) -> Result<U8> {
+    if not words.is_empty and words[0] == "withdraw" { return withdraw_release(words) }
+    if not words.is_empty and words[0] == "login" { return registry_login(words) }
+    if not words.is_empty and (words[0] == "search" or words[0] == "info") {
+        if words.count != 2 { return Err("expected a package name") }
+        if words[0] == "info" { print(registry_query("name", package_id(words[1].clone())?)?) }
+        else { print(registry_query("q", words[1].clone())?) }
+        return Ok(0)
+    }
     if not words.is_empty and words[0] == "publish" {
-        if words.count < 2 or words.count > 3 { return Err("usage: hl publish <folder> [native folder]") }
-        native = if words.count == 3 { resolve_path(words[2])? } else { "" }
-        return publish_package(words[1].clone(), native)
+        official = words.count > 1 and words[1] == "--official"
+        first = if official { 2 } else { 1 }
+        if words.count > first + 2 { return Err("usage: hl publish [--official] [folder] [native folder]") }
+        folder = if words.count > first { words[first].clone() } else { "." }
+        native = if words.count > first + 1 { resolve_path(words[first + 1])? } else { "" }
+        return publish_package(folder, native, official)
     }
     if not words.is_empty and (words[0] == "add" or words[0] == "update" or words[0] == "remove") { return edit_dependency(words) }
     if words.count == 1 and words[0] == "prepare-std" {

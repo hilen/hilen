@@ -1,0 +1,333 @@
+import std.net
+import std.file
+import std.time
+
+Transport {
+    Plain(TcpStream)
+    Secure(tls.TlsStream)
+}
+
+Transport {
+    receive(data: [U8], seconds: F64) -> Result<I64> = self {
+        Plain(s) s.read_for(data, seconds)
+        Secure(s) s.read_for(data, seconds)
+    }
+
+    send_bytes(data: [U8], seconds: F64) -> Result = self {
+        Plain(s) s.write_for(data, seconds)
+        Secure(s) s.write_for(data, seconds)
+    }
+}
+
+HttpLimits {
+    body: I64 = 1048576
+    headers: I64 = 16384
+    timeout: F64 = 10.0
+}
+
+HttpHead {
+    method: Text = ""
+    target: Text = ""
+    status: I64 = 0
+    headers: [Text: Text] = [:]
+    length: I64 = 0
+    chunked: Bool = false
+}
+
+HttpStream {
+    transport: Transport
+    limits: HttpLimits
+    buffer: [U8]
+    offset: I64 = 0
+    available: I64 = 0
+    remaining: I64 = 0
+    outgoing: I64 = 0
+    reading_chunks: Bool = false
+    writing_chunks: Bool = false
+    after_chunk: Bool = false
+    received: I64 = 0
+    boundary: [U8] = []
+    part_data: [U8] = []
+    part_open: Bool = false
+    form_done: Bool = true
+}
+
+http_buffer -> [U8] {
+    data: [U8] = []
+    data.reserve(65536)
+    for i = 0..65536 { data.append(0) }
+    data
+}
+
+plain_stream(socket: TcpStream, limits: HttpLimits) -> HttpStream {
+    HttpStream { transport: Plain(socket) limits: limits buffer: http_buffer }
+}
+
+secure_stream(stream: tls.TlsStream, limits: HttpLimits) -> HttpStream {
+    HttpStream { transport: Secure(stream) limits: limits buffer: http_buffer }
+}
+
+valid_header(name: Text, value: Text) -> Bool {
+    if name.is_empty { return false }
+    for c in name.bytes {
+        if not ('a' <= c <= 'z' or 'A' <= c <= 'Z' or '0' <= c <= '9' or c == '-' or c == '_') { return false }
+    }
+    for c in value.bytes { if c < 32 and c != 9 or c == 127 { return false } }
+    true
+}
+
+header_fields(lines: [Text], start: I64) -> Result<[Text: Text]> {
+    fields: [Text: Text] = [:]
+    for i = start..lines.count {
+        line = lines[i]
+        at = 0
+        while at < line.size and line.byte(at) != ':' { at++ }
+        if at < 1 or at >= line.size { return Err("invalid header") }
+        name = lower_ascii(line.part(0, at - 1))
+        value = line.part(at + 1, line.size - 1).clone()
+        if not valid_header(name, value) or fields.contains(name) { return Err("invalid or duplicate header") }
+        fields[name] = value.trim.clone()
+    }
+    Ok(fields)
+}
+
+content_length(text: Text, limit: I64) -> Result<I64> {
+    if text.is_empty or limit < 0 { return Err("invalid content length") }
+    length = 0
+    for byte in text.bytes {
+        if byte < '0' or byte > '9' { return Err("invalid content length") }
+        digit = I64(byte) - 48
+        if length > limit / 10 or length == limit / 10 and digit > limit % 10 { return Err("body too large") }
+        length = length * 10 + digit
+    }
+    Ok(length)
+}
+
+request_line(method: Text, target: Text) -> Result<Text> {
+    if not valid_header(method, "") or not target.starts_with("/") { return Err("invalid request line") }
+    for c in target.bytes { if c <= 32 or c >= 127 or c == '#' { return Err("invalid request target") } }
+    Ok("{method} {target} HTTP/1.1")
+}
+
+HttpStream {
+    refill -> Result {
+        if offset < available { return Ok }
+        offset = 0
+        available = transport.receive(buffer, limits.timeout)?
+        if available == 0 { return Err("unexpected end of stream") }
+        Ok
+    }
+
+    read_head -> Result<HttpHead> {
+        if reading_chunks or remaining != 0 or not form_done { return Err("previous body is unfinished") }
+        raw: [U8] = []
+        while true {
+            refill?
+            if raw.count >= limits.headers { return Err("headers too large") }
+            raw.append(buffer[offset])
+            offset++
+            n = raw.count
+            if n >= 4 and raw[n - 4] == 13 and raw[n - 3] == 10 and raw[n - 2] == 13 and raw[n - 1] == 10 { break }
+        }
+        text = Text.from_bytes(raw.slice(0, raw.count - 5))?
+        lines = text.split("{letter(13)}\n")
+        if lines.is_empty { return Err("missing request or status line") }
+        fields = header_fields(lines, 1)?
+        head = HttpHead {}
+        if fields.contains("transfer-encoding") {
+            if fields.contains("content-length") or lower_ascii(fields["transfer-encoding"]) != "chunked" { return Err("invalid transfer encoding") }
+            head.chunked = true
+        }
+        words = lines[0].split(" ")
+        if words.count >= 2 and words[0] == "HTTP/1.1" {
+            if words[1].size != 3 { return Err("invalid status") }
+            head.status = content_length(words[1], 599)?
+            if head.status < 100 { return Err("invalid status") }
+            if not head.chunked and not fields.contains("content-length") and head.status >= 200 and head.status != 204 and head.status != 304 { return Err("missing content length") }
+        } else {
+            if words.count != 3 or words[2] != "HTTP/1.1" or not fields.contains("host") or fields["host"].is_empty { return Err("invalid request") }
+            request_line(words[0], words[1])?
+            head.method = words[0].clone()
+            head.target = words[1].clone()
+        }
+        if fields.contains("content-length") { head.length = content_length(fields["content-length"], limits.body)? }
+        if fields.contains("expect") {
+            if head.method.is_empty or lower_ascii(fields["expect"]) != "100-continue" { return Err("unsupported expectation") }
+            transport.send_bytes("HTTP/1.1 100 Continue{letter(13)}\n{letter(13)}\n".bytes, limits.timeout)?
+        }
+        if head.status > 0 and (head.status < 200 or head.status == 204 or head.status == 304) {
+            head.length = 0
+            head.chunked = false
+        }
+        reading_chunks = head.chunked
+        received = 0
+        after_chunk = false
+        head.headers = fields
+        remaining = head.length
+        Ok(head)
+    }
+
+    wire_byte -> Result<U8> {
+        refill?
+        byte = buffer[offset]
+        offset++
+        Ok(byte)
+    }
+
+    end_line -> Result {
+        if wire_byte? != 13 or wire_byte? != 10 { return Err("invalid chunk ending") }
+        Ok
+    }
+
+    more_body -> Result<Bool> {
+        if remaining > 0 { return Ok(true) }
+        if not reading_chunks { return Ok(false) }
+        if after_chunk { end_line? }
+        count = 0
+        digits = 0
+        room = limits.body - received
+        while true {
+            byte = wire_byte?
+            if byte == 13 { break }
+            digits++
+            if digits > 16 { return Err("invalid chunk size") }
+            digit = if '0' <= byte <= '9' { I64(byte) - 48 } else {
+                if 'a' <= byte <= 'f' { I64(byte) - 87 } else {
+                    if 'A' <= byte <= 'F' { I64(byte) - 55 } else { return Err("invalid chunk size") }
+                }
+            }
+            if count > room / 16 or count == room / 16 and digit > room % 16 { return Err("body too large") }
+            count = count * 16 + digit
+        }
+        if digits == 0 or wire_byte? != 10 { return Err("invalid chunk size") }
+        if count == 0 {
+            end_line?
+            reading_chunks = false
+            return Ok(false)
+        }
+        remaining = count
+        received += count
+        after_chunk = true
+        Ok(true)
+    }
+
+    read_chunk -> Result<[U8]> {
+        if not form_done { return Err("read the active multipart form first") }
+        if not more_body? { return Ok([]) }
+        refill?
+        count = available - offset
+        if count > remaining { count = remaining }
+        start = offset
+        offset += count
+        remaining = remaining - count
+        Ok(buffer.slice(start, offset - 1).clone())
+    }
+
+    read_body -> Result<[U8]> {
+        data: [U8] = []
+        while more_body? {
+            chunk = read_chunk?
+            for byte in chunk { data.append(byte) }
+        }
+        Ok(data)
+    }
+
+    save_body(file: FileStream) -> Result {
+        while more_body? { file.write(read_chunk?)? }
+        Ok
+    }
+
+    write_head(head: HttpHead) -> Result {
+        if writing_chunks or outgoing != 0 { return Err("previous body is unfinished") }
+        if head.length < 0 or head.length > limits.body { return Err("body too large") }
+        line = ""
+        if head.status == 0 {
+            line = request_line(head.method, head.target)?
+        } else {
+            if head.status < 100 or head.status > 599 { return Err("invalid status") }
+            line = "HTTP/1.1 {head.status} "
+        }
+        if head.chunked and head.length != 0 { return Err("conflicting body lengths") }
+        if head.status > 0 and (head.status < 200 or head.status == 204 or head.status == 304) and (head.chunked or head.length != 0) { return Err("status forbids a body") }
+        framing = if head.chunked { "Transfer-Encoding: chunked" } else { "Content-Length: {head.length}" }
+        text = "{line}{letter(13)}\n"
+        if head.status == 0 or head.status >= 200 and head.status != 204 and head.status != 304 { text += "{framing}{letter(13)}\n" }
+        names = Set<Text>()
+        for key in head.headers.keys.sorted {
+            name = lower_ascii(key)
+            value = head.headers[key]
+            if not valid_header(key, value) or name == "content-length" or name == "transfer-encoding" or not names.insert(name.clone()) { return Err("invalid or duplicate header") }
+            if name == "host" and value.trim.is_empty { return Err("empty host") }
+            text += "{key}: {value}{letter(13)}\n"
+        }
+        if head.status == 0 and not names.contains("host") { return Err("missing host") }
+        text += "{letter(13)}\n"
+        if text.size > limits.headers { return Err("headers too large") }
+        transport.send_bytes(text.bytes, limits.timeout)?
+        writing_chunks = head.chunked
+        outgoing = if head.chunked { limits.body } else { head.length }
+        Ok
+    }
+
+    write_chunk(data: [U8]) -> Result {
+        if data.count > outgoing { return Err("body exceeds content length") }
+        if data.is_empty { return Ok }
+        newline = letter(13) + "\n"
+        if writing_chunks {
+            digits = "0123456789abcdef"
+            count = data.count
+            size = ""
+            while count > 0 {
+                size = letter(I64(digits.byte(count % 16))) + size
+                count = count / 16
+            }
+            transport.send_bytes((size + newline).bytes, limits.timeout)?
+        }
+        transport.send_bytes(data, limits.timeout)?
+        if writing_chunks { transport.send_bytes(newline.bytes, limits.timeout)? }
+        outgoing = outgoing - data.count
+        Ok
+    }
+
+    finish_body -> Result {
+        if writing_chunks {
+            transport.send_bytes("0{letter(13)}\n{letter(13)}\n".bytes, limits.timeout)?
+            writing_chunks = false
+            outgoing = 0
+        }
+        if outgoing != 0 { return Err("incomplete body") }
+        Ok
+    }
+
+    write_body(head: HttpHead, data: [U8]) -> Result {
+        message = head.clone()
+        message.length = if message.chunked { 0 } else { data.count }
+        write_head(message)?
+        write_chunk(data)?
+        finish_body
+    }
+
+    write_file_body(file: FileStream, length: I64) -> Result {
+        if length < 0 or length > outgoing { return Err("file exceeds content length") }
+        data = http_buffer
+        left = length
+        while left > 0 {
+            n = file.read_into(data)?
+            if n == 0 or n > left { return Err("file size changed during transfer") }
+            write_chunk(data.slice(0, n - 1))?
+            left = left - n
+        }
+        Ok
+    }
+
+    send_file(head: HttpHead, path: Text) -> Result {
+        file = open_file(path, "r")?
+        message = head.clone()
+        length = file.seek_end?
+        message.length = if head.chunked { 0 } else { length }
+        file.seek(0)?
+        write_head(message)?
+        write_file_body(file, length)?
+        finish_body
+    }
+}

@@ -1,0 +1,42 @@
+test crypto_vectors {
+    root = temporary_folder!
+    repository = current_folder!
+    source = `main {
+        state = crypto.sha256_start?
+        state.update("a".bytes)?
+        state.update("bc".bytes)?
+        print(crypto.hex(state.digest?))
+        print(crypto.hex(crypto.sha256("abc".bytes)?))
+        secret = crypto.unhex("9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60")?
+        key = crypto.ed25519_public(secret)?
+        print(crypto.hex(key))
+        signature = crypto.ed25519_sign(secret, [])?
+        print(crypto.hex(signature))
+        print(crypto.ed25519_verify(key, [], signature)?)
+        print(crypto.ed25519_verify(key, [0], signature)?)
+        print(crypto.secure_bytes(32)?.count)
+        print(crypto.base64([0 255 128 1])?)
+        print(crypto.hex(crypto.unbase64("AP+AAQ==")?))
+        crypto.unbase64("AR==") {
+            Ok(_) print("invalid padding accepted")
+            Err(_) print("rejected")
+        }
+    }`
+    write_file(join_path(root, "main.hl"), source)!
+    write_file(join_path(root, "hilen.toml"), "[package]\nname = 'vectors'\n[dependencies]\ncrypto = \{ path = '{repository}/libraries/crypto' }\n")!
+    result = capture_with(compiler_path!, ["run" "-I{repository}/libraries/crypto/native" "-L{repository}/target/native" "."], root, [:])!
+    discard_folder(root)!
+    if result.code != 0 { print(result.errors) }
+    expect(result.code == 0)
+    expect(result.output == `ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad
+    ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad
+    d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a
+    e5564300c360ac729086e2cc806e828a84877f1eb8e5d974d873e065224901555fb8821590a33bacc61e39701cf9b46bd25bf5f0595bbe24655141438e7a100b
+    true
+    false
+    32
+    AP+AAQ==
+    00ff8001
+    rejected
+    `)
+}

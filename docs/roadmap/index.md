@@ -6,6 +6,7 @@
 - [Browser graphics](gpu.md#in-the-browser) Implement the same wrapper in TypeScript over WebGPU.
 - [Windows, iOS and Android](platforms.md) Compile, link and package apps for each target.
 - [Portable libraries](portable-libraries.md) Use one `.hllib` across targets.
+- [Package registry](registry.md) Publish locally built libraries and download matching binaries.
 - [`import C`](import-c.md) Support structs, callbacks and raw pointers.
 - [Operators](operators.md) Add `-=`, `*=`, `/=`, `%=` and `--`.
 - [Performance](performance.md) Profile the benchmark where Hilen trails most.

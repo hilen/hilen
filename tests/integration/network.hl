@@ -203,3 +203,124 @@ test a_server_refuses_the_key_of_another_certificate {
     discard_folder(root)!
     result!
 }
+
+binary_session(root: Text, compiler: Text, source: Text, expected: Text) -> Result {
+    test_certificate(root)?
+    build_https(root, compiler, "app", source, embed_text("../sources/https/hilen.toml") + "\ntls = \{ path = '../../../libraries/tls' }\n")?
+    result = capture_with("app/target/server", [], root, [:])?
+    if result.code != 0 or result.output != expected { return Err("{result.output}{result.errors}") }
+    Ok
+}
+
+test binary_tls_preserves_non_text_bytes {
+    root = temporary_folder!
+    result = binary_session(root.clone(), compiler_path!, `send(port: I64) -> Result {
+        socket = tcp_connect("127.0.0.1", port)?
+        stream = tls.connect(socket, "localhost", read_file("cert.pem")?)?
+        stream.write_bytes([0 255 128])?
+        Ok
+    }
+    main {
+        config = tls.load_certificate("cert.pem", "key.pem")?
+        listener = tcp_listen("127.0.0.1", 0)?
+        job = Thread.spawn(listener.port?, send)
+        peer = config.accept(listener.accept?)?
+        data: [U8] = [0]
+        for i = 0..3 {
+            n = peer.read_into(data)?
+            if n != 1 { print("short read") }
+            print(data[0])
+        }
+        job.join?
+    }`, "0\n255\n128\n")
+    discard_folder(root)!
+    result!
+}
+
+stream_transfer(root: Text, compiler: Text) -> Result {
+    repo = current_folder?
+    folder = join_path(root, "transfer")
+    make_folder(folder)?
+    write_file(join_path(folder, "main.hl"), embed_text("../sources/transfer/main.hl"))?
+    config = embed_text("../sources/transfer/hilen.toml").split("../../../libraries").join("{repo}/libraries")
+    write_file(join_path(folder, "hilen.toml"), config)?
+    build = capture_with(compiler, ["-O2" "-I{repo}/libraries/tls/native" "-I{repo}/libraries/crypto/native" "-L{repo}/target/native" "transfer"], root, [:])?
+    if build.code != 0 { return Err(build.errors) }
+    binary = "transfer/target/transfer"
+    result = if platform == "macos" { capture_with("/usr/bin/time", ["-l" binary], root, [:])? }
+    else { capture_with(binary, [], root, [:])? }
+    if result.code != 0 or result.output != "104857600\ntrue\n" { return Err("{result.output}{result.errors}") }
+    for line in result.errors.lines {
+        if line.contains("maximum resident set size") { print(line.trim) }
+    }
+    Ok
+}
+
+test streams_a_hundred_mib_with_matching_digests {
+    root = temporary_folder!
+    result = stream_transfer(root.clone(), compiler_path!)
+    discard_folder(root)!
+    result!
+}
+
+test chunked_tls_round_trip {
+    root = temporary_folder!
+    result = binary_session(root.clone(), compiler_path!, `send(port: I64) -> Result {
+        socket = tcp_connect("127.0.0.1", port)?
+        stream = web.secure_stream(tls.connect(socket, "localhost", read_file("cert.pem")?)?, web.HttpLimits {})
+        request = web.HttpHead { method: "POST" target: "/" headers: ["Host": "localhost"] chunked: true }
+        stream.write_head(request)?
+        stream.write_chunk([0 255])?
+        stream.write_chunk([128])?
+        stream.finish_body?
+        head = stream.read_head?
+        if head.status != 201 or not head.chunked { return Err("invalid status") }
+        body = stream.read_body?
+        if body.count != 3 or body[0] != 0 or body[1] != 255 or body[2] != 128 { return Err("wrong bytes") }
+        Ok
+    }
+    main {
+        config = tls.load_certificate("cert.pem", "key.pem")?
+        listener = tcp_listen("127.0.0.1", 0)?
+        job = Thread.spawn(listener.port?, send)
+        peer = web.secure_stream(config.accept(listener.accept?)?, web.HttpLimits {})
+        head = peer.read_head?
+        print(head.chunked)
+        data = peer.read_body?
+        peer.write_body(web.HttpHead { status: 201 chunked: true }, data)?
+        job.join?
+    }`, "true\n")
+    discard_folder(root)!
+    result!
+}
+
+test stream_rejects_bad_headers_limits_and_timeouts {
+    root = temporary_folder!
+    result = binary_session(root.clone(), compiler_path!, `check(raw: Text) -> Result {
+        listener = tcp_listen("127.0.0.1", 0)?
+        client = tcp_connect("127.0.0.1", listener.port?)?
+        peer = web.plain_stream(listener.accept?, web.HttpLimits { body: 3 timeout: 0.1 })
+        if not raw.is_empty { client.write(raw)? }
+        peer.read_head {
+            Ok(head) {
+                peer.read_body {
+                    Ok(_) { return Err("accepted invalid request") }
+                    Err(reason) print(reason)
+                }
+            }
+            Err(reason) print(reason)
+        }
+        Ok
+    }
+    main {
+        end = letter(13) + "\n"
+        head = "POST / HTTP/1.1{end}Host: localhost{end}"
+        check("{head}Content-Length: 4{end}{end}")?
+        check("{head}Content-Length: 1{end}Content-Length: 1{end}{end}")?
+        check("{head}Content-Length: 0{end}Transfer-Encoding: chunked{end}{end}")?
+        check("{head}Transfer-Encoding: chunked{end}{end}2{end}ab{end}2{end}cd{end}0{end}{end}")?
+        check("")?
+    }`, "body too large\ninvalid or duplicate header\ninvalid transfer encoding\nbody too large\nread timed out\n")
+    discard_folder(root)!
+    result!
+}

@@ -1,5 +1,6 @@
 #ifndef HILEN_NET_H
 #define HILEN_NET_H
+#include <stddef.h>
 #include "result.h"
 
 typedef struct HilenSocket {
@@ -21,6 +22,8 @@ void tcp_wake_acceptors(HilenSocket *socket);
 int32_t tcp_wait_accept(HilenSocket *socket, double seconds);
 void tcp_cancel(HilenSocket *socket);
 int32_t hilen_net_wait(int32_t fd, bool writing, double seconds);
+int64_t tcp_read_buffer(int32_t fd, uint8_t *data, size_t count);
+int64_t tcp_send_buffer(int32_t fd, const uint8_t *data, size_t count, int64_t offset);
 Text hilen_tcp_error(void);
 Result_Text hilen_tcp_receive(int32_t fd);
 int64_t hilen_tcp_send(int32_t fd, TextView data, int64_t offset);

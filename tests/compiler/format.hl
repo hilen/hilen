@@ -319,7 +319,7 @@ formatted_files(folder: Text, unchanged: Bool) -> Result<I64> {
 }
 
 test the_standard_library_and_the_examples_are_formatted {
-    expect(formatted_files("std", false)! == 21)
-    expect(formatted_files("tests/sources", true)! == 21)
+    expect(formatted_files("std", false)! == 22)
+    expect(formatted_files("tests/sources", true)! == 22)
     expect(formatted_files("examples", true)! > 0)
 }

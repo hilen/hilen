@@ -75,6 +75,38 @@ TcpStream {
 
     descriptor = tcp_fd(handle)
 
+    read_into(data: [U8]) -> Result<I64> = read_for(data, 10.0)
+
+    read_for(data: [U8], seconds: F64) -> Result<I64> {
+        end = clock + seconds
+        while clock < end {
+            n = tcp_read_buffer(descriptor, data)
+            if n >= 0 { return Ok(n) }
+            why = tcp_error
+            if not why.is_empty { return Err(why) }
+            if net_wait(descriptor, false, end - clock).join < 0 { return Err("read cancelled") }
+        }
+        Err("read timed out")
+    }
+
+    write_bytes(data: [U8]) -> Result = write_for(data, 10.0)
+
+    write_for(data: [U8], seconds: F64) -> Result {
+        end = clock + seconds
+        offset = 0
+        while offset < data.count {
+            if clock >= end { return Err("write timed out") }
+            sent = tcp_send_buffer(descriptor, data, offset)
+            if sent == 0 { return Err("socket closed") }
+            if sent < 0 {
+                why = tcp_error
+                if not why.is_empty { return Err(why) }
+                if net_wait(descriptor, true, end - clock).join < 0 { return Err("write cancelled") }
+            } else { offset += sent }
+        }
+        Ok
+    }
+
     async read_async -> Result<Text> {
         end = clock + 10.0
         while clock < end {

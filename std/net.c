@@ -144,3 +144,14 @@ int64_t hilen_tcp_send(int32_t fd, TextView data, int64_t offset) {
     if (n < 0) failure = errno;
     return n;
 }
+
+int64_t tcp_read_buffer(int32_t fd, uint8_t *data, size_t count) {
+    if (!count) return 0;
+    ssize_t n = recv(fd, data, count, 0);
+    if (n < 0) failure = errno;
+    return n;
+}
+
+int64_t tcp_send_buffer(int32_t fd, const uint8_t *data, size_t count, int64_t offset) {
+    return hilen_tcp_send(fd, (TextView){.bytes = (const char *)data, .length = (int64_t)count}, offset);
+}

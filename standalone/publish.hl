@@ -1,0 +1,117 @@
+PUBLIC_REGISTRY = "https://libs.hilen.dev"
+REGISTRY_KEY = "registry ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIBu/uitxyPGnRJG8Rqb0veIliVfWknP2Wwcr8r3eaAEB\n"
+
+github_name(input: Text) -> Result<Text> {
+    if input.is_empty or input.size > 39 or input.starts_with("-") or input.ends_with("-") { return Err("invalid GitHub username") }
+    login = ""
+    for byte in input.bytes {
+        if byte >= 'A' and byte <= 'Z' { login += letter(I64(byte) + 32) }
+        else if byte >= 'a' and byte <= 'z' or byte >= '0' and byte <= '9' or byte == '-' { login += letter(I64(byte)) }
+        else { return Err("invalid GitHub username") }
+    }
+    Ok(login)
+}
+
+package_id(input: Text) -> Result<Text> {
+    parts = input.split("/")
+    if parts.count == 1 and project_name(input.clone()) { return Ok(input) }
+    if parts.count != 2 or not project_name(parts[1].clone()) { return Err("invalid package name {input}") }
+    owner = github_name(parts[0].clone())?
+    Ok("{owner}/{parts[1]}")
+}
+
+registry_query(field: Text, value: Text) -> Result<Text> {
+    root = registry_root?
+    if not root.starts_with("https://") { return Err("package search needs an HTTPS registry") }
+    reply = capture("curl", ["-q" "-fsS" "--max-time" "20" "--get" "--data-urlencode" "{field}={value}" "{root}/v1/packages"])?
+    if reply.code != 0 { return Err(reply.errors) }
+    Ok(reply.output.trim.clone())
+}
+
+latest_version(name: Text) -> Result<Text> {
+    versions = registry_query("name", name.clone())?
+    if versions.is_empty { return Err("no releases for {name}") }
+    parts = versions.lines[0].split(" ")
+    if parts.count != 2 or parts[0] != name or not valid_version(parts[1]) { return Err("invalid registry response") }
+    Ok(parts[1].clone())
+}
+
+registry_user -> Result<Text> {
+    root = registry_root?
+    Ok(join_path(home?, ".hilen/session-{root.hash}"))
+}
+
+credential -> Result<Text> {
+    file = registry_user?
+    if not file_exists(file) or read_file("{file}.origin")? != registry_root? { return Err("sign in with hl login") }
+    Ok("@{file}")
+}
+
+
+withdraw_release(words: [Text]) -> Result<U8> {
+    if words.count != 3 or not valid_version(words[2]) { return Err("usage: hl withdraw <package> <version>") }
+    name = package_id(words[1].clone())?
+    root = registry_root?
+    result = capture("curl", ["-q" "-fsS" "--proto" "=https" "--max-time" "30" "-H" credential? "--data-binary" "{name} {words[2]}" "{root}/v1/withdraw"])?
+    if result.code != 0 { return Err(result.errors) }
+    print(result.output.trim)
+    Ok(0)
+}
+
+browser_login(root: Text, folder: Text, file: Text) -> Result {
+    response = capture("curl", ["-q" "-fsS" "--proto" "=https" "--max-time" "30" "-X" "POST" "{root}/v1/login"])?
+    if response.code != 0 { return Err(response.errors) }
+    fields = response.output.lines
+    if fields.count != 3 { return Err("invalid device response") }
+    interval = fields[1].number.value_or(0.0)
+    if interval < 1 or interval > 900 { return Err("invalid login interval") }
+    path = join_path(folder, "device")
+    write_file(path.clone(), fields[2].clone())?
+    url = "https://github.com/login/device"
+    print("Enter {fields[0]} at {url}")
+    browser = if platform == "macos" { "open" } else { "xdg-open" }
+    if run(browser, [url])? != 0 { print("Open the link in your browser.") }
+    end = clock + 900.0
+    while clock < end {
+        sleep(interval).join
+        result = capture("curl", ["-q" "-fsS" "--proto" "=https" "--max-time" "30" "--data-binary" "@{path}" "{root}/v1/session"])?
+        if result.code != 0 { return Err("GitHub sign-in failed") }
+        value = result.output.trim.clone()
+        if value == "slow_down" { interval += 5.0 continue }
+        if value == "authorization_pending" { continue }
+        if not value.starts_with("Authorization: Bearer ") or value.size != 86 or value.lines.count != 1 { return Err("invalid session") }
+        if run("chmod", ["600" path])? != 0 { return Err("cannot protect credentials") }
+        write_file(path.clone(), value)?
+        write_file("{file}.origin", root)?
+        rename(path, file)?
+        return Ok
+    }
+    Err("login expired")
+}
+
+registry_login(words: [Text]) -> Result<U8> {
+    if words.count != 1 { return Err("usage: hl login") }
+    root = registry_root?
+    if not root.starts_with("https://") { return Err("login needs HTTPS") }
+    file = registry_user?
+    make_folder(parent_folder(file))?
+    temp = capture("mktemp", ["-d" "{file}.XXXXXXXX"])?
+    if temp.code != 0 { return Err(temp.errors) }
+    folder = temp.output.trim.clone()
+    result = browser_login(root, folder.clone(), file)
+    remove_cache_folder(folder)?
+    result?
+    Ok(0)
+}
+verify_release(root: Text, folder: Text, key: Text) -> Result {
+    fetch_release(root, folder, "index.sig", "")?
+    scratch = join_path(folder, "verify-{now.stamp}-{I64(random * 1000000000)}")
+    make_folder(scratch)?
+    index = read_file(join_path(folder, "index"))?
+    write_file(join_path(scratch, "signed"), "{key}\n{index}")?
+    write_file(join_path(scratch, "allowed"), REGISTRY_KEY)?
+    result = capture_with("/bin/sh", ["-c" "ssh-keygen -Y verify -q -I registry -f allowed -n hilen-index -s ../index.sig < signed"], scratch, [:])?
+    remove_cache_folder(scratch)?
+    if result.code != 0 { return Err("{key}: invalid registry signature") }
+    Ok
+}

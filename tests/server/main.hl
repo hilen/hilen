@@ -8,7 +8,9 @@ log2 log10 sqrt floor ceil round trunc abs
 min max C I Option Result Heap Weak
 Time clock sleep now time letter Set random
 seed Captured env read_line read_input args exit platform
-hostname run capture run_with capture_with FileInfo read_file write_file
+hostname run capture run_with capture_with FileHandle FileStream SEEK_SET SEEK_CUR SEEK_END
+hl_file_open hl_file_retain hl_file_drop hl_file_close hl_file_flush hl_file_seek
+hl_file_read hl_file_write hl_file_problem open_file FileInfo read_file write_file
 append_file read_bytes write_bytes append_bytes file_exists remove_file read_folder make_folder
 remove_folder folder_exists rename copy_file join_path file_name parent_folder extension
 resolve_path home current_folder change_folder file_info is_symlink make_symlink read_symlink
@@ -18,7 +20,7 @@ TomlReader toml pretty_toml toml_key toml_pair toml_table toml_value toml_bare
 from_toml Thread Mutex MutexLock MutexGuard Channel Atomic Future
 Task DetachedTask CliField CliParser command_name cli_value cli_parse cli
 SocketHandle TcpListener TcpStream tcp_open tcp_take tcp_retain tcp_release tcp_fd
-tcp_port tcp_ready tcp_stopped tcp_stop tcp_wait_accept tcp_cancel net_wait tcp_error
+tcp_port tcp_ready tcp_stopped tcp_stop tcp_wait_accept tcp_cancel tcp_read_buffer tcp_send_buffer net_wait tcp_error
 tcp_receive tcp_send tcp_listen tcp_connect_async tcp_connect Type NumberType FunctionType
 StructType EnumType Case Field Method Param Builder area
 main`

@@ -22,6 +22,16 @@ target/native/libhilen_tls.a: $(TLS_DIR)/tls.c $(TLS_DIR)/hilen_tls.h $(OPENSSL_
 	$(CC) -std=c23 -O2 -I$(OPENSSL_PREFIX)/include -c $< -o $(@D)/tls.o
 	/usr/bin/libtool -static -o $@ $(@D)/tls.o $(OPENSSL_PREFIX)/lib/libssl.a $(OPENSSL_PREFIX)/lib/libcrypto.a
 
+CRYPTO_DIR = libraries/crypto/native
+
+.PHONY: crypto
+crypto: target/native/libhilen_crypto.a
+
+target/native/libhilen_crypto.a: $(CRYPTO_DIR)/crypto.c $(CRYPTO_DIR)/hilen_crypto.h $(OPENSSL_PREFIX)/lib/libcrypto.a
+	mkdir -p $(@D)
+	$(CC) -std=c23 -O2 -I$(OPENSSL_PREFIX)/include -c $< -o $(@D)/crypto.o
+	/usr/bin/libtool -static -o $@ $(@D)/crypto.o $(OPENSSL_PREFIX)/lib/libcrypto.a
+
 SSL_RELEASE = openssl-3.5.10
 SSL_SHA256 = 809c73022dfbda5dc7c6c6908cb838d59cbbace61c02f4e6b5cbf0b3c456ca03
 SSL_BUILD = target/$(SSL_RELEASE)
@@ -67,7 +77,7 @@ $(HL_BUILD)/seed/hl: bootstrap/compiler.tar.gz
 	tar -xzf "$<" -C "$(@D)"
 	cd "$(@D)" && $(CC) -std=c23 -pthread -ffunction-sections -fdata-sections -Wl,-dead_strip program.c std/*.c -lm -o hl
 
-test-standalone: standalone tls sqlite
+test-standalone: standalone tls crypto sqlite $(if $(wildcard target/package-tls/libhilen_tls.a),package-tls)
 	export HILEN_TEST_COMPILER="$(CURDIR)/$(HL_BUILD)/hl"; unset HILEN_COMPARE_RUNTIME; \
 	for package in $(HL_PACKAGES); do "$$HILEN_TEST_COMPILER" test "$$package" || exit 1; done
 

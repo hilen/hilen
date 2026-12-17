@@ -23,6 +23,9 @@ import C "hilen_tls" <hilen_tls.h> {
     hl_tls_retain SettingsHandle
     hl_tls_release SettingsHandle
     hl_tls_accept(settings: SettingsHandle, fd: I32) -> ClientHandle?
+    hl_tls_connect(fd: I32, host: Text, trust: Text) -> ClientHandle?
+    hl_tls_read_into(client: ClientHandle, mut data: [U8], seconds: F64) -> I64
+    hl_tls_write_bytes(client: ClientHandle, data: [U8], seconds: F64) -> I32
     hl_tls_close ClientHandle
     hl_tls_begin ClientHandle
     hl_tls_read ClientHandle -> Text?
@@ -67,6 +70,23 @@ TlsConfig {
 TlsStream {
     drop { hl_tls_close(client) }
     begin { hl_tls_begin(client) }
+
+    read_into(data: [U8]) -> Result<I64> = read_for(data, 10.0)
+
+    read_for(data: [U8], seconds: F64) -> Result<I64> {
+        if seconds <= 0.0 { return Err("read timed out") }
+        count = hl_tls_read_into(client, data, seconds)
+        if count < 0 { return Err(hl_tls_error) }
+        Ok(count)
+    }
+
+    write_bytes(data: [U8]) -> Result = write_for(data, 10.0)
+
+    write_for(data: [U8], seconds: F64) -> Result {
+        if seconds <= 0.0 { return Err("write timed out") }
+        if hl_tls_write_bytes(client, data, seconds) != 0 { return Err(hl_tls_error) }
+        Ok
+    }
 
     read -> Result<Text> {
         hl_tls_read(client) {
@@ -140,5 +160,12 @@ Outbound {
             Some(data) Ok(data)
             None Err(hl_tls_error)
         }
+    }
+}
+
+connect(socket: TcpStream, host: Text, trust: Text) -> Result<TlsStream> {
+    hl_tls_connect(socket.descriptor, host, trust) {
+        Some(client) Ok(TlsStream { client: client })
+        None Err(hl_tls_error)
     }
 }

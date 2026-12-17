@@ -1,0 +1,79 @@
+limits = web.HttpLimits { body: 110000000 timeout: 60.0 }
+
+digest(path: Text) -> Result<Text> {
+    input = open_file(path, "r")?
+    state = crypto.sha256_start?
+    data: [U8] = []
+    data.reserve(65536)
+    for i = 0..65536 { data.append(0) }
+    while true {
+        n = input.read_into(data)?
+        if n == 0 { break }
+        state.update(data.slice(0, n - 1))?
+    }
+    Ok(crypto.hex(state.digest?))
+}
+
+client(port: I64) -> Result {
+    socket = tcp_connect("127.0.0.1", port)?
+    stream = web.plain_stream(socket, limits)
+    request = web.HttpHead { method: "POST" target: "/file" headers: ["Host": "localhost" "X-Test": "binary"] }
+    parts = [
+        web.FormPart { name: "meta" data: [0 255 128] }
+        web.FormPart { name: "file" filename: "data.bin" path: "input.bin" }
+    ]
+    stream.send_form(request, "upload123", parts)?
+    response = stream.read_head?
+    if response.status != 200 or response.headers["content-type"] != "application/octet-stream" { return Err("invalid response") }
+    file = open_file("copy.bin", "w")?
+    stream.save_body(file)?
+    file.close?
+    Ok
+}
+
+receive(stream: web.HttpStream) -> Result {
+    request = stream.read_head?
+    if request.method != "POST" or request.headers["x-test"] != "binary" { return Err("invalid request") }
+    stream.begin_form(request)?
+    first = stream.next_part?
+    first {
+        None { return Err("missing metadata") }
+        Some(info) {
+            if info.name != "meta" or crypto.hex(stream.part_chunk?) != "00ff80" { return Err("bad metadata") }
+        }
+    }
+    second = stream.next_part?
+    second {
+        None { return Err("missing upload") }
+        Some(info) {
+            if info.name != "file" or info.filename != "data.bin" { return Err("bad file field") }
+        }
+    }
+    file = open_file("received.bin", "w")?
+    stream.save_part(file)?
+    file.close?
+    last = stream.next_part?
+    last {
+        None {}
+        Some(_) { return Err("unexpected form field") }
+    }
+    response = web.HttpHead { status: 200 headers: ["Content-Type": "application/octet-stream"] }
+    stream.send_file(response, "received.bin")
+}
+
+main {
+    file = open_file("input.bin", "w")?
+    block: [U8] = []
+    block.reserve(65536)
+    for i = 0..65536 { block.append(U8(i % 256)) }
+    for i = 0..1600 { file.write(block)? }
+    file.close?
+    listener = tcp_listen("127.0.0.1", 0)?
+    job = Thread.spawn(listener.port?, client)
+    peer = web.plain_stream(listener.accept?, limits)
+    receive(peer)?
+    job.join?
+    expected = digest("input.bin")?
+    print(file_info("copy.bin")?.size)
+    print(expected == digest("received.bin")? and expected == digest("copy.bin")?)
+}

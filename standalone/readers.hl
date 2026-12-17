@@ -1,3 +1,4 @@
+STREAM_SOURCE = embed_text("../std/stream.hl")
 SOCKET_SOURCE = embed_text("../std/socket.hl")
 NETWORK_SOURCE = embed_text("../std/net.hl")
 CLI_SOURCE = embed_text("../std/cli.hl")
@@ -42,6 +43,7 @@ reader_uses(tree: compiler.SyntaxTree, needed: Set<Text>) {
             if base.kind != compiler.SyntaxKind.Variable or tree.tokens[base.token].value != "std" { continue }
         } else if node.kind != compiler.SyntaxKind.Call { continue }
         name = tree.tokens[node.token].value
+        if name == "open_file" or name == "FileStream" { needed.insert("file"); }
         if name == "TcpStream" or name == "TcpListener" or name == "tcp_connect" or name == "tcp_connect_async" or name == "tcp_listen" { needed.insert("net"); }
         if name == "cli_parse" or name == "cli" { needed.insert("cli"); }
         if name == "toml" or name == "pretty_toml" or name == "from_toml" { needed.insert(name.clone()); }
@@ -58,13 +60,19 @@ Project {
             if not unit.explicit_std { reader_uses(unit.tree, needed) continue }
             local = Set<Text>()
             reader_uses(unit.tree, local)
-            for module in ["net" "cli"] {
+            for module in ["net" "cli" "file"] {
                 if local.contains(module) and not unit.modules.contains(module) { return Err("{unit.path}: add import std.{module}") }
             }
             for item in ["toml" "pretty_toml" "from_toml" "TomlReader" "TomlNode" "toml_bare"] {
                 if local.contains(item) and not unit.modules.contains("toml") { return Err("{unit.path}: add import std.toml") }
             }
             reader_uses(unit.tree, needed)
+        }
+        if needed.contains("file") {
+            stream = source_unit("std/stream.hl", STREAM_SOURCE)?
+            stream.package = "std"
+            stream.exports = ["FileStream" "open_file"]
+            files.append(stream)
         }
         if needed.contains("net") {
             socket = source_unit("std/socket.hl", SOCKET_SOURCE)?

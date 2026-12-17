@@ -250,8 +250,7 @@ static bool retry(Stream *s, int result) {
     return false;
 }
 
-static int send_text(Stream *s, const char *data, size_t *sent, bool once) {
-    size_t size = strlen(data);
+static int send_buffer(Stream *s, const char *data, size_t size, size_t *sent, bool once) {
     while (*sent < size) {
         ERR_clear_error();
         size_t written;
@@ -265,7 +264,39 @@ static int send_text(Stream *s, const char *data, size_t *sent, bool once) {
 
 int32_t hl_tls_write(TlsClient client, const char *data) {
     size_t sent = 0;
-    return send_text(client, data, &sent, false) == 1 ? 0 : -1;
+    return send_buffer(client, data, strlen(data), &sent, false) == 1 ? 0 : -1;
+}
+
+TlsClient hl_tls_connect(int32_t fd, const char *host, const char *trust) {
+    return hl_outbound(fd, host, trust, "");
+}
+
+int32_t hl_tls_write_bytes(TlsClient client, const uint8_t *data, size_t count, double seconds) {
+    Stream *s = client;
+    s->end = now() + seconds;
+    size_t sent = 0;
+    return send_buffer(s, (const char *)data, count, &sent, false) == 1 ? 0 : -1;
+}
+
+int64_t hl_tls_read_into(TlsClient client, uint8_t *data, size_t count, double seconds) {
+    Stream *s = client;
+    if (!count) return 0;
+    if (s->held) {
+        size_t n = count < s->held ? count : s->held;
+        memcpy(data, s->partial, n);
+        s->held -= n;
+        memmove(s->partial, s->partial + n, s->held);
+        return (int64_t)n;
+    }
+    if (s->eof) return 0;
+    s->end = now() + seconds;
+    for (;;) {
+        ERR_clear_error();
+        size_t n;
+        int result = SSL_read_ex(s->ssl, data, count, &n);
+        if (result == 1) return (int64_t)n;
+        if (!retry(s, result)) return s->eof ? 0 : -1;
+    }
 }
 
 static int complete(const unsigned char *data, int size) {
@@ -352,7 +383,7 @@ TlsOutbound hl_outbound(int32_t fd, const char *host, const char *trust, const c
 char *hl_outbound_poll(TlsOutbound handle, double seconds) {
     Stream *s = handle;
     s->end = now() + seconds;
-    int status = send_text(s, s->request, &s->sent, true);
+    int status = send_buffer(s, s->request, strlen(s->request), &s->sent, true);
     if (status < 0) return NULL;
     return status ? receive(s, true) : strdup("");
 }

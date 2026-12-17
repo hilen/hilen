@@ -1,0 +1,65 @@
+import C <hilen_file.h> <stdio.h> {
+    FileHandle = HilenFile *
+    SEEK_SET: I32
+    SEEK_CUR: I32
+    SEEK_END: I32
+    hl_file_open(path: Text, mode: Text) -> FileHandle?
+    hl_file_retain FileHandle
+    hl_file_drop FileHandle
+    hl_file_close FileHandle -> I32
+    hl_file_flush FileHandle -> I32
+    hl_file_seek(handle: FileHandle, offset: I64, origin: I32) -> I64
+    hl_file_read(handle: FileHandle, mut data: [U8]) -> I64
+    hl_file_write(handle: FileHandle, data: [U8]) -> I32
+    hl_file_problem -> CText
+}
+
+FileStream {
+    handle: FileHandle
+}
+
+open_file(path: Text, mode: Text) -> Result<FileStream> {
+    if mode != "r" and mode != "w" and mode != "a" and mode != "r+" and mode != "w+" and mode != "a+" {
+        return Err("invalid file mode")
+    }
+    hl_file_open(path, mode + "b") {
+        Some(handle) Ok(FileStream { handle: handle })
+        None Err("{path}: {hl_file_problem}")
+    }
+}
+
+FileStream {
+    clone { hl_file_retain(handle) }
+    drop { hl_file_drop(handle) }
+
+    close -> Result {
+        if hl_file_close(handle) != 0 { return Err(hl_file_problem) }
+        Ok
+    }
+
+    flush -> Result {
+        if hl_file_flush(handle) != 0 { return Err(hl_file_problem) }
+        Ok
+    }
+
+    move_to(offset: I64, origin: I32) -> Result<I64> {
+        pos = hl_file_seek(handle, offset, origin)
+        if pos < 0 { return Err(hl_file_problem) }
+        Ok(pos)
+    }
+
+    seek(offset: I64) -> Result<I64> = move_to(offset, SEEK_SET)
+    position -> Result<I64> = move_to(0, SEEK_CUR)
+    seek_end -> Result<I64> = move_to(0, SEEK_END)
+
+    read_into(data: [U8]) -> Result<I64> {
+        count = hl_file_read(handle, data)
+        if count < 0 { return Err(hl_file_problem) }
+        Ok(count)
+    }
+
+    write(data: [U8]) -> Result {
+        if hl_file_write(handle, data) != 0 { return Err(hl_file_problem) }
+        Ok
+    }
+}

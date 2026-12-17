@@ -1,0 +1,6 @@
+[package]
+name = "transfer"
+
+[dependencies]
+web = { path = "../../../libraries/web" }
+crypto = { path = "../../../libraries/crypto" }

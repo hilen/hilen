@@ -6,6 +6,7 @@
 #include <errno.h>
 #include <pwd.h>
 #include <stdio.h>
+#include <stdatomic.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
@@ -524,4 +525,87 @@ Result_Text hilen_read_symlink(TextView path) {
         free(data);
         size *= 2;
     }
+}
+
+static thread_local int file_error = 0;
+
+const char *hl_file_problem(void) {
+    return strerror(file_error);
+}
+
+HilenFile *hl_file_open(const char *path, const char *mode) {
+    FILE *stream = fopen(path, mode);
+    if (!stream) { file_error = errno; return NULL; }
+    HilenFile *file = calloc(1, sizeof *file);
+    if (!file || pthread_mutex_init(&file->lock, NULL)) {
+        free(file);
+        fclose(stream);
+        file_error = ENOMEM;
+        return NULL;
+    }
+    file->refs = 1;
+    file->stream = stream;
+    return file;
+}
+
+void hl_file_retain(HilenFile *file) {
+    atomic_fetch_add(&file->refs, 1);
+}
+
+int32_t hl_file_close(HilenFile *file) {
+    pthread_mutex_lock(&file->lock);
+    int status = file->stream ? fclose(file->stream) : 0;
+    if (status) file_error = errno;
+    file->stream = NULL;
+    pthread_mutex_unlock(&file->lock);
+    return status;
+}
+
+void hl_file_drop(HilenFile *file) {
+    if (atomic_fetch_sub(&file->refs, 1) != 1) return;
+    hl_file_close(file);
+    pthread_mutex_destroy(&file->lock);
+    free(file);
+}
+
+int64_t hl_file_read(HilenFile *file, uint8_t *data, size_t count) {
+    pthread_mutex_lock(&file->lock);
+    int64_t n = -1;
+    if (!file->stream) file_error = EBADF;
+    else {
+        n = count ? (int64_t)fread(data, 1, count, file->stream) : 0;
+        if (ferror(file->stream)) { file_error = errno; n = -1; }
+    }
+    pthread_mutex_unlock(&file->lock);
+    return n;
+}
+
+int32_t hl_file_write(HilenFile *file, const uint8_t *data, size_t count) {
+    pthread_mutex_lock(&file->lock);
+    int status = -1;
+    if (!file->stream) file_error = EBADF;
+    else if (!count || fwrite(data, 1, count, file->stream) == count) status = 0;
+    else file_error = errno;
+    pthread_mutex_unlock(&file->lock);
+    return status;
+}
+
+int64_t hl_file_seek(HilenFile *file, int64_t offset, int32_t origin) {
+    pthread_mutex_lock(&file->lock);
+    int64_t pos = -1;
+    if (!file->stream) file_error = EBADF;
+    else {
+        if (!fseeko(file->stream, offset, origin)) pos = ftello(file->stream);
+        if (pos < 0) file_error = errno;
+    }
+    pthread_mutex_unlock(&file->lock);
+    return pos;
+}
+
+int32_t hl_file_flush(HilenFile *file) {
+    pthread_mutex_lock(&file->lock);
+    int status = file->stream ? fflush(file->stream) : -1;
+    if (status) file_error = file->stream ? errno : EBADF;
+    pthread_mutex_unlock(&file->lock);
+    return status;
 }

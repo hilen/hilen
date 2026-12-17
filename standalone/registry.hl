@@ -6,7 +6,7 @@ registry_root -> Result<Text> {
         }
         None {}
     }
-    Ok(join_path(home?, ".hilen/registry"))
+    Ok(PUBLIC_REGISTRY)
 }
 
 digest_file(path: Text) -> Result<Text> {
@@ -35,7 +35,7 @@ fetch_release(root: Text, folder: Text, name: Text, checksum: Text) -> Result {
         source = "{root}/{name}"
         temp = "{path}-{now.stamp}-{I64(random * 1000000000)}"
         if root.starts_with("https://") {
-            if run("curl", ["-fsS" "--proto" "=https" "-o" temp source])? != 0 { return Err("cannot download {source}") }
+            if run("curl", ["-q" "-fsS" "--max-time" "120" "--proto" "=https" "-o" temp source])? != 0 { return Err("cannot download {source}") }
         } else { copy_file(source, temp.clone())? }
         if not checksum.is_empty and digest_file(temp)? != checksum {
             remove_file(temp)?
@@ -60,13 +60,16 @@ release_index(path: Text) -> Result<[Text: Text]> {
     Ok(entries)
 }
 
-publish_package(folder: Text, native: Text) -> Result<U8> {
+publish_package(folder: Text, native: Text, official: Bool) -> Result<U8> {
     data = read_manifest(folder, "")?
     if data.version.is_empty { return Err("publish needs a package version") }
     if not data.paths.keys.is_empty { return Err("publish needs versioned dependencies") }
     registry = registry_root?
-    if registry.starts_with("https://") { return Err("publish to a local registry folder on the builder") }
-    parent = join_path(registry, data.name.clone())
+    remote = registry.starts_with("https://")
+    if remote and not file_exists(registry_user?) { return Err("sign in with hl login before publishing") }
+    if remote and (platform != "macos" or not object_identity?.contains("arm64")) { return Err("publishing needs Apple silicon") }
+    root = if remote { join_path(cache_folder?, "hilen/uploads") } else { registry.clone() }
+    parent = join_path(root, data.name.clone())
     make_folder(parent)?
     destination = join_path(parent, data.version.clone())
     if folder_exists(destination) { return Err("{destination}: already published") }
@@ -75,7 +78,7 @@ publish_package(folder: Text, native: Text) -> Result<U8> {
     index = ""
     for name in read_folder(folder)?.sorted {
         if name != "hilen.toml" and not name.ends_with(".hl") { continue }
-        if not release_file(name) { return Err("unsupported source name {name}") }
+        if not release_file(name) or is_symlink(join_path(folder, name.clone())) { return Err("unsupported source name {name}") }
         path = join_path(work, name.clone())
         copy_file(join_path(folder, name.clone()), path.clone())?
         index += "{digest_file(path)?} {name}\n"
@@ -84,7 +87,7 @@ publish_package(folder: Text, native: Text) -> Result<U8> {
         if platform != "macos" or not object_identity?.contains("arm64") { return Err("native packages require Apple silicon") }
         for item in read_folder(native)?.sorted {
             if item.ends_with(".o") { continue }
-            if not release_file(item) or item.ends_with(".hl") or item == "hilen.toml" or item.ends_with(".hllib") { return Err("invalid native file {item}") }
+            if is_symlink(join_path(native, item.clone())) or not release_file(item) or item.ends_with(".hl") or item == "hilen.toml" or item.ends_with(".hllib") { return Err("invalid native file {item}") }
             path = join_path(work, item.clone())
             copy_file(join_path(native, item.clone()), path.clone())?
             index += "{digest_file(path)?} {item}\n"
@@ -101,7 +104,13 @@ publish_package(folder: Text, native: Text) -> Result<U8> {
         index += "{digest_file(path)?} macos-arm64.hllib\n"
         remove_cache_folder(join_path(work, "target"))?
     }
-    write_file(join_path(work, "index"), index)?
+    write_file(join_path(work, "index"), index.clone())?
+    if remote {
+        sent = publish_upload(work, official)
+        remove_cache_folder(work)?
+        sent?
+        return Ok(0)
+    }
     rename(work, destination)?
     print("published {data.name} {data.version}")
     Ok(0)
@@ -110,6 +119,7 @@ publish_package(folder: Text, native: Text) -> Result<U8> {
 Resolution {
     identity: Text
     versions: [Text: Text] = [:]
+    origins: [Text: Text] = [:]
     paths: [Text: Text] = [:]
     native_flags: [Text] = []
     pinned: [Text: Text] = [:]
@@ -117,7 +127,10 @@ Resolution {
 }
 
 Resolution {
-    resolve_package(name: Text, version: Text) -> Result {
+    resolve_package(package: Text, version: Text) -> Result {
+        name = file_name(package)
+        if origins.contains(name) and origins[name] != package { return Err("two packages use the name {name}") }
+        origins[name.clone()] = package.clone()
         if versions.contains(name) {
             if versions[name] != version { return Err("conflicting versions of {name}: {versions[name]} and {version}") }
             if not paths.contains(name) { return Err("dependency cycle through {name}") }
@@ -125,12 +138,19 @@ Resolution {
         }
         versions[name.clone()] = version.clone()
         registry = registry_root?
-        key = "{name}/{version}"
+        key = "{package}/{version}"
         root = "{registry}/{key}"
         folder = join_path(cache_folder?, "hilen/packages/{registry.hash}/{key}")
         make_folder(folder)?
         expected = if pinned.contains(key) { pinned[key].clone() } else { "" }
+        if expected.is_empty and registry.starts_with("https://") {
+            catalog = registry_query("name", package.clone())?
+            available = false
+            for line in catalog.lines { if line == "{package} {version}" { available = true } }
+            if not available { return Err("{key}: unavailable or withdrawn") }
+        }
         fetch_release(root, folder, "index", expected)?
+        if registry == PUBLIC_REGISTRY { verify_release(root, folder, key.clone())? }
         index = join_path(folder, "index")
         resolved[key.clone()] = if expected.is_empty { digest_file(index)? } else { expected.clone() }
         entries = release_index(index)?
@@ -195,7 +215,7 @@ resolve_versions(folder: Text, data: Manifest) -> Result {
     for key in graph.resolved.keys.sorted { text += "{key} {graph.resolved[key]}\n" }
     for key in graph.paths.keys.sorted {
         if data.paths.contains(key) or key == data.name { return Err("conflicting package {key}") }
-        if not data.versions.contains(key) { data.indirect.insert(key.clone()); }
+        if not data.versions.contains(graph.origins[key]) { data.indirect.insert(key.clone()); }
         data.paths[key.clone()] = graph.paths[key].clone()
         data.binaries.insert(key.clone());
     }
@@ -209,20 +229,34 @@ resolve_versions(folder: Text, data: Manifest) -> Result {
 
 edit_dependency(words: [Text]) -> Result<U8> {
     action = words[0].clone()
+    if action == "update" and words.count == 1 {
+        manifest = read_manifest(current_folder?, "")?
+        for dependency in manifest.versions.keys.sorted {
+            edit_dependency(["update" dependency.clone()])?
+        }
+        return Ok(0)
+    }
     if action == "remove" {
         if words.count != 2 { return Err("usage: hl remove <name>") }
-    } else if words.count != 3 or not valid_version(words[2]) { return Err("usage: hl {action} <name> <version>") }
-    name = words[1].clone()
-    if not project_name(name.clone()) { return Err("invalid package name {name}") }
+    } else if words.count < 2 or words.count > 3 or words.count == 3 and not valid_version(words[2]) { return Err("usage: hl {action} <name> [version]") }
+    name = package_id(words[1].clone())?
     folder = current_folder?
     manifest = read_manifest(folder, "")?
-    if manifest.paths.contains(name) { return Err("{name} is a local dependency") }
+    if action != "add" and not name.contains("/") and not manifest.versions.contains(name) {
+        matches: [Text] = []
+        for dependency in manifest.versions.keys {
+            if file_name(dependency) == name { matches.append(dependency.clone()) }
+        }
+        if matches.count == 1 { name = matches[0].clone() }
+    }
+    if manifest.paths.contains(file_name(name)) { return Err("{name} is a local dependency") }
     if action == "add" and manifest.versions.contains(name) { return Err("{name} is already a dependency") }
     if action != "add" and not manifest.versions.contains(name) { return Err("unknown dependency {name}") }
     reader = TomlReader { text: manifest.source.clone() at: 0 nodes: [] }
     reader.document?
     lines = manifest.source.lines.clone()
-    entry = if action == "remove" { "" } else { "{name} = \"{words[2]}\"" }
+    version = if action == "remove" { "" } else if words.count == 3 { words[2].clone() } else { latest_version(name.clone())? }
+    entry = if action == "remove" { "" } else { "\"{name}\" = \"{version}\"" }
     fields = reader.nodes[0].children
     if not fields.contains("dependencies") {
         lines.append("[dependencies]")
