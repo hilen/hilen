@@ -4,13 +4,19 @@ compile_sample(source: Text) -> Result<Captured> {
     program = compiler.check_program([unit])?
     first = program.functions[0].site.pos.line
     code = compiler.generate_c(program)?
-    if not code.source.contains("#line {first} \"sample.hl\"") { return Err("missing source location") }
+    if not code.source.contains("#line {first} \"sample.hl\"") {
+        return Err("missing source location")
+    }
     folder = capture("mktemp", ["-d"])?
-    if folder.code != 0 { return Err(folder.errors) }
+    if folder.code != 0 {
+        return Err(folder.errors)
+    }
     path = folder.output.trim
     result = run_sample(path.clone(), code)
     removed = capture("/bin/rm", ["-rf" path.clone()])?
-    if removed.code != 0 { return Err(removed.errors) }
+    if removed.code != 0 {
+        return Err(removed.errors)
+    }
     result
 }
 
@@ -20,9 +26,15 @@ run_sample(path: Text, code: compiler.GeneratedC) -> Result<Captured> {
     flags = ["-std=c11" "program.c"]
     if code.needs_runtime {
         root = current_folder?
-        if not file_exists(join_path(root, "std/system.c")) { root = resolve_path("../../..")? }
+        if not file_exists(join_path(root, "std/system.c")) {
+            root = resolve_path("../../..")?
+        }
         headers = join_path(root, "tests/sources/emission/target/.c/emission-tests")
-        strip = if platform == "macos" { "-Wl,-dead_strip" } else { "-Wl,--gc-sections" }
+        strip = if platform == "macos" {
+            "-Wl,-dead_strip"
+        } else {
+            "-Wl,--gc-sections"
+        }
         flags = ["-std=c23" "-iquote" headers "-ffunction-sections" "-fdata-sections" "-pthread" strip "program.c"]
         for file in ["file" "process" "system" "random" "time" "shortest" "function" "heap" "dictionary" "array" "callbacks" "memory" "text" "tasks" "thread" "print"] {
             flags.append("{root}/std/{file}.c")
@@ -34,15 +46,21 @@ run_sample(path: Text, code: compiler.GeneratedC) -> Result<Captured> {
         flags.append("-fno-sanitize-recover=all")
     }
     build = capture_with("cc", flags, path, [:])?
-    if build.code != 0 { return Err(build.errors) }
+    if build.code != 0 {
+        return Err(build.errors)
+    }
     capture_with(join_path(path, "sample"), [], path, ["HILEN_EMISSION_TEST": "value" "HILEN_WORKERS": "1"])
 }
 
 check_output(source: Text, wanted: Text) {
     compile_sample(source) {
         Ok(result) {
-            if result.code != 0 { print(result.errors) }
-            if result.output != wanted { print(result.output) }
+            if result.code != 0 {
+                print(result.errors)
+            }
+            if result.output != wanted {
+                print(result.output)
+            }
             expect(result.code == 0)
             expect(result.output == wanted)
         }

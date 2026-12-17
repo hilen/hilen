@@ -39,22 +39,36 @@ async verify -> Result {
     name = "pear'); DROP TABLE fruit; --"
     conn.run_async("INSERT INTO \"Fruit\" VALUES ($2, $1)", [db.bind(name.clone()) db.bind(1)]).await?
     data = conn.query_async("SELECT id, name FROM \"Fruit\" WHERE $1 = $1", [db.bind(1)]).await?
-    if data.count != 1 { return Err("rollback failed") }
+    if data.count != 1 {
+        return Err("rollback failed")
+    }
     fruit: Fruit = data[0].decode<Fruit>()?
-    if fruit.name != name or fruit.id != 1 { return Err("binding failed") }
+    if fruit.name != name or fruit.id != 1 {
+        return Err("binding failed")
+    }
     conn.mapped<Fruit>("SELECT name AS id, id AS name FROM \"Fruit\"", []) {
         Ok(_) { return Err("wrong column types accepted") }
         Err(_) {}
     }
     flags = conn.mapped<Flags>("SELECT $1 AS enabled", [db.bind(true)])?
-    if not flags[0].enabled { return Err("boolean changed") }
+    if not flags[0].enabled {
+        return Err("boolean changed")
+    }
     empty: [U8] = []
     bytes: [U8] = [0 255 12]
     row = conn.query("SELECT $1 AS raw, $2 AS blank, $3 AS word, CAST($4 AS TEXT) AS missing", [db.bind(bytes) db.bind(empty) db.bind("") Null])?
-    if row[0].get("raw")?.encoded != "[0,255,12]" { return Err("binary value changed") }
-    if row[0].get("blank")?.encoded != "[]" { return Err("empty bytes changed") }
-    if row[0].get("word")?.encoded != "\"\"" { return Err("empty text changed") }
-    if row[0].get("missing")?.encoded != "null" { return Err("null changed") }
+    if row[0].get("raw")?.encoded != "[0,255,12]" {
+        return Err("binary value changed")
+    }
+    if row[0].get("blank")?.encoded != "[]" {
+        return Err("empty bytes changed")
+    }
+    if row[0].get("word")?.encoded != "\"\"" {
+        return Err("empty text changed")
+    }
+    if row[0].get("missing")?.encoded != "null" {
+        return Err("null changed")
+    }
     conn.query("SELECT $1", []) {
         Ok(_) { return Err("missing parameter accepted") }
         Err(_) {}
@@ -62,7 +76,9 @@ async verify -> Result {
     builder(conn)?
     async_writes(conn).await?
     typed = conn.table(Fruit).all_async().await?
-    if typed.count != 1 or typed[0].name != name { return Err("async mapping failed") }
+    if typed.count != 1 or typed[0].name != name {
+        return Err("async mapping failed")
+    }
     print("database passed")
     Ok
 }

@@ -11,8 +11,12 @@ echo(message: Message) -> Answer = Answer { received: message.text }
 health(request: web.Request) -> Message = Message { text: "ready" }
 
 route_message(request: web.Request) -> web.Response {
-    if request.path == "/echo" { return request.post(201, echo) }
-    if request.path == "/health" { return request.get(health) }
+    if request.path == "/echo" {
+        return request.post(201, echo)
+    }
+    if request.path == "/health" {
+        return request.get(health)
+    }
     web.problem(404, "missing route")
 }
 

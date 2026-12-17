@@ -3,7 +3,9 @@ async answer(listener: TcpListener) -> Result {
     request = ""
     while not request.ends_with("\n") {
         part = peer.read_async.await?
-        if part.is_empty { return Err("connection closed before newline") }
+        if part.is_empty {
+            return Err("connection closed before newline")
+        }
         request += part
     }
     if request == "ping\n" {
@@ -21,7 +23,9 @@ async exchange -> Result<Text> {
     response = ""
     while not response.ends_with("\n") {
         part = client.read_async.await?
-        if part.is_empty { return Err("missing response") }
+        if part.is_empty {
+            return Err("missing response")
+        }
         response += part
     }
     server.await?

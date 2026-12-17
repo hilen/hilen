@@ -4,7 +4,9 @@ inventory(folder: Text) -> Result {
     total = 0
     counts: [Text: I64] = [:]
     for name in names.sorted {
-        if not name.ends_with(".hl") or name == "export.hl" { continue }
+        if not name.ends_with(".hl") or name == "export.hl" {
+            continue
+        }
         path = join_path(folder, name.clone())
         total++
         source = read_file(path.clone())?

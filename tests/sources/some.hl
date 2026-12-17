@@ -2,7 +2,11 @@ Note {
     text: Text?
 }
 
-half F64 -> F64? = if a >= 0 { a / 2 } else { None }
+half F64 -> F64? = if a >= 0 {
+    a / 2
+} else {
+    None
+}
 
 shown F64? = a.value_or(0)
 

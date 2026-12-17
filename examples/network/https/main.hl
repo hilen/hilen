@@ -17,8 +17,12 @@ greet(person: Person) -> Greeting = Greeting { message: "Hello, {person.name}!" 
 health(request: web.Request) -> Greeting = Greeting { message: "ready" }
 
 route(request: web.Request) -> web.Response {
-    if request.path == "/hello" { return request.post(200, greet) }
-    if request.path == "/health" { return request.get(health) }
+    if request.path == "/hello" {
+        return request.post(200, greet)
+    }
+    if request.path == "/health" {
+        return request.get(health)
+    }
     web.problem(404, "unknown path")
 }
 
@@ -44,11 +48,15 @@ certificate(options: Options) -> Result<LocalServer> {
             "-addext" "basicConstraints=critical,CA:FALSE"
             "-keyout" "-" "-out" "-"
     ])?
-    if generated.code != 0 { return Err("Cannot generate a localhost certificate") }
+    if generated.code != 0 {
+        return Err("Cannot generate a localhost certificate")
+    }
     config = tls.certificate_from_pem(generated.output, generated.output)?
     marker = "-----BEGIN CERTIFICATE-----"
     parts = generated.output.split(marker)
-    if parts.count != 2 { return Err("missing localhost certificate") }
+    if parts.count != 2 {
+        return Err("missing localhost certificate")
+    }
     Ok(LocalServer { config: config certificate: marker + parts[1] })
 }
 

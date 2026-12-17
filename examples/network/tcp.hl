@@ -2,7 +2,9 @@ read_line_from(peer: TcpStream) -> Result<Text> {
     line = ""
     while not line.ends_with("\n") {
         part = peer.read?
-        if part.is_empty { return Err("connection closed before newline") }
+        if part.is_empty {
+            return Err("connection closed before newline")
+        }
         line += part
     }
     Ok(line.trim)

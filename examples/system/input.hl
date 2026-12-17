@@ -3,6 +3,10 @@ import C <unistd.h> {
 }
 
 main {
-    name = if isatty(0) == 1 { "Guest" } else { read_line.value_or("Guest") }
+    name = if isatty(0) == 1 {
+        "Guest"
+    } else {
+        read_line.value_or("Guest")
+    }
     print("Hello, {name}")
 }

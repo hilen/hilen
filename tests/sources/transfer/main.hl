@@ -8,7 +8,9 @@ digest(path: Text) -> Result<Text> {
     for i = 0..65536 { data.append(0) }
     while true {
         n = input.read_into(data)?
-        if n == 0 { break }
+        if n == 0 {
+            break
+        }
         state.update(data.slice(0, n - 1))?
     }
     Ok(crypto.hex(state.digest?))
@@ -24,7 +26,9 @@ client(port: I64) -> Result {
     ]
     stream.send_form(request, "upload123", parts)?
     response = stream.read_head?
-    if response.status != 200 or response.headers["content-type"] != "application/octet-stream" { return Err("invalid response") }
+    if response.status != 200 or response.headers["content-type"] != "application/octet-stream" {
+        return Err("invalid response")
+    }
     file = open_file("copy.bin", "w")?
     stream.save_body(file)?
     file.close?
@@ -33,20 +37,26 @@ client(port: I64) -> Result {
 
 receive(stream: web.HttpStream) -> Result {
     request = stream.read_head?
-    if request.method != "POST" or request.headers["x-test"] != "binary" { return Err("invalid request") }
+    if request.method != "POST" or request.headers["x-test"] != "binary" {
+        return Err("invalid request")
+    }
     stream.begin_form(request)?
     first = stream.next_part?
     first {
         None { return Err("missing metadata") }
         Some(info) {
-            if info.name != "meta" or crypto.hex(stream.part_chunk?) != "00ff80" { return Err("bad metadata") }
+            if info.name != "meta" or crypto.hex(stream.part_chunk?) != "00ff80" {
+                return Err("bad metadata")
+            }
         }
     }
     second = stream.next_part?
     second {
         None { return Err("missing upload") }
         Some(info) {
-            if info.name != "file" or info.filename != "data.bin" { return Err("bad file field") }
+            if info.name != "file" or info.filename != "data.bin" {
+                return Err("bad file field")
+            }
         }
     }
     file = open_file("received.bin", "w")?

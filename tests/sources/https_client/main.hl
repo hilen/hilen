@@ -26,7 +26,9 @@ async main {
     print(not hello.is_empty and not waiting.finished)
     for i = 0..101 {
         response = local.get("/health").await?
-        if response.status != 200 { print("unexpected status") }
+        if response.status != 200 {
+            print("unexpected status")
+        }
     }
     unknown = web.HttpsClient { host: "localhost" port: port trust: "" }
     unknown.get("/health").await {

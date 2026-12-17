@@ -5,26 +5,38 @@ Stock {
 
 builder(conn: db.Database) -> Result {
     inserted = conn.table(Fruit).insert(Fruit { id: 2 name: "plum" })?
-    if inserted.id != 2 { return Err("insert failed") }
+    if inserted.id != 2 {
+        return Err("insert failed")
+    }
     conn.table(Fruit).where(Fruit.id == 2).set(Fruit.name, "apple").update()?
     rows = conn.table(Fruit).where(Fruit.id >= 2).order_by(Fruit.name).limit(1).all()?
     item = rows[0]
-    if item.name != "apple" { return Err("update failed") }
+    if item.name != "apple" {
+        return Err("update failed")
+    }
     conn.run("CREATE TABLE \"Stock\" (fruit BIGINT, quantity BIGINT)", [])?
     conn.table(Stock).insert(Stock { fruit: 2 quantity: 5 })?
     result = conn.table(Fruit).join(Stock, Stock.fruit == Fruit.id).select(Fruit.name, Stock.quantity).all()?
-    if result.count != 1 or result[0].get("quantity")?.encoded != "5" { return Err("join failed") }
+    if result.count != 1 or result[0].get("quantity")?.encoded != "5" {
+        return Err("join failed")
+    }
     conn.table(Fruit).where(Fruit.id == 2).delete()?
-    if conn.table(Fruit).all()?.count != 1 { return Err("delete failed") }
+    if conn.table(Fruit).all()?.count != 1 {
+        return Err("delete failed")
+    }
     Ok
 }
 
 async async_writes(conn: db.Database) -> Result {
     item = conn.table(Fruit).insert_async(Fruit { id: 8 name: "lime" }).await?
-    if item.name != "lime" { return Err("async insert failed") }
+    if item.name != "lime" {
+        return Err("async insert failed")
+    }
     conn.table(Fruit).where(Fruit.id == 8).set(Fruit.name, "lemon").update_async().await?
     rows = conn.table(Fruit).where(Fruit.name == "lemon").all_async().await?
-    if rows.count != 1 { return Err("async update failed") }
+    if rows.count != 1 {
+        return Err("async update failed")
+    }
     conn.table(Fruit).where(Fruit.id == 8).delete_async().await?
     Ok
 }

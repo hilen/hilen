@@ -29,7 +29,13 @@ test the_spaces_of_a_line_follow_its_operators {
     }
     `)
     expect(compiler.format_source(`main{if a<=1{stepped ;}else{print(1)}}
-    `)! == `main { if a <= 1 { stepped; } else { print(1) } }
+    `)! == `main {
+        if a <= 1 {
+            stepped;
+        } else {
+            print(1)
+        }
+    }
     `)
     expect(compiler.format_source(`main{x=1
     x+=2
@@ -92,7 +98,9 @@ test the_angle_brackets_of_a_type_stand_at_its_names {
 
     main {
         if a >
-            b { print(a) }
+            b {
+            print(a)
+        }
     }
     `)
 }
@@ -142,8 +150,12 @@ test a_range_stands_at_its_ends_and_a_word_of_logic_has_spaces {
     continue}
     while 0<=x<1{x+=1}
     }
-    `)! == `main { for i = 1..n - 1 { if not done and (i > 0 or i <= -1) { break }
-            continue }
+    `)! == `main { for i = 1..n - 1 {
+            if not done and (i > 0 or i <= -1) {
+                break
+            }
+            continue
+        }
         while 0 <= x < 1 { x += 1 }
     }
     `)
@@ -250,6 +262,35 @@ test the_brackets_set_the_indent_and_the_empty_lines_shrink {
             1
     }
     `)
+}
+
+test conditional_bodies_start_on_the_next_line {
+    source = `main {
+        if result.code != 0 { return Err("GitHub request failed") } // failed
+        if a { if b { run() } } else if c { stop() } else {}
+        x = if a { Point { x: 1 } } else { Point { x: 2 } }
+    }
+    `
+    expected = `main {
+        if result.code != 0 {
+            return Err("GitHub request failed")
+        } // failed
+        if a {
+            if b {
+                run()
+            }
+        } else if c {
+            stop()
+        } else {}
+        x = if a {
+            Point { x: 1 }
+        } else {
+            Point { x: 2 }
+        }
+    }
+    `
+    expect(compiler.format_source(source)! == expected)
+    expect(compiler.format_source(expected.clone())! == expected)
 }
 
 test a_comment_stays_with_the_spaces_in_front_of_it {

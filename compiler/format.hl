@@ -9,6 +9,7 @@ FormatLine {
 FormatNotes {
     tree: SyntaxTree
     heads: Set<I64> = Set<I64>()
+    breaks: Set<I64> = Set<I64>()
     tight: Set<I64> = Set<I64>()
     brackets: Set<I64> = Set<I64>()
     negatives: Set<I64> = Set<I64>()
@@ -48,6 +49,16 @@ format_raw(text: Text, indent: Text) -> Text {
 }
 
 FormatNotes {
+    expand_block(index: I64) {
+        if index >= 0 {
+            body = tree.nodes[index].clone()
+            if body.kind == SyntaxKind.Block and not body.parts.is_empty {
+                breaks.insert(body.token + 1)
+                breaks.insert(body.end - 1);
+            };
+        };
+    }
+
     collect {
         for i = 0..tree.nodes.count {
             node = tree.nodes[i].clone()
@@ -60,6 +71,15 @@ FormatNotes {
                 Negation { negatives.insert(node.token); }
                 OperatorName { operators.insert(node.token); }
                 ArmParen { arms.insert(node.token); }
+                Branch {
+                    expand_block(node.parts[1])
+                    expand_block(node.parts[2])
+                }
+                Block {
+                    if tree.tokens[node.token + 1].kind == LexKind.If {
+                        expand_block(i)
+                    };
+                }
                 _ {}
             }
         }
@@ -105,15 +125,18 @@ FormatNotes {
         at = tree.tokens.count - 1
         while at > 0 {
             at = at - 1
-            if not heads.contains(at) { continue }
+            separate = heads.contains(at)
+            if not separate and not breaks.contains(at) {
+                continue
+            }
             row = tree.tokens[at].start.line
             while lines[row].inside { row = row - 1 }
             if lines[row].first < at {
-                after = FormatLine { first: at end: lines[row].end comment: lines[row].comment separate: true }
+                after = FormatLine { first: at end: lines[row].end comment: lines[row].comment separate: separate }
                 lines[row].end = at
                 lines[row].comment = NO_INDEX
                 lines.insert(row + 1, after)
-            } else {
+            } else if separate {
                 while row > 1 and lines[row - 1].first < 0 and lines[row - 1].comment >= 0 {
                     before = tree.comments[lines[row - 1].comment]
                     if not spelling(source, before).starts_with("//") { break }
@@ -190,7 +213,7 @@ FormatNotes {
             old = tree.tokens[i]
             read = after.tokens[next]
             if i > 0 {
-                first = old.start.line > tree.tokens[i - 1].last_line or heads.contains(i)
+                first = old.start.line > tree.tokens[i - 1].last_line or heads.contains(i) or breaks.contains(i)
                 if first != (read.start.line > after.tokens[next - 1].last_line) { return false }
             }
             if old.kind == LexKind.GreaterEqual and brackets.contains(i) {

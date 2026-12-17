@@ -18,7 +18,9 @@ reject(source: Text, message: Text) {
     sample(source) {
         Ok(_) expect(false)
         Err(why) {
-            if not why.contains(message) { print(why) }
+            if not why.contains(message) {
+                print(why)
+            }
             expect(why.contains(message))
         }
     }
