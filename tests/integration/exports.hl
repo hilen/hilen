@@ -212,3 +212,42 @@ geo_project(exports: Text, app: Text) -> [Text: Text] {
         "app/main.hl": app
     ]
 }
+
+test library_methods_keep_their_receiver_type_arguments {
+    runs = project_steps([
+        "kit/hilen.toml": `[package]
+        name = "kit"
+        `
+        "kit/export.hl": "Box\n"
+        "kit/box.hl": `Box { value: T }
+        Box { read = value.clone() }
+        `
+        "app/hilen.toml": `[package]
+        name = "app"
+        [dependencies]
+        kit = { path = "../kit" }
+        `
+        "app/main.hl": `main {
+            first = kit.Box { value: 3 }
+            second = kit.Box { value: "text" }
+            print(first.read)
+            print(second.read)
+        }
+        `
+    ], [
+        ProjectStep.Invoke(["run" "app"])
+        ProjectStep.Invoke(["kit"])
+        ProjectStep.Remove("kit/box.hl")
+        ProjectStep.Write("app/hilen.toml" `[package]
+        name = "app"
+        [dependencies]
+        kit = { lib = "../kit/kit.hllib" }
+        `)
+        ProjectStep.Invoke(["run" "app"])
+    ])?
+    expect(runs[0].code == 0)
+    expect(runs[0].output == "3\ntext\n")
+    expect(runs[1].code == 0)
+    expect(runs[2].code == 0)
+    expect(runs[2].output == runs[0].output)
+}

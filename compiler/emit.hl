@@ -307,14 +307,15 @@ CEmitter {
             if project.is_empty { header += "{line}{head};\n" }
             unit = program.files[program.functions[id].site.file]
             dependency = not program.module.is_empty and not unit.package.is_empty and unit.package != "std"
-            if (unit.prebuilt or dependency) and program.functions[id].template < 0 {
+            specialized = specialized_function(program, program.functions[id])
+            if (unit.prebuilt or dependency) and not specialized {
                 site = program.functions[id].site
                 kind = program.files[site.file].tree.nodes[site.node].kind
                 if kind == SyntaxKind.Function or kind == SyntaxKind.StaticMethod { continue }
             }
             node = unit.tree.nodes[program.functions[id].site.node]
             if node.kind == SyntaxKind.Function and unit.tree.nodes[node.parts[5]].kind == SyntaxKind.HiddenBody { continue }
-            separate = not helpers.is_empty and unit.prebuilt and program.functions[id].template >= 0 and not head.starts_with("static ")
+            separate = not helpers.is_empty and unit.prebuilt and specialized and not head.starts_with("static ")
             begin = source.size
             source += "{line}{head} \{\n"
             body = program.functions[id].body

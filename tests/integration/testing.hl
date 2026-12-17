@@ -60,11 +60,11 @@ test hilen_test_runs_each_test_and_shows_what_a_failed_one_printed {
     ], [[`test` `calc.hl`]])!
     expect(runs[0].code == 1)
     expect(runs[0].output == `ok adds
+    ok after
     failed fails
         before
         to stderr
         calc.hl:10:5: expect(add(2, 2) == 5) failed, left is 4, right is 5
-    ok after
     2 passed, 1 failed
     `)
 }
@@ -88,8 +88,8 @@ test hilen_test_passes_when_every_test_does {
     expect(runs[0].output == `ok one
     1 passed, 0 failed
     `)
-    expect(runs[1].code == 0)
-    expect(runs[1].output == `no tests
+    expect(runs[1].code == 1)
+    expect(runs[1].errors == `no tests
     `)
 }
 
@@ -312,4 +312,77 @@ test hilen_run_starts_a_test_by_its_name {
     expect(runs[1].errors.starts_with(`to stderr
     calc.hl:10:5: expect(add(2, 2) == 5) failed, left is 4, right is 5
     `))
+}
+
+test hilen_test_lists_without_building_or_running {
+    runs = project_steps([
+        "case.hl": `test one { expect(false) }
+        test tap { expect(false) }
+        test nested_tap { expect(false) }
+        `
+    ], [
+        ProjectStep.Invoke(["test" "--list" "case.hl" "--filter" "tap"])
+        ProjectStep.Missing("target")
+    ])?
+    expect(runs[0].code == 0)
+    expect(runs[0].output == "tap\nnested_tap\n2 tests\n")
+}
+
+test hilen_test_selects_original_indices_and_collects_failures {
+    runs = project_runs([
+        "case.hl": `test unrelated { expect(false) }
+        test tap { print("first") expect(false) }
+        test tap_inside { expect(true) }
+        test tap_outside { eprint("last") expect(false) }
+        `
+    ], [
+        ["test" "case.hl" "--filter" "tap"]
+        ["test" "--test-name" "tap_inside" "case.hl"]
+        ["test" "case.hl" "--test-name" "tap"]
+    ])?
+    expect(runs[0].code == 1)
+    expect(runs[0].output.starts_with("ok tap_inside\nfailed tap\n    first\n"))
+    expect(runs[0].output.contains("failed tap_outside\n    last\n"))
+    expect(runs[0].output.ends_with("1 passed, 2 failed\n"))
+    expect(runs[1].code == 0)
+    expect(runs[1].output == "ok tap_inside\n1 passed, 0 failed\n")
+    expect(runs[2].code == 1)
+    expect(runs[2].output.ends_with("0 passed, 1 failed\n"))
+}
+
+test hilen_test_rejects_empty_selections {
+    runs = project_runs([
+        "case.hl": `test one { expect(true) }`
+        "empty.hl": `main {}`
+    ], [
+        ["test" "case.hl" "--filter" "other"]
+        ["test" "--list" "empty.hl"]
+        ["test" "case.hl" "--test-name" "on"]
+        ["test" "case.hl" "--filter"]
+        ["test" "case.hl" "--filter" "one" "--test-name" "one"]
+        ["test" "case.hl" "--unknown"]
+    ])?
+    for result in runs { expect(result.code == 1) }
+    expect(runs[0].errors.contains("no tests match other"))
+    expect(runs[1].errors.contains("no tests"))
+    expect(runs[2].errors.contains("no tests match on"))
+    expect(runs[3].errors.contains("expected a name"))
+    expect(runs[4].errors.contains("only one test filter"))
+    expect(runs[5].errors.contains("unknown test option"))
+}
+
+test hilen_test_builds_a_named_test_without_running_it {
+    runs = project_steps([
+        "case.hl": `test first { expect(false) }
+        test second { write_file("ran", "yes")? }
+        `
+    ], [
+        ProjectStep.Invoke(["test" "--build-only" "case.hl" "--test-name" "second"])
+        ProjectStep.Missing("ran")
+        ProjectStep.Invoke(["test" "--build-only" "case.hl"])
+    ])?
+    expect(runs[0].code == 0)
+    expect(runs[0].output.contains("1 "))
+    expect(runs[0].output.ends_with("/image\n"))
+    expect(runs[1].code == 1)
 }

@@ -51,6 +51,16 @@ CEmitter {
         if draft.builder_case >= 0 and not payload { built = case_name(owner, draft.builder_case) }
         array_option(id, expr.ty, checks.join(" && "), built)
         if owning.contains(expr.ty) { source += "    h_retain{expr.ty}(t{id});\n" }
+        // Retain the borrowed fields before starting the new owner's lifetime.
+        current = owner
+        while current >= 0 {
+            if program.types[current].destructor >= 0 {
+                tag = case_name(expr.ty, 0)
+                field = program.types[expr.ty].payloads[0][0]
+                source += "    if (t{id}.tag == {tag}) t{id}.f{field}{parent_path(owner, current)}.drop_refs = h_drop_counter();\n"
+            }
+            current = program.types[current].parent
+        }
         Ok
     }
 }

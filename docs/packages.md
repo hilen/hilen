@@ -35,11 +35,12 @@ concurrency can reuse a separate object for package specializations.
 
 These packages ship native libraries for Apple silicon Macs.
 
-- [window](https://github.com/hilen/window) 0.2.0 provides windows, pointer events and display sizes.
-- [gpu](https://github.com/hilen/gpu) 0.2.0 renders to a window or an offscreen texture.
+- [window](https://github.com/hilen/window) 0.3.0 provides windows, display sizes, pointer events and key presses and releases.
+- [gpu](https://github.com/hilen/gpu) 0.3.0 renders to a window or an offscreen texture.
   The [triangle](https://github.com/hilen/gpu/tree/main/examples/triangle) uses both packages.
-- [ui](https://github.com/hilen/ui) 0.1.0 creates child views before their parent runs `setup`.
+- [ui](https://github.com/hilen/ui) 0.2.0 provides views, layout, input, text, images and visual tests.
   The [counter](https://github.com/hilen/ui/tree/main/examples/counter) depends only on `ui`.
+  See [running view tests](https://github.com/hilen/ui#run-the-tests) for previews and screenshots.
 
 From the compiler repo, `make view-tests` builds the [registry test](../tests/registry/views)
 with the installed `hl`. Run `tests/registry/views/target/views` to check layout,

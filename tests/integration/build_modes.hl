@@ -242,3 +242,28 @@ test binary_imports_require_matching_siblings {
     expect(runs[6].code != 0)
     expect(runs[6].errors.contains(#`built with another `base``#))
 }
+
+test rebuilding_a_static_library_relinks_the_program {
+    runs = project_steps([
+        "main.hl": `import C "answer" <answer.h> {
+            answer -> I32
+        }
+        main { print(answer) }
+        `
+        "answer.h": "int answer(void);"
+        "answer.c": `int answer(void) { return 12; }`
+    ], [
+        ProjectStep.Tool("cc" ["-c" "answer.c" "-o" "answer.o"])
+        ProjectStep.Tool("ar" ["rcs" "libanswer.a" "answer.o"])
+        ProjectStep.Invoke(["run" "-I." "-L." "main.hl"])
+        ProjectStep.Write("answer.c" `int answer(void) { return 34; }`)
+        ProjectStep.Tool("cc" ["-c" "answer.c" "-o" "answer.o"])
+        ProjectStep.Tool("ar" ["rcs" "libanswer.a" "answer.o"])
+        ProjectStep.Invoke(["run" "-I." "-L." "main.hl"])
+    ])?
+    if runs[2].code != 0 {
+        print(runs[2].errors)
+    }
+    expect(runs[2].output == "12\n")
+    expect(runs[5].output == "34\n")
+}

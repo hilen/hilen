@@ -1,34 +1,69 @@
 has_test(project: Project, name: Text) -> Bool {
     for unit in project.files {
-        if not unit.package.is_empty { continue }
+        if not unit.package.is_empty {
+            continue
+        }
         for id in unit.tree.nodes[unit.tree.nodes.count - 1].parts {
-            if unit.tree.nodes[id].kind == compiler.SyntaxKind.Test and unit.tree.tokens[unit.tree.nodes[id].token].value == name { return true }
+            if unit.tree.nodes[id].kind == compiler.SyntaxKind.Test and unit.tree.tokens[unit.tree.nodes[id].token].value == name {
+                return true
+            }
         }
     }
     false
 }
 
-run_tests(project: Project, selected: Text, flags: [Text]) -> Result<U8> {
+TestSelection {
+    list: Bool = false
+    build_only: Bool = false
+    filter: Text = ""
+    exact: Text = ""
+    interactive: Bool = false
+}
+
+run_tests(project: Project, selection: TestSelection, flags: [Text]) -> Result<U8> {
     program = compiler.check_tests(project.files.clone())?
     if program.tests.is_empty {
-        print("no tests")
+        return Err("no tests")
+    }
+    indices: [I64] = []
+    names: [Text] = []
+    for i = 0..program.tests.count {
+        names.append(program.functions[program.tests[i]].name.clone())
+        name = names[i]
+        if not selection.exact.is_empty and name != selection.exact {
+            continue
+        }
+        if not selection.filter.is_empty and not name.contains(selection.filter) {
+            continue
+        }
+        indices.append(i)
+    }
+    if indices.is_empty {
+        return Err("no tests match {selection.exact}{selection.filter}")
+    }
+    if selection.list {
+        for i in indices { print(names[i]) }
+        print("{indices.count} tests")
         return Ok(0)
     }
-    names: [Text] = []
-    for id in program.tests { names.append(program.functions[id].name.clone()) }
     project.prepare_links(program)?
     generated = compiler.generate_c(program)?
     generated.objects = project.objects
     root = join_path(project.folder, "target")
     cached = cached_program(root, "{project.name}-tests", project.sources, generated, flags, true)?
+    if selection.build_only {
+        print("{indices[0]} {cached.program}")
+        return Ok(0)
+    }
     passed = 0
-    failed = 0
-    for i = 0..names.count {
+    failures: [Text] = []
+    for i in indices {
         name = names[i]
-        if not selected.is_empty {
-            if name != selected { continue }
+        if selection.interactive {
             status = run(cached.program, ["{i}"])?
-            if status == 0 { print("ok {name}") }
+            if status == 0 {
+                print("ok {name}")
+            }
             return Ok(status)
         }
         result = capture(cached.program, ["{i}"])?
@@ -36,22 +71,62 @@ run_tests(project: Project, selected: Text, flags: [Text]) -> Result<U8> {
             print("ok {name}")
             passed++
         } else {
-            print("failed {name}")
-            for line in result.output.lines { print("    {line}") }
-            for line in result.errors.lines { print("    {line}") }
-            failed++
+            report = "failed {name}"
+            for line in result.output.lines { report += "\n    {line}" }
+            for line in result.errors.lines { report += "\n    {line}" }
+            failures.append(report)
         }
     }
-    print("{passed} passed, {failed} failed")
-    if failed > 0 { return Ok(1) }
+    for report in failures { print(report) }
+    print("{passed} passed, {failures.count} failed")
+    if not failures.is_empty {
+        return Ok(1)
+    }
     Ok(0)
 }
 
 test_command(words: [Text]) -> Result<U8> {
-    if words.count != 2 { return Err("expected a file or project to test") }
-    project = load_project(words[1].clone())?
+    selection = TestSelection {}
+    input = ""
+    at = 1
+    while at < words.count {
+        word = words[at]
+        at++
+        if word == "--list" {
+            selection.list = true
+        } else if word == "--build-only" {
+            selection.build_only = true
+        } else if word == "--filter" or word == "--test-name" {
+            if not selection.filter.is_empty or not selection.exact.is_empty {
+                return Err("only one test filter is allowed")
+            }
+            if at == words.count or words[at].is_empty or words[at].starts_with("-") {
+                return Err("expected a name after {word}")
+            }
+            if word == "--filter" {
+                selection.filter = words[at].clone()
+            }
+            else {
+                selection.exact = words[at].clone()
+            }
+            at++
+        } else if word.starts_with("-") {
+            return Err("unknown test option {word}")
+        } else if input.is_empty {
+            input = word.clone()
+        } else {
+            return Err("expected one file or project to test")
+        }
+    }
+    if input.is_empty {
+        return Err("expected a file or project to test")
+    }
+    if selection.build_only and (selection.list or selection.exact.is_empty) {
+        return Err("--build-only needs --test-name and cannot list tests")
+    }
+    project = load_project(input)?
     project.add_readers?
     project.profiles.debug.resolve_flags?
     flags = project.profiles.debug.arguments.clone()
-    run_tests(project, "", flags)
+    run_tests(project, selection, flags)
 }

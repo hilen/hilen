@@ -9,13 +9,13 @@ import C <check.h> {
 Data { score: I64 = 7 place: Text = "ordinary" }
 Data { view_frame = "unrelated" }
 
-Child: ui.View {
+ChildView: ui.View {
     label: ui.Label
     nested_taps: I64 = 0
     calls: I64 = 0
 }
 
-Child {
+ChildView {
     label_tapped { nested_taps++ }
 
     setup {
@@ -27,7 +27,7 @@ Child {
 
 Screen: ui.View {
     data: Data = Data {}
-    child: Child
+    child: ChildView
     behind: ui.Button
     button: ui.Button
     taps: I64 = 0

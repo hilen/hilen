@@ -41,3 +41,14 @@ build in an isolated folder and compares generated files.
 For a separate comparison of deterministic programs, the
 [integration runner](../tests/integration/runner.hl) accepts a
 different compiler through `HILEN_COMPARE_RUNTIME`.
+
+## Select tests
+
+Use `hl test tests/integration --list` to see the registered names without building.
+Use `--filter` for part of a name or `--test-name` for an exact match.
+A selection with no matches fails. The runner reports all failures after the run.
+
+For a single test, `hl test --build-only --test-name NAME PROJECT` prints
+the test index and the path to the executable. Pass the index as its argument.
+In Codeloom, click the run button for a Hilen test to run it normally.
+Shift-click to preview a view test. Both use the compiler in the run command.

@@ -126,7 +126,9 @@ compile(words: [Text]) -> Result<U8> {
         if at != words.count { return Err("a library builds in its own project folder") }
         return build_library(project, options.arguments)
     }
-    if execute and start != "main" and has_test(project, start) { return run_tests(project, start, options.arguments) }
+    if execute and start != "main" and has_test(project, start) {
+        return run_tests(project, TestSelection { exact: start interactive: true }, options.arguments)
+    }
     program = compiler.check_entry(project.files.clone(), start.clone())?
     if at == words.count {
         for i = 0..program.constants.count {

@@ -119,7 +119,7 @@ LifetimePlan {
                     if not lent and p.types[p.locals[param].ty].family == "Heap" { plan.modes[param] = Take }
                 }
             }
-            if not f.foreign and p.files[f.site.file].prebuilt and f.template < 0 {
+            if not f.foreign and p.files[f.site.file].prebuilt and not specialized_function(p, f) {
                 for param in f.params { plan.modes[param] = library_mode(p, f, param) }
             }
             plan.forwards.append(false)

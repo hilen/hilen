@@ -808,3 +808,31 @@ test a_builder_in_a_local_builds_with_no_copy {
     Some(Point { x: 2 near: Some(4) })
     `)
 }
+
+test a_builder_runs_the_struct_and_parent_drop_once {
+    freed(`Parent { id: I64 }
+    Parent { drop { print("parent {id}") } }
+    Item: Parent { label: Text }
+    Item { drop { print("item {label}") } }
+
+    main {
+        Item.type {
+            Struct(info) {
+                draft = info.builder
+                draft.set(info.fields[0], 7)
+                print(draft.build)
+                draft.set(info.fields[1], "seven")
+                value = draft.build else {
+                    return
+                }
+                print(value.id)
+            }
+            _ {}
+        }
+    }
+    `, `None
+    7
+    item seven
+    parent 7
+    `)
+}

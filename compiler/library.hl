@@ -31,6 +31,18 @@ library_mode(p: TypedProgram, f: ProgramFunction, param: I64) -> AccessMode {
     Read
 }
 
+specialized_function(program: TypedProgram, f: ProgramFunction) -> Bool {
+    if f.template >= 0 {
+        return true
+    }
+    receiver = if f.receiver >= 0 {
+        program.locals[f.receiver].ty
+    } else {
+        f.static_owner
+    }
+    receiver >= 0 and not program.types[receiver].arguments.is_empty
+}
+
 library_symbol(program: TypedProgram, id: I64) -> Text {
     f = program.functions[id]
     unit = program.files[f.site.file]
@@ -38,7 +50,7 @@ library_symbol(program: TypedProgram, id: I64) -> Text {
     if name.is_empty or f.foreign { return "" }
     tree = unit.tree
     node = tree.nodes[f.site.node]
-    if unit.package == "std" or f.template >= 0 or node.kind != SyntaxKind.Function and node.kind != SyntaxKind.StaticMethod {
+    if unit.package == "std" or specialized_function(program, f) or node.kind != SyntaxKind.Function and node.kind != SyntaxKind.StaticMethod {
         if program.module.is_empty { return "" }
         return "h_internal_{program.module}_{id}"
     }
