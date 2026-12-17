@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+<title>.hl</title>
+<g transform="scale(10.24)">
+<rect width="100" height="100" fill="#151d39"/>
+
+<g transform="translate(50 50)">
+<g transform="matrix(0.99 0 0 0.82 0 0)">
+<g transform="translate(-50 -50)">
+
+<rect x="12" y="68" width="12" height="12" fill="#a8acff"/>
+<path fill="none" stroke="#eeedff" stroke-width="11" stroke-linecap="butt" stroke-linejoin="round" d="M35 20V80M35 55Q35 44 45 44H51Q60 44 60 54V80"/>
+<path fill="none" stroke="#eeedff" stroke-width="11" stroke-linecap="butt" stroke-linejoin="round" d="M74 20V67Q74 75 82 75H89"/>
+</g>
+</g>
+</g>
+</g>
+</svg>
