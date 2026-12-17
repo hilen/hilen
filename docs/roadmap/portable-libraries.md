@@ -8,6 +8,10 @@ program file that runs on every system is no goal here.
 
 ## Current format
 
+The [package registry](../packages.md) keeps the source and the binary
+in separate files for each release. Apple silicon Macs get a native
+archive inside the `.hllib`. Other targets build from source.
+
 The [archive writer](../../standalone/archive.hl) stores the public Hilen
 code, signatures, dependencies, target identity and machine code.
 The loader checks the compiler and target before using an archive.
@@ -146,13 +150,11 @@ its own system.
 - Texts go to C as `char *`, and a handle as the C type its line names, like
   `SQLite3 = sqlite3 *`, see `compiler/foreign_emit.hl`. So they have
   the size of a pointer of the target.
-- A library given to other people comes with no source to build it again.
-  So a newer compiler reads the file of an older one, where the loader
-  refuses every other build of the compiler.
+- A standalone `.hllib` can travel without its source. Registry releases
+  also provide source for a compiler that needs to build its own copy.
 
 ## Open questions
 
-- Whether a library may ship its Hilen source in a form people can read.
 - How long the first use of a big library takes in each form. Not measured.
 - Which targets get ready objects in the file, if any.
 - How a newer compiler reads the library file of an older one.

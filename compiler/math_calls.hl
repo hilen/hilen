@@ -30,6 +30,7 @@ Resolver {
     }
 
     math_call(index: I64, name: Text, inputs: [I64], expected: I64) -> Result<I64> {
+        if program.files[file].explicit_std and not program.files[file].modules.contains("math") { return Err(error_at(index, "{name} needs import std.math")) }
         order = name == "min" or name == "max"
         count = if order or name == "atan2" { 2 } else { 1 }
         if inputs.count != count { return Err(error_at(index, "wrong number of arguments for `{name}`: {count} needed, {inputs.count} given")) }

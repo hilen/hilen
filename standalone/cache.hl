@@ -172,7 +172,7 @@ remove_cache_folder(path: Text) -> Result {
 }
 
 build_image(temporary: Text, output: Text, generated: compiler.GeneratedC, arguments: [Text], version: Text, flags: [Text], stamp: Text) -> Result {
-    build(temporary.clone(), generated, arguments)?
+    build(temporary.clone(), generated, arguments, version.clone())?
     write_file(join_path(temporary, "compiler"), version)?
     if generated.external_headers {
         write_file(join_path(temporary, "headers"), header_stamp(temporary, flags)?)?
@@ -255,4 +255,35 @@ build_locked(root: Text, name: Text, sources: [Text: Text], generated: compiler.
     if generated.needs_runtime { publish_link(directory, "std", "{key}/std", "", "std", true)? }
     publish_link(directory, "program.h", "{key}/program.h", "", "program.h", true)?
     Ok(Cached { program: image reused: reused })
+}
+
+template_object(generated: compiler.GeneratedC, flags: [Text]) -> Result<[U8]> {
+    unit = compiler.GeneratedC { needs_runtime: true header: generated.header.clone() source: generated.specializations.clone() }
+    stamp = build_stamp(["compiler": compiler_version?], unit, flags)
+    root = join_path(cache_folder?, "hilen/templates")
+    make_folder(root)?
+    folder = join_path(root, "{stamp.hash}")
+    marker = join_path(folder, "inputs")
+    path = join_path(folder, "templates.o")
+    if file_exists(path) and read_file(marker)? == stamp { return read_bytes(path) }
+    work = "{folder}-{now.stamp}-{I64(random * 1000000000)}"
+    make_folder(work)?
+    write_runtime(work)?
+    write_file(join_path(work, "program.h"), unit.header)?
+    write_file(join_path(work, "templates.c"), unit.source)?
+    arguments = ["-std=c23" "-pthread" "-ffunction-sections" "-fdata-sections" "-c" "templates.c" "-o" "templates.o"]
+    for flag in flags { arguments.append(flag.clone()) }
+    if run_with("cc", arguments, work, [:])? != 0 {
+        remove_cache_folder(work)?
+        return Err("cannot compile templates")
+    }
+    write_file(join_path(work, "inputs"), stamp.clone())?
+    rename(work, folder) {
+        Ok {}
+        Err(why) {
+            remove_cache_folder(work)?
+            if not file_exists(path) or read_file(marker)? != stamp { return Err(why) }
+        }
+    }
+    read_bytes(path)
 }

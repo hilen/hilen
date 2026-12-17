@@ -129,14 +129,54 @@ runtime_files -> [RuntimeFile] {
     ]
 }
 
-runtime_arguments(network: Bool) -> [Text] {
+runtime_arguments -> [Text] {
     strip = if platform == "macos" { "-Wl,-dead_strip" } else { "-Wl,--gc-sections" }
     arguments = ["-std=c23" "-ffunction-sections" "-fdata-sections" "-pthread" strip "program.c"]
-    for file in runtime_files {
-        if not network and (file.name == "net.c" or file.name == "readiness.c") { continue }
-        if file.name.ends_with(".c") { arguments.append("std/{file.name}") }
-    }
     arguments
+}
+
+runtime_archive(version: Text) -> Result<Text> {
+    stamp = BuildStamp {}
+    stamp.record(version)
+    stamp.record(platform)
+    stamp.record("c23-O2-sections-1")
+    for key in ["SDKROOT" "MACOSX_DEPLOYMENT_TARGET" "CPATH" "C_INCLUDE_PATH"] {
+        env(key) {
+            Some(value) stamp.record(value)
+            None stamp.record("")
+        }
+    }
+    for file in runtime_files {
+        stamp.record(file.name)
+        stamp.record(file.code)
+    }
+    root = join_path(cache_folder?, "hilen/runtime")
+    make_folder(root)?
+    folder = join_path(root, "{stamp.text.hash}")
+    archive = join_path(folder, "libhilen.a")
+    marker = join_path(folder, "inputs")
+    if file_exists(archive) and read_file(marker)? == stamp.text { return Ok(archive) }
+    work = join_path(root, "build-{now.stamp}-{I64(random * 1000000000)}")
+    make_folder(work)?
+    write_runtime(work)?
+    arguments = ["-std=c23" "-pthread" "-ffunction-sections" "-fdata-sections" "-O2" "-c"]
+    members = ["rcs" "libhilen.a"]
+    for file in runtime_files {
+        if not file.name.ends_with(".c") { continue }
+        arguments.append("std/{file.name}")
+        members.append(file.name.part(0, file.name.size - 2) + "o")
+    }
+    if run_with("cc", arguments, work, [:])? != 0 { return Err("cannot build standard library") }
+    if run_with("/usr/bin/ar", members, work, [:])? != 0 { return Err("cannot archive standard library") }
+    write_file(join_path(work, "inputs"), stamp.text.clone())?
+    rename(work, folder) {
+        Ok {}
+        Err(why) {
+            remove_cache_folder(work)?
+            if not file_exists(archive) or read_file(marker)? != stamp.text { return Err(why) }
+        }
+    }
+    Ok(archive)
 }
 
 write_runtime(output: Text) -> Result {
@@ -145,4 +185,3 @@ write_runtime(output: Text) -> Result {
     for file in runtime_files { write_file(join_path(folder, file.name.clone()), file.code)? }
     Ok
 }
-

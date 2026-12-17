@@ -128,3 +128,4 @@ explicit_code
 ExplicitCode
 check_tests
 generate_project
+generate_build

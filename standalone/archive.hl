@@ -131,7 +131,8 @@ Project {
     add_archive(path: Text, key: Text, siblings: [Text]) -> Result {
         file = LibraryFile { data: read_bytes(path)? at: 0 }
         archive = file.native?
-        if archive.identity != object_identity? { return Err("{path}: incompatible compiler or target, rebuild this library") }
+        if identity.is_empty { identity = object_identity? }
+        if archive.identity != identity { return Err("{path}: incompatible compiler or target, rebuild this library") }
         if archive.package != key { return Err("{path}: expected library {key}, found {archive.package}") }
         unit = source_unit(path.clone(), archive.signatures.clone())?
         for item in archive.needs {
@@ -176,11 +177,19 @@ build_library(project: Project, flags: [Text]) -> Result<U8> {
     write_file(join_path(output, "program.h"), generated.header)?
     write_file(join_path(output, "program.c"), generated.source)?
     write_runtime(output)?
-    arguments = ["-std=c23" "-pthread" "-c" "program.c" "-o" "library.o"]
+    arguments = ["-std=c23" "-pthread" "-ffunction-sections" "-fdata-sections" "-c" "program.c" "-o" "library.o"]
+    for flag in project.profiles.debug.flags {
+        if flag.starts_with("-I") and not flags.contains(flag) { arguments.append(flag.clone()) }
+    }
     for flag in flags { arguments.append(flag.clone()) }
     status = run_with("cc", arguments, output, [:])?
     if status != 0 { return Err("cc exited with status {status}") }
-    object = read_bytes(join_path(output, "library.o"))?
+    file = "library.o"
+    if platform == "macos" {
+        if run_with("/usr/bin/ar", ["rcs" "library.a" "library.o"], output, [:])? != 0 { return Err("cannot archive {project.name}") }
+        file = "library.a"
+    }
+    object = read_bytes(join_path(output, file))?
     names = project.exports.join("\n")
     path = join_path(project.folder, "{project.name}.hllib")
     archive = ObjectArchive { needs: needs links: generated.libraries package: project.name identity: object_identity? display: display signatures: signatures names: names object: object }

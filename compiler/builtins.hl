@@ -138,6 +138,10 @@ Resolver {
         } else {
             return Err(error_at(index, "unknown function `{name}`"))
         }
+        if program.files[file].explicit_std {
+            module = system_module(name)
+            if not module.is_empty and not program.files[file].modules.contains(module) { return Err(error_at(index, "{name} needs import std.{module}")) }
+        }
         if fallible { output = wrapped(index, "Result", output, TEXT_TYPE) }
         if inputs.count != params.count { return Err(error_at(index, "wrong number of arguments for `{name}`: {params.count} needed, {inputs.count} given")) }
         args: [I64] = []
@@ -158,4 +162,14 @@ Resolver {
         program.expressions.append(ProgramExpr { kind: Call site: site ty: output target: SYSTEM_CALL args: args fields: [] })
         Ok(id)
     }
+}
+
+system_module(name: Text) -> Text {
+    if name == "from_bytes" or name == "letter" or name == "eprint" or name == "exit" { return "" }
+    if name == "tcp_send" or name == "tcp_receive" or name == "tcp_error" or name == "net_wait" { return "net" }
+    if name == "random" or name == "seed" { return "random" }
+    if name == "time" or name == "clock" or name == "now" { return "time" }
+    system = ["read_line" "env" "args" "platform" "read_input" "hostname" "run" "capture" "run_with" "capture_with"]
+    if system.contains(name) { return "system" }
+    "file"
 }

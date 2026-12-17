@@ -1,4 +1,8 @@
 Manifest {
+    identity: Text = ""
+    indirect: Set<Text> = Set<Text>()
+    version: Text = ""
+    versions: [Text: Text] = [:]
     binaries: Set<Text> = Set<Text>()
     name: Text
     paths: [Text: Text]
@@ -49,6 +53,7 @@ manifest_field(reader: TomlReader, index: I64, table: Text, field: Text) -> Resu
         return Err(reader.problem(node.start, "expected a {table} table"))
     }
     for key in node.children.keys.sorted {
+        if table == "package" and key == "version" and reader.nodes[node.children[key]].kind == "text" { continue }
         if key != field {
             start = manifest_key(reader, node.children[key])
             return Err(reader.problem(start, "unknown {table} key {key}"))
@@ -84,6 +89,11 @@ parse_manifest(text: Text, expected: Text) -> Result<Manifest> {
     profiles = Profiles {}
     if entries.contains("profile") { profiles.configure(reader, entries["profile"])? }
     manifest = Manifest { name: package.scalar.clone() paths: [:] profiles: profiles source: reader.text.clone() }
+    fields = reader.nodes[entries["package"]].children
+    if fields.contains("version") {
+        manifest.version = reader.nodes[fields["version"]].scalar.clone()
+        if not valid_version(manifest.version.clone()) { return Err("expected a package version like 1.0.0") }
+    }
     if not entries.contains("dependencies") { return Ok(manifest) }
     deps = reader.nodes[entries["dependencies"]]
     if deps.kind != "table" and deps.kind != "inline" {
@@ -94,6 +104,12 @@ parse_manifest(text: Text, expected: Text) -> Result<Manifest> {
         start = manifest_key(reader, at)
         if name == manifest.name { return Err(reader.problem(start, "`{name}` cannot use itself as a library")) }
         if not project_name(name.clone()) { return Err(reader.problem(start, "invalid library name {name}")) }
+        if reader.nodes[at].kind == "text" {
+            version = reader.nodes[at].scalar.clone()
+            if not valid_version(version) { return Err(reader.problem(start, "expected a version like 1.0.0")) }
+            manifest.versions[name.clone()] = version
+            continue
+        }
         if reader.nodes[at].children.is_empty {
             return Err(reader.problem(start, "the library `{name}` needs 1 of `path`, the folder of its project, and `lib`, its library file"))
         }
@@ -118,4 +134,14 @@ read_manifest(folder: Text, expected: Text) -> Result<Manifest> {
         Ok(data) Ok(data)
         Err(why) Err("{path}:{why}")
     }
+}
+
+valid_version(version: Text) -> Bool {
+    parts = version.split(".")
+    if parts.count != 3 { return false }
+    for part in parts {
+        if part.is_empty or part.size > 9 or part.size > 1 and part.starts_with("0") { return false }
+        for byte in part.bytes { if byte < '0' or byte > '9' { return false } }
+    }
+    true
 }

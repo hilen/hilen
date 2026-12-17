@@ -1,4 +1,5 @@
 GeneratedC {
+    specializations: Text = ""
     network: Bool = false
     parts: [Text: Text] = [:]
     objects: [Text: [U8]] = [:]
@@ -15,6 +16,8 @@ CTemporary {
 }
 
 CEmitter {
+    split_templates: Bool = false
+    specializations: Text = ""
     project: Text = ""
     split_units: [Text: Text] = [:]
     named: [I64: Text] = [:]
@@ -292,6 +295,7 @@ CEmitter {
             async_helpers()
         }
         if not project.is_empty { start_pieces() }
+        helpers = if split_templates and not concurrent { source.clone() } else { "" }
         for id in function_order {
             if program.functions[id].foreign or program.functions[id].deferred { continue }
             line = location(program.functions[id].site)
@@ -306,12 +310,17 @@ CEmitter {
             }
             node = unit.tree.nodes[program.functions[id].site.node]
             if node.kind == SyntaxKind.Function and unit.tree.nodes[node.parts[5]].kind == SyntaxKind.HiddenBody { continue }
+            separate = not helpers.is_empty and unit.prebuilt and program.functions[id].template >= 0 and not head.starts_with("static ")
             begin = source.size
             source += "{line}{head} \{\n"
             body = program.functions[id].body
             block(body)?
             source += "}\n\n"
-            if not project.is_empty {
+            if separate {
+                if specializations.is_empty { specializations = helpers.clone() }
+                specializations += source.part(begin, source.size - 1)
+                source = source.part(0, begin - 1).clone()
+            } else if not project.is_empty {
                 path = part_file(program.functions[id].site.file)
                 definition = source.part(begin, source.size - 1).clone()
                 source = source.part(0, begin - 1).clone()
@@ -359,7 +368,9 @@ CEmitter {
 
 generate_c(program: TypedProgram) -> Result<GeneratedC> = generate_project(program, "")
 
-generate_project(program: TypedProgram, name: Text) -> Result<GeneratedC> {
+generate_project(program: TypedProgram, name: Text) -> Result<GeneratedC> = generate_build(program, name, false)
+
+generate_build(program: TypedProgram, name: Text, split_templates: Bool) -> Result<GeneratedC> {
     runtime = not program.headers.is_empty or not program.module.is_empty
     for file in program.files { if file.prebuilt { runtime = true } }
     for item in program.types {
@@ -385,6 +396,7 @@ generate_project(program: TypedProgram, name: Text) -> Result<GeneratedC> {
             None {}
         }
     }
+    emitter.split_templates = split_templates and emitter.program.headers.is_empty and not single
     emitter.prepare_project(name)
     emitter.generate(runtime)?
     if single and not emitter.named.is_empty {
@@ -395,7 +407,8 @@ generate_project(program: TypedProgram, name: Text) -> Result<GeneratedC> {
         prefix = "#include \"std/std.h\"\n"
         if emitter.program.headers.is_empty { prefix += "#include <math.h>\n" }
         else { prefix += emitter.c_imports() + "#define HILEN_IMPORTED_HEADERS\n" }
+        if not emitter.specializations.is_empty { emitter.specializations = prefix.clone() + emitter.specializations }
         emitter.source = prefix + emitter.source
     }
-    Ok(GeneratedC { network: emitter.program.headers.contains("hilen_net.h") external_headers: not emitter.program.headers.is_empty parts: emitter.split_units libraries: emitter.program.libraries needs_runtime: runtime header: emitter.header source: emitter.source })
+    Ok(GeneratedC { specializations: emitter.specializations network: emitter.program.headers.contains("hilen_net.h") external_headers: not emitter.program.headers.is_empty parts: emitter.split_units libraries: emitter.program.libraries needs_runtime: runtime header: emitter.header source: emitter.source })
 }

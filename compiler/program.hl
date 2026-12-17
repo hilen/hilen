@@ -1,4 +1,6 @@
 SourceUnit {
+    explicit_std: Bool = false
+    modules: [Text] = []
     prebuilt: Bool = false
     path: Text
     tree: SyntaxTree

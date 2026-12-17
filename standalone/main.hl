@@ -9,9 +9,10 @@ cache_folder -> Result<Text> {
 }
 
 compiler_arguments(generated: compiler.GeneratedC, flags: [Text]) -> [Text] {
-    arguments = if generated.needs_runtime { runtime_arguments(generated.network) } else { ["-std=c11" "program.c"] }
-    for flag in flags { arguments.append(flag.clone()) }
+    arguments = if generated.needs_runtime { runtime_arguments } else { ["-std=c11" "program.c"] }
     for key in generated.objects.keys.sorted { arguments.append("{key}.o") }
+    for flag in flags { arguments.append(flag.clone()) }
+    if generated.needs_runtime { arguments.append("std/libhilen.a") }
     for lib in generated.libraries { arguments.append("-l{lib}") }
     if generated.needs_runtime and platform == "linux" { arguments.append("-latomic") }
     arguments.append("-lm")
@@ -20,7 +21,7 @@ compiler_arguments(generated: compiler.GeneratedC, flags: [Text]) -> [Text] {
     arguments
 }
 
-build(output: Text, generated: compiler.GeneratedC, arguments: [Text]) -> Result {
+build(output: Text, generated: compiler.GeneratedC, arguments: [Text], version: Text) -> Result {
     write_file(join_path(output, "program.h"), generated.header)?
     write_file(join_path(output, "program.c"), generated.source)?
     for part in generated.parts.keys.sorted {
@@ -28,7 +29,14 @@ build(output: Text, generated: compiler.GeneratedC, arguments: [Text]) -> Result
         make_folder(parent_folder(path))?
         write_file(path, generated.parts[part])?
     }
-    if generated.needs_runtime { write_runtime(output)? }
+    if generated.needs_runtime {
+        folder = join_path(output, "std")
+        make_folder(folder)?
+        for file in runtime_files {
+            if file.name.ends_with(".h") { write_file(join_path(folder, file.name.clone()), file.code)? }
+        }
+        copy_file(runtime_archive(version)?, join_path(folder, "libhilen.a"))?
+    }
     for key in generated.objects.keys.sorted {
         write_bytes(join_path(output, "{key}.o"), generated.objects[key])?
     }
@@ -38,6 +46,16 @@ build(output: Text, generated: compiler.GeneratedC, arguments: [Text]) -> Result
 }
 
 compile(words: [Text]) -> Result<U8> {
+    if not words.is_empty and words[0] == "publish" {
+        if words.count < 2 or words.count > 3 { return Err("usage: hl publish <folder> [native folder]") }
+        native = if words.count == 3 { resolve_path(words[2])? } else { "" }
+        return publish_package(words[1].clone(), native)
+    }
+    if not words.is_empty and (words[0] == "add" or words[0] == "update" or words[0] == "remove") { return edit_dependency(words) }
+    if words.count == 1 and words[0] == "prepare-std" {
+        print(runtime_archive(compiler_version?)?)
+        return Ok(0)
+    }
     if words.count == 1 and words[0] == "lsp" { return serve_editor() }
     if not words.is_empty and words[0] == "compare" { return compare_command(words) }
     if not words.is_empty and words[0] == "test" { return test_command(words) }
@@ -105,14 +123,17 @@ compile(words: [Text]) -> Result<U8> {
     }
     module = if at == words.count and not project.script { project.name.clone() } else { "" }
     project.prepare_links(program)?
-    generated = compiler.generate_project(program, module)?
+    generated = compiler.generate_build(program, module, not project.objects.keys.is_empty and at == words.count)?
     generated.objects = project.objects
+    if not generated.specializations.is_empty {
+        generated.objects[".templates"] = template_object(generated, options.arguments)?
+    }
     arguments = compiler_arguments(generated, options.arguments)
     if at < words.count {
         output = words[at].clone()
         make_folder(output)?
         if not read_folder(output)?.is_empty { return Err("{output}: output folder must be empty") }
-        build(output, generated, arguments)?
+        build(output, generated, arguments, compiler_version?)?
         return Ok(0)
     }
     root = join_path(project.folder, "target")

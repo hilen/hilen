@@ -17,12 +17,21 @@ for every C file and header. Each build has a separate home folder.
 Its search path contains only `cc`, `as`, `ld` and `cat`.
 The verified executable is `target/self-host/hl`.
 
+`make install` prepares the static runtime with `hl prepare-std` and installs
+the verified compiler. The first build in an empty cache also prepares the
+runtime with `/usr/bin/ar`. The linker takes the object files it needs from
+`libhilen.a`. See [packages](packages.md) for registry builds and imports.
+
 ## Tests
 
 Run `make test-standalone` to build the compiler, build the native
 network library and run the Hilen packages. Set `OPENSSL_PREFIX`
 to the OpenSSL installation if it differs from
 `/opt/homebrew/opt/openssl@3`.
+
+`make package-tls` checks the OpenSSL source archive against the digest
+in the Makefile and builds the static libraries from source. Run it before
+`make check` to include the test of the packaged library on Apple silicon.
 
 The test runner sets `HILEN_TEST_COMPILER` to the verified executable.
 The [self-compilation test](../tests/self_host/main.hl) repeats the

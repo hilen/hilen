@@ -1,0 +1,148 @@
+package_run(driver: Driver, words: [Text]) -> Result<Captured> {
+    capture_with(driver.compiler, words, driver.root, ["HILEN_REGISTRY": driver.path("registry") "XDG_CACHE_HOME": driver.path("cache")])
+}
+
+package_success(driver: Driver, words: [Text]) -> Result<Text> {
+    result = package_run(driver, words)?
+    if result.code != 0 { return Err(result.errors) }
+    Ok(result.output)
+}
+
+package_case(driver: Driver) -> Result {
+    package_success(driver, ["publish" "base"])?
+    package_success(driver, ["publish" "geo"])?
+    release = driver.path("registry/geo/1.0.0")
+    if not file_exists(join_path(release, "export.hl")) { return Err("missing source") }
+    machine = capture("cc", ["-dumpmachine"])?
+    if platform == "macos" and machine.output.contains("arm64") and not file_exists(join_path(release, "macos-arm64.hllib")) { return Err("missing binary") }
+    output = package_success(driver, ["run" "app"])?
+    if output != "42\n" { return Err(output) }
+    lock = driver.path("app/hilen.lock")
+    pins = read_file(lock)?
+    if not pins.contains("geo/1.0.0 ") or not pins.contains("base/1.0.0 ") { return Err(pins) }
+    rename(driver.path("registry"), driver.path("offline"))?
+    driver.write("app/main.hl", "main \{ print(geo.answer() + 1) }\n")?
+    if package_success(driver, ["run" "app"])? != "43\n" { return Err("offline edit failed") }
+    driver.write("app/main.hl", "main \{ print(base.value()) }\n")?
+    hidden = package_run(driver, ["run" "app"])?
+    if hidden.code == 0 { return Err("indirect dependency is visible") }
+    driver.write("app/main.hl", "main \{ print(file_exists(\"missing\")) }\n")?
+    missing = package_run(driver, ["run" "app"])?
+    if missing.code == 0 or not missing.errors.contains("import std.file") { return Err(missing.errors) }
+    driver.write("app/main.hl", "import std.file\nmain \{ print(file_exists(\"missing\")) }\n")?
+    if package_success(driver, ["run" "app"])? != "false\n" { return Err("file import failed") }
+    write_file(lock, "geo/1.0.0 0000000000000000000000000000000000000000000000000000000000000000\n")?
+    tampered = package_run(driver, ["run" "app"])?
+    if tampered.code == 0 or not tampered.errors.contains("checksum mismatch") { return Err("invalid lock accepted") }
+    Ok
+}
+
+test versioned_packages_link_offline_after_an_edit {
+    driver_case([
+        "base/hilen.toml": "[package]\nname = 'base'\nversion = '1.0.0'\n"
+        "base/export.hl": "value\n"
+        "base/base.hl": "value -> I64 = 40\n"
+        "geo/hilen.toml": "[package]\nname = 'geo'\nversion = '1.0.0'\n[dependencies]\nbase = '1.0.0'\n"
+        "geo/export.hl": "answer\n"
+        "geo/geo.hl": "answer -> I64 = base.value() + 2\n"
+        "app/hilen.toml": "[package]\nname = 'app'\nversion = '1.0.0'\n[dependencies]\ngeo = '1.0.0'\n"
+        "app/main.hl": "main \{ print(geo.answer()) }\n"
+    ], package_case)!
+}
+
+fallback_case(driver: Driver) -> Result {
+    package_success(driver, ["publish" "calc"])?
+    index = driver.path("registry/calc/1.0.0/index")
+    sources = ""
+    for line in read_file(index)?.lines {
+        if not line.is_empty and not line.ends_with(".hllib") { sources += line + "\n" }
+    }
+    write_file(index, sources)?
+    first = package_run(driver, ["add" "calc" "1.0.0"])?
+    if first.code != 0 or not first.errors.contains("building calc") { return Err(first.errors) }
+    renamed = driver.path("offline")
+    rename(driver.path("registry"), renamed)?
+    second = package_run(driver, ["run" "."])?
+    if second.code != 0 or second.output != "7\n" or second.errors.contains("building calc") { return Err(second.errors) }
+    package_success(driver, ["update" "calc" "1.0.0"])?
+    package_success(driver, ["remove" "calc"])?
+    if read_file(driver.path("hilen.toml"))?.contains("calc") { return Err("dependency remains") }
+    Ok
+}
+
+test missing_binary_builds_once_and_package_commands_edit_the_manifest {
+    driver_case([
+        "calc/hilen.toml": "[package]\nname = 'calc'\nversion = '1.0.0'\n"
+        "calc/export.hl": "seven\n"
+        "calc/calc.hl": "seven -> I64 = 7\n"
+        "hilen.toml": "[package]\nname = 'demo'\n"
+        "main.hl": "main \{ print(calc.seven()) }\n"
+    ], fallback_case)!
+}
+
+native_package_case(driver: Driver) -> Result {
+    repository = current_folder?
+    package_success(driver, ["publish" "{repository}/libraries/tls" "{repository}/target/package-tls"])?
+    package_success(driver, ["run" "app"])?
+    linked = capture("/usr/bin/otool", ["-L" driver.path("app/target/app")])?
+    if linked.code != 0 or linked.output.contains("libssl") or linked.output.contains("libcrypto") { return Err(linked.output + linked.errors) }
+    Ok
+}
+
+test published_tls_needs_no_dynamic_openssl {
+    if platform == "macos" and file_exists("target/package-tls/libhilen_tls.a") {
+        driver_case([
+            "app/hilen.toml": "[package]\nname = 'app'\n[dependencies]\ntls = '1.0.0'\n"
+            "app/main.hl": "main \{ tls.close_idle(\"localhost\", 443, \"\") }\n"
+        ], native_package_case)!
+    }
+}
+
+traced_build(driver: Driver, words: [Text]) -> Result<Text> {
+    log = driver.path("calls")
+    write_file(log, "")?
+    search = env("PATH").value_or("")
+    result = capture_with(driver.compiler, words, driver.root, [
+        "HILEN_REGISTRY": driver.path("registry")
+        "XDG_CACHE_HOME": driver.path("cache")
+        "PATH": "{driver.root}/bin:{search}"
+        "CALLS": log.clone()
+    ])?
+    if result.code != 0 { return Err(result.errors) }
+    calls = read_file(log)?
+    Ok(calls)
+}
+
+trace_case(driver: Driver) -> Result {
+    mode = capture("/bin/chmod", ["755" driver.path("bin/cc")])?
+    if mode.code != 0 { return Err(mode.errors) }
+    traced_build(driver, ["prepare-std"])?
+    traced_build(driver, ["publish" "calc"])?
+    first = traced_build(driver, ["run" "app"])?
+    if not first.contains("templates.c") { return Err(first) }
+    driver.write("app/main.hl", "main \{ print(calc.same(calc.seven()) + 1) }\n")?
+    calls = traced_build(driver, ["run" "app"])?
+    if calls.contains("templates.c") or not calls.contains(".templates.o") or calls.contains("std/array.c") or calls.contains("library.o") or not calls.contains("std/libhilen.a") or not calls.contains("program.c") { return Err(calls) }
+    repeated = traced_build(driver, ["run" "app"])?
+    if repeated.contains("program.c") { return Err(repeated) }
+    symbols = capture("/usr/bin/nm", [driver.path("app/target/demo")])?
+    if symbols.code != 0 or symbols.output.contains("tcp_open") or symbols.output.contains("hilen_shared_clone") { return Err("unrelated runtime symbols or nm failed: {symbols.errors}") }
+    driver.write("app/main.hl", "main \{ print(calc.same(1.25)) }\n")?
+    changed = traced_build(driver, ["run" "app"])?
+    if not changed.contains("templates.c") { return Err("changed template type reused its object") }
+    Ok
+}
+
+test an_edit_only_compiles_the_app {
+    driver_case([
+        "bin/cc": `#!/bin/sh
+        echo "$*" >> "$CALLS"
+        exec /usr/bin/cc "$@"
+        `
+        "calc/hilen.toml": "[package]\nname = 'calc'\nversion = '1.0.0'\n"
+        "calc/export.hl": "seven\nsame\n"
+        "calc/calc.hl": "seven -> I64 = 7\nsame<T>(value: T) -> T = value\n"
+        "app/hilen.toml": "[package]\nname = 'demo'\n[dependencies]\ncalc = '1.0.0'\n"
+        "app/main.hl": "main \{ print(calc.same(calc.seven())) }\n"
+    ], trace_case)!
+}

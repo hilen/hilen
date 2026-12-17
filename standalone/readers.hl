@@ -56,7 +56,18 @@ reader_uses(tree: compiler.SyntaxTree, needed: Set<Text>) {
 Project {
     add_readers -> Result {
         needed = Set<Text>()
-        for unit in files { reader_uses(unit.tree, needed) }
+        for unit in files {
+            if not unit.explicit_std { reader_uses(unit.tree, needed) continue }
+            local = Set<Text>()
+            reader_uses(unit.tree, local)
+            for module in ["net" "sqlite" "cli"] {
+                if local.contains(module) and not unit.modules.contains(module) { return Err("{unit.path}: add import std.{module}") }
+            }
+            for item in ["toml" "pretty_toml" "from_toml" "TomlReader" "TomlNode" "toml_bare"] {
+                if local.contains(item) and not unit.modules.contains("toml") { return Err("{unit.path}: add import std.toml") }
+            }
+            reader_uses(unit.tree, needed)
+        }
         if needed.contains("net") {
             socket = source_unit("std/socket.hl", SOCKET_SOURCE)?
             socket.package = "std"

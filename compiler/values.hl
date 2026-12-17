@@ -78,6 +78,7 @@ Resolver {
         if node.kind == SyntaxKind.Call and name == "refuse" { return Err(refusal(index)) }
         if node.kind == SyntaxKind.Schedule { return scheduled(index) }
         if node.kind == SyntaxKind.Call and (name == "json" or name == "pretty_json" or name == "from_json") {
+            if program.files[file].explicit_std and not program.files[file].modules.contains("json") { return Err(error_at(index, "{name} needs import std.json")) }
             return json_call(index, expected)
         }
         if node.kind == SyntaxKind.Call {

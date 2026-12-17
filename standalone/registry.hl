@@ -1,0 +1,249 @@
+registry_root -> Result<Text> {
+    env("HILEN_REGISTRY") {
+        Some(value) {
+            if value.starts_with("https://") { return Ok(value) }
+            if not value.is_empty { return Ok(join_path(current_folder?, value)) }
+        }
+        None {}
+    }
+    Ok(join_path(home?, ".hilen/registry"))
+}
+
+digest_file(path: Text) -> Result<Text> {
+    result = if platform == "macos" { capture("/usr/bin/openssl", ["dgst" "-sha256" "-r" path])? }
+    else { capture("sha256sum", ["--" path])? }
+    if result.code != 0 { return Err(result.errors) }
+    hash = result.output.split(" ")[0].clone()
+    if hash.size != 64 { return Err("cannot verify {path}") }
+    Ok(hash)
+}
+
+release_file(name: Text) -> Bool {
+    if name == "hilen.toml" or name == "macos-arm64.hllib" { return true }
+    if name == "LICENSE.txt" { return true }
+    if name.starts_with(".") or not (name.ends_with(".hl") or name.ends_with(".c") or name.ends_with(".h") or name.starts_with("lib") and name.ends_with(".a")) { return false }
+    for byte in name.bytes {
+        if byte >= 'a' and byte <= 'z' or byte >= 'A' and byte <= 'Z' or byte >= '0' and byte <= '9' or byte == '_' or byte == '.' or byte == '-' { continue }
+        return false
+    }
+    true
+}
+
+fetch_release(root: Text, folder: Text, name: Text, checksum: Text) -> Result {
+    path = join_path(folder, name.clone())
+    if not file_exists(path) {
+        source = "{root}/{name}"
+        temp = "{path}-{now.stamp}-{I64(random * 1000000000)}"
+        if root.starts_with("https://") {
+            if run("curl", ["-fsS" "--proto" "=https" "-o" temp source])? != 0 { return Err("cannot download {source}") }
+        } else { copy_file(source, temp.clone())? }
+        if not checksum.is_empty and digest_file(temp)? != checksum {
+            remove_file(temp)?
+            return Err("{source}: checksum mismatch")
+        }
+        rename(temp, path)?
+    } else if not checksum.is_empty and digest_file(path)? != checksum {
+        return Err("{path}: checksum mismatch")
+    }
+    Ok
+}
+
+release_index(path: Text) -> Result<[Text: Text]> {
+    entries: [Text: Text] = [:]
+    for line in read_file(path)?.lines {
+        if line.is_empty { continue }
+        fields = line.split(" ")
+        if fields.count != 2 or not release_file(fields[1]) or fields[0].size != 64 or entries.contains(fields[1]) { return Err("{path}: invalid package index") }
+        entries[fields[1].clone()] = fields[0].clone()
+    }
+    if not entries.contains("hilen.toml") or not entries.contains("export.hl") { return Err("{path}: missing package sources") }
+    Ok(entries)
+}
+
+publish_package(folder: Text, native: Text) -> Result<U8> {
+    data = read_manifest(folder, "")?
+    if data.version.is_empty { return Err("publish needs a package version") }
+    if not data.paths.keys.is_empty { return Err("publish needs versioned dependencies") }
+    registry = registry_root?
+    if registry.starts_with("https://") { return Err("publish to a local registry folder on the builder") }
+    parent = join_path(registry, data.name.clone())
+    make_folder(parent)?
+    destination = join_path(parent, data.version.clone())
+    if folder_exists(destination) { return Err("{destination}: already published") }
+    work = "{destination}-stage-{now.stamp}-{I64(random * 1000000000)}"
+    make_folder(work)?
+    index = ""
+    for name in read_folder(folder)?.sorted {
+        if name != "hilen.toml" and not name.ends_with(".hl") { continue }
+        if not release_file(name) { return Err("unsupported source name {name}") }
+        path = join_path(work, name.clone())
+        copy_file(join_path(folder, name.clone()), path.clone())?
+        index += "{digest_file(path)?} {name}\n"
+    }
+    if not native.is_empty {
+        if platform != "macos" or not object_identity?.contains("arm64") { return Err("native packages require Apple silicon") }
+        for item in read_folder(native)?.sorted {
+            if item.ends_with(".o") { continue }
+            if not release_file(item) or item.ends_with(".hl") or item == "hilen.toml" or item.ends_with(".hllib") { return Err("invalid native file {item}") }
+            path = join_path(work, item.clone())
+            copy_file(join_path(native, item.clone()), path.clone())?
+            index += "{digest_file(path)?} {item}\n"
+        }
+    }
+    project = load_project(work)?
+    if project.has_main or project.exports.is_empty { return Err("publish needs a library with exports") }
+    project.add_readers?
+    if platform == "macos" and object_identity?.contains("arm64") {
+        status = build_library(project, ["-O2" "-I{resolve_path(work)?}"])?
+        if status != 0 { return Ok(status) }
+        path = join_path(work, "macos-arm64.hllib")
+        rename(join_path(work, "{data.name}.hllib"), path.clone())?
+        index += "{digest_file(path)?} macos-arm64.hllib\n"
+        remove_cache_folder(join_path(work, "target"))?
+    }
+    write_file(join_path(work, "index"), index)?
+    rename(work, destination)?
+    print("published {data.name} {data.version}")
+    Ok(0)
+}
+
+Resolution {
+    identity: Text
+    versions: [Text: Text] = [:]
+    paths: [Text: Text] = [:]
+    native_flags: [Text] = []
+    pinned: [Text: Text] = [:]
+    resolved: [Text: Text] = [:]
+}
+
+Resolution {
+    resolve_package(name: Text, version: Text) -> Result {
+        if versions.contains(name) {
+            if versions[name] != version { return Err("conflicting versions of {name}: {versions[name]} and {version}") }
+            if not paths.contains(name) { return Err("dependency cycle through {name}") }
+            return Ok
+        }
+        versions[name.clone()] = version.clone()
+        registry = registry_root?
+        key = "{name}/{version}"
+        root = "{registry}/{key}"
+        folder = join_path(cache_folder?, "hilen/packages/{registry.hash}/{key}")
+        make_folder(folder)?
+        expected = if pinned.contains(key) { pinned[key].clone() } else { "" }
+        fetch_release(root, folder, "index", expected)?
+        index = join_path(folder, "index")
+        resolved[key.clone()] = if expected.is_empty { digest_file(index)? } else { expected.clone() }
+        entries = release_index(index)?
+        fetch_release(root, folder, "hilen.toml", entries["hilen.toml"].clone())?
+        data = read_manifest(folder, name.clone())?
+        if data.version != version or not data.paths.keys.is_empty { return Err("{key}: invalid release manifest") }
+        for child in data.versions.keys.sorted { resolve_package(child.clone(), data.versions[child].clone())? }
+        binary = "macos-arm64.hllib"
+        for item in entries.keys.sorted {
+            if item.ends_with(".h") or item.ends_with(".a") and platform == "macos" and identity.contains("arm64") {
+                fetch_release(root, folder, item.clone(), entries[item].clone())?
+                flag = if item.ends_with(".h") { "-I{resolve_path(folder)?}" } else { "-L{resolve_path(folder)?}" }
+                if not native_flags.contains(flag) { native_flags.append(flag) }
+            }
+        }
+        if platform == "macos" and identity.contains("arm64") and entries.contains(binary) {
+            fetch_release(root, folder, binary, entries[binary].clone())?
+            path = join_path(folder, binary.clone())
+            file = LibraryFile { data: read_bytes(path)? at: 0 }
+            archive = file.native?
+            if archive.identity == identity {
+                paths[name.clone()] = path
+                return Ok
+            }
+        }
+        source = join_path(folder, "build-{identity.hash}")
+        make_folder(source)?
+        path = join_path(source, "{name}.hllib")
+        if not file_exists(path) {
+            eprint("building {name} {version} from source")
+            for item in entries.keys.sorted {
+                if item != binary and not item.ends_with(".a") { fetch_release(root, source, item.clone(), entries[item].clone())? }
+            }
+            project = load_project(source)?
+            project.add_readers?
+            if build_library(project, ["-O2" "-I{resolve_path(source)?}"])? != 0 { return Err("cannot build {key}") }
+        }
+        paths[name.clone()] = path
+        Ok
+    }
+}
+
+resolve_versions(folder: Text, data: Manifest) -> Result {
+    if data.versions.keys.is_empty { return Ok }
+    lock = join_path(folder, "hilen.lock")
+    data.identity = object_identity?
+    graph = Resolution { identity: data.identity.clone() }
+    if file_exists(lock) {
+        for line in read_file(lock)?.lines {
+            if line.is_empty { continue }
+            fields = line.split(" ")
+            if fields.count != 2 or fields[1].size != 64 { return Err("{lock}: invalid lock entry") }
+            graph.pinned[fields[0].clone()] = fields[1].clone()
+        }
+    }
+    for key in data.versions.keys.sorted { graph.resolve_package(key.clone(), data.versions[key].clone())? }
+    for flag in graph.native_flags {
+        data.profiles.debug.flags.append(flag.clone())
+        data.profiles.release.flags.append(flag.clone())
+    }
+    text = ""
+    for key in graph.resolved.keys.sorted { text += "{key} {graph.resolved[key]}\n" }
+    for key in graph.paths.keys.sorted {
+        if data.paths.contains(key) or key == data.name { return Err("conflicting package {key}") }
+        if not data.versions.contains(key) { data.indirect.insert(key.clone()); }
+        data.paths[key.clone()] = graph.paths[key].clone()
+        data.binaries.insert(key.clone());
+    }
+    if not file_exists(lock) or read_file(lock)? != text {
+        temporary = "{lock}-{now.stamp}-{I64(random * 1000000000)}"
+        write_file(temporary, text)?
+        rename(temporary, lock)?
+    }
+    Ok
+}
+
+edit_dependency(words: [Text]) -> Result<U8> {
+    action = words[0].clone()
+    if action == "remove" {
+        if words.count != 2 { return Err("usage: hl remove <name>") }
+    } else if words.count != 3 or not valid_version(words[2]) { return Err("usage: hl {action} <name> <version>") }
+    name = words[1].clone()
+    if not project_name(name.clone()) { return Err("invalid package name {name}") }
+    folder = current_folder?
+    manifest = read_manifest(folder, "")?
+    if manifest.paths.contains(name) { return Err("{name} is a local dependency") }
+    if action == "add" and manifest.versions.contains(name) { return Err("{name} is already a dependency") }
+    if action != "add" and not manifest.versions.contains(name) { return Err("unknown dependency {name}") }
+    reader = TomlReader { text: manifest.source.clone() at: 0 nodes: [] }
+    reader.document?
+    lines = manifest.source.lines.clone()
+    entry = if action == "remove" { "" } else { "{name} = \"{words[2]}\"" }
+    fields = reader.nodes[0].children
+    if not fields.contains("dependencies") {
+        lines.append("[dependencies]")
+        lines.append(entry)
+    } else {
+        deps = reader.nodes[fields["dependencies"]]
+        if deps.kind != "table" or not deps.declared { return Err("package commands need a [dependencies] section") }
+        offset = if action == "add" { deps.start } else { reader.nodes[deps.children[name]].start }
+        line = 0
+        for i = 0..offset { if manifest.source.byte(i) == '\n' { line++ } }
+        if action == "add" { lines.insert(line + 1, entry) }
+        else { lines[line] = entry }
+    }
+    text = lines.join("\n") + "\n"
+    updated = parse_manifest(text.clone(), manifest.name.clone())?
+    resolve_versions(folder, updated)?
+    path = join_path(folder, "hilen.toml")
+    temp = "{path}-{now.stamp}-{I64(random * 1000000000)}"
+    write_file(temp, text)?
+    rename(temp, path)?
+    lock = join_path(folder, "hilen.lock")
+    if updated.versions.keys.is_empty and file_exists(lock) { write_file(lock, "")? }
+    Ok(0)
+}

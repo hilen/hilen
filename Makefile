@@ -7,6 +7,7 @@ check: test-standalone
 HL_INSTALL ?= $(shell command -v hl || echo "$HOME/.local/bin/hl")
 
 install: standalone
+	"$(HL_BUILD)/hl" prepare-std
 	mkdir -p "$(dir $(HL_INSTALL))"
 	install -m 755 "$(HL_BUILD)/hl" "$(HL_INSTALL)"
 
@@ -20,6 +21,25 @@ target/native/libhilen_tls.a: $(TLS_DIR)/tls.c $(TLS_DIR)/hilen_tls.h $(OPENSSL_
 	mkdir -p $(@D)
 	$(CC) -std=c23 -O2 -I$(OPENSSL_PREFIX)/include -c $< -o $(@D)/tls.o
 	/usr/bin/libtool -static -o $@ $(@D)/tls.o $(OPENSSL_PREFIX)/lib/libssl.a $(OPENSSL_PREFIX)/lib/libcrypto.a
+
+SSL_RELEASE = openssl-3.5.10
+SSL_SHA256 = 809c73022dfbda5dc7c6c6908cb838d59cbbace61c02f4e6b5cbf0b3c456ca03
+SSL_BUILD = target/$(SSL_RELEASE)
+
+$(SSL_BUILD)/libssl.a:
+	mkdir -p target
+	curl --proto '=https' --proto-redir '=https' -fLsS https://github.com/openssl/openssl/releases/download/$(SSL_RELEASE)/$(SSL_RELEASE).tar.gz -o $(SSL_BUILD).tar.gz
+	printf '%s  %s\n' $(SSL_SHA256) $(SSL_BUILD).tar.gz | shasum -a 256 -c -
+	tar -xzf $(SSL_BUILD).tar.gz -C target
+	cd $(SSL_BUILD) && ./Configure no-shared no-tests no-module --openssldir=/etc/ssl
+	$(MAKE) -C $(SSL_BUILD) -j8 build_libs
+
+.PHONY: package-tls
+package-tls: $(SSL_BUILD)/libssl.a
+	mkdir -p target/package-tls
+	$(CC) -std=c23 -O2 -I$(SSL_BUILD)/include -c $(TLS_DIR)/tls.c -o target/package-tls/tls.o
+	/usr/bin/libtool -static -o target/package-tls/libhilen_tls.a target/package-tls/tls.o $(SSL_BUILD)/libssl.a $(SSL_BUILD)/libcrypto.a
+	cp $(TLS_DIR)/hilen_tls.h $(TLS_DIR)/tls.c $(SSL_BUILD)/LICENSE.txt target/package-tls/
 
 HL_BUILD = target/self-host
 HL_PACKAGES = tests/compiler standalone tests/driver tests/sources/typed tests/sources/lifetimes tests/sources/emission tests/c tests/server tests/integration tests/self_host

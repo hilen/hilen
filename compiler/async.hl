@@ -108,6 +108,8 @@ Resolver {
     }
 
     task_builtin(index: I64, name: Text) -> Result<I64> {
+        module = if name == "sleep" { "thread" } else { "random" }
+        if program.files[file].explicit_std and not program.files[file].modules.contains(module) { return Err(error_at(index, "{name} needs import std.{module}")) }
         syntax = node_at(index)
         args = node_at(syntax.parts[1])
         if args.parts.count != 1 { return Err(error_at(index, "expected one argument to {name}")) }
@@ -126,6 +128,7 @@ Resolver {
     }
 
     async_constructor(index: I64, expected: I64) -> Result<I64> {
+        if program.files[file].explicit_std and not program.files[file].modules.contains("thread") { return Err(error_at(index, "add import std.thread")) }
         node = node_at(index)
         family = name_at(node.parts[0])
         inputs = async_inputs(index)
