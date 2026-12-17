@@ -1,0 +1,16 @@
+import C "hilen_postgres" <hilen_db.h> {
+    hl_postgres_driver -> Bool
+}
+import C "pq" <hilen_postgres.h> {
+    hl_pq_version -> I32
+}
+
+open_database(url: Text) -> Result<db.Database> {
+    if not hl_postgres_driver or hl_pq_version <= 0 { return Err("cannot load postgres") }
+    db.connect(url)
+}
+
+open_pool(url: Text, limit: I64, timeout_ms: I64) -> Result<db.Pool> {
+    if not hl_postgres_driver or hl_pq_version <= 0 { return Err("cannot load postgres") }
+    db.pool(url, limit, timeout_ms)
+}

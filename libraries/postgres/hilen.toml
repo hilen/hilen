@@ -1,0 +1,5 @@
+[package]
+name = "postgres"
+
+[dependencies]
+db = { path = "../db" }

@@ -218,6 +218,7 @@ Resolver {
             if base >= 0 { args.append(base) } else { args.append(self_value(site)) }
         }
         for i = 0..inputs.count {
+            check_sql_argument(target, func.params[args.count], inputs[i])?
             want = program.locals[func.params[args.count]].ty
             arg = if saved[i] >= 0 { saved[i] } else { expected_value(inputs[i], want)? }
             got = program.expressions[arg].ty

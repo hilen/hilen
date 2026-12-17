@@ -66,7 +66,7 @@ source_unit(path: Text, code: Text) -> Result<compiler.SourceUnit> {
             for i = 0..tree.tokens.count {
                 if tree.tokens[i].kind != compiler.LexKind.Import or i + 3 >= tree.tokens.count or tree.tokens[i + 1].value != "std" { continue }
                 module = tree.tokens[i + 3].value.clone()
-                known = ["file" "system" "thread" "random" "net" "sqlite" "json" "toml" "cli" "time" "math"]
+                known = ["file" "system" "thread" "random" "net" "json" "toml" "cli" "time" "math"]
                 if not known.contains(module) { return Err("{path}:{tree.tokens[i].start.line}: unknown standard library {module}") }
                 if modules.contains(module) { return Err("{path}: duplicate import std.{module}") }
                 modules.append(module)

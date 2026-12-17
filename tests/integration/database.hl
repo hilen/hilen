@@ -1,0 +1,37 @@
+database_rejection(body: Text, both: Bool, reason: Text) -> Result {
+    root = temporary_folder?
+    repository = current_folder?
+    manifest = "[package]\nname = 'guard'\n[dependencies]\ndb = \{ path = '{repository}/libraries/db' }\nsqlite = \{ path = '{repository}/libraries/sqlite' }\n"
+    if both { manifest += "postgres = \{ path = '{repository}/libraries/postgres' }\n" }
+    source = "Fruit \{ id: I64 }\nmain \{\n    conn = sqlite.open_database(\":memory:\")?\n    input = \"1\"\n    {body}\n}\n"
+    write_file(join_path(root, "hilen.toml"), manifest)?
+    write_file(join_path(root, "main.hl"), source)?
+    result = capture_with(compiler_path?, ["-I{repository}/libraries/db/native" "-L{repository}/target/native" "."], root, [:])?
+    discard_folder(root)?
+    if result.code == 0 { return Err("compiled invalid database call {body}") }
+    if not result.errors.contains(reason) { return Err(result.errors) }
+    Ok
+}
+
+test database_rejects_unsafe_queries {
+    for call in [
+        `conn.run(input, [])?`
+        `conn.query("SELECT " + input, [])?`
+        `conn.query_async("SELECT {input}", []).join?`
+        `conn.mapped<Fruit>(input, [])?`
+        `conn.run_async(input, []).join?`
+    ] {
+        database_rejection(call, false, "SQL must be a text literal")!
+    }
+    database_rejection(`conn.table(Fruit).where(Fruit.missing == 1).all()?`, false, "unknown database field")!
+    database_rejection(`conn.table(Fruit).where(Fruit.id == input).all()?`, false, "I64")!
+    database_rejection(`conn.run("SELECT 1", [])?`, true, "select one database backend")!
+}
+
+test database_sqlite {
+    repository = current_folder!
+    result = capture_with(compiler_path!, ["run" "-I{repository}/libraries/db/native" "-L{repository}/target/native" "tests/sources/database"], repository, [:])!
+    if result.code != 0 { print(result.errors) }
+    expect(result.code == 0)
+    expect(result.output == "database passed\n")
+}

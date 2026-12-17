@@ -19,7 +19,6 @@ editor_books -> [EditorBook] {
         EditorBook { name: "random.hl" text: embed_text("../std/random.hl") }
         EditorBook { name: "system.hl" text: embed_text("../std/system.hl") }
         EditorBook { name: "file.hl" text: embed_text("../std/file.hl") }
-        EditorBook { name: "sqlite.hl" text: embed_text("../std/sqlite.hl") }
         EditorBook { name: "json.hl" text: embed_text("../std/json.hl") }
         EditorBook { name: "toml.hl" text: embed_text("../std/toml.hl") }
         EditorBook { name: "thread.hl" text: embed_text("../std/thread.hl") }

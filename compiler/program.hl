@@ -39,6 +39,7 @@ ProgramType {
 }
 
 ProgramLocal {
+    c_write: Bool = false
     captured: Bool = false
     c_out: Bool = false
     c_release: Text = ""

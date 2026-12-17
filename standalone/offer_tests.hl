@@ -113,11 +113,7 @@ test a_name_of_the_standard_library_is_known {
     read_bytes write_bytes append_bytes file_exists remove_file read_folder make_folder
     remove_folder folder_exists rename copy_file join_path file_name parent_folder
     extension resolve_path home current_folder change_folder file_info is_symlink
-    make_symlink read_symlink SQLite3 SQLite3Stmt Destructor Database SQLITE_TRANSIENT
-    sqlite3_open sqlite3_close_v2 sqlite3_errmsg sqlite3_prepare_v2
-    sqlite3_bind_parameter_count sqlite3_bind_text sqlite3_step sqlite3_column_count
-    sqlite3_column_text sqlite3_expanded_sql sqlite3_finalize sqlite3_last_insert_rowid
-    open_database JsonWriter JsonReader json pretty_json from_json json_blank json_plain
+    make_symlink read_symlink JsonWriter JsonReader json pretty_json from_json json_blank json_plain
     json_escape json_real json_whole json_error json_stop json_path TomlNode TomlReader
     toml pretty_toml toml_key toml_pair toml_table toml_value toml_bare from_toml Thread
     Mutex MutexLock MutexGuard Channel Atomic Future Task DetachedTask CliField CliParser

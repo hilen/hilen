@@ -44,7 +44,6 @@
 #include "random.hl.h"
 #include "system.hl.h"
 #include "file.hl.h"
-#include "sqlite.hl.h"
 #include "json.hl.h"
 #include "toml.hl.h"
 #include "thread.hl.h"

@@ -1,0 +1,175 @@
+SqlField {
+    column: Text
+    qualified: Text
+    ty: I64
+}
+
+Resolver {
+    sql_field(index: I64, tables: [I64]) -> Result<SqlField> {
+        part = node_at(index)
+        if part.kind != SyntaxKind.Member or node_at(part.parts[0]).kind != SyntaxKind.Variable {
+            return Err(error_at(index, "expected a field like User.name"))
+        }
+        owner = imported(part.parts[0], 0, NO_INDEX)?
+        if not tables.contains(owner) { return Err(error_at(index, "field outside this query")) }
+        name = name_at(index)
+        field = lookup(name.clone(), program.types[owner].fields)
+        if field < 0 { return Err(error_at(index, "unknown database field {name}")) }
+        column = "\"{name}\""
+        qualified = "\"{name_at(part.parts[0])}\".{column}"
+        Ok(SqlField { column: column qualified: qualified ty: program.locals[field].ty })
+    }
+
+    sql_parameter(index: I64, ty: I64, args: [I64]) -> Result<Text> {
+        actual = expected_value(index, ty)?
+        require_type(index, ty, program.expressions[actual].ty)?
+        template = names.find(-4, "db.bind")
+        if template < 0 { return Err(error_at(index, "missing db.bind")) }
+        target = specialize(index, template, [ty])?
+        item = ProgramExpr { kind: Call site: site_at(index) ty: program.functions[target].result target: target args: [actual] fields: [] }
+        args.append(program.expressions.count)
+        program.expressions.append(item)
+        Ok("${args.count}")
+    }
+
+    sql_builder(index: I64) -> Result<I64> {
+        chain: [I64] = []
+        cursor = index
+        while node_at(cursor).kind == SyntaxKind.MethodCall {
+            if name_at(cursor) == "table" { break }
+            chain.append(cursor)
+            cursor = node_at(cursor).parts[0]
+        }
+        root = node_at(cursor)
+        if root.kind != SyntaxKind.MethodCall or name_at(cursor) != "table" { return Ok(NO_INDEX) }
+        database = names.find(0, "db.Database")
+        if database < 0 or package_at(root.parts[0]) >= 0 { return Ok(NO_INDEX) }
+        base = value(root.parts[0])?
+        if program.expressions[base].ty != database { return Err(error_at(cursor, "expected a database connection")) }
+        inputs = node_at(root.parts[2]).parts
+        if inputs.count != 1 or node_at(inputs[0]).kind != SyntaxKind.Variable { return Err(error_at(cursor, "expected a table struct")) }
+        model = imported(inputs[0], 0, NO_INDEX)?
+        if model <= LAST_BUILTIN or program.types[model].fields.is_empty { return Err(error_at(cursor, "expected a table struct")) }
+        tables = [model]
+        table = "\"{name_at(inputs[0])}\""
+        operation = name_at(index)
+        background = operation.ends_with("_async")
+        if background { operation = operation.part(0, operation.size - 7).clone() }
+        values: [I64] = []
+        filters: [Text] = []
+        changes: [Text] = []
+        columns: [Text] = []
+        joins = ""
+        order = ""
+        limit = ""
+        for step in chain.reversed {
+            name = if step == index { operation.clone() } else { name_at(step) }
+            parts = node_at(node_at(step).parts[2]).parts
+            if step == index and operation != "insert" {
+                if not parts.is_empty { return Err(error_at(step, "unexpected query arguments")) }
+                continue
+            }
+            if name == "where" or name == "join" {
+                join = name == "join"
+                if parts.count != (if join { 2 } else { 1 }) { return Err(error_at(step, "expected a comparison")) }
+                if join {
+                    if node_at(parts[0]).kind != SyntaxKind.Variable { return Err(error_at(step, "expected a joined table")) }
+                    other = imported(parts[0], 0, NO_INDEX)?
+                    if other <= LAST_BUILTIN or tables.contains(other) { return Err(error_at(step, "invalid joined table")) }
+                    tables.append(other)
+                    joins += " JOIN \"{name_at(parts[0])}\" ON "
+                }
+                test = node_at(parts[parts.count - 1])
+                if test.kind != SyntaxKind.Comparison or test.parts.count != 3 { return Err(error_at(step, "expected a field comparison")) }
+                left = sql_field(test.parts[0], tables)?
+                op = c_operator(program.files[file].tree.tokens[test.parts[1]].kind)
+                if op == "==" { op = "=" }
+                right = test.parts[2]
+                if join {
+                    field = sql_field(right, tables)?
+                    require_type(right, left.ty, field.ty)?
+                    joins += "{left.qualified} {op} {field.qualified}"
+                } else {
+                    param = sql_parameter(right, left.ty, values)?
+                    filters.append("{left.qualified} {op} {param}")
+                }
+            } else if name == "set" and parts.count == 2 {
+                field = sql_field(parts[0], [model])?
+                param = sql_parameter(parts[1], field.ty, values)?
+                changes.append("{field.column} = {param}")
+            } else if name == "order_by" and parts.count == 1 and order.is_empty {
+                field = sql_field(parts[0], tables)?
+                order = " ORDER BY {field.qualified}"
+            } else if name == "limit" and parts.count == 1 and limit.is_empty {
+                param = sql_parameter(parts[0], INT_TYPE, values)?
+                limit = " LIMIT {param}"
+            } else if name == "select" and not parts.is_empty {
+                for part in parts { columns.append(sql_field(part, tables)?.qualified) }
+            } else if name == "insert" and parts.count == 1 and chain.count == 1 {
+                literal = node_at(parts[0])
+                if literal.kind != SyntaxKind.Literal or imported(parts[0], 0, NO_INDEX)? != model { return Err(error_at(step, "expected a table struct literal")) }
+                for i = 2..literal.parts.count {
+                    init = literal.parts[i]
+                    key = name_at(init)
+                    field = lookup(key.clone(), program.types[model].fields)
+                    if field < 0 { return Err(error_at(init, "unknown insert field {key}")) }
+                    column = "\"{key}\""
+                    if columns.contains(column) { return Err(error_at(init, "duplicate insert field {key}")) }
+                    columns.append(column)
+                    changes.append(sql_parameter(node_at(init).parts[0], program.locals[field].ty, values)?)
+                }
+            } else { return Err(error_at(step, "invalid query step {name}")) }
+        }
+        condition = if filters.is_empty { "" } else { " WHERE " + filters.join(" AND ") }
+        sql = ""
+        action = "run"
+        if operation == "all" {
+            if not changes.is_empty { return Err(error_at(index, "set requires update")) }
+            projection = if columns.is_empty { "{table}.*" } else { columns.join(", ") }
+            sql = "SELECT {projection} FROM {table}{joins}{condition}{order}{limit}"
+            action = "query"
+        } else if operation == "insert" {
+            if columns.is_empty { return Err(error_at(index, "expected insert fields")) }
+            sql = "INSERT INTO {table} (" + columns.join(", ") + ") VALUES (" + changes.join(", ") + ") RETURNING *"
+            action = "query"
+        } else {
+            if not joins.is_empty or not order.is_empty or not limit.is_empty or not columns.is_empty { return Err(error_at(index, "select clauses require all")) }
+            if operation == "update" and not changes.is_empty {
+                sql = "UPDATE {table} SET " + changes.join(", ") + condition
+            } else if operation == "delete" and changes.is_empty {
+                sql = "DELETE FROM {table}{condition}"
+            } else { return Err(error_at(index, "invalid database operation")) }
+        }
+        if background { action += "_async" }
+        target = method_id(database, action, false)
+        if operation == "insert" or columns.is_empty and operation == "all" {
+            method = if operation == "insert" { "inserted" } else { "mapped" }
+            if background { method += "_async" }
+            template = names.find(-6 - database * 2, method)
+            if template < 0 { return Err(error_at(index, "missing database mapping method")) }
+            target = specialize(index, template, [model])?
+        }
+        if target < 0 { return Err(error_at(index, "missing database method")) }
+        resolve_use(index, target)?
+        site = site_at(index)
+        text = constant_expr(index, fold_string(sql))
+        array = program.locals[program.functions[target].params[2]].ty
+        list = program.expressions.count
+        program.expressions.append(ProgramExpr { kind: ArrayValue site: site ty: array target: NO_INDEX args: values fields: [] })
+        output = program.functions[target].result
+        if program.functions[target].asynchronous { output = shared_type("Future", output) }
+        program.expressions.append(ProgramExpr { kind: Call site: site ty: output target: target args: [base text list] fields: [] })
+        Ok(program.expressions.count - 1)
+    }
+}
+
+Resolver {
+    check_sql_argument(target: I64, param: I64, part: I64) -> Result {
+        if program.locals[param].name != "sql_literal" { return Ok }
+        if program.files[program.functions[target].site.file].package != "db" { return Ok }
+        if node_at(part).kind != SyntaxKind.Atom or program.token(site_at(part)).kind != LexKind.Text {
+            return Err(error_at(part, "SQL must be a text literal. Pass values separately with $1, $2"))
+        }
+        Ok
+    }
+}

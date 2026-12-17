@@ -125,10 +125,11 @@ Resolver {
             return Ok(TEXT_TYPE)
         }
         ty = type_at_node(index)?
+        if input and part.kind == SyntaxKind.ArrayType and program.types[ty].element == BYTE_TYPE { return Ok(ty) }
         if not program.types[ty].c_type.is_empty or ty <= LAST_BUILTIN and ty != WIDE_TYPE and ty != WIDE_UNSIGNED_TYPE and (ty != UNIT_TYPE or not input) {
             return Ok(ty)
         }
-        Err(error_at(index, "C has no {program.types[ty].name}, a C function takes and gives numbers of up to 64 bits, `Bool`, `Text`, `CText` and handle types"))
+        Err(error_at(index, "C has no {program.types[ty].name}, a C function takes and gives numbers of up to 64 bits, `Bool`, `Text`, `CText` and handle types. It also accepts `[U8]` inputs"))
     }
 
     c_signature(index: I64, release: Text) -> Result {
@@ -156,6 +157,12 @@ Resolver {
                 }
                 slot = local(arg, ty)
                 if param.kind == SyntaxKind.Anonymous { slot.name = "a" }
+                if param.kind == SyntaxKind.Parameter and program.files[file].tree.tokens[param.parts[1]].kind == LexKind.Mut {
+                    if out or node_at(param.parts[0]).kind != SyntaxKind.ArrayType or program.types[ty].element != BYTE_TYPE {
+                        return Err(error_at(arg, "a mutable C buffer needs type `[U8]`"))
+                    }
+                    slot.c_write = true
+                }
                 slot.c_out = out
                 if out and name_at(param.parts[0]) != "CText" { slot.c_release = release.clone() }
                 params.append(program.locals.count)

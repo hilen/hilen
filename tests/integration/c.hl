@@ -144,36 +144,16 @@ test a_call_that_gets_a_value_back_needs_a_name_there {
     `#)
 }
 
-test the_standard_library_runs_sql_in_sqlite {
-    freed(`main {
-        db = open_database(":memory:")?
-        db.run("create table fruit (name text not null, count integer)", [])?
-        db.run("insert into fruit values (?, ?), (?, null)", ["pear" "5" "plum"])?
-        print(db.last_id)
-        print(db.rows("select name, count from fruit order by name", [])?)
-        print(db.rows("select nope from fruit", []))
-        print(db.run("insert into fruit values (?, ?)", ["fig"]))
-        print(db.run("insert into fruit (count) values (?)", ["7"]))
-        db.close()
-    }
-    `, #`2
-    [[Some("pear") Some("5")] [Some("plum") None]]
-    Err("no such column: nope")
-    Err("the SQL has more `?` than the 1 values")
-    Err("NOT NULL constraint failed: fruit.name, in `insert into fruit (count) values ('7')`")
-    `#)
-}
-
 test a_head_with_a_type_c_has_no_value_for_is_refused {
     reject(`import C <math.h> {
         sum [F64] -> F64
     }
-    `, #`main.hl:2:9: C has no [F64], a C function takes and gives numbers of up to 64 bits, `Bool`, `Text`, `CText` and handle types
+    `, #`main.hl:2:9: C has no [F64], a C function takes and gives numbers of up to 64 bits, `Bool`, `Text`, `CText` and handle types. It also accepts `[U8]` inputs
     `#)
     reject(`import C <math.h> {
         wide U128 -> F64
     }
-    `, #`main.hl:2:10: C has no U128, a C function takes and gives numbers of up to 64 bits, `Bool`, `Text`, `CText` and handle types
+    `, #`main.hl:2:10: C has no U128, a C function takes and gives numbers of up to 64 bits, `Bool`, `Text`, `CText` and handle types. It also accepts `[U8]` inputs
     `#)
     reject(`import C <stdio.h> {
         puts CText -> I32
@@ -401,12 +381,10 @@ test only_a_program_that_calls_sqlite_links_it {
         print(sqrt(4))
     }
     `)!)
-    expect(uses_sqlite(`main {
-        open_database(":memory:") {
-            Ok(db) db.close()
-            Err(why) print(why)
-        }
+    expect(uses_sqlite(`import C "sqlite3" <sqlite3.h> {
+        sqlite3_libversion_number -> I32
     }
+    main { print(sqlite3_libversion_number) }
     `)!)
 }
 

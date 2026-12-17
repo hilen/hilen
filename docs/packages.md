@@ -1,5 +1,7 @@
 # Hilen packages
 
+See [Databases](databases.md) for the SQLite and PostgreSQL libraries.
+
 Set `HILEN_REGISTRY` to a local folder or an HTTPS address.
 The default is the `.hilen/registry` folder in your home directory.
 Publish to a local folder. A web server can serve that folder as static files.

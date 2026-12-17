@@ -1,0 +1,9 @@
+Fruit {
+    name: Text
+}
+
+async main {
+    connection = sqlite.open_database(":memory:")?
+    fruits = connection.mapped_async<Fruit>("SELECT upper($1) AS name", [db.bind("pear")]).await?
+    print(fruits[0].name)
+}

@@ -408,6 +408,9 @@ Resolver {
 
     resolve -> Result {
         collect?
+        if names.find(0, "db.Database") >= 0 and names.find(1, "sqlite.open_database") >= 0 and names.find(1, "postgres.open_database") >= 0 {
+            return Err("select one database backend in hilen.toml")
+        }
         check_template_names?
         if testing { collect_tests? }
         for id = 0..constants.count { resolve_constant(id)? }

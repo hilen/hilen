@@ -86,6 +86,10 @@ Resolver {
             if slot >= 0 and program.types[program.locals[slot].ty].family == "Function" { return closure_call(index, slot) }
         }
         if node.kind == SyntaxKind.Call and (name == "sleep" or name == "seed") { return task_builtin(index, name) }
+        if node.kind == SyntaxKind.MethodCall and (name == "all" or name == "all_async" or name == "insert" or name == "update" or name == "delete" or name == "insert_async" or name == "update_async" or name == "delete_async") {
+            built = sql_builder(index)?
+            if built >= 0 { return Ok(built) }
+        }
         if node.kind == SyntaxKind.MethodCall or node.kind == SyntaxKind.Member {
             owner_token = package_at(node.parts[0])
             if owner_token >= 0 {
@@ -421,6 +425,7 @@ Resolver {
                     if target >= 0 {
                         param = program.functions[target].params[args.count]
                         want = program.locals[param].ty
+                        check_sql_argument(target, param, part)?
                         if program.locals[param].c_out {
                             args.append(c_output(part, want, name.clone())?)
                             continue

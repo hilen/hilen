@@ -1,0 +1,16 @@
+import C "hilen_sqlite" <hilen_db.h> {
+    hl_sqlite_driver -> Bool
+}
+import C "sqlite3" <sqlite3.h> {
+    sqlite3_libversion_number -> I32
+}
+
+open_database(url: Text) -> Result<db.Database> {
+    if not hl_sqlite_driver or sqlite3_libversion_number <= 0 { return Err("cannot load sqlite") }
+    db.connect(url)
+}
+
+open_pool(url: Text, limit: I64, timeout_ms: I64) -> Result<db.Pool> {
+    if not hl_sqlite_driver or sqlite3_libversion_number <= 0 { return Err("cannot load sqlite") }
+    db.pool(url, limit, timeout_ms)
+}

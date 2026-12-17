@@ -1,0 +1,5 @@
+[package]
+name = "fruit"
+[dependencies]
+db = { path = "../../../libraries/db" }
+sqlite = { path = "../../../libraries/sqlite" }

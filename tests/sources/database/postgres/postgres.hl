@@ -1,0 +1,15 @@
+test_pool -> Result<db.Pool> {
+    postgres.open_database("host=/dev/null dbname=unavailable connect_timeout=1") {
+        Ok(_) { return Err("opened invalid connection") }
+        Err(_) {}
+    }
+    postgres.open_pool("dbname=postgres", 1, 10)
+}
+
+release_failed(pool: db.Pool) -> Result {
+    conn = pool.acquire?
+    conn.query("SELECT pg_terminate_backend(pg_backend_pid())", []) {
+        Ok(_) Err("expected connection failure")
+        Err(_) Ok
+    }
+}

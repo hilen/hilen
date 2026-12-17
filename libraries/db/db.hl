@@ -1,0 +1,271 @@
+import std.json
+import std.thread
+
+import C <hilen_db.h> {
+    PoolHandle = DbPool
+    SessionHandle = DbSession
+    QueryHandle = DbQuery
+    hl_pool(url: Text, limit: I64, timeout: I64) -> PoolHandle?
+    hl_pool_retain PoolHandle
+    hl_pool_drop PoolHandle
+    hl_acquire PoolHandle -> SessionHandle?
+    hl_retain SessionHandle
+    hl_release SessionHandle
+    hl_db_error -> CText
+    hl_query(session: SessionHandle, sql: Text, count: I64) -> QueryHandle?
+    hl_query_drop QueryHandle
+    hl_bind(query: QueryHandle, kind: I32, data: [U8]) -> Bool
+    hl_execute(query: QueryHandle, background: Bool) -> Bool
+    hl_done QueryHandle -> Bool
+    hl_failure QueryHandle -> CText?
+    hl_rows QueryHandle -> I64
+    hl_columns QueryHandle -> I64
+    hl_name(query: QueryHandle, column: I64) -> CText
+    hl_kind(query: QueryHandle, row: I64, column: I64) -> I32
+    hl_size(query: QueryHandle, row: I64, column: I64) -> I64
+    hl_copy(query: QueryHandle, row: I64, column: I64, mut data: [U8]) -> Bool
+}
+
+Pool { handle: PoolHandle }
+Database { handle: SessionHandle }
+Statement { handle: QueryHandle }
+
+pool(url: Text, limit: I64, timeout_ms: I64) -> Result<Pool> = hl_pool(url, limit, timeout_ms) {
+    Some(handle) Ok(Pool { handle: handle })
+    None Err("invalid database pool settings or allocation failure")
+}
+
+connect(url: Text) -> Result<Database> {
+    single = pool(url, 1, 0)?
+    single.acquire
+}
+
+Pool {
+    clone { hl_pool_retain(handle) }
+    drop { hl_pool_drop(handle) }
+
+    acquire -> Result<Database> = hl_acquire(handle) {
+        Some(session) Ok(Database { handle: session })
+        None Err(hl_db_error)
+    }
+}
+
+Value {
+    Null
+    String(Text)
+    Integer(I64)
+    Decimal(F64)
+    Boolean(Bool)
+    Binary([U8])
+}
+
+Value {
+    send(query: QueryHandle) -> Bool = self {
+        Null hl_bind(query, 0, [])
+        String(s) hl_bind(query, 1, s.bytes)
+        Integer(n) hl_bind(query, 2, "{n}".bytes)
+        Decimal(n) hl_bind(query, 3, "{n}".bytes)
+        Boolean(b) hl_bind(query, 4, "{b}".bytes)
+        Binary(data) hl_bind(query, 5, data)
+    }
+
+    encoded -> Text = self {
+        Null "null"
+        String(s) json(s)
+        Integer(n) json(n)
+        Decimal(n) json(n)
+        Boolean(b) json(b)
+        Binary(data) json(data)
+    }
+}
+
+bind T -> Value = T.type {
+    Text String(a)
+    Bool Boolean(a)
+    Number(info) {
+        if info.bits > 64 or not info.signed and not info.real and info.bits == 64 {
+            refuse("database integers must fit in I64")
+        }
+        if info.real { Decimal(F64(a)) } else { Integer(I64(a)) }
+    }
+    Array(_) Binary(a)
+    Option(_) a {
+        Some(item) bind(item)
+        None Null
+    }
+    _ refuse("unsupported database parameter")
+}
+
+Row {
+    names: [Text]
+    values: [Value]
+}
+
+Row {
+    get(name: Text) -> Result<Value> {
+        for i = 0..names.count {
+            if names[i] == name { return Ok(values[i].clone()) }
+        }
+        Err("missing column {name}")
+    }
+
+    decode -> Result<T> {
+        pairs: [Text] = []
+        seen = Set<Text>()
+        for i = 0..names.count {
+            if not seen.insert(names[i].clone()) { return Err("duplicate column {names[i]}") }
+            encoded = values[i].encoded
+            T.type {
+                Struct(info) {
+                    for field in info.fields {
+                        if field.name == names[i] {
+                            field.type {
+                                Bool { encoded = boolean_text(encoded) }
+                                Option(inner) inner {
+                                    Bool { encoded = boolean_text(encoded) }
+                                    _ {}
+                                }
+                                _ {}
+                            }
+                        }
+                    }
+                }
+                _ refuse("a database row needs a struct")
+            }
+            pairs.append("{json(names[i])}:{encoded}")
+        }
+        from_json("\{{pairs.join(",")}}")
+    }
+}
+
+boolean_text(text: Text) -> Text {
+    if text == "0" { return "false" }
+    if text == "1" { return "true" }
+    text
+}
+
+Statement {
+    drop { hl_query_drop(handle) }
+
+    read(row: I64, column: I64) -> Result<Value> {
+        kind = hl_kind(handle, row, column)
+        if kind == 0 { return Ok(Null) }
+        size = hl_size(handle, row, column)
+        data: [U8] = []
+        data.reserve(size)
+        for i = 0..size { data.append(0) }
+        if not hl_copy(handle, row, column, data) { return Err("cannot read column") }
+        if kind == 5 { return Ok(Binary(data)) }
+        text = Text.from_bytes(data)?
+        if kind == 1 { return Ok(String(text)) }
+        if kind == 2 {
+            number: I64 = from_json(text)?
+            return Ok(Integer(number))
+        }
+        if kind == 3 {
+            real: F64 = from_json(text)?
+            return Ok(Decimal(real))
+        }
+        Ok(Boolean(text == "true"))
+    }
+
+    result -> Result<[Row]> {
+        hl_failure(handle) {
+            Some(reason) { return Err(reason) }
+            None {}
+        }
+        rows: [Row] = []
+        for i = 0..hl_rows(handle) {
+            row = Row { names: [] values: [] }
+            for j = 0..hl_columns(handle) {
+                row.names.append(hl_name(handle, j))
+                row.values.append(read(i, j)?)
+            }
+            rows.append(row)
+        }
+        Ok(rows)
+    }
+}
+
+start_query(session: SessionHandle, sql: Text, values: [Value], background: Bool) -> Result<Statement> {
+    hl_query(session, sql, values.count) {
+        None Err("cannot allocate query")
+        Some(raw) {
+            statement = Statement { handle: raw }
+            for item in values {
+                if not item.send(raw) { return Err("invalid database parameter") }
+            }
+            if not hl_execute(raw, background) { return Err("cannot start database query") }
+            Ok(statement)
+        }
+    }
+}
+
+Database {
+    clone { hl_retain(handle) }
+    drop { hl_release(handle) }
+
+    query(sql_literal: Text, values: [Value]) -> Result<[Row]> {
+        statement = start_query(handle, sql_literal, values, false)?
+        statement.result
+    }
+
+    async query_async(sql_literal: Text, values: [Value]) -> Result<[Row]> {
+        statement = start_query(handle, sql_literal, values, true)?
+        while not hl_done(statement.handle) { sleep(0.001).await }
+        statement.result
+    }
+
+    run(sql_literal: Text, values: [Value]) -> Result {
+        statement = start_query(handle, sql_literal, values, false)?
+        statement.result?
+        Ok
+    }
+
+    begin -> Result = run("BEGIN", [])
+    commit -> Result = run("COMMIT", [])
+    rollback -> Result = run("ROLLBACK", [])
+}
+
+decode_rows<T>(rows: [Row]) -> Result<[T]> {
+    result: [T] = []
+    for row in rows { result.append(row.decode<T>()?) }
+    Ok(result)
+}
+
+Database {
+    mapped<T>(sql_literal: Text, values: [Value]) -> Result<[T]> {
+        statement = start_query(handle, sql_literal, values, false)?
+        decode_rows<T>(statement.result?)
+    }
+
+    async mapped_async<T>(sql_literal: Text, values: [Value]) -> Result<[T]> {
+        statement = start_query(handle, sql_literal, values, true)?
+        while not hl_done(statement.handle) { sleep(0.001).await }
+        decode_rows<T>(statement.result?)
+    }
+
+    inserted<T>(sql_literal: Text, values: [Value]) -> Result<T> {
+        statement = start_query(handle, sql_literal, values, false)?
+        rows = statement.result?
+        if rows.count != 1 { return Err("expected one inserted row") }
+        rows[0].decode<T>()
+    }
+
+    async run_async(sql_literal: Text, values: [Value]) -> Result {
+        statement = start_query(handle, sql_literal, values, true)?
+        while not hl_done(statement.handle) { sleep(0.001).await }
+        statement.result?
+        Ok
+    }
+}
+
+Database {
+    async inserted_async<T>(sql_literal: Text, values: [Value]) -> Result<T> {
+        statement = start_query(handle, sql_literal, values, true)?
+        while not hl_done(statement.handle) { sleep(0.001).await }
+        rows = statement.result?
+        if rows.count != 1 { return Err("expected one inserted row") }
+        rows[0].decode<T>()
+    }
+}

@@ -330,7 +330,7 @@ SyntaxParser {
         items: [I64] = []
         while peek != LexKind.RightParen {
             start = at
-            if not foreign and take(Mut) {}
+            if take(Mut) {}
             id = at
             receiver = method and items.is_empty and take(SelfValue)
             if not receiver { need(Ident)? }

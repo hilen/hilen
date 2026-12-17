@@ -1,0 +1,13 @@
+test_pool -> Result<db.Pool> {
+    sqlite.open_database("/dev/null/unavailable") {
+        Ok(_) { return Err("opened invalid file") }
+        Err(_) {}
+    }
+    sqlite.open_pool(":memory:", 1, 10)
+}
+
+release_failed(pool: db.Pool) -> Result {
+    conn = pool.acquire?
+    conn.begin?
+    conn.run("INSERT INTO \"Fruit\" VALUES (42, 'uncommitted')", [])
+}

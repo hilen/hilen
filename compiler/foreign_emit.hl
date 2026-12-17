@@ -41,6 +41,15 @@ CEmitter {
                 outputs.append(i)
                 continue
             }
+            if program.types[ty].element == BYTE_TYPE {
+                if program.locals[func.params[i]].c_write { heap_writes.insert(heap_base(arg)) }
+                value(arg)?
+                hold(arg, false)
+                qualifier = if program.locals[func.params[i]].c_write { "" } else { "const " }
+                params.append("({qualifier}uint8_t *)t{arg}->data")
+                params.append("(size_t)t{arg}->count")
+                continue
+            }
             input = program.expressions[arg]
             if input.kind == SyntaxKind.Call and input.target >= 0 and program.functions[input.target].c_constant and ty != TEXT_TYPE and program.types[ty].family != "Option" {
                 params.append(program.functions[input.target].name.clone())

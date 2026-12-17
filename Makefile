@@ -67,6 +67,39 @@ $(HL_BUILD)/seed/hl: bootstrap/compiler.tar.gz
 	tar -xzf "$<" -C "$(@D)"
 	cd "$(@D)" && $(CC) -std=c23 -pthread -ffunction-sections -fdata-sections -Wl,-dead_strip program.c std/*.c -lm -o hl
 
-test-standalone: standalone tls
+test-standalone: standalone tls sqlite
 	export HILEN_TEST_COMPILER="$(CURDIR)/$(HL_BUILD)/hl"; unset HILEN_COMPARE_RUNTIME; \
 	for package in $(HL_PACKAGES); do "$$HILEN_TEST_COMPILER" test "$$package" || exit 1; done
+
+DB_DIR = libraries/db/native
+PG_PREFIX ?= $(CURDIR)/target/pg
+
+.PHONY: sqlite postgres
+sqlite: target/native/libhilen_sqlite.a
+postgres: target/native/libhilen_postgres.a
+
+target/native/libhilen_sqlite.a: $(DB_DIR)/database.c $(DB_DIR)/hilen_db.h libraries/sqlite/driver.h
+	mkdir -p $(@D)
+	$(CC) -std=c23 -O2 -DHILEN_SQLITE -c $< -o $(@D)/sqlite.o
+	ar rcs $@ $(@D)/sqlite.o
+
+target/native/libhilen_postgres.a: $(DB_DIR)/database.c $(DB_DIR)/hilen_db.h libraries/postgres/driver.h
+	mkdir -p $(@D)
+	$(CC) -std=c23 -O2 -DHILEN_POSTGRES -I$(PG_PREFIX)/include -c $< -o $(@D)/postgres.o
+	ar rcs $@ $(@D)/postgres.o
+
+DB_COMPILER ?= $(HL_BUILD)/hl
+DB_TEST = tests/sources/database
+
+.PHONY: test-postgres
+test-postgres: postgres
+	@set -eu; \
+	work=$$(mktemp -d /tmp/hilen-pg.XXXXXXXX); \
+	trap 'rm -rf "$$work"' EXIT; \
+	bin="$(PG_PREFIX)/bin"; \
+	"$$bin/initdb" -D "$$work/data" --no-locale -E UTF8 -A trust > "$$work/init.log"; \
+	"$$bin/pg_ctl" -D "$$work/data" -o "-h '' -k $$work" -l "$$work/log" -w start; \
+	trap '"$$bin/pg_ctl" -D "$$work/data" -m fast -w stop && rm -rf "$$work"' EXIT; \
+	sed -e 's|../../../../libraries|$(CURDIR)/libraries|g' $(DB_TEST)/postgres/hilen.toml > "$$work/hilen.toml"; \
+	cp $(DB_TEST)/main.hl $(DB_TEST)/builder.hl $(DB_TEST)/postgres/postgres.hl "$$work/"; \
+	PGHOST="$$work" PGUSER=$$(id -un) "$(DB_COMPILER)" run -I"$(CURDIR)/$(DB_DIR)" -L"$(CURDIR)/target/native" -I"$(PG_PREFIX)/include" -L"$(PG_PREFIX)/lib" "$$work"

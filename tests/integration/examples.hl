@@ -161,7 +161,7 @@ example_outputs -> [Text: Text] {
         `
         "system/input.hl": `Hello, Guest
         `
-        "system/sqlite.hl": `[[Some("PEAR")]]
+        "libraries/sqlite/main.hl": `PEAR
         `
         "system/time.hl": `1970-01-01 00:00:00
         1970-01-01 01:00:00
@@ -207,6 +207,10 @@ example_names(folder: Text, relative: Text) -> Result<[Text]> {
 }
 
 example_words(name: Text, file: Text) -> [Text] {
+    if name == "libraries/sqlite/main.hl" {
+        root = parent_folder(parent_folder(parent_folder(parent_folder(file.clone()))))
+        return ["run" "-I{root}/libraries/db/native" "-L{root}/target/native" file]
+    }
     if name == "system/cli.hl" { return ["run" file "--" "demo" "-r" "src"] }
     if name == "system/subcommands.hl" { return ["run" file "--" "flash" "disk2"] }
     ["run" file]
