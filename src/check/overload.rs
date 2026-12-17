@@ -2,7 +2,7 @@
 //! `==` and `<`, which the other comparisons are built from, `+=`, and the
 //! read and the write of an element of a struct by `[ ]`.
 
-use super::{Operator, body::Scope, expr::unknown};
+use super::{Operator, body::Scope, expr::unknown, template::Dispatch};
 use crate::{
     ast::{self, Overload},
     error::{Error, Pos},
@@ -176,17 +176,14 @@ impl<'a> Scope<'a> {
     ) -> Result<Overloaded, Error> {
         let tables = self.tables;
         let (left_type, right_type) = (self.now(left.ty), self.now(right.ty));
-        let key = (left_type, Operator::Overload(op, right_type));
-        if let Some(&function) = tables.operators.get(&key) {
-            return Ok(Overloaded::Function(function));
-        }
-        let templates = tables.operators_for(op.written(), left_type, Some(right_type));
-        let [template] = templates.as_slice() else {
-            return Ok(Overloaded::Missing);
+        let template = match tables.dispatch(left_type, Operator::Overload(op, right_type)) {
+            Dispatch::Function(id) => return Ok(Overloaded::Function(id)),
+            Dispatch::Template(id) => id,
+            Dispatch::Missing | Dispatch::Ambiguous => return Ok(Overloaded::Missing),
         };
         let values = [right.clone()];
         Ok(
-            match self.copy_of(*template, Some(left), &values, &[pos], (None, None), pos)? {
+            match self.copy_of(template, Some(left), &values, &[pos], (None, None), pos)? {
                 Some(function) => Overloaded::Function(function),
                 None => Overloaded::Waits,
             },

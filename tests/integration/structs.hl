@@ -1,0 +1,755 @@
+test the_point_program_runs {
+    prints(`Point {
+        x: F64
+        y: F64
+    }
+
+    Line {
+        from: Point
+        to: Point
+    }
+
+    Point {
+        length = sqrt(x^2 + y^2)
+
+        move_by(dx: F64, dy: F64) {
+            x += dx
+            y += dy
+        }
+    }
+
+    Point {
+        + Point = Point { x: x + a.x y: y + a.y }
+        - Point = Point { x: x - a.x y: y - a.y }
+    }
+
+    Line {
+        length = (to - from).length
+    }
+
+    origin = Point { x: 0 y: 0 }
+
+    ORIGIN = Point { x: 0 y: 0.4324234 }
+
+    main {
+        start = origin
+        end = Point { x: 3 y: 4 }
+        print(end.length)
+        end.move_by(3, 4)
+        line = Line { from: start to: end }
+        print(line.length)
+        print(line)
+        print(ORIGIN)
+    }
+    `, `5
+    10
+    Line { from: Point { x: 0 y: 0 } to: Point { x: 6 y: 8 } }
+    Point { x: 0 y: 0.4324234 }
+    `)
+}
+
+test a_struct_holds_reals_and_other_structs {
+    prints(`Point { x: F64 y: F64 }
+    Line { from: Point to: Point }
+    main {
+        print(Line { to: Point { y: 4 x: 3 } from: Point { x: 1 y: 2 } }.from.x)
+        print(corner.to.y)
+        print(Point { x: 5 y: 6 }.y)
+        print(corner)
+    }
+
+    corner {
+        Line { from: Point { x: 1 y: 2 } to: Point { x: 3 y: 4 } }
+    }
+    `, `1
+    4
+    6
+    Line { from: Point { x: 1 y: 2 } to: Point { x: 3 y: 4 } }
+    `)
+}
+
+test a_name_of_a_function_can_get_a_new_value {
+    prints(`Point { x: F64 y: F64 }
+    Line { from: Point to: Point }
+    main {
+        n = 2
+        total: F64 = n * 10
+        total = total + 1
+        print(total)
+        p = Point { x: 1 y: 2 }
+        q: Point = p
+        p.x = 5
+        p = Point { x: p.x + 1 y: p.y }
+        print(p)
+        print(q)
+        line = Line { from: p to: q }
+        line.to.x = 9
+        line.from = Point { x: 7 y: 8 }
+        print(line)
+    }
+    `, `21
+    Point { x: 6 y: 2 }
+    Point { x: 1 y: 2 }
+    Line { from: Point { x: 7 y: 8 } to: Point { x: 9 y: 2 } }
+    `)
+}
+
+test a_method_reads_its_struct_by_bare_names {
+    prints(`Point { x: F64 y: F64 }
+    Line { from: Point to: Point }
+    Point {
+        sum { x + y }
+        double_sum { 2 * sum }
+        scaled F64 { Point { x: x * a y: y * a } }
+        same { self }
+        with_x F64 { Point { x: a y: self.y } }
+        plus Point { Point { x: x + a.x y: y + a.y } }
+    }
+
+    Line {
+        sum { from.sum + to.sum }
+    }
+
+    total Point { a.sum }
+
+    main {
+        p = Point { x: 1 y: 2 }
+        print(p.sum)
+        print(p.double_sum)
+        print(p.scaled(10))
+        print(p.same.with_x(7))
+        print(p.plus(p.scaled(2)).sum)
+        print(total(p.scaled(2)))
+        print(Line { from: p to: p.scaled(3) }.sum)
+    }
+    `, `3
+    6
+    Point { x: 10 y: 20 }
+    Point { x: 7 y: 2 }
+    9
+    6
+    12
+    `)
+}
+
+test a_method_that_changes_its_struct_changes_the_var_it_is_called_on {
+    prints(`Counter { count: F64 step: F64 }
+    Pair { left: Counter right: Counter }
+
+    Pair {
+        bump_right { right.bump() }
+        total { left.count + right.count }
+    }
+
+    Counter {
+        bump { count = count + step }
+        bump_twice { bump() self.bump() count }
+        reset { self = Counter { count: 0 step: step } }
+        next { copy = self copy.bump() copy }
+    }
+
+    main {
+        c = Counter { count: 0 step: 5 }
+        c.bump()
+        print(c.count)
+        print(c.bump_twice)
+        print(c)
+        pair = Pair { left: c right: c }
+        pair.right.bump()
+        pair.bump_right()
+        print(pair.left.count)
+        pair.left.reset()
+        print(pair)
+        fixed = pair
+        print(fixed.total)
+        print(fixed.right.next.count)
+        print(fixed.right.count)
+    }
+    `, `5
+    15
+    Counter { count: 15 step: 5 }
+    15
+    Pair { left: Counter { count: 0 step: 5 } right: Counter { count: 25 step: 5 } }
+    25
+    30
+    25
+    `)
+}
+
+test a_method_that_ends_with_a_changing_call_gives_the_changed_struct_back {
+    prints(`Counter { count: F64 }
+
+    Counter {
+        bump { count = count + 1 count }
+        bump_twice { bump bump }
+    }
+
+    main {
+        c = Counter { count: 0 }
+        print(c.bump_twice)
+        print(c.count)
+    }
+    `, `2
+    2
+    `)
+}
+
+test a_bare_call_in_a_method_takes_the_function_when_only_its_count_fits {
+    prints(`Wrap { v: F64 }
+
+    double F64 { 2 * a }
+
+    Wrap {
+        double { double(v) }
+        twice { double }
+    }
+
+    main {
+        w = Wrap { v: 4 }
+        print(w.double)
+        print(w.twice)
+    }
+    `, `8
+    8
+    `)
+}
+
+test a_big_struct_and_an_empty_one_pass_through_functions {
+    prints(`Ten { a: F64 b: F64 c: F64 d: F64 e: F64 f: F64 g: F64 h: F64 i: F64 j: F64 }
+    Empty {}
+    Wrap { before: Empty value: F64 after: Empty }
+
+    ten F64 {
+        Ten { a: a b: a + 1 c: a + 2 d: a + 3 e: a + 4 f: a + 5 g: a + 6 h: a + 7 i: a + 8 j: a + 9 }
+    }
+
+    sum Ten {
+        a.a + a.b + a.c + a.d + a.e + a.f + a.g + a.h + a.i + a.j
+    }
+
+    Ten {
+        shift { a = a + 100 j = j + 100 self }
+    }
+
+    main {
+        print(sum(ten(1)))
+        print(ten(0).j)
+        t = ten(0)
+        print(t.shift.a + t.j)
+        empty = Empty {}
+        print(empty)
+        print(Wrap { before: empty value: 7 after: Empty {} })
+    }
+    `, `55
+    9
+    209
+    Empty {}
+    Wrap { before: Empty {} value: 7 after: Empty {} }
+    `)
+}
+
+test a_wrong_struct_is_refused {
+    reject(`f Pont {
+        1
+    }
+    `, #`main.hl:1:3: unknown type `Pont`
+    `#)
+    reject(`Node { value: F64 next: Node }
+    `, #`main.hl:1:19: a struct cannot hold itself, but `Node` holds itself through this field
+    `#)
+    reject(`A { b: B }
+    B { a: A }
+    `, #`main.hl:1:5: a struct cannot hold itself, but `A` holds itself through this field
+    `#)
+    reject(`A { x: F64 x: F64 }
+    `, #`main.hl:1:12: field `x` is used twice
+    `#)
+    reject(`A {}
+    A {}
+    `, #`main.hl:2:1: struct `A` is defined twice
+    `#)
+    reject(`Point { x: F64 y: F64 }
+    Line { from: Point to: Point }
+    main {
+        print(Point { x: 1 })
+    }
+    `, #`main.hl:4:11: missing field `y` of `Point`
+    `#)
+    reject(`Point { x: F64 y: F64 }
+    Line { from: Point to: Point }
+    main {
+        print(Point { x: 1 z: 2 })
+    }
+    `, #`main.hl:4:24: `Point` has no field `z`
+    `#)
+    reject(`Point { x: F64 y: F64 }
+    Line { from: Point to: Point }
+    main {
+        print(Point { x: 1 x: 2 })
+    }
+    `, #`main.hl:4:24: field `x` is given twice
+    `#)
+    reject(`Point { x: F64 y: F64 }
+    Line { from: Point to: Point }
+    main {
+        print(Pont { x: 1 })
+    }
+    `, #`main.hl:4:11: unknown struct `Pont`
+    `#)
+    reject(`Point { x: F64 y: F64 }
+    Line { from: Point to: Point }
+    f Point {
+        a.z
+    }
+    `, #`main.hl:4:7: `Point` has no field and no method `z`
+    `#)
+    reject(`Point { x: F64 y: F64 }
+    Line { from: Point to: Point }
+    f F64 {
+        a.x
+    }
+    `, `main.hl:4:7: a number has no fields
+    `)
+}
+
+test a_value_of_the_wrong_type_is_refused {
+    reject(`Point { x: F64 y: F64 }
+    Line { from: Point to: Point }
+    f Point {
+        a + 1
+    }
+    `, #`main.hl:4:7: `+` is not defined for a `Point` and an `I64`
+    `#)
+    reject(`Point { x: F64 y: F64 }
+    Line { from: Point to: Point }
+    f Point {
+        1
+    }
+
+    main {
+        print(f(2))
+    }
+    `, #`main.hl:8:13: a `Point` is needed here, but this is an `I64`
+    `#)
+    reject(`Point { x: F64 y: F64 }
+    Line { from: Point to: Point }
+    f -> Point {
+        1
+    }
+    `, #`main.hl:4:5: `f` must give a `Point`, but this is an `I64`
+    `#)
+    reject(`Point { x: F64 y: F64 }
+    Line { from: Point to: Point }
+    f -> Point {
+    }
+    `, #`main.hl:4:1: `f` must give a `Point`, but its body ends without a value
+    `#)
+    reject(`Point { x: F64 y: F64 }
+    Line { from: Point to: Point }
+    main {
+        Point { x: 1 y: 2 }
+    }
+    `, #`main.hl:4:5: `main` can only give a `U8` exit code, end this line with `;` to discard the value
+    `#)
+    reject(`Point { x: F64 y: F64 }
+    Line { from: Point to: Point }
+    main {
+        p: Point = 3
+    }
+    `, #`main.hl:4:16: `p` is declared as a `Point`, but this is an `I64`
+    `#)
+    reject(`Point { x: F64 y: F64 }
+    Line { from: Point to: Point }
+    main {
+        p = Point { x: 1 y: 2 }
+        p.x = p
+    }
+    `, #`main.hl:5:11: an `F64` is needed here, but this is a `Point`
+    `#)
+    reject(`main {
+        x = print(1)
+    }
+    `, `main.hl:2:9: this call gives no value, but a value is needed here
+    `)
+}
+
+test a_name_that_must_not_change_is_refused {
+    prints(`f {
+        1
+    }
+
+    main {
+        x = 1
+        x = x + f
+        f = 5
+        print(x + f)
+    }
+    `, `7
+    `)
+    reject(`Box { v: F64 }
+
+    F64 {
+        * Box {
+            self = 2
+            a
+        }
+    }
+    `, #`main.hl:5:9: `self` is the number of its method and cannot change
+    `#)
+    reject(`Point { x: F64 y: F64 }
+    Line { from: Point to: Point }
+    origin = Point { x: 0 y: 0 }
+
+    main {
+        origin.x = 2
+    }
+    `, `main.hl:6:14: only a variable or a field of it can get a new value
+    `)
+    reject(`main {
+        x = 1
+        x: F64 = 2
+    }
+    `, #`main.hl:3:5: `x` is already defined in this function
+    `#)
+    reject(`main {
+        x = 1
+        x = Empty {}
+    }
+
+    Empty {}
+    `, #`main.hl:3:9: an `I64` is needed here, but this is a `Empty`
+    `#)
+    reject(`main {
+        print(x)
+        x = 1
+    }
+    `, #`main.hl:2:11: unknown name `x`
+    `#)
+}
+
+test literal_fields_keep_evaluation_order_and_infer_delayed_functions {
+    prints(`Gate { limit: T test: T -> Bool }
+    Pair { first: Text second: Text }
+
+    mark Text {
+        print(a)
+        a
+    }
+
+    main {
+        gate = Gate { test: a.count > 2 limit: "pear" }
+        print(gate.test(gate.limit))
+        p = Pair { second: mark("two") first: mark("one") }
+        print(p.first)
+        print(p.second)
+    }
+    `, `true
+    two
+    one
+    one
+    two
+    `)
+}
+
+test read_only_methods_take_the_address_of_a_place_or_temporary {
+    source = `Point { x: I64 }
+
+    Point {
+        double = x * 2
+        triple = self.double + x
+    }
+
+    make I64 -> Point = Point { x: a }
+
+    main {
+        points = [make(2)]
+        print(points[0].triple)
+        print(make(3).double)
+        print(Point { x: 4 }.double)
+    }
+    `
+    prints(source.clone(), `6
+    6
+    8
+    `)
+    c = generated_c(source)
+    expect(c.contains(`Point_double(const Point *self)`))
+    expect(c.contains(`Point_double(self)`))
+}
+
+test struct_operators_read_the_receiver_in_calls_and_collections {
+    source = `Key { id: I64 }
+
+    Key {
+        == Key = id == a.id
+        < Key = id < a.id
+        hash -> U64 = U64(id)
+    }
+
+    main {
+        first = Key { id: 1 }
+        last = Key { id: 2 }
+        print(first < last)
+        print(first == last)
+        print([last first].sorted[0].id)
+        names = [first: 7]
+        print(names[first])
+    }
+    `
+    prints(source.clone(), `true
+    false
+    1
+    7
+    `)
+    c = generated_c(source)
+    expect(c.contains(`hash_Key(const Key *value)`))
+    expect(c.contains(`same_Key(const Key *one, const Key *other)`))
+    expect(c.contains(`order_Key(const Key *one, const Key *other)`))
+}
+
+test a_struct_has_no_commas {
+    prints(`Point {
+        x: F64
+        y: F64
+    }
+
+    Line { from: Point to: Point }
+
+    main {
+        print(Line { from: Point { x: 1 y: 2 } to: Point { x: 3 y: 4 } })
+    }
+    `, `Line { from: Point { x: 1 y: 2 } to: Point { x: 3 y: 4 } }
+    `)
+    reject(`Point { x: F64, y: F64 }
+    `, #`main.hl:1:15: the fields of a struct have no `,` between them
+    `#)
+    reject(`Point {
+        x: F64,
+    }
+    `, #`main.hl:2:11: the fields of a struct have no `,` between them
+    `#)
+    reject(`Point { x: F64 y: F64 }
+    Line { from: Point to: Point }
+    main {
+        print(Point { x: 1, y: 2 })
+    }
+    `, #`main.hl:4:23: the values of a struct have no `,` between them
+    `#)
+    reject(`Point {
+        x: F64
+        5
+    }
+    `, #`main.hl:3:5: expected a field name, found `5`
+    `#)
+    reject(`Point { x: F64 y: F64 }
+    Line { from: Point to: Point }
+    main {
+        print(Point { x: 1 2 })
+    }
+    `, #`main.hl:4:24: expected a field name or `}`, found `2`
+    `#)
+}
+
+test a_wrong_method_is_refused {
+    reject(`Counter { count: F64 }
+    Counter {
+        bump_twice { bump() bump() }
+        bump { count = count + 1 }
+        peek { count }
+    }
+    main {
+        Counter { count: 0 }.bump()
+    }
+    `, #`main.hl:8:26: `bump` changes its struct in line 4 and can only be called on a variable
+    `#)
+    reject(`Counter { count: F64 }
+    Counter {
+        bump_twice { bump() bump() }
+        bump { count = count + 1 }
+        peek { count }
+    }
+    Counter {
+        peek { 1 }
+    }
+    `, #`main.hl:8:5: method `peek` is defined twice for `Counter`
+    `#)
+    reject(`Counter { count: F64 }
+    Counter {
+        bump_twice { bump() bump() }
+        bump { count = count + 1 }
+        peek { count }
+    }
+    main {
+        c = Counter { count: 0 }
+        c.go()
+    }
+    `, #`main.hl:9:7: `Counter` has no method `go`
+    `#)
+    reject(`Counter { count: F64 }
+    Counter {
+        bump_twice { bump() bump() }
+        bump { count = count + 1 }
+        peek { count }
+    }
+    main {
+        c = Counter { count: 0 }
+        c.peek(1)
+    }
+    `, #`main.hl:9:7: wrong number of arguments for `peek`: 0 needed, 1 given
+    `#)
+    reject(`Counter { count: F64 }
+    Counter {
+        bump_twice { bump() bump() }
+        bump { count = count + 1 }
+        peek { count }
+    }
+    main {
+        print(count)
+    }
+    `, #`main.hl:8:11: unknown name `count`
+    `#)
+    reject(`main {
+        print(self)
+    }
+    `, #`main.hl:2:11: `self` is only known inside a method
+    `#)
+    reject(`main {
+        print(1.go())
+    }
+    `, `main.hl:2:13: a number has no methods
+    `)
+    reject(`F64 {
+        double {
+            2 * self
+        }
+    }
+    `, #`main.hl:2:5: `F64` is built in and gets only operators, like `+ C { .. }`, no method with a name
+    `#)
+    reject(`Pont {
+        sum { 1 }
+    }
+    `, #`main.hl:1:1: unknown struct `Pont`
+    `#)
+}
+
+test the_c_defines_a_struct_that_no_code_uses {
+    c = generated_c(`Point {
+        x: F64
+        y: F64
+    }
+
+    Shape {
+        Circle(F64)
+        Rect(F64 F64)
+    }
+
+    Pair {
+        first: T
+        second: T
+    }
+
+    main {
+    }
+    `)
+    expect(c.contains(`typedef struct Point {
+        double x;
+        double y;
+    } Point;
+    `))
+    expect(c.contains(`typedef struct Shape {
+    `))
+    expect(not c.contains(`Pair`))
+}
+
+test a_changing_method_gets_its_struct_by_address {
+    source = `Point {
+        x: F64
+    }
+
+    Point {
+        grow F64 {
+            x += a
+        }
+
+        grown F64 -> F64 {
+            x += a
+            x
+        }
+    }
+
+    main {
+        p = Point { x: 1 }
+        p.grow(2)
+        k = p.grown(3)
+        print(k)
+        print(p.x)
+    }
+    `
+    prints(source.clone(), `6
+    6
+    `)
+    c = generated_c(source)
+    expect(c.contains(`static void Point_grow(Point *self, double a) {`))
+    expect(c.contains(`    self->x = self->x + a;`))
+    expect(c.contains(`static double Point_grown(Point *self, double a) {`))
+    expect(c.contains(`    Point_grow(&p, 2.0);`))
+    expect(c.contains(`    double k = Point_grown(&p, 3.0);`))
+    expect(not c.contains(`_gives`))
+}
+
+test literal_errors_follow_the_order_of_the_values {
+    reject(`Point { x: F64 y: F64 }
+    Line { from: Point to: Point }
+    main {
+        print(Point { x: missing x: 2 })
+    }
+    `, #`main.hl:4:22: unknown name `missing`
+    `#)
+    reject(`Point { x: F64 y: F64 }
+    Line { from: Point to: Point }
+    main {
+        print(Point { x: missing absent: 2 })
+    }
+    `, #`main.hl:4:22: unknown name `missing`
+    `#)
+}
+
+test grouped_methods_can_use_constants_closures_and_later_functions {
+    source = `BASE = 2
+    STEP = BASE + 1
+
+    Counter { count: I64 }
+
+    Counter {
+        static start -> Counter = Counter { count: STEP }
+
+        next = advance(count)
+
+        add I64 {
+            step = count
+            plus: I64 -> I64 = a + step
+            plus(a)
+        }
+    }
+
+    Other { value: I64 }
+
+    advance I64 = a + 1
+
+    main {
+        counter = Counter.start
+        print(counter.next)
+        print(counter.add(4))
+    }
+    `
+    prints(source.clone(), `4
+    7
+    `)
+    c = generated_c(source)
+    rest = after(c, `} Counter;`)
+    parts = rest.split(`typedef struct Other`)
+    expect(parts.count > 1)
+    expect(parts[0].contains(`Counter_start() {`))
+    expect(parts[0].contains(`Counter_next(const Counter *self) {`))
+    expect(parts[0].contains(`Counter_add(const Counter *self,`))
+}

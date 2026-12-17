@@ -1,0 +1,127 @@
+CEmitter {
+    heap_base(id: I64) -> I64 {
+        current = id
+        while program.expressions[current].kind == SyntaxKind.Member or program.expressions[current].kind == SyntaxKind.Index {
+            current = program.expressions[current].args[0]
+        }
+        if program.expressions[current].target == HEAP_DEREF { return current }
+        NO_INDEX
+    }
+
+    heap_call(expr: ProgramExpr, enter: Bool) {
+        if expr.kind != SyntaxKind.Call or expr.target < 0 { return }
+        for i = 0..expr.args.count {
+            id = heap_base(expr.args[i])
+            if id < 0 { continue }
+            if changed(program.functions[expr.target].params[i]) {
+                source += "    heap{id}->changing = {enter};\n"
+            } else {
+                op = if enter { "++" } else { "--" }
+                source += "    heap{id}->readers{op};\n"
+            }
+        }
+    }
+
+    heap_lifetime(ty: I64, drop: Bool) {
+        weak = program.types[ty].family == "Weak"
+        count = if weak { "weak" } else { "strong" }
+        if not drop {
+            source += "    if (value) value->{count}++;\n"
+            return
+        }
+        source += "    if (!value) return;\n"
+        if not weak {
+            inner = program.types[ty].heap
+            source += "    if (--value->strong) return;\n    if (value->data) \{\n"
+            if owning.contains(inner) {
+                name = type_name(inner)
+                source += "        h_drop{inner}(*({name}*)value->data);\n"
+            }
+            source += "        free(value->data);\n        value->data = NULL;\n    }\n"
+        }
+        source += "    if (!--value->weak) \{ free(value); hilen_live--; }\n"
+    }
+
+    custom_lifetime(ty: I64, drop: Bool) {
+        id = program.types[ty].destructor
+        if id < 0 { return }
+        if not drop {
+            source += "    if (value.drop_refs) (*value.drop_refs)++;\n"
+            return
+        }
+        self_id = program.functions[id].receiver
+        arg = if changed(self_id) { "self" } else { "*self" }
+        source += "    if (self->drop_refs && !--*self->drop_refs) \{\n"
+        source += "        free(self->drop_refs);\n        hilen_live--;\n        self->drop_refs = NULL;\n        h_fn{id}_drop({arg});\n    }\n"
+    }
+
+    heap_print(ty: I64) {
+        title = program.types[ty].name.clone()
+        if program.types[ty].family == "Weak" {
+            source += "    h_string(value && value->data ? \"{title}\" : \"{title} empty\", stream);\n"
+            return
+        }
+        inner = program.types[ty].heap
+        name = type_name(inner)
+        source += "    h_string(\"{title} \{\", stream);\n"
+        source += "    {name} item = *({name}*)value->data;\n"
+        fields = program.types[inner].fields.clone()
+        if text_method(inner) >= 0 {
+            source += "    h_char(' ', stream);\n"
+            print_value(inner, "item", false, "stream")
+        } else if not fields.is_empty and program.types[inner].variants.is_empty {
+            for field in fields {
+                source += "    h_string(\" {program.locals[field].name}: \", stream);\n"
+                member = program.locals[field].ty
+                print_value(member, "item.{field_path(inner, field)}", true, "stream")
+            }
+        } else {
+            source += "    h_char(' ', stream);\n"
+            print_value(inner, "item", true, "stream")
+        }
+        source += "    h_string(\" }\", stream);\n"
+    }
+
+    heap_value(id: I64, expr: ProgramExpr, line: Text) -> Result {
+        op = expr.target
+        if op == WEAK_EMPTY {
+            source += "{line}    HHeap *t{id} = NULL;\n"
+            return Ok
+        }
+        if op == HEAP_DEREF {
+            item = place(id)?
+            ty = type_name(expr.ty)
+            source += "{line}    {ty} t{id} = {item};\n"
+            if owning.contains(expr.ty) { source += "    h_retain{expr.ty}(t{id});\n" }
+            return Ok
+        }
+        arg = expr.args[0]
+        value(arg)?
+        source += line
+        if op == HEAP_NEW {
+            source += "    HHeap *t{id} = h_heap(&t{arg}, sizeof t{arg});\n"
+            return Ok
+        }
+        owner = program.expressions[arg].ty
+        inner = program.types[owner].heap
+        if op == HEAP_WEAK {
+            source += "    HHeap *t{id} = t{arg};\n    h_retain{expr.ty}(t{id});\n"
+        } else if op == HEAP_ALIVE {
+            source += "    bool t{id} = t{arg} && t{arg}->data;\n"
+        } else if op == HEAP_GET {
+            ty = type_name(inner)
+            array_option(id, expr.ty, "t{arg} && t{arg}->data", "*({ty}*)t{arg}->data")
+            if owning.contains(inner) {
+                field = program.types[expr.ty].fields[0]
+                source += "    if (t{arg} && t{arg}->data) h_retain{inner}(t{id}.f{field});\n"
+            }
+        } else if op == HEAP_TAKE {
+            ty = type_name(inner)
+            name = c_quoted(program.types[inner].name)
+            source += "    {ty} t{id} = *({ty}*)h_heap_access(t{arg}, {name}, true);\n"
+            source += "    free(t{arg}->data);\n    t{arg}->data = NULL;\n"
+        }
+        release(arg)
+        Ok
+    }
+}

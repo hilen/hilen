@@ -1,0 +1,126 @@
+CEmitter {
+    json_helpers -> Result {
+        reads: [I64] = []
+        writes: [I64] = []
+        for expr in program.expressions {
+            if expr.target == JSON_READ {
+                for ty in expr.fields {
+                    if not reads.contains(ty) { reads.append(ty) }
+                }
+            } else if expr.target == JSON_WRITE or expr.target == JSON_FORMAT {
+                for ty in expr.fields {
+                    if not writes.contains(ty) { writes.append(ty) }
+                }
+            }
+        }
+        if reads.is_empty and writes.is_empty { return Ok }
+        source += JSON_RUNTIME
+        for ty in writes { source += "static void j_write{ty}(HJson *j, {type_name(ty)} v);\n" }
+        for ty in reads { source += "static bool j_read{ty}(HJson *j, {type_name(ty)} *out);\n" }
+        for ty in writes { write_json_type(ty) }
+        for ty in reads { read_json_type(ty)? }
+        Ok
+    }
+
+    json_value(id: I64, expr: ProgramExpr, line: Text) -> Result {
+        arg = expr.args[0]
+        value(arg)?
+        hold(arg, false)
+        root = expr.fields[0]
+        name = "j{id}"
+        if expr.target == JSON_READ {
+            ty = type_name(expr.ty)
+            ok = case_name(expr.ty, 0)
+            err = case_name(expr.ty, 1)
+            success = program.types[expr.ty].fields[0]
+            failure = program.types[expr.ty].fields[1]
+            source += "{line}    HJson {name} = \{.input = t{arg}};\n    {ty} t{id} = \{.tag = {ok}};\n"
+            source += "    if (j_read{root}(&{name}, &t{id}.f{success})) \{\n"
+            source += "        j_space(&{name});\n        if ({name}.at != {name}.input.size) j_expected(&{name}, \"the end of the text\");\n    }\n"
+            source += "    if ({name}.error.size) \{\n"
+            if owning.contains(root) { source += "        h_drop{root}(t{id}.f{success});\n" }
+            source += "        t{id} = ({ty})\{.tag = {err}, .f{failure} = {name}.error};\n    }\n"
+        } else {
+            pretty = expr.target == JSON_FORMAT
+            source += "{line}    HJson {name} = \{.pretty = {pretty}};\n"
+            source += "    j_write{root}(&{name}, t{arg});\n    HText t{id} = {name}.out;\n"
+        }
+        source += "    h_drop{TEXT_TYPE}({name}.path);\n"
+        Ok
+    }
+
+    write_json_type(ty: I64) {
+        item = program.types[ty].clone()
+        method = json_method(program, ty)
+        source += "\nstatic void j_write{ty}(HJson *j, {type_name(ty)} v) \{\n"
+        if ty == TEXT_TYPE {
+            source += "    j_quoted(j, v);\n"
+        } else if ty <= LAST_BUILTIN {
+            if real_type(ty) { source += "    if (!isfinite(v)) j_real_error(j, v);\n" }
+            print_value(ty, "v", false, "(HWriter)\{.text=&j->out}")
+        } else if method >= 0 {
+            param = program.functions[method].receiver
+            arg = if changed(param) { "&v" } else { "v" }
+            if program.ownership.takes.contains(param) and owning.contains(ty) { source += "    h_retain{ty}(v);\n" }
+            source += "    HText text = h_fn{method}_json({arg});\n    h_extend(&j->out, text.bytes, text.size);\n    h_drop{TEXT_TYPE}(text);\n"
+        } else if item.heap >= 0 {
+            source += "    j_write{item.heap}(j, *({type_name(item.heap)}*)v->data);\n"
+        } else if item.family == "Option" {
+            field = item.fields[0]
+            inner = program.locals[field].ty
+            source += "    if (v.tag == {case_name(ty, 1)}) j_put(j, \"null\"); else j_write{inner}(j, v.f{field});\n"
+        } else if item.element >= 0 {
+            source += "    bool first = true;\n    size_t path = j->path.size;\n    j_open(j, \"[\");\n"
+            source += "    for (int64_t i = 0; i < v->count; i++) \{\n        j_item(j, &first);\n        j_index(j, i);\n"
+            source += "        j_write{item.element}(j, (({type_name(item.element)}*)v->data)[i]);\n        j->path.size = path;\n    }\n    j_close(j, \"]\", first);\n"
+        } else if item.key >= 0 {
+            source += "    bool first = true;\n    j_open(j, \"\{\");\n    HPair{ty} *items = v->data;\n"
+            source += "    for (int64_t i = 0; i < v->count; i++) \{\n        j_item(j, &first);\n"
+            numeric = integer_type(item.key) or real_type(item.key)
+            if numeric { source += "        j_put(j, \"\\\"\");\n" }
+            source += "        j_write{item.key}(j, items[i].key);\n"
+            if numeric { source += "        j_put(j, \"\\\"\");\n" }
+            source += "        j_put(j, j->pretty ? \": \" : \":\");\n        j_write{item.mapped}(j, items[i].value);\n    }\n    j_close(j, \"}\", first);\n"
+        } else if not item.variants.is_empty {
+            write_json_cases(ty, item)
+        } else {
+            source += "    bool first = true;\n    size_t path = j->path.size;\n    j_open(j, \"\{\");\n"
+            for field in item.fields {
+                local = program.locals[field].clone()
+                inner = local.ty
+                path = field_path(ty, field)
+                optional = program.types[inner].family == "Option"
+                if optional { source += "    if (v.{path}.tag == {case_name(inner, 0)}) \{\n" }
+                source += "    j_item(j, &first);\n    j_key(j, \"{local.name}\");\n    j_field(j, \"{local.name}\");\n"
+                source += "    j_write{inner}(j, v.{path});\n    j->path.size = path;\n"
+                if optional { source += "    }\n" }
+            }
+            source += "    j_close(j, \"}\", first);\n"
+        }
+        source += "}\n"
+    }
+
+    write_json_cases(ty: I64, item: ProgramType) {
+        selector = if item.payloads.is_empty { "v" } else { "v.tag" }
+        source += "    switch ({selector}) \{\n"
+        for i = 0..item.variants.count {
+            name = item.variants[i]
+            source += "    case {case_name(ty, i)}: \{\n"
+            if item.payloads.is_empty or item.payloads[i].is_empty {
+                source += "        j_put(j, \"\\\"{name}\\\"\");\n"
+            } else {
+                fields = item.payloads[i]
+                source += "        j_open(j, \"\{\");\n        j_line(j);\n        j_key(j, \"{name}\");\n"
+                if fields.count > 1 { source += "        bool first = true;\n        j_open(j, \"[\");\n" }
+                for field in fields {
+                    if fields.count > 1 { source += "        j_item(j, &first);\n" }
+                    source += "        j_write{program.locals[field].ty}(j, v.f{field});\n"
+                }
+                if fields.count > 1 { source += "        j_close(j, \"]\", first);\n" }
+                source += "        j_close(j, \"}\", false);\n"
+            }
+            source += "        break;\n    }\n"
+        }
+        source += "    }\n"
+    }
+}

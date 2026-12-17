@@ -2,7 +2,7 @@
 //! guard and a value that runs.
 
 use super::{
-    super::{known::nothing, numbers::to},
+    super::{known::nothing, numbers::to, typing::{ExpressionRule, Operation}},
     Kind, Scope, ran,
 };
 use crate::{
@@ -178,34 +178,32 @@ impl<'a> Scope<'a> {
                     }
                     None => (self.value(from)?, self.value(to)?),
                 };
-                for (side, value) in [(from, &start), (to, &end)] {
-                    if !self.counts(value.ty) && self.tables.settled(value.ty) {
-                        return Err(Error::at(
-                            side.pos,
-                            format!(
-                                "the end of a range is a number, but this is {}",
-                                self.a(value.ty)
-                            ),
-                        ));
-                    }
-                }
-                // An end that is not known yet, like in the try of a
-                // template, is no mistake.
-                let settled =
-                    self.now(start.ty) != Type::Unknown && self.now(end.ty) != Type::Unknown;
-                if settled && !self.paired(start.ty, end.ty) {
-                    return Err(Error::at(
-                        to.pos,
-                        format!(
-                            "the 2 ends of a range are numbers of 1 type, but these are {} and {}",
-                            self.a(start.ty),
-                            self.a(end.ty)
-                        ),
-                    ));
-                }
-                // The counter is of the type that holds both ends.
                 let (first, last) = (self.now(start.ty), self.now(end.ty));
-                let counted = common(first, last).unwrap_or(first);
+                let rule = self.tables.expression_rule(Operation::RangeEnds, first, last);
+                let counted = match rule {
+                    ExpressionRule::InvalidLeft | ExpressionRule::InvalidRight => {
+                        let (side, value) = if rule == ExpressionRule::InvalidLeft {
+                            (from, &start)
+                        } else {
+                            (to, &end)
+                        };
+                        return Err(Error::at(side.pos, format!(
+                            "the end of a range is a number, but this is {}", self.a(value.ty)
+                        )));
+                    }
+                    ExpressionRule::NumbersDiffer => return Err(Error::at(to.pos, format!(
+                        "the 2 ends of a range are numbers of 1 type, but these are {} and {}",
+                        self.a(start.ty), self.a(end.ty)
+                    ))),
+                    ExpressionRule::Infer => {
+                        self.meet(first, last);
+                        let first = self.now(first);
+                        common(first, self.now(last)).unwrap_or(first)
+                    }
+                    ExpressionRule::UseLeft | ExpressionRule::Wait => first,
+                    ExpressionRule::UseRight => last,
+                    _ => unreachable!("invalid range rule"),
+                };
                 let (from, to) = (self::to(start, counted), self::to(end, counted));
                 self.can_declare(name, *pos)?;
                 if self.find(name).is_some() {

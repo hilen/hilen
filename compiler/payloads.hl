@@ -1,0 +1,168 @@
+Resolver {
+    payload_field(site: SourceSite, ty: I64) -> I64 {
+        id = program.locals.count
+        program.locals.append(ProgramLocal { name: "" ty: ty site: site })
+        id
+    }
+
+    payloads_at(index: I64) -> Result {
+        name = name_at(index)
+        key = scoped(name)
+        id = names.find(0, key)
+        enum_fields(index, id)
+    }
+
+    enum_fields(index: I64, id: I64) -> Result {
+        node = node_at(index)
+        payloads: [[I64]] = []
+        fields: [I64] = []
+        for i = 2..node.parts.count {
+            part = node_at(node.parts[i])
+            slots: [I64] = []
+            for item in part.parts {
+                ty = type_at_node(item)?
+                if ty == id { return Err(error_at(node.parts[i], "an enum cannot hold itself, its value would never end, but `{program.types[id].name}` holds itself through this case")) }
+                if ty == UNIT_TYPE { return Err(error_at(item, "invalid case payload")) }
+                site = site_at(item)
+                slot = payload_field(site, ty)
+                fields.append(slot)
+                slots.append(slot)
+            }
+            payloads.append(slots)
+        }
+        if not fields.is_empty {
+            program.types[id].fields = fields
+            program.types[id].payloads = payloads
+        }
+        Ok
+    }
+
+    wrapped(index: I64, family: Text, success: I64, failure: I64) -> I64 {
+        for id = 0..program.types.count {
+            item = program.types[id]
+            if item.family != family { continue }
+            first = if item.payloads[0].is_empty { UNIT_TYPE } else { program.locals[item.payloads[0][0]].ty }
+            second = if item.payloads[1].is_empty { UNIT_TYPE } else { program.locals[item.payloads[1][0]].ty }
+            if first == success and second == failure { return id }
+        }
+        site = site_at(index)
+        fields: [I64] = []
+        payloads: [[I64]] = []
+        for ty in [success failure] {
+            slots: [I64] = []
+            if ty != UNIT_TYPE {
+                slot = payload_field(site, ty)
+                fields.append(slot)
+                slots.append(slot)
+            }
+            payloads.append(slots)
+        }
+        variants: [Text] = ["Some" "None"]
+        name = "{program.types[success].name}?"
+        if family == "Result" {
+            variants = ["Ok" "Err"]
+            name = "Result"
+            if failure != TEXT_TYPE {
+                name = "Result<{program.types[success].name}, {program.types[failure].name}>"
+            } else if success != UNIT_TYPE { name = "Result<{program.types[success].name}>" }
+        }
+        id = program.types.count
+        program.types.append(ProgramType { name: name family: family variants: variants fields: fields payloads: payloads })
+        id
+    }
+
+    wrapped_type(index: I64) -> Result<I64> {
+        node = node_at(index)
+        if node.kind == SyntaxKind.OptionalType {
+            inner = type_at_node(node.parts[0])?
+            if inner == UNIT_TYPE { return Err(error_at(index, "empty optional type")) }
+            return Ok(wrapped(index, "Option", inner, UNIT_TYPE))
+        }
+        family = name_at(index)
+        params = node_at(node.parts[2])
+        if family == "Option" and params.parts.count != 1 or params.parts.count > 2 { return Err(error_at(index, "wrong type argument count")) }
+        success = UNIT_TYPE
+        failure = if family == "Result" { TEXT_TYPE } else { UNIT_TYPE }
+        if not params.parts.is_empty { success = type_at_node(params.parts[0])? }
+        if params.parts.count == 2 { failure = type_at_node(params.parts[1])? }
+        Ok(wrapped(index, family, success, failure))
+    }
+
+    holds(owner: I64, tag: I64) -> [I64] {
+        if program.types[owner].payloads.is_empty or tag < 0 { return [] }
+        program.types[owner].payloads[tag].clone()
+    }
+
+    bind_pattern(index: I64, owner: I64, tag: I64, steps: [PatternStep]) -> Result<[I64]> {
+        slots: [I64] = []
+        bind_fields(index, owner, tag, [], steps, slots)?
+        Ok(slots)
+    }
+
+    bind_fields(index: I64, owner: I64, tag: I64, path: [I64], steps: [PatternStep], slots: [I64]) -> Result {
+        pattern = node_at(index)
+        fields = holds(owner, tag)
+        for i = 0..fields.count {
+            part = pattern.parts[i + 1]
+            binding = node_at(part)
+            ty = program.locals[fields[i]].ty
+            inner = path.clone()
+            inner.append(fields[i])
+            if binding.kind == SyntaxKind.Pattern {
+                nested = variant_at(part, ty)?
+                bind_fields(part, ty, nested, inner, steps, slots)?
+                continue
+            }
+            if binding.parts[0] >= 0 {
+                written = type_at_node(binding.parts[0])?
+                require_type(part, ty, written)?
+            }
+            name = name_at(part)
+            if name == "_" {
+                slots.append(NO_INDEX)
+                continue
+            }
+            for prior in slots {
+                if prior >= 0 and program.locals[prior].name == name { return Err(error_at(part, "duplicate binding")) }
+            }
+            slot = program.locals.count
+            item = local(part, ty)
+            program.locals.append(item)
+            slots.append(slot)
+            active.append(slot)
+            steps.append(PatternStep { path: inner owner: ty tag: NO_INDEX local: slot })
+        }
+        Ok
+    }
+
+    propagated(index: I64, owner: I64) -> Result<I64> {
+        family = program.types[owner].family.clone()
+        if family != "Result" and family != "Option" {
+            op = if program.token(site_at(index)).kind == LexKind.Question { "?" } else { "!" }
+            return Err(error_at(index, "a `{op}` stands behind a `Result` or an optional value, but this is {describe_number(owner)}"))
+        }
+        if function_id != program.entry and not program.tests.contains(function_id) and program.functions[function_id].name != "main" and program.token(site_at(index)).kind == LexKind.Question {
+            if result <= UNIT_TYPE or program.types[result].family != family {
+                if result < 0 { return Err(error_at(index, "incompatible return type for ?")) }
+                name = program.functions[function_id].name
+                if family == "Result" {
+                    return Err(error_at(index, "this `?` passes an `Err` up, so `{name}` has to give a `Result`, but it gives {describe_number(result)}"))
+                }
+                return Err(error_at(index, "this `?` passes a `None` up, so `{name}` has to give an optional value, but it gives {describe_number(result)}"))
+            }
+            if family == "Result" {
+                from = holds(owner, 1)
+                to = holds(result, 1)
+                if from.count != to.count { return Err(error_at(index, "incompatible error type")) }
+                if not from.is_empty and program.locals[from[0]].ty != program.locals[to[0]].ty {
+                    actual = describe_number(program.locals[from[0]].ty)
+                    want = program.types[program.locals[to[0]].ty].name
+                    return Err(error_at(index, "this `?` passes {actual} error, but this function gives a `{want}` error"))
+                }
+            }
+        }
+        fields = holds(owner, 0)
+        if fields.is_empty { return Ok(UNIT_TYPE) }
+        Ok(program.locals[fields[0]].ty)
+    }
+}

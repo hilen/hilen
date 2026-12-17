@@ -1,0 +1,312 @@
+RecordTemplate {
+    name: Text
+    site: SourceSite
+    parameters: [Text]
+    implicit: Bool
+    defaults: [I64]
+    methods: [SourceSite] = []
+    fields: [Text] = []
+    callbacks: [Text] = []
+}
+
+Resolver {
+    validate_group(index: I64, record: I64) -> Result {
+        group = node_at(index)
+        head = records[record]
+        declared = node_at(group.parts[1])
+        for i = 0..declared.parts.count {
+            if i < head.parameters.count and name_at(declared.parts[i]) == head.parameters[i] { continue }
+            names_written = head.parameters.join(", ")
+            return Err(error_at(declared.parts[i], "a block of methods writes the type names of `{head.name}` as `{head.name}` defines them, `<{names_written}>`"))
+        }
+        methods = Set<Text>()
+        for i = 2..group.parts.count {
+            id = group.parts[i]
+            name = name_at(id)
+            if name.is_empty {
+                method = node_at(id)
+                tree = program.files[file].tree
+                first = tree.tokens[method.token].start.offset
+                end = tree.tokens[method.parts[4] - 1].end
+                signature_text = tree.source.part(first, end - 1)
+                if not methods.insert(signature_text.clone()) {
+                    symbol = c_operator(tree.tokens[method.token].kind)
+                    return Err(error_at(id, "`{symbol}` is defined twice for these types"))
+                }
+            } else if not methods.insert(name.clone()) {
+                return Err(error_at(id, "method `{name}` is defined twice for `{head.name}`"))
+            }
+        }
+        Ok
+    }
+
+    record_depth(id: I64) -> I64 {
+        item = program.types[id]
+        if item.record < 0 { return 0 }
+        depth = 1
+        for inner in item.arguments {
+            nested = record_depth(inner) + 1
+            if depth < nested { depth = nested }
+        }
+        depth
+    }
+
+    record_head(index: I64, name: Text) -> Result<Bool> {
+        node = node_at(index)
+        enumeration = node.kind == SyntaxKind.Enumeration
+        params = node_at(node.parts[0])
+        parameters = declared_names(params.parts)?
+        implicit = parameters.is_empty
+        if implicit { parameters.append("T") }
+        defaults = empty_types(parameters.count)
+        keys: [Text] = []
+        callbacks: [Text] = []
+        for slot = 0..parameters.count {
+            param = parameters[slot]
+            used = false
+            if not implicit {
+                fallback = node_at(params.parts[slot]).parts[0]
+                defaults[slot] = fallback
+                if fallback >= 0 {
+                    if template_slot(fallback, name) { return Err(error_at(fallback, "a default type cannot depend on itself")) }
+                    for other = slot..parameters.count {
+                        if template_slot(fallback, parameters[other]) { return Err(error_at(fallback, "unknown type `{parameters[other]}`")) }
+                    }
+                }
+            }
+            for i = 2..node.parts.count {
+                field = node_at(node.parts[i])
+                if enumeration {
+                    for part in field.parts {
+                        if template_slot(part, param) { used = true }
+                    }
+                } else {
+                    if not template_slot(field.parts[0], param) {
+                        if param != "T" { continue }
+                        reference = bare_record(field.parts[0])?
+                        if reference < 0 or not records[reference].implicit { continue }
+                    }
+                    used = true
+                    key = name_at(node.parts[i])
+                    if node_at(field.parts[0]).kind == SyntaxKind.FunctionType {
+                        callbacks.append(key)
+                    } else {
+                        keys.append(key)
+                    }
+                }
+            }
+            if not used {
+                if implicit { return Ok(false) }
+                return Err(error_at(params.parts[slot], "the type name `{param}` stands in no field and no case of `{name}`, so no value could tell its type"))
+            }
+        }
+        if not enumeration {
+            for i = 2..node.parts.count {
+                field = node_at(node.parts[i])
+                ty = node_at(field.parts[0])
+                if ty.kind == SyntaxKind.TypeName and name_at(field.parts[0]) == name {
+                    return Err(error_at(node.parts[i], "a struct cannot hold itself, but `{name}` holds itself through this field"))
+                }
+                if ty.kind == SyntaxKind.DictionaryType and name_at(ty.parts[0]) == name {
+                    return Err(error_at(index, "the key of a dictionary cannot hold an array, a dictionary, a function, a heap or a `Weak`"))
+                }
+            }
+        }
+        symbol = scoped(name.clone())
+        names.define(-2, symbol, records.count)
+        site = site_at(index)
+        records.append(RecordTemplate { name: name site: site parameters: parameters implicit: implicit defaults: defaults fields: keys callbacks: callbacks })
+        Ok(true)
+    }
+
+    record_type(index: I64, record: I64, arguments: [I64]) -> Result<I64> {
+        head = records[record].clone()
+        if arguments.count != head.parameters.count or arguments.contains(NO_INDEX) {
+            return Err(error_at(index, "cannot infer type arguments for `{head.name}`"))
+        }
+        for i = 0..program.types.count {
+            if program.types[i].record == record and same_types(program.types[i].arguments, arguments) { return Ok(i) }
+        }
+        if specialization_depth >= 48 { return Err(error_at(index, "recursive type expansion")) }
+        labels: [Text] = []
+        for arg in arguments {
+            if record_depth(arg) >= 8 {
+                return Err(error_at(index, "this needs a `{head.name}` with more than 8 templates inside each other. A template that uses itself with a bigger type each time never ends"))
+            }
+            labels.append(program.types[arg].name.clone())
+        }
+        name = "{head.name}<{labels.join(", ")}>"
+        id = program.types.count
+        program.types.append(ProgramType { name: name fields: [] record: record arguments: arguments })
+        prior = file
+        prior_record = current_record
+        prior_template = specializing
+        specializing = NO_INDEX
+        current_record = id
+        file = head.site.file
+        specialization_depth++
+        node = node_at(head.site.node)
+        if node.kind == SyntaxKind.Enumeration {
+            tags = case_names(head.site.node)?
+            program.types[id].variants = tags
+            enum_fields(head.site.node, id)?
+        } else {
+            fields: [I64] = []
+            for i = 2..node.parts.count {
+                field = node.parts[i]
+                ty = type_at_node(node_at(field).parts[0])?
+                if ty == id { return Err(error_at(field, "a struct cannot hold itself, but `{head.name}` holds itself through this field")) }
+                slot = local(field, ty)
+                fields.append(program.locals.count)
+                program.locals.append(slot)
+            }
+            program.types[id].fields = fields
+        }
+        for group in head.methods {
+            file = group.file
+            methods = node_at(group.node)
+            for i = 2..methods.parts.count { signature(methods.parts[i], id)? }
+        }
+        specialization_depth = specialization_depth - 1
+        specializing = prior_template
+        current_record = prior_record
+        file = prior
+        Ok(id)
+    }
+
+    record_defaults(record: I64, chosen: [I64]) -> Result {
+        head = records[record].clone()
+        prior = file
+        prior_names = default_names.clone()
+        prior_types = default_types.clone()
+        for i = 0..chosen.count {
+            if chosen[i] >= 0 or head.defaults[i] < 0 { continue }
+            file = head.site.file
+            default_names = head.parameters.clone()
+            default_types = chosen.clone()
+            chosen[i] = type_at_node(head.defaults[i])?
+        }
+        default_names = prior_names
+        default_types = prior_types
+        file = prior
+        Ok
+    }
+
+    written_record(index: I64, record: I64, types: I64) -> Result<I64> {
+        params = node_at(types)
+        head = records[record].clone()
+        if params.parts.is_empty {
+            if current_record >= 0 and program.types[current_record].record == record { return Ok(current_record) }
+            if specializing >= 0 {
+                template = templates[specializing]
+                open = template.open.index_of(index).value_or(NO_INDEX)
+                if open >= 0 {
+                    owner = concrete[template.parameters.count + open]
+                    if program.types[owner].record != record { return Err(error_at(index, "expected `{head.name}`")) }
+                    return Ok(owner)
+                }
+            }
+            if head.implicit {
+                arg = bound_type("T")
+                if arg >= 0 { return record_type(index, record, [arg]) }
+            }
+            if head.defaults[0] < 0 {
+                examples: [Text] = []
+                for item in head.parameters { examples.append("F64") }
+                hint = examples.join(", ")
+                if head.implicit { return Err(error_at(index, "`{head.name}` with no `< >` is a `{head.name}` of `T`, which is known only in a template, and this code is in none. Write the type in full, like `{head.name}<F64>`")) }
+                return Err(error_at(index, "`{head.name}` is written with its types in `< >` here, like `{head.name}<{hint}>`"))
+            }
+        }
+        count = params.parts.count
+        if count > head.parameters.count or count < head.parameters.count and head.defaults[count] < 0 {
+            return Err(error_at(index, type_count_error(head.name, head.parameters, count, false)))
+        }
+        chosen = empty_types(head.parameters.count)
+        for i = 0..count { chosen[i] = type_at_node(params.parts[i])? }
+        record_defaults(record, chosen)?
+        record_type(index, record, chosen)
+    }
+
+    inferred_record(index: I64, record: I64, saved: [I64: I64]) -> Result<I64> {
+        head = records[record].clone()
+        node = node_at(index)
+        declaration = program.files[head.site.file].tree.nodes[head.site.node].clone()
+        chosen = empty_types(head.parameters.count)
+        for i = 2..node.parts.count {
+            key = name_at(node.parts[i])
+            if not head.fields.contains(key.clone()) { continue }
+            for j = 2..declaration.parts.count {
+                field = program.files[head.site.file].tree.nodes[declaration.parts[j]].clone()
+                if program.files[head.site.file].tree.tokens[field.token].value != key { continue }
+                part = node_at(node.parts[i]).parts[0]
+                rhs = node_at(part)
+                if (rhs.kind == SyntaxKind.ArrayValue or rhs.kind == SyntaxKind.DictionaryValue) and rhs.parts.is_empty { continue }
+                arg = value(part)?
+                saved[i] = arg
+                infer_pattern(head.site.file, field.parts[0], program.expressions[arg].ty, head.parameters, chosen)
+                break
+            }
+            if not chosen.contains(NO_INDEX) { break }
+        }
+        record_defaults(record, chosen)?
+        if chosen.contains(NO_INDEX) and not head.callbacks.is_empty {
+            for i = 2..node.parts.count {
+                if not head.callbacks.contains(name_at(node.parts[i])) { continue }
+                init = node_at(node.parts[i])
+                slot = chosen.index_of(NO_INDEX)!
+                parameter = head.parameters[slot]
+                return Err(error_at(init.parts[0], "nothing here says what `{parameter}` is, so the `a` of this function has no type. Give the function a place whose type is written, like `f: F64 -> F64 = 2 * a`"))
+            }
+        }
+        record_type(index, record, chosen)
+    }
+}
+
+Resolver {
+    register_record_methods -> Result {
+        for unit = 0..program.files.count {
+            file = unit
+            root = node_at(program.files[file].tree.nodes.count - 1)
+            for index in root.parts {
+                if node_at(index).kind != SyntaxKind.Methods { continue }
+                record = imported(index, -2, NO_INDEX)?
+                if record < 0 { continue }
+                validate_group(index, record)?
+                site = site_at(index)
+                records[record].methods.append(site)
+            }
+        }
+        Ok
+    }
+}
+
+Resolver {
+    static_record(index: I64, record: I64, expected: I64) -> Result<I64> {
+        call = node_at(index)
+        name = name_at(index)
+        head = records[record].clone()
+        inputs: [I64] = []
+        if call.kind == SyntaxKind.MethodCall { inputs = node_at(call.parts[2]).parts }
+        for group in head.methods {
+            node = program.files[group.file].tree.nodes[group.node].clone()
+            for i = 2..node.parts.count {
+                method = program.files[group.file].tree.nodes[node.parts[i]].clone()
+                if method.kind != SyntaxKind.StaticMethod or program.files[group.file].tree.tokens[method.token].value != name { continue }
+                if expected >= 0 and program.types[expected].record == record { return Ok(expected) }
+                params = program.files[group.file].tree.nodes[method.parts[2]].parts.clone()
+                if inputs.count != params.count { return Err(error_at(index, "wrong number of arguments for `{name}`: {params.count} needed, {inputs.count} given")) }
+                chosen = empty_types(head.parameters.count)
+                for j = 0..inputs.count {
+                    if not chosen.contains(NO_INDEX) { break }
+                    input = value(inputs[j])?
+                    pattern = program.files[group.file].tree.nodes[params[j]].parts[0]
+                    infer_pattern(group.file, pattern, program.expressions[input].ty, head.parameters, chosen)
+                }
+                record_defaults(record, chosen)?
+                return record_type(index, record, chosen)
+            }
+        }
+        Err(error_at(index, "`{head.name}` has no `static` function `{name}`"))
+    }
+}

@@ -1,0 +1,93 @@
+CEmitter {
+    standard_print(id: I64) -> Text? {
+        expr = program.expressions[id].clone()
+        ty = expr.ty
+        if expr.kind == SyntaxKind.Interpolated { return standard_format(expr, true) }
+        if ty == TEXT_TYPE { return Some("hilen_printf(\"%t\\n\", {standard_view(id)?})") }
+        if ty == INT_TYPE { return Some("hilen_print_int64_line({standard_value(id, false)?})") }
+        if ty == REAL_TYPE { return Some("hilen_print_double_line({standard_value(id, false)?})") }
+        if ty == BOOL_TYPE { return Some("hilen_print_bool_line({standard_value(id, false)?})") }
+        standard_write(id)?
+        Some("hilen_print_c(\"\\n\")")
+    }
+
+    standard_write(id: I64) -> Bool? {
+        ty = program.expressions[id].ty
+        if ty == TEXT_TYPE {
+            text = standard_view(id)?
+            native_code.output += "    hilen_print_text({text});\n"
+            return Some(true)
+        }
+        name = standard_argument(id)?
+        item = program.types[ty].clone()
+        if item.element >= 0 {
+            native_code.output += "    Array_write({name}, &{standard_table(item.element)});\n"
+        } else if item.key >= 0 {
+            native_code.output += "    Dictionary_write({name}, &map{ty});\n"
+        } else if not item.payloads.is_empty {
+            native_code.output += standard_variant_write(ty, name)?
+        } else if named.contains(ty) and item.variants.is_empty {
+            native_code.output += standard_fields(ty, name, item.name)?
+        } else { return None }
+        Some(true)
+    }
+
+    standard_fields(ty: I64, name: Text, title: Text) -> Text? {
+        format = "{title} \{"
+        args = ""
+        for field in program.types[ty].fields.clone() {
+            if program.locals[field].ty != INT_TYPE { return standard_record(ty, name, title) }
+            format += " {program.locals[field].name}: %d"
+            args += ", {name}.{field_path(ty, field)}"
+        }
+        format += " }"
+        Some("    hilen_printf({c_quoted(format)}{args});\n")
+    }
+
+    standard_format(expr: ProgramExpr, line: Bool) -> Text? {
+        parts = program.files[expr.site.file].tree.nodes[expr.site.node].parts.clone()
+        for arg in expr.args {
+            if program.expressions[arg].ty <= LAST_BUILTIN { continue }
+            if not line { return None }
+            for i = 0..=expr.args.count {
+                piece = program.files[expr.site.file].tree.tokens[parts[2 * i]].value.clone()
+                if not piece.is_empty { native_code.output += "    hilen_print_c({c_quoted(piece)});\n" }
+                if i < expr.args.count { standard_write(expr.args[i])?; }
+            }
+            return Some("hilen_print_c(\"\\n\")")
+        }
+        format = ""
+        args: [Text] = []
+        for i = 0..=expr.args.count {
+            piece = program.files[expr.site.file].tree.tokens[parts[2 * i]].value.clone()
+            format += piece.split("%").join("%%")
+            if i == expr.args.count { break }
+            id = expr.args[i]
+            ty = program.expressions[id].ty
+            if ty == TEXT_TYPE {
+                format += "%t"
+                args.append(standard_view(id)?)
+            } else if integer_type(ty) {
+                val = standard_value(id, false)?
+                if ty == WIDE_TYPE { format += "%D" }
+                else if ty == WIDE_UNSIGNED_TYPE { format += "%U" }
+                else {
+                    signed = integer_spec(ty).signed
+                    format += if signed { "%d" } else { "%u" }
+                    cast = if signed { "int64_t" } else { "uint64_t" }
+                    kind = program.expressions[id].kind
+                    if kind == SyntaxKind.Unary { val = "({val})" }
+                    if kind == SyntaxKind.Atom or kind == SyntaxKind.Unary or ty != INT_TYPE and ty != UNSIGNED_TYPE { val = "({cast}){val}" }
+                }
+                args.append(val)
+            } else if real_type(ty) or ty == BOOL_TYPE {
+                format += if ty == BOOL_TYPE { "%b" } else if ty == REAL_TYPE { "%f" } else { "%F" }
+                args.append(standard_value(id, false)?)
+            } else { return None }
+        }
+        if line { format += "\n" }
+        name = if line { "hilen_printf" } else { "hilen_format" }
+        tail = if args.is_empty { "" } else { ", " + args.join(", ") }
+        Some("{name}({c_quoted(format)}{tail})")
+    }
+}

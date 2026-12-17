@@ -12,6 +12,7 @@ mod told;
 
 pub(super) use self::{
     generics::{Generics, Grows},
+    lookup::Dispatch,
     told::Told,
 };
 use super::{Signature, Tables, builder::Made, names::Seen};
@@ -251,7 +252,7 @@ pub(super) enum Want {
 
 /// What a call can mean: a function of the list, or a template that gives
 /// the copy for the types of the call.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Callee {
     Function(usize),
     Template(usize),
@@ -531,7 +532,7 @@ impl<'a> Tables<'a> {
         of: Type,
         pos: Pos,
     ) -> Result<usize, Error> {
-        if let Some(&index) = self.struct_copies.get(&(template, of)) {
+        if let Some(index) = self.struct_copies.find(template, of, 0) {
             return Ok(index);
         }
         let source = self.struct_templates[template].source;
@@ -600,7 +601,7 @@ impl<'a> Tables<'a> {
         });
         self.labels.push(label);
         self.copied.push(Some((template, of)));
-        self.struct_copies.insert((template, of), index);
+        self.struct_copies.define(template, of, 0, index);
         let patterns = self.struct_templates[template].fields.clone();
         let mut fields = Vec::with_capacity(patterns.len());
         for (field, pattern) in source.fields.iter().zip(&patterns) {
@@ -763,7 +764,7 @@ impl<'a> Tables<'a> {
     pub(super) fn grant(&mut self, want: Want) -> Result<bool, Error> {
         match want {
             Want::Struct { template, of, pos } => {
-                if self.struct_copies.contains_key(&(template, of)) {
+                if self.struct_copies.find(template, of, 0).is_some() {
                     return Ok(false);
                 }
                 self.struct_copy(template, of, pos)?;
@@ -774,12 +775,12 @@ impl<'a> Tables<'a> {
                 knowns,
                 asked,
             } => {
-                if self.function_copies.contains_key(&(template, of, knowns)) {
+                if self.function_copies.find(template, of, knowns).is_some() {
                     return Ok(false);
                 }
                 let signature = self.copy(template, of, knowns, asked)?;
                 self.function_copies
-                    .insert((template, of, knowns), self.signatures.len());
+                    .define(template, of, knowns, self.signatures.len());
                 self.signatures.push(signature);
                 self.sources.push(self.templates[template].source);
             }
@@ -791,6 +792,6 @@ impl<'a> Tables<'a> {
     /// The copy of the template at `template` for the key `of`, when it is
     /// made.
     pub(super) fn copy_made(&self, template: usize, of: Type) -> Option<usize> {
-        self.function_copies.get(&(template, of, 0)).copied()
+        self.function_copies.find(template, of, 0)
     }
 }

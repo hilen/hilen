@@ -1,0 +1,444 @@
+SyntaxParser {
+    async_head(index: I64) -> Bool {
+        word(index, "async") and (kind(index + 1) == LexKind.Fn or kind(index + 1) == LexKind.Ident and not capital(index + 1))
+    }
+
+    operator(index: I64) -> Bool = kind(index) {
+        Plus true
+        Minus true
+        Star true
+        Slash true
+        Percent true
+        Caret true
+        EqualEqual true
+        Less true
+        PlusEquals true
+        LeftBracket true
+        _ false
+    }
+
+    body_at(index: I64) -> Bool {
+        kind(index) == LexKind.LeftBrace or kind(index) == LexKind.Arrow or kind(index) == LexKind.Equals
+    }
+
+    method_at(index: I64) -> Bool {
+        if async_head(index) or operator(index) or kind(index) == LexKind.Static { return true }
+        if kind(index) != LexKind.Ident { return false }
+        next = after_angles(index + 1)
+        kind(next) == LexKind.LeftParen or body_at(next) or body_at(after_type(next))
+    }
+
+    constant -> Result<I64> {
+        id = name?
+        ty = -1
+        if take(Colon) { ty = read_type(true)? }
+        if not take(Equals) { return Err("expected `=`") }
+        value = expression?
+        Ok(node(Constant, id, [ty value]))
+    }
+
+    structure(cases: Bool) -> Result<I64> {
+        id = name?
+        types_index = declared(true)?
+        parent = -1
+        if not cases and take(Colon) { parent = read_type(false)? }
+        need(LeftBrace)?
+        parts: [I64] = [types_index parent]
+        while not take(RightBrace) {
+            if cases {
+                if not capital(at) {
+                    if method_at(at) { return Err("a method of `{tokens[id].value}` stands in a block of its own, `{tokens[id].value} \{ .. }` with no cases") }
+                    return Err("an enum holds cases, each starts with a capital letter, like `V4`")
+                }
+                key = name?
+                items: [I64] = []
+                if not newline and take(LeftParen) {
+                    while not take(RightParen) {
+                        if peek == LexKind.Comma { return Err("the types of a case have no `,` between them") }
+                        items.append(read_type(true)?)
+                    }
+                    if items.count < 1 { return Err("empty case") }
+                }
+                parts.append(node(Variant, key, items))
+            } else {
+                if peek == LexKind.Comma { return Err("the fields of a struct have no `,` between them") }
+                if method_at(at) {
+                    owner = tokens[id].value
+                    return Err("a method of `{owner}` stands in a block of its own, `{owner} \{ .. }` with no fields")
+                }
+                if parent >= 0 and capital(at) { return Err("`{tokens[id].value}` has a parent, so it is a struct and holds fields, no cases") }
+                if peek != LexKind.Ident { return Err("expected a field name") }
+                key = name?
+                need(Colon)?
+                ty = read_type(true)?
+                fallback = -1
+                begin = -1
+                if take(Equals) {
+                    begin = at
+                    fallback = expression?
+                }
+                parts.append(node(Field, key, [ty fallback begin]))
+            }
+        }
+        tag: SyntaxKind = if cases { Enumeration } else { Structure }
+        Ok(node(tag, id, parts))
+    }
+
+    function_body(method: Bool, empty: Bool) -> Result<I64> {
+        start = at
+        if take(Equals) {
+            if newline {
+                at = start
+                return Err("the body behind a `=` stands on the line of the `=`")
+            }
+            value = expression?
+            if not ended { return Err("expected the end of the line") }
+            return Ok(node(Tail, at - 1, [value]))
+        }
+        if peek != LexKind.LeftBrace { return Err("missing function body") }
+        if kind(at + 1) == LexKind.Import and word(at + 2, "C") and kind(at + 3) == LexKind.RightBrace {
+            at += 4
+            return Ok(leaf(ImportedBody, start))
+        }
+        changes = kind(at + 1) == LexKind.SelfValue and kind(at + 2) == LexKind.Equals
+        dots = if changes { at + 3 } else { at + 1 }
+        if kind(dots) == LexKind.DotDot {
+            at = dots + 1
+            while not take(RightBrace) {
+                if take(Mut) {
+                    need(Ident)?
+                } else if not take(SelfValue) {
+                    need(Ident)?
+                }
+            }
+            return Ok(node(HiddenBody, start, [dots]))
+        }
+        if not method and empty and kind(at + 1) == LexKind.Ident and kind(at + 2) == LexKind.Colon {
+            index = at + 3
+            while index < tokens.count and tokens[index].start.line == tokens[at + 3].start.line and kind(index) != LexKind.Equals and kind(index) != LexKind.GreaterEqual {
+                index++
+            }
+            if kind(index) != LexKind.Equals and kind(index) != LexKind.GreaterEqual {
+                at = start - 1
+                return Err("`{tokens[at].value}` holds fields, so it is a struct, and the name of a struct starts with a capital letter")
+            }
+        }
+        block
+    }
+
+    function(method: Bool, is_static: Bool) -> Result<I64> {
+        asynchronous = -1
+        if async_head(at) {
+            asynchronous = at
+            at++
+            if peek == LexKind.Fn { at++ }
+        }
+        id = at
+        if method and operator(at) {
+            mark(OperatorName)
+            if take(LeftBracket) {
+                need(RightBracket)?
+                if tight(at) and take(Equals) {}
+            } else {
+                at++
+            }
+            if peek == LexKind.Less and tight(at) { return Err("generic operator") }
+        } else {
+            if capital(at) { return Err("expected function name") }
+            need(Ident)?
+        }
+        after_name = at
+        generics = if tight(at) { declared(false)? } else { group([]) }
+        params = -1
+        if take(LeftParen) {
+            params = parameters(method, false)?
+        } else if type_at(at) {
+            begin = at
+            ty = read_type(false)?
+            param = node(Anonymous, begin, [ty])
+            params = group([param])
+        } else {
+            params = group([])
+        }
+        result = -1
+        if take(Arrow) { result = read_type(true)? }
+        head = at
+        if peek != LexKind.Equals and peek != LexKind.LeftBrace {
+            if ended and not method and at > after_name and nodes[params].parts.count == 1 and nodes[nodes[params].parts[0]].kind == SyntaxKind.Anonymous {
+                label = tokens[id].value.clone()
+                input = tokens[after_name].value.clone()
+                at = id
+                return Err("`{label}` needs a body, a C function stands in a block like `import C <math.h> \{ {label} {input} -> {input} }`")
+            }
+            if at == after_name { return Err("expected `(`, a type, `->`, `=` or `\{`") }
+            if result < 0 { return Err("expected `->`, `=` or `\{`") }
+        }
+        body = function_body(method, nodes[params].parts.is_empty and result < 0)?
+        tag: SyntaxKind = if is_static { StaticMethod } else { Function }
+        Ok(node(tag, id, [asynchronous generics params result head body after_name]))
+    }
+
+    test_item -> Result<I64> {
+        start = at
+        at++
+        if peek == LexKind.Fn { at++ }
+        id = name?
+        if take(LeftParen) { need(RightParen)? }
+        result = -1
+        if take(Arrow) { result = read_type(true)? }
+        head = at
+        body = block?
+        Ok(node(Test, id, [start result head body]))
+    }
+
+    methods -> Result<I64> {
+        library = -1
+        if qualified(at) {
+            library = at
+            at += 2
+        }
+        id = name?
+        args = -1
+        if library < 0 and (word(id, "Array") or word(id, "Dictionary")) {
+            args = types(false, true)?
+        } else {
+            args = declared(false)?
+        }
+        parts: [I64] = [library args]
+        need(LeftBrace)?
+        while not take(RightBrace) {
+            if parts.count > 2 { mark(FunctionHead) }
+            if kind(at + 1) == LexKind.Colon {
+                owner = tokens[id].value
+                return Err("a field of `{owner}` stands in a block of its own, `{owner} \{ .. }` with no methods")
+            }
+            if capital(at) { return Err("a case of `{tokens[id].value}` stands in the block of its cases, `{tokens[id].value} \{ .. }` with no methods") }
+            is_static = take(Static)
+            if peek == LexKind.Fn { at++ }
+            parts.append(function(not is_static, is_static)?)
+        }
+        Ok(node(Methods, id, parts))
+    }
+
+    foreign -> Result<I64> {
+        start = at
+        if peek == LexKind.Fn { at++ }
+        id = name?
+        params = -1
+        if take(LeftParen) {
+            params = parameters(false, true)?
+        } else if type_at(at) {
+            begin = at
+            ty = read_type(false)?
+            param = node(Anonymous, begin, [ty])
+            params = group([param])
+        } else {
+            params = group([])
+        }
+        result = -1
+        if take(Arrow) { result = read_type(false)? }
+        if peek == LexKind.LeftBrace or peek == LexKind.Equals {
+            return Err("`{tokens[id].value}` is a C function, so it has no body")
+        }
+        Ok(node(Foreign, id, [start params result]))
+    }
+
+    imports -> Result<I64> {
+        start = at
+        at++
+        if not word(at, "C") { return Err("`import` takes C functions, so `C` stands behind it") }
+        at++
+        library = -1
+        if take(Text) { library = at - 1 }
+        parts: [I64] = [library]
+        while take(Less) {
+            begin = at - 1
+            while peek != LexKind.Greater {
+                if newline or peek == LexKind.LeftBrace or peek == LexKind.End { break }
+                mark(HeaderToken)
+                at++
+            }
+            if newline or peek != LexKind.Greater {
+                at = begin
+                return Err("a C header ends with `>`, like `<string.h>`")
+            }
+            mark(HeaderToken)
+            at++
+            parts.append(leaf(Header, begin))
+        }
+        if parts.count == 1 {
+            return Err("an `import C` block names the C headers of what it holds in `< >`, like `import C <string.h> \{` or `import C \"sqlite3\" <sqlite3.h> \{`")
+        }
+        need(LeftBrace)?
+        frees = false
+        while not take(RightBrace) {
+            if peek == LexKind.Ident and kind(at + 1) == LexKind.Colon {
+                id = at
+                at += 2
+                ty = read_type(false)?
+                parts.append(node(ForeignConstant, id, [ty]))
+            } else if capital(at) {
+                id = at
+                at++
+                if ended or not take(Equals) {
+                    at = id
+                    label = tokens[id].value
+                    lower = ""
+                    for byte in label.bytes {
+                        lower += letter(if byte >= 'A' and byte <= 'Z' { I64(byte) + 32 } else { I64(byte) })
+                    }
+                    return Err("`{label}` starts with a capital letter, so it is a handle type and its C type stands behind a `=`, like `{label} = {lower} *`. The name of a C function starts with a small letter")
+                }
+                while not ended { at++ }
+                if at == id + 2 { return Err("missing handle type") }
+                parts.append(leaf(Handle, id))
+            } else if word(at + 1, "frees") {
+                id = name?
+                if not word(at + 1, "Text") {
+                    at++
+                    return Err("a C function frees only a `Text`, like `{tokens[id].value} frees Text`")
+                }
+                if frees { return Err("invalid frees declaration") }
+                frees = true
+                at += 2
+                parts.append(leaf(Frees, id))
+            } else {
+                parts.append(foreign?)
+            }
+            if not ended { return Err("expected end of line") }
+        }
+        Ok(node(ImportBlock, start, parts))
+    }
+
+    item -> Result<I64> {
+        if operator(at) {
+            op = c_operator(peek)
+            return Err("`{op}` can only be defined as a method of a struct")
+        }
+        if peek == LexKind.Semicolon { return Err("a `;` stands only behind the last value of a block, which the block then does not give") }
+        if peek == LexKind.Import { return imports }
+        if take(Struct) { return structure(false) }
+        if take(Enum) { return structure(true) }
+        if take(Impl) { return methods }
+        if take(Const) { return constant }
+        if capital(at) {
+            next = after_angles(at + 1)
+            if kind(next) == LexKind.LeftParen {
+                return Err("`{tokens[at].value}` starts with a capital letter, so it is a struct, the name of a function starts with a small letter")
+            }
+            if kind(next) == LexKind.Colon and kind(after_type(next + 1)) == LexKind.LeftBrace {
+                return structure(false)
+            }
+            if kind(at + 1) == LexKind.Equals or kind(at + 1) == LexKind.Colon { return constant }
+            if kind(next) == LexKind.LeftBrace {
+                if capital(next + 1) and kind(next + 2) == LexKind.LeftBrace {
+                    at = next + 1
+                    return Err("`{tokens[at].value}` starts with a capital letter, the name of a method starts with a small letter")
+                }
+                if capital(next + 1) and kind(next + 2) != LexKind.Colon { return structure(true) }
+                if method_at(next + 1) { return methods }
+            }
+            return structure(false)
+        }
+        if qualified(at) and kind(at + 3) == LexKind.LeftBrace and method_at(at + 4) { return methods }
+        if peek != LexKind.Fn and peek != LexKind.Ident { return Err("expected a struct, a function, a constant or `import`") }
+        mark(FunctionHead)
+        if word(at, "test") and (kind(at + 1) == LexKind.Fn or kind(at + 1) == LexKind.Ident and not capital(at + 1)) {
+            return test_item
+        }
+        if peek == LexKind.Fn { at++ }
+        function(false, false)
+    }
+
+    program -> Result {
+        items: [I64] = []
+        while peek != LexKind.End {
+            items.append(item?)
+        }
+        nodes.append(SyntaxNode { kind: Program token: 0 end: at parts: items })
+        Ok
+    }
+}
+
+parse_tokens(tokens: [Lexeme]) -> Result<[SyntaxNode]> {
+    nodes: [SyntaxNode] = []
+    mode = ParseMode { bare: false lines: true spaced: false }
+    parser = SyntaxParser { tokens: tokens nodes: nodes at: 0 split: -1 mode: mode }
+    parser.program?
+    Ok(parser.nodes)
+}
+
+SyntaxTree {
+    source: Text = ""
+    tokens: [Lexeme]
+    comments: [Lexeme]
+    nodes: [SyntaxNode]
+}
+
+parse_source(source: Text) -> Result<SyntaxTree> = parse_document(source, false)
+
+parse_document(source: Text, empty_matches: Bool) -> Result<SyntaxTree> {
+    tokens: [Lexeme] = []
+    comments: [Lexeme] = []
+    for token in scan(source.clone()) {
+        token.kind {
+            Problem {
+                return Err("{token.start.line}:{token.start.column}: {token.value}")
+            }
+            Comment comments.append(token)
+            _ tokens.append(token)
+        }
+    }
+    nodes: [SyntaxNode] = []
+    mode = ParseMode { bare: false lines: true spaced: false }
+    parser = SyntaxParser { tokens: tokens nodes: nodes at: 0 split: -1 mode: mode empty_matches: empty_matches }
+    parser.program {
+        Ok {}
+        Err(why) {
+            pos = parser.tokens[parser.at].start
+            if parser.tokens[parser.at].kind == LexKind.Semicolon { return Err("{pos.line}:{pos.column}: a `;` stands only behind the last value of a block, which the block then does not give") }
+            if (why.starts_with("expected `") or why == "expected the end of the line" or why.starts_with("expected a struct,") or why.starts_with("expected a field name")) and parser.tokens[parser.at].kind != LexKind.End {
+                bad = spelling(source, parser.tokens[parser.at])
+                return Err("{pos.line}:{pos.column}: {why}, found `{bad}`")
+            }
+            if why == "expected a value" and parser.tokens[parser.at].kind != LexKind.End {
+                bad = spelling(source, parser.tokens[parser.at])
+                return Err("{pos.line}:{pos.column}: expected a number, a name or `(`, found `{bad}`")
+            }
+            return Err("{pos.line}:{pos.column}: {why}")
+        }
+    }
+    for id in parser.nodes[parser.nodes.count - 1].parts {
+        node = parser.nodes[id]
+        if node.kind == SyntaxKind.ImportBlock { validate_import(source, parser.tokens, parser.nodes, node)? }
+    }
+    Ok(SyntaxTree { source: source tokens: parser.tokens comments: comments nodes: parser.nodes })
+}
+
+import_name(text: Text, header: Bool) -> Bool {
+    if text.is_empty { return false }
+    for byte in text.bytes {
+        if lex_letter(byte) or lex_digit(byte) or byte == '-' or byte == '+' or byte == '.' { continue }
+        if not header or byte != '/' { return false }
+    }
+    true
+}
+
+validate_import(source: Text, tokens: [Lexeme], nodes: [SyntaxNode], block: SyntaxNode) -> Result {
+    if block.parts[0] >= 0 {
+        library = tokens[block.parts[0]]
+        if not import_name(library.value, false) {
+            return Err("{library.start.line}:{library.start.column}: `{library.value}` is no name of a C library, a library is named like `sqlite3`, with no `lib` and no path")
+        }
+    }
+    for i = 1..block.parts.count {
+        part = nodes[block.parts[i]]
+        if part.kind != SyntaxKind.Header { break }
+        open = tokens[part.token]
+        path = source.part(open.end, tokens[part.end - 1].start.offset - 1)
+        if not import_name(path, true) {
+            return Err("{open.start.line}:{open.start.column}: `{path}` is no name of a C header, a header is named like `string.h` or `sys/stat.h`")
+        }
+    }
+    Ok
+}

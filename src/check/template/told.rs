@@ -3,6 +3,7 @@
 //! name has that type as its key, so a copy of `Pair<F64>` is keyed by `F64`.
 //! One with more has a `Type::Args` that holds the list.
 
+use crate::check::compound::Family;
 use super::{super::Tables, CopyOf, Pattern};
 use crate::typed::Type;
 
@@ -123,15 +124,7 @@ impl<'a> Tables<'a> {
     /// The key of a copy with these types, for a template with more than 1
     /// type name.
     fn args_of(&self, types: Vec<Type>) -> Type {
-        let mut args = self.args.borrow_mut();
-        let at = match args.iter().position(|known| *known == types) {
-            Some(at) => at,
-            None => {
-                args.push(types);
-                args.len() - 1
-            }
-        };
-        Type::Args(at)
+        Type::Args(self.intern(Family::Arguments, &self.args, types, Vec::clone))
     }
 
     /// The types of the key `Type::Args(at)`.

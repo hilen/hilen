@@ -1,0 +1,124 @@
+test a_struct_is_written_by_its_method_text_inside_other_values {
+    freed(`Point {
+        x: F64
+        y: F64
+    }
+
+    Point {
+        text = "({x}, {y})"
+    }
+
+    Shape {
+        Dot(Point)
+        Box(Point Point)
+    }
+
+    Line {
+        from: Point
+        to: Point
+    }
+
+    main {
+        p = Point { x: 1 y: 2 }
+        print(Line { from: p to: p })
+        print(Shape.Box(p p))
+        found: Point? = Some(p)
+        print(found)
+        print([1: p])
+        print("{[p]} and {found}")
+    }
+    `, `Line { from: (1, 2) to: (1, 2) }
+    Box((1, 2) (1, 2))
+    Some((1, 2))
+    [1: (1, 2)]
+    [(1, 2)] and Some((1, 2))
+    `)
+}
+
+test an_enum_and_a_template_struct_are_written_by_their_method_text {
+    freed(`Ip {
+        V4
+        V6
+    }
+
+    Ip {
+        text = self {
+            V4 "IPv4"
+            V6 "IPv6"
+        }
+    }
+
+    Pair {
+        first: T
+        second: T
+    }
+
+    Pair {
+        text = "{first} and {second}"
+    }
+
+    main {
+        print(Ip.V4)
+        print([Ip.V6])
+        print(Pair { first: 1 second: 2 })
+        print(Pair { first: Ip.V4 second: Ip.V6 })
+    }
+    `, `IPv4
+    [IPv6]
+    1 and 2
+    IPv4 and IPv6
+    `)
+}
+
+test a_method_text_that_takes_a_value_or_gives_no_text_is_a_plain_method {
+    prints(`Point {
+        x: F64
+        y: F64
+    }
+
+    Point {
+        text Text = "{x}{a}{y}"
+    }
+
+    Line {
+        from: F64
+        to: F64
+    }
+
+    Line {
+        text = from + to
+    }
+
+    main {
+        p = Point { x: 1 y: 2 }
+        print(p)
+        print(p.text(";"))
+        print(Line { from: 1 to: 2 })
+    }
+    `, `Point { x: 1 y: 2 }
+    1;2
+    Line { from: 1 to: 2 }
+    `)
+}
+
+test a_print_inside_the_method_text_goes_out_before_the_text_it_is_in {
+    freed(`Point {
+        x: F64
+        y: F64
+    }
+
+    Point {
+        text {
+            print("writing")
+            "({x}, {y})"
+        }
+    }
+
+    main {
+        p = Point { x: 1 y: 2 }
+        print("p is {p}")
+    }
+    `, `writing
+    p is (1, 2)
+    `)
+}

@@ -3,6 +3,9 @@
 
 use crate::typed::Type;
 
+#[cfg(not(bootstrap))]
+pub(crate) mod native;
+
 /// A whole number type, like `U8` or `I64`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Whole {
@@ -68,7 +71,18 @@ impl Whole {
     /// The bits of a value of the type, when it has the value: `-1` of an
     /// `I8` is 8 bits that are all 1. `negative` says the value is below 0
     /// by `size`.
+    #[cfg(not(bootstrap))]
     pub fn bits_of(self, size: u128, negative: bool) -> Option<u128> {
+        native::bits_of(self, size, negative)
+    }
+
+    #[cfg(bootstrap)]
+    pub fn bits_of(self, size: u128, negative: bool) -> Option<u128> {
+        self.reference_bits(size, negative)
+    }
+
+    #[cfg(any(bootstrap, test))]
+    fn reference_bits(self, size: u128, negative: bool) -> Option<u128> {
         if !negative || size == 0 {
             return (size <= self.most()).then_some(size);
         }
@@ -136,6 +150,14 @@ pub fn all() -> Vec<Type> {
 /// nothing lost. A 64 bit real holds every whole number of 32 bits, and a
 /// 32 bit real every one of 16 bits.
 pub fn fits(from: Type, to: Type) -> bool {
+    #[cfg(bootstrap)]
+    return reference_fits(from, to);
+    #[cfg(not(bootstrap))]
+    native::fits(from, to)
+}
+
+#[cfg(any(test, bootstrap))]
+fn reference_fits(from: Type, to: Type) -> bool {
     match (from, to) {
         _ if from == to => true,
         (Type::Whole(from), Type::Whole(to)) => match (from.signed, to.signed) {
@@ -153,6 +175,12 @@ pub fn fits(from: Type, to: Type) -> bool {
 /// The type an operator between a value of `one` and a value of `other` works
 /// in: the one of the 2 that holds every value of both. None when neither
 /// does, like for an `I64` and an `F64`.
+#[cfg(not(bootstrap))]
+pub fn common(one: Type, other: Type) -> Option<Type> {
+    native::common(one, other)
+}
+
+#[cfg(bootstrap)]
 pub fn common(one: Type, other: Type) -> Option<Type> {
     if fits(one, other) {
         Some(other)

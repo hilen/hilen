@@ -1,0 +1,116 @@
+test a_struct_alone_gives_every_method_and_a_list_only_its_own {
+    unit = source_unit("geo.hl", `Point { x: I64 }
+    Point { length -> I64 = x }
+    Shape { x: I64 }
+    Shape {
+        area -> I64 = x
+        + Shape -> Shape = a
+        perimeter -> I64 = x
+    }
+    area -> I64 = 2
+    TAU = 6.28
+    helper {}`)!
+    names = Set<Text>()
+    library_names(unit, names)
+    selected = export_names("export.hl", "geo", `// what geo gives
+    Point
+    Shape { area + }
+    area
+    TAU`, names)!
+    expect(selected.join(" ") == "Point Shape Shape. Shape.area Shape.+ area TAU")
+    program = compiler.check_entry([unit.clone()], "")!
+    view = LibraryView { program: program sources: ["geo.hl": unit.tree.source] exports: selected private: Set<Text>() }
+    text = view.public_text!
+    expect(text.contains("length") and text.contains("area") and text.contains("+ Shape"))
+    expect(not text.contains("perimeter") and not text.contains("helper"))
+}
+
+test a_struct_of_another_library_has_the_library_in_front {
+    unit = source_unit("tools.hl", `geo.Point { far -> Bool = true }
+    Grid { x: I64 }
+    Grid {
+        [] I64 -> I64 = a
+        []=(i: I64, value: I64) { x = value }
+        == Grid -> Bool = true
+    }`)!
+    names = Set<Text>()
+    library_names(unit, names)
+    selected = export_names("export.hl", "tools", `geo.Point { far }
+    Grid { [] []= == }`, names)!
+    expect(selected.join(" ") == "geo.Point geo.Point. geo.Point.far Grid Grid. Grid.[] Grid.[]= Grid.==")
+}
+
+test a_mistake_in_the_file_is_told_with_its_place {
+    declared = ["Point" "Point." "Shape" "Shape." "Shape.area"].set
+    errors = [
+        "Point\nPoint\n": #`export.hl: `Point` stands twice in export.hl`#
+        `Shape { area`: #`export.hl: the list of `Shape` has no `}``#
+        "42": #`export.hl: `42` is no name of a struct, a function or a constant`#
+        `Point { ( }`: #`export.hl: `(` is no method of `Point``#
+    ]
+    for source in errors.keys {
+        export_names("export.hl", "geo", source.clone(), declared) {
+            Ok(_) expect(false)
+            Err(why) expect(why == errors[source])
+        }
+    }
+}
+
+test the_file_is_written_1_name_on_a_line {
+    text = compiler.format_source(`// top
+    Point   {length +}  area // the area
+
+
+
+    TAU
+    `)!
+    expect(text == `// top
+    Point { length + }
+    area // the area
+
+    TAU
+    `)
+}
+
+test the_comment_above_a_thing_is_the_lines_right_above_it {
+    unit = source_unit("lib.hl", `// far
+
+    // one
+      // two
+    thing {}
+    last {} // tail
+    same {}`)!
+    program = compiler.check_entry([unit.clone()], "")!
+    view = LibraryView { program: program sources: ["lib.hl": unit.tree.source] exports: ["thing" "last" "same"] private: Set<Text>() }
+    expect(view.comments(0, 0, "") == "// one\n// two\n")
+    expect(view.comments(0, 3, "") == "")
+    expect(view.comments(0, 6, "") == "")
+}
+
+test each_name_has_the_line_its_code_starts_on {
+    root = capture("/usr/bin/mktemp", ["-d"])!.output.trim
+    write_file(join_path(root, "hilen.toml"), `[package]
+    name = "geo"
+    `)!
+    write_file(join_path(root, "geo.hl"), `area(w: F64, h: F64) -> F64 = w * h
+
+    // A point.
+    Point { x: F64 y: F64 }
+
+    Point {
+        length -> F64 = 1
+    }
+
+    import C <ctype.h> {
+        toupper I32 -> I32
+    }
+    `)!
+    path = join_path(root, "export.hl")
+    write_file(path, `area
+    Point { length }
+    toupper
+    `)!
+    result = editor_explicit(editor_uri(path), [:])
+    expect(run("/bin/rm", ["-rf" root])! == 0)
+    expect(json(result!.starts) == "[[0,0],[1,2],[2,9]]")
+}

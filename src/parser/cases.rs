@@ -1,7 +1,7 @@
 //! Enums: the block of an enum with its cases, a case as a value, and a
 //! match, which runs the arm of the case a value is.
 
-mod nested;
+pub(super) mod nested;
 
 use std::mem::replace;
 

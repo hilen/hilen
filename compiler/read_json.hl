@@ -1,0 +1,140 @@
+CEmitter {
+    read_json_type(ty: I64) -> Result {
+        item = program.types[ty].clone()
+        name = type_name(ty)
+        source += "\nstatic bool j_value{ty}(HJson *j, {name} *out) \{\n"
+        if ty == TEXT_TYPE {
+            source += "    return j_string(j, out);\n"
+        } else if ty == BOOL_TYPE {
+            source += "    if (j_word(j, \"true\")) \{ *out = true; return true; }\n    if (j_word(j, \"false\")) \{ *out = false; return true; }\n    return j_expected(j, \"true or false\");\n"
+        } else if integer_type(ty) {
+            spec = integer_spec(ty)
+            source += "    unsigned __int128 number = 0;\n    if (!j_number(j, \"{item.name}\", {spec.bits}, {spec.signed}, &number, NULL)) return false;\n"
+            source += "    *out = ({name})number;\n    return true;\n"
+        } else if real_type(ty) {
+            source += "    double number = 0;\n    if (!j_number(j, \"{item.name}\", 0, true, NULL, &number)) return false;\n"
+            source += "    *out = ({name})number;\n    return true;\n"
+        } else if item.heap >= 0 {
+            source += "    {type_name(item.heap)} value = \{0};\n    *out = h_heap(&value, sizeof value);\n"
+            source += "    return j_read{item.heap}(j, (*out)->data);\n"
+        } else if item.family == "Option" {
+            field = item.fields[0]
+            source += "    if (j_word(j, \"null\")) \{ out->tag = {case_name(ty, 1)}; return true; }\n"
+            source += "    out->tag = {case_name(ty, 0)};\n    return j_read{program.locals[field].ty}(j, &out->f{field});\n"
+        } else if item.element >= 0 {
+            inner = item.element
+            element = type_name(inner)
+            source += "    if (!j_take(j, '[')) return j_expected(j, \"an array\");\n"
+            source += "    HArray *a = *out = h_array(__builtin_FILE(), __builtin_LINE());\n    if (j_take(j, ']')) return true;\n"
+            source += "    size_t path = j->path.size;\n    for (;;) \{\n        j_index(j, a->count);\n"
+            source += "        {element} next = \{0};\n        h_append(a, &next, sizeof next, __builtin_FILE(), __builtin_LINE());\n"
+            source += "        if (!j_read{inner}(j, &(({element}*)a->data)[a->count - 1])) return false;\n"
+            source += "        j_space(j);\n        if (j_peek(j) != ']' && j_peek(j) != ',') return j_expected(j, \"\\140,\\140 or \\140]\\140\");\n"
+            source += "        j->path.size = path;\n        if (j_take(j, ']')) return true;\n        j_take(j, ',');\n    }\n"
+        } else if item.key >= 0 {
+            read_json_dict(ty, item)
+        } else if not item.variants.is_empty {
+            read_json_cases(ty, item)
+        } else {
+            read_json_struct(ty, item)?
+        }
+        source += "}\n\nstatic bool j_read{ty}(HJson *j, {name} *out) \{\n"
+        source += "    if (j->depth >= 512) return j_error(j, \"JSON nesting too deep\");\n    j->depth++;\n    j_space(j);\n"
+        source += "    bool valid = j_value{ty}(j, out);\n    j->depth--;\n    return valid;\n}\n"
+        Ok
+    }
+
+    read_json_struct(owner: I64, item: ProgramType) -> Result {
+        source += "    size_t opened = j->at, path = j->path.size;\n    if (!j_take(j, '\{')) return j_expected(j, \"an object\");\n"
+        for field in item.fields {
+            inner = program.locals[field].ty
+            source += "    bool seen{field} = false;\n"
+            if program.types[inner].family == "Option" {
+                source += "    out->{field_path(owner, field)}.tag = {case_name(inner, 1)};\n"
+            }
+        }
+        source += "    if (!j_take(j, '}')) for (;;) \{\n"
+        source += "        HText key = \{0};\n        if (!j_string(j, &key)) \{ h_drop4(key); return false; }\n"
+        source += "        j_space(j);\n        if (!j_take(j, ':')) \{ h_drop4(key); return j_expected(j, \"\\140:\\140\"); }\n"
+        for field in item.fields {
+            slot = program.locals[field].clone()
+            inner = slot.ty
+            source += "        if (j_named(key, \"{slot.name}\")) \{\n            h_drop4(key);\n            j_field(j, \"{slot.name}\");\n"
+            if owning.contains(inner) {
+                source += "            if (seen{field}) \{ h_drop{inner}(out->{field_path(owner, field)}); out->{field_path(owner, field)} = ({type_name(inner)})\{0}; }\n"
+            }
+            source += "            if (!j_read{inner}(j, &out->{field_path(owner, field)})) return false;\n            seen{field} = true;\n        } else "
+        }
+        source += "        \{ h_drop4(key); if (!j_skip(j, 0)) return false; }\n"
+        source += "        j->path.size = path;\n        j_space(j);\n        if (j_take(j, '}')) break;\n"
+        source += "        if (!j_take(j, ',')) return j_expected(j, \"\\140,\\140 or \\140}\\140\");\n    }\n"
+        for field in item.fields {
+            slot = program.locals[field].clone()
+            if program.defaults.contains(field) {
+                default_id = program.defaults[field]
+                source += "    if (!seen{field}) \{\n"
+                value(default_id)?
+                source += "        out->{field_path(owner, field)} = t{default_id};\n    }\n"
+            } else if program.types[slot.ty].family != "Option" {
+                source += "    if (!seen{field}) \{ j->at = opened; return j_error(j, \"the key \\\"{slot.name}\\\" is missing\"); }\n"
+            }
+        }
+        if item.destructor >= 0 { source += "    out->drop_refs = h_drop_counter();\n" }
+        source += "    return true;\n"
+        Ok
+    }
+
+    read_json_dict(ty: I64, item: ProgramType) {
+        key = item.key
+        mapped = item.mapped
+        source += "    if (!j_take(j, '\{')) return j_expected(j, \"an object\");\n    *out = h_array(__builtin_FILE(), __builtin_LINE());\n"
+        source += "    if (j_take(j, '}')) return true;\n    for (;;) \{\n        HPair{ty} pair = \{0};\n        size_t start = j->at;\n"
+        if integer_type(key) or real_type(key) {
+            source += "        HText text = \{0};\n        if (!j_string(j, &text)) \{ h_drop4(text); return false; }\n"
+            source += "        HJson k = \{.input = text};\n        if (!j_read{key}(&k, &pair.key) || k.at != text.size) \{\n"
+            source += "            j->at = start;\n            j_error(j, \"expected a key that is a number of the type {program.types[key].name}, found \\\"%.*s\\\"\", (int)text.size, text.bytes ? text.bytes : \"\");\n"
+            source += "            h_drop4(k.error);\n            h_drop4(text);\n            return false;\n        }\n        h_drop4(text);\n"
+        } else {
+            source += "        if (!j_read{key}(j, &pair.key)) goto bad;\n"
+        }
+        source += "        j_space(j);\n        if (!j_take(j, ':')) \{ j_expected(j, \"\\140:\\140\"); goto bad; }\n"
+        source += "        if (!j_read{mapped}(j, &pair.value)) goto bad;\n        h_put{ty}(*out, pair, __builtin_FILE(), __builtin_LINE());\n"
+        source += "        j_space(j);\n        if (j_take(j, '}')) return true;\n        if (!j_take(j, ',')) return j_expected(j, \"\\140,\\140 or \\140}\\140\");\n        continue;\n    bad:\n"
+        if owning.contains(key) { source += "        h_drop{key}(pair.key);\n" }
+        if owning.contains(mapped) { source += "        h_drop{mapped}(pair.value);\n" }
+        source += "        return false;\n    }\n"
+    }
+
+    read_json_cases(ty: I64, item: ProgramType) {
+        tag = if item.payloads.is_empty { "*out" } else { "out->tag" }
+        source += "    bool object = j_take(j, '\{');\n    size_t opened = j->at, path = j->path.size;\n"
+        source += "    HText key = \{0};\n    if (!j_string(j, &key)) \{ h_drop4(key); return false; }\n"
+        for i = 0..item.variants.count {
+            name = item.variants[i]
+            empty = item.payloads.is_empty or item.payloads[i].is_empty
+            source += "    if (object == {not empty} && j_named(key, \"{name}\")) \{\n        h_drop4(key);\n"
+            source += "        {tag} = {case_name(ty, i)};\n"
+            if not empty {
+                fields = item.payloads[i]
+                source += "        j_space(j);\n        if (!j_take(j, ':')) return j_expected(j, \"\\140:\\140\");\n"
+                source += "        j_field(j, \"{name}\");\n        size_t part = j->path.size;\n"
+                if fields.count > 1 {
+                    source += "        if (!j_take(j, '[')) return j_expected(j, \"an array of {fields.count} values\");\n"
+                }
+                for k = 0..fields.count {
+                    field = fields[k]
+                    if k > 0 { source += "        if (!j_take(j, ',')) return j_expected(j, \"\\140,\\140\");\n" }
+                    if fields.count > 1 { source += "        j->path.size = part;\n        j_index(j, {k});\n" }
+                    source += "        if (!j_read{program.locals[field].ty}(j, &out->f{field})) return false;\n        j_space(j);\n"
+                }
+                if fields.count > 1 {
+                    source += "        if (!j_take(j, ']')) return j_expected(j, \"\\140]\\140 behind {fields.count} values\");\n"
+                }
+                source += "        j->path.size = path;\n        if (!j_take(j, '}')) return j_expected(j, \"\\140}\\140\");\n"
+            }
+            source += "        return true;\n    }\n"
+        }
+        source += "    h_drop4(key);\n    j->at = opened;\n"
+        source += "    return j_expected(j, object ? \"a case of {item.name} with a value\" : \"a case of {item.name} with no value\");\n"
+    }
+}

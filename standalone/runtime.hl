@@ -1,0 +1,148 @@
+RUNTIME_COMPLEX_H = `#ifndef HILEN_COMPLEX_HL_H
+#define HILEN_COMPLEX_HL_H
+#include <complex.h>
+
+static inline double complex hilen_op_C_add_C(double complex left, double complex right) {
+    return left + right;
+}
+#endif
+`
+
+RUNTIME_TEXT_API = `#ifndef HILEN_TEXT_HL_H
+#define HILEN_TEXT_HL_H
+#include <stddef.h>
+#include "text.h"
+
+static inline TextView hilen_view(const char *bytes, size_t size) {
+    return (TextView){bytes ? bytes : "", (int64_t)size};
+}
+#endif
+`
+
+RUNTIME_STD_H = `#ifndef HILEN_STD_H
+#define HILEN_STD_H
+#define _DEFAULT_SOURCE
+#define _DARWIN_C_SOURCE
+#include "array.h"
+#include "callbacks.h"
+#include "dictionary.h"
+#include "file.h"
+#include "function.h"
+#include "heap.h"
+#include "memory.h"
+#include "number.h"
+#include "option.h"
+#include "print.h"
+#include "process.h"
+#include "random.h"
+#include "result.h"
+#include "system.h"
+#include "text.hl.h"
+#include "thread.h"
+#include "time.h"
+#endif
+`
+
+RUNTIME_NET_C = embed_text("../std/net.c")
+RUNTIME_READY_C = embed_text("../std/readiness.c")
+RUNTIME_NET_H = embed_text("../std/hilen_net.h")
+RUNTIME_ARRAY_C = embed_text("../std/array.c")
+RUNTIME_ARRAY_H = embed_text("../std/array.h")
+RUNTIME_CALLBACKS_C = embed_text("../std/callbacks.c")
+RUNTIME_CALLBACKS_H = embed_text("../std/callbacks.h")
+RUNTIME_DICTIONARY_C = embed_text("../std/dictionary.c")
+RUNTIME_DICTIONARY_H = embed_text("../std/dictionary.h")
+RUNTIME_FILE_C = embed_text("../std/file.c")
+RUNTIME_FILE_H = embed_text("../std/file.h")
+RUNTIME_FUNCTION_C = embed_text("../std/function.c")
+RUNTIME_FUNCTION_H = embed_text("../std/function.h")
+RUNTIME_HEAP_C = embed_text("../std/heap.c")
+RUNTIME_HEAP_H = embed_text("../std/heap.h")
+RUNTIME_MEMORY_C = embed_text("../std/memory.c")
+RUNTIME_MEMORY_H = embed_text("../std/memory.h")
+RUNTIME_NUMBER_H = embed_text("../std/number.h")
+RUNTIME_OPTION_H = embed_text("../std/option.h")
+RUNTIME_SHORTEST_C = embed_text("../std/shortest.c")
+RUNTIME_PRINT_C = embed_text("../std/print.c")
+RUNTIME_PRINT_H = embed_text("../std/print.h")
+RUNTIME_PROCESS_C = embed_text("../std/process.c")
+RUNTIME_PROCESS_H = embed_text("../std/process.h")
+RUNTIME_RANDOM_C = embed_text("../std/random.c")
+RUNTIME_RANDOM_H = embed_text("../std/random.h")
+RUNTIME_RESULT_H = embed_text("../std/result.h")
+RUNTIME_SYSTEM_C = embed_text("../std/system.c")
+RUNTIME_SYSTEM_H = embed_text("../std/system.h")
+RUNTIME_TASKS_C = embed_text("../std/tasks.c")
+RUNTIME_TEXT_C = embed_text("../std/text.c")
+RUNTIME_TEXT_H = embed_text("../std/text.h")
+RUNTIME_THREAD_C = embed_text("../std/thread.c")
+RUNTIME_THREAD_H = embed_text("../std/thread.h")
+RUNTIME_TIME_C = embed_text("../std/time.c")
+RUNTIME_TIME_H = embed_text("../std/time.h")
+
+RuntimeFile {
+    name: Text
+    code: Text
+}
+
+runtime_files -> [RuntimeFile] {
+    [
+        RuntimeFile { name: "hilen_net.h" code: RUNTIME_NET_H }
+        RuntimeFile { name: "net.c" code: RUNTIME_NET_C }
+        RuntimeFile { name: "readiness.c" code: RUNTIME_READY_C }
+        RuntimeFile { name: "array.c" code: RUNTIME_ARRAY_C }
+        RuntimeFile { name: "array.h" code: RUNTIME_ARRAY_H }
+        RuntimeFile { name: "callbacks.c" code: RUNTIME_CALLBACKS_C }
+        RuntimeFile { name: "callbacks.h" code: RUNTIME_CALLBACKS_H }
+        RuntimeFile { name: "dictionary.c" code: RUNTIME_DICTIONARY_C }
+        RuntimeFile { name: "dictionary.h" code: RUNTIME_DICTIONARY_H }
+        RuntimeFile { name: "file.c" code: RUNTIME_FILE_C }
+        RuntimeFile { name: "file.h" code: RUNTIME_FILE_H }
+        RuntimeFile { name: "function.c" code: RUNTIME_FUNCTION_C }
+        RuntimeFile { name: "function.h" code: RUNTIME_FUNCTION_H }
+        RuntimeFile { name: "heap.c" code: RUNTIME_HEAP_C }
+        RuntimeFile { name: "heap.h" code: RUNTIME_HEAP_H }
+        RuntimeFile { name: "memory.c" code: RUNTIME_MEMORY_C }
+        RuntimeFile { name: "memory.h" code: RUNTIME_MEMORY_H }
+        RuntimeFile { name: "number.h" code: RUNTIME_NUMBER_H }
+        RuntimeFile { name: "option.h" code: RUNTIME_OPTION_H }
+        RuntimeFile { name: "shortest.c" code: RUNTIME_SHORTEST_C }
+        RuntimeFile { name: "print.c" code: RUNTIME_PRINT_C }
+        RuntimeFile { name: "print.h" code: RUNTIME_PRINT_H }
+        RuntimeFile { name: "process.c" code: RUNTIME_PROCESS_C }
+        RuntimeFile { name: "process.h" code: RUNTIME_PROCESS_H }
+        RuntimeFile { name: "random.c" code: RUNTIME_RANDOM_C }
+        RuntimeFile { name: "random.h" code: RUNTIME_RANDOM_H }
+        RuntimeFile { name: "result.h" code: RUNTIME_RESULT_H }
+        RuntimeFile { name: "system.c" code: RUNTIME_SYSTEM_C }
+        RuntimeFile { name: "complex.hl.h" code: RUNTIME_COMPLEX_H }
+        RuntimeFile { name: "text.hl.h" code: RUNTIME_TEXT_API }
+        RuntimeFile { name: "std.h" code: RUNTIME_STD_H }
+        RuntimeFile { name: "system.h" code: RUNTIME_SYSTEM_H }
+        RuntimeFile { name: "tasks.c" code: RUNTIME_TASKS_C }
+        RuntimeFile { name: "text.c" code: RUNTIME_TEXT_C }
+        RuntimeFile { name: "text.h" code: RUNTIME_TEXT_H }
+        RuntimeFile { name: "thread.c" code: RUNTIME_THREAD_C }
+        RuntimeFile { name: "thread.h" code: RUNTIME_THREAD_H }
+        RuntimeFile { name: "time.c" code: RUNTIME_TIME_C }
+        RuntimeFile { name: "time.h" code: RUNTIME_TIME_H }
+    ]
+}
+
+runtime_arguments(network: Bool) -> [Text] {
+    strip = if platform == "macos" { "-Wl,-dead_strip" } else { "-Wl,--gc-sections" }
+    arguments = ["-std=c23" "-ffunction-sections" "-fdata-sections" "-pthread" strip "program.c"]
+    for file in runtime_files {
+        if not network and (file.name == "net.c" or file.name == "readiness.c") { continue }
+        if file.name.ends_with(".c") { arguments.append("std/{file.name}") }
+    }
+    arguments
+}
+
+write_runtime(output: Text) -> Result {
+    folder = join_path(output, "std")
+    make_folder(folder)?
+    for file in runtime_files { write_file(join_path(folder, file.name.clone()), file.code)? }
+    Ok
+}
+

@@ -1,0 +1,319 @@
+test an_exit_code_fits_in_8_bits {
+    reject(`main {
+        exit(300)
+    }
+    `, #`main.hl:2:10: `300` does not fit a `U8`, which holds 0 to 255
+    `#)
+}
+
+test script_process_folder_environment_and_large_output {
+    freed(`main {
+        make_folder("child")?
+        make_symlink("/bin/sh", "child/local-tool")?
+        original = current_folder()?
+        before = env("HOME").value_or("")
+        settings = ["HOME": "new home" "PATH": "."]
+        child = capture_with("local-tool", ["-c" "printf '%s' \"$HOME\"; pwd >&2; exit 9"], "child", settings)?
+        print(child.output)
+        print(child.errors.trim == resolve_path("child")?)
+        print(child.code)
+        print(run_with("/bin/sh", ["-c" "printf '%s' \"$HOME\"; exit 6"], "child", settings)?)
+        print(current_folder()? == original)
+        print(env("HOME").value_or("") == before)
+        large = capture("sh", ["-c" "head -c 200000 /dev/zero >&2; head -c 180000 /dev/zero"])?
+        print(large.output.size)
+        print(large.errors.size)
+    }
+    `, `new home
+    true
+    9
+    new home6
+    true
+    true
+    180000
+    200000
+    `)
+}
+
+test script_process_arguments_status_and_streams {
+    output = checked_output(`main {
+        child = capture("sh", ["-c" "printf '%s' \"$1\"; printf warning >&2; exit 23" "name" "a b; *"])?
+        print(child.output)
+        print(child.errors)
+        print(child.code)
+        print(run("sh", ["-c" "exit 5"])?)
+        print(capture("missing-hilen-program-abc", []))
+    }
+    `, "")
+    expect(output.starts_with(`a b; *
+    warning
+    23
+    5
+    Err(`))
+}
+
+test exit_ends_the_program_with_its_code {
+    runs = project_runs([
+        `main.hl`: `main {
+            print("before")
+            exit(3)
+            print("after")
+        }
+        `
+    ], [[`run` `main.hl`]])!
+    expect(runs[0].code == 3)
+    expect(runs[0].output == `before
+    `)
+}
+
+test the_functions_of_the_system_are_called_like_the_others {
+    reject(`main {
+        print(read_line(1))
+    }
+    `, #`main.hl:2:11: wrong number of arguments for `read_line`: 0 needed, 1 given
+    `#)
+    reject(`main {
+        print(env)
+    }
+    `, #`main.hl:2:11: wrong number of arguments for `env`: 1 needed, 0 given
+    `#)
+    reject(`main {
+        eprint(1, 2)
+    }
+    `, #`main.hl:2:5: wrong number of arguments for `eprint`: 1 needed, 2 given
+    `#)
+    reject(`env Text = a
+
+    main {
+    }
+    `, #`main.hl:1:1: `env` belongs to the standard library, a program cannot define it
+    `#)
+    reject(`read_line Text = a
+
+    main {
+    }
+    `, #`main.hl:1:1: `read_line` belongs to the standard library, a program cannot define it
+    `#)
+    reject(`read_input Text = a
+
+    main {
+    }
+    `, #`main.hl:1:1: `read_input` belongs to the standard library, a program cannot define it
+    `#)
+    reject(`eprint Text = a
+
+    main {
+    }
+    `, #`main.hl:1:1: `eprint` is built in and cannot be defined
+    `#)
+    reject(`expect Text = a
+
+    main {
+    }
+    `, #`main.hl:1:1: `expect` is built in and cannot be defined
+    `#)
+}
+
+test a_block_that_exits_gives_no_value {
+    runs = project_runs([
+        `main.hl`: `age Text -> I64 = a.number {
+            Some(n) I64(n)
+            None {
+                eprint("{a} is no number")
+                exit(2)
+            }
+        }
+
+        main {
+            print(age("42"))
+            print(if age("7") > 5 { 1 } else { exit(4) })
+            print(age("x"))
+        }
+        `
+    ], [[`run` `main.hl`]])!
+    expect(runs[0].code == 2)
+    expect(runs[0].output == `42
+    1
+    `)
+    expect(runs[0].errors.lines[0] == `x is no number`)
+}
+
+test env_gives_a_variable_or_none {
+    result = with_input(`main {
+        print(env("HILEN_TEST_NAME"))
+        print(env("HILEN_NO_SUCH_NAME"))
+        print(env("HILEN_TEST_NAME").value_or("").count)
+    }
+    `, "", ["HILEN_TEST_NAME": "hello"])!
+    expect(result.output == `Some("hello")
+    None
+    5
+    `)
+}
+
+test read_line_gives_each_line_without_its_end {
+    result = with_input(`main {
+        print(read_line)
+        print(read_line)
+        print(read_line)
+        print(read_line)
+        print(read_line)
+    }
+    `, `one` + letter(13) + `
+    two
+
+    last`, [:])!
+    expect(result.output == `Some("one")
+    Some("two")
+    Some("")
+    Some("last")
+    None
+    `)
+}
+
+test read_input_gives_what_is_left_of_stdin {
+    result = with_input(`main {
+        first = read_line
+        rest = read_input
+        print(first)
+        print(rest)
+        print(read_input.is_empty)
+        print(read_line)
+    }
+    `, `one
+    two
+    three
+    `, [:])!
+    expect(result.output == `Some("one")
+    two
+    three
+
+    true
+    None
+    `)
+}
+
+test eprint_writes_to_stderr {
+    result = with_input(`Note {
+        n: F64
+    }
+
+    Note {
+        text {
+            print("made")
+            "note {n}"
+        }
+    }
+
+    main {
+        print("out")
+        eprint("err")
+        eprint(Note { n: 1 })
+        eprint(2.5)
+        eprint([1 2])
+        print([3 4])
+    }
+    `, "", [:])!
+    expect(result.output == `out
+    made
+    [3 4]
+    `)
+    expect(result.errors == `err
+    note 1
+    2.5
+    [1 2]
+    `)
+}
+
+test script_process_inherits_input_and_rejects_bad_names {
+    result = with_input(`main {
+        print(run("cat", [])?)
+        print(capture("echo", [letter(0)]))
+        print(run_with("pwd", [], "absent", [:]))
+        print(capture_with("echo", [], "", ["a=b": "c"]))
+    }
+    `, `from stdin
+    `, [:])!
+    expect(result.errors.is_empty)
+    lines = result.output.lines
+    expect(lines.count == 5)
+    expect(lines[0] == "from stdin")
+    expect(lines[1] == "0")
+    for i = 2..5 { expect(lines[i].starts_with("Err(")) }
+}
+
+test args_gives_what_hilen_run_passes_behind_the_dashes {
+    runs = project_runs([
+        `greet.hl`: `main {
+            print(args)
+        }
+
+        hello {
+            print(args.count)
+        }
+        `
+    ], [[`run` `greet.hl`] [`run` `greet.hl` `--` `London` `two words`] [`run` `greet.hl` `hello` `--` `a` `b`] [`run` `greet.hl` `hello` `a`]])!
+    expect(runs[0].output == `[]
+    `)
+    expect(runs[1].output == `["London" "two words"]
+    `)
+    expect(runs[2].output == `2
+    `)
+    expect(runs[3].code == 2)
+}
+
+test only_a_program_that_calls_args_keeps_them {
+    plain = generated_c(`main {
+        print(1)
+    }
+    `)
+    expect(plain.contains(`
+    int main() {
+    `))
+    expect(not plain.contains("hilen_keep_args"))
+    asks = generated_c(`main {
+        print(args)
+    }
+    `)
+    expect(asks.contains(`
+    int main(int argc, char **argv) {
+        hilen_keep_args(argc, argv, 0);
+    `))
+}
+
+test args_reaches_a_call_in_another_file_or_a_library {
+    shout = `shout {
+        print(args.count)
+    }
+    `
+    runs = project_runs([
+        "words/hilen.toml": `[package]
+        name = "words"
+        `
+        "words/shout.hl": shout.clone()
+        "words/export.hl": "shout\n"
+        "app/hilen.toml": `[package]
+        name = "app"
+
+        [dependencies]
+        words = { path = "../words" }
+        `
+        "app/main.hl": `main {
+            words.shout()
+        }
+        `
+        "two/hilen.toml": `[package]
+        name = "two"
+        `
+        "two/main.hl": `main {
+            shout()
+        }
+        `
+        "two/shout.hl": shout
+    ], [["run" "app" "--" "a" "b"] ["run" "two" "--" "a" "b"]])!
+    for result in runs {
+        expect(result.code == 0)
+        expect(result.output == `2
+        `)
+    }
+}

@@ -1,0 +1,65 @@
+Resolver {
+    field_attribute(item: Known, name: Text) -> FoldValue {
+        site = program.locals[item.item].site
+        tree = program.files[site.file].tree
+        node = tree.nodes[site.node]
+        field = node.kind == SyntaxKind.Field
+        if name == "named" or name == "flag" {
+            if not field { return fold_boolean(false) }
+            annotation = tree.tokens[tree.nodes[node.parts[0]].token].value
+            return fold_boolean(annotation == "Flag" or name == "named" and annotation == "Named")
+        }
+        if name == "description" {
+            if not field { return fold_string("") }
+            line = tree.tokens[node.token].start.line
+            description = ""
+            i = tree.comments.count
+            while i > 0 {
+                i = i - 1
+                comment = tree.comments[i]
+                if comment.start.line >= line { continue }
+                if comment.start.line + 1 != line { break }
+                offset = comment.start.offset + 2
+                if offset < comment.end {
+                    text = tree.source.part(offset, comment.end - 1).trim
+                    description = "{text} {description}"
+                }
+                line = comment.start.line
+            }
+            return fold_string(description.trim)
+        }
+        if name == "default" {
+            if not field or node.parts[1] < 0 { return fold_string("") }
+            offset = tree.tokens[node.parts[2]].start.offset
+            end = tree.tokens[node.end - 1].end
+            return fold_string(tree.source.part(offset, end - 1).clone())
+        }
+        unfolded
+    }
+
+    command_field(index: I64, owner: I64, field: Known) -> Result<I64> {
+        ty = program.locals[field.item].ty
+        label = reflected_name(field)
+        named = field_attribute(field, "named")
+        flag = field_attribute(field, "flag")
+        fallback = field_attribute(field, "default")
+        optional = program.types[ty].family == "Option"
+        many = program.types[ty].element >= 0
+        if label == "{field.index}" { label = "arg{field.index + 1}" }
+        else if named.number != 0 { label = label.split("_").join("-") }
+        inner = ty
+        if optional { inner = program.locals[program.types[ty].fields[0]].ty }
+        if many { inner = program.types[ty].element }
+        kind = program.types[inner].name.clone()
+        optional = optional or many or flag.number != 0 or not fallback.text.is_empty
+        properties = [fold_string(label) fold_string(kind) field_attribute(field, "description") fallback named flag fold_boolean(optional) fold_boolean(many)]
+        args: [I64] = []
+        fields = program.types[owner].fields.clone()
+        if fields.count != properties.count { return Err(error_at(index, "invalid CliField layout")) }
+        for property in properties { args.append(constant_expr(index, property.clone())) }
+        site = site_at(index)
+        id = program.expressions.count
+        program.expressions.append(ProgramExpr { kind: Literal site: site ty: owner target: NO_INDEX args: args fields: fields })
+        Ok(id)
+    }
+}

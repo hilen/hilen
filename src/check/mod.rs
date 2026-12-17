@@ -8,6 +8,8 @@ mod branch;
 mod builder;
 mod call;
 mod captures;
+mod compound;
+mod dependencies;
 mod cases;
 mod expect;
 mod expr;
@@ -28,6 +30,7 @@ mod methods;
 mod names;
 mod numbers;
 mod overload;
+mod ownership;
 mod parents;
 mod patterns;
 mod places;
@@ -35,6 +38,8 @@ mod projection;
 mod reflect;
 mod rounds;
 mod slices;
+#[cfg(not(bootstrap))]
+pub(crate) mod slots;
 mod start;
 mod statics;
 mod strict;
@@ -43,6 +48,7 @@ mod tasks;
 mod template;
 mod texts;
 mod threads;
+mod typing;
 mod unrolled;
 mod unwrap;
 mod wrap;
@@ -56,7 +62,6 @@ use std::{
 use self::{
     builder::Made,
     facts::Gathered,
-    functions::add_values,
     names::{Names, Taken},
     template::{Callee, CopyOf, Generics, Named, Owner, StructTemplate, Template},
 };
@@ -142,6 +147,8 @@ struct Constant<'a> {
 
 /// Everything the body of a function can name.
 struct Tables<'a> {
+    #[cfg(not(bootstrap))]
+    compound: RefCell<compound::Index>,
     world: &'a World<'a>,
     /// The structs that are no templates, then the copies of the template
     /// structs.
@@ -158,7 +165,7 @@ struct Tables<'a> {
     struct_names: Names<'a, Named>,
     struct_templates: Vec<StructTemplate<'a>>,
     /// The copy of each template struct for a type of its `T`.
-    struct_copies: HashMap<(usize, Type), usize>,
+    struct_copies: compound::Copies,
     atomic_types: Vec<(Type, Pos)>,
     /// The functions that are no methods, then the methods, then the
     /// tests, then the copies of the templates.
@@ -185,7 +192,7 @@ struct Tables<'a> {
     operator_templates: Vec<usize>,
     /// The copy of each template for a type of its `T` and a set of
     /// values of reflection.
-    function_copies: HashMap<(usize, Type, usize), usize>,
+    function_copies: compound::Copies,
     /// Each set of values of reflection a copy of a template takes. The
     /// first one is the set with none.
     known_sets: RefCell<Vec<Vec<Known>>>,
@@ -286,20 +293,19 @@ pub fn check<'a>(program: &'a ast::Program, world: &'a World<'a>) -> Result<Prog
     let facts = gathered.done(&tables);
     tables.all_known(&waits)?;
     tables.heads_fit(&functions)?;
-    tables.only_built(&mut functions)?;
-    tables.getters_fit()?;
+    let plan = tables.plan_program(&mut functions, &values)?;
     tables.note_texts();
     tables.note_drops()?;
     tables.check_atomic_types()?;
     tables.note_compares();
-    let main = if world.program && world.tests != Tests::Run {
+    let main = if plan.entry {
         Some(start::start(&tables, &mut functions)?)
     } else {
         None
     };
     let tests = start::tests(&tables)?;
-    let tests = (world.tests == Tests::Run).then_some(tests);
-    add_values(values, &mut functions);
+    let tests = plan.tests.then_some(tests);
+    plan.add_closures(values, &mut functions);
     let constants = tables.constants[..tables.declared_constants]
         .iter()
         .map(|constant| typed::Constant {
@@ -375,7 +381,7 @@ impl<'a> Tables<'a> {
             copied: Vec::new(),
             struct_names: Names::default(),
             struct_templates: Vec::new(),
-            struct_copies: HashMap::new(),
+            struct_copies: compound::Copies::default(),
             atomic_types: Vec::new(),
             signatures: Vec::new(),
             sources: Vec::new(),
@@ -387,10 +393,12 @@ impl<'a> Tables<'a> {
             method_templates: HashMap::new(),
             statics: HashMap::new(),
             operator_templates: Vec::new(),
-            function_copies: HashMap::new(),
+            function_copies: compound::Copies::default(),
             known_sets: RefCell::new(vec![Vec::new()]),
             constants: Vec::new(),
             constant_names: Names::default(),
+            #[cfg(not(bootstrap))]
+            compound: RefCell::default(),
             arrays: RefCell::new(Vec::new()),
             dicts: RefCell::new(Vec::new()),
             callables: RefCell::new(Vec::new()),

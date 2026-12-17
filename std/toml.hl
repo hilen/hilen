@@ -322,11 +322,12 @@ TomlReader {
         if number.starts_with("+") {
             number = number.part(1, number.size - 1).clone()
         }
-        checked: Result<F64> = from_json(number)
-        checked {
+        reader = JsonReader { text: number.clone() at: 0 }
+        reader.scan {
             Ok(_) {}
             Err(_) { return Err(problem(start, "invalid value {token}")) }
         }
+        if reader.at != number.size { return Err(problem(start, "invalid value {token}")) }
         index = add("number", start)
         nodes[index].scalar = number
         Ok(index)

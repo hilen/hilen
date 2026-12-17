@@ -1,0 +1,121 @@
+KnownItems {
+    valid: Bool = false
+    entries: [Known] = []
+}
+
+Resolver {
+    known_list(index: I64) -> Result<KnownItems> {
+        part = node_at(index)
+        direct = metadata(index)
+        if direct.shape == "fields" or direct.shape == "cases" or direct.shape == "methods" or direct.shape == "params" {
+            return Ok(KnownItems { valid: true entries: reflected_items(direct) })
+        }
+        if part.kind != SyntaxKind.MethodCall { return Ok(KnownItems {}) }
+        operation = name_at(index)
+        if operation != "filter" and operation != "sorted_by" { return Ok(KnownItems {}) }
+        list = known_list(part.parts[0])?
+        if not list.valid { return Ok(list) }
+        inputs = node_at(part.parts[2])
+        if inputs.parts.count != 1 { return Err(error_at(index, "expected a predicate")) }
+        code = inputs.parts[0]
+        output: [Known] = []
+        for candidate in list.entries {
+            item = candidate.clone()
+            item.name = "a"
+            known.append(item)
+            if operation == "filter" {
+                keep = predicate(code)?
+                if keep { output.append(candidate.clone()) }
+            } else {
+                at = 0
+                while at < output.count {
+                    other = output[at].clone()
+                    other.name = "b"
+                    known.append(other)
+                    less = predicate(code)?
+                    known.pop!
+                    if less { break }
+                    at++
+                }
+                output.insert(at, candidate.clone())
+            }
+            known.pop!;
+        }
+        Ok(KnownItems { valid: true entries: output })
+    }
+
+    lambda_value(index: I64) -> Result<I64> {
+        node = node_at(index)
+        if node.kind != SyntaxKind.Lambda { return Ok(index) }
+        params = node_at(node.parts[1])
+        if params.parts.count != 1 or known.is_empty { return Err(error_at(index, "expected one field parameter")) }
+        binding = name_at(params.parts[0])
+        known[known.count - 1].name = binding
+        block = node_at(node.parts[3])
+        if block.parts.count == 1 {
+            step = node_at(block.parts[0])
+            if step.kind == SyntaxKind.Tail or step.kind == SyntaxKind.Leave { return Ok(step.parts[0]) }
+        }
+        Err(error_at(index, "this array is known while the program is built, so its method runs then, with a function that gives 1 value, like `fn(a: Field) -> Text \{ return a.name }`"))
+    }
+
+    predicate(index: I64) -> Result<Bool> {
+        inner = lambda_value(index)?
+        test = known_test(inner)?
+        if test.kind != FoldKind.Boolean { return Err(error_at(index, "expected a known condition")) }
+        Ok(test.number != 0)
+    }
+
+    known_list_call(index: I64) -> Result<I64> {
+        part = node_at(index)
+        op = name_at(index)
+        if op != "count" and op != "map" and op != "any" and op != "all" and op != "fold" { return Ok(NO_INDEX) }
+        list = known_list(part.parts[0])?
+        if not list.valid { return Ok(NO_INDEX) }
+        if op == "count" {
+            size = fold_integer(I128(list.entries.count))
+            return Ok(constant_expr(index, size))
+        }
+        if part.kind != SyntaxKind.MethodCall { return Err(error_at(index, "missing function argument")) }
+        inputs = node_at(part.parts[2])
+        count = if op == "fold" { 2 } else { 1 }
+        if inputs.parts.count != count { return Err(error_at(index, "wrong list argument count")) }
+        code = inputs.parts[count - 1]
+        args: [I64] = []
+        ty = NO_INDEX
+        accumulator = NO_INDEX
+        if op == "fold" { accumulator = value(inputs.parts[0])? }
+        for item in list.entries {
+            entry = item.clone()
+            entry.name = if op == "fold" { "b" } else { "a" }
+            known.append(entry)
+            if op == "any" or op == "all" {
+                test = predicate(code)?
+                known.pop!
+                if test == (op == "any") { return Ok(constant_expr(index, fold_boolean(test))) }
+                continue
+            }
+            if op == "fold" { known.append(Known { shape: "Value" name: "a" value: accumulator }) }
+            inner = lambda_value(code)?
+            expr = expected_value(inner, ty)?
+            actual = program.expressions[expr].ty
+            if ty < 0 { ty = actual }
+            require_type(inner, ty, actual)?
+            if op == "fold" {
+                known.pop!
+                accumulator = expr
+            } else { args.append(expr) }
+            known.pop!;
+        }
+        if op == "fold" { return Ok(accumulator) }
+        if op == "any" or op == "all" { return Ok(constant_expr(index, fold_boolean(op == "all"))) }
+        if ty < 0 {
+            if name_at(code) == "name" { ty = TEXT_TYPE } else if name_at(code) == "index" { ty = INT_TYPE }
+        }
+        if ty < 0 { return Err(error_at(index, "cannot infer empty map result")) }
+        array = array_type(ty)
+        site = site_at(index)
+        program.expressions.append(ProgramExpr { kind: ArrayValue site: site ty: array target: -1 args: args fields: [] })
+        Ok(program.expressions.count - 1)
+    }
+}

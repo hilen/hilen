@@ -1,0 +1,476 @@
+INDEX_ANIMALS = `Animal {
+    name: Text
+    legs: I64
+}
+
+Animal {
+    walk = "{name} walks"
+    text = "the animal {name}"
+    json = "{name}"
+}
+
+Dog: Animal {
+    breed: Text
+}
+
+Dog {
+    bark = "{name} barks on {legs} legs"
+}
+
+Puppy: Dog {
+    age: I64
+}
+
+main {
+    dog = Dog { name: "Rex" legs: 4 breed: "lab" }
+    print(dog.walk)
+    print(dog.name)
+    puppy = Puppy { name: "Bo" legs: 4 breed: "pug" age: 1 }
+    print(puppy.age)
+}
+`
+
+INDEX_GEO = `Point { x: F64 y: F64 }
+
+Point {
+    length -> F64 { .. }
+}
+
+TAU: F64 = 6
+
+area(width: F64, height: F64) -> F64 { .. }
+
+origin -> Point { .. }
+`
+
+test a_source_that_does_not_parse_still_has_its_names {
+    ix = index_source(`area(width: F64, height: F64) {
+        wid
+    }
+
+    main {
+        print(ar
+    `, false, [])
+    expected = `print eprint expect refuse if else while for break continue return true false and or
+    not xor shl shr spawn detach F32 F64 I8 I16 I32 I64 I128 U8 U16 U32 U64 U128 Bool
+    Text area main width height
+    `.words.join(" ")
+    expect(ix.behind("wid", 1).labels == expected)
+    offers = ix.offers(ix.source.size, false)
+    expect(not offers.known.contains("width"))
+    expect(offers.items.any(a.label == "area" and a.detail == "area(width: F64, height: F64)" and a.kind == 3))
+}
+
+test a_method_offers_what_it_can_name_by_itself {
+    ix = index_source(INDEX_POINT, false, [])
+    expected = `print eprint expect refuse if else while for break continue return true false and or
+    not xor shl shr spawn detach F32 F64 I8 I16 I32 I64 I128 U8 U16 U32 U64 U128 Bool
+    Text Point Line corner main self x y sum grow with_x
+    `.words.join(" ")
+    expect(ix.offers(ix.position("x + y", 0), false).labels == expected)
+    expect(ix.offers(ix.position("p", 0), false).labels.ends_with("corner main line"))
+    expect(ix.offers(ix.position("print(corner", 0), false).labels.ends_with("corner main line p"))
+}
+
+test a_name_of_the_standard_library_is_known {
+    ix = index_source(`main {
+        z = 3 + 4i
+        w = z^2 / (1 - 2i) + I
+        print(z.abs + 2 * PI)
+        print(sin(1) + w.r)
+    }
+    `, true, [])
+    for key in ["PI" "I" "C.abs" "C.r" "sin"] {
+        symbol = ix.entries[key]
+        source = editor_book(symbol.home)!
+        expect(source.part(symbol.start, symbol.end - 1) == key.split(".").last!)
+    }
+    expect(ix.symbol("PI", 0) == "PI")
+    expect(ix.entries["PI"].home == "hilen:std/consts.hl")
+    expect(ix.description("PI") == "PI = 3.141592653589793")
+    expect(ix.symbol("I", 0) == "I")
+    expect(ix.entries["I"].home == "hilen:std/complex.hl")
+    expect(ix.description("I") == "I = 1i")
+    expect(ix.marked(8).join("|") == "I|PI")
+    expect(ix.marked(1).join("|") == "3|4i|2|1|2i|2|1")
+    expect(ix.description("0.z") == "z: C")
+    expect(ix.description("0.w") == "w: C")
+    expect(ix.symbol("abs", 0) == "C.abs")
+    expect(ix.description("C.abs") == "abs -> F64")
+    expect(ix.symbol("r)", 0) == "C.r")
+    expect(ix.entries["C.abs"].home == "hilen:std/complex.hl")
+    expect(ix.entries["C.r"].home == "hilen:std/complex.hl")
+    expect(ix.symbol("sin", 0) == "sin")
+    expect(ix.entries["sin"].home == "hilen:std/functions.hl")
+    expect(ix.description("sin") == "sin F64 -> F64")
+    expect(ix.behind("z.", 0).labels == "r i conj abs arg exp log whole formula")
+    expected = `print eprint expect refuse if else while for break continue return true false and or
+    not xor shl shr spawn detach F32 F64 I8 I16 I32 I64 I128 U8 U16 U32 U64 U128 Bool
+    Text PI sin cos tan asin acos atan atan2 sinh cosh tanh exp log log2 log10 sqrt floor
+    ceil round trunc abs min max C I Option Result Heap Weak Time clock sleep now time
+    letter Set random seed Captured env read_line read_input args exit platform hostname
+    run capture run_with capture_with FileInfo read_file write_file append_file
+    read_bytes write_bytes append_bytes file_exists remove_file read_folder make_folder
+    remove_folder folder_exists rename copy_file join_path file_name parent_folder
+    extension resolve_path home current_folder change_folder file_info is_symlink
+    make_symlink read_symlink SQLite3 SQLite3Stmt Destructor Database SQLITE_TRANSIENT
+    sqlite3_open sqlite3_close_v2 sqlite3_errmsg sqlite3_prepare_v2
+    sqlite3_bind_parameter_count sqlite3_bind_text sqlite3_step sqlite3_column_count
+    sqlite3_column_text sqlite3_expanded_sql sqlite3_finalize sqlite3_last_insert_rowid
+    open_database JsonWriter JsonReader json pretty_json from_json json_blank json_plain
+    json_escape json_real json_whole json_error json_stop json_path TomlNode TomlReader
+    toml pretty_toml toml_key toml_pair toml_table toml_value toml_bare from_toml Thread
+    Mutex MutexLock MutexGuard Channel Atomic Future Task DetachedTask CliField CliParser
+    command_name cli_value cli_parse cli SocketHandle TcpListener TcpStream tcp_open
+    tcp_take tcp_retain tcp_release tcp_fd tcp_port tcp_ready tcp_stopped tcp_stop
+    tcp_wait_accept tcp_cancel net_wait tcp_error tcp_receive tcp_send tcp_listen
+    tcp_connect_async tcp_connect Type NumberType FunctionType StructType EnumType Case
+    Field Method Param Builder main z w
+    `.words.join(" ")
+    expect(ix.offers(ix.position("print", 0), true).labels == expected)
+}
+
+test a_struct_value_offers_its_fields_with_no_value_yet {
+    ix = index_source(`Box { v: F64 }
+
+    Child {
+        parent: F64
+        name: Text
+        age: I64
+    }
+
+    main {
+        a = Child { pa}
+        b = Child { parent: 1 n
+        c = Child { parent: p
+        d = Child { parent: Box { v: 1 } a
+    `, false, [])
+    expect(ix.behind(`{ pa`, 0).labels == "parent name age")
+    expect(ix.behind(`{ pa`, 0).items[0].detail == "parent: F64")
+    expect(ix.behind(`{ pa`, 0).items[0].kind == 5)
+    expect(ix.behind(`{ `, 1).labels == "parent name age")
+    expect(ix.behind("1 n", 0).labels == "name age")
+    expect(ix.behind("} a", 0).labels == "name age")
+    expect(ix.behind(`Box { `, 1).labels == "v")
+    expect(ix.behind("parent: p", 0).known.contains("main"))
+}
+
+test a_struct_value_of_a_library_offers_its_fields {
+    ix = index_source(`main {
+        p = geo.Point { y: 1 
+    `, true, [EditorBook { name: "geo" text: `Point { x: F64 y: F64 }
+    ` }])
+    expect(ix.offers(ix.source.size, false).labels == "x")
+}
+
+test the_head_of_a_member_offers_static {
+    ix = index_source(#`Point {
+        x: F64
+    }
+
+    Point {
+        grow {
+            print(x)
+        }
+
+        sta
+
+        half = x / 2
+    }
+
+    main {
+        
+    }
+    `#, false, [])
+    expect(ix.behind("sta", 0).labels == "static")
+    expect(ix.offers(ix.position("    sta", 0) - 1, false).labels == "static")
+    body0 = ix.offers(ix.position("print(x)", 0) + 4, false)
+    expect(body0.known.contains("if") and not body0.known.contains("static"))
+    body1 = ix.offers(ix.position("x / 2", 0) + 4, false)
+    expect(body1.known.contains("if") and not body1.known.contains("static"))
+    body2 = ix.offers(ix.position(`main {`, 0) + 11, false)
+    expect(body2.known.contains("if") and not body2.known.contains("static"))
+}
+
+test tasks_offer_await_and_show_the_result {
+    ix = index_source(`async later I64 -> I64 = a
+
+    async main {
+        job = spawn later(1)
+        value = job.await
+        print(value)
+    }
+    `, true, [])
+    expect(ix.behind("job.", 0).known.contains("await"))
+    expect(ix.description("1.value") == "value: I64")
+}
+
+test wait_operations_offer_their_result_types {
+    ix = index_source(`async main {
+        box: Mutex<I64> = Mutex.new(0)
+        held = box.lock.await
+        inbox: Channel<Text> = Channel.new
+        message = inbox.receive.await
+        sleep(0.01).await
+        print(held.load)
+    }
+    `, true, [])
+    expect(ix.description("0.held") == "held: MutexGuard<I64>")
+    expect(ix.description("0.message") == "message: Text?")
+    expect(ix.behind("0.01).", 0).known.contains("await"))
+}
+
+test a_child_struct_is_no_constant {
+    ix = index_source(INDEX_ANIMALS, false, [])
+    expect(ix.names(8).is_empty)
+    expect(ix.parents["Dog"] == "Animal")
+    expect(ix.parents["Puppy"] == "Dog")
+    expect(not ix.parents.contains("Animal"))
+    expect(ix.symbol(`Animal {`, 2) == "Animal")
+}
+
+test a_name_a_child_takes_leads_to_its_parent {
+    ix = index_source(INDEX_ANIMALS, false, [])
+    expect(ix.symbol("walk)", 0) == "Animal.walk")
+    expect(ix.symbol("name)", 0) == "Animal.name")
+    expect(ix.symbol("legs} legs", 0) == "Animal.legs")
+    expect(ix.entries["Animal.walk"].start == ix.position("walk =", 0))
+    expect(ix.entries["Animal.name"].start == ix.position("name: Text", 0))
+    expect(ix.description("Animal.name") == "name: Text")
+    expect(ix.entries["Animal.legs"].start == ix.position("legs: I64", 0))
+}
+
+test a_child_offers_what_it_takes_from_its_parents {
+    ix = index_source(INDEX_ANIMALS, false, [])
+    expect(ix.behind("puppy.", 0).labels == "name legs breed age walk bark")
+    ix1 = index_source(`Animal {
+        name: Text
+        legs: I64
+    }
+
+    Animal {
+        walk = "{name} walks"
+        text = "the animal {name}"
+        json = "{name}"
+    }
+
+    Dog: Animal {
+        breed: Text
+    }
+
+    Dog {
+        bark = "{name} barks on {legs} legs"
+    }
+
+    Puppy: Dog {
+        age: I64
+    }
+
+    main {
+        puppy = Puppy { age: 1 b
+    `, false, [])
+    expect(ix1.behind("1 b", 0).labels == "name legs breed")
+}
+
+test a_name_with_its_library_in_front_is_a_name_of_that_library {
+    ix = index_source(`main {
+        side = geo.area(2, 3)
+        p: geo.Point = geo.Point { x: 1 y: geo.origin.y }
+        print(geo.TAU + side + p.length)
+    }
+    `, true, [EditorBook { name: "geo" text: INDEX_GEO }])
+    expect(ix.marked(10).join("|") == "geo|geo|geo|geo|geo")
+    expect(ix.symbol("geo", 0) == "geo")
+    expect(ix.entries["geo"].home == "geo")
+    expect(ix.description("geo").is_empty)
+    expect(ix.entries["geo"].start == 0 and ix.entries["geo"].end == 0)
+    expect(ix.symbol("area", 0) == "geo.area")
+    expect(ix.description("geo.area") == "area(width: F64, height: F64) -> F64")
+    expect(ix.entries["geo.area"].home == "geo")
+    entry = ix.entries["geo.area"]
+    expect(INDEX_GEO.part(entry.start, entry.end - 1) == "area")
+    expect(ix.entries["geo.Point"].home == "geo")
+    expect(ix.symbol("Point", 0) == "geo.Point")
+    expect(ix.symbol("Point", 1) == "geo.Point")
+    expect(ix.entries["geo.Point"].start == 0 and ix.entries["geo.Point"].end == 5)
+    expect(ix.symbol("TAU", 0) == "geo.TAU")
+    expect(ix.description("geo.TAU") == "TAU: F64 = 6")
+    expect(ix.symbol("origin", 0) == "geo.origin")
+    expect(ix.symbol("y }", 0) == "Point.y")
+    expect(ix.symbol("length", 0) == "Point.length")
+    expect(ix.description("0.side") == "side: F64")
+    expect(ix.description("0.p") == "p: Point")
+}
+
+test a_local_name_comes_before_a_library {
+    ix = index_source(`Box { area: F64 }
+    main {
+        geo = Box { area: 9 }
+        print(geo.area)
+    }
+    `, true, [EditorBook { name: "geo" text: INDEX_GEO }])
+    expect(ix.marked(10).join("|") == "")
+    expect(ix.symbol("area", 2) == "Box.area")
+}
+
+test the_own_name_comes_before_the_name_of_a_library {
+    ix = index_source(`area(width: F64, height: F64) = width + height
+    main {
+        print(area(1, 2))
+        print(geo.area(1, 2))
+    }
+    `, true, [EditorBook { name: "geo" text: INDEX_GEO }])
+    expect(ix.symbol("area", 1) == "area")
+    expect(ix.symbol("area", 2) == "geo.area")
+    expect(ix.entries["area"].home.is_empty)
+    expect(ix.entries["geo.area"].home == "geo")
+}
+
+test behind_a_library_stand_the_names_it_defines {
+    ix = index_source(`main {
+        print(geo.)
+    }
+    `, true, [EditorBook { name: "geo" text: INDEX_GEO }])
+    expect(ix.behind("geo.", 0).labels == "Point area origin TAU")
+}
+
+test a_type_with_its_library_in_front_stands_in_a_head {
+    ix = index_source(`norm geo.Point = a.length
+
+    geo.Point {
+        twice = length * 2
+    }
+
+    main {
+        print(norm(geo.origin) + geo.origin.twice)
+    }
+    `, true, [EditorBook { name: "geo" text: INDEX_GEO }])
+    expect(ix.description("norm") == "norm geo.Point -> F64")
+    expect(ix.description("0.a") == "a: Point")
+    expect(ix.scopes[1].owner == "Point")
+    expect(ix.symbol("twice", 1) == "Point.twice")
+    expect(ix.description("Point.twice") == "twice -> F64")
+    expect(ix.names(2).is_empty)
+}
+
+test a_file_knows_what_a_function_of_a_third_file_gives {
+    first = [
+        `main {
+            x = third
+        }
+        `
+        `third { second }
+        `
+        `second { first }
+        `
+        `first { 1 }
+        `
+    ]
+    second = [
+        `a1 { 1 }
+        a2 { b1 }
+        a3 { b2 }
+        `
+        `b1 { a1 }
+        b2 { a2 }
+        b3 { a3 }
+        `
+    ]
+    for sources in [first second] {
+        files: [compiler.SourceUnit] = []
+        for i = 0..sources.count {
+            files.append(compiler.SourceUnit { path: "file{i}.hl" tree: editor_tree(sources[i].clone()) })
+        }
+        compiler.check_entry(files, "") {
+            Err(why) { print(why) expect(false) }
+            Ok(program) {
+                count = if sources.count == 4 { 4 } else { 6 }
+                expect(program.functions.count == count)
+                for f in program.functions {
+                    expect(program.files[f.site.file].package.is_empty)
+                    if f.name != "main" { expect(program.types[f.result].name == "I64") }
+                }
+                if sources.count == 4 {
+                    found = false
+                    for slot in program.locals {
+                        if slot.name == "x" { found = program.types[slot.ty].name == "I64" }
+                    }
+                    expect(found)
+                }
+            }
+        }
+    }
+}
+
+test a_static_function_of_a_type_of_a_library_is_a_name_of_that_library {
+    ix = index_source(`main {
+        p = geo.Point.at(2)
+        q = geo.Point.zero
+        print(p.x + q.y)
+    }
+    `, true, [EditorBook { name: "geo" text: `Point { x: F64 y: F64 }
+
+    Point {
+        static at F64 -> Point { .. }
+
+        static zero -> Point { .. }
+    }
+    ` }])
+    expect(ix.symbol("Point", 0) == "geo.Point")
+    expect(ix.symbol("Point", 1) == "geo.Point")
+    expect(ix.symbol("at(", 0) == "Point.at")
+    expect(ix.symbol("zero", 0) == "Point.zero")
+    expect(ix.entries["Point.at"].home == "geo")
+    expect(ix.description("0.p") == "p: Point")
+    expect(ix.description("0.q") == "q: Point")
+}
+
+test a_match_on_a_type_gives_its_parts_to_an_editor {
+    ix = index_source(`Point { x: F64 y: F64 }
+
+    show T -> Text = T.type {
+        Struct(info) {
+            for field in info.fields {
+                print(field.name)
+            }
+            "x"
+        }
+        _ refuse("no")
+    }
+
+    zero -> T? = None
+
+    main {
+        print(show(Point { x: 1 y: 2 }))
+        p: Point? = zero<Point>()
+        print(p)
+    }
+    `, true, [])
+    expect(ix.behind("info.", 0).labels == "name fields methods field method builder")
+    expect(ix.behind("field.", 0).labels == "name type index description default named flag get")
+    expect(ix.symbol("zero<", 0) == "zero")
+    expect(ix.marked(2).contains("Point"))
+    expect(ix.marked(9).join("|") == "T|T|T")
+    expect(ix.marked(0).contains("type"))
+}
+
+test a_match_on_an_enum_type_gives_its_cases_to_an_editor {
+    ix = index_source(`Move { Step(F64 F64) Stop }
+
+    show T -> Text = T.type {
+        Enum(info) {
+            for case in info.cases {
+                print(case.name)
+            }
+            "x"
+        }
+        _ refuse("no")
+    }
+
+    main {
+        print(show(Move.Stop))
+    }
+    `, true, [])
+    expect(ix.behind("info.", 0).labels == "name cases case")
+    expect(ix.behind("case.", 0).labels == "name index fields is builder")
+}

@@ -1,0 +1,604 @@
+test a_name_outside_a_function_is_a_constant {
+    prints(`Point { x: F64 y: F64 }
+    Line { from: Point to: Point }
+    HALF = 0.5
+    QUARTER: F64 = HALF / 2
+    START = Point { x: 1 y: HALF }
+
+    Point {
+        shifted { Point { x: x + HALF y: y + QUARTER } }
+    }
+
+    main {
+        print(QUARTER)
+        print(START)
+        print(START.shifted)
+        print(2 * PI)
+        half = 3
+        print(half)
+    }
+    `, `0.25
+    Point { x: 1 y: 0.5 }
+    Point { x: 1.5 y: 0.75 }
+    6.283185307179586
+    3
+    `)
+}
+
+test a_wrong_constant_is_refused {
+    reject(`A: F64 1
+    `, #`main.hl:1:8: expected `=`, found `1`
+    `#)
+    reject(`A = 1
+    A = 2
+    `, #`main.hl:2:1: constant `A` is defined twice
+    `#)
+    reject(`A = B
+    B = 1
+    `, #`main.hl:1:5: unknown name `B`
+    `#)
+    reject(`Point { x: F64 y: F64 }
+    Line { from: Point to: Point }
+    A: Point = 1
+    `, #`main.hl:3:12: `A` is declared as a `Point`, but this is an `I64`
+    `#)
+    reject(`A = print(1)
+    `, `main.hl:1:5: this call gives no value, but a value is needed here
+    `)
+    reject(`A = 1
+
+    main {
+        A = 2
+    }
+    `, #`main.hl:4:5: `A` is a constant and cannot change
+    `#)
+    reject(`A = if 1 < 2 { a = 1 a } else { 2 }
+    `, `main.hl:1:16: the value of a constant cannot declare a name
+    `)
+}
+
+test a_number_constant_is_a_constant_of_the_c {
+    prints(`main {
+        print(SIZE_MAX)
+        print(INT8_MIN)
+        print(STEPS)
+        print(ROOT)
+        print(HALF_ROOT)
+    }
+
+    SIZE_MAX = -1.5
+    INT8_MIN: F64 = 2 * SIZE_MAX
+    STEPS = 7
+    ROOT = sqrt(2)
+    HALF_ROOT = ROOT / 2
+    `, `-1.5
+    -3
+    7
+    1.4142135623730951
+    0.7071067811865476
+    `)
+}
+
+test a_constant_can_call_a_function {
+    prints(`Point { x: F64 y: F64 }
+    Line { from: Point to: Point }
+    START = origin
+    FAR = 2 * reach
+
+    reach { START.x + 10 }
+
+    origin { Point { x: 1 y: 2 } }
+
+    main {
+        print(START)
+        print(FAR)
+    }
+    `, `Point { x: 1 y: 2 }
+    22
+    `)
+}
+
+test an_operator_calls_the_method_of_its_2_types {
+    prints(`V { x: F64 y: F64 }
+
+    V {
+        + V { V { x: x + a.x y: y + a.y } }
+        * F64 { V { x: x * a y: y * a } }
+        * V { x * a.x + y * a.y }
+        - { V { x: -x y: -y } }
+    }
+
+    F64 {
+        * V { a * self }
+    }
+    main {
+        u = V { x: 1 y: 2 }
+        v = V { x: 3 y: 4 }
+        print(u + v)
+        print(u * 2)
+        print(2 * u)
+        print(u * v)
+        print(-u + v * 2)
+    }
+    `, `V { x: 4 y: 6 }
+    V { x: 2 y: 4 }
+    V { x: 2 y: 4 }
+    11
+    V { x: 5 y: 6 }
+    `)
+}
+
+test an_if_runs_1_of_its_blocks {
+    prints(`Point { x: F64 y: F64 }
+    Line { from: Point to: Point }
+    sign F64 {
+        if a < 0 { -1 } else if a == 0 { 0 } else { 1 }
+    }
+
+    factorial F64 {
+        if a <= 1 { 1 } else { a * factorial(a - 1) }
+    }
+
+    main {
+        print(sign(-5))
+        print(sign(0))
+        print(sign(7))
+        print(factorial(10))
+        total = 0
+        zero = 0
+        if total == zero { total = 5 }
+        if total != 5 { total = 100 } else { total = total + 1 }
+        print(total)
+        p = if total >= 6 { Point { x: 1 y: 2 } } else { Point { x: 3 y: 4 } }
+        print(p)
+        if p.x > 0 {
+            inner = 10
+            print(inner)
+        }
+        inner = 20
+        print(inner)
+        print(if 2 > 1 { 1 } else { 2 } + 10)
+    }
+    `, `-1
+    0
+    1
+    3628800
+    6
+    Point { x: 1 y: 2 }
+    10
+    20
+    11
+    `)
+}
+
+test the_circle_program_runs {
+    prints(`TAU = 2 * PI
+
+    area F64 = PI * a^2
+
+    around F64 = TAU * a
+
+    main {
+        print(area(1))
+        print(around(1))
+        print(area(2) / around(2))
+    }
+    `, `3.141592653589793
+    6.283185307179586
+    1
+    `)
+}
+
+test the_factorial_program_runs {
+    prints(`factorial F64 = if a <= 1 { 1 } else { a * factorial(a - 1) }
+
+    sign F64 {
+        if a < 0 {
+            -1
+        } else if a == 0 {
+            0
+        } else {
+            1
+        }
+    }
+
+    main {
+        print(factorial(5))
+        print(sign(-3))
+        count = 0
+        if sign(7) == 1 {
+            count++
+        }
+        print(count)
+    }
+    `, `120
+    -1
+    1
+    `)
+}
+
+test a_name_gets_a_new_value_from_its_old_one {
+    prints(`Counter { count: F64 step: F64 }
+
+    Counter {
+        bump { count += step }
+        tick { count++ }
+        next { count++ count }
+    }
+
+    main {
+        total = 1
+        total += 2 * 3
+        total++
+        print(total)
+        c = Counter { count: 0 step: 5 }
+        c.bump()
+        c.tick()
+        c.count += 10
+        c.step++
+        print(c)
+        print(c.next)
+        z = 1 + 2i
+        z += 1
+        z++
+        z += 3i
+        print(z)
+    }
+    `, `8
+    Counter { count: 16 step: 6 }
+    17
+    C { r: 3 i: 5 }
+    `)
+}
+
+test folded_reflection_selects_the_only_checked_branch {
+    prints(`Point { x: I64 y: I64 }
+
+    main {
+        Point.type {
+            Struct(info) {
+                label = " " + info.name + " "
+                n = info.fields.count * 3 - 1
+                if label.trim.starts_with("Po") and 0 < n < 6 {
+                    print("{info.name} {n} {-n}")
+                } else {
+                    print(missing)
+                }
+            }
+            _ {}
+        }
+    }
+    `, `Point 5 -5
+    `)
+}
+
+test a_wrong_operator_is_refused {
+    reject(`V { x: F64 y: F64 }
+
+    V {
+        + V { V { x: x + a.x y: y + a.y } }
+        * F64 { V { x: x * a y: y * a } }
+        * V { x * a.x + y * a.y }
+        - { V { x: -x y: -y } }
+    }
+
+    F64 {
+        * V { a * self }
+    }
+    main {
+        v = V { x: 1 y: 2 }
+        print(v - v)
+    }
+    `, #`main.hl:15:13: `-` is not defined for a `V` and a `V`
+    `#)
+    reject(`V { x: F64 y: F64 }
+
+    V {
+        + V { V { x: x + a.x y: y + a.y } }
+        * F64 { V { x: x * a y: y * a } }
+        * V { x * a.x + y * a.y }
+        - { V { x: -x y: -y } }
+    }
+
+    F64 {
+        * V { a * self }
+    }
+    main {
+        v = V { x: 1 y: 2 }
+        print(v + 1)
+    }
+    `, #`main.hl:15:13: `+` is not defined for a `V` and an `I64`
+    `#)
+    reject(`V { x: F64 y: F64 }
+
+    V {
+        + V { V { x: x + a.x y: y + a.y } }
+        * F64 { V { x: x * a y: y * a } }
+        * V { x * a.x + y * a.y }
+        - { V { x: -x y: -y } }
+    }
+
+    F64 {
+        * V { a * self }
+    }
+    main {
+        v = V { x: 1 y: 2 }
+        print(1 + v)
+    }
+    `, #`main.hl:15:13: `+` is not defined for an `I64` and a `V`
+    `#)
+    reject(`V { x: F64 y: F64 }
+
+    V {
+        + V { V { x: x + a.x y: y + a.y } }
+        * F64 { V { x: x * a y: y * a } }
+        * V { x * a.x + y * a.y }
+        - { V { x: -x y: -y } }
+    }
+
+    F64 {
+        * V { a * self }
+    }
+    main {
+        v = V { x: 1 y: 2 }
+        print(-print(1))
+    }
+    `, `main.hl:15:12: this call gives no value, but a number is needed here
+    `)
+    reject(`Point { x: F64 y: F64 }
+    Line { from: Point to: Point }
+    main {
+        print(-Point { x: 1 y: 2 })
+    }
+    `, #`main.hl:4:11: `-` is not defined for a `Point`
+    `#)
+    reject(`V { x: F64 y: F64 }
+
+    V {
+        + V { V { x: x + a.x y: y + a.y } }
+        * F64 { V { x: x * a y: y * a } }
+        * V { x * a.x + y * a.y }
+        - { V { x: -x y: -y } }
+    }
+
+    F64 {
+        * V { a * self }
+    }
+    V {
+        + V {
+            a
+        }
+    }
+    `, #`main.hl:14:5: `+` is defined twice for these types
+    `#)
+    reject(`V { x: F64 y: F64 }
+
+    V {
+        + V { V { x: x + a.x y: y + a.y } }
+        * F64 { V { x: x * a y: y * a } }
+        * V { x * a.x + y * a.y }
+        - { V { x: -x y: -y } }
+    }
+
+    F64 {
+        * V { a * self }
+    }
+    V {
+        + {
+            self
+        }
+    }
+    `, #`main.hl:14:5: `+` stands between 2 values, so it takes the right one as its 1 parameter
+    `#)
+    reject(`V { x: F64 y: F64 }
+
+    V {
+        + V { V { x: x + a.x y: y + a.y } }
+        * F64 { V { x: x * a y: y * a } }
+        * V { x * a.x + y * a.y }
+        - { V { x: -x y: -y } }
+    }
+
+    F64 {
+        * V { a * self }
+    }
+    F64 {
+        + F64 {
+            a
+        }
+    }
+    `, #`main.hl:14:5: `+` of numbers is built in and cannot be defined
+    `#)
+    reject(`+ F64 {
+        a
+    }
+    `, #`main.hl:1:1: `+` can only be defined as a method of a struct
+    `#)
+}
+
+test a_wrong_if_is_refused {
+    reject(`Point { x: F64 y: F64 }
+    Line { from: Point to: Point }
+    main {
+        x = 1
+        if x { print(1) }
+    }
+    `, #`main.hl:5:8: a `Bool` is needed here, but this is an `I64`
+    `#)
+    reject(`Point { x: F64 y: F64 }
+    Line { from: Point to: Point }
+    f -> F64 {
+        if 1 < 2 { 1 }
+    }
+    `, #`main.hl:4:16: an `if` with no `else` gives no value, end this line with `;` or add an `else`
+    `#)
+    reject(`Point { x: F64 y: F64 }
+    Line { from: Point to: Point }
+    main {
+        p = Point { x: 1 y: 2 }
+        print(if 1 < 2 { 1 } else { p })
+    }
+    `, #`main.hl:5:33: this `else` gives a `Point`, but its `if` gives an `I64`
+    `#)
+    reject(`Point { x: F64 y: F64 }
+    Line { from: Point to: Point }
+    main {
+        p = Point { x: 1 y: 2 }
+        if p < 1 { print(1) }
+    }
+    `, #`main.hl:5:8: `<` puts in order 2 numbers, 2 texts or 2 values whose type has its own `<`, but this is a `Point`
+    `#)
+    reject(`Point { x: F64 y: F64 }
+    Line { from: Point to: Point }
+    main {
+        if 1 < 2 { x = 1 print(x) }
+        print(x)
+    }
+    `, #`main.hl:5:11: unknown name `x`
+    `#)
+    prints(`main {
+        if 1 < 2 { 1 } else { 2 }
+        print(3)
+    }
+    `, `3
+    `)
+    reject(`Point { x: F64 y: F64 }
+    Line { from: Point to: Point }
+    f -> F64 {
+        if 1 < 2 { print(1) }
+    }
+    `, #`main.hl:4:5: `f` must give a `F64`, but this `if` gives no value
+    `#)
+}
+
+test a_semicolon_only_drops_the_last_value_of_a_block {
+    prints(`Counter { count: F64 }
+
+    Counter {
+        next {
+            count = count + 1
+            count
+        }
+        bump {
+            next;
+        }
+    }
+
+    twice F64 = 2 * a
+
+    main {
+        c = Counter { count: 0 }
+        c.bump()
+        c.next
+        d = c.count
+        -d
+        print(c.next + twice(d))
+        twice(1);
+    }
+    `, `7
+    `)
+    reject(`main {
+        x = 1;
+        print(x)
+    }
+    `, #`main.hl:2:10: a `;` stands only behind the last value of a block, which the block then does not give
+    `#)
+    reject(`main {
+        x = 1
+        x = 2;
+    }
+    `, #`main.hl:3:10: a `;` stands only behind the last value of a block, which the block then does not give
+    `#)
+    reject(`main {
+        print(1);
+        print(2)
+    }
+    `, #`main.hl:2:13: a `;` stands only behind the last value of a block, which the block then does not give
+    `#)
+    reject(`X = 1;
+    `, #`main.hl:1:6: a `;` stands only behind the last value of a block, which the block then does not give
+    `#)
+    reject(`double F64 = 2 * a;
+    `, #`main.hl:1:19: a `;` stands only behind the last value of a block, which the block then does not give
+    `#)
+    reject(`main {
+        print(1);
+    }
+    `, #`main.hl:2:13: this gives no value, so no `;` stands behind it
+    `#)
+    reject(`main {
+        x = 1
+        + 2
+    }
+    `, #`main.hl:3:5: expected a number, a name or `(`, found `+`
+    `#)
+}
+
+test a_wrong_new_value_from_the_old_one_is_refused {
+    reject(`main {
+        total += 1
+    }
+    `, #`main.hl:2:5: unknown name `total`
+    `#)
+    reject(`main {
+        total++
+    }
+    `, #`main.hl:2:5: unknown name `total`
+    `#)
+    reject(`A = 1
+
+    main {
+        A += 1
+    }
+    `, #`main.hl:4:5: `A` is a constant and cannot change
+    `#)
+    reject(`main {
+        x = 1
+        1++
+    }
+    `, `main.hl:3:6: only a variable or a field of it can get a new value
+    `)
+    reject(`Point { x: F64 y: F64 }
+    Line { from: Point to: Point }
+    main {
+        p = Point { x: 1 y: 2 }
+        p++
+    }
+    `, #`main.hl:5:6: `+` is not defined for a `Point` and an `I64`
+    `#)
+    reject(`V { x: F64 }
+    V {
+        + F64 = x + a
+    }
+
+    main {
+        v = V { x: 1 }
+        v += 1
+    }
+    `, #`main.hl:8:7: a `V` is needed here, but `+` gives an `F64`
+    `#)
+    reject(`main {
+        x = 1
+        print(x++)
+    }
+    `, #`main.hl:3:12: expected `,` or `)`, found `++`
+    `#)
+    reject(`main {
+        x = 1
+        y = x += 1
+    }
+    `, #`main.hl:3:11: expected a number, a name or `(`, found `+=`
+    `#)
+    reject(`main {
+        x = 1
+        ++x
+    }
+    `, #`main.hl:3:5: expected a number, a name or `(`, found `++`
+    `#)
+    reject(`main {
+        x = 1
+        x++;
+    }
+    `, #`main.hl:3:8: a `;` stands only behind the last value of a block, which the block then does not give
+    `#)
+}

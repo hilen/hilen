@@ -1,0 +1,128 @@
+LayoutKind {
+    NoValue
+    RealNumber
+    WholeNumber
+    Boolean
+    TextValue
+    ArrayValue
+    DictionaryValue
+    FunctionValue
+    HeapValue
+    HandleValue
+    WeakValue
+    Structure
+}
+
+// Each field or case value follows its owner. Its next sibling starts at end.
+LayoutNode {
+    kind: LayoutKind
+    live: Bool
+    optional: Bool
+    bits: I64
+    cases: I64
+    variant: I64
+    end: I64
+    // Repeated structures share the layout computed at their first occurrence.
+    shared: I64
+}
+
+ValueLayout {
+    parts: I64
+    fields: I64
+    first: I64
+    end: I64
+    none: I64
+    spare: I64
+    remaining: I64
+}
+
+tag_bits(cases: I64) -> I64 {
+    if cases <= 256 { 8 } else { 16 }
+}
+
+LayoutCache {
+    known: [I64: ValueLayout]
+}
+
+LayoutCache {
+    calculate(nodes: [LayoutNode], at: I64, selected: I64) -> ValueLayout {
+        node = nodes[at]
+        layout = ValueLayout {
+            parts: 0
+            fields: 0
+            first: 0
+            end: 0
+            none: NO_INDEX
+            spare: 0
+            remaining: 0
+        }
+        kind = node.kind
+        if kind == LayoutKind.NoValue { return layout }
+        if kind == LayoutKind.Structure {
+            child = at + 1
+            while child < node.end {
+                member = nodes[child]
+                inner = if member.shared >= 0 and member.shared != child {
+                    known[member.shared]
+                } else {
+                    calculate(nodes, child, NO_INDEX)
+                }
+                if member.shared == child { known[child] = inner }
+                if node.cases == 0 {
+                    layout.fields += inner.parts
+                } else {
+                    // Only Some with a single value and an empty None can share the value's storage.
+                    if node.optional and node.cases == 2 and child == at + 1 and member.variant == 0 and member.end == node.end and inner.remaining > 0 {
+                        layout.parts = inner.parts
+                        layout.none = inner.spare
+                        layout.spare = inner.spare + 1
+                        layout.remaining = inner.remaining - 1
+                        if selected == 0 { layout.end = inner.parts }
+                        return layout
+                    }
+                    if member.variant < selected { layout.first += inner.parts }
+                    if member.variant <= selected { layout.end += inner.parts }
+                }
+                layout.parts += inner.parts
+                child = member.end
+            }
+            if node.cases == 0 {
+                if node.live { layout.parts++ }
+            } else {
+                layout.parts++
+                layout.first++
+                layout.end++
+                limit = I64(1) shl tag_bits(node.cases)
+                if node.cases < limit {
+                    layout.spare = node.cases
+                    layout.remaining = limit - node.cases
+                }
+            }
+            return layout
+        }
+        layout.parts = 1
+        if kind == LayoutKind.WholeNumber {
+            if node.bits != 8 and node.bits != 16 and node.bits != 32 and node.bits != 64 {
+                layout.parts = 2
+            }
+        } else if kind == LayoutKind.Boolean {
+            layout.spare = 2
+            layout.remaining = 254
+        } else if kind == LayoutKind.TextValue or kind == LayoutKind.ArrayValue or kind == LayoutKind.DictionaryValue {
+            layout.parts = 3
+            layout.remaining = 1
+        } else if kind == LayoutKind.FunctionValue {
+            layout.parts = 2
+            layout.remaining = 1
+        } else if kind == LayoutKind.HeapValue or kind == LayoutKind.HandleValue {
+            layout.remaining = 1
+        }
+        layout
+    }
+}
+
+value_layout(nodes: [LayoutNode], selected: I64) -> ValueLayout {
+    known: [I64: ValueLayout] = [:]
+    cache = LayoutCache { known: known }
+    cache.calculate(nodes, 0, selected)
+}

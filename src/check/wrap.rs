@@ -2,9 +2,8 @@
 //! that `Option`, like the `5` of `x: F64? = 5`. A value that is an `Option`
 //! itself is never wrapped again.
 
-use super::{body::Scope, cases::variant, numbers::changed};
+use super::{body::Scope, cases::variant, numbers::changed, typing::{ExpressionRule as Rule, Operation}};
 use crate::{
-    number::fits,
     typed::{Expr, Type},
 };
 
@@ -29,18 +28,18 @@ impl Scope<'_> {
         };
         let tables = self.tables;
         let (from, to) = (self.now(found.ty), self.now(held));
-        if !tables.settled(to) || self.some_of(from).is_some() {
+        if self.some_of(from).is_some() {
             return (found, false);
         }
-        let value = match from {
-            Type::Open(_) if to.is_number() => {
+        let value = match tables.expression_rule(Operation::Optional, from, to) {
+            Rule::Infer => {
                 self.meet(from, to);
                 found
             }
-            _ if !tables.settled(from) => return (found, false),
-            _ if from == to => found,
-            _ if from.is_number() && to.is_number() && fits(from, to) => changed(found, to),
-            _ => return (found, false),
+            Rule::Accept => found,
+            Rule::Widen => changed(found, to),
+            Rule::Reject => return (found, false),
+            _ => unreachable!("invalid optional conversion"),
         };
         (variant(owner, 0, vec![value]), true)
     }

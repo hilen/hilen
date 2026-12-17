@@ -1,0 +1,57 @@
+has_test(project: Project, name: Text) -> Bool {
+    for unit in project.files {
+        if not unit.package.is_empty { continue }
+        for id in unit.tree.nodes[unit.tree.nodes.count - 1].parts {
+            if unit.tree.nodes[id].kind == compiler.SyntaxKind.Test and unit.tree.tokens[unit.tree.nodes[id].token].value == name { return true }
+        }
+    }
+    false
+}
+
+run_tests(project: Project, selected: Text, flags: [Text]) -> Result<U8> {
+    program = compiler.check_tests(project.files.clone())?
+    if program.tests.is_empty {
+        print("no tests")
+        return Ok(0)
+    }
+    names: [Text] = []
+    for id in program.tests { names.append(program.functions[id].name.clone()) }
+    project.prepare_links(program)?
+    generated = compiler.generate_c(program)?
+    generated.objects = project.objects
+    root = join_path(project.folder, "target")
+    cached = cached_program(root, "{project.name}-tests", project.sources, generated, flags, true)?
+    passed = 0
+    failed = 0
+    for i = 0..names.count {
+        name = names[i]
+        if not selected.is_empty {
+            if name != selected { continue }
+            status = run(cached.program, ["{i}"])?
+            if status == 0 { print("ok {name}") }
+            return Ok(status)
+        }
+        result = capture(cached.program, ["{i}"])?
+        if result.code == 0 {
+            print("ok {name}")
+            passed++
+        } else {
+            print("failed {name}")
+            for line in result.output.lines { print("    {line}") }
+            for line in result.errors.lines { print("    {line}") }
+            failed++
+        }
+    }
+    print("{passed} passed, {failed} failed")
+    if failed > 0 { return Ok(1) }
+    Ok(0)
+}
+
+test_command(words: [Text]) -> Result<U8> {
+    if words.count != 2 { return Err("expected a file or project to test") }
+    project = load_project(words[1].clone())?
+    project.add_readers?
+    project.profiles.debug.resolve_flags?
+    flags = project.profiles.debug.arguments.clone()
+    run_tests(project, "", flags)
+}

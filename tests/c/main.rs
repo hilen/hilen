@@ -1,6 +1,8 @@
 //! The C of the standard library and the C that hilen writes.
 
 mod checks;
+#[path = "../server/executable.rs"]
+mod executable;
 mod names;
 mod values;
 
@@ -99,9 +101,10 @@ fn c_of_programs(folders: &[&str]) -> Vec<(PathBuf, String)> {
     files.sort();
     assert!(files.len() >= 8, "{files:?}");
     let kept = tempfile::tempdir().unwrap();
+    let compiler = executable::compiler();
     let mut made = Vec::with_capacity(files.len());
     for file in files {
-        let output = Command::new(env!("CARGO_BIN_EXE_hl"))
+        let output = Command::new(&compiler)
             .args(["c", file.to_str().unwrap()])
             .current_dir(kept.path())
             .env("C_INCLUDE_PATH", root.join("libraries/tls/native"))

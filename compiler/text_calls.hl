@@ -1,0 +1,46 @@
+Resolver {
+    text_call(index: I64, name: Text, parts: [I64], args: [I64], base: I64) -> Result<I64> {
+        args.append(base)
+        count = if name == "part" { 2 } else { 1 }
+        want = TEXT_TYPE
+        ty = BOOL_TYPE
+        if name == "part" or name == "byte" {
+            want = INT_TYPE
+            ty = if name == "part" { TEXT_TYPE } else { BYTE_TYPE }
+        } else if name != "starts_with" and name != "ends_with" and name != "contains" {
+            return Err(error_at(index, "unsupported text method {name}"))
+        }
+        if parts.count != count { return Err(error_at(index, "expected {count} arguments to {name}")) }
+        for part in parts {
+            arg = expected_value(part, want)?
+            require_type(part, want, program.expressions[arg].ty)?
+            args.append(arg)
+        }
+        Ok(ty)
+    }
+}
+
+Resolver {
+    text_builtin(index: I64, base: I64, name: Text) -> Result<I64> {
+        node = node_at(index)
+        site = site_at(index)
+        args = [base]
+        inputs: [I64] = []
+        if node.kind == SyntaxKind.MethodCall { inputs = node_at(node.parts[2]).parts }
+        ty = TEXT_TYPE
+        if name == "split" {
+            if inputs.count != 1 { return Err(error_at(index, "`split` takes a value, so it is called with `()`")) }
+            separator = value(inputs[0])?
+            require_type(index, TEXT_TYPE, program.expressions[separator].ty)?
+            args.append(separator)
+            ty = array_type(TEXT_TYPE)
+        } else if not inputs.is_empty { return Err(error_at(index, "`{name}` takes no value")) }
+        if name == "hash" { ty = UNSIGNED_TYPE }
+        if name == "bytes" { ty = array_type(BYTE_TYPE) }
+        if name == "lines" or name == "words" { ty = array_type(TEXT_TYPE) }
+        if name == "number" { ty = wrapped(index, "Option", REAL_TYPE, UNIT_TYPE) }
+        id = program.expressions.count
+        program.expressions.append(ProgramExpr { kind: Call site: site ty: ty target: SYSTEM_CALL args: args fields: [] })
+        Ok(id)
+    }
+}

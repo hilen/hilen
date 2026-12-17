@@ -1,0 +1,184 @@
+MAC_LISTING = `/tmp/x/hilen:
+(__TEXT,__text) section
+_helper:
+100000460:	ret
+_main:
+100000464:	sub	sp, sp, #0x30
+100000468:	bl	0x10000045c ; symbol stub for: _malloc
+10000046c:	bl	_helper
+100000470:	ret
+`
+
+ELF_LISTING = `/tmp/x/hl:     file format elf64-x86-64
+
+Disassembly of section .text:
+
+0000000000001139 <main>:
+    1139:	push   %rbp
+    113a:	call   1020 <malloc@plt>
+    113f:	ret
+`
+
+test the_instructions_of_main_and_of_all_are_counted {
+    mac = assembly_report(MAC_LISTING)
+    elf = assembly_report(ELF_LISTING)
+    expect(mac.main_count == 4 and mac.count == 5)
+    expect(elf.main_count == 3 and elf.count == 3)
+}
+
+test the_plain_text_has_no_address {
+    expect(assembly_report(MAC_LISTING).plain == "\n<_helper>:\n\tret\n\n<_main>:\n\tsub\tsp, sp, #0x30\n\tbl <_malloc>\n\tbl\t_helper\n\tret\n")
+    expect(assembly_report(ELF_LISTING).plain == "\n<main>:\n\tpush   %rbp\n\tcall <malloc@plt>\n\tret\n")
+}
+
+test a_variant_names_the_file_it_swaps_and_its_label {
+    compare_command(["compare" "main.hl" "main.c"]) {
+        Ok(_) expect(false)
+        Err(why) expect(why == #`a variant is a C file named like `main.fast.c`, which takes the place of `main.c`, but this is `main.c``#)
+    }
+    compare_command(["compare" "main.hl" "main.hilen.c"]) {
+        Ok(_) expect(false)
+        Err(why) expect(why == #``hilen` is the label of the program as hilen writes it, so `main.hilen.c` needs another one`#)
+    }
+}
+
+test the_flags_of_the_command_win_over_the_profile {
+    data = parse_manifest(`[package]
+    name = "orbit"
+    [profile.release]
+    opt-level = "s"
+    flags = ["-mcpu=native"]
+    [profile.debug]
+    opt-level = 1`, "")!
+    release = data.profiles.release.clone()
+    expect(release.arguments.join(" ") == "-Os -flto -mcpu=native")
+    release.override_flags(["-g" "-fno-lto" "-Wall"])
+    expect(release.arguments.join(" ") == "-Os -g -mcpu=native -Wall")
+    expect(data.profiles.debug.arguments.join(" ") == "-O1 -g")
+    parse_manifest(`[package]
+    name = "orbit"
+    [profile.debug]
+    opt-level = 7`, "") {
+        Ok(_) expect(false)
+        Err(why) expect(why.starts_with("4:13:"))
+    }
+}
+
+test the_words_of_a_command_pick_the_profile_and_add_flags {
+    profiles = Profiles {}
+    options = profiles.release.clone()
+    options.override_flags(["-O1" "-g"])
+    expect(options.arguments.join(" ") == "-O1 -g -flto")
+    expect(profiles.debug.arguments.join(" ") == "-O0 -g")
+}
+
+test a_project_name_is_small_and_starts_with_a_letter {
+    for name in ["geo" "orbit_2" "a"] { expect(project_name(name)) }
+    for name in ["Geo" "2d" "_x" "std" "if" "my-lib" ""] { expect(not project_name(name)) }
+}
+
+test a_project_is_its_file_its_sources_and_its_libraries {
+    text = `[package]
+    name = "orbit"
+
+    [dependencies]
+    shapes = { lib = "libs/shapes.hllib" }
+    geo = { path = "../geo" }`
+    data = parse_manifest(text.clone(), "")!
+    expect(data.name == "orbit")
+    expect(data.paths.keys.sorted.join(" ") == "geo shapes")
+    expect(data.paths["geo"] == "../geo" and data.paths["shapes"] == "libs/shapes.hllib")
+    expect(data.binaries.contains("shapes") and not data.binaries.contains("geo"))
+    reader = TomlReader { text: text at: 0 nodes: [] }
+    reader.document!
+    deps = reader.nodes[reader.nodes[0].children["dependencies"]]
+    for key in ["geo" "shapes"] {
+        start = manifest_key(reader, deps.children[key])
+        expect(reader.text.part(start, start + key.size - 1) == key)
+    }
+}
+
+test a_wrong_project_file_says_what_is_wrong {
+    base = `[package]
+    name = "orbit"
+    [dependencies]
+    `
+    errors = [
+        `[package]
+        name = "Orbit"`: #`2:8: `Orbit` is no name for a project, a name is written in small letters, digits and `_` behind a letter`#
+        base + `geo = {}`: #`4:1: the library `geo` needs 1 of `path`, the folder of its project, and `lib`, its library file`#
+        base + `orbit = { path = "." }`: #`4:1: `orbit` cannot use itself as a library`#
+        `[package]
+        name = "orbit"
+        version = 1`: "3:1: unknown package key version"
+    ]
+    for source in errors.keys {
+        parse_manifest(source.clone(), "") {
+            Ok(_) expect(false)
+            Err(why) expect(why == errors[source])
+        }
+    }
+}
+
+sample_archive -> ObjectArchive {
+    need = Requirement { owner: "geo" name: "units" api: "distance" }
+    ObjectArchive { needs: [need] links: ["m" "z"] identity: "compiler" package: "geo" display: "Point" signatures: "Point \{}" names: "Point" object: [0 255 3 0] }
+}
+
+test a_library_file_reads_back_as_it_was_written {
+    file = LibraryFile { data: sample_archive.encoded at: 0 }
+    archive = file.native!
+    expect(archive.package == "geo" and archive.identity == "compiler")
+    expect(archive.display == "Point" and archive.signatures == "Point \{}" and archive.names == "Point")
+    expect(archive.links.join(" ") == "m z" and archive.needs.count == 1)
+    expect(archive.needs[0].owner == "geo" and archive.needs[0].name == "units" and archive.needs[0].api == "distance")
+    expect(archive.object.count == 4 and archive.object[0] == 0 and archive.object[1] == 255 and archive.object[2] == 3 and archive.object[3] == 0)
+    legacy = LibraryFile { data: "HILENLB4".bytes at: 0 }
+    legacy.store(`{"name":"geo"}`.bytes)
+    legacy.store("Point".bytes)
+    legacy.store([1 0 0 0 0 0 0 0])
+    legacy.store([0 255 3 0])
+    expect(legacy.exported! == "Point")
+}
+
+test a_file_that_is_no_library_says_so {
+    for data in ["some text".bytes "HILENLB0".bytes] {
+        file = LibraryFile { data: data at: 0 }
+        file.exported {
+            Ok(_) expect(false)
+            Err(why) expect(why == "incompatible library format")
+        }
+    }
+    bytes = sample_archive.encoded
+    cut = LibraryFile { data: bytes.slice(0, bytes.count - 3).clone() at: 0 }
+    cut.native {
+        Ok(_) expect(false)
+        Err(why) expect(why == "truncated library field")
+    }
+    bytes[bytes.count - 1] = 4
+    changed = LibraryFile { data: bytes at: 0 }
+    changed.native {
+        Ok(_) expect(false)
+        Err(why) expect(why == "library object checksum mismatch")
+    }
+}
+
+test other_texts_get_another_name {
+    generated = compiler.GeneratedC { header: "" source: "" }
+    first = build_stamp(["a": "b"], generated, [])
+    expect(first == build_stamp(["a": "b"], generated, []))
+    expect(first != build_stamp(["a": "c"], generated, []))
+    expect(first != build_stamp(["a": "b"], generated, ["-O3"]))
+    expect(build_stamp(["ab": "c"], generated, []) != build_stamp(["a": "bc"], generated, []))
+}
+
+test the_runtime_includes_its_public_headers {
+    for name in ["array" "callbacks" "dictionary" "file" "function" "heap" "memory" "number" "option" "print" "process" "random" "result" "system" "text.hl" "thread" "time"] {
+        expect(RUNTIME_STD_H.contains("#include \"{name}.h\""))
+        found = false
+        for file in runtime_files {
+            if file.name == "{name}.h" and not file.code.is_empty { found = true }
+        }
+        expect(found)
+    }
+}

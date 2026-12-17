@@ -1,0 +1,43 @@
+test a_text_is_the_code_of_its_unit {
+    entry = compiler.parse_source(`main {
+        own: I64 = measure()
+        standard: Bool = std.measure()
+        library: Text = geo.measure()
+    }`)!
+    own = compiler.parse_source("measure -> I64 = 7")!
+    standard = compiler.parse_source("measure -> Bool = true")!
+    library = compiler.parse_source(`measure -> Text { .. }`)!
+    files = [
+        compiler.SourceUnit { path: "orbit" tree: entry imports: ["geo"] }
+        compiler.SourceUnit { path: "b.hl" tree: own }
+        compiler.SourceUnit { path: "std/consts.hl" tree: standard package: "std" exports: ["measure"] }
+        compiler.SourceUnit { path: "geo.hllib" tree: library package: "geo" prebuilt: true exports: ["measure"] }
+    ]
+    program = compiler.check_program(files)!
+    expect(program.functions[program.entry].site.file == 0)
+}
+
+test a_mistake_names_the_text_it_is_in {
+    for index = 0..4 {
+        tree = compiler.parse_source(`Point {
+            Half2X: I64
+        }`)!
+        paths = ["orbit" "b.hl" "std/consts.hl" "geo.hllib"]
+        packages = ["" "" "std" "geo"]
+        labels = ["orbit" "b.hl" "std/consts.hl" "the export of `geo`"]
+        files: [compiler.SourceUnit] = []
+        if index > 0 {
+            files.append(compiler.SourceUnit { path: "orbit" tree: compiler.parse_source("main \{}")! })
+        }
+        files.append(compiler.SourceUnit { path: paths[index] tree: tree package: packages[index] prebuilt: index == 3 })
+        compiler.check_program(files) {
+            Ok(_) expect(false)
+            Err(why) expect(why == "{labels[index]}:2:5: field `Half2X` is written in small letters, like `half2_x`")
+        }
+    }
+    unit = compiler.SourceUnit { path: "orbit" tree: compiler.parse_source("")! }
+    compiler.check_program([unit]) {
+        Ok(_) expect(false)
+        Err(why) expect(why == "orbit: no `main` function, a program starts in `main \{ }`")
+    }
+}

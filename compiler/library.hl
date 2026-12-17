@@ -1,0 +1,58 @@
+Resolver {
+    library_body(id: I64, body: I64) -> Result<I64> {
+        site = program.functions[id].site
+        if not program.files[site.file].prebuilt {
+            return Err(program.problem(site, "a body of `..` stands only in the export of a library"))
+        }
+        part = node_at(body)
+        if part.parts.count != 1 { return Err(error_at(body, "invalid library function")) }
+        index = program.blocks.count
+        program.blocks.append(ProgramBlock { statements: [] })
+        if result < 0 { result = UNIT_TYPE }
+        Ok(index)
+    }
+}
+
+library_mode(p: TypedProgram, f: ProgramFunction, param: I64) -> AccessMode {
+    tree = p.files[f.site.file].tree
+    head = tree.nodes[f.site.node]
+    if head.kind != SyntaxKind.Function and head.kind != SyntaxKind.StaticMethod { return Read }
+    part = tree.nodes[head.parts[5]]
+    if part.kind != SyntaxKind.HiddenBody { return Read }
+    dots = part.parts[0]
+    if param == f.receiver and dots > part.token + 1 { return Change }
+    for i = dots + 1..part.end - 1 {
+        if tree.tokens[i].kind == LexKind.Mut { continue }
+        if tree.tokens[i].value == p.locals[param].name {
+            if tree.tokens[i - 1].kind == LexKind.Mut { return Change }
+            return Take
+        }
+    }
+    Read
+}
+
+library_symbol(program: TypedProgram, id: I64) -> Text {
+    f = program.functions[id]
+    unit = program.files[f.site.file]
+    name = if unit.package.is_empty or unit.package == "std" { program.module.clone() } else { unit.package.clone() }
+    if name.is_empty or f.foreign { return "" }
+    tree = unit.tree
+    node = tree.nodes[f.site.node]
+    if f.template >= 0 or node.kind != SyntaxKind.Function and node.kind != SyntaxKind.StaticMethod {
+        if program.module.is_empty { return "" }
+        return "h_internal_{program.module}_{id}"
+    }
+    for index in tree.nodes[tree.nodes.count - 1].parts {
+        group = tree.nodes[index]
+        if group.kind != SyntaxKind.Methods { continue }
+        for i = 2..group.parts.count {
+            if group.parts[i] == f.site.node {
+                owner = tree.tokens[group.token].value
+                op = tree.tokens[node.token].kind
+                method = if op == LexKind.Ident { f.name.clone() } else { "op_{op}" }
+                return "h_method_{name.size}_{name}_{owner.size}_{owner}_{method}"
+            }
+        }
+    }
+    "hilen_fn_{name}_{f.name}"
+}

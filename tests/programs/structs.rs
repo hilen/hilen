@@ -592,3 +592,32 @@ fn a_changing_method_gets_its_struct_by_address() {
     }
     assert!(!c.contains("_gives"), "{c}");
 }
+
+#[test]
+fn literal_errors_follow_the_order_of_the_values() {
+    for later in ["x: 2", "absent: 2"] {
+        let program = format!("main {{\n    print(Point {{ x: missing {later} }})\n}}\n");
+        assert_eq!(point_error(&program), "main.hl:4:22: unknown name `missing`");
+    }
+}
+
+#[test]
+fn literal_fields_keep_evaluation_order_and_infer_delayed_functions() {
+    let source = r#"Gate { limit: T test: T -> Bool }
+Pair { first: Text second: Text }
+
+mark Text {
+    print(a)
+    a
+}
+
+main {
+    gate = Gate { test: a.count > 2 limit: "pear" }
+    print(gate.test(gate.limit))
+    p = Pair { second: mark("two") first: mark("one") }
+    print(p.first)
+    print(p.second)
+}
+"#;
+    assert_eq!(run(source), "true\ntwo\none\none\ntwo\n");
+}

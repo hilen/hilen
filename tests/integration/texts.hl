@@ -1,0 +1,719 @@
+test a_text_is_a_value_that_prints_and_joins {
+    prints(`main {
+        name = "London"
+        print(name)
+        print([name "a b"])
+        print(name.count)
+        print("éé".count)
+        greeting = "hello " + name
+        greeting += "!"
+        print(greeting)
+        print(name == "London")
+        print(name != "Paris")
+        print("a" == "a" == "a")
+        total = 42
+        print("total {total} of {[1 2]} is {total > 40} in {name}")
+        print("a \{ brace and \"quotes\"")
+        print(["a\{b" "q\"t" "tab\tend"])
+        empty = ""
+        print(empty.is_empty)
+        print(name.is_empty)
+    }
+    `, `London
+    ["London" "a b"]
+    6
+    2
+    hello London!
+    true
+    true
+    true
+    total 42 of [1 2] is true in London
+    a { brace and "quotes"
+    ["a\{b" "q\"t" "tab\tend"]
+    true
+    false
+    `)
+}
+
+test a_text_has_methods_that_take_it_apart {
+    prints(`main {
+        text = "one two\nthree  four\nfive\n"
+        print(text.lines)
+        print(text.words)
+        print("a,b,,c".split(","))
+        print("ab".split(""))
+        print("  padded \t".trim)
+        print("hello".contains("ell"))
+        print("hello".starts_with("he"))
+        print("hello".ends_with("lo"))
+        print("hello".ends_with("he"))
+        print("3.5".number)
+        print("-2e3".number)
+        print("abc".number)
+        print("".number)
+        print(" 1".number)
+        print("1.".number)
+        print("inf".number)
+        total = 0
+        for word in "1 2 3.5".words {
+            total += word.number.value_or(0)
+        }
+        print(total)
+    }
+    `, `["one two" "three  four" "five"]
+    ["one" "two" "three" "four" "five"]
+    ["a" "b" "" "c"]
+    ["a" "b"]
+    padded
+    true
+    true
+    true
+    false
+    Some(3.5)
+    Some(-2000)
+    None
+    None
+    None
+    None
+    Some(inf)
+    6.5
+    `)
+}
+
+test a_text_gives_its_bytes_by_their_places {
+    freed(`main {
+        text = "aé\{"
+        print(text.size)
+        print(text.count)
+        print(text.byte(0))
+        print(text.byte(3) == 123)
+        print(text.part(1, 2))
+        print(text.part(2, 1).is_empty)
+        at: U8 = 3
+        print(text.part(at, at))
+        print(letter(233) + letter(65) + letter(128512))
+        print(letter(0).size)
+        print(text.part(0, 0) == "a" and "é" != text.part(1, 2))
+    }
+    `, `4
+    3
+    97
+    true
+    é
+    true
+    {
+    éA😀
+    1
+    false
+    `)
+}
+
+test a_letter_in_single_quotes_is_its_byte {
+    prints(`main {
+        text = "\{\"a\\b'"
+        print(text.byte(0) == '{')
+        print(text.byte(1) == '"' and text.byte(1) == '\"')
+        print(text.byte(3) == '\\')
+        print(text.byte(5) == '\'')
+        print('a')
+        print('\n' + '\t')
+        print(text.byte(2) - 'a' + 'A')
+    }
+    `, `true
+    true
+    true
+    true
+    97
+    19
+    65
+    `)
+}
+
+test a_letter_in_single_quotes_has_1_byte {
+    reject(`main {
+        print('é')
+    }
+    `, #`main.hl:2:11: a letter in `'` is 1 byte, but `é` has 2 bytes
+    `#)
+    reject(`main {
+        print('ab')
+    }
+    `, #`main.hl:2:11: a `'` holds 1 letter and ends with `'` on its line
+    `#)
+    reject(`main {
+        print('')
+    }
+    `, #`main.hl:2:11: a `'` holds 1 letter and ends with `'` on its line
+    `#)
+    reject(`main {
+        print('\r')
+    }
+    `, #`main.hl:2:12: a letter in `'` knows the escapes `\'`, `\"`, `\\`, `\{`, `\n` and `\t`
+    `#)
+}
+
+test a_text_grows_by_plus_equals_and_a_clone_stays {
+    freed(`Log {
+        lines: Text
+    }
+
+    Log {
+        add Text {
+            lines += a + "\n"
+        }
+    }
+
+    main {
+        out = ""
+        for index = 1..=1000 {
+            out += "ab"
+        }
+        print(out.size)
+        kept = out.clone()
+        out += "!"
+        print(kept.size)
+        print(out.size)
+        twice = "xy"
+        twice += twice
+        twice += twice
+        print(twice)
+        words = ["a" "b"]
+        words[1] += "c"
+        print(words)
+        log = Log { lines: "" }
+        log.add("one")
+        log.add("two")
+        print(log.lines)
+    }
+    `, `2000
+    2000
+    2001
+    xyxyxyxy
+    ["a" "bc"]
+    one
+    two
+
+    `)
+}
+
+test a_place_in_a_text_is_a_whole_number {
+    reject(`main {
+        print("ab".byte("a"))
+    }
+    `, #`main.hl:2:21: an `I64` is needed here, but this is a `Text`
+    `#)
+    reject(`main {
+        print("ab".byte)
+    }
+    `, #`main.hl:2:16: `byte` takes a value, so it is called with `()`
+    `#)
+}
+
+test a_text_is_a_key_by_its_letters {
+    prints(`Pair {
+        name: Text
+        size: F64
+    }
+
+    Key {
+        Named(Text)
+        Number(F64)
+    }
+
+    main {
+        counts: [Text: F64] = [:]
+        for word in "the cat and the hat and the end".words {
+            counts[word.clone()] = counts.get(word).value_or(0) + 1
+        }
+        print(counts["the"])
+        print(counts["and"])
+        print(counts.count)
+        print(counts.contains("cat"))
+        print(counts.contains("dog"))
+        key = "c" + "at"
+        print(counts[key])
+        counts.remove("cat")
+        print(counts.contains("cat"))
+        print(counts.count)
+        sizes: [Pair: F64] = [:]
+        p = Pair { name: "a" size: 1 }
+        sizes[p] = 10
+        q = Pair { name: "" + "a" size: 1 }
+        print(sizes[q])
+        keyed: [Key: F64] = [Named("x"): 1 Number(2): 2]
+        print(keyed[Named("x")])
+        print(keyed[Number(2)])
+        print(keyed.contains(Named("y")))
+        print(counts.keys.count)
+    }
+    `, `3
+    2
+    5
+    true
+    false
+    1
+    false
+    4
+    10
+    1
+    2
+    false
+    4
+    `)
+}
+
+test a_text_refuses_what_it_does_not_have {
+    reject(`main {
+        x = "a".length
+    }
+    `, #`main.hl:2:13: a `Text` has no method `length`
+    `#)
+    reject(`main {
+        x = "a".split
+    }
+    `, #`main.hl:2:13: `split` takes a value, so it is called with `()`
+    `#)
+    reject(`main {
+        x = "a".trim(1)
+    }
+    `, #`main.hl:2:13: `trim` takes no value
+    `#)
+    reject(`main {
+        x = "a" + 1
+    }
+    `, #`main.hl:2:13: `+` is not defined for a `Text` and an `I64`
+    `#)
+    reject(`main {
+        print("a" == 1)
+    }
+    `, #`main.hl:2:18: a `Text` is needed here, but this is an `I64`
+    `#)
+    reject(`main {
+        print("a" < 1)
+    }
+    `, #`main.hl:2:17: a `Text` is needed here, but this is an `I64`
+    `#)
+    reject(`main {
+        print(1 < "a")
+    }
+    `, #`main.hl:2:15: a number is needed here, but this is a `Text`
+    `#)
+    reject(`main {
+        print("a" < true)
+    }
+    `, #`main.hl:2:17: a `Text` is needed here, but this is a `Bool`
+    `#)
+    reject(`Text {
+        size: F64
+    }
+    `, #`main.hl:1:1: `Text` is built in and cannot be defined
+    `#)
+    reject(`Text {
+        size = 1
+    }
+    `, #`main.hl:1:1: `Text` is built in and gets no methods
+    `#)
+}
+
+test a_value_in_braces_needs_a_value_and_its_line {
+    reject(`main {
+        print("a {} b")
+    }
+    `, #`main.hl:2:15: a `{ }` in a text holds a value, write `\{` for a `{` as a letter
+    `#)
+    reject(`main {
+        print("a {1
+        + 2}")
+    }
+    `, #`main.hl:2:11: this text has no `"` at its end, a text ends on its line
+    `#)
+    reject(`main {
+        print("a \q")
+    }
+    `, #`main.hl:2:14: a text knows the escapes `\"`, `\\`, `\{`, `\n` and `\t`
+    `#)
+    prints(`Point {
+        x: F64
+        y: F64
+    }
+
+    main {
+        print("at {Point { x: 1 y: 2 }} and {"in" + "ner"}")
+    }
+    `, `at Point { x: 1 y: 2 } and inner
+    `)
+}
+
+test a_result_tells_how_a_call_ended {
+    prints(`Note {
+        text: Text
+        saved: Result
+    }
+
+    check Result -> Text = a {
+        Ok "saved"
+        Err(why) why
+    }
+
+    first Result<T> -> Bool = a {
+        Ok(_) true
+        Err(_) false
+    }
+
+    main {
+        done: Result = Ok
+        print(done)
+        print(check(done))
+        failed: Result = Err("disk full")
+        print(failed)
+        print(check(failed))
+        note = Note { text: "a" saved: Ok }
+        print(note)
+        got: Result<F64> = Ok(2)
+        print(got)
+        print(first(got))
+    }
+    `, `Ok
+    saved
+    Err("disk full")
+    disk full
+    Note { text: "a" saved: Ok }
+    Ok(2)
+    true
+    `)
+    reject(`first Result<T> -> Bool = a {
+        Ok(_) true
+        Err(_) false
+    }
+
+    main {
+        failed: Result = Err("disk full")
+        print(first(failed))
+    }
+    `, #`main.hl:8:17: a `Result<T>` is needed here, but this is a `Result`
+    `#)
+}
+
+test a_part_of_a_text_is_a_whole_path {
+    freed(`main {
+        path = "data.txt!"
+        print(write_file(path.part(0, 7), "hi"))
+        print(file_exists("data.txt"))
+        print(file_exists("data.txt!"))
+        print(read_file(path.part(0, 7)))
+        print("12x".part(0, 1).number)
+    }
+    `, `Ok
+    true
+    false
+    Ok("hi")
+    Some(12)
+    `)
+}
+
+test a_place_out_of_a_text_stops_the_program {
+    stopped(`main {
+        print("ab".byte(2))
+    }
+    `, `error: the byte 2 is out of range of a text of 2 bytes
+    `)
+    stopped(`main {
+        print("ab".part(1, 2))
+    }
+    `, `error: the part 1 to 2 is out of range of a text of 2 bytes
+    `)
+    stopped(`main {
+        print("aé".part(0, 1))
+    }
+    `, `error: the part 0 to 1 of a text cuts a letter
+    `)
+    stopped(`main {
+        print(letter(55296))
+    }
+    `, `error: 55296 is the number of no letter
+    `)
+}
+
+test texts_have_an_order {
+    expect(values([`"apple" < "pear"` `"pear" < "apple"` `"app" < "apple"` `"b" >= "b"` `"b" > "a" > ""` `"a" <= "b" < "c"` `min("pear", "apple")` `max("pear", "apple")` `["b" "a" "c"].sorted_by(a > b)`]) == `true
+    false
+    true
+    true
+    true
+    true
+    apple
+    pear
+    ["c" "b" "a"]
+    `)
+}
+
+test a_text_a_function_only_reads_comes_as_a_view {
+    source = `first(word: Text) -> Text = word.part(0, 0).clone()
+
+    shout(word: Text) {
+        word += "!"
+        print(word)
+    }
+
+    keep(word: Text) -> [Text] = [word]
+
+    main {
+        print(first("hey"))
+        shout("hi")
+        print(keep("x"))
+    }
+    `
+    freed(source.clone(), `h
+    hi!
+    ["x"]
+    `)
+    c = generated_c(source)
+    expect(c.contains(`static Text first(TextView word)`))
+    expect(c.contains(`first((TextView){"hey", 3})`))
+    expect(c.contains(`static void shout(Text *word)`))
+    expect(c.contains(`static Array keep(Text word)`))
+}
+
+test a_text_in_quotes_needs_no_block {
+    source = `Person {
+        name: Text
+    }
+
+    main {
+        word = "world"
+        word += "!"
+        ann = Person { name: "Ann" }
+        names = ["Ann" "John"]
+        names.append("Bob")
+        print(word)
+        print(ann.name)
+        print(names)
+    }
+    `
+    freed(source.clone(), `world!
+    Ann
+    ["Ann" "John" "Bob"]
+    `)
+    c = generated_c(source)
+    expect(not c.contains(`Text_new(`))
+    expect(c.contains(`word = (Text){{"world", 5}, 0};`))
+    expect(c.contains(`(Person){ .name = (Text){{"Ann", 3}, 0} }`))
+    expect(c.contains(`((Text *)list.data)[1] = (Text){{"John", 4}, 0};`))
+}
+
+test a_local_that_keeps_its_text_in_quotes_is_a_view {
+    source = `shout(word: Text) {
+        print(word + "!")
+    }
+
+    keep(word: Text) -> [Text] = [word]
+
+    main {
+        name = "Ann"
+        print(name)
+        shout(name)
+        print(name == "Ann")
+        print("{name} and {name.count}")
+        for word in ["x" "y"] {
+            print(word + name)
+        }
+        grown = "a"
+        grown += "b"
+        print(grown)
+        kept = "k"
+        print(keep(kept))
+    }
+    `
+    freed(source.clone(), `Ann
+    Ann!
+    true
+    Ann and 3
+    xAnn
+    yAnn
+    ab
+    ["k"]
+    `)
+    c = generated_c(source)
+    expect(c.contains(`TextView name = {"Ann", 3};`))
+    expect(c.contains(`shout(name);`))
+    expect(c.contains(`Text grown = (Text){{"a", 1}, 0};`))
+    expect(c.contains(`Text kept = (Text){{"k", 1}, 0};`))
+    expect(not c.contains(`Text_drop(name)`))
+}
+
+test a_text_constant_is_a_c_constant_and_known_texts_join {
+    source = `GREETING = "hello"
+    FULL = GREETING + " world"
+
+    Person {
+        name: Text
+    }
+
+    main {
+        print(GREETING)
+        p = Person { name: GREETING }
+        print(p.name)
+        print(FULL)
+        print(GREETING + "!")
+        both = "a" + "b"
+        print(both)
+        word = "Ann"
+        print(word + "!")
+    }
+    `
+    freed(source.clone(), `hello
+    hello
+    hello world
+    hello!
+    ab
+    Ann!
+    `)
+    c = generated_c(source)
+    expect(c.contains(`static const TextView GREETING = {"hello", 5};`))
+    expect(c.contains(`static const TextView FULL = {"hello world", 11};`))
+    expect(c.contains(`hilen_printf("%t\n", GREETING);`))
+    expect(c.contains(`(Person){ .name = (Text){GREETING, 0} }`))
+    expect(c.contains(`hilen_printf("%t\n", (TextView){"hello!", 6});`))
+    expect(c.contains(`TextView both = {"ab", 2};`))
+    expect(c.contains(`Text_add(word, (TextView){"!", 1})`))
+}
+
+test a_part_that_is_only_read_is_a_view {
+    source = `shout(word: Text) {
+        print(word + "!")
+    }
+
+    main {
+        line = "  a b"
+        line += "  "
+        print(line.trim())
+        shout(line.part(2, 2))
+        print(line.trim() == "a b")
+        print("[{line.trim()}]")
+        print(line.trim().part(0, 0))
+        print(line.split(" ").count)
+        for word in line.words {
+            print(word)
+        }
+        for text in "x\ny".lines {
+            print(text)
+        }
+        kept = line.trim()
+        print(kept)
+        other = line.clone()
+        other += other.trim()
+        print(other)
+    }
+    `
+    freed(source.clone(), `a b
+    a!
+    true
+    [a b]
+    a
+    6
+    a
+    b
+    x
+    y
+    a b
+      a b  a b
+    `)
+    c = generated_c(source)
+    expect(c.contains(`hilen_printf("%t\n", Text_trim_view(line.view));`))
+    expect(c.contains(`Text_part_view(line.view, 2, 2)`))
+    expect(c.contains(`Text_split_views(line.view, (TextView){" ", 1})`))
+    expect(c.contains(`Text_words_views(line.view)`))
+    expect(c.contains(`Text_lines_views((TextView){"x\ny", 3})`))
+    expect(c.contains(`Text kept = Text_trim(line.view);`))
+    expect(c.contains(`Text_add_assign(&other, given`))
+}
+
+test every_text_is_freed {
+    freed(`Pair {
+        name: Text
+        size: F64
+    }
+
+    Key {
+        Named(Text)
+        Number(F64)
+    }
+
+    label F64 -> Text = "n{a}"
+
+    main {
+        words = "a b a c".words
+        counts: [Text: F64] = [:]
+        for word in words {
+            counts[word.clone()] = counts.get(word).value_or(0) + 1
+        }
+        copy = counts.clone()
+        copy["z"] = 1
+        copy.remove("a")
+        print(counts.count + copy.count)
+        joined = ""
+        for i = 1..=3 {
+            joined += label(i)
+        }
+        print(joined)
+        print("x" + "y" == "z" == "z")
+        print(label(1) == label(1))
+        texts = [label(1) label(2)]
+        more = texts + texts
+        more[0] = "changed"
+        print(more)
+        print(texts)
+        print("{texts} {more.count} {counts}".count > 0)
+        keyed: [Key: F64] = [Named(label(5)): 1]
+        keyed[Named("n5")] = 2
+        print(keyed)
+        p = Pair { name: label(3) size: 1 }
+        pairs: [Pair: Text] = [:]
+        pairs[p] = "three"
+        print(pairs)
+        print("4".number)
+        print("a,b".split(",").count + " x ".trim.count)
+        for key in counts.keys {
+            print(key.count)
+        }
+    }
+    `, `6
+    n1n2n3
+    false
+    true
+    ["changed" "n2" "n1" "n2"]
+    ["n1" "n2"]
+    true
+    [Named("n5"): 2]
+    [Pair { name: "n3" size: 1 }: "three"]
+    Some(4)
+    3
+    1
+    1
+    1
+    `)
+}
+
+test the_first_value_of_a_text_drops_nothing {
+    source = `main {
+        text = "Hello"
+        message = text + " world!"
+        print(message)
+        message = message + "!"
+        print(message)
+        for word in ["a" "b"] {
+            joined = word + text
+            print(joined)
+        }
+    }
+    `
+    freed(source.clone(), `Hello world!
+    Hello world!!
+    aHello
+    bHello
+    `)
+    c = generated_c(source)
+    expect(c.contains(`Text message = Text_add(text, (TextView){" world!", 7});`))
+    expect(c.split(`Text_drop(message);`).count - 1 == 2)
+    expect(not c.contains(`message = (Text){};`))
+}

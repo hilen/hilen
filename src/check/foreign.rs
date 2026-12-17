@@ -2,6 +2,7 @@ use super::{
     Signature, Tables,
     body::{Kind, Scope},
     call::wrong_count,
+    typing::{self, CallForm, CallRule},
     of_standard_library,
     template::{Generics, Named, Pattern},
 };
@@ -193,7 +194,7 @@ impl<'a> Scope<'a> {
         let Body::Foreign(foreign) = &source.body else {
             return Err(Error::at(pos, format!("`{name}` is no C function")));
         };
-        if args.len() != signature.params.len() {
+        if typing::call(CallForm::Explicit, signature.params.len(), args.len(), false) == CallRule::WrongCount {
             return Err(wrong_count(name, signature.params.len(), args.len(), pos));
         }
         let mut values = Vec::new();

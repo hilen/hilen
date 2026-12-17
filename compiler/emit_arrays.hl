@@ -1,0 +1,199 @@
+CEmitter {
+    resources {
+        if owning.insert(TEXT_TYPE) {
+            lifetime(TEXT_TYPE, false)
+            lifetime(TEXT_TYPE, true)
+        }
+        for ty = LAST_BUILTIN + 1..program.types.count {
+            if program.types[ty].family == "Function" or program.types[ty].shared >= 0 or program.types[ty].heap >= 0 or program.types[ty].destructor >= 0 or program.types[ty].element >= 0 or program.types[ty].key >= 0 { owning.insert(ty); }
+        }
+        changed_types = true
+        while changed_types {
+            changed_types = false
+            for ty = LAST_BUILTIN + 1..program.types.count {
+                if owning.contains(ty) { continue }
+                if owning.contains(program.types[ty].parent) {
+                    changed_types = owning.insert(ty)
+                    continue
+                }
+                fields = program.types[ty].fields.clone()
+                for field in fields {
+                    if owning.contains(program.locals[field].ty) {
+                        changed_types = owning.insert(ty)
+                        break
+                    }
+                }
+            }
+        }
+        for ty = LAST_BUILTIN + 1..program.types.count {
+            if unused.contains(ty) { continue }
+            if program.types[ty].key >= 0 { dictionary_helpers(ty) }
+            if owning.contains(ty) {
+                lifetime(ty, false)
+                lifetime(ty, true)
+            }
+            printer(ty)
+        }
+    }
+
+    lifetime(ty: I64, drop: Bool) {
+        action = if drop { "drop" } else { "retain" }
+        head = "static inline void h_{action}{ty}({type_name(ty)} value)"
+        header += "{head};\n"
+        item = program.types[ty].element
+        mapped = program.types[ty].mapped
+        record_drop = drop and ty > LAST_BUILTIN and item < 0 and mapped < 0 and program.types[ty].shared < 0 and program.types[ty].heap < 0 and program.types[ty].family != "Function"
+        if record_drop {
+            name = type_name(ty)
+            source += "static void drop_{name}({name} *self) \{\n"
+        } else { source += "{head} \{\n" }
+        if program.types[ty].family == "Function" {
+            if drop {
+                source += "    if (value.state && !--value.state->refs) value.state->drop(value.state);\n"
+            } else {
+                source += "    if (value.state) value.state->refs++;\n"
+            }
+        } else if program.types[ty].heap >= 0 {
+            heap_lifetime(ty, drop)
+        } else if program.types[ty].shared >= 0 {
+            shared_lifetime(ty, drop)
+        } else if ty == TEXT_TYPE {
+            if drop {
+                source += "    if (value.owner && !--value.owner->refs) \{ free(value.owner); hilen_live--; }\n"
+            } else {
+                source += "    if (value.owner) value.owner->refs++;\n"
+            }
+        } else if item >= 0 or mapped >= 0 {
+            if drop {
+                source += "    if (!value || --value->refs) return;\n    hilen_live--;\n"
+                if item >= 0 {
+                    source += "    if (value->owner) \{ h_drop{ty}(value->owner); free(value); return; }\n"
+                }
+                if owning.contains(item) {
+                    element = type_name(item)
+                    source += "    for (int64_t i = 0; i < value->count; i++) h_drop{item}((({element}*)value->data)[i]);\n"
+                }
+                if owning.contains(mapped) {
+                    source += "    for (int64_t i = 0; i < value->count; i++) h_drop{mapped}(((HPair{ty}*)value->data)[i].value);\n"
+                }
+                key = program.types[ty].key
+                if owning.contains(key) {
+                    source += "    for (int64_t i = 0; i < value->count; i++) h_drop{key}(((HPair{ty}*)value->data)[i].key);\n"
+                }
+                source += "    free(value->data);\n    free(value);\n"
+            } else {
+                source += "    if (value) value->refs++;\n"
+            }
+        } else {
+            custom_lifetime(ty, drop)
+            parent = program.types[ty].parent
+            if owning.contains(parent) {
+                if drop and parent < ty { source += "    drop_{type_name(parent)}(&self->parent);\n" }
+                else if drop { source += "    h_drop{parent}(self->parent);\n" }
+                else { source += "    h_retain{parent}(value.parent);\n" }
+            }
+            fields = program.types[ty].fields.clone()
+            for field in fields {
+                if parent >= 0 and program.types[parent].fields.contains(field) { continue }
+                inner = program.locals[field].ty
+                if not owning.contains(inner) { continue }
+                member = member_name(field)
+                if drop {
+                    for tag = 0..program.types[ty].payloads.count {
+                        if program.types[ty].payloads[tag].contains(field) {
+                            source += "    if (self->tag == {case_name(ty, tag)}) "
+                        }
+                    }
+                    source += "    h_drop{inner}(self->{member});\n"
+                } else { source += "    h_retain{inner}(value.{member});\n" }
+            }
+        }
+        source += "}\n\n"
+        if record_drop { source += "{head} \{\n    drop_{type_name(ty)}(&value);\n}\n\n" }
+    }
+
+    printer(ty: I64) {
+        family = program.types[ty].family
+        short = family == "Weak" or family == "Function" or not program.types[ty].c_type.is_empty
+        storage = if short { "static inline" } else { "static" }
+        head = "{storage} void h_print{ty}(HWriter stream, {type_name(ty)} value)"
+        header += "{head};\n"
+        source += "{head} \{\n"
+        item = program.types[ty].element
+        if compact.contains(ty) {
+            inner = program.locals[program.types[ty].fields[0]].ty
+            count = program.types[inner].variants.count
+            source += "    if (value == {count}) h_string(\"None\", stream);\n    else \{\n        h_string(\"Some(\", stream);\n        h_print{inner}(stream, value);\n        h_char(')', stream);\n    }\n"
+        } else if not program.types[ty].c_type.is_empty {
+            source += "    h_string(\"{program.types[ty].name}\", stream);\n"
+        } else if program.types[ty].heap >= 0 {
+            heap_print(ty)
+        } else if program.types[ty].family == "Function" {
+            title = c_quoted(program.types[ty].name)
+            source += "    h_string({title}, stream);\n"
+        } else if program.types[ty].key >= 0 {
+            dictionary_print(ty)
+        } else if item >= 0 {
+            element = type_name(item)
+            source += "    h_char('[', stream);\n    for (int64_t i = 0; i < value->count; i++) \{\n    if (i) h_char(' ', stream);\n"
+            print_value(item, "(({element}*)value->data)[i]", true, "stream")
+            source += "    }\n    h_char(']', stream);\n"
+        } else if not program.types[ty].variants.is_empty {
+            selector = if program.types[ty].payloads.is_empty { "value" } else { "value.tag" }
+            source += "    switch ({selector}) \{\n"
+            for i = 0..program.types[ty].variants.count {
+                tag = case_name(ty, i)
+                source += "    case {tag}: h_string(\"{program.types[ty].variants[i]}\", stream);\n"
+                if not program.types[ty].payloads.is_empty {
+                    fields = program.types[ty].payloads[i].clone()
+                    if not fields.is_empty {
+                        source += "    h_char('(', stream);\n"
+                        for k = 0..fields.count {
+                            if k > 0 { source += "    h_char(' ', stream);\n" }
+                            field = fields[k]
+                            inner = program.locals[field].ty
+                            print_value(inner, "value.{field_path(ty, field)}", true, "stream")
+                        }
+                        source += "    h_char(')', stream);\n"
+                    }
+                }
+                source += "    break;\n"
+            }
+            source += "    }\n"
+        } else {
+            fields = program.types[ty].fields.clone()
+            source += "    h_string(\"{program.types[ty].name.split("<")[0]} \{\", stream);\n"
+            for field in fields {
+                source += "    h_string(\" {program.locals[field].name}: \", stream);\n"
+                inner = program.locals[field].ty
+                print_value(inner, "value.{field_path(ty, field)}", true, "stream")
+            }
+            if not fields.is_empty { source += "    h_char(' ', stream);\n" }
+            source += "    h_char('}', stream);\n"
+        }
+        source += "}\n\n"
+    }
+
+    cleanup(locals: [I64]) {
+        for local in locals {
+            heap = heap_loops.get(local).value_or(NO_INDEX)
+            if heap >= 0 { source += "    heap{heap}->readers--;\n" }
+            if native.contains(local) { continue }
+            ty = program.locals[local].ty
+            if owning.contains(ty) {
+                name = variable(local)
+                if named.contains(ty) { source += "    drop_{type_name(ty)}(&{name});\n" }
+                else { source += "    h_drop{ty}({name});\n" }
+            }
+        }
+    }
+
+    release(id: I64) {
+        ty = program.expressions[id].ty
+        if owning.contains(ty) { source += "    h_drop{ty}(t{id});\n" }
+    }
+
+    push_item(base: Text, id: I64) {
+        source += "    h_append({base}, &t{id}, sizeof t{id}, __builtin_FILE(), __builtin_LINE());\n"
+    }
+}

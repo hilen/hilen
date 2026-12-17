@@ -1,0 +1,209 @@
+INDEX_AREA = `// area
+area(width: F64, height: F64) {
+    width * height
+}
+
+main {
+    print(area(3, 4))
+}
+`
+
+INDEX_POINT = `Point { x: F64 y: F64 }
+Line { from: Point to: Point }
+
+Point {
+    sum { x + y }
+    grow F64 { x = x + a y = self.y + sum }
+    with_x F64 { Point { x: a y: y } }
+}
+
+corner { Line { from: Point { x: 1 y: 2 } to: Point { x: 3 y: 4 } } }
+
+main {
+    line = corner
+    p: Point = line.from
+    p.x = p.sum
+    p.grow(2)
+    print(corner.to.with_x(5).y)
+}
+`
+
+test every_piece_gets_its_role {
+    ix = index_source(INDEX_AREA, false, [])
+    expect(ix.marked(5).join("|") == "// area")
+    expect(ix.marked(0).join("|") == "")
+    expect(ix.marked(2).join("|") == "F64|F64")
+    expect(ix.marked(1).join("|") == "3|4")
+    expect(ix.marked(3).join("|") == "area|main|print|area")
+    expect(ix.marked(4).join("|") == "width|height|width|height")
+    last = -1
+    for token in ix.tree.tokens { expect(token.start.offset > last) last = token.start.offset }
+}
+
+test a_call_leads_to_the_function {
+    ix = index_source(INDEX_AREA, false, [])
+    expect(ix.symbol("area", 2) == "area")
+    expect(ix.entries["area"].start == ix.position("area", 1))
+    expect(ix.entries["area"].end == ix.entries["area"].start + 4)
+    expect(ix.description("area") == "area(width: F64, height: F64) -> F64")
+    expect(ix.uses("area") == 2)
+}
+
+test a_use_of_a_parameter_leads_to_the_header {
+    ix = index_source(INDEX_AREA, false, [])
+    expect(ix.key_at(ix.position("width", 1) + 5) == "0.width")
+    expect(ix.entries["0.width"].start == ix.position("width", 0))
+    expect(ix.entries["0.width"].end == ix.position("width", 0) + 5)
+    expect(ix.description("0.width") == "width: F64")
+    expect(ix.uses("0.width") == 2)
+}
+
+test print_is_built_in_and_has_no_place {
+    ix = index_source(INDEX_AREA, false, [])
+    expect(ix.symbol("print", 0) == "print")
+    expect(ix.entries["print"].start == -1)
+    expect(ix.description("print") == "fn print<T>(a: T) -> Void")
+}
+
+test a_parameter_belongs_to_its_own_function {
+    ix = index_source(`f(x: F64, y: F64) { x }
+    g(x: F64, y: F64) { x + x }
+    `, false, [])
+    expect(ix.symbol("x", 1) == "0.x")
+    expect(ix.symbol("x", 3) == "1.x")
+    expect(ix.uses("0.x") == 2)
+    expect(ix.uses("1.x") == 3)
+    ix1 = index_source(`f F64 { a }
+    g F64 { a + a }
+    `, false, [])
+    expect(ix1.symbol("a", 0) == "0.a")
+    expect(ix1.symbol("a", 1) == "1.a")
+    expect(ix1.uses("0.a") == 1)
+    expect(ix1.uses("1.a") == 2)
+}
+
+test a_body_with_no_end_stops_in_front_of_the_next_function {
+    ix = index_source(`area F64 {
+        a * 2
+
+    main {
+        print(area(1))
+    }
+
+    Point { x: F64 }
+    `, false, [])
+    expect(ix.names(3).join(" ") == "area main")
+    expect(ix.names(2).count == 1)
+    expect(ix.marked(3).join("|") == "area|main|print|area")
+    expect(ix.description("area") == "area F64 -> F64")
+    ix1 = index_source(`Point { x: F64 y: F64 }
+
+    Point {
+        sum {
+            x + y
+
+        double {
+            2 * sum
+        }
+    }
+
+    main {
+    }
+    `, false, [])
+    expect(ix1.names(3).join(" ") == "sum double main")
+    expect(ix1.scopes[0].owner == "Point")
+    expect(ix1.scopes[1].owner == "Point")
+    expect(ix1.scopes[2].owner.is_empty)
+    expect(ix1.description("Point.double") == "double -> F64")
+}
+
+test what_a_function_gives_is_read_from_its_body {
+    ix = index_source(`far F64 { near(a) + 1 }
+    near F64 { a * 2 }
+    count_down F64 { if a <= 0 { 0 } else { count_down(a - 1) } }
+    nothing F64 { print(a) }
+    written F64 -> F64 { a }
+    shout F64 { print(if a < 0 { 0 } else { a }) }
+    `, false, [])
+    expect(ix.description("far") == "far F64 -> F64")
+    expect(ix.description("near") == "near F64 -> F64")
+    expect(ix.description("count_down") == "count_down F64 -> I64")
+    expect(ix.description("nothing") == "nothing F64")
+    expect(ix.description("written") == "written F64 -> F64")
+    expect(ix.description("shout") == "shout F64")
+    for item in ix.scopes { expect(ix.entries[item.key].written == (item.key == "written")) }
+}
+
+test the_pieces_of_a_struct_get_their_roles {
+    ix = index_source(INDEX_POINT, false, [])
+    expect(ix.marked(0).join("|") == "self")
+    expect(ix.marked(7).count == 23)
+    expect(ix.marked(7).join(" ").ends_with("from x to y"))
+    expect(ix.marked(6).join("|") == "line|p|line|p|p|p")
+    expect(ix.marked(4).join("|") == "a|a")
+    expect(ix.marked(2).filter(a == "Point").count == 8)
+    expect(ix.marked(2).filter(a == "Line").count == 2)
+    expect(ix.marked(3).join("|") == "sum|grow|sum|with_x|corner|main|corner|sum|grow|print|corner|with_x")
+}
+
+test a_name_behind_a_dot_leads_to_its_struct {
+    ix = index_source(INDEX_POINT, false, [])
+    expect(ix.symbol("corner", 0) == "corner")
+    expect(ix.symbol("from", 2) == "Line.from")
+    expect(ix.symbol("p.x", 0) == "4.p")
+    expect(ix.symbol("x = p.sum", 0) == "Point.x")
+    expect(ix.symbol("sum", 2) == "Point.sum")
+    expect(ix.symbol("to.with_x", 0) == "Line.to")
+    expect(ix.symbol("with_x(5)", 0) == "Point.with_x")
+    expect(ix.symbol(`y)
+    }`, 0) == "Point.y")
+    expect(ix.symbol("x + y", 0) == "Point.x")
+    expect(ix.symbol("sum }", 0) == "Point.sum")
+    expect(ix.entries["Point.x"].start == ix.position("x: F64", 0))
+    expect(ix.entries["Point.x"].end == ix.position("x: F64", 0) + 1)
+    expect(ix.description("Point.x") == "x: F64")
+    expect(ix.uses("Point.x") == 8)
+    expect(ix.uses("Point.sum") == 3)
+    expect(ix.description("Point.grow") == "grow F64")
+}
+
+test a_struct_and_a_local_say_what_they_are {
+    ix = index_source(INDEX_POINT, false, [])
+    expect(ix.description("Point") == `Point { x: F64 y: F64 }`)
+    expect(ix.entries["Point"].start == 0)
+    expect(ix.entries["Point"].end == 5)
+    expect(ix.uses("Point") == 8)
+    expect(ix.description("4.line") == "line: Line")
+    expect(ix.description("4.p") == "p: Point")
+    expect(ix.uses("4.p") == 4)
+}
+
+test a_built_in_type_says_what_it_is {
+    ix = index_source(INDEX_POINT, false, [])
+    expect(ix.symbol("F64 y", 0) == "F64")
+    expect(ix.description("F64") == "F64")
+    expect(ix.entries["F64"].start == -1)
+    expect(ix.about("F64") == "A built in real number, a 64 bit float.")
+    expect(ix.about("Point").is_empty)
+    expect(ix.about("corner").is_empty)
+}
+
+test a_dot_offers_the_fields_and_the_methods {
+    ix = index_source(INDEX_POINT, false, [])
+    expect(ix.behind("p.", 0).labels == "x y sum grow with_x")
+    expect(ix.behind("p.su", 0).labels == "x y sum grow with_x")
+    expect(ix.behind("corner.to.", 0).labels == "x y sum grow with_x")
+    expect(ix.behind("line.", 0).labels == "from to")
+    expect(ix.behind("p.", 0).items.map(a.detail).join("|") == "x: F64|y: F64|sum -> F64|grow F64|with_x F64 -> Point")
+    expect(ix.behind("line.", 0).items.map(a.detail).join("|") == "from: Point|to: Point")
+    ix1 = index_source(`main {
+        print(1.5)
+    }
+    `, false, [])
+    expect(ix1.behind("1.", 0).labels == "")
+    ix2 = index_source(`main {
+        a = 1
+        print(a.
+    `, false, [])
+    expect(ix2.behind("a.", 0).labels == "")
+}

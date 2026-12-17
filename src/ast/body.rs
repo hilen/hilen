@@ -1,5 +1,6 @@
 use super::{Block, Foreign};
 
+#[cfg_attr(test, derive(Debug, PartialEq))]
 pub enum Body {
     Code(Block),
     Foreign(Foreign),

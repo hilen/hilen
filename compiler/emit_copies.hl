@@ -1,0 +1,157 @@
+CEmitter {
+    copy_helpers {
+        for ty = LAST_BUILTIN + 1..program.types.count {
+            if unused.contains(ty) or not owning.contains(ty) { continue }
+            name = type_name(ty)
+            head = "static {name} h_copy{ty}({name} value)"
+            header += "{head};\n"
+            item = program.types[ty].element
+            mapped = program.types[ty].mapped
+            key = program.types[ty].key
+            record = item < 0 and mapped < 0 and program.types[ty].shared < 0 and program.types[ty].heap < 0 and program.types[ty].family != "Function"
+            if record { source += "static void clone_{name}({name} *self) \{\n" }
+            else { source += "{head} \{\n" }
+            if program.types[ty].shared >= 0 or program.types[ty].heap >= 0 or program.types[ty].family == "Function" {
+                source += "    h_retain{ty}(value);\n    return value;\n"
+            } else if item >= 0 or mapped >= 0 {
+                source += "    if (!value) return NULL;\n    if (value->data) hilen_clones++;\n    HArray *out = h_array(__builtin_FILE(), __builtin_LINE());\n"
+                source += "    for (int64_t i = 0; i < value->count; i++) \{\n"
+                if item >= 0 {
+                    element = type_name(item)
+                    source += "        {element} next = (({element}*)value->data)[i];\n"
+                    copy_member(item, "next")
+                } else {
+                    source += "        HPair{ty} next = ((HPair{ty}*)value->data)[i];\n"
+                    copy_member(key, "next.key")
+                    copy_member(mapped, "next.value")
+                }
+                source += "        h_append(out, &next, sizeof next, __builtin_FILE(), __builtin_LINE());\n    }\n    return out;\n"
+            } else {
+                if program.types[ty].destructor >= 0 {
+                    source += "    if (!self->drop_refs) return;\n"
+                }
+                method = program.types[ty].clone_method
+                if method >= 0 {
+                    receiver = program.functions[method].receiver
+                    argument = if changed(receiver) { "self" } else { "*self" }
+                    source += "    h_fn{method}_clone({argument});\n"
+                }
+                if program.types[ty].destructor >= 0 { source += "    self->drop_refs = h_drop_counter();\n" }
+                parent = program.types[ty].parent
+                if parent >= 0 { copy_member(parent, "self->parent") }
+                fields = program.types[ty].fields.clone()
+                for field in fields {
+                    if parent >= 0 and program.types[parent].fields.contains(field) { continue }
+                    member = program.locals[field].ty
+                    copy_member(member, "self->{member_name(field)}")
+                }
+            }
+            source += "}\n\n"
+            if record { source += "{head} \{\n    clone_{name}(&value);\n    return value;\n}\n\n" }
+        }
+    }
+
+    copy_member(ty: I64, member: Text) {
+        if ty == TEXT_TYPE {
+            source += "    {member} = h_copy_text({member});\n"
+        } else if owning.contains(ty) {
+            source += "    {member} = h_copy{ty}({member});\n"
+        }
+    }
+
+    copy_value(id: I64, expr: ProgramExpr, line: Text) -> Result {
+        arg = expr.args[0]
+        value(arg)?
+        ty = type_name(expr.ty)
+        name = "t{id}"
+        if not owning.contains(expr.ty) and not expr.fields.is_empty {
+            method = expr.fields[0]
+            receiver = program.functions[method].receiver
+            argument = if changed(receiver) { "&t{arg}" } else { "t{arg}" }
+            source += "{line}    h_fn{method}_clone({argument});\n"
+        }
+        source += "{line}    {ty} {name} = t{arg};\n"
+        if owning.contains(expr.ty) {
+            copy_member(expr.ty, name)
+            release(arg)
+        }
+        Ok
+    }
+
+    branch_output(id: I64, arg: I64) -> Result {
+        if program.expressions[arg].kind == SyntaxKind.Block {
+            child = program.expressions[arg].target
+            items = program.blocks[child].statements.clone()
+            for item in items {
+                step = program.statements[item].clone()
+                if step.kind == SyntaxKind.Tail {
+                    result = step.args[0]
+                    value(result)?
+                    source += "    t{id} = t{result};\n"
+                } else { statement(step, item)? }
+            }
+            cleanup(program.ownership.drops[child].clone())
+            return Ok
+        }
+        value(arg)?
+        source += "    t{id} = t{arg};\n"
+        Ok
+    }
+
+    conditional_value(id: I64, expr: ProgramExpr, line: Text) -> Result {
+        ty = type_name(expr.ty)
+        condition = expr.args[0]
+        value(condition)?
+        source += "{line}    {ty} t{id} = \{0};\n    if (t{condition}) \{\n"
+        yes = expr.args[1]
+        branch_output(id, yes)?
+        source += "    } else \{\n"
+        no = expr.args[2]
+        branch_output(id, no)?
+        source += "    }\n"
+        Ok
+    }
+}
+
+CEmitter {
+    match_value(id: I64, expr: ProgramExpr, line: Text) -> Result {
+        subject = expr.args[0]
+        owner = program.expressions[subject].ty
+        read = "t{subject}"
+        if not owning.contains(owner) and match_place(subject) {
+            read = place(subject)?
+        } else {
+            value(subject)?
+            hold(subject, false)
+        }
+        ty = type_name(expr.ty)
+        source += "{line}    {ty} t{id} = \{0};\n"
+        simple = true
+        for steps in expr.patterns {
+            for step in steps { if step.tag >= 0 and not step.path.is_empty { simple = false } }
+        }
+        if simple {
+            selector = if program.types[owner].payloads.is_empty { read.clone() } else { "{read}.tag" }
+            source += "    switch ({selector}) \{\n"
+            for i = 0..expr.tags.count {
+                tag = expr.tags[i]
+                label = if tag < 0 { "default" } else { "case {case_name(owner, tag)}" }
+                source += "    {label}: "
+                emit_pattern(read.clone(), expr.patterns[i].clone(), false, false)
+                branch_output(id, expr.args[i + 1])?
+                source += "        break;\n    }\n"
+            }
+            source += "    }\n"
+            return Ok
+        }
+        for i = 0..expr.tags.count {
+            if i > 0 { source += " else " }
+            emit_pattern(read.clone(), expr.patterns[i].clone(), i + 1 < expr.tags.count, false)
+            arg = expr.args[i + 1]
+            branch_output(id, arg)?
+            source += "    }"
+        }
+        source += "\n"
+        Ok
+    }
+}

@@ -30,8 +30,7 @@ impl<'a> Scope<'a> {
         }
         let tables = self.tables;
         if let Some(Type::Struct(owner)) = self.signature.owner {
-            let fields = &tables.structs[owner].fields;
-            if let Some(index) = fields.iter().position(|field| field.name == name) {
+            if let Some(index) = tables.field_index(owner, name) {
                 self.note_self(pos);
                 return Ok(self.field_of(self.local(0), owner, index));
             }
@@ -99,8 +98,7 @@ impl<'a> Scope<'a> {
         }
         let tables = self.tables;
         if let Some(Type::Struct(owner)) = self.signature.owner {
-            let fields = &tables.structs[owner].fields;
-            if fields.iter().any(|field| field.name == name) || tables.method(owner, name).is_some()
+            if tables.field_index(owner, name).is_some() || tables.method(owner, name).is_some()
             {
                 return true;
             }

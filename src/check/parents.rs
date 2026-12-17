@@ -6,6 +6,7 @@
 use super::{
     Tables,
     body::Scope,
+    dependencies::Dependencies,
     template::{Callee, Named, Pattern},
 };
 use crate::{
@@ -57,25 +58,22 @@ pub(super) fn parents(
         }
         found.push(Some(parent));
     }
-    for (index, item) in program.structs.iter().enumerate() {
-        let mut at = found[index];
-        // A loop of parents that does not reach this struct is told at a
-        // struct inside it.
-        for _ in 0..found.len() {
-            let Some(parent) = at else {
-                break;
-            };
-            if parent == index {
-                return Err(Error::at(
-                    item.pos,
-                    format!(
-                        "`{}` cannot be its own parent, but its parents lead back to it",
-                        item.name
-                    ),
-                ));
-            }
-            at = found[parent];
+    let mut graph = Dependencies::new();
+    let mut ends = Vec::new();
+    let mut children = Vec::new();
+    for (index, parent) in found.iter().enumerate() {
+        if let Some(at) = parent {
+            graph.add(*at);
+            children.push(index);
         }
+        graph.finish();
+        ends.push(graph.end());
+    }
+    if let Some(edge) = graph.cycle(&ends) {
+        let item = &program.structs[children[edge]];
+        return Err(Error::at(item.pos, format!(
+            "`{}` cannot be its own parent, but its parents lead back to it", item.name
+        )));
     }
     Ok(found)
 }
@@ -114,21 +112,6 @@ pub(super) fn depth(parents: &[Option<usize>], at: usize) -> usize {
 }
 
 impl<'a> Tables<'a> {
-    /// The method with this name of the struct `owner`, its own or one it
-    /// takes from a parent, with the struct that defines it.
-    pub(super) fn method_of(&self, owner: usize, name: &str) -> Option<(Callee, usize)> {
-        let mut at = owner;
-        loop {
-            if let Some(found) = self.own_method(at, name) {
-                return Some((found, at));
-            }
-            match self.structs[at].parent {
-                Some(parent) if !OWN_ONLY.contains(&name) => at = parent,
-                _ => return None,
-            }
-        }
-    }
-
     /// No method and no field of a child has the name of a method it takes
     /// from a parent.
     pub(super) fn nothing_replaced(&self, program: &'a ast::Program) -> Result<(), Error> {

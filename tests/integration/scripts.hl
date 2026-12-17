@@ -1,0 +1,135 @@
+test executable_script_runs_from_the_callers_folder {
+    runs = project_steps([
+        "marker": ""
+        "tools/hilen.toml": `[package]
+        name = "tools"
+        `
+        "tools/shared.hl": `show { print(args) }
+        `
+        "tools/bin/my tool.sh": `#!/usr/bin/env hl
+        main {
+            show()
+            print(file_exists("marker"))
+            exit(7)
+        }
+        `
+    ], [
+        ProjectStep.Tool("/bin/chmod" ["755" "tools/bin/my tool.sh"])
+        ProjectStep.Link("tools/bin/my tool.sh" "short")
+        ProjectStep.Link("" "bin/hl")
+        ProjectStep.WithPath("short" ["two words" "--release" "--"])
+    ])!
+    expect(runs[1].code == 7)
+    expect(runs[1].output == `["two words" "--release" "--"]
+    true
+    `)
+    expect(runs[1].errors.is_empty)
+}
+
+test standalone_script_reuses_its_program_until_the_source_changes {
+    stamp = ProjectStep.Tool("/bin/sh" ["-c" `stat -f "%Fm %N" .cache/hilen/scripts/*/target/script`])
+    runs = project_steps(["hello": `#!/usr/bin/env hl
+    main { print(1) }
+    `], [
+        ProjectStep.Invoke(["hello"])
+        stamp.clone()
+        ProjectStep.Invoke(["hello"])
+        stamp
+        ProjectStep.Write("hello" `#!/usr/bin/env hl
+        main { print(2) }
+        `)
+        ProjectStep.Invoke(["hello"])
+        ProjectStep.Missing("target")
+    ])!
+    for i in [0 2 4] {
+        expect(runs[i].code == 0)
+        expect(runs[i].errors.is_empty)
+    }
+    expect(runs[0].output == "1\n")
+    expect(runs[2].output == "1\n")
+    expect(runs[1].output == runs[3].output)
+    expect(runs[4].output == "2\n")
+}
+
+test scripts_share_a_manifest_and_rebuild_when_a_library_changes {
+    runs = project_steps([
+        "hilen.toml": "invalid outer manifest"
+        "words/hilen.toml": `[package]
+        name = "words"
+        `
+        "words/shout.hl": "shout \{ print(1) }\n"
+        "words/export.hl": "shout\n"
+        "app/hilen.toml": `[package]
+        name = "tools"
+        [dependencies]
+        words = { path = "../words" }
+        `
+        "app/shared.hl": "show \{ words.shout() }\n"
+        "app/one.hl": `#!/usr/bin/env hl
+        main { show() }
+        `
+        "app/two.hl": `#!/usr/bin/env hl
+        main { print(2) }
+        `
+        "app/broken.hl": `#!/usr/bin/env hl
+        invalid
+        `
+        "app/bin/empty": "#!/usr/bin/env hl\n"
+    ], [
+        ProjectStep.Invoke(["app/one.hl"])
+        ProjectStep.Invoke(["app/two.hl"])
+        ProjectStep.Write("words/shout.hl" "shout \{ print(3) }\n")
+        ProjectStep.Invoke(["app/one.hl"])
+        ProjectStep.Invoke(["app/bin/empty"])
+        ProjectStep.Missing("app/target")
+        ProjectStep.Missing("words/target")
+        ProjectStep.Invoke(["words"])
+        ProjectStep.Write("app/hilen.toml" `[package]
+        name = "tools"
+        [dependencies]
+        words = { lib = "../words/words.hllib" }
+        `)
+        ProjectStep.Write("words/shout.hl" "invalid")
+        ProjectStep.Invoke(["app/one.hl"])
+    ])!
+    for i in [0 1 2 5] {
+        expect(runs[i].code == 0)
+        expect(runs[i].errors.is_empty)
+    }
+    expect(runs[0].output == "1\n")
+    expect(runs[1].output == "2\n")
+    expect(runs[2].output == "3\n")
+    expect(runs[3].code != 0)
+    expect(runs[3].errors.contains("main"))
+    expect(runs[4].code == 0)
+    expect(runs[5].output == "3\n")
+}
+
+test nested_script_views_show_the_requested_file {
+    runs = project_runs([
+        "hilen.toml": `[package]
+        name = "tools"
+        `
+        "shared.hl": "show \{ print(1) }\n"
+        "bin/tool": `#!/usr/bin/env hl
+        main { print(789) }
+        `
+    ], [["explicit" "bin/tool"] ["c" "bin/tool"]])!
+    for result in runs {
+        expect(result.code == 0)
+        expect(result.output.contains("789"))
+    }
+}
+
+check_script_status(body: Text, status: U8) {
+    runs = project_runs(["command": "#!/usr/bin/env hl\n\n{body}\n"], [["command"]])!
+    expect(runs[0].code == status)
+    expect(runs[0].errors.is_empty)
+    expect(runs[0].output.is_empty)
+}
+
+test main_returns_a_byte_as_the_process_status {
+    check_script_status(`main { run("sh", ["-c" "exit 23"])? }`, 23)
+    check_script_status(`main -> U8 { 255 }`, 255)
+    check_script_status(`main { U8(42); }`, 0)
+}

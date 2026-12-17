@@ -1,0 +1,121 @@
+Manifest {
+    binaries: Set<Text> = Set<Text>()
+    name: Text
+    paths: [Text: Text]
+    profiles: Profiles
+    source: Text
+}
+
+project_name(name: Text) -> Bool {
+    if name.is_empty or name == "std" or name.byte(0) < 'a' or name.byte(0) > 'z' { return false }
+    for byte in name.bytes {
+        if not ('a' <= byte <= 'z' or '0' <= byte <= '9' or byte == '_') { return false }
+    }
+    compiler.scan(name)[0].kind == compiler.LexKind.Ident
+}
+
+manifest_key(reader: TomlReader, index: I64) -> I64 {
+    at = reader.nodes[index].start
+    kind = reader.nodes[index].kind
+    if kind == "table" or kind == "tables" {
+        while at < reader.text.size and (reader.text.byte(at) == ' ' or reader.text.byte(at) == '\t') { at++ }
+        return at
+    }
+    // A value node starts after the key and its equals sign.
+    while at > 0 and (reader.text.byte(at - 1) == ' ' or reader.text.byte(at - 1) == '\t' or reader.text.byte(at - 1) == '=') {
+        at = at - 1
+    }
+    if at == 0 { return at }
+    last = reader.text.byte(at - 1)
+    if last != '"' and last != 39 {
+        while at > 0 and toml_bare(reader.text.byte(at - 1)) { at = at - 1 }
+        return at
+    }
+    at = at - 1
+    while at > 0 {
+        at = at - 1
+        if reader.text.byte(at) != last { continue }
+        if last == 39 { return at }
+        before = at
+        while before > 0 and reader.text.byte(before - 1) == 92 { before = before - 1 }
+        if (at - before) % 2 == 0 { return at }
+    }
+    at
+}
+
+manifest_field(reader: TomlReader, index: I64, table: Text, field: Text) -> Result<I64> {
+    node = reader.nodes[index]
+    if node.kind != "table" and node.kind != "inline" {
+        return Err(reader.problem(node.start, "expected a {table} table"))
+    }
+    for key in node.children.keys.sorted {
+        if key != field {
+            start = manifest_key(reader, node.children[key])
+            return Err(reader.problem(start, "unknown {table} key {key}"))
+        }
+    }
+    if not node.children.contains(field) { return Err(reader.problem(node.start, "missing key {field}")) }
+    child = node.children[field]
+    if reader.nodes[child].kind != "text" {
+        return Err(reader.problem(reader.nodes[child].start, "expected text for {field}"))
+    }
+    Ok(child)
+}
+
+parse_manifest(text: Text, expected: Text) -> Result<Manifest> {
+    reader = TomlReader { text: text at: 0 nodes: [] }
+    reader.document?
+    entries = reader.nodes[0].children
+    for key in entries.keys.sorted {
+        if key != "package" and key != "dependencies" and key != "profile" {
+            start = manifest_key(reader, entries[key])
+            return Err(reader.problem(start, "unsupported project key {key}"))
+        }
+    }
+    if not entries.contains("package") { return Err("1:1: missing package") }
+    index = manifest_field(reader, entries["package"], "package", "name")?
+    package = reader.nodes[index]
+    if not project_name(package.scalar.clone()) {
+        return Err(reader.problem(package.start, "`{package.scalar}` is no name for a project, a name is written in small letters, digits and `_` behind a letter"))
+    }
+    if not expected.is_empty and expected != package.scalar {
+        return Err(reader.problem(package.start, "expected library {expected}, found {package.scalar}"))
+    }
+    profiles = Profiles {}
+    if entries.contains("profile") { profiles.configure(reader, entries["profile"])? }
+    manifest = Manifest { name: package.scalar.clone() paths: [:] profiles: profiles source: reader.text.clone() }
+    if not entries.contains("dependencies") { return Ok(manifest) }
+    deps = reader.nodes[entries["dependencies"]]
+    if deps.kind != "table" and deps.kind != "inline" {
+        return Err(reader.problem(deps.start, "expected a dependency table"))
+    }
+    for name in deps.children.keys.sorted {
+        at = deps.children[name]
+        start = manifest_key(reader, at)
+        if name == manifest.name { return Err(reader.problem(start, "`{name}` cannot use itself as a library")) }
+        if not project_name(name.clone()) { return Err(reader.problem(start, "invalid library name {name}")) }
+        if reader.nodes[at].children.is_empty {
+            return Err(reader.problem(start, "the library `{name}` needs 1 of `path`, the folder of its project, and `lib`, its library file"))
+        }
+        key = "path"
+        if reader.nodes[at].children.contains("lib") {
+            if reader.nodes[at].children.contains("path") { return Err(reader.problem(start, "choose path or lib for {name}")) }
+            key = "lib"
+            manifest.binaries.insert(name.clone());
+        }
+        child = manifest_field(reader, at, "dependency", key)?
+        path = reader.nodes[child]
+        if path.scalar.is_empty { return Err(reader.problem(path.start, "empty path for {name}")) }
+        manifest.paths[name.clone()] = path.scalar.clone()
+    }
+    Ok(manifest)
+}
+
+read_manifest(folder: Text, expected: Text) -> Result<Manifest> {
+    path = join_path(folder, "hilen.toml")
+    text = read_file(path)?
+    parse_manifest(text, expected) {
+        Ok(data) Ok(data)
+        Err(why) Err("{path}:{why}")
+    }
+}

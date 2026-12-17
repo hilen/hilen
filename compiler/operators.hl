@@ -1,0 +1,97 @@
+Resolver {
+    operator_call(index: I64, first: I64, owner: I64, op: LexKind) -> Result<I64> {
+        if owner <= LAST_BUILTIN or has_template_operator(owner, op) { return Ok(NO_INDEX) }
+        method = method_id(owner, "operator_{op}", false)
+        if method < 0 { return Ok(NO_INDEX) }
+        resolve_use(index, method)?
+        func = program.functions[method].clone()
+        if func.params.count != 2 { return Err(error_at(index, "expected a binary operator")) }
+        node = node_at(index)
+        want = program.locals[func.params[1]].ty
+        second = expected_value(node.parts[1], want)?
+        actual = program.expressions[second].ty
+        if want != actual {
+            return Err(error_at(index, "`{c_operator(op)}` is not defined for {describe_number(owner)} and {describe_number(actual)}"))
+        }
+        site = site_at(index)
+        id = program.expressions.count
+        program.expressions.append(ProgramExpr { kind: Call site: site ty: func.result target: method args: [first second] fields: [] })
+        Ok(id)
+    }
+
+    infer_list(arg: I64, expected: I64) -> Bool {
+        if expected < 0 or not real_type(program.types[expected].element) { return false }
+        reference = program.expressions[arg].clone()
+        if reference.kind != SyntaxKind.Variable or program.types[reference.ty].element != INT_TYPE { return false }
+        slot = reference.target
+        site = program.locals[slot].site
+        if program.files[site.file].tree.nodes[site.node].kind != SyntaxKind.Variable { return false }
+        for i = 0..arg {
+            item = program.expressions[i]
+            if item.kind == SyntaxKind.Variable and item.target == slot { return false }
+        }
+        for step_id = 0..program.statements.count {
+            step = program.statements[step_id].clone()
+            if step.local != slot or step.kind != SyntaxKind.Declare { continue }
+            source = step.args[0]
+            list = program.expressions[source].clone()
+            if list.kind != SyntaxKind.ArrayValue { return false }
+            for item in list.args {
+                if program.expressions[item].kind != SyntaxKind.Atom or program.token(program.expressions[item].site).kind != LexKind.Whole { return false }
+            }
+            for item in list.args { program.expressions[item].ty = program.types[expected].element }
+            program.expressions[source].ty = expected
+            program.expressions[arg].ty = expected
+            program.locals[slot].ty = expected
+            return true
+        }
+        false
+    }
+}
+
+Resolver {
+    invoke_operator(index: I64, method: I64, args: [I64]) -> Result<I64> {
+        resolve_use(index, method)?
+        func = program.functions[method].clone()
+        if func.params.count != args.count { return Err(error_at(index, "incorrect operator arity")) }
+        for i = 0..args.count { require_type(index, program.locals[func.params[i]].ty, program.expressions[args[i]].ty)? }
+        site = site_at(index)
+        id = program.expressions.count
+        program.expressions.append(ProgramExpr { kind: Call site: site ty: func.result target: method args: args fields: [] })
+        Ok(id)
+    }
+
+    operator_assignment(index: I64) -> Result<I64> {
+        step = node_at(index)
+        target = node_at(step.parts[0])
+        base = step.parts[0]
+        name = "operator_PlusEquals"
+        if step.kind == SyntaxKind.Assign {
+            if target.kind != SyntaxKind.Index { return Ok(NO_INDEX) }
+            base = target.parts[0]
+            name = "operator_SetIndex"
+        }
+        if node_at(base).kind != SyntaxKind.Variable { return Ok(NO_INDEX) }
+        key = name_at(base)
+        slot = lookup(key, active)
+        if slot < 0 { return Ok(NO_INDEX) }
+        ty = program.locals[slot].ty
+        if ty <= LAST_BUILTIN { return Ok(NO_INDEX) }
+        method = method_id(ty, name, false)
+        if method < 0 { return Ok(NO_INDEX) }
+        func = program.functions[method].clone()
+        args = [value(base)?]
+        if step.kind == SyntaxKind.Assign {
+            want = program.locals[func.params[1]].ty
+            args.append(expected_value(target.parts[1], want)?)
+        }
+        if args.count >= func.params.count or step.parts[1] < 0 { return Err(error_at(index, "expected an argument")) }
+        want = program.locals[func.params[args.count]].ty
+        args.append(expected_value(step.parts[1], want)?)
+        call = invoke_operator(index, method, args)?
+        site = site_at(index)
+        id = program.statements.count
+        program.statements.append(ProgramStmt { kind: Evaluate site: site local: -1 inclusive: false args: [call] blocks: [] })
+        Ok(id)
+    }
+}

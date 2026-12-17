@@ -2,9 +2,14 @@
 //! which copies of the templates the code needs, and what has to hold
 //! when every body is read.
 
+mod header;
+mod program;
+mod update;
+
 use std::mem::take;
 
 use super::{
+    dependencies::Dependencies,
     RECEIVER, Signature, Tables,
     body::{Scope, symbol},
     facts::Found,
@@ -116,31 +121,25 @@ pub(super) fn read<'a>(
         Body::Code(_) => scope.changes,
         Body::Foreign(_) | Body::Hidden { .. } | Body::ImportC => signature.changes,
     };
-    // The code of the standard library and of the other libraries is in
-    // their object files. Only a copy of a template is made by each build
-    // that uses it.
-    let world = tables.world;
-    // A copy of a template is made for the code that asked for it.
     let on_use = on_use(signature.copy.map_or(source.pos, |copy| copy.asked));
-    let here = if on_use {
-        world.own != Unit::Std
-    } else {
-        unit == world.own || (unit == Unit::Std && !world.ready_std)
-    };
-    let made =
-        (body.is_some() || signature.import_c.is_some()) && (here || signature.copy.is_some());
     if matches!(source.body, Body::Hidden { .. }) {
         let first = usize::from(signature.owner.is_some());
         scope
             .changed_params
             .extend(signature.mutates.iter().map(|at| first + at));
     }
-    let mutates = scope
-        .param_locals
-        .iter()
-        .filter(|(local, at)| *at != RECEIVER && scope.changed_params.contains(local))
-        .map(|(_, at)| *at)
-        .collect();
+    let world = tables.world;
+    let header = header::Source {
+        parameters: params,
+        takes_self: signature.takes.contains(&RECEIVER),
+        has_code: body.is_some() || signature.import_c.is_some(),
+        on_use,
+        building_std: world.own == Unit::Std,
+        same_unit: unit == world.own,
+        standard: unit == Unit::Std,
+        ready_std: world.ready_std,
+        specialized: signature.copy.is_some(),
+    }.build(&scope);
     let function = Function {
         symbol: name,
         label: None,
@@ -159,14 +158,9 @@ pub(super) fn read<'a>(
             .iter()
             .map(|local| local.name.to_string())
             .collect(),
-        changed_params: scope
-            .changed_params
-            .iter()
-            .copied()
-            .filter(|local| *local < params)
-            .collect(),
-        taking: scope.taking(params, signature.takes.contains(&RECEIVER)),
-        lent: scope.lent_locals(0..scope.locals.len()),
+        changed_params: header.changed,
+        taking: header.taking,
+        lent: header.lent,
         dropped: take(&mut scope.dropped),
         params,
         result: gives,
@@ -181,10 +175,7 @@ pub(super) fn read<'a>(
                         {
                             return Some(at);
                         }
-                        tables
-                            .struct_copies
-                            .get(&(template, signature.copy?.of))
-                            .copied()
+                        tables.struct_copies.find(template, signature.copy?.of, 0)
                     }
                     Named::Handle(_) => None,
                 }
@@ -196,8 +187,8 @@ pub(super) fn read<'a>(
         ),
         changing: changes.is_some(),
         body,
-        ready: !made,
-        shared: made && signature.copy.is_none() && !on_use,
+        ready: header.ready,
+        shared: header.shared,
         captures: None,
         foreign: tables.foreign_of(source),
         import_c: signature.import_c.clone(),
@@ -229,7 +220,7 @@ pub(super) fn read<'a>(
         gives,
         changes,
         took: take(&mut scope.took),
-        mutates,
+        mutates: header.mutates,
         numbers: scope.reading.known(),
         waits: scope.waits,
         wants: scope.wants,
@@ -296,34 +287,27 @@ impl Tables<'_> {
                 };
                 let projection = super::projection::of(self, &read.function);
                 let signature = &mut self.signatures[index];
-                if signature.projection != projection {
-                    signature.projection = projection;
-                    grew = true;
-                }
-                if signature.result == Type::Unknown && read.gives != Type::Unknown {
-                    signature.result = read.gives;
-                    grew = true;
-                }
-                if signature.changes.is_none() && read.changes.is_some() {
-                    signature.changes = read.changes;
-                    grew = true;
-                }
-                for at in read.took {
-                    if !signature.takes.contains(&at) {
-                        signature.takes.push(at);
-                        grew = true;
-                    }
-                }
-                if !read.function.asynchronous {
-                    read.mutates.retain(|at| !signature.takes.contains(at));
-                    if signature.mutates != read.mutates {
-                        signature.mutates = read.mutates;
-                        grew = true;
-                    }
-                }
                 let known = read.function.body.as_ref().and_then(known_block);
-                if signature.known != known {
+                let update = update::Observation {
+                    takes: &signature.takes,
+                    took: &read.took,
+                    mutates: &signature.mutates,
+                    changed: &read.mutates,
+                    asynchronous: read.function.asynchronous,
+                    unknown: signature.result == Type::Unknown,
+                    gives: read.gives != Type::Unknown,
+                    changing: signature.changes.is_some(),
+                    changes: read.changes.is_some(),
+                    projection_differs: signature.projection != projection,
+                    known_differs: signature.known != known,
+                }.merge();
+                if update.changed {
+                    signature.projection = projection;
                     signature.known = known;
+                    if update.result { signature.result = read.gives; }
+                    if update.receiver { signature.changes = read.changes; }
+                    signature.takes = update.takes;
+                    signature.mutates = update.mutates;
                     grew = true;
                 }
                 wants.append(&mut read.wants);
@@ -386,20 +370,18 @@ impl Tables<'_> {
     /// result to tell it, like a function that calls itself in every block.
     /// `waits` are the calls of each function whose result is not known.
     pub(super) fn all_known(&self, waits: &[Vec<usize>]) -> Result<(), Error> {
-        let unknown = |index: &usize| self.signatures[*index].result == Type::Unknown;
-        let Some(mut at) = (0..self.signatures.len()).find(unknown) else {
+        let mut graph = Dependencies::new();
+        let mut unknown = Vec::with_capacity(waits.len());
+        for (signature, calls) in self.signatures.iter().zip(waits) {
+            unknown.push(i64::from(signature.result == Type::Unknown));
+            for &target in calls {
+                graph.add(target);
+            }
+            graph.finish();
+        }
+        let Some(at) = graph.unresolved(&unknown) else {
             return Ok(());
         };
-        // The first one can be a function that only calls the one to
-        // blame. The calls lead to a function that waits for itself.
-        let mut seen = vec![false; self.signatures.len()];
-        while !seen[at] {
-            seen[at] = true;
-            match waits[at].iter().copied().find(unknown) {
-                Some(next) => at = next,
-                None => break,
-            }
-        }
         let name = self.signatures[at].name;
         Err(Error::at(
             self.sources[at].pos,
@@ -407,54 +389,5 @@ impl Tables<'_> {
                 "cannot tell what `{name}` gives, every way through it needs what `{name}` gives. Write its type behind a `->`"
             ),
         ))
-    }
-
-    /// A function that gives a value of reflection runs only while the
-    /// program is built: each call of it is its known value. So the program
-    /// holds no code for it, and its body has to give a known value.
-    pub(super) fn only_built(&self, functions: &mut [Function]) -> Result<(), Error> {
-        for (index, function) in functions.iter_mut().enumerate() {
-            let signature = &self.signatures[index];
-            let Some(meta) = self.meta_in(signature.result) else {
-                continue;
-            };
-            if signature.known.is_none() {
-                return Err(Error::at(
-                    self.sources[index].pos,
-                    format!(
-                        "`{}` gives a `{}`, which exists only while the program is built, so its body has to give a value known then",
-                        signature.name,
-                        meta.name()
-                    ),
-                ));
-            }
-            function.body = None;
-            function.ready = true;
-            function.shared = false;
-        }
-        Ok(())
-    }
-
-    /// A method that takes no value and gives one is called with no `()`,
-    /// like a field is read. So it cannot have the name of a field.
-    pub(super) fn getters_fit(&self) -> Result<(), Error> {
-        for (signature, source) in self.signatures.iter().zip(&self.sources) {
-            let Some(Type::Struct(owner)) = signature.owner else {
-                continue;
-            };
-            let read = signature.params.is_empty()
-                && !matches!(signature.result, Type::Unit | Type::Unknown);
-            let item = &self.structs[owner];
-            if read && item.fields.iter().any(|field| field.name == signature.name) {
-                return Err(Error::at(
-                    source.pos,
-                    format!(
-                        "`{}` has a field `{}`, a method that is called with no `()` cannot have its name",
-                        item.name, signature.name
-                    ),
-                ));
-            }
-        }
-        Ok(())
     }
 }

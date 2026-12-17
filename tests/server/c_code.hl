@@ -1,0 +1,292 @@
+C_SAMPLE = `main {
+    word = "hello"
+    word += "!"
+    print(word)
+}
+`
+
+Editor {
+    c_view(source: Text) -> Result<Packet> {
+        uri = file("main.hl")
+        clean(uri.clone(), source)?
+        view("hilen/c", uri)
+    }
+}
+
+Packet {
+    file_path -> Text {
+        uri = at("uri").string
+        expect(uri.starts_with("file://"))
+        uri.part(7, uri.size - 1).clone()
+    }
+
+    mapped(line: I64) -> [Text] {
+        lines = at("text").string.lines
+        found: [Text] = []
+        for pair in at("starts").items {
+            index = pair.items[1].number
+            if pair.items[0].number == line and index < lines.count {
+                found.append(lines[index].clone())
+            }
+        }
+        found
+    }
+}
+
+test a_constant_is_a_line_of_the_c_and_the_head_of_the_c_has_no_source {
+    editor = start_editor!
+    source = `Point {
+        x: F64
+    }
+
+    TAU = 2 * PI
+    HALF: F64 = 0.5
+
+    main {
+        print(TAU + HALF)
+    }
+    `
+    view = editor.c_view(source.clone())!
+    lines = view.at("text").string.lines
+    expect(view.at("text").string.contains("hilen_print_double_line(TAU + HALF);"))
+    starts = view.at("starts").items
+    expect(starts[0].items[0].number == 0)
+    expect(starts[0].items[1].number == 0)
+    expect(starts[1].items[0].number == 0)
+    expect(lines[starts[1].items[1].number] == `typedef struct Point {`)
+    expect(view.mapped(4)[0] == "static constexpr double TAU = 2.0 * 3.141592653589793;")
+    last = starts[starts.count - 1].items
+    expect(last[0].number == source.split("\n").count)
+    expect(lines[last[1].number].starts_with("int main("))
+    editor.end!
+}
+
+test a_function_value_with_no_copies_has_no_struct_of_them {
+    editor = start_editor!
+    c = editor.c_view(`main {
+        half: F64 -> F64 = a / 2
+        print(half(5))
+        step = 10
+        add: F64 -> F64 = a + step
+        print(add(1))
+    }
+    `)!.at("text").string
+    expect(c.contains("double half(double a)"))
+    expect(c.contains("hilen_closure_type add_type"))
+    expect(not c.contains("half_type"))
+    expect(c.contains(".function = (void (*)(void))half"))
+    expect(c.contains("(*fn_F64_to_F64)(double)"))
+    expect(c.contains("(*closure_fn_F64_to_F64)(hilen_closure *, double)"))
+    expect(c.split("hilen_closure_new(").count == 2)
+    expect(c.split("_copies;").count == 2)
+    expect(c.contains(`    double step;
+    }`))
+    editor.end!
+}
+
+test a_function_value_is_named_by_its_name_or_its_line {
+    editor = start_editor!
+    c = editor.c_view(`twice(f: F64 -> F64, x: F64) = f(f(x))
+
+    main {
+        half: F64 -> F64 = a / 2
+        print(twice(a + 1, 3))
+        print(half(5))
+    }
+    `)!.at("text").string
+    expect(c.contains("static double half(double a)"))
+    expect(c.contains("main_line_5(double a)"))
+    expect(c.contains("return f(f(x));"))
+    expect(not c.contains("hilen_closure"))
+    editor.end!
+}
+
+test a_named_function_passes_its_address_without_a_wrapper {
+    editor = start_editor!
+    c = editor.c_view(`triple F64 = a * 3
+
+    apply(f: F64 -> F64, x: F64) = f(x)
+
+    main {
+        print(apply(triple, 4))
+    }
+    `)!.at("text").string
+    expect(c.contains("typedef double (*fn_F64_to_F64)(double);"))
+    expect(c.contains("apply(triple, 4.0)"))
+    expect(not c.contains("hilen_closure"))
+    editor.end!
+}
+
+test an_open_file_has_its_c_as_a_file_with_the_lines_it_became {
+    editor = start_editor!
+    view = editor.c_view(C_SAMPLE)!
+    c = view.at("text").string
+    expect(c.contains(`word = (Text){{"hello", 5}, 0};`))
+    expect(c.contains("Text_drop(word);"))
+    expect(view.at("problem").raw == "null")
+    declarations = view.mapped(1)
+    expect(declarations.count == 1)
+    expect(declarations[0].contains(`Text word = (Text){{"hello", 5}, 0};`))
+    expect(view.mapped(4)[0].contains("Text_drop(word);"))
+    path = view.file_path
+    expect(file_name(path) == "main.c")
+    expect(read_file(path)! == c)
+    folder = parent_folder(parent_folder(parent_folder(path)))
+    expect(file_exists(join_path(folder, "std/std.h")))
+    expect(c.starts_with(`#include "std/std.h"
+    `))
+    expect(read_file(join_path(folder, ".clangd"))! == `Diagnostics:
+      UnusedIncludes: None
+    `)
+    listed = Packet { raw: read_file(join_path(folder, "compile_commands.json"))! }
+    found = false
+    for command in listed.items {
+        file = command.at("file").string
+        if not file.ends_with("/text.c") { continue }
+        expect(file_exists(file))
+        arguments = from_json<[Text]>(command.at("arguments").raw)!
+        expect(arguments.contains("-std=c23"))
+        expect(arguments.contains("-I{folder}"))
+        expect(arguments.contains("-I{folder}/std"))
+        found = true
+        break
+    }
+    expect(found)
+    uri = editor.file("main.hl")
+    editor.retype(uri, 2, C_SAMPLE.split("print(word)").join("print(nope)"))!
+    expect(editor.problems!.at("diagnostics").items.count == 1)
+    again = editor.view("hilen/c", uri)!
+    expect(again.at("uri").string == view.at("uri").string)
+    expect(again.at("text").string == c)
+    expect(read_file(path)! == c)
+    expect(again.at("problem.file").raw == "null")
+    expect(again.at("problem.line").number == 3)
+    editor.end!
+}
+
+test only_the_c_of_the_standard_library_of_the_server_stays {
+    first = start_editor!
+    old = join_path(first.root, "cache/hilen/c/0123456789abcdef")
+    make_folder(join_path(old, "of"))!
+    file = first.file("main.hl")
+    view = first.c_view(C_SAMPLE)!
+    folder = parent_folder(parent_folder(parent_folder(view.file_path)))
+    expect(file_exists(join_path(folder, "std/std.h")))
+    expect(not folder_exists(old))
+    second = start_editor!
+    all = join_path(second.root, "cache/hilen/c")
+    whole = join_path(all, file_name(folder))
+    for suffix in ["" "std"] {
+        from = join_path(folder, suffix.clone())
+        to = join_path(whole, suffix.clone())
+        make_folder(to)!
+        for name in read_folder(from)! {
+            path = join_path(from, name.clone())
+            if file_exists(path) { copy_file(path, join_path(to, name.clone()))! }
+        }
+    }
+    previous = join_path(all, "0123456789abcdef")
+    make_folder(join_path(previous, "of"))!
+    second.clean(file, C_SAMPLE)!
+    second.view("hilen/c", file)!
+    expect(not folder_exists(previous))
+    expect(file_exists(join_path(whole, "std/std.h")))
+    expect(read_folder(all)!.count == 1)
+    first.end!
+    second.end!
+}
+
+test a_file_of_the_standard_library_shows_its_c {
+    editor = start_editor!
+    view = editor.view("hilen/c", "hilen:std/text.hl")!
+    expect(view.at("problem").raw == "null")
+    expect(view.at("text").string.contains("hilen_fn_Text_count("))
+    expect(not view.at("starts").items.is_empty)
+    editor.end!
+}
+
+test the_export_of_a_library_shows_its_c {
+    editor = start_editor!
+    terms: [Text] = []
+    for i = 1..=30 { terms.append("a * {i}") }
+    big = terms.join(" + ")
+    source = `main {
+        print(geo.twice(3))
+    }
+    `
+    editor.put([
+        "geo/hilen.toml": GEO
+        "geo/shapes.hl": "twice F64 -> F64 = 2 * a\n\nbig F64 -> F64 = {big}\n"
+        "geo/export.hl": "twice\nbig\n"
+        "app/hilen.toml": BY_PATH
+        "app/main.hl": source.clone()
+    ])!
+    file = editor.file("app/main.hl")
+    editor.clean(file, source)!
+    program = editor.view("hilen/c", file)!.at("text").string
+    export = editor.exported
+    view = editor.view("hilen/c", export)!
+    expect(view.at("problem").raw == "null")
+    c = view.at("text").string
+    expect(c.contains("2.0 * a"))
+    name = ""
+    for byte in program.bytes {
+        if byte == '_' or byte >= 'A' and byte <= 'Z' or byte >= 'a' and byte <= 'z' or byte >= '0' and byte <= '9' {
+            name += letter(I64(byte))
+        } else {
+            if name.contains("twice") { break }
+            name = ""
+        }
+    }
+    expect(name.contains("twice"))
+    expect(c.contains("{name}(double a) \{"))
+    lines = c.lines
+    found = false
+    for pair in view.at("starts").items {
+        at = pair.items[1].number
+        if at < lines.count and lines[at].contains("big") and lines[at].ends_with(");") { found = true }
+    }
+    expect(found)
+    editor.end!
+}
+
+test the_export_file_shows_the_c_of_its_names {
+    editor = start_editor!
+    export = editor.gm!
+    view = editor.view("hilen/c", export)!
+    expect(view.at("problem").raw == "null")
+    expect(not view.at("text").string.contains("secret"))
+    found = false
+    for line in view.mapped(0) {
+        if line.contains("hilen_fn_gm_hello") { found = true }
+    }
+    expect(found)
+    editor.end!
+}
+
+test a_trimmed_folder_keeps_its_newest_folders {
+    editor = start_editor!
+    view = editor.c_view(C_SAMPLE)!
+    root = parent_folder(parent_folder(view.file_path))
+    old = join_path(root, "ffffffffffffffff")
+    make_folder(old)!
+    write_file(join_path(old, "old.c"), "old")!
+    sleep(0.03).join
+    for i = 0..255 {
+        name = "0000000000000000{i}"
+        path = join_path(root, name.part(name.size - 16, name.size - 1).clone())
+        make_folder(path)!
+        write_file(join_path(path, "sample.c"), "kept")!
+    }
+    note = join_path(root, "note")
+    write_file(note, "keep")!
+    outside = join_path(root, "unrelated")
+    make_folder(outside)!
+    remove_file(view.file_path)!
+    latest = editor.view("hilen/c", editor.file("main.hl"))!
+    expect(file_exists(latest.file_path))
+    expect(not folder_exists(old))
+    expect(read_folder(root)!.count == 258)
+    expect(read_file(note)! == "keep" and folder_exists(outside))
+    editor.end!
+}

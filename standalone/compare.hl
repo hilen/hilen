@@ -1,0 +1,189 @@
+Comparison {
+    name: Text
+    path: Text
+    code: U8
+    output: Text
+    best: F64
+}
+
+compare_assembly(path: Text) -> Result<Text> {
+    arguments = ["-d" "--no-show-raw-insn" path]
+    if platform == "macos" { arguments.insert(0, "--macho") }
+    result = capture("objdump", arguments)?
+    if result.code != 0 { return Err(result.errors) }
+    Ok(result.output)
+}
+
+hex_address(text: Text) -> Bool {
+    if text.is_empty { return false }
+    for byte in text.bytes {
+        if byte >= '0' and byte <= '9' or byte >= 'a' and byte <= 'f' or byte >= 'A' and byte <= 'F' { continue }
+        return false
+    }
+    true
+}
+
+Assembly {
+    main_count: I64
+    count: I64
+    plain: Text
+}
+
+without_address(instruction: Text) -> Text {
+    stub = instruction.contains(" ; symbol stub for: ")
+    parts = instruction.split(if stub { " ; symbol stub for: " } else { " <" })
+    if parts.count != 2 { return instruction }
+    head = parts[0]
+    name = parts[1].clone()
+    if not stub and name.ends_with(">") and name.size > 1 {
+        name = name.part(0, name.size - 2).clone()
+    }
+    at = head.size
+    while at > 0 {
+        byte = head.byte(at - 1)
+        if byte != 'x' and not ('0' <= byte <= '9' or 'a' <= byte <= 'f' or 'A' <= byte <= 'F') { break }
+        at = at - 1
+    }
+    if at == 0 or at == head.size { return instruction }
+    before = head.byte(at - 1)
+    if before != ' ' and before != '\t' and before != ',' { return instruction }
+    "{head.part(0, at - 1).trim} <{name}>"
+}
+
+assembly_report(listing: Text) -> Assembly {
+    main_count = 0
+    count = 0
+    entry = false
+    plain = ""
+    for line in listing.lines {
+        text = line.trim
+        if text.ends_with(":") and not text.contains("/") and text.size > 1 {
+            label = text.part(0, text.size - 2).clone()
+            if label.ends_with(">") and label.contains(" <") {
+                parts = label.split(" <")
+                label = parts[1].part(0, parts[1].size - 2).clone()
+            }
+            if label.contains(" ") or hex_address(label) { continue }
+            entry = label == "_main" or label == "main"
+            plain += "\n<{label}>:\n"
+        } else if text.contains(":") {
+            pieces = text.split(":")
+            if not hex_address(pieces[0]) { continue }
+            instruction = text.part(pieces[0].size + 1, text.size - 1).trim
+            if instruction.is_empty { continue }
+            count++
+            if entry { main_count++ }
+            plain += "\t{without_address(instruction)}\n"
+        }
+    }
+    Assembly { main_count: main_count count: count plain: plain }
+}
+
+Comparison {
+    measure -> Result {
+        start = clock
+        result = capture(path, [])?
+        elapsed = clock - start
+        if best < 0 {
+            code = result.code
+            output = result.output
+        }
+        if best < 0 or elapsed < best { best = elapsed }
+        Ok
+    }
+
+    report(outcome: Text, assembly: Text) -> Result {
+        listing = compare_assembly(path.clone())?
+        summary = assembly_report(listing)
+        if not assembly.is_empty {
+            make_folder(assembly)?
+            write_file(join_path(assembly.clone(), "{name}.s"), summary.plain)?
+        }
+        size = file_info(path)?.size
+        time = round(best * 10000) / 10
+        print("{name} {outcome} {summary.main_count} {summary.count} {size} {time} ms")
+        Ok
+    }
+}
+
+compare_command(words: [Text]) -> Result<U8> {
+    if words.count < 2 { return Err("expected a program to compare") }
+    input = words[1].clone()
+    variants = ["hilen"]
+    replacements: [Text: [Text: Text]] = [:]
+    runs = 5
+    assembly = ""
+    flags: [Text] = []
+    at = 2
+    while at < words.count {
+        word = words[at].clone()
+        at++
+        if word == "--runs" or word == "--asm" {
+            if at == words.count { return Err("expected a value for {word}") }
+            if word == "--runs" {
+                value = words[at].number.value_or(0)
+                if value < 1 or value > 9223372036854774784.0 or floor(value) != value { return Err("expected a positive run count") }
+                runs = I64(value)
+            } else { assembly = words[at].clone() }
+            at++
+        } else if word.starts_with("-") {
+            flags.append(word)
+        } else {
+            parts = file_name(word).split(".")
+            if parts.count < 3 or parts.last! != "c" { return Err("a variant is a C file named like `main.fast.c`, which takes the place of `main.c`, but this is `{word}`") }
+            parts.remove(parts.count - 1)
+            label = parts.pop!
+            if label == "hilen" { return Err("`hilen` is the label of the program as hilen writes it, so `{word}` needs another one") }
+            if label.is_empty or label == "." or label == ".." { return Err("invalid variant name {label}") }
+            file = parts.join(".") + ".c"
+            if not replacements.contains(label) {
+                variants.append(label.clone())
+                replacements[label.clone()] = [:]
+            }
+            if replacements[label].contains(file) { return Err("{label}: duplicate replacement for {file}") }
+            replacements[label][file] = read_file(word)?
+        }
+    }
+    project = load_project(input)?
+    project.add_readers?
+    options = project.profiles.release.clone()
+    options.override_flags(flags)
+    options.resolve_flags?
+    program = compiler.check_entry(project.files.clone(), "main")?
+    project.prepare_links(program)?
+    generated = compiler.generate_project(program, project.name.clone())?
+    generated.objects = project.objects
+    root = join_path(project.folder, "target")
+    entries: [Comparison] = []
+    for label in variants {
+        code = generated.clone()
+        name = project.name.clone()
+        if label != "hilen" {
+            name += "-compare-{label}"
+            for file in replacements[label].keys {
+                if file == "main.c" and code.parts.is_empty { code.source = replacements[label][file].clone() }
+                else if code.parts.contains(file) { code.parts[file.clone()] = replacements[label][file].clone() }
+                else {
+                    available = if code.parts.is_empty { "main.c" } else { code.parts.keys.sorted.join(", ") }
+                    return Err("the program has no C file `{file}`, its C files are {available}")
+                }
+            }
+        }
+        build = cached_program(root.clone(), name, project.sources.clone(), code, options.arguments, false)?
+        entries.append(Comparison { name: label.clone() path: build.program code: 0 output: "" best: -1 })
+    }
+    for i = 0..runs {
+        for j = 0..entries.count { entries[j].measure? }
+    }
+    print("variant output main all bytes best of {runs}")
+    status: U8 = 0
+    for i = 0..entries.count {
+        outcome = "-"
+        if i > 0 {
+            if entries[i].code == entries[0].code and entries[i].output == entries[0].output { outcome = "same" }
+            else { outcome = "differs" status = 1 }
+        }
+        entries[i].report(outcome, assembly.clone())?
+    }
+    Ok(status)
+}

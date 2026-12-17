@@ -5,10 +5,11 @@ use super::{
     body::Scope,
     captures::renumber,
     heap::is_place,
-    known::{constant, joined_text, known, known_call},
+    known::{constant, known, text_call},
     lists::list_kind,
     places::meet,
     slices::needs_copy,
+    typing::{self, CallRule},
 };
 use crate::{
     error::{Error, Pos},
@@ -47,26 +48,21 @@ impl Scope<'_> {
         {
             return Ok(known(value.clone(), signature.result));
         }
-        // A joined text is a text in quotes, which a local keeps in its C.
         if !deferred
             && let Some(symbol) = &signature.import_c
-            && let Some(joined) = joined_text(symbol, receiver.iter().chain(&values))
+            && let Some(value) = text_call(symbol, receiver.iter().chain(&values), signature.result)
         {
-            return Ok(Expr {
-                kind: ExprKind::Text(joined),
-                ty: Type::Text,
-            });
+            return Ok(value);
         }
-        if !deferred
-            && let Some(symbol) = &signature.import_c
-            && let Some(value) = known_call(symbol, receiver.iter().chain(&values))
+        let meta = tables.meta_in(signature.result);
+        let effect = typing::effects(
+            deferred, !signature.mutates.is_empty(), receiver.is_some() && signature.changes.is_some(),
+            meta.is_some(), all_known, self.trying(),
+        );
+        if let Some(meta) = meta
+            && matches!(effect, CallRule::UnknownBody | CallRule::UnknownArguments)
         {
-            return Ok(known(value, signature.result));
-        }
-        if let Some(meta) = tables.meta_in(signature.result)
-            && !self.trying()
-        {
-            let needs = if all_known {
+            let needs = if effect == CallRule::UnknownBody {
                 "its body has to give a value known then"
             } else {
                 "each value of this call has to be known then"
@@ -80,7 +76,7 @@ impl Scope<'_> {
             ));
         }
         if !signature.mutates.is_empty() {
-            if deferred {
+            if effect == CallRule::MutableDeferred {
                 return Err(Error::at(
                     pos,
                     "a scheduled call cannot borrow a value to change it",
@@ -182,7 +178,7 @@ impl Scope<'_> {
         }
         args.extend(values);
         if deferred {
-            if changed.is_some() {
+            if effect == CallRule::ChangedReceiver {
                 return Err(Error::at(
                     pos,
                     "a scheduled method cannot change its receiver",

@@ -6,12 +6,15 @@
 mod moves;
 mod weak;
 
+use crate::check::compound::Family;
 use std::{mem::take, ops::Range};
 
 use super::{
     Tables,
     body::{Kind, Scope},
     expr::unknown,
+    ownership,
+    typing::MoveRule,
 };
 use crate::{
     ast::{self, CLONE, DROP, HEAP},
@@ -31,14 +34,7 @@ impl Tables<'_> {
     }
 
     fn heap_place(&self, value: Type) -> usize {
-        let mut heaps = self.heaps.borrow_mut();
-        match heaps.iter().position(|known| *known == value) {
-            Some(at) => at,
-            None => {
-                heaps.push(value);
-                heaps.len() - 1
-            }
-        }
+        self.intern(Family::Heap, &self.heaps, value, |ty| vec![*ty])
     }
 
     /// The type of the value of the heap type at `at`.
@@ -285,21 +281,18 @@ impl<'a> Scope<'a> {
                 if let Some(why) = self.borrow_conflict(local) {
                     return Err(Error::at(pos, why));
                 }
-                let owned = match self.locals[local].kind {
-                    Kind::Variable | Kind::Taken => true,
-                    Kind::Parameter if self.floor.is_none() => {
-                        self.took_param(local);
-                        true
+                match self.move_rule(local, ty, true) {
+                    MoveRule::Allow => {}
+                    MoveRule::TakeParameter => self.took_param(local),
+                    MoveRule::Borrowed => {
+                        return Err(Error::at(
+                            base.pos,
+                            format!(
+                                "`{local_name}` is lent to this code, so it cannot be dropped here"
+                            ),
+                        ));
                     }
-                    _ => false,
-                };
-                if !owned {
-                    return Err(Error::at(
-                        base.pos,
-                        format!(
-                            "`{local_name}` is lent to this code, so it cannot be dropped here"
-                        ),
-                    ));
+                    _ => unreachable!("invalid drop rule"),
                 }
                 self.moved.push((local, pos));
                 let moved = Expr {
@@ -393,38 +386,31 @@ impl<'a> Scope<'a> {
         if let Kind::Element(origin) = local_of.kind {
             self.loans.retry = Some(origin);
         }
-        // A part of a parameter that moves makes the function take it.
-        if let Kind::Lent(Some(base)) = local_of.kind
-            && matches!(self.locals[base].kind, Kind::Parameter | Kind::SelfValue)
-            && self.floor.is_none()
-            && !self.tables.holds_heap(self.now(self.locals[base].ty))
-        {
-            if matches!(self.locals[base].kind, Kind::SelfValue) && self.changes.is_some() {
-                return Err(Error::at(
-                    pos,
-                    format!(
-                        "this method changes its struct, so `{name}` cannot move out of `self`. A `.clone()` behind it gives a copy"
-                    ),
-                ));
+        match self.move_rule(local, ty, false) {
+            MoveRule::Allow => Ok(()),
+            MoveRule::TakeParameter => {
+                let parameter = match local_of.kind {
+                    Kind::Lent(Some(base)) => base,
+                    _ => local,
+                };
+                self.took_param(parameter);
+                Ok(())
             }
-            self.took_param(base);
-            return Ok(());
-        }
-        if let Some(floor) = self.floor
-            && local < floor
-        {
-            return Err(Error::at(
+            MoveRule::ChangedPart => Err(Error::at(
+                pos,
+                format!(
+                    "this method changes its struct, so `{name}` cannot move out of `self`. A `.clone()` behind it gives a copy"
+                ),
+            )),
+            MoveRule::Captured => Err(Error::at(
                 pos,
                 format!(
                     "`{name}` belongs to the code around this function, so {} it holds cannot move out of it{}",
                     self.a(ty),
                     self.clone_hint(ty)
                 ),
-            ));
-        }
-        match local_of.kind {
-            Kind::Variable | Kind::Taken => Ok(()),
-            Kind::SelfValue if self.changes.is_some() => Err(Error::at(
+            )),
+            MoveRule::ChangedSelf => Err(Error::at(
                 pos,
                 format!(
                     "this method changes its struct, so {} of `self` cannot move out of it{}",
@@ -432,14 +418,7 @@ impl<'a> Scope<'a> {
                     self.clone_hint(ty)
                 ),
             )),
-            Kind::Parameter | Kind::SelfValue
-                if self.floor.is_none()
-                    && (!self.tables.holds_heap(ty) || matches!(ty, Type::Array(_))) =>
-            {
-                self.took_param(local);
-                Ok(())
-            }
-            _ => Err(Error::at(
+            MoveRule::Borrowed => Err(Error::at(
                 pos,
                 format!(
                     "`{name}` is lent to this code, so {} it holds cannot move{}",
@@ -499,19 +478,7 @@ impl<'a> Scope<'a> {
     /// `ends` are the moves at the end of each branch the code goes on
     /// after, so a local that moved in any of them has no value.
     pub(super) fn joined(&mut self, before: &[(usize, Pos)], ends: Vec<Vec<(usize, Pos)>>) {
-        if ends.is_empty() {
-            self.moved = before.to_vec();
-            return;
-        }
-        let mut joined: Vec<(usize, Pos)> = Vec::new();
-        for end in ends {
-            for (local, pos) in end {
-                if !joined.iter().any(|(known, _)| *known == local) {
-                    joined.push((local, pos));
-                }
-            }
-        }
-        self.moved = joined;
+        self.moved = ownership::joined(before, ends);
     }
 
     /// The locals from before the branches, below `declared`, that moved
@@ -524,19 +491,7 @@ impl<'a> Scope<'a> {
         ends: &[Vec<(usize, Pos)>],
         end: &[(usize, Pos)],
     ) -> Vec<usize> {
-        let has =
-            |moves: &[(usize, Pos)], local: usize| moves.iter().any(|(moved, _)| *moved == local);
-        let mut found = Vec::new();
-        for (local, _) in ends.iter().flatten() {
-            if *local < declared
-                && !has(before, *local)
-                && !has(end, *local)
-                && !found.contains(local)
-            {
-                found.push(*local);
-            }
-        }
-        found
+        ownership::moved_elsewhere(before, declared, ends, end)
     }
 
     /// The moves of a branch, which ends now, and the moves `before` it
@@ -556,16 +511,12 @@ impl<'a> Scope<'a> {
         before: Vec<(usize, Pos)>,
         leaves: bool,
     ) -> Result<(), Error> {
-        let found = self
-            .moved
-            .iter()
-            .find(|(local, _)| *local < outer && !before.iter().any(|(known, _)| known == local));
-        if let (Some((local, pos)), false) = (found, leaves) {
+        if let Some((local, pos)) = ownership::loop_move(outer, &before, &self.moved, leaves) {
             return Err(Error::at(
-                *pos,
+                pos,
                 format!(
                     "`{}` moves in a loop, so the next round has no value for it. Give it a new value in the loop after the move",
-                    self.locals[*local].name
+                    self.locals[local].name
                 ),
             ));
         }
@@ -622,6 +573,7 @@ impl<'a> Scope<'a> {
 
     /// The parameters among the first `params` locals that the function
     /// takes, with the `self` of a method when `receiver` says it takes it.
+    #[cfg(any(test, bootstrap))]
     pub(super) fn taking(&self, params: usize, receiver: bool) -> Vec<usize> {
         (0..params)
             .filter(|at| match self.locals[*at].kind {

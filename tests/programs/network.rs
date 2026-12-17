@@ -8,7 +8,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use super::{folder, hilen, run};
+use super::{compiler_path, folder, hilen, run};
 use tempfile::tempdir;
 
 #[test]
@@ -303,7 +303,7 @@ fn https_example() {
     let path = dir.path();
     certificate(path);
     for supplied in [false, true] {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_hl"));
+        let mut command = Command::new(compiler_path());
         command.args(["run", "examples/network/https/main.hl"]);
         if supplied {
             command

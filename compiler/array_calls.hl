@@ -1,0 +1,64 @@
+ARRAY_READ = -12
+ARRAY_CHANGE = -13
+
+Resolver {
+    array_call(index: I64, name: Text, parts: [I64], args: [I64], base: I64) -> Result<I64> {
+        owner = program.expressions[base].ty
+        element = program.types[owner].element
+        params: [I64] = []
+        output = UNIT_TYPE
+        args.append(base)
+        if name == "set" {
+            output = make_set(index, element)?
+        } else if name == "reversed" {
+            output = owner
+        } else if name == "reserve" {
+            params.append(INT_TYPE)
+        } else if name == "sorted" {
+            if element != TEXT_TYPE and not operand(element).numeric {
+                compare = method_id(element, "operator_Less", false)
+                if compare >= 0 {
+                    resolve_use(index, compare)?
+                    func = program.functions[compare].clone()
+                    if func.params.count == 2 and program.locals[func.params[1]].ty == element and func.result == BOOL_TYPE and parts.is_empty { return Ok(owner) }
+                }
+                return Err(error_at(index, "`sorted` puts in order numbers, texts and values whose type has its own `<`, but this is a `{program.types[owner].name}`. Say the order with `sorted_by`, like `xs.sorted_by(a.size < b.size)`"))
+            }
+            output = owner
+        } else if name == "pop" or name == "first" or name == "last" {
+            output = wrapped(index, "Option", element, UNIT_TYPE)
+        } else if name == "contains" or name == "index_of" {
+            site = site_at(index)
+            if program.types[element].element >= 0 or program.types[element].key >= 0 or program.types[element].family == "Function" {
+                return Err(error_at(index, "`{name}` compares the elements, and an element that holds an array, a dictionary or a function cannot be compared"))
+            }
+            key_sites.append(site)
+            key_types.append(element)
+            params.append(element)
+            if name == "contains" {
+                output = BOOL_TYPE
+            } else {
+                output = wrapped(index, "Option", INT_TYPE, UNIT_TYPE)
+            }
+        } else if name == "join" {
+            if element != TEXT_TYPE { return Err(error_at(index, "`join` is a method of `[Text]`, but this is a `{program.types[owner].name}`")) }
+            params.append(TEXT_TYPE)
+            output = TEXT_TYPE
+        } else if name == "slice" {
+            params = [INT_TYPE INT_TYPE]
+            output = owner
+        } else if name == "insert" {
+            params = [INT_TYPE element]
+        } else if name == "remove" {
+            params.append(INT_TYPE)
+        } else { return Err(error_at(index, "an array has no method `{name}`")) }
+        if params.is_empty and not parts.is_empty { return Err(error_at(index, "`{name}` takes no value")) }
+        if params.count != parts.count { return Err(error_at(index, "wrong argument count to {name}")) }
+        for i = 0..parts.count {
+            arg = expected_value(parts[i], params[i])?
+            require_type(parts[i], params[i], program.expressions[arg].ty)?
+            args.append(arg)
+        }
+        Ok(output)
+    }
+}

@@ -54,7 +54,7 @@ impl<'a> Scope<'a> {
                     inner.set(at, ty);
                 }
                 let of = self.tables.key(&inner)?;
-                let made = self.tables.struct_copies.get(&(template, of)).copied();
+                let made = self.tables.struct_copies.find(template, of, 0);
                 if made.is_none() {
                     self.wants.push(Want::Struct { template, of, pos });
                 }

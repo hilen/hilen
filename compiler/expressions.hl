@@ -1,0 +1,345 @@
+precedence(kind: LexKind) -> I64 = kind {
+    Or 1
+    Xor 1
+    And 2
+    EqualEqual 4
+    NotEqual 4
+    Less 4
+    LessEqual 4
+    Greater 4
+    GreaterEqual 4
+    Plus 5
+    Minus 5
+    Star 6
+    Slash 6
+    Percent 6
+    Shl 6
+    Shr 6
+    Caret 8
+    _ 0
+}
+
+SyntaxParser {
+    expression -> Result<I64> = binary(1)
+
+    binary(minimum: I64) -> Result<I64> {
+        start = at
+        left = -1
+        if minimum <= 3 and take(Not) {
+            operand = binary(3)?
+            left = node(Unary, start, [operand])
+        } else if peek == LexKind.Minus {
+            mark(Negation)
+            at++
+            operand = binary(7)?
+            left = node(Unary, start, [operand])
+        } else {
+            left = postfix?
+        }
+        while not newline {
+            level = precedence(peek)
+            if level < minimum { break }
+            if mode.spaced and peek == LexKind.Minus and not tight(at) and tight(at + 1) { break }
+            op = at
+            if level == 4 {
+                links: [I64] = [left]
+                while not newline and precedence(peek) == 4 {
+                    links.append(at)
+                    at++
+                    links.append(binary(5)?)
+                }
+                left = node(Comparison, op, links)
+            } else {
+                at++
+                next = if level == 8 { 7 } else { level + 1 }
+                right = binary(next)?
+                left = node(Binary, op, [left right])
+            }
+        }
+        Ok(left)
+    }
+
+    condition -> Result<I64> {
+        old = mode.bare
+        mode.bare = true
+        result = expression?
+        mode.bare = old
+        Ok(result)
+    }
+
+    arguments(spaced: Bool) -> Result<I64> {
+        saved = enter(spaced)
+        args: [I64] = []
+        while peek != LexKind.RightParen {
+            start = at
+            if not spaced and take(Let) {
+                id = name?
+                ty = -1
+                if take(Colon) { ty = read_type(true)? }
+                args.append(node(Fresh, start, [id ty]))
+            } else {
+                lent = not spaced and take(Ampersand)
+                value = expression?
+                if lent { leaf(Borrow, nodes[value].token); }
+                args.append(value)
+            }
+            if spaced and peek == LexKind.Comma { return Err("the values of a case have no `,` between them") }
+            if not spaced and not take(Comma) {
+                if peek != LexKind.RightParen { return Err("expected `,` or `)`") }
+                break
+            }
+        }
+        need(RightParen)?
+        mode = saved
+        Ok(group(args))
+    }
+
+    variant(owner: I64, id: I64) -> Result<I64> {
+        args = -1
+        if not newline and take(LeftParen) {
+            if peek == LexKind.RightParen {
+                at = at - 1
+                return Err("`{tokens[id].value}` holds no value here, so it has no `()`")
+            }
+            args = arguments(true)?
+        }
+        Ok(node(CaseValue, id, [owner args]))
+    }
+
+    list(start: I64, long: Bool, dictionary: Bool) -> Result<I64> {
+        saved = enter(not long)
+        close: LexKind = if long { RightParen } else { RightBracket }
+        values: [I64] = []
+        pairs = dictionary
+        if not long and take(Colon) {
+            need(RightBracket)?
+            mode = saved
+            return Ok(leaf(DictionaryValue, start))
+        }
+        while peek != close {
+            first = expression?
+            if not long and values.is_empty { pairs = peek == LexKind.Colon }
+            values.append(first)
+            if pairs {
+                need(Colon)?
+                values.append(expression?)
+            }
+            if long and not take(Comma) { break }
+        }
+        need(close)?
+        mode = saved
+        tag: SyntaxKind = if pairs { DictionaryValue } else { ArrayValue }
+        Ok(node(tag, start, values))
+    }
+
+    literal(library: I64, id: I64, types_index: I64) -> Result<I64> {
+        need(LeftBrace)?
+        saved = enter(false)
+        fields: [I64] = [library types_index]
+        while peek != LexKind.RightBrace {
+            if peek == LexKind.Comma { return Err("the values of a struct have no `,` between them") }
+            if peek != LexKind.Ident { return Err("expected a field name or `}`") }
+            key = name?
+            need(Colon)?
+            value = expression?
+            fields.append(node(Init, key, [value]))
+        }
+        at++
+        mode = saved
+        Ok(node(Literal, id, fields))
+    }
+
+    lambda(start: I64) -> Result<I64> {
+        captures = -1
+        if peek == LexKind.LeftBracket and tight(at) {
+            mark(LambdaHead)
+            at++
+            names: [I64] = []
+            while peek != LexKind.RightBracket {
+                if take(Ampersand) { mark(Borrow) }
+                names.append(name?)
+                if not take(Comma) { break }
+            }
+            need(RightBracket)?
+            captures = group(names)
+        }
+        if tight(at) { mark(LambdaHead) }
+        need(LeftParen)?
+        saved = enter(false)
+        params = parameters(false, false)?
+        result = -1
+        if take(Arrow) { result = read_type(true)? }
+        mode = saved
+        body = block?
+        Ok(node(Lambda, start, [captures params result body]))
+    }
+
+    interpolated(start: I64) -> Result<I64> {
+        saved = enter(false)
+        pieces: [I64] = [start]
+        while true {
+            if peek == LexKind.TextEnd or peek == LexKind.TextMiddle { return Err("a `\{ }` in a text holds a value, write `\\\{` for a `\{` as a letter") }
+            pieces.append(expression?)
+            pieces.append(at)
+            if take(TextEnd) { break }
+            need(TextMiddle)?
+        }
+        mode = saved
+        Ok(node(Interpolated, start, pieces))
+    }
+
+    arms(index: I64) -> Bool {
+        capital(index) or word(index, "_") or qualified(index) and kind(index + 3) == LexKind.Dot
+    }
+
+    type_query(index: I64) -> Bool {
+        kind(index) == LexKind.Dot and word(index + 1, "type") and kind(index + 2) != LexKind.LeftParen
+    }
+
+    named(id: I64) -> Result<I64> {
+        if (word(id, "Array") or word(id, "Dictionary")) and peek == LexKind.Dot and kind(at + 2) == LexKind.LeftParen and (word(at + 1, "new") or word(at + 1, "empty")) {
+            empty = word(at + 1, "empty")
+            at += 3
+            if empty and peek != LexKind.RightParen { return Err("expected empty list") }
+            if not empty and word(id, "Array") {
+                args = arguments(false)?
+                return Ok(node(ArrayValue, id, nodes[args].parts.clone()))
+            }
+            return list(id, true, word(id, "Dictionary"))
+        }
+        if capital(id) and type_query(at) {
+            at += 2
+            empty_args = group([])
+            return Ok(node(TypeOf, id, [NO_INDEX empty_args]))
+        }
+        if qualified(id) and type_query(at + 2) {
+            at += 4
+            empty_args = group([])
+            return Ok(node(TypeOf, id + 2, [id empty_args]))
+        }
+        if capital(id) and not newline and peek == LexKind.LeftParen {
+            return variant(-1, id)
+        }
+        after = if tight(at) { kind(after_angles(at)) } else { peek }
+        if not newline and after == LexKind.LeftParen {
+            written = types(true, false)?
+            need(LeftParen)?
+            begin = at
+            args = arguments(false)?
+            return Ok(node(Call, id, [written args begin]))
+        }
+        if not mode.bare and capital(id) and after == LexKind.LeftBrace and (peek != LexKind.LeftBrace or not arms(at + 1)) {
+            written = types(false, false)?
+            return literal(-1, id, written)
+        }
+        if capital(id) and peek == LexKind.Less and after == LexKind.Dot {
+            written = types(false, false)?
+            need(Dot)?
+            case_id = name?
+            if word(case_id, "type") and peek != LexKind.LeftParen {
+                return Ok(node(TypeOf, id, [NO_INDEX written]))
+            }
+            owner = node(TypeName, id, [NO_INDEX NO_INDEX written])
+            return variant(owner, case_id)
+        }
+        Ok(leaf(Variable, id))
+    }
+
+    atom -> Result<I64> {
+        start = at
+        if peek == LexKind.End { return Err("missing expression") }
+        at++
+        kind(start) {
+            Ident named(start)
+            If branch(start)
+            Match {
+                value = condition?
+                matching(value)
+            }
+            Fn lambda(start)
+            TextStart interpolated(start)
+            LeftBracket list(start, false, false)
+            LeftParen {
+                saved = enter(false)
+                value = expression?
+                need(RightParen)?
+                mode = saved
+                Ok(value)
+            }
+            Number Ok(leaf(Atom, start))
+            Whole Ok(leaf(Atom, start))
+            Imaginary Ok(leaf(Atom, start))
+            Byte Ok(leaf(Atom, start))
+            Text Ok(leaf(Atom, start))
+            True Ok(leaf(Atom, start))
+            False Ok(leaf(Atom, start))
+            SelfValue Ok(leaf(Atom, start))
+            _ {
+                at = start
+                Err("expected a value")
+            }
+        }
+    }
+
+    postfix -> Result<I64> {
+        start = at
+        if (word(at, "spawn") or word(at, "detach")) and (kind(at + 1) == LexKind.Ident or kind(at + 1) == LexKind.SelfValue) {
+            at++
+            call = postfix?
+            return Ok(node(Schedule, start, [call]))
+        }
+        base = atom?
+        while true {
+            index = at
+            if peek == LexKind.LeftBrace and not mode.bare and not newline and (arms(at + 1) or empty_matches and kind(at + 1) == LexKind.RightBrace) and nodes[base].kind != SyntaxKind.Branch {
+                base = matching(base)?
+            } else if peek == LexKind.LeftBracket and tight(at) {
+                mark(IndexBracket)
+                at++
+                saved = enter(false)
+                item = expression?
+                mode = saved
+                need(RightBracket)?
+                base = node(Index, index, [base item])
+            } else if (peek == LexKind.Question or peek == LexKind.Exclamation) and tight(at) {
+                at++
+                base = node(Unary, index, [base])
+            } else if take(Dot) {
+                id = name?
+                if nodes[base].kind == SyntaxKind.Variable and capital(id) {
+                    before = nodes[base].token
+                    if capital(before) {
+                        empty_args = group([])
+                        owner = node(TypeName, before, [NO_INDEX NO_INDEX empty_args])
+                        base = variant(owner, id)?
+                        continue
+                    }
+                    if peek == LexKind.Dot and capital(at + 1) {
+                        at++
+                        case_id = name?
+                        empty_args = group([])
+                        owner = node(TypeName, id, [before NO_INDEX empty_args])
+                        base = variant(owner, case_id)?
+                        continue
+                    }
+                    if not mode.bare and peek == LexKind.LeftBrace {
+                        empty_args = group([])
+                        base = literal(before, id, empty_args)?
+                        continue
+                    }
+                }
+                if peek == LexKind.LeftParen or tight(at) and kind(after_angles(at)) == LexKind.LeftParen {
+                    written = types(true, false)?
+                    need(LeftParen)?
+                    args = arguments(false)?
+                    base = node(MethodCall, id, [base written args])
+                } else {
+                    base = node(Member, id, [base])
+                }
+            } else {
+                break
+            }
+        }
+        Ok(base)
+    }
+}

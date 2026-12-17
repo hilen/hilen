@@ -11,7 +11,7 @@ use crate::{
 
 /// An array or a dictionary type, named the way `[F64]` and `[Ip: F64]` write
 /// it.
-fn list_type(list: List, pos: Pos) -> TypeName {
+pub(super) fn list_type(list: List, pos: Pos) -> TypeName {
     let name = match &list {
         List::Array(of) => format!("[{}]", shown(of)),
         List::Dict(key, value) => format!("[{}: {}]", shown(key), shown(value)),
@@ -48,7 +48,7 @@ pub(super) fn long_list_type(name: &str, args: Vec<TypeName>, pos: Pos) -> Resul
 
 /// The type of a function that takes values of the types `takes` and
 /// gives one of the type `gives`.
-fn function_type(takes: Vec<TypeName>, gives: TypeName, pos: Pos) -> TypeName {
+pub(super) fn function_type(takes: Vec<TypeName>, gives: TypeName, pos: Pos) -> TypeName {
     let taken: Vec<String> = takes.iter().map(shown).collect();
     let one = matches!(takes.as_slice(), [only] if !matches!(only.list, Some(List::Function(..))));
     let name = ast::function_type(&taken, one, &shown(&gives));

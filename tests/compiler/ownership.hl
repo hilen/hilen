@@ -1,0 +1,64 @@
+bit(mask: I64, index: I64) -> Bool = (mask shr index) % 2 == 1
+
+expected_move(role: compiler.LocalRole, floor: I64, changes: Bool, heap: Bool, array: Bool, dropping: Bool) -> compiler.MoveRule {
+    if dropping {
+        if role == compiler.LocalRole.Owned { return compiler.MoveRule.Allow }
+        if role == compiler.LocalRole.Parameter and floor < 0 { return compiler.MoveRule.TakeParameter }
+        return compiler.MoveRule.Borrowed
+    }
+    if floor < 0 and not heap {
+        if role == compiler.LocalRole.ReceiverPart and changes { return compiler.MoveRule.ChangedPart }
+        if role == compiler.LocalRole.ParameterPart or role == compiler.LocalRole.ReceiverPart {
+            return compiler.MoveRule.TakeParameter
+        }
+    }
+    if floor > 1 { return compiler.MoveRule.Captured }
+    if role == compiler.LocalRole.Owned { return compiler.MoveRule.Allow }
+    if role == compiler.LocalRole.Receiver and changes { return compiler.MoveRule.ChangedSelf }
+    if role == compiler.LocalRole.Parameter or role == compiler.LocalRole.Receiver {
+        if floor < 0 and (not heap or array) { return compiler.MoveRule.TakeParameter }
+    }
+    compiler.MoveRule.Borrowed
+}
+
+test local_moves_and_drops_match_around_closure_boundaries {
+    for role in [
+        compiler.LocalRole.Owned compiler.LocalRole.Parameter compiler.LocalRole.Receiver
+        compiler.LocalRole.ParameterPart compiler.LocalRole.ReceiverPart compiler.LocalRole.Borrowed
+    ] {
+        for floor = -1..3 {
+            for mask = 0..16 {
+                changes = bit(mask, 0)
+                heap = bit(mask, 1)
+                array = bit(mask, 2)
+                dropping = bit(mask, 3)
+                found = compiler.move_rule(role, 1, floor, changes, heap, array, dropping)
+                expect(found == expected_move(role, floor, changes, heap, array, dropping))
+            }
+        }
+    }
+}
+
+test storing_borrowed_and_moved_elements_matches {
+    for mask = 0..32 {
+        take = compiler.take_element(bit(mask, 0), bit(mask, 1), bit(mask, 2), bit(mask, 3), bit(mask, 4))
+        expect(take == (mask != 2))
+    }
+}
+
+test branch_joins_keep_the_first_move_and_drop_only_live_outer_locals {
+    moves = [3 0 2 1 0 4]
+    expect(json(compiler.moved_locals(moves, [2], [3 0 2], 4)) == "[3]")
+    expect(json(compiler.moved_locals(moves, [2], [1 0 4], 4)) == "[0]")
+    expect(json(compiler.moved_locals(moves, [2], [], 4)) == "[0,1,3]")
+    expect(json(compiler.moved_locals(moves, [2], [], -1)) == "[0,1,2,3,5]")
+    expect(compiler.moved_locals([], [2], [], -1).is_empty)
+}
+
+test loop_moves_report_the_first_unfilled_outer_local_on_a_repeat {
+    after = [2 0 1 1]
+    expect(compiler.loop_move(2, [0], after, false) == 2)
+    expect(compiler.loop_move(2, [0], after, true) == -1)
+    expect(compiler.loop_move(1, [0], after, false) == -1)
+    expect(compiler.loop_move(2, [0], [], false) == -1)
+}

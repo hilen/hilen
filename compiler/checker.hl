@@ -1,0 +1,667 @@
+STANDARD_UNIT = -2
+OWN_UNIT = -1
+
+DeclarationKey {
+    unit: I64
+    name: Text
+}
+
+Lookup {
+    unit: I64
+    index: I64
+    ambiguous: Bool
+}
+
+Declarations {
+    entries: [DeclarationKey: I64]
+}
+
+Declarations {
+    static new -> Declarations {
+        entries: [DeclarationKey: I64] = [:]
+        Declarations { entries: entries }
+    }
+
+    define(unit: I64, name: Text, index: I64) {
+        key = DeclarationKey { unit: unit name: name }
+        entries[key] = index
+    }
+
+    find(unit: I64, name: Text) -> I64 {
+        key = DeclarationKey { unit: unit name: name }
+        entries.get(key).value_or(NO_INDEX)
+    }
+
+    resolve(viewer: I64, name: Text, imports: [U64]) -> Lookup {
+        key = DeclarationKey { unit: viewer name: name }
+        local = entries.get(key).value_or(NO_INDEX)
+        if local >= 0 {
+            return Lookup { unit: viewer index: local ambiguous: false }
+        }
+        if viewer != STANDARD_UNIT {
+            key.unit = STANDARD_UNIT
+            standard = entries.get(key).value_or(NO_INDEX)
+            if standard >= 0 {
+                return Lookup { unit: STANDARD_UNIT index: standard ambiguous: false }
+            }
+        }
+        found = Lookup { unit: viewer index: NO_INDEX ambiguous: false }
+        for library in imports {
+            unit = I64(library)
+            key.unit = unit
+            index = entries.get(key).value_or(NO_INDEX)
+            if index >= 0 {
+                if found.index >= 0 {
+                    found.ambiguous = true
+                    break
+                }
+                found.unit = unit
+                found.index = index
+            }
+        }
+        found
+    }
+}
+
+NumberSpec {
+    bits: I64
+    signed: Bool
+    real: Bool
+}
+
+default_number(dotted: Bool) -> NumberSpec {
+    NumberSpec { bits: 64 signed: true real: dotted }
+}
+
+number_fits(from: NumberSpec, to: NumberSpec) -> Bool {
+    if from.real {
+        return to.real and from.bits <= to.bits
+    }
+    if to.real {
+        return from.bits <= to.bits / 2
+    }
+    if from.signed == to.signed {
+        return from.bits <= to.bits
+    }
+    not from.signed and from.bits < to.bits
+}
+
+common_number(left: NumberSpec, right: NumberSpec) -> NumberSpec {
+    if number_fits(left, right) { return right }
+    if number_fits(right, left) { return left }
+    NumberSpec { bits: 0 signed: false real: false }
+}
+
+literal_fits(target: NumberSpec, magnitude: U128, negative: Bool) -> Bool {
+    if negative and magnitude != 0 {
+        return target.signed and magnitude <= (U128(1) shl (target.bits - 1))
+    }
+    width = if target.signed { target.bits - 1 } else { target.bits }
+    width == 128 or magnitude < (U128(1) shl width)
+}
+
+NumberSlot {
+    parent: I64
+    dotted: Bool
+    spec: NumberSpec
+}
+
+NumberInference {
+    slots: [NumberSlot]
+}
+
+NumberInference {
+    static new -> NumberInference {
+        slots: [NumberSlot] = []
+        NumberInference { slots: slots }
+    }
+
+    fresh(dotted: Bool) -> I64 {
+        index = slots.count
+        unknown = NumberSpec { bits: 0 signed: false real: false }
+        slots.append(NumberSlot { parent: index dotted: dotted spec: unknown })
+        index
+    }
+
+    root(index: I64) -> I64 {
+        current = index
+        while slots[current].parent != current {
+            current = slots[current].parent
+        }
+        current
+    }
+
+    resolve(index: I64) -> NumberSlot {
+        if index < 0 or index >= slots.count {
+            unknown = NumberSpec { bits: 0 signed: false real: false }
+            return NumberSlot { parent: index dotted: false spec: unknown }
+        }
+        slots[root(index)]
+    }
+
+    settle(index: I64, spec: NumberSpec) {
+        slot = resolve(index)
+        if slot.parent < 0 or slot.parent >= slots.count or slot.spec.bits != 0 {
+            return
+        }
+        if not slot.dotted or spec.real {
+            slots[slot.parent].spec = spec
+        }
+    }
+
+    join(left: I64, right: I64) {
+        first = resolve(left)
+        second = resolve(right)
+        if first.parent == second.parent { return }
+        if first.spec.bits != 0 {
+            settle(right, first.spec)
+        } else if second.spec.bits != 0 {
+            settle(left, second.spec)
+        } else {
+            slots[second.parent].dotted = first.dotted or second.dotted
+            slots[first.parent].parent = second.parent
+        }
+    }
+
+    pin(index: I64) -> NumberSpec {
+        slot = resolve(index)
+        if slot.spec.bits != 0 { return slot.spec }
+        spec = default_number(slot.dotted)
+        settle(index, spec)
+        spec
+    }
+}
+
+TypeForm {
+    Concrete
+    Unresolved
+    Parameter
+    Instance
+    EmptyTask
+    ArrayOf
+    DictionaryOf
+    FunctionOf
+    HeapOf
+    WeakOf
+    BuilderOf
+}
+
+// A term precedes its children. The next sibling starts at end.
+TypeTerm {
+    form: TypeForm
+    identity: I64
+    key: I64
+    count: I64
+    end: I64
+}
+
+TypeMatch {
+    bindings: [I64]
+    accepted: Bool
+    failure: I64
+}
+
+TypeMatch {
+    check(terms: [TypeTerm], pattern: I64, value: I64) -> Bool {
+        if pattern < 0 or value < 0 or pattern >= terms.count or value >= terms.count { return false }
+        wanted = terms[pattern]
+        actual = terms[value]
+        if wanted.end <= pattern or wanted.end > terms.count or actual.end <= value or actual.end > terms.count { return false }
+        if actual.form == TypeForm.Unresolved { return true }
+        if wanted.form == TypeForm.Concrete {
+            return wanted.identity == actual.identity
+        }
+        if wanted.form == TypeForm.Parameter {
+            if actual.identity == 0 { return false }
+            if wanted.key < 0 or wanted.key >= bindings.count { return false }
+            known = bindings[wanted.key]
+            if known != NO_INDEX { return known == actual.identity }
+            bindings[wanted.key] = actual.identity
+            return true
+        }
+        if wanted.form == TypeForm.Instance {
+            if actual.form != TypeForm.Instance and actual.form != TypeForm.EmptyTask { return false }
+            if wanted.key != actual.key { return false }
+            if actual.form == TypeForm.EmptyTask and wanted.count == 1 and pattern + 1 < wanted.end and terms[pattern + 1].form == TypeForm.Parameter {
+                slot = terms[pattern + 1].key
+                if slot < 0 or slot >= bindings.count { return false }
+                bindings[slot] = 0
+                return true
+            }
+        } else {
+            if wanted.form != actual.form or wanted.key != actual.key or wanted.count != actual.count {
+                return false
+            }
+        }
+        left = pattern + 1
+        right = value + 1
+        while left < wanted.end and right < actual.end {
+            if terms[left].end <= left or terms[right].end <= right { return false }
+            if not check(terms, left, right) { return false }
+            left = terms[left].end
+            right = terms[right].end
+        }
+        true
+    }
+}
+
+match_types(terms: [TypeTerm], known: [I64]) -> TypeMatch {
+    result = TypeMatch { bindings: known.clone() accepted: false failure: 0 }
+    if terms.count < 2 { return result }
+    value = terms[0].end
+    if value < 1 or value >= terms.count { return result }
+    result.accepted = result.check(terms, 0, value)
+    if result.accepted { result.failure = NO_INDEX }
+    result
+}
+
+// Each pattern is followed by its actual type. The final result can fill missing bindings.
+match_signature(terms: [TypeTerm], known: [I64], has_result: Bool) -> TypeMatch {
+    result = TypeMatch { bindings: known.clone() accepted: false failure: 0 }
+    pattern = 0
+    while pattern < terms.count {
+        value = terms[pattern].end
+        if value <= pattern or value >= terms.count { return result }
+        next = terms[value].end
+        if next <= value or next > terms.count { return result }
+        if has_result and next == terms.count {
+            if result.bindings.contains(NO_INDEX) {
+                result.check(terms, pattern, value);
+            }
+        } else if not result.check(terms, pattern, value) {
+            return result
+        }
+        pattern = next
+        result.failure++
+    }
+    result.failure = NO_INDEX
+    result.accepted = true
+    result
+}
+
+// The edges of node i occupy offsets[i] up to offsets[i + 1].
+infer_templates(offsets: [I64], edges: [I64], seeds: [I64]) -> [I64] {
+    known = seeds.clone()
+    changed = true
+    while changed {
+        changed = false
+        for owner = 0..known.count {
+            if known[owner] == 0 {
+                for edge = offsets[owner]..offsets[owner + 1] {
+                    if known[edges[edge]] != 0 {
+                        known[owner] = 1
+                        changed = true
+                        break
+                    }
+                }
+            }
+        }
+    }
+    known
+}
+
+// A parent participates in a cycle, but only a field or case can name the error.
+recursive_member(offsets: [I64], edges: [I64], ends: [I64]) -> I64 {
+    visited: [I64] = []
+    pending: [I64] = []
+    for owner = 0..ends.count {
+        visited.append(NO_INDEX)
+    }
+    for owner = 0..ends.count {
+        for edge = offsets[owner]..ends[owner] {
+            pending.append(edges[edge])
+            while not pending.is_empty {
+                current = pending.pop!
+                if current == owner { return edge }
+                if visited[current] != owner {
+                    visited[current] = owner
+                    for next = offsets[current]..offsets[current + 1] {
+                        pending.append(edges[next])
+                    }
+                }
+            }
+        }
+    }
+    NO_INDEX
+}
+
+unresolved_result(offsets: [I64], edges: [I64], unknown: [I64]) -> I64 {
+    for index = 0..unknown.count {
+        if unknown[index] != 0 {
+            visited = Set<I64>()
+            current = index
+            while visited.insert(current) {
+                next = NO_INDEX
+                for edge = offsets[current]..offsets[current + 1] {
+                    target = edges[edge]
+                    if unknown[target] != 0 {
+                        next = target
+                        break
+                    }
+                }
+                if next == NO_INDEX { break }
+                current = next
+            }
+            return current
+        }
+    }
+    NO_INDEX
+}
+
+MethodChoice {
+    function: I64
+    template: I64
+    parent: I64
+}
+
+choose_method(name: Text, function: I64, direct: I64, copied: I64, is_copy: Bool, parent: I64) -> MethodChoice {
+    choice = MethodChoice { function: function template: NO_INDEX parent: NO_INDEX }
+    if function != NO_INDEX { return choice }
+    choice.template = direct
+    if is_copy { choice.template = copied }
+    if choice.template == NO_INDEX and name != "text" and name != "json" {
+        choice.parent = parent
+    }
+    choice
+}
+
+OperatorCandidate {
+    index: I64
+    slots: I64
+    start: I64
+    binary: Bool
+}
+
+OperatorChoice {
+    function: I64
+    template: I64
+    ambiguous: Bool
+}
+
+choose_operator(function: I64, probe: Bool, binary: Bool, candidates: [OperatorCandidate], terms: [TypeTerm]) -> OperatorChoice {
+    choice = OperatorChoice { function: function template: NO_INDEX ambiguous: false }
+    if function != NO_INDEX { return choice }
+    for candidate in candidates {
+        if not probe and candidate.binary != binary { continue }
+        matched = TypeMatch { bindings: [] accepted: false failure: 0 }
+        for slot = 0..candidate.slots {
+            matched.bindings.append(NO_INDEX)
+        }
+        owner = candidate.start
+        left = terms[owner].end
+        if not matched.check(terms, owner, left) { continue }
+        if not probe and binary {
+            parameter = terms[left].end
+            if not matched.check(terms, parameter, terms[parameter].end) { continue }
+        }
+        if choice.template != NO_INDEX {
+            choice.template = NO_INDEX
+            choice.ambiguous = true
+            return choice
+        }
+        choice.template = candidate.index
+        if probe { return choice }
+    }
+    choice
+}
+
+TypeEdge {
+    prefix: I64
+    part: I64
+}
+
+TypeIndex {
+    edges: [TypeEdge: I64]
+}
+
+TypeIndex {
+    static new -> TypeIndex {
+        edges: [TypeEdge: I64] = [:]
+        TypeIndex { edges: edges }
+    }
+
+    intern(family: I64, parts: [I64], next: I64) -> I64 {
+        prefix = -family - 1
+        for part in parts {
+            edge = TypeEdge { prefix: prefix part: part }
+            node = edges.get(edge).value_or(NO_INDEX)
+            if node == NO_INDEX {
+                if next == NO_INDEX { return NO_INDEX }
+                node = edges.count
+                edges[edge] = node
+            }
+            prefix = node
+        }
+        end = TypeEdge { prefix: prefix part: NO_INDEX }
+        index = edges.get(end).value_or(NO_INDEX)
+        if index != NO_INDEX or next == NO_INDEX { return index }
+        edges[end] = next
+        next
+    }
+}
+
+BodyUpdate {
+    takes: [I64]
+    mutates: [I64]
+    result: Bool
+    receiver: Bool
+    changed: Bool
+}
+
+merge_body(takes: [I64], took: [I64], mutates: [I64], changed: [I64], asynchronous: Bool, unknown: Bool, gives: Bool, changing: Bool, changes: Bool, projection_differs: Bool, known_differs: Bool) -> BodyUpdate {
+    result = unknown and gives
+    receiver = not changing and changes
+    again = result or receiver or projection_differs or known_differs
+    taken = takes.clone()
+    for slot in took {
+        if not taken.contains(slot) {
+            taken.append(slot)
+            again = true
+        }
+    }
+    written: [I64] = []
+    if asynchronous {
+        written = mutates.clone()
+    } else {
+        for slot in changed {
+            if not taken.contains(slot) { written.append(slot) }
+        }
+        if written.count != mutates.count {
+            again = true
+        } else {
+            for at = 0..written.count {
+                if written[at] != mutates[at] {
+                    again = true
+                    break
+                }
+            }
+        }
+    }
+    BodyUpdate { takes: taken mutates: written result: result receiver: receiver changed: again }
+}
+
+ArmPlan {
+    after_rest: I64
+    duplicate: I64
+    missing: I64
+    chosen: I64
+}
+
+plan_arms(count: I64, arms: [I64], target: I64) -> ArmPlan {
+    plan = ArmPlan { after_rest: NO_INDEX duplicate: NO_INDEX missing: NO_INDEX chosen: NO_INDEX }
+    seen: [I64] = []
+    for at = 0..count { seen.append(0) }
+    for at = 0..arms.count {
+        index = arms[at]
+        if index == NO_INDEX {
+            if plan.chosen == NO_INDEX { plan.chosen = at }
+            if at + 1 < arms.count { plan.after_rest = at + 1 }
+            return plan
+        }
+        if index < 0 or index >= count { continue }
+        if seen[index] != 0 {
+            plan.duplicate = at
+            return plan
+        }
+        seen[index] = 1
+        if index == target { plan.chosen = at }
+    }
+    for at = 0..count {
+        if seen[at] == 0 {
+            plan.missing = at
+            break
+        }
+    }
+    plan
+}
+
+ReadNode {
+    name: I64
+    first: I64
+    end: I64
+    parameters: I64
+    limit: I64
+}
+
+expression_reads(nodes: [ReadNode], bindings: [I64], unique: Bool) -> [I64] {
+    reads: [I64] = []
+    if nodes.count == 0 { return reads }
+    pending: [I64] = [0]
+    hidden: [I64] = []
+    seen = Set<I64>()
+    while not pending.is_empty {
+        at = pending.pop!
+        if at < 0 {
+            hidden.pop!
+            continue
+        }
+        node = nodes[at]
+        if node.name >= 0 and not hidden.contains(node.name) {
+            if not unique or seen.insert(node.name) { reads.append(node.name) }
+        }
+        for slot = node.parameters..node.limit {
+            hidden.append(bindings[slot])
+            pending.append(NO_INDEX)
+        }
+        next = node.end
+        while next > node.first {
+            next = next - 1
+            pending.append(next)
+        }
+    }
+    reads
+}
+
+LocalInfo {
+    parameter: I64
+    receiver: Bool
+    taken: Bool
+    borrowed: Bool
+    moves: Bool
+}
+
+TypedFunction {
+    changed: [I64]
+    mutates: [I64]
+    taking: [I64]
+    lent: [I64]
+    ready: Bool
+    shared: Bool
+}
+
+typed_function(locals: [LocalInfo], changed: [I64], parameters: I64, takes_self: Bool, has_code: Bool, on_use: Bool, building_std: Bool, same_unit: Bool, standard: Bool, ready_std: Bool, specialized: Bool) -> TypedFunction {
+    here = if on_use { not building_std } else { same_unit or (standard and not ready_std) }
+    made = has_code and (here or specialized)
+    result = TypedFunction {
+        changed: []
+        mutates: []
+        taking: []
+        lent: []
+        ready: not made
+        shared: made and not specialized and not on_use
+    }
+    for at in changed {
+        if at < parameters { result.changed.append(at) }
+    }
+    for at = 0..locals.count {
+        local = locals[at]
+        if local.borrowed and local.moves { result.lent.append(at) }
+        if at < parameters {
+            if local.parameter != NO_INDEX and changed.contains(at) {
+                result.mutates.append(local.parameter)
+            }
+            if local.taken or (local.receiver and takes_self) {
+                result.taking.append(at)
+            }
+        }
+    }
+    result
+}
+
+FunctionInfo {
+    reflection: Bool
+    known: Bool
+    takes_arguments: Bool
+    gives_value: Bool
+    field: Bool
+}
+
+ProgramPlan {
+    compile_only: [I64]
+    closures: [I64]
+    missing_value: I64
+    field_conflict: I64
+    entry: Bool
+    tests: Bool
+}
+
+program_plan(functions: [FunctionInfo], symbols: [Text], program: Bool, testing: Bool) -> ProgramPlan {
+    plan = ProgramPlan {
+        compile_only: []
+        closures: []
+        missing_value: NO_INDEX
+        field_conflict: NO_INDEX
+        entry: program and not testing
+        tests: testing
+    }
+    for at = 0..functions.count {
+        item = functions[at]
+        if item.reflection {
+            if not item.known {
+                plan.missing_value = at
+                return plan
+            }
+            plan.compile_only.append(at)
+        }
+        if plan.field_conflict == NO_INDEX and item.field and not item.takes_arguments and item.gives_value {
+            plan.field_conflict = at
+        }
+    }
+    seen = Set<Text>()
+    for at = 0..symbols.count {
+        if seen.insert(symbols[at].clone()) { plan.closures.append(at) }
+    }
+    plan
+}
+
+BlockEnd {
+    transfer: Bool
+    exit_call: Bool
+    arguments: I64
+    conditional: Bool
+    branches: I64
+}
+
+all_paths_leave(ends: [BlockEnd]) -> Bool {
+    pending = 1
+    for item in ends {
+        if pending == 0 { return false }
+        pending = pending - 1
+        if item.transfer { continue }
+        if item.exit_call and item.arguments == 1 { continue }
+        if item.conditional and item.branches != 2 { return false }
+        if item.branches == 0 { return false }
+        pending += item.branches
+    }
+    pending == 0
+}

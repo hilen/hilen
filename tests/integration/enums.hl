@@ -1,0 +1,983 @@
+test a_match_gives_the_value_of_the_arm_of_its_case {
+    prints(`Ip {
+        V4
+        V6
+    }
+
+    main {
+        ip = Ip.V4
+        number: F64 = ip {
+            V4 4
+            V6 6
+        }
+        print(number)
+        ip {
+            V4 {
+                print(ip)
+            }
+            V6 {
+                print(0)
+            }
+        }
+        print(Ip.V6 { V4 4 V6 6 })
+    }
+    `, `4
+    V4
+    6
+    `)
+}
+
+test an_enum_has_its_methods_in_a_block_of_their_own {
+    prints(`Ip {
+        V4
+        V6
+    }
+
+    Ip {
+        bits = self {
+            V4 32
+            V6 128
+        }
+
+        bigger Ip {
+            if bits > a.bits { self } else { a }
+        }
+
+        flip {
+            self = self {
+                V4 V6
+                V6 V4
+            }
+        }
+    }
+
+    Ip {
+        - = self {
+            V4 V6
+            V6 V4
+        }
+    }
+
+    main {
+        ip = Ip.V4
+        other: Ip = V6
+        print(ip.bits)
+        print(ip.bigger(V6))
+        print(other.bits)
+        ip.flip()
+        print(ip)
+        print(-ip)
+    }
+    `, `32
+    V6
+    128
+    V6
+    V4
+    `)
+    reject(`Ip {
+        V4
+        V6
+
+        bits = 32
+    }
+    `, #`main.hl:5:5: a method of `Ip` stands in a block of its own, `Ip { .. }` with no cases
+    `#)
+    reject(`Ip {
+        V4
+        V6
+    }
+
+    Ip {
+        bits = 32
+        V8
+    }
+    `, #`main.hl:8:5: a case of `Ip` stands in the block of its cases, `Ip { .. }` with no methods
+    `#)
+    reject(`Ip {
+        V4
+        x: F64
+    }
+    `, #`main.hl:3:5: an enum holds cases, each starts with a capital letter, like `V4`
+    `#)
+}
+
+test a_case_holds_values_and_its_arm_names_them {
+    prints(`Shape {
+        Circle(F64)
+        Rect(F64 F64)
+        Dot
+    }
+
+    Shape {
+        area = self {
+            Circle(r) 3 * r^2
+            Rect(w h) w * h
+            Dot 0
+        }
+
+        scaled F64 {
+            self {
+                Circle(r) Circle(r * a)
+                Rect(w h) Rect(w * a h * a)
+                Dot Dot
+            }
+        }
+
+        * F64 = scaled(a)
+    }
+
+    main {
+        s = Shape.Rect(3 4)
+        print(s)
+        print(s.area)
+        print(s.scaled(2))
+        print(s * 2)
+        print(Shape.Circle(2).area)
+        print(Shape.Dot)
+        s {
+            Circle(r) print(r)
+            Rect(_ h) print(h)
+            _ print(0)
+        }
+        s {
+            Circle(r) print(r)
+            _ print(0)
+        }
+    }
+    `, `Rect(3 4)
+    12
+    Rect(6 8)
+    Rect(6 8)
+    12
+    Dot
+    4
+    0
+    `)
+}
+
+test a_minus_right_at_a_value_of_a_case_starts_it {
+    prints(`Shape {
+        Circle(F64)
+        Rect(F64 F64)
+        Dot
+    }
+
+    main {
+        print(Shape.Rect(3 -4))
+        print(Shape.Rect(3 - 4 2))
+        print(Shape.Rect(3-4 -2))
+        print(Shape.Rect(-3 (-4)))
+    }
+    `, `Rect(3 -4)
+    Rect(-1 2)
+    Rect(-1 -2)
+    Rect(-3 -4)
+    `)
+}
+
+test a_template_enum_takes_its_t_from_its_values_or_its_place {
+    prints(`Maybe {
+        Some(T)
+        None
+        Kukareku(F64)
+    }
+
+    Maybe {
+        value_or T = self {
+            Some(v) v
+            None a
+            Kukareku(_) a
+        }
+    }
+
+    describe(o: Maybe<F64>, base: F64) {
+        o {
+            Some(v) v + base
+            None base
+            Kukareku(k) -k
+        }
+    }
+
+    main {
+        some = Maybe.Some(5)
+        print(some)
+        print(describe(some, 1))
+        print(describe(None, 1))
+        print(describe(Kukareku(2), 1))
+        print(some.value_or(0))
+        nothing: Maybe<C> = None
+        print(nothing.value_or(2i))
+        print(nothing)
+        print(Maybe.Some(3 + 4i))
+    }
+    `, `Some(5)
+    6
+    1
+    -2
+    5
+    C { r: 0 i: 2 }
+    None
+    Some(C { r: 3 i: 4 })
+    `)
+}
+
+test enums_and_structs_hold_each_other {
+    prints(`Point {
+        x: F64
+        y: F64
+    }
+
+    Shape {
+        Circle(F64)
+        Dot
+    }
+
+    Body {
+        shape: Shape
+        at: Point
+    }
+
+    Event {
+        Moved(Point)
+        Hit(Body F64)
+        Quit
+    }
+
+    main {
+        ball = Body { shape: Circle(1) at: Point { x: 2 y: 3 } }
+        print(ball)
+        e = Event.Hit(ball 10)
+        print(e)
+        e {
+            Moved(p) print(p)
+            Hit(body force) {
+                body.shape {
+                    Circle(r) print(r * force)
+                    Dot print(0)
+                }
+            }
+            Quit print(0)
+        }
+        print(Event.Moved(Point { x: 1 y: 2 }))
+        print(Event.Quit)
+    }
+    `, `Body { shape: Circle(1) at: Point { x: 2 y: 3 } }
+    Hit(Body { shape: Circle(1) at: Point { x: 2 y: 3 } } 10)
+    10
+    Moved(Point { x: 1 y: 2 })
+    Quit
+    `)
+}
+
+test a_bare_case_takes_its_enum_from_its_place {
+    prints(`Sign {
+        Negative
+        Zero
+        Positive
+    }
+
+    sign_of(x: F64, y: F64) -> Sign {
+        if x < y { Negative } else if x == y { Zero } else { Positive }
+    }
+
+    steps F64 = if a <= 0 { Sign.Zero } else if a > 100 { Positive } else { steps(a - 1) }
+
+    main {
+        print(sign_of(-2, 0))
+        print(sign_of(0, 0))
+        print(sign_of(5, 0))
+        print(steps(3))
+        print(steps(300))
+    }
+    `, `Negative
+    Zero
+    Positive
+    Zero
+    Positive
+    `)
+}
+
+test a_match_can_write_match_its_enums_and_arrows {
+    prints(`Shape {
+        Circle(F64)
+        Rect(F64 F64)
+    }
+
+    main {
+        shape = Shape.Rect(3 4)
+        match shape {
+            Shape.Circle(r: F64) => { print(r) }
+            Shape.Rect(w h) => {
+                print(w * h)
+            }
+        }
+        area = match shape {
+            Circle(r) => PI * r^2
+            Rect(w h) w * h
+        }
+        print(area)
+        shape {
+            Shape.Circle(_) => print(0)
+            _ print(1)
+        }
+        found: I64? = 7
+        match found {
+            Option<I64>.Some(n) => print(n)
+            Option.None => {}
+        }
+        match Shape.type {
+            Type.Enum(info) => print(info.cases.count)
+            _ {}
+        }
+    }
+    `, `12
+    12
+    1
+    7
+    2
+    `)
+}
+
+test an_arm_names_only_the_enum_of_the_value {
+    reject(`Ip {
+        V4
+        V6
+    }
+
+    Shape {
+        Circle(F64)
+        Rect(F64 F64)
+        Dot
+    }
+
+    main {
+        match Ip.V4 {
+            Shape.Dot => print(1)
+            _ => print(2)
+        }
+    }
+    `, #`main.hl:14:9: the value of this match is `Ip`, so its arms have no case of `Shape`
+    `#)
+    reject(`Ip {
+        V4
+        V6
+    }
+
+    main {
+        match Ip.type {
+            Ip.Enum(info) => print(1)
+            _ => print(2)
+        }
+    }
+    `, #`main.hl:8:9: a match on a type has the cases of `Type`, so its arms have no case of `Ip`
+    `#)
+}
+
+test a_case_needs_its_enum_where_the_type_is_not_known {
+    reject(`Ip {
+        V4
+        V6
+    }
+
+    main {
+        x = V4
+    }
+    `, #`main.hl:7:9: `V4` is a case of `Ip`, write `Ip.V4` where the type is not known
+    `#)
+    reject(`Ip {
+        V4
+        V6
+    }
+
+    main {
+        print(Ip { })
+    }
+    `, #`main.hl:7:11: `Ip` is an enum, a value of it is 1 of its cases, like `Ip.V4`
+    `#)
+    reject(`Point { x: F64 y: F64 }
+
+    main {
+        print(Point.X)
+    }
+    `, #`main.hl:4:11: `Point` is a struct, only an enum has cases
+    `#)
+}
+
+test an_enum_has_each_case_once_and_never_holds_itself {
+    reject(`Ip {
+        V4
+        V4
+    }
+    `, #`main.hl:3:5: case `V4` is defined twice
+    `#)
+    reject(`List {
+        Cons(F64 List)
+        Empty
+    }
+    `, #`main.hl:2:5: an enum cannot hold itself, its value would never end, but `List` holds itself through this case
+    `#)
+    reject(`Shape {
+        Rect(F64, F64)
+    }
+    `, #`main.hl:2:13: the types of a case have no `,` between them
+    `#)
+}
+
+test an_arm_names_every_value_of_its_case {
+    reject(`Shape {
+        Circle(F64)
+        Rect(F64 F64)
+        Dot
+    }
+
+    main {
+        s = Shape.Dot
+        s {
+            Rect(w) w
+            _ 0
+        }
+    }
+    `, #`main.hl:10:9: `Rect` holds 2 values, but this arm names 1
+    `#)
+    reject(`Shape {
+        Circle(F64)
+        Rect(F64 F64)
+        Dot
+    }
+
+    main {
+        s = Shape.Dot
+        s {
+            Circle 1
+            _ 0
+        }
+    }
+    `, #`main.hl:10:9: `Circle` holds 1 value, so its arm has a name for each right behind it, like `Circle(x)`, with `_` for one it does not use
+    `#)
+    reject(`Shape {
+        Circle(F64)
+        Rect(F64 F64)
+        Dot
+    }
+
+    main {
+        s = Shape.Dot
+        s {
+            Dot(d) 1
+            _ 0
+        }
+    }
+    `, #`main.hl:10:9: `Dot` holds no value, so its arm has no `()`
+    `#)
+    reject(`Shape {
+        Circle(F64)
+        Rect(F64 F64)
+        Dot
+    }
+
+    main {
+        s = Shape.Dot
+        s {
+            Rect(w, h) w
+            _ 0
+        }
+    }
+    `, #`main.hl:10:15: the names of a case have no `,` between them
+    `#)
+}
+
+test a_case_gets_as_many_values_as_it_holds {
+    reject(`Shape {
+        Circle(F64)
+        Rect(F64 F64)
+        Dot
+    }
+
+    main {
+        print(Shape.Rect(1))
+    }
+    `, #`main.hl:8:17: `Rect` holds 2 values, but 1 is given
+    `#)
+    reject(`Shape {
+        Circle(F64)
+        Rect(F64 F64)
+        Dot
+    }
+
+    main {
+        print(Shape.Circle)
+    }
+    `, #`main.hl:8:17: `Circle` holds 1 value, write it in `()` behind it, like `Circle(..)`
+    `#)
+    reject(`Shape {
+        Circle(F64)
+        Rect(F64 F64)
+        Dot
+    }
+
+    main {
+        print(Shape.Rect(1, 2))
+    }
+    `, #`main.hl:8:23: the values of a case have no `,` between them
+    `#)
+    reject(`Shape {
+        Circle(F64)
+        Rect(F64 F64)
+        Dot
+    }
+
+    main {
+        print(Shape.Dot())
+    }
+    `, #`main.hl:8:20: `Dot` holds no value here, so it has no `()`
+    `#)
+    reject(`Shape {
+        Circle(F64)
+        Rect(F64 F64)
+        Dot
+    }
+
+    main {
+        print(Shape.Square(1))
+    }
+    `, #`main.hl:8:17: `Shape` has no case `Square`
+    `#)
+}
+
+test a_match_is_a_switch_and_its_break_leaves_the_loop {
+    source = `Step {
+        Go
+        Skip
+        Stop
+    }
+
+    Shape {
+        Circle(F64)
+        Rect(F64 F64)
+    }
+
+    main {
+        steps = [Step.Go Step.Skip Step.Go Step.Stop Step.Go]
+        gone = 0
+        for step in steps {
+            step {
+                Go { gone += 1 }
+                Skip { continue }
+                Stop { break }
+            }
+        }
+        print(gone)
+        turns = 0
+        while turns < 10 {
+            turns += 1
+            now = if turns == 3 { Step.Stop } else { Step.Go }
+            now {
+                Stop { break }
+                _ {}
+            }
+        }
+        print(turns)
+        last = 0
+        for i = 1..=10 {
+            last = i
+            at = if i == 4 { Step.Stop } else { Step.Skip }
+            at {
+                Stop { break }
+                _ {}
+            }
+        }
+        print(last)
+        shape = Shape.Rect(2 3)
+        area = shape {
+            Circle(r) 3 * r^2
+            Rect(w h) w * h
+        }
+        print(area)
+    }
+    `
+    c = generated_c(source.clone())
+    expect(c.contains(`case STEP_STOP: {`))
+    expect(c.contains(`.tag) {`))
+    expect(c.contains(`goto done`))
+    prints(source, `2
+    3
+    4
+    6
+    `)
+}
+
+test a_match_on_a_local_or_a_field_reads_it_with_no_copy {
+    source = `Season {
+        Winter
+        Spring
+    }
+
+    Season {
+        name = self {
+            Winter "Winter"
+            Spring "Spring"
+        }
+    }
+
+    Note {
+        Blank
+        Said(Text)
+    }
+
+    Day {
+        season: Season
+        note: Note
+    }
+
+    Day {
+        warm = self.season {
+            Winter false
+            Spring true
+        }
+    }
+
+    Shape {
+        Circle(F64)
+        Rect(F64 F64)
+    }
+
+    main {
+        season = Season.Spring
+        print(season.name)
+        day = Day { season: Season.Winter note: Note.Said("snow") }
+        print(day.warm)
+        day.note {
+            Blank print("blank")
+            Said(text) print(text)
+        }
+        shape = Shape.Rect(2 3)
+        area = shape {
+            Circle(r) 3 * r^2
+            Rect(w h) {
+                shape = Shape.Circle(10)
+                w * h
+            }
+        }
+        print(area)
+        print(shape)
+    }
+    `
+    c = generated_c(source.clone())
+    expect(c.contains(`switch (self) {`))
+    expect(c.contains(`switch (self->season) {`))
+    expect(c.contains(`switch (day.note.tag) {`))
+    expect(c.contains(`switch (shape.tag) {`))
+    expect(not c.contains(` value = `))
+    freed(source, `Spring
+    false
+    snow
+    6
+    Circle(10)
+    `)
+}
+
+test a_match_has_1_arm_for_each_case {
+    reject(`Ip {
+        V4
+        V6
+    }
+
+    main {
+        ip = Ip.V4
+        ip {
+            V4 print(4)
+        }
+    }
+    `, #`main.hl:8:8: this match has no arm for `V6`, add one, or `_` for every case that is left
+    `#)
+    reject(`Ip {
+        V4
+        V6
+    }
+
+    main {
+        ip = Ip.V4
+        ip {
+            V4 print(4)
+            V4 print(5)
+        }
+    }
+    `, #`main.hl:10:9: `V4` has an arm already
+    `#)
+    reject(`Ip {
+        V4
+        V6
+    }
+
+    main {
+        ip = Ip.V4
+        ip {
+            _ print(0)
+            V6 print(6)
+        }
+    }
+    `, #`main.hl:10:9: `_` stands for every case that is left, so no arm stands behind it
+    `#)
+    reject(`Ip {
+        V4
+        V6
+    }
+
+    main {
+        ip = Ip.V4
+        ip {
+            V5 print(5)
+        }
+    }
+    `, #`main.hl:9:9: `Ip` has no case `V5`
+    `#)
+    reject(`Ip {
+        V4
+        V6
+    }
+
+    main {
+        ip = Ip.V4
+        ip {
+            V4
+            4
+            V6 6
+        }
+    }
+    `, #`main.hl:9:9: an arm has its value on the line of its case, like `V4 4` or `V4 { .. }`
+    `#)
+    reject(`Ip {
+        V4
+        V6
+    }
+
+    main {
+        ip = Ip.V4
+        x = ip {
+            V4 1
+            V6 print(1)
+        }
+    }
+    `, #`main.hl:10:12: this arm gives no value, but the arm before it gives an `I64`
+    `#)
+    reject(`Ip {
+        V4
+        V6
+    }
+
+    main {
+        x = 3
+        x {
+            V4 print(1)
+        }
+    }
+    `, `main.hl:8:7: a number has no cases, only the value of an enum has arms
+    `)
+    reject(`Ip {
+        V4
+        V6
+    }
+
+    N = Ip.V4 {
+        V4 1
+        V6 2
+    }
+
+    main {
+        print(N)
+    }
+    `, `main.hl:6:11: the value of a constant has no arms, a function can have them
+    `)
+}
+
+test the_case_of_an_enum_with_values_is_an_enum_of_c {
+    source = `Valued {
+        A
+        SomeInteger(I32)
+        SomeText(Text)
+    }
+
+    main {
+        valued = Valued.SomeText("hi")
+        valued {
+            A {}
+            SomeInteger(integer) print(integer)
+            SomeText(text) print(text)
+        }
+        small: I32? = Some(3)
+        print(small)
+        xs = [4 5]
+        xs.first {
+            Some(x) print(x)
+            None print("none")
+        }
+        read_file("no/such/file.txt") {
+            Ok(text) print(text)
+            Err(_) print("no file")
+        }
+    }
+    `
+    c = generated_c(source.clone())
+    expect(c.contains(`typedef enum Valued_Case : uint8_t {`))
+    expect(c.contains(`    Valued_Case tag;`))
+    expect(c.contains(`case VALUED_SOME_TEXT: {`))
+    expect(c.contains(`OPTION_SOME`))
+    expect(c.contains(`RESULT_OK`))
+    expect(not c.contains(`OPTION_I32_`))
+    expect(not c.contains(`.tag == 0`))
+    expect(not c.contains(`case 0:`))
+    prints(source, `hi
+    Some(3)
+    4
+    no file
+    `)
+}
+
+test a_library_gives_its_enums_with_their_methods {
+    runs = project_runs([
+        `geo/hilen.toml`: `[package]
+        name = "geo"
+        `
+        `geo/shapes.hl`: `// A shape of the plane.
+        Shape {
+            // A circle by its radius.
+            Circle(F64)
+            Square(F64)
+        }
+
+        Shape {
+            // The area.
+            area = self {
+                Circle(r) 3 * r^2
+                Square(s) s^2
+            }
+        }
+        `
+        `geo/export.hl`: `Shape
+        `
+        `app/hilen.toml`: `[package]
+        name = "app"
+
+        [dependencies]
+        geo = { path = "../geo" }
+        `
+        `app/main.hl`: `main {
+            s = geo.Shape.Square(3)
+            print(s.area)
+            print(s)
+            s {
+                Circle(r) print(r)
+                Square(side) print(side)
+            }
+        }
+        `
+    ], [[`run` `app`] [`export` `geo`]])!
+    expect(runs[0].code == 0)
+    expect(runs[0].output == `9
+    Square(3)
+    3
+    `)
+    expect(runs[1].code == 0)
+    expect(runs[1].output == `// A shape of the plane.
+    Shape {
+        // A circle by its radius.
+        Circle(F64)
+        Square(F64)
+    }
+
+    Shape {
+        // The area.
+        area -> F64 = self {
+            Circle(r) 3 * r^2
+            Square(s) s^2
+        }
+    }
+    `)
+}
+
+test an_enum_with_no_values_is_an_enum_of_c {
+    source = `Season {
+        Winter
+        Spring
+        Summer
+        Fall
+    }
+
+    Day {
+        season: Season
+        warm: Bool
+    }
+
+    main {
+        now = Season.Summer
+        print(now)
+        later: Season? = None
+        print(later)
+        later = Season.Fall
+        print(later)
+        print(Day { season: Season.Spring warm: true })
+        rain: [Season: F64] = [Winter: 90 Fall: 120]
+        print(rain[Fall])
+        print(rain.contains(Summer))
+    }
+    `
+    c = generated_c(source.clone())
+    expect(c.contains(`typedef enum Season : uint8_t {
+        SEASON_WINTER,
+        SEASON_SPRING,
+        SEASON_SUMMER,
+        SEASON_FALL
+    } Season;
+    `))
+    expect(not c.contains(`.tag`))
+    prints(source, `Summer
+    None
+    Some(Fall)
+    Day { season: Spring warm: true }
+    120
+    false
+    `)
+}
+
+test nested_cases_fall_through_and_bind_only_on_success {
+    prints(`Shape {
+        Circle(I64)
+        Rect(I64 I64)
+        Dot
+    }
+
+    size(value: Shape?) -> I64 = value {
+        Some(Circle(radius)) radius
+        Some(Rect(w h)) w * h
+        _ 0
+    }
+
+    main {
+        print(size(Some(Circle(7))))
+        print(size(Some(Rect(3 4))))
+        print(size(Some(Dot)))
+        print(size(None))
+    }`, `7
+    12
+    0
+    0
+    `)
+    rejects_with(`Shape {
+        Circle(I64)
+        Rect(I64 I64)
+        Dot
+    }
+
+    size(value: Shape?) -> I64 = value {
+        Some(Circle(radius)) radius
+        Some(Rect(w h)) w * h
+        None 0
+    }
+
+    main {
+        print(size(Some(Circle(7))))
+        print(size(Some(Rect(3 4))))
+        print(size(Some(Dot)))
+        print(size(None))
+    }`, #`no arm for `Dot``#)
+}

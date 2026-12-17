@@ -1,0 +1,220 @@
+template_function(tree: compiler.SyntaxTree, node: compiler.SyntaxNode) -> Bool {
+    if not tree.nodes[node.parts[1]].parts.is_empty { return true }
+    for i = node.token + 1..node.parts[4] {
+        if tree.tokens[i].value == "T" { return true }
+    }
+    false
+}
+
+validate_api(unit: compiler.SourceUnit, declared: Set<Text>) -> Result {
+    tree = unit.tree
+    for id in tree.nodes[tree.nodes.count - 1].parts {
+        part = tree.nodes[id]
+        if part.kind != compiler.SyntaxKind.Function { continue }
+        token = tree.tokens[part.token]
+        if not unit.exports.contains(token.value) { continue }
+        place = "{unit.path}:{token.start.line}:{token.start.column}"
+        if part.parts[3] >= 0 {
+            ty = tree.nodes[part.parts[3]]
+            result = tree.tokens[ty.token].value
+            if declared.contains("{result}.") and not unit.exports.contains(result) {
+                return Err("{place}: `{token.value}` is exported, but it gives a `{result}`, which export.hl does not name")
+            }
+        }
+        if not template_function(tree, part) { continue }
+        for i = part.parts[4]..part.end {
+            key = tree.tokens[i].value
+            if tree.tokens[i].kind == compiler.LexKind.Ident and declared.contains(key) and not unit.exports.contains(key) {
+                return Err("{place}: export.hl gives `{token.value}`, but its code names `{key}`, which export.hl does not give")
+            }
+        }
+    }
+    Ok
+}
+
+LibraryView {
+    package: Text = ""
+    signatures: Bool = false
+    program: compiler.TypedProgram
+    sources: [Text: Text]
+    exports: [Text]
+    private: Set<Text>
+}
+
+LibraryView {
+    comments(file: I64, first: I64, indent: Text) -> Text {
+        tree = program.files[file].tree
+        line = tree.tokens[first].start.line
+        text = ""
+        i = tree.comments.count
+        while i > 0 {
+            i = i - 1
+            comment = tree.comments[i]
+            if comment.start.line >= line { continue }
+            if comment.start.line + 1 != line { break }
+            if first > 0 and tree.tokens[first - 1].last_line == comment.start.line { break }
+            source = sources[program.files[file].path]
+            piece = source.part(comment.start.offset, comment.end - 1)
+            text = "{indent}{piece}\n{text}"
+            line = comment.start.line
+        }
+        text
+    }
+
+    hidden(id: I64) -> Text {
+        change = ""
+        moves = ""
+        for param in program.functions[id].params {
+            name = program.locals[param].name
+            if program.ownership.takes.contains(param) { moves += " {name}" }
+            if program.ownership.changes.contains(param) {
+                if name == "self" { change = "self = " } else { moves += " mut {name}" }
+            }
+        }
+        " \{ {change}..{moves} }"
+    }
+
+    generic_owner(name: Text) -> Bool {
+        for file = 0..program.files.count {
+            if program.files[file].package != package { continue }
+            tree = program.files[file].tree
+            for id in tree.nodes[tree.nodes.count - 1].parts {
+                node = tree.nodes[id]
+                if node.kind != compiler.SyntaxKind.Structure and node.kind != compiler.SyntaxKind.Enumeration { continue }
+                if tree.tokens[node.token].value != name { continue }
+                if not tree.nodes[node.parts[0]].parts.is_empty { return true }
+                for i = node.token + 1..node.end {
+                    if tree.tokens[i].kind == compiler.LexKind.Ident and tree.tokens[i].value == "T" { return true }
+                }
+            }
+        }
+        false
+    }
+
+    function(file: I64, index: I64, indent: Text, generic: Bool) -> Result<Text> {
+        tree = program.files[file].tree
+        node = tree.nodes[index]
+        name = tree.tokens[node.token].value
+        body = node.parts[4]
+        first = node.token
+        if node.parts[0] >= 0 { first = node.parts[0] }
+        if node.kind == compiler.SyntaxKind.StaticMethod { first = first - 1 }
+        source = sources[program.files[file].path]
+        start = tree.tokens[first].start.offset
+        head = source.part(start, tree.tokens[body - 1].end - 1)
+        if generic or template_function(tree, node) {
+            prefix = comments(file, first, indent)
+            code = source.part(start, tree.tokens[node.end - 1].end - 1)
+            return Ok("{prefix}{indent}{code}")
+        }
+        hide = signatures or node.end - body > 64
+        for i = body..node.end {
+            token = tree.tokens[i]
+            if token.kind == compiler.LexKind.Ident and (token.value == name or token.value == "expect" or private.contains(token.value)) {
+                hide = true
+            }
+        }
+        for id = 0..program.functions.count {
+            item = program.functions[id]
+            if item.site.file != file or item.site.node != index { continue }
+            result = program.types[item.result].name.clone()
+            if not program.types[item.result].fields.is_empty {
+                field = program.types[item.result].fields[0]
+                origin = program.locals[field].site.file
+                owner = program.files[origin].package
+                if owner != package and not owner.is_empty and owner != "std" and program.files[origin].exports.contains(result) { result = "{owner}.{result}" }
+            }
+            if private.contains(result) {
+                return Err(program.problem(item.site, "`{name}` is exported, but it gives a `{result}`, which export.hl does not name"))
+            }
+            prefix = comments(file, first, indent)
+            text = "{prefix}{indent}{head}"
+            if node.parts[3] < 0 and result != "Void" { text += " -> {result}" }
+            if hide { text += hidden(id) }
+            else { text += source.part(tree.tokens[body - 1].end, tree.tokens[node.end - 1].end - 1) }
+            return Ok(text)
+        }
+        Err("missing checked function {name}")
+    }
+
+    pieces(name: Text) -> Result<[Text]> {
+        declarations: [Text] = []
+        methods: [Text] = []
+        limited = exports.contains("{name}.")
+        generic = generic_owner(name)
+        for file = 0..program.files.count {
+            if program.files[file].package != package { continue }
+            tree = program.files[file].tree
+            for id in tree.nodes[tree.nodes.count - 1].parts {
+                node = tree.nodes[id]
+                if node.kind == compiler.SyntaxKind.ImportBlock {
+                    for i = 1..node.parts.count {
+                        entry = tree.nodes[node.parts[i]]
+                        if tree.tokens[entry.token].value != name { continue }
+                        source = sources[program.files[file].path]
+                        opening = node.token
+                        while opening < entry.token and tree.tokens[opening].kind != compiler.LexKind.LeftBrace { opening++ }
+                        head = source.part(tree.tokens[node.token].start.offset, tree.tokens[opening].end - 1)
+                        code = source.part(tree.tokens[entry.token].start.offset, tree.tokens[entry.end - 1].end - 1)
+                        declarations.append("{head}\n    {code}\n}")
+                    }
+                    continue
+                }
+                if node.kind == compiler.SyntaxKind.Methods {
+                    if method_owner(tree, node) != name { continue }
+                    for i = 2..node.parts.count {
+                        method = node.parts[i]
+                        key = compiler.method_spelling(tree, tree.nodes[method].token)
+                        if limited and not exports.contains("{name}.{key}") { continue }
+                        methods.append(function(file, method, "    ", generic)?)
+                    }
+                } else if tree.tokens[node.token].value != name {
+                    continue
+                } else if node.kind == compiler.SyntaxKind.Function {
+                    declarations.append(function(file, id, "", false)?)
+                } else {
+                    source = sources[program.files[file].path]
+                    first = tree.tokens[node.token].start.offset
+                    last = tree.tokens[node.end - 1].end
+                    declarations.append(comments(file, node.token, "") + source.part(first, last - 1))
+                }
+            }
+        }
+        if not methods.is_empty {
+            inside = methods.join("\n\n")
+            declarations.append("{name} \{\n{inside}\n}")
+        }
+        Ok(declarations)
+    }
+
+    public_text -> Result<Text> {
+        for file = 0..program.files.count {
+            if program.files[file].package != package { continue }
+            root = program.files[file].tree.nodes.count - 1
+            ids = program.files[file].tree.nodes[root].parts.clone()
+            for index in ids {
+                token = program.files[file].tree.nodes[index].token
+                name = program.files[file].tree.tokens[token].value.clone()
+                if not exports.contains(name) { private.insert(name.clone()); }
+            }
+        }
+        parts: [Text] = []
+        for name in exports {
+            if name.contains(".") and not exports.contains("{name}.") { continue }
+            group = pieces(name.clone())?
+            for piece in group { parts.append(piece.clone()) }
+        }
+        Ok(parts.join("\n\n"))
+    }
+}
+
+export_command(input: Text) -> Result<U8> {
+    if extension(input) == "hllib" { return library_file(input) }
+    project = load_project(input)?
+    if not file_exists(join_path(project.folder, "export.hl")) { return Err("{project.folder}: missing export.hl") }
+    project.add_readers?
+    program = compiler.check_entry(project.files, "")?
+    view = LibraryView { program: program sources: project.sources exports: project.exports private: Set<Text>() }
+    write_source(view.public_text?)
+    Ok(0)
+}

@@ -1,0 +1,313 @@
+test a_definition_can_have_its_word_and_empty_brackets {
+    prints(`struct Point {
+        x: F64
+        y: F64
+    }
+
+    impl Point {
+        fn sum(self: Point) -> F64 {
+            return self.x + self.y
+        }
+    }
+
+    fn main() -> Void {
+        print(Point { x: 1.0 y: 2.0 }.sum())
+    }
+    `, `3
+    `)
+    prints(`main() {
+        print(1)
+    }
+    `, `1
+    `)
+    reject(`1 + 2
+    `, #`main.hl:1:1: expected a struct, a function, a constant or `import`, found `1`
+    `#)
+    reject(`f F64 x
+    `, #`main.hl:1:7: expected `->`, `=` or `{`, found `x`
+    `#)
+}
+
+test the_first_letter_tells_a_struct_from_a_function {
+    reject(`Area(x: F64) {
+        x
+    }
+    `, #`main.hl:1:1: `Area` starts with a capital letter, so it is a struct, the name of a function starts with a small letter
+    `#)
+    reject(`point { x: F64 }
+    `, #`main.hl:1:1: `point` holds fields, so it is a struct, and the name of a struct starts with a capital letter
+    `#)
+    reject(`Point { x: F64 y: F64 }
+    Line { from: Point to: Point }
+    Point {
+        Sum { x + y }
+    }
+    `, #`main.hl:4:5: `Sum` starts with a capital letter, the name of a method starts with a small letter
+    `#)
+    prints(`Empty {}
+
+    empty {}
+
+    main {
+        empty()
+        print(Empty {})
+    }
+    `, `Empty {}
+    `)
+}
+
+test the_methods_of_a_struct_stand_in_a_block_of_their_own {
+    prints(`Point { x: F64 y: F64 }
+    Line { from: Point to: Point }
+    Point {
+        sum { x + y }
+    }
+
+    main {
+        print(Point { x: 1 y: 2 }.sum)
+    }
+    `, `3
+    `)
+    reject(`Point {
+        x: F64
+        sum { x }
+    }
+    `, #`main.hl:3:5: a method of `Point` stands in a block of its own, `Point { .. }` with no fields
+    `#)
+    reject(`Point { x: F64 y: F64 }
+    Line { from: Point to: Point }
+    Point {
+        sum { x + y }
+        z: F64
+    }
+    `, #`main.hl:5:5: a field of `Point` stands in a block of its own, `Point { .. }` with no methods
+    `#)
+}
+
+test a_body_of_1_value_can_stand_behind_an_equals_sign {
+    prints(`V { x: F64 y: F64 }
+
+    V {
+        + V = V { x: x + a.x y: y + a.y }
+        - V = V { x: x - a.x y: y - a.y }
+        - = V { x: -x y: -y }
+        * F64 = V {
+            x: x * a
+            y: y * a
+        }
+        size -> F64 = x * x + y * y
+        longer(k: F64, m: F64) = (self * k * m).size
+    }
+
+    double F64 = 2 * a
+    sign F64 -> F64 = if a < 0 { -1 } else { 1 }
+    hello = print(7)
+
+    main {
+        v = V { x: 1 y: 2 }
+        print(v + v - v)
+        print(-v * 3)
+        print(v.size)
+        print(v.longer(2, 3))
+        print(double(sign(-4)))
+        hello()
+    }
+    `, `V { x: 1 y: 2 }
+    V { x: -3 y: -6 }
+    5
+    180
+    -2
+    7
+    `)
+    reject(`double F64 = 2 * a double
+    `, #`main.hl:1:20: expected the end of the line, found `double`
+    `#)
+    reject(`double F64 =
+        2 * a
+    `, #`main.hl:1:12: the body behind a `=` stands on the line of the `=`
+    `#)
+}
+
+test a_function_that_takes_1_value_has_only_its_type {
+    prints(`double F64 { 2 * a }
+    twice F64 -> F64 { double(double(a)) }
+
+    Pair { a: F64 b: F64 }
+
+    Pair {
+        scaled F64 { Pair { a: self.a * a b: b * a } }
+        - Pair { Pair { a: self.a - a.a b: b - a.b } }
+        first { a }
+    }
+
+    main {
+        print(twice(3))
+        p = Pair { a: 1 b: 2 }
+        print(p.scaled(10) - p)
+        print(p.first)
+    }
+    `, `12
+    Pair { a: 9 b: 18 }
+    1
+    `)
+    prints(`f(x: F64) = 2 * x
+
+    main {
+        print(f(3))
+    }
+    `, `6
+    `)
+    reject(`f r {
+    }
+    `, #`main.hl:1:3: expected `(`, a type, `->`, `=` or `{`, found `r`
+    `#)
+}
+
+test a_name_is_written_in_its_case {
+    reject(`Tau = 6
+    `, #`main.hl:1:1: constant `Tau` stands outside every function, so it is written in capitals, like `TAU`
+    `#)
+    reject(`MaxSize = 6
+    `, #`main.hl:1:1: constant `MaxSize` stands outside every function, so it is written in capitals, like `MAX_SIZE`
+    `#)
+    prints(`tau = 6
+
+    main {
+        print(tau)
+    }
+    `, `6
+    `)
+    reject(`main {
+        Half = 1
+    }
+    `, #`main.hl:2:5: `Half` is declared in a function, so it is written in small letters, like `half`
+    `#)
+    reject(`main {
+        myValue = 1
+    }
+    `, #`main.hl:2:5: `myValue` is declared in a function, so it is written in small letters, like `my_value`
+    `#)
+    reject(`f(X: F64, y: F64) {
+        X
+    }
+    `, #`main.hl:1:3: parameter `X` is written in small letters, like `x`
+    `#)
+    reject(`Point { X: F64 }
+    `, #`main.hl:1:9: field `X` is written in small letters, like `x`
+    `#)
+}
+
+test a_function_can_have_the_c_name_of_main {
+    prints(`hilen_main {
+        print("mine")
+    }
+
+    main {
+        hilen_main()
+        print(1)
+    }
+    `, `mine
+    1
+    `)
+}
+
+test a_function_can_stand_below_its_call {
+    prints(`main {
+        print(late(2))
+        print(even(10))
+    }
+
+    late F64 = a + 1
+
+    even I64 -> Bool = if a == 0 { true } else { odd(a - 1) }
+
+    odd I64 -> Bool = if a == 0 { false } else { even(a - 1) }
+    `, `3
+    true
+    `)
+}
+
+test what_a_function_gives_is_read_from_its_body {
+    prints(`Point { x: F64 y: F64 }
+    Line { from: Point to: Point }
+    main {
+        print(far(1))
+        print(count_down(3))
+        print(even(10))
+        print(corner.to.y)
+        print(written(2))
+    }
+
+    far F64 { middle(a) + 1 }
+    middle F64 { near(a) * 2 }
+    near F64 { a + 1 }
+
+    count_down F64 {
+        if a <= 0 { 0 } else { count_down(a - 1) }
+    }
+
+    even F64 {
+        if a == 0 { 1 } else { odd(a - 1) }
+    }
+
+    odd F64 {
+        if a == 0 { 0 } else { even(a - 1) }
+    }
+
+    corner {
+        Line { from: Point { x: 1 y: 2 } to: Point { x: 3 y: 4 } }
+    }
+
+    written F64 -> F64 { a * 10 }
+    `, `5
+    0
+    1
+    4
+    20
+    `)
+}
+
+test a_written_result_is_checked_against_the_body {
+    reject(`Point { x: F64 y: F64 }
+    Line { from: Point to: Point }
+    f F64 -> F64 {
+        Point { x: a y: a }
+    }
+    `, #`main.hl:4:5: `f` must give a `F64`, but this is a `Point`
+    `#)
+    reject(`Point { x: F64 y: F64 }
+    Line { from: Point to: Point }
+    g F64 {
+        if a < 1 { 1 } else { Point { x: g(a - 1) y: 0 } }
+    }
+    `, #`main.hl:4:27: this `else` gives a `Point`, but its `if` gives an `F64`
+    `#)
+}
+
+test a_function_that_only_calls_itself_needs_its_type_written {
+    reject(`loop_it F64 {
+        loop_it(a - 1)
+    }
+
+    main {
+        print(loop_it(1))
+    }
+    `, #`main.hl:1:1: cannot tell what `loop_it` gives, every way through it needs what `loop_it` gives. Write its type behind a `->`
+    `#)
+    reject(`caller F64 {
+        loop_it(a)
+    }
+
+    loop_it F64 {
+        loop_it(a - 1)
+    }
+    `, #`main.hl:5:1: cannot tell what `loop_it` gives, every way through it needs what `loop_it` gives. Write its type behind a `->`
+    `#)
+    expect(compile_only(`loop_it F64 -> F64 {
+        loop_it(a - 1)
+    }
+
+    main {
+    }
+    `)!.build.code == 0)
+}

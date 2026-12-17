@@ -13,6 +13,7 @@ use super::{
     loans::Loans,
     numbers::{Reading, changed},
     template::Want,
+    typing::{BodyResult, BodyRule, TypeProblem},
 };
 use crate::{
     ast::{self, BinaryOp, Block, Body, ExprKind as Source, Overload, Statement},
@@ -451,78 +452,60 @@ impl<'a> Scope<'a> {
     /// source the body has to give that type.
     fn result(&mut self, body: &mut typed::Block, source: &Block) -> Result<Type, Error> {
         let found = body.ty();
-        // A body that ends with a `return` gives what its `return`s give.
-        let returns = matches!(source.statements.last(), Some(Statement::Return { .. }))
+        let exits = matches!(source.statements.last(), Some(Statement::Return { .. }))
             && source.tail.is_none();
-        let Some(wanted) = self.signature.written else {
-            let Some(returned) = self.returns else {
-                return Ok(found);
-            };
-            if returns || self.meet(found, returned) {
-                return Ok(self.now(returned));
-            }
-            let pos = source.tail.as_ref().map_or(source.end, |tail| tail.pos);
-            return Err(Error::at(
-                pos,
-                format!(
-                    "`{}` ends with {}, but a `return` above gives {}",
-                    self.signature.name,
-                    self.a(found),
-                    self.a(returned)
-                ),
-            ));
+        let written = self.signature.written;
+        let returned = self.returns;
+        let same = !exits && match (written, returned) {
+            (Some(wanted), _) => self.meet(wanted, found),
+            (None, Some(ty)) => self.meet(found, ty),
+            _ => false,
         };
-        if returns || self.meet(wanted, found) {
-            return Ok(wanted);
-        }
-        // A number that fits the written type with nothing lost becomes
-        // one of that type.
         let from = self.now(found);
-        if from.is_number() && wanted.is_number() && fits(from, wanted) {
-            if let Some(tail) = body.tail.take() {
-                body.tail = Some(Box::new(changed(*tail, wanted)));
-            }
-            return Ok(wanted);
-        }
+        let rule = BodyResult {
+            lambda: false,
+            written: written.is_some(),
+            returned: returned.is_some(),
+            exits,
+            tail: source.tail.is_some(),
+            same,
+            widens: written.is_some_and(|ty| from.is_number() && ty.is_number() && fits(from, ty)),
+            empty: found == Type::Unit,
+        }.decide();
         let name = self.signature.name;
-        let Some(tail) = &source.tail else {
-            return Err(Error::at(
-                source.end,
-                format!(
-                    "`{name}` must give a `{}`, but its body ends without a value",
-                    self.type_name(wanted)
-                ),
-            ));
-        };
-        let problem = if found == Type::Unit {
-            let what = match tail.kind {
-                Source::If { .. } => "`if`",
-                Source::Match { .. } => "match",
-                _ => "call",
-            };
-            format!(
-                "`{name}` must give a `{}`, but this {what} gives no value",
-                self.type_name(wanted)
-            )
-        } else {
-            format!(
-                "`{name}` must give a `{}`, but this is {}",
-                self.type_name(wanted),
-                self.a(found)
-            )
-        };
-        Err(Error::at(tail.pos, problem))
+        let pos = source.tail.as_ref().map_or(source.end, |tail| tail.pos);
+        match rule {
+            BodyRule::Tail => Ok(found),
+            BodyRule::Returned => Ok(self.now(returned.unwrap())),
+            BodyRule::Written => Ok(written.unwrap()),
+            BodyRule::Widen => {
+                let wanted = written.unwrap();
+                if let Some(tail) = body.tail.take() {
+                    body.tail = Some(Box::new(changed(*tail, wanted)));
+                }
+                Ok(wanted)
+            }
+            BodyRule::Conflict => Err(TypeProblem::TailConflict.at(
+                pos, name, &self.a(returned.unwrap()), &self.a(found),
+            )),
+            BodyRule::MissingTail => Err(TypeProblem::MissingTail.at(
+                pos, name, &self.type_name(written.unwrap()), "",
+            )),
+            BodyRule::VoidTail => {
+                let what = match source.tail.as_ref().unwrap().kind {
+                    Source::If { .. } => "`if`",
+                    Source::Match { .. } => "match",
+                    _ => "call",
+                };
+                Err(TypeProblem::VoidTail.at(pos, name, &self.type_name(written.unwrap()), what))
+            }
+            BodyRule::WrongTail => Err(TypeProblem::WrongTail.at(
+                pos, name, &self.type_name(written.unwrap()), &self.a(found),
+            )),
+        }
     }
 
-    /// The error for a value that is not of the type its name is declared as.
     pub(super) fn declared_as(&self, name: &str, wanted: Type, found: Type, pos: Pos) -> Error {
-        Error::at(
-            pos,
-            format!(
-                "`{name}` is declared as {}, but this is {}",
-                self.a(wanted),
-                self.a(found)
-            ),
-        )
+        TypeProblem::Declaration.at(pos, name, &self.a(wanted), &self.a(found))
     }
 }

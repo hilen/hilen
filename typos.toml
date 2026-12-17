@@ -13,5 +13,4 @@ extend-exclude = [
     "benchmarks/*/*.cpp",
     "benchmarks/*/*.go",
     "benchmarks/*/*.swift",
-    "benchmarks/rust/src/bin/*.rs",
 ]

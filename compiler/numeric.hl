@@ -1,0 +1,134 @@
+BYTE_TYPE = 5
+UNSIGNED_TYPE = 6
+WIDE_TYPE = 7
+WIDE_UNSIGNED_TYPE = 8
+I8_TYPE = 9
+I16_TYPE = 10
+I32_TYPE = 11
+U16_TYPE = 12
+U32_TYPE = 13
+F32_TYPE = 14
+LAST_BUILTIN = 14
+
+integer_type(ty: I64) -> Bool = ty == INT_TYPE or ty >= BYTE_TYPE and ty <= U32_TYPE
+
+real_type(ty: I64) -> Bool = ty == REAL_TYPE or ty == F32_TYPE
+
+integer_spec(ty: I64) -> NumberSpec {
+    bits = 64
+    if ty == BYTE_TYPE or ty == I8_TYPE { bits = 8 }
+    if ty == U16_TYPE or ty == I16_TYPE { bits = 16 }
+    if ty == U32_TYPE or ty == I32_TYPE { bits = 32 }
+    if ty == WIDE_TYPE or ty == WIDE_UNSIGNED_TYPE { bits = 128 }
+    signed = ty == INT_TYPE or ty == WIDE_TYPE or ty >= I8_TYPE and ty <= I32_TYPE
+    NumberSpec { bits: bits signed: signed real: false }
+}
+
+integer_min(ty: I64) -> Text {
+    if ty == WIDE_TYPE { return "((__int128)INT64_MIN * ((__int128)1 << 64))" }
+    "INT{integer_spec(ty).bits}_MIN"
+}
+
+CEmitter {
+    convert_number(id: I64, expr: ProgramExpr, line: Text) -> Result {
+        arg = expr.args[0]
+        value(arg)?
+        ty = type_name(expr.ty)
+        from = program.expressions[arg].ty
+        name = program.types[expr.ty].name.clone()
+        fail = ""
+        if integer_type(expr.ty) {
+            message = c_quoted("a number does not fit {integer_limits(expr.ty, name)}")
+            fail = "h_error({message})"
+        }
+        source += line
+        if integer_type(expr.ty) and integer_type(from) {
+            source += "    {ty} t{id} = \{0};\n    if (__builtin_add_overflow(t{arg}, 0, &t{id})) {fail};\n"
+        } else if integer_type(expr.ty) {
+            spec = integer_spec(expr.ty)
+            bits = if spec.signed { spec.bits - 1 } else { spec.bits }
+            lower = if spec.signed { "-0x1p{bits}" } else { "0.0" }
+            source += "    double truncated{id} = trunc(t{arg});\n"
+            source += "    if (!(truncated{id} >= {lower} && truncated{id} < 0x1p{bits})) {fail};\n"
+            source += "    {ty} t{id} = ({ty})truncated{id};\n"
+        } else {
+            source += "    {ty} t{id} = ({ty})t{arg};\n"
+        }
+        Ok
+    }
+}
+
+CEmitter {
+    chain(id: I64, expr: ProgramExpr, line: Text) -> Result {
+        parts = program.files[expr.site.file].tree.nodes[expr.site.node].parts.clone()
+        value(expr.args[0])?
+        hold(expr.args[0], false)
+        source += "{line}    bool t{id} = true;\n"
+        for i = 1..expr.args.count {
+            first = expr.args[i - 1]
+            second = expr.args[i]
+            token = parts[i * 2 - 1]
+            op = c_operator(program.files[expr.site.file].tree.tokens[token].kind)
+            source += "    if (t{id}) \{\n"
+            value(second)?
+            hold(second, false)
+            compare = comparison_test(first, second, op)
+            source += "    t{id} = {compare};\n"
+        }
+        i = expr.args.count
+        while i > 1 {
+            i = i - 1
+            if owning.contains(program.expressions[expr.args[i]].ty) { finish(pending.count - 1) }
+            source += "    }\n"
+        }
+        Ok
+    }
+}
+
+CEmitter {
+    bit_operation(id: I64, expr: ProgramExpr, op: LexKind, line: Text) {
+        ty = type_name(expr.ty)
+        left = "t{expr.args[0]}"
+        right = "t{expr.args[1]}"
+        symbol = op {
+            And "&"
+            Or "|"
+            Xor "^"
+            Shl "<<"
+            _ ">>"
+        }
+        source += line
+        if op == LexKind.Shl or op == LexKind.Shr {
+            bits = integer_spec(expr.ty).bits
+            name = program.types[expr.ty].name
+            message = c_quoted("a shift moves {type_article(name)} `{name}` by 0 to {bits - 1} bits")
+            source += "    if ({right} < 0 || {right} >= {bits}) h_error({message});\n"
+            if op == LexKind.Shl {
+                unsigned = if bits == 128 { "unsigned __int128" } else { "uint64_t" }
+                left = "(({unsigned}){left})"
+            }
+        }
+        source += "    {ty} t{id} = ({ty})({left} {symbol} {right});\n"
+    }
+}
+
+CEmitter {
+    power_value(id: I64, expr: ProgramExpr, line: Text) {
+        ty = type_name(expr.ty)
+        left = expr.args[0]
+        right = expr.args[1]
+        source += line
+        if real_type(expr.ty) {
+            fn_name = if expr.ty == F32_TYPE { "powf" } else { "pow" }
+            source += "    {ty} t{id} = {fn_name}(t{left}, t{right});\n"
+            return
+        }
+        source += "    {ty} t{id} = 1;\n    \{\n        {ty} base = t{left}, power = t{right};\n"
+        if integer_spec(expr.ty).signed { source += "        if (power < 0) h_error(\"a whole number has no power below 0\");\n" }
+        source += "        while (power) \{\n            if (power & 1) \{\n"
+        integer(expr.ty, "t{id}", "^", "t{id}", "base")
+        source += "            }\n            power >>= 1;\n            if (!power) break;\n"
+        integer(expr.ty, "base", "^", "base", "base")
+        source += "        }\n    }\n"
+    }
+}

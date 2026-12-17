@@ -1,0 +1,156 @@
+EditorView {
+    uri: Text
+    text: Text = ""
+    starts: [[I64]] = []
+}
+
+explicit_address(uri: Text) -> Text {
+    name = file_name(uri.split("?")[0])
+    "hilen:explicit/{name}?of={editor_escape(uri, false)}"
+}
+
+editor_explicit(uri: Text, docs: [Text: Text]) -> Result<EditorView> {
+    project = editor_files(uri.clone(), docs)?
+    destination = explicit_address(uri)
+    if uri == "hilen:std/reflection.hl" { return Ok(reflection_view(destination, project.files[0].tree)) }
+    program = compiler.check_entry(project.files, "")?
+    if file_name(uri) == "export.hl" {
+        path = editor_path(uri)?
+        positions: [Text: I64] = [:]
+        methods = false
+        for token in compiler.export_tokens(project.sources[path].clone()) {
+            if token.kind == compiler.LexKind.LeftBrace { methods = true }
+            if token.kind == compiler.LexKind.RightBrace { methods = false }
+            if not methods and token.kind == compiler.LexKind.Ident {
+                positions[token.value.clone()] = token.start.line - 1
+            }
+        }
+        view = LibraryView { program: program sources: project.sources exports: project.exports.clone() private: Set<Text>() }
+        text = ""
+        starts: [[I64]] = []
+        for i = 0..project.exports.count {
+            name = project.exports[i]
+            if not positions.contains(name) { continue }
+            lines = view.pieces(name.clone())?
+            if not text.is_empty { text += "\n" }
+            source_line = positions[name]
+            if starts.is_empty and source_line > 0 { starts.append([0 0]) }
+            starts.append([source_line text.lines.count])
+            text += lines.join("\n\n") + "\n"
+        }
+        return Ok(EditorView { uri: destination text: text starts: starts })
+    }
+    text = program.files[0].tree.source.clone()
+    made = compiler.explicit_code(program, 0, text)?
+    Ok(EditorView { uri: destination text: made.text starts: made.starts })
+}
+
+Editor {
+    show_view(uri: Text, c: Bool) -> Result<Text> {
+        key = if c { "c {uri}" } else { "explicit {uri}" }
+        problem = "null"
+        made = if c { editor_c_view(uri.clone(), docs.clone()) } else { editor_explicit(uri.clone(), docs.clone()) }
+        made {
+            Ok(view) {
+                content[view.uri.clone()] = view.text.clone()
+                views[key.clone()] = view
+            }
+            Err(why) {
+                if uri.starts_with("hilen:") and not views.contains(key) { return Err(why) }
+                parts = why.split(":")
+                file = "null"
+                line = 0
+                if parts.count >= 3 {
+                    line = I64(parts[1].number.value_or(1)) - 1
+                    if parts[0] != editor_path(uri)? { file = json(file_name(parts[0])) }
+                }
+                problem = "\{\"file\":{file},\"line\":{line}}"
+                if not views.contains(key) {
+                    destination = if c { editor_uri(editor_c_path(uri.clone())?) } else { explicit_address(uri) }
+                    views[key.clone()] = EditorView { uri: destination }
+                }
+            }
+        }
+        found = views[key]
+        Ok("\{\"uri\":{json(found.uri)},\"text\":{json(found.text)},\"starts\":{json(found.starts)},\"problem\":{problem}}")
+    }
+}
+
+reflection_type(text: Text) -> Text {
+    if text.is_empty { return "Void" }
+    if text.ends_with("?") { return "Option<{text.part(0, text.size - 2)}>" }
+    if text.starts_with("[") { return "Array<{text.part(1, text.size - 2)}>" }
+    text.clone()
+}
+
+reflection_parameters(tree: compiler.SyntaxTree, group: I64) -> Text {
+    names: [Text] = []
+    for id in tree.nodes[group].parts { names.append(tree.tokens[tree.nodes[id].token].value.clone()) }
+    if names.is_empty { return "" }
+    "<{names.join(", ")}>"
+}
+
+// Reflection declares the compiler's built-in types, so it has no checked program.
+reflection_view(uri: Text, tree: compiler.SyntaxTree) -> EditorView {
+    view = EditorView { uri: uri }
+    lines = tree.source.lines
+    owners: [Text: Text] = [:]
+    omitted = Set<I64>()
+    for id in tree.nodes[tree.nodes.count - 1].parts {
+        node = tree.nodes[id]
+        token = tree.tokens[node.token]
+        line = token.start.line - 1
+        name = token.value
+        if node.kind == compiler.SyntaxKind.Methods {
+            owner = owners[name]
+            lines[line] = "impl {owner} \{"
+            for i = 2..node.parts.count {
+                method = tree.nodes[node.parts[i]]
+                head = tree.tokens[method.token]
+                body = index_span(tree, method.parts[4], method.end)
+                mode = if body.contains("self =") { "mut " } else { "" }
+                params = ["{mode}self: {owner}"]
+                for arg in tree.nodes[method.parts[2]].parts {
+                    param = tree.nodes[arg]
+                    ty = reflection_type(index_type(tree, param.parts[0]))
+                    params.append("{tree.tokens[param.token].value}: {ty}")
+                }
+                generics = reflection_parameters(tree, method.parts[1])
+                result = reflection_type(index_type(tree, method.parts[3]))
+                lines[head.start.line - 1] = "    fn {head.value}{generics}({params.join(", ")}) -> {result} {body}"
+            }
+        } else {
+            owner = name + reflection_parameters(tree, node.parts[0])
+            owners[name.clone()] = owner.clone()
+            keyword = if node.kind == compiler.SyntaxKind.Enumeration { "enum" } else { "struct" }
+            lines[line] = "{keyword} {owner} \{"
+            if node.parts.count == 2 {
+                lines[line] += "}"
+                close = tree.tokens[node.end - 1].start.line - 1
+                if close != line { omitted.insert(close); }
+            }
+            for i = 2..node.parts.count {
+                field = tree.nodes[node.parts[i]]
+                label = tree.tokens[field.token]
+                if field.kind == compiler.SyntaxKind.Variant {
+                    if not field.parts.is_empty {
+                        payload: [Text] = []
+                        for part in field.parts { payload.append(reflection_type(index_type(tree, part))) }
+                        lines[label.start.line - 1] = "    {label.value}({payload.join(" ")})"
+                    }
+                    continue
+                }
+                ty = reflection_type(index_type(tree, field.parts[0]))
+                lines[label.start.line - 1] = "    {label.value}: {ty}"
+            }
+        }
+    }
+    output: [Text] = []
+    for i = 0..lines.count {
+        if omitted.contains(i) { continue }
+        view.starts.append([i output.count])
+        output.append(lines[i].clone())
+    }
+    view.text = output.join("\n") + "\n"
+    view
+}

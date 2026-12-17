@@ -1,0 +1,365 @@
+NO_INDEX = -1
+
+SyntaxKind {
+    Program
+    Sequence
+    TypeName
+    ArrayType
+    DictionaryType
+    FunctionType
+    OptionalType
+    TypeParameter
+    Parameter
+    Receiver
+    Anonymous
+    Field
+    Structure
+    Enumeration
+    Variant
+    Methods
+    Function
+    StaticMethod
+    Test
+    Constant
+    ImportedBody
+    HiddenBody
+    ImportBlock
+    Header
+    Handle
+    Frees
+    Foreign
+    ForeignConstant
+    Block
+    Tail
+    Declare
+    Guard
+    Assign
+    Update
+    Discard
+    Evaluate
+    WhileLoop
+    ForLoop
+    EachLoop
+    Leave
+    BreakLoop
+    ContinueLoop
+    Atom
+    Variable
+    Unary
+    Binary
+    Comparison
+    Call
+    Member
+    MethodCall
+    Index
+    Schedule
+    Literal
+    Init
+    CaseValue
+    TypeOf
+    Fresh
+    ArrayValue
+    DictionaryValue
+    Interpolated
+    Branch
+    Lambda
+    MatchValue
+    Arm
+    Pattern
+    Bind
+    Borrow
+    FunctionHead
+    OperatorName
+    TypeBracket
+    ArmParen
+    IndexBracket
+    LambdaHead
+    HeaderToken
+    Negation
+    SplitEquals
+}
+
+SyntaxNode {
+    kind: SyntaxKind
+    token: I64
+    end: I64
+    parts: [I64]
+}
+
+ParseMode {
+    bare: Bool
+    lines: Bool
+    spaced: Bool
+}
+
+SyntaxParser {
+    empty_matches: Bool = false
+    tokens: [Lexeme]
+    nodes: [SyntaxNode]
+    at: I64
+    split: I64
+    mode: ParseMode
+}
+
+SyntaxParser {
+    kind(index: I64) -> LexKind {
+        if index == split and index >= 0 { return Equals }
+        if index < 0 or index >= tokens.count { return End }
+        tokens[index].kind
+    }
+
+    peek -> LexKind = kind(at)
+
+    word(index: I64, name: Text) -> Bool = kind(index) == LexKind.Ident and tokens[index].value.size == name.size and tokens[index].value.starts_with(name)
+
+    capital(index: I64) -> Bool {
+        if kind(index) != LexKind.Ident { return false }
+        first = tokens[index].value.byte(0)
+        first >= 'A' and first <= 'Z'
+    }
+
+    qualified(index: I64) -> Bool {
+        kind(index) == LexKind.Ident and not capital(index) and kind(index + 1) == LexKind.Dot and capital(index + 2)
+    }
+
+    type_at(index: I64) -> Bool = capital(index) or qualified(index) or kind(index) == LexKind.LeftBracket
+
+    tight(index: I64) -> Bool {
+        index > 0 and index < tokens.count and tokens[index - 1].end == tokens[index].start.offset
+    }
+
+    newline -> Bool = mode.lines and at > 0 and tokens[at - 1].last_line < tokens[at].start.line
+
+    ended -> Bool = newline or peek == LexKind.End or peek == LexKind.RightBrace
+
+    take(wanted: LexKind) -> Bool {
+        if peek != wanted { return false }
+        at++
+        true
+    }
+
+    need(wanted: LexKind) -> Result {
+        if not take(wanted) { return Err("unexpected token at {at}") }
+        Ok
+    }
+
+    name -> Result<I64> {
+        index = at
+        need(Ident)?
+        Ok(index)
+    }
+
+    node(tag: SyntaxKind, start: I64, parts: [I64]) -> I64 {
+        nodes.append(SyntaxNode { kind: tag token: start end: at parts: parts })
+        nodes.count - 1
+    }
+
+    leaf(tag: SyntaxKind, start: I64) -> I64 = node(tag, start, [])
+
+    mark(tag: SyntaxKind) {
+        leaf(tag, at);
+    }
+
+    group(items: [I64]) -> I64 = node(Sequence, at, items)
+
+    enter(spaced: Bool) -> ParseMode {
+        saved = mode
+        mode = ParseMode { bare: false lines: false spaced: spaced }
+        saved
+    }
+
+    bracket {
+        mark(TypeBracket)
+        at++
+    }
+
+    close_type(split_allowed: Bool) -> Result {
+        if peek == LexKind.Greater {
+            bracket()
+        } else if split_allowed and peek == LexKind.GreaterEqual {
+            mark(TypeBracket)
+            mark(SplitEquals)
+            split = at
+        } else {
+            return Err("expected `>`")
+        }
+        Ok
+    }
+
+    types(infer: Bool, split_allowed: Bool) -> Result<I64> {
+        items: [I64] = []
+        if peek == LexKind.Less {
+            bracket()
+            while true {
+                if infer and word(at, "_") {
+                    items.append(-1)
+                    at++
+                } else {
+                    items.append(read_type(true)?)
+                }
+                if not take(Comma) { break }
+            }
+            close_type(split_allowed)?
+        }
+        Ok(group(items))
+    }
+
+    read_type(arrow: Bool) -> Result<I64> {
+        start = at
+        if arrow and take(LeftParen) {
+            items: [I64] = []
+            while peek != LexKind.RightParen {
+                items.append(read_type(true)?)
+                if not take(Comma) { break }
+            }
+            need(RightParen)?
+            need(Arrow)?
+            items.append(read_type(true)?)
+            return Ok(node(FunctionType, start, items))
+        }
+        index = -1
+        if take(LeftBracket) {
+            first = read_type(true)?
+            if take(Colon) {
+                second = read_type(true)?
+                need(RightBracket)?
+                index = node(DictionaryType, start, [first second])
+            } else {
+                need(RightBracket)?
+                index = node(ArrayType, start, [first])
+            }
+        } else {
+            library = -1
+            if qualified(at) {
+                library = at
+                at += 2
+            }
+            id = name?
+            start = id
+            variant = -1
+            if capital(id) and peek == LexKind.Dot and capital(at + 1) {
+                at++
+                variant = name?
+            }
+            args = types(false, true)?
+            index = node(TypeName, id, [library variant args])
+        }
+        if take(Question) {
+            index = node(OptionalType, start, [index])
+        }
+        if arrow and take(Arrow) {
+            gives = read_type(true)?
+            index = node(FunctionType, start, [index gives])
+        }
+        Ok(index)
+    }
+
+    declared(defaults: Bool) -> Result<I64> {
+        items: [I64] = []
+        if peek == LexKind.Less {
+            if kind(at + 1) == LexKind.Greater { return Err("a `< >` behind a name holds the names of its types, like `<Key, Value>`") }
+            bracket()
+            optional = false
+            while true {
+                id = name?
+                fallback = -1
+                if defaults and take(Equals) {
+                    optional = true
+                    fallback = read_type(true)?
+                } else if optional {
+                    return Err("required type after a default")
+                }
+                items.append(node(TypeParameter, id, [fallback]))
+                if not take(Comma) { break }
+            }
+            close_type(false)?
+        }
+        Ok(group(items))
+    }
+
+    after_angles(start: I64) -> I64 {
+        if kind(start) != LexKind.Less { return start }
+        index = start + 1
+        depth = 1
+        while index < tokens.count {
+            kind(index) {
+                Less { depth++ }
+                Greater {
+                    depth = depth - 1
+                    if depth == 0 { return index + 1 }
+                }
+                Ident {}
+                LeftBracket {}
+                RightBracket {}
+                LeftParen {}
+                RightParen {}
+                Colon {}
+                Comma {}
+                Question {}
+                Dot {}
+                Arrow {}
+                Equals {}
+                _ { return start }
+            }
+            index++
+        }
+        start
+    }
+
+    after_type(start: I64) -> I64 {
+        if not type_at(start) { return start }
+        index = start
+        if kind(index) == LexKind.LeftBracket {
+            depth = 1
+            index++
+            while depth > 0 and index < tokens.count {
+                if kind(index) == LexKind.LeftBracket { depth++ }
+                if kind(index) == LexKind.RightBracket { depth = depth - 1 }
+                index++
+            }
+        } else {
+            if qualified(index) { index += 2 }
+            index++
+        }
+        index = after_angles(index)
+        if kind(index) == LexKind.Question { index++ }
+        index
+    }
+
+    parameters(method: Bool, foreign: Bool) -> Result<I64> {
+        items: [I64] = []
+        while peek != LexKind.RightParen {
+            start = at
+            if not foreign and take(Mut) {}
+            id = at
+            receiver = method and items.is_empty and take(SelfValue)
+            if not receiver { need(Ident)? }
+            out = foreign and take(Arrow)
+            if not out { need(Colon)? }
+            if not foreign and take(Ampersand) {}
+            type_start = at
+            ty = read_type(not foreign)?
+            tag: SyntaxKind = if receiver { Receiver } else { Parameter }
+            items.append(node(tag, id, [ty start type_start]))
+            if not take(Comma) { break }
+        }
+        need(RightParen)?
+        Ok(group(items))
+    }
+}
+
+c_operator(kind: LexKind) -> Text = kind {
+    Plus "+"
+    Minus "-"
+    Star "*"
+    Slash "/"
+    Percent "%"
+    Xor "!="
+    EqualEqual "=="
+    NotEqual "!="
+    Greater ">"
+    GreaterEqual ">="
+    Less "<"
+    LessEqual "<="
+    _ ""
+}

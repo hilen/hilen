@@ -1,0 +1,205 @@
+test asynchronous_tcp {
+    prints(embed_text("../sources/network/socket.hl"), `hello
+    world
+    `)
+}
+
+test_certificate(root: Text) -> Result {
+    result = capture_with("openssl", [
+        "req" "-x509" "-newkey" "rsa:2048" "-nodes" "-days" "1"
+        "-subj" "/CN=localhost" "-addext" "subjectAltName=DNS:localhost"
+        "-addext" "basicConstraints=critical,CA:FALSE"
+        "-out" "cert.pem" "-keyout" "key.pem"
+    ], root, [:])?
+    if result.code != 0 { return Err(result.errors) }
+    Ok
+}
+
+https_demo(root: Text, compiler: Text) -> Result {
+    test_certificate(root)?
+    for supplied in [false true] {
+        arguments = ["-c" `"$@" &
+        child=$!
+        end=$((SECONDS + 20))
+        while kill -0 "$child" 2>/dev/null; do
+            if [ "$SECONDS" -ge "$end" ]; then
+                kill -KILL "$child"
+                wait "$child"
+                exit 1
+            fi
+            sleep 0.01
+        done
+        wait "$child"` "demo" compiler.clone() "run" "examples/network/https/main.hl"]
+        if supplied {
+            arguments.append("--")
+            arguments.append(join_path(root, "cert.pem"))
+            arguments.append(join_path(root, "key.pem"))
+            arguments.append("--port")
+            arguments.append("0")
+        }
+        result = capture_with("/bin/sh", arguments, "", [
+            "HILEN_WORKERS": "1"
+            "XDG_CACHE_HOME": join_path(root, ".cache")
+        ])?
+        if result.code != 0 { return Err(result.errors) }
+        if result.output != `/health {"message":"ready"}
+        /hello {"message":"Hello, Sam!"}
+        /missing {"error":"unknown path"}
+        ` { return Err(result.output) }
+    }
+    Ok
+}
+
+test https_example {
+    compiler = compiler_path!
+    root = temporary_folder!
+    result = https_demo(root.clone(), compiler)
+    discard_folder(root)!
+    result!
+}
+
+build_https(root: Text, compiler: Text, name: Text, source: Text, manifest: Text) -> Result {
+    repository = current_folder?
+    folder = join_path(root, name.clone())
+    make_folder(folder)?
+    write_file(join_path(folder, "main.hl"), source)?
+    config = manifest.split("../../../libraries").join("{repository}/libraries")
+    write_file(join_path(folder, "hilen.toml"), config)?
+    result = capture_with(compiler, [
+        "-I{repository}/libraries/tls/native" "-L{repository}/target/native" name
+    ], root, ["XDG_CACHE_HOME": join_path(root, ".cache")])?
+    if result.code != 0 { return Err(result.errors) }
+    Ok
+}
+
+HTTPS_SESSION = `set -eu
+export HILEN_WORKERS=1
+app/target/server &
+server=$!
+trap 'kill "$server" 2>/dev/null || true' EXIT
+i=0
+while [ ! -s port ]; do
+    kill -0 "$server"
+    i=$((i + 1))
+    [ "$i" -lt 500 ]
+    sleep 0.01
+done
+port=$(cat port)
+client/target/client > client.txt
+connect() {
+    openssl s_client -quiet -verify_return_error -verify_hostname localhost -CAfile cert.pem -connect "127.0.0.1:$port"
+}
+get() {
+    printf 'GET /%s HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n' "$1" | connect
+}
+post() {
+    printf 'POST /echo HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n%b' "$1" | connect
+}
+mkfifo request
+connect < request > split.txt &
+split=$!
+exec 3> request
+message='{"text":"Labas, Žeme"}'
+printf 'POST /echo HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\ncontent-length: %s\r\n' "$(printf %s "$message" | wc -c | tr -d ' ')" >&3
+get health > health.txt
+printf '\r\n%s' "$message" >&3
+exec 3>&-
+wait "$split"
+post 'Content-Length: 1\r\n\r\n{' > invalid.txt
+post 'Content-Length: 1048577\r\n\r\n' > large.txt
+post 'Content-Length: 0\r\nContent-Length: 1\r\n\r\n' > duplicate.txt
+post 'Transfer-Encoding: chunked\r\n\r\n' > chunked.txt
+printf 'GET /names/%%C5%%BDeme?suffix=+hello%%21 HTTP/1.1\r\nHost: localhost\r\n\r\nGET /health HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n' | connect > session.txt
+printf 'GET /cancel HTTP/1.1\r\nHost: localhost\r\n\r\n' | connect > cancel.txt || true
+connect < request > drain.txt &
+drain=$!
+exec 3> request
+printf 'GET /health HTTP/1.1\r\nHost: localhost\r\n' >&3
+sleep 0.1
+get stop > stop.txt
+printf 'Connection: close\r\n\r\n' >&3
+exec 3>&-
+wait "$drain"
+i=0
+while kill -0 "$server" 2>/dev/null; do
+    i=$((i + 1))
+    [ "$i" -lt 300 ]
+    sleep 0.01
+done
+trap - EXIT
+wait "$server"`
+
+response_is(root: Text, name: Text, status: I64, body: Text) -> Result {
+    text = read_file(join_path(root, "{name}.txt"))?
+    newline = letter(13) + "\n"
+    parts = text.split(newline + newline)
+    if parts.count != 2 or not parts[0].starts_with("HTTP/1.1 {status} ") or parts[1] != body {
+        return Err("{name}: {text}")
+    }
+    if not parts[0].contains("Content-Type: application/json") or not parts[0].contains("Content-Length: {body.size}") {
+        return Err("{name}: {parts[0]}")
+    }
+    Ok
+}
+
+check_https(root: Text, compiler: Text) -> Result {
+    test_certificate(root)?
+    build_https(root, compiler, "app", embed_text("../sources/https/main.hl"), embed_text("../sources/https/hilen.toml"))?
+    build_https(root, compiler, "client", embed_text("../sources/https_client/main.hl"), embed_text("../sources/https_client/hilen.toml"))?
+    result = capture_with("/bin/sh", ["-c" HTTPS_SESSION], root, [:])?
+    if result.code != 0 { return Err(result.errors) }
+    client = read_file(join_path(root, "client.txt"))?
+    if not client.starts_with(`200 ready
+    201 Labas, Žeme
+    true
+    `) or not client.contains("UnknownIssuer") or not client.contains("not valid for name") {
+        return Err(client)
+    }
+    ready = `{"text":"ready"}`
+    invalid = `{"error":"invalid request"}`
+    response_is(root, "health", 200, ready)?
+    response_is(root, "split", 201, `{"received":"Labas, Žeme"}`)?
+    response_is(root, "invalid", 400, `{"error":"invalid JSON"}`)?
+    response_is(root, "large", 413, invalid)?
+    response_is(root, "duplicate", 400, invalid)?
+    response_is(root, "chunked", 400, invalid)?
+    session = read_file(join_path(root, "session.txt"))?
+    if session.split("HTTP/1.1 200 ").count != 3 or not session.contains("Connection: keep-alive") or not session.contains(`{"text":"Žeme hello!"}`) or not session.ends_with(ready) {
+        return Err(session)
+    }
+    cancelled = read_file(join_path(root, "cancel.txt"))?
+    if not cancelled.is_empty { return Err(cancelled) }
+    response_is(root, "stop", 200, `{"text":"stopping"}`)?
+    response_is(root, "drain", 200, ready)
+}
+
+test typed_https {
+    compiler = compiler_path!
+    root = temporary_folder!
+    result = check_https(root.clone(), compiler)
+    discard_folder(root)!
+    result!
+}
+
+reject_wrong_key(root: Text, compiler: Text) -> Result {
+    test_certificate(root)?
+    other = join_path(root, "other")
+    make_folder(other)?
+    test_certificate(other)?
+    result = capture_with(compiler, [
+        "run" "examples/network/https/main.hl" "--"
+        join_path(root, "cert.pem") join_path(other, "key.pem") "--port" "0"
+    ], "", ["XDG_CACHE_HOME": join_path(root, ".cache")])?
+    if result.code == 0 or not result.errors.contains("key values mismatch") {
+        return Err("{result.code} {result.output} {result.errors}")
+    }
+    Ok
+}
+
+test a_server_refuses_the_key_of_another_certificate {
+    compiler = compiler_path!
+    root = temporary_folder!
+    result = reject_wrong_key(root.clone(), compiler)
+    discard_folder(root)!
+    result!
+}

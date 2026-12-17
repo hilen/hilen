@@ -1,0 +1,75 @@
+declares_bare(line: Text) -> Bool {
+    if not line.ends_with(";") or line.contains("=") or line.contains("\{") or line.contains("}") { return false }
+    body = line.part(0, line.size - 2).clone()
+    prefix = body.split("alignas(")
+    if prefix.count > 1 {
+        start = prefix[0].size
+        rest = body.part(start, body.size - 1).split(")")
+        if rest.count > 1 {
+            body = prefix[0] + " " + body.part(start + rest[0].size + 1, body.size - 1)
+        }
+    }
+    head = body.split("[")[0]
+    if head.contains("(") or head.contains(")") { return false }
+    names = head.split("*").join(" ").words
+    if names.count < 2 { return false }
+    for word in names {
+        for byte in word.bytes {
+            if not identifier_byte(byte) { return false }
+        }
+    }
+    excluded = ["return" "goto" "case" "typedef" "extern" "else"]
+    not excluded.contains(names[0])
+}
+
+opens_fields(prefix: Text) -> Bool {
+    if prefix.trim.ends_with("=") { return true }
+    words = prefix.words
+    for i = 0..words.count {
+        if i + 2 < words.count { continue }
+        if words[i] == "struct" or words[i] == "union" or words[i] == "enum" { return true }
+    }
+    false
+}
+
+without_value(code: Text) -> [Text] {
+    fields: [Bool] = []
+    found: [Text] = []
+    lines = code.lines
+    for i = 0..lines.count {
+        line = lines[i].trim
+        if not fields.last.value_or(false) and declares_bare(line) {
+            found.append("{i + 1}: {line}")
+        }
+        for j = 0..line.size {
+            if line.byte(j) == 123 { fields.append(opens_fields(line.part(0, j - 1))) }
+            if line.byte(j) == 125 { fields.pop(); }
+        }
+    }
+    found
+}
+
+test a_declaration_with_no_value_is_found {
+    code = code_only(`typedef struct Pair {
+        int64_t a;
+    } Pair;
+
+    static char empty[1];
+    extern int64_t count;
+
+    void f(void) {
+        char message[96];
+        struct stat info;
+        size_t got = 0;
+        return got;
+        printf("{");
+        Text *text;
+        for (int64_t at = 0; at < 2; at++) {
+            char buffer[8];
+        }
+    }
+    `)!
+    numbers: [Text] = []
+    for issue in without_value(code) { numbers.append(issue.split(":")[0].clone()) }
+    expect(numbers.join(" ") == "5 9 10 14 16")
+}

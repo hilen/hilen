@@ -1,0 +1,148 @@
+test seconds_move_a_time_by_whole_milliseconds {
+    prints(`main {
+        t = Time { stamp: 0 zone: 0 }
+        print((t + 0.0004).stamp)
+        print((t + 0.0005).stamp)
+        print((t - 1.5).stamp)
+        print(t - (t + 90))
+        print((t + 86400).day)
+    }
+    `, `0
+    1
+    -1500
+    -90
+    2
+    `)
+}
+
+test a_zone_moves_the_clock_and_not_the_moment {
+    prints(`main {
+        t = Time { stamp: 0 zone: -18000 }
+        print(t)
+        print(t.day)
+        print(t.utc)
+        print(t.utc - t)
+    }
+    `, `1969-12-31 19:00:00
+    31
+    1970-01-01 00:00:00
+    0
+    `)
+}
+
+test now_has_the_parts_of_its_date_on_the_clock_of_this_place {
+    prints(`main {
+        t = now
+        back = time(t.year, t.month, t.day, t.hour, t.minute, t.second)
+        print(0 <= t.stamp - back.stamp < 1000)
+        print(t.zone == back.zone)
+    }
+    `, `true
+    true
+    `)
+}
+
+test clock_goes_on_while_a_program_sleeps {
+    prints(`main {
+        start = clock
+        sleep(0.05).join
+        sleep(0).join
+        sleep(-1).join
+        print(clock - start >= 0.05)
+    }
+    `, `true
+    `)
+}
+
+test a_part_past_its_end_goes_on_into_the_next_one {
+    prints(`main {
+        print(time(2026, 13, 1, 0, 0, 0))
+        print(time(2026, 2, 29, 24, 0, 61))
+    }
+    `, `2027-01-01 00:00:00
+    2026-03-02 00:01:01
+    `)
+}
+
+test a_wrong_use_of_time_is_refused {
+    reject(`main {
+        print(now(1))
+    }
+    `, #`main.hl:2:11: wrong number of arguments for `now`: 0 needed, 1 given
+    `#)
+    reject(`main {
+        sleep
+    }
+    `, #`main.hl:2:5: wrong number of arguments for `sleep`: 1 needed, 0 given
+    `#)
+    reject(`main {
+        print(time(2026, 1))
+    }
+    `, #`main.hl:2:11: wrong number of arguments for `time`: 6 needed, 2 given
+    `#)
+    reject(`main {
+        sleep("a")
+    }
+    `, #`main.hl:2:11: an `F64` is needed here, but this is a `Text`
+    `#)
+    reject(`now = 1
+
+    main {
+        print(now)
+    }
+    `, #`main.hl:1:1: `now` belongs to the standard library, a program cannot define it
+    `#)
+}
+
+test a_time_has_the_date_of_the_calendar {
+    prints(`main {
+        t = Time { stamp: -62135596800000 zone: 0 }
+        print(t)
+        print(t.weekday)
+    }
+    `, `0001-01-01 00:00:00
+    1
+    `)
+    prints(`main {
+        t = Time { stamp: 951782400000 zone: 0 }
+        print(t)
+        print(t.weekday)
+    }
+    `, `2000-02-29 00:00:00
+    2
+    `)
+    prints(`main {
+        t = Time { stamp: 1709164800000 zone: 0 }
+        print(t)
+        print(t.weekday)
+    }
+    `, `2024-02-29 00:00:00
+    4
+    `)
+    prints(`main {
+        t = Time { stamp: 4102444799000 zone: 0 }
+        print(t)
+        print(t.weekday)
+    }
+    `, `2099-12-31 23:59:59
+    4
+    `)
+    prints(`main {
+        t = Time { stamp: -1 zone: 0 }
+        print(t)
+        print(t.weekday)
+    }
+    `, `1969-12-31 23:59:59
+    3
+    `)
+}
+
+test a_part_too_big_for_a_date_stops_the_program {
+    stops(`main {
+        print(1)
+        print(time(3000000000, 1, 1, 0, 0, 0))
+    }
+    `, `1
+    `, `error: the part 3000000000 of a time is too big
+    `)
+}

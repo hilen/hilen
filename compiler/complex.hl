@@ -1,0 +1,101 @@
+COMPLEX_VALUE = -110
+COMPLEX_OP = -111
+
+Resolver {
+    complex_type(index: I64) -> I64 {
+        for id = LAST_BUILTIN + 1..program.types.count {
+            if program.types[id].family == "Complex" { return id }
+        }
+        site = site_at(index)
+        fields: [I64] = []
+        for field in ["r" "i"] {
+            fields.append(program.locals.count)
+            program.locals.append(ProgramLocal { name: field.clone() ty: REAL_TYPE site: site })
+        }
+        id = program.types.count
+        program.types.append(ProgramType { name: "C" family: "Complex" fields: fields })
+        id
+    }
+
+    complex_value(index: I64, args: [I64]) -> Result<I64> {
+        site = site_at(index)
+        token = program.token(site)
+        ty = complex_type(index)
+        op = COMPLEX_OP
+        if args.is_empty { op = COMPLEX_VALUE }
+        for arg in args {
+            actual = program.expressions[arg].ty
+            if actual != ty and not operand(actual).numeric { return Err(error_at(index, "expected a number or a `C`")) }
+        }
+        if token.value == "abs" or token.value == "arg" { ty = REAL_TYPE }
+        id = program.expressions.count
+        program.expressions.append(ProgramExpr { kind: Call site: site ty: ty target: op args: args fields: [] })
+        Ok(id)
+    }
+}
+
+COMPLEX_RUNTIME = `#include "std/complex.hl.h"
+static double complex h_power_complex(double complex base, double complex exponent) {
+    double r = creal(exponent);
+    if (cimag(exponent) == 0 && isfinite(r) && r == floor(r)) {
+        double complex result = 1;
+        double n = fabs(r);
+        while (n > 0) {
+            if (fmod(n, 2) != 0) result *= base;
+            n = floor(n / 2);
+            if (n > 0) base *= base;
+        }
+        return r < 0 ? 1 / result : result;
+    }
+    if (cabs(base) == 0 && r > 0) return 0;
+    return cexp(clog(base) * exponent);
+}
+
+`
+
+CEmitter {
+    complex_arg(id: I64) -> Text {
+        ty = program.expressions[id].ty
+        if program.types[ty].family != "Complex" { return "((double complex)t{id})" }
+        fields = program.types[ty].fields
+        "(t{id}.f{fields[0]} + t{id}.f{fields[1]} * I)"
+    }
+
+    complex_operation(id: I64, expr: ProgramExpr, line: Text) -> Result {
+        token = program.token(expr.site)
+        ty = type_name(expr.ty)
+        text = "I"
+        if expr.args.is_empty {
+            if token.kind == LexKind.Imaginary { text = "({token.real} * I)" }
+        } else {
+            for arg in expr.args { value(arg)? }
+            left = complex_arg(expr.args[0])
+            if expr.args.count == 1 {
+                if token.kind == LexKind.Minus { text = "-{left}" }
+                else if token.value == "abs" { text = "cabs({left})" }
+                else if token.value == "arg" { text = "carg({left})" }
+                else if token.value == "conj" { text = "conj({left})" }
+                else if token.value == "exp" { text = "cexp({left})" }
+                else if token.value == "log" { text = "clog({left})" }
+                else { return Err(program.problem(expr.site, "unknown complex operation")) }
+            } else {
+                right = complex_arg(expr.args[1])
+                op = c_operator(token.kind)
+                if token.kind == LexKind.Caret { text = "h_power_complex({left}, {right})" }
+                else if op == "+" and program.expressions[expr.args[0]].ty == expr.ty and program.expressions[expr.args[1]].ty == expr.ty {
+                    text = "hilen_op_C_add_C({left}, {right})"
+                }
+                else if op == "+" or op == "-" or op == "*" or op == "/" { text = "{left} {op} {right}" }
+                else { return Err(program.problem(expr.site, "invalid complex operator")) }
+            }
+        }
+        if expr.ty == REAL_TYPE {
+            source += "{line}    double t{id} = {text};\n"
+        } else {
+            fields = program.types[expr.ty].fields.clone()
+            source += "{line}    double complex z{id} = {text};\n"
+            source += "    {ty} t{id} = \{.f{fields[0]} = creal(z{id}), .f{fields[1]} = cimag(z{id})};\n"
+        }
+        Ok
+    }
+}

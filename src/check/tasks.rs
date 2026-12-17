@@ -155,7 +155,7 @@ impl<'a> Scope<'a> {
         else {
             return Err(Error::at(pos, format!("missing constructor for `{class}`")));
         };
-        let Some(&make) = tables.function_copies.get(&(template, result, 0)) else {
+        let Some(make) = tables.function_copies.find(template, result, 0) else {
             self.wants.push(Want::Function {
                 template,
                 of: result,

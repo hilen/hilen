@@ -1,0 +1,142 @@
+ExplicitWriter {
+    free_name(base: Text) -> Text {
+        name = base.clone()
+        suffix_number = 0
+        while true {
+            taken = false
+            for local in program.locals {
+                if local.name == name { taken = true }
+            }
+            if not taken { return name }
+            suffix_number++
+            name = "{base}{suffix_number}"
+        }
+        name
+    }
+
+    collect_types {
+        progress = true
+        while progress {
+            progress = false
+            for i = 0..program.types.count {
+                if destructible.contains(i) { continue }
+                found = program.types[i].destructor >= 0
+                for field in program.types[i].fields {
+                    if destructible.contains(program.locals[field].ty) { found = true }
+                }
+                if found { progress = destructible.insert(i) }
+            }
+        }
+    }
+
+    drop_text(locals: [I64], spaces: Text) -> Text {
+        text = ""
+        for id in locals {
+            if id < 0 or dropped.contains(id) or not destructible.contains(program.locals[id].ty) { continue }
+            name = program.locals[id].name
+            if not name.is_empty { text += "{name}.drop()\n{spaces}" }
+        }
+        text
+    }
+
+    finish_block(id: I64) {
+        item = program.functions[id].clone()
+        if item.site.file != file or item.body < 0 or item.foreign or item.template >= 0 { return }
+        part = node(item.site.node)
+        if part.kind != SyntaxKind.Function and part.kind != SyntaxKind.StaticMethod { return }
+        close = part.end - 1
+        spaces = indent(part.token)
+        drops = drop_text(program.ownership.drops[item.body], spaces + "    ")
+        if not drops.is_empty and token(close).kind == LexKind.RightBrace {
+            prefix(close, "    {drops.trim}\n{spaces}")
+        }
+    }
+
+    block_drops(index: I64, body: I64, spaces: Text) {
+        part = node(index)
+        if part.kind != SyntaxKind.Block { return }
+        drops = drop_text(program.ownership.drops[body], spaces + "    ")
+        if not drops.is_empty { prefix(part.end - 1, "    {drops.trim}\n{spaces}") }
+    }
+
+    branch_drops(step: ProgramStmt, part: SyntaxNode) {
+        spaces = indent(part.token)
+        transferred: [I64] = []
+        for id in program.ownership.moves {
+            expr = program.expressions[id]
+            if expr.site.file != file or expr.kind != SyntaxKind.Variable or not destructible.contains(expr.ty) { continue }
+            pos = program.files[file].tree.nodes[expr.site.node].token
+            declared = program.files[file].tree.nodes[program.locals[expr.target].site.node].token
+            if declared < part.token and pos > part.token and pos < part.end { transferred.append(expr.target) }
+        }
+        for i = 0..step.blocks.count { block_drops(part.parts[i + 1], step.blocks[i], spaces) }
+        if step.blocks.count == 1 and not transferred.is_empty {
+            drops = drop_text(transferred, spaces + "    ")
+            if not drops.is_empty {
+                suffix(part.end - 1, " else \{\n{spaces}    {drops.trim}\n{spaces}}")
+                for id in transferred { dropped.insert(id); }
+            }
+        }
+    }
+
+    temporary(step: ProgramStmt) {
+        if step.args.is_empty { return }
+        expr = program.expressions[step.args[0]].clone()
+        part = node(expr.site.node)
+        if destructible.contains(expr.ty) {
+            suffix(part.end - 1, ".drop()")
+            return
+        }
+        for arg in expr.args {
+            member = program.expressions[arg].clone()
+            if member.kind != SyntaxKind.Member or member.args.is_empty { continue }
+            base = program.expressions[member.args[0]].clone()
+            if base.kind != SyntaxKind.Call or not destructible.contains(base.ty) { continue }
+            inner = node(base.site.node)
+            begin = start(base.site.node)
+            first = start(expr.site.node)
+            spaces = indent(first)
+            name = free_name("value")
+            text = source.part(token(begin).start.offset, token(inner.end - 1).end - 1).clone()
+            label = type_label(base.ty)
+            prefix(first, "let {name}: {label} = {text}\n{spaces}")
+            change(begin, inner.end, name.clone())
+            suffix(part.end - 1, "\n{spaces}{name}.drop()")
+        }
+    }
+
+    prepare(id: I64) {
+        step = program.statements[id].clone()
+        if step.site.file != file { return }
+        if step.kind == SyntaxKind.MatchValue {
+            subject = program.expressions[step.args[0]].clone()
+            local = NO_INDEX
+            if subject.kind == SyntaxKind.Variable and destructible.contains(subject.ty) {
+                end = node(step.site.node).end
+                local = subject.target
+                for expr in program.expressions {
+                    if expr.site.file != file or expr.kind != SyntaxKind.Variable or expr.target != local { continue }
+                    if program.files[file].tree.nodes[expr.site.node].token >= end { local = NO_INDEX }
+                }
+            }
+            match_arms(step.site.node, subject.ty, step.bindings, step.blocks, local)
+        } else if step.kind == SyntaxKind.Evaluate {
+            temporary(step)
+        } else if step.kind == SyntaxKind.WhileLoop or step.kind == SyntaxKind.ForLoop or step.kind == SyntaxKind.EachLoop {
+            part = node(step.site.node)
+            block_drops(part.parts[part.parts.count - 1], step.blocks[0], indent(part.token))
+        } else if step.kind == SyntaxKind.Branch {
+            part = node(step.site.node)
+            if part.token > 0 and token(part.token - 1).kind == LexKind.Equals {
+                base = indent(part.token) + "    "
+                for i = 1..part.parts.count {
+                    if part.parts[i] < 0 { continue }
+                    arm = node(part.parts[i])
+                    suppress_tail(part.parts[i])
+                    gaps[arm.token + 1] = "\n{base}    "
+                    gaps[arm.end - 1] = "\n{base}"
+                }
+            } else { branch_drops(step, part) }
+        }
+    }
+}

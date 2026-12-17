@@ -1,0 +1,197 @@
+EDITOR_SAMPLE = `// да 😀
+fn main() {}
+`
+
+test a_place_counts_in_the_units_of_the_editor {
+    for utf8 in [true false] {
+        point = editor_position(EDITOR_SAMPLE, 12, utf8)
+        expect(point.line == 0)
+        expect(point.character == if utf8 { 12 } else { 8 })
+        expect(editor_offset(EDITOR_SAMPLE, point, utf8) == 12)
+    }
+}
+
+test the_second_line_starts_after_the_break {
+    point = editor_position(EDITOR_SAMPLE, 16, false)
+    expect(point.line == 1 and point.character == 3)
+    expect(editor_offset(EDITOR_SAMPLE, point, false) == 16)
+    expect(editor_offset(EDITOR_SAMPLE, EditorPoint { line: 1 character: 3 }, true) == 16)
+}
+
+test a_place_past_the_text_is_its_end {
+    expect(editor_offset(EDITOR_SAMPLE, EditorPoint { line: 9 character: 0 }, true) == EDITOR_SAMPLE.size)
+    expect(editor_offset(EDITOR_SAMPLE, EditorPoint { line: 1 character: 99 }, true) == EDITOR_SAMPLE.size - 1)
+    expect(editor_offset(EDITOR_SAMPLE, EditorPoint { line: 0 character: 4 }, true) == 3)
+}
+
+test a_range_over_lines_is_1_piece_for_each_line {
+    text = #`x = `a
+      bc
+    ``#
+    fields = rpc_object(editor_tokens(text, false))!
+    data = from_json<[I64]>(fields["data"])!
+    line = 0
+    column = 0
+    spans: [Text] = []
+    for i = 0..data.count {
+        if i % 5 != 0 { continue }
+        line += data[i]
+        if data[i] != 0 { column = 0 }
+        column += data[i + 1]
+        point = EditorPoint { line: line character: column }
+        start = editor_offset(text, point, false)
+        spans.append("{start}..{start + data[i + 2]}")
+    }
+    expect(spans.join(" ") == "0..1 4..6 7..11 12..13")
+}
+
+test an_address_tells_what_it_names {
+    expect(editor_public("hilen:std/heap.hl")! == embed_text("../std/heap.hl"))
+    uri = editor_export("/Users/me/my app", "geo")
+    expect(uri == "hilen:export/geo.hl?project=%2FUsers%2Fme%2Fmy+app")
+    parts = uri.split("?project=")
+    expect(editor_unescape(parts[1], true)! == "/Users/me/my app")
+    expect(file_name(parts[0]) == "geo.hl")
+    editor_public("file:///project/main.hl") {
+        Ok(_) expect(false)
+        Err(why) expect(why.starts_with("unknown document"))
+    }
+}
+
+test a_folder_of_a_library_has_no_step_up_in_its_path {
+    expect(editor_uri("/w/app/../geo") == "file:///w/geo")
+    expect(editor_uri("/w/app/./geo") == "file:///w/app/geo")
+    expect(editor_folder("../geo") == "../geo")
+}
+
+test the_address_of_explicit_code_names_its_file {
+    file = "file:///my%20app/main.hl"
+    standard = "hilen:std/heap.hl"
+    expect(explicit_address(file) == "hilen:explicit/main.hl?of=file%3A%2F%2F%2Fmy%2520app%2Fmain.hl")
+    expect(explicit_address(standard) == "hilen:explicit/heap.hl?of=hilen%3Astd%2Fheap.hl")
+    for uri in [file standard.clone()] {
+        expect(editor_unescape(explicit_address(uri.clone()).split("?of=")[1], true)! == uri)
+    }
+    expect(not standard.starts_with("hilen:explicit/"))
+}
+
+test the_types_of_reflection_have_explicit_code {
+    made = editor_explicit("hilen:std/reflection.hl", [:])!
+    lines = made.text.lines
+    for line in [
+        `enum Type {`
+        `    Result(Option<Type> Type)`        `struct StructType {`
+        `    fn builder<Made>(self: StructType) -> Builder<Made> { .. }`
+        `    fn is<Owner>(self: Case, value: Owner) -> Bool { .. }`
+        `    fn get<Owner, Value>(self: Field, value: Owner) -> Value { .. }`
+        `    fn call<Owner, Value>(self: Method, value: Owner) -> Value { .. }`
+        `struct Builder<T> {}`
+        `    fn set<Value>(mut self: Builder<T>, field: Field, value: Value) -> Void { self = .. }`
+        `    fn build(self: Builder<T>) -> Option<T> { .. }`
+    ] {
+        if not lines.contains(line) { print(line) }
+        expect(lines.contains(line))
+    }
+}
+
+test each_name_stands_next_to_its_code {
+    folder = capture("/usr/bin/mktemp", ["-d" "/tmp/hilen.XXXXXXXX"])!
+    expect(folder.code == 0)
+    root = folder.output.trim
+    write_file(join_path(root, "hilen.toml"), `[package]
+    name = "geo"
+    `)!
+    write_file(join_path(root, "geo.hl"), `area(w: F64, h: F64) -> F64 = w * h
+
+    TAU = 6.28
+    `)!
+    path = join_path(root, "export.hl")
+    write_file(path, `// what geo gives
+    area
+    TAU
+    `)!
+    uri = editor_uri(path)
+    first = editor_explicit(uri.clone(), [:])
+    second = editor_explicit(uri.clone(), [uri.clone(): "area\n"])
+    removed = capture("/bin/rm", ["-rf" root.clone()])!
+    expect(removed.code == 0)
+    expect(json(first!.starts) == "[[0,0],[1,0],[2,2]]")
+    expect(json(second!.starts) == "[[0,0]]")
+}
+
+test the_head_of_the_c_and_its_main_have_no_source {
+    source = `main {
+        print(1)
+    }`
+    lines = `#include "std.h"
+    #line 1 "main.hl"
+    static void hilen_main() {
+    #line 2 "main.hl"
+        show(1);
+    }
+    int main() {
+        hilen_main();
+    }`.lines
+    expect(json(editor_c_starts(source, lines)) == "[[0,0],[0,2],[1,4],[3,6]]")
+}
+
+test source_with_no_c_is_a_piece_of_no_lines_of_the_c {
+    source = `Point {
+        x: F64
+    }
+    main {
+        print(1)
+    }`
+    lines = `#include "std.h"
+    #line 4 "main.hl"
+    static void hilen_main() {
+    #line 5 "main.hl"
+        show(1);
+    }`.lines
+    expect(json(editor_c_starts(source, lines)) == "[[0,0],[0,2],[3,2],[4,4]]")
+}
+
+test a_struct_joins_its_c_and_a_comment_makes_none {
+    source = `Point {
+        x: F64
+    }
+
+    // a note
+    main { print(1) }`
+    lines = `#line 1 "main.hl"
+    typedef struct Point {
+        double x;
+    } Point;
+    #line 6 "main.hl"
+    void hilen_main() { show(1); }`.lines
+    expect(json(editor_c_starts(source, lines)) == "[[0,0],[0,1],[3,5],[5,5]]")
+}
+
+test one_funnel_covers_all_instances_of_a_template {
+    source = `double T = a * 2
+
+    main {
+        print(double(5))
+        print(double(5.4))
+    }`
+    program = compiler.check_program([source_unit("functions.hl", source.clone())!])!
+    generated = compiler.generate_c(program)!
+    lines = generated.source.split("#include \"program.h\"").join(generated.header).lines
+    markers = editor_c_starts(source, lines)
+    count = 0
+    last = -1
+    for pair in markers {
+        expect(pair[0] >= last)
+        last = pair[0]
+        if pair[0] == 0 and pair[1] != 0 { count++ }
+    }
+    expect(count == 1)
+    instances = 0
+    for i = 0..lines.count {
+        line = lines[i]
+        if not line.contains("_double(") or not line.ends_with(") \{") { continue }
+        instances++
+        expect(i >= markers[1][1] and i < markers[2][1])
+    }
+    expect(instances == 2)
+}

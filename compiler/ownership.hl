@@ -1,0 +1,74 @@
+LocalRole {
+    Owned
+    Parameter
+    Receiver
+    ParameterPart
+    ReceiverPart
+    Borrowed
+}
+
+MoveRule {
+    Allow
+    TakeParameter
+    Borrowed
+    Captured
+    ChangedSelf
+    ChangedPart
+}
+
+move_rule(role: LocalRole, local: I64, floor: I64, changes: Bool, heap: Bool, array: Bool, dropping: Bool) -> MoveRule {
+    if dropping {
+        if role == LocalRole.Owned { return Allow }
+        if role == LocalRole.Parameter and floor == NO_INDEX { return TakeParameter }
+        return Borrowed
+    }
+    if local < floor { return Captured }
+    if role == LocalRole.Owned { return Allow }
+    if role == LocalRole.Receiver and changes { return ChangedSelf }
+    if floor != NO_INDEX { return Borrowed }
+    role {
+        ParameterPart {
+            if heap { Borrowed } else { TakeParameter }
+        }
+        ReceiverPart {
+            if heap { return Borrowed }
+            if changes { ChangedPart } else { TakeParameter }
+        }
+        Parameter {
+            if heap and not array { Borrowed } else { TakeParameter }
+        }
+        Receiver {
+            if heap and not array { Borrowed } else { TakeParameter }
+        }
+        _ Borrowed
+    }
+}
+
+take_element(slice: Bool, copyable: Bool, element: Bool, borrowed: Bool, moved: Bool) -> Bool {
+    slice or not copyable or element or borrowed or moved
+}
+
+// Indices preserve the position of the first move in branch order.
+moved_locals(moves: [I64], before: [I64], branch: [I64], declared: I64) -> [I64] {
+    result: [I64] = []
+    seen = Set<I64>()
+    if declared != NO_INDEX {
+        for local in before { seen.insert(local); }
+        for local in branch { seen.insert(local); }
+    }
+    for at = 0..moves.count {
+        local = moves[at]
+        if declared != NO_INDEX and local >= declared { continue }
+        if seen.insert(local) { result.append(at) }
+    }
+    result
+}
+
+loop_move(outer: I64, before: [I64], after: [I64], leaves: Bool) -> I64 {
+    if leaves { return NO_INDEX }
+    for at = 0..after.count {
+        local = after[at]
+        if local < outer and not before.contains(local) { return at }
+    }
+    NO_INDEX
+}

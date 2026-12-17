@@ -1,0 +1,57 @@
+test each_check_of_the_standard_library_tells_the_range_of_its_type {
+    header = embed_text("../../std/number.h")
+    for bits in [8 16 32 64] {
+        limit = I128(1) shl (bits - 1)
+        signed = "HILEN_SIGNED(int{bits}, int{bits}_t, {bits}, \"{bits - 1}\", \"an `I{bits}`\", \"{-limit} to {limit - 1}\", INT{bits}_MIN, INT{bits}_MAX, -0x1p{bits - 1}, 0x1p{bits - 1})"
+        unsigned = "HILEN_UNSIGNED(uint{bits}, uint{bits}_t, {bits}, \"{bits - 1}\", \"a `U{bits}`\", \"0 to {2 * limit - 1}\", UINT{bits}_MAX, 0x1p{bits})"
+        expect(header.contains(signed))
+        expect(header.contains(unsigned))
+    }
+    for op in ["+" "-" "*" "/"] {
+        expect(header.contains("\"the result of `{op}` does not fit \" named \", which holds \" range"))
+    }
+    expect(header.contains(`"a number does not fit " named ", which holds " range`))
+    expect(header.contains(`"a shift moves " named " by 0 to " last " bits"`))
+    expect(header.contains(#`a number does not fit an `I128`, which holds -170141183460469231731687303715884105728 to 170141183460469231731687303715884105727`#))
+    expect(header.contains(#`a number does not fit a `U128`, which holds 0 to 340282366920938463463374607431768211455`#))
+    code = embed_text("../../std/number.c")
+    for name in ["an `I128`" "a `U128`"] {
+        expect(code.contains("a shift moves {name} by 0 to 127 bits"))
+    }
+}
+
+test a_header_says_what_each_function_takes_and_gives {
+    header = embed_text("../../std/array.h").words.join(" ")
+    expect(header.contains("Array Array_sorted_by(const Array *list, hilen_less less, const void *closure, const hilen_type *type);"))
+    expect(header.contains("void Array_append(Array *list, const hilen_type *type, void *value);"))
+    expect(header.contains("typedef struct hilen_type \{"))
+    expect(embed_text("../../std/time.h").contains("double hilen_clock();"))
+    expect(embed_text("../../std/text.h").contains("typedef struct Text \{"))
+}
+
+test a_header_gives_the_enum_of_the_cases_of_its_structs {
+    options = embed_text("../../std/option.h").words.join(" ")
+    results = embed_text("../../std/result.h").words.join(" ")
+    expect(options.contains(`typedef enum Option_Case : uint8_t { OPTION_SOME, OPTION_NONE } Option_Case;`))
+    expect(results.contains(`typedef enum Result_Case : uint8_t { RESULT_OK, RESULT_ERR } Result_Case;`))
+}
+
+test cc_tells_the_macros_of_the_headers {
+    found = capture("cc", ["-std=c23" "-dM" "-E" "-include" "stdint.h" "-include" "math.h" "-x" "c" "/dev/null"])!
+    expect(found.code == 0)
+    for name in ["SIZE_MAX " "INT8_MIN " "NAN " "INFINITY " "isnan("] {
+        expect(found.output.contains("#define {name}"))
+    }
+    expect(not found.output.contains("#define TAU "))
+}
+
+test cc_tells_the_names_of_hilen_h {
+    found = capture("cc", ["-std=c23" "-E" "-P" "-include" "math.h" "-x" "c" "/dev/null"])!
+    expect(found.code == 0)
+    for name in ["sqrt(" "pow(" "hypot(" "sqrtf(" "double_t;"] {
+        expect(found.output.contains(name))
+    }
+    missing = capture("cc", ["-E" "-include" "no/such/header.h" "-x" "c" "/dev/null"])!
+    expect(missing.code != 0)
+    expect(missing.errors.contains("no/such/header.h"))
+}

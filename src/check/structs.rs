@@ -3,6 +3,7 @@
 
 use super::{
     Tables, World,
+    dependencies::Dependencies,
     names::{Names, Seen},
     not_small,
     parents::{depth, fields_once, parents},
@@ -290,60 +291,44 @@ fn types_in(item: &ast::Struct) -> impl Iterator<Item = &TypeName> {
 /// struct with no type in `< >`, which then has the `T` of the struct
 /// around it. `place` gives the struct a written type names.
 fn templates(program: &ast::Program, place: &impl Fn(&TypeName) -> Option<usize>) -> Vec<bool> {
-    let mut found: Vec<bool> = program
-        .structs
-        .iter()
-        .map(|item| {
-            !item.types.is_empty()
-                || (item.pos.origin.unit() == Unit::Std && shared_type(&item.name))
-        })
-        .collect();
-    loop {
-        let mut grew = false;
-        for (index, item) in program.structs.iter().enumerate() {
-            let names = |ty: &TypeName| names_any(ty, place, &found, program);
-            if !found[index] && types_in(item).any(names) {
-                found[index] = true;
-                grew = true;
-            }
-        }
-        if !grew {
-            return found;
-        }
+    let mut graph = Dependencies::new();
+    let mut seeds = Vec::new();
+    for item in &program.structs {
+        let explicit = !item.types.is_empty()
+            || (item.pos.origin.unit() == Unit::Std && shared_type(&item.name));
+        let direct = explicit || types_in(item).any(|ty| type_dependencies(ty, place, &mut graph, program));
+        seeds.push(i64::from(direct));
+        graph.finish();
     }
+    graph.templates(&seeds)
 }
 
-/// A written type has a `T` in it: the word itself, or a template struct
-/// with no type in `< >` but a bare `Result`. An array, a dictionary and
-/// a function have it when a type they name has it.
-fn names_any(
+fn type_dependencies(
     ty: &TypeName,
     place: &impl Fn(&TypeName) -> Option<usize>,
-    templates: &[bool],
+    graph: &mut Dependencies,
     program: &ast::Program,
 ) -> bool {
     if ty.library.is_none() && ty.name == ANY {
         return true;
     }
-    let inner = |ty: &TypeName| names_any(ty, place, templates, program);
+    let mut inner = |ty: &TypeName| type_dependencies(ty, place, graph, program);
     match &ty.list {
         Some(List::Array(of)) => return inner(of),
         Some(List::Dict(key, value)) => return inner(key) || inner(value),
-        Some(List::Function(takes, gives)) => return takes.iter().any(inner) || inner(gives),
+        Some(List::Function(takes, gives)) => return takes.iter().any(&mut inner) || inner(gives),
         None => {}
     }
     if !ty.args.is_empty() {
         return ty.args.iter().any(inner);
     }
-    place(ty).is_some_and(|index| {
+    if let Some(index) = place(ty) {
         let item = &program.structs[index];
-        templates[index]
-            && !holds_nothing(item)
-            && !item
-                .types
-                .first()
-                .is_some_and(|param| param.default.is_some())
-    })
+        if !holds_nothing(item) && !item.types.first().is_some_and(|param| param.default.is_some()) {
+            graph.add(index);
+        }
+    }
+    false
 }
 
 /// A struct that holds itself would be a row of parts with no end, and so
@@ -354,44 +339,36 @@ fn holds_itself(
     place: &impl Fn(&TypeName) -> Option<usize>,
     parents: &[Option<usize>],
 ) -> Result<(), Error> {
-    let named = |ty: &TypeName| {
-        let mut found = Vec::new();
-        structs_in(ty, program, place, &mut found);
-        found
-    };
-    let inside: Vec<Vec<usize>> = program
-        .structs
-        .iter()
-        .zip(parents)
-        .map(|(item, parent)| types_in(item).flat_map(named).chain(*parent).collect())
-        .collect();
+    let mut graph = Dependencies::new();
+    let mut ends = Vec::new();
+    let mut positions = Vec::new();
+    let mut targets = Vec::new();
     for (index, item) in program.structs.iter().enumerate() {
-        let fields = item.fields.iter().map(|field| (field.pos, vec![&field.ty]));
-        let cases = item
-            .cases
-            .iter()
-            .map(|case| (case.pos, case.data.iter().collect()));
-        for (pos, types) in fields.chain(cases) {
-            let mut seen = vec![false; program.structs.len()];
-            let holds = types
-                .into_iter()
-                .flat_map(named)
-                .any(|inner| inner == index || holds(&inside, inner, index, &mut seen));
-            if holds {
-                let message = if item.cases.is_empty() {
-                    format!(
-                        "a struct cannot hold itself, but `{}` holds itself through this field",
-                        item.name
-                    )
-                } else {
-                    format!(
-                        "an enum cannot hold itself, its value would never end, but `{}` holds itself through this case",
-                        item.name
-                    )
-                };
-                return Err(Error::at(pos, message));
+        let fields = item.fields.iter().map(|field| (field.pos, &field.ty));
+        let cases = item.cases.iter().flat_map(|case| case.data.iter().map(|ty| (case.pos, ty)));
+        for (pos, ty) in fields.chain(cases) {
+            structs_in(ty, program, place, &mut targets);
+            for target in targets.drain(..) {
+                graph.add(target);
+                positions.push((index, pos));
             }
         }
+        ends.push(graph.end());
+        if let Some(parent) = parents[index] {
+            graph.add(parent);
+            positions.push((index, item.pos));
+        }
+        graph.finish();
+    }
+    if let Some(edge) = graph.cycle(&ends) {
+        let (index, pos) = positions[edge];
+        let item = &program.structs[index];
+        let message = if item.cases.is_empty() {
+            format!("a struct cannot hold itself, but `{}` holds itself through this field", item.name)
+        } else {
+            format!("an enum cannot hold itself, its value would never end, but `{}` holds itself through this case", item.name)
+        };
+        return Err(Error::at(pos, message));
     }
     Ok(())
 }
@@ -421,16 +398,4 @@ fn structs_in(
     for arg in &ty.args {
         structs_in(arg, program, place, found);
     }
-}
-
-/// The struct `from` has the struct `wanted` somewhere inside it. `inside`
-/// are the structs each struct names in its fields.
-fn holds(inside: &[Vec<usize>], from: usize, wanted: usize, seen: &mut [bool]) -> bool {
-    if seen[from] {
-        return false;
-    }
-    seen[from] = true;
-    inside[from]
-        .iter()
-        .any(|inner| *inner == wanted || holds(inside, *inner, wanted, seen))
 }

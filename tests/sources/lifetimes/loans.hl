@@ -1,0 +1,61 @@
+test slice_lifetimes {
+    head = "main \{ xs = [\"a\" \"b\"]\n view = xs.slice(0, 1)\n small = view.slice(1, 1)\n"
+    accept(head + " print(small)\n xs.append(\"c\") }")
+    reject(head + " xs.append(\"c\")\n print(small) }", "borrowed by `small`")
+    reject(head + " xs[0] = \"c\"\n print(small) }", "borrowed by `small`")
+    reject(head + " other = xs\n print(view) }", "borrowed by `view`")
+    reject(head + " view.append(\"c\") }", "clone")
+    reject(head + " view[0] = \"c\" }", "clone")
+    reject(head + " saved = [view] }", "clone")
+    reject(head + " kept: [Text] = []\n kept.append(small[0]) }", "clone")
+    reject(head + " kept: [Text] = []\n for word in small \{ kept.append(word) } }", "clone")
+    reject("change [Text] \{ a.append(\"c\") }\n" + head + " change(view) }", "clone")
+    reject("first [Text] -> [Text] \{ p = a.slice(0, 0)\n p }\nmain \{}", "clone")
+    accept(head + " other = small.clone()\n other.append(\"c\")\n print(xs) }")
+}
+
+test text_slices {
+    head = "State \{ at: I64 word: Text }\nmain \{ s = State \{ at: 0 word: \"test\" }\n p = s.word.part(0, 1)\n"
+    accept(head + " s.at++\n print(p)\n s.word += \"!\" }")
+    reject(head + " s.word += \"!\"\n print(p) }", "borrowed by `p`")
+    reject(head + " p += \"!\" }", "clone")
+    reject("first Text -> Text = a.part(0, 0)\nmain \{}", "clone")
+    accept("first Text -> Text = a.part(0, 0).clone()\nmain \{}")
+}
+
+test named_loans {
+    reject("keep(a: &Text) -> Text = a\nmain \{ print(keep(\"x\")) }", "life.hl:1:26: `a` is lent to this code, so a `Text` it holds cannot move. A `.clone()` behind it gives a copy")
+    reject("keep [Text] -> [Text] \{ a.append(\"x\")\n a }\nmain \{ xs = [\"a\"]\n    print(keep(&xs)) }", "life.hl:4:17: `keep` takes this value, so no `&` stands in front of it")
+    reject("edit Text \{ a += \"b\" }\nmain \{ x = \"a\"\n edit(&x) }", "this argument changes, so it cannot be lent with `&`")
+    accept("show(x: &Text) \{ print(x) }\nmain \{ value = \"x\"\n show(&value)\n print(value) }")
+}
+
+test borrowed_array_lookups {
+    for expr in ["xs.first" "xs.last" "xs.first!" "xs.find(a.count > 0)"] {
+        head = "main \{ xs = [\"abc\"]\n word = " + expr + "\n"
+        accept(head + " print(word)\n xs.append(\"ok\") }")
+        reject(head + " xs.append(\"no\")\n print(word) }", "borrowed by `word`")
+    }
+}
+
+test array_getters {
+    head = "Table \{ keys: [Text] }\nTable \{ first_key -> Text? = keys.first\n last_key -> Text? = keys.last }\nmain \{ t = Table \{ keys: [\"a\"] }\n"
+    accept(head + " print(t.first_key)\n print(t.last_key)\n print(t.keys) }")
+    reject(head + " saved = t.first_key\n print(t.keys) }", "`t` moved away")
+}
+
+test task_scope {
+    head = "async later I64 = a\n"
+    reject(head + "bad = spawn later(1)\nmain \{}", "scoped task")
+    reject(head + "main \{ later(1); }", "unused future")
+    accept(head + "main \{ job = spawn later(1)\n print(job.join) }")
+    reject("change I64 \{ a++ }\nmain \{ task = spawn change(1) }", "cannot borrow a value to change it")
+}
+
+test heap_moves {
+    reject("main \{ h = Heap.new(\"one\")\n value = h.take()\n print(h) }", "moved away on line 2")
+    reject("read(a: &Heap<Text>) -> Text = a.take()\nmain \{}", "lent")
+    reject("main \{ h = Heap.new(1)\n copy = h.clone() }", "never copied")
+    reject("Box \{ child: Heap<Text> }\nmain \{ h = Heap.new(Box \{ child: Heap.new(\"one\") })\n print(h.child.take()) }", "cannot move out of a heap")
+    reject("File \{ name: Text }\nFile \{ drop \{ print(name) } }\nmain \{ f = File \{ name: \"x\" }\n name = f.name }", "cannot move out of a `File`")
+}

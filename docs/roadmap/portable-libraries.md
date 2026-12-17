@@ -6,25 +6,13 @@ program turns it into a native object for its own machine. The program stays
 a normal program of its system, linked by the linker of that system. 1
 program file that runs on every system is no goal here.
 
-## Now
+## Current format
 
-- A library file holds 3 parts: what it says about itself, its export as
-  Hilen code, and its machine code as 1 object file for each Hilen file, see
-  `src/libfile.rs`. The export is what the names of `export.hl` stand
-  for, written by the compiler.
-- The machine code is for the machine that built it. The `cc` of that
-  machine compiles the C of each Hilen file, so the objects have the CPU, the
-  calling convention and the object format of that machine: Mach-O on a mac,
-  ELF on Linux.
-- The file names no target, and `load` in `src/build/libraries.rs` checks
-  none. A library file from another system goes to `cc` as an object file,
-  and the link fails there.
-- `load` refuses a library file that another build of the compiler made,
-  with `another compiler made this library file, build the library again`.
-- A project names a library file with `lib = "libs/shapes.hllib"` and uses
-  it with no source of it. A library named by `path` is built from its
-  folder at the first use, with the options of the program, and kept in the
-  cache of the compiler once for each set of options.
+The [archive writer](../../standalone/archive.hl) stores the public Hilen
+code, signatures, dependencies, target identity and machine code.
+The loader checks the compiler and target before using an archive.
+A project selects a compiled library with `lib = "libs/shapes.hllib"`
+or a source folder with `path = "../shapes"`.
 
 ## Why an object file does not travel
 
@@ -83,13 +71,11 @@ its own system.
   the program takes it into its callers itself. A body that names what
   `export.hl` does not give ships as `{ .. }`.
 - The C that hilen writes of a Hilen file has no code for 1 target, see
-  `src/c_mode.rs`. The C compiler of each machine lays out every struct, and
+  `compiler/emit.hl`. The C compiler of each machine lays out every struct, and
   the table of each list type takes its sizes from it with `sizeof`.
 - The C compiler of a machine gives each call the calling rules of that
   machine.
-- The object of each C file is kept under a name made from its C and the
-  flags, see `src/build/objects.rs`.
-- A library from a folder is built at the first use and kept.
+- The compiler caches complete builds in `standalone/cache.hl`.
 
 ## The change
 
@@ -116,9 +102,7 @@ its own system.
 
 ### The checked program
 
-- The typed form the compiler checks and makes code from, see
-  `src/typed.rs`. Its types have no serde derives, so they need them, and the
-  form needs a version.
+- The typed program in `compiler/program.hl` needs a versioned file format.
 - The form is Hilen's own, so it does not change with the C compiler.
 - The WebAssembly backend could read it too, see
   [the WebAssembly plan](webassembly.md).
@@ -129,7 +113,7 @@ its own system.
 ### The C
 
 - The C that hilen writes of each Hilen file, the one a build compiles now,
-  see `src/c_mode.rs`.
+  see `compiler/emit.hl`.
 - The `cc` of the machine that uses the library compiles it, with the
   options of that build.
 - Anyone can read the code of the library.
@@ -140,7 +124,7 @@ its own system.
 
 ## Needed for any form
 
-- The file names the target of any machine code it holds, and `load` checks
+- The file names the target of any machine code it holds, and the loader checks
   it, with a message that says which target the file is for.
 - The C of the standard library builds on each system. `std/file.c` and
   `std/random.c` include POSIX headers like `dirent.h`, `unistd.h` and
@@ -149,7 +133,7 @@ its own system.
 - The C functions of the standard library that library code calls keep the
   same names and the same parameters on every system.
 - `import C "sqlite3"` becomes the flag `-lsqlite3`, the form of `cc`, in
-  `CLinks::flags` of `src/link.rs`. A linker of Windows names a
+  `compiler_arguments` in `standalone/main.hl`. A linker of Windows names a
   library another way. The file keeps the name, and the flag comes from the
   machine that links.
 - The C library is on the machine that links, and its headers on the
@@ -160,10 +144,10 @@ its own system.
   converts the value, so on Windows, where a `long` has 32 bits, a bigger
   value loses its high bits.
 - Texts go to C as `char *`, and a handle as the C type its line names, like
-  `SQLite3 = sqlite3 *`, see `c_side` in `src/c_mode/calls.rs`. So they have
+  `SQLite3 = sqlite3 *`, see `compiler/foreign_emit.hl`. So they have
   the size of a pointer of the target.
 - A library given to other people comes with no source to build it again.
-  So a newer compiler reads the file of an older one, where `load` now
+  So a newer compiler reads the file of an older one, where the loader
   refuses every other build of the compiler.
 
 ## Open questions

@@ -1,0 +1,52 @@
+test a_hilen_file_names_its_c_file {
+    driver_case([
+        "app/hilen.toml": `[package]
+        name = "app"
+        [dependencies]
+        shapes = { path = "../shapes" }`
+        "app/main.hl": `main { print(shapes.area(7)) }`
+        "shapes/hilen.toml": `[package]
+        name = "shapes"`
+        "shapes/export.hl": "area"
+        "shapes/round.hl": `area I64 -> I64 = a * a`
+    ], linked_files)!
+}
+
+linked_files(driver: Driver) -> Result {
+    answer = driver.success(["run" "app"])?
+    if answer != "49\n" { return Err(answer) }
+    root = driver.path("app/target/.c/app")
+    main = read_file(join_path(root, "main.c"))?
+    library = read_file(join_path(root, "shapes/round.c"))?
+    header = read_file(join_path(root, "shapes/shapes.h"))?
+    if not main.contains(`#include "shapes/shapes.h"`) { return Err(main) }
+    if not library.contains(`#include "shapes.h"`) { return Err(library) }
+    if not header.contains("int64_t hilen_fn_shapes_area(int64_t);") { return Err(header) }
+    Ok
+}
+
+test a_header_declares_its_functions_types_and_cases {
+    driver_case([
+        "sample.h": `typedef enum Shade { RED = 5, GREEN } Shade;
+        typedef struct Point { int x; } Point;
+        #define EMPTY
+        #define twice(x) ((x) * 2)
+        static inline int sample(void) { return twice(GREEN); }`
+        "main.hl": `import C <sample.h> {
+            sample -> I32
+        }
+        twice I64 = a + 1
+        main {
+            print(sample)
+            print(twice(8))
+        }`
+    ], imported_headers)!
+}
+
+imported_headers(driver: Driver) -> Result {
+    output = driver.success(["run" "-I." "main.hl"])?
+    if output != "12\n9\n" { return Err(output) }
+    code = read_file(driver.path("target/.c/main/main.c"))?
+    if not code.contains("#include <sample.h>") or code.contains("int32_t sample(") { return Err(code) }
+    Ok
+}

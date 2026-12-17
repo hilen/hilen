@@ -4,11 +4,15 @@
 use super::{super::Tables, Pattern, Told, holds_nothing};
 use crate::{
     ast::{BOOL, HEAP, TEXT, WEAK, function_type},
-    library::task_type,
     meta::BUILDER,
     number,
     typed::Type,
 };
+
+#[cfg(any(test, bootstrap))]
+use crate::library::task_type;
+#[cfg(not(bootstrap))]
+pub(super) mod native;
 
 impl Tables<'_> {
     /// A value of the type `ty` can stand where the pattern is written.
@@ -16,6 +20,26 @@ impl Tables<'_> {
     /// them, and a type name in the pattern that has no type yet takes the
     /// one here.
     pub(in crate::check) fn fits(&self, pattern: &Pattern, ty: Type, told: &mut Told) -> bool {
+        #[cfg(bootstrap)]
+        return self.reference_fits(pattern, ty, told);
+        #[cfg(not(bootstrap))]
+        {
+            #[cfg(test)]
+            let mut reference = told.clone();
+            let accepted = native::matches(self, pattern, ty, told);
+            #[cfg(test)]
+            {
+                assert_eq!(accepted, self.reference_fits(pattern, ty, &mut reference));
+                for at in 0..told.count() {
+                    assert!(told.get(at) == reference.get(at), "different binding at {at}");
+                }
+            }
+            accepted
+        }
+    }
+
+    #[cfg(any(test, bootstrap))]
+    fn reference_fits(&self, pattern: &Pattern, ty: Type, told: &mut Told) -> bool {
         if !self.settled(ty) {
             return true;
         }
@@ -58,18 +82,18 @@ impl Tables<'_> {
                 let types = self.told(&names, of).types();
                 args.iter()
                     .zip(types)
-                    .all(|(arg, ty)| self.fits(arg, ty, told))
+                    .all(|(arg, ty)| self.reference_fits(arg, ty, told))
             }
             Pattern::Array(inner) => match ty {
-                Type::Array(at) => self.fits(inner, self.element(at), told),
+                Type::Array(at) => self.reference_fits(inner, self.element(at), told),
                 _ => false,
             },
             Pattern::Heap(inner) => match ty {
-                Type::Heap(at) => self.fits(inner, self.heap_value(at), told),
+                Type::Heap(at) => self.reference_fits(inner, self.heap_value(at), told),
                 _ => false,
             },
             Pattern::Weak(inner) => match ty {
-                Type::Weak(at) => self.fits(inner, self.heap_value(at), told),
+                Type::Weak(at) => self.reference_fits(inner, self.heap_value(at), told),
                 _ => false,
             },
             Pattern::Builder(inner, case) => {
@@ -82,12 +106,12 @@ impl Tables<'_> {
                 let named = made
                     .case
                     .map(|at| self.structs[made.owner].cases[at].name.as_str());
-                named == case.as_deref() && self.fits(inner, Type::Struct(made.owner), told)
+                named == case.as_deref() && self.reference_fits(inner, Type::Struct(made.owner), told)
             }
             Pattern::Dict(key, value) => match ty {
                 Type::Dict(at) => {
                     let (key_type, value_type) = self.entry(at);
-                    self.fits(key, key_type, told) && self.fits(value, value_type, told)
+                    self.reference_fits(key, key_type, told) && self.reference_fits(value, value_type, told)
                 }
                 _ => false,
             },
@@ -100,10 +124,52 @@ impl Tables<'_> {
                     && takes
                         .iter()
                         .zip(taken)
-                        .all(|(pattern, ty)| self.fits(pattern, ty, told))
-                    && self.fits(gives, given, told)
+                        .all(|(pattern, ty)| self.reference_fits(pattern, ty, told))
+                    && self.reference_fits(gives, given, told)
             }
         }
+    }
+
+    pub(in crate::check) fn fit_signature(
+        &self,
+        pairs: &[(&Pattern, Type)],
+        result: Option<(&Pattern, Type)>,
+        told: &mut Told,
+    ) -> Option<usize> {
+        #[cfg(bootstrap)]
+        return self.reference_signature(pairs, result, told);
+        #[cfg(not(bootstrap))]
+        {
+            #[cfg(test)]
+            let mut reference = told.clone();
+            let failed = native::signature(self, pairs, result, told);
+            #[cfg(test)]
+            {
+                assert_eq!(failed, self.reference_signature(pairs, result, &mut reference));
+                for at in 0..told.count() {
+                    assert!(told.get(at) == reference.get(at), "different call binding at {at}");
+                }
+            }
+            failed
+        }
+    }
+
+    #[cfg(any(test, bootstrap))]
+    fn reference_signature(
+        &self,
+        pairs: &[(&Pattern, Type)],
+        result: Option<(&Pattern, Type)>,
+        told: &mut Told,
+    ) -> Option<usize> {
+        for (index, &(pattern, ty)) in pairs.iter().enumerate() {
+            if !self.reference_fits(pattern, ty, told) {
+                return Some(index);
+            }
+        }
+        if !told.all() && let Some((pattern, ty)) = result {
+            self.reference_fits(pattern, ty, told);
+        }
+        None
     }
 
     /// A pattern as a message names a value of it, like ``a `Pair<F64>` ``.

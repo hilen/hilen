@@ -1,0 +1,119 @@
+CEmitter {
+    lambda_label(id: I64) -> Text? {
+        site = program.functions[id].site
+        for step in program.statements {
+            if step.kind != SyntaxKind.Declare { continue }
+            expr = program.expressions[step.args[0]]
+            if expr.kind != SyntaxKind.Lambda or expr.target != id { continue }
+            name = program.locals[step.local].name.clone()
+            if not direct_symbol(name) { return None }
+            return Some(name)
+        }
+        owner = ""
+        for f in program.functions {
+            if f.lambda or f.site.file != site.file or f.site.pos.offset >= site.pos.offset { continue }
+            node = program.files[site.file].tree.nodes[f.site.node]
+            if program.files[site.file].tree.tokens[node.end - 1].end >= site.pos.offset { owner = f.name.clone() }
+        }
+        if owner.is_empty { return None }
+        Some("{owner}_line_{site.pos.line}")
+    }
+
+    standard_signature(ty: I64) -> Bool? {
+        item = program.types[ty].clone()
+        if item.output > LAST_BUILTIN or item.output == TEXT_TYPE { return None }
+        names: [Text] = []
+        params: [Text] = []
+        for inner in item.inputs {
+            if inner > LAST_BUILTIN or inner == TEXT_TYPE { return None }
+            names.append(program.types[inner].name.clone())
+            params.append(type_name(inner))
+        }
+        label = "fn_{names.join("_")}_to_{program.types[item.output].name}"
+        native_code.functions[ty] = label.clone()
+        result = type_name(item.output)
+        native_code.output += "typedef {result} (*{label})({params.join(", ")});\n"
+        if native_code.closures.contains(ty) {
+            extras = if params.is_empty { "" } else { ", " + params.join(", ") }
+            native_code.output += "typedef {result} (*closure_{label})(hilen_closure *{extras});\n"
+        }
+        Some(true)
+    }
+
+    standard_captures(id: I64, params: [Text]) -> Text? {
+        expr = program.expressions[native_code.lambdas[id]].clone()
+        if expr.fields.is_empty { return Some("") }
+        name = native_code.names[id].clone()
+        params.append("hilen_closure *closure")
+        code = ""
+        native_code.output += "typedef struct {name}_copies \{\n"
+        for field in expr.fields {
+            item = program.locals[field].clone()
+            if item.ty > LAST_BUILTIN or item.ty == TEXT_TYPE or not c_word(item.name) or c_reserved(item.name) or item.name == "closure" { return None }
+            ty = type_name(item.ty)
+            native_code.output += "    {ty} {item.name};\n"
+            code += "    {ty} {item.name} = (({name}_copies *)closure->copies)->{item.name};\n"
+        }
+        native_code.output += "} {name}_copies;\n"
+        Some(code)
+    }
+
+    standard_lambda(id: I64, expr: ProgramExpr) -> Text? {
+        if not native_code.done.contains(expr.target) { return None }
+        name = native_code.names[expr.target].clone()
+        if not native_code.closures.contains(expr.ty) { return Some(name) }
+        if expr.fields.is_empty { return Some("(hilen_closure)\{.function = (void (*)(void)){name}}") }
+        native_code.output += "    hilen_closure held{id} = hilen_closure_new(&{name}_type);\n"
+        for i = 0..expr.args.count {
+            rhs = standard_value(expr.args[i], false)?
+            key = program.locals[expr.fields[i]].name.clone()
+            native_code.output += "    (({name}_copies *)held{id}.copies)->{key} = {rhs};\n"
+        }
+        Some("held{id}")
+    }
+
+    standard_invoke(expr: ProgramExpr) -> Text? {
+        first = expr.args[0]
+        ty = program.expressions[first].ty
+        name = standard_place(first)?
+        args: [Text] = []
+        for i = 1..expr.args.count { args.append(standard_value(expr.args[i], false)?) }
+        list = args.join(", ")
+        if not native_code.closures.contains(ty) { return Some("{name}({list})") }
+        label = native_code.functions[ty]
+        more = if list.is_empty { "" } else { ", {list}" }
+        Some("({name}.type ? ((closure_{label}){name}.type->code)(&{name}{more}) : (({label}){name}.function)({list}))")
+    }
+
+    standard_number(id: I64) -> Bool? {
+        f = program.functions[id].clone()
+        steps = program.blocks[f.body].statements.clone()
+        if steps.count != 1 { return None }
+        step = program.statements[steps[0]].clone()
+        if step.kind != SyntaxKind.Leave or step.args.count != 1 { return None }
+        rhs = standard_real(step.args[0], false)?
+        native_code.output += "{location(f.site)}static constexpr double {native_code.numbers[id]} = {rhs};\n"
+        native_code.done.insert(id)
+        Some(true)
+    }
+
+    standard_real(id: I64, nested: Bool) -> Text? {
+        expr = program.expressions[id].clone()
+        if expr.kind == SyntaxKind.Constant and expr.target == MATH_PI { return Some("{PI}") }
+        if expr.kind == SyntaxKind.Atom {
+            literal = simple_real(id, false)
+            if literal.is_empty { return None }
+            return Some(literal)
+        }
+        if expr.kind == SyntaxKind.Variable { return standard_local(expr.target) }
+        if expr.kind == SyntaxKind.Call and native_code.numbers.contains(expr.target) and native_code.done.contains(expr.target) { return Some(native_code.numbers[expr.target].clone()) }
+        if expr.kind != SyntaxKind.Binary { return None }
+        op = c_operator(program.token(expr.site).kind)
+        if not ["+" "-" "*" "/"].contains(op) { return None }
+        left = standard_real(expr.args[0], true)?
+        right = standard_real(expr.args[1], true)?
+        value = "{left} {op} {right}"
+        if nested { return Some("({value})") }
+        Some(value)
+    }
+}

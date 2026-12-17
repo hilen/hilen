@@ -1,13 +1,15 @@
 //! `hl fmt` reads a program on stdin and prints it formatted.
 
 use std::{
+    env::var_os,
     fs::read_to_string,
     io::Write,
     process::{Command, Output, Stdio},
 };
 
 fn fmt(source: &str) -> Output {
-    let mut child = Command::new(env!("CARGO_BIN_EXE_hl"))
+    let compiler = var_os("HILEN_TEST_COMPILER").unwrap_or_else(|| env!("CARGO_BIN_EXE_hl").into());
+    let mut child = Command::new(compiler)
         .arg("fmt")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -106,6 +108,27 @@ fn fmt_moves_the_lines_of_a_raw_text_with_its_code() {
         String::from_utf8(output.stdout).unwrap(),
         "main {\n    if true {\n        text = `{\n          \"x\": 1,\n\n          \"y\": 2\n        }`\n        print(`a\n        b`.size)\n    }\n}\n"
     );
+}
+
+#[test]
+fn nested_raw_text_keeps_spaces_on_a_blank_line() {
+    let source = r#"main {
+text = #`print(`one`)
+  
+{two}
+`#
+}
+"#;
+    let expected = r#"main {
+    text = #`print(`one`)
+      
+    {two}
+    `#
+}
+"#;
+    let output = fmt(source);
+    assert!(output.status.success());
+    assert_eq!(String::from_utf8(output.stdout).unwrap(), expected);
 }
 
 /// The `< >` of declared type names and of the types of a call stand

@@ -1,0 +1,5 @@
+[package]
+name = "self_host"
+
+[dependencies]
+compiler = { path = "../../../compiler" }

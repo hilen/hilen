@@ -1,0 +1,352 @@
+sample(source: Text) -> Result<compiler.TypedProgram> {
+    tree = compiler.parse_source(source)?
+    unit = compiler.SourceUnit { path: "life.hl" tree: tree }
+    compiler.check_program([unit])
+}
+
+accept(source: Text) {
+    sample(source) {
+        Ok(_) {}
+        Err(why) {
+            print(why)
+            expect(false)
+        }
+    }
+}
+
+reject(source: Text, message: Text) {
+    sample(source) {
+        Ok(_) expect(false)
+        Err(why) {
+            if not why.contains(message) { print(why) }
+            expect(why.contains(message))
+        }
+    }
+}
+
+test text_moves_and_numbers_copy {
+    accept("main \{ x = 1\n y = x\n print(x)\n print(y) }")
+    accept("main \{ x = \"abc\"\n print(x)\n y = x\n x = \"def\"\n print(x)\n print(y) }")
+    reject("main \{ x = \"abc\"\n y = x\n print(x) }", "life.hl:3:8: `x` moved away on line 2")
+}
+
+test fields_move_separately {
+    head = "Pair \{ first: Text second: Text }\nmain \{ p = Pair \{ first: \"a\" second: \"b\" }\n x = p.first\n"
+    accept(head + " y = p.second\n print(x)\n print(y) }")
+    reject(head + " print(p) }", "a part of `p` moved away on line 3")
+    reject(head + " print(p.first) }", "a part of `p` moved away on line 3")
+}
+
+test call_effects {
+    head = "relay(x: Text) \{ keep(x) }\nkeep(y: Text) \{ s = y\n print(s) }\nmain \{ t = \"a\"\n"
+    reject(head + " relay(t)\n print(t) }", "`t` moved away on line 5")
+    accept("show(x: Text) \{ print(x) }\nmain \{ t = \"a\"\n show(t)\n show(t) }")
+    reject("take(x: &Text) -> Text = x\nmain \{}", "`x` is lent")
+}
+
+test call_conflicts {
+    head = "update(a: I64, b: I64) \{ a += b }\n"
+    reject(head + "main \{ n = 1\n update(n, n) }", "another argument")
+    accept(head + "Pair \{ x: I64 y: I64 }\nmain \{ p = Pair \{ x: 1 y: 2 }\n update(p.x, p.y) }")
+}
+
+test conditional_move {
+    head = "main \{ t = \"a\"\n if true \{ x = t\n"
+    accept(head + " return }\n print(t) }")
+    reject(head + " print(x) }\n print(t) }", "`t` moved away on line 2")
+    accept(head + " print(x) }\n t = \"b\"\n print(t) }")
+}
+
+test loop_moves {
+    head = "main \{ t = \"a\"\n while true \{ x = t\n"
+    accept(head + " t = x }\n print(t) }")
+    accept(head + " return }\n print(t) }")
+    reject(head + " print(x) } }", "`t` moves in a loop")
+    reject(head + " continue } }", "`t` moves in a loop")
+    reject(head + " break }\n print(t) }", "`t` moved away on line 2")
+}
+
+test forwarding {
+    head = "pass(x: Text) -> Text = x\nnext(y: Text) -> Text = pass(y)\nmain \{ t = \"abc\"\n"
+    accept(head + " print(next(t))\n print(t) }")
+    reject(head + " z = next(t)\n print(t) }", "`t` moved away on line 4")
+}
+
+test cleanup_paths {
+    sample("main \{ a = [1]\n b = a\n if true \{ c = [2]\n return }\n print(b) }") {
+        Ok(p) {
+            entry = p.functions[p.entry].body
+            items = p.blocks[entry].statements
+            branch = p.statements[items[2]].blocks[0]
+            body = p.blocks[branch].statements
+            dest = p.statements[items[1]].local
+            inner = p.statements[body[0]].local
+            expect(p.ownership.moves.count == 1)
+            exit = p.ownership.exits[body[1]]
+            expect(exit.count == 2 and exit[0] == inner and exit[1] == dest)
+            drops = p.ownership.drops[entry]
+            expect(drops.count == 1 and drops[0] == dest)
+            expect(p.ownership.drops[branch].is_empty)
+        }
+        Err(why) {
+            print(why)
+            expect(false)
+        }
+    }
+}
+
+test array_ownership {
+    head = "main \{ xs = [\"a\" \"b\"]\n word = xs[0]\n"
+    accept(head + " print(word)\n xs.append(\"c\")\n print(xs) }")
+    reject(head + " xs.append(\"c\")\n print(word) }", "borrowed by `word`")
+    reject(head + " xs = [\"c\"]\n print(word) }", "borrowed by `word`")
+    reject(head + " print(xs)\n other = [word] }", "`xs` moved away on line 2")
+    reject(head + " while true \{ print(word)\n xs.append(\"c\") } }", "borrowed by `word`")
+    reject("main \{ x = \"a\"\n xs: [Text] = []\n xs.append(x)\n print(x) }", "`x` moved away on line 3")
+}
+
+test index_conflicts {
+    head = "update(a: I64, b: I64) \{ a += b }\nmain \{ xs = [1 2]\n"
+    accept(head + " update(xs[0], xs[1]) }")
+    reject(head + " update(xs[0], xs[0]) }", "another argument")
+    reject(head + " i = 1\n update(xs[i], xs[0]) }", "another argument")
+}
+
+test field_assignment {
+    head = "Pair \{ x: Text y: Text }\nmain \{ p = Pair \{ x: \"x\" y: \"y\" }\n"
+    accept(head + " a = p.x\n p.x = \"other\"\n print(p) }")
+    reject(head + " a = p.x\n p.y = \"other\"\n print(p) }", "a part of `p` moved away")
+    reject(head + " a = p\n p.y = \"other\" }", "`p` moved away")
+}
+
+test short_circuit_cleanup {
+    sample("take [I64] -> Bool \{ kept = a\n true }\nmain \{ xs = [1]\n print(false and take(xs)) }") {
+        Ok(p) {
+            entry = p.functions[p.entry].body
+            items = p.blocks[entry].statements
+            owner = p.statements[items[0]].local
+            expect(p.ownership.drops[entry].contains(owner))
+        }
+        Err(why) {
+            print(why)
+            expect(false)
+        }
+    }
+}
+
+test receiver_modes {
+    head = "Counter \{ n: I64 }\nCounter \{ bump(step: I64) \{ n += step } }\nmain \{ c = Counter \{ n: 1 }\n"
+    sample(head + " c.bump(2)\n print(c.n) }") {
+        Ok(p) {
+            expect(p.ownership.changes.count == 1)
+            expect(p.ownership.changes.contains(p.functions[0].receiver))
+        }
+        Err(why) {
+            print(why)
+            expect(false)
+        }
+    }
+    accept(head + " c.bump(c.n) }")
+    getter = "Box \{ name: Text }\nBox \{ get -> Text = name }\nmain \{ b = Box \{ name: \"x\" }\n"
+    accept(getter + " print(b.get)\n print(b) }")
+    reject(getter + " value = b.get\n print(b) }", "`b` moved away")
+}
+
+test match_ownership {
+    head = "Parcel \{ Letter(Text) Empty }\nmain \{ text = \"abc\"\n p: Parcel = Letter(text)\n"
+    reject(head + " print(text) }", "`text` moved away on line 3")
+    accept(head + " p \{ Letter(_) \{} Empty \{} }\n print(p) }")
+    accept(head + " p \{ Letter(note) \{ print(note)\n return } Empty \{} }\n print(p) }")
+    reject(head + " p \{ Letter(note) print(note) Empty \{} }\n print(p) }", "`p` moved away on line 4")
+    reject(head + " p \{ Letter(note) \{ kept = note\n print(note) } Empty \{} } }", "`note` moved away")
+}
+
+test pattern_parameters {
+    head = "read(p: Text?) \{ p \{ Some(word) print(word) None \{} } }\n"
+    accept(head + "main \{ t: Text? = Some(\"abc\")\n read(t)\n read(t) }")
+    take = "extract(p: Text?) -> Text \{ p \{ Some(word) word None \"\" } }\n"
+    reject(take + "main \{ t: Text? = Some(\"abc\")\n x = extract(t)\n print(t) }", "`t` moved away")
+}
+
+test early_cleanup {
+    sample("work(data: [I64]?, item: Result<[I64]>) -> Result<[I64]> \{ data \{ Some(xs) \{ other = [2]\n value = item?\n return Ok(value) } None \{ return Err(\"none\") } } }\nmain \{}") {
+        Ok(p) {
+            entry = p.blocks[p.functions[0].body]
+            arms = p.statements[entry.statements[0]]
+            binding = arms.bindings[0][0]
+            items = p.blocks[arms.blocks[0]].statements
+            other = p.statements[items[0]].local
+            question = p.statements[items[1]].args[0]
+            early = p.ownership.early[question]
+            expect(early.count == 2 and early[0] == binding and early[1] == other)
+            expect(p.ownership.moves.contains(p.expressions[question].args[0]))
+            expect(p.ownership.exits[items[2]].contains(binding))
+        }
+        Err(why) {
+            print(why)
+            expect(false)
+        }
+    }
+    reject("unwrap(x: Text?) -> Text? \{ s = x?\n print(x)\n Some(s) }\nmain \{}", "`x` moved away on line 1")
+}
+
+test dictionary_stores {
+    head = "main \{ key = \"abc\"\n value = [1]\n"
+    literal = head + " items = [key: value]\n"
+    reject(literal + " print(key) }", "`key` moved away on line 3")
+    reject(literal + " print(value) }", "`value` moved away on line 3")
+    store = head + " items: [Text: [I64]] = [:]\n items[key] = value\n"
+    reject(store + " print(key) }", "`key` moved away on line 4")
+    reject(store + " print(value) }", "`value` moved away on line 4")
+    accept("main \{ items = [\"a\": 1]\n k = \"a\"\n items[k] = items[k] + 1\n print(items) }")
+}
+
+test dictionary_borrows {
+    head = "main \{ items = [\"a\": [1]]\n k = \"a\"\n"
+    accept(head + " print(items.contains(k))\n print(items.get(k))\n print(items[k])\n print(k)\n keys = items.keys\n print(items) }")
+    for expr in ["items[k]" "items.get(k)"] {
+        start = head + " found = " + expr + "\n"
+        accept(start + " print(found)\n items[\"a\"] = [2] }")
+        reject(start + " items[\"a\"] = [2]\n print(found) }", "borrowed by `found`")
+        reject(start + " list = [found]\n print(items) }", "`items` moved away on line 3")
+    }
+}
+
+test indexed_assignment {
+    head = "main \{ xs = [[1]]\n value = [2]\n"
+    reject(head + " xs[0] = value\n print(value) }", "`value` moved away on line 3")
+    reject(head + " item = xs[0]\n xs[0] = value\n print(item) }", "borrowed by `item`")
+    accept(head + " item = xs[0]\n print(item)\n xs[0] = value\n print(xs) }")
+}
+
+test each_ownership {
+    head = "main \{ words = [\"a\" \"b\"]\n for word in words \{ "
+    accept(head + "print(word) }\n words.append(\"c\")\n print(words) }")
+    reject(head + "words.append(\"c\") } }", "loop walks")
+    reject(head + "words[0] = \"c\" } }", "loop walks")
+    reject(head + "words = [\"c\"] } }", "loop walks")
+    reject(head + "word = \"c\" } }", "element of its loop")
+    reject(head + "if true \{ x = word } }\n print(words) }", "`words` moved away on line 2")
+    reject("grow(xs: [Text]) \{ xs.append(\"c\") }\n" + head + "grow(words) } }", "loop walks")
+}
+
+test each_cleanup {
+    sample("work(xs: [[I64]], flag: Bool) -> Result \{ for item in xs \{ if flag \{ break }\n if flag \{ continue }\n if flag \{ return Ok }\n status: Result = Ok\n status? }\n Ok }\nmain \{}") {
+        Ok(p) {
+            entry = p.blocks[p.functions[0].body]
+            loop = p.statements[entry.statements[0]]
+            body = loop.blocks[0]
+            items = p.blocks[body].statements
+            expect(p.ownership.drops[body].contains(loop.local))
+            expect(not p.ownership.drops[body].contains(loop.iterator))
+            for i = 0..3 {
+                arm = p.statements[items[i]].blocks[0]
+                exit = p.blocks[arm].statements[0]
+                drops = p.ownership.exits[exit]
+                expect(drops.contains(loop.local))
+                expect(drops.contains(loop.iterator) == (i == 2))
+            }
+            question = p.statements[items[4]].args[0]
+            early = p.ownership.early[question]
+            status = p.statements[items[3]].local
+            expect(not p.ownership.moves.contains(p.expressions[question].args[0]))
+            expect(early.count == 3 and early[0] == loop.local and early[1] == status and early[2] == loop.iterator)
+        }
+        Err(why) {
+            print(why)
+            expect(false)
+        }
+    }
+}
+
+test nested_iterators {
+    sample("first(groups: [[[I64]]]) -> [I64] \{ for group in groups \{ for row in group \{ return row } }\n [0] }\nmain \{}") {
+        Ok(p) {
+            entry = p.blocks[p.functions[0].body]
+            outer = p.statements[entry.statements[0]]
+            inner = p.statements[p.blocks[outer.blocks[0]].statements[0]]
+            exit = p.blocks[inner.blocks[0]].statements[0]
+            drops = p.ownership.exits[exit]
+            expect(p.ownership.takes.contains(p.functions[0].params[0]))
+            expect(drops.count == 2 and drops[0] == inner.iterator and drops[1] == outer.iterator)
+        }
+        Err(why) {
+            print(why)
+            expect(false)
+        }
+    }
+}
+
+test text_updates {
+    head = "main \{ s = \"abc\"\n t = \"a\"\n"
+    accept(head + " print(s.size)\n print(s.starts_with(t))\n combined = s + t\n s += t\n print(t)\n print(s) }")
+    reject(head + " kept = s\n s += t }", "`s` moved away on line 3")
+    reject(head + " kept = s\n print(s.count) }", "`s` moved away on line 3")
+    reject(head + " kept = t\n print(s.contains(t)) }", "`t` moved away on line 3")
+}
+
+test set_ownership {
+    head = "main \{ names = Set<Text>()\n name = \"abc\"\n"
+    accept(head + " print(names.contains(name))\n other = Set<Text>()\n print(names.difference(other).values)\n print(other)\n print(names.insert(name))\n print(names) }")
+    reject(head + " print(names.insert(name))\n print(name) }", "`name` moved away on line 3")
+    reject(head + " saved = names\n print(names.insert(name)) }", "`names` moved away on line 3")
+}
+
+test conditional_values {
+    start = "main \{ xs = [1]\n ys = [2]\n"
+    choice = "if true \{ xs } else \{ ys }"
+    accept(start + " print(" + choice + ")\n copy = (" + choice + ").clone()\n print(xs)\n print(ys) }")
+    for name in ["xs" "ys"] {
+        reject(start + " kept = " + choice + "\n print(" + name + ") }", "moved away on line 3")
+    }
+    accept(start + " same = if true \{ xs } else \{ xs }\n print(same) }")
+    reject(start + " for item in (" + choice + ") \{ ys.append(item) } }", "loop walks")
+    reject("keep(left: [I64], right: [I64]) -> [I64] \{ print(left)\n right }\n" + start + " print(keep(" + choice + ", ys)) }", "an earlier argument")
+}
+
+test conditional_cleanup {
+    sample("main \{ xs = [1]\n ys = [2]\n kept = if true \{ xs } else \{ ys } }") {
+        Ok(p) {
+            entry = p.functions[p.entry].body
+            items = p.blocks[entry].statements
+            choice = p.expressions[p.statements[items[2]].args[0]]
+            expect(p.ownership.moves.contains(choice.args[1]))
+            expect(p.ownership.moves.contains(choice.args[2]))
+            expect(p.ownership.drops[entry].count == 3)
+        }
+        Err(why) {
+            print(why)
+            expect(false)
+        }
+    }
+}
+
+test match_values {
+    head = "main \{ data: [I64]? = Some([1])\n"
+    choice = "data \{ Some(item) item None [2] }"
+    accept(head + " print(" + choice + ")\n print(data) }")
+    reject(head + " kept = " + choice + "\n print(data) }", "`data` moved away")
+    reject("change(xs: [I64]) -> I64 \{ xs.append(0)\n 1 }\n" + head + " n = data \{ Some(item) change(item) None 0 } }", "read-only pattern binding")
+    sample(head + " kept = " + choice + "\n print(kept) }") {
+        Ok(p) {
+            entry = p.blocks[p.functions[p.entry].body]
+            choice_id = p.statements[entry.statements[1]].args[0]
+            match_expr = p.expressions[choice_id]
+            expect(not p.ownership.moves.contains(match_expr.args[1]))
+            expect(p.ownership.drops[p.functions[p.entry].body].count == 2)
+        }
+        Err(why) {
+            print(why)
+            expect(false)
+        }
+    }
+}
+
+test array_methods {
+    head = "main \{ xs = [\"a\"]\n item = xs[0]\n"
+    accept(head + " print(xs.contains(item))\n print(xs.sorted)\n print(item) }")
+    reject(head + " print(xs.pop)\n print(item) }", "borrowed by `item`")
+    reject(head + " xs.remove(0)\n print(item) }", "borrowed by `item`")
+}
+
+main {}

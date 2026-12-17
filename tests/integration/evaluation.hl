@@ -1,0 +1,327 @@
+test a_call_stays_where_c_could_run_it_in_another_order {
+    prints(`show(a: I64, b: I64) { print(a - b) }
+    mark I64 -> I64 {
+        print(a)
+        a
+    }
+    main {
+        show(mark(3), mark(1))
+        show(mark(4), mark(6))
+        print(false and mark(7) == 7)
+        print(if true { 2 } else { mark(8) })
+    }`, `3
+    1
+    2
+    4
+    6
+    -2
+    false
+    2
+    `)
+}
+
+test a_read_through_self_is_a_read_of_a_local {
+    freed(`Counter { value: I64 }
+    Counter {
+        bump -> I64 {
+            value++
+            value
+        }
+        pair {
+            print(self.value - self.bump)
+            print(self.bump - self.value)
+        }
+    }
+    main {
+        c = Counter { value: 9 }
+        c.pair()
+        print(c.value)
+    }`, `-1
+    0
+    11
+    `)
+}
+
+test an_element_is_read_where_it_is_found {
+    freed(`pick I64 -> I64 {
+        print(a)
+        a
+    }
+    main {
+        list = [11 22 33]
+        print(list[pick(2)] - list[pick(1)])
+        print(list[pick(0)] + pick(4))
+    }`, `2
+    1
+    11
+    0
+    4
+    15
+    `)
+}
+
+test a_local_read_after_its_move_keeps_it {
+    freed(`move Text -> Text {
+        first = a
+        second = first
+        first = "new"
+        print(first)
+        second
+    }
+    main { print(move("old")) }`, "new\nold\n")
+}
+
+test a_move_in_a_block_that_goes_on_stays {
+    freed(`show(flag: Bool) {
+        words = ["one" "two"]
+        if flag {
+            taken = words
+            print(taken[0])
+        }
+        print("done")
+    }
+    main {
+        show(true)
+        show(false)
+    }`, "one\ndone\ndone\n")
+}
+
+test a_field_with_the_name_of_the_copy_stays {
+    freed(`Letter { copy: Text }
+    send Text -> Letter {
+        copy = a
+        Letter { copy: copy }
+    }
+    main {
+        copy = send("text")
+        print(copy.copy)
+    }`, "text\n")
+}
+
+test parens_that_order_operators_stay {
+    prints(`combine(x: I64, y: I64, z: I64) {
+        print((x + y) * z)
+        print(x - (y - z))
+        print((if x > y { x } else { y }) + z)
+        print(I32(x % y))
+    }
+    main { combine(8, 3, 5) }`, "55\n10\n13\n2\n")
+}
+
+test a_name_of_the_source_stays_where_c_lets_it {
+    source = `square F64 = a * a
+    main {
+        int = 3.0
+        case = square(int)
+        print(case)
+    }`
+    prints(source.clone(), "9\n")
+    code = generated_c(source)
+    expect(code.contains("double square("))
+    expect(not code.contains("double int = ") and not code.contains("double case = "))
+}
+
+test the_program_keeps_its_names_apart_from_the_headers {
+    prints(`SIZE_MAX = 42
+    int64_mul F64 = a * 2
+    double_hash F64 = a + 1
+    main {
+        print(SIZE_MAX)
+        print(int64_mul(3))
+        print(double_hash(7))
+    }`, "42\n6\n8\n")
+}
+
+test a_local_that_moves_at_its_end_is_read_where_it_is {
+    source = `File { name: Text }
+    numbers -> [I64] {
+        out = [3 5]
+        out.append(8)
+        out
+    }
+    file Text -> File = File { name: a }
+    main {
+        print(numbers())
+        print(file("a" + "b").name)
+    }`
+    expect(copy_report(source.clone(), 0) == "[3 5 8]\nab\n")
+    freed(source, "[3 5 8]\nab\n")
+}
+
+test a_copy_read_once_reads_the_place {
+    source = `File { name: Text }
+    File {
+        drop { print("drop {name}") }
+    }
+    consume(flag: Bool) {
+        f = File { name: "file" }
+        if flag {
+            taken = f
+            print(taken.name)
+        }
+        print("end")
+    }
+    main {
+        consume(true)
+        consume(false)
+    }`
+    freed(source, "file\ndrop file\nend\nend\ndrop file\n")
+}
+
+test a_copy_read_on_2_lines_reads_the_place {
+    source = `make Text -> Result<Text> = Ok(a + "!")
+    join Text -> Result<Text> {
+        made = "hello "
+        value = make(a)?
+        made += value
+        Ok(made)
+    }
+    main { print(join("world")!) }`
+    freed(source.clone(), "hello world!\n")
+    expect(copy_report(source, 0) == "hello world!\n")
+}
+
+test a_read_of_what_the_call_gives_runs_after_it {
+    freed(`index I64 -> I64 {
+        print(a)
+        a
+    }
+    main {
+        places = [3 6]
+        places[index(1)] = 9
+        print(places[index(1)])
+        print(places[index(0)])
+    }`, "1\n1\n9\n0\n3\n")
+}
+
+test a_cast_of_a_group_is_1_value {
+    prints(`show(a: I64, b: I64) {
+        print(I32(a % b) + I32(7))
+        print(F64(a + b) / 2)
+        print(I64(F64(a) / F64(b)) * 2)
+    }
+    main { show(11, 4) }`, "10\n7.5\n4\n")
+}
+
+test a_changing_call_goes_where_its_struct_is_not_read {
+    source = `Point { x: F64 }
+    Point {
+        grow F64 -> F64 {
+            x += a
+            x
+        }
+    }
+    main {
+        p = Point { x: 2 }
+        k = p.grow(1)
+        print(k)
+        print(p.grow(2) + p.x)
+        print(p.x + p.grow(3))
+    }`
+    prints(source.clone(), "3\n10\n13\n")
+    code = generated_c(source)
+    expect(not code.contains("Point_grow(&p, 2.0) + p.x"))
+    expect(not code.contains("p.x + Point_grow(&p, 3.0)"))
+}
+
+test an_element_read_and_a_function_value_go_into_the_line {
+    prints(`Point { x: F64 }
+    use(f: F64 -> F64, points: [Point]) -> F64 = f(points[0].x)
+    main {
+        step = 3.0
+        print(use(a + step, [Point { x: 7 }]))
+    }`, "10\n")
+}
+
+test a_word_is_a_whole_word {
+    prints(`late_2 I64 = a + 1
+    my_late I64 = late_2(a)
+    main {
+        given = 5
+        given_2 = 9
+        print("given")
+        print(late(given))
+        print(my_late(given_2))
+    }
+    late I64 = a * 2`, "given\n10\n10\n")
+}
+
+test a_field_of_a_new_value_is_no_write {
+    prints(`Pair { first: I64 second: I64 }
+    next I64 -> I64 {
+        print(a)
+        a + 1
+    }
+    make I64 -> Pair = Pair { first: next(a) second: a }
+    main {
+        pair = make(9)
+        print(pair.first)
+        print(pair.second)
+    }`, "9\n10\n9\n")
+}
+
+test a_place_written_through_a_pointer_is_no_read {
+    prints(`Point { x: I64 }
+    change(mut p: Point, value: I64) {
+        p.x = value + 1
+    }
+    main {
+        p = Point { x: 2 }
+        change(p, 8)
+        print(p.x)
+    }`, "9\n")
+}
+
+test a_pure_call_keeps_no_call_apart {
+    prints(`half F64 = a / 2
+    show F64 = half(a) + sqrt(16)
+    main { print(show(12)) }`, "10\n")
+}
+
+test calls_that_only_stop_run_in_either_order {
+    freed(`main {
+        count = [1 2 3]
+        count[1] = count[0] + count[2]
+        print(count[1] * count[2])
+    }`, "12\n")
+}
+
+test every_name_of_the_standard_library_is_kept_from_a_program {
+    for name in ["double_hash" "float_hash" "int64_mul" "uint8_add" "int128_hash" "hilen_clock"] {
+        source = "{name} F64 = a * 2\nmain \{ print(\"answer\")\n print({name}(3)) }"
+        prints(source, "answer\n6\n")
+    }
+}
+
+test a_call_goes_into_the_call_that_takes_it {
+    source = `half F64 = a / 2
+    twice F64 = 2 * a
+    main {
+        result = twice(half(10))
+        print(result)
+    }`
+    prints(source.clone(), "10\n")
+    code = generated_c(source)
+    expect(code.contains("twice(half(10.0))"))
+}
+
+test a_value_that_stands_alone_has_no_parens {
+    code = generated_c(`twice F64 = 2 * a
+    main { print(twice(5)) }`)
+    expect(code.contains("return 2.0 * a;"))
+}
+
+test fields_through_pointers_use_arrows {
+    source = `Point { x: F64 }
+    Point {
+        double = x * 2
+    }
+    main {
+        p = Point { x: 4 }
+        print(p.double)
+    }`
+    prints(source.clone(), "8\n")
+    code = generated_c(source)
+    expect(code.contains("self->x"))
+    expect(not code.contains("(*self).x"))
+}

@@ -1,0 +1,121 @@
+test a_unit_sees_itself_then_the_standard_library_then_the_libraries_it_uses {
+    names = compiler.Declarations.new
+    names.define(-2, "sqrt", 1)
+    names.define(0, "area", 2)
+    names.define(1, "area", 3)
+    names.define(1, "ring", 4)
+    names.define(2, "away", 5)
+    names.define(-1, "mine", 6)
+    expect(names.resolve(-1, "mine", [0 1]).index == 6)
+    expect(names.resolve(-1, "sqrt", [0 1]).index == 1)
+    expect(names.resolve(-1, "ring", [0 1]).index == 4)
+    expect(names.resolve(-1, "area", [0 1]).ambiguous)
+    expect(names.resolve(-1, "away", [0 1]).index == -1)
+    expect(names.resolve(1, "area", [0]).index == 3)
+    expect(names.resolve(0, "area", []).index == 2)
+    expect(names.resolve(0, "ring", []).index == -1)
+    expect(names.resolve(0, "mine", []).index == -1)
+}
+
+test a_name_is_taken_by_the_unit_the_standard_library_or_a_used_library {
+    names = compiler.Declarations.new
+    names.define(-2, "sqrt", 1)
+    names.define(0, "area", 2)
+    names.define(1, "ring", 3)
+    names.define(-1, "mine", 4)
+    expect(names.resolve(-1, "mine", [1]).index == 4)
+    expect(names.resolve(-1, "sqrt", [1]).unit == -2)
+    expect(names.resolve(-1, "ring", [1]).unit == 1)
+    expect(names.resolve(-1, "area", [1]).index == -1)
+    expect(names.resolve(1, "area", [0]).unit == 0)
+}
+
+test visibility_agrees_for_all_declaration_combinations {
+    units = [-1 -2 0 1 2]
+    imports: [[U64]] = [[2 0 1] [] [] [0] [1 0]]
+    for mask = 0..32 {
+        names = compiler.Declarations.new
+        for i = 0..units.count {
+            if bit(mask, i) {
+                names.define(units[i], "Point", i)
+                names.define(units[i], "Point", 10 + i)
+            }
+        }
+        for i = 0..units.count {
+            unit = units[i]
+            expect(names.find(unit, "Point") == if bit(mask, i) { 10 + i } else { -1 })
+            expect(names.find(unit, "absent") == -1)
+            expect(names.resolve(unit, "absent", imports[i]).index == -1)
+            found = names.resolve(unit, "Point", imports[i])
+            visible: [I64] = []
+            if bit(mask, i) { visible.append(i) }
+            else if bit(mask, 1) { visible.append(1) }
+            else {
+                for library in imports[i] {
+                    index = I64(library) + 2
+                    if bit(mask, index) { visible.append(index) }
+                }
+            }
+            expect(found.ambiguous == (visible.count > 1))
+            if visible.is_empty { expect(found.index == -1) }
+            else {
+                expect(found.unit == units[visible[0]])
+                expect(found.index == 10 + visible[0])
+            }
+        }
+    }
+}
+
+test the_first_letter_tells_a_struct_from_a_function {
+    tree = compiler.parse_source(`Point {}
+    C {}
+    main {}
+    _tool {}`)!
+    items = tree.nodes[tree.nodes.count - 1].parts
+    expect(items.count == 4)
+    expect(tree.nodes[items[0]].kind == compiler.SyntaxKind.Structure)
+    expect(tree.nodes[items[1]].kind == compiler.SyntaxKind.Structure)
+    expect(tree.nodes[items[2]].kind == compiler.SyntaxKind.Function)
+    expect(tree.nodes[items[3]].kind == compiler.SyntaxKind.Function)
+}
+
+test a_constant_stands_in_capitals_and_a_local_in_small_letters {
+    for name in ["PI" "I" "MAX_2" "A_B" "x" "move_by" "x2" "_rest" "Point" "myValue" "Tau"] {
+        upper = name == "PI" or name == "I" or name == "MAX_2" or name == "A_B"
+        lower = name == "x" or name == "move_by" or name == "x2" or name == "_rest"
+        checked_constant(name) {
+            Ok(_) expect(upper)
+            Err(why) expect(not upper and why.contains("written in capitals"))
+        }
+        checked_source("main \{ {name}: I64 = 1 }") {
+            Ok(_) expect(lower)
+            Err(why) expect(not lower and why.contains("written in small letters"))
+        }
+    }
+}
+
+test a_wrong_name_gets_its_right_form {
+    local_names = ["HALF": "half" "myValue": "my_value" "Half2X": "half2_x"]
+    for name in local_names.keys {
+        correction = local_names[name]
+        checked_source("main \{ {name}: I64 = 1 }") {
+            Ok(_) expect(false)
+            Err(why) expect(why == "unit.hl:1:8: `{name}` is declared in a function, so it is written in small letters, like `{correction}`")
+        }
+    }
+    constants = ["tau": "TAU" "myValue": "MY_VALUE" "Half2X": "HALF2_X"]
+    for name in constants.keys {
+        correction = constants[name]
+        checked_constant(name) {
+            Ok(_) expect(false)
+            Err(why) expect(why == "unit.hl:1:7: constant `{name}` stands outside every function, so it is written in capitals, like `{correction}`")
+        }
+    }
+}
+
+checked_constant(name: Text) -> Result<compiler.TypedProgram> {
+    tree = compiler.parse_source("const {name} = 1")?
+    entry = compiler.parse_source("main \{}")?
+    library = compiler.SourceUnit { path: "unit.hl" tree: tree package: "math" }
+    compiler.check_program([library compiler.SourceUnit { path: "main.hl" tree: entry }])
+}

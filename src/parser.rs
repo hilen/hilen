@@ -4,6 +4,10 @@ mod flow;
 mod heads;
 mod import;
 mod methods;
+#[cfg(not(bootstrap))]
+mod native;
+#[cfg(all(test, not(bootstrap)))]
+mod parity;
 pub(crate) mod types;
 
 use std::{collections::HashSet, mem::replace};
@@ -26,6 +30,7 @@ const SEMICOLON: &str =
 /// What only the parser knows of some tokens, by their place in the list.
 /// The formatter sets its spaces by it.
 #[derive(Default)]
+#[cfg_attr(test, derive(Debug, PartialEq))]
 pub struct Notes {
     pub function_heads: Vec<usize>,
     /// Each `-` that stands in front of a value, like the one of `-x`.
@@ -56,6 +61,14 @@ pub struct Notes {
 /// Reads the tokens of 1 text into `program`, after what it holds already.
 /// `text` is the text the tokens were read from.
 pub fn parse(text: &str, tokens: Vec<Token>, program: &mut Program) -> Result<Notes, Error> {
+    #[cfg(not(bootstrap))]
+    if let Some(notes) = native::parse(text, &tokens, program) {
+        return Ok(notes);
+    }
+    parse_rust(text, tokens, program)
+}
+
+fn parse_rust(text: &str, tokens: Vec<Token>, program: &mut Program) -> Result<Notes, Error> {
     let mut parser = Parser {
         text,
         tokens,

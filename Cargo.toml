@@ -3,6 +3,7 @@ members = [".", "libraries/tls/native"]
 resolver = "3"
 
 [workspace.dependencies]
+cc = "1.14"
 lsp-server = "0.10"
 lsp-types = "0.97"
 object = { version = "0.40", default-features = false, features = ["macho", "read_core", "std"] }
@@ -23,15 +24,20 @@ edition = "2024"
 name = "hl"
 version = "0.1.0"
 
+[build-dependencies]
+cc = { workspace = true }
+
 [dependencies]
 lsp-server = { workspace = true }
 lsp-types = { workspace = true }
-object = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 tempfile = { workspace = true }
 toml = { workspace = true }
 url = { workspace = true }
+
+[dev-dependencies]
+object = { workspace = true }
 
 [lints]
 workspace = true

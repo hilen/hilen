@@ -1,0 +1,67 @@
+editor_tokens(text: Text, utf8: Bool) -> Text {
+    index = index_source(text.clone(), true, [])
+    data: [I64] = []
+    last = EditorPoint { line: 0 character: 0 }
+    at = 0
+    line = 0
+    column = 0
+    for token in compiler.scan(text.clone()) {
+        role = index.role(token)
+        modifier = if role == 13 { 1 } else { 0 }
+        if role == 13 { role = 0 }
+        while at < token.end {
+            start = column
+            visible = at >= token.start.offset
+            while at < token.end and (visible or at < token.start.offset) and text.byte(at) != '\n' {
+                if text.byte(at) != 13 { column += editor_units(text.byte(at), utf8) }
+                at++
+            }
+            if visible and role >= 0 and column > start {
+                data.append(line - last.line)
+                data.append(if line == last.line { start - last.character } else { start })
+                data.append(column - start)
+                data.append(role)
+                data.append(modifier)
+                last = EditorPoint { line: line character: start }
+            }
+            if at < token.end and text.byte(at) == '\n' {
+                at++
+                line++
+                column = 0
+            }
+        }
+    }
+    "\{\"data\":{json(data)}}"
+}
+
+editor_hints(text: Text, utf8: Bool) -> Text {
+    hints: [Text] = []
+    checked = editor_check(text)
+    checked {
+        Err(_) {
+            compiler.parse_source(text.clone()) {
+                Err(_) { return "[]" }
+                Ok(tree) {
+                    for id in tree.nodes[tree.nodes.count - 1].parts {
+                        node = tree.nodes[id]
+                        if node.kind == compiler.SyntaxKind.Function and tree.tokens[node.token].value == "main" {
+                            return editor_hints(text.part(0, tree.tokens[node.token].start.offset - 1).clone(), utf8)
+                        }
+                    }
+                }
+            }
+        }
+        Ok(program) {
+            for f in program.functions {
+                if f.site.file != 0 or f.result <= 0 or f.lambda { continue }
+                node = program.files[0].tree.nodes[f.site.node]
+                if node.kind != compiler.SyntaxKind.Function or node.parts[3] >= 0 { continue }
+                end = program.files[0].tree.tokens[node.parts[4] - 1].end
+                pos = editor_position(text, end, utf8)
+                label = "-> {program.types[f.result].name}"
+                hints.append("\{\"position\":{json(pos)},\"label\":{json(label)},\"kind\":1,\"paddingLeft\":true}")
+            }
+        }
+    }
+    "[{hints.join(",")}]"
+}

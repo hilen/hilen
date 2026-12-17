@@ -1,0 +1,123 @@
+ExplicitWriter {
+    suppress_tail(index: I64) {
+        part = node(index)
+        if part.kind == SyntaxKind.Tail { tails.insert(index); }
+        else if part.kind == SyntaxKind.Block and not part.parts.is_empty {
+            tails.insert(part.parts[part.parts.count - 1]);
+        }
+    }
+
+    pattern_text(index: I64, owner: I64) -> Text {
+        head = node(index)
+        name = token(head.token).value
+        if name == "_" { return "_" }
+        label = if owner < 0 { "Type" } else { type_label(owner) }
+        text = "{label}.{name}"
+        if head.parts.count == 1 { return text }
+        fields: [I64] = []
+        if owner >= 0 {
+            tag = program.types[owner].variants.index_of(name.clone())!
+            fields = program.types[owner].payloads[tag].clone()
+        }
+        names: [Text] = []
+        for j = 1..head.parts.count {
+            binding = node(head.parts[j])
+            key = token(binding.token).value
+            if key == "_" { names.append("_") }
+            else if owner < 0 { names.append("{key}: {name}Type") }
+            else {
+                inner = program.locals[fields[j - 1]].ty
+                if binding.kind == SyntaxKind.Pattern { names.append(pattern_text(head.parts[j], inner)) }
+                else { names.append("{key}: {type_label(inner)}") }
+            }
+        }
+        "{text}({names.join(" ")})"
+    }
+
+    match_arms(index: I64, owner: I64, bindings: [[I64]], blocks: [I64], local: I64) {
+        if not handled.insert(index) { return }
+        part = node(index)
+        first = start(part.parts[0])
+        returned = first > 0 and token(first - 1).kind == LexKind.Equals
+        if first == 0 or token(first - 1).kind != LexKind.Match { prefix(first, "match ") }
+        base = indent(first)
+        if returned { base += "    " }
+        line = base + "    "
+        nested = line + "    "
+        transferred = false
+        for slots in bindings {
+            for slot in slots {
+                if slot >= 0 and destructible.contains(program.locals[slot].ty) { transferred = true }
+            }
+        }
+        for i = 2..part.parts.count {
+            arm = node(part.parts[i])
+            head = node(arm.parts[0])
+            value = node(arm.parts[1])
+            begin = head.token
+            if head.parts[0] >= 0 { begin = node(head.parts[0]).token }
+            text = pattern_text(arm.parts[0], owner)
+            stop = head.end
+            if token(stop).kind == LexKind.FatArrow { stop++ }
+            gaps[begin] = "\n{line}"
+            gaps[stop] = " "
+            suppress_tail(arm.parts[1])
+            drops = ""
+            if not blocks.is_empty { drops = drop_text(program.ownership.drops[blocks[i - 2]], nested) }
+            if local >= 0 and transferred {
+                holds_value = false
+                for slot in bindings[i - 2] {
+                    if slot >= 0 and destructible.contains(program.locals[slot].ty) { holds_value = true }
+                }
+                if not holds_value { drops += drop_text([local], nested) }
+            }
+            if owner < 0 {
+                for pos = stop..value.end {
+                    if token(pos).value == "count" and token(pos - 1).kind == LexKind.Dot and token(pos + 1).kind != LexKind.LeftParen { after[pos] = "()" }
+                }
+            }
+            if value.kind == SyntaxKind.Block {
+                change(begin, stop, "{text} =>")
+                if not drops.is_empty { prefix(value.end - 1, "    {drops.trim}\n{line}") }
+            } else if drops.is_empty {
+                change(begin, stop, "{text} => \{")
+                suffix(value.end - 1, " }")
+            } else {
+                change(begin, stop, "{text} => \{")
+                gaps[stop] = "\n{nested}"
+                suffix(value.end - 1, "\n{nested}{drops.trim}\n{line}}")
+            }
+        }
+        if local >= 0 and transferred { dropped.insert(local); }
+        gaps[part.end - 1] = "\n{base}"
+    }
+
+    question(id: I64, expr: ProgramExpr) {
+        pos = node(expr.site.node).token
+        base = indent(pos)
+        inner = "{base}    "
+        detail = "{inner}    "
+        drops = drop_text(program.ownership.early[id], detail)
+        if drops.is_empty or expr.target < 0 { return }
+        if program.functions[expr.target].result == UNIT_TYPE or expr.target == program.entry { return }
+        owner = program.expressions[expr.args[0]].ty
+        label = type_label(owner)
+        output = type_label(program.functions[expr.target].result)
+        option = program.types[owner].family == "Option"
+        found = free_name("found")
+        why = free_name("why")
+        first = if option { "Some" } else { "Ok" }
+        success = "{label}.{first} => \{}"
+        if expr.ty != UNIT_TYPE { success = "{label}.{first}({found}: {type_label(expr.ty)}) => \{ {found} }" }
+        error = "None"
+        back = "None"
+        if not option {
+            field = program.types[owner].payloads[1][0]
+            reason = type_label(program.locals[field].ty)
+            error = "Err({why}: {reason})"
+            back = "Err({why})"
+        }
+        prefix(start(expr.site.node), "match ")
+        change(pos, pos + 1, " \{\n{inner}{success}\n{inner}{label}.{error} => \{\n{detail}{drops}return {output}.{back}\n{inner}}\n{base}}")
+    }
+}

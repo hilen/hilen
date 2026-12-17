@@ -5,6 +5,7 @@ use super::super::{
     body::{Expected, Scope},
     known::constant,
     template::{Pattern, Told, Want},
+    typing::{self, CallForm, CallRule, CopyRule, Specialization},
 };
 use crate::{
     ast::TypeName,
@@ -40,61 +41,59 @@ impl<'a> Scope<'a> {
             .is_some_and(|types| types.iter().all(Option::is_some));
         let mut told = self.told_for(template, explicit, pos)?;
         self.settle_for(&pairs, &told);
-        // The method was found by the type of this value, so the value
-        // fits. This only takes its types from it.
-        if let (Some(owner), Some(receiver)) = (&found.owner, receiver)
-            && !tables.fits(owner, self.now(receiver.ty), &mut told)
-        {
-            return Ok(None);
+        let owner_count = usize::from(found.owner.is_some() && receiver.is_some());
+        pairs.truncate(owner_count + places.len());
+        for (_, ty) in &mut pairs {
+            *ty = self.now(*ty);
         }
-        for ((pattern, value), place) in found.params.iter().zip(values).zip(places) {
-            let ty = self.now(value.ty);
-            if !tables.fits(pattern, ty, &mut told) {
-                if let Some(wanted) = self.filled(pattern, &told, *place) {
-                    self.wish(value, wanted);
-                }
-                let problem = self.misfit(pattern, &told, ty, "this call");
-                return Err(Error::at(*place, problem));
-            }
-        }
-        // A type name that only what the function gives has takes its type
-        // from the place of the call.
-        if !told.all()
-            && let (Some(written), Some(expected)) = (&found.written, expected)
-        {
+        let result = found.written.as_ref().zip(expected).and_then(|(written, context)| {
             let pattern = match written {
-                _ if !expected.wrapped => Some(written),
+                _ if !context.wrapped => written,
                 Pattern::Of(made, args) if tables.is_option(*made) || tables.is_result(*made) => {
-                    args.first()
+                    args.first()?
                 }
-                _ => None,
+                _ => return None,
             };
-            if let Some(pattern) = pattern {
-                tables.fits(pattern, self.now(expected.ty), &mut told);
-            }
-        }
-        // A template for values of reflection alone has no type name, and
-        // its key is `Type::Unit`.
-        let Some(of) = tables.key(&told) else {
-            let missing = told.missing().unwrap_or(0);
-            let waits = found.told_by_values(missing)
-                || self.trying()
-                || expected.is_some_and(|expected| !tables.settled(expected.ty));
-            if waits {
+            Some((pattern, self.now(context.ty)))
+        });
+        if let Some(failed) = tables.fit_signature(&pairs, result, &mut told) {
+            let Some(index) = failed.checked_sub(owner_count) else {
                 return Ok(None);
+            };
+            let (pattern, ty) = pairs[failed];
+            let place = places[index];
+            if let Some(wanted) = self.filled(pattern, &told, place) {
+                self.wish(&values[index], wanted);
             }
-            return Err(self.untold(template, &told, missing, pos));
-        };
-        let own = found.owner.as_ref().is_none_or(|owner| !owner.any());
-        let given = &found.generics.given;
-        if !written && own && !given.is_empty() {
-            let types = given.iter().filter_map(|&at| told.get(at)).collect();
-            self.note_types(pos, types);
+            let problem = self.misfit(pattern, &told, ty, "this call");
+            return Err(Error::at(place, problem));
         }
+        let key = tables.key(&told);
+        let missing = told.missing().unwrap_or(0);
+        let given = &found.generics.given;
+        let rule = Specialization {
+            complete: key.is_some(),
+            from_values: key.is_none() && found.told_by_values(missing),
+            trying: self.trying(),
+            pending: key.is_none() && expected.is_some_and(|context| !tables.settled(context.ty)),
+            written,
+            own: found.owner.as_ref().is_none_or(|owner| !owner.any()),
+            given: !given.is_empty(),
+        }.decide();
+        match rule {
+            CopyRule::Wait => return Ok(None),
+            CopyRule::Missing => return Err(self.untold(template, &told, missing, pos)),
+            CopyRule::Infer => {
+                let types = given.iter().filter_map(|&at| told.get(at)).collect();
+                self.note_types(pos, types);
+            }
+            CopyRule::Specialize => {}
+        }
+        let of = key.unwrap();
         let Some(knowns) = self.knowns_of(template, of, values, places)? else {
             return Ok(None);
         };
-        let made = tables.function_copies.get(&(template, of, knowns)).copied();
+        let made = tables.function_copies.find(template, of, knowns);
         if made.is_none() {
             // A copy that the body of a copy asks for is told at the use
             // that started it all.
@@ -180,13 +179,14 @@ impl<'a> Scope<'a> {
         };
         let given = &found.generics.given;
         let name = &found.source.name;
-        if given.is_empty() {
+        let rule = typing::call(CallForm::TypeArguments, given.len(), explicit.len(), false);
+        if rule == CallRule::NoTypeParameters {
             return Err(Error::at(
                 pos,
                 format!("`{name}` declares no type names, so no `< >` stands behind it"),
             ));
         }
-        if explicit.len() != given.len() {
+        if rule == CallRule::WrongCount {
             let names: Vec<String> = given
                 .iter()
                 .map(|at| format!("`{}`", told.name(*at)))

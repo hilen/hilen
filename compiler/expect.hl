@@ -1,0 +1,61 @@
+EXPECT_CALL = -50
+
+Resolver {
+    expectation(index: I64, inputs: [I64]) -> Result<I64> {
+        if inputs.count != 1 { return Err(error_at(index, "expect needs one condition")) }
+        test_id = expected_value(inputs[0], BOOL_TYPE)?
+        require_type(index, BOOL_TYPE, program.expressions[test_id].ty)?
+        site = site_at(index)
+        id = program.expressions.count
+        program.expressions.append(ProgramExpr { kind: Call site: site ty: UNIT_TYPE target: EXPECT_CALL args: [test_id] fields: [] })
+        Ok(id)
+    }
+}
+
+CEmitter {
+    expect_message(site: SourceSite) -> Text {
+        tree = program.files[site.file].tree
+        node = tree.nodes[site.node]
+        code = tree.source.part(site.pos.offset, tree.tokens[node.end - 1].end - 1)
+        file = file_name(program.files[site.file].path)
+        c_quoted("{file}:{site.pos.line}:{site.pos.column}: {code} failed")
+    }
+
+    comparison_test(first: I64, second: I64, op: Text) -> Text {
+        if program.expressions[first].ty == TEXT_TYPE { return "h_compare(t{first}, t{second}) {op} 0" }
+        "t{first} {op} t{second}"
+    }
+
+    expect_value(expr: ProgramExpr, line: Text) -> Result {
+        message = expect_message(expr.site)
+        test_id = expr.args[0]
+        condition = program.expressions[test_id].clone()
+        if condition.kind != SyntaxKind.Comparison {
+            value(test_id)?
+            source += "{line}    if (!t{test_id}) \{\n        fflush(stdout);\n        fputs({message}, stderr);\n        fputc('\\n', stderr);\n        exit(1);\n    }\n"
+            return Ok
+        }
+        parts = program.files[condition.site.file].tree.nodes[condition.site.node].parts.clone()
+        for i = 0..condition.args.count {
+            arg = condition.args[i]
+            value(arg)?
+            hold(arg, false)
+            if i == 0 { continue }
+            token = parts[i * 2 - 1]
+            op = c_operator(program.files[condition.site.file].tree.tokens[token].kind)
+            test = comparison_test(condition.args[i - 1], arg, op)
+            source += "{line}    if (!({test})) \{\n        fflush(stdout);\n        fputs({message}, stderr);\n"
+            for j = 0..=i {
+                separator = if condition.args.count == 2 {
+                    if j == 0 { ", left is " } else { ", right is " }
+                } else if j == 0 { ", the values are " } else if j == i { " and " } else { ", " }
+                source += "        fputs(\"{separator}\", stderr);\n"
+                id = condition.args[j]
+                ty = program.expressions[id].ty
+                print_value(ty, "t{id}", true, "(HWriter)\{.file = stderr}")
+            }
+            source += "        fputc('\\n', stderr);\n        exit(1);\n    }\n"
+        }
+        Ok
+    }
+}

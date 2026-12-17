@@ -1,0 +1,58 @@
+Resolver {
+    thread_spawn(index: I64, inputs: [I64]) -> Result<I64> {
+        if inputs.count != 2 { return Err(error_at(index, "Thread.spawn needs an input and a function")) }
+        arg = value(inputs[0])?
+        inner = program.expressions[arg].ty
+        work = inputs[1]
+        target = NO_INDEX
+        args = [arg]
+        if node_at(work).kind == SyntaxKind.Variable { target = imported(work, 1, NO_INDEX)? }
+        if target >= 0 {
+            if program.functions[target].params.count != 1 { return Err(error_at(index, "expected a worker with one input")) }
+            param = program.functions[target].params[0]
+            require_type(index, program.locals[param].ty, inner)?
+            if program.functions[target].result < 0 { resolve_function(target)? }
+        } else {
+            target = thread_lambda(index, work, inner, args)?
+        }
+        output = program.functions[target].result
+        ty = shared_type("Thread", output)
+        site = site_at(index)
+        id = program.expressions.count
+        program.expressions.append(ProgramExpr { kind: Schedule site: site ty: ty target: target args: args fields: [] })
+        Ok(id)
+    }
+
+    thread_lambda(index: I64, work: I64, inner: I64, args: [I64]) -> Result<I64> {
+        site = site_at(index)
+        outer = active.clone()
+        active = [program.locals.count]
+        program.locals.append(ProgramLocal { name: "a" ty: inner site: site })
+        node = node_at(index)
+        for id in outer {
+            slot = program.locals[id].clone()
+            if slot.name == "a" { continue }
+            used = false
+            for i = node.token..node.end {
+                if program.files[file].tree.tokens[i].value == slot.name { used = true }
+            }
+            if not used { continue }
+            args.append(program.expressions.count)
+            program.expressions.append(ProgramExpr { kind: Variable site: site ty: slot.ty target: id args: [] fields: [] })
+            active.append(program.locals.count)
+            program.locals.append(ProgramLocal { name: slot.name ty: slot.ty site: site })
+        }
+        target = program.functions.count
+        program.functions.append(ProgramFunction { name: "worker" params: active.clone() result: -1 body: -2 site: site })
+        previous = function_id
+        function_id = target
+        expr = value(work)?
+        function_id = previous
+        active = outer
+        program.functions[target].result = program.expressions[expr].ty
+        program.functions[target].body = program.blocks.count
+        program.blocks.append(ProgramBlock { statements: [program.statements.count] })
+        program.statements.append(ProgramStmt { kind: Leave site: site local: -1 inclusive: false args: [expr] blocks: [] })
+        Ok(target)
+    }
+}

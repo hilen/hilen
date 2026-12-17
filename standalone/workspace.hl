@@ -1,0 +1,192 @@
+editor_escape(text: Text, path: Bool) -> Text {
+    out = ""
+    digits = "0123456789ABCDEF"
+    for b in text.bytes {
+        if 'a' <= b <= 'z' or 'A' <= b <= 'Z' or '0' <= b <= '9' or b == '.' or b == '-' or b == '_' or path and (b == '/' or b == '~') {
+            out += letter(I64(b))
+        } else if b == ' ' and not path { out += "+" }
+        else { out += "%{letter(I64(digits.byte(I64(b) / 16)))}{letter(I64(digits.byte(I64(b) % 16)))}" }
+    }
+    out
+}
+
+editor_hex(b: U8) -> Result<I64> {
+    if 'a' <= b <= 'f' { return Ok(I64(b) - 87) }
+    if 'A' <= b <= 'F' { return Ok(I64(b) - 55) }
+    if '0' <= b <= '9' { return Ok(I64(b) - 48) }
+    Err("invalid escape in document address")
+}
+
+editor_unescape(text: Text, query: Bool) -> Result<Text> {
+    data: [U8] = []
+    at = 0
+    while at < text.size {
+        b = text.byte(at)
+        if b == '%' {
+            if at + 2 >= text.size { return Err("short escape in document address") }
+            data.append(U8(editor_hex(text.byte(at + 1))? * 16 + editor_hex(text.byte(at + 2))?))
+            at += 3
+        } else {
+            if b == '+' and query { data.append(' ') } else { data.append(b) }
+            at++
+        }
+    }
+    Text.from_bytes(data)
+}
+
+editor_path(uri: Text) -> Result<Text> {
+    if not uri.starts_with("file:///") { return Ok(uri.clone()) }
+    editor_unescape(uri.part(7, uri.size - 1), false)
+}
+
+editor_folder(path: Text) -> Text {
+    absolute = path.starts_with("/")
+    parts: [Text] = []
+    for part in path.split("/") {
+        if part == ".." {
+            if not parts.is_empty and parts.last! != ".." { parts.pop!; }
+            else if not absolute { parts.append("..") }
+        } else if part != "." and not part.is_empty { parts.append(part.clone()) }
+    }
+    prefix = if absolute { "/" } else { "" }
+    prefix + parts.join("/")
+}
+
+editor_uri(path: Text) -> Text {
+    if path.starts_with("hilen:") { return path.clone() }
+    plain = editor_folder(path)
+    prefix = if plain.starts_with("/") { "file://" } else { "file:///" }
+    prefix + editor_escape(plain, true)
+}
+
+editor_export(folder: Text, name: Text) -> Text = "hilen:export/{name}.hl?project={editor_escape(folder, false)}"
+
+editor_public(uri: Text) -> Result<Text> {
+    if uri.starts_with("hilen:std/") { return editor_book(uri) }
+    pieces = uri.split("?project=")
+    if not uri.starts_with("hilen:export/") or pieces.count != 2 { return Err("unknown document {uri}") }
+    folder = editor_unescape(pieces[1], true)?
+    file = file_name(pieces[0])
+    if not file.ends_with(".hl") { return Err("invalid export address") }
+    key = file.part(0, file.size - 4)
+    project = load_project(folder)?
+    project.add_readers?
+    program = compiler.check_entry(project.files.clone(), "")?
+    project.interface_text(program, key.clone())
+}
+
+editor_files(uri: Text, docs: [Text: Text]) -> Result<Project> {
+    path = editor_path(uri)?
+    if uri.starts_with("hilen:") {
+        text = if docs.contains(uri) { docs[uri].clone() } else { editor_public(uri)? }
+        unit = source_unit(uri.clone(), text.clone())?
+        if uri.starts_with("hilen:std/") {
+            root = unit.tree.nodes.count - 1
+            keep: [I64] = []
+            for id in unit.tree.nodes[root].parts.clone() {
+                node = unit.tree.nodes[id]
+                if node.kind == compiler.SyntaxKind.Function and unit.tree.nodes[node.parts[5]].kind == compiler.SyntaxKind.ImportedBody { continue }
+                keep.append(id)
+            }
+            unit.tree.nodes[root].parts = keep
+        }
+        return Ok(Project { folder: "" name: "" files: [unit] sources: [uri.clone(): text] })
+    }
+    buffers: [Text: Text] = [:]
+    for key in docs.keys {
+        if key.starts_with("file:///") { buffers[editor_path(key)?] = docs[key].clone() }
+    }
+    project = project_files(path.clone(), buffers)?
+    for i = 0..project.files.count {
+        if project.files[i].path != path { continue }
+        if i > 0 {
+            first = project.files[0].clone()
+            project.files[0] = project.files[i].clone()
+            project.files[i] = first
+        }
+        break
+    }
+    project.add_readers?
+    Ok(project)
+}
+
+editor_program(uri: Text, docs: [Text: Text]) -> Result<compiler.TypedProgram> {
+    project = editor_files(uri, docs)?
+    compiler.check_entry(project.files, "")
+}
+
+publish(uri: Text, version: Text, diagnostics: Text) {
+    send_packet("\{\"jsonrpc\":\"2.0\",\"method\":\"textDocument/publishDiagnostics\",\"params\":\{\"uri\":{json(uri)},\"version\":{version},\"diagnostics\":{diagnostics}}}")
+}
+
+Editor {
+    notify(uri: Text, version: Text) -> Result {
+        if uri.starts_with("hilen:") {
+            publish(uri, version, "[]")
+            return Ok
+        }
+        path = editor_path(uri)?
+        folder = parent_folder(path)
+        message = ""
+        target = uri.clone()
+        editor_program(uri.clone(), docs.clone()) {
+            Ok(_) {}
+            Err(why) {
+                message = why.clone()
+                parts = why.split(":")
+                if parts.count >= 3 and parts[0].starts_with("/") and parts[1].number.value_or(0) > 0 {
+                    target = editor_uri(parts[0])
+                } else if file_name(path) == "export.hl" {
+                    names = docs[uri].lines
+                    for i = 0..names.count {
+                        if why.ends_with("`{names[i]}`") { message = "{path}:{i + 1}:1: {why}" }
+                    }
+                } else if file_exists(join_path(folder, "hilen.toml")) {
+                    manifest = join_path(folder, "hilen.toml")
+                    lines = read_file(manifest)?.lines
+                    for i = 0..lines.count {
+                        pair = lines[i].split("=")
+                        if pair.count < 3 { continue }
+                        value = pair[2].trim
+                        if not value.contains("\"") { continue }
+                        dep = value.split("\"")[1]
+                        if dep.is_empty or not why.contains(dep) { continue }
+                        target = editor_uri(manifest)
+                        message = "{manifest}:{i + 1}:1: {why}"
+                        break
+                    }
+                }
+            }
+        }
+        addresses = [uri.clone()]
+        for key in docs.keys.sorted {
+            if key != uri and key.starts_with("file:///") and parent_folder(editor_path(key)?) == folder { addresses.append(key.clone()) }
+        }
+        if not addresses.contains(target) { addresses.append(target.clone()) }
+        if previous.contains(folder) and not addresses.contains(previous[folder]) { addresses.append(previous[folder].clone()) }
+        if target != uri { previous[folder.clone()] = target.clone() }
+        else { previous.remove(folder) }
+        for key in addresses {
+            current = if key == uri { version.clone() } else { "null" }
+            diagnostics = "[]"
+            if key == target and not message.is_empty {
+                code = if docs.contains(key) { docs[key].clone() } else { read_file(editor_path(key)?)? }
+                diagnostics = editor_problem(code, utf8, message.clone())
+            }
+            publish(key.clone(), current, diagnostics)
+        }
+        for key in docs.keys {
+            if not key.starts_with("hilen:export/") or not key.ends_with("?project={editor_escape(folder, false)}") { continue }
+            editor_public(key.clone()) {
+                Ok(updated) {
+                    if updated != docs[key] {
+                        refresh++
+                        send_packet("\{\"jsonrpc\":\"2.0\",\"id\":{refresh},\"method\":\"workspace/textDocumentContent/refresh\",\"params\":\{\"uri\":{json(key)}}}")
+                    }
+                }
+                Err(_) {}
+            }
+        }
+        Ok
+    }
+}

@@ -1,0 +1,456 @@
+test a_c_function_takes_and_gives_numbers_texts_and_handles {
+    prints(`import C <ctype.h> <math.h> <stdio.h> <stdlib.h> <string.h> {
+        File = FILE *
+        strlen Text -> U64
+        toupper I32 -> I32
+        labs I64 -> I64
+        sqrtf F32 -> F32
+        fabs F64 -> F64
+        strdup Text -> Text
+        fopen(path: Text, mode: Text) -> File?
+        fputs(text: Text, file: File) -> I32
+        fclose File -> I32
+    }
+
+    main {
+        print(strlen("hello"))
+        print(toupper(97))
+        print(labs(-7))
+        print(sqrtf(2))
+        print(fabs(-1.5))
+        print(strdup("a copy"))
+        fopen("note.txt", "w") {
+            Some(file) {
+                fputs("written by C", file)
+                print(fclose(file))
+            }
+            None print("no file")
+        }
+        print(read_file("note.txt"))
+        print(fopen("no/such/folder/note.txt", "r"))
+    }
+    `, `5
+    65
+    7
+    1.4142135
+    1.5
+    a copy
+    0
+    Ok("written by C")
+    None
+    `)
+}
+
+test a_text_of_c_is_a_copy_and_every_text_is_freed {
+    freed(`import C <stdlib.h> <string.h> {
+        strlen Text -> U64
+        getenv Text -> CText?
+        strdup Text -> Text
+    }
+
+    main {
+        print(strlen("ab" + "cd"))
+        print(getenv("HILEN_LISTS"))
+        print(getenv("HILEN_NO_SUCH_NAME"))
+        copy = strdup("x" + "y")
+        print(copy + "!")
+    }
+    `, `4
+    Some("1")
+    None
+    xy!
+    `)
+}
+
+test c_reads_a_part_of_a_text_up_to_its_end {
+    freed(`import C <string.h> {
+        strlen Text -> U64
+    }
+
+    size(text: Text) -> U64 = strlen(text)
+
+    main {
+        line = "hello"
+        line += " world"
+        print(size(line.part(0, 4)))
+        for word in line.words {
+            print(strlen(word))
+        }
+    }
+    `, `5
+    5
+    5
+    `)
+}
+
+test a_parameter_gives_a_handle_back_into_a_new_name_or_a_variable {
+    prints(`import C <stdlib.h> {
+        Memory = void *
+        posix_memalign(memory -> Memory?, alignment: U64, size: U64) -> I32
+        free Memory
+    }
+
+    main {
+        print(posix_memalign(memory, 64, 128))
+        print(memory)
+        memory {
+            Some(block) free(block)
+            None print("no memory")
+        }
+        posix_memalign(memory, 64, 32)
+        memory {
+            Some(block) free(block)
+            None print("no memory")
+        }
+        print("freed")
+    }
+    `, `0
+    Some(Memory)
+    freed
+    `)
+}
+
+test a_call_that_gets_a_value_back_needs_a_name_there {
+    reject(`import C <stdlib.h> {
+        Memory = void *
+        posix_memalign(memory -> Memory?, alignment: U64, size: U64) -> I32
+    }
+
+    main {
+        print(posix_memalign(1, 64, 8))
+    }
+    `, #`main.hl:7:26: `posix_memalign` gives a value back here, so a name stands here
+    `#)
+    reject(`import C <stdlib.h> {
+        Memory = void *
+        posix_memalign(memory -> Memory?, alignment: U64, size: U64) -> I32
+    }
+
+    main {
+        memory = 1
+        print(posix_memalign(memory, 64, 8))
+    }
+    `, #`main.hl:8:26: `posix_memalign` gives a `Memory?` back here, but this is an `I64`
+    `#)
+    reject(`import C <stdlib.h> {
+        Memory = void *
+        posix_memalign(memory -> Memory?, alignment: U64, size: U64) -> I32
+    }
+
+    main {
+        print([64].map(posix_memalign))
+    }
+    `, #`main.hl:7:20: C gives a value back through a parameter of `posix_memalign`, so it is no function value
+    `#)
+}
+
+test the_standard_library_runs_sql_in_sqlite {
+    freed(`main {
+        db = open_database(":memory:")?
+        db.run("create table fruit (name text not null, count integer)", [])?
+        db.run("insert into fruit values (?, ?), (?, null)", ["pear" "5" "plum"])?
+        print(db.last_id)
+        print(db.rows("select name, count from fruit order by name", [])?)
+        print(db.rows("select nope from fruit", []))
+        print(db.run("insert into fruit values (?, ?)", ["fig"]))
+        print(db.run("insert into fruit (count) values (?)", ["7"]))
+        db.close()
+    }
+    `, #`2
+    [[Some("pear") Some("5")] [Some("plum") None]]
+    Err("no such column: nope")
+    Err("the SQL has more `?` than the 1 values")
+    Err("NOT NULL constraint failed: fruit.name, in `insert into fruit (count) values ('7')`")
+    `#)
+}
+
+test a_head_with_a_type_c_has_no_value_for_is_refused {
+    reject(`import C <math.h> {
+        sum [F64] -> F64
+    }
+    `, #`main.hl:2:9: C has no [F64], a C function takes and gives numbers of up to 64 bits, `Bool`, `Text`, `CText` and handle types
+    `#)
+    reject(`import C <math.h> {
+        wide U128 -> F64
+    }
+    `, #`main.hl:2:10: C has no U128, a C function takes and gives numbers of up to 64 bits, `Bool`, `Text`, `CText` and handle types
+    `#)
+    reject(`import C <stdio.h> {
+        puts CText -> I32
+    }
+    `, #`main.hl:2:10: a `CText` is a text that C gives, so a value `puts` takes is a `Text`
+    `#)
+    reject(`import C <math.h> {
+        frexp(value: F64, exponent -> I32) -> F64
+    }
+    `, #`main.hl:2:23: C gives only a text or a handle back through a parameter, and `frexp` gives a `I32` back here
+    `#)
+    reject(`import C <stdlib.h> {
+        abs I64 -> I64
+    }
+    `, #`main.hl:2:5: `abs` belongs to the standard library, a program cannot define it
+    `#)
+    reject(`import C <stdlib.h> {
+        Memory = void *
+    }
+
+    Memory {
+        size: F64
+    }
+    `, #`main.hl:2:5: type `Memory` is defined twice
+    `#)
+}
+
+test hilen_h_gives_the_c_functions_of_numbers {
+    source = `NAN = 2.5
+
+    hypot F64 = sqrt(a) ^ 2
+
+    Corner {
+        hypot: F64
+    }
+
+    main {
+        corner = Corner { hypot: 9 }
+        print(hypot(corner.hypot) + NAN)
+    }
+    `
+    prints(source.clone(), `11.5
+    `)
+    c = generated_c(source)
+    expect(not c.contains(`double pow(`))
+    expect(not c.contains(`double sqrt(`))
+    expect(c.contains(`#include "std/std.h"
+    #include <math.h>
+    `))
+    expect(c.contains(`NAN_2`))
+    expect(c.contains(`hypot_2(`))
+    expect(c.contains(`.hypot`))
+}
+
+test a_pure_function_goes_into_the_line_of_another_call {
+    source = `half F64 = a / 2
+
+    loud F64 -> F64 {
+        print(a)
+        a
+    }
+
+    main {
+        x = 3.0
+        y = half(x) + half(x + 1)
+        z = loud(1) + loud(2)
+        print(y)
+        print(z)
+    }
+    `
+    prints(source.clone(), `1
+    2
+    3.5
+    3
+    `)
+    c = generated_c(source)
+    expect(c.contains(`    double y = half(x) + half(x + 1.0);
+    `))
+    expect(c.contains(`    double given = loud(1.0);
+        double z = given + loud(2.0);
+    `))
+}
+
+test the_c_includes_the_headers_of_its_c_functions {
+    source = `import C <ctype.h> <string.h> {
+        strlen Text -> U64
+        toupper I32 -> I32
+    }
+
+    strchr I32 -> I32 = toupper(a)
+
+    main {
+        print(strlen("four"))
+        print(strchr(97))
+    }
+    `
+    prints(source.clone(), `4
+    65
+    `)
+    c = generated_c(source)
+    expect(c.starts_with(`#include "std/std.h"
+    #include <ctype.h>
+    #include <string.h>
+    `))
+    expect(not c.contains(`strlen(char`))
+    expect(not c.contains(`toupper(int32_t`))
+    expect(not c.contains(`void free(`))
+    expect(c.contains(`strchr_2(`))
+}
+
+test a_constant_of_c_is_read_by_its_name {
+    source = `import C <stdio.h> {
+        File = FILE *
+        stdout: File
+        EOF: I32
+        fflush File -> I32
+    }
+
+    main {
+        print(EOF)
+        print(fflush(stdout))
+    }
+    `
+    prints(source.clone(), `-1
+    0
+    `)
+    c = generated_c(source)
+    expect(c.contains(`#include <stdio.h>`))
+    expect(c.contains(`(EOF)`))
+    expect(c.contains(`fflush(stdout)`))
+    expect(not c.contains(`EOF()`))
+    expect(not c.contains(`stdout()`))
+}
+
+test a_library_gives_its_c_functions_and_its_c_library_to_its_users {
+    runs = project_runs([
+        `chars/hilen.toml`: `[package]
+        name = "chars"
+        `
+        `chars/chars.hl`: `import C "sqlite3" <sqlite3.h> {
+            sqlite3_libversion_number -> I32
+        }
+
+        import C <ctype.h> {
+            toupper I32 -> I32
+        }
+
+        upper I32 -> I32 = toupper(a)
+
+        version_above I32 -> Bool = sqlite3_libversion_number > a
+        `
+        `chars/export.hl`: `upper
+        version_above
+        toupper
+        sqlite3_libversion_number
+        `
+        `app/hilen.toml`: `[package]
+        name = "app"
+
+        [dependencies]
+        chars = { path = "../chars" }
+        `
+        `app/main.hl`: `main {
+            print(chars.upper(98))
+            print(chars.toupper(99))
+            print(chars.version_above(3000000))
+        }
+        `
+    ], [[`run` `app`] [`export` `chars`]])!
+    expect(runs[0].code == 0)
+    expect(runs[0].output == `66
+    67
+    true
+    `)
+    expect(runs[1].output.contains(`
+    import C <ctype.h> {
+        toupper I32 -> I32
+    }
+    `))
+    expect(runs[1].output.contains(`
+    import C "sqlite3" <sqlite3.h> {
+    `))
+}
+
+test a_null_where_the_head_has_no_question_mark_stops_the_program {
+    trial = attempt(`import C <stdlib.h> {
+        getenv Text -> CText
+    }
+
+    main {
+        print(getenv("HILEN_NO_SUCH_NAME"))
+    }
+    `, [:], false)!
+    expect(trial.build.code == 0)
+    program = trial.program!
+    expect(program.code != 0)
+    expect(program.errors.contains(#`the C function `getenv` gave NULL, and its head has no `?` for it`#))
+}
+
+links_sqlite(root: Text, compiler: Text, source: Text) -> Result<Bool> {
+    trial = execute_case(compiler, root.clone(), source, [:], false, false)?
+    if trial.build.code != 0 { return Err(trial.build.errors) }
+    bytes = read_bytes(join_path(root, "target/main"))?
+    library = "libsqlite3".bytes
+    for i = 0..=bytes.count - library.count {
+        matches = true
+        for j = 0..library.count {
+            if bytes[i + j] != library[j] { matches = false break }
+        }
+        if matches { return Ok(true) }
+    }
+    Ok(false)
+}
+
+uses_sqlite(source: Text) -> Result<Bool> {
+    compiler = compiler_path?
+    root = temporary_folder?
+    linked = links_sqlite(root.clone(), compiler, source)
+    discard_folder(root)?
+    linked
+}
+
+test only_a_program_that_calls_sqlite_links_it {
+    expect(not uses_sqlite(`main {
+        print(sqrt(4))
+    }
+    `)!)
+    expect(uses_sqlite(`main {
+        open_database(":memory:") {
+            Ok(db) db.close()
+            Err(why) print(why)
+        }
+    }
+    `)!)
+}
+
+check_headers(root: Text, compiler: Text, source: Text) -> Result<Text> {
+    trial = execute_case(compiler, root.clone(), source, [:], true, false)?
+    if trial.build.code != 0 { return Err(trial.build.errors) }
+    folder = join_path(root, "target/.c/main/std")
+    headers = read_folder(folder)?
+    if not headers.contains("complex.hl.h") or not headers.contains("text.hl.h") {
+        return Err("missing complex.hl.h or text.hl.h")
+    }
+    file = join_path(folder, "alone.c")
+    for name in headers {
+        if not name.ends_with(".hl.h") { continue }
+        write_file(file, "#include \"{name}\"\n")?
+        result = capture("cc", ["-std=c23" "-fsyntax-only" "-iquote" folder.clone() file.clone()])?
+        if result.code != 0 { return Err("{name}: {result.errors}") }
+    }
+    Ok(trial.generated)
+}
+
+checked_headers(source: Text) -> Result<Text> {
+    compiler = compiler_path?
+    root = temporary_folder?
+    result = check_headers(root.clone(), compiler, source)
+    discard_folder(root)?
+    result
+}
+
+test a_program_takes_the_standard_library_from_its_headers {
+    source = `main {
+        z = 3 + 4i
+        print(z + z)
+        word = "a"
+        print(word + "b")
+    }
+    `
+    prints(source.clone(), `C { r: 6 i: 8 }
+    ab
+    `)
+    c = checked_headers(source)!
+    expect(c.contains("hilen_op_C_add_C("))
+    expect(c.contains("Text_add("))
+    expect(not c.contains("C hilen_op_C_add_C(C, C);"))
+    expect(not c.contains("Text Text_add(TextView, TextView);"))
+    expect(not c.contains(`typedef struct C {`))
+}

@@ -1,0 +1,1074 @@
+shapes_project -> [Text: Text] {
+    [
+        `geo/hilen.toml`: `[package]
+        name = "geo"
+        `
+        `geo/shapes.hl`: `// A point of the plane.
+        Point {
+            x: F64
+            y: F64
+        }
+
+        Point {
+            // The distance from the origin.
+            length = sqrt(x^2 + y^2)
+
+            + Point = Point { x: x + a.x y: y + a.y }
+
+            // Moves the point a long way.
+            far_away F64 {
+                x += a * 1 + a * 2 + a * 3 + a * 4 + a * 5 + a * 6 + a * 7 + a * 8 + a * 9 + a * 10 + a * 11 + a * 12 + a * 13 + a * 14 + a * 15 + a * 16 + a * 17 + a * 18 + a * 19 + a * 20 + a * 21 + a * 22 + a * 23 + a * 24 + a * 25 + a * 26 + a * 27 + a * 28 + a * 29 + a * 30
+            }
+        }
+
+        // A full turn.
+        TAU = 2 * PI
+
+        area(width: F64, height: F64) -> F64 {
+            width * height
+        }
+
+        square T = a * a
+
+        big F64 = a * 1 + a * 2 + a * 3 + a * 4 + a * 5 + a * 6 + a * 7 + a * 8 + a * 9 + a * 10 + a * 11 + a * 12 + a * 13 + a * 14 + a * 15 + a * 16 + a * 17 + a * 18 + a * 19 + a * 20 + a * 21 + a * 22 + a * 23 + a * 24 + a * 25 + a * 26 + a * 27 + a * 28 + a * 29 + a * 30
+        `
+        `geo/export.hl`: `Point
+        TAU
+        area
+        square
+        big
+        `
+        `app/hilen.toml`: `[package]
+        name = "app"
+
+        [dependencies]
+        geo = { path = "../geo" }
+        `
+        `app/main.hl`: `main {
+            p = Point { x: 3 y: 4 }
+            print(p.length)
+            print(area(2, 3))
+            print(geo.area(2, 3))
+            print(floor(TAU))
+            print(square(3))
+            print(p + p)
+            print(big(1))
+            q = geo.Point { x: 1 y: 2 }
+            q.far_away(1)
+            print(q)
+            print(geo.TAU - TAU)
+        }
+        `
+    ]
+}
+
+SHAPES_OUTPUT = `5
+6
+6
+6
+9
+Point { x: 6 y: 8 }
+465
+Point { x: 466 y: 2 }
+0
+`
+
+test a_program_uses_a_library_by_the_folder_of_its_project {
+    runs = project_runs(shapes_project, [[`run` `app`]])!
+    expect(runs[0].code == 0)
+    expect(runs[0].output == SHAPES_OUTPUT)
+}
+
+test the_export_of_a_library_is_what_it_gives_as_hilen_code {
+    runs = project_runs([
+        `geo/hilen.toml`: `[package]
+        name = "geo"
+        `
+        `geo/shapes.hl`: `// A point of the plane.
+        Point {
+            x: F64
+            y: F64
+        }
+
+        Point {
+            // The distance from the origin.
+            length = sqrt(x^2 + y^2)
+
+            + Point = Point { x: x + a.x y: y + a.y }
+
+            // Moves the point a long way.
+            far_away F64 {
+                x += a * 1 + a * 2 + a * 3 + a * 4 + a * 5 + a * 6 + a * 7 + a * 8 + a * 9 + a * 10 + a * 11 + a * 12 + a * 13 + a * 14 + a * 15 + a * 16 + a * 17 + a * 18 + a * 19 + a * 20 + a * 21 + a * 22 + a * 23 + a * 24 + a * 25 + a * 26 + a * 27 + a * 28 + a * 29 + a * 30
+            }
+        }
+
+        // A full turn.
+        TAU = 2 * PI
+
+        area(width: F64, height: F64) -> F64 {
+            width * height
+        }
+
+        square T = a * a
+
+        big F64 = a * 1 + a * 2 + a * 3 + a * 4 + a * 5 + a * 6 + a * 7 + a * 8 + a * 9 + a * 10 + a * 11 + a * 12 + a * 13 + a * 14 + a * 15 + a * 16 + a * 17 + a * 18 + a * 19 + a * 20 + a * 21 + a * 22 + a * 23 + a * 24 + a * 25 + a * 26 + a * 27 + a * 28 + a * 29 + a * 30
+        `
+        `geo/export.hl`: `Point
+        TAU
+        area
+        square
+        big
+        `
+    ], [[`export` `geo`]])!
+    expect(runs[0].code == 0)
+    expect(runs[0].output == `// A point of the plane.
+    Point {
+        x: F64
+        y: F64
+    }
+
+    Point {
+        // The distance from the origin.
+        length -> F64 = sqrt(x^2 + y^2)
+
+        + Point -> Point = Point { x: x + a.x y: y + a.y }
+
+        // Moves the point a long way.
+        far_away F64 { self = .. }
+    }
+
+    // A full turn.
+    TAU = 2 * PI
+
+    area(width: F64, height: F64) -> F64 {
+        width * height
+    }
+
+    square T = a * a
+
+    big F64 -> F64 { .. }
+    `)
+}
+
+test functions_whose_c_names_would_meet_are_refused {
+    runs = project_runs([
+        `a/hilen.toml`: `[package]
+        name = "a"
+        `
+        `a/a.hl`: `b_c -> I64 = 1
+        `
+        `a/export.hl`: `b_c
+        `
+        `a_b/hilen.toml`: `[package]
+        name = "a_b"
+        `
+        `a_b/a_b.hl`: `c -> I64 = 2
+        `
+        `a_b/export.hl`: `c
+        `
+        `app/hilen.toml`: `[package]
+        name = "app"
+
+        [dependencies]
+        a = { path = "../a" }
+        a_b = { path = "../a_b" }
+        `
+        `app/main.hl`: `main {
+            print(b_c())
+            print(c())
+        }
+        `
+    ], [[`run` `app`]])!
+    expect(runs[0].code != 0)
+    expect(runs[0].errors == #`app: `a.b_c` and `a_b.c` get the same C name `hilen_fn_a_b_c`, so one of them needs another name
+    `#)
+    second = project_runs([
+        `a/hilen.toml`: `[package]
+        name = "a"
+        `
+        `a/a.hl`: `b_c -> I64 = 1
+
+        x -> I64 = b_c() + 1
+        `
+        `a/export.hl`: `x
+        `
+        `a_b/hilen.toml`: `[package]
+        name = "a_b"
+        `
+        `a_b/a_b.hl`: `c -> I64 = 3
+        `
+        `a_b/export.hl`: `c
+        `
+        `app/hilen.toml`: `[package]
+        name = "app"
+
+        [dependencies]
+        a = { path = "../a" }
+        a_b = { path = "../a_b" }
+        `
+        `app/main.hl`: `main {
+            print(x())
+            print(c())
+        }
+        `
+    ], [[`run` `app`]])!
+    expect(second[0].code != 0)
+    expect(second[0].errors == #`app: `a_b.c` and `a.b_c` get the same C name `hilen_fn_a_b_c`, so one of them needs another name
+    `#)
+    third = project_runs([
+        `gm/hilen.toml`: `[package]
+        name = "gm"
+        `
+        `gm/gm.hl`: `hello -> I64 = 4
+        `
+        `gm/export.hl`: `hello
+        `
+        `app/hilen.toml`: `[package]
+        name = "app"
+
+        [dependencies]
+        gm = { path = "../gm" }
+        `
+        `app/main.hl`: `main {
+            print(hello())
+            print(gm_hello())
+        }
+        `
+        `app/more.hl`: `gm_hello -> I64 = 5
+        `
+    ], [[`run` `app`]])!
+    expect(third[0].code != 0)
+    expect(third[0].errors == #`app/more.hl:1:1: `gm.hello` and `gm_hello` get the same C name `hilen_fn_gm_hello`, so one of them needs another name
+    `#)
+}
+
+test typed_errors_cross_a_library_boundary {
+    runs = project_runs([
+        `geo/hilen.toml`: `[package]
+        name = "geo"
+        `
+        `geo/export.hl`: `Problem
+        check
+        `
+        `geo/check.hl`: `Problem { code: I64 }
+
+        check I64 -> Result<Void, Problem> {
+            if a < 0 {
+                return Err(Problem { code: a })
+            }
+            Ok
+        }
+        `
+        `app/hilen.toml`: `[package]
+        name = "app"
+
+        [dependencies]
+        geo = { lib = "../geo/geo.hllib" }
+        `
+        `app/main.hl`: `main {
+            print(check(-5))
+        }
+        `
+    ], [[`geo`] [`run` `app`]])!
+    expect(runs[0].code == 0)
+    expect(runs[1].code == 0)
+    expect(runs[1].output == `Err(Problem { code: -5 })
+    `)
+}
+
+test every_source_file_of_a_project_is_a_part_of_it {
+    runs = project_steps([
+        `app/hilen.toml`: `[package]
+        name = "app"
+        `
+        `app/a.hl`: `HALF = 0.5
+
+        double F64 = 2 * a
+        `
+        `app/b.hl`: `main {
+            print(double(HALF))
+        }
+        `
+        `app/notes.txt`: `no source`
+    ], [
+        ProjectStep.Invoke([`run` `app`])
+        ProjectStep.Invoke([`run` `app/a.hl`])
+        ProjectStep.Invoke([`app`])
+        ProjectStep.CheckFile(`app/target/app`)
+    ])!
+    expect(runs[0].code == 0)
+    expect(runs[0].output == `1
+    `)
+    expect(runs[1].code == 0)
+    expect(runs[1].output == `1
+    `)
+    expect(runs[2].code == 0)
+}
+
+test a_mistake_in_a_project_names_its_file {
+    runs = project_steps([
+        `app/hilen.toml`: `[package]
+        name = "app"
+        `
+        `app/a.hl`: `double F64 = 2 * a
+        `
+        `app/b.hl`: `main {
+            print(nope)
+        }
+        `
+    ], [
+        ProjectStep.Invoke([`run` `app`])
+        ProjectStep.Write(`app/b.hl` `double F64 = 3 * a
+    main { }
+    `)
+        ProjectStep.Invoke([`run` `app`])
+    ])!
+    expect(runs[0].code != 0)
+    expect(runs[0].errors == #`app/b.hl:2:11: unknown name `nope`
+    `#)
+    expect(runs[1].code != 0)
+    expect(runs[1].errors == #`app/b.hl:1:1: function `double` is defined twice
+    `#)
+}
+
+test a_constant_sees_the_constants_of_the_other_files {
+    runs = project_steps([
+        `app/hilen.toml`: `[package]
+        name = "app"
+        `
+        `app/a.hl`: `A = B + 1
+        `
+        `app/b.hl`: `B = 2
+        main {
+            print(A)
+        }
+        `
+    ], [
+        ProjectStep.Invoke([`run` `app`])
+        ProjectStep.Write(`app/a.hl` `A = LATER + B
+    LATER = 1
+    `)
+        ProjectStep.Invoke([`run` `app`])
+        ProjectStep.Write(`app/a.hl` `A = B + 1
+    `)
+        ProjectStep.Write(`app/b.hl` `B = A + 1
+    main {
+        print(A)
+    }
+    `)
+        ProjectStep.Invoke([`run` `app`])
+    ])!
+    expect(runs[0].code == 0)
+    expect(runs[0].output == `3
+    `)
+    expect(runs[1].code != 0)
+    expect(runs[1].errors == #`app/a.hl:1:5: unknown name `LATER`
+    `#)
+    expect(runs[2].code != 0)
+    expect(runs[2].errors == #`app/b.hl:1:5: `A` needs `B` and `B` needs `A`, a constant cannot be defined through itself
+    `#)
+}
+
+test a_library_file_needs_no_source_of_the_library {
+    runs = project_steps([
+        `geo/hilen.toml`: `[package]
+        name = "geo"
+        `
+        `geo/shapes.hl`: `// A point of the plane.
+        Point {
+            x: F64
+            y: F64
+        }
+
+        Point {
+            // The distance from the origin.
+            length = sqrt(x^2 + y^2)
+
+            + Point = Point { x: x + a.x y: y + a.y }
+
+            // Moves the point a long way.
+            far_away F64 {
+                x += a * 1 + a * 2 + a * 3 + a * 4 + a * 5 + a * 6 + a * 7 + a * 8 + a * 9 + a * 10 + a * 11 + a * 12 + a * 13 + a * 14 + a * 15 + a * 16 + a * 17 + a * 18 + a * 19 + a * 20 + a * 21 + a * 22 + a * 23 + a * 24 + a * 25 + a * 26 + a * 27 + a * 28 + a * 29 + a * 30
+            }
+        }
+
+        // A full turn.
+        TAU = 2 * PI
+
+        area(width: F64, height: F64) -> F64 {
+            width * height
+        }
+
+        square T = a * a
+
+        big F64 = a * 1 + a * 2 + a * 3 + a * 4 + a * 5 + a * 6 + a * 7 + a * 8 + a * 9 + a * 10 + a * 11 + a * 12 + a * 13 + a * 14 + a * 15 + a * 16 + a * 17 + a * 18 + a * 19 + a * 20 + a * 21 + a * 22 + a * 23 + a * 24 + a * 25 + a * 26 + a * 27 + a * 28 + a * 29 + a * 30
+        `
+        `geo/export.hl`: `Point
+        TAU
+        area
+        square
+        big
+        `
+        `app/hilen.toml`: `[package]
+        name = "app"
+
+        [dependencies]
+        geo = { lib = "../geo/geo.hllib" }
+        `
+        `app/main.hl`: `main {
+            p = Point { x: 3 y: 4 }
+            print(p.length)
+            print(area(2, 3))
+            print(geo.area(2, 3))
+            print(floor(TAU))
+            print(square(3))
+            print(p + p)
+            print(big(1))
+            q = geo.Point { x: 1 y: 2 }
+            q.far_away(1)
+            print(q)
+            print(geo.TAU - TAU)
+        }
+        `
+    ], [
+        ProjectStep.Invoke([`geo`])
+        ProjectStep.Remove(`geo/shapes.hl`)
+        ProjectStep.Remove(`geo/hilen.toml`)
+        ProjectStep.Invoke([`run` `app`])
+        ProjectStep.Invoke([`export` `geo/geo.hllib`])
+    ])!
+    expect(runs[0].code == 0)
+    expect(runs[1].code == 0)
+    expect(runs[1].output == `5
+    6
+    6
+    6
+    9
+    Point { x: 6 y: 8 }
+    465
+    Point { x: 466 y: 2 }
+    0
+    `)
+    expect(runs[2].output.contains(`
+    big F64 -> F64 { .. }
+    `))
+}
+
+test the_same_name_in_2_libraries_needs_the_library_in_front {
+    runs = project_steps([
+        `geo/hilen.toml`: `[package]
+        name = "geo"
+        `
+        `geo/a.hl`: `Point { x: F64 y: F64 }
+        area(w: F64, h: F64) -> F64 = w * h
+        only_geo F64 = a
+        `
+        `geo/export.hl`: `Point
+        area
+        only_geo
+        `
+        `shapes/hilen.toml`: `[package]
+        name = "shapes"
+        `
+        `shapes/a.hl`: `Point { x: F64 }
+        area(w: F64, h: F64) -> F64 = w * h / 2
+        `
+        `shapes/export.hl`: `Point
+        area
+        `
+        `app/hilen.toml`: `[package]
+        name = "app"
+
+        [dependencies]
+        geo = { path = "../geo" }
+        shapes = { path = "../shapes" }
+        `
+        `app/main.hl`: `main {
+            print(area(2, 3))
+        }
+        `
+    ], [
+        ProjectStep.Invoke([`run` `app`])
+        ProjectStep.Write(`app/main.hl` `main {
+        print(geo.area(2, 3))
+        print(shapes.area(2, 3))
+        print(only_geo(7))
+        p: geo.Point = geo.Point { x: 1 y: 2 }
+        print(p)
+        print(shapes.Point { x: 5 })
+    }
+    `)
+        ProjectStep.Invoke([`run` `app`])
+        ProjectStep.Write(`app/main.hl` `main {
+        print(Point { x: 5 })
+    }
+    `)
+        ProjectStep.Invoke([`run` `app`])
+        ProjectStep.Write(`app/main.hl` `Box { area: F64 }
+    main {
+        geo = Box { area: 9 }
+        print(geo.area)
+    }
+    `)
+        ProjectStep.Invoke([`run` `app`])
+        ProjectStep.Write(`app/main.hl` `main {
+        print(geo.nope(1))
+        print(far.area(1, 2))
+    }
+    `)
+        ProjectStep.Invoke([`run` `app`])
+    ])!
+    expect(runs[0].code != 0)
+    expect(runs[0].errors == #`app/main.hl:2:11: `area` is in the libraries `geo` and `shapes`, write `geo.area` or `shapes.area`
+    `#)
+    expect(runs[1].code == 0)
+    expect(runs[1].output == `6
+    3
+    7
+    Point { x: 1 y: 2 }
+    Point { x: 5 }
+    `)
+    expect(runs[2].code != 0)
+    expect(runs[2].errors == #`app/main.hl:2:11: `Point` is in the libraries `geo` and `shapes`, write `geo.Point` or `shapes.Point`
+    `#)
+    expect(runs[3].code == 0)
+    expect(runs[3].output == `9
+    `)
+    expect(runs[4].code != 0)
+    expect(runs[4].errors == #`app/main.hl:2:15: the library `geo` has no function `nope`
+    `#)
+}
+
+test a_library_has_no_main_and_only_an_export_hides_a_body {
+    runs = project_steps([
+        `geo/hilen.toml`: `[package]
+        name = "geo"
+        `
+        `geo/a.hl`: `area(w: F64, h: F64) -> F64 = w * h
+        main { }
+        `
+        `geo/export.hl`: `area
+        `
+        `app/hilen.toml`: `[package]
+        name = "app"
+
+        [dependencies]
+        geo = { path = "../geo" }
+        `
+        `app/main.hl`: `main {
+            print(area(1, 2))
+        }
+        `
+    ], [
+        ProjectStep.Invoke([`run` `app`])
+        ProjectStep.Remove(`geo/export.hl`)
+        ProjectStep.Invoke([`run` `app`])
+        ProjectStep.Write(`geo/export.hl` `area
+    `)
+        ProjectStep.Write(`geo/a.hl` `area(w: F64, h: F64) -> F64 = w * h
+    `)
+        ProjectStep.Invoke([`run` `geo`])
+        ProjectStep.Write(`app/main.hl` `hidden F64 -> F64 { .. }
+    main { }
+    `)
+        ProjectStep.Invoke([`run` `app`])
+        ProjectStep.Write(`app/hilen.toml` `[package]
+    name = "app"
+
+    [dependencies]
+    shapes = { path = "../geo" }
+    `)
+        ProjectStep.Invoke([`run` `app`])
+    ])!
+    expect(runs[0].code != 0)
+    expect(runs[0].errors == #`app: app/../geo/export.hl: `geo` has a `main`, so it is a program, which exports nothing
+    `#)
+    expect(runs[1].code != 0)
+    expect(runs[1].errors == #`app: app/../geo: `geo` has a `main`, so it is a program and no library
+    `#)
+    expect(runs[2].code != 0)
+    expect(runs[2].errors == #`geo: this project has no `main`, so it is a library and cannot run
+    `#)
+    expect(runs[3].code != 0)
+    expect(runs[3].errors == #`app/main.hl:1:1: a body of `..` stands only in the export of a library
+    `#)
+    expect(runs[4].code != 0)
+    expect(runs[4].errors == #`app: app/../geo: this is the project `geo`, the project file calls it `shapes`
+    `#)
+}
+
+test behind_a_type_of_a_library_stands_a_static_function {
+    runs = project_steps([
+        `geo/hilen.toml`: `[package]
+        name = "geo"
+        `
+        `geo/shapes.hl`: `// A point of the plane.
+        Point {
+            x: F64
+            y: F64
+        }
+
+        Point {
+            // The distance from the origin.
+            length = sqrt(x^2 + y^2)
+
+            + Point = Point { x: x + a.x y: y + a.y }
+
+            // Moves the point a long way.
+            far_away F64 {
+                x += a * 1 + a * 2 + a * 3 + a * 4 + a * 5 + a * 6 + a * 7 + a * 8 + a * 9 + a * 10 + a * 11 + a * 12 + a * 13 + a * 14 + a * 15 + a * 16 + a * 17 + a * 18 + a * 19 + a * 20 + a * 21 + a * 22 + a * 23 + a * 24 + a * 25 + a * 26 + a * 27 + a * 28 + a * 29 + a * 30
+            }
+        }
+
+        // A full turn.
+        TAU = 2 * PI
+
+        area(width: F64, height: F64) -> F64 {
+            width * height
+        }
+
+        square T = a * a
+
+        big F64 = a * 1 + a * 2 + a * 3 + a * 4 + a * 5 + a * 6 + a * 7 + a * 8 + a * 9 + a * 10 + a * 11 + a * 12 + a * 13 + a * 14 + a * 15 + a * 16 + a * 17 + a * 18 + a * 19 + a * 20 + a * 21 + a * 22 + a * 23 + a * 24 + a * 25 + a * 26 + a * 27 + a * 28 + a * 29 + a * 30
+        `
+        `geo/export.hl`: `Point
+        TAU
+        area
+        square
+        big
+        `
+        `app/hilen.toml`: `[package]
+        name = "app"
+
+        [dependencies]
+        geo = { path = "../geo" }
+        `
+        `app/main.hl`: `main {
+            print(geo.Point.type)
+        }
+        `
+    ], [
+        ProjectStep.Invoke([`run` `app`])
+        ProjectStep.Write(`app/main.hl` `main {
+        print(geo.Point.nope)
+    }
+    `)
+        ProjectStep.Invoke([`run` `app`])
+    ])!
+    expect(runs[0].code == 0)
+    expect(runs[0].output == `Point
+    `)
+    expect(runs[1].code != 0)
+    expect(runs[1].errors == #`app/main.hl:2:21: `geo.Point` has no `static` function `nope`
+    `#)
+}
+
+test a_library_gives_heaps_and_takes_them {
+    runs = project_steps([
+        `tree/hilen.toml`: `[package]
+        name = "tree"
+        `
+        `tree/nodes.hl`: `Node {
+            value: I64
+            parent: Weak<Node>
+            kids: [Heap<Node>]
+        }
+
+        Node {
+            adopt Heap<Node> {
+                kids.append(a)
+            }
+
+            static leaf I64 -> Node = Node { value: a parent: Weak.empty kids: [] }
+
+            static zero -> Node = Node { value: 0 parent: Weak.empty kids: [] }
+        }
+
+        total Weak<Node> -> I64 {
+            sum = a.value
+            for kid in a.kids {
+                sum += total(kid)
+            }
+            sum
+        }
+        `
+        `tree/export.hl`: `Node
+        total
+        `
+        `app/hilen.toml`: `[package]
+        name = "app"
+
+        [dependencies]
+        tree = { lib = "../tree/tree.hllib" }
+        `
+        `app/main.hl`: `main {
+            root = Heap.new(tree.Node { value: 1 parent: Weak.empty kids: [] })
+            root.adopt(Heap.new(tree.Node { value: 2 parent: root kids: [] }))
+            print(tree.total(root))
+            print(tree.Node.leaf(5).value)
+            print(tree.Node.zero.value)
+        }
+        `
+    ], [
+        ProjectStep.Invoke([`tree`])
+        ProjectStep.Remove(`tree/nodes.hl`)
+        ProjectStep.Remove(`tree/hilen.toml`)
+        ProjectStep.Invoke([`export` `tree/tree.hllib`])
+        ProjectStep.Invoke([`run` `app`])
+    ])!
+    expect(runs[0].code == 0)
+    expect(runs[1].output.contains(`    parent: Weak<Node>
+        kids: [Heap<Node>]
+    `))
+    expect(runs[1].output.contains(`    adopt Heap<Node> {
+            kids.append(a)
+        }
+    `))
+    expect(runs[1].output.contains(`
+    total Weak<Node> -> I64 { .. }
+    `))
+    expect(runs[1].output.contains(`
+    ` + `    static leaf I64 -> Node`))
+    expect(runs[2].code == 0)
+    expect(runs[2].output == `3
+    5
+    0
+    `)
+}
+
+test a_changed_library_is_built_again {
+    runs = project_steps([
+        `geo/hilen.toml`: `[package]
+        name = "geo"
+        `
+        `geo/shapes.hl`: `scale F64 = a * 1 + a * 2 + a * 3 + a * 4 + a * 5 + a * 6 + a * 7 + a * 8 + a * 9 + a * 10 + a * 11 + a * 12 + a * 13 + a * 14 + a * 15 + a * 16 + a * 17 + a * 18 + a * 19 + a * 20 + a * 21 + a * 22 + a * 23 + a * 24 + a * 25 + a * 26 + a * 27 + a * 28 + a * 29 + a * 30
+        `
+        `geo/export.hl`: `scale
+        `
+        `app/hilen.toml`: `[package]
+        name = "app"
+
+        [dependencies]
+        geo = { path = "../geo" }
+        `
+        `app/main.hl`: `main {
+            print(scale(1))
+        }
+        `
+    ], [
+        ProjectStep.Invoke([`run` `app`])
+        ProjectStep.Invoke([`run` `app`])
+        ProjectStep.Write(`geo/shapes.hl` `scale F64 = 2 * a
+    `)
+        ProjectStep.Invoke([`run` `app`])
+    ])!
+    expect(runs[0].code == 0)
+    expect(runs[0].output == `465
+    `)
+    expect(runs[1].code == 0)
+    expect(runs[1].output == `465
+    `)
+    expect(runs[2].code == 0)
+    expect(runs[2].output == `2
+    `)
+}
+
+test a_program_cannot_define_a_name_of_a_library_it_uses {
+    runs = project_steps([
+        `geo/hilen.toml`: `[package]
+        name = "geo"
+        `
+        `geo/a.hl`: `Point { x: F64 y: F64 }
+        LIMIT = 3
+        area(w: F64, h: F64) -> F64 = w * h
+        `
+        `geo/export.hl`: `Point
+        LIMIT
+        area
+        `
+        `app/hilen.toml`: `[package]
+        name = "app"
+
+        [dependencies]
+        geo = { path = "../geo" }
+        `
+        `app/main.hl`: `area F64 = a
+        main { }
+        `
+    ], [
+        ProjectStep.Invoke([`run` `app`])
+        ProjectStep.Write(`app/main.hl` `Point { z: F64 }
+    main { }
+    `)
+        ProjectStep.Invoke([`run` `app`])
+        ProjectStep.Write(`app/main.hl` `LIMIT = 4
+    main { }
+    `)
+        ProjectStep.Invoke([`run` `app`])
+        ProjectStep.Write(`app/main.hl` `Point {
+        sum = x + y
+    }
+    main {
+        print(Point { x: 1 y: 2 }.sum)
+    }
+    `)
+        ProjectStep.Invoke([`run` `app`])
+    ])!
+    expect(runs[0].code != 0)
+    expect(runs[0].errors == #`app/main.hl:1:1: `area` belongs to the library `geo`, a program cannot define it
+    `#)
+    expect(runs[1].code != 0)
+    expect(runs[1].errors == #`app/main.hl:1:1: `Point` belongs to the library `geo`, a program cannot define it
+    `#)
+    expect(runs[2].code != 0)
+    expect(runs[2].errors == #`app/main.hl:1:1: `LIMIT` belongs to the library `geo`, a program cannot define it
+    `#)
+    expect(runs[3].code == 0)
+    expect(runs[3].output == `3
+    `)
+}
+
+test a_library_can_use_a_library {
+    runs = project_steps([
+        `base/hilen.toml`: `[package]
+        name = "base"
+        `
+        `base/v.hl`: `V { x: F64 y: F64 }
+        V {
+            + V = V { x: x + a.x y: y + a.y }
+        }
+        `
+        `base/export.hl`: `V
+        `
+        `geo/hilen.toml`: `[package]
+        name = "geo"
+
+        [dependencies]
+        base = { path = "../base" }
+        `
+        `geo/a.hl`: `start = V { x: 1 y: 2 }
+        shift(v: V, by: F64) = v + V { x: by y: by }
+        big F64 = a * 1 + a * 2 + a * 3 + a * 4 + a * 5 + a * 6 + a * 7 + a * 8 + a * 9 + a * 10 + a * 11 + a * 12 + a * 13 + a * 14 + a * 15 + a * 16 + a * 17 + a * 18 + a * 19 + a * 20 + a * 21 + a * 22 + a * 23 + a * 24 + a * 25 + a * 26 + a * 27 + a * 28 + a * 29 + a * 30
+        `
+        `geo/export.hl`: `start
+        shift
+        big
+        `
+        `app/hilen.toml`: `[package]
+        name = "app"
+
+        [dependencies]
+        geo = { path = "../geo" }
+        `
+        `app/main.hl`: `main {
+            print(shift(start, 1))
+            print(big(1))
+        }
+        `
+    ], [
+        ProjectStep.Invoke([`run` `app`])
+        ProjectStep.Invoke([`export` `geo`])
+        ProjectStep.Write(`app/main.hl` `main {
+        print(V { x: 1 y: 2 })
+    }
+    `)
+        ProjectStep.Invoke([`run` `app`])
+    ])!
+    expect(runs[0].code == 0)
+    expect(runs[0].output == `V { x: 2 y: 3 }
+    465
+    `)
+    expect(runs[1].output.starts_with(`start -> base.V = V { x: 1 y: 2 }
+    `))
+    expect(runs[1].output.contains(`
+    shift(v: V, by: F64) -> base.V = `))
+    expect(runs[2].code != 0)
+    expect(runs[2].errors == #`app/main.hl:2:11: unknown struct `V`
+    `#)
+}
+
+test run_starts_the_function_it_names {
+    runs = project_runs([
+        `one.hl`: `main {
+            print(1)
+        }
+
+        hello {
+            print("hello")
+        }
+
+        answer = 6 * 7
+
+        square F64 = a * a
+        `
+        `geo/hilen.toml`: `[package]
+        name = "geo"
+        `
+        `geo/shapes.hl`: `area = 3 * 4
+        `
+    ], [[`run` `one.hl`] [`run` `one.hl` `hello`] [`run` `one.hl` `answer`] [`run` `geo` `area`] [`run` `one.hl` `square`] [`run` `one.hl` `nope`]])!
+    expect(runs[0].code == 0)
+    expect(runs[0].output == `1
+    `)
+    expect(runs[1].code == 0)
+    expect(runs[1].output == `hello
+    `)
+    expect(runs[2].code == 0)
+    expect(runs[2].output == `42
+    `)
+    expect(runs[3].code == 0)
+    expect(runs[3].output == `12
+    `)
+    expect(runs[4].code != 0)
+    expect(runs[4].errors == #`one.hl:11:1: `square` takes values, only a function that takes none can run
+    `#)
+    expect(runs[5].code != 0)
+    expect(runs[5].errors == #`one.hl: no function `nope` to run, the program has none of that name
+    `#)
+}
+
+test a_second_build_takes_the_kept_code_and_makes_the_same_program {
+    list = ProjectStep.Tool("/bin/ls" ["-1A" "app/target/.c/app"])
+    runs = project_steps(shapes_project, [
+        ProjectStep.Invoke(["run" "app"])
+        list.clone()
+        ProjectStep.Invoke(["run" "app"])
+        list
+    ])!
+    for i in [0 2] {
+        expect(runs[i].code == 0)
+        expect(runs[i].output == SHAPES_OUTPUT)
+    }
+    expect(not runs[1].output.is_empty)
+    expect(runs[1].output.lines.count == runs[3].output.lines.count)
+}
+
+test a_run_with_no_change_starts_the_kept_program {
+    files = shapes_project
+    files["app/main.hl"] = `main {
+        print(big(1))
+    }
+
+    hello {
+        print(2)
+    }
+    `
+    changed = files["geo/shapes.hl"].split("a * 30").join("a * 31")
+    inode = ProjectStep.Tool("/usr/bin/stat" ["-L" "-f" "%i" "app/target/app"])
+    runs = project_steps(files, [
+        ProjectStep.Invoke(["run" "app"])
+        ProjectStep.Invoke(["run" "app"])
+        ProjectStep.Invoke(["run" "app" "hello"])
+        ProjectStep.Invoke(["run" "app" "hello"])
+        ProjectStep.Invoke(["run" "app"])
+        ProjectStep.CheckFile("app/target/app")
+        ProjectStep.CheckFile("app/target/app-hello")
+        ProjectStep.CheckFile("app/target/.c/app/main.c")
+        inode.clone()
+        ProjectStep.Write("geo/shapes.hl" changed)
+        ProjectStep.Invoke(["run" "app"])
+        ProjectStep.Invoke(["run" "app"])
+        inode
+        ProjectStep.Write("app/main.hl" `main {
+            print(3)
+        }
+        `)
+        ProjectStep.Invoke(["run" "app"])
+        ProjectStep.Invoke(["run" "app"])
+    ])!
+    for result in runs { expect(result.code == 0) }
+    for i in [0 2 6 9] { expect(runs[i].errors.starts_with("built in ")) }
+    for i in [1 3 4 10] { expect(runs[i].errors.starts_with("no change since the last build, ran in ")) }
+    expect(runs[7].output == "466\n")
+    expect(runs[5].output == runs[8].output)
+}
+
+test a_build_of_kept_objects_links_with_no_cc {
+    first = `main {
+        print(2 ^ 3)
+    }
+    `
+    runs = project_steps([
+        "one.hl": first.clone()
+        "bin/cc": `#!/bin/sh
+        exit 1
+        `
+    ], [
+        ProjectStep.Invoke(["run" "one.hl"])
+        ProjectStep.Write("one.hl" `main {
+            print(sqrt(16))
+        }
+        `)
+        ProjectStep.Invoke(["run" "one.hl"])
+        ProjectStep.Write("one.hl" first)
+        ProjectStep.Tool("/bin/chmod" ["755" "bin/cc"])
+        ProjectStep.WithPath("" ["run" "one.hl"])
+    ])!
+    for result in runs { expect(result.code == 0) }
+    expect(runs[0].output == "8\n")
+    expect(runs[1].output == "4\n")
+    expect(runs[3].errors.starts_with("built in "))
+    expect(runs[3].output == "8\n")
+}
+
+test a_project_shares_its_structs_and_functions_in_1_header {
+    runs = project_steps([
+        "app/hilen.toml": `[package]
+        name = "app"
+        `
+        "app/a.hl": `Point {
+            x: F64
+            y: F64
+        }
+
+        length_of(l: Line) -> F64 = sqrt((l.end.x - l.start.x)^2 + (l.end.y - l.start.y)^2)
+        `
+        "app/b.hl": `Line {
+            start: Point
+            end: Point
+        }
+
+        line_to(p: Point) -> Line = Line { start: Point { x: 0 y: 0 } end: p }
+        `
+        "app/main.hl": `main {
+            print(length_of(line_to(Point { x: 3 y: 4 })))
+        }
+        `
+    ], [
+        ProjectStep.Invoke(["run" "app"])
+        ProjectStep.Tool("/bin/cat" ["app/target/.c/app/app.h"])
+        ProjectStep.Tool("/bin/cat" ["app/target/.c/app/a.c"])
+        ProjectStep.Tool("/bin/cat" ["app/target/.c/app/b.c"])
+        ProjectStep.Tool("/bin/cat" ["app/target/.c/app/main.c"])
+    ])!
+    expect(runs[0].code == 0)
+    expect(runs[0].output == "5\n")
+    for part in [
+        "#ifndef HILEN_PROJECT_APP_H\n"
+        `typedef struct Point {`
+        `typedef struct Line {`
+        "double hilen_fn_length_of(Line);"
+        "Line hilen_fn_line_to(Point);"
+    ] { expect(runs[1].output.contains(part)) }
+    for i = 2..5 {
+        expect(runs[i].output.contains("#include \"app.h\"\n"))
+        for part in ["typedef struct" "hilen_fn_line_to(Point);" "hilen_fn_length_of(Line);"] {
+            expect(not runs[i].output.contains(part))
+        }
+    }
+}
+
+test a_library_gives_its_structs_and_functions_in_its_header {
+    runs = project_steps(shapes_project, [
+        ProjectStep.Invoke(["run" "app"])
+        ProjectStep.Tool("/bin/cat" ["app/target/.c/app/geo/geo.h"])
+        ProjectStep.Tool("/bin/cat" ["app/target/.c/app/main.c"])
+    ])!
+    expect(runs[0].code == 0)
+    expect(runs[0].output == SHAPES_OUTPUT)
+    for part in ["#ifndef HILEN_PROJECT_GEO_H\n" `typedef struct Point {` "hilen_fn_geo_big(double);"] {
+        expect(runs[1].output.contains(part))
+    }
+    expect(runs[2].output.contains("#include \"geo/geo.h\"\n"))
+    expect(not runs[2].output.contains("typedef struct Point"))
+}

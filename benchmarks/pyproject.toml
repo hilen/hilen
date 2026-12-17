@@ -24,12 +24,10 @@ ignore = [
     "INP001",
     # No copyright headers.
     "CPY001",
-    # Type only imports stay at the top, like a Rust `use`.
     "TC003",
 ]
 
 [tool.ruff.lint.flake8-annotations]
-# No `-> None`, like a Rust fn without a return type.
 suppress-none-returning = true
 
 [tool.ty.environment]

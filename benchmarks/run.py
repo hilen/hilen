@@ -9,11 +9,11 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from types import TracebackType
 from typing import Final, NoReturn, assert_never
 
 ROOT: Final = Path(__file__).resolve().parent
-RUST: Final = ROOT / "rust"
 BUILT: Final = ROOT / "target"
 RUNS: Final = 3
 # The site checks n-body with `ndiff -abserr 1.0e-8`, the other tests with `diff`.
@@ -27,7 +27,6 @@ class ScriptError(Exception):
 class Language(Enum):
     C = "C"
     CPP = "C++"
-    RUST = "Rust"
     SWIFT = "Swift"
     GO = "Go"
     HILEN = "Hilen"
@@ -61,11 +60,10 @@ class Timing:
     cpu: float
 
 
-def _programs(c: str, cpp: str, rust: str, swift: str, go: str) -> tuple[Program, ...]:
+def _programs(c: str, cpp: str, swift: str, go: str) -> tuple[Program, ...]:
     return (
         Program(Language.C, c),
         Program(Language.CPP, cpp),
-        Program(Language.RUST, rust),
         Program(Language.SWIFT, swift),
         Program(Language.GO, go),
         Program(Language.HILEN, "-"),
@@ -77,32 +75,32 @@ TESTS: Final = (
         "binarytrees",
         "10",
         "21",
-        _programs("gcc #1", "g++ #2", "#5 1 thread", "#4 1 thread", "#6"),
+        _programs("gcc #1", "g++ #2", "#4 1 thread", "#6"),
     ),
     Test(
         "spectralnorm",
         "100",
         "5500",
-        _programs("gcc #8", "g++ #1", "#5 1 thread", "#8", "#1"),
+        _programs("gcc #8", "g++ #1", "#8", "#1"),
     ),
     Test(
         "nbody",
         "1000",
         "50000000",
-        _programs("gcc #6", "g++ #9", "#3", "#6", "#3"),
+        _programs("gcc #6", "g++ #9", "#6", "#3"),
         NBODY_TOLERANCE,
     ),
     Test(
         "fannkuchredux",
         "7",
         "12",
-        _programs("gcc #3", "g++ #3", "#4 1 thread", "#8", "#8"),
+        _programs("gcc #3", "g++ #3", "#8", "#8"),
     ),
     Test(
         "fasta",
         "1000",
         "25000000",
-        _programs("gcc #3", "g++ #2", "#3", "#8", "#1"),
+        _programs("gcc #3", "g++ #2", "#8", "#1"),
     ),
 )
 
@@ -120,8 +118,8 @@ def run_main(main: Callable[[], int]) -> NoReturn:
     sys.exit(main())
 
 
-def _run_ok(command: Sequence[str], *, folder: Path = ROOT, env: dict[str, str] | None = None):
-    done = subprocess.run(command, cwd=folder, env=env, capture_output=True, text=True, check=False)
+def _run_ok(command: Sequence[str]):
+    done = subprocess.run(command, cwd=ROOT, capture_output=True, text=True, check=False)
     if done.returncode != 0:
         msg = f"{' '.join(command)} failed:\n{done.stdout}{done.stderr}"
         raise ScriptError(msg)
@@ -130,12 +128,6 @@ def _run_ok(command: Sequence[str], *, folder: Path = ROOT, env: dict[str, str] 
 def _first_line(command: Sequence[str]) -> str:
     done = subprocess.run(command, capture_output=True, text=True, check=True)
     return (done.stdout or done.stderr).strip().splitlines()[0]
-
-
-def _build_rust():
-    env = dict(os.environ)
-    env["RUSTFLAGS"] = "-C target-cpu=native"
-    _run_ok(["cargo", "build", "--profile", "deploy"], folder=RUST, env=env)
 
 
 def _build(test: Test, program: Program) -> Built:
@@ -149,8 +141,6 @@ def _build(test: Test, program: Program) -> Built:
         case Language.CPP:
             source = folder / f"{test.name}.cpp"
             _run_ok(["clang++", *native, "-std=c++17", str(source), "-o", str(out)])
-        case Language.RUST:
-            out = RUST / "target" / "deploy" / test.name
         case Language.SWIFT:
             source = folder / f"{test.name}.swift"
             _run_ok(["swiftc", str(source), "-Ounchecked", "-wmo", "-o", str(out)])
@@ -158,9 +148,11 @@ def _build(test: Test, program: Program) -> Built:
             source = folder / f"{test.name}.go"
             _run_ok(["go", "build", "-o", str(out), str(source)])
         case Language.HILEN:
-            # The profile `release`, with the CPU flag the C programs get.
-            _run_ok(["hl", "--release", "-mcpu=native", str(folder / f"{test.name}.hl")])
-            out = folder / "target" / test.name
+            compiler = ROOT.parent / "target" / "self-host" / "hl"
+            source = folder / f"{test.name}.hl"
+            with TemporaryDirectory(dir=BUILT) as directory:
+                _run_ok([str(compiler), "--release", "-mcpu=native", str(source), directory])
+                (Path(directory) / "program").replace(out)
         case _:
             assert_never(program.language)
     return Built(test, program, out)
@@ -208,19 +200,21 @@ def _picked(names: Sequence[str]) -> tuple[Test, ...]:
 
 
 def main() -> int:
-    tests = _picked(sys.argv[1:])
+    check_only = sys.argv[1:2] == ["--check"]
+    tests = _picked(sys.argv[2:] if check_only else sys.argv[1:])
     for command in (
         ["clang", "--version"],
         ["swiftc", "--version"],
         ["go", "version"],
-        ["rustc", "--version"],
     ):
         print(_first_line(command))
     BUILT.mkdir(exist_ok=True)
-    _build_rust()
     built = [_build(test, program) for test in tests for program in test.programs]
     for one in built:
         _check(one)
+    if check_only:
+        print(f"all {len(built)} programs print the expected output")
+        return 0
     print(f"all {len(built)} programs print the expected output, best of {RUNS} runs:")
     print(f"{'test':<14} {'language':<9} {'program':<12} {'secs':>8} {'cpu secs':>9} {'load':>5}")
     for one in built:

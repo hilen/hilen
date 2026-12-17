@@ -98,9 +98,8 @@ WebGPU in Chrome.
 
 ### wgpu-native
 
-[wgpu-native](https://github.com/gfx-rs/wgpu-native) is the core of the Rust
-library wgpu with `webgpu.h` on top, built into a C library. The Rust crate
-wgpu has no C API, so Hilen cannot call it, only this.
+[wgpu-native](https://github.com/gfx-rs/wgpu-native) exposes wgpu through
+`webgpu.h` as a C library.
 
 - It draws through Vulkan, Metal, D3D12 and GL.
 - It has ready builds for Windows, macOS, Linux, Android and iOS.

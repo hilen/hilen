@@ -1,0 +1,150 @@
+MATH_SOURCE = embed_text("../std/functions.hl")
+
+math_line(name: Text) -> I64 {
+    lines = MATH_SOURCE.lines
+    for i = 0..lines.count {
+        if lines[i].starts_with("{name} ") or lines[i].starts_with("{name}(") { return i + 2 }
+    }
+    0
+}
+
+MATH_CALL = -48
+MATH_PI = -49
+
+math_function(name: Text) -> Bool {
+    names = ["sin" "cos" "tan" "asin" "acos" "atan" "atan2" "sinh" "cosh" "tanh" "exp" "log" "log2" "log10" "sqrt" "floor" "ceil" "round" "trunc" "abs" "min" "max"]
+    names.contains(name)
+}
+
+Resolver {
+    can_widen(from: I64, to: I64) -> Bool {
+        if from == to or not operand(from).numeric or not operand(to).numeric { return false }
+        number_fits(operand(from).spec, operand(to).spec)
+    }
+
+    widen(arg: I64, ty: I64) -> I64 {
+        id = program.expressions.count
+        site = program.expressions[arg].site
+        program.expressions.append(ProgramExpr { kind: Call site: site ty: ty target: -14 args: [arg] fields: [] })
+        id
+    }
+
+    math_call(index: I64, name: Text, inputs: [I64], expected: I64) -> Result<I64> {
+        order = name == "min" or name == "max"
+        count = if order or name == "atan2" { 2 } else { 1 }
+        if inputs.count != count { return Err(error_at(index, "wrong number of arguments for `{name}`: {count} needed, {inputs.count} given")) }
+        args: [I64] = []
+        want = REAL_TYPE
+        if order or name == "abs" { want = expected }
+        for part in inputs {
+            arg = expected_value(part, want)?
+            actual = program.expressions[arg].ty
+            if (order or name == "abs") and args.is_empty {
+                label = program.types[actual].name
+                if name == "abs" and integer_type(actual) and not integer_spec(actual).signed {
+                    return Err(error_at(index, "`-` is not defined for a `{label}`, which holds no number below 0, in line {math_line(name)} of `{name}` with `T` as `{label}`"))
+                }
+                if not operand(actual).numeric and not (order and actual == TEXT_TYPE) {
+                    return Err(error_at(index, "a number is needed here, but this is {describe_number(actual)}, in line {math_line(name)} of `{name}` with `T` as `{label}`"))
+                }
+                want = actual
+            }
+            require_type(part, want, actual)?
+            args.append(arg)
+        }
+        id = program.expressions.count
+        site = site_at(index)
+        program.expressions.append(ProgramExpr { kind: Call site: site ty: want target: MATH_CALL args: args fields: [] })
+        Ok(id)
+    }
+
+    pi_constant(site: SourceSite) -> I64 {
+        id = program.expressions.count
+        program.expressions.append(ProgramExpr { kind: Constant site: site ty: REAL_TYPE target: MATH_PI args: [] fields: [] })
+        id
+    }
+
+    // A constant that calls a function is evaluated each time its name is read.
+    computed_constant(id: I64, index: I64, wanted: I64) -> Result {
+        site = constants[id]
+        node = node_at(index)
+        if node.kind == SyntaxKind.Branch {
+            for i = 1..node.parts.count {
+                if node.parts[i] < 0 { continue }
+                block = node_at(node.parts[i])
+                if block.kind != SyntaxKind.Block { continue }
+                for step in block.parts {
+                    part = node_at(step)
+                    if part.kind == SyntaxKind.Assign { return Err(error_at(part.parts[0], "the value of a constant cannot declare a name")) }
+                    if part.kind == SyntaxKind.Declare { return Err(error_at(step, "the value of a constant cannot declare a name")) }
+                }
+            }
+        }
+        prior_function = function_id
+        prior_result = result
+        prior_receiver = receiver
+        prior_active = active.clone()
+        function_id = program.functions.count
+        result = wanted
+        receiver = NO_INDEX
+        active = []
+        program.functions.append(ProgramFunction { name: "constant{id}" params: [] result: wanted body: -2 site: site })
+        arg = expected_value(index, wanted)?
+        actual = program.expressions[arg].ty
+        if actual == UNIT_TYPE { return Err(error_at(index, "this call gives no value, but a value is needed here")) }
+        if wanted >= 0 and actual != wanted { return constant_mismatch(site.node, index, wanted, actual) }
+        program.functions[function_id].body = program.blocks.count
+        program.functions[function_id].result = actual
+        program.blocks.append(ProgramBlock { statements: [program.statements.count] })
+        program.statements.append(ProgramStmt { kind: Leave site: site local: -1 inclusive: false args: [arg] blocks: [] })
+        constant_functions[id] = function_id
+        active = prior_active
+        receiver = prior_receiver
+        result = prior_result
+        function_id = prior_function
+        Ok
+    }
+
+    constant_mismatch(declaration: I64, index: I64, want: I64, actual: I64) -> Result {
+        name = name_at(declaration)
+        requested = program.types[want].name
+        given = program.types[actual].name
+        first = if requested.starts_with("I") or requested.starts_with("F") { "an" } else { "a" }
+        second = if given.starts_with("I") or given.starts_with("F") { "an" } else { "a" }
+        Err(error_at(index, "`{name}` is declared as {first} `{requested}`, but this is {second} `{given}`"))
+    }
+}
+
+CEmitter {
+    emit_math(id: I64, expr: ProgramExpr, name: Text, line: Text) -> Result {
+        ty = type_name(expr.ty)
+        params: [Text] = []
+        for arg in expr.args {
+            value(arg)?
+            hold(arg, false)
+            params.append("t{arg}")
+        }
+        source += line
+        left = params[0]
+        if name == "abs" {
+            source += "    {ty} t{id} = {left};\n"
+            if real_type(expr.ty) {
+                source += "    if ({left} < 0) t{id} = -{left};\n"
+            } else if integer_spec(expr.ty).signed {
+                source += "    if ({left} < 0) \{\n"
+                integer(expr.ty, "t{id}", "-", "0", left)
+                source += "    }\n"
+            }
+        } else if name == "min" or name == "max" {
+            right = params[1]
+            op = if name == "min" { "<" } else { ">" }
+            test = if expr.ty == TEXT_TYPE { "h_compare({right}, {left}) {op} 0" } else { "{right} {op} {left}" }
+            source += "    {ty} t{id} = {test} ? {right} : {left};\n"
+            if owning.contains(expr.ty) { source += "    h_retain{expr.ty}(t{id});\n" }
+        } else {
+            args = params.join(", ")
+            source += "    {ty} t{id} = {name}({args});\n"
+        }
+        Ok
+    }
+}

@@ -1,0 +1,316 @@
+Known {
+    shape: Text = ""
+    name: Text = ""
+    owner: I64 = -1
+    item: I64 = -1
+    index: I64 = -1
+    variant: I64 = -1
+    value: I64 = -1
+}
+
+Resolver {
+    known_name(name: Text) -> Known {
+        i = known.count
+        while i > 0 {
+            i = i - 1
+            if known[i].name == name { return known[i].clone() }
+        }
+        Known {}
+    }
+
+    describe_type(ty: I64) -> Text {
+        if ty == TEXT_TYPE { return "Text" }
+        if ty == BOOL_TYPE { return "Bool" }
+        if ty == UNIT_TYPE { return "Void" }
+        if integer_type(ty) or real_type(ty) { return "Number" }
+        item = program.types[ty]
+        if item.element >= 0 { return "Array" }
+        if not item.family.is_empty { return item.family.clone() }
+        if item.key >= 0 { return "Dict" }
+        if not item.variants.is_empty { return "Enum" }
+        "Struct"
+    }
+
+    metadata(index: I64) -> Known {
+        if index < 0 { return Known {} }
+        node = node_at(index)
+        if node.kind == SyntaxKind.Variable { return known_name(name_at(index)) }
+        if node.kind == SyntaxKind.TypeOf {
+            name = name_at(index)
+            if node.parts[0] >= 0 {
+                package = program.files[file].tree.tokens[node.parts[0]].value
+                if not program.files[file].imports.contains(package) { return Known {} }
+                for unit in program.files {
+                    if unit.package != package or not unit.exports.contains(name.clone()) { continue }
+                    owner = names.find(0, "{package}.{name}")
+                    if owner >= 0 { return Known { shape: "Type" owner: owner } }
+                }
+                return Known {}
+            }
+            binding = bound_type(name)
+            if binding >= 0 { return Known { shape: "Type" owner: binding } }
+            key = scoped(name.clone())
+            ty = names.find(0, key)
+            if ty < 0 { ty = names.find(0, name) }
+            if ty >= 0 { return Known { shape: "Type" owner: ty } }
+        }
+        if node.kind == SyntaxKind.Member {
+            base = metadata(node.parts[0])
+            if base.shape.is_empty { return Known {} }
+            name = name_at(index)
+            if name == "fields" or name == "methods" or name == "cases" or name == "params" {
+                return Known { shape: name owner: base.owner variant: base.variant item: base.item }
+            }
+            if name == "type" and base.shape == "Field" {
+                return Known { shape: "Type" owner: program.locals[base.item].ty }
+            }
+        }
+        if node.kind == SyntaxKind.Index {
+            list = metadata(node.parts[0])
+            if list.shape.is_empty { return Known {} }
+            offset = program.token(site_at(node.parts[1]))
+            if offset.kind != LexKind.Whole { return Known {} }
+            items = reflected_items(list)
+            if offset.whole < U128(items.count) { return items[I64(offset.whole)].clone() }
+        }
+        Known {}
+    }
+
+    reflected_items(list: Known) -> [Known] {
+        items: [Known] = []
+        if list.owner < 0 { return items }
+        owner = list.owner
+        if list.shape == "fields" or list.shape == "params" {
+            fields = program.types[owner].fields.clone()
+            if list.variant >= 0 { fields = holds(owner, list.variant) }
+            if list.shape == "params" {
+                fields = program.functions[list.item].params.clone()
+                if program.functions[list.item].receiver >= 0 { fields.remove(0) }
+            }
+            for field in fields {
+                items.append(Known { shape: "Field" owner: owner item: field index: items.count variant: list.variant })
+            }
+        } else if list.shape == "cases" {
+            for i = 0..program.types[owner].variants.count {
+                items.append(Known { shape: "Case" owner: owner variant: i index: i })
+            }
+        } else if list.shape == "methods" {
+            current = owner
+            while current >= 0 {
+                for i = 0..program.functions.count {
+                    receiver_id = program.functions[i].receiver
+                    if receiver_id >= 0 and program.locals[receiver_id].ty == current and (current == owner or inherited(program.functions[i].name)) {
+                        items.append(Known { shape: "Method" owner: owner item: i index: items.count })
+                    }
+                }
+                current = program.types[current].parent
+            }
+        }
+        items
+    }
+
+    reflected_name(item: Known) -> Text {
+        if item.shape == "Field" {
+            if item.variant >= 0 { return "{item.index}" }
+            return program.locals[item.item].name.clone()
+        }
+        if item.shape == "Case" { return program.types[item.owner].variants[item.variant].clone() }
+        if item.shape == "Method" {
+            method = program.functions[item.item]
+            if method.name.is_empty or method.name.starts_with("operator_") { return c_operator(program.token(method.site).kind) }
+            return method.name.clone()
+        }        program.types[item.owner].name.clone()
+    }
+
+    known_value(index: I64) -> FoldValue {
+        node = node_at(index)
+        if node.kind == SyntaxKind.Atom {
+            token = program.token(site_at(index))
+            if token.kind == LexKind.Text { return fold_string(token.value) }
+            if token.kind == LexKind.Whole { return fold_integer(I128(token.whole)) }
+            if token.kind == LexKind.True or token.kind == LexKind.False { return fold_boolean(token.kind == LexKind.True) }
+        }
+        if node.kind == SyntaxKind.Variable {
+            slot = lookup(name_at(index), active)
+            if folded_locals.contains(slot) { return folded_locals[slot].clone() }
+        }
+        if node.kind == SyntaxKind.Comparison {
+            terms: [FoldTerm] = [FoldTerm { op: "compare" value: known_value(node.parts[0]) }]
+            at = 1
+            while at < node.parts.count {
+                token = program.files[file].tree.tokens[node.parts[at]]
+                value = known_value(node.parts[at + 1])
+                terms.append(FoldTerm { op: c_operator(token.kind) value: value })
+                at += 2
+            }
+            return evaluate(terms)
+        }
+        if node.kind == SyntaxKind.Binary or node.kind == SyntaxKind.Unary {
+            kind = program.token(site_at(index)).kind
+            op = kind {
+                And "and"
+                Or "or"
+                Xor "xor"
+                Not "not"
+                _ c_operator(kind)
+            }
+            terms: [FoldTerm] = []
+            for part in node.parts {
+                value = known_value(part)
+                if op == "+" and value.kind == FoldKind.StringValue { op = "Text_add" }
+                terms.append(FoldTerm { op: op.clone() value: value })
+            }
+            if op == "+" or op == "-" or op == "*" or op == "Text_add" or op == "and" or op == "or" or op == "xor" or op == "not" { return evaluate(terms) }
+        }
+        if node.kind == SyntaxKind.Member or node.kind == SyntaxKind.MethodCall {
+            name = name_at(index)
+            if name == "trim" or name == "starts_with" or name == "ends_with" or name == "contains" {
+                base = known_value(node.parts[0])
+                if base.kind == FoldKind.StringValue {
+                    terms: [FoldTerm] = [FoldTerm { op: "Text_{name}" value: base }]
+                    if node.kind == SyntaxKind.MethodCall {
+                        for part in node_at(node.parts[2]).parts {
+                            terms.append(FoldTerm { op: "" value: known_value(part) })
+                        }
+                    }
+                    return evaluate(terms)
+                }
+            }
+        }
+        if node.kind == SyntaxKind.Member {
+            base = metadata(node.parts[0])
+            if base.owner < 0 { return unfolded }
+            name = name_at(index)
+            if name == "is_empty" { return fold_boolean(reflected_items(base).is_empty) }
+            if name == "count" { return fold_integer(I128(reflected_items(base).count)) }
+            if name == "name" { return fold_string(reflected_name(base)) }
+            if name == "index" { return fold_integer(I128(base.index)) }
+            if base.shape == "Field" and (name == "flag" or name == "named" or name == "description" or name == "default") { return field_attribute(base, name) }
+            if base.shape == "Number" {
+                spec = operand(base.owner).spec
+                if name == "bits" { return fold_integer(I128(spec.bits)) }
+                if name == "signed" { return fold_boolean(spec.signed) }
+                if name == "real" { return fold_boolean(spec.real) }
+            }
+        }
+        item = metadata(index)
+        if item.shape == "Type" { return fold_string(reflected_name(item)) }
+        unfolded
+    }
+
+    constant_expr(index: I64, folded: FoldValue) -> I64 {
+        target = program.constants.count
+        ty = constant_type(folded.kind)
+        site = site_at(index)
+        program.constants.append(folded)
+        expr = ProgramExpr { kind: Constant site: site ty: ty target: target args: [] fields: [] }
+        program.expressions.append(expr)
+        program.expressions.count - 1
+    }
+
+    reflected_value(index: I64) -> Result<I64> {
+        syntax = node_at(index)
+        if syntax.kind == SyntaxKind.Member and node_at(syntax.parts[0]).kind == SyntaxKind.Unary {
+            forced = node_at(syntax.parts[0])
+            lookup_node = node_at(forced.parts[0])
+            if program.token(site_at(syntax.parts[0])).kind == LexKind.Exclamation and lookup_node.kind == SyntaxKind.MethodCall {
+                source = metadata(lookup_node.parts[0])
+                member = name_at(forced.parts[0])
+                if source.owner >= 0 and (member == "case" or member == "method" or member == "field") {
+                    inputs = node_at(lookup_node.parts[2])
+                    if inputs.parts.count != 1 { return Err(error_at(forced.parts[0], "expected a name")) }
+                    key = known_value(inputs.parts[0])
+                    source.shape = member + "s"
+                    for candidate in reflected_items(source) {
+                        if reflected_name(candidate) != key.text { continue }
+                        if name_at(index) == "name" { return Ok(constant_expr(index, fold_string(key.text))) }
+                        if name_at(index) == "index" { return Ok(constant_expr(index, fold_integer(I128(candidate.index)))) }
+                        return Err(error_at(index, "unknown reflection field"))
+                    }
+                    return Err(error_at(syntax.parts[0], "`!` found `None`"))
+                }
+            }
+        }
+        if syntax.kind == SyntaxKind.Member and node_at(syntax.parts[0]).kind == SyntaxKind.Call {
+            callback = imported(syntax.parts[0], -9, NO_INDEX)?
+            if callback >= 0 {
+                selection = known_call(syntax.parts[0], callback)?
+                if selection.info.owner >= 0 and name_at(index) == "name" {
+                    label = reflected_name(selection.info)
+                    return Ok(constant_expr(index, fold_string(label)))
+                }
+            }
+        }
+        if syntax.kind == SyntaxKind.Member or syntax.kind == SyntaxKind.MethodCall {
+            subject = metadata(syntax.parts[0])
+            if (subject.shape == "Struct" or subject.shape == "Case") and name_at(index) == "builder" { return new_builder(index, subject) }
+            mapped = known_list_call(index)?
+            if mapped >= 0 { return Ok(mapped) }
+        }
+        if syntax.kind == SyntaxKind.Variable {
+            assigned = known_name(name_at(index))
+            if assigned.shape == "Value" { return Ok(assigned.value) }
+        }
+        if syntax.kind == SyntaxKind.TypeOf and not node_at(syntax.parts[1]).parts.is_empty {
+            name = name_at(index)
+            named: [Text] = []
+            written = node_at(syntax.parts[1])
+            for part in written.parts {
+                ty = type_at_node(part)?
+                named.append(program.types[ty].name.clone())
+            }
+            label = "{name}<{named.join(", ")}>"
+            if name == "Array" and named.count == 1 { label = "[{named[0]}]" }
+            if name == "Dictionary" and named.count == 2 { label = "[{named[0]}: {named[1]}]" }
+            return Ok(constant_expr(index, fold_string(label)))
+        }
+        node = node_at(index)
+        if node.kind == SyntaxKind.MethodCall {
+            base = metadata(node.parts[0])
+            if base.shape == "Case" and name_at(index) == "is" {
+                inputs = node_at(node.parts[2])
+                if inputs.parts.count != 1 { return Err(error_at(index, "expected one enum value")) }
+                arg = expected_value(inputs.parts[0], base.owner)?
+                require_type(index, base.owner, program.expressions[arg].ty)?
+                site = site_at(index)
+                program.expressions.append(ProgramExpr { kind: MethodCall site: site ty: BOOL_TYPE target: CASE_IS args: [arg] fields: [base.variant] })
+                return Ok(program.expressions.count - 1)
+            }
+            if base.shape == "Method" and name_at(index) == "call" {
+                inputs = node_at(node.parts[2])
+                func = program.functions[base.item].clone()
+                if inputs.parts.count != func.params.count { return Err(error_at(index, "wrong method argument count")) }
+                args: [I64] = []
+                for input in inputs.parts {
+                    want = if args.is_empty { base.owner } else { program.locals[func.params[args.count]].ty }
+                    arg = expected_value(input, want)?
+                    require_type(input, want, program.expressions[arg].ty)?
+                    args.append(arg)
+                }
+                if func.result < 0 { resolve_function(base.item)? }
+                ty = program.functions[base.item].result
+                site = site_at(index)
+                program.expressions.append(ProgramExpr { kind: Call site: site ty: ty target: base.item args: args fields: [] })
+                return Ok(program.expressions.count - 1)
+            }
+            if base.shape == "Field" and name_at(index) == "get" {
+                inputs = node_at(node.parts[2])
+                if inputs.parts.count != 1 { return Err(error_at(index, "get needs one value")) }
+                arg = value(inputs.parts[0])?
+                require_type(index, base.owner, program.expressions[arg].ty)?
+                field = base.item
+                ty = program.locals[field].ty
+                site = site_at(index)
+                program.expressions.append(ProgramExpr { kind: Member site: site ty: ty target: field args: [arg] fields: [] tags: [base.variant] })
+                return Ok(program.expressions.count - 1)
+            }
+        }
+        item = metadata(index)
+        if item.shape == "Field" {
+            return Err(error_at(index, "a `Field` exists only while the program is built, so it has no text. Write a part of it, like `field.name`"))
+        }
+        folded = known_value(index)
+        if folded.kind != FoldKind.Unknown { return Ok(constant_expr(index, folded)) }
+        Ok(NO_INDEX)
+    }
+}

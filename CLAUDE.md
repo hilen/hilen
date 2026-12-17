@@ -19,8 +19,8 @@ Rules for an agent that works in this repo.
   `tests/sources`, never in `examples`.
 - Every change of the compiler, of the language server or of the standard library
   is deployed at once, with no question: after the tests of the change pass, run
-  `far cargo install --path . --locked` in this repo. It replaces
-  `~/.cargo/bin/hl` of the far account on kotik, the program codeloom runs for
+  `far make install` in this repo. It replaces
+  the `hl` on the far account’s path on kotik, the program codeloom runs for
   Cmd R and as the language server.
 - The install alone is not the whole deploy. A language server keeps the program
   it started with, so right after the install every server of Hilen that runs is
@@ -38,7 +38,7 @@ Rules for an agent that works in this repo.
   `hilen-inspect --app <id> app restart-server c` starts a new clangd. The
   deploy is done when the newest log of codeloom has `the server clangd is
   ready` after that.
-- The gate is `make check`: typos, rustfmt, clippy and the tests.
+- `make check` runs the standalone tests and typos.
 - Every struct and enum of C is defined with its name in 1 place, in the
   headers and C files of `std` and in the C that hilen writes:
   `typedef struct Array { ... } Array;` and

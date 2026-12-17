@@ -1,0 +1,239 @@
+CEmitter {
+    standard_table(ty: I64) -> Text {
+        if ty <= LAST_BUILTIN or named.contains(ty) { return "table_{program.types[ty].name}_list" }
+        "table_H{ty}_list"
+    }
+
+    standard_drop(ty: I64, name: Text) -> Text {
+        if ty == TEXT_TYPE { return "    Text_drop({name});\n" }
+        item = program.types[ty].clone()
+        if native_code.closures.contains(ty) { return "    hilen_closure_drop({name});\n" }
+        if item.element >= 0 { return "    Array_drop({name}, &{standard_table(item.element)});\n" }
+        if item.key >= 0 { return "    Dictionary_drop({name}, &map{ty});\n" }
+        if item.heap >= 0 {
+            if item.family == "Weak" { return "    Weak_drop({name});\n" }
+            return "    Heap_drop({name}, &{standard_table(item.heap)});\n"
+        }
+        if native_code.resources.contains(ty) { return "    drop_{standard_name(ty)}(&{name});\n" }
+        ""
+    }
+
+    standard_copy(id: I64, expr: ProgramExpr) -> Text? {
+        ty = expr.ty
+        base = standard_place(expr.args[0])?
+        item = program.types[ty].clone()
+        if item.element >= 0 { return Some("Array_clone(&{base}, &{standard_table(item.element)})") }
+        if item.key >= 0 { return Some("Dictionary_clone(&{base}, &map{ty})") }
+        if not named.contains(ty) or not program.types[ty].variants.is_empty { return None }
+        if not native_code.resources.contains(ty) { return Some(base) }
+        native_code.output += "    {standard_name(ty)} copied{id} = {base};\n    clone_{standard_name(ty)}(&copied{id});\n"
+        Some("copied{id}")
+    }
+
+    standard_type(ty: I64) -> Bool? {
+        if ty <= LAST_BUILTIN or native_code.defined.contains(ty) { return Some(true) }
+        if not native_code.active.insert(ty) { return None }
+        item = program.types[ty].clone()
+        if item.family == "Function" {
+            standard_signature(ty)?;
+        } else if item.element >= 0 or item.heap >= 0 {
+            inner = if item.heap >= 0 { item.heap } else { item.element }
+            standard_type(inner)?
+            standard_element(inner)?;
+        } else if item.key >= 0 {
+            standard_map(ty)?;
+        } else if not item.payloads.is_empty {
+            standard_variant(ty)?;
+        } else if named.contains(ty) and item.variants.is_empty {
+            if item.parent >= 0 { standard_type(item.parent)?; }
+            name = standard_name(ty)
+            declaration = "typedef struct {name} \{\n"
+            drops = ""
+            copies = ""
+            if item.parent >= 0 {
+                parent = standard_name(item.parent)
+                declaration += "    {parent} parent;\n"
+                if native_code.resources.contains(item.parent) {
+                    drops += "    drop_{parent}(&self->parent);\n"
+                    copies += "    clone_{parent}(&self->parent);\n"
+                }
+            }
+            for field in item.fields {
+                if item.parent >= 0 and program.types[item.parent].fields.contains(field) { continue }
+                inner = program.locals[field].ty
+                standard_type(inner)?
+                key = member_name(field)
+                declaration += "    {standard_name(inner)} {key};\n"
+                dest = "self->{key}"
+                drops += standard_drop(inner, dest.clone())
+                if inner == TEXT_TYPE { copies += "    {dest} = Text_clone({dest}.view);\n" }
+                else if program.types[inner].element >= 0 { copies += "    {dest} = Array_clone(&{dest}, &{standard_table(program.types[inner].element)});\n" }
+                else if native_code.resources.contains(inner) {
+                    if not program.types[inner].variants.is_empty { return None }
+                    copies += "    clone_{standard_name(inner)}(&{dest});\n"
+                }
+                else if not standard_drop(inner, dest.clone()).is_empty { return None }
+            }
+            if item.fields.is_empty { return None }
+            for node in program.files[0].tree.nodes.clone() {
+                if node.kind == SyntaxKind.Structure and program.files[0].tree.tokens[node.token].value == name {
+                    row = program.files[0].tree.tokens[node.token].start.line
+                    native_code.output += "#line {row} {c_quoted(program.files[0].path.clone())}\n"
+                    break
+                }
+            }
+            native_code.output += "{declaration}} {name};\n\n"
+            if not drops.is_empty {
+                native_code.resources.insert(ty)
+                native_code.output += "static void drop_{name}({name} *self) \{\n{drops}}\n\n"
+                native_code.output += "static void clone_{name}({name} *self) \{\n{copies}}\n\n"
+            }
+            if standard_written(ty) { standard_adapter(ty)?; }
+            for id = 0..program.functions.count {
+                receiver = program.functions[id].receiver
+                if receiver >= 0 and program.locals[receiver].ty == ty { standard_function(id)?; }
+            }
+        } else { return None }
+        native_code.defined.insert(ty)
+        Some(true)
+    }
+
+    standard_element(ty: I64) -> Bool? {
+        if not native_code.tables.insert(ty) { return Some(true) }
+        name = standard_name(ty)
+        table = standard_table(ty)
+        callbacks = standard_callbacks(ty)?
+        native_code.output += "static const hilen_type {table} = \{\n    .size = sizeof({name}),\n{callbacks}};\n\n"
+        Some(true)
+    }
+
+    standard_callbacks(ty: I64) -> Text? {
+        name = standard_name(ty)
+        item = program.types[ty].clone()
+        if ty == TEXT_TYPE or item.element >= 0 or item.key >= 0 {
+            fields = "    .clone = {name}_clone_callback,\n    .release = {name}_drop_callback,\n"
+            writer = if ty == TEXT_TYPE { "hilen_write_text_callback" } else { "{name}_write_callback" }
+            fields += "    .write = {writer},\n"
+            if item.element >= 0 { fields += "    .inner = &{standard_table(item.element)},\n" }
+            if item.key >= 0 { fields += "    .inner = &map{ty},\n" }
+            return Some(fields)
+        }
+        if ty <= LAST_BUILTIN {
+            label = name.split("_")[0].clone()
+            if ty == WIDE_TYPE { label = "int128" }
+            if ty == WIDE_UNSIGNED_TYPE { label = "uint128" }
+            return Some("    .write = hilen_write_{label}_callback,\n")
+        }
+        fields = ""
+        if item.heap >= 0 {
+            if item.family == "Weak" {
+                fields += "    .clone = Weak_copy_callback,\n    .release = Weak_drop_callback,\n"
+            } else {
+                fields += "    .clone = Heap_clone_callback,\n    .release = Heap_drop_callback,\n"
+            }
+            fields += "    .inner = &{standard_table(item.heap)},\n"
+        }
+        if native_code.resources.contains(ty) {
+            if not named.contains(ty) or not item.variants.is_empty { return None }
+            if native_code.lifetime_adapters.insert(ty) {
+                for op in ["clone" "drop"] {
+                    native_code.output += "static void {op}_{name}_callback(void *ptr, const hilen_type *) \{\n    {op}_{name}(ptr);\n}\n\n"
+                }
+            }
+            fields += "    .clone = clone_{name}_callback,\n    .release = drop_{name}_callback,\n"
+        }
+        if standard_written(ty) {
+            standard_adapter(ty)?
+            fields += "    .write = write_{standard_label(ty)}_callback,\n"
+        }
+        Some(fields)
+    }
+
+    standard_map(ty: I64) -> Bool? {
+        item = program.types[ty].clone()
+        if item.key != TEXT_TYPE { return None }
+        standard_type(item.mapped)?
+        name = standard_name(item.mapped)
+        fields = standard_callbacks(item.mapped)?
+        native_code.output += "typedef struct Pair{ty} \{ Text key; {name} value; } Pair{ty};\n"
+        native_code.output += "static const hilen_type map{ty} = \{\n    .size = sizeof({name}),\n    .key_size = sizeof(Text),\n    .value_offset = offsetof(Pair{ty}, value),\n    .slot = sizeof(Pair{ty}),\n{fields}    .key_clone = Text_clone_callback,\n    .key_release = Text_drop_callback,\n    .key_write = hilen_write_text_callback,\n    .key_hash = Text_hash_callback,\n    .key_same = Text_same_callback,\n};\n\n"
+        Some(true)
+    }
+
+    standard_construct(id: I64, expr: ProgramExpr) -> Text? {
+        ty = expr.ty
+        if expr.kind == SyntaxKind.CaseValue {
+            if program.types[ty].payloads.is_empty { return None }
+            fields = program.types[ty].payloads[expr.target].clone()
+            args = ".tag = {case_name(ty, expr.target)}"
+            for i = 0..expr.args.count {
+                rhs = standard_value(expr.args[i], true)?
+                args += ", .f{fields[i]} = {rhs}"
+            }
+            return Some("({standard_name(ty)})\{{args}}")
+        }
+        if expr.kind == SyntaxKind.Literal {
+            fields: [Text] = []
+            for i = 0..expr.args.count {
+                rhs = standard_value(expr.args[i], true)?
+                fields.append(".{field_path(ty, expr.fields[i])} = {rhs}")
+            }
+            return Some("({standard_name(ty)})\{ {fields.join(", ")} }")
+        }
+        if expr.target == HEAP_NEW {
+            inner = program.types[ty].heap
+            rhs = standard_value(expr.args[0], true)?
+            native_code.output += "    {standard_name(inner)} given{id} = {rhs};\n"
+            return Some("Heap_new(&{standard_table(inner)}, &given{id})")
+        }
+        if expr.target == HEAP_WEAK { return Some("Weak_new({standard_place(expr.args[0])?})") }
+        if expr.kind == SyntaxKind.DictionaryValue {
+            if program.types[ty].key != TEXT_TYPE { return None }
+            name = "dictionary{id}"
+            native_code.output += "    Dictionary {name} = Dictionary_new({expr.args.count / 2}, &map{ty});\n"
+            i = 0
+            while i < expr.args.count {
+                key = standard_value(expr.args[i], true)?
+                rhs = standard_value(expr.args[i + 1], true)?
+                native_code.output += "    Pair{ty} pair{id}_{i} = \{{key}, {rhs}};\n    Dictionary_put(&{name}, &pair{id}_{i}.key, &pair{id}_{i}.value, &map{ty});\n"
+                i += 2
+            }
+            return Some(name)
+        }
+        if expr.kind == SyntaxKind.ArrayValue {
+            element = program.types[ty].element
+            if element < 0 { return None }
+            name = if native_code.lists == 0 { "list" } else { "list{native_code.lists}" }
+            native_code.lists++
+            native_code.output += "    Array {name} = Array_new({expr.args.count}, &{standard_table(element)});\n"
+            for i = 0..expr.args.count {
+                rhs = standard_value(expr.args[i], true)?
+                native_code.output += "    (({standard_name(element)} *){name}.data)[{i}] = {rhs};\n"
+            }
+            return Some(name)
+        }
+        if expr.kind == SyntaxKind.MethodCall and program.token(expr.site).value == "append" {
+            target = standard_place(expr.args[0])?
+            arg = expr.args[1]
+            element = program.expressions[arg].ty
+            rhs = standard_value(arg, true)?
+            if program.expressions[arg].kind == SyntaxKind.Atom and element != TEXT_TYPE {
+                return Some("Array_append(&{target}, &{standard_table(element)}, &({standard_name(element)})\{{rhs}})")
+            }
+            native_code.output += "    {standard_name(element)} given{arg} = {rhs};\n"
+            return Some("Array_append(&{target}, &{standard_table(element)}, &given{arg})")
+        }
+        None
+    }
+
+    standard_each(step: ProgramStmt, id: I64) -> Bool? {
+        if program.locals[step.local].ty != TEXT_TYPE or native_code.modified.contains(step.local) { return None }
+        base = standard_argument(id)?
+        name = standard_local(step.local)?
+        native_code.views.insert(step.local)
+        native_code.output += "    for (int64_t at{id} = 0; at{id} < {base}.count; at{id}++) \{\n        TextView {name} = ((Text *){base}.data)[at{id}].view;\n"
+        standard_block(step.blocks[0])?
+        native_code.output += "    }\n"
+        Some(true)
+    }
+}

@@ -1,0 +1,5 @@
+[package]
+name = "lifetimes"
+
+[dependencies]
+compiler = { path = "../../../compiler" }

@@ -1,0 +1,42 @@
+test last_handle_waits_for_the_worker {
+    source = `main {
+        n = Atomic.new(0)
+        job = Thread.spawn(n, a.add(1))
+        other = job.clone()
+        job.drop()
+        other.drop()
+        print(n.load)
+    }
+    `
+    program = successful(attempt(source, ["HILEN_LISTS": "1"], false)!)
+    expect(program.errors == `lists left: 0
+    `)
+    expect(program.output == `1
+    `)
+}
+
+test a_number_from_c_needs_no_local {
+    source = `Point {
+        x: F64
+        y: F64
+    }
+
+    Point {
+        length {
+            sqrt(x^2 + y^2)
+        }
+    }
+
+    main {
+        p = Point { x: 3 y: 4 }
+        print(p.length)
+    }
+    `
+    trial = attempt(source, [:], true)!
+    program = successful(trial.clone())
+    expect(program.output == `5
+    `)
+    expect(trial.generated.contains(`    return sqrt(pow(self->x, 2.0) + pow(self->y, 2.0));
+    `))
+    expect(not trial.generated.contains("raw"))
+}

@@ -1,0 +1,151 @@
+Resolver {
+    expand_block(index: I64, tail: Bool, items: [I64]) -> Result {
+        node = node_at(index)
+        scope = active.count
+        floor = known.count
+        if node.kind == SyntaxKind.Block {
+            for part in node.parts {
+                expand_item(part, tail, items)?
+                if meta_exit != 0 { break }
+            }
+        } else if node.kind == SyntaxKind.Tail {
+            expand_item(index, tail, items)?
+        } else { return Err(error_at(index, "unsupported body")) }
+        while active.count > scope { active.pop!; }
+        while known.count > floor { known.pop!; }
+        Ok
+    }
+
+    reflect_match(index: I64, tail: Bool, items: [I64]) -> Result<Bool> {
+        node = node_at(index)
+        subject = node_at(node.parts[0])
+        base = metadata(node.parts[0])
+        tag = ""
+        matching_type = base.shape == "Type"
+        if matching_type {
+            tag = describe_type(base.owner)
+            base.shape = tag.clone()
+        } else if base.shape == "OptionalType" {
+            tag = if base.owner == UNIT_TYPE { "None" } else { "Some" }
+            base.shape = "Type"
+        } else if subject.kind == SyntaxKind.MethodCall {
+            name = name_at(node.parts[0])
+            source = metadata(subject.parts[0])
+            if source.owner < 0 or name != "case" and name != "method" and name != "field" { return Ok(false) }
+            inputs = node_at(subject.parts[2])
+            if inputs.parts.count != 1 { return Err(error_at(index, "expected a name")) }
+            key = known_value(inputs.parts[0])
+            if key.kind != FoldKind.StringValue { return Err(error_at(index, "expected a known name")) }
+            source.shape = name + "s"
+            tag = "None"
+            candidates = reflected_items(source)
+            for candidate in candidates {
+                if reflected_name(candidate) == key.text {
+                    base = candidate.clone()
+                    tag = "Some"
+                    break
+                }
+            }
+        } else { return Ok(false) }
+        for i = 2..node.parts.count {
+            arm = node_at(node.parts[i])
+            pattern = node_at(arm.parts[0])
+            if matching_type and pattern.parts[0] >= 0 {
+                written = name_at(pattern.parts[0])
+                if written != "Type" { return Err(error_at(pattern.parts[0], "a match on a type has the cases of `Type`, so its arms have no case of `{written}`")) }
+            }
+            name = name_at(arm.parts[0])
+            if name != tag and name != "_" { continue }
+            floor = known.count
+            for j = 1..pattern.parts.count {
+                binding = name_at(pattern.parts[j])
+                if binding == "_" { continue }
+                meta = base.clone()
+                meta.name = binding
+                if tag == "Result" {
+                    payload = program.types[base.owner].payloads[j - 1]
+                    meta.shape = if j == 1 { "OptionalType" } else { "Type" }
+                    meta.owner = if payload.is_empty { UNIT_TYPE } else { program.locals[payload[0]].ty }
+                }
+                if tag == "Array" or tag == "Option" or tag == "Dict" {
+                    meta.shape = "Type"
+                    if tag == "Array" { meta.owner = program.types[base.owner].element }
+                    if tag == "Option" { meta.owner = program.locals[program.types[base.owner].fields[0]].ty }
+                    if tag == "Dict" { meta.owner = if j == 1 { program.types[base.owner].key } else { program.types[base.owner].mapped } }
+                }
+                known.append(meta)
+            }
+            expand_block(arm.parts[1], tail, items)?
+            while known.count > floor { known.pop!; }
+            return Ok(true)
+        }
+        Err(error_at(index, "no arm for {tag}"))
+    }
+
+    immutable_name(index: I64, name: Text) -> Bool {
+        head = program.functions[function_id].site
+        if head.file != file { return false }
+        for i = index + 1..head.node {
+            step = node_at(i)
+            if step.kind == SyntaxKind.Assign or step.kind == SyntaxKind.Update {
+                if name_at(step.parts[0]) == name { return false }
+            }
+            if step.kind == SyntaxKind.Borrow and name_at(i) == name { return false }
+        }
+        true
+    }
+
+    expand_item(index: I64, tail: Bool, items: [I64]) -> Result {
+        node = node_at(index)
+        if node.kind == SyntaxKind.Tail or node.kind == SyntaxKind.Evaluate {
+            inner = node_at(node.parts[0])
+            returns = tail and node.kind == SyntaxKind.Tail
+            if inner.kind == SyntaxKind.MatchValue and reflect_match(node.parts[0], returns, items)? { return Ok }
+            if inner.kind == SyntaxKind.Branch and (not known.is_empty or specializing >= 0) {
+                condition = known_test(inner.parts[0])?
+                if condition.kind == FoldKind.Boolean {
+                    part = if condition.number != 0 { inner.parts[1] } else { inner.parts[2] }
+                    if part >= 0 { expand_block(part, returns, items)? }
+                    return Ok
+                }
+            }
+        }
+        if not known.is_empty and node.kind == SyntaxKind.Assign {
+            dest = node_at(node.parts[0])
+            if dest.kind == SyntaxKind.Variable {
+                key = name_at(node.parts[0])
+                if not known_name(key).shape.is_empty { return Err(error_at(node.parts[0], "`{key}` holds a value known while the program is built, so it cannot change")) }
+                meta = metadata(node.parts[1])
+                if not meta.shape.is_empty {
+                    meta.name = key
+                    known.append(meta)
+                    return Ok
+                }
+            }
+        }
+        if node.kind == SyntaxKind.EachLoop and not known.is_empty {
+            list = metadata(node.parts[1])
+            if not list.shape.is_empty {
+                entries = reflected_items(list)
+                meta_loop++
+                for item in entries {
+                    binding = item.clone()
+                    binding.name = name_at(index)
+                    known.append(binding)
+                    expand_block(node.parts[2], false, items)?
+                    known.pop!
+                    stop = meta_exit == 2
+                    meta_exit = 0
+                    if stop { break }
+                }
+                meta_loop = meta_loop - 1
+                return Ok
+            }
+        }
+        if meta_loop > 0 and loops == 0 and (node.kind == SyntaxKind.BreakLoop or node.kind == SyntaxKind.ContinueLoop) {
+            meta_exit = if node.kind == SyntaxKind.ContinueLoop { 1 } else { 2 }
+            return Ok
+        }
+        append_statement(items, index, tail)
+    }
+}

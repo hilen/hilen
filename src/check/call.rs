@@ -14,13 +14,14 @@ use super::{
     known::constant,
     lists::list_kind,
     names::Seen,
-    template::{Callee, Named, Owner, Pattern},
+    template::{Callee, Dispatch, Named, Owner, Pattern},
+    typing::{self, ArgumentRule, CallForm, CallRule, ExpressionRule as Rule, Operation, TreeRule},
 };
 use crate::{
     ast::{self, BOOL, BinaryOp, EXPECT, GET, TypeName},
     error::{Error, Pos, Unit},
     meta::Known,
-    typed::{Expr, ExprKind, Field, Out, Type},
+    typed::{Expr, ExprKind, Out, Type},
 };
 
 /// Where the types written in the `< >` of a call start: at the first one
@@ -56,18 +57,15 @@ impl<'a> Scope<'a> {
             }
             let expected = self.expected.take();
             let explicit = self.explicit_types(types)?;
-            // Inside a method a template method of the same struct comes
-            // first, on `self`.
-            let own = match self.signature.owner {
-                Some(Type::Struct(owner)) => self.tables.method(owner, name),
-                _ => None,
-            };
+            let own = self.tables.implicit_method(
+                self.signature.owner, name, self.unit, args.len(), true,
+            );
             let (found, receiver) = match own {
-                Some(method @ Callee::Template(_)) => {
+                Some(method) => {
                     self.note_self(pos);
                     (Seen::One(method), Some(self.local(0)))
                 }
-                _ => (self.tables.function(self.unit, name), None),
+                None => (self.tables.function(self.unit, name), None),
             };
             return match found {
                 Seen::One(callee @ Callee::Template(template)) => {
@@ -123,19 +121,12 @@ impl<'a> Scope<'a> {
         {
             return self.call_value(self.local(local), name, args, pos);
         }
-        // Inside a method a bare call is first a method of the same
-        // struct, like in C++. A function of the same name takes the call
-        // when only its count of values fits, so `exp(r)` inside a method
-        // `exp` is the function.
-        if let Some(Type::Struct(owner)) = self.signature.owner
-            && let Some(method) = self.tables.method(owner, name)
-        {
-            let fits = self.tables.takes(method) == args.len();
-            if fits || matches!(self.tables.function(self.unit, name), Seen::None) {
-                self.note_self(pos);
-                let receiver = self.local(0);
-                return self.invoke(method, Some(receiver), args, pos);
-            }
+        if let Some(method) = self.tables.implicit_method(
+            self.signature.owner, name, self.unit, args.len(), false,
+        ) {
+            self.note_self(pos);
+            let receiver = self.local(0);
+            return self.invoke(method, Some(receiver), args, pos);
         }
         match self.tables.function(self.unit, name) {
             Seen::One(function) => self.invoke(function, None, args, pos),
@@ -174,7 +165,7 @@ impl<'a> Scope<'a> {
     ) -> Result<Expr, Error> {
         let name = self.tables.name_of(callee);
         let needed = self.tables.takes(callee);
-        if needed != 0 {
+        if typing::call(CallForm::Bare, needed, 0, false) == CallRule::WrongCount {
             return Err(wrong_count(name, needed, 0, pos));
         }
         let receiver = receiver.map(|receiver| self.as_owner(callee, receiver));
@@ -191,19 +182,13 @@ impl<'a> Scope<'a> {
                 }
             }
         };
-        if self.tables.signatures[function].result == Type::Unit
-            && !matches!(
-                self.tables.signatures[function].import_c.as_deref(),
-                Some(
-                    "Future_await"
-                        | "Future_join"
-                        | "Task_await"
-                        | "DetachedTask_await"
-                        | "Task_join"
-                        | "DetachedTask_join"
-                )
-            )
-        {
+        let signature = &self.tables.signatures[function];
+        let form = match signature.import_c.as_deref() {
+            Some("Future_await" | "Future_join" | "Task_await" | "DetachedTask_await"
+                | "Task_join" | "DetachedTask_join") => CallForm::Await,
+            _ => CallForm::Bare,
+        };
+        if typing::call(form, needed, 0, signature.result == Type::Unit) == CallRule::NeedsParentheses {
             return Err(Error::at(
                 pos,
                 format!("`{name}` gives no value, so it is called with `()`"),
@@ -336,9 +321,9 @@ impl<'a> Scope<'a> {
         }
         let Some(method) = self.tables.method(owner, name) else {
             // A field that holds a function is called like a method.
-            let fields = &self.tables.structs[owner].fields;
-            let held = |field: &Field| field.name == name && matches!(field.ty, Type::Function(_));
-            if let Some(index) = fields.iter().position(held) {
+            if let Some(index) = self.tables.field_index(owner, name)
+                && matches!(self.tables.structs[owner].fields[index].ty, Type::Function(_))
+            {
                 let function = self.field_of(value, owner, index);
                 return self.call_value(function, name, args, pos);
             }
@@ -430,8 +415,9 @@ impl<'a> Scope<'a> {
         let mut right = self.operand(right)?;
         left.ty = self.now(left.ty);
         right.ty = self.now(right.ty);
-        if self.counts(left.ty) && self.counts(right.ty) {
-            return self.sum(op, left, right, pos);
+        let rule = self.tables.expression_rule(Operation::Arithmetic, left.ty, right.ty);
+        if !matches!(rule, Rule::Overload | Rule::Wait) {
+            return self.sum(rule, op, left, right, pos);
         }
         // A written number next to a value that is no number is of the
         // number type that has the operator with it, like the `2` of
@@ -455,24 +441,14 @@ impl<'a> Scope<'a> {
         if !tables.settled(left.ty) || !tables.settled(right.ty) {
             return Ok(unknown());
         }
-        let key = (left.ty, Operator::Binary(op, right.ty));
-        if let Some(&function) = tables.operators.get(&key) {
-            return self.invoke_values(function, Some(left), vec![right], &[], pos);
-        }
-        let types = format!("{} and {}", self.a(left.ty), self.a(right.ty));
-        match tables
-            .operators_for(op.written(), left.ty, Some(right.ty))
-            .as_slice()
-        {
-            [] => Err(Error::at(
-                pos,
-                format!("`{}` is not defined for {types}", op.written()),
-            )),
-            [template] => self.operator_copy(*template, left, vec![right], pos),
-            _ => Err(Error::at(
-                pos,
-                format!("`{}` is defined twice for {types}", op.written()),
-            )),
+        match tables.dispatch(left.ty, Operator::Binary(op, right.ty)) {
+            Dispatch::Function(id) => self.invoke_values(id, Some(left), vec![right], &[], pos),
+            Dispatch::Template(id) => self.operator_copy(id, left, vec![right], pos),
+            result => {
+                let reason = if result == Dispatch::Missing { "not defined" } else { "defined twice" };
+                let types = format!("{} and {}", self.a(left.ty), self.a(right.ty));
+                Err(Error::at(pos, format!("`{}` is {reason} for {types}", op.written())))
+            }
         }
     }
 
@@ -480,8 +456,8 @@ impl<'a> Scope<'a> {
     pub(super) fn negate(&mut self, inner: &'a ast::Expr, pos: Pos) -> Result<Expr, Error> {
         let mut value = self.operand(inner)?;
         value.ty = self.now(value.ty);
-        match value.ty {
-            Type::Whole(whole) if !whole.signed => {
+        match self.tables.expression_rule(Operation::Negate, value.ty, value.ty) {
+            Rule::Reject => {
                 return Err(Error::at(
                     pos,
                     format!(
@@ -490,30 +466,23 @@ impl<'a> Scope<'a> {
                     ),
                 ));
             }
-            Type::Real | Type::Float32 | Type::Whole(_) | Type::Open(_) => {
-                let ty = value.ty;
-                return Ok(Expr {
-                    kind: ExprKind::Negate(Box::new(value)),
-                    ty,
-                });
+            Rule::Accept => {
+                let input = (value.ty, value.ty);
+                let tree = typing::operator_tree(TreeRule::Negative, Rule::Accept, input, input);
+                return Ok(tree.unary(value));
             }
-            _ => {}
+            Rule::Wait => return Ok(unknown()),
+            Rule::Overload => {}
+            _ => unreachable!("invalid negation rule"),
         }
         let tables = self.tables;
-        if !tables.settled(value.ty) {
-            return Ok(unknown());
-        }
-        if let Some(&function) = tables.operators.get(&(value.ty, Operator::Negate)) {
-            return self.invoke_values(function, Some(value), Vec::new(), &[], pos);
-        }
-        let ty = self.a(value.ty);
-        match tables
-            .operators_for(BinaryOp::Subtract.written(), value.ty, None)
-            .as_slice()
-        {
-            [] => Err(Error::at(pos, format!("`-` is not defined for {ty}"))),
-            [template] => self.operator_copy(*template, value, Vec::new(), pos),
-            _ => Err(Error::at(pos, format!("`-` is defined twice for {ty}"))),
+        match tables.dispatch(value.ty, Operator::Negate) {
+            Dispatch::Function(id) => self.invoke_values(id, Some(value), Vec::new(), &[], pos),
+            Dispatch::Template(id) => self.operator_copy(id, value, Vec::new(), pos),
+            result => {
+                let reason = if result == Dispatch::Missing { "not defined" } else { "defined twice" };
+                Err(Error::at(pos, format!("`-` is {reason} for {}", self.a(value.ty))))
+            }
         }
     }
 
@@ -562,7 +531,7 @@ impl<'a> Scope<'a> {
         }
         let name = tables.name_of(callee);
         let needed = tables.takes(callee);
-        if args.len() != needed {
+        if typing::call(CallForm::Explicit, needed, args.len(), false) == CallRule::WrongCount {
             return Err(wrong_count(name, needed, args.len(), pos));
         }
         let receiver = receiver.map(|receiver| self.as_owner(callee, receiver));
@@ -593,15 +562,12 @@ impl<'a> Scope<'a> {
                 if let (Some(owner), Some(receiver)) = (&found.owner, &receiver) {
                     tables.fits(owner, self.now(receiver.ty), &mut told);
                 }
-                // A function whose type has a type name is read last: the
-                // values around it tell the type, and its own values need
-                // that.
-                let late =
-                    |pattern: &Pattern| matches!(pattern, Pattern::Function(..)) && pattern.any();
                 let lent_to_c = tables.lent_to_c(found)?;
                 let mut read: Vec<Option<Expr>> = Vec::with_capacity(args.len());
                 for (at, (arg, pattern)) in args.iter().zip(&found.params).enumerate() {
-                    if late(pattern) {
+                    let lent = lent_to_c.contains(&at);
+                    let rule = typing::template_argument(pattern, false, lent);
+                    if rule == ArgumentRule::Delay {
                         read.push(None);
                         continue;
                     }
@@ -625,14 +591,16 @@ impl<'a> Scope<'a> {
                     // A parameter written as a heap takes it, unless the C of
                     // the function only reads it, and one written as a `Weak`
                     // gets one to it.
-                    match (pattern, self.now(value.ty)) {
-                        (Pattern::Heap(_), _) if !lent_to_c.contains(&at) => {
-                            value = self.taken(value, arg.pos)?;
-                        }
-                        (Pattern::Weak(_), Type::Heap(_)) => {
-                            value = self.weak_to(value, arg.pos)?
-                        }
-                        _ => {}
+                    let rule = if matches!(self.now(value.ty), Type::Heap(_)) {
+                        typing::template_argument(pattern, true, lent)
+                    } else {
+                        rule
+                    };
+                    match rule {
+                        ArgumentRule::Take => value = self.taken(value, arg.pos)?,
+                        ArgumentRule::Weaken => value = self.weak_to(value, arg.pos)?,
+                        ArgumentRule::Read => {}
+                        _ => unreachable!("invalid template argument rule"),
                     }
                     tables.fits(pattern, self.now(value.ty), &mut told);
                     self.hold_argument(&value, arg.pos);
@@ -666,7 +634,12 @@ impl<'a> Scope<'a> {
         let signature = &self.tables.signatures[function];
         for (at, (arg, ty)) in args.iter().zip(&signature.params).enumerate() {
             let takes = signature.takes.contains(&at);
-            if takes && self.tables.written_lent.contains(&arg.pos) {
+            let ty = self.now(*ty);
+            let rule = typing::argument(
+                ty, takes, signature.mutates.contains(&at),
+                self.tables.written_lent.contains(&arg.pos), self.tables.moves(ty), arg.named(),
+            );
+            if rule == ArgumentRule::RefuseLoan {
                 return Err(Error::at(
                     arg.pos,
                     format!(
@@ -675,11 +648,7 @@ impl<'a> Scope<'a> {
                     ),
                 ));
             }
-            let ty = self.now(*ty);
-            if signature.mutates.contains(&at) {
-                continue;
-            }
-            if !takes && self.tables.moves(ty) && !matches!(ty, Type::Function(_)) && arg.named() {
+            if rule == ArgumentRule::NoteLoan {
                 self.found.note_lent(arg.pos);
             }
         }

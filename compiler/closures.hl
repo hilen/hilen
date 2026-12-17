@@ -1,0 +1,205 @@
+Resolver {
+    implicit_names -> Bool {
+        if function_id < 0 { return false }
+        func = program.functions[function_id]
+        if func.lambda { return program.files[func.site.file].tree.nodes[func.site.node].kind != SyntaxKind.Lambda }
+        for id in func.params {
+            site = program.locals[id].site
+            if program.files[site.file].tree.nodes[site.node].kind == SyntaxKind.Anonymous { return true }
+        }
+        false
+    }
+
+    check_implicit(index: I64, name: Text) -> Result {
+        if (name == "a" or name == "b") and implicit_names {
+            return Err(error_at(index, "`{name}` is the name of a value a function takes, so nothing else can have this name"))
+        }
+        Ok
+    }
+
+    check_inline(index: I64) -> Result {
+        node = node_at(index)
+        if node.kind != SyntaxKind.Branch { return Ok }
+        for i = 1..node.parts.count {
+            if node.parts[i] < 0 { continue }
+            block = node_at(node.parts[i])
+            if block.kind != SyntaxKind.Block { continue }
+            for step in block.parts {
+                part = node_at(step)
+                if part.kind == SyntaxKind.Leave {
+                    return Err(error_at(step, "`return` leaves a function, and a function written in place leaves with its value. Write its head, like `fn(a: F64) -> F64 \{ return 2 * a }`"))
+                }
+                if part.kind == SyntaxKind.Assign and node_at(part.parts[0]).kind == SyntaxKind.Variable {
+                    key = name_at(part.parts[0])
+                    check_implicit(part.parts[0], key)?
+                    if lookup(key, active) >= 0 {
+                        return Err(error_at(part.parts[0], "`{key}` is a name of the code around this function and cannot change"))
+                    }
+                }
+            }
+        }
+        Ok
+    }
+
+    capture_type(index: I64, local_id: I64) -> Result<I64> {
+        ty = program.locals[local_id].ty
+        if program.types[ty].family == "Heap" {
+            inner = program.types[ty].heap
+            return Ok(heap_type("Weak", inner))
+        }
+        todo = [ty]
+        seen = Set<I64>()
+        while not todo.is_empty {
+            current = todo.pop!
+            if not seen.insert(current) { continue }
+            item = program.types[current]
+            if item.family == "Heap" {
+                name = program.locals[local_id].name
+                return Err(error_at(index, "a function written in place cannot keep `{name}`, which holds a heap"))
+            }
+            for field in item.fields { todo.append(program.locals[field].ty) }
+            if item.element >= 0 { todo.append(item.element) }
+            if item.mapped >= 0 { todo.append(item.mapped) }
+        }
+        Ok(ty)
+    }
+
+    check_captures(index: I64, outer: [I64], captures: [I64: I64]) -> Result {
+        node = node_at(index)
+        if node.kind != SyntaxKind.Lambda or node.parts[0] < 0 { return Ok }
+        listed = Set<I64>()
+        for token in node_at(node.parts[0]).parts {
+            tree = program.files[file].tree
+            site = SourceSite { file: file node: node.parts[0] pos: tree.tokens[token].start }
+            name = tree.tokens[token].value
+            slot = lookup(name, outer)
+            if not captures.contains(slot) {
+                return Err(program.problem(site, "the function does not use `{name}` of the code around it, so `{name}` does not stand in its `[ ]`"))
+            }
+            if tree.tokens[token - 1].kind == LexKind.Ampersand {
+                return Err(program.problem(site, "the function keeps `{name}`, so no `&` stands in front of it"))
+            }
+            if not listed.insert(slot) { return Err(program.problem(site, "duplicate capture `{name}`")) }
+        }
+        for slot in outer {
+            if captures.contains(slot) and not listed.contains(slot) {
+                name = program.locals[slot].name
+                return Err(error_at(index, "the function uses `{name}` of the code around it, so `{name}` stands in its `[ ]`"))
+            }
+        }
+        Ok
+    }
+
+    closure_value(signature: I64, index: I64) -> Result<I64> {
+        named = named_callback(index)?
+        if named >= 0 {
+            require_type(index, signature, program.expressions[named].ty)?
+            return Ok(named)
+        }
+        inputs = program.types[signature].inputs.clone()
+        output = program.types[signature].output
+        closure_body(inputs, output, index)
+    }
+
+    closure_body(inputs: [I64], output: I64, index: I64) -> Result<I64> {
+        node = node_at(index)
+        site = site_at(index)
+        count = inputs.count
+        if node.kind != SyntaxKind.Lambda and count > 2 {
+            return Err(error_at(index, "a function written in place takes 1 or 2 values, `a` and `b`, but one of {count} values is needed here. Write a named function and pass its name"))
+        }
+        explicit: [I64] = []
+        if node.kind == SyntaxKind.Lambda {
+            explicit = node_at(node.parts[1]).parts
+            if count != explicit.count { return Err(error_at(index, "wrong parameter count")) }
+            if node.parts[2] >= 0 {
+                written = type_at_node(node.parts[2])?
+                if output < 0 { output = written }
+                require_type(index, output, written)?
+            }
+        }
+        params: [I64] = []
+        for i = 0..count {
+            ty = inputs[i]
+            name = letter(97 + i)
+            location = site
+            if not explicit.is_empty {
+                name = name_at(explicit[i])
+                location = site_at(explicit[i])
+                parameter = node_at(explicit[i])
+                written = type_at_node(parameter.parts[0])?
+                require_type(explicit[i], ty, written)?
+            }
+            params.append(program.locals.count)
+            program.locals.append(ProgramLocal { name: name ty: ty site: location })
+        }
+        outer = active.clone()
+        prior_function = function_id
+        prior_result = result
+        prior_loops = loops
+        for local_id in params { active.append(local_id) }
+        loops = 0
+        result = output
+        function_id = program.functions.count
+        program.functions.append(ProgramFunction { lambda: true name: "closure" params: params result: output body: -2 site: site })
+        first = program.expressions.count
+        first_stmt = program.statements.count
+        if node.kind == SyntaxKind.Lambda {
+            block = body(node.parts[3], true)?
+            if output < 0 { output = if result < 0 { UNIT_TYPE } else { result } }
+            program.functions[function_id].body = block
+        } else {
+            check_inline(index)?
+            value_id = expected_value(index, output)?
+            if output < 0 { output = program.expressions[value_id].ty }
+            require_type(index, output, program.expressions[value_id].ty)?
+            program.functions[function_id].body = program.blocks.count
+            program.blocks.append(ProgramBlock { statements: [program.statements.count] })
+            tag: SyntaxKind = if output == UNIT_TYPE { Evaluate } else { Leave }
+            program.statements.append(ProgramStmt { kind: tag site: site local: NO_INDEX inclusive: false args: [value_id] blocks: [] })
+        }
+        for i = first_stmt..program.statements.count {
+            if outer.contains(program.statements[i].local) { return Err(error_at(index, "a captured variable cannot change")) }
+        }
+        captures: [I64: I64] = [:]
+        fields: [I64] = []
+        args: [I64] = []
+        limit = program.expressions.count
+        for i = first..limit {
+            if program.expressions[i].kind != SyntaxKind.Variable { continue }
+            from = program.expressions[i].target
+            if not outer.contains(from) { continue }
+            if not captures.contains(from) {
+                ty = capture_type(index, from)?
+                slot = program.locals.count
+                item = program.locals[from].clone()
+                item.ty = ty
+                item.captured = true
+                item.site = site
+                program.locals.append(item)
+                program.functions[function_id].params.append(slot)
+                fields.append(slot)
+                captures[from] = slot
+                arg = program.expressions.count
+                original = program.expressions[i].clone()
+                program.expressions.append(original)
+                if ty != program.locals[from].ty { arg = heap_node(site, HEAP_WEAK, ty, arg) }
+                args.append(arg)
+            }
+            slot = captures[from]
+            program.expressions[i].target = slot
+            program.expressions[i].ty = program.locals[slot].ty
+        }
+        check_captures(index, outer, captures)?
+        program.functions[function_id].result = output
+        signature = function_type(inputs, output)
+        function = function_id
+        active = outer
+        function_id = prior_function
+        result = prior_result
+        loops = prior_loops
+        id = program.expressions.count
+        program.expressions.append(ProgramExpr { kind: Lambda site: site ty: signature target: function args: args fields: fields })
+        Ok(id)
+    }
+}

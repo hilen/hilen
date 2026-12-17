@@ -1,0 +1,142 @@
+cache_folder -> Result<Text> {
+    env("XDG_CACHE_HOME") {
+        Some(path) {
+            if not path.is_empty { return Ok(path) }
+        }
+        None {}
+    }
+    Ok(join_path(home?, ".cache"))
+}
+
+compiler_arguments(generated: compiler.GeneratedC, flags: [Text]) -> [Text] {
+    arguments = if generated.needs_runtime { runtime_arguments(generated.network) } else { ["-std=c11" "program.c"] }
+    for flag in flags { arguments.append(flag.clone()) }
+    for key in generated.objects.keys.sorted { arguments.append("{key}.o") }
+    for lib in generated.libraries { arguments.append("-l{lib}") }
+    if generated.needs_runtime and platform == "linux" { arguments.append("-latomic") }
+    arguments.append("-lm")
+    arguments.append("-o")
+    arguments.append("program")
+    arguments
+}
+
+build(output: Text, generated: compiler.GeneratedC, arguments: [Text]) -> Result {
+    write_file(join_path(output, "program.h"), generated.header)?
+    write_file(join_path(output, "program.c"), generated.source)?
+    for part in generated.parts.keys.sorted {
+        path = join_path(output, part.clone())
+        make_folder(parent_folder(path))?
+        write_file(path, generated.parts[part])?
+    }
+    if generated.needs_runtime { write_runtime(output)? }
+    for key in generated.objects.keys.sorted {
+        write_bytes(join_path(output, "{key}.o"), generated.objects[key])?
+    }
+    status = run_with("cc", arguments, output, [:])?
+    if status != 0 { return Err("cc exited with status {status}") }
+    Ok
+}
+
+compile(words: [Text]) -> Result<U8> {
+    if words.count == 1 and words[0] == "lsp" { return serve_editor() }
+    if not words.is_empty and words[0] == "compare" { return compare_command(words) }
+    if not words.is_empty and words[0] == "test" { return test_command(words) }
+    if not words.is_empty and (words[0] == "fmt" or words[0] == "c" or words[0] == "explicit") { return source_command(words) }
+    started = now.stamp
+    if words.is_empty { return Err("usage: standalone [run] [flags] <input> [empty output folder]") }
+    if words[0] == "export" {
+        if words.count != 2 { return Err("expected a library") }
+        return export_command(words[1].clone())
+    }
+    execute = words[0] == "run"
+    at = if execute { 1 } else { 0 }
+    release = false
+    flags: [Text] = []
+    while at < words.count and words[at].starts_with("-") {
+        if words[at] == "--release" { release = true }
+        else if words[at] == "--" { at++ break }
+        else { flags.append(words[at].clone()) }
+        at++
+    }
+    if at == words.count { return Err("missing input") }
+    input = words[at].clone()
+    at++
+    project = load_project(input)?
+    options = if release { project.profiles.release.clone() } else { project.profiles.debug.clone() }
+    options.override_flags(flags)
+    options.resolve_flags?
+    passed: [Text] = []
+    start = "main"
+    if execute {
+        if at < words.count and words[at] != "--" {
+            start = words[at].clone()
+            if start.is_empty { return Err("missing function name") }
+            at++
+        }
+        if at < words.count {
+            if words[at] != "--" { eprint("expected -- before program arguments") return Ok(2) }
+            at++
+        }
+    }
+    if execute or project.script {
+        while at < words.count {
+            passed.append(words[at].clone())
+            at++
+        }
+    } else if at + 1 < words.count { return Err("unexpected arguments") }
+    project.add_readers?
+    if start == "main" and project.has_manifest and not project.script and not project.has_main {
+        path = join_path(project.folder, "export.hl")
+        if not file_exists(path) {
+            return Err("{project.input}: {path}: the library `{project.name}` has no such file, which names what it gives")
+        }
+        if execute { return Err("{project.input}: this project has no `main`, so it is a library and cannot run") }
+        if at != words.count { return Err("a library builds in its own project folder") }
+        return build_library(project, options.arguments)
+    }
+    if execute and start != "main" and has_test(project, start) { return run_tests(project, start, options.arguments) }
+    program = compiler.check_entry(project.files.clone(), start.clone())?
+    if at == words.count {
+        for i = 0..program.constants.count {
+            if program.constants[i].kind == compiler.FoldKind.StringValue {
+                project.sources["constant {i}"] = program.constants[i].text.clone()
+            }
+        }
+    }
+    module = if at == words.count and not project.script { project.name.clone() } else { "" }
+    project.prepare_links(program)?
+    generated = compiler.generate_project(program, module)?
+    generated.objects = project.objects
+    arguments = compiler_arguments(generated, options.arguments)
+    if at < words.count {
+        output = words[at].clone()
+        make_folder(output)?
+        if not read_folder(output)?.is_empty { return Err("{output}: output folder must be empty") }
+        build(output, generated, arguments)?
+        return Ok(0)
+    }
+    root = join_path(project.folder, "target")
+    name = if start == "main" { project.name.clone() } else { "{project.name}-{start}" }
+    cached = cached_program(root, name, project.sources, generated, options.arguments, execute or project.script)?
+    if not execute and not project.script { return Ok(0) }
+    built = now.stamp
+    status = run(cached.program, passed)?
+    if execute {
+        ran = now.stamp - built
+        if cached.reused { eprint("no change since the last build, ran in {ran} ms") }
+        else { eprint("built in {built - started} ms, ran in {ran} ms") }
+    }
+    Ok(status)
+}
+
+main {
+    compile(args) {
+        Ok(code) {
+            if code != 0 { exit(code) }
+        }
+        Err(why) {
+            eprint(why)
+            exit(1)
+        }
+    }
+}

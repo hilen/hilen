@@ -1,5 +1,6 @@
 pub mod binding;
 mod body;
+mod flow;
 
 pub use body::Body;
 
@@ -7,9 +8,6 @@ use std::{collections::HashSet, ops::Range};
 
 use self::binding::Binding;
 use crate::error::Pos;
-
-/// The function that ends the program, so a call of it leaves its block.
-const EXIT: &str = "exit";
 
 /// The name of the type of a real number.
 pub const REAL: &str = "F64";
@@ -62,6 +60,7 @@ pub const TEST: &str = "test";
 pub const EXPECT: &str = "expect";
 
 #[derive(Default)]
+#[cfg_attr(test, derive(Debug, PartialEq))]
 pub struct Program {
     pub structs: Vec<Struct>,
     pub impls: Vec<Impl>,
@@ -77,6 +76,7 @@ pub struct Program {
     pub lent: HashSet<Pos>,
 }
 
+#[cfg_attr(test, derive(Debug, PartialEq))]
 pub struct Import {
     /// None for the C library of the system.
     pub library: Option<String>,
@@ -91,6 +91,7 @@ pub struct Import {
 }
 
 #[derive(Clone)]
+#[cfg_attr(test, derive(Debug, PartialEq))]
 pub struct Named {
     pub default: Option<TypeName>,
     pub name: String,
@@ -98,6 +99,7 @@ pub struct Named {
 }
 
 /// A handle type of an `import C` block, like `SQLite3 = sqlite3 *`.
+#[cfg_attr(test, derive(Debug, PartialEq))]
 pub struct CHandle {
     pub name: String,
     pub pos: Pos,
@@ -105,6 +107,7 @@ pub struct CHandle {
     pub c_type: String,
 }
 
+#[cfg_attr(test, derive(Debug, PartialEq))]
 pub struct Foreign {
     /// The place of the block in `Program::imports`.
     pub block: usize,
@@ -117,6 +120,7 @@ pub struct Foreign {
 
 /// A struct, or an enum: a type whose value is 1 of its cases. An enum has
 /// cases and no fields, a struct fields and no cases.
+#[cfg_attr(test, derive(Debug, PartialEq))]
 pub struct Struct {
     pub name: String,
     pub pos: Pos,
@@ -135,6 +139,7 @@ pub struct Struct {
 
 /// A case of an enum, with the types of the values it holds, like
 /// `Rect(F64 F64)`.
+#[cfg_attr(test, derive(Debug, PartialEq))]
 pub struct Case {
     pub name: String,
     pub pos: Pos,
@@ -143,6 +148,7 @@ pub struct Case {
 
 /// The methods of a type: a block with its name that holds functions,
 /// like `Point { length { .. } }`.
+#[cfg_attr(test, derive(Debug, PartialEq))]
 pub struct Impl {
     pub target: TypeName,
     pub methods: Vec<Function>,
@@ -151,6 +157,7 @@ pub struct Impl {
     pub statics: Vec<Function>,
 }
 
+#[cfg_attr(test, derive(Debug, PartialEq))]
 pub struct Function {
     pub asynchronous: bool,
     /// A method that says what an operator does has the operator as its name,
@@ -181,6 +188,7 @@ pub struct Function {
 }
 
 /// The `self` in the head of a method, with its type.
+#[cfg_attr(test, derive(Debug, PartialEq))]
 pub struct Receiver {
     pub pos: Pos,
     pub ty: TypeName,
@@ -191,6 +199,7 @@ pub struct Receiver {
 /// A name outside every function with its value, like `TAU = 2 * PI`. It
 /// never changes.
 #[derive(Clone)]
+#[cfg_attr(test, derive(Debug, PartialEq))]
 pub struct Constant {
     pub name: String,
     pub pos: Pos,
@@ -208,6 +217,7 @@ pub struct Constant {
 /// `Table<Text, F64>`. An array or a dictionary, like `[F64]`, has `list`, and
 /// its name is the type as written, for a message.
 #[derive(Clone)]
+#[cfg_attr(test, derive(Debug, PartialEq))]
 pub struct TypeName {
     /// The library in front of the name, like the `geo` of `geo.Point`.
     pub library: Option<String>,
@@ -221,6 +231,7 @@ pub struct TypeName {
 /// What an array type holds, like the `F64` of `[F64]`, or the keys and the
 /// values of a dictionary type, like `[Ip: F64]`.
 #[derive(Clone)]
+#[cfg_attr(test, derive(Debug, PartialEq))]
 pub enum List {
     Array(Box<TypeName>),
     Dict(Box<TypeName>, Box<TypeName>),
@@ -294,6 +305,7 @@ pub const HASH: &str = "hash";
 pub const GET: &str = "get";
 
 #[derive(Clone)]
+#[cfg_attr(test, derive(Debug, PartialEq))]
 pub struct Block {
     pub statements: Vec<Statement>,
     pub tail: Option<Box<Expr>>,
@@ -301,6 +313,7 @@ pub struct Block {
 }
 
 #[derive(Clone)]
+#[cfg_attr(test, derive(Debug, PartialEq))]
 pub enum Statement {
     /// A new name with its type written, like `total: F64 = 0`, or with
     /// `let` in front of it, like `let total = 0` and `let total: F64 = 0`.
@@ -370,22 +383,6 @@ pub enum Statement {
     Return { value: Option<Expr>, pos: Pos },
 }
 
-impl Block {
-    /// The block ends with a word that leaves it, or with `exit`, which
-    /// ends the program. So it gives no value to the code around it.
-    pub fn leaves(&self) -> bool {
-        match (&self.tail, self.statements.last()) {
-            (Some(tail), _) => tail.leaves(),
-            (
-                None,
-                Some(Statement::Return { .. } | Statement::Break(_) | Statement::Continue(_)),
-            ) => true,
-            (None, Some(Statement::Expr(value) | Statement::Drop { value, .. })) => value.leaves(),
-            (None, _) => false,
-        }
-    }
-}
-
 impl Statement {
     /// Where the statement starts.
     pub fn pos(&self) -> Pos {
@@ -415,32 +412,17 @@ impl Expr {
             _ => false,
         }
     }
-
-    /// A call of `exit`, which ends the program, or an `if` or a match
-    /// whose every way leaves.
-    fn leaves(&self) -> bool {
-        match &self.kind {
-            ExprKind::Call { name, args, .. } => name == EXIT && args.len() == 1,
-            ExprKind::If {
-                then,
-                otherwise: Some(otherwise),
-                ..
-            } => then.leaves() && otherwise.leaves(),
-            ExprKind::Match { arms, .. } => {
-                !arms.is_empty() && arms.iter().all(|arm| arm.body.leaves())
-            }
-            _ => false,
-        }
-    }
 }
 
 #[derive(Clone)]
+#[cfg_attr(test, derive(Debug, PartialEq))]
 pub struct Expr {
     pub kind: ExprKind,
     pub pos: Pos,
 }
 
 #[derive(Clone)]
+#[cfg_attr(test, derive(Debug, PartialEq))]
 pub enum ExprKind {
     Schedule {
         call: Box<Expr>,
@@ -589,6 +571,7 @@ pub enum ExprKind {
 /// names of the code around it that it copies, None when no `[ ]` is
 /// written. `result` is None when no `->` is written.
 #[derive(Clone)]
+#[cfg_attr(test, derive(Debug, PartialEq))]
 pub struct Lambda {
     pub captures: Option<Vec<Named>>,
     pub params: Vec<Binding>,
@@ -598,6 +581,7 @@ pub struct Lambda {
 
 /// A piece of a text with values in braces: letters, or a value.
 #[derive(Clone)]
+#[cfg_attr(test, derive(Debug, PartialEq))]
 pub enum Piece {
     Letters(String),
     Value(Expr),
@@ -606,6 +590,7 @@ pub enum Piece {
 /// 1 arm of a match: a case with names for its values, or `_` for every
 /// case that has no arm, and the code that runs for it.
 #[derive(Clone)]
+#[cfg_attr(test, derive(Debug, PartialEq))]
 pub struct Arm {
     /// None for `_`.
     pub case: Option<String>,
@@ -620,6 +605,7 @@ pub struct Arm {
 /// The name an arm gives to a value of its case. None for `_`, which
 /// leaves the value out.
 #[derive(Clone)]
+#[cfg_attr(test, derive(Debug, PartialEq))]
 pub struct Bind {
     pub name: Option<String>,
     pub pos: Pos,
@@ -628,6 +614,7 @@ pub struct Bind {
 }
 
 #[derive(Clone)]
+#[cfg_attr(test, derive(Debug, PartialEq))]
 pub struct FieldInit {
     pub name: String,
     pub pos: Pos,
@@ -637,6 +624,7 @@ pub struct FieldInit {
 /// 1 comparison of a chain: the operator, which stands at `pos`, and the value
 /// right of it. The value left of it is the one of the link before.
 #[derive(Clone)]
+#[cfg_attr(test, derive(Debug, PartialEq))]
 pub struct Link {
     pub op: Comparison,
     pub pos: Pos,
@@ -644,6 +632,7 @@ pub struct Link {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(test, derive(Debug))]
 pub enum Comparison {
     Equal,
     NotEqual,
@@ -675,6 +664,7 @@ impl Comparison {
 
 /// The word between the 2 values of `a and b` and `a or b`.
 #[derive(Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(test, derive(Debug))]
 pub enum Logic {
     And,
     Or,
@@ -693,6 +683,7 @@ impl Logic {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
+#[cfg_attr(test, derive(Debug))]
 pub enum BinaryOp {
     Add,
     Subtract,

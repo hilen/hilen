@@ -1,0 +1,184 @@
+method_spelling(tree: SyntaxTree, index: I64) -> Text {
+    token = tree.tokens[index]
+    if token.kind == LexKind.LeftBracket {
+        if tree.tokens[index + 2].kind == LexKind.Equals { return "[]=" }
+        return "[]"
+    }
+    tree.source.part(token.start.offset, token.end - 1).clone()
+}
+
+Resolver {
+    method_group(index: I64) -> Result {
+        node = node_at(index)
+        if not node_at(node.parts[1]).parts.is_empty { return Err(error_at(index, "unsupported method owner")) }
+        owner = imported(index, 0, node.parts[0])?
+        if owner == BOOL_TYPE or owner == TEXT_TYPE { return Err(error_at(index, "`{name_at(index)}` is built in and gets no methods")) }
+        if owner < 0 and name_at(index) == "C" and node.parts.count > 2 {
+            first = node.parts[2]
+            op = c_operator(program.token(site_at(first)).kind)
+            subject = if op.is_empty { "the method `{name_at(first)}` of `C`" } else { "`{op}` for these types" }
+            return Err(error_at(first, "{subject} belongs to the standard library, a program cannot define it"))
+        }
+        if owner <= UNIT_TYPE { return Err(error_at(index, "unknown struct `{name_at(index)}`")) }
+        if operand(owner).numeric {
+            for i = 2..node.parts.count {
+                if node_at(node.parts[i]).kind == SyntaxKind.StaticMethod { return Err(error_at(node.parts[i], "`{name_at(index)}` is built in, only a struct has `static` functions")) }
+                if program.token(site_at(node.parts[i])).kind == LexKind.Ident {
+                    return Err(error_at(node.parts[i], "`{name_at(index)}` is built in and gets only operators, like `+ C \{ .. }`, no method with a name"))
+                }
+            }
+        }
+        for i = 2..node.parts.count {
+            first = program.functions.count
+            signature(node.parts[i], owner)?
+            if node.parts[0] >= 0 and program.functions.count > first {
+                program.functions[first].extension_owner = "{program.files[file].tree.tokens[node.parts[0]].value}.{name_at(index)}"
+            }
+        }
+        Ok
+    }
+
+    implicit_field(name: Text) -> I64 {
+        if receiver < 0 { return NO_INDEX }
+        owner = program.locals[receiver].ty
+        lookup(name, program.types[owner].fields)
+    }
+
+    self_value(site: SourceSite) -> I64 {
+        id = program.expressions.count
+        ty = program.locals[receiver].ty
+        program.expressions.append(ProgramExpr { kind: Variable site: site ty: ty target: receiver args: [] fields: [] })
+        id
+    }
+
+    method_id(owner: I64, name: Text, is_static: Bool) -> I64 {
+        family = 3 + owner * 2
+        if is_static { family++ }
+        id = names.find(family, name.clone())
+        if id < 0 and not is_static and inherited(name) and program.types[owner].parent >= 0 {
+            return method_id(program.types[owner].parent, name, false)
+        }
+        if id < 0 { return id }
+        unit = program.functions[id].site.file
+        if program.files[unit].package == program.files[file].package { return id }
+        extended = program.functions[id].extension_owner
+        exports = program.files[unit].exports
+        prefix = "{program.types[owner].name}."
+        if not extended.is_empty {
+            if not program.files[file].imports.contains(program.files[unit].package) or not exports.contains(extended) { return NO_INDEX }
+            prefix = "{extended}."
+        }
+        if exports.contains(prefix.clone()) {
+            tree = program.files[unit].tree
+            token = tree.nodes[program.functions[id].site.node].token
+            if not exports.contains(prefix + method_spelling(tree, token)) { return NO_INDEX }
+        }
+        id
+    }
+
+    destination_at(index: I64) -> Result<I64> {
+        dest = node_at(index)
+        if dest.kind == SyntaxKind.Atom and program.token(site_at(index)).kind == LexKind.SelfValue and receiver >= 0 {
+            if operand(program.locals[receiver].ty).numeric { return Err(error_at(index, "`self` is the number of its method and cannot change")) }
+            return Ok(self_value(site_at(index)))
+        }
+        if dest.kind == SyntaxKind.Variable {
+            key = name_at(index)
+            if lookup(key.clone(), active) >= 0 { return Ok(NO_INDEX) }
+            if imported(index, 2, NO_INDEX)? >= 0 or key == "PI" { return Err(error_at(index, "`{key}` is a constant and cannot change")) }
+            if implicit_field(key) < 0 { return Ok(NO_INDEX) }
+        } else if dest.kind == SyntaxKind.Index {
+            return value(index)
+        } else if dest.kind != SyntaxKind.Member {
+            return Err(error_at(index, "expected variable or field"))
+        }
+        id = value(index)?
+        access = program.expressions[id].clone()
+        if access.kind == SyntaxKind.Call and access.target >= 0 and access.args.count == 1 {
+            method = program.functions[access.target].clone()
+            if method.receiver >= 0 and method.body >= 0 {
+                steps = program.blocks[method.body].statements.clone()
+                if steps.count == 1 and program.statements[steps[0]].kind == SyntaxKind.Leave and program.statements[steps[0]].args.count == 1 {
+                    field = program.expressions[program.statements[steps[0]].args[0]].clone()
+                    if field.kind == SyntaxKind.Member and field.target >= 0 {
+                        base = program.expressions[field.args[0]]
+                        if base.kind == SyntaxKind.Variable and base.target == method.receiver {
+                            program.expressions[id].kind = Member
+                            program.expressions[id].target = field.target
+                        }
+                    }
+                }
+            }
+        }
+        if program.expressions[id].kind != SyntaxKind.Member or program.expressions[id].target < 0 {
+            return Err(error_at(index, "expected a writable field"))
+        }
+        Ok(id)
+    }
+
+    root_local(index: I64, id: I64) -> Result<I64> {
+        if id < 0 {
+            key = name_at(index)
+            return Ok(lookup(key, active))
+        }
+        current = id
+        while program.expressions[current].kind == SyntaxKind.Member or program.expressions[current].kind == SyntaxKind.Index or program.expressions[current].target == HEAP_DEREF or program.expressions[current].kind == SyntaxKind.Unary and program.types[program.expressions[current].ty].family == "Heap" {
+            current = program.expressions[current].args[0]
+        }
+        if program.expressions[current].kind != SyntaxKind.Variable {
+            place = site_at(index)
+            end = node_at(index).end
+            place.pos = program.files[file].tree.tokens[end].start
+            return Err(program.problem(place, "only a variable or a field of it can get a new value"))
+        }
+        Ok(program.expressions[current].target)
+    }
+}
+
+Resolver {
+    branch_value(index: I64, expected: I64) -> Result<I64> {
+        node = node_at(index)
+        tail = index
+        if node.kind == SyntaxKind.Block {
+            exits = false
+            if not node.parts.is_empty {
+                last = node_at(node.parts[node.parts.count - 1])
+                exits = last.kind == SyntaxKind.Leave
+                if last.kind == SyntaxKind.Tail {
+                    inner = node_at(last.parts[0])
+                    if inner.kind == SyntaxKind.Call and name_at(last.parts[0]) == "exit" { exits = true }
+                }
+            }
+            if exits and expected > UNIT_TYPE {
+                block = body(index, false)?
+                site = site_at(index)
+                program.expressions.append(ProgramExpr { kind: Block site: site ty: expected target: block args: [] fields: [] })
+                return Ok(program.expressions.count - 1)
+            }
+            if node.parts.count > 1 {
+                last = node_at(node.parts[node.parts.count - 1])
+                if last.kind != SyntaxKind.Tail { return Err(error_at(index, "expected a branch value")) }
+                scope = active.count
+                prior = known.count
+                items: [I64] = []
+                for i = 0..node.parts.count - 1 { expand_item(node.parts[i], false, items)? }
+                arg = expected_value(last.parts[0], expected)?
+                while known.count > prior { known.pop!; }
+                while active.count > scope { active.pop!; }
+                site = site_at(last.parts[0])
+                ty = program.expressions[arg].ty
+                items.append(program.statements.count)
+                program.statements.append(ProgramStmt { kind: Tail site: site local: NO_INDEX inclusive: false args: [arg] blocks: [] })
+                block = program.blocks.count
+                program.blocks.append(ProgramBlock { statements: items })
+                program.expressions.append(ProgramExpr { kind: Block site: site ty: ty target: block args: [] fields: [] })
+                return Ok(program.expressions.count - 1)
+            }
+            if node.parts.is_empty { return Err(error_at(index, "expected a branch value")) }
+            tail = node.parts[0]
+        }
+        part = node_at(tail)
+        if part.kind != SyntaxKind.Tail { return Err(error_at(tail, "expected a branch value")) }
+        expected_value(part.parts[0], expected)
+    }
+}

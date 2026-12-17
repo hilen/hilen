@@ -1,0 +1,150 @@
+COMPLETIONS = `print eprint expect refuse if else while for
+break continue return true false and or not
+xor shl shr spawn detach F32 F64 I8
+I16 I32 I64 I128 U8 U16 U32 U64
+U128 Bool Text PI sin cos tan asin
+acos atan atan2 sinh cosh tanh exp log
+log2 log10 sqrt floor ceil round trunc abs
+min max C I Option Result Heap Weak
+Time clock sleep now time letter Set random
+seed Captured env read_line read_input args exit platform
+hostname run capture run_with capture_with FileInfo read_file write_file
+append_file read_bytes write_bytes append_bytes file_exists remove_file read_folder make_folder
+remove_folder folder_exists rename copy_file join_path file_name parent_folder extension
+resolve_path home current_folder change_folder file_info is_symlink make_symlink read_symlink
+SQLite3 SQLite3Stmt Destructor Database SQLITE_TRANSIENT sqlite3_open sqlite3_close_v2 sqlite3_errmsg
+sqlite3_prepare_v2 sqlite3_bind_parameter_count sqlite3_bind_text sqlite3_step sqlite3_column_count sqlite3_column_text sqlite3_expanded_sql sqlite3_finalize
+sqlite3_last_insert_rowid open_database JsonWriter JsonReader json pretty_json from_json json_blank
+json_plain json_escape json_real json_whole json_error json_stop json_path TomlNode
+TomlReader toml pretty_toml toml_key toml_pair toml_table toml_value toml_bare
+from_toml Thread Mutex MutexLock MutexGuard Channel Atomic Future
+Task DetachedTask CliField CliParser command_name cli_value cli_parse cli
+SocketHandle TcpListener TcpStream tcp_open tcp_take tcp_retain tcp_release tcp_fd
+tcp_port tcp_ready tcp_stopped tcp_stop tcp_wait_accept tcp_cancel net_wait tcp_error
+tcp_receive tcp_send tcp_listen tcp_connect_async tcp_connect Type NumberType FunctionType
+StructType EnumType Case Field Method Param Builder area
+main`
+
+test an_editor_gets_problems_names_and_colors {
+    editor = start_editor!
+    editor.open(MAIN_URI, SOURCE)!
+    notice = editor.problems!
+    expect(notice.at("version").number == 1)
+    issues = notice.at("diagnostics").items
+    expect(issues.count == 1)
+    expect(issues[0].at("message").string == #`unknown name `heigth``#)
+    range = issues[0].at("range")
+    expect(range.is_range(2, 12, 18))
+    editor.change(MAIN_URI, 2, `[{"range":` + range.raw + `,"text":"height"}]`)!
+    fixed = editor.problems!
+    expect(fixed.at("version").number == 2)
+    expect(fixed.at("diagnostics").items.is_empty)
+    expect(editor.hover(MAIN_URI, 6, 11)! == markdown("fn area(width: F64, height: F64) -> F64"))
+    defined = editor.defined(MAIN_URI, 6, 11)!
+    expect(defined.at("uri").string == MAIN_URI)
+    expect(defined.at("range").is_range(1, 0, 4))
+    uses = editor.request("references", MAIN_URI, 6, 11, `,"context":{"includeDeclaration":true}`)!
+    expect(positions(uses.items) == "1:0 6:10")
+    edits = editor.renamed(MAIN_URI, 6, 11, "surface")!.field(MAIN_URI).items
+    expect(edits.count == 2)
+    for edit in edits { expect(edit.at("newText").string == "surface") }
+    expect(editor.refused(MAIN_URI, 6, 11, "2x")! == #``2x` is not a name Hilen can use`#)
+    items = editor.request("completion", MAIN_URI, 6, 11, "")!.items
+    labels: [Text] = []
+    for item in items { labels.append(item.at("label").string) }
+    expect(labels.join(" ") == COMPLETIONS.words.join(" "))
+    tokens = editor.tokens(MAIN_URI)!
+    expected = [0 0 7 5 1 0 4 3 0 5 5 4]
+    for i = 0..expected.count { expect(tokens[i + i / 4] == expected[i]) }
+    editor.tell("textDocument/didClose", `{"textDocument":{"uri":"file:///project/main.hl"}}`)!
+    expect(editor.problems!.at("diagnostics").items.is_empty)
+    editor.end!
+}
+
+test an_editor_gets_what_stands_behind_a_dot {
+    editor = start_editor!
+    editor.clean(MAIN_URI, `Point { x: F64 y: F64 }
+
+    Point {
+        sum { x + y }
+    }
+
+    main {
+        p = Point { x: 1 y: 2 }
+        print(p.sum + p.x)
+    }
+    `)!
+    items = editor.request("completion", MAIN_URI, 8, 12, "")!.items
+    expect(items.count == 3)
+    names = ["x" "y" "sum"]
+    kinds = [5 5 2]
+    for i = 0..3 {
+        expect(items[i].at("label").string == names[i])
+        expect(items[i].at("kind").number == kinds[i])
+    }
+    expect(editor.hover(MAIN_URI, 0, 11)! == markdown("F64") + "\n\nA built in real number, a 64 bit float.")
+    expect(editor.hover(MAIN_URI, 8, 20)! == markdown("x: F64"))
+    expect(editor.hover(MAIN_URI, 8, 18)! == markdown("p: Point"))
+    expect(editor.hover(MAIN_URI, 7, 8)! == markdown(`Point { x: F64 y: F64 }`))
+    expect(editor.hover(MAIN_URI, 8, 13)! == markdown("fn sum(self: Point) -> F64"))
+    defined = editor.defined(MAIN_URI, 8, 13)!
+    expect(defined.at("uri").string == MAIN_URI)
+    expect(defined.at("range").is_range(3, 4, 7))
+    edits = editor.renamed(MAIN_URI, 8, 20, "left")!.field(MAIN_URI).items
+    expect(positions(edits) == "0:8 3:10 7:16 8:20")
+    tokens = editor.tokens(MAIN_URI)!
+    expected = [0 5 2 8 1 7 3 3 2]
+    for i = 0..expected.count { expect(tokens[i + 1 + 2 * (i / 3)] == expected[i]) }
+    variable = false
+    for i = 0..tokens.count {
+        if i % 5 == 3 and tokens[i] == 6 { variable = true }
+    }
+    expect(variable)
+    editor.change(MAIN_URI, 2, `[{"range":{"start":{"line":8,"character":20},"end":{"line":8,"character":21}},"text":"z"}]`)!
+    issues = editor.problems!.at("diagnostics").items
+    expect(issues.count == 1)
+    expect(issues[0].at("message").string == #``Point` has no field and no method `z``#)
+    expect(issues[0].at("range").is_range(8, 20, 21))
+    editor.end!
+}
+
+Editor {
+    hints -> Result<Text> {
+        response = ask("textDocument/inlayHint", `{"textDocument":{"uri":"file:///project/main.hl"},"range":{"start":{"line":0,"character":0},"end":{"line":999,"character":0}}}`)?
+        found: [Text] = []
+        for hint in response.items {
+            if hint.at("paddingLeft").raw != "true" { return Err(hint.raw.clone()) }
+            position = hint.at("position")
+            label = hint.at("label").string
+            found.append("{position.line}:{position.column} {label}")
+        }
+        Ok(found.join(" "))
+    }
+}
+
+test a_function_with_no_written_result_gets_a_hint {
+    editor = start_editor!
+    editor.clean(MAIN_URI, `Point { x: F64 y: F64 }
+
+    Point {
+        sum { x + y }
+        same -> Point { self }
+    }
+
+    origin {
+        Point { x: 0 y: 0 }
+    }
+
+    main {
+        print(origin.sum)
+    }
+    `)!
+    expect(editor.hints! == "3:7 -> F64 7:6 -> Point")
+    editor.change(MAIN_URI, 2, `[{"range":{"start":{"line":3,"character":15},"end":{"line":3,"character":15}},"text":";"}]`)!
+    issues = editor.problems!.at("diagnostics").items
+    expect(issues.count == 1)
+    expect(issues[0].at("message").string == #``sum` gives no value, so it is called with `()``#)
+    expect(issues[0].at("range").is_range(12, 17, 20))
+    expect(editor.hints! == "7:6 -> Point")
+    editor.end!
+}

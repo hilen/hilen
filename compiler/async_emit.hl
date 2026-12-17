@@ -1,0 +1,183 @@
+CEmitter {
+    local_atomics -> Set<I64> {
+        local = Set<I64>()
+        direct = Set<I64>()
+        for stmt in program.statements {
+            if stmt.kind != SyntaxKind.Declare { continue }
+            initial = program.expressions[stmt.args[0]]
+            if initial.target != ASYNC_CALL or program.types[initial.ty].family != "Atomic" { continue }
+            if program.token(initial.site).value == "new" { local.insert(stmt.local); }
+        }
+        for stmt in program.statements {
+            if stmt.kind == SyntaxKind.Assign { local.remove(stmt.local); }
+        }
+        for expr in program.expressions {
+            if expr.target != ASYNC_CALL or expr.args.is_empty { continue }
+            method = program.token(expr.site).value
+            if method == "load" or method == "add" or method == "store" or method == "swap" or method == "compare_exchange" {
+                direct.insert(expr.args[0]);
+            }
+        }
+        for id = 0..program.expressions.count {
+            expr = program.expressions[id]
+            if expr.kind == SyntaxKind.Variable and not direct.contains(id) { local.remove(expr.target); }
+        }
+        local
+    }
+
+    native_name(local: I64) -> Text = "{program.locals[local].name}_v{local}"
+
+    atomic_declaration(stmt: ProgramStmt, line: Text) -> Result {
+        arg = program.expressions[stmt.args[0]].args[0]
+        value(arg)?
+        ty = type_name(program.expressions[arg].ty)
+        name = native_name(stmt.local)
+        source += "{line}    _Atomic {ty} {name} = t{arg};\n"
+        Ok
+    }
+
+    cancelled(id: I64, expr: ProgramExpr) {
+        source += "    if (hilen_task_cancelled()) \{\n"
+        release(id)
+        i = pending.count
+        while i > 0 {
+            i = i - 1
+            arg = pending[i].id
+            release(arg)
+        }
+        exits = program.ownership.early[id].clone()
+        cleanup(exits)
+        result = program.functions[expr.fields[0]].result
+        if result == UNIT_TYPE {
+            source += "    return;\n"
+        } else {
+            returned = type_name(result)
+            source += "    return ({returned})\{0};\n"
+        }
+        source += "    }\n"
+    }
+
+    atomic_op(id: I64, expr: ProgramExpr, name: Text, base: Text) {
+        inner = program.types[program.expressions[expr.args[0]].ty].shared
+        item = type_name(inner)
+        cell = "((_Atomic({item})*){base})"
+        if name == "load" {
+            source += "    {item} t{id} = atomic_load({cell});\n"
+            return
+        }
+        value_arg = "t{expr.args[1]}"
+        if name == "store" { source += "    atomic_store({cell}, {value_arg});\n" }
+        if name == "swap" { source += "    {item} t{id} = atomic_exchange({cell}, {value_arg});\n" }
+        if name == "add" {
+            method = if inner == REAL_TYPE { "hilen_atomic_add_f64" } else if inner == F32_TYPE { "hilen_atomic_add_f32" } else { "atomic_fetch_add" }
+            source += "    {item} t{id} = {method}({cell}, {value_arg});\n"
+        }
+        if name == "compare_exchange" {
+            source += "    bool t{id} = atomic_compare_exchange_strong({cell}, &{value_arg}, t{expr.args[2]});\n"
+        }
+    }
+
+    new_shared(id: I64, expr: ProgramExpr) {
+        family = program.types[expr.ty].family
+        inner = program.types[expr.ty].shared
+        if family == "Channel" {
+            source += "    int64_t t{id} = hilen_channel(&h_desc{inner});\n"
+        } else if family == "Mutex" {
+            source += "    int64_t t{id} = hilen_mutex(&h_desc{inner}, &t{expr.args[0]});\n"
+        } else {
+            item = type_name(inner)
+            source += "    void *t{id} = hilen_atomic_alloc(sizeof(_Atomic({item})));\n"
+            source += "    atomic_init((_Atomic({item})*)t{id}, t{expr.args[0]});\n"
+        }
+    }
+
+    async_value(id: I64, expr: ProgramExpr, name: Text, line: Text) -> Result {
+        if not expr.args.is_empty {
+            base_arg = program.expressions[expr.args[0]]
+            if base_arg.kind == SyntaxKind.Variable and native.contains(base_arg.target) {
+                local = native_name(base_arg.target)
+                for i = 1..expr.args.count { value(expr.args[i])? }
+                source += line
+                atomic_op(id, expr, name, "&{local}")
+                return Ok
+            }
+        }
+        for i = 0..expr.args.count {
+            if i == 1 and name == "update" { break }
+            arg = expr.args[i]
+            value(arg)?
+            hold(arg, false)
+        }
+        source += line
+        if name == "new" {
+            new_shared(id, expr)
+            return Ok
+        }
+        base = "t{expr.args[0]}"
+        ty = type_name(expr.ty)
+        owner = program.expressions[expr.args[0]].ty
+        family = program.types[owner].family.clone()
+        inner = program.types[owner].shared
+        if name == "seed" {
+            source += "    hilen_seed({base});\n"
+        } else if name == "clone" {
+            source += "    {ty} t{id} = {base};\n    h_retain{owner}(t{id});\n"
+        } else if name == "drop" {
+            return Ok
+        } else if name == "await" or name == "join" {
+            output = "NULL"
+            if expr.ty != UNIT_TYPE {
+                source += "    {ty} t{id} = \{0};\n"
+                output = "&t{id}"
+            }
+            if family == "Thread" {
+                if expr.ty == UNIT_TYPE {
+                    source += "    char ignored{id} = 0;\n"
+                    output = "&ignored{id}"
+                }
+                source += "    hilen_join({base}, {output});\n"
+            } else {
+                interrupt = name == "await"
+                source += "    hilen_task_wait({base}, {output}, {interrupt});\n"
+                if interrupt { cancelled(id, expr) }
+            }
+        } else if name == "finished" {
+            method = if family == "Thread" { "hilen_finished" } else { "hilen_task_finished" }
+            source += "    bool t{id} = {method}({base});\n"
+        } else if family == "Atomic" {
+            atomic_op(id, expr, name, base)
+        } else if name == "send" {
+            source += "    bool t{id} = hilen_send({base}, &t{expr.args[1]});\n"
+        } else if name == "close" {
+            source += "    hilen_close({base});\n"
+        } else if name == "try_receive" {
+            source += "    {ty} t{id} = \{0};\n"
+            receive(expr.ty, "t{id}", base, false)
+        } else if name == "try_lock" {
+            source += "    HGuard *g{id} = h_guard({base}, false);\n"
+            array_option(id, expr.ty, "g{id}", "g{id}")
+        } else if name == "load" {
+            if family == "Mutex" {
+                source += "    {ty} t{id} = \{0};\n    hilen_mutex_load({base}, &t{id});\n"
+            } else {
+                source += "    {ty} t{id} = \{0};\n    hilen_guard_load({base}->id, &t{id});\n"
+            }
+        } else if name == "store" or name == "update" {
+            guard = if family == "Mutex" { base.clone() } else { "{base}->id" }
+            arg = expr.args[1]
+            if family == "Mutex" { source += "    hilen_lock({guard});\n" }
+            if name == "update" {
+                local = expr.fields[0]
+                item = type_name(inner)
+                source += "    {item} v{local} = *({item}*)hilen_guard_value({guard});\n"
+                value(arg)?
+                hold(arg, false)
+            }
+            source += "    hilen_guard_store({guard}, &t{arg});\n"
+            if family == "Mutex" { source += "    hilen_unlock({guard});\n" }
+        } else {
+            return Err(program.problem(expr.site, "cannot emit {name}"))
+        }
+        Ok
+    }
+}

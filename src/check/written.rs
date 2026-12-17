@@ -5,7 +5,7 @@
 
 use super::{
     Operator, Tables,
-    template::{Callee, Owner, Pattern, Want},
+    template::{Callee, Dispatch, Owner, Pattern, Want},
 };
 use crate::{
     ast::{CLONE, DROP, HASH, Overload, TEXT_METHOD},
@@ -102,14 +102,11 @@ impl Tables<'_> {
             let ty = Type::Struct(index);
             let of = self.copied[index].map(|(_, of)| of);
             let operator = |op: Overload| {
-                if let Some(&function) = self.operators.get(&(ty, Operator::Overload(op, ty))) {
-                    return Some(function);
+                match self.dispatch(ty, Operator::Overload(op, ty)) {
+                    Dispatch::Function(id) => Some(id),
+                    Dispatch::Template(id) => of.and_then(|of| self.copy_made(id, of)),
+                    Dispatch::Missing | Dispatch::Ambiguous => None,
                 }
-                let templates = self.operators_for(op.written(), ty, Some(ty));
-                let [template] = templates.as_slice() else {
-                    return None;
-                };
-                of.and_then(|of| self.copy_made(*template, of))
             };
             let same = operator(Overload::Equal);
             let less = operator(Overload::Less);

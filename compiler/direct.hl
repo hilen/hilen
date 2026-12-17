@@ -1,0 +1,158 @@
+CEmitter {
+    direct_names {
+        if program.files.count != 1 or not program.module.is_empty or program.entry < 0 { return }
+        conflicts = ["NAN" "INFINITY" "HUGE_VAL" "hypot" "fmod" "pow" "strchr" "strcmp" "strcpy" "strlen" "printf" "puts" "malloc" "realloc" "free" "memcpy" "memset"]
+        for id = 0..program.functions.count {
+            func = program.functions[id].clone()
+            if func.receiver >= 0 or func.foreign or func.lambda or func.template >= 0 or func.asynchronous { continue }
+            key = func.name.clone()
+            if program.files[func.site.file].tree.nodes[func.site.node].kind == SyntaxKind.Constant { key = program.token(func.site).value.clone() }
+            if not conflicts.contains(key) { continue }
+            alias = "{key}_2"
+            symbols[id] = alias.clone()
+            header += "#define h_fn{id}_{func.name} {alias}\n"
+        }
+        if not program.headers.is_empty { return }
+        for item in program.types {
+            if item.shared >= 0 or item.destructor >= 0 or item.heap >= 0 { return }
+        }
+        for fn_id = 0..program.functions.count {
+            f = program.functions[fn_id].clone()
+            if f.foreign or f.template >= 0 or f.asynchronous { return }
+            if f.receiver >= 0 and (f.name == "text" or f.name == "json" or f.name == "clone" or f.name.starts_with("operator_")) { return }
+        }
+        seen = Set<Text>()
+        for id = 0..program.functions.count {
+            f = program.functions[id].clone()
+            if id == program.entry or f.lambda or symbols.contains(id) { continue }
+            name = f.name.clone()
+            if not c_word(name) or name == "main" { continue }
+            if f.receiver >= 0 {
+                owner = program.locals[f.receiver].ty
+                if not named.contains(owner) or program.ownership.takes.contains(f.receiver) { continue }
+                if not program.types[owner].payloads.is_empty { continue }
+                name = "{named[owner]}_{name}"
+            } else if f.static_owner >= 0 and named.contains(f.static_owner) {
+                name = "{named[f.static_owner]}_{name}"
+            } else {
+                if f.result != REAL_TYPE or f.params.count != 1 or program.locals[f.params[0]].ty != REAL_TYPE { continue }
+                if not direct_symbol(name) { continue }
+            }
+            captured = false
+            for expr in program.expressions {
+                if expr.kind == SyntaxKind.Lambda and expr.target == id { captured = true }
+            }
+            if captured { continue }
+            if not seen.insert(name.clone()) { continue }
+            symbols[id] = name
+            if f.receiver >= 0 and program.types[program.locals[f.receiver].ty].variants.is_empty { indirect.insert(f.receiver); }
+        }
+        if symbols.is_empty { return }
+        for fn_id = 0..program.functions.count {
+            f = program.functions[fn_id].clone()
+            if f.lambda { continue }
+            for param in f.params {
+                name = program.locals[param].name.clone()
+                if param == f.receiver and symbols.contains(fn_id) { local_names[param] = "self" }
+                else if not seen.contains(name) and direct_symbol(name) { local_names[param] = name.clone() }
+            }
+        }
+        for step_id = 0..program.statements.count {
+            step = program.statements[step_id].clone()
+            if step.kind != SyntaxKind.Declare { continue }
+            name = program.locals[step.local].name.clone()
+            if not seen.contains(name) and direct_symbol(name) { local_names[step.local] = name.clone() }
+        }
+    }
+
+    ordered_real(expr: ProgramExpr, local: I64, line: Text) -> Bool {
+        if expr.kind != SyntaxKind.Binary or expr.ty != REAL_TYPE { return false }
+        op = c_operator(program.token(expr.site).kind)
+        if op != "+" and op != "-" and op != "*" and op != "/" { return false }
+        calls: [Text] = []
+        for id in expr.args {
+            part = program.expressions[id].clone()
+            if part.kind != SyntaxKind.Call or part.args.count != 1 or not symbols.contains(part.target) { return false }
+            func = program.functions[part.target]
+            if func.receiver >= 0 or changed(func.params[0]) { return false }
+            arg = simple_real(part.args[0], false)
+            if arg.is_empty { return false }
+            calls.append("{symbol_name(part.target)}({arg})")
+        }
+        temp = if ordered == 0 { "given" } else { "given{ordered}" }
+        ordered++
+        source += "{line}    double {temp} = {calls[0]};\n    double {local_symbol(local)} = {temp} {op} {calls[1]};\n"
+        true
+    }
+
+    local_symbol(id: I64) -> Text {
+        if local_names.contains(id) { return local_names[id].clone() }
+        "v{id}"
+    }
+
+    symbol_name(id: I64) -> Text {
+        if linked.contains(id) { return linked[id].clone() }
+        if symbols.contains(id) { return symbols[id].clone() }
+        "h_fn{id}_{program.functions[id].name}"
+    }
+
+    simple_real(id: I64, nested: Bool) -> Text {
+        expr = program.expressions[id].clone()
+        if expr.ty != REAL_TYPE { return "" }
+        token = program.token(expr.site)
+        if expr.kind == SyntaxKind.Variable { return variable(expr.target) }
+        if expr.kind == SyntaxKind.Atom {
+            if token.kind == LexKind.Whole { return "{token.whole}.0" }
+            if token.kind == LexKind.Number {
+                text = "{token.real}"
+                if not text.contains(".") and not text.contains("e") and not text.contains("inf") { text += ".0" }
+                if not text.contains("inf") { return text }
+            }
+        }
+        if expr.kind == SyntaxKind.Member and expr.target >= 0 and expr.args.count == 1 {
+            base = program.expressions[expr.args[0]]
+            if base.kind != SyntaxKind.Variable { return "" }
+            path = field_path(base.ty, expr.target)
+            if indirect.contains(base.target) { return "{local_symbol(base.target)}->{path}" }
+            return "{variable(base.target)}.{path}"
+        }
+        if expr.kind == SyntaxKind.Binary {
+            left = simple_real(expr.args[0], true)
+            right = simple_real(expr.args[1], true)
+            if left.is_empty or right.is_empty { return "" }
+            if token.kind == LexKind.Caret { return "pow({left}, {right})" }
+            if token.kind != LexKind.Plus and token.kind != LexKind.Minus and token.kind != LexKind.Star and token.kind != LexKind.Slash { return "" }
+            text = "{left} {c_operator(token.kind)} {right}"
+            if nested { return "({text})" }
+            return text
+        }
+        if expr.kind == SyntaxKind.Call and expr.args.count == 1 {
+            input = simple_real(expr.args[0], false)
+            if input.is_empty { return "" }
+            if expr.target == MATH_CALL and token.value == "sqrt" { return "sqrt({input})" }
+            if symbols.contains(expr.target) {
+                f = program.functions[expr.target]
+                if f.receiver >= 0 or changed(f.params[0]) { return "" }
+                body = program.blocks[f.body]
+                if body.statements.count != 1 { return "" }
+                step = program.statements[body.statements[0]]
+                if step.kind != SyntaxKind.Leave or step.args.is_empty { return "" }
+                for part in program.expressions[step.args[0]].args {
+                    if program.expressions[part].kind != SyntaxKind.Variable and program.expressions[part].kind != SyntaxKind.Atom { return "" }
+                }
+                if program.expressions[step.args[0]].kind != SyntaxKind.Binary { return "" }
+                return "{symbol_name(expr.target)}({input})"
+            }
+        }
+        ""
+    }
+}
+
+direct_symbol(name: Text) -> Bool {
+    if not c_word(name) or c_reserved(name) or name.starts_with("_") { return false }
+    if name.size > 1 and lex_digit(name.byte(1)) { return false }
+    if name.byte(0) < 'a' or name.byte(0) > 'z' { return false }
+    if name.contains("_") or name.starts_with("given") or math_function(name) { return false }
+    reserved = ["printf" "snprintf" "puts" "putchar" "fputc" "fputs" "malloc" "free" "calloc" "exit" "fwrite" "stderr" "stdout" "fflush" "main" "pow" "hypot" "memcpy" "memmove" "memcmp" "strtod" "strlen" "strchr" "stdin" "stream" "given" "state" "next" "ptr" "out" "items" "end" "input" "index" "size" "base" "data" "next" "clock" "step" "value" "local" "limit" "result" "raw" "text" "log" "time" "file" "key" "map" "self" "i" "j"]
+    not reserved.contains(name)
+}

@@ -1,0 +1,235 @@
+test a_function_that_takes_1_value_names_it_a {
+    ix = index_source(`double F64 { 2 * a }
+
+    Pair { a: F64 b: F64 }
+
+    Pair {
+        scaled F64 { Pair { a: self.a * a b: b * a } }
+        - Pair { Pair { a: self.a - a.a b: b - a.b } }
+        first { a }
+    }
+    `, false, [])
+    expect(ix.symbol("a }", 0) == "0.a")
+    expect(ix.entries["0.a"].start == ix.position("F64", 0))
+    expect(ix.entries["0.a"].end == ix.position("F64", 0) + 3)
+    expect(ix.description("0.a") == "a: F64")
+    expect(ix.uses("0.a") == 1)
+    expect(ix.symbol(`F64 {`, 0) == "F64")
+    expect(ix.description("double") == "double F64 -> F64")
+    expect(ix.offers(ix.position("2 * a", 0), false).items.last!.detail == "a: F64")
+    expect(ix.marked(4).join("|") == "a|a|a|a|a")
+    expect(ix.symbol("a b: b * a", 0) == "1.a")
+    expect(ix.symbol("a * a", 0) == "Pair.a")
+    expect(ix.symbol("a.a", 0) == "2.a")
+    expect(ix.symbol(`a }
+    }`, 0) == "Pair.a")
+    expect(ix.description("2.a") == "a: Pair")
+    expect(ix.description("Pair.scaled") == "scaled F64 -> Pair")
+    expect(ix.description("Pair.first") == "first -> F64")
+    expect(ix.entries[ix.scopes[2].key].name == "-")
+    expect(ix.scopes[2].owner == "Pair")
+    expect(ix.type_of(ix.scopes[2].key) == "Pair")
+}
+
+test a_block_of_methods_is_known_by_what_it_holds {
+    ix = index_source(`V { x: F64 }
+    V { double { 2 * x } }
+    `, false, [])
+    expect(ix.names(2).count == 1)
+    expect(ix.names(3).join(" ") == "double")
+    expect(ix.scopes[0].owner == "V")
+    ix1 = index_source(`V { x: F64 }
+    V {
+        + V { self }
+        twice { self + self }
+    }
+    main {
+    }
+    `, false, [])
+    expect(ix1.names(2).count == 1)
+    expect(ix1.names(3).join(" ") == "+ twice main")
+    expect(ix1.scopes.map(a.owner).join("|") == "V|V|")
+    ix2 = index_source(`V { x: F64 }
+
+    V {
+        dou
+
+    main {
+    }
+    `, false, [])
+    expect(ix2.tree.nodes.filter(a.kind == compiler.SyntaxKind.Structure).count == 2)
+    expect(ix2.names(3).join(" ") == "main")
+    expect(ix2.scopes[0].owner.is_empty)
+}
+
+test a_body_behind_an_equals_sign_ends_with_its_line {
+    ix = index_source(`V { x: F64 y: F64 }
+
+    V {
+        + V = V { x: x + a.x y: y + a.y }
+        - V = V {
+            x: x - a.x
+            y: y - a.y
+        }
+        - = V { x: -x y: -y }
+        size = x * x + y * y
+        twice -> V = self + self
+    }
+
+    double F64 = 2 * a
+
+    main {
+        print(double(1))
+    }
+    `, false, [])
+    expect(ix.scopes.map(a.owner).join("|") == "V|V|V|V|V||")
+    expect(ix.names(3).join(" ") == "+ - - size twice double main")
+    results: [Text] = []
+    for scope in ix.scopes { results.append(ix.type_of(scope.key)) }
+    expect(results.join("|") == "V|V|V|F64|V|F64|")
+    expect(ix.description("double") == "double F64 -> F64")
+    expect(ix.description("V.size") == "size -> F64")
+    expect(ix.symbol("a.x y: y + a.y", 0) == "0.a")
+    expect(ix.symbol(`a.x
+    `, 0) == "1.a")
+    ix1 = index_source(`V { x: F64 }
+
+    V {
+        double =
+        twice = x + x
+    }
+    `, false, [])
+    expect(ix1.names(3).join(" ") == "double twice")
+    expect(ix1.type_of("V.double").is_empty)
+    expect(ix1.description("V.twice") == "twice -> F64")
+    ix2 = index_source(`V { x: F64 }
+
+    V {
+        + V = V { x: x + a.x
+        - V = V { x: x - a.x }
+    }
+    `, false, [])
+    expect(ix2.names(3).join(" ") == "+ -")
+    results2: [Text] = []
+    for scope in ix2.scopes { results2.append(ix2.type_of(scope.key)) }
+    expect(results2.join("|") == "V|V")
+}
+
+test a_statement_ends_with_its_line {
+    ix = index_source(`HALF = 0.5
+    ONE = HALF * 2
+
+    Point { x: F64 y: F64 }
+
+    Point {
+        move_by(dx: F64, dy: F64) {
+            x = x + dx
+            y = y + dy
+        }
+        moved F64 {
+            x = x + a
+            self
+        }
+        sum {
+            x + y;
+        }
+    }
+    `, false, [])
+    expect(ix.names(3).join(" ") == "move_by moved sum")
+    results: [Text] = []
+    for scope in ix.scopes { results.append(ix.type_of(scope.key)) }
+    expect(results.join("|") == "|Point|")
+    expect(ix.description("ONE") == "ONE = HALF * 2")
+    expect(ix.marked(8).join("|") == "HALF|ONE|HALF")
+    expect(ix.type_of("ONE") == "F64")
+}
+
+test a_name_is_declared_by_its_first_value {
+    ix = index_source(`LIMIT = 10
+
+    Point { x: F64 y: F64 }
+
+    Point {
+        grow F64 {
+            x = x + a
+            twice = a + a
+            y = y + twice
+        }
+    }
+
+    main {
+        total = 0
+        total = total + LIMIT
+        p: Point = Point { x: 1 y: 2 }
+        print(total + p.x)
+    }
+    `, false, [])
+    expect(ix.scopes[0].names.join(" ") == "a twice")
+    expect(ix.scopes[1].names.join(" ") == "total p")
+    expect(ix.marked(6).join("|") == "twice|twice|total|total|total|p|total|p")
+    expect(ix.symbol("x = x + a", 0) == "Point.x")
+    expect(ix.description("1.total") == "total: I64")
+    expect(ix.description("1.p") == "p: Point")
+    expect(ix.uses("1.total") == 4)
+    expect(ix.marked(8).join("|") == "LIMIT|LIMIT")
+    expect(ix.description("LIMIT") == "LIMIT = 10")
+    expect(ix.marked(0).join("|") == "")
+}
+
+test the_fields_of_a_struct_are_read_with_no_comma {
+    ix = index_source(`Point {
+        x: F64
+        y: Point
+    }
+    `, false, [])
+    expect(ix.names(7).join(" ") == "x y")
+    expect(ix.marked(7).join("|") == "x|y")
+    expect(ix.marked(2).join("|") == "Point|F64|Point")
+}
+
+test a_struct_that_is_still_typed_keeps_its_names {
+    ix = index_source(`Point { x: F64 y: F64 }
+
+    main {
+        p = Point { x: 1 y: 2 }
+        print(p.
+    `, false, [])
+    expect(ix.offers(ix.source.size - 1, false).labels == "x y")
+    expect(ix.marked(6).join("|") == "p|p")
+}
+
+test a_name_outside_a_function_is_a_constant {
+    ix = index_source(`HALF = 0.5
+    START: F64 = HALF * 2
+
+    main {
+        print(HALF + START)
+    }
+    `, false, [])
+    expect(ix.marked(8).join("|") == "HALF|START|HALF|HALF|START")
+    expect(ix.marked(0).join("|") == "")
+    expect(ix.symbol("HALF + START", 0) == "HALF")
+    expect(ix.entries["HALF"].start == 0)
+    expect(ix.entries["HALF"].end == 4)
+    expect(ix.description("HALF") == "HALF = 0.5")
+    expect(ix.uses("HALF") == 3)
+    expect(ix.description("START") == "START: F64 = HALF * 2")
+    expect(ix.offers(ix.position("HALF + START", 0), false).items.any(a.label == "HALF" and a.kind == 21 and a.detail == "HALF = 0.5"))
+    ix1 = index_source(`A = 1
+    B = 2
+    `, false, [])
+    expect(ix1.marked(8).join("|") == "A|B")
+}
+
+test an_if_is_read_for_its_names {
+    ix = index_source(`Point { x: F64 y: F64 }
+
+    pick(a: F64, b: F64) {
+        if a < b { Point { x: a y: b } } else if a == b { Point { x: 0 y: 0 } } else { Point { x: b y: a } }
+    }
+    `, false, [])
+    expect(ix.marked(13).join("|") == "if|else|if|else")
+    expect(ix.marked(4).join("|") == "a|b|a|b|a|b|a|b|b|a")
+    expect(ix.marked(2).filter(a == "Point").count == 4)
+    expect(ix.description("pick") == "pick(a: F64, b: F64) -> Point")
+}

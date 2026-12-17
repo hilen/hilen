@@ -3,10 +3,12 @@
 
 mod arrays;
 mod basics;
+mod build_modes;
 mod c;
 mod calls;
 mod cli;
 mod compare;
+mod driver;
 mod embed;
 mod enums;
 mod examples;
@@ -14,6 +16,7 @@ mod explicit;
 mod exports;
 mod files;
 mod flow;
+mod frontend;
 mod functions;
 mod guard;
 mod heaps;
@@ -31,12 +34,17 @@ mod network;
 mod numbers;
 mod options;
 mod parents;
+#[cfg(unix)]
+mod parity;
 mod prints;
 mod projects;
 mod reflection;
 mod scripts;
+#[cfg(unix)]
+mod self_host;
 mod sets;
 mod slices;
+mod standalone;
 mod statics;
 mod structs;
 mod system;
@@ -52,11 +60,26 @@ mod waits;
 mod written;
 
 use std::{
+    env::var_os,
     fs::{create_dir_all, write},
+    path::PathBuf,
     process::{Command, Output},
 };
 
 use tempfile::{TempDir, tempdir};
+
+fn reference_path() -> PathBuf {
+    PathBuf::from(env!("CARGO_BIN_EXE_hl"))
+}
+
+fn compiler_path() -> PathBuf {
+    let Some(path) = var_os("HILEN_TEST_COMPILER") else {
+        return reference_path();
+    };
+    PathBuf::from(path)
+        .canonicalize()
+        .expect("invalid HILEN_TEST_COMPILER")
+}
 
 /// A folder with the files of a test, each by its path from the folder.
 fn folder(files: &[(&str, &str)]) -> TempDir {
@@ -72,7 +95,7 @@ fn folder(files: &[(&str, &str)]) -> TempDir {
 /// Runs `hl` with some words in the folder of a test. What the compiler
 /// keeps goes into that folder too, so a test leaves nothing behind.
 fn hilen(dir: &TempDir, words: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_hl"))
+    Command::new(compiler_path())
         .args(words)
         .current_dir(dir.path())
         .env("XDG_CACHE_HOME", dir.path().join(".cache"))
@@ -105,10 +128,16 @@ fn build(source: &str) -> (TempDir, Output) {
     let dir = tempdir().unwrap();
     let file = dir.path().join("main.hl");
     write(&file, source).unwrap();
-    let output = Command::new(env!("CARGO_BIN_EXE_hl"))
+    let output = Command::new(compiler_path())
         .arg(&file)
+        .env("XDG_CACHE_HOME", dir.path().join(".cache"))
         .output()
         .unwrap();
+    #[cfg(unix)]
+    if let Some(peer) = var_os("HILEN_COMPARE_RUNTIME") {
+        let path = PathBuf::from(peer).canonicalize().expect("invalid HILEN_COMPARE_RUNTIME");
+        parity::compare_build(source, dir.path(), &output, &path);
+    }
     (dir, output)
 }
 

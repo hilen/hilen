@@ -1,0 +1,531 @@
+CEmitter {
+    text_method(ty: I64) -> I64 {
+        if ty <= LAST_BUILTIN { return NO_INDEX }
+        for id = 0..program.functions.count {
+            func = program.functions[id]
+            if func.receiver < 0 or func.name != "text" or func.result != TEXT_TYPE or func.params.count != 1 { continue }
+            if program.locals[func.receiver].ty == ty { return id }
+        }
+        NO_INDEX
+    }
+
+    print_value(ty: I64, value: Text, quoted: Bool, stream: Text) {
+        method = text_method(ty)
+        if method >= 0 {
+            local = program.functions[method].receiver
+            argument = if changed(local) { "&written" } else { "written" }
+            name = type_name(ty)
+            source += "    \{\n        {name} written = {value};\n"
+            if owning.contains(ty) and program.ownership.takes.contains(local) { source += "        h_retain{ty}(written);\n" }
+            source += "        HText rendered = h_fn{method}_text({argument});\n"
+            source += "        h_bytes(rendered.bytes, rendered.size, {stream});\n        h_drop{TEXT_TYPE}(rendered);\n    }\n"
+            return
+        }
+        if ty == TEXT_TYPE {
+            if quoted {
+                source += "    h_quote({stream}, {value});\n"
+            } else {
+                source += "    h_bytes({value}.bytes, {value}.size, {stream});\n"
+            }
+        } else if ty == INT_TYPE {
+            source += "    h_whole({stream}, {value}, {value} < 0);\n"
+        } else if integer_type(ty) {
+            negative = if integer_spec(ty).signed { "{value} < 0" } else { "false" }
+            source += "    h_whole({stream}, {value}, {negative});\n"
+        } else if real_type(ty) {
+            single = ty == F32_TYPE
+            source += "    h_real({stream}, {value}, {single});\n"
+        } else if ty == BOOL_TYPE {
+            source += "    h_string({value} ? \"true\" : \"false\", {stream});\n"
+        } else {
+            source += "    h_print{ty}({stream}, {value});\n"
+        }
+    }
+
+    integer(ty: I64, dest: Text, op: Text, left: Text, right: Text) {
+        limits = integer_limits(ty, program.types[ty].name)
+        message = c_quoted("the result of `{op}` does not fit {limits}")
+        overflow = "h_error({message})"
+        if op == "/" or op == "%" {
+            source += "    if ({right} == 0) h_error(\"division by 0\");\n"
+            if not integer_spec(ty).signed {
+                source += "    {dest} = {left} {op} {right};\n"
+            } else if op == "/" {
+                minimum = integer_min(ty)
+                source += "    if ({left} == {minimum} && {right} == -1) {overflow};\n"
+                source += "    {dest} = {left} / {right};\n"
+            } else {
+                source += "    {dest} = {left} % ({right} == -1 ? 1 : {right});\n"
+            }
+        } else {
+            name = if op == "+" { "add" } else if op == "-" { "sub" } else { "mul" }
+            source += "    if (__builtin_{name}_overflow({left}, {right}, &{dest})) {overflow};\n"
+        }
+    }
+
+    place(id: I64) -> Result<Text> {
+        expr = program.expressions[id].clone()
+        if expr.kind == SyntaxKind.Variable { return Ok(variable(expr.target)) }
+        if expr.target == HEAP_DEREF {
+            base = place(expr.args[0])?
+            name = c_quoted(program.types[expr.ty].name)
+            ty = type_name(expr.ty)
+            writing = heap_writes.contains(id)
+            source += "    HHeap *heap{id} = {base};\n"
+            source += "    {ty} *inside{id} = h_heap_access(heap{id}, {name}, {writing});\n"
+            return Ok("(*inside{id})")
+        }
+        if expr.kind == SyntaxKind.Member and expr.target >= 0 {
+            field = expr.target
+            base = expr.args[0]
+            text = place(base)?
+            if not expr.tags.is_empty and expr.tags[0] >= 0 {
+                owner = program.expressions[base].ty
+                variant = expr.tags[0]
+                tag = case_name(owner, variant)
+                position = program.types[owner].payloads[variant].index_of(field).value_or(NO_INDEX)
+                name = program.types[owner].name
+                label = program.types[owner].variants[variant]
+                location = program.expressions[base].site
+                path = file_name(program.files[location.file].path.clone())
+                problem = "{path}:{location.pos.line}:{location.pos.column}: `get` reads the field `{position}` of `{name}.{label}`, but the value is another case\n"
+                message = c_quoted(problem)
+                source += "    if ({text}.tag != {tag}) \{ fputs({message}, stderr); exit(1); }\n"
+            }
+            if program.expressions[base].kind == SyntaxKind.Variable and indirect.contains(program.expressions[base].target) {
+                return Ok("{local_symbol(program.expressions[base].target)}->{field_path(program.expressions[base].ty, field)}")
+            }
+            return Ok("{text}.{field_path(program.expressions[base].ty, field)}")
+        }
+        if expr.kind == SyntaxKind.Index {
+            owner = expr.args[0]
+            index = expr.args[1]
+            ty = type_name(expr.ty)
+            line = location(expr.site)
+            base = place(owner)?
+            value(index)?
+            container = program.expressions[owner].ty
+            if program.types[container].key >= 0 {
+                hold(index, false)
+                source += "{line}    HPair{container} *pair{id} = h_find{container}({base}, t{index});\n"
+                source += "    if (!pair{id}) \{ fputs(\"error: the dictionary has no such key\\n\", stderr); exit(1); }\n"
+                return Ok("pair{id}->value")
+            }
+            source += "{line}    if (t{index} < 0 || t{index} >= {base}->count) h_bad_index(t{index}, {base}->count);\n"
+            return Ok("(({ty}*){base}->data)[t{index}]")
+        }
+        value(id)?
+        hold(id, false)
+        Ok("t{id}")
+    }
+
+    call(expr: ProgramExpr, line: Text) -> Result<Text> {
+        if expr.target < 0 {
+            id = expr.args[0]
+            ty = program.expressions[id].ty
+            if ty == INT_TYPE {
+                if program.expressions[id].kind == SyntaxKind.Atom {
+                    literal = program.token(program.expressions[id].site)
+                    if literal.kind == LexKind.Whole { return Ok("hilen_print_int64_line({literal.whole})") }
+                }
+                value(id)?
+                return Ok("hilen_print_int64_line(t{id})")
+            }
+            value(id)?
+            source += line
+            print_value(ty, "t{id}", false, "(HWriter)\{.file = stdout}")
+            hold(id, false)
+            return Ok("putchar('\\n')")
+        }
+        params = program.functions[expr.target].params.clone()
+        args: [Text] = []
+        for i = 0..params.count {
+            id = expr.args[i]
+            projection = ""
+            if params[i] == program.functions[expr.target].receiver {
+                actual_owner = program.expressions[id].ty
+                receiver_type = program.locals[params[i]].ty
+                projection = parent_path(actual_owner, receiver_type)
+            }
+            if indirect.contains(params[i]) {
+                input = program.expressions[id].clone()
+                if input.kind == SyntaxKind.Variable and indirect.contains(input.target) and projection.is_empty {
+                    args.append(local_symbol(input.target))
+                } else {
+                    arg = place(id)?
+                    args.append("&{arg}{projection}")
+                }
+            } else if changed(params[i]) {
+                heap_writes.insert(heap_base(id))
+                arg = place(id)?
+                args.append("&{arg}{projection}")
+            } else {
+                if symbols.contains(expr.target) and program.expressions[id].kind == SyntaxKind.Atom {
+                    literal = simple_real(id, false)
+                    if not literal.is_empty {
+                        args.append(literal)
+                        continue
+                    }
+                }
+                value(id)?
+                transfer = program.ownership.takes.contains(params[i])
+                hold(id, transfer)
+                args.append("t{id}{projection}")
+            }
+        }
+        list = args.join(", ")
+        Ok("{symbol_name(expr.target)}({list})")
+    }
+
+    atom(token: Lexeme) -> Text {
+        if token.kind == LexKind.Text {
+            text = c_quoted(token.value)
+            return "(HText)\{{text}, {token.value.size}}"
+        }
+        if token.kind == LexKind.True { return "true" }
+        if token.kind == LexKind.False { return "false" }
+        if token.kind == LexKind.Byte { return "{token.whole}" }
+        if token.kind == LexKind.Whole {
+            high = token.whole shr 64
+            low = token.whole and 18446744073709551615
+            if high == 0 { return "UINT64_C({low})" }
+            return "(((unsigned __int128)UINT64_C({high}) << 64) | UINT64_C({low}))"
+        }
+        "strtod(\"{token.real}\", NULL)"
+    }
+
+    hold(id: I64, transfer: Bool) {
+        if owning.contains(program.expressions[id].ty) {
+            pending.append(CTemporary { id: id transfer: transfer })
+        }
+    }
+
+    value(id: I64) -> Result {
+        floor = pending.count
+        emit_value(id)?
+        finish(floor)
+        Ok
+    }
+
+    finish(floor: I64) {
+        while pending.count > floor {
+            arg = pending.pop!
+            if not arg.transfer { release(arg.id) }
+        }
+    }
+
+    // A projection may share its array with the caller. Leave the item in place.
+    indexed(id: I64) -> Bool {
+        base = id
+        while program.expressions[base].kind == SyntaxKind.Member {
+            base = program.expressions[base].args[0]
+        }
+        program.expressions[base].kind == SyntaxKind.Index
+    }
+
+    emit_value(id: I64) -> Result {
+        expr = program.expressions[id].clone()
+        token = program.token(expr.site)
+        line = location(expr.site)
+        if expr.kind == SyntaxKind.Call and (expr.target == COMPLEX_OP or expr.target == COMPLEX_VALUE) { return complex_operation(id, expr, line) }
+        if expr.kind == SyntaxKind.Lambda { return make_function(id, expr, line) }
+        if expr.target == ARRAY_REDUCE { return emit_reduce(id, expr, line) }
+        if expr.target == ARRAY_APPLY or expr.target == ARRAY_PREDICATE or expr.target == ARRAY_ORDER {
+            return apply_array(id, expr, line)
+        }
+        if expr.kind == SyntaxKind.Call and expr.target == DYNAMIC_CALL { return invoke(id, expr, line) }
+        if expr.kind == SyntaxKind.Call and expr.target == EXPECT_CALL {
+            return expect_value(expr, line)
+        }
+        if expr.kind == SyntaxKind.Call and (expr.target == JSON_READ or expr.target == JSON_WRITE or expr.target == JSON_FORMAT) {
+            return json_value(id, expr, line)
+        }
+        if expr.kind == SyntaxKind.Constant and expr.target == MATH_PI {
+            source += "{line}    double t{id} = {PI};\n"
+            return Ok
+        }
+        if expr.kind == SyntaxKind.Call and expr.target == MATH_CALL {
+            return emit_math(id, expr, token.value, line)
+        }
+        if expr.kind == SyntaxKind.Call and expr.target >= 0 and program.functions[expr.target].foreign {
+            return foreign_call(id, expr, line)
+        }
+        if makes_task(expr) { return launch(id, expr, line) }
+        if expr.target <= HEAP_NEW and expr.target >= EXPLICIT_DROP { return heap_value(id, expr, line) }
+        if expr.kind == SyntaxKind.MethodCall and expr.target == ASYNC_CALL {
+            return async_value(id, expr, token.value, line)
+        }
+        if expr.kind == SyntaxKind.Call and expr.target == SYSTEM_CALL {
+            return system_call(id, expr, token.value, line)
+        }
+        ty = type_name(expr.ty)
+        text = ""
+        if expr.target == -15 {
+            minimum = integer_min(expr.ty)
+            source += "{line}    {ty} t{id} = {minimum};\n"
+            return Ok
+        }
+        if expr.target == -16 {
+            subject = expr.args[0]
+            fallback = expr.args[1]
+            owner = program.expressions[subject].ty
+            tag = case_name(owner, 0)
+            field = program.types[owner].payloads[0][0]
+            value(subject)?
+            hold(subject, false)
+            value(fallback)?
+            hold(fallback, false)
+            source += "{line}    {ty} t{id} = t{subject}.tag == {tag} ? t{subject}.f{field} : t{fallback};\n"
+            if owning.contains(expr.ty) { source += "    h_retain{expr.ty}(t{id});\n" }
+            return Ok
+        }
+        if expr.kind == SyntaxKind.Call and expr.target == -14 { return convert_number(id, expr, line) }
+        if expr.kind == SyntaxKind.MethodCall and (expr.target == BUILDER_SET or expr.target == BUILDER_BUILD) { return builder_op(id, expr, line) }
+        if expr.kind == SyntaxKind.MethodCall and expr.target == CASE_IS {
+            base = place(expr.args[0])?
+            owner = program.expressions[expr.args[0]].ty
+            tag = case_name(owner, expr.fields[0])
+            if not program.types[owner].payloads.is_empty { base += ".tag" }
+            source += "{line}    bool t{id} = {base} == {tag};\n"
+            return Ok
+        }
+        if expr.kind == SyntaxKind.Branch { return conditional_value(id, expr, line) }
+        if expr.kind == SyntaxKind.Comparison and expr.args.count > 2 { return chain(id, expr, line) }
+        if expr.kind == SyntaxKind.MatchValue { return match_value(id, expr, line) }
+        if expr.target == ARRAY_FIND or expr.target == ARRAY_MAP { return emit_callback(id, expr, line) }
+        if expr.kind == SyntaxKind.MethodCall and (expr.target == NO_INDEX or expr.target == ARRAY_CHANGE or expr.target == -4 or expr.target == -17) {
+            heap_writes.insert(heap_base(expr.args[0]));
+        }
+        if expr.kind == SyntaxKind.MethodCall and (expr.target == ARRAY_CHANGE or expr.target == ARRAY_READ) {
+            return array_operation(id, expr, token.value, line)
+        }
+        if expr.kind == SyntaxKind.MethodCall and expr.target == -11 { return copy_value(id, expr, line) }
+        if expr.target == -10 and (expr.kind == SyntaxKind.Member or expr.kind == SyntaxKind.MethodCall) {
+            text = text_operation(expr, token.value)?
+            source += "{line}    {ty} t{id} = {text};\n"
+            return Ok
+        }
+        expr.kind {
+            Atom { text = atom(token) }
+            Fresh {
+                text = "({ty})\{0}"
+                if program.types[expr.ty].family == "Option" {
+                    none = case_name(expr.ty, 1)
+                    text = "({ty})\{.tag = {none}}"
+                }
+            }
+            Interpolated { return interpolation(id, expr, line) }
+            CaseValue {
+                tag = case_name(expr.ty, expr.target)
+                if compact.contains(expr.ty) {
+                    if expr.args.is_empty {
+                        inner = program.locals[program.types[expr.ty].fields[0]].ty
+                        text = "{program.types[inner].variants.count}"
+                    } else {
+                        value(expr.args[0])?
+                        text = "t{expr.args[0]}"
+                    }
+                } else if program.types[expr.ty].payloads.is_empty {
+                    text = tag
+                } else {
+                    fields = program.types[expr.ty].payloads[expr.target].clone()
+                    text = "({ty})\{.tag = {tag}"
+                    for i = 0..expr.args.count {
+                        arg = expr.args[i]
+                        value(arg)?
+                        hold(arg, true)
+                        text += ", .f{fields[i]} = t{arg}"
+                    }
+                    text += "}"
+                }
+            }
+            Constant {
+                item = program.constants[expr.target]
+                item.kind {
+                    Whole { text = if item.number == -9223372036854775808 { "INT64_MIN" } else { "INT64_C({item.number})" } }
+                    Boolean { text = if item.number == 0 { "false" } else { "true" } }
+                    StringValue {
+                        escaped = c_quoted(item.text)
+                        text = "(HText)\{{escaped}, {item.text.size}}"
+                    }
+                    _ { return Err(program.problem(expr.site, "cannot emit constant")) }
+                }
+            }
+            Variable { text = place(id)? }
+            Member {
+                if expr.target >= 0 {
+                    text = place(id)?
+                } else if expr.target == -2 {
+                    base = place(expr.args[0])?
+                    owner = program.expressions[expr.args[0]].ty
+                    source += "{line}    HArray *t{id} = h_keys{owner}({base}, __builtin_FILE(), __builtin_LINE());\n"
+                    return Ok
+                } else {
+                    base = place(expr.args[0])?
+                    text = if expr.target == -6 { "({base}->count == 0)" } else { "{base}->count" }
+                }
+            }
+            Index { text = place(id)? }
+            DictionaryValue {
+                source += "{line}    HArray *t{id} = h_array(__builtin_FILE(), __builtin_LINE());\n"
+                hold(id, true)
+                i = 0
+                while i < expr.args.count {
+                    key = expr.args[i]
+                    item = expr.args[i + 1]
+                    value(key)?
+                    floor = pending.count
+                    hold(key, true)
+                    value(item)?
+                    put(expr.ty, "t{id}", key, item)
+                    finish(floor)
+                    i += 2
+                }
+                return Ok
+            }
+            ArrayValue {
+                source += "{line}    HArray *t{id} = h_array(__builtin_FILE(), __builtin_LINE());\n"
+                hold(id, true)
+                if program.embedded_files.contains(id) {
+                    bytes = program.embedded_files[id].clone()
+                    if not bytes.is_empty {
+                        source += "    static const uint8_t bytes{id}[] = \{"
+                        for byte in bytes { source += "{byte}," }
+                        source += "};\n    h_reserve(t{id}, {bytes.count}, 1);\n"
+                        source += "    memcpy(t{id}->data, bytes{id}, {bytes.count});\n    t{id}->count = {bytes.count};\n"
+                    }
+                }
+                for arg in expr.args {
+                    value(arg)?
+                    push_item("t{id}", arg)
+                }
+                return Ok
+            }
+            MethodCall {
+                if expr.target == -4 or expr.target == -5 or expr.target == -17 { return set_call(id, expr, line) }
+                if expr.target == -2 or expr.target == -3 { return dictionary_get(id, expr, line) }
+                if expr.target >= 0 or token.value != "append" { return Err(program.problem(expr.site, "cannot emit {token.value}")) }
+                base = place(expr.args[0])?
+                arg = expr.args[1]
+                value(arg)?
+                source += line
+                push_item(base, arg)
+                return Ok
+            }
+            Literal {
+                fields: [Text] = []
+                current = expr.ty
+                while current >= 0 {
+                    if program.types[current].destructor >= 0 { fields.append("{parent_path(expr.ty, current)}.drop_refs = h_drop_counter()") }
+                    current = program.types[current].parent
+                }
+                for i = 0..expr.args.count {
+                    arg = expr.args[i]
+                    value(arg)?
+                    hold(arg, true)
+                    fields.append(".{field_path(expr.ty, expr.fields[i])} = t{arg}")
+                }
+                if fields.is_empty { fields.append("0") }
+                list = fields.join(", ")
+                text = "({ty})\{{list}}"
+            }
+            Call {
+                text = call(expr, line)?
+                heap_call(expr, true)
+            }
+            Unary {
+                arg = expr.args[0]
+                value(arg)?
+                if token.kind == LexKind.Question or token.kind == LexKind.Exclamation {
+                    propagate(id, expr, arg, line)
+                    return Ok
+                }
+                if token.kind == LexKind.Not and integer_type(expr.ty) {
+                    source += "{line}    {ty} t{id} = ({ty})~t{arg};\n"
+                    return Ok
+                }
+                if integer_type(expr.ty) {
+                    source += "{line}    {ty} t{id} = \{0};\n"
+                    integer(expr.ty, "t{id}", "-", "0", "t{arg}")
+                    return Ok
+                }
+                text = if token.kind == LexKind.Not { "!t{arg}" } else { "-t{arg}" }
+            }
+            _ {
+                if expr.kind != SyntaxKind.Binary and expr.kind != SyntaxKind.Comparison {
+                    return Err(program.problem(expr.site, "cannot emit {expr.kind}"))
+                }
+                first = expr.args[0]
+                second = expr.args[1]
+                value(first)?
+                hold(first, false)
+                if integer_type(expr.ty) and (token.kind == LexKind.And or token.kind == LexKind.Or or token.kind == LexKind.Xor or token.kind == LexKind.Shl or token.kind == LexKind.Shr) {
+                    value(second)?
+                    bit_operation(id, expr, token.kind, line)
+                    return Ok
+                }
+                if token.kind == LexKind.And or token.kind == LexKind.Or {
+                    test = if token.kind == LexKind.And { "t{id}" } else { "!t{id}" }
+                    source += "{line}    bool t{id} = t{first};\n    if ({test}) \{\n"
+                    value(second)?
+                    source += "    t{id} = t{second};\n    }\n"
+                    return Ok
+                }
+                if program.types[expr.ty].element >= 0 and token.kind == LexKind.Plus {
+                    value(second)?
+                    hold(second, false)
+                    inner = program.types[expr.ty].element
+                    item = type_name(inner)
+                    source += "{line}    HArray *t{id} = h_array(__builtin_FILE(), __builtin_LINE());\n"
+                    for input in expr.args {
+                        source += "    for (int64_t i = 0; i < t{input}->count; i++) \{\n"
+                        source += "        {item} next = (({item}*)t{input}->data)[i];\n"
+                        if owning.contains(inner) { source += "        h_retain{inner}(next);\n" }
+                        source += "        h_append(t{id}, &next, sizeof next, __builtin_FILE(), __builtin_LINE());\n    }\n"
+                    }
+                    return Ok
+                }
+                if token.kind == LexKind.Caret {
+                    value(second)?
+                    power_value(id, expr, line)
+                    return Ok
+                }
+                op = c_operator(token.kind)
+                if op.is_empty { return Err(program.problem(expr.site, "cannot emit {token.kind}")) }
+                value(second)?
+                hold(second, false)
+                if integer_type(expr.ty) {
+                    source += "{line}    {ty} t{id} = \{0};\n"
+                    integer(expr.ty, "t{id}", op, "t{first}", "t{second}")
+                    return Ok
+                }
+                if token.kind == LexKind.Percent and real_type(expr.ty) {
+                    text = "fmod(t{first}, t{second})"
+                } else if expr.ty == TEXT_TYPE {
+                    text = "h_import_text(Text_add(h_view(t{first}), h_view(t{second})))"
+                } else if not program.types[program.expressions[first].ty].payloads.is_empty and expr.kind == SyntaxKind.Comparison {
+                    equal = same_key(program.expressions[first].ty, "t{first}", "t{second}")
+                    text = if token.kind == LexKind.NotEqual { "!({equal})" } else { "({equal})" }
+                } else if program.expressions[first].ty == TEXT_TYPE {
+                    text = "h_compare(t{first}, t{second}) {op} 0"
+                } else {
+                    text = "t{first} {op} t{second}"
+                }
+            }
+        }
+        if expr.ty == UNIT_TYPE {
+            source += "{line}    {text};\n"
+        } else {
+            source += "{line}    {ty} t{id} = {text};\n"
+            if owning.contains(expr.ty) and (expr.kind == SyntaxKind.Variable or expr.kind == SyntaxKind.Member or expr.kind == SyntaxKind.Index) {
+                if program.ownership.moves.contains(id) and not indexed(id) {
+                    source += "    {text} = ({ty})\{0};\n"
+                } else {
+                    source += "    h_retain{expr.ty}(t{id});\n"
+                }
+            }
+        }
+        heap_call(expr, false)
+        Ok
+    }
+}

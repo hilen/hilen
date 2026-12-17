@@ -6,7 +6,7 @@ use std::{path::Path, process::Command};
 
 use tempfile::tempdir;
 
-use super::{error, error_in, folder, freed, hilen, run};
+use super::{compiler_path, error, error_in, folder, freed, hilen, run};
 
 #[test]
 fn functions_have_their_whole_head() {
@@ -457,7 +457,7 @@ fn main() -> Void {
 fn drops_are_written_where_they_run() {
     let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/sources/line_drops.hl");
     let kept = tempdir().unwrap();
-    let written = Command::new(env!("CARGO_BIN_EXE_hl"))
+    let written = Command::new(compiler_path())
         .args(["explicit", file.to_str().unwrap()])
         .current_dir(kept.path())
         .env("XDG_CACHE_HOME", kept.path())

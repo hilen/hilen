@@ -1,0 +1,48 @@
+identifier_byte(byte: U8) -> Bool {
+    byte == '_' or byte >= 128 or
+        byte >= 'a' and byte <= 'z' or
+        byte >= 'A' and byte <= 'Z' or
+        byte >= '0' and byte <= '9'
+}
+
+broken_names(code: Text) -> [Text] {
+    allowed = [
+        "_Alignof" "_Atomic" "_DARWIN_C_SOURCE" "_DEFAULT_SOURCE" "_GNU_SOURCE"
+        "__APPLE__" "__linux__" "_POSIX_C_SOURCE" "_SC_NPROCESSORS_ONLN"
+        "_SC_PAGESIZE" "_XOPEN_SOURCE" "__aarch64__" "__asm__" "__x86_64__"
+        "_Static_assert" "__attribute__" "__int128"
+    ]
+    broken: [Text] = []
+    lines = code.lines
+    for i = 0..lines.count {
+        line = lines[i].split("##").join("")
+        start = 0
+        for at = 0..=line.size {
+            if at < line.size and identifier_byte(line.byte(at)) { continue }
+            if at > start {
+                word = line.part(start, at - 1)
+                if word.starts_with("_") or word.ends_with("_") or word.contains("__") {
+                    if not allowed.contains(word) and not word.starts_with("__builtin_") {
+                        broken.append("{i + 1}: {word}")
+                    }
+                }
+            }
+            start = at + 1
+        }
+    }
+    broken
+}
+
+test a_name_with_a_broken_underscore_is_found {
+    code = code_only(`Text hilen_fn_gm__hello(void);
+    int64_t case_ = 0;
+    // a__b
+    print("_x");
+    _Static_assert(1, "");
+    double _0 = __builtin_inf();
+    type Class##_add(type a);
+    `)!
+    expect(broken_names(code).join("\n") == `1: hilen_fn_gm__hello
+    2: case_
+    6: _0`)
+}

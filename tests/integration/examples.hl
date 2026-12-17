@@ -1,0 +1,303 @@
+example_outputs -> [Text: Text] {
+    [
+        "basics/closures.hl": `11
+        20
+        `
+        "basics/conditions/early_return.hl": `Ok(13)
+        Err("Age cannot be negative")
+        `
+        "basics/conditions/guard.hl": `0
+        `
+        "basics/conditions/if.hl": `Pass
+        `
+        "basics/conditions/logic.hl": `true
+        `
+        "basics/constants.hl": `120
+        `
+        "basics/containers/array.hl": `7
+        false
+        [1 2 3 4 5 6 7]
+        `
+        "basics/containers/dictionary.hl": `10
+        3
+        ["Anna": 12 "Sam": 9 "Peter": 8]
+        `
+        "basics/containers/iteration.hl": `pear
+        plum
+        pear 2
+        plum 3
+        `
+        "basics/containers/operations.hl": `[9 1 16 4]
+        [3 4]
+        10
+        [1 2 3 4]
+        `
+        "basics/enums/option.hl": `Some(0.5)
+        None
+        0.2
+        `
+        "basics/enums/result.hl": `Ok(0.5)
+        Err("Division by zero")
+        0.2
+        `
+        "basics/enums/simple.hl": `Winter
+        Winter
+        `
+        "basics/enums/valued.hl": `Helloo
+        `
+        "basics/function_types.hl": `16
+        `
+        "basics/functions.hl": `No params
+        8
+        Hellooy
+        `
+        "basics/hello.hl": `hello world
+        `
+        "basics/inheritance.hl": `Animal { name: "A" legs: 7 }
+        Rex walks on 4 legs
+        Max the Beagle barks
+        Max chases the ball
+        `
+        "basics/json.hl": `{"x":1,"y":-2}
+        Point { x: 1 y: -2 }
+        {
+          "x": 1,
+          "y": -2
+        }
+        `
+        "basics/loops.hl": `1
+        2
+        3
+        4
+        5
+        4
+        3
+        2
+        1
+        1
+        2
+        4
+        5
+        `
+        "basics/methods.hl": `Point: 1 - 2
+        2.23606797749979
+        `
+        "basics/numbers/complex.hl": `5
+        C { r: 3 i: -4 }
+        `
+        "basics/numbers/conversions.hl": `2
+        2.5
+        2
+        `
+        "basics/numbers/random.hl": `true
+        `
+        "basics/ranges.hl": `1
+        2
+        1
+        2
+        3
+        `
+        "basics/recursion.hl": `120
+        `
+        "basics/structs/operators.hl": `Point { x: 2 y: 4 }
+        `
+        "basics/structs/reflection.hl": `name Text
+        age I64
+        `
+        "basics/structs/static.hl": `Point { x: 0 y: 0 }
+        `
+        "basics/templates/enum.hl": `Full(7)
+        Full("pear")
+        `
+        "basics/templates/functions.hl": `10
+        10.8
+        4
+        `
+        "basics/templates/struct.hl": `20
+        55
+        Hello templates
+        `
+        "basics/text/concat.hl": `Message: Hello world! alalal is 19 characters length
+        `
+        "basics/text/methods.hl": `Hello
+        Hello
+        Hellokokoko
+        `
+        "basics/text/multiline.hl": `{
+            "name": "Rex",
+            "age": 3
+        }
+        `
+        "basics/variables.hl": `Peter is 10 years old
+        `
+        "libraries/main.hl": `hello from gm
+        `
+        "memory/clone_drop.hl": `clone hello
+        hello
+        drop hello
+        drop hello
+        `
+        "memory/heap_weak.hl": `2
+        `
+        "memory/move_borrow.hl": `[1 2]
+        [1 2]
+        `
+        "network/async_tcp.hl": `pong
+        `
+        "network/tcp.hl": `received hello
+        `
+        "projects/import_c.hl": `5
+        `
+        "projects/multiple_files/main.hl": `12
+        `
+        "projects/testing.hl": `9
+        `
+        "system/arguments.hl": `[]
+        `
+        "system/environment.hl": `Hello, Sam
+        `
+        "system/files.hl": `true
+        hello
+        `
+        "system/input.hl": `Hello, Guest
+        `
+        "system/sqlite.hl": `[[Some("PEAR")]]
+        `
+        "system/time.hl": `1970-01-01 00:00:00
+        1970-01-01 01:00:00
+        `
+        "threads/async.hl": `before await
+        greet started
+        Hello, Sam
+        `
+        "threads/atomic.hl": `2000000
+        true
+        `
+        "threads/channel.hl": `Hello from main
+        closed
+        `
+        "threads/detach.hl": `Hello after start returned
+        `
+        "threads/join.hl": `333833500
+        `
+        "threads/mutex.hl": `done
+        Hello!!
+        `
+        "threads/spawn.hl": `25
+        `
+        "threads/thread.hl": `49
+        true
+        `
+    ]
+}
+
+example_names(folder: Text, relative: Text) -> Result<[Text]> {
+    found: [Text] = []
+    project = file_exists(join_path(folder, "hilen.toml"))
+    for name in read_folder(folder)? {
+        path = join_path(folder, name.clone())
+        key = join_path(relative, name.clone())
+        if folder_exists(path) {
+            for item in example_names(path, key)? { found.append(item.clone()) }
+        } else if name.ends_with(".hl") and (not project or name == "main.hl") and key != "network/https/main.hl" {
+            found.append(key)
+        }
+    }
+    Ok(found)
+}
+
+example_words(name: Text, file: Text) -> [Text] {
+    if name == "system/cli.hl" { return ["run" file "--" "demo" "-r" "src"] }
+    if name == "system/subcommands.hl" { return ["run" file "--" "flash" "disk2"] }
+    ["run" file]
+}
+
+example_output(compiler: Text, root: Text, arguments: [Text], environment: [Text: Text]) -> Result<Text> {
+    result = capture_with(compiler, arguments, root, environment)?
+    if result.code != 0 { return Err(result.errors) }
+    Ok(result.output)
+}
+
+check_examples(compiler: Text, root: Text) -> Result {
+    folder = resolve_path(root)?
+    examples = resolve_path("examples")?
+    write_file(join_path(folder, "notes.txt"), "hello")?
+    host = capture("uname", ["-n"])?
+    if host.code != 0 { return Err(host.errors) }
+    expected = example_outputs
+    expected["system/cli.hl"] = `Args { repo: "demo" recursive: true depth: 10 paths: ["src"] }
+    `
+    expected["system/host.hl"] = "{platform}\n{host.output}{folder}\n"
+    expected["system/paths.hl"] = "notes.txt\n{folder}\ntxt\n{folder}\n1970-01-01 00:00:00\nfalse\n"
+    expected["system/process.hl"] = "Hello from Hilen\n0\n{folder}\n0\n"
+    expected["system/subcommands.hl"] = "Flash disk2\n"
+    names = example_names(examples.clone(), "")?
+    if names.sorted.join("\n") != expected.keys.sorted.join("\n") { return Err("example list differs: {names}") }
+    environment = ["HOME": folder.clone() "HILEN_NAME": "Sam" "XDG_CACHE_HOME": folder.clone()]
+    for name in names.sorted {
+        stamp = capture_with("touch", ["-t" "197001010000" folder.clone()], root, ["TZ": "UTC"])?
+        if stamp.code != 0 { return Err(stamp.errors) }
+        file = join_path(examples, name.clone())
+        result = example_output(compiler, folder, example_words(name, file), environment)?
+        if result != expected[name] { return Err("{name}: {result}") }
+    }
+    exported = example_output(compiler, folder, ["export" join_path(examples, "libraries/gm")], environment)?
+    if not exported.contains("hello -> Text = \"hello from gm\"\n") { return Err(exported) }
+    Ok
+}
+
+test every_example_runs {
+    root = temporary_folder!
+    result = check_examples(compiler_path!, root.clone())
+    discard_folder(root)!
+    result!
+}
+
+explicit_example(compiler: Text, root: Text, name: Text, file: Text, project: Text) -> Result {
+    cache = ["XDG_CACHE_HOME": root.clone()]
+    implicit = example_output(compiler, root, example_words(name, file.clone()), cache)?
+    written = example_output(compiler, root, ["explicit" file.clone()], cache)?
+    folder = parent_folder(file)
+    manifest = join_path(folder, "hilen.toml")
+    if file_exists(manifest) {
+        copy_file(manifest, join_path(project, "hilen.toml"))?
+        for other in read_folder(folder)? {
+            if other.ends_with(".hl") and other != file_name(file) {
+                path = join_path(folder, other.clone())
+                code = example_output(compiler, root, ["explicit" path], cache)?
+                write_file(join_path(project, other.clone()), code)?
+            }
+        }
+    }
+    main_file = join_path(project, file_name(file))
+    write_file(main_file, written)?
+    explicit = example_output(compiler, root, example_words(name, main_file), cache)?
+    if explicit != implicit { return Err("{name}: {explicit} instead of {implicit}") }
+    Ok
+}
+
+check_explicit_examples(compiler: Text, root: Text) -> Result {
+    examples = resolve_path("examples")?
+    names = example_names(examples.clone(), "")?
+    errors: [Text] = []
+    for name in names.sorted {
+        if name.starts_with("libraries") { continue }
+        project = temporary_folder?
+        file = join_path(examples, name.clone())
+        result = explicit_example(compiler, root, name, file, project.clone())
+        discard_folder(project)?
+        result {
+            Ok {}
+            Err(why) { errors.append("{name}: {why}") }
+        }
+    }
+    if not errors.is_empty { return Err(errors.join("\n")) }
+    Ok
+}
+
+test every_example_runs_the_same_in_explicit_code {
+    root = temporary_folder!
+    result = check_explicit_examples(compiler_path!, root.clone())
+    discard_folder(root)!
+    result!
+}

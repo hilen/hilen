@@ -1,0 +1,285 @@
+test the_cache_tracks_exports_dependencies_manifests_and_embedded_files {
+    driver_case([
+        `app/hilen.toml`: `[package]
+        name = 'app'
+        [dependencies]
+        geo = { path = '../geo' }
+        `
+        `app/main.hl`: `WORD = embed_text("word")
+        UNUSED = embed_text("other")
+        main { print(WORD)
+         print(geo.answer()) }
+        `
+        `app/word`: `first`
+        `app/other`: `unused`
+        `geo/hilen.toml`: `[package]
+        name = 'geo'
+        `
+        `geo/export.hl`: `answer
+        `
+        `geo/lib.hl`: `answer = 12
+        `
+    ], cache_case)!
+}
+
+test two_prebuilt_libraries_keep_their_own_symbols_and_layouts {
+    driver_case([
+        `a/hilen.toml`: `[package]
+        name = 'a'
+        `
+        `a/export.hl`: `Point
+        answer
+        `
+        `a/library.hl`: `Point { x: I64 y: I64 }
+        helper I64 = a + 1
+        answer(p: Point) -> I64 = helper(p.x) + p.y
+        `
+        `b/hilen.toml`: `[package]
+        name = 'b'
+        `
+        `b/export.hl`: `Point
+        answer
+        `
+        `b/library.hl`: `Point { name: Text }
+        helper Text = a + "!"
+        answer(p: Point) -> Text = helper(p.name)
+        `
+        `app/hilen.toml`: `[package]
+        name = 'app'
+        [dependencies]
+        a = { lib = '../a/a.hllib' }
+        b = { lib = '../b/b.hllib' }
+        `
+        `app/main.hl`: `Other { n: I64 }
+        main {
+            print(a.answer(a.Point { x: 10 y: 30 }))
+            print(b.answer(b.Point { name: "test" }))
+        }
+        `
+    ], two_libraries)!
+}
+
+test direct_launch_uses_the_most_recent_build_and_preserves_unmanaged_files {
+    driver_case([
+        `main.hl`: `main {}
+        `
+        `target/main`: `unmanaged`
+    ], direct_case)!
+}
+
+test simultaneous_builds_publish_one_executable {
+    driver_case([
+        `main.hl`: `main { print(42) }
+        `
+    ], concurrent_case)!
+}
+
+test cache_tracks_headers_and_compiler_selection {
+    driver_case([
+        `main.hl`: `import C <sample.h> {
+            sample -> I32
+        }
+        main { print(sample) }
+        `
+        `sample.h`: `#include "value.h"
+        static inline int sample(void) { return VALUE; }
+        `
+        `value.h`: `#define VALUE 11
+        `
+        `bin/cc`: `#!/bin/sh
+        exec /usr/bin/cc -DOTHER=1 "$@"
+        `
+    ], headers_case)!
+}
+
+run_link(driver: Driver, expected: Text) -> Result<Text> {
+    output = driver.success(["run" "app"])?
+    if output != expected { return Err(output) }
+    read_symlink(driver.path("app/target/app"))
+}
+
+cache_case(driver: Driver) -> Result {
+    first = run_link(driver, "first\n12\n")?
+    reused = run_link(driver, "first\n12\n")?
+    if reused != first { return Err("identical inputs rebuilt") }
+    remove_file(join_path(driver.path("app/target"), first.clone()))?
+    restored = run_link(driver, "first\n12\n")?
+    if restored == first { return Err("missing executable kept its link") }
+    driver.write("app/other", "changed")?
+    unused = run_link(driver, "first\n12\n")?
+    if unused == restored { return Err("unused embedded file ignored") }
+    driver.write("app/word", "second")?
+    second = run_link(driver, "second\n12\n")?
+    if second == first { return Err("embedded file ignored") }
+    driver.write("geo/lib.hl", "answer = 13\n")?
+    changed = run_link(driver, "second\n13\n")?
+    driver.write("geo/export.hl", `// public
+    answer
+    `)?
+    exported = run_link(driver, "second\n13\n")?
+    if exported == changed { return Err("export ignored") }
+    driver.write("geo/hilen.toml", `[package]
+    name = 'geo'
+    # test
+    `)?
+    last = run_link(driver, "second\n13\n")?
+    if last == exported { return Err("manifest ignored") }
+    Ok
+}
+
+two_libraries(driver: Driver) -> Result {
+    for name in ["a" "b"] {
+        driver.success([name.clone()])?
+        for file in ["hilen.toml" "export.hl" "library.hl"] {
+            remove_file(driver.path("{name}/{file}"))?
+        }
+    }
+    output = driver.success(["run" "app"])?
+    if output != "41\ntest!\n" { return Err(output) }
+    archive = driver.path("b/b.hllib")
+    bytes = read_bytes(archive)?
+    last = bytes.count - 1
+    bytes[last] = bytes[last] xor 1
+    write_bytes(archive, bytes)?
+    message = driver.failure(["run" "app"])?
+    if not message.contains("checksum mismatch") { return Err(message) }
+    Ok
+}
+
+direct_case(driver: Driver) -> Result {
+    message = driver.failure(["main.hl"])?
+    if not message.contains("refusing to replace") { return Err(message) }
+    target = driver.path("target/main")
+    kept = read_file(target)?
+    if kept != "unmanaged" { return Err(kept) }
+    remove_file(target)?
+    for value in [1 23 456 1 456] {
+        driver.write("main.hl", "main \{ print({value}) }\n")?
+        driver.success(["main.hl"])?
+        result = capture(target, [])?
+        if result.code != 0 or result.output != "{value}\n" { return Err("{result.output} {result.errors}") }
+    }
+    Ok
+}
+
+build_one(driver: Driver) -> Bool {
+    driver.success(["run" "main.hl"]) {
+        Ok(output) output == "42\n"
+        Err(why) { print(why) false }
+    }
+}
+
+concurrent_case(driver: Driver) -> Result {
+    first = Thread.spawn(driver.clone(), build_one)
+    second = Thread.spawn(driver.clone(), build_one)
+    third = Thread.spawn(driver.clone(), build_one)
+    fourth = Thread.spawn(driver.clone(), build_one)
+    outcomes = [first.join second.join third.join fourth.join]
+    if outcomes.contains(false) { return Err("concurrent build failed") }
+    output = capture(driver.path("target/main"), [])?
+    if output.output != "42\n" { return Err(output.errors) }
+    Ok
+}
+
+check_header(driver: Driver, path: Text, expected: Text, reused: Bool) -> Result {
+    result = capture_with(driver.compiler, ["run" "main.hl"], driver.root, [
+        "XDG_CACHE_HOME": driver.path(".cache")
+        "CPATH": driver.root.clone()
+        "PATH": path
+    ])?
+    if result.code != 0 or result.output != expected or result.errors.starts_with("no change") != reused {
+        return Err("{result.output} {result.errors}")
+    }
+    Ok
+}
+
+headers_case(driver: Driver) -> Result {
+    mode = capture("/bin/chmod", ["755" driver.path("bin/cc")])?
+    if mode.code != 0 { return Err(mode.errors) }
+    path = env("PATH").value_or("")
+    check_header(driver, path.clone(), "11\n", false)?
+    check_header(driver, path.clone(), "11\n", true)?
+    driver.write("value.h", "#define VALUE 22\n")?
+    check_header(driver, path.clone(), "22\n", false)?
+    wrapped = "{driver.root}/bin:{path}"
+    check_header(driver, wrapped.clone(), "22\n", false)?
+    check_header(driver, wrapped.clone(), "22\n", true)
+}
+
+test a_held_file_is_left_alone_and_the_next_one_is_taken {
+    driver_case(["main.hl": `main {
+        write_file("ready", "started")?
+        print(read_line!)
+    }`], during_run)!
+}
+
+during_run(driver: Driver) -> Result {
+    script = `set -eu
+    /usr/bin/mkfifo input
+    exec 3<>input
+    "$1" run main.hl < input > first &
+    child=$!
+    trap 'kill "$child" 2>/dev/null || true' EXIT
+    i=0
+    while [ ! -f ready ]; do
+        kill -0 "$child"
+        i=$((i + 1))
+        [ "$i" -lt 1000 ]
+        /bin/sleep 0.01
+    done
+    printf 'main { print(42) }\n' > main.hl
+    "$1" run main.hl > second
+    printf "held\n" >&3
+    exec 3>&-
+    wait "$child"
+    trap - EXIT
+    cat first second`
+    result = capture_with("/bin/sh", ["-c" script "test" driver.compiler.clone()], driver.root, [:])?
+    if result.code != 0 or result.output != "held\n42\n" { return Err("{result.output}{result.errors}") }
+    Ok
+}
+
+test an_export_selects_operators_and_methods_of_an_imported_type {
+    driver_case([
+        "geo/hilen.toml": `[package]
+        name = "geo"`
+        "geo/shape.hl": `Point { x: I64 }
+        Point {
+            + Point -> Point = Point { x: x + a.x }
+        }`
+        "geo/export.hl": `Point { + }`
+        "tools/hilen.toml": `[package]
+        name = "tools"
+        [dependencies]
+        geo = { path = "../geo" }`
+        "tools/lib.hl": `geo.Point {
+            far -> Bool = x > 10
+            hidden -> Bool = x < 5
+        }`
+        "tools/export.hl": `geo.Point { far }`
+        "app/hilen.toml": `[package]
+        name = "app"
+        [dependencies]
+        geo = { path = "../geo" }
+        tools = { path = "../tools" }`
+        "app/main.hl": `main {
+            p = geo.Point { x: 7 }
+            sum = p + p
+            print(sum.far)
+        }`
+    ], selected_methods)!
+}
+
+selected_methods(driver: Driver) -> Result {
+    output = driver.success(["run" "app"])?
+    if output != "true\n" { return Err(output) }
+    exported = driver.success(["export" "tools"])?
+    if not exported.contains("geo.Point \{") or not exported.contains("far -> Bool") or exported.contains("hidden") { return Err(exported) }
+    driver.write("app/main.hl", `main {
+        p = geo.Point { x: 7 }
+        print(p.hidden)
+    }`)?
+    message = driver.failure(["run" "app"])?
+    if message != "app/main.hl:3:13: `Point` has no field and no method `hidden`\n" { return Err(message) }
+    Ok
+}

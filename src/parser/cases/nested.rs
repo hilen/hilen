@@ -4,7 +4,7 @@ use crate::{
 };
 
 #[derive(Clone)]
-pub(super) enum Pattern {
+pub(in crate::parser) enum Pattern {
     Name(Bind),
     Head {
         case: Option<String>,
@@ -34,7 +34,7 @@ impl Pattern {
         }
     }
 
-    pub(super) fn pos(&self) -> Pos {
+    pub(in crate::parser) fn pos(&self) -> Pos {
         match self {
             Self::Name(bind) => bind.pos,
             Self::Head { pos, .. } => *pos,
@@ -43,13 +43,13 @@ impl Pattern {
 }
 
 #[derive(Clone)]
-pub(super) struct Row {
+pub(in crate::parser) struct Row {
     tests: Vec<(String, Pattern)>,
     body: Block,
 }
 
 impl Row {
-    pub(super) fn new(pattern: Pattern, body: Block) -> Self {
+    pub(in crate::parser) fn new(pattern: Pattern, body: Block) -> Self {
         Self {
             tests: vec![(String::new(), pattern)],
             body,
@@ -85,7 +85,7 @@ impl Row {
     }
 }
 
-pub(super) fn expand(rows: Vec<Row>, text: &str) -> Result<Vec<Arm>, Error> {
+pub(in crate::parser) fn expand(rows: Vec<Row>, text: &str) -> Result<Vec<Arm>, Error> {
     if rows.iter().all(|row| {
         matches!(&row.tests[0].1,
         Pattern::Head { binds, .. } if binds.iter().all(|p| matches!(p, Pattern::Name(_))))

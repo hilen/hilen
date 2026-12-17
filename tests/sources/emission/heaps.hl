@@ -1,0 +1,60 @@
+test heap_take_and_drop {
+    check_output(`File { name: Text }
+    File { drop { print("close {name}") } }
+    main {
+        h = Heap.new(File { name: "one" })
+        w = h.weak
+        print(w.alive)
+        moved = h.take()
+        print(w.alive)
+        print(w.get)
+        print(moved.name)
+        second = File { name: "two" }
+        second.drop()
+        print("done")
+    }`, "true\nfalse\nNone\none\nclose two\ndone\nclose one\n")
+}
+
+test weak_owner {
+    check_output(`Point { x: I64 y: I64 }
+    Point { shift I64 { x += a } }
+    main {
+        h = Heap.new(Point { x: 1 y: 2 })
+        print(h)
+        h.y = 5
+        h.shift(10)
+        print(h.x)
+        w: Weak<Point> = h
+        print(w)
+        w.x = 7
+        print(h.x)
+        other = h
+        print(w.get)
+        other = Heap.new(Point { x: 3 y: 4 })
+        print(w)
+        print(w.alive)
+    }`, "Heap<Point> \{ x: 1 y: 2 }\n11\nWeak<Point>\n7\nSome(Point \{ x: 7 y: 5 })\nWeak<Point> empty\nfalse\n")
+}
+
+test heap_tree {
+    check_output(`Node { value: I64 parent: Weak<Node> kids: [Heap<Node>] }
+    Node { adopt Heap<Node> { kids.append(a) } }
+    sum Weak<Node> -> I64 {
+        total = a.value
+        for kid in a.kids { total += sum(kid) }
+        total
+    }
+    main {
+        root = Heap.new(Node { value: 1 parent: Weak.empty kids: [] })
+        kid = Heap.new(Node { value: 2 parent: root kids: [] })
+        root.adopt(kid)
+        leaf = Heap.new(Node { value: 3 parent: root.kids[0] kids: [] })
+        root.kids[0].adopt(leaf)
+        print(sum(root))
+        print(root.kids[0].parent.value)
+        up = root.kids[0].kids[0].parent.clone()
+        print(up.value)
+        print(root.kids.count)
+        print(root.parent)
+    }`, "6\n1\n2\n1\nWeak<Node> empty\n")
+}

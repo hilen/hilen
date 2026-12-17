@@ -142,6 +142,7 @@ dependencies = [
 name = "hl"
 version = "0.1.0"
 dependencies = [
+ "cc",
  "lsp-server",
  "lsp-types",
  "object",

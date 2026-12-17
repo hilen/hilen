@@ -1,0 +1,337 @@
+test the_functions_of_the_c_library_are_there {
+    prints(`near F64 { floor(a * 1000000 + 0.5) / 1000000 }
+    main {
+        print(sqrt(16))
+        print(floor(2.7))
+        print(floor(-2.5))
+        print(near(sin(PI / 2)))
+        print(cos(0))
+        print(exp(0))
+        print(log(1))
+        print(atan2(0, 1))
+        print(near(atan2(1, 1) * 4 / PI))
+    }
+    `, `4
+    2
+    -3
+    1
+    1
+    1
+    0
+    0
+    1
+    `)
+}
+
+test the_number_functions_are_there {
+    prints(`near F64 { floor(a * 1000000 + 0.5) / 1000000 }
+    main {
+        print(round(2.5))
+        print(round(-2.5))
+        print(round(2.4))
+        print(ceil(2.1))
+        print(ceil(-2.1))
+        print(trunc(2.7))
+        print(trunc(-2.7))
+        print(near(tan(PI / 4)))
+        print(near(asin(1) * 2 / PI))
+        print(near(acos(0) * 2 / PI))
+        print(near(atan(1) * 4 / PI))
+        print(sinh(0))
+        print(cosh(0))
+        print(near(tanh(100)))
+        print(near(log2(1024)))
+        print(near(log10(0.001)))
+    }
+    `, `3
+    -3
+    2
+    3
+    -2
+    2
+    -2
+    1
+    1
+    1
+    1
+    0
+    1
+    1
+    10
+    -3
+    `)
+}
+
+test abs_min_and_max_work_for_each_number_type {
+    prints(`main {
+        print(abs(-3))
+        print(abs(2.5))
+        print(abs(-2.5))
+        i: I8 = -5
+        print(abs(i))
+        print(min(3, 8))
+        print(max(3, 8))
+        print(min(-1.5, 2))
+        print(max(2.5, 1.5))
+        u: U8 = 200
+        print(max(u, 7))
+        print([4 5 3].fold(0, max(a, b)))
+    }
+    `, `3
+    2.5
+    2.5
+    5
+    3
+    8
+    -1.5
+    2.5
+    200
+    5
+    `)
+}
+
+test complex_numbers_add_multiply_and_divide {
+    prints(`main {
+        z = 3 + 4i
+        print(z)
+        print(4i)
+        print(1.5e1i)
+        print(I)
+        print(z.abs)
+        print(z.conj)
+        print(z * z.conj)
+        print(I * I)
+        print((1 + 2i) / (3 - 4i))
+        print(2 * z - 1)
+        print(z / 2)
+        print(1 / I)
+        print(-z)
+        print(z + 1 - (1 - z) + z * 2)
+    }
+    `, `C { r: 3 i: 4 }
+    C { r: 0 i: 4 }
+    C { r: 0 i: 15 }
+    C { r: 0 i: 1 }
+    5
+    C { r: 3 i: -4 }
+    C { r: 25 i: 0 }
+    C { r: -1 i: 0 }
+    C { r: -0.2 i: 0.4 }
+    C { r: 5 i: 8 }
+    C { r: 1.5 i: 2 }
+    C { r: 0 i: -1 }
+    C { r: -3 i: -4 }
+    C { r: 12 i: 16 }
+    `)
+}
+
+test a_whole_power_of_a_complex_number_is_exact {
+    prints(`main {
+        z = 3 + 4i
+        print(I^2)
+        n = 2
+        print(I^n)
+        print(I^(2 + 0i))
+        print(I^4)
+        print(z^2)
+        print(z^0)
+        print(z^-1)
+        print((1 + 1i)^10)
+        print(2^(3 + 0i))
+    }
+    `, `C { r: -1 i: 0 }
+    C { r: -1 i: 0 }
+    C { r: -1 i: 0 }
+    C { r: 1 i: 0 }
+    C { r: -7 i: 24 }
+    C { r: 1 i: 0 }
+    C { r: 0.12 i: -0.16 }
+    C { r: 0 i: 32 }
+    C { r: 8 i: 0 }
+    `)
+}
+
+test a_power_that_is_not_whole_goes_through_the_logarithm {
+    prints(`near F64 { floor(a * 1000000 + 0.5) / 1000000 }
+    show C {
+        print(near(a.r))
+        print(near(a.i))
+    }
+
+    main {
+        show(I^0.5)
+        show(2.718281828459045^(I * PI))
+        show((-4 + 0i)^0.5)
+        show(I^I)
+        show((1 + 1i).exp)
+        show((1 + 1i).log)
+        print(near((1 + 1i).arg * 4 / PI))
+        print((0 * I)^0.5)
+        print(I^(1 / 0))
+    }
+    `, `0.707107
+    0.707107
+    -1
+    0
+    0
+    2
+    0.20788
+    0
+    1.468694
+    2.287355
+    0.346574
+    0.785398
+    1
+    C { r: 0 i: 0 }
+    C { r: nan i: nan }
+    `)
+}
+
+test the_triangle_program_runs {
+    prints(`degrees F64 = a * 180 / PI
+
+    near F64 = floor(a * 100 + 0.5) / 100
+
+    main {
+        x = 3
+        y = 4
+        print(sqrt(x^2 + y^2))
+        print(near(degrees(atan2(x, y))))
+        print(near(sin(PI / 6)))
+        print(near(cos(PI / 3)))
+        print(near(exp(1)))
+        print(near(log(exp(2))))
+    }
+    `, `5
+    36.87
+    0.5
+    0.5
+    2.72
+    2
+    `)
+}
+
+test the_complex_program_runs {
+    prints(`square T = a * a
+
+    main {
+        z = 3 + 4i
+        print(z)
+        print(z.r)
+        print(z.abs)
+        print(z.conj)
+        print(z * z.conj)
+        print((1 + 2i) / (3 - 4i))
+        print(2 * z - 1)
+        print(I^2)
+        print(z^2)
+        print(square(I))
+    }
+    `, `C { r: 3 i: 4 }
+    3
+    5
+    C { r: 3 i: -4 }
+    C { r: 25 i: 0 }
+    C { r: -0.2 i: 0.4 }
+    C { r: 5 i: 8 }
+    C { r: -1 i: 0 }
+    C { r: -7 i: 24 }
+    C { r: -1 i: 0 }
+    `)
+}
+
+test a_name_of_the_standard_library_cannot_be_defined {
+    reject(`PI = 3
+    `, #`main.hl:1:1: `PI` belongs to the standard library, a program cannot define it
+    `#)
+    reject(`C {}
+    `, #`main.hl:1:1: `C` belongs to the standard library, a program cannot define it
+    `#)
+    reject(`sin F64 {
+        a
+    }
+    `, #`main.hl:1:1: `sin` belongs to the standard library, a program cannot define it
+    `#)
+    reject(`C {
+        abs {
+            1
+        }
+    }
+    `, #`main.hl:2:5: the method `abs` of `C` belongs to the standard library, a program cannot define it
+    `#)
+    reject(`C {
+        + C {
+            a
+        }
+    }
+    `, #`main.hl:2:5: `+` for these types belongs to the standard library, a program cannot define it
+    `#)
+    reject(`cot F64
+    `, #`main.hl:1:1: `cot` needs a body, a C function stands in a block like `import C <math.h> { cot F64 -> F64 }`
+    `#)
+}
+
+test random_gives_numbers_that_seed_repeats {
+    prints(`main {
+        seed(1)
+        x = random
+        y = random
+        seed(1)
+        print(x == random and y == random)
+        print(x != y)
+        print(0 <= x < 1 and 0 <= y < 1)
+        seed(2)
+        print(x != random)
+        total = 0.0
+        for i = 1..=1000 {
+            total += random
+        }
+        print(400 < total < 600)
+    }
+    `, `true
+    true
+    true
+    true
+    true
+    `)
+    unseeded = `main {
+        print(random)
+    }
+    `
+    expect(successful(attempt(unseeded.clone(), [:], false)!).output != successful(attempt(unseeded, [:], false)!).output)
+}
+
+test a_wrong_use_of_a_number_function_is_refused {
+    unsigned = rejection(`main {
+        u: U8 = 3
+        print(abs(u))
+    }
+    `)
+    expect(unsigned.starts_with(#`main.hl:3:11: `-` is not defined for a `U8`, which holds no number below 0, in line `#))
+    expect(unsigned.ends_with(#` of `abs` with `T` as `U8`
+    `#))
+    truths = rejection(`main {
+        print(min(true, false))
+    }
+    `)
+    expect(truths.starts_with(#`main.hl:2:11: a number is needed here, but this is a `Bool`, in line `#))
+    expect(truths.ends_with(#` of `min` with `T` as `Bool`
+    `#))
+    reject(`main {
+        print(random(1))
+    }
+    `, #`main.hl:2:11: wrong number of arguments for `random`: 0 needed, 1 given
+    `#)
+    reject(`main {
+        seed
+    }
+    `, #`main.hl:2:5: wrong number of arguments for `seed`: 1 needed, 0 given
+    `#)
+    reject(`random F64 = a
+
+    main {
+        print(1)
+    }
+    `, #`main.hl:1:1: `random` belongs to the standard library, a program cannot define it
+    `#)
+}

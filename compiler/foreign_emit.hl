@@ -1,0 +1,95 @@
+CEmitter {
+    c_inner(ty: I64) -> I64 {
+        if program.types[ty].family != "Option" { return ty }
+        field = program.types[ty].payloads[0][0]
+        program.locals[field].ty
+    }
+
+    pointer_output(ty: I64, raw: Text, slot: Text, name: Text, release_name: Text) {
+        optional = program.types[ty].family == "Option"
+        field = slot.clone()
+        if optional {
+            some = case_name(ty, 0)
+            none = case_name(ty, 1)
+            field = "{slot}.f{program.types[ty].payloads[0][0]}"
+            source += "    {slot}.tag = {raw} ? {some} : {none};\n    if ({raw}) \{\n"
+        } else {
+            source += "    hilen_refuse_null({raw}, \"{name}\");\n"
+        }
+        if c_inner(ty) == TEXT_TYPE {
+            source += "    h_extend(&{field}, {raw}, strlen({raw}));\n"
+            if not release_name.is_empty { source += "    {release_name}((void *){raw});\n" }
+        } else {
+            source += "    {field} = {raw};\n"
+        }
+        if optional { source += "    }\n" }
+    }
+
+    foreign_call(id: I64, expr: ProgramExpr, line: Text) -> Result {
+        func = program.functions[expr.target].clone()
+        params: [Text] = []
+        outputs: [I64] = []
+        texts: [I64] = []
+        for i = 0..expr.args.count {
+            arg = expr.args[i]
+            ty = program.expressions[arg].ty
+            if program.locals[func.params[i]].c_out {
+                inner = c_inner(ty)
+                pointer = if inner == TEXT_TYPE { "char *" } else { type_name(inner) }
+                source += "    {pointer} out{arg} = NULL;\n"
+                params.append("&out{arg}")
+                outputs.append(i)
+                continue
+            }
+            input = program.expressions[arg]
+            if input.kind == SyntaxKind.Call and input.target >= 0 and program.functions[input.target].c_constant and ty != TEXT_TYPE and program.types[ty].family != "Option" {
+                params.append(program.functions[input.target].name.clone())
+                continue
+            }
+            value(arg)?
+            hold(arg, false)
+            text = "t{arg}"
+            if ty == TEXT_TYPE {
+                source += "    Text held{arg} = \{0};\n"
+                texts.append(arg)
+                text = "hilen_terminated(h_view(t{arg}), &held{arg})"
+            } else if program.types[ty].family == "Option" {
+                field = program.types[ty].payloads[0][0]
+                text = "t{arg}.f{field}"
+                if program.locals[field].ty == TEXT_TYPE {
+                    some = case_name(ty, 0)
+                    source += "    Text held{arg} = \{0};\n"
+                    texts.append(arg)
+                    text = "t{arg}.tag == {some} ? hilen_terminated(h_view({text}), &held{arg}) : NULL"
+                }
+            }
+            params.append(text)
+        }
+        list = params.join(", ")
+        call = if func.c_constant { "({func.name})" } else { "{func.name}({list})" }
+        source += line
+        ty = type_name(expr.ty)
+        inner = c_inner(expr.ty)
+        if expr.ty == UNIT_TYPE {
+            source += "    {call};\n"
+        } else if inner == TEXT_TYPE or not program.types[inner].c_type.is_empty {
+            raw_type = if inner == TEXT_TYPE { "const char *" } else { type_name(inner) }
+            source += "    {raw_type} raw{id} = {call};\n    {ty} t{id} = \{0};\n"
+            pointer_output(expr.ty, "raw{id}", "t{id}", func.name.clone(), func.c_release.clone())
+        } else {
+            source += "    {ty} t{id} = {call};\n"
+        }
+        for i in outputs {
+            arg = expr.args[i]
+            slot = place(arg)?
+            item = program.expressions[arg].ty
+            item_type = type_name(item)
+            if owning.contains(item) { source += "    h_drop{item}({slot});\n" }
+            source += "    {slot} = ({item_type})\{0};\n"
+            release_name = program.locals[func.params[i]].c_release.clone()
+            pointer_output(item, "out{arg}", slot, func.name.clone(), release_name)
+        }
+        for arg in texts { source += "    Text_drop(held{arg});\n" }
+        Ok
+    }
+}

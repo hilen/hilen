@@ -1,0 +1,129 @@
+PatternStep {
+    path: [I64]
+    owner: I64
+    tag: I64
+    local: I64 = -1
+}
+
+Resolver {
+    pattern_tag(index: I64, ty: I64) -> Result<I64> {
+        head = node_at(index)
+        written = head.parts[0]
+        if written >= 0 {
+            name = name_at(written)
+            args = node_at(node_at(written).parts[2])
+            if not args.parts.is_empty or name != program.types[ty].family {
+                owner = type_at_node(written)?
+                if owner != ty {
+                    return Err(error_at(written, "the value of this match is `{program.types[ty].name}`, so its arms have no case of `{name}`"))
+                }
+            }
+        }
+        if name_at(index) == "_" { return Ok(NO_INDEX) }
+        variant_at(index, ty)
+    }
+
+    check_pattern(index: I64, owner: I64, path: [I64], steps: [PatternStep]) -> Result {
+        tag = pattern_tag(index, owner)?
+        if tag < 0 { return Ok }
+        steps.append(PatternStep { path: path.clone() owner: owner tag: tag })
+        pattern = node_at(index)
+        fields = holds(owner, tag)
+        count = pattern.parts.count - 1
+        if count != fields.count {
+            name = name_at(index)
+            if fields.is_empty { return Err(error_at(index, "`{name}` holds no value, so its arm has no `()`")) }
+            if count == 0 and fields.count == 1 {
+                return Err(error_at(index, "`{name}` holds 1 value, so its arm has a name for each right behind it, like `{name}(x)`, with `_` for one it does not use"))
+            }
+            return Err(error_at(index, "`{name}` holds {fields.count} values, but this arm names {count}"))
+        }
+        for i = 0..fields.count {
+            part = pattern.parts[i + 1]
+            field = fields[i]
+            inner = path.clone()
+            inner.append(field)
+            ty = program.locals[field].ty
+            if node_at(part).kind == SyntaxKind.Pattern {
+                check_pattern(part, ty, inner, steps)?
+            }
+        }
+        Ok
+    }
+
+    missing_case(rows: [[PatternStep]]) -> Text {
+        if rows.is_empty { return "" }
+        for row in rows { if row.is_empty { return "" } }
+        first = rows[0][0]
+        for tag = 0..program.types[first.owner].variants.count {
+            rest: [[PatternStep]] = []
+            for row in rows {
+                matches = true
+                remaining: [PatternStep] = []
+                for step in row {
+                    if same_types(step.path, first.path) {
+                        if step.tag != tag { matches = false }
+                    } else { remaining.append(step.clone()) }
+                }
+                if matches { rest.append(remaining) }
+            }
+            if rest.is_empty { return program.types[first.owner].variants[tag].clone() }
+            missing = missing_case(rest)
+            if not missing.is_empty { return missing }
+        }
+        ""
+    }
+
+    pattern_tags(index: I64, ty: I64, patterns: [[PatternStep]]) -> Result<[I64]> {
+        node = node_at(index)
+        place = site_at(index)
+        place.pos = program.files[file].tree.tokens[node.parts[1]].start
+        if program.types[ty].variants.is_empty { return Err(program.problem(place, "a number has no cases, only the value of an enum has arms")) }
+        tags: [I64] = []
+        for i = 2..node.parts.count {
+            head = node_at(node.parts[i]).parts[0]
+            if tags.contains(NO_INDEX) { return Err(error_at(head, "`_` stands for every case that is left, so no arm stands behind it")) }
+            steps: [PatternStep] = []
+            check_pattern(head, ty, [], steps)?
+            tag = if steps.is_empty { NO_INDEX } else { steps[0].tag }
+            for prior in patterns {
+                if prior.count == 1 and prior[0].tag == tag { return Err(error_at(head, "`{name_at(head)}` has an arm already")) }
+            }
+            tags.append(tag)
+            patterns.append(steps)
+        }
+        missing = missing_case(patterns)
+        if not missing.is_empty { return Err(program.problem(place, "this match has no arm for `{missing}`, add one, or `_` for every case that is left")) }
+        Ok(tags)
+    }
+}
+
+CEmitter {
+    match_place(id: I64) -> Bool {
+        expr = program.expressions[id]
+        if expr.kind == SyntaxKind.Variable { return true }
+        if expr.kind != SyntaxKind.Member or expr.target < 0 or not expr.tags.is_empty { return false }
+        match_place(expr.args[0])
+    }
+
+    emit_pattern(subject: Text, steps: [PatternStep], conditional: Bool, retain: Bool) {
+        tests: [Text] = []
+        declarations = ""
+        for step in steps {
+            path = subject.clone()
+            for field in step.path { path += ".f{field}" }
+            if step.tag >= 0 {
+                if not program.types[step.owner].payloads.is_empty { path += ".tag" }
+                tests.append("{path} == {case_name(step.owner, step.tag)}")
+            } else {
+                local = step.local
+                ty = step.owner
+                declarations += location(program.locals[local].site)
+                declarations += "    {type_name(ty)} v{local} = {path};\n"
+                if retain and owning.contains(ty) { declarations += "    h_retain{ty}(v{local});\n" }
+            }
+        }
+        if conditional { source += "    if ({tests.join(" && ")}) " }
+        source += "\{\n{declarations}"
+    }
+}

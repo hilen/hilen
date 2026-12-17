@@ -6,7 +6,7 @@ tls = { path = "../../../libraries/tls" }
 web = { path = "../../../libraries/web" }
 
 [profile.debug]
-flags = ["-Ilibraries/tls/native", "-Ltarget/debug"]
+flags = ["-Ilibraries/tls/native", "-Ltarget/native"]
 
 [profile.release]
-flags = ["-Ilibraries/tls/native", "-Ltarget/release"]
+flags = ["-Ilibraries/tls/native", "-Ltarget/native"]

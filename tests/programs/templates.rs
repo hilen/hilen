@@ -585,3 +585,41 @@ fn default_types_cannot_hide_a_recursive_field() {
     let reason = error(source);
     assert!(reason.contains("cannot hold itself"), "{reason}");
 }
+
+#[test]
+fn template_operators_share_the_receiver_type() {
+    let source = r"Cell { item: T }
+Cell {
+    [] I64 -> T { item }
+    []= I64 -> T { item = b }
+    += T { item = item + a }
+    == Cell = item == a.item
+    < Cell = item < a.item
+}
+
+main {
+    cell = Cell { item: 1 }
+    cell[0] = 4
+    cell += 2
+    print(cell[0])
+    print(cell == Cell { item: 6 })
+    print(cell < Cell { item: 7 })
+}
+";
+    assert_eq!(run(source), "6\ntrue\ntrue\n");
+}
+
+#[test]
+fn ambiguous_operator_points_at_the_call() {
+    let source = r"Boxed { x: I64 }
+Boxed {
+    + T = x
+    + [T] = x
+}
+main {
+    v = Boxed { x: 1 }
+    print(v + [1])
+}
+";
+    assert_eq!(error(source), "main.hl:8:13: `+` is defined twice for a `Boxed` and a `[I64]`");
+}

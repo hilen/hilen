@@ -1,0 +1,542 @@
+test a_whole_number_has_the_type_its_place_names {
+    prints(`main {
+        a1: U8 = 200
+        b1: U8 = 50
+        print(a1 + b1)
+        print(a1 / b1)
+        print(a1 % b1)
+        n: U64 = 18446744073709551615
+        print(n)
+        big: U128 = 340282366920938463463374607431768211455
+        print(big)
+        print(big / 3)
+        low: I128 = -170141183460469231731687303715884105728
+        print(low)
+        print(low + 1)
+        small: I8 = -128
+        print(small)
+        print("{a1} and {big}")
+    }
+    `, `250
+    4
+    0
+    18446744073709551615
+    340282366920938463463374607431768211455
+    113427455640312821154458202477256070485
+    -170141183460469231731687303715884105728
+    -170141183460469231731687303715884105727
+    -128
+    200 and 340282366920938463463374607431768211455
+    `)
+}
+
+test a_division_of_whole_numbers_cuts_its_rest_off {
+    prints(`main {
+        print(7 / 2)
+        print(7 % 2)
+        print(-7 / 2)
+        print(-7 % 2)
+        print(7.0 / 2)
+        print(7.5 % 2)
+        print(2^10)
+        x: F64 = 7 / 2
+        print(x)
+    }
+    `, `3
+    1
+    -3
+    -1
+    3.5
+    1.5
+    1024
+    3.5
+    `)
+}
+
+test an_f32_keeps_32_bits {
+    prints(`main {
+        half: F32 = 0.1
+        print(half)
+        print(half + half)
+        third: F32 = 1.0 / 3
+        print(third)
+        wide: F64 = third
+        print(wide)
+    }
+    `, `0.1
+    0.2
+    0.33333334
+    0.3333333432674408
+    `)
+}
+
+test a_written_number_takes_its_type_from_its_function {
+    prints(`takes_byte U8 -> U8 = a
+
+    total_of [F64] -> F64 {
+        total = 0
+        for x in a {
+            total += x
+        }
+        total
+    }
+
+    Pair { first: T second: T }
+    sum_of Pair<F64> -> F64 = a.first + a.second
+
+    main {
+        total = 0
+        total += 0.5
+        print(total)
+        i = 3
+        print(takes_byte(i))
+        xs = [1 2 3]
+        print(total_of(xs))
+        pair = Pair { first: 1 second: 2 }
+        print(sum_of(pair))
+        print(pair.first / 4)
+        whole = 7
+        print(whole / 2)
+        mixed = [1 2.5]
+        print(mixed)
+    }
+    `, `0.5
+    3
+    6
+    3
+    0.25
+    3
+    [1 2.5]
+    `)
+}
+
+test a_number_changes_its_type_by_itself_only_when_nothing_is_lost {
+    prints(`main {
+        byte: U8 = 200
+        wide: I64 = byte
+        print(wide * 1000000)
+        print(byte + wide)
+        print(byte < wide)
+        real: F64 = byte
+        print(real / 3)
+        short: I32 = -5
+        print(real + short)
+    }
+    `, `200000000
+    400
+    false
+    66.66666666666667
+    195
+    `)
+    reject(`main {
+        z: I64 = 2
+        r: F64 = 0.5
+        print(z + r)
+    }
+    `, #`main.hl:4:13: `+` works on 2 numbers of 1 type, but these are an `I64` and an `F64`. Change 1 of them, like `I64(..)`
+    `#)
+    reject(`main {
+        z: I64 = 2
+        u: U8 = z
+    }
+    `, #`main.hl:3:13: `u` is declared as a `U8`, but this is an `I64`
+    `#)
+    reject(`main {
+        n: U64 = 2
+        z: I64 = 3
+        print(n < z)
+    }
+    `, #`main.hl:4:15: `<` compares 2 numbers of 1 type, but these are a `U64` and an `I64`. Change 1 of them, like `U64(..)`
+    `#)
+}
+
+test a_number_type_with_brackets_changes_the_type_of_a_number {
+    prints(`main {
+        wide: I64 = 300
+        print(F64(wide) / 8)
+        print(I64(2.9))
+        print(I64(-2.9))
+        print(U8(255.9))
+        print(I8(wide - 400))
+        print(U128(wide) * 1000000000000000000000)
+        print(F64(U128(wide)))
+        print(F32(0.1) + F32(0.2))
+        print(U64(7) - U64(7))
+    }
+    `, `37.5
+    2
+    -2
+    255
+    -100
+    300000000000000000000000
+    300
+    0.3
+    0
+    `)
+    stopped(`main {
+        z: I64 = 300
+        print(U8(z))
+    }
+    `, #`error: a number does not fit a `U8`, which holds 0 to 255
+    `#)
+    stopped(`main {
+        z: I64 = -1
+        print(U64(z))
+    }
+    `, #`error: a number does not fit a `U64`, which holds 0 to 18446744073709551615
+    `#)
+    stopped(`main {
+        r = 1e30
+        print(I64(r))
+    }
+    `, #`error: a number does not fit an `I64`, which holds -9223372036854775808 to 9223372036854775807
+    `#)
+    reject(`main {
+        print(I64(true))
+    }
+    `, #`main.hl:2:15: `I64(..)` gives a number as an `I64`, but this is a `Bool`
+    `#)
+}
+
+test a_whole_number_that_leaves_its_type_stops_the_program {
+    stopped(`main {
+        a1: U8 = 200
+        b1: U8 = 100
+        print(a1 + b1)
+    }
+    `, #`error: the result of `+` does not fit a `U8`, which holds 0 to 255
+    `#)
+    stopped(`main {
+        n: U64 = 0
+        print(n - 1)
+    }
+    `, #`error: the result of `-` does not fit a `U64`, which holds 0 to 18446744073709551615
+    `#)
+    stopped(`main {
+        m: I64 = 9223372036854775807
+        print(m + 1)
+    }
+    `, #`error: the result of `+` does not fit an `I64`, which holds -9223372036854775808 to 9223372036854775807
+    `#)
+    stopped(`main {
+        m: I32 = 65536
+        print(m * m)
+    }
+    `, #`error: the result of `*` does not fit an `I32`, which holds -2147483648 to 2147483647
+    `#)
+    stopped(`main {
+        big: I128 = 170141183460469231731687303715884105727
+        print(big * 2)
+    }
+    `, #`error: the result of `*` does not fit an `I128`, which holds -170141183460469231731687303715884105728 to 170141183460469231731687303715884105727
+    `#)
+    stopped(`main {
+        s: I8 = -128
+        print(s / -1)
+    }
+    `, #`error: the result of `/` does not fit an `I8`, which holds -128 to 127
+    `#)
+    stopped(`main {
+        u: U8 = 2
+        print(u^8)
+    }
+    `, #`error: the result of `^` does not fit a `U8`, which holds 0 to 255
+    `#)
+    stopped(`main {
+        x = 5
+        y = 0
+        print(x / y)
+    }
+    `, `error: division by 0
+    `)
+    stopped(`main {
+        x = 5
+        y = 0
+        print(x % y)
+    }
+    `, `error: division by 0
+    `)
+    stopped(`main {
+        print(2^-1)
+    }
+    `, `error: a whole number has no power below 0
+    `)
+}
+
+test a_written_number_that_does_not_fit_its_type_is_refused {
+    reject(`main {
+        x: U8 = 300
+    }
+    `, #`main.hl:2:13: `300` does not fit a `U8`, which holds 0 to 255
+    `#)
+    reject(`main {
+        x: U8 = -1
+    }
+    `, #`main.hl:2:14: `-1` does not fit a `U8`, which holds 0 to 255
+    `#)
+    reject(`main {
+        x: I8 = -129
+    }
+    `, #`main.hl:2:14: `-129` does not fit an `I8`, which holds -128 to 127
+    `#)
+    reject(`main {
+        x: U8 = 5
+        print(-x)
+    }
+    `, #`main.hl:3:11: `-` is not defined for a `U8`, which holds no number below 0
+    `#)
+    reject(`main {
+        x: I64 = 2.5
+    }
+    `, #`main.hl:2:14: `x` is declared as an `I64`, but this is an `F64`
+    `#)
+}
+
+test a_range_counts_in_the_type_of_its_ends {
+    prints(`main {
+        for k = 253..=255 {
+            last: U8 = k
+            print(last)
+        }
+        xs = [10 20 30]
+        for i = 0..xs.count {
+            print(xs[i])
+        }
+        empty: [I64] = []
+        for i = 0..empty.count {
+            print(i)
+        }
+        for x = 0.5..=2 {
+            print(x)
+        }
+    }
+    `, `253
+    254
+    255
+    10
+    20
+    30
+    0.5
+    1.5
+    `)
+    reject(`main {
+        z: I64 = 3
+        for i = 0.5..z {
+        }
+    }
+    `, #`main.hl:3:18: the 2 ends of a range are numbers of 1 type, but these are an `F64` and an `I64`
+    `#)
+}
+
+test an_index_is_a_whole_number {
+    prints(`main {
+        xs = [10 20 30]
+        at: U8 = 2
+        print(xs[at])
+        print(xs[xs.count - 1])
+        count: I64 = xs.count
+        print(count)
+        print("abc".count + 1)
+    }
+    `, `30
+    30
+    3
+    4
+    `)
+    reject(`main {
+        xs = [1 2 3]
+        print(xs[1.5])
+    }
+    `, #`main.hl:3:14: the index of an array is a whole number, but this is an `F64`
+    `#)
+    stopped(`main {
+        xs = [1 2 3]
+        i = -1
+        print(xs[i])
+    }
+    `, `error: the index -1 is out of range of an array of 3 elements
+    `)
+}
+
+test a_whole_number_is_a_key_of_a_dictionary {
+    prints(`main {
+        seen: [I64: Text] = [:]
+        seen[0] = "zero"
+        seen[-9223372036854775808] = "least"
+        seen[-1] = "minus one"
+        seen[-2] = "minus two"
+        print(seen.count)
+        print(seen[0])
+        print(seen[-9223372036854775808])
+        print(seen[-1])
+        print(seen[-2])
+        wide: [U128: I64] = [340282366920938463463374607431768211455: 1 1: 2]
+        print(wide[340282366920938463463374607431768211455])
+        print(wide.contains(2))
+    }
+    `, `4
+    zero
+    least
+    minus one
+    minus two
+    1
+    false
+    `)
+}
+
+test an_operator_has_a_number_type_left_of_it {
+    prints(`Point { x: I64 y: I64 }
+
+    I64 {
+        * Point = Point { x: self * a.x y: self * a.y }
+    }
+
+    main {
+        p = Point { x: 1 y: 2 }
+        print(3 * p)
+    }
+    `, `Point { x: 3 y: 6 }
+    `)
+    reject(`I64 {
+        + I64 = self
+    }
+
+    main {
+    }
+    `, #`main.hl:2:5: `+` of numbers is built in and cannot be defined
+    `#)
+    reject(`U8 { x: F64 }
+
+    main {
+    }
+    `, #`main.hl:1:1: `U8` is built in and cannot be defined
+    `#)
+}
+
+test the_logic_words_work_on_the_bits_of_whole_numbers {
+    prints(`main {
+        a1: U8 = 12
+        b1: U8 = 10
+        print(a1 and b1)
+        print(a1 or b1)
+        print(a1 xor b1)
+        print(not a1)
+        small: I8 = 12
+        print(not small)
+        print(6 and 3)
+        print(1 shl 10)
+        print(-1024 shr 4)
+        print(a1 shl 4)
+        print(a1 shr 2)
+        wide: U128 = 1
+        print(wide shl 100)
+        print(wide shl 100 shr 99)
+        print(not wide)
+        low: I128 = -8
+        print(low shr 1)
+        print(1 shl 4 > 10)
+        print(true xor false)
+        print(true xor true)
+        print(true and not false)
+    }
+    `, `8
+    14
+    6
+    243
+    -13
+    2
+    1024
+    -64
+    192
+    3
+    1267650600228229401496703205376
+    2
+    340282366920938463463374607431768211454
+    -4
+    true
+    true
+    false
+    true
+    `)
+    stopped(`main {
+        x: U8 = 1
+        n = 8
+        print(x shl n)
+    }
+    `, #`error: a shift moves a `U8` by 0 to 7 bits
+    `#)
+    stopped(`main {
+        x = 1
+        n = -1
+        print(x shr n)
+    }
+    `, #`error: a shift moves an `I64` by 0 to 63 bits
+    `#)
+    reject(`main {
+        a1: U8 = 1
+        z: I64 = 2
+        n: U64 = 3
+        print(z and n)
+    }
+    `, #`main.hl:5:13: `and` works bit by bit on 2 whole numbers of 1 type, but these are an `I64` and a `U64`
+    `#)
+    reject(`main {
+        print(1.5 shl 2)
+    }
+    `, #`main.hl:2:11: a shift works on whole numbers, but this is an `F64`
+    `#)
+    reject(`main {
+        print(1 and true)
+    }
+    `, #`main.hl:2:11: a `Bool` is needed here, but this is an `I64`
+    `#)
+    reject(`main {
+        xor = 1
+    }
+    `, #`main.hl:2:5: expected a number, a name or `(`, found `xor`
+    `#)
+}
+
+test a_real_changes_to_the_e_form_at_its_edges {
+    prints(`main {
+        print(1e16)
+        print(1e17)
+        print(-1e17)
+        print(36028797018963968.0)
+        print(0.00001)
+        print(0.000001)
+        print(123456.75)
+        big: F32 = 1e8
+        print(big)
+        bigger: F32 = 1e9
+        print(bigger)
+        small: F32 = 0.00001
+        print(small)
+    }
+    `, `10000000000000000
+    1e+17
+    -1e+17
+    36028797018963968
+    0.00001
+    1e-06
+    123456.75
+    100000000
+    1e+09
+    0.00001
+    `)
+}
+
+test single_letters_are_not_number_types {
+    rejects_with(`main {
+        x: Z = 1
+    }
+    `, #`unknown type `Z``#)
+    rejects_with(`main {
+        x: N = 1
+    }
+    `, #`unknown type `N``#)
+    rejects_with(`main {
+        x: R = 1
+    }
+    `, #`unknown type `R``#)
+}

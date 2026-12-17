@@ -1,0 +1,68 @@
+binary_template(name: Text) -> Bool {
+    name == "operator_Plus" or name == "operator_Minus" or name == "operator_Star" or name == "operator_Slash" or name == "operator_Percent" or name == "operator_Caret"
+}
+
+Resolver {
+    has_template_operator(owner: I64, op: LexKind) -> Bool {
+        symbol = "operator_{op}"
+        binary_template(symbol) and (names.find(-6 - owner * 2, symbol.clone()) >= 0 or overloads.contains("{owner}.{symbol}"))
+    }
+
+    operator_candidates(owner: I64, op: LexKind, actual: I64, literal: Bool) -> [I64] {
+        found: [I64] = []
+        for id = 0..program.functions.count {
+            item = program.functions[id]
+            if item.template >= 0 or item.receiver < 0 or item.name != "operator_{op}" or item.params.count != 2 { continue }
+            if program.locals[item.receiver].ty != owner { continue }
+            want = program.locals[item.params[1]].ty
+            if want == actual or literal and real_type(want) { found.append(id) }
+        }
+        found
+    }
+
+    template_operator(index: I64, owner: I64, op: LexKind, right: I64) -> Result<I64> {
+        actual = program.expressions[right].ty
+        literal = program.token(program.expressions[right].site).kind == LexKind.Whole
+        direct = operator_candidates(owner, op, actual, literal)
+        selected = NO_INDEX
+        arguments: [I64] = []
+        count = direct.count
+        for id = 0..templates.count {
+            head = templates[id].clone()
+            if head.owner != owner or program.token(head.site).kind != op { continue }
+            tree = program.files[head.site.file].tree
+            params = tree.nodes[tree.nodes[head.site.node].parts[2]].parts
+            if params.count != 1 { continue }
+            pattern = tree.nodes[params[0]].parts[0]
+            formal = tree.nodes[pattern]
+            if formal.kind == SyntaxKind.TypeName {
+                key = tree.tokens[formal.token].value
+                if not head.parameters.contains(key) {
+                    if program.types[actual].record < 0 or records[program.types[actual].record].name != key { continue }
+                }
+            }
+            chosen = empty_types(head.parameters.count + head.open.count)
+            if head.open.is_empty {
+                infer_pattern(head.site.file, pattern, actual, head.parameters, chosen)
+            } else {
+                chosen[head.parameters.count] = actual
+            }
+            if chosen.contains(NO_INDEX) { continue }
+            count++
+            selected = id
+            arguments = chosen
+        }
+        if count > 1 {
+            left_name = program.types[owner].name
+            right_name = program.types[actual].name
+            return Err(error_at(index, "`{c_operator(op)}` is defined twice for {type_article(left_name)} `{left_name}` and {type_article(right_name)} `{right_name}`"))
+        }
+        if selected >= 0 { return specialize(index, selected, arguments) }
+        if direct.is_empty { return Ok(NO_INDEX) }
+        target = direct[0]
+        want = program.locals[program.functions[target].params[1]].ty
+        if actual != want { program.expressions[right].ty = want }
+        resolve_use(index, target)?
+        Ok(target)
+    }
+}

@@ -1,0 +1,315 @@
+test an_array_gives_its_elements_in_another_order_and_parts_of_them {
+    freed(`main {
+        xs = [3 1 4 1 5]
+        print(xs.sorted)
+        print(xs.reversed)
+        print(xs.first)
+        print(xs.last)
+        print(xs.slice(1, 3))
+        print(xs.slice(2, 1))
+        print(xs.contains(4))
+        print(xs.contains(7))
+        print(xs.index_of(1))
+        print(xs.index_of(7))
+        print(xs)
+        print(["a" "b" "c"].join("-"))
+        print(["a"].join("-"))
+    }
+    `, `[1 1 3 4 5]
+    [5 1 4 1 3]
+    Some(3)
+    Some(5)
+    [1 4 1]
+    []
+    true
+    false
+    Some(1)
+    None
+    [3 1 4 1 5]
+    a-b-c
+    a
+    `)
+}
+
+test a_method_takes_a_function {
+    freed(`main {
+        xs = [3 1 4 1 5]
+        k = 10
+        print(xs.map(a * a + k))
+        print(xs.filter(a > 2))
+        print(xs.sorted_by(a > b))
+        print(xs.find(a > 3))
+        print(xs.find(a > 9))
+        print(xs.any(a > 4))
+        print(xs.all(a > 1))
+        print(xs.fold(0, a + b))
+        print(xs.fold(0.5, a + F64(b)))
+        words = ["pear" "apple" "fig" "app"]
+        print(words.map("{a}!"))
+        print(words.filter(a.count > 3))
+        print(words.fold("", a + b))
+        print(words.map(a.count).fold(0, max(a, b)))
+        print([[1 2] [3]].map(a.fold(0, a + b)))
+    }
+    `, `[19 11 26 11 35]
+    [3 4 5]
+    [5 4 3 1 1]
+    Some(4)
+    None
+    true
+    false
+    14
+    14.5
+    ["pear!" "apple!" "fig!" "app!"]
+    ["pear" "apple"]
+    pearapplefigapp
+    5
+    [3 3]
+    `)
+}
+
+test remove_insert_and_pop_change_the_array {
+    freed(`main {
+        words = ["pear" "apple" "fig" "app"]
+        kept = words.clone()
+        words.insert(4, "kiwi")
+        words.insert(0, "lime")
+        words.remove(1)
+        print(words)
+        print(words.pop())
+        print(words.pop())
+        print(words)
+        print(kept)
+        grid = [[1 2] [3]]
+        grid[0].insert(1, 9)
+        print(grid[1].pop())
+        print(grid)
+    }
+    `, `["lime" "apple" "fig" "app" "kiwi"]
+    Some("kiwi")
+    Some("app")
+    ["lime" "apple" "fig"]
+    ["pear" "apple" "fig" "app"]
+    Some(3)
+    [[1 9 2] []]
+    `)
+}
+
+test an_empty_array_has_every_method {
+    freed(`main {
+        e: [F64] = []
+        print(e.sorted)
+        print(e.reversed)
+        print(e.first)
+        print(e.last)
+        print(e.pop())
+        print(e.fold(1, a + b))
+        print(e.any(a > 0))
+        print(e.all(a > 0))
+        print(e.map(a + 1))
+        print(e.filter(a > 0))
+        print(e.find(a > 0))
+        print(e.slice(0, -1))
+        print(e.index_of(2))
+        print(e.contains(2))
+        print(e.sorted_by(a < b))
+    }
+    `, `[]
+    []
+    None
+    None
+    None
+    1
+    false
+    true
+    []
+    []
+    None
+    []
+    None
+    false
+    []
+    `)
+}
+
+test elements_of_every_type_are_sorted_and_found {
+    freed(`Point { x: F64 y: F64 }
+
+    Named { name: Text size: I64 }
+
+    main {
+        print(["pear" "apple" "fig" "app"].sorted)
+        print(["pear" "apple" "fig" "app"].sorted_by(a.count < b.count))
+        us: [U8] = [200 3 100]
+        print(us.sorted)
+        wide: [I128] = [5 -7 2]
+        print(wide.sorted)
+        big: [U64] = [18446744073709551615 1]
+        print(big.sorted)
+        small: [F32] = [2.5 -1.5 0.1]
+        print(small.sorted)
+        print([2.5 -1 3].sorted.reversed)
+        ps = [Point { x: 3 y: 1 } Point { x: 1 y: 2 } Point { x: 3 y: 0 }]
+        print(ps.sorted_by(a.x < b.x))
+        print(ps.contains(Point { x: 1 y: 2 }))
+        print(ps.index_of(Point { x: 3 y: 0 }))
+        ns = [Named { name: "b" size: 2 } Named { name: "a" size: 2 }]
+        print(ns.index_of(Named { name: "a" size: 2 }))
+        print(ns.sorted_by(a.size < b.size).map(a.name))
+        print(ns.sorted_by(a.name < b.name).map(a.name))
+    }
+    `, `["app" "apple" "fig" "pear"]
+    ["fig" "app" "pear" "apple"]
+    [3 100 200]
+    [-7 2 5]
+    [1 18446744073709551615]
+    [-1.5 0.1 2.5]
+    [3 2.5 -1]
+    [Point { x: 1 y: 2 } Point { x: 3 y: 1 } Point { x: 3 y: 0 }]
+    true
+    Some(2)
+    Some(1)
+    ["b" "a"]
+    ["a" "b"]
+    `)
+}
+
+test reserve_takes_no_count_below_0 {
+    stopped(`main {
+        bytes: [U8] = []
+        bytes.reserve(-1)
+    }
+    `, #`error: `reserve` takes a count from 0 on, not -1
+    `#)
+}
+
+test a_wrong_index_stops_the_program {
+    stopped(`main {
+        xs = [1 2]
+        xs.remove(5)
+    }
+    `, `error: the index 5 is out of range of an array of 2 elements
+    `)
+    stopped(`main {
+        xs = [1 2]
+        xs.insert(3, 5)
+    }
+    `, `error: the index 3 is out of range of an array of 2 elements
+    `)
+    stopped(`main {
+        xs = [1 2]
+        print(xs.slice(1, 2))
+    }
+    `, `error: the slice 1 to 2 is out of range of an array of 2 elements
+    `)
+}
+
+test a_wrong_array_method_is_refused {
+    reject(`main {
+        xs = [1 2]
+        print(xs.sorted(1))
+    }
+    `, #`main.hl:3:14: `sorted` takes no value
+    `#)
+    reject(`main {
+        xs = [1 2]
+        print(xs.map)
+    }
+    `, #`main.hl:3:14: `map` of an array is called with `()`
+    `#)
+    reject(`main {
+        xs = [1 2]
+        print(xs.join(","))
+    }
+    `, #`main.hl:3:14: `join` is a method of `[Text]`, but this is a `[I64]`
+    `#)
+    reject(`main {
+        xs = [1 2]
+        print(xs.map(a + 1, 2))
+    }
+    `, #`main.hl:3:14: wrong number of arguments for `map`: 1 needed, 2 given
+    `#)
+    reject(`main {
+        xs = [1 2]
+        print(xs.filter(a + 1))
+    }
+    `, #`main.hl:3:23: a `Bool` is needed here, but this is an `I64`
+    `#)
+    reject(`main {
+        xs = [1 2]
+        print(xs.map(xs))
+    }
+    `, #`main.hl:3:18: a function that takes an `I64` is needed here, but this is a `[I64]`
+    `#)
+    reject(`Point { x: F64 y: F64 }
+
+    main {
+        ps = [Point { x: 1 y: 2 }]
+        print(ps.sorted)
+    }
+    `, #`main.hl:5:14: `sorted` puts in order numbers, texts and values whose type has its own `<`, but this is a `[Point]`. Say the order with `sorted_by`, like `xs.sorted_by(a.size < b.size)`
+    `#)
+    reject(`main {
+        xs = [[1] [2]]
+        print(xs.contains([1]))
+    }
+    `, #`main.hl:3:14: `contains` compares the elements, and an element that holds an array, a dictionary or a function cannot be compared
+    `#)
+}
+
+test a_method_of_c_is_called_where_it_stands {
+    source = `main {
+        array = [1 2 3]
+        array.append(4)
+        print(array.count)
+        print(array.is_empty)
+    }
+    `
+    freed(source.clone(), `4
+    false
+    `)
+    c = generated_c(source)
+    expect(c.contains(`Array_append(&array, &table_I64_list, &(int64_t){4});`))
+    expect(c.contains(`hilen_print_int64_line(array.count);`))
+    expect(c.contains(`hilen_print_bool_line(array.count == 0);`))
+    expect(not c.contains(`Array_I64_`))
+}
+
+test a_list_of_lists_takes_the_functions_of_the_standard_library {
+    source = `Node {
+        value: I64
+    }
+
+    main {
+        lists = [[1] [2 3]]
+        copy = lists.clone()
+        print(copy)
+        named: [Text: [I64]] = ["a": [4]]
+        print(named.clone())
+        groups = [["a": 4]]
+        print(groups.clone())
+        nodes = [Heap.new(Node { value: 5 })]
+        print(nodes[0].value)
+    }
+    `
+    freed(source.clone(), `[[1] [2 3]]
+    ["a": [4]]
+    [["a": 4]]
+    5
+    `)
+    c = generated_c(source)
+    expect(c.contains(`    .clone = Array_clone_callback,
+        .release = Array_drop_callback,
+        .write = Array_write_callback,
+        .inner = &table_I64_list,
+    `))
+    expect(c.contains(`    .write = hilen_write_int64_callback,
+    `))
+    expect(c.contains(`    .key_write = hilen_write_text_callback,
+    `))
+    expect(c.contains(`    .release = Heap_drop_callback,
+        .inner = &table_Node_list,
+    `))
+    expect(not c.contains(`in_place`))
+    expect(not c.contains(`static void write_`))
+}

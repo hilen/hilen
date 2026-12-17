@@ -34,3 +34,24 @@ fn sets_keep_distinct_keys() {
 fn set_elements_follow_dictionary_key_rules() {
     assert!(error("main { print(Set<[I64]>()) }").contains("key of a dictionary"));
 }
+
+#[test]
+fn equality_and_lookup_use_only_the_active_case() {
+    let source = r#"Key {
+    Number(I64)
+    Word(Text)
+    Empty
+}
+
+main {
+    first = Key.Word("one")
+    print(first == Key.Word("one"))
+    print(first != Key.Word("two"))
+    print(first == Key.Number(1))
+    table: [Key: I64] = [Key.Word("one"): 7 Key.Empty: 3]
+    print(table[Key.Word("one")])
+    print(table[Key.Empty])
+}
+"#;
+    assert_eq!(run(source), "true\ntrue\nfalse\n7\n3\n");
+}

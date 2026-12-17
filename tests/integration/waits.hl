@@ -1,0 +1,227 @@
+test blocking_guard_and_immediate_attempt {
+    freed(`edit(box: Mutex<Text>) {
+        held = box.lock.join
+        held.store("hello")
+        held.update(a + "!")
+        print(held.load)
+        print(box.try_lock { Some(other) other.load None "busy" })
+    }
+
+    main {
+        box = Mutex.new("empty")
+        edit(box)
+        held = box.try_lock!
+        print(held.load)
+    }
+    `, `hello!
+    busy
+    hello!
+    `)
+}
+
+test waiting_for_a_lock_yields_the_only_worker {
+    freed_with_workers(`async owner(box: Mutex<I64>, ready: Channel<I64>, release: Channel<I64>) {
+        held = box.lock.await
+        held.store(40)
+        ready.send(1)
+        amount = release.receive.await.value_or(0)
+        held.update(a + amount)
+    }
+
+    async increment(box: Mutex<I64>, release: Channel<I64>) -> I64 {
+        release.send(1)
+        held = box.lock.await
+        held.update(a + 1)
+        held.load
+    }
+
+    async main {
+        box = Mutex.new(0)
+        ready: Channel<I64> = Channel.new
+        release: Channel<I64> = Channel.new
+        first = spawn owner(box, ready, release)
+        print(ready.receive.await.value_or(0))
+        second = spawn increment(box, release)
+        print(second.await)
+        first.await
+    }
+    `, `1`, `1
+    42
+    `)
+}
+
+test cancellation_releases_a_guard {
+    freed_with_workers(`async hold(box: Mutex<Text>, ready: Channel<I64>, empty: Channel<I64>) {
+        held = box.lock.await
+        held.store("done")
+        ready.send(1)
+        value = empty.receive().await
+        print(value)
+    }
+
+    stop(box: Mutex<Text>) {
+        ready: Channel<I64> = Channel.new
+        empty: Channel<I64> = Channel.new
+        job = spawn hold(box, ready, empty)
+        print(ready.receive.join.value_or(0))
+    }
+
+    main {
+        box = Mutex.new("start")
+        stop(box)
+        held = box.try_lock!
+        print(held.load)
+    }
+    `, `1`, `1
+    done
+    `)
+}
+
+test waiting_is_lazy {
+    freed(`main {
+        inbox: Channel<I64> = Channel.new
+        pending = inbox.receive
+        inbox.send(11)
+        print(inbox.try_receive.value_or(0))
+        inbox.send(22)
+        print(pending.join.value_or(0))
+        inbox.close()
+        print(inbox.receive().join.value_or(33))
+        box = Mutex.new(5)
+        lock = box.lock
+        box.update(a + 2)
+        held = lock.join
+        box.drop()
+        print(held.load)
+        timer = sleep(0.001)
+        timer.join
+    }
+    `, `11
+    22
+    33
+    7
+    `)
+}
+
+test cancelling_a_waiter_keeps_the_owners_lock {
+    freed_with_workers(`async wait(box: Mutex<I64>, ready: Channel<I64>) {
+        ready.send(1)
+        held = box.lock.await
+        held.store(999)
+    }
+
+    stop(box: Mutex<I64>) {
+        ready: Channel<I64> = Channel.new
+        job = spawn wait(box, ready)
+        print(ready.receive.join.value_or(0))
+    }
+
+    main {
+        box = Mutex.new(7)
+        held = box.lock.join
+        stop(box)
+        print(box.try_lock { Some(other) 0 None held.load })
+        held.drop()
+        next = box.try_lock!
+        print(next.load)
+    }
+    `, `1`, `1
+    7
+    7
+    `)
+}
+
+test a_question_mark_releases_the_lock {
+    freed(`async fail -> Result<I64> = Err("failed")
+
+    async change(box: Mutex<I64>) -> Result<I64> {
+        held = box.lock.await
+        held.store(2)
+        value = fail.await?
+        held.store(value)
+        Ok(value)
+    }
+
+    async main {
+        box = Mutex.new(1)
+        result = change(box).await
+        held = box.try_lock!
+        print(held.load)
+    }
+    `, `2
+    `)
+}
+
+test wait_modes_and_guard_ownership_are_checked {
+    rejects_with(`main {
+        box = Mutex.new(0)
+        inbox: Channel<I64> = Channel.new
+        sleep(1).await
+    }
+    `, `needs an async function`)
+    rejects_with(`async main {
+        box = Mutex.new(0)
+        inbox: Channel<I64> = Channel.new
+        sleep(1).join
+    }
+    `, `ordinary function`)
+    rejects_with(`main {
+        box = Mutex.new(0)
+        inbox: Channel<I64> = Channel.new
+        held = box.lock.await
+    }
+    `, `needs an async function`)
+    rejects_with(`async main {
+        box = Mutex.new(0)
+        inbox: Channel<I64> = Channel.new
+        held = box.lock.join
+    }
+    `, `ordinary function`)
+    rejects_with(`async main {
+        box = Mutex.new(0)
+        inbox: Channel<I64> = Channel.new
+        print(box.load)
+    }
+    `, `lock.await`)
+    rejects_with(`main {
+        box = Mutex.new(0)
+        inbox: Channel<I64> = Channel.new
+        held = box.lock.join
+        other = held.clone()
+    }
+    `, `cannot be cloned`)
+    rejects_with(`main {
+        box = Mutex.new(0)
+        inbox: Channel<I64> = Channel.new
+        print(inbox.receive.await)
+    }
+    `, `needs an async function`)
+    rejects_with(`async main {
+        box = Mutex.new(0)
+        inbox: Channel<I64> = Channel.new
+        print(inbox.receive.join)
+    }
+    `, `ordinary function`)
+}
+
+test explicit_waits_keep_their_types {
+    runs = project_runs([
+        `main.hl`: `async main {
+            box = Mutex.new(4)
+            inbox: Channel<I64> = Channel.new
+            message = inbox.receive
+            timer = sleep(0.001)
+            lock = box.lock
+            held = lock.await
+            timer.await
+            inbox.send(held.load)
+            print(message.await.value_or(0))
+        }
+        `
+    ], [[`explicit` `main.hl`]])!
+    expect(runs[0].code == 0)
+    expect(runs[0].output.contains(`MutexGuard<I64>`))
+    expect(runs[0].output.contains(`Future<Void>`))
+    freed(runs[0].output.clone(), `4
+    `)
+}

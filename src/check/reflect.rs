@@ -429,10 +429,7 @@ impl<'a> Scope<'a> {
             }
             (Known::StructType(owner), "field", [arg]) => {
                 let wanted = self.known_text(arg, name)?;
-                let index = tables.structs[owner]
-                    .fields
-                    .iter()
-                    .position(|field| field.name == wanted);
+                let index = tables.field_index(owner, &wanted);
                 let value = index.map(|index| {
                     let field = Known::Field {
                         owner,
@@ -590,51 +587,21 @@ impl<'a> Scope<'a> {
             }
             _ => return Ok(None),
         };
-        let mut seen = vec![false; cases.len()];
-        let mut rest = false;
-        let mut chosen = None;
-        for arm in arms {
-            if rest {
-                return Err(Error::at(
-                    arm.pos,
-                    "`_` stands for every case that is left, so no arm stands behind it",
-                ));
-            }
-            let Some(name) = &arm.case else {
-                rest = true;
-                chosen = chosen.or(Some(arm));
-                continue;
-            };
+        let lookup = |name: &str| cases.iter().position(|(known, _)| *known == name);
+        let plan = super::cases::arms::Arms::new(arms, cases.len(), lookup, lookup(case));
+        for (index, arm) in arms.iter().enumerate() {
+            plan.start(index, arm.pos)?;
+            let Some(name) = &arm.case else { continue };
             match (&arm.owner, &found) {
                 (Some(written), Known::Type(_)) => type_owner(written)?,
                 (Some(written), _) => self.arm_owner(written, value.ty)?,
                 (None, Known::Type(_)) => self.note_prefix(arm.pos, Type::Meta(Meta::Type)),
                 (None, _) => self.note_prefix(arm.pos, value.ty),
             }
-            let Some(at) = cases.iter().position(|(known, _)| known == name) else {
-                return Err(Error::at(
-                    arm.pos,
-                    format!("`{}` has no case `{name}`", self.type_name(value.ty)),
-                ));
-            };
-            if seen[at] {
-                return Err(Error::at(arm.pos, format!("`{name}` has an arm already")));
-            }
-            seen[at] = true;
-            if name == case {
-                chosen = Some(arm);
-            }
+            plan.named(index, name, arm.pos, || self.type_name(value.ty))?;
         }
-        if !rest && let Some(missing) = seen.iter().position(|seen| !seen) {
-            return Err(Error::at(
-                open,
-                format!(
-                    "this match has no arm for `{}`, add one, or `_` for every case that is left",
-                    cases[missing].0
-                ),
-            ));
-        }
-        let Some(arm) = chosen else {
+        plan.finish(open, |at| cases[at].0)?;
+        let Some(arm) = plan.chosen(arms) else {
             return Ok(Some(unknown()));
         };
         let outer = self.visible.len();

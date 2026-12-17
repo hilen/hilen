@@ -1,0 +1,95 @@
+inherited(name: Text) -> Bool {
+    name != "text" and name != "json" and name != "drop" and name != "clone" and not name.starts_with("operator_") and not name.starts_with("negate_")
+}
+
+Resolver {
+    parent_type(index: I64, child: Text) -> Result<I64> {
+        ty = type_at_node(index)?
+        name = program.types[ty].name.clone()
+        reason = ""
+        if program.types[ty].record >= 0 {
+            name = name_at(index)
+            reason = "a template"
+        } else if not program.types[ty].variants.is_empty {
+            reason = "an enum"
+        } else if ty <= LAST_BUILTIN or not program.types[ty].family.is_empty or program.types[ty].element >= 0 or program.types[ty].key >= 0 {
+            reason = "no struct"
+        }
+        if not reason.is_empty { return Err(error_at(index, "`{name}` is {reason}, so `{child}` cannot have it as its parent")) }
+        Ok(ty)
+    }
+
+    inherit_fields -> Result {
+        for child = 0..program.types.count {
+            parent = program.types[child].parent
+            if parent < 0 { continue }
+            label = program.types[child].name.clone()
+            seen = Set<I64>()
+            chain: [I64] = []
+            while parent >= 0 {
+                if parent == child or not seen.insert(parent) {
+                    return Err(program.problem(parent_sites[child], "`{label}` cannot be its own parent, but its parents lead back to it"))
+                }
+                chain.append(parent)
+                parent = program.types[parent].parent
+            }
+            for ancestor in chain {
+                name = program.types[ancestor].name.clone()
+                for field in program.types[child].fields {
+                    key = program.locals[field].name
+                    if lookup(key.clone(), program.types[ancestor].fields) >= 0 {
+                        return Err(program.problem(program.locals[field].site, "`{name}` has a field `{key}` already, so `{label}` cannot have one"))
+                    }
+                }
+                for method_id = 0..program.functions.count {
+                    slot = program.functions[method_id].receiver
+                    if slot < 0 or program.locals[slot].ty != ancestor { continue }
+                    key = program.functions[method_id].name.clone()
+                    if not inherited(key) { continue }
+                    prior = names.find(3 + 2 * child, key.clone())
+                    prefix = "`{label}` takes the method `{key}` from `{name}`, so it cannot have"
+                    if prior >= 0 { return Err(program.problem(program.functions[prior].site, "{prefix} its own `{key}`")) }
+                    field = lookup(key.clone(), program.types[child].fields)
+                    if field >= 0 { return Err(program.problem(program.locals[field].site, "{prefix} a field `{key}`")) }
+                }
+            }
+        }
+        for child = 0..program.types.count {
+            parent = program.types[child].parent
+            if parent < 0 { continue }
+            fields = program.types[child].fields.clone()
+            while parent >= 0 {
+                outer = program.types[parent].fields.clone()
+                for field in fields { outer.append(field) }
+                fields = outer
+                if parent < child { break }
+                parent = program.types[parent].parent
+            }
+            program.types[child].fields = fields
+        }
+        Ok
+    }
+}
+
+CEmitter {
+    field_path(owner: I64, field: I64) -> Text {
+        path = ""
+        parent = program.types[owner].parent
+        while parent >= 0 and program.types[parent].fields.contains(field) {
+            path += "parent."
+            parent = program.types[parent].parent
+        }
+        "{path}{member_name(field)}"
+    }
+
+    parent_path(child: I64, target: I64) -> Text {
+        owner = child
+        path = ""
+        while owner != target and owner >= 0 {
+            owner = program.types[owner].parent
+            path += ".parent"
+        }
+        if owner < 0 { return "" }
+        path
+    }
+}

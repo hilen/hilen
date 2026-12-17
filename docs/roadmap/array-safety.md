@@ -37,6 +37,6 @@ every valid sequence.
   Check whether E-ACSL can test the same contracts at runtime that WP
   proves. Use Eva to look for possible overflow and invalid memory access.
 - The [CompCert C interpreter](https://compcert.org/man/manual004.html)
-  checks individual runs for undefined behavior, much like Miri for Rust.
+  checks individual runs for undefined behavior.
   It supports a subset of C. Its external functions exclude `realloc`,
   which Array uses to resize its buffer.

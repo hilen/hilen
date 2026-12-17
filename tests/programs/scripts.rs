@@ -5,12 +5,12 @@ use super::{error_in, folder, hilen};
 #[cfg(unix)]
 #[test]
 fn executable_script_runs_from_the_callers_folder() {
+    use super::compiler_path;
     use std::{
         env::{join_paths, split_paths, var_os},
-        fs::{Permissions, set_permissions},
+        fs::{Permissions, create_dir, set_permissions},
         iter::once,
         os::unix::fs::{PermissionsExt, symlink},
-        path::Path,
         process::Command,
     };
 
@@ -27,12 +27,14 @@ fn executable_script_runs_from_the_callers_folder() {
     set_permissions(&script, Permissions::from_mode(0o755)).unwrap();
     let link = dir.path().join("short");
     symlink(script, &link).unwrap();
-    let bin = Path::new(env!("CARGO_BIN_EXE_hl")).parent().unwrap();
+    let bin = dir.path().join("bin");
+    create_dir(&bin).unwrap();
+    symlink(compiler_path(), bin.join("hl")).unwrap();
     let path = var_os("PATH").unwrap();
     let out = Command::new(link)
         .env(
             "PATH",
-            join_paths(once(bin.to_path_buf()).chain(split_paths(&path))).unwrap(),
+            join_paths(once(bin).chain(split_paths(&path))).unwrap(),
         )
         .env("XDG_CACHE_HOME", dir.path().join(".cache"))
         .current_dir(dir.path())

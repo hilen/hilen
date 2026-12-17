@@ -37,7 +37,7 @@ static Dictionary hilen_make(int64_t capacity, const hilen_type *type) {
     return (Dictionary){data, 0, capacity};
 }
 
-static void hilen_free(Dictionary *list, const hilen_type *type) {
+static void hilen_free(Dictionary *list) {
     if (list->capacity > 0) {
         free(list->data);
         hilen_live--;
@@ -65,7 +65,7 @@ static void hilen_each_entry(const Dictionary *list, const hilen_type *type, int
 
 void Dictionary_drop(Dictionary list, const hilen_type *type) {
     hilen_each_entry(&list, type, 0);
-    hilen_free(&list, type);
+    hilen_free(&list);
 }
 
 void Dictionary_write(Dictionary list, const hilen_type *type) {
@@ -193,7 +193,7 @@ static void hilen_grow(Dictionary *list, const hilen_type *type) {
         grown.data[at] = SLOT_FULL;
         memcpy(hilen_slot(&grown, type, at), from, (size_t)type->slot);
     }
-    hilen_free(list, type);
+    hilen_free(list);
     *list = grown;
 }
 

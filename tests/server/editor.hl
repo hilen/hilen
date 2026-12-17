@@ -1,0 +1,285 @@
+import C <stdio.h> {
+    Stream = FILE *
+    popen(command: Text, mode: Text) -> Stream?
+    pclose Stream -> I32
+    fopen(path: Text, mode: Text) -> Stream?
+    fputs(text: Text, file: Stream) -> I32
+    fgetc Stream -> I32
+    fflush Stream -> I32
+    fclose Stream -> I32
+}
+
+MAIN_URI = "file:///project/main.hl"
+
+Editor {
+    root: Text
+    input: Stream
+    output: Stream
+    asked: I64 = 0
+}
+
+Packet {
+    raw: Text
+}
+
+Packet {
+    field(key: Text) -> Packet {
+        fields = rpc_parts(raw, true)!
+        if not fields.contains(key) { return Packet { raw: "null" } }
+        Packet { raw: fields[key].clone() }
+    }
+
+    at(path: Text) -> Packet {
+        value = Packet { raw: raw.clone() }
+        for key in path.split(".") {
+            if value.raw.starts_with("[") {
+                value = value.items[I64(key.number!)].clone()
+            } else {
+                value = value.field(key.clone())
+            }
+        }
+        value
+    }
+
+    items -> [Packet] {
+        parts = rpc_parts(raw, false)!
+        results: [Packet] = []
+        for i = 0..parts.count { results.append(Packet { raw: parts["{i}"].clone() }) }
+        results
+    }
+
+    string -> Text = from_json<Text>(raw)!
+
+    number -> I64 = from_json<I64>(raw)!
+
+    line -> I64 = at("line").number
+
+    column -> I64 = at("character").number
+
+    is_range(line: I64, start: I64, end: I64) -> Bool {
+        at("start.line").number == line and at("end.line").number == line and
+            at("start.character").number == start and at("end.character").number == end
+    }
+}
+rpc_parts(raw: Text, object: Bool) -> Result<[Text: Text]> {
+    fields: [Text: Text] = [:]
+    if raw.is_empty or raw == "null" { return Ok(fields) }
+    reader = JsonReader { text: raw.clone() at: 0 }
+    reader.space()
+    open: U8 = if object { '{' } else { '[' }
+    close: U8 = if object { '}' } else { ']' }
+    if reader.peek != open { return Err("invalid editor parameters") }
+    reader.at++
+    reader.space()
+    while reader.peek != close {
+        key = "{fields.count}"
+        if object {
+            key = reader.quoted?
+            reader.space()
+            if reader.peek != ':' { return Err("expected a colon") }
+            reader.at++
+            reader.space()
+        }
+        start = reader.at
+        reader.skip?
+        fields[key] = raw.part(start, reader.at - 1).clone()
+        reader.space()
+        if reader.peek == close { break }
+        if reader.peek != ',' { return Err("expected a comma") }
+        reader.at++
+        reader.space()
+    }
+    Ok(fields)
+}
+
+Editor {
+    send(body: Text) -> Result {
+        packet = "Content-Length: {body.size}{letter(13)}\n{letter(13)}\n{body}"
+        if fputs(packet, input) < 0 or fflush(input) != 0 { return Err("cannot send editor message") }
+        Ok
+    }
+
+    read -> Result<Packet> {
+        length = 0
+        while true {
+            bytes: [U8] = []
+            while true {
+                byte = fgetc(output)
+                if byte < 0 { return Err("server closed the connection") }
+                if byte == 10 { break }
+                if byte != 13 { bytes.append(U8(byte)) }
+            }
+            if bytes.is_empty { break }
+            header = Text.from_bytes(bytes)?
+            if header.starts_with("Content-Length:") {
+                length = I64(header.part(15, header.size - 1).trim.number.value_or(0))
+            }
+        }
+        if length <= 0 or length > 67108864 { return Err("invalid editor message size") }
+        data: [U8] = []
+        data.reserve(length)
+        for i = 0..length {
+            byte = fgetc(output)
+            if byte < 0 { return Err("incomplete editor message") }
+            data.append(U8(byte))
+        }
+        body = Text.from_bytes(data)?
+        Ok(Packet { raw: body.trim.clone() })
+    }
+
+    tell(method: Text, params: Text) -> Result {
+        send(`{"jsonrpc":"2.0","method":` + json(method) + `,"params":` + params + "}")
+    }
+
+    answer(method: Text, params: Text) -> Result<Packet> {
+        asked++
+        send(`{"jsonrpc":"2.0","id":` + "{asked}" + `,"method":` + json(method) + `,"params":` + params + "}")?
+        reply = read?
+        if reply.at("id").raw != "{asked}" { return Err(reply.raw.clone()) }
+        Ok(reply)
+    }
+
+    ask(method: Text, params: Text) -> Result<Packet> {
+        reply = answer(method, params)?
+        if reply.field("error").raw != "null" { return Err(reply.raw.clone()) }
+        Ok(reply.field("result"))
+    }
+
+    problems -> Result<Packet> {
+        packet = read?
+        if packet.field("method").string != "textDocument/publishDiagnostics" { return Err(packet.raw.clone()) }
+        Ok(packet.field("params"))
+    }
+
+    open(uri: Text, text: Text) -> Result {
+        tell("textDocument/didOpen", `{"textDocument":{"languageId":"hilen","version":1,"uri":` + json(uri) + `,"text":` + json(text) + "}}")
+    }
+
+    change(uri: Text, version: I64, changes: Text) -> Result {
+        tell("textDocument/didChange", `{"textDocument":{"uri":` + json(uri) + `,"version":` + "{version}" + `},"contentChanges":` + changes + "}")
+    }
+
+    retype(uri: Text, version: I64, text: Text) -> Result {
+        change(uri, version, `[{"text":` + json(text) + "}]")
+    }
+
+    document(method: Text, uri: Text) -> Result<Packet> {
+        ask("textDocument/{method}", `{"textDocument":{"uri":` + json(uri) + "}}")
+    }
+
+    request(method: Text, uri: Text, line: I64, column: I64, extra: Text) -> Result<Packet> {
+        ask("textDocument/{method}", place(uri, line, column, extra))
+    }
+
+    hover(uri: Text, line: I64, column: I64) -> Result<Text> {
+        result = request("hover", uri, line, column, "")?
+        if result.at("contents.kind").string != "markdown" { return Err(result.raw.clone()) }
+        Ok(result.at("contents.value").string)
+    }
+
+    end -> Result {
+        ask("shutdown", "null")?
+        tell("exit", "null")?
+        closed = fclose(input)
+        status = pclose(output)
+        if closed != 0 or status != 0 { return Err("server exit: {status}") }
+        Ok
+    }
+}
+
+place(uri: Text, line: I64, column: I64, extra: Text) -> Text {
+    `{"textDocument":{"uri":` + json(uri) + `},"position":{"line":` + "{line}" + `,"character":` + "{column}" + "}" + extra + "}"
+}
+
+start_editor -> Result<Editor> {
+    selected = env("HILEN_TEST_COMPILER").value_or("")
+    if selected.is_empty or not file_exists(selected) { return Err("set HILEN_TEST_COMPILER") }
+    created = capture("/usr/bin/mktemp", ["-d" "/tmp/hilen.XXXXXXXX"])?
+    if created.code != 0 { return Err(created.errors) }
+    root = created.output.trim.clone()
+    pipe = join_path(root, "requests")
+    status = run("/usr/bin/mkfifo", [pipe.clone()])?
+    if status != 0 { return Err("cannot create request pipe") }
+    command = "trap '/bin/rm -rf {root}' EXIT\nXDG_CACHE_HOME={root}/cache \"$HILEN_TEST_COMPILER\" lsp < {pipe}"
+    output = popen(command, "r") else { return Err("server did not start") }
+    input = fopen(pipe, "w") else { return Err("cannot open request pipe") }
+    editor = Editor { root: root input: input output: output }
+    response = editor.ask("initialize", `{"processId":null,"rootUri":null,"capabilities":{"general":{"positionEncodings":["utf-8","utf-16"]}}}`)?
+    if response.at("capabilities.positionEncoding").string != "utf-8" or response.at("capabilities.inlayHintProvider").raw != "true" {
+        return Err(response.raw.clone())
+    }
+    editor.tell("initialized", `{}`)?
+    Ok(editor)
+}
+
+Editor {
+    clean(uri: Text, source: Text) -> Result {
+        open(uri, source)?
+        notice = problems?
+        if not notice.field("diagnostics").items.is_empty { return Err(notice.raw) }
+        Ok
+    }
+
+    tokens(uri: Text) -> Result<[I64]> {
+        response = document("semanticTokens/full", uri)?
+        from_json<[I64]>(response.at("data").raw)
+    }
+
+    defined(uri: Text, line: I64, column: I64) -> Result<Packet> {
+        request("definition", uri, line, column, "")
+    }
+
+    renamed(uri: Text, line: I64, column: I64, name: Text) -> Result<Packet> {
+        result = request("rename", uri, line, column, `,"newName":` + json(name))?
+        Ok(result.field("changes"))
+    }
+
+    refused(uri: Text, line: I64, column: I64, name: Text) -> Result<Text> {
+        params = place(uri, line, column, `,"newName":` + json(name))
+        response = answer("textDocument/rename", params)?
+        Ok(response.at("error.message").string)
+    }
+
+    view(method: Text, uri: Text) -> Result<Packet> {
+        ask(method, `{"uri":` + json(uri) + "}")
+    }
+
+    text_at(uri: Text) -> Result<Text> {
+        if uri.starts_with("file://") { return read_file(uri.part(7, uri.size - 1).clone()) }
+        response = view("workspace/textDocumentContent", uri)?
+        Ok(response.field("text").string)
+    }
+
+    target(uri: Text, line: I64, column: I64) -> Result<Text> {
+        location = defined(uri, line, column)?
+        address = location.at("uri").string
+        source = text_at(address.clone())?
+        start = location.at("range.start")
+        end = location.at("range.end")
+        if start.line != end.line { return Err(location.raw) }
+        name = source.lines[start.line].part(start.column, end.column - 1).clone()
+        Ok("{address} {name}")
+    }
+
+    file(name: Text) -> Text = "file://{root}/{name}"
+
+    put(files: [Text: Text]) -> Result {
+        for name in files.keys {
+            path = join_path(root, name.clone())
+            make_folder(parent_folder(path))?
+            write_file(path, files[name])?
+        }
+        Ok
+    }
+}
+
+markdown(code: Text) -> Text = "```hilen\n{code}\n```"
+
+positions(entries: [Packet]) -> Text {
+    names: [Text] = []
+    for entry in entries {
+        start = entry.at("range.start")
+        names.append("{start.line}:{start.column}")
+    }
+    names.join(" ")
+}

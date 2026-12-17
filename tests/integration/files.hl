@@ -1,0 +1,237 @@
+test a_file_function_takes_texts_and_has_its_name {
+    reject(`main {
+        print(read_file(1))
+    }
+    `, #`main.hl:2:21: a `Text` is needed here, but this is an `I64`
+    `#)
+    reject(`main {
+        print(rename("a"))
+    }
+    `, #`main.hl:2:11: wrong number of arguments for `rename`: 2 needed, 1 given
+    `#)
+    reject(`read_file F64 = a
+
+    main {
+        print(1)
+    }
+    `, #`main.hl:1:1: `read_file` belongs to the standard library, a program cannot define it
+    `#)
+}
+
+test script_path_errors_leave_the_folder_unchanged {
+    lines = checked_output(`main {
+        start = current_folder()?
+        print(change_folder("absent"))
+        print(file_info("absent"))
+        print(read_symlink("."))
+        print(resolve_path("." + letter(0)))
+        print(make_symlink("absent", "." + letter(0)))
+        print(current_folder()? == start)
+    }
+    `, "").lines
+    expect(lines.count == 6)
+    for i = 0..5 { expect(lines[i].starts_with(`Err(`)) }
+    expect(lines[5] == `true`)
+}
+
+test binary_files_and_text_preserve_bytes {
+    runs = project_runs([
+        `main.hl`: `check_bytes -> Result {
+            path = "bytes.bin"
+            write_bytes(path, [])?
+            empty = read_bytes(path)?
+            print(empty.count)
+            bytes: [U8] = []
+            for i = 0..256 {
+                bytes.append(U8(i))
+            }
+            write_bytes(path, bytes)?
+            append_bytes(path, [0 255])?
+            read = read_bytes(path)?
+            print(read.count)
+            for i = 0..256 {
+                if read[i] != U8(i) {
+                    return Err("wrong byte")
+                }
+            }
+            print(read[256])
+            print(read[257])
+            read[0] = 9
+            write_bytes(path, [read[0]])?
+            short = read_bytes(path)?
+            print(short)
+            text = "aė水🍐"
+            copy = Text.from_bytes(text.bytes)?
+            print(copy == text)
+            zero = Text.from_bytes([0 65])?
+            print(zero.bytes)
+            print(Text.from_bytes([192 128]))
+            print(Text.from_bytes([237 160 128]))
+            print(Text.from_bytes([244 144 128 128]))
+            print(Text.from_bytes([226 130]))
+            Ok
+        }
+
+        main {
+            print(check_bytes())
+            print(read_bytes("missing.bin"))
+        }
+        `
+    ], [[`run` `main.hl`]])!
+    expect(runs[0].code == 0)
+    expect(runs[0].output == `0
+    258
+    0
+    255
+    [9]
+    true
+    [0 65]
+    Err("invalid UTF-8")
+    Err("invalid UTF-8")
+    Err("invalid UTF-8")
+    Err("invalid UTF-8")
+    Ok
+    Err("cannot read missing.bin: no such file or directory")
+    `)
+}
+
+FILE_PROGRAM = `main {
+    print(folder_exists("data"))
+    print(make_folder("data/inner"))
+    print(folder_exists("data/inner"))
+    print(write_file("data/notes.txt", "one\n"))
+    print(append_file("data/notes.txt", "two\n"))
+    print(file_exists("data/notes.txt"))
+    print(file_exists("data"))
+    print(read_file("data/notes.txt"))
+    print(copy_file("data/notes.txt", "data/copy.txt"))
+    print(rename("data/copy.txt", "data/moved.txt"))
+    print(read_folder("data"))
+    print(read_file("data/missing.txt"))
+    print(remove_folder("data"))
+    print(remove_file("data/notes.txt"))
+    print(remove_file("data/moved.txt"))
+    print(remove_folder("data/inner"))
+    print(remove_folder("data"))
+    print(folder_exists("data"))
+    lines = read_file("lines.txt") {
+        Ok(text) text.lines
+        Err(why) [why]
+    }
+    print(lines)
+}
+`
+
+FILE_OUTPUT = `false
+Ok
+true
+Ok
+Ok
+true
+false
+Ok("one\ntwo\n")
+Ok
+Ok
+Ok(["inner" "moved.txt" "notes.txt"])
+Err("cannot read data/missing.txt: no such file or directory")
+Err("cannot remove data: directory not empty")
+Ok
+Ok
+Ok
+Ok
+false
+["a" "b"]
+`
+
+test script_paths_metadata_and_links {
+    source = `main {
+        print(join_path("a", "b"))
+        print(join_path("a/", "b"))
+        print(join_path("a", "/b"))
+        print(file_name("one/two/"))
+        print(parent_folder("/one//two/"))
+        print(parent_folder("two"))
+        print(parent_folder("/"))
+        print(extension("a.b/file.tar.gz"))
+        print(extension(".hidden").is_empty)
+        print(home()? == "/tmp/hilen home")
+        print(platform())
+        print(hostname()?.is_empty)
+        start = current_folder()?
+        make_folder("sub")?
+        make_symlink("sub", "link")?
+        print(is_symlink("link"))
+        print(read_symlink("link")?)
+        print(resolve_path("link")? == join_path(start, "sub"))
+        remove_file("link")?
+        change_folder("sub")?
+        write_file("hello", "abc")?
+        info = file_info("hello")?
+        print(info.size)
+        print(info.is_file)
+        print(info.modified.stamp > 0)
+        print(file_info(".")?.is_folder)
+        make_symlink("missing", "broken")?
+        print(is_symlink("broken"))
+        print(file_exists("broken"))
+        remove_file("broken")?
+        change_folder(start)?
+        print(file_exists("sub/hello"))
+    }
+    `
+    result = successful(attempt(source, ["HOME": "/tmp/hilen home" "HILEN_LISTS": "1"], false)!)
+    expect(result.errors == `lists left: 0
+    `)
+    expected = `a/b
+    a/b
+    /b
+    two
+    /one
+    .
+    /
+    gz
+    true
+    true
+    macos
+    false
+    true
+    sub
+    true
+    3
+    true
+    true
+    true
+    true
+    false
+    true
+    `
+    expect(result.output == expected)
+}
+
+file_inputs -> [Text: Text] {
+    ["main.hl": FILE_PROGRAM "lines.txt": "a" + letter(13) + `
+    b
+    `]
+}
+
+test a_program_makes_reads_and_removes_files {
+    runs = project_steps(file_inputs, [
+        ProjectStep.Invoke(["run" "main.hl"])
+        ProjectStep.Missing("data")
+        ProjectStep.CheckFile("lines.txt")
+    ])!
+    expect(runs[0].code == 0)
+    expect(runs[0].output == FILE_OUTPUT)
+}
+
+test every_text_of_a_file_is_freed {
+    runs = project_steps(file_inputs, [
+        ProjectStep.Invoke(["main.hl"])
+        ProjectStep.Execute("target/main" ["HILEN_LISTS": "1"])
+    ])!
+    expect(runs[0].code == 0)
+    expect(runs[1].code == 0)
+    expect(runs[1].output == FILE_OUTPUT)
+    expect(runs[1].errors == `lists left: 0
+    `)
+}

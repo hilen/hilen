@@ -1,0 +1,296 @@
+test specialization_indices_include_known_values {
+    index = compiler.TypeIndex.new
+    for row in [[0 0 0 3] [0 0 1 9] [0 1 0 11] [1 0 0 17]] {
+        key = [row[0] row[1] row[2]]
+        expect(index.intern(0, key, -1) == -1)
+        expect(index.intern(0, key, row[3]) == row[3])
+        expect(index.intern(0, key, -1) == row[3])
+        expect(index.intern(0, [0 0 0], -1) == 3)
+    }
+}
+
+test compound_indices_distinguish_prefixes_and_families {
+    index = compiler.TypeIndex.new
+    next = 10
+    for ty in [0 1 2 3 0] {
+        array = index.intern(0, [ty], next)
+        heap = index.intern(1, [ty], next + 1)
+        dict = index.intern(2, [ty array], next + 2)
+        expect(array != heap)
+        next += 3
+        empty: [I64] = []
+        calls = Set<I64>()
+        for args in [empty [ty] [ty array] [array ty]] {
+            key = args.clone()
+            key.append(heap)
+            call = index.intern(3, key, next)
+            expect(calls.insert(call))
+            expect(index.intern(3, key, next + 1) == call)
+            key[key.count - 1] = dict
+            expect(index.intern(3, key, next + 2) != call)
+            next += 3
+        }
+        expect(index.intern(0, [ty], next) == array)
+        expect(index.intern(2, [array ty], next) != dict)
+        next++
+    }
+}
+
+test match_arms_preserve_order_and_coverage {
+    for mask = 0..125 {
+        arms = [mask % 5 - 2 (mask / 5) % 5 - 2 mask / 25 - 2]
+        for target = -1..3 {
+            plan = compiler.plan_arms(3, arms, target)
+            rest = arms.index_of(-1).value_or(3)
+            duplicate = 3
+            for i = 0..rest {
+                if arms[i] >= 0 and arms.index_of(arms[i])! != i { duplicate = i break }
+            }
+            if duplicate < rest { rest = 3 }
+            expect(plan.after_rest == if rest < 2 { rest + 1 } else { -1 })
+            expect(plan.duplicate == if duplicate == 3 { -1 } else { duplicate })
+            missing = -1
+            if duplicate == 3 and rest == 3 {
+                for i = 0..3 {
+                    if not arms.contains(i) { missing = i break }
+                }
+            }
+            expect(plan.missing == missing)
+            picked = arms.index_of(target).value_or(3)
+            first = min(picked, rest)
+            expect(plan.chosen == if first < duplicate { first } else { -1 })
+        }
+    }
+}
+
+test literal_parts_keep_source_order_and_the_live_mark {
+    expect(compiler.literal_parts([], [], false).is_empty)
+    expect(json(compiler.literal_parts([], [], true)) == "[0]")
+    expect(json(compiler.literal_parts([3 0 2 1], [3 0 2 1], true)) == "[5,0,3,3,6]")
+    expect(json(compiler.literal_parts([3 1 2], [2 1], false)) == "[4,3]")
+}
+
+test literal_plans_match_for_reordered_missing_and_duplicate_fields {
+    names = ["left" "right" "value"]
+    for i = 0..names.count { expect(compiler.field_index(names, names[i]) == i) }
+    expect(compiler.field_index(names, "absent") == -1)
+    choices = ["left" "right" "value" "absent"]
+    for mask = 0..8 {
+        defaults: [I64] = []
+        for i = 0..3 { defaults.append(if bit(mask, i) { i } else { -1 }) }
+        for generic in [true false] {
+            for a in choices {
+                for b in choices {
+                    given: [Text] = []
+                    for count = 0..4 {
+                        if count == 1 { given.append(a.clone()) }
+                        if count == 2 { given.append(b.clone()) }
+                        if count == 3 { given.append("left") }
+                        plan = compiler.literal_plan(names, defaults, given, generic)
+                        accepted: [I64] = []
+                        duplicate = false
+                        for name in given {
+                            index = names.index_of(name) else { break }
+                            if accepted.contains(index) { duplicate = true break }
+                            accepted.append(index)
+                        }
+                        expect(plan.duplicate == duplicate)
+                        expect(json(plan.fields) == json(accepted))
+                        missing = -1
+                        fill: [I64] = []
+                        if accepted.count == count {
+                            for i = 0..3 {
+                                if accepted.contains(i) { continue }
+                                if defaults[i] >= 0 { fill.append(i) }
+                                else if missing < 0 { missing = i }
+                                if missing >= 0 and not generic { break }
+                            }
+                        }
+                        expect(plan.missing == missing)
+                        expect(json(plan.defaults) == json(fill))
+                    }
+                }
+            }
+        }
+    }
+    empty = compiler.literal_plan([], [], [], false)
+    expect(empty.fields.is_empty and empty.defaults.is_empty and empty.missing == -1 and not empty.duplicate)
+}
+
+test three_declarations_with_every_set_of_dependencies {
+    for graph = 0..512 {
+        offsets = [0]
+        edges: [I64] = []
+        reach = [0 0 0]
+        for owner = 0..3 {
+            for child = 0..3 {
+                if bit(graph, owner * 3 + child) {
+                    edges.append(child)
+                    reach[owner] += 1 shl child
+                }
+            }
+            offsets.append(edges.count)
+        }
+        for via = 0..3 {
+            for i = 0..3 {
+                if bit(reach[i], via) { reach[i] = reach[i] or reach[via] }
+            }
+        }
+        cycle = -1
+        for i = 0..3 {
+            for j = offsets[i]..offsets[i + 1] {
+                if cycle == -1 and bit(reach[edges[j]], i) { cycle = j }
+            }
+        }
+        expect(compiler.recursive_member(offsets, edges, offsets.slice(1, 3)) == cycle)
+        for mask = 0..8 {
+            seeds: [I64] = []
+            for i = 0..3 { seeds.append(if bit(mask, i) { 1 } else { 0 }) }
+            known = compiler.infer_templates(offsets, edges, seeds)
+            for i = 0..3 {
+                expect((known[i] == 1) == (bit(mask, i) or (reach[i] and mask) != 0))
+            }
+            current = seeds.index_of(1).value_or(-1)
+            visited = Set<I64>()
+            while current >= 0 and visited.insert(current) {
+                next = -1
+                for child = 0..3 {
+                    if bit(graph, 3 * current + child) and bit(mask, child) { next = child break }
+                }
+                if next < 0 { break }
+                current = next
+            }
+            expect(compiler.unresolved_result(offsets, edges, seeds) == current)
+        }
+    }
+}
+
+test case_counts_match_for_values_and_patterns {
+    for holds = 0..5 {
+        for given = -1..5 {
+            for arm in [true false] {
+                if arm and given == -1 { continue }
+                message = compiler.case_problem("Pair", holds, given, arm)
+                valid = if not arm and holds == 0 { given == -1 } else { given == holds }
+                expect(message.is_empty == valid)
+                if valid { continue }
+                count = if holds == 1 { "1 value" } else { "{holds} values" }
+                if holds == 0 {
+                    subject = if arm { "its arm" } else { "it" }
+                    expect(message == "`Pair` holds no value, so {subject} has no `()`")
+                } else if given == -1 {
+                    what = if holds == 1 { "it" } else { "them" }
+                    expect(message == "`Pair` holds {count}, write {what} in `()` behind it, like `Pair(..)`")
+                } else if not arm {
+                    verb = if given == 1 { "is" } else { "are" }
+                    expect(message == "`Pair` holds {count}, but {given} {verb} given")
+                } else if given == 0 {
+                    names = ["x" "x x" "x x x" "x x x x"]
+                    expect(message == "`Pair` holds {count}, so its arm has a name for each right behind it, like `Pair({names[holds - 1]})`, with `_` for one it does not use")
+                } else { expect(message == "`Pair` holds {count}, but this arm names {given}") }
+            }
+        }
+    }
+}
+
+test program_order_and_error_priority_match {
+    for start = 0..=32 {
+        functions: [compiler.FunctionInfo] = []
+        for end = start..=32 {
+            plan = compiler.program_plan(functions, ["first" "second" "first" "third"], start % 2 == 0, end % 2 == 0)
+            expect(plan.entry == (start % 2 == 0 and end % 2 == 1))
+            expect(plan.tests == (end % 2 == 0))
+            missing = -1
+            conflict = -1
+            only: [I64] = []
+            for n = start..end {
+                if n % 4 == 1 { missing = n - start break }
+                if n % 4 == 3 { only.append(n - start) }
+                if n >= 24 and n < 28 and conflict == -1 { conflict = n - start }
+            }
+            expect(json(plan.compile_only) == json(only))
+            expect(plan.missing_value == missing)
+            expect(plan.field_conflict == conflict)
+            if missing < 0 { expect(json(plan.closures) == "[0,1,3]") }
+            else { expect(plan.closures.is_empty) }
+            functions.append(compiler.FunctionInfo {
+                reflection: bit(end, 0) known: bit(end, 1)
+                takes_arguments: bit(end, 2) gives_value: bit(end, 3) field: bit(end, 4)
+            })
+        }
+    }
+}
+
+test body_updates_match_through_repeated_passes {
+    choices: [[I64]] = [[] [-1 2 2] [0 1]]
+    for mask = 0..128 {
+        for i = 0..choices.count {
+            took = choices[i]
+            asynchronous = bit(mask, 0)
+            unknown = bit(mask, 1)
+            gives = bit(mask, 2)
+            changing = bit(mask, 3)
+            changes = bit(mask, 4)
+            first = compiler.merge_body([0], took, [1 2], [2 0 1], asynchronous, unknown, gives, changing, changes, bit(mask, 5), bit(mask, 6))
+            takes = ["[0]" "[0,-1,2]" "[0,1]"]
+            mutates = ["[2,1]" "[1]" "[2]"]
+            expect(json(first.takes) == takes[i])
+            expect(json(first.mutates) == if asynchronous { "[1,2]" } else { mutates[i] })
+            expect(first.result == (unknown and gives))
+            expect(first.receiver == (not changing and changes))
+            expect(first.changed == (i != 0 or not asynchronous or first.result or first.receiver or mask >= 32))
+            next = compiler.merge_body(first.takes, took, first.mutates, [2 0 1], asynchronous, unknown and not first.result, gives, changing or first.receiver, changes, false, false)
+            expect(not next.changed)
+        }
+    }
+}
+
+test checked_functions_keep_their_parameter_indices {
+    program = checked_source(`Cell { value: I64 }
+    Cell {
+        update(other: Cell) {
+            value = other.value
+            other.value = 3
+        }
+    }
+    main {}
+    `)!
+    expect(program.entry >= 0)
+    found = false
+    for func in program.functions {
+        if func.name == "update" {
+            expect(func.params.count == 2)
+            found = true
+        }
+    }
+    expect(found)
+    locals: [compiler.LocalInfo] = []
+    for i = 0..2 {
+        locals.append(compiler.LocalInfo { parameter: i receiver: i == 0 taken: false borrowed: false moves: false })
+    }
+    header = compiler.typed_function(locals, [0 1], 2, false, true, false, false, true, false, false, false)
+    expect(header.changed.contains(0) and header.changed.contains(1))
+    expect(header.shared and not header.ready)
+    expect(header.taking.is_empty)
+}
+
+read_node(name: I64, first: I64, end: I64, parameters: I64, limit: I64) -> compiler.ReadNode {
+    compiler.ReadNode { name: name first: first end: end parameters: parameters limit: limit }
+}
+
+read_name(name: I64) -> compiler.ReadNode = read_node(name, 0, 0, 0, 0)
+
+test expression_reads_keep_order_across_nested_parameters {
+    nodes = [
+        read_node(-1, 1, 6, 0, 1)
+        read_node(2, 6, 9, 1, 3)
+        read_name(2) read_name(0) read_name(1) read_name(3)
+        read_name(0) read_name(1) read_name(3)
+    ]
+    expect(json(compiler.expression_reads(nodes, [0 0 1], true)) == "[2,3,1]")
+    expect(json(compiler.expression_reads(nodes, [0 0 1], false)) == "[2,3,2,1,3]")
+    call = [read_node(-1, 1, 8, 0, 0) read_name(0) read_name(1) read_name(0) read_name(2) read_name(3) read_name(4) read_name(5)]
+    expect(json(compiler.expression_reads(call, [], false)) == "[0,1,0,2,3,4,5]")
+    tail = [read_node(-1, 1, 6, 0, 0) read_name(0) read_name(1) read_name(2) read_name(3) read_name(4)]
+    expect(json(compiler.expression_reads(tail, [], true)) == "[0,1,2,3,4]")
+}

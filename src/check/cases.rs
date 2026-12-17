@@ -4,12 +4,15 @@
 //! A match reads a local or a field of one where it is. It keeps any
 //! other value in a local no name can mean, and runs the arm of its case.
 
+pub(super) mod arms;
+
 use std::{iter::repeat_n, mem::take};
 
 use super::{
     RECEIVER,
     body::{Kind, Local, Scope},
-    expr::unknown,
+    expr::{construct::member_index, unknown},
+    typing::TypeProblem,
     heap::{is_named, is_place},
     template::{Generics, Named, Pattern, Want},
 };
@@ -45,7 +48,7 @@ impl<'a> Scope<'a> {
                 return None;
             };
             let cases = &tables.structs[owner].cases;
-            let case = cases.iter().position(|case| case.name == name)?;
+            let case = member_index(cases.iter().map(|case| case.name.as_str()), name)?;
             Some(Found::Case { owner, case })
         };
         case_of(hint).or_else(|| case_of(self.signature.owner))
@@ -90,9 +93,7 @@ impl<'a> Scope<'a> {
                 if cases.is_empty() {
                     return Err(no_enum());
                 }
-                let case = cases
-                    .iter()
-                    .position(|case| case.name == name)
+                let case = member_index(cases.iter().map(|case| case.name.as_str()), name)
                     .ok_or_else(no_case)?;
                 Ok(Some(Found::Case { owner, case }))
             }
@@ -101,9 +102,7 @@ impl<'a> Scope<'a> {
                 if cases.is_empty() {
                     return Err(no_enum());
                 }
-                let case = cases
-                    .iter()
-                    .position(|case| case.name == name)
+                let case = member_index(cases.iter().map(|case| case.name.as_str()), name)
                     .ok_or_else(no_case)?;
                 // A place whose type is known says what `T` is.
                 match hint {
@@ -226,21 +225,21 @@ impl<'a> Scope<'a> {
                 for arg in args {
                     values.push(self.value(arg)?);
                 }
-                let pairs: Vec<(&Pattern, Type)> = patterns
+                let mut pairs: Vec<(&Pattern, Type)> = patterns
                     .iter()
                     .zip(values.iter().map(|value| value.ty))
                     .collect();
                 let mut told = tables.struct_told(template);
                 self.settle_for(&pairs, &told);
-                for ((arg, pattern), value) in args.iter().zip(patterns).zip(&values) {
-                    let ty = self.now(value.ty);
-                    if !tables.fits(pattern, ty, &mut told) {
-                        if let Some(wanted) = self.filled(pattern, &told, arg.pos) {
-                            self.wish(value, wanted);
-                        }
-                        let problem = self.misfit(pattern, &told, ty, &format!("this `{name}`"));
-                        return Err(Error::at(arg.pos, problem));
+                for (_, ty) in &mut pairs { *ty = self.now(*ty); }
+                if let Some(at) = tables.fit_signature(&pairs, None, &mut told) {
+                    let (pattern, ty) = pairs[at];
+                    let place = args[at].pos;
+                    if let Some(wanted) = self.filled(pattern, &told, place) {
+                        self.wish(&values[at], wanted);
                     }
+                    let problem = self.misfit(pattern, &told, ty, &format!("this `{name}`"));
+                    return Err(Error::at(place, problem));
                 }
                 let found = &tables.struct_templates[template];
                 for (at, param) in found.source.types.iter().enumerate() {
@@ -272,7 +271,7 @@ impl<'a> Scope<'a> {
                         ),
                     ));
                 };
-                let Some(&owner) = tables.struct_copies.get(&(template, of)) else {
+                let Some(owner) = tables.struct_copies.find(template, of, 0) else {
                     self.wants.push(Want::Struct { template, of, pos });
                     return Ok(unknown());
                 };
@@ -471,8 +470,9 @@ impl<'a> Scope<'a> {
             ExprKind::Local(local) if mover.is_none() => Some(local),
             _ => None,
         };
-        let mut seen = vec![false; cases.len()];
-        let mut rest = false;
+        let plan = arms::Arms::new(arms, cases.len(), |name| {
+            member_index(cases.iter().map(|case| case.name.as_str()), name)
+        }, None);
         let mut branches = Vec::with_capacity(arms.len());
         let before = self.moved.clone();
         let declared = self.locals.len();
@@ -481,34 +481,16 @@ impl<'a> Scope<'a> {
         let mut arm_ends = Vec::with_capacity(arms.len());
         // What the arms give, as far as it is known.
         let mut given: Option<Type> = None;
-        for arm in arms {
-            if rest {
-                return Err(Error::at(
-                    arm.pos,
-                    "`_` stands for every case that is left, so no arm stands behind it",
-                ));
-            }
+        for (index, arm) in arms.iter().enumerate() {
+            plan.start(index, arm.pos)?;
             let case = match &arm.case {
-                None => {
-                    rest = true;
-                    None
-                }
+                None => None,
                 Some(name) => {
                     match &arm.owner {
                         Some(written) => self.arm_owner(written, value.ty)?,
                         None => self.note_prefix(arm.pos, value.ty),
                     }
-                    let Some(at) = cases.iter().position(|case| case.name == *name) else {
-                        return Err(Error::at(
-                            arm.pos,
-                            format!("`{}` has no case `{name}`", self.type_name(value.ty)),
-                        ));
-                    };
-                    if seen[at] {
-                        return Err(Error::at(arm.pos, format!("`{name}` has an arm already")));
-                    }
-                    seen[at] = true;
-                    Some(at)
+                    Some(plan.named(index, name, arm.pos, || self.type_name(value.ty))?)
                 }
             };
             let outer = self.visible.len();
@@ -624,14 +606,7 @@ impl<'a> Scope<'a> {
                 && !self.meet(known, ty)
             {
                 let pos = arm.body.tail.as_ref().map_or(arm.pos, |tail| tail.pos);
-                return Err(Error::at(
-                    pos,
-                    format!(
-                        "this arm gives {}, but the arm before it gives {}",
-                        self.a(ty),
-                        self.a(known)
-                    ),
-                ));
+                return Err(TypeProblem::ArmConflict.at(pos, "", &self.a(known), &self.a(ty)));
             }
             if !leaves && given.is_none_or(|known| known == Type::Unknown) {
                 given = Some(ty);
@@ -647,15 +622,7 @@ impl<'a> Scope<'a> {
             }
             branches.push((case, block));
         }
-        if !rest && let Some(missing) = seen.iter().position(|seen| !seen) {
-            return Err(Error::at(
-                open,
-                format!(
-                    "this match has no arm for `{}`, add one, or `_` for every case that is left",
-                    cases[missing].name
-                ),
-            ));
-        }
+        plan.finish(open, |at| &cases[at].name)?;
         // A local that moved in some arms drops at the end of the others.
         for ((arm, (_, block)), end) in arms.iter().zip(&mut branches).zip(&arm_ends) {
             if let Some(end) = end {
@@ -710,56 +677,54 @@ fn given<'e>(
     args: Option<&'e [ast::Expr]>,
     pos: Pos,
 ) -> Result<&'e [ast::Expr], Error> {
-    match args {
-        None if holds == 0 => Ok(&[]),
-        None => Err(Error::at(
-            pos,
-            format!(
-                "`{name}` holds {}, write {} in `()` behind it, like `{name}(..)`",
-                values(holds),
-                if holds == 1 { "it" } else { "them" }
-            ),
-        )),
-        Some(_) if holds == 0 => Err(Error::at(
-            pos,
-            format!("`{name}` holds no value, so it has no `()`"),
-        )),
-        Some(args) if args.len() == holds => Ok(args),
-        Some(args) => Err(Error::at(
-            pos,
-            format!(
-                "`{name}` holds {}, but {} given",
-                values(holds),
-                match args.len() {
-                    1 => "1 is".to_string(),
-                    count => format!("{count} are"),
-                }
-            ),
-        )),
-    }
+    check_count(name, holds, args.map(<[ast::Expr]>::len), false, pos)?;
+    Ok(args.unwrap_or_default())
 }
 
-/// Refuses an arm that does not name as many values as its case holds.
 pub(super) fn fits_binds(name: &str, holds: usize, binds: &[Bind], pos: Pos) -> Result<(), Error> {
-    if binds.len() == holds {
-        return Ok(());
-    }
-    let message = if holds == 0 {
-        format!("`{name}` holds no value, so its arm has no `()`")
-    } else if binds.is_empty() {
-        format!(
-            "`{name}` holds {}, so its arm has a name for each right behind it, like `{name}({})`, with `_` for one it does not use",
-            values(holds),
-            vec!["x"; holds].join(" ")
-        )
-    } else {
-        format!(
-            "`{name}` holds {}, but this arm names {}",
-            values(holds),
-            binds.len()
-        )
+    check_count(name, holds, Some(binds.len()), true, pos)
+}
+
+fn check_count(
+    name: &str, holds: usize, given: Option<usize>, arm: bool, pos: Pos,
+) -> Result<(), Error> {
+    #[cfg(any(test, bootstrap))]
+    let expected = reference_count(name, holds, given, arm);
+    #[cfg(bootstrap)]
+    let problem = expected;
+    #[cfg(not(bootstrap))]
+    let problem = {
+        let message = super::typing::case_problem(name, holds, given, arm);
+        #[cfg(test)]
+        assert_eq!(message, expected);
+        message
     };
-    Err(Error::at(pos, message))
+    if problem.is_empty() { Ok(()) } else { Err(Error::at(pos, problem)) }
+}
+
+#[cfg(any(test, bootstrap))]
+fn reference_count(name: &str, holds: usize, given: Option<usize>, arm: bool) -> String {
+    let count = if holds == 1 { "1 value".to_owned() } else { format!("{holds} values") };
+    match (arm, given) {
+        (false, None) if holds == 0 => String::new(),
+        (false, None) => {
+            let what = if holds == 1 { "it" } else { "them" };
+            format!("`{name}` holds {count}, write {what} in `()` behind it, like `{name}(..)`")
+        }
+        (false, Some(_)) if holds == 0 => format!("`{name}` holds no value, so it has no `()`"),
+        (_, Some(n)) if n == holds => String::new(),
+        (false, Some(n)) => {
+            let verb = if n == 1 { "is" } else { "are" };
+            format!("`{name}` holds {count}, but {n} {verb} given")
+        }
+        (true, _) if holds == 0 => format!("`{name}` holds no value, so its arm has no `()`"),
+        (true, Some(0)) => format!(
+            "`{name}` holds {count}, so its arm has a name for each right behind it, like `{name}({})`, with `_` for one it does not use",
+            vec!["x"; holds].join(" ")
+        ),
+        (true, Some(n)) => format!("`{name}` holds {count}, but this arm names {n}"),
+        (true, None) => unreachable!(),
+    }
 }
 
 /// The type of the number of a case.
@@ -795,10 +760,19 @@ pub(super) fn variant(owner: usize, case: usize, values: Vec<Expr>) -> Expr {
     }
 }
 
-/// A count of values as a message says it.
-fn values(count: usize) -> String {
-    match count {
-        1 => "1 value".to_string(),
-        count => format!("{count} values"),
+#[cfg(all(test, not(bootstrap)))]
+#[test]
+fn case_counts_match_for_values_and_patterns() {
+    let pos = Pos { origin: crate::error::Origin::File(1), line: 4, column: 7 };
+    for holds in 0..5 {
+        for given in [None, Some(0), Some(1), Some(2), Some(3), Some(4)] {
+            for arm in [true, false] {
+                if arm && given.is_none() { continue; }
+                let result = check_count("Pair", holds, given, arm, pos);
+                let valid = if !arm && holds == 0 { given.is_none() } else { given == Some(holds) };
+                assert_eq!(result.is_ok(), valid);
+                if let Err(error) = result { assert_eq!(error.pos(), Some(pos)); }
+            }
+        }
     }
 }

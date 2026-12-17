@@ -4,8 +4,8 @@
 //! Then it becomes a function of its own, which gets a copy of each of
 //! those names it uses. A named function is passed by its name alone.
 
+use crate::check::{compound::Family, typing::{BodyResult, BodyRule}};
 use std::{
-    collections::HashSet,
     iter::once,
     mem::{replace, take},
 };
@@ -14,6 +14,7 @@ use super::{
     Tables,
     body::{Kind, Scope, symbol},
     call::wrong_count,
+    typing::{self, CallForm, CallRule},
     captures::{names, renumber},
     expr::unknown,
     names::Seen,
@@ -54,31 +55,13 @@ pub(super) fn free_name(name: &str, pos: Pos) -> Result<(), Error> {
     Ok(())
 }
 
-/// Puts the functions made for function values behind the functions of the
-/// program, each symbol once: 2 functions can pass the same named function.
-pub(super) fn add_values(values: Vec<Function>, functions: &mut Vec<Function>) {
-    let mut seen = HashSet::new();
-    for function in values {
-        if seen.insert(function.symbol.clone()) {
-            functions.push(function);
-        }
-    }
-}
-
 impl Tables<'_> {
     /// The type of a function that takes values of the types `takes` and
     /// gives one of the type `gives`.
     pub(super) fn function_of(&self, takes: Vec<Type>, gives: Type) -> Type {
-        let mut callables = self.callables.borrow_mut();
-        let wanted = (takes, gives);
-        let at = match callables.iter().position(|known| *known == wanted) {
-            Some(at) => at,
-            None => {
-                callables.push(wanted);
-                callables.len() - 1
-            }
-        };
-        Type::Function(at)
+        Type::Function(self.intern(Family::Function, &self.callables, (takes, gives), |(args, result)| {
+            args.iter().copied().chain([*result]).collect()
+        }))
     }
 
     /// What the function type at `at` takes and gives.
@@ -696,11 +679,15 @@ impl<'a> Scope<'a> {
         let head = replace(&mut self.lambda, around);
         let mut read = read?;
         let returned = head.and_then(|(_, returns)| returns);
-        let ty = match (gives, &read.tail, returned) {
-            (Some(gives), _, _) => gives,
-            (None, Some(tail), _) => self.pin(tail.ty),
-            (None, None, Some(returned)) => returned,
-            (None, None, None) => Type::Unit,
+        let rule = BodyResult {
+            lambda: true, written: gives.is_some(), returned: returned.is_some(),
+            tail: read.tail.is_some(), exits: false, same: false, widens: false, empty: false,
+        }.decide();
+        let ty = match rule {
+            BodyRule::Written => gives.unwrap(),
+            BodyRule::Returned => returned.unwrap(),
+            BodyRule::Tail => read.tail.as_ref().map_or(Type::Unit, |tail| self.pin(tail.ty)),
+            _ => unreachable!("invalid closure result"),
         };
         if let (Some(gives), Some(tail)) = (gives, read.tail.take()) {
             let at = block.tail.as_ref().map_or(pos, |tail| tail.pos);
@@ -739,7 +726,7 @@ impl<'a> Scope<'a> {
             return Ok(unknown());
         };
         let (takes, gives) = self.tables.callable(at);
-        if args.len() != takes.len() {
+        if typing::call(CallForm::Explicit, takes.len(), args.len(), false) == CallRule::WrongCount {
             return Err(wrong_count(name, takes.len(), args.len(), pos));
         }
         let mut values = Vec::with_capacity(args.len());

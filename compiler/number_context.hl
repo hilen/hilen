@@ -1,0 +1,88 @@
+Resolver {
+    numeric_literal(id: I64, want: I64) -> Bool {
+        if id < 0 or not operand(want).numeric { return false }
+        item = program.expressions[id]
+        if item.kind != SyntaxKind.Atom or item.ty != INT_TYPE { return false }
+        token = program.token(item.site)
+        token.kind == LexKind.Whole and (real_type(want) or literal_fits(integer_spec(want), token.whole, false))
+    }
+
+    number_context(id: I64, want: I64) -> Bool {
+        if want < 0 or not operand(want).numeric or program.expressions[id].ty != INT_TYPE { return false }
+        if numeric_literal(id, want) {
+            program.expressions[id].ty = want
+            return true
+        }
+        if program.expressions[id].kind == SyntaxKind.Binary and real_type(want) {
+            kind = program.token(program.expressions[id].site).kind
+            if kind != LexKind.Plus and kind != LexKind.Minus and kind != LexKind.Star and kind != LexKind.Slash { return false }
+            operands = program.expressions[id].args.clone()
+            for item in operands {
+                if program.expressions[item].ty != want and not number_context(item, want) { return false }
+            }
+            program.expressions[id].ty = want
+            return true
+        }
+        if program.expressions[id].kind != SyntaxKind.Variable { return false }
+        slot = program.expressions[id].target
+        if not local_context(slot, want) { return false }
+        program.expressions[id].ty = want
+        true
+    }
+
+    local_context(slot: I64, want: I64) -> Bool {
+        if slot < 0 or program.locals[slot].ty != INT_TYPE or not operand(want).numeric { return false }
+        site = program.locals[slot].site
+        kind = program.files[site.file].tree.nodes[site.node].kind
+        if kind != SyntaxKind.Variable and kind != SyntaxKind.ForLoop { return false }
+        initial: [I64] = []
+        if kind == SyntaxKind.ForLoop {
+            if not ranges.contains(slot) { return false }
+            initial = ranges[slot].clone()
+        } else {
+            for step in program.statements {
+                if step.local != slot { continue }
+                if step.kind != SyntaxKind.Declare { return false }
+                initial.append(step.args[0])
+            }
+        }
+        if initial.is_empty { return false }
+        for item in initial { if not numeric_literal(item, want) { return false } }
+        for item in initial { program.expressions[item].ty = want }
+        program.locals[slot].ty = want
+        for i = 0..program.expressions.count {
+            if program.expressions[i].kind == SyntaxKind.Variable and program.expressions[i].target == slot { program.expressions[i].ty = want }
+        }
+        true
+    }
+
+    check_loop_write(index: I64, slot: I64) -> Result {
+        if slot < 0 { return Ok }
+        site = program.locals[slot].site
+        kind = program.files[site.file].tree.nodes[site.node].kind
+        if kind != SyntaxKind.ForLoop and kind != SyntaxKind.EachLoop { return Ok }
+        role = if kind == SyntaxKind.EachLoop { "element" } else { "counter" }
+        Err(error_at(index, "`{program.locals[slot].name}` is the {role} of its loop and cannot change"))
+    }
+}
+
+integer_limits(ty: I64, name: Text) -> Text {
+    spec = integer_spec(ty)
+    high = U128(1) shl (spec.bits - 1)
+    if spec.signed { return "an `{name}`, which holds -{high} to {high - 1}" }
+    "a `{name}`, which holds 0 to {high + (high - 1)}"
+}
+
+Resolver {
+    describe_number(ty: I64) -> Text {
+        name = program.types[ty].name
+        article = if ty <= LAST_BUILTIN { type_article(name) } else { "a" }
+        "{article} `{name}`"
+    }
+
+    mixed_numbers(index: I64, left: I64, right: I64, op: Text, action: Text) -> Text {
+        first = describe_number(left)
+        second = describe_number(right)
+        error_at(index, "`{op}` {action} 2 numbers of 1 type, but these are {first} and {second}. Change 1 of them, like `{program.types[left].name}(..)`")
+    }
+}

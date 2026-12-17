@@ -1,0 +1,271 @@
+APP = `[package]
+name = "app"
+`
+GEO = `[package]
+name = "geo"
+`
+BY_PATH = `[package]
+name = "app"
+
+[dependencies]
+geo = { path = "../geo" }
+`
+BY_FILE = `[package]
+name = "app"
+
+[dependencies]
+geo = { lib = "../geo/geo.hllib" }
+`
+DOUBLE = `// Twice a number.
+double F64 = 2 * a
+`
+HALF = "half F64 = a / 2\n"
+CALL_DOUBLE = `main {
+    print(geo.double(3))
+}
+`
+
+Editor {
+    exported -> Text = "hilen:export/geo.hl?project=" + "{root}/app".split("/").join("%2F")
+
+    notice(uri: Text, count: I64) -> Result<Packet> {
+        message = problems?
+        if message.at("uri").string != uri or message.at("diagnostics").items.count != count {
+            return Err(message.raw.clone())
+        }
+        Ok(message)
+    }
+
+    gm -> Result<Text> {
+        put([
+            "gm/hilen.toml": `[package]
+            name = "gm"
+            `
+            "gm/hello.hl": `hello = "hello from gm"
+
+            secret = 1
+            `
+            "gm/export.hl": "hello\n"
+        ])?
+        uri = file("gm/export.hl")
+        clean(uri.clone(), "hello\n")?
+        Ok(uri)
+    }
+}
+
+test a_file_of_a_project_knows_the_other_files_and_the_libraries {
+    editor = start_editor!
+    text = `main {
+        print(half(double(3)))
+    }
+    `
+    editor.put([
+        "geo/hilen.toml": GEO
+        "geo/a.hl": DOUBLE
+        "geo/export.hl": "double\n"
+        "app/hilen.toml": BY_PATH
+        "app/a.hl": HALF
+        "app/b.hl": text.clone()
+    ])!
+    first = editor.file("app/a.hl")
+    second = editor.file("app/b.hl")
+    editor.clean(second, text.clone())!
+    expect(editor.hover(second, 1, 11)! == markdown("fn half(a: F64) -> F64"))
+    expect(editor.target(second, 1, 11)! == first + " half")
+    expect(editor.hover(second, 1, 16)! == markdown("fn double(a: F64) -> F64"))
+    expect(editor.target(second, 1, 16)! == editor.file("geo/a.hl") + " double")
+    expect(editor.text_at(editor.exported)!.contains("double F64 -> F64 = 2 * a"))
+    wrong = "half F64 = nope\n"
+    editor.put(["app/a.hl": wrong.clone()])!
+    editor.retype(second, 2, text.clone())!
+    expect(editor.notice(second, 0)!.at("version").number == 2)
+    other = editor.notice(first, 1)!
+    expect(other.at("version").raw == "null")
+    expect(other.at("diagnostics.0.message").string == #`unknown name `nope``#)
+    expect(other.at("diagnostics.0.range").is_range(0, 11, 15))
+    editor.open(first, HALF)!
+    editor.notice(first, 0)!
+    editor.notice(second, 0)!
+    editor.retype(second, 3, text.clone())!
+    for i = 0..2 { expect(editor.problems!.at("diagnostics").items.is_empty) }
+    editor.retype(second, 4, `main {
+        print(half(tripple(3)))
+    }
+    `)!
+    issues = editor.problems!.at("diagnostics").items
+    expect(issues.count == 1)
+    expect(issues[0].at("message").string == #`unknown function `tripple``#)
+    expect(issues[0].at("range.start").line == 1)
+    expect(issues[0].at("range.start").column == 15)
+    editor.notice(first, 0)!
+    editor.retype(second, 5, text.clone())!
+    for i = 0..2 { expect(editor.problems!.at("diagnostics").items.is_empty) }
+    editor.retype(first, 2, wrong)!
+    changed = editor.notice(first, 1)!
+    expect(changed.at("version").number == 2)
+    expect(changed.at("diagnostics.0.range").is_range(0, 11, 15))
+    editor.notice(second, 0)!
+    editor.tell("textDocument/didClose", `{"textDocument":{"uri":` + json(first) + "}}")!
+    editor.notice(first, 0)!
+    editor.notice(second, 0)!
+    editor.notice(first, 1)!
+    editor.put(["app/a.hl": HALF])!
+    editor.retype(second, 6, text)!
+    editor.notice(second, 0)!
+    editor.notice(first, 0)!
+    editor.end!
+}
+
+test a_mistake_about_a_library_shows_in_the_project_file {
+    editor = start_editor!
+    text = `main {
+        print(1)
+    }
+    `
+    editor.put(["app/hilen.toml": BY_FILE "app/b.hl": text.clone()])!
+    file = editor.file("app/b.hl")
+    manifest = editor.file("app/hilen.toml")
+    editor.open(file, text.clone())!
+    editor.notice(file, 0)!
+    missing = editor.notice(manifest, 1)!.at("diagnostics.0")
+    expect(missing.at("message").string.contains("geo.hllib"))
+    expect(missing.at("range").is_range(4, 0, 3))
+    editor.put(["app/hilen.toml": APP + "\n[dependencies]\ngeo = \n"])!
+    editor.retype(file, 2, text.clone())!
+    expect(editor.problems!.at("diagnostics").items.is_empty)
+    expect(editor.notice(manifest, 1)!.at("diagnostics.0.range.start").line == 4)
+    editor.put(["app/hilen.toml": APP])!
+    editor.retype(file, 3, text)!
+    editor.notice(file, 0)!
+    editor.notice(manifest, 0)!
+    editor.end!
+}
+
+test a_function_of_a_library_file_leads_to_what_it_exports {
+    editor = start_editor!
+    text = `main {
+        print(double(3))
+    }
+    `
+    editor.put([
+        "geo/hilen.toml": GEO
+        "geo/a.hl": "double F64 = 2 * a\n"
+        "geo/export.hl": "double\n"
+        "app/hilen.toml": BY_FILE
+        "app/main.hl": text.clone()
+    ])!
+    compiler = resolve_path(env("HILEN_TEST_COMPILER")!)!
+    built = capture_with(compiler, ["geo"], editor.root, ["XDG_CACHE_HOME": join_path(editor.root, ".cache")])!
+    expect(built.code == 0)
+    file = editor.file("app/main.hl")
+    editor.clean(file, text)!
+    expect(editor.target(file, 1, 11)! == editor.exported + " double")
+    editor.end!
+}
+
+test a_name_with_its_library_in_front_leads_to_the_library {
+    editor = start_editor!
+    editor.put([
+        "geo/hilen.toml": GEO
+        "geo/a.hl": DOUBLE
+        "geo/export.hl": "double\n"
+        "app/hilen.toml": BY_PATH
+        "app/b.hl": CALL_DOUBLE
+    ])!
+    file = editor.file("app/b.hl")
+    editor.clean(file, CALL_DOUBLE)!
+    expect(editor.hover(file, 1, 15)! == markdown("fn double(a: F64) -> F64"))
+    expect(editor.target(file, 1, 15)! == editor.exported + " double")
+    expect(editor.hover(file, 1, 11)! == #````toml
+    geo = { path = "../geo" }
+    ````#)
+    defined = editor.defined(file, 1, 11)!
+    expect(defined.at("uri").string == editor.exported)
+    expect(defined.at("range").is_range(0, 0, 0))
+    editor.end!
+}
+
+test a_rename_changes_every_file_of_the_project {
+    editor = start_editor!
+    text = `main {
+        print(half(4))
+    }
+    `
+    editor.put([
+        "app/hilen.toml": APP
+        "app/a.hl": HALF
+        "app/b.hl": text.clone()
+        "app/c.hl": "quarter F64 = half(half(a))\n"
+    ])!
+    file = editor.file("app/b.hl")
+    editor.clean(file, text)!
+    refs = editor.request("references", file, 1, 11, `,"context":{"includeDeclaration":true}`)!.items
+    expect(positions(refs) == "1:10 0:0 0:14 0:19")
+    order = ["b" "a" "c" "c"]
+    for i = 0..4 { expect(refs[i].at("uri").string == editor.file("app/{order[i]}.hl")) }
+    edit = editor.renamed(file, 1, 11, "halve")!
+    expect(rpc_parts(edit.raw.clone(), true)!.count == 3)
+    starts = ["1:10" "0:0" "0:14 0:19"]
+    for i = 0..3 {
+        updates = edit.field(editor.file("app/{order[i]}.hl")).items
+        expect(positions(updates) == starts[i])
+        for item in updates { expect(item.at("newText").string == "halve") }
+    }
+    editor.end!
+}
+
+test an_open_export_is_read_again_when_its_library_changes {
+    editor = start_editor!
+    editor.put([
+        "geo/hilen.toml": GEO
+        "geo/a.hl": "double F64 = 2 * a\n\norigin -> F64 = 0\n"
+        "geo/export.hl": "double\norigin\n"
+        "app/hilen.toml": BY_PATH
+        "app/b.hl": CALL_DOUBLE
+    ])!
+    export = editor.exported
+    first = editor.text_at(export)!
+    expect(first.contains("double F64 -> F64 = 2 * a"))
+    expect(first.contains("origin -> F64 = 0"))
+    editor.clean(export, first)!
+    expect(editor.document("codeLens", export)!.items.is_empty)
+    file = editor.file("app/b.hl")
+    editor.clean(file, CALL_DOUBLE)!
+    editor.put(["geo/a.hl": "double F64 = 3 * a\n\norigin -> F64 = 0\n"])!
+    editor.retype(file, 2, CALL_DOUBLE)!
+    expect(editor.problems!.at("diagnostics").items.is_empty)
+    refresh = editor.read!
+    expect(refresh.at("method").string == "workspace/textDocumentContent/refresh")
+    editor.send(`{"jsonrpc":"2.0","id":` + refresh.at("id").raw + `,"result":null}`)!
+    expect(refresh.at("params.uri").string == export)
+    second = editor.text_at(export)!
+    expect(second.contains("double F64 -> F64 = 3 * a"))
+    editor.retype(export, 2, second)!
+    expect(editor.problems!.at("diagnostics").items.is_empty)
+    editor.retype(file, 3, CALL_DOUBLE)!
+    expect(editor.problems!.at("diagnostics").items.is_empty)
+    editor.end!
+}
+
+test script_in_a_subfolder_sees_shared_code {
+    editor = start_editor!
+    editor.put([
+        "hilen.toml": `[package]
+        name = "tools"
+        `
+        "shared.hl": HALF
+        "other.hl": `#!/usr/bin/env hl
+        main { print(0) }
+        `
+    ])!
+    uri = editor.file("bin/first")
+    editor.open(uri, `#!/usr/bin/env hl
+    main { print(half(2)) }
+    `)!
+    editor.notice(uri, 0)!
+    editor.retype(uri, 2, `#!/usr/bin/env hl
+    main { print(nope) }
+    `)!
+    expect(editor.problems!.at("diagnostics.0.range.start").line == 1)
+    editor.end!
+}

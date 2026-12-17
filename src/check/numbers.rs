@@ -20,11 +20,12 @@ use super::{
     body::Scope,
     call::wrong_count,
     template::{Pattern, Told},
+    typing::{ExpressionRule as Rule, Operation, TreeRule, operator_tree},
 };
 use crate::{
     ast::{self, BinaryOp, ExprKind as Source},
     error::{Error, Pos},
-    number::{self, Whole, common, fits},
+    number,
     typed::{Expr, ExprKind, Type},
 };
 
@@ -48,21 +49,19 @@ pub(super) enum Reading {
     Knows(Decided),
 }
 
-#[derive(Clone, Copy)]
-enum Slot {
-    /// No use settled the number. One with a `.` is no whole number.
-    Free {
-        dotted: bool,
-    },
-    /// It is one number with the open number of this number.
-    Same(u32),
-    Is(Type),
-}
+#[cfg(any(test, bootstrap))]
+mod reference;
+#[cfg(not(bootstrap))]
+mod native;
+#[cfg(bootstrap)]
+use reference::{Slots, alone};
+#[cfg(not(bootstrap))]
+use native::{Slots, alone};
 
 /// The open numbers of the first read.
 #[derive(Default)]
 pub(super) struct Open {
-    slots: Vec<Slot>,
+    slots: Slots,
     /// The open number of each written number, with its place.
     written: Vec<(Pos, u32)>,
     /// What the function that is read gives, as an open number, when a
@@ -122,86 +121,19 @@ pub(super) fn decide(mut first: impl FnMut(Reading) -> Reading) -> Reading {
     found.second()
 }
 
-/// The type of a written number that no use settled.
-fn alone(dotted: bool) -> Type {
-    if dotted {
-        Type::Real
-    } else {
-        Type::Whole(Whole::I64)
-    }
-}
-
 impl Open {
-    /// A new open number that stands for no written one.
-    fn free(&mut self, dotted: bool) -> u32 {
-        let number = u32::try_from(self.slots.len()).unwrap_or(u32::MAX);
-        self.slots.push(Slot::Free { dotted });
-        number
-    }
-
     fn fresh(&mut self, pos: Pos, dotted: bool) -> u32 {
-        let number = self.free(dotted);
+        let number = self.slots.free(dotted);
         self.written.push((pos, number));
         number
     }
 
-    /// The open number that stands for this one and for every one that
-    /// met it.
-    fn root(&self, mut number: u32) -> u32 {
-        while let Some(Slot::Same(next)) = self.slots.get(number as usize) {
-            number = *next;
-        }
-        number
-    }
-
-    fn slot(&self, number: u32) -> Slot {
-        let root = self.root(number) as usize;
-        self.slots
-            .get(root)
-            .copied()
-            .unwrap_or(Slot::Free { dotted: false })
-    }
-
-    /// Gives the number its type, when no use did so far. A number with
-    /// a `.` takes no whole type, the second read tells that mistake.
-    fn settle(&mut self, number: u32, ty: Type) {
-        let root = self.root(number) as usize;
-        let Some(Slot::Free { dotted }) = self.slots.get(root).copied() else {
-            return;
-        };
-        if !(dotted && matches!(ty, Type::Whole(_))) {
-            self.slots[root] = Slot::Is(ty);
-        }
-    }
-
-    /// Makes 2 open numbers one.
-    fn join(&mut self, one: u32, other: u32) {
-        let (one, other) = (self.root(one), self.root(other));
-        if one == other {
-            return;
-        }
-        match (self.slot(one), self.slot(other)) {
-            (Slot::Free { dotted: first }, Slot::Free { dotted: second }) => {
-                self.slots[other as usize] = Slot::Free {
-                    dotted: first || second,
-                };
-                self.slots[one as usize] = Slot::Same(other);
-            }
-            (Slot::Free { .. }, Slot::Is(ty)) => self.settle(one, ty),
-            (Slot::Is(ty), Slot::Free { .. }) => self.settle(other, ty),
-            _ => {}
-        }
-    }
-
-    /// The type of each written number as the read left it.
     fn decided(&self) -> Decided {
         let mut found: HashMap<Pos, (Type, bool)> = HashMap::new();
         for (pos, number) in &self.written {
-            let (ty, settled) = match self.slot(*number) {
-                Slot::Is(ty) => (ty, true),
-                Slot::Free { dotted } => (alone(dotted), false),
-                Slot::Same(_) => continue,
-            };
+            let (ty, dotted) = self.slots.resolve(*number);
+            let settled = !matches!(ty, Type::Open(_));
+            let ty = if settled { ty } else { alone(dotted) };
             // A statement like `xs[0] += 1` reads its `0` 2 times. The
             // read that a use settled tells the type.
             let known = found.get(pos).is_some_and(|(_, settled)| *settled);
@@ -220,10 +152,7 @@ impl<'a> Scope<'a> {
         let (Type::Open(number), Reading::Finds(open)) = (ty, &self.reading) else {
             return ty;
         };
-        match open.slot(number) {
-            Slot::Is(ty) => ty,
-            Slot::Free { .. } | Slot::Same(_) => Type::Open(open.root(number)),
-        }
+        open.slots.resolve(number).0
     }
 
     /// 2 types that have to be the same are. An open number takes the
@@ -236,12 +165,12 @@ impl<'a> Scope<'a> {
         };
         match (one, other) {
             (Type::Open(first), Type::Open(second)) => {
-                open.join(first, second);
+                open.slots.join(first, second);
                 true
             }
             (Type::Open(number), ty) | (ty, Type::Open(number)) => {
                 if ty.is_number() {
-                    open.settle(number, ty);
+                    open.slots.settle(number, ty);
                 }
                 true
             }
@@ -256,12 +185,7 @@ impl<'a> Scope<'a> {
         let (Type::Open(number), Reading::Finds(open)) = (ty, &mut self.reading) else {
             return ty;
         };
-        let Slot::Free { dotted } = open.slot(number) else {
-            return ty;
-        };
-        let pinned = alone(dotted);
-        open.settle(number, pinned);
-        pinned
+        open.slots.pin(number)
     }
 
     /// What a call of the function to itself gives while no read told
@@ -275,7 +199,7 @@ impl<'a> Scope<'a> {
         };
         let number = match open.own {
             Some(number) => number,
-            None => open.free(false),
+            None => open.slots.free(false),
         };
         open.own = Some(number);
         Type::Open(number)
@@ -328,12 +252,16 @@ impl<'a> Scope<'a> {
         } else {
             found
         };
-        if self.meet(found.ty, wanted) {
-            return Ok((found, true));
-        }
         let (from, to) = (self.now(found.ty), self.now(wanted));
-        if from.is_number() && to.is_number() && fits(from, to) {
-            return Ok((changed(found, to), true));
+        match self.tables.expression_rule(Operation::Assign, from, to) {
+            Rule::Infer => {
+                self.meet(from, to);
+                return Ok((found, true));
+            }
+            Rule::Accept => return Ok((found, true)),
+            Rule::Widen => return Ok((changed(found, to), true)),
+            Rule::Reject => {}
+            _ => unreachable!("invalid assignment rule"),
         }
         if let Some(fitting) = self.heap_fit(&found, wanted, pos)? {
             return Ok((fitting, true));
@@ -470,13 +398,14 @@ impl<'a> Scope<'a> {
             None => self.value(arg)?,
         };
         let from = self.now(value.ty);
-        if !self.tables.settled(from) || from == target {
+        let rule = self.tables.expression_rule(Operation::Convert, from, target);
+        if rule == Rule::Accept {
             return Ok(Expr {
                 kind: value.kind,
                 ty: target,
             });
         }
-        if !from.is_number() {
+        if rule == Rule::Reject {
             return Err(Error::at(
                 arg.pos,
                 format!(
@@ -494,59 +423,26 @@ impl<'a> Scope<'a> {
     /// side, and of 2 types the one that holds every value of both.
     pub(super) fn sum(
         &mut self,
+        rule: Rule,
         op: BinaryOp,
         left: Expr,
         right: Expr,
         pos: Pos,
     ) -> Result<Expr, Error> {
         let (first, second) = (self.now(left.ty), self.now(right.ty));
-        let open = |ty: Type| matches!(ty, Type::Open(_));
-        let ty = if open(first) || open(second) {
+        if rule == Rule::Infer {
             self.meet(first, second);
-            match (self.now(first), self.now(second)) {
-                (Type::Open(_), other) => other,
-                (found, _) => found,
-            }
-        } else {
-            let Some(ty) = common(first, second) else {
-                return Err(Error::at(
-                    pos,
-                    format!(
-                        "`{}` works on 2 numbers of 1 type, but these are {} and {}. Change 1 of them, like `{}(..)`",
-                        op.written(),
-                        self.a(first),
-                        self.a(second),
-                        self.type_name(first)
-                    ),
-                ));
-            };
-            ty
-        };
-        Ok(Expr {
-            kind: ExprKind::Binary {
-                op,
-                left: Box::new(to(left, ty)),
-                right: Box::new(to(right, ty)),
-            },
-            ty,
-        })
-    }
-
-    /// 2 numbers an operator or a range has between them are of 1 type, or
-    /// one is open and takes the type of the other. False when neither
-    /// type holds every value of both.
-    pub(super) fn paired(&mut self, one: Type, other: Type) -> bool {
-        let (one, other) = (self.now(one), self.now(other));
-        if matches!(one, Type::Open(_)) || matches!(other, Type::Open(_)) {
-            return self.meet(one, other);
         }
-        common(one, other).is_some()
-    }
-
-    /// The type is a number, or an open number.
-    pub(super) fn counts(&self, ty: Type) -> bool {
-        let ty = self.now(ty);
-        ty.is_number() || matches!(ty, Type::Open(_))
+        let tree = operator_tree(
+            TreeRule::Binary, rule, (left.ty, self.now(first)), (right.ty, self.now(second)),
+        );
+        if tree.root == TreeRule::Incompatible {
+            return Err(Error::at(pos, format!(
+                "`{}` works on 2 numbers of 1 type, but these are {} and {}. Change 1 of them, like `{}(..)`",
+                op.written(), self.a(first), self.a(second), self.type_name(first)
+            )));
+        }
+        Ok(tree.pair(left, right, Some(op)))
     }
 
     /// An open number next to a value that is no number, like the `2` of
@@ -565,12 +461,7 @@ impl<'a> Scope<'a> {
             } else {
                 (other, *ty)
             };
-            tables
-                .operators
-                .contains_key(&(left, Operator::Binary(op, right)))
-                || !tables
-                    .operators_for(op.written(), left, Some(right))
-                    .is_empty()
+            tables.dispatch(left, Operator::Binary(op, right)) != super::template::Dispatch::Missing
         })
     }
 

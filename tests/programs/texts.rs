@@ -1,6 +1,8 @@
 //! Texts: a text as a value, a text with values in braces, the built in
 //! methods of a text, a text as the key of a dictionary, and `Result`.
 
+mod raw;
+
 use std::{fs::read_to_string, process::Command};
 
 use super::{build, error, freed, run, stops, values};
@@ -194,39 +196,6 @@ main {
     assert_eq!(
         freed(source),
         "2000\n2000\n2001\nxyxyxyxy\n[\"a\" \"bc\"]\none\ntwo\n\n"
-    );
-}
-
-#[test]
-fn a_raw_text_in_backticks_holds_every_letter_as_typed() {
-    let source = "main {
-    print(`{\"x\": \\n {y}}`)
-    text = `{
-      \"x\": 1,
-
-      \"y\": [1, 2]
-    }`
-    print(text)
-    print(`a
-    b`.size + 1)
-    print(`` == \"\")
-}
-";
-    assert_eq!(
-        freed(source),
-        "{\"x\": \\n {y}}\n{\n  \"x\": 1,\n\n  \"y\": [1, 2]\n}\n4\ntrue\n"
-    );
-}
-
-#[test]
-fn a_raw_text_needs_its_end_and_the_indent_of_its_last_line() {
-    assert_eq!(
-        error("main {\n    text = `a\n  b\n    c`\n}\n"),
-        "main.hl:3:1: this line of a raw text has less in front of it than the line of its closing backtick"
-    );
-    assert_eq!(
-        error("main {\n    print(`a)\n}\n"),
-        "main.hl:2:11: this raw text has no backtick at its end"
     );
 }
 

@@ -242,7 +242,7 @@ main {
 "#;
     let dir = folder(&[("main.hl", source)]);
     let output = hilen(&dir, &["run", "main.hl"]);
-    assert_eq!(output.status.code(), Some(2));
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
     assert_eq!(String::from_utf8(output.stdout).unwrap(), "42\n1\n");
     let told = String::from_utf8(output.stderr).unwrap();
     assert_eq!(told.lines().next(), Some("x is no number"));

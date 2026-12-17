@@ -1,0 +1,80 @@
+CEmitter {
+    function_helpers {
+        for id = 0..program.expressions.count {
+            if program.expressions[id].kind != SyntaxKind.Lambda { continue }
+            expr = program.expressions[id].clone()
+            if not expr.fields.is_empty {
+                header += "typedef struct HCapture{id} \{\n    HClosure header;\n"
+                source += "static void h_free_capture{id}(HClosure *state) \{\n    HCapture{id} *env = (HCapture{id}*)state;\n"
+                for field in expr.fields {
+                    ty = program.locals[field].ty
+                    name = type_name(ty)
+                    header += "    {name} f{field};\n"
+                    if owning.contains(ty) { source += "    h_drop{ty}(env->f{field});\n" }
+                }
+                header += "} HCapture{id};\n\n"
+                source += "    free(env);\n    hilen_live--;\n}\n\n"
+            }
+            source += "static inline void h_invoke{id}(HClosure *state, void **args, void *out) \{\n"
+            args: [Text] = []
+            parameters = program.types[expr.ty].inputs.clone()
+            for i = 0..parameters.count {
+                ty = parameters[i]
+                name = type_name(ty)
+                value = "*({name}*)args[{i}]"
+                if expr.target >= 0 {
+                    param = program.functions[expr.target].params[i]
+                    if changed(param) { value = "({name}*)args[{i}]" }
+                    if program.ownership.takes.contains(param) and owning.contains(ty) {
+                        source += "    h_retain{ty}({value});\n"
+                    }
+                }
+                args.append(value)
+            }
+            for field in expr.fields { args.append("((HCapture{id}*)state)->f{field}") }
+            list = args.join(", ")
+            output = program.types[expr.ty].output
+            prefix = if output == UNIT_TYPE { "" } else { "*({type_name(output)}*)out = " }
+            target = if expr.target == MATH_CALL { program.token(expr.site).value.clone() } else { symbol_name(expr.target) }
+            source += "    {prefix}{target}({list});\n}\n\n"
+        }
+    }
+
+    make_function(id: I64, expr: ProgramExpr, line: Text) -> Result {
+        for arg in expr.args {
+            value(arg)?
+            hold(arg, true)
+        }
+        source += "{line}    HFunction t{id} = \{.invoke = h_invoke{id}};\n"
+        if not expr.fields.is_empty {
+            source += "    HCapture{id} *env{id} = malloc(sizeof *env{id});\n"
+            source += "    if (!env{id}) h_fail(__builtin_FILE(), __builtin_LINE(), \"out of memory\");\n    hilen_live++;\n"
+            source += "    env{id}->header.refs = 1;\n    env{id}->header.drop = h_free_capture{id};\n"
+            for i = 0..expr.args.count {
+                source += "    env{id}->f{expr.fields[i]} = t{expr.args[i]};\n"
+            }
+            source += "    t{id}.state = &env{id}->header;\n"
+        }
+        Ok
+    }
+
+    invoke(id: I64, expr: ProgramExpr, line: Text) -> Result {
+        args: [Text] = []
+        for arg in expr.args {
+            value(arg)?
+            hold(arg, false)
+            if arg != expr.args[0] { args.append("&t{arg}") }
+        }
+        base = "t{expr.args[0]}"
+        list = args.join(", ")
+        source += line
+        dest = "NULL"
+        if expr.ty != UNIT_TYPE {
+            ty = type_name(expr.ty)
+            source += "    {ty} t{id} = \{0};\n"
+            dest = "&t{id}"
+        }
+        source += "    {base}.invoke({base}.state, (void*[])\{{list}}, {dest});\n"
+        Ok
+    }
+}

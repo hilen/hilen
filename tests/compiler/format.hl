@@ -1,0 +1,325 @@
+test a_child_struct_keeps_its_parent {
+    expect(compiler.format_source(`Dog:Animal{breed:Text}
+    `)! == `Dog: Animal { breed: Text }
+    `)
+    expect(compiler.format_source(`Cat : geo.Animal {
+    lives:I64
+    }
+    `)! == `Cat: geo.Animal {
+        lives: I64
+    }
+    `)
+}
+
+test the_spaces_of_a_line_follow_its_operators {
+    expect(compiler.format_source(`f F64=a^2+3*a
+    `)! == `f F64 = a^2 + 3 * a
+    `)
+    expect(compiler.format_source(`area( width:F64 ,height :F64 )->F64{width*height}
+    `)! == `area(width: F64, height: F64) -> F64 { width * height }
+    `)
+    expect(compiler.format_source(`main{print (f( 1,2 ) . x)}
+    `)! == `main { print(f(1, 2).x) }
+    `)
+    expect(compiler.format_source(`main{p=Point{x:1 y:2}
+    q=Empty{ }
+    }
+    `)! == `main { p = Point { x: 1 y: 2 }
+        q = Empty {}
+    }
+    `)
+    expect(compiler.format_source(`main{if a<=1{stepped ;}else{print(1)}}
+    `)! == `main { if a <= 1 { stepped; } else { print(1) } }
+    `)
+    expect(compiler.format_source(`main{x=1
+    x+=2
+    x ++
+    }
+    `)! == `main { x = 1
+        x += 2
+        x++
+    }
+    `)
+}
+
+test a_value_in_the_braces_of_a_text_stands_right_at_them {
+    expect(compiler.format_source(`main{print("a {  x+1 } b {f( 2 )}\{ c")}
+    `)! == `main { print("a {x + 1} b {f(2)}\{ c") }
+    `)
+    expect(compiler.format_source(`main{print("{ Point{x:1 y:2} }{"in"}")}
+    `)! == `main { print("{Point { x: 1 y: 2 }}{"in"}") }
+    `)
+}
+
+test a_power_has_no_spaces_and_a_minus_in_front_of_a_value_none_behind_it {
+    expect(compiler.format_source(`main{x= - a - - b
+    print(2 ^ - 1 + (1+2) ^ (3))}
+    `)! == `main { x = -a - -b
+        print(2^-1 + (1 + 2)^(3)) }
+    `)
+    expect(compiler.format_source(`main{print(C{r:1 i:0}^a)}
+    `)! == `main { print(C { r: 1 i: 0 } ^ a) }
+    `)
+}
+
+test the_angle_brackets_of_a_type_stand_at_its_names {
+    expect(compiler.format_source(`Line{from:Pair< Pair <F64> > to:Pair}
+    `)! == `Line { from: Pair<Pair<F64>> to: Pair }
+    `)
+    expect(compiler.format_source(`scale( p:Pair < T > ,k:F64 )->Pair<T>{p}
+    `)! == `scale(p: Pair<T>, k: F64) -> Pair<T> { p }
+    `)
+    expect(compiler.format_source(`total Pair<F64>=a.first
+    main{x:Pair<Pair<F64>>=p
+    }
+    `)! == `total Pair<F64> = a.first
+
+    main { x: Pair<Pair<F64>> = p
+    }
+    `)
+    expect(compiler.format_source(`Line {
+    from: Pair<F64>
+    to: Pair<F64>
+    }
+    main {
+    if a >
+    b { print(a) }
+    }
+    `)! == `Line {
+        from: Pair<F64>
+        to: Pair<F64>
+    }
+
+    main {
+        if a >
+            b { print(a) }
+    }
+    `)
+}
+
+test a_list_stands_in_its_brackets_and_an_index_at_its_value {
+    expect(compiler.format_source(`main{xs:[F64]=[ 3 1  -4 ]
+    d:[Ip:F64?]=[ : ]
+    print(xs[0]+xs[ 1 ])
+    for x in xs{print(x)}
+    }
+    `)! == `main { xs: [F64] = [3 1 -4]
+        d: [Ip: F64?] = [:]
+        print(xs[0] + xs[1])
+        for x in xs { print(x) }
+    }
+    `)
+    expect(compiler.format_source(`main{
+    grid=[
+    [1 0]
+    [0 1]
+    ]
+    }
+    `)! == `main {
+        grid = [
+            [1 0]
+            [0 1]
+        ]
+    }
+    `)
+}
+
+test a_question_mark_and_an_exclamation_stand_at_their_value {
+    expect(compiler.format_source(`main{x=f(1)!
+    y=g(x)? +1
+    print(xs![0].count ==x! ,y)}
+    `)! == `main { x = f(1)!
+        y = g(x)? + 1
+        print(xs![0].count == x!, y) }
+    `)
+}
+
+test a_range_stands_at_its_ends_and_a_word_of_logic_has_spaces {
+    expect(compiler.format_source(`main{for i=1 ..= 3{print(i)}}
+    `)! == `main { for i = 1..=3 { print(i) } }
+    `)
+    expect(compiler.format_source(`main{for i=1 .. n-1{if not done and(i>0 or i<=-1){break}
+    continue}
+    while 0<=x<1{x+=1}
+    }
+    `)! == `main { for i = 1..n - 1 { if not done and (i > 0 or i <= -1) { break }
+            continue }
+        while 0 <= x < 1 { x += 1 }
+    }
+    `)
+    expect(compiler.format_source(`main{
+    ok=a>0 and
+    b<1
+    }
+    `)! == `main {
+        ok = a > 0 and
+            b < 1
+    }
+    `)
+}
+
+test a_hidden_body_of_an_export_keeps_its_spaces {
+    expect(compiler.format_source(`area(w:F64,h:F64)->F64{..}
+    P{
+    move F64->F64{self=..}
+    }
+    `)! == `area(w: F64, h: F64) -> F64 { .. }
+    P {
+        move F64 -> F64 { self = .. }
+    }
+    `)
+    expect(compiler.format_source(`f(p:geo . Point,k:F64)->geo.Point=geo.Point{x:k y:geo.TAU}
+    `)! == `f(p: geo.Point, k: F64) -> geo.Point = geo.Point { x: k y: geo.TAU }
+    `)
+}
+
+test an_operator_that_names_a_method_is_a_word {
+    expect(compiler.format_source(`V{x:F64 y:F64}
+    V{
+    +V=V{x:x+a.x y:y+a.y}
+    -=V{x:-x y:-y}
+    ^F64=self
+    }
+    `)! == `V { x: F64 y: F64 }
+    V {
+        + V = V { x: x + a.x y: y + a.y }
+
+        - = V { x: -x y: -y }
+
+        ^ F64 = self
+    }
+    `)
+}
+
+test an_arm_keeps_the_space_in_front_of_a_value_in_brackets {
+    expect(compiler.format_source(`Shape {
+    Circle( F64 )
+    Rect(F64   F64)
+      Dot
+    }
+
+    main {
+    s = Shape.Rect(3   -4)
+    x = s {
+    Circle(r)   r
+    Dot (1+1)*2
+    _ 0
+    }
+    }
+    `)! == `Shape {
+        Circle(F64)
+        Rect(F64 F64)
+        Dot
+    }
+
+    main {
+        s = Shape.Rect(3 -4)
+        x = s {
+            Circle(r) r
+            Dot (1 + 1) * 2
+            _ 0
+        }
+    }
+    `)
+}
+
+test the_brackets_set_the_indent_and_the_empty_lines_shrink {
+    expect(compiler.format_source(`
+
+    main {
+
+    x = (1 +
+    2)
+            if x > 1 {
+    print(x)
+
+    }
+
+
+        y = x +
+        1
+
+    }`)! == `main {
+        x = (1 +
+            2)
+        if x > 1 {
+            print(x)
+        }
+
+        y = x +
+            1
+    }
+    `)
+}
+
+test a_comment_stays_with_the_spaces_in_front_of_it {
+    expect(compiler.format_source(`// top  
+    main { // start
+      x = 1   // one
+            // alone
+
+      print(x)// out
+    }
+    `)! == `// top
+    main { // start
+        x = 1   // one
+        // alone
+
+        print(x) // out
+    }
+    `)
+}
+
+test the_lines_stay_as_typed {
+    source = `Counter { count: F64 }
+
+    Counter {
+        bump { count = count + 1 }
+
+        next { count = count + 1 count }
+    }
+    `
+    expect(compiler.format_source(source.clone())! == source)
+    expect(compiler.format_source("")! == "")
+}
+
+test a_text_that_does_not_parse_gets_no_format {
+    compiler.format_source(`main {
+        print(1 +)
+    }
+    `) {
+        Ok(_) expect(false)
+        Err(why) expect(why == #`<stdin>:2:14: expected a number, a name or `(`, found `)``#)
+    }
+    compiler.format_source(`main {
+        x = 1 $
+    }
+    `) {
+        Ok(_) expect(false)
+        Err(why) expect(why == #`<stdin>:2:11: unexpected character `$``#)
+    }
+}
+
+formatted_files(folder: Text, unchanged: Bool) -> Result<I64> {
+    count = 0
+    for name in read_folder(folder)? {
+        path = join_path(folder, name.clone())
+        if folder_exists(path) {
+            count += formatted_files(path, unchanged)?
+        } else if name.ends_with(".hl") {
+            text = read_file(path)?
+            once = compiler.format_source(text.clone())?
+            twice = compiler.format_source(once.clone())?
+            if twice != once { return Err("{path} changes on a second format") }
+            if unchanged and once != text { return Err("{path} is not formatted") }
+            count++
+        }
+    }
+    Ok(count)
+}
+
+test the_standard_library_and_the_examples_are_formatted {
+    expect(formatted_files("std", false)! == 22)
+    expect(formatted_files("tests/sources", true)! == 17)
+    expect(formatted_files("examples", true)! > 0)
+}

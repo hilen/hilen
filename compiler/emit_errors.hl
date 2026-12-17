@@ -1,0 +1,59 @@
+CEmitter {
+    propagate(id: I64, expr: ProgramExpr, arg: I64, line: Text) {
+        owner = program.expressions[arg].ty
+        error = case_name(owner, 1)
+        source += "{line}    if (t{arg}.tag == {error}) \{\n"
+        i = pending.count
+        while i > 0 {
+            i = i - 1
+            temporary = pending[i].id
+            release(temporary)
+        }
+        locals = program.ownership.early[id].clone()
+        cleanup(locals)
+        fields = program.types[owner].payloads[1].clone()
+        forced = program.token(expr.site).kind == LexKind.Exclamation
+        if expr.target == program.entry or program.tests.contains(expr.target) or program.functions[expr.target].name == "main" or forced {
+            source += "    fflush(stdout);\n"
+            if program.types[owner].family == "Option" or forced {
+                op = if forced { "!" } else { "?" }
+                file = file_name(program.files[expr.site.file].path.clone())
+                prefix = "{file}:{expr.site.pos.line}:{expr.site.pos.column}: `{op}` found "
+                if program.types[owner].family == "Option" {
+                    message = c_quoted("{prefix}`None`\n")
+                    source += "    fputs({message}, stderr);\n"
+                } else {
+                    message = c_quoted(prefix)
+                    source += "    fputs({message}, stderr);\n"
+                    print_value(owner, "t{arg}", false, "(HWriter)\{.file = stderr}")
+                    source += "    fputc('\\n', stderr);\n"
+                }
+            } else {
+                source += "    fputs(\"error: \", stderr);\n"
+                if not fields.is_empty {
+                    ty = program.locals[fields[0]].ty
+                    print_value(ty, "t{arg}.f{fields[0]}", false, "(HWriter)\{.file = stderr}")
+                }
+                source += "    fputc('\\n', stderr);\n"
+            }
+            release(arg)
+            source += "    exit(1);\n"
+        } else {
+            result = program.functions[expr.target].result
+            tag = case_name(result, 1)
+            ty = type_name(result)
+            source += "    return ({ty})\{.tag = {tag}"
+            if not fields.is_empty {
+                dest = program.types[result].payloads[1][0]
+                source += ", .f{dest} = t{arg}.f{fields[0]}"
+            }
+            source += "};\n"
+        }
+        source += "    }\n"
+        if expr.ty != UNIT_TYPE {
+            ty = type_name(expr.ty)
+            field = program.types[owner].payloads[0][0]
+            source += "{line}    {ty} t{id} = t{arg}.f{field};\n"
+        }
+    }
+}

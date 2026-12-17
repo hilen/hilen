@@ -1,0 +1,189 @@
+OBJECT_MAGIC = "HILENST2"
+OBJECT_RUNTIME = embed_text("../compiler/emit_runtime.hl")
+OBJECT_COMPILER = embed_text("../compiler/emit.hl")
+OBJECT_TYPES = embed_text("../compiler/program.hl")
+
+object_identity -> Result<Text> {
+    machine = capture("cc", ["-dumpmachine"])?
+    if machine.code != 0 { return Err(machine.errors) }
+    Ok("standalone-1-{machine.output.trim}-{OBJECT_COMPILER.hash}-{OBJECT_RUNTIME.hash}-{OBJECT_TYPES.hash}")
+}
+
+Requirement {
+    owner: Text
+    name: Text
+    api: Text
+}
+
+ObjectArchive {
+    needs: [Requirement]
+    links: [Text]
+    identity: Text
+    package: Text
+    display: Text
+    signatures: Text
+    names: Text
+    object: [U8]
+}
+
+object_stamp(bytes: [U8]) -> I64 {
+    hash = 0
+    for byte in bytes { hash = (hash * 257 + I64(byte)) % 2147483647 }
+    hash
+}
+
+LibraryFile {
+    store(bytes: [U8]) {
+        size = bytes.count
+        for i = 0..8 {
+            data.append(U8(size % 256))
+            size = size / 256
+        }
+        for byte in bytes { data.append(byte) }
+    }
+
+    native -> Result<ObjectArchive> {
+        if data.count < OBJECT_MAGIC.size { return Err("missing library header") }
+        for i = 0..OBJECT_MAGIC.size {
+            if data[i] != OBJECT_MAGIC.byte(i) { return Err("incompatible .hllib compiler, rebuild the library with standalone") }
+        }
+        at = OBJECT_MAGIC.size
+        identity = text?
+        package = text?
+        display = text?
+        signatures = text?
+        names = text?
+        needs: [Requirement] = []
+        count = number?
+        for i = 0..count {
+            name = text?
+            api = text?
+            needs.append(Requirement { owner: package.clone() name: name api: api })
+        }
+        links = text?.lines
+        stamp = text?
+        size = frame?
+        if size == 0 or at + size != data.count { return Err("invalid library object size") }
+        object = data.slice(at, at + size - 1).clone()
+        if stamp != "{object_stamp(object)}" { return Err("library object checksum mismatch") }
+        Ok(ObjectArchive { needs: needs links: links identity: identity package: package display: display signatures: signatures names: names object: object })
+    }
+}
+
+ObjectArchive {
+    save(path: Text) -> Result {
+        if file_exists(path) {
+            old = LibraryFile { data: read_bytes(path)? at: 0 }
+            known = old.native?
+            if known.package != package { return Err("{path}: refusing to replace a different library") }
+        }
+        temp = "{path}-{now.stamp}-{I64(random * 1000000000)}"
+        write_bytes(temp, encoded)?
+        rename(temp, path)
+    }
+
+    encoded -> [U8] {
+        file = LibraryFile { data: OBJECT_MAGIC.bytes at: 0 }
+        file.store(identity.bytes)
+        file.store(package.bytes)
+        file.store(display.bytes)
+        file.store(signatures.bytes)
+        file.store(names.bytes)
+        count = needs.count
+        for i = 0..8 {
+            file.data.append(U8(count % 256))
+            count = count / 256
+        }
+        for item in needs {
+            file.store(item.name.bytes)
+            file.store(item.api.bytes)
+        }
+        file.store(links.join("\n").bytes)
+        file.store("{object_stamp(object)}".bytes)
+        file.store(object)
+        file.data
+    }
+}
+
+Project {
+    interface_text(program: compiler.TypedProgram, key: Text) -> Result<Text> {
+        for unit in program.files {
+            if unit.package != key { continue }
+            if unit.prebuilt { return Ok(interfaces[key].clone()) }
+            view = LibraryView { package: key program: program.clone() sources: sources.clone() exports: unit.exports.clone() private: Set<Text>() }
+            return view.public_text
+        }
+        Err("missing library {key}")
+    }
+
+    prepare_links(program: compiler.TypedProgram) -> Result {
+        for item in requirements {
+            if interface_text(program, item.name.clone())? != item.api {
+                return Err("`{item.owner}` was built with another `{item.name}`, build `{item.owner}` again")
+            }
+        }
+        for link in links {
+            if not program.libraries.contains(link) { program.libraries.append(link.clone()) }
+        }
+        Ok
+    }
+
+    add_archive(path: Text, key: Text, siblings: [Text]) -> Result {
+        file = LibraryFile { data: read_bytes(path)? at: 0 }
+        archive = file.native?
+        if archive.identity != object_identity? { return Err("{path}: incompatible compiler or target, rebuild this library") }
+        if archive.package != key { return Err("{path}: expected library {key}, found {archive.package}") }
+        unit = source_unit(path.clone(), archive.signatures.clone())?
+        for item in archive.needs {
+            if not siblings.contains(item.name) {
+                return Err("{path}: `{key}` uses the library `{item.name}`, name it in the project file too")
+            }
+            unit.imports.append(item.name.clone())
+            requirements.append(item.clone())
+        }
+        for link in archive.links {
+            if not link.is_empty and not links.contains(link) { links.append(link.clone()) }
+        }
+        unit.prebuilt = true
+        unit.package = key.clone()
+        unit.exports = archive.names.lines
+        interfaces[key.clone()] = archive.display
+        sources[path] = archive.signatures
+        files.append(unit)
+        objects[key] = archive.object
+        Ok
+    }
+}
+
+build_library(project: Project, flags: [Text]) -> Result<U8> {
+    program = compiler.check_entry(project.files.clone(), "")?
+    project.prepare_links(program)?
+    needs: [Requirement] = []
+    imports = project.files[0].imports.clone()
+    for key in imports {
+        api = project.interface_text(program, key.clone())?
+        needs.append(Requirement { owner: project.name.clone() name: key.clone() api: api })
+    }
+    view = LibraryView { program: program sources: project.sources exports: project.exports.clone() private: Set<Text>() }
+    display = view.public_text?
+    view.signatures = true
+    signatures = view.public_text?
+    view.program.module = project.name.clone()
+    generated = compiler.generate_c(view.program)?
+    output = join_path(project.folder, "target/.c/{project.name}/object-{now.stamp}-{I64(random * 1000000000)}")
+    make_folder(output)?
+    if not read_folder(output)?.is_empty { return Err("{output}: build folder must be empty") }
+    write_file(join_path(output, "program.h"), generated.header)?
+    write_file(join_path(output, "program.c"), generated.source)?
+    write_runtime(output)?
+    arguments = ["-std=c23" "-pthread" "-c" "program.c" "-o" "library.o"]
+    for flag in flags { arguments.append(flag.clone()) }
+    status = run_with("cc", arguments, output, [:])?
+    if status != 0 { return Err("cc exited with status {status}") }
+    object = read_bytes(join_path(output, "library.o"))?
+    names = project.exports.join("\n")
+    path = join_path(project.folder, "{project.name}.hllib")
+    archive = ObjectArchive { needs: needs links: generated.libraries package: project.name identity: object_identity? display: display signatures: signatures names: names object: object }
+    archive.save(path)?
+    Ok(0)
+}

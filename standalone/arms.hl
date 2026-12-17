@@ -1,0 +1,76 @@
+editor_arms(text: Text, params: [Text: Text], utf8: Bool) -> Result<Text> {
+    if rpc_text(params, "ch")? != "\n" { return Ok("[]") }
+    point = editor_point(rpc_field(params, "position"))?
+    at = editor_offset(text, point, utf8)
+    options = rpc_object(rpc_field(params, "options"))?
+    step = "\t"
+    if rpc_field(options, "insertSpaces") == "true" {
+        width = I64(rpc_field(options, "tabSize").number.value_or(4))
+        if width < 0 or width > 256 { return Err("invalid tab size") }
+        step = ""
+        for i = 0..width { step += " " }
+    }
+    compiler.parse_document(text.clone(), true) {
+        Err(_) { return Ok("[]") }
+        Ok(tree) {
+            start = -1
+            end = -1
+            gives = false
+            subject = -1
+            for node in tree.nodes {
+                if node.kind != compiler.SyntaxKind.MatchValue or node.parts.count != 2 { continue }
+                open = node.parts[1]
+                before = tree.tokens[open].end
+                after = tree.tokens[open + 1].start.offset
+                if before > at or after < at or not text.part(before, after - 1).trim.is_empty { continue }
+                start = before
+                end = after
+                subject = tree.nodes[node.parts[0]].token
+                gives = subject > 0 and tree.tokens[subject - 1].kind == compiler.LexKind.Equals
+            }
+            if subject < 0 { return Ok("[]") }
+            name = tree.tokens[subject].value
+            owner = ""
+            for node in tree.nodes {
+                if node.token >= subject { continue }
+                if node.kind == compiler.SyntaxKind.Declare and tree.tokens[node.token].value == name {
+                    ty = tree.nodes[node.parts[0]]
+                    owner = if ty.kind == compiler.SyntaxKind.OptionalType { "Option" } else { tree.tokens[ty.token].value.clone() }
+                }
+                if node.kind == compiler.SyntaxKind.Assign and tree.tokens[tree.nodes[node.parts[0]].token].value == name {
+                    rhs = tree.nodes[node.parts[1]]
+                    if rhs.kind == compiler.SyntaxKind.CaseValue and rhs.parts[0] >= 0 {
+                        owner = tree.tokens[tree.nodes[rhs.parts[0]].token].value.clone()
+                    }
+                }
+            }
+            if owner.is_empty { return Ok("[]") }
+            first = start - 1
+            while first > 0 and text.byte(first - 1) != '\n' { first = first - 1 }
+            stop = first
+            while stop < start and (text.byte(stop) == ' ' or text.byte(stop) == '\t') { stop++ }
+            indent = text.part(first, stop - 1).clone()
+            if not text.part(start, end - 1).ends_with("\n{indent}") { return Ok("[]") }
+            types = if owner == "Option" { compiler.parse_source(embed_text("../std/option.hl"))? }
+            else if owner == "Result" { compiler.parse_source(embed_text("../std/result.hl"))? }
+            else { tree.clone() }
+            arms = ""
+            body = if gives { "0" } else { "\{}" }
+            for node in types.nodes {
+                if node.kind != compiler.SyntaxKind.Enumeration or types.tokens[node.token].value != owner { continue }
+                for i = 2..node.parts.count {
+                    variant = types.nodes[node.parts[i]]
+                    args: [Text] = []
+                    for arg in variant.parts { args.append("_") }
+                    label = types.tokens[variant.token].value.clone()
+                    if not args.is_empty { label += "({args.join(" ")})" }
+                    arms += "\n{indent}{step}{label} {body}"
+                }
+            }
+            if arms.is_empty { return Ok("[]") }
+            arms += "\n{indent}"
+            range = EditorRange { start: editor_position(text, start, utf8) end: editor_position(text, end, utf8) }
+            Ok("[\{\"range\":{json(range)},\"newText\":{json(arms)}}]")
+        }
+    }
+}

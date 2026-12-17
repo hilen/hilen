@@ -1,0 +1,120 @@
+Resolver {
+    numeric_record(from: I64, to: I64) -> Bool {
+        if from == to { return true }
+        if from == INT_TYPE and real_type(to) { return true }
+        if from <= LAST_BUILTIN or to <= LAST_BUILTIN { return false }
+        left = program.types[from]
+        right = program.types[to]
+        if left.record < 0 or left.record != right.record { return false }
+        if left.fields.count != right.fields.count { return false }
+        for i = 0..left.fields.count {
+            if not numeric_record(program.locals[left.fields[i]].ty, program.locals[right.fields[i]].ty) { return false }
+        }
+        true
+    }
+
+    literal_origin(id: I64) -> I64 {
+        expr = program.expressions[id]
+        if expr.kind != SyntaxKind.Variable { return id }
+        site = program.locals[expr.target].site
+        if program.files[site.file].tree.nodes[site.node].kind != SyntaxKind.Variable { return NO_INDEX }
+        for step in program.statements {
+            if step.local == expr.target and step.kind == SyntaxKind.Declare { return step.args[0] }
+        }
+        NO_INDEX
+    }
+
+    open_literal(id: I64, want: I64) -> Bool {
+        origin = literal_origin(id)
+        if origin < 0 { return false }
+        item = program.expressions[origin]
+        if item.ty == want { return true }
+        if item.kind == SyntaxKind.Atom { return program.token(item.site).kind == LexKind.Whole and real_type(want) }
+        if item.kind == SyntaxKind.CaseValue and numeric_record(item.ty, want) {
+            fields = holds(want, item.target)
+            if fields.count != item.args.count { return false }
+            for i = 0..item.args.count {
+                if not open_literal(item.args[i], program.locals[fields[i]].ty) { return false }
+            }
+            return true
+        }
+        if item.kind != SyntaxKind.Literal or not numeric_record(item.ty, want) { return false }
+        actual = program.types[item.ty]
+        for i = 0..item.args.count {
+            pos = actual.fields.index_of(item.fields[i])!
+            field = program.types[want].fields[pos]
+            if not open_literal(item.args[i], program.locals[field].ty) { return false }
+        }
+        true
+    }
+
+    constrain_literal(id: I64, want: I64) {
+        item = program.expressions[id].clone()
+        if item.ty == want { return }
+        if item.kind == SyntaxKind.Variable {
+            origin = literal_origin(id)
+            constrain_literal(origin, want)
+            program.locals[item.target].ty = want
+            for i = 0..program.expressions.count {
+                if program.expressions[i].kind == SyntaxKind.Variable and program.expressions[i].target == item.target {
+                    program.expressions[i].ty = want
+                }
+            }
+        } else if item.kind == SyntaxKind.CaseValue {
+            fields = holds(want, item.target)
+            for i = 0..item.args.count {
+                ty = program.locals[fields[i]].ty
+                constrain_literal(item.args[i], ty)
+            }
+        } else if item.kind == SyntaxKind.Literal {
+            for i = 0..item.args.count {
+                pos = program.types[item.ty].fields.index_of(item.fields[i])!
+                field = program.types[want].fields[pos]
+                program.expressions[id].fields[i] = field
+                ty = program.locals[field].ty
+                constrain_literal(item.args[i], ty)
+            }
+        }
+        program.expressions[id].ty = want
+    }
+
+    used_as(index: I64, local_name: Text, owner: I64) -> Result<I64> {
+        if function_id < 0 { return Ok(owner) }
+        head = program.functions[function_id].site
+        if head.file != file { return Ok(owner) }
+        end = node_at(head.node).end
+        for i = index + 1..head.node {
+            use = node_at(i)
+            if use.token >= end { continue }
+            if use.kind == SyntaxKind.Declare and use.parts[0] >= 0 {
+                source = node_at(use.parts[1])
+                if source.kind == SyntaxKind.Variable and name_at(use.parts[1]) == local_name {
+                    expected = type_at_node(use.parts[0])?
+                    if numeric_record(owner, expected) { return Ok(expected) }
+                }
+            }
+            if use.kind != SyntaxKind.Call and use.kind != SyntaxKind.MethodCall { continue }
+            method = use.kind == SyntaxKind.MethodCall
+            args = node_at(if method { use.parts[2] } else { use.parts[1] })
+            for j = 0..args.parts.count {
+                arg = args.parts[j]
+                if node_at(arg).kind != SyntaxKind.Variable or name_at(arg) != local_name { continue }
+                target = NO_INDEX
+                position = j
+                if method {
+                    if name_at(use.parts[0]) != local_name { continue }
+                    name = name_at(i)
+                    target = method_id(owner, name, false)
+                    position++
+                } else {
+                    target = imported(i, 1, NO_INDEX)?
+                }
+                if target < 0 or position >= program.functions[target].params.count { continue }
+                slot = program.functions[target].params[position]
+                ty = program.locals[slot].ty
+                if ty != owner and numeric_record(owner, ty) { return Ok(ty) }
+            }
+        }
+        Ok(owner)
+    }
+}

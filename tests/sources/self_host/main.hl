@@ -1,0 +1,35 @@
+inventory(folder: Text) -> Result {
+    names = read_folder(folder)?
+    parsed = 0
+    total = 0
+    counts: [Text: I64] = [:]
+    for name in names.sorted {
+        if not name.ends_with(".hl") or name == "export.hl" { continue }
+        path = join_path(folder, name.clone())
+        total++
+        source = read_file(path.clone())?
+        compiler.parse_source(source) {
+            Ok(tree) {
+                parsed++
+                for node in tree.nodes {
+                    key = "{node.kind}"
+                    count = counts.get(key.clone()).value_or(0)
+                    counts[key] = count + 1
+                }
+                unit = compiler.SourceUnit { path: path tree: tree }
+                compiler.check_program([unit]) {
+                    Ok(_) print("{name} checked")
+                    Err(why) print(why)
+                }
+            }
+            Err(why) print("{path}:{why}")
+        }
+    }
+    print("{folder} parsed {parsed}/{total}")
+    for key in counts.keys.sorted { print("{key} {counts[key]}") }
+    Ok
+}
+
+main {
+    for folder in args { inventory(folder)? }
+}

@@ -2,7 +2,7 @@ use std::{fs::write, process::Command};
 
 use tempfile::tempdir;
 
-use super::{error, folder, run, run_in, values};
+use super::{compiler_path, error, folder, run, run_in, values};
 
 /// A formula, and a number with more digits than a real holds.
 const FORMULA: &str = r"f F64 = a^2 + 3*a
@@ -31,7 +31,7 @@ fn run_builds_the_program_and_starts_it() {
     let dir = tempdir().unwrap();
     let file = dir.path().join("main.hl");
     write(&file, FORMULA).unwrap();
-    let output = Command::new(env!("CARGO_BIN_EXE_hl"))
+    let output = Command::new(compiler_path())
         .arg("run")
         .arg(&file)
         .output()
@@ -62,7 +62,7 @@ fn run_of_a_source_with_a_mistake_starts_nothing() {
     let dir = tempdir().unwrap();
     let file = dir.path().join("main.hl");
     write(&file, "f F64 {\n    a\n}\n").unwrap();
-    let output = Command::new(env!("CARGO_BIN_EXE_hl"))
+    let output = Command::new(compiler_path())
         .arg("run")
         .arg(&file)
         .output()

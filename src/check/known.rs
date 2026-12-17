@@ -3,11 +3,13 @@
 //! methods of a text. A value the checker knows becomes a constant of the
 //! program, or, like a field, exists only in the checker.
 
-use std::cmp::Ordering;
+#[cfg(not(bootstrap))]
+mod native;
+#[cfg(any(test, bootstrap))]
+mod reference;
 
 use super::{Tables, body::Scope};
 use crate::{
-    ast::{BinaryOp, Comparison, Logic},
     meta::Known,
     number::Whole,
     typed::{Block, Expr, ExprKind, Piece, Statement, Type},
@@ -47,17 +49,32 @@ pub(super) fn constant(expr: &Expr) -> Option<Known> {
             Type::Whole(whole) => Some(Known::Whole(signed(*bits, whole))),
             _ => None,
         },
-        ExprKind::Negate(inner) => match constant(inner)? {
-            Known::Whole(value) => Some(Known::Whole(value.checked_neg()?)),
-            _ => None,
-        },
+        ExprKind::Negate(inner) => {
+            let Known::Whole(value) = constant(inner)? else { return None };
+            #[cfg(bootstrap)]
+            return value.checked_neg().map(Known::Whole);
+            #[cfg(not(bootstrap))]
+            native::negated(value)
+        }
         ExprKind::Constant { value, .. } => constant(value),
         _ => None,
     }
 }
 
-/// The number the bits of a whole number of a type stand for.
 fn signed(bits: u128, whole: Whole) -> i128 {
+    #[cfg(bootstrap)]
+    return reference_signed(bits, whole);
+    #[cfg(not(bootstrap))]
+    {
+        let value = native::integer(bits, whole);
+        #[cfg(test)]
+        assert_eq!(value, reference_signed(bits, whole));
+        value
+    }
+}
+
+#[cfg(any(test, bootstrap))]
+fn reference_signed(bits: u128, whole: Whole) -> i128 {
     if !whole.signed || whole.bits == 128 {
         return bits.cast_signed();
     }
@@ -91,92 +108,29 @@ fn holds_known(expr: &Expr) -> bool {
     }
 }
 
-/// How 2 known values compare, None for an operator that does not order them.
-fn compared(op: Comparison, left: &Known, right: &Known) -> Option<bool> {
-    let order = match (left, right) {
-        (Known::Text(one), Known::Text(other)) => one.as_bytes().cmp(other.as_bytes()),
-        (Known::Whole(one), Known::Whole(other)) => one.cmp(other),
-        _ => {
-            return match op {
-                Comparison::Equal => Some(left == right),
-                Comparison::NotEqual => Some(left != right),
-                Comparison::Less
-                | Comparison::LessEqual
-                | Comparison::Greater
-                | Comparison::GreaterEqual => None,
-            };
-        }
+pub(super) fn text_call<'e>(
+    symbol: &str, values: impl Iterator<Item = &'e Expr> + Clone, result: Type,
+) -> Option<Expr> {
+    let reflected = values.clone().any(is_known);
+    if !reflected && symbol != "Text_add" { return None; }
+    #[cfg(any(test, bootstrap))]
+    let expected = if reflected {
+        reference::known_call(symbol, values.clone())
+    } else {
+        reference::joined_text(symbol, values.clone()).map(Known::Text)
     };
-    Some(match op {
-        Comparison::Equal => order == Ordering::Equal,
-        Comparison::NotEqual => order != Ordering::Equal,
-        Comparison::Less => order == Ordering::Less,
-        Comparison::LessEqual => order != Ordering::Greater,
-        Comparison::Greater => order == Ordering::Greater,
-        Comparison::GreaterEqual => order != Ordering::Less,
-    })
-}
-
-fn whole(value: &Known) -> Option<i128> {
-    match value {
-        Known::Whole(value) => Some(*value),
-        _ => None,
-    }
-}
-
-fn truth(value: &Known) -> Option<bool> {
-    match value {
-        Known::Bool(value) => Some(*value),
-        _ => None,
-    }
-}
-
-fn text(value: &Known) -> Option<&str> {
-    match value {
-        Known::Text(text) => Some(text),
-        _ => None,
-    }
-}
-
-/// The text `+` of 2 texts in quotes or text constants gives. With a
-/// value of reflection on a side `known_call` joins them.
-pub(super) fn joined_text<'e>(
-    symbol: &str,
-    values: impl Iterator<Item = &'e Expr> + Clone,
-) -> Option<String> {
-    if symbol != "Text_add" || values.clone().any(is_known) {
-        return None;
-    }
-    let mut joined = String::new();
-    for value in values {
-        joined.push_str(text(&constant(value)?)?);
-    }
-    Some(joined)
-}
-
-/// What a call of the C function `symbol` of `std/text.hl` gives, when
-/// the checker knows each text it takes and 1 of them is a value of
-/// reflection.
-pub(super) fn known_call<'e>(
-    symbol: &str,
-    values: impl Iterator<Item = &'e Expr> + Clone,
-) -> Option<Known> {
-    if !values.clone().any(is_known) {
-        return None;
-    }
-    let values: Vec<Known> = values.map(constant).collect::<Option<_>>()?;
-    let texts: Vec<&str> = values.iter().map(text).collect::<Option<_>>()?;
-    Some(match (symbol, texts.as_slice()) {
-        ("Text_count", [one]) => Known::Whole(i128::try_from(one.chars().count()).ok()?),
-        ("Text_size", [one]) => Known::Whole(i128::try_from(one.len()).ok()?),
-        ("Text_is_empty", [one]) => Known::Bool(one.is_empty()),
-        ("Text_trim", [one]) => Known::Text(one.trim().to_string()),
-        ("Text_contains", [one, other]) => Known::Bool(one.contains(other)),
-        ("Text_starts_with", [one, other]) => Known::Bool(one.starts_with(other)),
-        ("Text_ends_with", [one, other]) => Known::Bool(one.ends_with(other)),
-        ("Text_add", [one, other]) => Known::Text(format!("{one}{other}")),
-        _ => return None,
-    })
+    #[cfg(bootstrap)]
+    let value = expected?;
+    #[cfg(not(bootstrap))]
+    let value = {
+        let found = native::call(symbol, values, reflected);
+        #[cfg(test)]
+        assert!(found == expected, "different constant call for {symbol}");
+        found?
+    };
+    if reflected { return Some(known(value, result)); }
+    let Known::Text(joined) = value else { unreachable!() };
+    Some(Expr { kind: ExprKind::Text(joined), ty: Type::Text })
 }
 
 impl Scope<'_> {
@@ -193,69 +147,15 @@ impl Scope<'_> {
     }
 
     fn evaluate(&self, expr: &Expr) -> Option<Known> {
-        match &expr.kind {
-            ExprKind::Compare { first, links, .. } => {
-                let mut left = constant(first)?;
-                for (op, right) in links {
-                    let right = constant(right)?;
-                    if !compared(*op, &left, &right)? {
-                        return Some(Known::Bool(false));
-                    }
-                    left = right;
-                }
-                Some(Known::Bool(true))
-            }
-            ExprKind::Logic { op, left, right } if expr.ty == Type::Bool => {
-                // The right value is never read when the left one tells
-                // the answer, so it does not have to be known.
-                let first = constant(left).and_then(|value| truth(&value));
-                match (op, first) {
-                    (Logic::And, Some(false)) => return Some(Known::Bool(false)),
-                    (Logic::Or, Some(true)) => return Some(Known::Bool(true)),
-                    _ => {}
-                }
-                let (first, second) = (first?, truth(&constant(right)?)?);
-                Some(Known::Bool(match op {
-                    Logic::And => first && second,
-                    Logic::Or => first || second,
-                    Logic::Xor => first != second,
-                }))
-            }
-            ExprKind::Not(inner) => Some(Known::Bool(!truth(&constant(inner)?)?)),
-            ExprKind::Negate(inner) => Some(Known::Whole(whole(&constant(inner)?)?.checked_neg()?)),
-            ExprKind::Binary { op, left, right } => {
-                let (left, right) = (whole(&constant(left)?)?, whole(&constant(right)?)?);
-                let value = match op {
-                    BinaryOp::Add => left.checked_add(right),
-                    BinaryOp::Subtract => left.checked_sub(right),
-                    BinaryOp::Multiply => left.checked_mul(right),
-                    _ => None,
-                }?;
-                Some(Known::Whole(value))
-            }
-            ExprKind::Format(pieces) => {
-                let mut made = String::new();
-                for piece in pieces {
-                    match piece {
-                        Piece::Letters(letters) => made.push_str(letters),
-                        Piece::Value(value) => made.push_str(&self.written_known(value)?),
-                    }
-                }
-                Some(Known::Text(made))
-            }
-            _ => None,
+        #[cfg(bootstrap)]
+        return self.reference_evaluate(expr);
+        #[cfg(not(bootstrap))]
+        {
+            let found = native::expression(expr, |ty| self.type_name(ty));
+            #[cfg(test)]
+            assert!(found == self.reference_evaluate(expr), "constant evaluator differs");
+            found
         }
-    }
-
-    /// A known value as a text in braces writes it.
-    fn written_known(&self, value: &Expr) -> Option<String> {
-        Some(match constant(value)? {
-            Known::Text(text) => text,
-            Known::Whole(number) => number.to_string(),
-            Known::Bool(value) => value.to_string(),
-            Known::Type(ty) => self.type_name(ty),
-            _ => return None,
-        })
     }
 }
 

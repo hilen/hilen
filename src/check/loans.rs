@@ -4,6 +4,7 @@ use super::{
     body::{Kind, Scope},
     branch::BranchRead,
     captures::{any_name, statement_names},
+    ownership::take_element,
     places::meet,
 };
 use crate::{
@@ -84,12 +85,20 @@ impl<'a> Scope<'a> {
     }
 
     pub(super) fn stored_element(&mut self, value: Expr, pos: Pos) -> Result<Expr, Error> {
-        if self.is_slice(&value)
-            || self.tables.not_cloned(self.now(value.ty)).is_some()
-            || matches!(value.kind, ExprKind::Local(local) if matches!(self.locals[local].kind, Kind::Element(_)))
-            || self.loan_source(&value, pos).is_some()
-            || matches!(value.kind, ExprKind::Local(local) if self.loans.moved_elements.contains(&local))
-        {
+        let (element, moved) = match value.kind {
+            ExprKind::Local(local) => (
+                matches!(self.locals[local].kind, Kind::Element(_)),
+                self.loans.moved_elements.contains(&local),
+            ),
+            _ => (false, false),
+        };
+        if take_element(
+            self.is_slice(&value),
+            self.tables.not_cloned(self.now(value.ty)).is_none(),
+            element,
+            self.loan_source(&value, pos).is_some(),
+            moved,
+        ) {
             return self.taken(value, pos);
         }
         Ok(value)

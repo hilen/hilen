@@ -1,0 +1,110 @@
+ENUMS = `Season {
+    Winter
+    Spring
+}
+
+Shape {
+    Circle(F64)
+    Rect(F64 F64)
+}
+
+`
+
+TYPED = `main {
+    season = Season.Winter
+    season {
+
+    }
+    shape = Shape.Circle(1)
+    shape {
+
+    }
+    size = shape {
+
+    }
+    found: I64? = 7
+    found {
+
+    }
+}
+`
+
+FILLED = `main {
+    season = Season.Winter
+    season {
+        Winter {}
+        Spring {}
+    }
+    shape = Shape.Circle(1)
+    shape {
+        Circle(_) {}
+        Rect(_ _) {}
+    }
+    size = shape {
+        Circle(_) 0
+        Rect(_ _) 0
+    }
+    found: I64? = 7
+    found {
+        Some(_) {}
+        None {}
+    }
+}
+`
+
+OTHERS = `main {
+    count = 3
+    count {
+
+    }
+    if count > 2 {
+
+    }
+}
+`
+
+offset(source: Text, point: Packet) -> I64 {
+    total = point.column
+    lines = source.split("\n")
+    for i = 0..point.line { total += lines[i].size + 1 }
+    total
+}
+
+apply_edits(source: Text, edits: [Packet]) -> Text {
+    changed = source.clone()
+    for i = 0..edits.count {
+        edit = edits[edits.count - 1 - i]
+        start = offset(source, edit.at("range.start"))
+        end = offset(source, edit.at("range.end"))
+        changed = changed.part(0, start - 1) + edit.at("newText").string + changed.part(end, changed.size - 1)
+    }
+    changed
+}
+
+ENTER = `,"ch":"\n","options":{"tabSize":4,"insertSpaces":true}`
+
+test a_new_line_in_an_empty_match_writes_an_arm_for_each_case {
+    editor = start_editor!
+    typed = ENUMS + TYPED.split("\n\n").join("\n        \n")
+    editor.open(MAIN_URI, typed.clone())!
+    expect(not editor.problems!.at("diagnostics").items.is_empty)
+    filled = typed
+    for line in [24 20 17 13] {
+        edits = editor.request("onTypeFormatting", MAIN_URI, line, 8, ENTER)!.items
+        filled = apply_edits(filled, edits)
+    }
+    expect(filled == ENUMS + FILLED)
+    editor.retype(MAIN_URI, 2, filled)!
+    expect(editor.problems!.at("diagnostics").items.is_empty)
+    editor.end!
+}
+
+test a_new_line_in_another_block_writes_nothing {
+    editor = start_editor!
+    editor.open(MAIN_URI, OTHERS.split("\n\n").join("\n        \n"))!
+    expect(not editor.problems!.at("diagnostics").items.is_empty)
+    for line in [3 6] {
+        expect(editor.request("onTypeFormatting", MAIN_URI, line, 8, ENTER)!.items.is_empty)
+    }
+    editor.end!
+}

@@ -1,0 +1,381 @@
+INDEX_PAIRS = `square T = a * a
+
+Pair { first: T second: T }
+
+Pair {
+    swapped = Pair { first: second second: first }
+    + Pair = Pair { first: first + a.first second: second + a.second }
+    * F64 = Pair { first: first * a second: second * a }
+    sum = first + second
+}
+
+flip Pair = a.swapped
+
+total Pair<F64> = a.first + a.second
+
+main {
+    p = Pair { first: 1 second: 2 }
+    q = Pair { first: 1i second: 2 + 3i }
+    typed: Pair<Pair<F64>> = Pair { first: p second: p }
+    turned = flip(q)
+    both = p + p
+    scaled = q * 2
+    part = q.first
+    back = p.swapped
+    deep = typed.first.second
+    whole = total(p)
+    print(square(3))
+}
+`
+
+INDEX_TABLE = `Table<Key, Value> {
+    keys: [Key]
+    values: [Value]
+}
+
+Table {
+    first_key -> Key? = keys.first
+}
+
+zip<First, Second>(xs: [First], ys: [Second]) -> [Table<First, Second>] {
+    out: [Table<First, Second>] = []
+    out
+}
+
+show<Item> Item -> Text = "{Item}"
+
+main {
+    t: Table<Text, F64> = Table { keys: ["a"] values: [1] }
+    keys = t.keys
+    first = t.first_key
+    pairs = zip<Text, _>(["a"], [true])
+    made = Table { keys: [true] values: ["x"] }
+    shown = show(2)
+}
+`
+
+INDEX_TEXTS = `main {
+    name = "London"
+    label: Text = name
+    line = "{name} has {name.count} letters"
+    both = name + line
+    parts = line.split(" ")
+    found = line.number
+    notes = read_file("notes.txt")
+    done = write_file("notes.txt", line)
+    there = file_exists("notes.txt")
+}
+`
+
+test t_is_the_type_of_a_template {
+    ix = index_source(INDEX_PAIRS, true, [])
+    expect(ix.marked(9).join("|") == "T|T|T")
+    expect(ix.symbol("T", 0) == "T")
+    expect(ix.description("T") == "T")
+    expect(ix.about("T").starts_with("The type of a template."))
+    expect(ix.entries["T"].start == -1)
+}
+
+test a_value_of_a_template_struct_has_the_type_of_its_values {
+    ix = index_source(INDEX_PAIRS, true, [])
+    expect(ix.description("7.p") == "p: Pair<F64>")
+    expect(ix.description("7.q") == "q: Pair<C>")
+    expect(ix.description("7.typed") == "typed: Pair<Pair<F64>>")
+    expect(ix.description("7.part") == "part: C")
+    expect(ix.description("7.back") == "back: Pair<F64>")
+    expect(ix.description("7.deep") == "deep: F64")
+    expect(ix.description("7.both") == "both: Pair<F64>")
+    expect(ix.description("7.scaled") == "scaled: Pair<C>")
+    expect(ix.description("7.turned") == "turned: Pair<C>")
+    expect(ix.description("7.whole") == "whole: F64")
+}
+
+test a_template_says_what_it_gives_as_far_as_the_tokens_tell {
+    ix = index_source(INDEX_PAIRS, true, [])
+    expect(ix.description("flip") == "flip Pair -> Pair")
+    expect(ix.description("total") == "total Pair<F64> -> F64")
+    expect(ix.description("square") == "square T")
+    expect(ix.description("Pair.swapped") == "swapped -> Pair")
+    expect(ix.description("Pair.sum") == "sum")
+}
+
+test a_struct_in_angle_brackets_is_a_name_like_any_other {
+    ix = index_source(INDEX_PAIRS, true, [])
+    expect(ix.symbol("Pair<F64> =", 0) == "Pair")
+    expect(ix.entries["Pair"].start == ix.position(`Pair {`, 0))
+    expect(ix.entries["Pair"].end == ix.position(`Pair {`, 0) + 4)
+    expect(ix.uses("Pair") == ix.source.split("Pair").count - 1)
+    expect(ix.symbol("F64> =", 0) == "F64")
+    expect(ix.behind("q.", 0).labels == "first second swapped sum")
+}
+
+test a_type_that_is_still_typed_is_read {
+    ix = index_source(`total Pair<F64>= a
+    X: Pair<F64>= total
+    `, false, [])
+    expect(ix.description("0.a") == "a: Pair<F64>")
+    expect(ix.type_of("total") == "Pair<F64>")
+    expect(ix.description("total") == "total Pair<F64> -> Pair<F64>")
+    expect(ix.type_of("X") == "Pair<F64>")
+    ix1 = index_source(`Pair { first: T second: T }
+
+    main {
+        p = Pair { first: 1 second: 2 }
+        x: Pair<
+    `, false, [])
+    expect(ix1.marked(6).join("|") == "p|x")
+}
+
+test a_declared_type_name_is_the_type_of_a_template {
+    ix = index_source(INDEX_TABLE, true, [])
+    expect(ix.marked(9).join("|") == "Key|Value|Key|Value|Key|First|Second|First|Second|First|Second|First|Second|Item|Item|Item")
+    expect(ix.symbol("Value", 1) == "Value")
+    expect(ix.description("Value") == "Value")
+    expect(ix.about("Value").starts_with("A type name of a template"))
+    expect(ix.entries["Value"].start == ix.position("Value", 0))
+    expect(ix.entries["Value"].end == ix.position("Value", 0) + 5)
+    for name in ["first_key" "zip" "show" "main"] { expect(ix.marked(3).contains(name)) }
+}
+
+test a_value_of_a_template_with_type_names_has_its_types {
+    ix = index_source(INDEX_TABLE, true, [])
+    expect(ix.description("3.t") == "t: Table<Text, F64>")
+    expect(ix.description("3.keys") == "keys: [Text]")
+    expect(ix.description("3.first") == "first: Text?")
+    expect(ix.description("3.pairs") == "pairs: [Table<Text, Bool>]")
+    expect(ix.description("3.made") == "made: Table<Bool, Text>")
+    expect(ix.description("3.shown") == "shown: Text")
+}
+
+test default_type_of_a_field {
+    ix = index_source(`Pair<A, B = A> { first: A second: B }
+
+    main {
+        pair: Pair<Text> = Pair { first: "one" second: "two" }
+        answer = pair.second
+    }
+    `, true, [])
+    expect(ix.description("0.answer") == "answer: Text")
+}
+
+test a_test_is_read_like_a_function_that_no_call_reaches {
+    ix = index_source(`double F64 = 2 * a
+
+    test doubles {
+        line = read_line
+        home = env("HOME")
+        all = read_input
+        expect(double(2) == 4)
+        eprint(all)
+    }
+    `, true, [])
+    expect(ix.description("1.line") == "line: Text?")
+    expect(ix.description("1.home") == "home: Text?")
+    expect(ix.description("1.all") == "all: Text")
+    expect(ix.description("expect") == "fn expect(a: Bool) -> Void")
+    expect(ix.description("eprint") == "fn eprint<T>(a: T) -> Void")
+    expect(ix.description("env") == "env(name: Text) -> Text?")
+    expect(ix.description("read_line") == "read_line -> Text?")
+    expect(ix.description("read_input") == "read_input -> Text")
+    expect(ix.marked(0).join("|") == "test")
+    expect(ix.marked(3).join("|") == "double|doubles|read_line|env|read_input|expect|double|eprint")
+    offered = ix.offers(ix.position("eprint", 0), true)
+    expect(offered.known.contains("line") and offered.known.contains("double"))
+    expect(not offered.known.contains("doubles"))
+}
+
+test a_text_has_its_type_and_a_value_in_braces_its_names {
+    ix = index_source(INDEX_TEXTS, true, [])
+    expect(ix.description("0.name") == "name: Text")
+    expect(ix.description("0.label") == "label: Text")
+    expect(ix.description("0.line") == "line: Text")
+    expect(ix.description("0.both") == "both: Text")
+    expect(ix.description("0.parts") == "parts: [Text]")
+    expect(ix.description("0.found") == "found: F64?")
+    expect(ix.description("0.notes") == "notes: Result<Text>")
+    expect(ix.description("0.done") == "done: Result")
+    expect(ix.description("0.there") == "there: Bool")
+    expect(ix.symbol("name}", 0) == "0.name")
+    expect(ix.marked(12).join("|") == `"London"|"{|} has {|} letters"|" "|"notes.txt"|"notes.txt"|"notes.txt"`)
+    expect(ix.description("read_file") == "read_file(path: Text) -> Result<Text>")
+    expect(ix.description("rename") == "rename(from: Text, to: Text) -> Result")
+}
+
+test a_dot_behind_a_text_offers_its_methods {
+    ix = index_source(INDEX_TEXTS, true, [])
+    expect(ix.behind("name.", 0).labels == "bytes count is_empty number lines words trim size split contains starts_with ends_with byte part hash")
+}
+
+test a_raw_text_is_a_text_and_the_code_around_it_is_read {
+    ix = index_source(#`Point { x: F64 }
+
+    main {
+        text = `{"x": 1}`
+        long = `[
+          1
+        ]`
+        print(text + long)
+    }
+    `#, false, [])
+    expect(ix.marked(3).join("|") == "main|print")
+    expect(ix.marked(12).count == 2)
+    expect(ix.marked(12)[0] == #``{"x": 1}``#)
+    expect(ix.marked(12)[1].lines.join("|") == #``[|      1|    ]``#)
+    expect(ix.entries["main"].start == ix.position("main", 0))
+    expect(ix.entries["main"].end == ix.position("main", 0) + 4)
+}
+
+test an_operator_gives_the_type_of_its_method {
+    ix = index_source(`V { x: F64 y: F64 }
+
+    V {
+        + V { V { x: x + a.x y: y + a.y } }
+        * F64 { V { x: x * a y: y * a } }
+        * V { x * a.x + y * a.y }
+        - { V { x: -x y: -y } }
+        size { self * self }
+    }
+
+    F64 {
+        * V { a * self }
+    }
+
+    main {
+        a = V { x: 1 y: 2 }
+        sum = a + a
+        dot = a * a
+        scaled = a * 2
+        left = 2 * a
+        turned = -a
+        mixed = -a + a * 2 * (dot + 1)
+        print(sum.size)
+    }
+    `, false, [])
+    expect(ix.description("6.sum") == "sum: V")
+    expect(ix.description("6.dot") == "dot: F64")
+    expect(ix.description("6.scaled") == "scaled: V")
+    expect(ix.description("6.left") == "left: V")
+    expect(ix.description("6.turned") == "turned: V")
+    expect(ix.description("6.mixed") == "mixed: V")
+    expect(ix.symbol("size)", 0) == "V.size")
+    expect(ix.marked(3).join("|") == "size|main|print|size")
+}
+
+test a_bare_call_in_a_method_is_the_function_when_only_its_count_fits {
+    ix = index_source(`Wrap { v: F64 }
+
+    double F64 { 2 * a }
+
+    Wrap {
+        double { double(v) }
+        twice { double }
+    }
+    `, false, [])
+    expect(ix.symbol("double(v)", 0) == "double")
+    expect(ix.symbol("double }", 0) == "Wrap.double")
+}
+
+test the_standard_library_reads_its_own_names {
+    ix = index_source(editor_books[2].text.clone(), true, [])
+    expect(ix.symbol("exp(r)", 0) == "exp")
+    expect(ix.entries["exp"].home == "hilen:std/functions.hl")
+    expect(ix.symbol("whole(a) }", 0) == "C.whole")
+    expect(ix.description("C.conj") == "conj -> C")
+    expect(ix.description("C.arg") == "arg -> F64")
+    expect(ix.description("C.exp") == "exp -> C")
+    expect(ix.description("C.log") == "log -> C")
+    expect(ix.description("C.whole") == "whole F64 -> C")
+    expect(ix.description("C.formula") == "formula C -> C")
+    operators = 0
+    for f in ix.scopes {
+        if ix.entries[f.key].name.size == 1 {
+            operators++
+            expect(ix.type_of(f.key) == "C")
+        }
+    }
+    expect(operators == 16)
+}
+
+test a_written_number_has_the_type_its_function_gives_it {
+    ix = index_source(`takes U8 = a
+
+    main {
+        total = 0
+        total += 0.5
+        count = 0
+        count++
+        byte = 7
+        print(takes(byte))
+        reals = [1 2.5]
+        half: F32 = 0.5
+        print(half)
+    }
+    `, true, [])
+    expect(ix.description("1.total") == "total: F64")
+    expect(ix.description("1.count") == "count: I64")
+    expect(ix.description("1.byte") == "byte: U8")
+    expect(ix.description("1.reals") == "reals: [F64]")
+    expect(ix.description("1.half") == "half: F32")
+    expect(ix.marked(1).count == 7)
+}
+
+test a_value_behind_an_exclamation_has_the_type_its_some_or_its_ok_holds {
+    ix = index_source(`half F64 -> Result<F64> = Ok(a / 2)
+
+    main {
+        whole = half(4)!
+        home = env("HOME")!
+        letters = env("HOME")!.count
+    }
+    `, true, [])
+    expect(ix.description("1.whole") == "whole: F64")
+    expect(ix.description("1.home") == "home: Text")
+    expect(ix.description("1.letters") == "letters: I64")
+}
+
+test cli_fields_expose_their_parsed_types {
+    ix = index_source(`Args {
+        host: Named<Text> = "local"
+        recursive: Flag
+    }
+
+    main {
+        options: Args = cli()?
+        target = options.host
+        deep = options.recursive
+    }
+    `, true, [])
+    expect(ix.description("0.target") == "target: Text")
+    expect(ix.description("0.deep") == "deep: Bool")
+}
+
+test cli_direct_field_keeps_its_type {
+    ix = index_source(`Args { repo: Text }
+
+    main {
+        repo = cli<Args>()?.repo
+        print(repo)
+    }
+    `, true, [])
+    expect(ix.description("0.repo") == "repo: Text")
+}
+
+test a_new_value_from_the_old_one_gives_nothing {
+    ix = index_source(`tick F64 {
+        total = a
+        total++
+    }
+    add F64 {
+        total = a
+        total += 2
+    }
+    next F64 {
+        total = a
+        total++
+        total
+    }
+    `, false, [])
+    expect(ix.description("tick") == "tick F64")
+    expect(ix.description("add") == "add F64")
+    expect(ix.description("next") == "next F64 -> F64")
+}

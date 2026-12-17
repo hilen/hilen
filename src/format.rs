@@ -182,7 +182,7 @@ fn raw(source: &str, indent: &str, text: &mut String) {
     for (at, line) in lines.iter().enumerate().skip(1) {
         text.push('\n');
         let blank = line.trim_start_matches([' ', '\t']).is_empty();
-        if blank && at + 1 < lines.len() {
+        if blank && at + 1 < lines.len() && (!source.starts_with('#') || line.len() <= cut) {
             continue;
         }
         text.push_str(indent);
@@ -741,10 +741,14 @@ Counter {
     #[test]
     fn the_standard_library_and_the_examples_are_formatted() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-        let mut read = 0;
         for folder in ["std", "tests/sources", "examples"] {
             let mut paths = Vec::new();
             sources(&root.join(folder), &mut paths);
+            match folder {
+                "std" => assert_eq!(paths.len(), FILES.len() + 1),
+                "tests/sources" => assert_eq!(paths.len(), 17),
+                _ => {}
+            }
             for path in paths {
                 let text = read_to_string(&path).unwrap();
                 // `export.hl` is a list of names, which `hl fmt` writes
@@ -764,11 +768,7 @@ Counter {
                 if folder != "std" {
                     assert_eq!(once, text, "{}", path.display());
                 }
-                if folder != "examples" {
-                    read += 1;
-                }
             }
         }
-        assert_eq!(read, FILES.len() + 10);
     }
 }

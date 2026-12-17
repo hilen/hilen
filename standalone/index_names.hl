@@ -1,0 +1,152 @@
+EditorIndex {
+    infer_call(scope: I64, id: I64) -> Text {
+        node = tree.nodes[id].clone()
+        pos = node.token
+        name = index_name(tree, node)
+        if node.kind == compiler.SyntaxKind.Lambda {
+            for part in tree.nodes[node.parts[1]].parts.clone() {
+                p = tree.nodes[part].clone()
+                local(scope, p.token, index_type(tree, p.parts[0]), 4)
+            }
+            return infer(scope, node.parts[3])
+        }
+        receiver = ""
+        params = -1
+        if node.kind == compiler.SyntaxKind.MethodCall or node.kind == compiler.SyntaxKind.Member {
+            receiver = infer(scope, node.parts[0])
+            if node.kind == compiler.SyntaxKind.MethodCall { params = node.parts[2] }
+        } else if node.kind == compiler.SyntaxKind.Call {
+            params = node.parts[1]
+        } else if node.kind == compiler.SyntaxKind.CaseValue {
+            if node.parts[0] >= 0 {
+                parent = tree.nodes[node.parts[0]].clone()
+                receiver = index_name(tree, parent)
+                if parent.parts[0] >= 0 {
+                    library = tree.tokens[parent.parts[0]].value.clone()
+                    mark(parent.parts[0], library.clone())
+                    mark(parent.token, "{library}.{receiver}")
+                } else { mark(parent.token, receiver.clone()) }
+            }
+            params = node.parts[1]
+        } else { return "" }
+        args: [Text] = []
+        if params >= 0 {
+            for part in tree.nodes[params].parts.clone() {
+                arg = infer(scope, part)
+                args.append(arg)
+            }
+        }
+        first = if args.is_empty { "" } else { args[0].clone() }
+        if not receiver.is_empty {
+            if pos > 0 { dots[tree.tokens[pos - 1].start.offset] = receiver.clone() }
+            key = member(receiver, name)
+            mark(pos, key.clone())
+            if name == "Some" and receiver == "Option" { return "{first}?" }
+            if entries.contains(key) and entries[key].role == 11 { return receiver }
+            if key.is_empty { roles[tree.tokens[pos].start.offset] = if params < 0 { 7 } else { 3 } }
+            return property(receiver, name, args)
+        }
+        key = local_key(scope, name)
+        if entries.contains(key) and entries[key].role == 3 and entries[key].params.count != args.count and entries.contains(name) { key = name.clone() }
+        if key.is_empty and node.kind == compiler.SyntaxKind.Call { roles[tree.tokens[pos].start.offset] = 3 }
+        mark(pos, key.clone())
+        if name == "Some" { return "{first}?" }
+        if name == "cli" and not tree.nodes[node.parts[0]].parts.is_empty {
+            given = tree.nodes[node.parts[0]].parts[0]
+            return "Result<{index_type(tree, given)}>"
+        }
+        ty = type_of(key)
+        if entries.contains(key) and entries[key].asynchronous { return "Future<{ty}>" }
+        if parameters.contains(key) and entries.contains(key) and node.kind == compiler.SyntaxKind.Call {
+            given = tree.nodes[node.parts[0]].parts.clone()
+            for i = 0..parameters[key].count {
+                param = parameters[key][i]
+                value = ""
+                if i < given.count and given[i] >= 0 { value = index_type(tree, given[i]) }
+                if value.is_empty {
+                    for j = 0..args.count {
+                        if j >= entries[key].params.count { break }
+                        written = entries[key].params[j]
+                        if written == param { value = args[j].clone() }
+                        if written == "[{param}]" { value = index_element(args[j]) }
+                    }
+                }
+                if not value.is_empty { ty = index_replace(ty, param, value) }
+            }
+        }
+        if ty == "T" { return first }
+        if not first.is_empty and ty == index_base(first) { return first }
+        index_output(ty)
+    }
+
+    resolve_names {
+        for id in tree.nodes[tree.nodes.count - 1].parts.clone() {
+            node = tree.nodes[id].clone()
+            if node.kind != compiler.SyntaxKind.Constant { continue }
+            key = index_name(tree, node)
+            ty = infer(-1, node.parts[1])
+            if entries[key].ty.is_empty { entries[key].ty = ty }
+        }
+        for pass = 0..=scopes.count {
+            changed = false
+            for i = 0..scopes.count {
+                key = scopes[i].key.clone()
+                body = scopes[i].body
+                result = infer(i, body)
+                start = entries[key].start
+                if entries[key].written { continue }
+                if fixed.contains(start) and not fixed[start].contains("<") and not entries[key].params.contains("T") {
+                    result = fixed[start].clone()
+                }
+                if result != entries[key].ty {
+                    entries[key].ty = result
+                    changed = true
+                }
+            }
+            if not changed { break }
+        }
+        for i = 0..tree.tokens.count {
+            token = tree.tokens[i].clone()
+            if token.kind != compiler.LexKind.Ident { continue }
+            offset = token.start.offset
+            name = token.value.clone()
+            if token.end <= offset or name == "_" { continue }
+            if bindings.contains(offset) {
+                key = bindings[offset].clone()
+                if entries.contains(key) { roles[offset] = entries[key].role }
+            } else if i >= 2 and tree.tokens[i - 1].kind == compiler.LexKind.Dot and packages.contains(tree.tokens[i - 2].value) {
+                mark(i, "{tree.tokens[i - 2].value}.{name}")
+            } else if name == "test" and i + 1 < tree.tokens.count and (tree.tokens[i + 1].kind == compiler.LexKind.Fn or tree.tokens[i + 1].kind == compiler.LexKind.Ident) {
+                roles[offset] = 0
+            } else if roles.contains(offset) { continue }
+            else if entries.contains(name) { mark(i, name) }
+            else if variants.contains(name) { mark(i, variants[name].clone()) }
+            else if index_upper(name) { roles[offset] = 2 }
+            else if i > 0 and tree.tokens[i - 1].kind == compiler.LexKind.Dot { roles[offset] = 3 }
+            else { roles[offset] = 6 }
+        }
+    }
+
+    role(token: compiler.Lexeme) -> I64 {
+        token.kind {
+            Comment 5
+            Text 12
+            TextStart 12
+            TextEnd 12
+            TextMiddle 12
+            Number 1
+            Whole 1
+            Byte 1
+            Imaginary 1
+            Ident {
+                if token.value == "_" { return -1 }
+                roles.get(token.start.offset).value_or(6)
+            }
+            _ {
+                if ["if" "else" "while" "for" "in" "break" "continue" "return" "match"].contains(token.value) { return 13 }
+                if ["true" "false" "and" "or" "not" "self" "fn" "let" "import" "mut" "struct" "enum" "impl" "const" "static" "xor" "shl" "shr"].contains(token.value) { return 0 }
+                -1
+            }
+        }
+    }
+}

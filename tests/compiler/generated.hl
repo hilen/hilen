@@ -1,0 +1,127 @@
+generated_sample(source: Text) -> compiler.GeneratedC {
+    program = checked_source(source)!
+    compiler.generate_c(program)!
+}
+
+mapped_line(code: Text, part: Text) -> I64 {
+    line = -1
+    for row in code.lines {
+        if row.starts_with("#line ") { line = I64(row.words[1].number!) }
+        if row.contains(part) { return line }
+    }
+    -1
+}
+
+test a_function_of_1_value_joins_its_c {
+    code = generated_sample(embed_text("../sources/match.hl")).source
+    expect(mapped_line(code.clone(), "switch (v3.tag)") == 7)
+    expect(mapped_line(code.clone(), " = v3.f0;") == 8)
+    expect(mapped_line(code.clone(), " = v3.f1;") == 9)
+    expect(mapped_line(code, " = v3.f2;") == 9)
+}
+
+test each_line_of_the_c_joins_the_line_it_stands_for {
+    code = generated_sample(embed_text("../sources/loops.hl")).source
+    expect(mapped_line(code.clone(), "    for (;;) \{") == 4)
+    expect(mapped_line(code.clone(), "for (int64_t v4 = ") == 15)
+    expect(mapped_line(code, "for (int64_t v5 = ") == 22)
+    explicit = generated_sample(embed_text("../sources/explicit_match.hl")).source
+    expect(mapped_line(explicit.clone(), ".f0;") == 9)
+    expect(mapped_line(explicit, ".f1;") == 10)
+}
+
+test a_range_uses_a_c_for_loop {
+    code = generated_sample(`main {
+        for i = 1..3 { print(i) }
+        for j in 1..=3 { print(j) }
+    }`).source
+    expect(code.split("for (int64_t v").count == 3)
+}
+
+test each_line_of_the_explicit_code_joins_the_line_it_came_from {
+    for source in [embed_text("../sources/raw.hl") embed_text("../sources/line_drops.hl")] {
+        program = checked_source(source.clone())!
+        result = compiler.explicit_code(program, 0, source.clone())!
+        expect(result.starts.count == source.lines.count)
+        for i = 0..result.starts.count {
+            pair = result.starts[i]
+            expect(pair[0] == i and pair[1] < result.text.lines.count)
+            if i > 0 { expect(pair[1] >= result.starts[i - 1][1]) }
+        }
+        lines = result.text.lines
+        if source.contains("print(text)") {
+            expect(lines[result.starts[7][1]].trim == "print(text)")
+        } else {
+            expect(lines[result.starts[32][1]].contains("Some(held: File)"))
+            expect(lines[result.starts[33][1]].contains("None =>"))
+        }
+    }
+}
+
+test an_empty_line_in_a_function_makes_no_c {
+    code = generated_sample(`main {
+        print(1)
+
+        print(2)
+    }`).source
+    expect(code.contains("#line 2 \"unit.hl\""))
+    expect(not code.contains("#line 3 \"unit.hl\""))
+    expect(code.contains("#line 4 \"unit.hl\""))
+}
+
+test clone_and_drop_join_their_generated_functions {
+    code = generated_sample(`Note {
+        text: Text
+    }
+
+    Note {
+        clone {
+            print("clone {text}")
+        }
+
+        drop {
+            print("drop {text}")
+        }
+    }
+
+    main {
+        note = Note { text: "hello" }
+        copy = note.clone()
+        print(copy.text)
+    }`).source
+    expect(mapped_line(code.clone(), "\"clone ") == 7)
+    expect(mapped_line(code, "\"drop ") == 11)
+}
+
+test a_constant_of_an_enum_is_in_capitals {
+    code = generated_sample(`IpAddress {
+        V4
+        LocalHost
+        V4Only
+    }
+    main { print(IpAddress.V4) }`)
+    text = code.header + code.source
+    expect(text.contains("IP_ADDRESS_V4"))
+    expect(text.contains("IP_ADDRESS_LOCAL_HOST"))
+    expect(text.contains("IP_ADDRESS_V4_ONLY"))
+}
+
+test method_instances_keep_their_own_result_types {
+    code = generated_sample(`Cell { data: T }
+    Cell {
+        get = data
+        set T { self.data = a }
+        other<U>(value: U) = value
+    }
+    main {
+        cell = Cell { data: 5 }
+        cell.set(6)
+        print(cell.other(7))
+        print(cell.other(true))
+        print(cell.get)
+    }`)
+    expect(code.source.contains("int64_t h_fn1_get("))
+    expect(code.source.contains("void h_fn2_set("))
+    expect(code.source.contains("int64_t h_fn3_other("))
+    expect(code.source.contains("bool h_fn4_other("))
+}

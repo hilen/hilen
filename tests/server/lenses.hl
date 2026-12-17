@@ -1,0 +1,91 @@
+SOURCE = `// да
+area(width: F64, height: F64) {
+    width * heigth
+}
+
+main {
+    print(area(3, 4))
+}
+`
+
+test each_function_that_takes_no_value_has_a_lens_that_runs_it {
+    editor = start_editor!
+    editor.open(MAIN_URI, SOURCE)!
+    editor.problems!
+    lenses = editor.document("codeLens", MAIN_URI)!.items
+    expect(lenses.count == 1)
+    range = lenses[0].at("range")
+    expect(range.is_range(5, 0, 4))
+    command = lenses[0].at("command")
+    expect(command.at("command").string == "hilen.run")
+    expect(command.at("title").string == "Run")
+    expect(command.at("arguments").items.count == 1)
+    expect(command.at("arguments.0").string == MAIN_URI)
+    editor.change(MAIN_URI, 2, `[{"range":` + range.raw + `,"text":"start"}]`)!
+    editor.problems!
+    changed = editor.document("codeLens", MAIN_URI)!.items
+    expect(changed.count == 1)
+    arguments = changed[0].at("command.arguments").items
+    expect(arguments.count == 2)
+    expect(arguments[0].string == MAIN_URI)
+    expect(arguments[1].string == "start")
+    editor.end!
+}
+
+test each_test_has_a_lens_that_runs_it {
+    editor = start_editor!
+    uri = "file:///project/calc.hl"
+    editor.open(uri, `test adds {
+        expect(1 + 1 == 2)
+    }
+
+    test main {
+        expect(true)
+    }
+    `)!
+    editor.problems!
+    lenses = editor.document("codeLens", uri)!.items
+    expect(lenses.count == 2)
+    names = ["adds" "main"]
+    for i = 0..2 {
+        expect(lenses[i].at("range").is_range(4 * i, 5, 9))
+        command = lenses[i].field("command")
+        expect(command.field("command").string == "hilen.run")
+        arguments = command.field("arguments").items
+        expect(arguments.count == 2)
+        expect(arguments[0].string == uri)
+        expect(arguments[1].string == names[i])
+    }
+    editor.end!
+}
+
+test a_file_with_raw_texts_keeps_its_lens_and_its_colors {
+    editor = start_editor!
+    editor.clean(MAIN_URI, #`Point {
+        x: F64
+    }
+
+    main {
+        text = `{"x": 1}`
+        long = `[
+          1
+        ]`
+        p: Point = from_json(text)?
+        print(p)
+    }
+    `#)!
+    lenses = editor.document("codeLens", MAIN_URI)!.items
+    expect(lenses.count == 1)
+    expect(lenses[0].at("range").is_range(4, 0, 4))
+    tokens = editor.tokens(MAIN_URI)!
+    line = 0
+    colored: [Text] = []
+    for i = 0..tokens.count {
+        if i % 5 == 0 {
+            line += tokens[i]
+            if colored.is_empty or tokens[i] != 0 { colored.append("{line}") }
+        }
+    }
+    expect(colored.join(" ") == "0 1 4 5 6 7 8 9 10")
+    editor.end!
+}

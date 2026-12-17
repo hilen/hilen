@@ -1,0 +1,69 @@
+test a_value_becomes_the_some_of_the_option_its_place_wants {
+    prints(`Note {
+        text: Text?
+    }
+
+    half F64 -> F64? = if a >= 0 { a / 2 } else { None }
+
+    first [I64] -> I64? {
+        if a.is_empty {
+            return None
+        }
+        return a[0]
+    }
+
+    named I64? -> Text? {
+        a {
+            Some(n) "number {n}"
+            None None
+        }
+    }
+
+    shown F64? = a.value_or(-1)
+
+    main {
+        x: F64? = 5
+        print(x)
+        print(half(8))
+        print(half(-8))
+        print(first([4 5]))
+        print(first([]))
+        print(named(7))
+        print(named(None))
+        print(shown(2))
+        note = Note { text: "hi" }
+        print(note)
+        note.text = None
+        print(note)
+        note.text = "again"
+        print(note.text)
+        kept: I64? = Some(3)
+        print(kept)
+        either: I64? = if x.value_or(0) > 1 { 1 } else { None }
+        print(either)
+    }
+    `, `Some(5)
+    Some(4)
+    None
+    Some(4)
+    None
+    Some("number 7")
+    None
+    2
+    Note { text: Some("hi") }
+    Note { text: None }
+    Some("again")
+    Some(3)
+    Some(1)
+    `)
+}
+
+test a_value_of_another_type_is_not_wrapped {
+    reject(`f Text? = a.value_or("")
+
+    main {
+        print(f(5))
+    }
+    `, #`main.hl:4:13: a `Text?` is needed here, but this is an `I64`
+    `#)
+}

@@ -1,0 +1,284 @@
+SourceEdit {
+    stop: I64
+    text: Text
+}
+
+ExplicitCode {
+    text: Text
+    starts: [[I64]]
+}
+
+ExplicitWriter {
+    starts: [[I64]] = []
+    program: TypedProgram
+    file: I64
+    edits: [I64: SourceEdit] = [:]
+    before: [I64: Text] = [:]
+    after: [I64: Text] = [:]
+    gaps: [I64: Text] = [:]
+    tails: Set<I64> = Set<I64>()
+    handled: Set<I64> = Set<I64>()
+    dropped: Set<I64> = Set<I64>()
+    destructible: Set<I64> = Set<I64>()
+    shared_tokens: Set<I64> = Set<I64>()
+    constants: Set<I64> = Set<I64>()
+    source: Text
+}
+
+ExplicitWriter {
+    node(index: I64) -> SyntaxNode = program.files[file].tree.nodes[index].clone()
+
+    token(index: I64) -> Lexeme = program.files[file].tree.tokens[index].clone()
+
+    type_label(ty: I64) -> Text {
+        item = program.types[ty]
+        if item.element >= 0 { return "Array<{type_label(item.element)}>" }
+        if item.key >= 0 and item.family != "Set" { return "Dictionary<{type_label(item.key)}, {type_label(item.mapped)}>" }
+        if item.family == "Option" { return "Option<{type_label(program.locals[item.fields[0]].ty)}>" }
+        item.name.clone()
+    }
+
+    change(first: I64, stop: I64, text: Text) {
+        edits[first] = SourceEdit { stop: stop text: text }
+    }
+
+    prefix(index: I64, text: Text) {
+        prior = if before.contains(index) { before[index].clone() } else { "" }
+        before[index] = text + prior
+    }
+
+    suffix(index: I64, text: Text) {
+        prior = if after.contains(index) { after[index].clone() } else { "" }
+        after[index] = prior + text
+    }
+
+    indent(pos: I64) -> Text {
+        first = pos
+        while first > 0 and token(first - 1).last_line == token(pos).start.line { first = first - 1 }
+        format_spaces(token(first).start.column - 1)
+    }
+
+    start(index: I64) -> I64 {
+        part = node(index)
+        tag = part.kind
+        if tag == SyntaxKind.Binary or tag == SyntaxKind.Comparison or tag == SyntaxKind.Index or tag == SyntaxKind.Member or tag == SyntaxKind.MethodCall or tag == SyntaxKind.MatchValue { return start(part.parts[0]) }
+        if tag == SyntaxKind.CaseValue and part.parts[0] >= 0 { return start(part.parts[0]) }
+        if tag == SyntaxKind.Unary and token(part.token).kind != LexKind.Minus and token(part.token).kind != LexKind.Not { return start(part.parts[0]) }
+        part.token
+    }
+
+    function(id: I64) {
+        item = program.functions[id].clone()
+        if item.site.file != file or item.foreign or item.template >= 0 { return }
+        syntax = node(item.site.node)
+        if syntax.kind != SyntaxKind.Function and syntax.kind != SyntaxKind.StaticMethod { return }
+        first = syntax.token
+        if first > 0 and token(first - 1).kind == LexKind.Fn { first = first - 1 }
+        params: [Text] = []
+        for local in item.params {
+            slot = program.locals[local]
+            mode = if program.ownership.changes.contains(local) { "mut " } else { "" }
+            params.append("{mode}{slot.name}: {type_label(slot.ty)}")
+        }
+        name = if item.name.starts_with("operator_") { spelling(source, token(syntax.token)) } else { item.name.clone() }
+        head = "fn {name}({params.join(", ")}) -> {type_label(item.result)}"
+        open = syntax.parts[4]
+        if token(open).kind == LexKind.Equals {
+            spaces = indent(first)
+            word = if item.result == UNIT_TYPE { "" } else { "return " }
+            change(first, open + 1, "{head} \{\n{spaces}    {word}")
+            gaps[open + 1] = ""
+            suffix(syntax.end - 1, "\n{spaces}}")
+        } else {
+            change(first, open, head)
+        }
+    }
+
+    local_name(id: I64) {
+        local = program.locals[id].clone()
+        if local.c_out or node(local.site.node).kind == SyntaxKind.Fresh { return }
+        index = node(local.site.node).token
+        first = index
+        if index > 0 and token(index - 1).kind == LexKind.Let { first = index - 1 }
+        end = index + 1
+        while end < program.files[file].tree.tokens.count and token(end).kind != LexKind.Equals { end++ }
+        text = "let {local.name}: {type_label(local.ty)}"
+        change(first, end, text)
+    }
+
+    statement(id: I64) {
+        step = program.statements[id].clone()
+        if step.site.file != file { return }
+        if step.kind == SyntaxKind.Declare {
+            local_name(step.local)
+        } else if step.kind == SyntaxKind.Leave or step.kind == SyntaxKind.BreakLoop or step.kind == SyntaxKind.ContinueLoop {
+            part = node(step.site.node)
+            first = part.token
+            if part.kind == SyntaxKind.Tail {
+                first = start(part.parts[0])
+                while first > 0 and token(first - 1).kind == LexKind.LeftParen { first = first - 1 }
+                if tails.contains(step.site.node) or first > 0 and token(first - 1).kind == LexKind.Equals { return }
+                prefix(first, "return ")
+            }
+            drops = drop_text(program.ownership.exits[id], indent(first))
+            if not drops.is_empty { prefix(first, drops) }
+        } else if step.kind == SyntaxKind.ForLoop or step.kind == SyntaxKind.EachLoop {
+            local = program.locals[step.local]
+            pos = node(step.site.node).token
+            if token(pos + 1).kind != LexKind.Colon {
+                label = type_label(local.ty)
+                after[pos] = ": {label}"
+            }
+        }
+    }
+
+    list(index: I64) {
+        part = node(index)
+        if token(part.token).kind != LexKind.LeftBracket { return }
+        dictionary = part.kind == SyntaxKind.DictionaryValue
+        name = if dictionary { "Dictionary" } else { "Array" }
+        if part.parts.is_empty {
+            change(part.token, part.end, "{name}.empty()")
+            return
+        }
+        change(part.token, part.token + 1, "{name}.new(")
+        change(part.end - 1, part.end, ")")
+        for i = 1..part.parts.count {
+            if dictionary and i % 2 == 1 { continue }
+            prev = node(part.parts[i - 1]).end - 1
+            after[prev] = ","
+        }
+    }
+
+    expression(id: I64) {
+        expr = program.expressions[id].clone()
+        if expr.site.file != file { return }
+        part = node(expr.site.node)
+        pos = part.token
+        if constants.contains(pos) { return }
+        if expr.kind == SyntaxKind.ArrayValue or expr.kind == SyntaxKind.DictionaryValue {
+            list(expr.site.node)
+        } else if expr.kind == SyntaxKind.Atom and real_type(expr.ty) and token(pos).kind == LexKind.Whole {
+            change(pos, pos + 1, "{token(pos).whole}.0")
+        } else if expr.kind == SyntaxKind.Member and expr.target < 0 and part.kind == SyntaxKind.Member {
+            after[pos] = "()"
+        } else if expr.kind == SyntaxKind.Member and part.kind == SyntaxKind.Variable {
+            before[pos] = "self."
+        } else if expr.kind == SyntaxKind.Call and expr.target >= 0 and (part.kind == SyntaxKind.Variable or part.kind == SyntaxKind.Member) and token(pos).value == program.functions[expr.target].name {
+            after[pos] = "()"
+        } else if expr.kind == SyntaxKind.CaseValue {
+            label = type_label(expr.ty)
+            if not expr.args.is_empty and program.expressions[expr.args[0]].site.node == expr.site.node {
+                prefix(start(expr.site.node), "{label}.Some(")
+                suffix(part.end - 1, ")")
+            } else if part.kind == SyntaxKind.Variable or part.kind == SyntaxKind.CaseValue and part.parts[0] < 0 {
+                prefix(pos, "{label}.")
+            }
+        } else if expr.kind == SyntaxKind.Unary and token(pos).kind == LexKind.Question {
+            question(id, expr)
+        } else if expr.kind == SyntaxKind.MatchValue {
+            match_arms(expr.site.node, program.expressions[expr.args[0]].ty, expr.bindings, [], NO_INDEX)
+        } else if part.kind == SyntaxKind.Member and token(pos).value == "count" {
+            after[pos] = "()"
+        }
+    }
+
+    render -> Text {
+        root = node(program.files[file].tree.nodes.count - 1)
+        for id in root.parts {
+            part = node(id)
+            word = part.kind {
+                Structure "struct"
+                Enumeration "enum"
+                Methods "impl"
+                Constant "const"
+                _ ""
+            }
+            if word.is_empty { continue }
+            if part.kind == SyntaxKind.Constant {
+                for pos = part.token..part.end { constants.insert(pos); }
+            }
+            if part.token > 0 {
+                prior = token(part.token - 1).kind
+                if prior == LexKind.Struct or prior == LexKind.Enum or prior == LexKind.Impl or prior == LexKind.Const { continue }
+            }
+            before[part.token] = "{word} "
+        }
+        seen = Set<I64>()
+        for method_id = 0..program.functions.count {
+            method = program.functions[method_id].clone()
+            if method.site.file != file { continue }
+            if method.template < 0 and seen.insert(method.site.node) { continue }
+            syntax = node(method.site.node)
+            for pos = syntax.token..syntax.end { shared_tokens.insert(pos); }
+        }
+        collect_types()
+        for i = 0..program.statements.count { prepare(i) }
+        for i = 0..program.expressions.count { expression(i) }
+        for i = 0..program.files[file].tree.nodes.count {
+            part = node(i)
+            if part.kind == SyntaxKind.MatchValue and node(part.parts[0]).kind == SyntaxKind.TypeOf {
+                match_arms(i, NO_INDEX, [], [], NO_INDEX)
+            }
+        }
+        for i = 0..program.statements.count { statement(i) }
+        for i = 0..program.functions.count {
+            function(i)
+            finish_block(i)
+        }
+        out = ""
+        cursor = 0
+        written = 0
+        line = 0
+        at = 0
+        while at < program.files[file].tree.tokens.count - 1 {
+            current = token(at)
+            while written < out.size {
+                if out.byte(written) == '\n' { line++ }
+                written++
+            }
+            if starts.is_empty { starts.append([0 0]) }
+            base = starts.count
+            while starts.count < current.start.line {
+                starts.append([starts.count line + starts.count - base + 1])
+            }
+            while starts.count < current.last_line {
+                starts.append([starts.count starts.last![1] + 1])
+            }
+            gap = source.part(cursor, current.start.offset - 1)
+            if shared_tokens.contains(at) and current.kind != LexKind.End {
+                out += gap
+                out += spelling(source, current)
+                cursor = current.end
+                at++
+                continue
+            }
+            if gaps.contains(at) and gap.trim.is_empty { out += gaps[at] } else { out += gap }
+            if before.contains(at) { out += before[at] }
+            if edits.contains(at) {
+                edit = edits[at]
+                out += edit.text
+                at = edit.stop
+            } else {
+                out += spelling(source, current)
+                at++
+            }
+            cursor = token(at - 1).end
+            if after.contains(at - 1) { out += after[at - 1] }
+        }
+        if cursor < source.size { out += source.part(cursor, source.size - 1) }
+        out
+    }
+}
+
+explicit_code(program: TypedProgram, file: I64, source: Text) -> Result<ExplicitCode> {
+    writer = ExplicitWriter { program: program file: file source: source }
+    text = writer.render
+    parse_source(text.clone())?
+    Ok(ExplicitCode { text: text starts: writer.starts })
+}
+
+explicit_source(program: TypedProgram, file: I64, source: Text) -> Result<Text> {
+    code = explicit_code(program, file, source)?
+    Ok(code.text)
+}

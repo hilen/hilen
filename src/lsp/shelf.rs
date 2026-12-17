@@ -34,7 +34,7 @@ pub struct Book {
 
 /// The types reflection gives, as an editor sees them. The compiler knows
 /// them by itself, so only the editor reads this text.
-const REFLECTION: &str = include_str!("reflection.hl");
+const REFLECTION: &str = include_str!("../../std/reflection.hl");
 /// The name of `REFLECTION` among the files of the library.
 pub(super) const REFLECTION_NAME: &str = "reflection.hl";
 

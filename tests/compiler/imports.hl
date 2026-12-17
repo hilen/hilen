@@ -1,0 +1,107 @@
+imported(source: Text) -> compiler.TypedProgram {
+    checked_source(source + "main \{}\n")!
+}
+
+test a_block_holds_handles_a_freeing_function_and_heads {
+    program = imported(`import C "sqlite3" <sqlite3.h> {
+        SQLite3 = sqlite3 *
+        Destructor = sqlite3_destructor_type
+        SQLITE_TRANSIENT: Destructor
+        sqlite3_free frees Text
+        sqlite3_open(filename: Text, db -> SQLite3?) -> I32
+        sqlite3_close SQLite3 -> I32
+        sqlite3_initialize -> I32
+    }
+    `)
+    expect(program.libraries.join("|") == "sqlite3")
+    expect(program.headers.join("|") == "sqlite3.h")
+    handles: [Text] = []
+    for ty in program.types {
+        if ty.name == "SQLite3" or ty.name == "Destructor" { handles.append("{ty.name}={ty.c_type}") }
+    }
+    expect(handles.join("|") == "SQLite3=sqlite3 *|Destructor=sqlite3_destructor_type")
+    names: [Text] = []
+    for func in program.functions {
+        if func.foreign { names.append(func.name.clone()) }
+    }
+    expect(names.join("|") == "SQLITE_TRANSIENT|sqlite3_open|sqlite3_close|sqlite3_initialize")
+    constant = program.functions[0]
+    expect(constant.c_constant and constant.params.is_empty)
+    open = program.functions[1]
+    expect(open.c_release == "sqlite3_free")
+    expect(not open.c_constant and open.params.count == 2)
+    expect(not program.locals[open.params[0]].c_out)
+    expect(program.locals[open.params[1]].c_out)
+    expect(program.locals[program.functions[2].params[0]].name == "a")
+    expect(program.functions[3].params.is_empty)
+}
+
+test a_head_can_be_written_out {
+    program = imported(`import C <string.h> <time.h> {
+        fn strlen(text: Text) -> U64
+        fn time_now() -> I64
+    }
+    `)
+    expect(program.headers.join("|") == "string.h|time.h")
+    expect(program.functions[0].name == "strlen")
+    expect(program.functions[1].name == "time_now")
+    expect(program.locals[program.functions[0].params[0]].name == "text")
+    expect(program.functions[1].params.is_empty)
+}
+
+test a_block_with_no_library_is_the_c_library_of_the_system {
+    program = imported(`import C <sys/stat.h> {
+        umask U32 -> U32
+    }
+    `)
+    expect(program.libraries.is_empty)
+    expect(program.headers.join("|") == "sys/stat.h")
+}
+
+refused_import(source: Text, expected: Text) {
+    compiler.parse_source(source) {
+        Ok(_) expect(false)
+        Err(why) expect(why.ends_with(": " + expected))
+    }
+}
+
+test a_wrong_line_in_a_block_is_refused {
+    refused_import(`import Other {
+    }
+    `, #``import` takes C functions, so `C` stands behind it`#)
+    refused_import(`import C <stdio.h> {
+        puts Text -> I32 { 0 }
+    }
+    `, #``puts` is a C function, so it has no body`#)
+    refused_import(`import C <SDL.h> {
+        SDL_Init(flags: U32, x: U32)
+    }
+    `, #``SDL_Init` starts with a capital letter, so it is a handle type and its C type stands behind a `=`, like `SDL_Init = sdl_init *`. The name of a C function starts with a small letter`#)
+    refused_import(`import C <sqlite3.h> {
+        SQLite3
+    }
+    `, #``SQLite3` starts with a capital letter, so it is a handle type and its C type stands behind a `=`, like `SQLite3 = sqlite3 *`. The name of a C function starts with a small letter`#)
+    refused_import(`import C <stdlib.h> {
+        free frees F64
+    }
+    `, #`a C function frees only a `Text`, like `free frees Text``#)
+    refused_import(`import C "lib/x" <x.h> {
+    }
+    `, #``lib/x` is no name of a C library, a library is named like `sqlite3`, with no `lib` and no path`#)
+}
+
+test a_block_names_its_headers {
+    refused_import(`import C {
+        strlen Text -> U64
+    }
+    `, #`an `import C` block names the C headers of what it holds in `< >`, like `import C <string.h> {` or `import C "sqlite3" <sqlite3.h> {``#)
+    refused_import(`import C "sqlite3" {
+    }
+    `, #`an `import C` block names the C headers of what it holds in `< >`, like `import C <string.h> {` or `import C "sqlite3" <sqlite3.h> {``#)
+    refused_import(`import C <string.h {
+    }
+    `, #`a C header ends with `>`, like `<string.h>``#)
+    refused_import(`import C <a b.h> {
+    }
+    `, #``a b.h` is no name of a C header, a header is named like `string.h` or `sys/stat.h``#)
+}

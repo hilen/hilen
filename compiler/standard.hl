@@ -1,0 +1,280 @@
+runtime_symbol(name: Text) -> Bool {
+    if name.starts_with("hilen_") or name.starts_with("tcp_") { return true }
+    if name == "float_hash" or name == "double_hash" { return true }
+    if not name.starts_with("int") and not name.starts_with("uint") { return false }
+    prefix = name.split("_")[0]
+    widths = ["int8" "int16" "int32" "int64" "int128" "uint8" "uint16" "uint32" "uint64" "uint128"]
+    widths.contains(prefix)
+}
+
+StandardCode {
+    output: Text = "#include \"std/std.h\"\n\n"
+    views: Set<I64> = Set<I64>()
+    pointers: Set<I64> = Set<I64>()
+    modified: Set<I64> = Set<I64>()
+    constants: Set<Text> = Set<Text>()
+    done: Set<I64> = Set<I64>()
+    names: [I64: Text] = [:]
+    later: [Text] = []
+    lists: I64 = 0
+    resources: Set<I64> = Set<I64>()
+    tables: Set<I64> = Set<I64>()
+    defined: Set<I64> = Set<I64>()
+    active: Set<I64> = Set<I64>()
+    symbols: Set<Text> = Set<Text>()
+    writers: Set<I64> = Set<I64>()
+    adapters: Set<I64> = Set<I64>()
+    lifetime_adapters: Set<I64> = Set<I64>()
+    functions: [I64: Text] = [:]
+    closures: Set<I64> = Set<I64>()
+    lambdas: [I64: I64] = [:]
+    numbers: [I64: Text] = [:]
+}
+
+CEmitter {
+    standard_program -> Text? {
+        if program.files.count != 1 or program.entry < 0 or not program.tests.is_empty or not program.embedded_files.is_empty { return None }
+        if program.functions[program.entry].result != UNIT_TYPE { return None }
+        needed = false
+        for expr in program.expressions {
+            if expr.ty == TEXT_TYPE or program.types[expr.ty].element >= 0 or expr.kind == SyntaxKind.Lambda { needed = true }
+        }
+        for f in program.functions {
+            if program.files[0].tree.nodes[f.site.node].kind == SyntaxKind.Constant and f.result == REAL_TYPE { needed = true }
+        }
+        if not needed { return None }
+        for item in program.types {
+            if item.destructor >= 0 or item.clone_method >= 0 or item.shared >= 0 { return None }
+        }
+        for id = 0..program.functions.count {
+            f = program.functions[id].clone()
+            if f.foreign or f.deferred or f.template >= 0 or f.asynchronous or f.static_owner >= 0 { return None }
+            name = f.name.clone()
+            if f.lambda {
+                name = lambda_label(id)?
+            } else if program.files[0].tree.nodes[f.site.node].kind == SyntaxKind.Constant {
+                name = program.token(f.site).value.clone()
+                if f.result != REAL_TYPE or not c_word(name) or name.contains("_") or name == "NAN" or name == "INFINITY" { return None }
+                native_code.numbers[id] = name.clone()
+            } else if id == program.entry { name = "hilen_main" }
+            else if f.receiver >= 0 {
+                owner = program.locals[f.receiver].ty
+                if not named.contains(owner) or program.ownership.takes.contains(f.receiver) or name == "text" { return None }
+                name = "{named[owner]}_{name}"
+                native_code.pointers.insert(f.receiver);
+            } else if not direct_symbol(name.split("_").join("")) or name.starts_with("_") or runtime_symbol(name) { return None }
+            if not native_code.symbols.insert(name.clone()) { return None }
+            native_code.names[id] = name
+            for param in f.params {
+                if changed(param) { native_code.pointers.insert(param); }
+                else if program.locals[param].ty == TEXT_TYPE and not program.ownership.takes.contains(param) { native_code.views.insert(param); }
+            }
+        }
+        for j = 0..program.statements.count {
+            step = program.statements[j].clone()
+            if step.kind == SyntaxKind.Assign or step.kind == SyntaxKind.Update {
+                if step.local >= 0 { native_code.modified.insert(step.local); }
+                if step.destination >= 0 { native_code.modified.insert(program.expressions[step.destination].target); }
+            }
+        }
+        for id in program.ownership.moves.clone() {
+            if program.expressions[id].kind == SyntaxKind.Variable { native_code.modified.insert(program.expressions[id].target); }
+        }
+        declared = Set<Text>()
+        for node in program.files[0].tree.nodes {
+            if node.kind == SyntaxKind.Constant { declared.insert(program.files[0].tree.tokens[node.token].value.clone()); }
+        }
+        for i = 0..program.expressions.count {
+            expr = program.expressions[i].clone()
+            if expr.kind == SyntaxKind.Lambda {
+                if expr.target < 0 { return None }
+                if not expr.fields.is_empty { native_code.closures.insert(expr.ty); }
+                if program.functions[expr.target].lambda { native_code.lambdas[expr.target] = i }
+            }
+            if expr.kind == SyntaxKind.Call and expr.target == NO_INDEX or expr.kind == SyntaxKind.Interpolated {
+                for arg in expr.args { native_code.writers.insert(program.expressions[arg].ty); }
+            }
+            if expr.kind == SyntaxKind.Call and expr.target >= 0 {
+                params = program.functions[expr.target].params.clone()
+                for k = 0..params.count {
+                    arg = program.expressions[expr.args[k]].clone()
+                    if arg.kind == SyntaxKind.Variable and not native_code.views.contains(params[k]) { native_code.modified.insert(arg.target); }
+                }
+            }
+            if expr.kind != SyntaxKind.Constant or expr.ty != TEXT_TYPE or expr.target < 0 { continue }
+            key = program.token(expr.site).value.clone()
+            if not declared.contains(key) or not c_word(key) or key == "NULL" or key == "EOF" or key == "NAN" or key == "INFINITY" { return None }
+            if not native_code.constants.insert(key.clone()) { continue }
+            data = program.constants[expr.target].text.clone()
+            native_code.output += "static const TextView {key} = {view_literal(data)};\n"
+        }
+        for ty in native_code.writers.values.clone() { mark_written(ty) }
+        for ty = LAST_BUILTIN + 1..program.types.count { standard_type(ty)?; }
+        for id in native_code.numbers.keys.sorted { standard_number(id)?; }
+        for id = 0..program.functions.count {
+            if not program.functions[id].lambda { continue }
+            standard_function(id)?;
+        }
+        for id = 0..program.functions.count {
+            if id != program.entry { standard_function(id)?; }
+        }
+        standard_function(program.entry)?
+        Some(native_code.output.clone() + "int main() \{\n    hilen_main();\n    return 0;\n}\n")
+    }
+
+    mark_written(ty: I64) {
+        item = program.types[ty].clone()
+        for inner in [item.element item.mapped item.heap] {
+            if inner >= 0 and native_code.writers.insert(inner) { mark_written(inner) }
+        }
+        for field in item.fields {
+            inner = program.locals[field].ty
+            if native_code.writers.insert(inner) { mark_written(inner) }
+        }
+    }
+
+    standard_name(ty: I64) -> Text {
+        if ty == TEXT_TYPE { return "Text" }
+        if native_code.closures.contains(ty) { return "hilen_closure" }
+        if native_code.functions.contains(ty) { return native_code.functions[ty].clone() }
+        if program.types[ty].element >= 0 { return "Array" }
+        if program.types[ty].key >= 0 { return "Dictionary" }
+        if program.types[ty].heap >= 0 { return "Heap *" }
+        type_name(ty)
+    }
+
+    standard_local(id: I64) -> Text? {
+        name = program.locals[id].name.clone()
+        if program.types[program.locals[id].ty].family == "Function" and native_code.symbols.contains(name) {
+            if native_code.closures.contains(program.locals[id].ty) { return Some("callable{id}") }
+            return Some(name)
+        }
+        if not c_word(name) or c_reserved(name) or runtime_symbol(name) or name.starts_with("given") or name.starts_with("table_") or native_code.symbols.contains(name) { return None }
+        if name == "list" { return None }
+        for prefix in ["list" "pair" "dictionary" "moved" "copied" "called" "at"] {
+            if name.starts_with(prefix) and name.size > prefix.size and lex_digit(name.byte(prefix.size)) { return None }
+        }
+        if native_code.pointers.contains(id) { return Some("(*{name})") }
+        Some(name)
+    }
+
+    standard_function(id: I64) -> Bool? {
+        if native_code.done.contains(id) { return Some(true) }
+        f = program.functions[id].clone()
+        params: [Text] = []
+        captures = ""
+        if f.lambda { captures = standard_captures(id, params)? }
+        for param in f.params {
+            local = program.locals[param].clone()
+            if local.captured { continue }
+            ty = if native_code.views.contains(param) { "TextView" } else { standard_name(local.ty) }
+            pointer = if native_code.pointers.contains(param) { "*" } else { "" }
+            qualifier = if param == f.receiver and not changed(param) { "const " } else { "" }
+            standard_local(param)?
+            params.append("{qualifier}{ty} {pointer}{local.name}")
+        }
+        name = native_code.names[id].clone()
+        native_code.output += location(f.site)
+        native_code.output += "static {standard_name(f.result)} {name}({params.join(", ")}) \{\n{captures}"
+        standard_block(f.body)?
+        native_code.output += "}\n\n"
+        if not captures.is_empty {
+            native_code.output += "static const hilen_closure_type {name}_type = \{.code = (void (*)(void)){name}, .size = sizeof({name}_copies)};\n\n"
+        }
+        native_code.done.insert(id)
+        Some(true)
+    }
+
+    standard_clean(locals: [I64]) {
+        for local in locals {
+            if native_code.views.contains(local) or native_code.pointers.contains(local) { continue }
+            native_code.output += standard_drop(program.locals[local].ty, program.locals[local].name.clone())
+        }
+    }
+
+    flush_temporaries(floor: I64) {
+        while native_code.later.count > floor { native_code.output += native_code.later.pop! }
+    }
+
+    standard_block(block_id: I64) -> Bool? {
+        steps = program.blocks[block_id].statements.clone()
+        for index in steps {
+            step = program.statements[index].clone()
+            site = step.site
+            if program.files[site.file].tree.nodes[site.node].kind == SyntaxKind.Tail and not step.args.is_empty { site = program.expressions[step.args[0]].site }
+            native_code.output += location(site)
+            floor = native_code.later.count
+            if step.args.is_empty {
+                if step.kind != SyntaxKind.Leave { return None }
+                standard_clean(program.ownership.exits[index].clone())
+                native_code.output += "    return;\n"
+                continue
+            }
+            if step.args.count != 1 { return None }
+            id = step.args[0]
+            ty = program.expressions[id].ty
+            if step.kind == SyntaxKind.Declare {
+                name = standard_local(step.local)?
+                if ty == TEXT_TYPE and not native_code.modified.contains(step.local) {
+                    known_text(id) {
+                        Some(data) {
+                            native_code.views.insert(step.local)
+                            native_code.output += "    TextView {name} = {view_literal(data)};\n"
+                            continue
+                        }
+                        None {}
+                    }
+                }
+                rhs = standard_value(id, true)?
+                if program.types[ty].family == "Function" and not native_code.closures.contains(ty) and name == rhs { continue }
+                native_code.output += "    {standard_name(ty)} {name} = {rhs};\n"
+            } else if step.kind == SyntaxKind.Assign or step.kind == SyntaxKind.Update {
+                dest = if step.destination >= 0 { standard_place(step.destination)? } else { standard_local(step.local)? }
+                if ty != TEXT_TYPE { return None }
+                if step.kind == SyntaxKind.Update {
+                    rhs = if program.expressions[id].kind == SyntaxKind.Atom { standard_view(id)? } else { standard_owned_view(id)? }
+                    native_code.output += "    Text_add_assign(&{dest}, {rhs});\n"
+                } else {
+                    rhs = standard_value(id, true)?
+                    native_code.output += "    Text given{id} = {rhs};\n    Text_drop({dest});\n    {dest} = given{id};\n"
+                }
+            } else if step.kind == SyntaxKind.EachLoop {
+                standard_each(step, id)?;
+            } else if step.kind == SyntaxKind.Evaluate or step.kind == SyntaxKind.Leave {
+                if ty == UNIT_TYPE {
+                    call = standard_value(id, false)?
+                    if not call.is_empty { native_code.output += "    {call};\n" }
+                } else if step.kind == SyntaxKind.Leave {
+                    rhs = standard_value(id, true)?
+                    if ty == REAL_TYPE and native_code.later.count == floor and program.ownership.exits[index].is_empty {
+                        native_code.output += "    return {rhs};\n"
+                        continue
+                    }
+                    native_code.output += "    {standard_name(ty)} given{id} = {rhs};\n"
+                } else { return None }
+                if step.kind == SyntaxKind.Leave {
+                    flush_temporaries(floor)
+                    standard_clean(program.ownership.exits[index].clone())
+                    if ty != UNIT_TYPE { native_code.output += "    return given{id};\n" }
+                    else { native_code.output += "    return;\n" }
+                }
+            } else { return None }
+            flush_temporaries(floor)
+        }
+        if not program.ownership.drops[block_id].is_empty {
+            for j = 0..program.functions.count {
+                f = program.functions[j].clone()
+                if f.body != block_id { continue }
+                tree = program.files[f.site.file].tree
+                node = tree.nodes[f.site.node]
+                if node.end > 0 {
+                    end = tree.tokens[node.end - 1].clone()
+                    native_code.output += "#line {end.start.line} {c_quoted(program.files[f.site.file].path.clone())}\n"
+                }
+                break
+            }
+        }
+        standard_clean(program.ownership.drops[block_id].clone())
+        Some(true)
+    }
+}

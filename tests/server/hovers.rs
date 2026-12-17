@@ -23,7 +23,8 @@ fn a_name_of_the_standard_library_leads_to_its_text_on_the_server() {
             CIRCLE.to_string(),
         ),
     });
-    assert!(editor.problems().diagnostics.is_empty());
+    let problems = editor.problems();
+    assert!(problems.diagnostics.is_empty(), "{problems:?}");
     let at = |line, character| {
         TextDocumentPositionParams::new(file.clone(), Position::new(line, character))
     };

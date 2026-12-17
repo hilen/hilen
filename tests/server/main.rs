@@ -3,6 +3,7 @@
 
 mod arms;
 mod c_code;
+mod executable;
 mod explicit;
 mod hovers;
 mod lenses;
@@ -80,7 +81,7 @@ struct Editor {
 impl Editor {
     fn start() -> Self {
         let cache = tempdir().unwrap();
-        let mut server = Command::new(env!("CARGO_BIN_EXE_hl"))
+        let mut server = Command::new(executable::compiler())
             .arg("lsp")
             .env("XDG_CACHE_HOME", cache.path())
             .stdin(Stdio::piped())

@@ -1,0 +1,270 @@
+CEmitter {
+    block(index: I64) -> Result {
+        items = program.blocks[index].statements.clone()
+        for id in items {
+            stmt = program.statements[id].clone()
+            statement(stmt, id)?
+        }
+        drops = program.ownership.drops[index].clone()
+        cleanup(drops)
+        Ok
+    }
+
+    statement(stmt: ProgramStmt, index: I64) -> Result {
+        line = location(stmt.site)
+        loop = stmt.kind == SyntaxKind.WhileLoop or stmt.kind == SyntaxKind.EachLoop or stmt.kind == SyntaxKind.ForLoop
+        if loop { loops.append(index) }
+        if stmt.kind == SyntaxKind.Declare and native.contains(stmt.local) {
+            return atomic_declaration(stmt, line)
+        }
+        if stmt.kind == SyntaxKind.WhileLoop {
+            source += "{line}    for (;;) \{\n"
+        }
+        if (not symbols.is_empty or not linked.is_empty and stmt.kind == SyntaxKind.Leave) and stmt.args.count == 1 and (stmt.kind == SyntaxKind.Declare or stmt.kind == SyntaxKind.Leave or stmt.kind == SyntaxKind.Update) {
+            input = stmt.args[0]
+            direct = simple_real(input, false)
+            if stmt.kind == SyntaxKind.Declare and not direct.is_empty {
+                source += "{line}    double {local_symbol(stmt.local)} = {direct};\n"
+                return Ok
+            }
+            if stmt.kind == SyntaxKind.Leave and not direct.is_empty and program.ownership.exits[index].is_empty {
+                source += "{line}    return {direct};\n"
+                return Ok
+            }
+            if stmt.kind == SyntaxKind.Update and stmt.destination >= 0 and not direct.is_empty {
+                dest = simple_real(stmt.destination, false)
+                if not dest.is_empty {
+                    source += "{line}    {dest} = {dest} + {direct};\n"
+                    return Ok
+                }
+            }
+            expr = program.expressions[input].clone()
+            if stmt.kind == SyntaxKind.Declare and ordered_real(expr, stmt.local, line.clone()) { return Ok }
+            if stmt.kind == SyntaxKind.Declare and expr.kind == SyntaxKind.Call and symbols.contains(expr.target) and expr.ty == REAL_TYPE {
+                floor = pending.count
+                text = call(expr, line.clone())?
+                source += "{line}    double {local_symbol(stmt.local)} = {text};\n"
+                finish(floor)
+                return Ok
+            }
+        }
+        arg = "1"
+        direct_match = stmt.kind == SyntaxKind.MatchValue and match_place(stmt.args[0])
+        for id in stmt.args {
+            if direct_match {
+                arg = place(id)?
+                continue
+            }
+            value(id)?
+            arg = "t{id}"
+        }
+        dest = ""
+        dest_type = UNIT_TYPE
+        if stmt.destination >= 0 {
+            heap_writes.insert(heap_base(stmt.destination))
+            floor = pending.count
+            if not stmt.args.is_empty { hold(stmt.args[0], true) }
+            target = program.expressions[stmt.destination].clone()
+            if stmt.kind == SyntaxKind.Assign and target.kind == SyntaxKind.Index {
+                map = program.expressions[target.args[0]].ty
+                if program.types[map].key >= 0 {
+                    base = place(target.args[0])?
+                    key = target.args[1]
+                    value(key)?
+                    source += line
+                    put(map, base, key, stmt.args[0])
+                    finish(floor)
+                    return Ok
+                }
+            }
+            dest = place(stmt.destination)?
+            dest_type = target.ty
+            finish(floor)
+        } else if stmt.local >= 0 {
+            dest = variable(stmt.local)
+            dest_type = program.locals[stmt.local].ty
+        }
+        exits = program.ownership.exits[index].clone()
+        cleanup(exits)
+        source += line
+        stmt.kind {
+            Guard {
+                owner = program.expressions[stmt.args[0]].ty
+                ok = case_name(owner, 0)
+                field = program.types[owner].payloads[0][0]
+                if stmt.guard_new {
+                    ty = type_name(dest_type)
+                    source += "    {ty} {dest} = \{0};\n"
+                }
+                source += "    if ({arg}.tag == {ok}) \{\n"
+                if not stmt.guard_new and owning.contains(dest_type) { source += "    h_drop{dest_type}({dest});\n" }
+                source += "    {dest} = {arg}.f{field};\n    } else \{\n"
+                release(stmt.args[0])
+                block(stmt.blocks[0])?
+                source += "    }\n"
+            }
+            Declare {
+                ty = type_name(program.locals[stmt.local].ty)
+                source += "    {ty} {local_symbol(stmt.local)} = {arg};\n"
+                if program.ownership.borrowed.contains(stmt.local) { release(stmt.args[0]) }
+            }
+            Assign {
+                if owning.contains(dest_type) { source += "    h_drop{dest_type}({dest});\n" }
+                source += "    {dest} = {arg};\n"
+            }
+            Update {
+                if program.types[dest_type].family == "Complex" {
+                    fields = program.types[dest_type].fields.clone()
+                    if not stmt.args.is_empty and program.expressions[stmt.args[0]].ty == dest_type {
+                        for field in fields { source += "    {dest}.f{field} += {arg}.f{field};\n" }
+                    } else { source += "    {dest}.f{fields[0]} += {arg};\n" }
+                } else if program.types[dest_type].element >= 0 {
+                    inner = program.types[dest_type].element
+                    item = type_name(inner)
+                    source += "    for (int64_t i = 0, end = {arg}->count; i < end; i++) \{\n"
+                    source += "        {item} next = (({item}*){arg}->data)[i];\n"
+                    if owning.contains(inner) { source += "        h_retain{inner}(next);\n" }
+                    source += "        h_append({dest}, &next, sizeof next, __builtin_FILE(), __builtin_LINE());\n    }\n"
+                    release(stmt.args[0])
+                } else if dest_type == TEXT_TYPE {
+                    source += "    h_extend(&{dest}, {arg}.bytes, {arg}.size);\n"
+                    release(stmt.args[0])
+                } else if integer_type(dest_type) {
+                    integer(dest_type, dest, "+", dest, arg)
+                } else {
+                    source += "    {dest} += {arg};\n"
+                }
+            }
+            Evaluate {
+                if program.expressions[stmt.args[0]].ty != UNIT_TYPE {
+                    source += "    (void){arg};\n"
+                    release(stmt.args[0])
+                }
+            }
+            Leave {
+                if not stmt.args.is_empty {
+                    result = program.expressions[stmt.args[0]]
+                    if result.target == SYSTEM_CALL and program.token(result.site).value == "exit" { return Ok }
+                }
+                i = pending.count
+                while i > 0 {
+                    i = i - 1
+                    held = pending[i].id
+                    release(held)
+                }
+                if stmt.args.is_empty or program.expressions[stmt.args[0]].ty == UNIT_TYPE {
+                    source += "    return;\n"
+                } else {
+                    source += "    return {arg};\n"
+                }
+            }
+            MatchValue {
+                owner = program.expressions[stmt.args[0]].ty
+                payload = not program.types[owner].payloads.is_empty
+                simple = true
+                for steps in stmt.patterns {
+                    for step in steps { if step.tag >= 0 and not step.path.is_empty { simple = false } }
+                }
+                if simple {
+                    selector = if payload { "{arg}.tag" } else { arg.clone() }
+                    source += "    switch ({selector}) \{\n"
+                }
+                for i = 0..stmt.blocks.count {
+                    if simple {
+                        tag = stmt.tags[i]
+                        label = if tag < 0 { "default" } else { "case {case_name(owner, tag)}" }
+                        source += "    {label}: "
+                    } else if i > 0 { source += " else " }
+                    emit_pattern(arg.clone(), stmt.patterns[i].clone(), not simple and i + 1 < stmt.blocks.count, true)
+                    if payload {
+                        if program.ownership.matched.contains(stmt.blocks[i]) and owning.contains(owner) {
+                            local = program.ownership.matched[stmt.blocks[i]]
+                            name = variable(local)
+                            source += "    h_drop{owner}({name});\n    {name} = ({type_name(owner)})\{0};\n"
+                        }
+                        if not direct_match { release(stmt.args[0]) }
+                    }
+                    block(stmt.blocks[i])?
+                    if simple { source += "        break;\n    }\n" } else { source += "    }" }
+                }
+                if simple { source += "    }" }
+                source += "\n"
+            }
+            Branch {
+                source += "    if ({arg}) \{\n"
+                block(stmt.blocks[0])?
+                if stmt.blocks.count == 2 {
+                    source += "    } else \{\n"
+                    block(stmt.blocks[1])?
+                }
+                source += "    }\n"
+            }
+            WhileLoop {
+                source += "    if (!{arg}) break;\n"
+                block(stmt.blocks[0])?
+                source += "    }\n"
+            }
+            EachLoop {
+                heap = heap_base(stmt.args[0])
+                if heap >= 0 {
+                    heap_loops[stmt.iterator] = heap
+                    source += "    heap{heap}->readers++;\n"
+                }
+                base = "v{stmt.iterator}"
+                offset = "i{stmt.iterator}"
+                item = "v{stmt.local}"
+                ty = program.locals[stmt.local].ty
+                name = type_name(ty)
+                source += "    HArray *{base} = {arg};\n"
+                source += "    for (int64_t {offset} = 0; {offset} < {base}->count; {offset}++) \{\n"
+                owner = program.locals[stmt.iterator].ty
+                if program.types[owner].family == "Set" {
+                    source += "    {name} {item} = ((HPair{owner}*){base}->data)[{offset}].key;\n"
+                } else {
+                    source += "    {name} {item} = (({name}*){base}->data)[{offset}];\n"
+                }
+                if owning.contains(ty) { source += "    h_retain{ty}({item});\n" }
+                block(stmt.blocks[0])?
+                source += "    }\n"
+                finish_loop(index)
+                cleanup([stmt.iterator])
+                return Ok
+            }
+            ForLoop {
+                name = "v{stmt.local}"
+                counter = type_name(program.locals[stmt.local].ty)
+                first = "t{stmt.args[0]}"
+                if stmt.inclusive {
+                    if real_type(program.locals[stmt.local].ty) {
+                        source += "    for ({counter} {name} = {first}; {name} <= {arg}; {name}++) \{\n"
+                        block(stmt.blocks[0])?
+                        source += "    }\n"
+                        finish_loop(index)
+                        return Ok
+                    }
+                    more = "more{stmt.local}"
+                    source += "    bool {more} = {first} <= {arg};\n"
+                    source += "    for ({counter} {name} = {first}; {more}; {more} = {name} < {arg}, {name} += {more}) \{\n"
+                } else {
+                    source += "    for ({counter} {name} = {first}; {name} < {arg}; {name}++) \{\n"
+                }
+                block(stmt.blocks[0])?
+                source += "    }\n"
+            }
+            BreakLoop {
+                target = loops.last!
+                breaks.insert(target)
+                source += "    goto done{target};\n"
+            }
+            ContinueLoop { source += "    continue;\n" }
+            _ { return Err(program.problem(stmt.site, "cannot emit {stmt.kind}")) }
+        }
+        if loop { finish_loop(index) }
+        Ok
+    }
+
+    finish_loop(index: I64) {
+        if breaks.contains(index) { source += "done{index}: ;\n" }
+        loops.pop!;
+    }
+}

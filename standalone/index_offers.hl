@@ -1,0 +1,181 @@
+EditorIndex {
+    position(word: Text, nth: I64) -> I64 {
+        parts = source.split(word)
+        if nth < 0 or parts.count <= nth + 1 { return -1 }
+        at = 0
+        for i = 0..nth { at += parts[i].size + word.size }
+        at + parts[nth].size
+    }
+
+    symbol(word: Text, nth: I64) -> Text = key_at(position(word, nth))
+
+    marked(role_id: I64) -> [Text] {
+        out: [Text] = []
+        for token in compiler.scan(source.clone()) {
+            if role(token) == role_id { out.append(source.part(token.start.offset, token.end - 1).clone()) }
+        }
+        out
+    }
+
+    names(role_id: I64) -> [Text] {
+        out: [Text] = []
+        for key in order {
+            item = entries[key]
+            if item.home.is_empty and item.start >= 0 and item.role == role_id { out.append(item.name.clone()) }
+        }
+        out
+    }
+
+    members(ty: Text, cases: Bool) -> [Text] {
+        base = index_base(ty)
+        out: [Text] = []
+        if packages.contains(base) {
+            for role_id in [2 3 8] {
+                for key in order {
+                    item = entries[key]
+                    if item.home == base and item.owner.is_empty and item.role == role_id { out.append(key.clone()) }
+                }
+            }
+            return out
+        }
+        owners = [base.clone()]
+        while parents.contains(owners.last!) and owners.count <= parents.count {
+            owners.append(parents[owners.last!].clone())
+        }
+        for kind in [7 3 11] {
+            for owner in owners.reversed {
+                for key in order {
+                    item = entries[key]
+                    if item.owner != owner or item.role != kind or item.on_type or item.hidden { continue }
+                    if kind == 11 and not cases or kind != 11 and cases { continue }
+                    if kind == 3 and not c_word_for_editor(item.name) { continue }
+                    if owner != base and (item.name == "text" or item.name == "json" or item.name == "drop" or item.name == "clone") { continue }
+                    out.append(key.clone())
+                }
+            }
+        }
+        if base == "Weak" or base == "Heap" {
+            inner = index_inner(ty)
+            if not inner.is_empty and inner.size < ty.size {
+                for key in members(inner, false) { out.append(key.clone()) }
+            }
+        }
+        out
+    }
+
+    literal_fields(at: I64) -> [Text]? {
+        before = compiler.scan(source.part(0, at - 1).clone())
+        depth = 0
+        seen = Set<Text>()
+        i = before.count - 1
+        after = i
+        if i > 0 and before[i - 1].kind == compiler.LexKind.Ident and before[i - 1].end == at { after = i - 1 }
+        if after > 0 and before[after - 1].kind == compiler.LexKind.Colon { return None }
+        while i > 0 {
+            i = i - 1
+            if before[i].kind == compiler.LexKind.RightBrace { depth++ }
+            if before[i].kind == compiler.LexKind.LeftBrace {
+                if depth > 0 { depth = depth - 1 continue }
+                if i < 1 or not index_upper(before[i - 1].value) { return None }
+                owner = before[i - 1].value
+                if i < 2 or before[i - 2].last_line != before[i - 1].start.line or before[i - 2].kind == compiler.LexKind.Ident { return None }
+                fields: [Text] = []
+                for key in members(owner, false) {
+                    if entries[key].role == 7 and not seen.contains(entries[key].name) { fields.append(key.clone()) }
+                }
+                return Some(fields)
+            }
+            if depth == 0 and before[i].kind == compiler.LexKind.Colon and i > 0 { seen.insert(before[i - 1].value.clone()); }
+        }
+        None
+    }
+
+    offers(at: I64, full: Bool) -> EditorOffers {
+        out = EditorOffers {}
+        if at < 0 or at > source.size { return out }
+        dot = at
+        while dot > 0 and editor_letter(source.byte(dot - 1)) { dot = dot - 1 }
+        if dot > 0 and source.byte(dot - 1) == '.' {
+            if dot > 1 and '0' <= source.byte(dot - 2) <= '9' and (dot < source.size and '0' <= source.byte(dot) <= '9') { return out }
+            ty = if dots.contains(dot - 1) { dots[dot - 1].clone() } else { "" }
+            key = key_at(dot - 2)
+            if ty.is_empty { ty = type_of(key) }
+            cases = entries.contains(key) and entries[key].role == 2
+            for k in members(ty, cases) { out.named(entries[k]) }
+            return out
+        }
+        literal_fields(at) {
+            Some(fields) {
+                for k in fields { out.named(entries[k]) }
+                return out
+            }
+            None {}
+        }
+        scope = -1
+        for i = 0..scopes.count {
+            if scopes[i].first <= at and scopes[i].end >= at { scope = i }
+        }
+        if scope < 0 {
+            for span in methods {
+                if span[0] < at and at < span[1] {
+                    out.add("static", 14)
+                    return out
+                }
+            }
+        }
+        out.builtins()
+        if full {
+            for book in editor_books {
+                compiler.parse_source(book.text.clone()) {
+                    Ok(lib) out.declarations(lib)
+                    Err(_) {}
+                }
+            }
+        }
+        for kind in [2 3 8] {
+            for key in order {
+                item = entries[key]
+                if not item.home.is_empty or item.start < 0 or not item.owner.is_empty or item.role != kind or item.hidden { continue }
+                out.named(item)
+            }
+        }
+        if scope < 0 { return out }
+        owner = scopes[scope].owner
+        if not owner.is_empty {
+            out.add("self", 14)
+            for k in members(owner, false) { out.named(entries[k]) }
+            for k in members(owner, true) { out.named(entries[k]) }
+        }
+        for name in scopes[scope].names {
+            slot = entries["{scope}.{name}"]
+            if slot.role == 4 or slot.end < at { out.named(slot) }
+        }
+        out
+    }
+
+    behind(word: Text, nth: I64) -> EditorOffers = offers(position(word, nth) + word.size, false)
+}
+
+editor_letter(b: U8) -> Bool = 'a' <= b <= 'z' or 'A' <= b <= 'Z' or '0' <= b <= '9' or b == '_' or b >= 128
+
+c_word_for_editor(word: Text) -> Bool = not word.is_empty and editor_letter(word.byte(0))
+
+EditorOffers {
+    named(item: EditorName) {
+        kind = if item.role == 7 { 5 } else if item.role == 11 { 20 } else if item.role == 2 { 22 } else if item.role == 8 { 21 } else if item.role == 3 { if item.owner.is_empty { 3 } else { 2 } } else { 6 }
+        if not known.insert(item.name.clone()) { return }
+        detail = item.description
+        if item.role == 11 { detail = detail.part(item.owner.size + 1, detail.size - 1).clone() }
+        if item.role == 2 {
+            kind = if item.head.contains(":") { 22 } else { 13 }
+            detail = if kind == 13 { "enum {item.name}" } else { "struct {item.name}" }
+        }
+        items.append(EditorOffer { label: item.name.clone() kind: kind detail: detail })
+    }
+
+    labels -> Text {
+        names: [Text] = []
+        for item in items { names.append(item.label.clone()) }
+        names.join(" ")
+    }
+}

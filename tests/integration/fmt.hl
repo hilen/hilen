@@ -1,0 +1,236 @@
+test fmt_prints_the_formatted_program {
+    result = format_input(`f F64=a^2+3*a
+
+
+    main{
+    print(f(4)/2)   // 14
+    }
+    `)!
+    expect(result.code == 0)
+    expect(result.output == `f F64 = a^2 + 3 * a
+
+    main {
+        print(f(4) / 2)   // 14
+    }
+    `)
+    expect(result.errors.is_empty)
+}
+
+test fmt_keeps_explicit_code_as_it_is {
+    source = embed_text("../sources/explicit.hl")
+    result = format_input(source.clone())!
+    expect(result.code == 0)
+    expect(result.output == source)
+}
+
+test fmt_of_a_text_that_does_not_parse_prints_only_the_mistake {
+    result = format_input(`main {
+        print(1 +)
+    }
+    `)!
+    expect(result.code == 1)
+    expect(result.output.is_empty)
+    expect(result.errors == #`<stdin>:2:14: expected a number, a name or `(`, found `)`
+    `#)
+}
+
+test fmt_lays_out_a_test_like_a_function {
+    result = format_input(`test adds{
+    expect(1+1==2)
+    }
+    `)!
+    expect(result.code == 0)
+    expect(result.output == `test adds {
+        expect(1 + 1 == 2)
+    }
+    `)
+}
+
+test fmt_keeps_a_type_written_in_a_call_at_its_name {
+    result = format_input(`main {
+        p: Point? = zero<Point>()
+        print(zero<[F64]>( ))
+        print(reader.next<Point>( ))
+        print(1<2)
+    }
+    `)!
+    expect(result.code == 0)
+    expect(result.output == `main {
+        p: Point? = zero<Point>()
+        print(zero<[F64]>())
+        print(reader.next<Point>())
+        print(1 < 2)
+    }
+    `)
+}
+
+test fmt_moves_the_lines_of_a_raw_text_with_its_code {
+    result = format_input(#`main {
+    if true {
+    text = `{
+      "x": 1,
+
+      "y": 2
+    }`
+    print(`a
+      b`.size)
+    }
+    }
+    `#)!
+    expect(result.code == 0)
+    expect(result.output == #`main {
+        if true {
+            text = `{
+              "x": 1,
+
+              "y": 2
+            }`
+            print(`a
+            b`.size)
+        }
+    }
+    `#)
+}
+
+test nested_raw_text_keeps_spaces_on_a_blank_line {
+    result = format_input(##`main {
+    text = #`print(`one`)
+      
+    {two}
+    `#
+    }
+    `##)!
+    expect(result.code == 0)
+    expect(result.output == ##`main {
+        text = #`print(`one`)
+          
+        {two}
+        `#
+    }
+    `##)
+}
+
+test fmt_lays_out_type_names {
+    result = format_input(`Table < Key , Value > {
+    keys: [Key]
+    values: [Value]
+    }
+
+    zip<A,B>(xs: [A], ys: [B]) -> [Table<A,B>] {
+    xs.count
+    }
+
+    main{
+    print(zip<I64,_>([1],[2]))
+    }
+    `)!
+    expect(result.code == 0)
+    expect(result.output == `Table<Key, Value> {
+        keys: [Key]
+        values: [Value]
+    }
+
+    zip<A, B>(xs: [A], ys: [B]) -> [Table<A, B>] {
+        xs.count
+    }
+
+    main {
+        print(zip<I64, _>([1], [2]))
+    }
+    `)
+}
+
+test fmt_lays_out_explicit_match_arms {
+    result = format_input(`main {
+    x: I64? = 1
+    match   x{
+    Option<I64>.Some(n)=>{print(n)}
+    Option<I64>.None=>{}
+    }
+    }
+    `)!
+    expect(result.code == 0)
+    expect(result.output == `main {
+        x: I64? = 1
+        match x {
+            Option<I64>.Some(n) => { print(n) }
+            Option<I64>.None => {}
+        }
+    }
+    `)
+}
+
+test fmt_lays_out_the_long_names_of_lists {
+    result = format_input(`main {
+    xs: Array < F64 > = Array.new(1,2)
+    ds: Dictionary<Text,F64> = Dictionary.new("a":1,"b" :2)
+    }
+    `)!
+    expect(result.code == 0)
+    expect(result.output == `main {
+        xs: Array<F64> = Array.new(1, 2)
+        ds: Dictionary<Text, F64> = Dictionary.new("a": 1, "b": 2)
+    }
+    `)
+}
+
+test script_header_stays_on_the_first_line {
+    result = format_input(`#!/usr/bin/env hl
+    main{
+    print(1)
+    }
+    `)!
+    expect(result.code == 0)
+    expect(result.output == `#!/usr/bin/env hl
+
+    main {
+        print(1)
+    }
+    `)
+}
+
+test fmt_separates_functions_and_keeps_their_comments {
+    expected = `#!/usr/bin/env hl
+
+    // Compute twice.
+    double F64 = 2 * a
+
+    // First line
+    // Second line
+    main {}
+
+    test adds {}
+    `
+    for source in [`#!/usr/bin/env hl
+    // Compute twice.
+    double F64=2*a
+    // First line
+    // Second line
+    main{} test adds{}
+    ` expected.clone()] {
+        result = format_input(source.clone())!
+        expect(result.code == 0)
+        expect(result.output == expected)
+    }
+}
+
+test fmt_separates_methods_and_static_functions {
+    result = format_input(`Point {
+    x=1
+    static y=2
+    fn z() -> I64 { 3 }
+    }
+    fn main() -> Void {}
+    `)!
+    expect(result.code == 0)
+    expect(result.output == `Point {
+        x = 1
+
+        static y = 2
+
+        fn z() -> I64 { 3 }
+    }
+
+    fn main() -> Void {}
+    `)
+}

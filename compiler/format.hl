@@ -1,0 +1,293 @@
+FormatLine {
+    first: I64 = -1
+    end: I64 = -1
+    comment: I64 = -1
+    separate: Bool = false
+    inside: Bool = false
+}
+
+FormatNotes {
+    tree: SyntaxTree
+    heads: Set<I64> = Set<I64>()
+    tight: Set<I64> = Set<I64>()
+    brackets: Set<I64> = Set<I64>()
+    negatives: Set<I64> = Set<I64>()
+    operators: Set<I64> = Set<I64>()
+    arms: Set<I64> = Set<I64>()
+}
+
+format_open(k: LexKind) -> Bool = k == LexKind.LeftBrace or k == LexKind.LeftParen or k == LexKind.LeftBracket
+
+format_close(k: LexKind) -> Bool = k == LexKind.RightBrace or k == LexKind.RightParen or k == LexKind.RightBracket
+
+format_more(k: LexKind) -> Bool {
+    precedence(k) > 0 or k == LexKind.Equals or k == LexKind.PlusEquals or k == LexKind.Arrow or k == LexKind.Dot or k == LexKind.DotDot or k == LexKind.DotDotEqual or k == LexKind.Not
+}
+
+format_spaces(count: I64) -> Text {
+    spaces = ""
+    for i = 0..count { spaces += " " }
+    spaces
+}
+
+spelling(source: Text, token: Lexeme) -> Text = source.part(token.start.offset, token.end - 1).clone()
+
+format_raw(text: Text, indent: Text) -> Text {
+    lines = text.split("\n")
+    last = lines[lines.count - 1]
+    cut = 0
+    while cut < last.size and (last.byte(cut) == ' ' or last.byte(cut) == '\t') { cut++ }
+    output = lines[0].clone()
+    for i = 1..lines.count {
+        output += "\n"
+        if lines[i].trim.is_empty and i + 1 < lines.count and (not text.starts_with("#") or lines[i].size <= cut) { continue }
+        output += indent
+        if lines[i].size > cut { output += lines[i].part(cut, lines[i].size - 1) }
+    }
+    output
+}
+
+FormatNotes {
+    collect {
+        for i = 0..tree.nodes.count {
+            node = tree.nodes[i].clone()
+            node.kind {
+                FunctionHead { heads.insert(node.token); }
+                TypeBracket { brackets.insert(node.token); }
+                IndexBracket { tight.insert(node.token); }
+                LambdaHead { tight.insert(node.token); }
+                HeaderToken { tight.insert(node.token); }
+                Negation { negatives.insert(node.token); }
+                OperatorName { operators.insert(node.token); }
+                ArmParen { arms.insert(node.token); }
+                _ {}
+            }
+        }
+    }
+
+    power(i: I64) -> Bool {
+        tree.tokens[i].kind == LexKind.Caret and not operators.contains(i) and (i == 0 or tree.tokens[i - 1].kind != LexKind.RightBrace)
+    }
+
+    gap(i: I64) -> Bool {
+        a = tree.tokens[i - 1].kind
+        b = tree.tokens[i].kind
+        if power(i - 1) or power(i) or negatives.contains(i - 1) or tight.contains(i) { return false }
+        if brackets.contains(i) or brackets.contains(i - 1) and (a == LexKind.Less or b == LexKind.LeftParen) { return false }
+        if a == LexKind.RightBracket and b == LexKind.Equals and operators.contains(i - 2) { return false }
+        if a == LexKind.TextStart or a == LexKind.TextMiddle or b == LexKind.TextMiddle or b == LexKind.TextEnd { return false }
+        if b == LexKind.DotDot and (a == LexKind.LeftBrace or a == LexKind.Equals) { return true }
+        if a == LexKind.DotDot and (b == LexKind.RightBrace or b == LexKind.Mut) { return true }
+        if b == LexKind.RightParen or b == LexKind.Comma or b == LexKind.Semicolon or b == LexKind.Colon or b == LexKind.Dot or b == LexKind.DotDot or b == LexKind.DotDotEqual or b == LexKind.PlusPlus or b == LexKind.RightBracket or b == LexKind.Question or b == LexKind.Exclamation { return false }
+        if a == LexKind.LeftParen or a == LexKind.LeftBracket or a == LexKind.Dot or a == LexKind.DotDot or a == LexKind.DotDotEqual { return false }
+        if a == LexKind.LeftBrace and b == LexKind.RightBrace { return false }
+        if b == LexKind.LeftParen { return a != LexKind.Ident or arms.contains(i) }
+        true
+    }
+
+    rows(source: Text) -> [FormatLine] {
+        lines: [FormatLine] = []
+        end = tree.tokens[tree.tokens.count - 1].start.line
+        for i = 0..=end { lines.append(FormatLine {}) }
+        home = 1
+        for i = 0..tree.tokens.count - 1 {
+            token = tree.tokens[i]
+            if not lines[token.start.line].inside { home = token.start.line }
+            if lines[home].first < 0 { lines[home].first = i }
+            lines[home].end = i + 1
+            for j = token.start.line + 1..=token.last_line { lines[j].inside = true }
+        }
+        for i = 0..tree.comments.count {
+            row = tree.comments[i].start.line
+            while lines[row].inside { row = row - 1 }
+            lines[row].comment = i
+        }
+        at = tree.tokens.count - 1
+        while at > 0 {
+            at = at - 1
+            if not heads.contains(at) { continue }
+            row = tree.tokens[at].start.line
+            while lines[row].inside { row = row - 1 }
+            if lines[row].first < at {
+                after = FormatLine { first: at end: lines[row].end comment: lines[row].comment separate: true }
+                lines[row].end = at
+                lines[row].comment = NO_INDEX
+                lines.insert(row + 1, after)
+            } else {
+                while row > 1 and lines[row - 1].first < 0 and lines[row - 1].comment >= 0 {
+                    before = tree.comments[lines[row - 1].comment]
+                    if not spelling(source, before).starts_with("//") { break }
+                    row = row - 1
+                }
+                lines[row].separate = true
+            }
+        }
+        lines
+    }
+
+    render(source: Text) -> Text {
+        text = ""
+        empty = false
+        opened = false
+        more = false
+        depth = 0
+        for row in rows(source) {
+            if row.inside { continue }
+            if row.first < 0 and row.comment < 0 {
+                empty = true
+                continue
+            }
+            closers = 0
+            while row.first + closers < row.end and format_close(tree.tokens[row.first + closers].kind) { closers++ }
+            if (empty or row.separate) and not opened and closers == 0 and not text.is_empty { text += "\n" }
+            empty = false
+            opened = false
+            level = depth - closers
+            if more and closers == 0 and row.first >= 0 { level++ }
+            indent = format_spaces(level * 4)
+            text += indent
+            before = depth
+            for i = row.first..row.end {
+                token = tree.tokens[i]
+                if i > row.first and gap(i) { text += " " }
+                raw = spelling(source, token)
+                if token.kind == LexKind.GreaterEqual and brackets.contains(i) {
+                    text += "> ="
+                } else if token.last_line > token.start.line {
+                    text += format_raw(raw, indent)
+                } else { text += raw }
+                if format_open(token.kind) { depth++ }
+                if format_close(token.kind) and depth > 0 { depth = depth - 1 }
+            }
+            if row.first >= 0 {
+                last = tree.tokens[row.end - 1].kind
+                opened = format_open(last)
+                more = depth <= before and format_more(last) and not (last == LexKind.Greater and brackets.contains(row.end - 1))
+            }
+            if row.comment >= 0 {
+                comment = tree.comments[row.comment]
+                if row.first >= 0 {
+                    width = comment.start.offset - tree.tokens[row.end - 1].end
+                    text += format_spaces(if width < 1 { 1 } else { width })
+                }
+                text += spelling(source, comment).trim
+            }
+            text += "\n"
+        }
+        text
+    }
+}
+
+FormatNotes {
+    same(source: Text, output: Text, after: SyntaxTree) -> Bool {
+        if tree.comments.count != after.comments.count { return false }
+        for i = 0..tree.comments.count {
+            if spelling(source, tree.comments[i]).trim != spelling(output, after.comments[i]).trim { return false }
+        }
+        next = 0
+        for i = 0..tree.tokens.count - 1 {
+            if next >= after.tokens.count - 1 { return false }
+            old = tree.tokens[i]
+            read = after.tokens[next]
+            if i > 0 {
+                first = old.start.line > tree.tokens[i - 1].last_line or heads.contains(i)
+                if first != (read.start.line > after.tokens[next - 1].last_line) { return false }
+            }
+            if old.kind == LexKind.GreaterEqual and brackets.contains(i) {
+                if read.kind != LexKind.Greater or after.tokens[next + 1].kind != LexKind.Equals { return false }
+                next++
+            } else if old.kind != read.kind or old.value != read.value or old.whole != read.whole or old.real != read.real {
+                return false
+            }
+            next++
+        }
+        next == after.tokens.count - 1
+    }
+}
+
+export_tokens(source: Text) -> [Lexeme] {
+    tokens = scan(source.clone())
+    result: [Lexeme] = []
+    group = false
+    i = 0
+    while i < tokens.count {
+        token = tokens[i].clone()
+        i++
+        if token.kind == LexKind.LeftBrace { group = true }
+        if token.kind == LexKind.RightBrace { group = false }
+        if not group and token.kind == LexKind.Ident and i + 1 < tokens.count and tokens[i].kind == LexKind.Dot and tokens[i + 1].kind == LexKind.Ident {
+            token.value += ".{tokens[i + 1].value}"
+            token.end = tokens[i + 1].end
+            i += 2
+        } else if group and token.kind == LexKind.LeftBracket and tokens[i].kind == LexKind.RightBracket {
+            token.kind = Ident
+            token.value = "[]"
+            token.end = tokens[i].end
+            i++
+            if tokens[i].kind == LexKind.Equals and tokens[i].start.offset == token.end {
+                token.value += "="
+                token.end = tokens[i].end
+                i++
+            }
+        } else if group and (token.kind == LexKind.Plus or token.kind == LexKind.Minus or token.kind == LexKind.Star or token.kind == LexKind.Slash or token.kind == LexKind.Percent or token.kind == LexKind.Caret or token.kind == LexKind.EqualEqual or token.kind == LexKind.Less or token.kind == LexKind.PlusEquals) {
+            token.value = spelling(source, token)
+            token.kind = Ident
+        }
+        result.append(token)
+    }
+    result
+}
+
+format_exports(source: Text) -> Text? {
+    output = ""
+    last = -1
+    group = false
+    for token in export_tokens(source.clone()) {
+        if token.kind == LexKind.End { break }
+        if token.kind == LexKind.LeftBrace and last >= 0 and not group {
+            group = true
+            output += " \{"
+        } else if token.kind == LexKind.RightBrace and group {
+            group = false
+            if not output.ends_with("\{") { output += " " }
+            output += "}"
+        } else if token.kind == LexKind.Ident or token.kind == LexKind.Comment and not group {
+            if group or token.kind == LexKind.Comment and token.start.line == last {
+                output += " "
+            } else if last >= 0 {
+                output += "\n"
+                if token.start.line > last + 1 { output += "\n" }
+            }
+            output += spelling(source, token).trim
+        } else { return None }
+        last = token.last_line
+    }
+    if group { return None }
+    if last >= 0 { output += "\n" }
+    Some(output)
+}
+
+format_source(source: Text) -> Result<Text> {
+    parse_source(source.clone()) {
+        Ok(parsed) render_checked(source, parsed)
+        Err(why) {
+            format_exports(source) {
+                Some(text) Ok(text)
+                None Err("<stdin>:{why}")
+            }
+        }
+    }
+}
+
+render_checked(source: Text, tree: SyntaxTree) -> Result<Text> {
+    layout = FormatNotes { tree: tree }
+    layout.collect()
+    output = layout.render(source)
+    parse_source(output.clone()) {
+        Ok(after) {
+            if layout.same(source, output, after) { return Ok(output) }
+        }
+        Err(_) {}
+    }
+    Err("hl fmt: the formatted text would not read as the same code, so it is not given")
+}

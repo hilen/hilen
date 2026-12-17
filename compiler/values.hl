@@ -1,0 +1,932 @@
+Resolver {
+    default_field(field: I64) -> Result<I64> {
+        site = program.locals[field].site
+        if initializing.contains(field) { return Err(program.problem(site, "recursive field default")) }
+        initializing.append(field)
+        prior_file = file
+        prior_receiver = receiver
+        prior_active = active.clone()
+        file = site.file
+        receiver = NO_INDEX
+        active = []
+        index = node_at(site.node).parts[1]
+        want = program.locals[field].ty
+        arg = expected_value(index, want)?
+        require_type(index, want, program.expressions[arg].ty)?
+        file = prior_file
+        receiver = prior_receiver
+        active = prior_active
+        initializing.pop!
+        Ok(arg)
+    }
+
+    require_type(index: I64, want: I64, got: I64) -> Result {
+        if want == got { return Ok }
+        if want == BOOL_TYPE {
+            name = program.types[got].name
+            return Err(error_at(index, "a `Bool` is needed here, but this is {type_article(name)} `{name}`"))
+        }
+        if program.types[want].family == "Option" {
+            return Err(error_at(index, "a `{program.types[want].name}` is needed here, but this is {describe_number(got)}"))
+        }
+        if program.types[got].parent >= 0 {
+            return Err(error_at(index, "a `{program.types[want].name}` is needed here, but this is a `{program.types[got].name}`"))
+        }
+        message = "{describe_number(want)} is needed here, but this is {describe_number(got)}"
+        Err(error_at(index, message))
+    }
+
+    operand(ty: I64) -> Operand {
+        if integer_type(ty) {
+            spec = integer_spec(ty)
+            tag: OperandKind = if spec.signed { Signed } else { Unsigned }
+            return Operand { kind: tag known: true bits: spec.bits }
+        }
+        kind: OperandKind = if real_type(ty) { Floating } else if ty == BOOL_TYPE { Boolean } else if ty == TEXT_TYPE { StringValue } else { Structure }
+        Operand { kind: kind known: true bits: if ty == F32_TYPE { 32 } else { 64 } }
+    }
+
+    value(index: I64) -> Result<I64> = expected_value(index, NO_INDEX)
+
+    raw_value(index: I64, expected: I64) -> Result<I64> {
+        node = node_at(index)
+        site = site_at(index)
+        token = program.token(site)
+        name = token.value.clone()
+        args: [I64] = []
+        members: [I64] = []
+        patterns: [[PatternStep]] = []
+        tags: [I64] = []
+        bindings: [[I64]] = []
+        target = NO_INDEX
+        ty = UNIT_TYPE
+        owner_token = NO_INDEX
+        base_id = NO_INDEX
+        if token.kind == LexKind.Imaginary or node.kind == SyntaxKind.Variable and name == "I" and names.find(2, "I") < 0 { return complex_value(index, []) }
+        if node.kind == SyntaxKind.Call and not known_functions.is_empty {
+            callback = imported(index, -9, NO_INDEX)?
+            if callback >= 0 {
+                computed = known_call(index, callback)?
+                if computed.expr < 0 { return Err(error_at(index, "expected a runtime value")) }
+                return Ok(computed.expr)
+            }
+        }
+        if node.kind == SyntaxKind.TypeOf or not known.is_empty and (node.kind == SyntaxKind.Member or node.kind == SyntaxKind.MethodCall or node.kind == SyntaxKind.Index or node.kind == SyntaxKind.Variable or node.kind == SyntaxKind.Comparison) {
+            reflected = reflected_value(index)?
+            if reflected >= 0 { return Ok(reflected) }
+        }
+        if node.kind == SyntaxKind.Call and name == "refuse" { return Err(refusal(index)) }
+        if node.kind == SyntaxKind.Schedule { return scheduled(index) }
+        if node.kind == SyntaxKind.Call and (name == "json" or name == "pretty_json" or name == "from_json") {
+            return json_call(index, expected)
+        }
+        if node.kind == SyntaxKind.Call {
+            slot = lookup(name.clone(), active)
+            if slot >= 0 and program.types[program.locals[slot].ty].family == "Function" { return closure_call(index, slot) }
+        }
+        if node.kind == SyntaxKind.Call and (name == "sleep" or name == "seed") { return task_builtin(index, name) }
+        if node.kind == SyntaxKind.MethodCall or node.kind == SyntaxKind.Member {
+            owner_token = package_at(node.parts[0])
+            if owner_token >= 0 {
+                if node.kind == SyntaxKind.Member {
+                    constant = qualified_constant(index, owner_token)?
+                    if constant >= 0 { return Ok(constant) }
+                }
+                node.kind = SyntaxKind.Call
+                node.parts.remove(0)
+            } else {
+                base_node = node_at(node.parts[0])
+                if base_node.kind == SyntaxKind.Variable {
+                    family = name_at(node.parts[0])
+                    if family == "Heap" or family == "Weak" { return heap_constructor(index, family, expected) }
+                }
+                if base_node.kind == SyntaxKind.Variable and async_family(name_at(node.parts[0])) { return async_constructor(index, expected) }
+                owner = NO_INDEX
+                if base_node.kind == SyntaxKind.Variable { owner = imported(node.parts[0], 0, NO_INDEX)? }
+                qualifier = NO_INDEX
+                if base_node.kind == SyntaxKind.Member {
+                    qualifier = package_at(base_node.parts[0])
+                    if qualifier >= 0 { owner = imported(node.parts[0], 0, qualifier)? }
+                }
+                if owner < 0 and base_node.kind == SyntaxKind.Variable and lookup(name_at(node.parts[0]), active) < 0 {
+                    record = imported(node.parts[0], -2, NO_INDEX)?
+                    if record >= 0 { owner = static_record(index, record, expected)? }
+                }
+                if owner >= 0 {
+                    if owner == TEXT_TYPE and name == "from_bytes" and node.kind == SyntaxKind.MethodCall {
+                        inputs = node_at(node.parts[2])
+                        return builtin(index, name, inputs.parts)
+                    }
+                    if name == "describe" and owner == names.find(0, "std.CliField") and program.files[file].package == "std" {
+                        inputs = node_at(node.parts[2])
+                        if inputs.parts.count != 1 { return Err(error_at(index, "expected one field")) }
+                        field = metadata(inputs.parts[0])
+                        if field.shape != "Field" { return Err(error_at(index, "expected a field")) }
+                        return command_field(index, owner, field)
+                    }
+                    target = method_id(owner, name.clone(), true)
+                    if target < 0 {
+                        label = program.types[owner].name.clone()
+                        if qualifier >= 0 { label = "{program.files[file].tree.tokens[qualifier].value}.{label}" }
+                        return Err(error_at(index, "`{label}` has no `static` function `{name}`"))
+                    }
+                } else {
+                    base_id = value(node.parts[0])?
+                    owner = program.expressions[base_id].ty
+                    if node.kind == SyntaxKind.MethodCall and node_at(node.parts[2]).parts.is_empty and node_at(node.parts[1]).parts.is_empty {
+                        list = program.types[owner].element >= 0 or program.types[owner].key >= 0
+                        if (name == "count" or name == "is_empty") and (list or owner == TEXT_TYPE) or name == "size" and owner == TEXT_TYPE or (name == "keys" or name == "values") and program.types[owner].key >= 0 {
+                            node.kind = Member
+                        }
+                    }
+                    if program.types[owner].family == "Complex" and (name == "abs" or name == "arg" or name == "conj" or name == "exp" or name == "log") { return complex_value(index, [base_id]) }
+                    if program.types[owner].builder >= 0 and name != "clone" { return builder_member(index, base_id) }
+                    if program.types[owner].heap >= 0 and name != "clone" and name != "drop" {
+                        operation = heap_member(index, base_id)?
+                        if operation >= 0 { return Ok(operation) }
+                        owner = program.types[owner].heap
+                        location = program.expressions[base_id].site
+                        base_id = heap_node(location, HEAP_DEREF, owner, base_id)
+                    }
+                    if name == "drop" and program.types[owner].shared < 0 {
+                        if node.kind != SyntaxKind.MethodCall or not node_at(node.parts[2]).parts.is_empty {
+                            return Err(error_at(index, "expected `drop()`"))
+                        }
+                        return Ok(heap_node(site, EXPLICIT_DROP, UNIT_TYPE, base_id))
+                    }
+                    if program.types[owner].shared >= 0 { return async_member(index, base_id) }
+                    if node.kind == SyntaxKind.MethodCall {
+                        field = lookup(name.clone(), program.types[owner].fields)
+                        if field >= 0 and program.types[program.locals[field].ty].family == "Function" {
+                            callable = program.expressions.count
+                            field_ty = program.locals[field].ty
+                            program.expressions.append(ProgramExpr { kind: Member site: site ty: field_ty target: field args: [base_id] fields: [] })
+                            return dynamic_call(index, callable, node.parts[2])
+                        }
+                    }
+                    if owner == TEXT_TYPE and (name == "hash" or name == "bytes" or name == "words" or name == "lines" or name == "trim" or name == "number" or name == "split") {
+                        return text_builtin(index, base_id, name)
+                    }
+                    target = method_id(owner, name.clone(), false)
+                    if node.kind == SyntaxKind.Member and target >= 0 and program.functions[target].params.count > 1 and lookup(name.clone(), program.types[owner].fields) >= 0 { target = NO_INDEX }
+                    if name == "clone" and target >= 0 and base_id >= 0 {
+                        members.append(target)
+                        target = NO_INDEX
+                    }
+                }
+                if target >= 0 {
+                    if base_id >= 0 { args.append(base_id) }
+                    node.kind = SyntaxKind.Call
+                    node.parts.remove(0)
+                } else if owner >= 0 {
+                    template = names.find(-6 - owner * 2, name.clone())
+                    if template >= 0 {
+                        if node.kind == SyntaxKind.Member { return template_call(index, template, expected, base_id, [], []) }
+                        types = node_at(node.parts[1])
+                        inputs = node_at(node.parts[2])
+                        return template_call(index, template, expected, base_id, types.parts, inputs.parts)
+                    }
+                }
+            }
+        }
+        if node.kind == SyntaxKind.Variable and lookup(name.clone(), active) < 0 and implicit_field(name.clone()) < 0 {
+            if receiver >= 0 {
+                owner = program.locals[receiver].ty
+                target = method_id(owner, name.clone(), false)
+                if target >= 0 { args.append(self_value(site)) }
+            }
+            if target < 0 { target = imported(index, 1, NO_INDEX)? }
+            if target < 0 {
+                template = imported(index, -4, NO_INDEX)?
+                if template < 0 and receiver >= 0 { template = names.find(-6 - program.locals[receiver].ty * 2, name.clone()) }
+                if template >= 0 { return template_call(index, template, expected, NO_INDEX, [], []) }
+            }
+            if target >= 0 {
+                if program.functions[target].foreign {
+                    for param in program.functions[target].params {
+                        if program.locals[param].c_out {
+                            return Err(error_at(index, "C gives a value back through a parameter of `{name}`, so it is no function value"))
+                        }
+                    }
+                }
+                node.kind = SyntaxKind.Call
+            }
+        }
+        if node.kind == SyntaxKind.Variable and lookup(name.clone(), active) < 0 and implicit_field(name.clone()) < 0 {
+            if name == "command_name" and program.files[file].package == "std" {
+                label = file_name(program.files[0].path.clone())
+                if label.ends_with(".hl") { label = label.part(0, label.size - 4).clone() }
+                return Ok(constant_expr(index, fold_string(label)))
+            }
+            if name == "tcp_error" and program.files[file].package == "std" { return builtin(index, name, []) }
+            if name == "clock" or name == "sleep" or name == "seed" or name == "read_line" or name == "env" or name == "current_folder" or name == "hostname" or name == "read_input" or name == "platform" or name == "args" or name == "random" or name == "home" or name == "now" { return builtin(index, name, []) }
+        }
+        if node.kind == SyntaxKind.Call and name == "embed_bytes" and owner_token < 0 {
+            data = embedded_data(index)?
+            ty = array_type(BYTE_TYPE)
+            id = program.expressions.count
+            program.embedded_files[id] = data
+            program.expressions.append(ProgramExpr { kind: ArrayValue site: site ty: ty target: NO_INDEX args: [] fields: [] })
+            return Ok(id)
+        }
+        if node.kind == SyntaxKind.Call and name == "embed_text" and owner_token < 0 {
+            folded = embedded(index)?
+            target = program.constants.count
+            program.constants.append(folded)
+            node.kind = SyntaxKind.Constant
+        }
+        if node.kind == SyntaxKind.Call and name == "Set" and owner_token < 0 {
+            if not node_at(node.parts[1]).parts.is_empty { return Err(error_at(index, "expected empty set constructor")) }
+            ty = set_type(index, node.parts[0])?
+            program.expressions.append(ProgramExpr { kind: DictionaryValue site: site ty: ty target: -1 args: [] fields: [] })
+            return Ok(program.expressions.count - 1)
+        }
+        node.kind {
+            Constant { ty = TEXT_TYPE }
+            Interpolated {
+                ty = TEXT_TYPE
+                at = 1
+                while at < node.parts.count {
+                    item = value(node.parts[at])?
+                    if program.expressions[item].ty == UNIT_TYPE { return Err(error_at(node.parts[at], "expected a value")) }
+                    args.append(item)
+                    at += 2
+                }
+            }
+            Atom {
+                token.kind {
+                    SelfValue {
+                        if receiver < 0 { return Err(error_at(index, "`self` is only known inside a method")) }
+                        return Ok(self_value(site))
+                    }
+                    Whole {
+                        ty = if integer_type(expected) or real_type(expected) { expected } else { INT_TYPE }
+                        if not real_type(ty) and not literal_fits(integer_spec(ty), token.whole, false) { return Err(error_at(index, "`{token.whole}` does not fit {integer_limits(ty, program.types[ty].name)}")) }
+                    }
+                    Byte { ty = BYTE_TYPE }
+                    Number { ty = if expected == F32_TYPE { F32_TYPE } else { REAL_TYPE } }
+                    Text { ty = TEXT_TYPE }
+                    True { ty = BOOL_TYPE }
+                    False { ty = BOOL_TYPE }
+                    _ { return Err(error_at(index, "unsupported literal")) }
+                }
+            }
+            CaseValue {
+                if node.parts[0] < 0 and node.parts[1] >= 0 {
+                    symbol = imported(index, 2, NO_INDEX)?
+                    if symbol >= 0 and constant_functions.contains(symbol) {
+                        function = constant_functions[symbol]
+                        output = program.functions[function].result
+                        if program.types[output].family == "Function" {
+                            callable = program.expressions.count
+                            program.expressions.append(ProgramExpr { kind: Call site: site ty: output target: function args: [] fields: [] })
+                            return dynamic_call(index, callable, node.parts[1])
+                        }
+                    }
+                }
+                if node.parts[0] < 0 and node.parts[1] >= 0 {
+                    number = names.find(0, name.clone())
+                    binding = bound_type(name)
+                    if binding >= 0 { number = binding }
+                    if binding >= 0 and not operand(number).numeric {
+                        message = "`{name}(..)` gives a number, but `{name}` is a `{program.types[number].name}` here"
+                        return Err(template_error(index, message))
+                    }
+                    if integer_type(number) or real_type(number) {
+                        parts = node_at(node.parts[1])
+                        if parts.parts.count != 1 { return Err(error_at(index, "expected one numeric value")) }
+                        arg = value(parts.parts[0])?
+                        if not operand(program.expressions[arg].ty).numeric {
+                            return Err(error_at(parts.parts[0], "`{name}(..)` gives a number as {describe_number(number)}, but this is {describe_number(program.expressions[arg].ty)}"))
+                        }
+                        program.expressions.append(ProgramExpr { kind: Call site: site ty: number target: -14 args: [arg] fields: [] })
+                        return Ok(program.expressions.count - 1)
+                    }
+                }
+                parts: [I64] = []
+                if node.parts[1] >= 0 { parts = node_at(node.parts[1]).parts }
+                ty = case_owner(index, expected, parts, args)?
+                target = variant_at(index, ty)?
+                fields = holds(ty, target)
+                if parts.count != fields.count {
+                    if parts.is_empty and fields.count == 1 { return Err(error_at(index, "`{name}` holds 1 value, write it in `()` behind it, like `{name}(..)`")) }
+                    given = if parts.count == 1 { "1 is" } else { "{parts.count} are" }
+                    return Err(error_at(index, "`{name}` holds {fields.count} values, but {given} given"))
+                }
+                for i = 0..parts.count {
+                    part = parts[i]
+                    want = program.locals[fields[i]].ty
+                    if args.count == i { args.append(expected_value(part, want)?) }
+                    arg = args[i]
+                    require_type(part, want, program.expressions[arg].ty)?
+                }
+            }
+            Variable {
+                target = lookup(name.clone(), active)
+                if target < 0 and expected >= 0 and program.types[expected].variants.contains(name.clone()) {
+                    node.kind = SyntaxKind.CaseValue
+                    ty = expected
+                    target = variant_at(index, ty)?
+                    if not holds(ty, target).is_empty { return Err(error_at(index, "missing case argument")) }
+                } else if target < 0 {
+                    target = implicit_field(name.clone())
+                    if target >= 0 {
+                        node.kind = SyntaxKind.Member
+                        args.append(self_value(site))
+                        ty = program.locals[target].ty
+                    } else {
+                        target = imported(index, 2, NO_INDEX)?
+                        if target < 0 and name == "PI" { return Ok(pi_constant(site)) }
+                        if target < 0 and (name == "a" or name == "b") {
+                            return Err(error_at(index, "`{name}` is a value of a function written in place, and no function is needed here. A name that holds one has its type written, like `f: F64 -> F64 = 2 * a`"))
+                        }
+                        if target < 0 and imported(index, 0, NO_INDEX)? >= 0 { return Err(error_at(index, "`{name}` is a type, its `Type` is `{name}.type`")) }
+                        if target < 0 {
+                            for candidate in program.types {
+                                if candidate.variants.contains(name.clone()) {
+                                    return Err(error_at(index, "`{name}` is a case of `{candidate.name}`, write `{candidate.name}.{name}` where the type is not known"))
+                                }
+                            }
+                            return Err(error_at(index, "unknown name `{name}`"))
+                        }
+                        resolve_constant(target)?
+                        if constant_functions.contains(target) {
+                            node.kind = SyntaxKind.Call
+                            target = constant_functions[target]
+                            ty = program.functions[target].result
+                        } else {
+                            node.kind = SyntaxKind.Constant
+                            ty = constant_type(program.constants[target].kind)
+                        }
+                    }
+                } else {
+                    ty = program.locals[target].ty
+                }
+            }
+            Call {
+                inputs: [I64] = []
+                if not node.parts.is_empty {
+                    inputs = node_at(node.parts[1]).parts
+                    written = node_at(node.parts[0])
+                    if target < 0 {
+                        template = imported(index, -4, owner_token)?
+                        if template < 0 and receiver >= 0 and owner_token < 0 { template = names.find(-6 - program.locals[receiver].ty * 2, name.clone()) }
+                        if template >= 0 { return template_call(index, template, expected, base_id, written.parts, inputs) }
+                    }
+                    if not written.parts.is_empty {
+                        location = site_at(index)
+                        location.pos = program.files[file].tree.tokens[node.token + 2].start
+                        what = if base_id >= 0 { "template method" } else { "template" }
+                        return Err(program.problem(location, "`{name}` is no {what}, so no `< >` stands behind it"))
+                    }
+                }
+                count = 1
+                if target >= 0 or name != "print" or owner_token >= 0 {
+                    if target < 0 and receiver >= 0 and owner_token < 0 {
+                        owner = program.locals[receiver].ty
+                        target = method_id(owner, name.clone(), false)
+                        if target >= 0 and program.functions[target].params.count != inputs.count + 1 {
+                            free = imported(index, 1, NO_INDEX)?
+                            if free >= 0 and program.functions[free].params.count == inputs.count { target = NO_INDEX }
+                        }
+                        if target >= 0 { args.append(self_value(site)) }
+                    }
+                    if target < 0 { target = imported(index, 1, owner_token)? }
+                    if target < 0 and owner_token < 0 and name == "expect" { return expectation(index, inputs) }
+                    if target < 0 and owner_token < 0 and math_function(name) { return math_call(index, name, inputs, expected) }
+                    if target < 0 and owner_token < 0 { return builtin(index, name, inputs) }
+                    if target < 0 {
+                        library = program.files[file].tree.tokens[owner_token].value
+                        return Err(error_at(index, "the library `{library}` has no function `{name}`"))
+                    }
+                    resolve_use(index, target)?
+                    if target == function_id and real_type(expected) and program.functions[target].literal_result >= 0 {
+                        first = program.functions[target].literal_result
+                        program.expressions[first].ty = expected
+                        program.functions[target].result = expected
+                        result = expected
+                    }
+                    ty = program.functions[target].result
+                    if program.functions[target].asynchronous { ty = shared_type("Future", ty) }
+                    original = node_at(index)
+                    if ty == UNIT_TYPE and (original.kind == SyntaxKind.Member or original.kind == SyntaxKind.Variable) {
+                        return Err(error_at(index, "`{name}` gives no value, so it is called with `()`"))
+                    }
+                    count = program.functions[target].params.count - args.count
+                }
+                if inputs.count != count { return Err(error_at(index, "wrong number of arguments for `{name}`: {count} needed, {inputs.count} given")) }
+                for part in inputs {
+                    want = NO_INDEX
+                    if target >= 0 {
+                        param = program.functions[target].params[args.count]
+                        want = program.locals[param].ty
+                        if program.locals[param].c_out {
+                            args.append(c_output(part, want, name.clone())?)
+                            continue
+                        }
+                    }
+                    arg = expected_value(part, want)?
+                    actual = program.expressions[arg].ty
+                    if actual == UNIT_TYPE { return Err(error_at(part, "this call gives no value, but a value is needed here")) }
+                    if want >= 0 { require_type(part, want, actual)? }
+                    args.append(arg)
+                }
+            }
+            Unary {
+                if token.kind == LexKind.Question and function_id >= 0 and program.functions[function_id].lambda {
+                    return Err(error_at(index, "a `?` leaves a named function, a function written in place has none"))
+                }
+                hint = NO_INDEX
+                if token.kind == LexKind.Minus {
+                    if integer_type(expected) or real_type(expected) { hint = expected }
+                    first = program.token(site_at(node.parts[0]))
+                    if first.kind == LexKind.Whole and integer_type(hint) and not literal_fits(integer_spec(hint), first.whole, true) {
+                        return Err(error_at(node.parts[0], "`-{first.whole}` does not fit {integer_limits(hint, program.types[hint].name)}"))
+                    }
+                    if first.kind == LexKind.Whole and (integer_spec(hint).signed or hint < 0) {
+                        if hint < 0 { hint = INT_TYPE }
+                        if first.whole == (U128(1) shl (integer_spec(hint).bits - 1)) {
+                            program.expressions.append(ProgramExpr { kind: Unary site: site ty: hint target: -15 args: [] fields: [] })
+                            return Ok(program.expressions.count - 1)
+                        }
+                    }
+                }
+                if (token.kind == LexKind.Question or token.kind == LexKind.Exclamation) and expected > UNIT_TYPE {
+                    input = node_at(node.parts[0])
+                    if input.kind == SyntaxKind.Variable or input.kind == SyntaxKind.Call or input.kind == SyntaxKind.MethodCall { hint = expected }
+                    if input.kind == SyntaxKind.Call and name_at(node.parts[0]) == "from_json" {
+                        hint = wrapped(index, "Result", expected, TEXT_TYPE)
+                    }
+                }
+                arg = expected_value(node.parts[0], hint)?
+                args.append(arg)
+                ty = program.expressions[arg].ty
+                if token.kind == LexKind.Minus and ty == UNIT_TYPE { return Err(error_at(node.parts[0], "this call gives no value, but a number is needed here")) }
+                if token.kind == LexKind.Minus and integer_type(ty) and not integer_spec(ty).signed {
+                    return Err(error_at(index, "`-` is not defined for a `{program.types[ty].name}`, which holds no number below 0"))
+                }
+                if token.kind == LexKind.Minus and ty > LAST_BUILTIN {
+                    if program.types[ty].family == "Complex" { return complex_value(index, [arg]) }
+                    method = method_id(ty, "negate_Minus", false)
+                    if method < 0 { return Err(error_at(index, "`-` is not defined for a `{program.types[ty].name}`")) }
+                    resolve_use(index, method)?
+                    output = program.functions[method].result
+                    program.expressions.append(ProgramExpr { kind: Call site: site ty: output target: method args: [arg] fields: [] })
+                    return Ok(program.expressions.count - 1)
+                }
+                if token.kind == LexKind.Question or token.kind == LexKind.Exclamation {
+                    ty = propagated(index, ty)?
+                    target = function_id
+                } else if token.kind == LexKind.Not and not integer_type(ty) {
+                    require_type(node.parts[0], BOOL_TYPE, ty)?
+                } else if token.kind != LexKind.Not and (token.kind != LexKind.Minus or not operand(ty).numeric) {
+                    return Err(error_at(index, "unsupported unary operator"))
+                }
+            }
+            Binary {
+                context = expected
+                if expected > UNIT_TYPE and program.types[expected].family == "Option" {
+                    context = program.locals[program.types[expected].fields[0]].ty
+                }
+                left = expected_value(node.parts[0], context)?
+                hint = program.expressions[left].ty
+                custom = operator_call(index, left, hint, token.kind)?
+                if custom >= 0 { return Ok(custom) }
+                if program.types[hint].family == "Complex" and token.kind == LexKind.Caret { hint = REAL_TYPE }
+                shift = token.kind == LexKind.Shl or token.kind == LexKind.Shr
+                if shift { hint = INT_TYPE }
+                right = expected_value(node.parts[1], hint)?
+                args.append(left)
+                args.append(right)
+                ty = program.expressions[left].ty
+                actual = program.expressions[right].ty
+                if program.types[ty].family == "Complex" or operand(ty).numeric and program.types[actual].family == "Complex" { return complex_value(index, args) }
+                owner = ty
+                if ty == INT_TYPE and actual > LAST_BUILTIN and program.token(program.expressions[left].site).kind == LexKind.Whole and has_template_operator(REAL_TYPE, token.kind) { owner = REAL_TYPE }
+                if has_template_operator(owner, token.kind) {
+                    method = template_operator(index, owner, token.kind, right)?
+                    if method >= 0 {
+                        program.expressions[left].ty = owner
+                        return invoke_operator(index, method, args)
+                    }
+                }
+                if actual == UNIT_TYPE or ty == UNIT_TYPE {
+                    at = if ty == UNIT_TYPE { 0 } else { 1 }
+                    return Err(error_at(node.parts[at], "this call gives no value, but a number is needed here"))
+                }
+                if real_type(actual) and ty == INT_TYPE and program.token(program.expressions[left].site).kind == LexKind.Whole {
+                    program.expressions[left].ty = actual
+                    hint = actual
+                    ty = actual
+                } else if not shift and ty != actual and number_context(left, actual) {
+                    hint = actual
+                    ty = actual
+                } else if not shift and can_widen(ty, actual) {
+                    args[0] = widen(left, actual)
+                    hint = actual
+                    ty = actual
+                }
+                if hint != actual and meta_loop > 0 and not known.is_empty {
+                    binding = known[known.count - 1]
+                    if binding.shape == "Field" {
+                        field = reflected_name(binding)
+                        symbol = c_operator(token.kind)
+                        left_name = program.types[hint].name
+                        right_name = if program.token(program.expressions[right].site).kind == LexKind.Whole { "F64" } else { program.types[actual].name.clone() }
+                        why = "`{symbol}` is not defined for {type_article(left_name)} `{left_name}` and {type_article(right_name)} `{right_name}`, for the field `{field}`"
+                        return Err(error_at(index, why))
+                    }
+                }
+                if hint != actual and operand(hint).numeric and operand(actual).numeric {
+                    if token.kind == LexKind.And or token.kind == LexKind.Or or token.kind == LexKind.Xor {
+                        word = if token.kind == LexKind.And { "and" } else if token.kind == LexKind.Or { "or" } else { "xor" }
+                        return Err(error_at(index, "`{word}` works bit by bit on 2 whole numbers of 1 type, but these are {describe_number(hint)} and {describe_number(actual)}"))
+                    }
+                    return Err(mixed_numbers(index, hint, actual, c_operator(token.kind), "works on"))
+                }
+                if hint != actual and actual == BOOL_TYPE and (token.kind == LexKind.And or token.kind == LexKind.Or) { require_type(node.parts[0], BOOL_TYPE, hint)? }
+                if hint == BOOL_TYPE and actual != BOOL_TYPE and token.kind == LexKind.Plus {
+                    return Err(error_at(index, "`+` is not defined for a `Bool` and {describe_number(actual)}"))
+                }
+                if hint != actual and (hint == TEXT_TYPE or hint > LAST_BUILTIN or actual > LAST_BUILTIN) {
+                    return Err(error_at(index, "`{c_operator(token.kind)}` is not defined for {describe_number(hint)} and {describe_number(actual)}"))
+                }
+                require_type(index, hint, program.expressions[right].ty)?
+                if token.kind == LexKind.Plus and program.types[ty].element >= 0 {
+                    program.expressions.append(ProgramExpr { kind: Binary site: site ty: ty target: NO_INDEX args: args fields: [] })
+                    return Ok(program.expressions.count - 1)
+                }
+                if ty > LAST_BUILTIN {
+                    label = program.types[ty].name
+                    symbol = c_operator(token.kind)
+                    message = "`{symbol}` is not defined for a `{label}` and a `{label}`"
+                    return Err(template_error(index, message))
+                }
+                if shift and not integer_type(ty) { return Err(error_at(node.parts[0], "a shift works on whole numbers, but this is {describe_number(ty)}")) }
+                token.kind {
+                    And { if not integer_type(ty) { require_type(index, BOOL_TYPE, ty)? } }
+                    Or { if not integer_type(ty) { require_type(index, BOOL_TYPE, ty)? } }
+                    Xor { if not integer_type(ty) { require_type(index, BOOL_TYPE, ty)? } }
+                    Percent {
+                        if not operand(ty).numeric { return Err(error_at(index, "expected numbers")) }
+                    }
+                    Caret { if not operand(ty).numeric { return Err(error_at(index, "expected numbers")) } }
+                    Plus {
+                        if ty != TEXT_TYPE and not operand(ty).numeric { return Err(error_at(index, "expected numbers or text")) }
+                    }
+                    _ {
+                        if not operand(ty).numeric { return Err(error_at(index, "expected numbers")) }
+                    }
+                }
+            }
+            Comparison {
+                left = value(node.parts[0])?
+                left_ty = program.expressions[left].ty
+                if left_ty > LAST_BUILTIN and node.parts.count == 3 {
+                    method = method_id(left_ty, "operator_{token.kind}", false)
+                    if method >= 0 {
+                        right = expected_value(node.parts[2], left_ty)?
+                        return invoke_operator(index, method, [left right])
+                    }
+                }
+                if left_ty > LAST_BUILTIN and token.kind != LexKind.EqualEqual and token.kind != LexKind.NotEqual {
+                    return Err(error_at(node.parts[0], "`{c_operator(token.kind)}` puts in order 2 numbers, 2 texts or 2 values whose type has its own `<`, but this is {describe_number(left_ty)}"))
+                }
+                args.append(left)
+                at = 2
+                while at < node.parts.count {
+                    right = expected_value(node.parts[at], left_ty)?
+                    actual = program.expressions[right].ty
+                    if left_ty != actual and args.count == 1 and number_context(left, actual) {
+                        left_ty = actual
+                    } else if can_widen(left_ty, actual) {
+                        for k = 0..args.count { args[k] = widen(args[k], actual) }
+                        left_ty = actual
+                    }
+                    if actual != left_ty and operand(left_ty).numeric and operand(actual).numeric {
+                        return Err(mixed_numbers(node.parts[at], left_ty, actual, c_operator(token.kind), "compares"))
+                    }
+                    if operand(left_ty).numeric and not operand(actual).numeric { return Err(error_at(node.parts[at], "a number is needed here, but this is {describe_number(actual)}")) }
+                    require_type(node.parts[at], left_ty, program.expressions[right].ty)?
+                    args.append(right)
+                    at += 2
+                }
+                a = left_ty
+                b = a
+                if program.types[a].family == "Function" {
+                    op_name = c_operator(token.kind)
+                    return Err(error_at(node.parts[0], "`{op_name}` compares 2 numbers, 2 `Bool` values, 2 texts or 2 structs, but this is a `{program.types[a].name}`"))
+                }
+                if args.count > 2 and not operand(a).numeric and a != TEXT_TYPE { return Err(error_at(index, "expected numbers or text in comparison chain")) }
+                op: Operation = if token.kind == LexKind.EqualEqual or token.kind == LexKind.NotEqual { Equality } else { Ordering }
+                if op == Operation.Ordering and a == BOOL_TYPE { return Err(error_at(node.parts[0], "a number is needed here, but this is a `Bool`")) }
+                if program.types[a].element >= 0 or program.types[a].key >= 0 {
+                    return Err(error_at(node.parts[0], "`{c_operator(token.kind)}` compares 2 numbers, 2 `Bool` values, 2 texts or 2 structs, but this is a `{program.types[a].name}`"))
+                }
+                rule = expression_rule(op, operand(a), operand(b), true, false)
+                if not program.types[a].variants.is_empty {
+                    if not program.types[a].payloads.is_empty {
+                        key_sites.append(site)
+                        key_types.append(a)
+                    }
+                    if op != Operation.Equality { return Err(error_at(index, "enum comparison needs equality")) }
+                } else if a == UNIT_TYPE or a > LAST_BUILTIN or not operand(a).numeric and rule != ExpressionRule.Accept { return Err(error_at(index, "invalid comparison")) }
+                ty = BOOL_TYPE
+            }
+            MatchValue {
+                subject = value(node.parts[0])?
+                owner = program.expressions[subject].ty
+                tags = pattern_tags(index, owner, patterns)?
+                args.append(subject)
+                ty = expected
+                for i = 2..node.parts.count {
+                    arm = node_at(node.parts[i])
+                    outer = active.clone()
+                    bindings.append(bind_pattern(arm.parts[0], owner, tags[i - 2], patterns[i - 2])?)
+                    arg = branch_value(arm.parts[1], ty)?
+                    active = outer
+                    actual = program.expressions[arg].ty
+                    if actual == UNIT_TYPE {
+                        if ty > UNIT_TYPE {
+                            label = program.types[ty].name
+                            return Err(program.problem(program.expressions[arg].site, "this arm gives no value, but the arm before it gives {type_article(label)} `{label}`"))
+                        }
+                        return Err(error_at(arm.parts[1], "expected an arm value"))
+                    }
+                    if ty < 0 { ty = actual }
+                    require_type(arm.parts[1], ty, actual)?
+                    args.append(arg)
+                }
+            }
+            Branch {
+                if node.parts[2] < 0 { return Err(error_at(index, "missing else")) }
+                condition = value(node.parts[0])?
+                require_type(index, BOOL_TYPE, program.expressions[condition].ty)?
+                yes = branch_value(node.parts[1], expected)?
+                ty = program.expressions[yes].ty
+                if ty == UNIT_TYPE { return Err(error_at(index, "expected a branch value")) }
+                no = branch_value(node.parts[2], ty)?
+                actual = program.expressions[no].ty
+                if expected < 0 and ty != actual and number_context(yes, actual) { ty = actual }
+                if ty != program.expressions[no].ty {
+                    return Err(program.problem(program.expressions[no].site, "this `else` gives {describe_number(program.expressions[no].ty)}, but its `if` gives {describe_number(ty)}"))
+                }
+                args = [condition yes no]
+            }
+            ArrayValue {
+                element = NO_INDEX
+                if expected >= 0 { element = program.types[expected].element }
+                for part in node.parts {
+                    item = expected_value(part, element)?
+                    actual = program.expressions[item].ty
+                    if actual == UNIT_TYPE { return Err(error_at(part, "expected array element")) }
+                    if element < 0 { element = actual }
+                    if element == INT_TYPE and real_type(actual) and expected < 0 {
+                        literals = true
+                        for prior in args { if not numeric_literal(prior, actual) { literals = false } }
+                        if literals {
+                            for prior in args { program.expressions[prior].ty = actual }
+                            element = actual
+                        }
+                    }
+                    if actual != element {
+                        want = program.types[element].name
+                        got = program.types[actual].name
+                        return Err(error_at(part, "{type_article(want)} `{want}` is needed here, but this is {type_article(got)} `{got}`"))
+                    }
+                    args.append(item)
+                }
+                if element < 0 { return Err(error_at(index, "an empty array needs its type written, like `xs: [F64] = []`")) }
+                ty = array_type(element)
+            }
+            DictionaryValue {
+                key = NO_INDEX
+                mapped = NO_INDEX
+                if expected >= 0 {
+                    key = program.types[expected].key
+                    mapped = program.types[expected].mapped
+                }
+                for part in node.parts {
+                    is_key = args.count % 2 == 0
+                    want = if is_key { key } else { mapped }
+                    item = expected_value(part, want)?
+                    actual = program.expressions[item].ty
+                    if want >= 0 { require_type(part, want, actual)? }
+                    if is_key { key = actual } else { mapped = actual }
+                    args.append(item)
+                }
+                key_index = if node.parts.is_empty { index } else { node.parts[0] }
+                ty = dictionary_type(key_index, key, mapped)?
+            }
+            Index {
+                base = value(node.parts[0])?
+                owner = program.expressions[base].ty
+                method = method_id(owner, "operator_LeftBracket", false)
+                if method >= 0 {
+                    params = program.functions[method].params.clone()
+                    if params.count != 2 { return Err(error_at(index, "expected one index")) }
+                    want = program.locals[params[1]].ty
+                    item = expected_value(node.parts[1], want)?
+                    return invoke_operator(index, method, [base item])
+                }
+                ty = program.types[owner].element
+                key = INT_TYPE
+                if program.types[owner].key >= 0 {
+                    if program.types[owner].family == "Set" { return Err(error_at(index, "cannot index a set")) }
+                    key = program.types[owner].key
+                    ty = program.types[owner].mapped
+                }
+                if ty < 0 { return Err(error_at(index, "{describe_number(owner)} has no elements, only an array or a dictionary has `[ ]`")) }
+                offset = expected_value(node.parts[1], key)?
+                actual = program.expressions[offset].ty
+                if program.types[owner].element >= 0 and not integer_type(actual) {
+                    label = program.types[actual].name
+                    return Err(error_at(node.parts[1], "the index of an array is a whole number, but this is {type_article(label)} `{label}`"))
+                }
+                require_type(node.parts[1], key, actual)?
+                args.append(base)
+                args.append(offset)
+            }
+            MethodCall {
+                if not node_at(node.parts[1]).parts.is_empty { return Err(error_at(index, "unsupported type arguments")) }
+                base = base_id
+                owner = program.expressions[base].ty
+                element = program.types[owner].element
+                inputs = node_at(node.parts[2])
+                if name == "value_or" and program.types[owner].family == "Option" {
+                    if inputs.parts.count != 1 { return Err(error_at(index, "expected one default value")) }
+                    target = -16
+                    ty = program.locals[program.types[owner].payloads[0][0]].ty
+                    fallback = expected_value(inputs.parts[0], ty)?
+                    require_type(index, ty, program.expressions[fallback].ty)?
+                    args = [base fallback]
+                } else if name == "clear" and program.types[owner].family == "Set" {
+                    if not inputs.parts.is_empty { return Err(error_at(index, "`clear` takes no value")) }
+                    target = ARRAY_CHANGE
+                    ty = UNIT_TYPE
+                    args.append(base)
+                } else if name == "clone" {
+                    if not inputs.parts.is_empty { return Err(error_at(index, "clone takes no arguments")) }
+                    target = -11
+                    ty = owner
+                    args.append(base)
+                } else if owner == TEXT_TYPE {
+                    target = -10
+                    ty = text_call(index, name, inputs.parts, args, base)?
+                } else if element >= 0 and name != "append" {
+                    if name == "any" or name == "all" or name == "filter" { return array_callback(index, base, inputs.parts, name) }
+                    if name == "fold" { return reduce_array(index, base, inputs.parts) }
+                    if name == "map" or name == "find" or name == "sorted_by" {
+                        if inputs.parts.count != 1 { return Err(error_at(index, "wrong number of arguments for `{name}`: 1 needed, {inputs.parts.count} given")) }
+                        callback = array_function(index, base, inputs.parts[0], name)?
+                        if callback >= 0 { return Ok(callback) }
+                        return array_callback(index, base, inputs.parts, name)
+                    }
+                    target = if name == "insert" or name == "remove" or name == "reserve" or name == "pop" { ARRAY_CHANGE } else { ARRAY_READ }
+                    ty = array_call(index, name, inputs.parts, args, base)?
+                } else {
+                    if program.types[owner].family == "Set" and name != "contains" {
+                        if name == "insert" or name == "remove" {
+                            target = if name == "insert" { -4 } else { -17 }
+                            element = program.types[owner].key
+                            ty = BOOL_TYPE
+                        } else if name == "difference" or name == "union" or name == "intersection" {
+                            target = -5
+                            element = owner
+                            ty = owner
+                        } else { return Err(error_at(index, "unsupported set method {name}")) }
+                    } else if program.types[owner].key >= 0 and name == "remove" {
+                        target = -17
+                        element = program.types[owner].key
+                    } else if program.types[owner].key >= 0 and (name == "contains" or name == "get") {
+                        element = program.types[owner].key
+                        if name == "contains" {
+                            target = -2
+                            ty = BOOL_TYPE
+                        } else {
+                            target = -3
+                            mapped = program.types[owner].mapped
+                            ty = wrapped(index, "Option", mapped, UNIT_TYPE)
+                        }
+                    } else if name != "append" {
+                        if operand(owner).numeric { return Err(error_at(index, "a number has no methods")) }
+                        label = program.types[owner].name
+                        return Err(error_at(index, "`{label}` has no method `{name}`"))
+                    } else if element < 0 or root_local(node.parts[0], base)? < 0 {
+                        return Err(error_at(index, "append needs an array variable"))
+                    }
+                    if inputs.parts.count != 1 { return Err(error_at(index, "expected one argument to {name}")) }
+                    item = expected_value(inputs.parts[0], element)?
+                    require_type(inputs.parts[0], element, program.expressions[item].ty)?
+                    args.append(base)
+                    args.append(item)
+                }
+            }
+            Member {
+                base = base_id
+                owner = program.expressions[base].ty
+                if program.types[owner].family == "Function" { return Err(error_at(index, "a function has no fields")) }
+                key = program.types[owner].key
+                if owner == TEXT_TYPE and (name == "size" or name == "count" or name == "is_empty") {
+                    target = -10
+                    ty = if name == "is_empty" { BOOL_TYPE } else { INT_TYPE }
+                } else if key >= 0 and (name == "keys" and program.types[owner].family != "Set" or name == "values" and program.types[owner].family == "Set") {
+                    target = -2
+                    ty = array_type(key)
+                } else if program.types[owner].element >= 0 and (name == "set" or name == "pop" or name == "reversed" or name == "sorted" or name == "first" or name == "last") {
+                    target = if name == "pop" { ARRAY_CHANGE } else { ARRAY_READ }
+                    ty = array_call(index, name, [], args, base)?
+                    node.kind = SyntaxKind.MethodCall
+                } else if (program.types[owner].element >= 0 or key >= 0) and name == "is_empty" {
+                    target = -6
+                    ty = BOOL_TYPE
+                } else if (program.types[owner].element >= 0 or key >= 0) and name == "count" {
+                    ty = INT_TYPE
+                } else {
+                    target = lookup(name.clone(), program.types[owner].fields)
+                    if target < 0 and owner > LAST_BUILTIN and program.types[owner].element < 0 and program.types[owner].key < 0 {
+                        return Err(error_at(index, "`{program.types[owner].name}` has no field and no method `{name}`"))
+                    }
+                    if target < 0 and owner == TEXT_TYPE and (name == "byte" or name == "part") { return Err(error_at(index, "`{name}` takes a value, so it is called with `()`")) }
+                    if target < 0 and operand(owner).numeric { return Err(error_at(index, "a number has no fields")) }
+                    if target < 0 and owner == TEXT_TYPE { return Err(error_at(index, "a `Text` has no method `{name}`")) }
+                    if target < 0 and owner == BOOL_TYPE { return Err(error_at(index, "a `Bool` has no fields")) }
+                    if target < 0 and program.types[owner].element >= 0 and name == "map" { return Err(error_at(index, "`map` of an array is called with `()`")) }
+                    if target < 0 { return Err(error_at(index, "unknown field {name}")) }
+                    ty = program.locals[target].ty
+                }
+                if args.is_empty { args.append(base) }
+            }
+            Literal {
+                if async_family(name.clone()) { return Err(error_at(index, "use the {name} constructor")) }
+                record = imported(index, -2, node.parts[0])?
+                inferred: [I64: I64] = [:]
+                if record >= 0 {
+                    if not node_at(node.parts[1]).parts.is_empty {
+                        ty = written_record(index, record, node.parts[1])?
+                    } else if expected >= 0 and program.types[expected].record == record {
+                        ty = expected
+                    } else if current_record >= 0 and program.types[current_record].record == record {
+                        ty = current_record
+                    } else {
+                        ty = inferred_record(index, record, inferred)?
+                    }
+                } else {
+                    if not node_at(node.parts[1]).parts.is_empty { return Err(error_at(index, "unsupported structure arguments")) }
+                    ty = imported(index, 0, node.parts[0])?
+                }
+                if ty > LAST_BUILTIN and not program.types[ty].variants.is_empty {
+                    return Err(error_at(index, "`{name}` is an enum, a value of it is 1 of its cases, like `{name}.{program.types[ty].variants[0]}`"))
+                }
+                if ty <= LAST_BUILTIN { return Err(error_at(index, "unknown struct `{name}`")) }
+                fields = program.types[ty].fields.clone()
+                keys: [Text] = []
+                defaults: [I64] = []
+                supplied: [Text] = []
+                for field in fields {
+                    keys.append(program.locals[field].name.clone())
+                    field_site = program.locals[field].site
+                    defaults.append(program.files[field_site.file].tree.nodes[field_site.node].parts[1])
+                }
+                for i = 2..node.parts.count { supplied.append(name_at(node.parts[i])) }
+                plan = literal_plan(keys, defaults, supplied, false)
+                for i = 2..node.parts.count {
+                    if i - 2 >= plan.fields.count {
+                        key = name_at(node.parts[i])
+                        if plan.duplicate { return Err(error_at(node.parts[i], "field `{key}` is given twice")) }
+                        return Err(error_at(node.parts[i], "`{name}` has no field `{key}`"))
+                    }
+                    init = node_at(node.parts[i])
+                    field = fields[plan.fields[i - 2]]
+                    want = program.locals[field].ty
+                    arg = if inferred.contains(i) { inferred[i] } else { expected_value(init.parts[0], want)? }
+                    members.append(field)
+                    if record >= 0 and want != program.expressions[arg].ty {
+                        location = program.locals[field].site
+                        pattern = program.files[location.file].tree.nodes[location.node].parts[0]
+                        slot = pattern_slot(location.file, pattern, records[record].parameters)
+                        if slot >= 0 {
+                            parameter = records[record].parameters[slot]
+                            return Err(template_mismatch(init.parts[0], parameter, "`{name}`", want, program.expressions[arg].ty))
+                        }
+                        expected_name = program.types[want].name
+                        actual_name = program.types[program.expressions[arg].ty].name
+                        return Err(error_at(init.parts[0], "{type_article(expected_name)} `{expected_name}` is needed here, but this is {type_article(actual_name)} `{actual_name}`"))
+                    }
+                    require_type(node.parts[i], program.locals[field].ty, program.expressions[arg].ty)?
+                    args.append(arg)
+                }
+                if plan.missing >= 0 { return Err(error_at(index, "missing field `{keys[plan.missing]}` of `{name}`")) }
+                for position in plan.defaults {
+                    field = fields[position]
+                    members.append(field)
+                    args.append(default_field(field)?)
+                }
+            }
+            _ { return Err(error_at(index, "unsupported expression {node.kind}")) }
+        }
+        id = program.expressions.count
+        program.expressions.append(ProgramExpr { kind: node.kind site: site ty: ty target: target args: args fields: members patterns: patterns tags: tags bindings: bindings })
+        Ok(id)
+    }
+}

@@ -1,0 +1,46 @@
+case_spelling(name: Text, upper: Bool) -> Text {
+    out = ""
+    needs_separator = false
+    for byte in name.bytes {
+        if byte >= 'A' and byte <= 'Z' {
+            if needs_separator { out += "_" }
+            out += letter(if upper { I64(byte) } else { I64(byte) + 32 })
+            needs_separator = false
+        } else if byte >= 'a' and byte <= 'z' {
+            out += letter(if upper { I64(byte) - 32 } else { I64(byte) })
+            needs_separator = true
+        } else {
+            needs_separator = lex_digit(byte)
+            out += letter(I64(byte))
+        }
+    }
+    out
+}
+
+Resolver {
+    check_case(index: I64, role: Text) -> Result {
+        name = name_at(index)
+        if name.is_empty or name.byte(0) >= 128 { return Ok }
+        corrected = case_spelling(name, role == "constant")
+        if corrected == name { return Ok }
+        if role == "constant" {
+            return Err(error_at(index, "constant `{name}` stands outside every function, so it is written in capitals, like `{corrected}`"))
+        }
+        if role == "local" {
+            return Err(error_at(index, "`{name}` is declared in a function, so it is written in small letters, like `{corrected}`"))
+        }
+        Err(error_at(index, "{role} `{name}` is written in small letters, like `{corrected}`"))
+    }
+
+    result_mismatch(index: I64, actual: I64) -> Text {
+        func = program.functions[function_id]
+        want = program.types[result].name
+        got = program.types[actual].name
+        if func.inferred and else_depth > 0 {
+            why = "this `else` gives {type_article(got)} `{got}`, but its `if` gives {type_article(want)} `{want}`"
+            return error_at(index, why)
+        }
+        why = "`{func.name}` must give a `{want}`, but this is {type_article(got)} `{got}`"
+        template_error(index, why)
+    }
+}

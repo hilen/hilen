@@ -1,0 +1,65 @@
+evaluate(root: Text, compiler: Text, mode: Text, source: Text) -> Result<Captured> {
+    make_folder(root)?
+    write_file(join_path(root, "case.hl"), source)?
+    environment = ["XDG_CACHE_HOME": join_path(root, "cache")]
+    if mode == "fmt" {
+        return capture_with("/bin/sh", ["-c" `/bin/cat case.hl | "$1" fmt` "fmt" compiler], root, environment)
+    }
+    if mode == "explicit" { return capture_with(compiler, ["explicit" "case.hl"], root, environment) }
+    built = capture_with(compiler, ["case.hl"], root, environment)?
+    if built.code != 0 or mode == "reject" { return Ok(built) }
+    capture_with(join_path(root, "target/case"), [], root, [:])
+}
+
+compare_programs(root: Text, reference: Text, compiler: Text) -> Result {
+    cases = [
+        ["type reflection" "run" `main { print(F64.type) }
+        `]
+        ["status" "run" `main -> U8 { print(42)
+         17 }
+        `]
+        ["task" "run" `async twice I64 = 2 * a
+        async main { x = spawn twice(6)
+         print(x.await) }
+        `]
+        ["borrow" "run" `main { xs = [1 2 3]
+         print(xs.slice(0, 1)) }
+        `]
+        ["missing name" "reject" `main {
+            print(missing)
+        }
+        `]
+        ["missing operand" "reject" `main {
+            print(1 +)
+        }
+        `]
+        ["wrong arity" "reject" `add I64 = a + 1
+        main { print(add(1, 2)) }
+        `]
+        ["formatter" "fmt" `main{
+        print(2+3) // result
+        }
+        `]
+        ["explicit" "explicit" `twice I64 = a * 2
+
+        main {
+            print(twice(3))
+        }
+        `]
+    ]
+    for item in cases {
+        name = item[0]
+        expected = evaluate("{root}/reference-{name}", reference, item[1], item[2])?
+        actual = evaluate("{root}/final-{name}", compiler, item[1], item[2])?
+        if item[1] == "reject" {
+            if expected.code == 0 { return Err("accepted {name}") }
+        } else if name != "status" and expected.code != 0 {
+            return Err("{name}: {expected.errors}")
+        }
+        if actual.code != expected.code or actual.output != expected.output or actual.errors != expected.errors {
+            return Err("{name}: {actual.output} {actual.errors} instead of {expected.output} {expected.errors}")
+        }
+    }
+    print("{cases.count} matching cases")
+    Ok
+}

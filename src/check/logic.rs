@@ -1,12 +1,14 @@
 //! The values that are `true` or `false`: a comparison, `not`, `and` and
 //! `or`.
 
-use super::{body::Scope, expr::unknown, numbers::to, overload::Overloaded};
+use super::{
+    body::Scope, expr::unknown, overload::Overloaded,
+    typing::{ComparisonRule, ComparisonUse, ExpressionRule as Rule, Operation, TreeRule, operator_tree},
+};
 use crate::{
     ast::{self, Comparison, Link, Logic, Overload},
     error::{Error, Pos},
-    number::common,
-    typed::{BitOp, Expr, ExprKind, Type},
+    typed::{Expr, ExprKind, Type},
 };
 
 /// `true` or `false` as a value.
@@ -88,46 +90,36 @@ impl<'a> Scope<'a> {
         } else {
             Overload::Less
         };
-        let function = match self.overload_of(overload, left, right, pos)? {
-            Overloaded::Function(function) => function,
-            Overloaded::Waits => return Ok(None),
-            Overloaded::Missing if op.equality() => {
-                if self.tables.holds_list(ty) {
-                    return Err(Error::at(
-                        pos,
-                        format!(
-                            "`{}` compares {} field by field, and a field that holds an array, a dictionary or a function cannot be compared",
-                            op.written(),
-                            self.a(ty)
-                        ),
-                    ));
-                }
-                return Ok(Some(None));
-            }
-            Overloaded::Missing => {
-                return Err(Error::at(
-                    pos,
-                    format!(
-                        "`{}` puts in order 2 numbers, 2 texts or 2 values whose type has its own `<`, but this is {}",
-                        op.written(),
-                        self.a(ty)
-                    ),
-                ));
-            }
+        let resolution = self.overload_of(overload, left, right, pos)?;
+        let function = match resolution {
+            Overloaded::Function(index) => Some(index),
+            Overloaded::Waits | Overloaded::Missing => None,
         };
-        let gives = self.now(self.tables.signatures[function].result);
-        if self.tables.settled(gives) && gives != Type::Bool {
-            return Err(Error::at(
-                pos,
-                format!(
-                    "`{}` of {} gives {}, but a comparison needs a `Bool`",
-                    overload.written(),
-                    self.a(ty),
-                    self.a(gives)
-                ),
-            ));
+        let gives = function.map(|index| self.now(self.tables.signatures[index].result));
+        let rule = ComparisonUse {
+            equality: op.equality(),
+            pending: matches!(resolution, Overloaded::Waits),
+            missing: matches!(resolution, Overloaded::Missing),
+            holds_list: matches!(resolution, Overloaded::Missing) && op.equality() && self.tables.holds_list(ty),
+            wrong_result: gives.is_some_and(|ty| self.tables.settled(ty) && ty != Type::Bool),
+        }.decide();
+        match rule {
+            ComparisonRule::Wait => Ok(None),
+            ComparisonRule::BuiltIn => Ok(Some(None)),
+            ComparisonRule::Call => Ok(Some(function)),
+            ComparisonRule::ListField => Err(Error::at(pos, format!(
+                "`{}` compares {} field by field, and a field that holds an array, a dictionary or a function cannot be compared",
+                op.written(), self.a(ty)
+            ))),
+            ComparisonRule::NoOrder => Err(Error::at(pos, format!(
+                "`{}` puts in order 2 numbers, 2 texts or 2 values whose type has its own `<`, but this is {}",
+                op.written(), self.a(ty)
+            ))),
+            ComparisonRule::WrongResult => Err(Error::at(pos, format!(
+                "`{}` of {} gives {}, but a comparison needs a `Bool`",
+                overload.written(), self.a(ty), self.a(gives.unwrap())
+            ))),
         }
-        Ok(Some(Some(function)))
     }
 
     /// Refuses 2 neighbors of a chain that the operator cannot compare. An
@@ -142,76 +134,41 @@ impl<'a> Scope<'a> {
         (right, right_pos): (Type, Pos),
     ) -> Result<(), Error> {
         let (left, right) = (self.now(left), self.now(right));
-        if self.counts(left) && self.counts(right) {
-            if self.paired(left, right) {
-                return Ok(());
+        let operation = if op.equality() { Operation::Equality } else { Operation::Ordering };
+        match self.tables.expression_rule(operation, left, right) {
+            Rule::Infer => {
+                self.meet(left, right);
+                Ok(())
             }
-            return Err(Error::at(
+            Rule::UseLeft | Rule::UseRight | Rule::Accept => Ok(()),
+            Rule::NumbersDiffer => Err(Error::at(
                 right_pos,
                 format!(
                     "`{}` compares 2 numbers of 1 type, but these are {} and {}. Change 1 of them, like `{}(..)`",
-                    op.written(),
-                    self.a(left),
-                    self.a(right),
-                    self.type_name(left)
+                    op.written(), self.a(left), self.a(right), self.type_name(left)
                 ),
-            ));
-        }
-        let tables = self.tables;
-        let wrong = |ty: Type| tables.settled(ty) && !ty.is_number();
-        if !op.equality() {
-            if matches!(left, Type::Struct(_)) && !tables.has_overload(Overload::Less, left) {
-                return Err(Error::at(
-                    left_pos,
-                    format!(
-                        "`{}` puts in order 2 numbers, 2 texts or 2 values whose type has its own `<`, but this is {}",
-                        op.written(),
-                        self.a(left)
-                    ),
-                ));
-            }
-            // 2 texts and 2 structs with their own `<` have an order too.
-            if matches!(left, Type::Text | Type::Struct(_)) {
-                if tables.same(left, right) {
-                    return Ok(());
-                }
-                return Err(self.needs(left, right, right_pos));
-            }
-            if right == Type::Text && !tables.settled(left) {
-                return Ok(());
-            }
-            for (ty, pos) in [(left, left_pos), (right, right_pos)] {
-                if wrong(ty) {
-                    return Err(Error::at(
-                        pos,
-                        format!("a number is needed here, but this is {}", self.a(ty)),
-                    ));
-                }
-            }
-            return Ok(());
-        }
-        let equal = |ty: Type| {
-            !tables.settled(ty)
-                || ty.is_number()
-                || matches!(
-                    ty,
-                    Type::Bool | Type::Text | Type::Meta(_) | Type::Struct(_)
-                )
-        };
-        if !equal(left) {
-            return Err(Error::at(
+            )),
+            Rule::NoOrder => Err(Error::at(
+                left_pos,
+                format!(
+                    "`{}` puts in order 2 numbers, 2 texts or 2 values whose type has its own `<`, but this is {}",
+                    op.written(), self.a(left)
+                ),
+            )),
+            Rule::NoEquality => Err(Error::at(
                 left_pos,
                 format!(
                     "`{}` compares 2 numbers, 2 `Bool` values, 2 texts or 2 structs, but this is {}",
-                    op.written(),
-                    self.a(left)
+                    op.written(), self.a(left)
                 ),
-            ));
+            )),
+            Rule::TypesDiffer => Err(self.needs(left, right, right_pos)),
+            side @ (Rule::InvalidLeft | Rule::InvalidRight) => {
+                let (ty, pos) = if side == Rule::InvalidLeft { (left, left_pos) } else { (right, right_pos) };
+                Err(Error::at(pos, format!("a number is needed here, but this is {}", self.a(ty))))
+            }
+            _ => unreachable!("invalid comparison rule"),
         }
-        if tables.settled(left) && !tables.same(left, right) {
-            return Err(self.needs(left, right, right_pos));
-        }
-        Ok(())
     }
 
     /// The error for a value of the type `found` where one of `wanted` is
@@ -232,23 +189,16 @@ impl<'a> Scope<'a> {
     pub(super) fn not(&mut self, inner: &'a ast::Expr) -> Result<Expr, Error> {
         self.hint = Some(Type::Bool);
         let found = self.expr(inner)?;
-        if self.bits(found.ty) {
-            let ty = self.now(found.ty);
-            return Ok(Expr {
-                kind: ExprKind::Flip(Box::new(found)),
-                ty,
-            });
-        }
-        let inner = self.fitted(found, Type::Bool, inner.pos)?;
-        Ok(Expr {
-            kind: ExprKind::Not(Box::new(inner)),
-            ty: Type::Bool,
-        })
-    }
-
-    /// The type is a whole number, or a written number no use settled.
-    fn bits(&self, ty: Type) -> bool {
-        matches!(self.now(ty), Type::Whole(_) | Type::Open(_))
+        let ty = self.now(found.ty);
+        let rule = self.tables.expression_rule(Operation::Complement, ty, ty);
+        let input = (found.ty, ty);
+        let tree = operator_tree(TreeRule::Complement, rule, input, input);
+        let value = if tree.ty == Type::Bool {
+            self.fitted(found, Type::Bool, inner.pos)?
+        } else {
+            found
+        };
+        Ok(tree.unary(value))
     }
 
     /// `and`, `or` or `xor`. Between 2 whole numbers it works bit by bit
@@ -265,55 +215,29 @@ impl<'a> Scope<'a> {
         let first = self.expr(left)?;
         self.hint = Some(Type::Bool);
         let second = self.expr(right)?;
-        if self.bits(first.ty) && self.bits(second.ty) {
-            if !self.paired(first.ty, second.ty) {
-                return Err(Error::at(
-                    pos,
-                    format!(
-                        "`{}` works bit by bit on 2 whole numbers of 1 type, but these are {} and {}",
-                        op.word(),
-                        self.a(first.ty),
-                        self.a(second.ty)
-                    ),
-                ));
-            }
-            let ty = match (self.now(first.ty), self.now(second.ty)) {
-                (Type::Open(_), other) => other,
-                (found, other) => common(found, other).unwrap_or(found),
-            };
-            let op = match op {
-                Logic::And => BitOp::And,
-                Logic::Or => BitOp::Or,
-                Logic::Xor => BitOp::Xor,
-            };
-            return Ok(Expr {
-                kind: ExprKind::Bits {
-                    op,
-                    left: Box::new(to(first, ty)),
-                    right: Box::new(to(second, ty)),
-                },
-                ty,
-            });
+        let (a, b) = (self.now(first.ty), self.now(second.ty));
+        let rule = self.tables.expression_rule(Operation::Logic, a, b);
+        if rule == Rule::Bitwise && (matches!(a, Type::Open(_)) || matches!(b, Type::Open(_))) {
+            self.meet(a, b);
         }
-        let first = self.fitted(first, Type::Bool, left.pos)?;
-        let second = self.fitted(second, Type::Bool, right.pos)?;
-        let kind = match op {
-            // 1 of 2 `Bool` values holds and not both when they differ.
-            Logic::Xor => ExprKind::Compare {
-                first: Box::new(first),
-                links: vec![(Comparison::NotEqual, second)],
-                calls: Vec::new(),
-            },
-            Logic::And | Logic::Or => ExprKind::Logic {
-                op,
-                left: Box::new(first),
-                right: Box::new(second),
-            },
+        let operation = match op {
+            Logic::And => TreeRule::Conjunction,
+            Logic::Or => TreeRule::Disjunction,
+            Logic::Xor => TreeRule::Exclusive,
         };
-        Ok(Expr {
-            kind,
-            ty: Type::Bool,
-        })
+        let tree = operator_tree(operation, rule, (first.ty, self.now(a)), (second.ty, self.now(b)));
+        if tree.root == TreeRule::Incompatible {
+            return Err(Error::at(pos, format!(
+                "`{}` works bit by bit on 2 whole numbers of 1 type, but these are {} and {}",
+                op.word(), self.a(first.ty), self.a(second.ty)
+            )));
+        }
+        let (first, second) = if tree.ty == Type::Bool {
+            (self.fitted(first, Type::Bool, left.pos)?, self.fitted(second, Type::Bool, right.pos)?)
+        } else {
+            (first, second)
+        };
+        Ok(tree.pair(first, second, None))
     }
 
     /// `value shl by` or `value shr by`: a whole number with its bits
@@ -326,30 +250,16 @@ impl<'a> Scope<'a> {
     ) -> Result<Expr, Error> {
         let moved = self.value(value)?;
         let count = self.value(by)?;
-        for (found, source) in [(&moved, value), (&count, by)] {
-            if !self.bits(found.ty) && self.tables.settled(found.ty) {
-                return Err(Error::at(
-                    source.pos,
-                    format!(
-                        "a shift works on whole numbers, but this is {}",
-                        self.a(found.ty)
-                    ),
-                ));
-            }
+        let rule = self.tables.expression_rule(Operation::Shift, self.now(moved.ty), self.now(count.ty));
+        if matches!(rule, Rule::InvalidLeft | Rule::InvalidRight) {
+            let (found, source) = if rule == Rule::InvalidLeft { (&moved, value) } else { (&count, by) };
+            return Err(Error::at(
+                source.pos,
+                format!("a shift works on whole numbers, but this is {}", self.a(found.ty)),
+            ));
         }
-        let ty = self.now(moved.ty);
-        let op = if up {
-            BitOp::ShiftLeft
-        } else {
-            BitOp::ShiftRight
-        };
-        Ok(Expr {
-            kind: ExprKind::Bits {
-                op,
-                left: Box::new(moved),
-                right: Box::new(count),
-            },
-            ty,
-        })
+        let op = if up { TreeRule::ShiftLeft } else { TreeRule::ShiftRight };
+        let tree = operator_tree(op, rule, (moved.ty, self.now(moved.ty)), (count.ty, self.now(count.ty)));
+        Ok(tree.pair(moved, count, None))
     }
 }

@@ -1,0 +1,161 @@
+SYSTEM_CALL = -20
+
+Resolver {
+    captured_type(index: I64) -> I64 {
+        for id = 0..program.types.count {
+            if program.types[id].family == "Captured" { return id }
+        }
+        site = site_at(index)
+        fields: [I64] = []
+        for name in ["code" "output" "errors"] {
+            fields.append(program.locals.count)
+            ty = if name == "code" { BYTE_TYPE } else { TEXT_TYPE }
+            program.locals.append(ProgramLocal { name: name.clone() ty: ty site: site })
+        }
+        id = program.types.count
+        program.types.append(ProgramType { name: "Captured" family: "Captured" fields: fields })
+        id
+    }
+
+    time_type(index: I64) -> I64 {
+        declared = names.find(0, "std.Time")
+        if declared >= 0 { return declared }
+        for id = 0..program.types.count {
+            if program.types[id].family == "Time" { return id }
+        }
+        site = site_at(index)
+        fields: [I64] = []
+        for name in ["stamp" "zone"] {
+            fields.append(program.locals.count)
+            program.locals.append(ProgramLocal { name: name.clone() ty: INT_TYPE site: site })
+        }
+        id = program.types.count
+        program.types.append(ProgramType { name: "Time" family: "Time" fields: fields })
+        id
+    }
+
+    file_info_type(index: I64) -> I64 {
+        for id = 0..program.types.count {
+            if program.types[id].family == "FileInfo" { return id }
+        }
+        site = site_at(index)
+        fields: [I64] = []
+        time = time_type(index)
+        for name in ["size" "modified" "is_file" "is_folder" "permissions"] {
+            fields.append(program.locals.count)
+            ty = if name == "modified" { time } else if name.starts_with("is_") { BOOL_TYPE } else { INT_TYPE }
+            program.locals.append(ProgramLocal { name: name.clone() ty: ty site: site })
+        }
+        id = program.types.count
+        program.types.append(ProgramType { name: "FileInfo" family: "FileInfo" fields: fields })
+        id
+    }
+
+    builtin(index: I64, name: Text, inputs: [I64]) -> Result<I64> {
+        params: [I64] = []
+        output = UNIT_TYPE
+        fallible = false
+        if name == "tcp_error" {
+            output = TEXT_TYPE
+        } else if name == "tcp_send" {
+            params = [I32_TYPE TEXT_TYPE INT_TYPE]
+            output = INT_TYPE
+        } else if name == "tcp_receive" {
+            params = [I32_TYPE]
+            output = TEXT_TYPE
+            fallible = true
+        } else if name == "net_wait" {
+            params = [I32_TYPE BOOL_TYPE REAL_TYPE]
+            output = shared_type("Future", I32_TYPE)
+        } else if name == "from_bytes" {
+            params.append(array_type(BYTE_TYPE))
+            output = TEXT_TYPE
+            fallible = true
+        } else if name == "file_info" {
+            params.append(TEXT_TYPE)
+            output = file_info_type(index)
+            fallible = true
+        } else if name == "read_line" {
+            output = wrapped(index, "Option", TEXT_TYPE, UNIT_TYPE)
+        } else if name == "env" {
+            params.append(TEXT_TYPE)
+            output = wrapped(index, "Option", TEXT_TYPE, UNIT_TYPE)
+        } else if name == "args" {
+            output = array_type(TEXT_TYPE)
+        } else if name == "home" or name == "hostname" or name == "current_folder" {
+            output = TEXT_TYPE
+            fallible = true
+        } else if name == "platform" or name == "read_input" {
+            output = TEXT_TYPE
+        } else if name == "seed" {
+            params.append(INT_TYPE)
+        } else if name == "sleep" {
+            return Err(error_at(index, "wrong number of arguments for `sleep`: 1 needed, 0 given"))
+        } else if name == "time" {
+            for i = 0..6 { params.append(INT_TYPE) }
+            output = time_type(index)
+        } else if name == "clock" or name == "random" {
+            output = REAL_TYPE
+        } else if name == "now" {
+            output = time_type(index)
+        } else if name == "letter" {
+            params.append(INT_TYPE)
+            output = TEXT_TYPE
+        } else if name == "eprint" {
+            params.append(NO_INDEX)
+        } else if name == "exit" {
+            params.append(BYTE_TYPE)
+        } else if name == "run" or name == "run_with" or name == "capture" or name == "capture_with" {
+            params.append(TEXT_TYPE)
+            params.append(array_type(TEXT_TYPE))
+            if name.ends_with("_with") {
+                params.append(TEXT_TYPE)
+                params.append(dictionary_type(index, TEXT_TYPE, TEXT_TYPE)?)
+            }
+            output = if name.starts_with("capture") { captured_type(index) } else { BYTE_TYPE }
+            fallible = true
+        } else if name == "is_symlink" or name == "file_exists" or name == "folder_exists" {
+            params.append(TEXT_TYPE)
+            output = BOOL_TYPE
+        } else if name == "file_name" or name == "parent_folder" or name == "extension" or name == "join_path" {
+            params.append(TEXT_TYPE)
+            if name == "join_path" { params.append(TEXT_TYPE) }
+            output = TEXT_TYPE
+        } else if name == "read_symlink" or name == "resolve_path" or name == "read_file" or name == "read_bytes" or name == "read_folder" {
+            params.append(TEXT_TYPE)
+            output = TEXT_TYPE
+            if name == "read_bytes" { output = array_type(BYTE_TYPE) }
+            if name == "read_folder" { output = array_type(TEXT_TYPE) }
+            fallible = true
+        } else if name == "write_bytes" or name == "append_bytes" {
+            params.append(TEXT_TYPE)
+            params.append(array_type(BYTE_TYPE))
+            fallible = true
+        } else if name == "change_folder" or name == "make_folder" or name == "remove_folder" or name == "remove_file" or name == "append_file" or name == "write_file" or name == "copy_file" or name == "make_symlink" or name == "rename" {
+            params.append(TEXT_TYPE)
+            if name == "append_file" or name == "write_file" or name == "copy_file" or name == "make_symlink" or name == "rename" { params.append(TEXT_TYPE) }
+            fallible = true
+        } else {
+            return Err(error_at(index, "unknown function `{name}`"))
+        }
+        if fallible { output = wrapped(index, "Result", output, TEXT_TYPE) }
+        if inputs.count != params.count { return Err(error_at(index, "wrong number of arguments for `{name}`: {params.count} needed, {inputs.count} given")) }
+        args: [I64] = []
+        for i = 0..inputs.count {
+            arg = expected_value(inputs[i], params[i])?
+            actual = program.expressions[arg].ty
+            if actual == UNIT_TYPE { return Err(error_at(inputs[i], "expected a value")) }
+            if params[i] == TEXT_TYPE and actual != TEXT_TYPE {
+                label = program.types[actual].name
+                return Err(error_at(inputs[i], "a `Text` is needed here, but this is {type_article(label)} `{label}`"))
+            }
+            if params[i] >= 0 and not (name == "letter" and actual == BYTE_TYPE) { require_type(inputs[i], params[i], actual)? }
+            args.append(arg)
+        }
+        site = site_at(index)
+        if name == "net_wait" { return Ok(async_op(index, output, args, [])) }
+        id = program.expressions.count
+        program.expressions.append(ProgramExpr { kind: Call site: site ty: output target: SYSTEM_CALL args: args fields: [] })
+        Ok(id)
+    }
+}

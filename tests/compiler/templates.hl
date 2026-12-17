@@ -1,0 +1,117 @@
+type_node(form: compiler.TypeForm, identity: I64, key: I64, count: I64, end: I64) -> compiler.TypeTerm {
+    compiler.TypeTerm { form: form identity: identity key: key count: count end: end }
+}
+
+parameter(slot: I64, end: I64) -> compiler.TypeTerm = type_node(compiler.TypeForm.Parameter, -1, slot, 0, end)
+
+concrete(id: I64, end: I64) -> compiler.TypeTerm = type_node(compiler.TypeForm.Concrete, id, 0, 0, end)
+
+container(form: compiler.TypeForm, count: I64, end: I64) -> compiler.TypeTerm = type_node(form, -1, 0, count, end)
+
+result_terms(start: I64) -> [compiler.TypeTerm] {
+    [
+        container(compiler.TypeForm.DictionaryOf, 2, start + 3)
+        parameter(0, start + 2) parameter(1, start + 3)
+        container(compiler.TypeForm.DictionaryOf, 2, start + 6)
+        concrete(1, start + 5) concrete(2, start + 6)
+    ]
+}
+
+test signatures_share_bindings_and_use_result_context_last {
+    terms = [
+        parameter(0, 1) concrete(1, 2)
+        container(compiler.TypeForm.ArrayOf, 1, 4) parameter(0, 4)
+        container(compiler.TypeForm.ArrayOf, 1, 6) concrete(3, 6)
+    ]
+    terms += result_terms(6)
+    conflict = compiler.match_signature(terms, [-1 -1], true)
+    expect(not conflict.accepted and conflict.failure == 1)
+    expect(json(conflict.bindings) == "[1,-1]")
+    input = [parameter(0, 1) concrete(1, 2)]
+    input += result_terms(2)
+    result = compiler.match_signature(input, conflict.bindings, true)
+    expect(result.accepted and result.failure == -1)
+    expect(json(result.bindings) == "[1,2]")
+    kept = compiler.match_signature([parameter(1, 1) concrete(3, 2)], result.bindings, true)
+    expect(kept.accepted and kept.bindings[1] == 2)
+    inferred = compiler.match_signature(result_terms(0), [-1 -1], true)
+    expect(inferred.accepted and json(inferred.bindings) == "[1,2]")
+}
+
+test nested_patterns_share_parameters_and_keep_earlier_bindings {
+    for first in [1 2 3] {
+        for other in [first 2 1 -1] {
+            pattern = [
+                container(compiler.TypeForm.FunctionOf, 2, 7)
+                container(compiler.TypeForm.DictionaryOf, 2, 5)
+                parameter(0, 3)
+                container(compiler.TypeForm.ArrayOf, 1, 5)
+                parameter(0, 5)
+                container(compiler.TypeForm.WeakOf, 1, 7)
+                parameter(0, 7)
+            ]
+            if other < 0 {
+                pattern.append(container(compiler.TypeForm.Unresolved, 0, 8))
+            } else {
+                pattern += [
+                    container(compiler.TypeForm.FunctionOf, 2, 14)
+                    container(compiler.TypeForm.DictionaryOf, 2, 12)
+                    concrete(first, 10)
+                    container(compiler.TypeForm.ArrayOf, 1, 12)
+                    concrete(other, 12)
+                    container(compiler.TypeForm.WeakOf, 1, 14)
+                    concrete(first, 14)
+                ]
+            }
+            result = compiler.match_types(pattern, [-1])
+            expect(result.accepted == (first == other or other < 0))
+            expect(result.bindings[0] == if other < 0 { -1 } else { first })
+            expect(not compiler.match_types([parameter(0, 1) concrete(0, 2)], result.bindings).accepted)
+            mismatch = [
+                container(compiler.TypeForm.ArrayOf, 1, 2) parameter(0, 2)
+                container(compiler.TypeForm.HeapOf, 1, 4) concrete(first, 4)
+            ]
+            expect(not compiler.match_types(mismatch, result.bindings).accepted)
+        }
+    }
+}
+
+candidate(index: I64, start: I64, binary: Bool) -> compiler.OperatorCandidate {
+    compiler.OperatorCandidate { index: index slots: 1 start: start binary: binary }
+}
+
+test method_and_operator_indices_match_the_reference {
+    expect(compiler.choose_method("read", -1, -1, -1, false, 1).parent == 1)
+    expect(compiler.choose_method("read", 0, -1, -1, false, -1).function == 0)
+    for name in ["text" "json"] {
+        expect(compiler.choose_method(name.clone(), -1, -1, -1, false, 1).parent == -1)
+    }
+    missing = compiler.choose_method("missing", -1, -1, -1, false, -1)
+    expect(missing.function == -1 and missing.template == -1 and missing.parent == -1)
+    expect(compiler.choose_method("get", -1, -1, 2, true, -1).template == 2)
+    expect(compiler.implicit_receiver(true, true, 0, 0, false))
+    expect(not compiler.implicit_receiver(true, false, 0, 0, false))
+    expect(compiler.implicit_receiver(false, false, 0, 1, false))
+    expect(compiler.choose_operator(3, false, true, [], []).function == 3)
+    direct = [concrete(1, 1) concrete(1, 2) parameter(0, 3) concrete(2, 4)]
+    expect(compiler.choose_operator(-1, false, true, [candidate(0, 0, true)], direct).template == 0)
+    list = [
+        concrete(1, 1) concrete(1, 2) parameter(0, 3)
+        type_node(compiler.TypeForm.ArrayOf, 3, 0, 1, 5) concrete(2, 5)
+        concrete(1, 6) concrete(1, 7)
+        container(compiler.TypeForm.ArrayOf, 1, 9) parameter(0, 9)
+        container(compiler.TypeForm.ArrayOf, 1, 11) concrete(2, 11)
+    ]
+    expect(compiler.choose_operator(-1, false, true, [candidate(0, 0, true) candidate(1, 5, true)], list).ambiguous)
+    direct[1] = concrete(4, 2)
+    expect(compiler.choose_operator(-1, false, true, [candidate(0, 0, true)], direct).template == -1)
+    for actual in [1 2 -1] {
+        right = if actual < 0 { container(compiler.TypeForm.Unresolved, 0, 4) } else { concrete(actual, 4) }
+        terms = [parameter(0, 1) concrete(1, 2) parameter(0, 3) right]
+        times = compiler.choose_operator(-1, false, true, [candidate(3, 0, true)], terms)
+        expect(times.template == if actual == 2 { -1 } else { 3 })
+        unary = [candidate(4, 0, false)]
+        expect(compiler.choose_operator(-1, false, false, unary, terms).template == 4)
+        expect(compiler.choose_operator(-1, false, true, unary, terms).template == -1)
+    }
+}

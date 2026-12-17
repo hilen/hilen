@@ -270,7 +270,7 @@ fn a_function_of_a_library_file_leads_to_what_it_exports() {
         create_dir_all(path.parent().unwrap()).unwrap();
         write(path, text).unwrap();
     }
-    let built = Command::new(env!("CARGO_BIN_EXE_hl"))
+    let built = Command::new(super::executable::compiler())
         .arg("geo")
         .current_dir(dir.path())
         .env("XDG_CACHE_HOME", dir.path().join(".cache"))

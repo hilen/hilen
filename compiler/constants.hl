@@ -1,0 +1,118 @@
+constant_type(kind: FoldKind) -> I64 {
+    if kind == FoldKind.Whole { return INT_TYPE }
+    if kind == FoldKind.Boolean { return BOOL_TYPE }
+    if kind == FoldKind.StringValue { return TEXT_TYPE }
+    UNIT_TYPE
+}
+
+Resolver {
+    embedded_data(index: I64) -> Result<[U8]> {
+        name = name_at(index)
+        node = node_at(index)
+        input = node_at(node.parts[1])
+        if input.parts.count != 1 { return Err(error_at(index, "{name} expects one path")) }
+        literal = node_at(input.parts[0])
+        token = program.token(site_at(input.parts[0]))
+        if literal.kind != SyntaxKind.Atom or token.kind != LexKind.Text { return Err(error_at(index, "{name} expects a string literal")) }
+        folder = parent_folder(program.files[file].path.clone())
+        path = join_path(folder, token.value)
+        read_bytes(path) {
+            Ok(bytes) Ok(bytes)
+            Err(why) Err(error_at(index, "cannot embed {path}: {why}"))
+        }
+    }
+
+    embedded(index: I64) -> Result<FoldValue> {
+        bytes = embedded_data(index)?
+        Text.from_bytes(bytes) {
+            Ok(text) Ok(fold_string(text))
+            Err(why) Err(error_at(index, "cannot embed invalid UTF-8: {why}"))
+        }
+    }
+
+    constant_value(index: I64) -> Result<FoldValue> {
+        node = node_at(index)
+        token = program.token(site_at(index))
+        if node.kind == SyntaxKind.Call and token.value == "embed_text" { return embedded(index) }
+        if node.kind == SyntaxKind.MatchValue {
+            location = site_at(index)
+            location.pos = program.files[file].tree.tokens[node.parts[1]].start
+            return Err(program.problem(location, "the value of a constant has no arms, a function can have them"))
+        }
+        if node.kind == SyntaxKind.Variable {
+            id = imported(index, 2, NO_INDEX)?
+            if id < 0 { return Ok(unfolded) }
+            if constants[id].file == file and constants[id].pos.offset >= token.start.offset {
+                return Err(error_at(index, "unknown name `{token.value}`"))
+            }
+            if evaluating[id] {
+                loop_start = resolving.index_of(id).value_or(0)
+                links: [Text] = []
+                for i = loop_start..resolving.count {
+                    left = program.token(constants[resolving[i]]).value
+                    right = if i + 1 == resolving.count { id } else { resolving[i + 1] }
+                    other = program.token(constants[right]).value
+                    links.append("`{left}` needs `{other}`")
+                }
+                return Err(error_at(index, "{links.join(" and ")}, a constant cannot be defined through itself"))
+            }
+            resolve_constant(id)?
+            return Ok(program.constants[id].clone())
+        }
+        if node.kind == SyntaxKind.Atom {
+            if token.kind == LexKind.True { return Ok(fold_boolean(true)) }
+            if token.kind == LexKind.False { return Ok(fold_boolean(false)) }
+            if token.kind == LexKind.Text { return Ok(fold_string(token.value)) }
+            if token.kind == LexKind.Whole and token.whole <= 9223372036854775807 { return Ok(fold_integer(I128(token.whole))) }
+        }
+        if node.kind == SyntaxKind.Unary or node.kind == SyntaxKind.Binary {
+            op = token.kind {
+                Plus "+"
+                Minus "-"
+                Star "*"
+                And "and"
+                Or "or"
+                Xor "xor"
+                Not "not"
+                _ ""
+            }
+            terms: [FoldTerm] = []
+            for part in node.parts {
+                item = constant_value(part)?
+                if item.kind == FoldKind.StringValue and op == "+" { op = "Text_add" }
+                terms.append(FoldTerm { value: item op: op.clone() })
+            }
+            folded = evaluate(terms)
+            if folded.kind != FoldKind.Unknown {
+                if folded.number < -9223372036854775808 or folded.number > 9223372036854775807 { return Err(error_at(index, "constant out of range")) }
+                return Ok(folded)
+            }
+        }
+        Ok(unfolded)
+    }
+
+    resolve_constant(id: I64) -> Result {
+        if program.constants[id].kind != FoldKind.Unknown or constant_functions.contains(id) { return Ok }
+        site = constants[id]
+        if evaluating[id] { return Err(program.problem(site, "recursive constant")) }
+        evaluating[id] = true
+        resolving.append(id)
+        previous = file
+        file = site.file
+        node = node_at(site.node)
+        folded = constant_value(node.parts[1])?
+        want = NO_INDEX
+        if node.parts[0] >= 0 { want = type_at_node(node.parts[0])? }
+        if folded.kind == FoldKind.Unknown or folded.kind == FoldKind.Whole and (real_type(want) or integer_type(want) and want != INT_TYPE) {
+            computed_constant(id, node.parts[1], want)?
+        } else {
+            actual = constant_type(folded.kind)
+            if want >= 0 and want != actual { return constant_mismatch(site.node, node.parts[1], want, actual) }
+            program.constants[id] = folded
+        }
+        file = previous
+        evaluating[id] = false
+        resolving.pop!
+        Ok
+    }
+}

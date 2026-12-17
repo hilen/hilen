@@ -1,31 +1,32 @@
 # Benchmarks
 
-Hilen against C, C++, Rust, Swift and Go on 5 tests of
+Hilen against C, C++, Swift and Go on 5 tests of
 [The Computer Language Benchmarks Game](https://benchmarksgame-team.pages.debian.net/benchmarksgame/).
 Each test folder holds 1 program per language and `expected.txt`, the output
-the site gives for the small size. The Rust programs are the bins of the cargo
-project in `rust`.
+the site gives for the small size.
 
 ## Run
 
 Start a run only when the user asks for one.
 
-`run.py` runs on a builder in 1 far job:
+Build the compiler first. Run the benchmarks on the same builder.
 
 ```sh
+far make standalone
 far 'cd benchmarks && ./run.py'
 far 'cd benchmarks && ./run.py nbody fasta'
 ```
 
-It builds every program, then runs each one at the small size and compares
+Use `./run.py --check` to verify the small outputs without timing the programs.
+
+The full run builds every program, then runs each one at the small size and compares
 its output with `expected.txt`. A wrong output stops it before any timing.
 Then it runs each program 3 times at the official size, with its output sent
 to `/dev/null`, and prints the best time, the CPU time of that run and the
 load of the machine when the program started.
 
-The builder needs clang, swiftc, go, cargo, uv and hl. kotik has all of
-them. Go comes from the `mac-runner` layer of `shell/data/packages.txt` in
-thing.
+The runner uses `target/self-host/hl` from `make standalone`.
+The builder also needs clang, swiftc, go and uv.
 
 ## The tests
 
@@ -43,42 +44,24 @@ output as numbers within $10^{-8}$. The other 4 tests must give the same bytes.
 ## The programs
 
 Each program of another language is the fastest one on the site that runs on
-1 thread and has no hand-written SIMD, since Hilen has neither threads nor SIMD.
+1 thread and has no hand-written SIMD.
 The number is the number of the program on the site.
 
-| test          | C      | C++    | Rust | Swift | Go |
-| ------------- | ------ | ------ | ---- | ----- | -- |
-| binarytrees   | gcc #1 | g++ #2 | #5   | #4    | #6 |
-| spectralnorm  | gcc #8 | g++ #1 | #5   | #8    | #1 |
-| nbody         | gcc #6 | g++ #9 | #3   | #6    | #3 |
-| fannkuchredux | gcc #3 | g++ #3 | #4   | #8    | #8 |
-| fasta         | gcc #3 | g++ #2 | #3   | #8    | #1 |
+| test          | C      | C++    | Swift | Go |
+| ------------- | ------ | ------ | ----- | -- |
+| binarytrees   | gcc #1 | g++ #2 | #4    | #6 |
+| spectralnorm  | gcc #8 | g++ #1 | #8    | #1 |
+| nbody         | gcc #6 | g++ #9 | #6    | #3 |
+| fannkuchredux | gcc #3 | g++ #3 | #8    | #8 |
+| fasta         | gcc #3 | g++ #2 | #8    | #1 |
 
-The site has no such program for 4 of them, so these run the fastest plain
-program on 1 thread:
+Swift binarytrees builds trees in a loop on one thread. The C program
+omits the unavailable `malloc.h` header on macOS. Swift nbody imports
+`Darwin` on macOS.
 
-- Swift binarytrees makes its trees in a plain loop, not on a `DispatchQueue`.
-- Rust binarytrees, spectralnorm and fannkuchredux use plain iterators in
-  place of `rayon`.
-
-Other changes, so the programs build on macOS and with Rust 2024:
-
-- C binarytrees has no `#include <malloc.h>`, a header macOS does not have.
-- Swift nbody imports `Darwin`, the macOS name of `Glibc`.
-- Rust fasta names a function `r#gen`, since `gen` is a keyword in Rust 2024.
-
-Each changed program says so in its first comment. Rust binarytrees keeps
-its `bumpalo` arena, which frees a whole tree at once. Every other program
-frees its trees node by node.
-
-The flags are the ones of the site, with `-mcpu=native` and
-`target-cpu=native` in place of `-march=ivybridge`. C and C++ build with Apple
-clang, Swift with `-Ounchecked -wmo`, Rust with the `deploy` profile, and
-Hilen with `--release` and `-mcpu=native`.
-
-The `rust` project has its own `[workspace]`, so `make check` of the compiler
-does not format or lint the code of the site. The programs of the site keep
-their own style. The license of the site is in `LICENSE`.
+C and C++ use Apple clang with `-mcpu=native`. Swift uses
+`-Ounchecked -wmo`. Hilen uses `--release` and `-mcpu=native`.
+The programs from the site use the license in [LICENSE](LICENSE).
 
 ## Writing Hilen here
 

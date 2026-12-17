@@ -1,0 +1,5 @@
+[package]
+name = "compiler_tests"
+
+[dependencies]
+compiler = { path = "../../compiler" }

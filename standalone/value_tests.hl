@@ -1,0 +1,465 @@
+INDEX_ENUMS = `Ip {
+    V4
+    V6
+}
+
+Ip {
+    bits = self {
+        V4 32
+        V6 128
+    }
+
+    flip {
+        self = self {
+            V4 V6
+            V6 V4
+        }
+    }
+}
+
+Shape {
+    Circle(F64)
+    Rect(F64 F64)
+}
+
+Option {
+    Some(T)
+    None
+}
+
+number Ip = a {
+    V4 4
+    V6 6
+}
+
+main {
+    ip = Ip.V4
+    s = Shape.Rect(3 -4)
+    area = s {
+        Circle(r) r
+        Rect(w _) w
+    }
+    some = Option.Some(2)
+    value = some {
+        Some(v) v
+        None 0
+    }
+    print(number(V6))
+}
+`
+
+INDEX_LOOPS = `count(n: F64, stop: Bool) {
+    total = 0
+    for i = 1..n {
+        if i > 3 and not stop or false {
+            break
+        }
+        total += i
+    }
+    while total < 100 {
+        total = total * 2
+        continue
+    }
+    total
+}
+
+positive F64 = a > 0
+
+spin F64 {
+    x = 0
+    while x < a {
+        x += 1
+        x
+    }
+}
+`
+
+INDEX_FUNCTIONS = `double F64 -> F64 = 2 * a
+
+apply(f: F64 -> F64, x: F64) = f(x)
+
+pick(test: (F64, I64) -> Bool) -> F64 -> F64 {
+    step = 1
+    a + step
+}
+
+main {
+    half: F64 -> F64 = a / 2
+    y = half(5)
+    xs = [3 1 4]
+    big = xs.filter(a > 2)
+    top = xs.first
+    sum = xs.fold(0.5, a + b)
+    chance = random
+}
+`
+
+INDEX_HEAPS = `Tree {
+    kids: [Heap<Node>]
+}
+
+Node {
+    value: I64
+    parent: Weak<Node>
+}
+
+Node {
+    grow {
+        value++
+    }
+}
+
+main {
+    h: Heap<Node> = Heap.new(Node { value: 1 parent: Weak.empty })
+    h.value
+    w: Weak<Node> = h
+    w.parent
+    made = Heap.new(Node { value: 2 parent: Weak.empty })
+    tree = Heap.new(Tree { kids: [] })
+    first = tree.kids[0]
+    for kid in tree.kids {
+        kid.value
+    }
+}
+`
+
+INDEX_LISTS = `total [F64] {
+    sum = 0
+    for x in a {
+        sum += x
+    }
+    sum
+}
+
+main {
+    xs: [F64] = [3 1 4]
+    first = xs[0]
+    bits: [F64: Bool] = [1: true]
+    found = bits.get(1)
+    n = xs.count
+    ys = [xs xs]
+}
+`
+
+test a_case_has_its_own_color_where_it_is_defined_and_used {
+    ix = index_source(INDEX_ENUMS, false, [])
+    expect(ix.marked(11).join("|") == "V4|V6|V4|V6|V4|V6|V6|V4|Circle|Rect|Some|None|V4|V6|V4|Rect|Circle|Rect|Some|Some|None|V6")
+    expect(ix.marked(2).filter(a == "Ip").count == 4)
+    expect(ix.marked(2).filter(a == "Shape").count == 2)
+    expect(ix.marked(6).join("|") == "ip|s|area|s|r|r|w|w|some|value|some|v|v")
+    expect(ix.marked(1).join("|") == "32|128|4|6|3|4|2|0")
+}
+
+test a_case_leads_to_its_enum_and_says_what_it_holds {
+    ix = index_source(INDEX_ENUMS, false, [])
+    expect(ix.symbol("V4", 0) == "Ip.V4")
+    expect(ix.symbol("V4 V6", 0) == "Ip.V4")
+    expect(ix.symbol("V4", 5) == "Ip.V4")
+    expect(ix.symbol("V6))", 0) == "Ip.V6")
+    expect(ix.entries["Ip.V4"].start == ix.position("V4", 0))
+    expect(ix.entries["Ip.V4"].end == ix.position("V4", 0) + 2)
+    expect(ix.uses("Ip.V4") == 6)
+    expect(ix.description("Ip.V4") == "Ip.V4")
+    expect(ix.description("Shape.Rect") == "Shape.Rect(F64 F64)")
+    expect(ix.description("Option.Some") == "Option.Some(T)")
+    expect(ix.symbol("Shape.Rect", 0) == "Shape")
+    expect(ix.description("Shape") == `Shape {
+        Circle(F64)
+        Rect(F64 F64)
+    }`)
+}
+
+test a_match_gives_the_type_of_its_arms {
+    ix = index_source(INDEX_ENUMS, false, [])
+    expect(ix.description("3.ip") == "ip: Ip")
+    expect(ix.description("3.s") == "s: Shape")
+    expect(ix.description("3.area") == "area: F64")
+    expect(ix.description("3.r") == "r: F64")
+    expect(ix.description("3.w") == "w: F64")
+    expect(ix.description("3.some") == "some: I64?")
+    expect(ix.description("3.v") == "v: I64")
+    expect(ix.description("3.value") == "value: I64")
+    expect(ix.type_of("Ip.bits") == "I64")
+    expect(ix.type_of("Ip.flip").is_empty)
+    expect(ix.type_of("number") == "I64")
+}
+
+test an_enum_offers_its_cases {
+    ix = index_source(INDEX_ENUMS, false, [])
+    expect(ix.behind("Ip.", 0).labels == "V4 V6")
+    expect(ix.behind("Ip.", 0).items.all(a.kind == 20))
+    expect(ix.behind("Shape.", 0).items.map(a.detail).join("|") == "Circle(F64)|Rect(F64 F64)")
+    expect(ix.offers(ix.position("V4 32", 0), false).known.contains("V6"))
+    expect(ix.offers(ix.position("print", 0), false).items.any(a.label == "Ip" and a.kind == 13 and a.detail == "enum Ip"))
+}
+
+test a_case_of_an_enum_of_a_library_leads_to_its_export {
+    library = `Shape {
+        Circle(F64)
+        Rect(F64 F64)
+    }
+    `
+    ix = index_source(`main {
+        s = geo.Shape.Rect(3 -4)
+        s {
+            Circle(r) print(r)
+            Rect(_ h) print(h)
+        }
+    }
+    `, true, [EditorBook { name: "geo" text: library.clone() }])
+    for name in ["Circle" "Rect"] {
+        entry = ix.entries["Shape.{name}"]
+        expect(library.part(entry.start, entry.end - 1) == name)
+    }
+    expect(ix.marked(10).join("|") == "geo")
+    expect(ix.marked(2).join("|") == "Shape")
+    expect(ix.marked(11).join("|") == "Rect|Circle|Rect")
+    expect(ix.symbol("Rect", 0) == "Shape.Rect")
+    expect(ix.description("Shape.Rect") == "Shape.Rect(F64 F64)")
+    expect(ix.entries["Shape.Rect"].home == "geo")
+    expect(ix.entries["Shape.Circle"].home == "geo")
+    expect(ix.symbol("Circle", 0) == "Shape.Circle")
+    expect(ix.description("0.s") == "s: Shape")
+    expect(ix.description("0.h") == "h: F64")
+    expect(ix.behind("Shape.", 0).labels == "Circle Rect")
+}
+
+test a_text_has_its_own_color {
+    ix = index_source(`main {
+        print("Ip V4")
+    }
+    `, false, [])
+    expect(ix.marked(12).join("|") == `"Ip V4"`)
+    expect(ix.marked(3).join("|") == "main|print")
+}
+
+test explicit_match_arms_have_their_colors {
+    ix = index_source(`Shape {
+        Circle(F64)
+        Rect(F64 F64)
+    }
+
+    main {
+        s = Shape.Rect(3 4)
+        area = match s {
+            Shape.Circle(r: F64) => { r }
+            Shape.Rect(w: F64 _) => { w }
+        }
+    }
+    `, false, [])
+    expect(ix.marked(13).join("|") == "match")
+    expect(ix.marked(11).join("|") == "Circle|Rect|Rect|Circle|Rect")
+    expect(ix.marked(2).filter(a == "Shape").count == 4)
+    expect(ix.marked(2).filter(a == "F64").count == 5)
+    expect(ix.marked(6).join("|") == "s|area|s|r|r|w|w")
+    expect(ix.description("0.r") == "r: F64")
+    expect(ix.description("0.w") == "w: F64")
+    expect(ix.description("0.area") == "area: F64")
+}
+
+test each_word_of_explicit_code_has_its_role {
+    ix = index_source(`struct Point {
+        x: F64
+        y: F64
+    }
+
+    enum Ip {
+        V4
+        V6
+    }
+
+    impl Point {
+        fn length(self: Point) -> F64 {
+            return sqrt(self.x^2.0 + self.y^2.0)
+        }
+
+        fn shift(mut self: Point, a: F64) -> Void {
+            self.x += a
+        }
+    }
+
+    const TAU: F64 = 2.0 * PI
+
+    fn double(a: F64) -> F64 {
+        return 2.0 * a
+    }
+
+    fn main() -> Void {
+        let p: Point = Point { x: 3.0 y: 4.0 }
+        let half: F64 -> F64 = fn(a: F64) -> F64 { return a / 2.0 }
+        print(half(p.length()))
+        for i: I64 = 1..2 {
+            print(i)
+        }
+    }
+
+    test fn adds() -> Void {
+        expect(double(2.0) == 4.0)
+    }
+    `, false, [])
+    expect(ix.marked(0).join("|") == "struct|enum|impl|fn|self|self|self|fn|mut|self|self|const|fn|fn|let|let|fn|test|fn")
+    expect(ix.marked(6).join("|") == "p|half|half|p|i|i")
+    expect(ix.marked(7).join("|") == "x|y|x|y|x|x|y")
+    expect(ix.marked(2).contains("I64"))
+}
+
+test the_words_of_loops_and_logic_get_their_colors {
+    ix = index_source(INDEX_LOOPS, false, [])
+    expect(ix.marked(13).join("|") == "for|if|break|while|continue|while")
+    expect(ix.marked(0).join("|") == "and|not|or|false")
+    expect(ix.marked(2).join("|") == "F64|Bool|F64|F64")
+}
+
+test the_counter_of_a_for_is_a_number_of_its_function {
+    ix = index_source(INDEX_LOOPS, false, [])
+    expect(ix.symbol("i = 1", 0) == "0.i")
+    expect(ix.symbol("i > 3", 0) == "0.i")
+    expect(ix.description("0.i") == "i: I64")
+    expect(ix.symbol(`n {`, 0) == "0.n")
+}
+
+test a_comparison_gives_a_bool_and_a_loop_gives_nothing {
+    ix = index_source(INDEX_LOOPS, false, [])
+    expect(ix.description("count") == "count(n: F64, stop: Bool) -> I64")
+    expect(ix.description("positive") == "positive F64 -> Bool")
+    expect(ix.description("spin") == "spin F64")
+}
+
+test a_function_type_is_read_in_a_head_and_in_a_body {
+    ix = index_source(INDEX_FUNCTIONS, false, [])
+    expect(ix.description("double") == "double F64 -> F64")
+    expect(ix.description("0.a") == "a: F64")
+    expect(ix.description("1.f") == "f: F64 -> F64")
+    expect(ix.description("apply") == "apply(f: F64 -> F64, x: F64) -> F64")
+    expect(ix.description("2.test") == "test: (F64, I64) -> Bool")
+    expect(ix.description("pick") == "pick(test: (F64, I64) -> Bool) -> F64 -> F64")
+    expect(ix.description("3.half") == "half: F64 -> F64")
+    expect(ix.description("3.y") == "y: F64")
+}
+
+test a_method_of_an_array_says_what_it_gives {
+    ix = index_source(INDEX_FUNCTIONS, true, [])
+    expect(ix.description("3.xs") == "xs: [I64]")
+    expect(ix.description("3.big") == "big: [I64]")
+    expect(ix.description("3.top") == "top: I64?")
+    expect(ix.description("3.sum") == "sum: F64")
+    expect(ix.description("3.chance") == "chance: F64")
+}
+
+test the_values_of_a_function_in_place_have_the_color_of_a_parameter {
+    ix = index_source(INDEX_FUNCTIONS, false, [])
+    expect(ix.marked(4).join("|") == "a|f|x|f|x|test|a|a|a|a|b")
+}
+
+test the_functions_of_time_have_heads_and_types {
+    ix = index_source(`main {
+        start = clock
+        sleep(0.5).join
+        today = now
+        christmas = time(2026, 12, 24, 18, 0, 0)
+    }
+    `, true, [])
+    expect(ix.description("clock") == "clock -> F64")
+    expect(ix.description("sleep") == "sleep(seconds: F64)")
+    expect(ix.description("now") == "now -> Time")
+    expect(ix.description("time") == "time(year: I64, month: I64, day: I64, hour: I64, minute: I64, second: I64) -> Time")
+    expect(ix.description("0.start") == "start: F64")
+    expect(ix.description("0.today") == "today: Time")
+    expect(ix.description("0.christmas") == "christmas: Time")
+}
+
+test a_heap_and_a_weak_offer_the_members_of_their_value {
+    ix = index_source(INDEX_HEAPS, true, [])
+    expect(ix.behind("h.", 0).labels == "take weak drop value parent grow")
+    expect(ix.behind("w.", 0).labels == "get alive copy drop value parent grow")
+}
+
+test a_heap_shows_its_type {
+    ix = index_source(INDEX_HEAPS, false, [])
+    expect(ix.description("1.made") == "made: Heap<Node>")
+    expect(ix.description("1.h") == "h: Heap<Node>")
+    expect(ix.description("1.w") == "w: Weak<Node>")
+    expect(ix.description("1.first") == "first: Weak<Node>")
+    expect(ix.description("1.kid") == "kid: Weak<Node>")
+}
+
+test a_static_function_gives_its_type {
+    ix = index_source(`Point {
+        x: F64
+        y: F64
+    }
+
+    Point {
+        static origin -> Point = Point { x: 0 y: 0 }
+
+        length = sqrt(x * x + y * y)
+    }
+
+    main {
+        p = Point.origin
+        p.x
+        made = Heap.new(Point { x: 1 y: 2 })
+    }
+    `, false, [])
+    expect(ix.description("2.p") == "p: Point")
+    expect(ix.description("2.made") == "made: Heap<Point>")
+    expect(ix.behind("p.", 0).labels == "x y length")
+}
+
+test the_functions_of_a_heap_lead_to_std_heap_hilen {
+    ix = index_source(`Node {
+        value: I64
+    }
+
+    main {
+        h = Heap.new(Node { value: 1 })
+        w = h.weak
+        print(w.get)
+        e: Weak<Node> = Weak.empty
+    }
+    `, true, [])
+    expect(ix.entries[ix.symbol("new", 0)].home == "hilen:std/heap.hl")
+    expect(ix.entries[ix.symbol("weak", 0)].home == "hilen:std/heap.hl")
+    expect(ix.entries[ix.symbol("get", 0)].home == "hilen:std/heap.hl")
+    expect(ix.entries[ix.symbol("empty", 0)].home == "hilen:std/heap.hl")
+    expect(ix.description("0.h") == "h: Heap<Node>")
+    expect(ix.description("0.w") == "w: Weak<Node>")
+}
+
+test a_list_has_its_type_and_its_elements_have_theirs {
+    ix = index_source(INDEX_LISTS, true, [])
+    expect(ix.symbol("x in", 0) == "0.x")
+    expect(ix.description("0.x") == "x: F64")
+    expect(ix.description("1.xs") == "xs: [F64]")
+    expect(ix.description("1.first") == "first: F64")
+    expect(ix.description("1.bits") == "bits: [F64: Bool]")
+    expect(ix.description("1.found") == "found: Bool?")
+    expect(ix.description("1.n") == "n: I64")
+    expect(ix.description("1.ys") == "ys: [[F64]]")
+    expect(ix.description("total") == "total [F64] -> F64")
+    expect(ix.marked(13).join("|") == "for|in")
+}
+
+test a_dot_behind_a_list_offers_its_methods {
+    ix = index_source(INDEX_LISTS, true, [])
+    expect(ix.behind("xs.", 0).labels == "set count is_empty append sorted reversed first last remove insert pop reserve shrink_to_fit contains index_of slice map filter sorted_by find any all fold join")
+    expect(ix.behind("bits.", 0).labels == "count is_empty keys contains get remove")
+}
+
+test a_list_with_its_long_names_has_its_type {
+    ix = index_source(`main {
+        xs: Array<F64> = Array.empty()
+        first = xs[0]
+        ys = Array.new(1.5, 2.5)
+        ages = Dictionary.new("ann": 30.5)
+        age = ages["ann"]
+    }
+    `, false, [])
+    expect(ix.description("0.xs") == "xs: [F64]")
+    expect(ix.description("0.first") == "first: F64")
+    expect(ix.description("0.ys") == "ys: [F64]")
+    expect(ix.description("0.ages") == "ages: [Text: F64]")
+    expect(ix.description("0.age") == "age: F64")
+    expect(ix.marked(2).filter(a == "Array" or a == "Dictionary").count == 4)
+    expect(ix.marked(3).filter(a == "new" or a == "empty").count == 3)
+}

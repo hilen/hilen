@@ -6,6 +6,7 @@ use super::{
     expr::unknown,
     heap::is_place,
     names::MAIN,
+    typing::{ReturnRule, ReturnSite, TypeProblem},
 };
 use crate::{
     ast,
@@ -22,98 +23,50 @@ impl<'a> Scope<'a> {
         value: Option<&'a ast::Expr>,
         pos: Pos,
     ) -> Result<Step, Error> {
-        if self.valued.is_some() {
-            return Err(Error::at(pos, "`return` stands only in a function"));
-        }
-        if self.floor.is_some() {
-            return self.lambda_return(value, pos);
-        }
-        let name = self.signature.name;
-        let wanted = self.signature.written;
-        let source = value;
-        let value = match (value, wanted) {
-            (Some(source), Some(wanted)) => Some(self.typed(source, wanted)?),
-            (Some(source), None) => {
-                // The `return` before this one says what the place wants.
-                self.hint = self.returns;
-                let value = self.value(source)?;
-                Some(self.taken(value, source.pos)?)
-            }
-            (None, Some(wanted)) if wanted != Type::Unit => {
-                return Err(Error::at(
-                    pos,
-                    format!(
-                        "`{name}` must give {}, so this `return` needs a value",
-                        self.a(wanted)
-                    ),
-                ));
-            }
-            (None, _) => None,
+        let lambda = self.floor.is_some();
+        let (written, returns) = if lambda {
+            self.lambda.unwrap_or_default()
+        } else {
+            (self.signature.written, self.returns)
         };
-        let ty = value.as_ref().map_or(Type::Unit, |value| value.ty);
-        let drops = self.left_function(pos, source.zip(value.as_ref()));
-        if wanted.is_none() {
-            match self.returns {
-                None => self.returns = Some(ty),
-                Some(known) => {
-                    if !self.meet(known, ty) {
-                        return Err(Error::at(
-                            pos,
-                            format!(
-                                "this `return` gives {}, but the one before it gives {}",
-                                self.a(ty),
-                                self.a(known)
-                            ),
-                        ));
-                    }
-                }
-            }
-        }
-        Ok(Step::Return(value, drops))
-    }
-
-    /// A `return` in the body of a function made in place, which leaves
-    /// only that function. Only one with its head written has a `return`.
-    fn lambda_return(&mut self, value: Option<&'a ast::Expr>, pos: Pos) -> Result<Step, Error> {
-        let Some((written, returns)) = self.lambda else {
-            return Err(Error::at(
+        let rule = ReturnSite {
+            constant: self.valued.is_some(),
+            lambda,
+            head: self.lambda.is_some(),
+            written: written.is_some(),
+            empty: written == Some(Type::Unit),
+            value: value.is_some(),
+        }.decide();
+        let source = value;
+        let value = match rule {
+            ReturnRule::Outside => return Err(Error::at(pos, "`return` stands only in a function")),
+            ReturnRule::Headless => return Err(Error::at(
                 pos,
                 "`return` leaves a function, and a function written in place leaves with its value. Write its head, like `fn(a: F64) -> F64 { return 2 * a }`",
-            ));
-        };
-        let source = value;
-        let value = match (value, written) {
-            (Some(source), Some(wanted)) => Some(self.typed(source, wanted)?),
-            (Some(source), None) => {
+            )),
+            ReturnRule::Required => {
+                let who = if lambda { "this function".to_owned() } else { format!("`{}`", self.signature.name) };
+                return Err(Error::at(pos, format!(
+                    "{who} must give {}, so this `return` needs a value", self.a(written.unwrap())
+                )));
+            }
+            ReturnRule::Bare => None,
+            ReturnRule::Typed => Some(self.typed(source.unwrap(), written.unwrap())?),
+            ReturnRule::Infer => {
                 self.hint = returns;
+                let source = source.unwrap();
                 let value = self.value(source)?;
                 Some(self.taken(value, source.pos)?)
             }
-            (None, Some(wanted)) if wanted != Type::Unit => {
-                return Err(Error::at(
-                    pos,
-                    format!(
-                        "this function must give {}, so this `return` needs a value",
-                        self.a(wanted)
-                    ),
-                ));
-            }
-            (None, _) => None,
         };
         let ty = value.as_ref().map_or(Type::Unit, |value| value.ty);
         let drops = self.left_function(pos, source.zip(value.as_ref()));
         if written.is_none() {
             match returns {
-                None => self.lambda = Some((None, Some(ty))),
+                None if lambda => self.lambda = Some((None, Some(ty))),
+                None => self.returns = Some(ty),
                 Some(known) if !self.meet(known, ty) => {
-                    return Err(Error::at(
-                        pos,
-                        format!(
-                            "this `return` gives {}, but the one before it gives {}",
-                            self.a(ty),
-                            self.a(known)
-                        ),
-                    ));
+                    return Err(TypeProblem::ReturnConflict.at(pos, "", &self.a(known), &self.a(ty)));
                 }
                 Some(_) => {}
             }

@@ -1,0 +1,37 @@
+CEmitter {
+    interpolation(id: I64, expr: ProgramExpr, line: Text) -> Result {
+        source += "{line}    HText t{id} = \{0};\n"
+        hold(id, true)
+        parts = program.files[expr.site.file].tree.nodes[expr.site.node].parts.clone()
+        for i = 0..=expr.args.count {
+            piece = program.files[expr.site.file].tree.tokens[parts[2 * i]].value.clone()
+            if not piece.is_empty {
+                quoted = c_quoted(piece)
+                source += "    h_extend(&t{id}, {quoted}, {piece.size});\n"
+            }
+            if i < expr.args.count {
+                arg = expr.args[i]
+                value(arg)?
+                ty = program.expressions[arg].ty
+                print_value(ty, "t{arg}", false, "(HWriter)\{.text = &t{id}}")
+                release(arg)
+            }
+        }
+        Ok
+    }
+
+    text_operation(expr: ProgramExpr, name: Text) -> Result<Text> {
+        args: [Text] = []
+        for arg in expr.args {
+            value(arg)?
+            hold(arg, false)
+            args.append("t{arg}")
+        }
+        if name == "size" { return Ok("(int64_t){args[0]}.size") }
+        if name == "is_empty" { return Ok("{args[0]}.size == 0") }
+        if name == "part" or name == "byte" { args.append("__builtin_FILE(), __builtin_LINE()") }
+        list = args.join(", ")
+        if name == "part" { return Ok("h_Text_part_view({list})") }
+        Ok("h_{name}({list})")
+    }
+}

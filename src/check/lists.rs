@@ -1,10 +1,12 @@
 //! Arrays and dictionaries: their types, their values, an element or a
 //! value by `[ ]`, and their methods.
 
+use crate::check::compound::Family;
 use super::{
     Tables,
     body::Scope,
     expr::unknown,
+    typing::{ListContext, ListRule},
     known::{constant, known},
     template::{Callee, Named, Owner, Want},
 };
@@ -35,29 +37,12 @@ fn listed_key(pos: Pos) -> Error {
 impl Tables<'_> {
     /// The type of an array of `element`.
     pub(super) fn array_of(&self, element: Type) -> Type {
-        let mut arrays = self.arrays.borrow_mut();
-        let at = match arrays.iter().position(|known| *known == element) {
-            Some(at) => at,
-            None => {
-                arrays.push(element);
-                arrays.len() - 1
-            }
-        };
-        Type::Array(at)
+        Type::Array(self.intern(Family::Array, &self.arrays, element, |ty| vec![*ty]))
     }
 
     /// The type of a dictionary from `key` to `value`.
     pub(super) fn dict_of(&self, key: Type, value: Type) -> Type {
-        let mut dicts = self.dicts.borrow_mut();
-        let pair = (key, value);
-        let at = match dicts.iter().position(|known| *known == pair) {
-            Some(at) => at,
-            None => {
-                dicts.push(pair);
-                dicts.len() - 1
-            }
-        };
-        Type::Dict(at)
+        Type::Dict(self.intern(Family::Dictionary, &self.dicts, (key, value), |pair| vec![pair.0, pair.1]))
     }
 
     /// The element type of the array type at `at`.
@@ -178,6 +163,35 @@ impl Tables<'_> {
 }
 
 impl<'a> Scope<'a> {
+    fn element_type(&self, expected: Option<Type>, first: Type) -> Type {
+        let rule = ListContext {
+            empty: false,
+            expected: expected.is_some(),
+            known: expected.is_some_and(|ty| self.tables.settled(ty)),
+            unknown: false,
+        }.decide();
+        match rule {
+            ListRule::Context => expected.unwrap(),
+            ListRule::First => first,
+            _ => unreachable!("invalid list element rule"),
+        }
+    }
+
+    fn empty_list(&self, hint: Option<Type>, expected: bool, kind: ExprKind, pos: Pos) -> Result<Expr, Error> {
+        let rule = ListContext {
+            empty: true, expected, known: false, unknown: hint == Some(Type::Unknown),
+        }.decide();
+        match rule {
+            ListRule::Context => Ok(Expr { kind, ty: hint.unwrap() }),
+            ListRule::Wait => Ok(unknown()),
+            ListRule::Missing => Err(Error::at(pos, match kind {
+                ExprKind::Array(_) => "an empty array needs its type written, like `xs: [F64] = []`",
+                _ => "an empty dictionary needs its type written, like `d: [F64: F64] = [:]`",
+            })),
+            ListRule::First => unreachable!("empty list has no first value"),
+        }
+    }
+
     /// The type `Option` of a value of the type `of`. None while that copy
     /// of `Option` is not made yet: the checker is asked for it, and reads
     /// the body again once it is there.
@@ -186,7 +200,7 @@ impl<'a> Scope<'a> {
         let Some(template) = tables.option() else {
             return Err(Error::at(pos, "the standard library has no `Option`"));
         };
-        if let Some(&owner) = tables.struct_copies.get(&(template, of)) {
+        if let Some(owner) = tables.struct_copies.find(template, of, 0) {
             return Ok(Some(Type::Struct(owner)));
         }
         self.wants.push(Want::Struct { template, of, pos });
@@ -207,17 +221,7 @@ impl<'a> Scope<'a> {
             _ => None,
         };
         let Some((first, rest)) = elements.split_first() else {
-            return match hint {
-                Some(ty @ Type::Array(_)) => Ok(Expr {
-                    kind: ExprKind::Array(Vec::new()),
-                    ty,
-                }),
-                Some(Type::Unknown) => Ok(unknown()),
-                _ => Err(Error::at(
-                    pos,
-                    "an empty array needs its type written, like `xs: [F64] = []`",
-                )),
-            };
+            return self.empty_list(hint, wanted.is_some(), ExprKind::Array(Vec::new()), pos);
         };
         let first = match wanted {
             Some(element) => self.typed(first, element)?,
@@ -226,9 +230,7 @@ impl<'a> Scope<'a> {
                 self.stored_element(found, first.pos)?
             }
         };
-        let element = wanted
-            .filter(|element| tables.settled(*element))
-            .unwrap_or(first.ty);
+        let element = self.element_type(wanted, first.ty);
         let mut values = vec![first];
         for value in rest {
             values.push(self.typed(value, element)?);
@@ -255,17 +257,7 @@ impl<'a> Scope<'a> {
             _ => None,
         };
         let Some(((key, value), rest)) = entries.split_first() else {
-            return match hint {
-                Some(ty @ Type::Dict(_)) => Ok(Expr {
-                    kind: ExprKind::Dict(Vec::new()),
-                    ty,
-                }),
-                Some(Type::Unknown) => Ok(unknown()),
-                _ => Err(Error::at(
-                    pos,
-                    "an empty dictionary needs its type written, like `d: [F64: F64] = [:]`",
-                )),
-            };
+            return self.empty_list(hint, wanted.is_some(), ExprKind::Dict(Vec::new()), pos);
         };
         let (key, value) = match wanted {
             Some((key_type, value_type)) => {
@@ -278,15 +270,8 @@ impl<'a> Scope<'a> {
                 (first, self.stored_element(second, value.pos)?)
             }
         };
-        let settled = |ty: Type| tables.settled(ty);
-        let key_type = wanted
-            .map(|(ty, _)| ty)
-            .filter(|ty| settled(*ty))
-            .unwrap_or(key.ty);
-        let value_type = wanted
-            .map(|(_, ty)| ty)
-            .filter(|ty| settled(*ty))
-            .unwrap_or(value.ty);
+        let key_type = self.element_type(wanted.map(|pair| pair.0), key.ty);
+        let value_type = self.element_type(wanted.map(|pair| pair.1), value.ty);
         if tables.holds_list(key_type) {
             return Err(listed_key(entries[0].0.pos));
         }

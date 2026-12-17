@@ -449,3 +449,25 @@ fn a_wrong_new_value_from_the_old_one_is_refused() {
         "main.hl:3:8: a `;` stands only behind the last value of a block, which the block then does not give"
     );
 }
+
+#[test]
+fn folded_reflection_selects_the_only_checked_branch() {
+    let source = r#"Point { x: I64 y: I64 }
+
+main {
+    Point.type {
+        Struct(info) {
+            label = " " + info.name + " "
+            n = info.fields.count * 3 - 1
+            if label.trim.starts_with("Po") and 0 < n < 6 {
+                print("{info.name} {n} {-n}")
+            } else {
+                print(missing)
+            }
+        }
+        _ {}
+    }
+}
+"#;
+    assert_eq!(run(source), "Point 5 -5\n");
+}

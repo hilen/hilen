@@ -1,0 +1,190 @@
+FoldKind {
+    Unknown
+    Whole
+    Boolean
+    StringValue
+    Identity
+}
+
+FoldValue {
+    number: I128
+    text: Text
+    kind: FoldKind
+}
+
+FoldTerm {
+    value: FoldValue
+    op: Text
+}
+
+unfolded -> FoldValue = FoldValue { number: 0 text: "" kind: Unknown }
+
+fold_integer(value: I128) -> FoldValue = FoldValue { number: value text: "" kind: Whole }
+
+fold_boolean(value: Bool) -> FoldValue {
+    bit: I128 = if value { 1 } else { 0 }
+    FoldValue { number: bit text: "" kind: Boolean }
+}
+
+fold_string(value: Text) -> FoldValue = FoldValue { number: 0 text: value kind: StringValue }
+
+fold_math(op: Text, left: I128, right: I128) -> FoldValue {
+    low: I128 = -170141183460469231731687303715884105728
+    high: I128 = 170141183460469231731687303715884105727
+    if op == "+" {
+        if right > 0 and left > high - right { return unfolded }
+        if right < 0 and left < low - right { return unfolded }
+        return fold_integer(left + right)
+    }
+    if op == "-" {
+        if right > 0 and left < low + right { return unfolded }
+        if right < 0 and left > high + right { return unfolded }
+        return fold_integer(left - right)
+    }
+    if op != "*" { return unfolded }
+    if right > 0 {
+        if left > high / right or left < low / right { return unfolded }
+    } else if right < 0 {
+        if left < 0 and left < high / right { return unfolded }
+        if left > 0 and right < low / left { return unfolded }
+    }
+    fold_integer(left * right)
+}
+
+fold_compare(op: Text, left: FoldValue, right: FoldValue) -> FoldValue {
+    if left.kind == FoldKind.Unknown or right.kind == FoldKind.Unknown { return unfolded }
+    same = left.kind == right.kind
+    equal = same and left.number == right.number and left.text == right.text
+    if op == "==" { return fold_boolean(equal) }
+    if op == "!=" { return fold_boolean(not equal) }
+    if not same { return unfolded }
+    less = false
+    if left.kind == FoldKind.Whole {
+        less = left.number < right.number
+    } else if left.kind == FoldKind.StringValue {
+        less = left.text < right.text
+    } else {
+        return unfolded
+    }
+    if op == "<" { return fold_boolean(less) }
+    if op == "<=" { return fold_boolean(less or equal) }
+    if op == ">" { return fold_boolean(not less and not equal) }
+    if op == ">=" { return fold_boolean(not less) }
+    unfolded
+}
+
+// Compile-time trim follows Unicode White_Space, including non-ASCII spaces.
+blank_width(text: Text, at: I64) -> I64 {
+    first = text.byte(at)
+    if first == 32 or (first >= 9 and first <= 13) { return 1 }
+    if at + 1 >= text.size { return 0 }
+    second = text.byte(at + 1)
+    if first == 194 and (second == 133 or second == 160) { return 2 }
+    if at + 2 >= text.size { return 0 }
+    third = text.byte(at + 2)
+    if first == 225 and second == 154 and third == 128 { return 3 }
+    if first == 226 and second == 128 {
+        if third >= 128 and third <= 138 { return 3 }
+        if third == 168 or third == 169 or third == 175 { return 3 }
+    }
+    if first == 226 and second == 129 and third == 159 { return 3 }
+    if first == 227 and second == 128 and third == 128 { return 3 }
+    0
+}
+
+fold_trim(text: Text) -> Text {
+    start = 0
+    while start < text.size {
+        width = blank_width(text, start)
+        if width == 0 { break }
+        start += width
+    }
+    end = text.size
+    while end > start {
+        at = end - 1
+        while at > start and (text.byte(at) and 192) == 128 { at = at - 1 }
+        if blank_width(text, at) == 0 { break }
+        end = at
+    }
+    text.part(start, end - 1).clone()
+}
+
+fold_text(op: Text, terms: [FoldTerm]) -> FoldValue {
+    for term in terms {
+        if term.value.kind != FoldKind.StringValue { return unfolded }
+    }
+    if op == "Text_add" {
+        joined = ""
+        for term in terms { joined += term.value.text }
+        return fold_string(joined)
+    }
+    first = terms[0].value.text
+    if terms.count == 1 {
+        if op == "Text_count" { return fold_integer(I128(first.count)) }
+        if op == "Text_size" { return fold_integer(I128(first.size)) }
+        if op == "Text_is_empty" { return fold_boolean(first.size == 0) }
+        if op == "Text_trim" { return fold_string(fold_trim(first)) }
+    } else if terms.count == 2 {
+        second = terms[1].value.text
+        if op == "Text_contains" { return fold_boolean(first.contains(second)) }
+        if op == "Text_starts_with" { return fold_boolean(first.starts_with(second)) }
+        if op == "Text_ends_with" { return fold_boolean(first.ends_with(second)) }
+    }
+    unfolded
+}
+
+evaluate(terms: [FoldTerm]) -> FoldValue {
+    if terms.count == 0 { return unfolded }
+    op = terms[0].op
+    left = terms[0].value.clone()
+    if op == "compare" {
+        if left.kind == FoldKind.Unknown { return unfolded }
+        for at = 1..terms.count {
+            right = terms[at].value.clone()
+            result = fold_compare(terms[at].op, left, right)
+            if result.kind == FoldKind.Unknown or result.number == 0 { return result }
+            left = right
+        }
+        return fold_boolean(true)
+    }
+    if op == "format" {
+        made = ""
+        for term in terms {
+            if term.value.kind == FoldKind.StringValue {
+                made += term.value.text
+            } else if term.value.kind == FoldKind.Boolean {
+                made += if term.value.number == 0 { "false" } else { "true" }
+            } else if term.value.kind == FoldKind.Whole {
+                made += "{term.value.number}"
+            } else {
+                return unfolded
+            }
+        }
+        return fold_string(made)
+    }
+    if op.starts_with("Text_") { return fold_text(op, terms) }
+    if left.kind == FoldKind.Boolean {
+        first = left.number != 0
+        if op == "not" { return fold_boolean(not first) }
+        if op == "and" and not first { return fold_boolean(false) }
+        if op == "or" and first { return fold_boolean(true) }
+        if terms.count != 2 or terms[1].value.kind != FoldKind.Boolean { return unfolded }
+        second = terms[1].value.number != 0
+        if op == "and" or op == "or" { return fold_boolean(second) }
+        if op == "xor" { return fold_boolean(first != second) }
+    }
+    if left.kind == FoldKind.Whole {
+        if op == "-" and terms.count == 1 { return fold_math(op, 0, left.number) }
+        if terms.count == 2 and terms[1].value.kind == FoldKind.Whole {
+            return fold_math(op, left.number, terms[1].value.number)
+        }
+    }
+    unfolded
+}
+
+constant_integer(bits: I128, width: I64, signed: Bool) -> I128 {
+    if not signed or width == 128 { return bits }
+    top = I128(1) shl (width - 1)
+    if (bits and top) == 0 { return bits }
+    bits - (I128(1) shl width)
+}

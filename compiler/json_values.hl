@@ -1,0 +1,117 @@
+JSON_WRITE = -91
+JSON_FORMAT = -92
+JSON_READ = -93
+JSON_LIBRARY = embed_text("../std/json.hl")
+
+json_refusal(text: Text, field: Text, ty: Text, rule: Text) -> Text {
+    lines = JSON_LIBRARY.lines
+    for i = 0..lines.count {
+        if lines[i].contains(rule) and lines[i].contains("refuse(") {
+            part = if field.is_empty { "" } else { " for the field `{field}`," }
+            return "{text},{part} in line {i + 1} of `value` with `T` as `{ty}`"
+        }
+    }
+    text.clone()
+}
+
+json_method(p: TypedProgram, ty: I64) -> I64 {
+    for id = 0..p.functions.count {
+        f = p.functions[id]
+        if f.name == "json" and f.receiver >= 0 and f.params.count == 1 and p.locals[f.receiver].ty == ty and f.result == TEXT_TYPE {
+            return id
+        }
+    }
+    NO_INDEX
+}
+
+json_types(p: TypedProgram, root: I64, read: Bool) -> Result<[I64]> {
+    pending = [root]
+    seen = Set<I64>()
+    types: [I64] = []
+    action = if read { "from_json cannot read" } else { "json cannot write" }
+    while not pending.is_empty {
+        ty = pending.pop!
+        if not seen.insert(ty) { continue }
+        item = p.types[ty]
+        name = item.name
+        types.append(ty)
+        if ty > UNIT_TYPE and ty <= LAST_BUILTIN { continue }
+        if not read and json_method(p, ty) >= 0 { continue }
+        if item.family == "Function" or item.family == "Closure" or item.shared >= 0 or not item.c_type.is_empty or ty == UNIT_TYPE {
+            return Err(json_refusal("{action} {name}", "", name, "{action} \{T.type}\""))
+        }
+        if item.family == "Weak" {
+            return Err(json_refusal("{action} {name}, a `Weak` has no form in JSON", "", name, "{action} \{T.type}"))
+        }
+        if item.family == "Option" and not item.fields.is_empty and p.types[p.locals[item.fields[0]].ty].family == "Option" {
+            why = "{action} an option inside an option"
+            return Err(json_refusal("{why}, {name}", "", name, why))
+        }
+        if item.heap >= 0 { pending.append(item.heap) }
+        if item.element >= 0 { pending.append(item.element) }
+        if item.key >= 0 {
+            key = p.types[item.key]
+            if not key.payloads.is_empty {
+                why = "json writes a key of an enum only when no case holds a value"
+                return Err(json_refusal("{why}, and a case of {key.name} holds one", "", name, why))
+            }
+            if item.key != TEXT_TYPE and not integer_type(item.key) and not real_type(item.key) and key.variants.is_empty {
+                return Err(json_refusal("{action} a key of the type {key.name}", "", name, "{action} a key"))
+            }
+            pending.append(item.key)
+            pending.append(item.mapped)
+        }
+        for field in item.fields {
+            local = p.locals[field]
+            if p.types[local.ty].family == "Weak" and item.variants.is_empty {
+                why = "{action} the field {local.name} of {name}, a `Weak` has no form in JSON"
+                if not read { why += ". Give {name} a method `json`" }
+                return Err(json_refusal(why, local.name, name, "{action} the field"))
+            }
+            pending.append(local.ty)
+        }
+    }
+    Ok(types)
+}
+
+Resolver {
+    json_call(index: I64, expected: I64) -> Result<I64> {
+        node = node_at(index)
+        site = site_at(index)
+        inputs = node_at(node.parts[1])
+        written = node_at(node.parts[0])
+        name = name_at(index)
+        read = name == "from_json"
+        if inputs.parts.count != 1 { return Err(error_at(index, "expected one argument to {name}")) }
+        if written.parts.count > 1 { return Err(error_at(index, "expected one type argument")) }
+        root = NO_INDEX
+        if not written.parts.is_empty { root = type_at_node(written.parts[0])? }
+        input = inputs.parts[0]
+        arg = NO_INDEX
+        ty = TEXT_TYPE
+        op = if name == "pretty_json" { JSON_FORMAT } else { JSON_WRITE }
+        if read {
+            op = JSON_READ
+            if root < 0 and expected >= 0 and program.types[expected].family == "Result" {
+                fields = holds(expected, 0)
+                if not fields.is_empty { root = program.locals[fields[0]].ty }
+            }
+            if root <= UNIT_TYPE { return Err(error_at(index, "from_json needs a type to read")) }
+            arg = expected_value(input, TEXT_TYPE)?
+            require_type(input, TEXT_TYPE, program.expressions[arg].ty)?
+            ty = wrapped(index, "Result", root, TEXT_TYPE)
+        } else {
+            arg = expected_value(input, root)?
+            if root >= 0 { require_type(input, root, program.expressions[arg].ty)? }
+            root = program.expressions[arg].ty
+        }
+        types: [I64] = []
+        json_types(program, root, read) {
+            Err(why) { return Err(error_at(index, why)) }
+            Ok(found) { types = found }
+        }
+        id = program.expressions.count
+        program.expressions.append(ProgramExpr { kind: Call site: site ty: ty target: op args: [arg] fields: types })
+        Ok(id)
+    }
+}

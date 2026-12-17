@@ -1,0 +1,57 @@
+test a_raw_text_in_backticks_holds_every_letter_as_typed {
+    freed(#`main {
+        print(`{"x": \n {y}}`)
+        text = `{
+          "x": 1,
+
+          "y": [1, 2]
+        }`
+        print(text)
+        print(`a
+        b`.size + 1)
+        print(`` == "")
+    }
+    `#, `{"x": \n {y}}
+    {
+      "x": 1,
+
+      "y": [1, 2]
+    }
+    4
+    true
+    `)
+}
+
+test raw_text_can_hold_the_delimiters_of_another_raw_text {
+    freed(###`main {
+        print(#`print(`hello`)`#)
+        print(##`#`one`#
+            {two}
+        `##.size)
+        print(#``# == "")
+    }
+    `###, #`print(`hello`)
+    18
+    true
+    `#)
+    reject(##`main {
+        print(##`open`#)
+    }
+    `##, ###`main.hl:2:11: expected `## at the end of the raw text
+    `###)
+}
+
+test a_raw_text_needs_its_end_and_the_indent_of_its_last_line {
+    reject(#`main {
+        text = `a
+      b
+        c`
+    }
+    `#, `main.hl:3:1: this line of a raw text has less in front of it than the line of its closing backtick
+    `)
+    reject(#`main {
+        print(`a)
+    }
+    `#, `main.hl:2:11: this raw text has no backtick at its end
+    `)
+}

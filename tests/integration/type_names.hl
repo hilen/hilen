@@ -1,0 +1,251 @@
+test a_struct_declares_its_type_names {
+    prints(`Table<Key, Value> {
+        keys: [Key]
+        values: [Value]
+    }
+
+    Box<Item> {
+        item: Item
+    }
+
+    main {
+        t = Table { keys: ["a"] values: [1.5] }
+        print(t)
+        print(t.values[0] * 2)
+        numbers: Table<I64, I64> = Table { keys: [] values: [] }
+        print(numbers)
+        print(Box { item: true })
+    }
+    `, `Table { keys: ["a"] values: [1.5] }
+    3
+    Table { keys: [] values: [] }
+    Box { item: true }
+    `)
+}
+
+test a_method_has_the_type_names_of_its_struct {
+    prints(`Table<Key, Value> {
+        keys: [Key]
+        values: [Value]
+    }
+
+    Table {
+        first_value -> Value? = values.first
+
+        with_values<Other> [Other] -> Table<Key, Other> = Table { keys: keys.clone() values: a }
+
+        pairs -> [Text] {
+            out: [Text] = []
+            for at = 0..keys.count {
+                out.append("{keys[at]}={values[at]}")
+            }
+            out
+        }
+    }
+
+    main {
+        t = Table { keys: ["a" "b"] values: [1 2] }
+        print(t.first_value)
+        print(t.with_values(["x" "y"]).pairs)
+        print(t.with_values<Bool>([true false]))
+    }
+    `, `Some(1)
+    ["a=x" "b=y"]
+    Table { keys: ["a" "b"] values: [true false] }
+    `)
+}
+
+test an_enum_declares_its_type_names {
+    prints(`Either<First, Second> {
+        Left(First)
+        Right(Second)
+    }
+
+    show Either<I64, Text> -> Text = a {
+        Left(number) "number {number}"
+        Right(text) "text {text}"
+    }
+
+    main {
+        print(show(Left(1)))
+        print(show(Right("a")))
+        other: Either<Bool, F64> = Right(0.5)
+        print(other)
+    }
+    `, `number 1
+    text a
+    Right(0.5)
+    `)
+}
+
+test a_function_declares_its_type_names {
+    prints(`Both<First, Second> {
+        first: First
+        second: Second
+    }
+
+    pair<First, Second>(first: First, second: Second) -> Both<First, Second> = Both { first: first second: second }
+
+    swap<First, Second> Both<First, Second> -> Both<Second, First> = Both { first: a.second second: a.first }
+
+    apply<From, To>(xs: [From], f: From -> To) -> [To] = xs.map(f(a))
+
+    convert<From, To> From -> To? = To.type {
+        Text Some("{a}")
+        _ None
+    }
+
+    kinds<First, Second> Both<First, Second> -> Text = "{First.type} and {Second.type}"
+
+    main {
+        p = pair(1, "a")
+        print(p)
+        print(swap(p.clone()))
+        print(apply([1 2], a * 10))
+        print(apply([1 2], "<{a}>"))
+        print(convert<I64, Text>(5))
+        print(convert<_, Text>(true))
+        t: Text? = convert(2.5)
+        print(t)
+        print(kinds(p))
+    }
+    `, `Both { first: 1 second: "a" }
+    Both { first: "a" second: 1 }
+    [10 20]
+    ["<1>" "<2>"]
+    Some("5")
+    Some("true")
+    Some("2.5")
+    I64 and Text
+    `)
+}
+
+test a_bare_template_struct_in_a_head_takes_any_types {
+    prints(`Table<Key, Value> { keys: [Key] values: [Value] }
+
+    size Table -> I64 = a.keys.count
+
+    beside(t: Table, x: T) -> T = x
+
+    main {
+        print(size(Table { keys: ["a" "b"] values: [1 2] }))
+        print(size(Table { keys: [true] values: ["x"] }))
+        print(beside(Table { keys: [1] values: [2] }, "t"))
+        print(beside<F64>(Table { keys: [1] values: [2] }, 3))
+    }
+    `, `2
+    1
+    t
+    3
+    `)
+}
+
+test a_call_that_tells_no_type_is_refused {
+    reject(`f<A, B>(x: A, y: B) = 1
+    main {
+        print(f<F64>(1, 2))
+    }
+    `, #`main.hl:3:11: `f` has 2 type names, `A` and `B`, but this `< >` gives 1
+    `#)
+    reject(`convert<From, To> From -> To? = None
+    main {
+        print(convert(1))
+    }
+    `, #`main.hl:3:11: nothing here says what `To` of `convert` is. Give the place a type, like `p: Point = convert(..)`, or write it in the call, like `convert<_, Point>(..)`
+    `#)
+    reject(`same<A, B>(x: A, y: A, z: B) = 1
+    main {
+        print(same(1, "a", 2))
+    }
+    `, #`main.hl:3:19: `A` is an `I64` in this call, but this is a `Text`
+    `#)
+}
+
+test a_wrong_use_of_type_names_is_refused {
+    reject(`Table<Key, Value> { keys: [Key] values: [Value] }
+    f Table<F64> = 1
+    `, #`main.hl:2:3: `Table` has 2 types, `Key` and `Value`, but this `< >` gives 1
+    `#)
+    reject(`f<Item>(x: Item, y: T) = 1
+    `, #`main.hl:1:21: `T` is not declared here, the `< >` of the head names every type it uses, like `<T>`
+    `#)
+    reject(`f<F64>(x: F64, y: F64) = 1
+    `, #`main.hl:1:3: `F64` is a type already, a type name needs a name of its own
+    `#)
+    reject(`Table<Key, Value> { keys: [Key] values: [Value] }
+    f<Table>(x: Table, y: F64) = 1
+    `, #`main.hl:2:3: `Table` is a type already, a type name needs a name of its own
+    `#)
+    reject(`f<A, A>(x: A, y: A) = 1
+    `, #`main.hl:1:6: the type name `A` is declared twice
+    `#)
+    reject(`f<a>(x: F64, y: F64) = 1
+    `, #`main.hl:1:3: the type name `a` starts with a capital letter, like a struct
+    `#)
+    reject(`K = 1
+    f<K>(x: K, y: K) = 1
+    `, #`main.hl:2:3: `K` is a constant already, a type name needs a name of its own
+    `#)
+    reject(`f<>(x: F64, y: F64) = 1
+    `, #`main.hl:1:2: a `< >` behind a name holds the names of its types, like `<Key, Value>`
+    `#)
+    reject(`Box<Item, Other> { item: Item }
+    `, #`main.hl:1:11: the type name `Other` stands in no field and no case of `Box`, so no value could tell its type
+    `#)
+}
+
+test a_template_struct_needs_its_types_outside_a_head {
+    reject(`Table<Key, Value> { keys: [Key] values: [Value] }
+    Holder { table: Table }
+    `, #`main.hl:2:17: `Table` is written with its types in `< >` here, like `Table<F64, F64>`
+    `#)
+    reject(`Table<Key, Value> { keys: [Key] values: [Value] }
+    main {
+        t: Table = Table { keys: [1] values: [2] }
+    }
+    `, #`main.hl:3:8: `Table` is written with its types in `< >` here, like `Table<F64, F64>`
+    `#)
+}
+
+test a_library_gives_its_type_names {
+    runs = project_runs([
+        `store/hilen.toml`: `[package]
+        name = "store"
+        `
+        `store/table.hl`: `Table<Key, Value> {
+            keys: [Key]
+            values: [Value]
+        }
+
+        Table {
+            first_key -> Key? = keys.first
+        }
+
+        keys_of<Key, Value> Table<Key, Value> -> [Key] = a.keys
+        `
+        `store/export.hl`: `Table
+        keys_of
+        `
+        `app/hilen.toml`: `[package]
+        name = "app"
+
+        [dependencies]
+        store = { path = "../store" }
+        `
+        `app/main.hl`: `main {
+            t = store.Table { keys: ["a"] values: [1] }
+            print(t.first_key)
+            print(store.keys_of(t))
+        }
+        `
+    ], [[`run` `app`] [`export` `store`]])!
+    expect(runs[0].code == 0)
+    expect(runs[0].output == `Some("a")
+    ["a"]
+    `)
+    expect(runs[1].output.starts_with(`Table<Key, Value> {
+    `))
+    expect(runs[1].output.contains(`
+    keys_of<Key, Value> Table<Key, Value> -> [Key] = a.keys
+    `))
+}

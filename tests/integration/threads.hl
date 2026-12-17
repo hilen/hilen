@@ -1,0 +1,718 @@
+test joins_worker {
+    freed(`double I64 = 2 * a
+
+    main {
+        job = Thread.spawn(21, double)
+        print(job.join)
+        print(job.finished)
+    }
+    `, `42
+    true
+    `)
+}
+
+test shared_values {
+    freed(`bump Atomic<I64> -> I64 {
+        for i in 0..1000 {
+            a.add(1);
+        }
+        1
+    }
+
+    main {
+        n = Atomic.new(0)
+        one = Thread.spawn(n, bump)
+        two = Thread.spawn(n, bump)
+        print(one.join + two.join)
+        print(n.load)
+        print(n.compare_exchange(2000, 7))
+        print(n.swap(9))
+        n.store(12)
+        print(n.load)
+        flag = Atomic.new(false)
+        print(flag.swap(true))
+        print(flag.load)
+        box = Mutex.new(4)
+        box.update(a + 3)
+        print(box.load)
+    }
+    `, `2
+    2000
+    true
+    7
+    12
+    false
+    true
+    7
+    `)
+}
+
+test channel_closes_after_messages {
+    freed(`read Channel<Text> -> Text = a.receive.join.value_or("empty")
+
+    main {
+        q: Channel<Text> = Channel.new
+        print(q.try_receive.value_or("none"))
+        job = Thread.spawn(q, read)
+        print(q.send("hello"))
+        print(job.join)
+        q.send("last")
+        q.close()
+        print(q.send("late"))
+        print(read(q))
+        print(read(q))
+    }
+    `, `none
+    true
+    hello
+    false
+    last
+    empty
+    `)
+}
+
+test captures_and_nested_results {
+    freed(`main {
+        suffix = "!"
+        job = Thread.spawn("hello", [a + suffix])
+        print(job.join)
+        print(job.join)
+    }
+    `, `["hello!"]
+    ["hello!"]
+    `)
+}
+
+test mutex_and_thread_local_state {
+    freed(`fill Mutex<I64> -> Text {
+        seed(23)
+        for i in 0..500 {
+            a.update(a + 1)
+        }
+        "draw {random}"
+    }
+
+    main {
+        total = Mutex.new(0)
+        seed(23)
+        left = Thread.spawn(total, fill)
+        right = Thread.spawn(total, fill)
+        expected = "draw {random}"
+        print(left.join == expected)
+        print(right.join == expected)
+        print(total.load)
+        text = Mutex.new("one")
+        text.update(a + " two")
+        print(text.load)
+    }
+    `, `true
+    true
+    1000
+    one two
+    `)
+}
+
+test close_wakes_workers_and_drops_unread_messages {
+    freed(`wait Channel<I64> -> I64 = a.receive.join.value_or(9)
+
+    main {
+        q: Channel<I64> = Channel.new
+        first = Thread.spawn(q, wait)
+        second = Thread.spawn(q, wait)
+        print(first.finished)
+        q.close()
+        print(first.join + second.join)
+        texts: Channel<[Text]> = Channel.new
+        texts.send(["ab" + "cd"])
+        print("done")
+    }
+    `, `false
+    18
+    done
+    `)
+}
+
+test signed_atomic_keeps_its_width {
+    freed(`main {
+        n = Atomic.new(I8(-2))
+        print(n.add(I8(1)))
+        print(n.compare_exchange(I8(-1), I8(5)))
+        print(n.compare_exchange(I8(-1), I8(0)))
+        print(n.load)
+    }
+    `, `-2
+    true
+    false
+    5
+    `)
+}
+
+test shared_atomics_keep_their_type_and_lifetime {
+    freed(`make I64 -> Atomic<I16> {
+        n = Atomic.new(I16(a))
+        n
+    }
+
+    main {
+        n = make(-3)
+        copy = n.clone()
+        job = Thread.spawn(n, a.add(I16(2)))
+        print(job.join)
+        print(copy.load)
+        print(n.compare_exchange(I16(-1), I16(9)))
+        print(copy.load)
+        flag = Atomic.new(false)
+        worker = Thread.spawn(flag, a.swap(true))
+        print(worker.join)
+        print(flag.load)
+    }
+    `, `-3
+    -1
+    true
+    9
+    false
+    true
+    `)
+}
+
+test float_atomics_keep_fractional_updates {
+    freed(`bump Atomic<F64> -> I64 {
+        for i in 0..1000 {
+            a.add(0.25);
+        }
+        1
+    }
+
+    main {
+        n = Atomic.new(0.5)
+        first = Thread.spawn(n, bump)
+        second = Thread.spawn(n, bump)
+        print(first.join + second.join)
+        print(n.load)
+        print(n.compare_exchange(500.5, 2.25))
+        print(n.swap(3.75))
+        x = Atomic.new(F32(1.25))
+        print(x.add(F32(0.5)))
+        print(x.load)
+        print(x.compare_exchange(F32(1.75), F32(5.5)))
+        x.store(F32(0.25))
+        print(x.swap(F32(0.5)))
+        print(x.load)
+    }
+    `, `2
+    500.5
+    true
+    2.25
+    1.25
+    1.75
+    true
+    0.25
+    0.5
+    `)
+}
+
+test wide_atomics_keep_the_high_bits {
+    freed(`main {
+        big = U128(1) shl 80
+        n = Atomic.new(big)
+        print(n.add(U128(1)) == big)
+        print(n.compare_exchange(big + 1, big + 2))
+        print(n.load == big + 2)
+        s = Atomic.new(I128(-5))
+        job = Thread.spawn(s, a.add(I128(8)))
+        print(job.join)
+        print(s.load)
+    }
+    `, `true
+    true
+    true
+    -5
+    3
+    `)
+}
+
+test plain_aggregates_can_be_atomic {
+    freed(`Point { x: I64 y: I64 }
+
+    Light {
+        Red
+        Green
+    }
+
+    main {
+        p = Point { x: 1 y: 2 }
+        q = Point { x: 3 y: 4 }
+        position = Atomic.new(p)
+        print(position.compare_exchange(p, q))
+        print(position.load.x)
+        print(position.swap(Point { x: 5 y: 6 }).y)
+        print(position.load.y)
+        shared = Atomic.new(p)
+        job = Thread.spawn(shared, a.swap(Point { x: 7 y: 8 }))
+        print(job.join.x)
+        print(shared.load.y)
+        signal = Atomic.new(Light.Red)
+        print(signal.swap(Light.Green))
+        print(signal.load)
+    }
+    `, `true
+    3
+    4
+    6
+    1
+    8
+    Red
+    Green
+    `)
+}
+
+test atomic_c_handles_keep_the_pointer_type {
+    freed(`import C <stdio.h> {
+        File = FILE *
+        stdout: File
+        stderr: File
+        fflush File -> I32
+    }
+
+    main {
+        stream = Atomic.new(stdout)
+        print(stream.compare_exchange(stdout, stderr))
+        print(fflush(stream.load))
+    }
+    `, `true
+    0
+    `)
+}
+
+test large_atomic_values_are_exchanged_whole {
+    freed(`Triple { x: I64 y: I64 z: I64 }
+
+    main {
+        n = Atomic.new(Triple { x: 1 y: 2 z: 3 })
+        other = n.clone()
+        print(other.swap(Triple { x: 4 y: 5 z: 6 }).z)
+        print(n.load.x)
+    }
+    `, `3
+    4
+    `)
+}
+
+test tasks_are_lazy {
+    freed(`async count(n: Atomic<I64>) -> I64 = n.add(1)
+
+    async main {
+        n = Atomic.new(0)
+        work = count(n)
+        print(n.load)
+        print(work.await)
+        print(n.load)
+    }
+    `, `0
+    0
+    1
+    `)
+}
+
+test tasks_on_workers {
+    freed(`sum(x: I64, y: I64) = x + y
+
+    async double I64 = a * 2
+
+    main {
+        one = spawn sum(10, 11)
+        two = detach double(21)
+        print(one.join)
+        print(two.join)
+    }
+    `, `21
+    42
+    `)
+}
+
+test tasks_nested_waits {
+    freed_with_workers(`async twice(x: I64) -> I64 {
+        sleep(0.001).await
+        2 * x
+    }
+
+    async nested(x: I64) -> I64 {
+        job = spawn twice(x)
+        job.await
+    }
+
+    async fn main() -> Void {
+        job = spawn nested(21)
+        print(job.await)
+    }
+    `, `1`, `42
+    `)
+}
+
+test tasks_void_and_channel {
+    freed_with_workers(`async send(q: Channel<Text>) {
+        q.send("hello");
+    }
+
+    async exchange(q: Channel<Text>) -> Text {
+        job = spawn send(q)
+        message = q.receive.await.value_or("closed")
+        job.await
+        message
+    }
+
+    async main {
+        q: Channel<Text> = Channel.new
+        job = spawn exchange(q)
+        print(job.await)
+    }
+    `, `1`, `hello
+    `)
+}
+
+test tasks_detach_outlives_creator {
+    freed_with_workers(`async listen(q: Channel<Text>) -> Text = q.receive.await.value_or("closed")
+
+    start(q: Channel<Text>) -> DetachedTask<Text> = detach listen(q)
+
+    async main {
+        q: Channel<Text> = Channel.new
+        job = start(q)
+        q.send("message")
+        print(job.await)
+    }
+    `, `1`, `message
+    `)
+}
+
+test tasks_shutdown_cleans_up {
+    freed_with_workers(`async wait(q: Channel<I64>) {
+        text = "value " + "held"
+        q.send(1)
+        sleep(0.5).await
+        print(text)
+    }
+
+    main {
+        q: Channel<I64> = Channel.new
+        detach wait(q)
+        print(q.receive.join.value_or(0))
+    }
+    `, `1`, `1
+    `)
+}
+
+test tasks_lazy_start_and_single_evaluation {
+    freed_with_workers(`async next(n: Atomic<I64>) -> I64 = n.add(1)
+
+    async main {
+        n = Atomic.new(7)
+        f = next(n)
+        print(f.await)
+        print(f.await)
+        print(n.load)
+    }
+    `, `invalid`, `7
+    7
+    8
+    `)
+}
+
+test tasks_cancel_a_waiting_child {
+    freed_with_workers(`async listen(started: Channel<I64>, empty: Channel<Text>) {
+        held = "received " + "value"
+        started.send(1)
+        item = empty.receive.await
+        print(held)
+        print(item)
+    }
+
+    async parent(started: Channel<I64>, empty: Channel<Text>) {
+        job = spawn listen(started, empty)
+        print(started.receive.await.value_or(0))
+    }
+
+    async main {
+        started: Channel<I64> = Channel.new
+        empty: Channel<Text> = Channel.new
+        job = spawn parent(started, empty)
+        job.await
+        print("done")
+    }
+    `, `1`, `1
+    done
+    `)
+}
+
+test tasks_generic_and_ordinary_work {
+    freed(`async identity<T>(value: T) -> T = value
+
+    greet(name: Text) -> Text = "hello " + name
+
+    async main {
+        first = spawn greet("one")
+        second = spawn identity("two")
+        print(first.await)
+        print(second.await)
+    }
+    `, `hello one
+    two
+    `)
+}
+
+test rejects_unsafe_values {
+    rejects_with(`main {
+        v = Atomic.new("text")
+    }
+    `, `an atomic value needs`)
+    rejects_with(`main {
+        v = Atomic.new(true)
+        v.add(false)
+    }
+    `, `atomic addition`)
+    rejects_with(`main {
+        v: Channel<Weak<I64>> = Channel.new
+    }
+    `, `cannot be copied between threads`)
+    rejects_with(`main {
+        v = Atomic { state: 0 }
+    }
+    `, `constructor`)
+    rejects_with(`main {
+        v: Weak<I64> = Weak.empty
+        job = Thread.spawn(1, if v.alive { a } else { 0 })
+    }
+    `, `cannot be copied between threads`)
+}
+
+test local_atomics_use_native_storage {
+    source = `main {
+        n = Atomic.new(7)
+        small = Atomic.new(I8(127))
+        flag = Atomic.new(false)
+        print(n.add(2))
+        print(n.load)
+        print(small.add(I8(1)))
+        print(small.load)
+        flag.store(true)
+        print(flag.compare_exchange(true, false))
+        print(flag.swap(true))
+    }
+    `
+    freed(source.clone(), `7
+    9
+    127
+    -128
+    true
+    false
+    `)
+    c = generated_c(source)
+    expect(c.contains(`_Atomic int64_t n`))
+    expect(c.contains(`_Atomic int8_t small`))
+    expect(c.contains(`_Atomic bool flag`))
+    expect(c.contains(`atomic_fetch_add(`))
+    expect(c.contains(`atomic_compare_exchange_strong(`))
+    expect(not c.contains(`hilen_atomic_alloc`))
+}
+
+test rejects_atomic_dog_in_a_field {
+    rejects_with(`Dog { bones: Heap<I64> }
+
+    Kennel { dog: Atomic<Dog> }
+
+    main {
+        print(1)
+    }
+    `, `an atomic value needs`)
+}
+
+test rejects_atomic_dog_at_construction {
+    rejects_with(`Dog { bones: Heap<I64> }
+
+    main {
+        dog = Dog { bones: Heap.new(1) }
+        value = Atomic.new(dog)
+    }
+    `, `an atomic value needs`)
+}
+
+test rejects_unsupported_atomic_types_in_signatures {
+    rejects_with(`read(value: Atomic<Text>) = 1
+
+    main {
+        print(1)
+    }
+    `, `an atomic value needs`)
+    rejects_with(`read(value: Atomic<[I64]>) = 1
+
+    main {
+        print(1)
+    }
+    `, `an atomic value needs`)
+    rejects_with(`read(value: Atomic<Heap<I64>>) = 1
+
+    main {
+        print(1)
+    }
+    `, `an atomic value needs`)
+    rejects_with(`read(value: Atomic<Atomic<I64>>) = 1
+
+    main {
+        print(1)
+    }
+    `, `an atomic value needs`)
+}
+
+test atomic_checks_fields_declared_later {
+    rejects_with(`Kennel { dog: Atomic<Dog> }
+
+    Dog { names: [Text] }
+
+    main {
+        print(1)
+    }
+    `, `an atomic value needs`)
+}
+
+test tasks_refuse_invalid_uses {
+    rejects_with(`async later I64 = a
+
+    main { print(later(1).await) }
+    `, `needs an async function`)
+    rejects_with(`async later I64 = a
+
+    main { later(1); }
+    `, `unused future`)
+    rejects_with(`async later I64 = a
+
+    bad = spawn later(1)
+    main {}
+    `, `scoped task`)
+    rejects_with(`async later I64 = a
+
+    main {
+        job = spawn later(1)
+        other = job.clone()
+    }
+    `, `cannot be cloned`)
+    rejects_with(`async later I64 = a
+
+    async main {
+        job = spawn later(1)
+        print(job.join)
+    }
+    `, `ordinary function`)
+    rejects_with(`async later I64 = a
+
+    main {
+        v = 1
+        job = spawn v
+    }
+    `, `function call`)
+}
+
+test tasks_early_exit {
+    output = checked_output(`async wait(q: Channel<I64>) {
+        q.send(1)
+        sleep(0.1).await
+        print("late")
+    }
+
+    async failed -> Result<Text> = Err("failed")
+
+    async fail(q: Channel<I64>) -> Result<Text> {
+        job = spawn wait(q)
+        print(q.receive.await.value_or(0))
+        reason = failed.await?
+        Ok(reason)
+    }
+
+    async main {
+        q: Channel<I64> = Channel.new
+        print(fail(q).await)
+    }
+    `, "")
+    expect(output.starts_with(`1
+    `))
+    expect(output.contains(`failed`))
+    expect(not output.contains(`late`))
+}
+
+test tasks_methods_and_errors {
+    output = checked_output(`Page { body: Text }
+
+    Page {
+        async read -> Result<Text> = Ok(body)
+    }
+
+    async page(name: Text) -> Result<Page> {
+        if name == "" { Err("empty") } else { Ok(Page { body: name }) }
+    }
+
+    async check(name: Text) -> Result<Text> {
+        job = spawn page(name)
+        Ok(job.await?.read.await? + "!")
+    }
+
+    async main {
+        print(check("hello").await?)
+        print(check("").await)
+    }
+    `, "")
+    expect(output.starts_with(`hello!
+    `))
+    expect(output.contains(`empty`))
+}
+
+test tasks_explicit_round_trip {
+    runs = project_runs([
+        `main.hl`: `async twice I64 = 2 * a
+
+        async main {
+            job = spawn twice(21)
+            print(job.await)
+        }
+        `
+    ], [[`explicit` `main.hl`]])!
+    expect(runs[0].code == 0)
+    expect(runs[0].output.contains(`async fn twice`))
+    expect(runs[0].output.contains(`spawn twice`))
+    freed(runs[0].output.clone(), `42
+    `)
+}
+
+test shared_clone_and_drop_call_the_runtime_directly {
+    source = `read Channel<Text> -> Text = a.receive.join.value_or("closed")
+
+    main {
+        inbox: Channel<Text> = Channel.new
+        worker = Thread.spawn(inbox, read)
+        copy = worker.clone()
+        inbox.send("hello")
+        inbox.close()
+        print(copy.join)
+        n = Atomic.new(1)
+        other = n.clone()
+        print(other.load)
+        text = Mutex.new("word")
+        shared = text.clone()
+        print(shared.load)
+    }
+    `
+    freed(source.clone(), `hello
+    1
+    word
+    `)
+    c = generated_c(source)
+    for line in c.lines {
+        expect(not (line.starts_with("static ") and line.ends_with(");")))
+    }
+    for method in ["clone" "drop"] {
+        for kind in ["Channel_Text" "Thread_Text" "Atomic_I64" "Mutex_Text"] {
+            expect(not c.contains("{kind}_{method}("))
+        }
+        for runtime in ["hilen_shared" "hilen_atomic"] {
+            expect(c.contains("{runtime}_{method}("))
+        }
+    }
+}

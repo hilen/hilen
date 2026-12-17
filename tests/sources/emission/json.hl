@@ -1,0 +1,27 @@
+test recursive_json {
+    check_output(`Node { name: Text child: Heap<Node>? }
+    main {
+        n = Node { name: "parent" child: Some(Heap.new(Node { name: "child" child: None })) }
+        text = json(n)
+        print(text)
+        back: Node = from_json(text)?
+        print(back.child!.name)
+        print(from_json<Node>("\{\"name\":\"a\",\"child\":\{}}"))
+    }`, `{"name":"parent","child":{"name":"child"}}
+    child
+    Err("child at 1:21: the key \"name\" is missing")
+    `)
+}
+
+test typed_json {
+    check_output(`Choice { One(Text) Pair(Text I64) Empty }
+    main {
+        values = [Choice.One("abc") Choice.Pair("a" 2) Choice.Empty]
+        encoded = json(values)
+        copy: [Choice] = from_json(encoded)?
+        print(copy)
+        print(from_json<[Text: [I64]]>("\"bad\""))
+    }`, `[One("abc") Pair("a" 2) Empty]
+    Err("1:1: expected an object, found \"\"\"")
+    `)
+}

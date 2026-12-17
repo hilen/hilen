@@ -1,0 +1,229 @@
+node(kind: compiler.LayoutKind, bits: I64) -> compiler.LayoutNode {
+    compiler.LayoutNode {
+        kind: kind live: false optional: false bits: bits cases: 0 variant: -1 end: 1 shared: -1
+    }
+}
+
+structure(cases: I64, optional: Bool, live: Bool) -> [compiler.LayoutNode] {
+    item = node(compiler.LayoutKind.Structure, 0)
+    item.cases = cases
+    item.optional = optional
+    item.live = live
+    [item]
+}
+
+member(nodes: [compiler.LayoutNode], variant: I64, fields: [compiler.LayoutNode]) {
+    offset = nodes.count
+    for i = 0..fields.count {
+        field = fields[i].clone()
+        field.end += offset
+        if i == 0 { field.variant = variant }
+        nodes.append(field)
+    }
+    nodes[0].end = nodes.count
+}
+
+optional_layout(inner: [compiler.LayoutNode]) -> [compiler.LayoutNode] {
+    nodes = structure(2, true, false)
+    member(nodes, 0, inner)
+    nodes
+}
+
+shape_layout -> [compiler.LayoutNode] {
+    nodes = structure(2, false, false)
+    for variant in [0 1 1] { member(nodes, variant, [node(compiler.LayoutKind.RealNumber, 64)]) }
+    nodes
+}
+
+layout_is(nodes: [compiler.LayoutNode], parts: I64, none: I64) {
+    value = compiler.value_layout(nodes, -1)
+    expect(value.parts == parts)
+    expect(value.none == none)
+}
+
+case_is(nodes: [compiler.LayoutNode], which: I64, start: I64, end: I64) {
+    value = compiler.value_layout(nodes, which)
+    expect(value.first == start)
+    expect(value.end == end)
+}
+
+test a_struct_is_the_parts_of_its_fields {
+    item = structure(0, false, false)
+    member(item, -1, [node(compiler.LayoutKind.WholeNumber, 64)])
+    member(item, -1, [node(compiler.LayoutKind.WholeNumber, 8)])
+    member(item, -1, [node(compiler.LayoutKind.TextValue, 0)])
+    member(item, -1, [node(compiler.LayoutKind.Boolean, 0)])
+    layout_is(item, 6, -1)
+    outer = structure(0, false, false)
+    member(outer, -1, item)
+    member(outer, -1, [node(compiler.LayoutKind.WholeNumber, 128)])
+    layout_is(outer, 8, -1)
+}
+
+test a_wide_number_is_2_parts {
+    for bits in [8 32 64] { layout_is([node(compiler.LayoutKind.WholeNumber, bits)], 1, -1) }
+    layout_is([node(compiler.LayoutKind.WholeNumber, 128)], 2, -1)
+    layout_is([node(compiler.LayoutKind.RealNumber, 64)], 1, -1)
+    layout_is([node(compiler.LayoutKind.TextValue, 0)], 3, -1)
+    layout_is([node(compiler.LayoutKind.FunctionValue, 0)], 2, -1)
+    layout_is([node(compiler.LayoutKind.HeapValue, 0)], 1, -1)
+    layout_is([node(compiler.LayoutKind.NoValue, 0)], 0, -1)
+}
+
+test the_live_mark_stands_behind_the_fields {
+    file = structure(0, false, true)
+    member(file, -1, [node(compiler.LayoutKind.TextValue, 0)])
+    layout = compiler.value_layout(file, -1)
+    expect(layout.parts == 4)
+    expect(layout.fields == 3)
+}
+
+test the_cases_of_an_enum_stand_behind_the_tag {
+    shape = shape_layout
+    layout_is(shape, 4, -1)
+    case_is(shape, 0, 1, 2)
+    case_is(shape, 1, 2, 4)
+}
+
+test an_optional_text_is_the_text_alone {
+    optional = optional_layout([node(compiler.LayoutKind.TextValue, 0)])
+    layout_is(optional, 3, 0)
+    case_is(optional, 0, 0, 3)
+    case_is(optional, 1, 0, 0)
+}
+
+test an_optional_bool_is_the_bool_alone {
+    layout_is(optional_layout([node(compiler.LayoutKind.Boolean, 0)]), 1, 2)
+}
+
+test a_number_with_no_spare_value_gets_a_tag {
+    for kind in [compiler.LayoutKind.WholeNumber compiler.LayoutKind.RealNumber compiler.LayoutKind.WeakValue] {
+        layout_is(optional_layout([node(kind, 8)]), 2, -1)
+    }
+}
+
+test an_optional_enum_uses_a_tag_no_case_has {
+    layout_is(optional_layout(shape_layout), 4, 2)
+}
+
+test an_option_of_an_optional_text_gets_a_tag {
+    layout_is(optional_layout(optional_layout([node(compiler.LayoutKind.TextValue, 0)])), 4, -1)
+}
+
+test tag_width_and_last_spare_value {
+    for size in [1 254 255 256 257 65535 65536] {
+        width = if size <= 256 { 8 } else { 16 }
+        expect(compiler.tag_bits(size) == width)
+        available = (1 shl width) - size
+        inner = optional_layout(structure(size, false, false))
+        outer = optional_layout(inner.clone())
+        if available == 0 {
+            layout_is(inner, 2, -1)
+            layout_is(outer, 2, 2)
+        } else {
+            layout_is(inner, 1, size)
+            if available == 1 { layout_is(outer, 2, -1) }
+            else { layout_is(outer, 1, size + 1) }
+        }
+        for item in [inner outer] {
+            layout = compiler.value_layout(item, -1)
+            start = if layout.none < 0 { 1 } else { 0 }
+            case_is(item, 0, start, layout.parts)
+            case_is(item, 1, if start == 0 { 0 } else { layout.parts }, if start == 0 { 0 } else { layout.parts })
+        }
+    }
+}
+
+test repeated_child_layouts_are_shared_only_within_one_query {
+    for depth in [8 30] {
+        nodes: [compiler.LayoutNode] = []
+        for i = 0..=depth {
+            owner = node(compiler.LayoutKind.Structure, 0)
+            owner.shared = i
+            owner.end = 2 * depth + 2 - i
+            nodes.append(owner)
+        }
+        leaf = node(compiler.LayoutKind.Boolean, 0)
+        leaf.end = depth + 2
+        nodes.append(leaf)
+        for i = 0..depth {
+            shared = node(compiler.LayoutKind.Structure, 0)
+            shared.shared = depth - i
+            shared.end = nodes.count + 1
+            nodes.append(shared)
+        }
+        layout_is(nodes, 1 shl depth, -1)
+        nodes[depth].live = true
+        layout_is(nodes, 2 shl depth, -1)
+    }
+}
+
+test only_the_standard_option_with_one_payload_can_omit_its_tag {
+    for optional in [false true] {
+        for cases in [1 2 3] {
+            for variant in [0 1] {
+                if variant >= cases { continue }
+                nodes = structure(cases, optional, false)
+                member(nodes, variant, [node(compiler.LayoutKind.TextValue, 0)])
+                if optional and cases == 2 and variant == 0 { layout_is(nodes, 3, 0) }
+                else { layout_is(nodes, 4, -1) }
+                member(nodes, variant, [node(compiler.LayoutKind.Boolean, 0)])
+                layout_is(nodes, 5, -1)
+            }
+        }
+        both = structure(2, optional, false)
+        for variant in [0 1] { member(both, variant, [node(compiler.LayoutKind.TextValue, 0)]) }
+        layout_is(both, 7, -1)
+    }
+}
+
+check_nested(kind: compiler.LayoutKind, bits: I64, parts: I64, spare: I64) {
+    field = [node(kind, bits)]
+    layout_is(field, parts, -1)
+    item = structure(0, false, true)
+    member(item, -1, [node(compiler.LayoutKind.TextValue, 0)])
+    member(item, -1, field.clone())
+    member(item, -1, [node(compiler.LayoutKind.WholeNumber, 128)])
+    layout_is(item, parts + 6, -1)
+    expect(compiler.value_layout(item, -1).fields == parts + 5)
+    first = optional_layout(field.clone())
+    second = optional_layout(first.clone())
+    width = if spare < 0 { parts + 1 } else { parts }
+    layout_is(first, width, spare)
+    second_tag = if spare < 0 { 2 } else if spare == 2 { 3 } else { -1 }
+    layout_is(second, if second_tag < 0 { width + 1 } else { width }, second_tag)
+    event = structure(4, false, false)
+    member(event, 1, field)
+    member(event, 1, item.clone())
+    member(event, 3, second)
+    middle = 7 + 2 * parts
+    total = middle + width + if second_tag < 0 { 1 } else { 0 }
+    case_is(event, 0, 1, 1)
+    case_is(event, 1, 1, middle)
+    case_is(event, 2, middle, middle)
+    case_is(event, 3, middle, total)
+    layout_is(event, total, -1)
+    option = optional_layout(event)
+    layout_is(option, total, 4)
+    outer = structure(0, false, false)
+    member(outer, -1, option)
+    member(outer, -1, item)
+    member(outer, -1, [node(compiler.LayoutKind.NoValue, 0)])
+    layout_is(outer, total + parts + 6, -1)
+}
+
+test nested_fields_cases_and_options_for_each_kind {
+    for bits in [8 16 32 64 128] {
+        check_nested(compiler.LayoutKind.WholeNumber, bits, if bits == 128 { 2 } else { 1 }, -1)
+    }
+    for bits in [32 64] { check_nested(compiler.LayoutKind.RealNumber, bits, 1, -1) }
+    check_nested(compiler.LayoutKind.NoValue, 0, 0, -1)
+    check_nested(compiler.LayoutKind.Boolean, 0, 1, 2)
+    check_nested(compiler.LayoutKind.TextValue, 0, 3, 0)
+    check_nested(compiler.LayoutKind.ArrayValue, 0, 3, 0)
+    check_nested(compiler.LayoutKind.DictionaryValue, 0, 3, 0)
+    check_nested(compiler.LayoutKind.FunctionValue, 0, 2, 0)
+    check_nested(compiler.LayoutKind.HeapValue, 0, 1, 0)
+    check_nested(compiler.LayoutKind.HandleValue, 0, 1, 0)
+    check_nested(compiler.LayoutKind.WeakValue, 0, 1, -1)
+}

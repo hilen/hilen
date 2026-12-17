@@ -1,0 +1,100 @@
+CEmitter {
+    same_key(ty: I64, first: Text, second: Text) -> Text {
+        if equalities.contains(ty) { return "same_{type_name(ty)}(&({first}), &({second}))" }
+        if ty == TEXT_TYPE { return "h_compare({first}, {second}) == 0" }
+        if real_type(ty) { return "({first} == {second} || (isnan({first}) && isnan({second})))" }
+        if ty <= LAST_BUILTIN or not program.types[ty].variants.is_empty and program.types[ty].payloads.is_empty {
+            return "{first} == {second}"
+        }
+        checks: [Text] = []
+        if not program.types[ty].payloads.is_empty {
+            checks.append("{first}.tag == {second}.tag")
+            for tag = 0..program.types[ty].payloads.count {
+                for field in program.types[ty].payloads[tag] {
+                    inner = program.locals[field].ty
+                    equal = same_key(inner, "{first}.f{field}", "{second}.f{field}")
+                    checks.append("({first}.tag != {case_name(ty, tag)} || ({equal}))")
+                }
+            }
+            return checks.join(" && ")
+        }
+        for field in program.types[ty].fields {
+            inner = program.locals[field].ty
+            path = field_path(ty, field)
+            checks.append(same_key(inner, "{first}.{path}", "{second}.{path}"))
+        }
+        if checks.is_empty { return "true" }
+        checks.join(" && ")
+    }
+
+    dictionary_helpers(ty: I64) {
+        key = program.types[ty].key
+        mapped = program.types[ty].mapped
+        key_type = type_name(key)
+        value_type = type_name(mapped)
+        pair = "HPair{ty}"
+        header += "typedef struct {pair} \{\n    {key_type} key;\n    {value_type} value;\n} {pair};\n"
+        find = "{pair} *h_find{ty}(HArray *map, {key_type} key)"
+        compare = same_key(key, "pairs[i].key", "key")
+        if key == TEXT_TYPE {
+            compare = "Text_same_callback(&(Text)\{.view = h_view(pairs[i].key)}, &(Text)\{.view = h_view(key)})"
+        }
+        source += "static {find} \{\n    {pair} *pairs = map->data;\n"
+        if hashes.contains(key) and equalities.contains(key) {
+            source += "    uint64_t hash = hash_{key_type}(&key);\n"
+            compare = "hash_{key_type}(&pairs[i].key) == hash && ({compare})"
+        }
+        source += "    for (int64_t i = 0; i < map->count; i++) \{\n        if ({compare}) return &pairs[i];\n    }\n    return NULL;\n}\n\n"
+        source += "static void h_put{ty}(HArray *map, {pair} pair, const char *file, int line) \{\n"
+        source += "    {pair} *old = h_find{ty}(map, pair.key);\n    if (old) \{\n"
+        if owning.contains(key) { source += "        h_drop{key}(old->key);\n" }
+        if owning.contains(mapped) { source += "        h_drop{mapped}(old->value);\n" }
+        source += "        *old = pair;\n    } else \{\n        h_append(map, &pair, sizeof pair, file, line);\n    }\n}\n\n"
+        source += "static HArray *h_keys{ty}(HArray *map, const char *file, int line) \{\n"
+        source += "    HArray *keys = h_array(file, line);\n    {pair} *pairs = map->data;\n"
+        source += "    for (int64_t i = 0; i < map->count; i++) \{\n"
+        if owning.contains(key) { source += "        h_retain{key}(pairs[i].key);\n" }
+        source += "        h_append(keys, &pairs[i].key, sizeof pairs[i].key, file, line);\n    }\n    return keys;\n}\n\n"
+    }
+
+    dictionary_print(ty: I64) {
+        key = program.types[ty].key
+        mapped = program.types[ty].mapped
+        source += "    HPair{ty} *pairs = value->data;\n    h_char('[', stream);\n    if (!value->count) h_char(':', stream);\n"
+        if key == TEXT_TYPE { source += "    int64_t *order = h_text_order(value, sizeof *pairs);\n" }
+        source += "    for (int64_t pos = 0; pos < value->count; pos++) \{\n    if (pos) h_char(' ', stream);\n"
+        position = if key == TEXT_TYPE { "order[pos]" } else { "pos" }
+        print_value(key, "pairs[{position}].key", true, "stream")
+        source += "    h_string(\": \", stream);\n"
+        print_value(mapped, "pairs[{position}].value", true, "stream")
+        source += "    }\n    h_char(']', stream);\n"
+        if key == TEXT_TYPE { source += "    free(order);\n" }
+    }
+
+    put(ty: I64, base: Text, key: I64, item: I64) {
+        source += "    h_put{ty}({base}, (HPair{ty})\{.key = t{key}, .value = t{item}}, __builtin_FILE(), __builtin_LINE());\n"
+    }
+
+    dictionary_get(id: I64, expr: ProgramExpr, line: Text) -> Result {
+        owner = expr.args[0]
+        key = expr.args[1]
+        ty = program.expressions[owner].ty
+        base = place(owner)?
+        value(key)?
+        hold(key, false)
+        source += "{line}    HPair{ty} *pair{id} = h_find{ty}({base}, t{key});\n"
+        if expr.target == -2 {
+            source += "    bool t{id} = pair{id} != NULL;\n"
+        } else {
+            some = case_name(expr.ty, 0)
+            none = case_name(expr.ty, 1)
+            name = type_name(expr.ty)
+            field = program.types[expr.ty].payloads[0][0]
+            source += "    {name} t{id} = \{.tag = {none}};\n    if (pair{id}) \{\n"
+            source += "        t{id}.tag = {some};\n        t{id}.f{field} = pair{id}->value;\n"
+            if owning.contains(expr.ty) { source += "        h_retain{expr.ty}(t{id});\n" }
+            source += "    }\n"
+        }
+        Ok
+    }
+}

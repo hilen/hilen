@@ -5,11 +5,11 @@ use super::{
     logic::truth,
     template::{Callee, Named, Owner, Pattern, Want},
     texts::BYTE,
+    typing::{FieldContext, FieldRule, TypeProblem, ValueRule, ValueUse},
 };
 use crate::{
     ast::{self, BOOL, COMPLEX, ExprKind as Source, FieldInit, GET, TypeName},
     error::{Error, Pos, Unit},
-    layout::live_part,
     library::shared_type,
     meta::Known,
     number,
@@ -17,6 +17,7 @@ use crate::{
 };
 
 mod bare;
+pub(super) mod construct;
 mod embed;
 
 /// The 2 fields of the struct that a number like `4i` is.
@@ -31,7 +32,7 @@ pub(super) fn real(kind: ExprKind) -> Expr {
 }
 
 /// The live mark of a new value of a struct with a `drop`.
-pub(super) fn live() -> Expr {
+fn live() -> Expr {
     Expr {
         kind: ExprKind::Number(1.0),
         ty: Type::Bool,
@@ -280,31 +281,27 @@ impl<'a> Scope<'a> {
     /// is where it stands.
     pub(super) fn fitted(&mut self, found: Expr, wanted: Type, pos: Pos) -> Result<Expr, Error> {
         let (found, fits) = self.coerce_at(found, wanted, pos)?;
-        if fits {
-            // A value lent to a parameter stays where it is, but a value
-            // wrapped for it is new and takes what it holds.
-            if self.lending && !matches!(found.kind, ExprKind::Literal(_)) {
-                return Ok(found);
-            }
-            return self.taken(found, pos);
+        let rule = ValueUse {
+            expected: true, fits, empty: found.ty == Type::Unit,
+            lending: self.lending, literal: matches!(found.kind, ExprKind::Literal(_)),
+        }.decide();
+        match rule {
+            ValueRule::Read => Ok(found),
+            ValueRule::Take => self.taken(found, pos),
+            ValueRule::VoidCall => Err(TypeProblem::VoidCall.at(pos, "", &self.a(wanted), "")),
+            ValueRule::WrongType => Err(TypeProblem::WrongType.at(pos, "", &self.a(wanted), &self.a(found.ty))),
         }
-        let wanted = self.a(wanted);
-        let problem = match found.ty {
-            Type::Unit => format!("this call gives no value, but {wanted} is needed here"),
-            _ => format!("{wanted} is needed here, but this is {}", self.a(found.ty)),
-        };
-        Err(Error::at(pos, problem))
     }
 
-    /// A value of any type, where a call that gives none is a mistake.
     pub(super) fn value(&mut self, source: &'a ast::Expr) -> Result<Expr, Error> {
         let found = self.expr(source)?;
-        match found.ty {
-            Type::Unit => Err(Error::at(
-                source.pos,
-                "this call gives no value, but a value is needed here",
-            )),
-            _ => Ok(found),
+        let rule = ValueUse {
+            expected: false, fits: false, empty: found.ty == Type::Unit, lending: false, literal: false,
+        }.decide();
+        match rule {
+            ValueRule::Read => Ok(found),
+            ValueRule::VoidCall => Err(TypeProblem::VoidCall.at(source.pos, "", "a value", "")),
+            _ => unreachable!("invalid untyped value rule"),
         }
     }
 
@@ -333,9 +330,7 @@ impl<'a> Scope<'a> {
         let found = complex.and_then(|owner| {
             let fields = &structs[owner].fields;
             let at = |name: &str| {
-                fields
-                    .iter()
-                    .position(|field| field.name == name && field.ty == Type::Real)
+                self.tables.field_index(owner, name).filter(|&at| fields[at].ty == Type::Real)
             };
             let parts = (at(REAL_PART)?, at(IMAGINARY_PART)?);
             (fields.len() == 2).then_some((owner, parts))
@@ -346,20 +341,10 @@ impl<'a> Scope<'a> {
                 format!("the standard library has no `{COMPLEX}` that holds this number"),
             ));
         };
-        let values = vec![
-            (
-                part(structs, owner, real_part).start,
-                real(ExprKind::Number(0.0)),
-            ),
-            (
-                part(structs, owner, imaginary_part).start,
-                real(ExprKind::Number(number)),
-            ),
-        ];
-        Ok(Expr {
-            kind: ExprKind::Literal(values),
-            ty: Type::Struct(owner),
-        })
+        Ok(self.structure(owner, vec![
+            (real_part, real(ExprKind::Number(0.0))),
+            (imaginary_part, real(ExprKind::Number(number))),
+        ]))
     }
 
     /// The name behind a dot with no `(` after it: a field, or a method
@@ -434,8 +419,7 @@ impl<'a> Scope<'a> {
             self.note_bare_call(pos);
             return self.build(base, owner, pos);
         }
-        let fields = &tables.structs[owner].fields;
-        if let Some(index) = fields.iter().position(|field| field.name == name) {
+        if let Some(index) = tables.field_index(owner, name) {
             return Ok(self.field_of(base, owner, index));
         }
         match tables.method(owner, name) {
@@ -491,44 +475,23 @@ impl<'a> Scope<'a> {
             None => return Err(Error::at(pos, format!("unknown struct `{name}`"))),
         };
         let fields = &structs[owner].fields;
-        let mut given = vec![false; fields.len()];
-        let mut values = Vec::with_capacity(inits.len());
-        for init in inits {
-            let Some(index) = fields.iter().position(|field| field.name == init.name) else {
-                return Err(Error::at(
-                    init.pos,
-                    format!("`{name}` has no field `{}`", init.name),
-                ));
-            };
-            if given[index] {
-                return Err(Error::at(
-                    init.pos,
-                    format!("field `{}` is given twice", init.name),
-                ));
-            }
-            given[index] = true;
+        let names: Vec<_> = fields.iter().map(|field| field.name.as_str()).collect();
+        let defaults: Vec<_> = (0..fields.len())
+            .map(|at| self.tables.field_at(owner, at).and_then(|(_, default)| default)).collect();
+        let supplied: Vec<_> = inits.iter().map(|init| init.name.as_str()).collect();
+        let plan = construct::Plan::new(&names, &defaults, &supplied, false);
+        let mut values = Vec::with_capacity(fields.len());
+        for (at, init) in inits.iter().enumerate() {
+            let index = plan.field(at, init, name)?;
             let value = self.typed(&init.value, fields[index].ty)?;
-            values.push((part(structs, owner, index).start, value));
+            values.push((index, value));
         }
-        for (index, present) in given.iter().enumerate() {
-            if !present {
-                let Some((_, Some(default))) = self.tables.field_at(owner, index) else {
-                    return Err(Error::at(
-                        pos,
-                        format!("missing field `{}` of `{name}`", fields[index].name),
-                    ));
-                };
-                let value = self.constant_value(default, pos)?;
-                values.push((part(structs, owner, index).start, value));
-            }
+        for &index in &plan.defaults {
+            let value = self.constant_value(defaults[index].unwrap(), pos)?;
+            values.push((index, value));
         }
-        if structs[owner].live {
-            values.push((live_part(structs, owner), live()));
-        }
-        Ok(Expr {
-            kind: ExprKind::Literal(values),
-            ty: Type::Struct(owner),
-        })
+        plan.finish(&names, name, pos)?;
+        Ok(self.structure(owner, values))
     }
 
     /// A value of a template struct, like `Pair { first: 1 second: 2 }`.
@@ -561,43 +524,36 @@ impl<'a> Scope<'a> {
             return Err(self.enum_literal(&case.name, name, pos));
         }
         let fields = &found.source.fields;
-        let mut given = vec![false; fields.len()];
-        // The types of the type names, as far as the place and the values
-        // read so far told them.
+        let names: Vec<_> = fields.iter().map(|field| field.name.as_str()).collect();
+        let defaults: Vec<_> = fields.iter()
+            .map(|field| tables.field_details.get(&field.pos).and_then(|(_, default)| *default)).collect();
+        let supplied: Vec<_> = inits.iter().map(|init| init.name.as_str()).collect();
+        let plan = construct::Plan::new(&names, &defaults, &supplied, true);
         let mut told = known.clone();
         let mut sources = Vec::with_capacity(inits.len());
         let mut places = Vec::with_capacity(inits.len());
         let mut waiting: Vec<Option<Expr>> = Vec::with_capacity(inits.len());
-        for init in inits {
-            let Some(index) = fields.iter().position(|field| field.name == init.name) else {
-                return Err(Error::at(
-                    init.pos,
-                    format!("`{name}` has no field `{}`", init.name),
-                ));
-            };
-            if given[index] {
-                return Err(Error::at(
-                    init.pos,
-                    format!("field `{}` is given twice", init.name),
-                ));
-            }
-            given[index] = true;
+        for (at, init) in inits.iter().enumerate() {
+            let index = plan.field(at, init, name)?;
             let pattern = &found.fields[index];
             sources.push((&init.value, pattern));
             places.push((index, init.value.pos));
-            // A function whose type has a type name that is not known yet
-            // is read behind the other values, which tell its type.
-            if !told.fills(pattern) && matches!(pattern, Pattern::Function(..)) {
-                waiting.push(None);
-                continue;
-            }
-            if told.fills(pattern) {
-                // A copy the type needs can be not made yet. The value
-                // waits for it then.
-                let wanted = self.filled(pattern, &told, init.value.pos);
-                self.hint = Some(wanted.unwrap_or(Type::Unknown));
-            } else if hint == Some(Type::Unknown) {
-                self.hint = hint;
+            let rule = FieldContext {
+                filled: told.fills(pattern),
+                callable: matches!(pattern, Pattern::Function(..)),
+                unknown: hint == Some(Type::Unknown),
+            }.decide();
+            match rule {
+                FieldRule::Delay => {
+                    waiting.push(None);
+                    continue;
+                }
+                FieldRule::Written => {
+                    let wanted = self.filled(pattern, &told, init.value.pos);
+                    self.hint = Some(wanted.unwrap_or(Type::Unknown));
+                }
+                FieldRule::Unknown => self.hint = hint,
+                FieldRule::Infer => {}
             }
             let value = self.value(&init.value)?;
             tables.fits(pattern, self.now(value.ty), &mut told);
@@ -609,62 +565,42 @@ impl<'a> Scope<'a> {
             .zip(waiting)
             .filter_map(|((index, place), value)| Some((index, value?, place)))
             .collect();
-        let pairs: Vec<(&Pattern, Type)> = read
+        let mut pairs: Vec<(&Pattern, Type)> = read
             .iter()
             .map(|(index, value, _)| (&found.fields[*index], value.ty))
             .collect();
         self.settle_for(&pairs, &known);
-        let mut values = Vec::with_capacity(inits.len());
         let mut told = known;
-        for (index, value, place) in read {
-            let pattern = &found.fields[index];
-            let ty = self.now(value.ty);
-            if !tables.fits(pattern, ty, &mut told) {
-                if let Some(wanted) = self.filled(pattern, &told, place) {
-                    self.wish(&value, wanted);
-                }
-                let problem = self.misfit(pattern, &told, ty, &format!("this `{name}`"));
-                return Err(Error::at(place, problem));
+        for (_, ty) in &mut pairs {
+            *ty = self.now(*ty);
+        }
+        if let Some(failed) = tables.fit_signature(&pairs, None, &mut told) {
+            let (pattern, ty) = pairs[failed];
+            let (_, value, place) = &read[failed];
+            if let Some(wanted) = self.filled(pattern, &told, *place) {
+                self.wish(value, wanted);
+            }
+            let problem = self.misfit(pattern, &told, ty, &format!("this `{name}`"));
+            return Err(Error::at(*place, problem));
+        }
+        let mut values: Vec<_> = read.into_iter().map(|(index, value, _)| (index, value)).collect();
+        for &index in &plan.defaults {
+            let value = self.constant_value(defaults[index].unwrap(), pos)?;
+            if !tables.fits(&found.fields[index], value.ty, &mut told) {
+                return Err(Error::at(fields[index].pos, "the default does not fit this field"));
             }
             values.push((index, value));
         }
-        for (index, field) in fields.iter().enumerate() {
-            if !given[index]
-                && let Some((_, Some(default))) = tables.field_details.get(&field.pos)
-            {
-                let value = self.constant_value(*default, pos)?;
-                if !tables.fits(&found.fields[index], value.ty, &mut told) {
-                    return Err(Error::at(field.pos, "the default does not fit this field"));
-                }
-                values.push((index, value));
-                given[index] = true;
-            }
-        }
-        if let Some(missing) = given.iter().position(|given| !given) {
-            return Err(Error::at(
-                pos,
-                format!("missing field `{}` of `{name}`", fields[missing].name),
-            ));
-        }
+        plan.finish(&names, name, pos)?;
         // No value tells a type while the type of each is not known.
         let Some(of) = tables.key(&told) else {
             return Ok(unknown());
         };
-        let Some(&owner) = tables.struct_copies.get(&(template, of)) else {
+        let Some(owner) = tables.struct_copies.find(template, of, 0) else {
             self.wants.push(Want::Struct { template, of, pos });
             return Ok(unknown());
         };
-        let mut values: Vec<(usize, Expr)> = values
-            .into_iter()
-            .map(|(index, value)| (part(&tables.structs, owner, index).start, value))
-            .collect();
-        if tables.structs[owner].live {
-            values.push((live_part(&tables.structs, owner), live()));
-        }
-        Ok(Expr {
-            kind: ExprKind::Literal(values),
-            ty: Type::Struct(owner),
-        })
+        Ok(self.structure(owner, values))
     }
 
     pub(super) fn size(&self, ty: Type) -> usize {

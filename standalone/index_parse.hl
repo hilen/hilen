@@ -1,0 +1,128 @@
+editor_insert(anchor: compiler.Lexeme, kind: compiler.LexKind) -> compiler.Lexeme {
+    added = anchor.clone()
+    added.kind = kind
+    added.end = added.start.offset
+    added.value = if kind == compiler.LexKind.Ident { "_" } else { "" }
+    added
+}
+
+editor_tree(text: Text) -> compiler.SyntaxTree {
+    compiler.parse_document(text.clone(), true) {
+        Ok(tree) { return tree }
+        Err(_) {}
+    }
+    words = compiler.scan(text.clone())
+    tokens: [compiler.Lexeme] = []
+    closes: [compiler.LexKind] = []
+    indents: [I64] = []
+    indent = 0
+    for i = 0..words.count {
+        token = words[i].clone()
+        kind = token.kind
+        if kind == compiler.LexKind.Comment or kind == compiler.LexKind.Problem { continue }
+        next = if i + 1 < words.count { words[i + 1].kind } else { compiler.LexKind.End }
+        newline = i == 0 or token.start.line > words[i - 1].last_line
+        if newline { indent = token.start.column }
+        if not tokens.is_empty and tokens.last!.kind == compiler.LexKind.Dot and kind != compiler.LexKind.Ident {
+            tokens.append(editor_insert(token, Ident))
+        }
+        if newline and not tokens.is_empty and tokens.last!.kind == compiler.LexKind.Equals {
+            prior = tokens.last!.clone()
+            prior.start.offset = prior.end
+            tokens.append(editor_insert(prior, Ident))
+        }
+        if kind == compiler.LexKind.End or newline and kind != compiler.LexKind.RightBrace and (next == compiler.LexKind.LeftBrace or next == compiler.LexKind.Equals or next == compiler.LexKind.Ident) {
+            while not closes.is_empty and (kind == compiler.LexKind.End or indent <= indents.last!) {
+                prior = tokens.last!.clone()
+                prior.start.offset = prior.end
+                tokens.append(editor_insert(prior, closes.pop!))
+                indents.pop!;
+            }
+        }
+        if kind == compiler.LexKind.LeftBrace or kind == compiler.LexKind.LeftParen or kind == compiler.LexKind.LeftBracket {
+            close: compiler.LexKind = if kind == compiler.LexKind.LeftBrace { RightBrace } else if kind == compiler.LexKind.LeftParen { RightParen } else { RightBracket }
+            closes.append(close)
+            indents.append(indent)
+        }
+        if not closes.is_empty and kind == closes.last! {
+            closes.pop!
+            indents.pop!;
+        }
+        if kind == compiler.LexKind.Less and next == compiler.LexKind.End {
+            tokens.append(editor_insert(token, Equals))
+            tokens.append(editor_insert(token, Ident))
+            continue
+        }
+        if kind == compiler.LexKind.Ident and i > 0 and not closes.is_empty {
+            if newline and next != compiler.LexKind.LeftBrace and i + 1 < words.count and words[i + 1].start.line > token.start.line and closes.count == 1 { continue }
+            if words[i - 1].kind == compiler.LexKind.LeftBrace and not newline and (next == compiler.LexKind.RightBrace or next == compiler.LexKind.End) and i > 1 and index_upper(words[i - 2].value) { continue }
+            if (next == compiler.LexKind.End or i + 1 < words.count and words[i + 1].start.line > token.start.line) and not newline and (words[i - 1].kind == compiler.LexKind.Whole or words[i - 1].kind == compiler.LexKind.RightBrace) { continue }
+        }
+        tokens.append(token)
+    }
+    nodes: [compiler.SyntaxNode] = []
+    compiler.parse_tokens(tokens.clone()) {
+        Ok(parsed) { nodes = parsed }
+        Err(_) {
+            nodes.append(compiler.SyntaxNode { kind: Program token: 0 end: tokens.count - 1 parts: [] })
+        }
+    }
+    compiler.SyntaxTree { source: text nodes: nodes tokens: tokens comments: [] }
+}
+
+index_builtin(name: Text) -> Text {
+    if name == "print" or name == "eprint" { return "fn {name}<T>(a: T) -> Void" }
+    if name == "expect" { return "fn expect(a: Bool) -> Void" }
+    if name == "refuse" { return "fn refuse(a: Text) -> Void" }
+    ""
+}
+
+EditorIndex {
+    standard_names {
+        for name in ["print" "eprint" "expect" "refuse"] {
+            put(name.clone(), EditorName { name: name.clone() role: 3 head: index_builtin(name) })
+        }
+        for name in ["F32" "F64" "I8" "I16" "I32" "I64" "I128" "U8" "U16" "U32" "U64" "U128" "Bool" "Text" "Array" "Dictionary" "T"] {
+            put(name.clone(), EditorName { name: name.clone() role: if name == "T" { 9 } else { 2 } head: name.clone() ty: name.clone() })
+        }
+    }
+
+    settled(program: compiler.TypedProgram, file: I64) {
+        for slot in program.locals {
+            if slot.site.file != file or slot.ty < 0 or slot.captured { continue }
+            node = program.files[file].tree.nodes[slot.site.node]
+            if node.kind == compiler.SyntaxKind.Variable or node.kind == compiler.SyntaxKind.Declare or node.kind == compiler.SyntaxKind.EachLoop or node.kind == compiler.SyntaxKind.Bind {
+                fixed[slot.site.pos.offset] = program.types[slot.ty].name.clone()
+            }
+        }
+        for f in program.functions {
+            if f.site.file != file or f.template >= 0 or f.lambda or f.result < 0 { continue }
+            if f.result > 0 { fixed[f.site.pos.offset] = program.types[f.result].name.clone() }
+        }
+    }
+}
+
+index_source(source: Text, full: Bool, libraries: [EditorBook]) -> EditorIndex {
+    tree = editor_tree(source.clone())
+    index = EditorIndex { source: source.clone() tree: tree.clone() }
+    index.standard_names()
+    if full {
+        for book in editor_books {
+            if book.text == source { continue }
+            compiler.parse_source(book.text.clone()) {
+                Ok(lib) index.declarations(lib, "hilen:std/{book.name}", "")
+                Err(_) {}
+            }
+        }
+    }
+    for book in libraries {
+        index.declarations(editor_tree(book.text.clone()), book.name.clone(), book.name.clone())
+    }
+    index.declarations(tree, "", "")
+    editor_check(source.clone()) {
+        Ok(program) index.settled(program, 0)
+        Err(_) {}
+    }
+    index.resolve_names()
+    index
+}

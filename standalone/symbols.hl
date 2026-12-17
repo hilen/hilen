@@ -1,0 +1,268 @@
+EditorSymbol {
+    uri: Text
+    range: EditorRange
+    label: Text
+    detail: Text = ""
+    anonymous: Bool = false
+    external: Bool = false
+    language: Text = "hilen"
+}
+
+editor_location(uri: Text, range: EditorRange) -> Text = "\{\"uri\":{json(uri)},\"range\":{json(range)}}"
+
+editor_token(tree: compiler.SyntaxTree, at: I64) -> I64 {
+    for i = 0..tree.tokens.count {
+        token = tree.tokens[i]
+        if token.start.offset <= at and at < token.end { return i }
+    }
+    -1
+}
+
+editor_function(program: compiler.TypedProgram, f: compiler.ProgramFunction) -> Text {
+    params: [Text] = []
+    for id in f.params {
+        local = program.locals[id]
+        params.append("{local.name}: {program.types[local.ty].name}")
+    }
+    "fn {f.name}({params.join(", ")}) -> {program.types[f.result].name}"
+}
+
+editor_generic(tree: compiler.SyntaxTree, name: Text, checked: Bool) -> Text {
+    for id in tree.nodes[tree.nodes.count - 1].parts {
+        node = tree.nodes[id]
+        if node.kind != compiler.SyntaxKind.Function or tree.tokens[node.token].value != name { continue }
+        if not template_function(tree, node) { continue }
+        params: [Text] = []
+        for param in tree.nodes[node.parts[2]].parts {
+            part = tree.nodes[param]
+            first = tree.tokens[part.token].start.offset
+            end = tree.tokens[part.end - 1].end
+            prefix = if part.kind == compiler.SyntaxKind.Anonymous { "a: " } else { "" }
+            params.append(prefix + tree.source.part(first, end - 1))
+        }
+        result = if checked { "T" } else { "?" }
+        if node.parts[3] >= 0 {
+            ty = tree.nodes[node.parts[3]]
+            result = tree.source.part(tree.tokens[ty.token].start.offset, tree.tokens[ty.end - 1].end - 1).clone()
+        }
+        return "fn {name}<T>({params.join(", ")}) -> {result}"
+    }
+    ""
+}
+
+editor_symbol_at(program: compiler.TypedProgram, file: I64, index: I64, uri: Text, utf8: Bool) -> EditorSymbol? {
+    tree = program.files[file].tree
+    token = tree.tokens[index]
+    name = token.value.clone()
+    point = token.start.offset
+    found = EditorSymbol { uri: uri.clone() range: editor_range(tree.source, token, utf8) label: name.clone() }
+    if ["F32" "F64" "I8" "I16" "I32" "I64" "I128" "U8" "U16" "U32" "U64" "U128" "Bool" "Text"].contains(name) {
+        found.external = true
+        if name.starts_with("F") { found.detail = "A built in real number, a {name.part(1, name.size - 1)} bit float." }
+        return Some(found)
+    }
+    if program.files[file].imports.contains(name) {
+        folder = parent_folder(program.files[file].path)
+        found.uri = editor_export(folder, name)
+        top = EditorPoint { line: 0 character: 0 }
+        found.range = EditorRange { start: top end: top }
+        found.external = true
+        found.language = "toml"
+        read_file(join_path(folder, "hilen.toml")) {
+            Ok(manifest) {
+                for line in manifest.lines {
+                    if line.split("=")[0].trim == name { found.label = line.clone() break }
+                }
+            }
+            Err(_) {}
+        }
+        return Some(found)
+    }
+    local = -1
+    function = -1
+    owner = ""
+    for i = 0..program.functions.count {
+        f = program.functions[i]
+        if f.site.file == file and f.site.pos.offset == point and f.name == name { function = i }
+    }
+    for i = 0..program.locals.count {
+        slot = program.locals[i]
+        if slot.site.file == file and slot.site.pos.offset == point and slot.name == name { local = i }
+    }
+    for expr in program.expressions {
+        if expr.site.file != file { continue }
+        if expr.kind == compiler.SyntaxKind.Literal {
+            node = tree.nodes[expr.site.node]
+            if node.token < index and index < node.end and tree.tokens[index + 1].kind == compiler.LexKind.Colon {
+                for field in expr.fields { if program.locals[field].name == name { local = field } }
+            }
+        }
+        if expr.site.pos.offset != point { continue }
+        if expr.kind == compiler.SyntaxKind.Call and expr.target >= 0 { function = expr.target }
+        if expr.kind == compiler.SyntaxKind.Member or expr.kind == compiler.SyntaxKind.Variable {
+            if expr.target >= 0 and program.locals[expr.target].name == name { local = expr.target }
+        }
+        if not expr.args.is_empty { owner = program.types[program.expressions[expr.args[0]].ty].name.clone() }
+    }
+    if local >= 0 {
+        slot = program.locals[local]
+        unit = program.files[slot.site.file]
+        node = unit.tree.nodes[slot.site.node]
+        defined = unit.tree.tokens[node.token]
+        found.range = editor_range(unit.tree.source, defined, utf8)
+        found.anonymous = node.kind == compiler.SyntaxKind.Anonymous
+        found.label = "{slot.name}: {program.types[slot.ty].name}"
+        if file != slot.site.file { found.uri = editor_uri(unit.path) }
+        return Some(found)
+    }
+    if function >= 0 {
+        f = program.functions[function]
+        unit = program.files[f.site.file]
+        defined = unit.tree.tokens[unit.tree.nodes[f.site.node].token]
+        found.range = editor_range(unit.tree.source, defined, utf8)
+        found.label = editor_function(program, f)
+        generic = editor_generic(unit.tree, name.clone(), true)
+        if not generic.is_empty { found.label = generic }
+        if file != f.site.file { found.uri = editor_uri(unit.path) }
+        found.external = not unit.package.is_empty
+        if unit.prebuilt or found.external and index > 0 and tree.tokens[index - 1].kind == compiler.LexKind.Dot {
+            found.uri = editor_export(parent_folder(program.files[file].path), unit.package)
+            editor_public(found.uri.clone()) {
+                Ok(code) {
+                    for word in compiler.scan(code.clone()) {
+                        if word.value == name {
+                            found.range = editor_range(code, word, utf8)
+                            break
+                        }
+                    }
+                }
+                Err(_) {}
+            }
+        }
+        return Some(found)
+    }
+    for id in tree.nodes[tree.nodes.count - 1].parts {
+        node = tree.nodes[id]
+        if node.kind != compiler.SyntaxKind.Structure and node.kind != compiler.SyntaxKind.Enumeration and node.kind != compiler.SyntaxKind.Constant { continue }
+        defined = tree.tokens[node.token]
+        if defined.value != name { continue }
+        found.range = editor_range(tree.source, defined, utf8)
+        found.label = tree.source.part(defined.start.offset, tree.tokens[node.end - 1].end - 1).clone()
+        return Some(found)
+    }
+    for book in editor_books {
+        if not book.text.contains(name) { continue }
+        compiler.parse_source(book.text.clone()) {
+            Err(_) {}
+            Ok(lib) {
+                for id in lib.nodes[lib.nodes.count - 1].parts {
+                    node = lib.nodes[id]
+                    which = id
+                    if index > 0 and tree.tokens[index - 1].kind == compiler.LexKind.Dot and node.kind != compiler.SyntaxKind.Methods { continue }
+                    if node.kind == compiler.SyntaxKind.Methods {
+                        if lib.tokens[node.token].value != owner { continue }
+                        for i = 2..node.parts.count {
+                            member = lib.nodes[node.parts[i]]
+                            if lib.tokens[member.token].value == name { which = node.parts[i] break }
+                        }
+                    }
+                    part = lib.nodes[which]
+                    defined = lib.tokens[part.token]
+                    if defined.value != name { continue }
+                    found.external = true
+                    found.uri = "hilen:std/{book.name}"
+                    found.range = editor_range(lib.source, defined, utf8)
+                    found.label = lib.source.part(defined.start.offset, lib.tokens[part.end - 1].end - 1).clone()
+                    return Some(found)
+                }
+            }
+        }
+    }
+    None
+}
+
+editor_hover(symbol: EditorSymbol) -> Text {
+    label = "```{symbol.language}\n{symbol.label}\n```"
+    if not symbol.detail.is_empty { label += "\n\n{symbol.detail}" }
+    "\{\"contents\":\{\"kind\":\"markdown\",\"value\":{json(label)}}}"
+}
+
+editor_query(method: Text, params: [Text: Text], uri: Text, text: Text, utf8: Bool, docs: [Text: Text]) -> Result<Text> {
+    point = editor_point(rpc_field(params, "position"))?
+    at = editor_offset(text, point, utf8)
+    editor_program(uri.clone(), docs) {
+        Err(_) {
+            if method == "textDocument/completion" {
+                index = index_source(text.clone(), true, [])
+                return Ok(json(index.offers(at, true).items))
+            }
+            if method == "textDocument/hover" {
+                compiler.parse_source(text.clone()) {
+                    Ok(tree) {
+                        i = editor_token(tree, at)
+                        if i >= 0 {
+                            label = editor_generic(tree, tree.tokens[i].value.clone(), false)
+                            if not label.is_empty { return Ok(editor_hover(EditorSymbol { uri: uri range: editor_range(text, tree.tokens[i], utf8) label: label })) }
+                        }
+                    }
+                    Err(_) {}
+                }
+            }
+            Ok("null")
+        }
+        Ok(program) {
+            file = 0
+            if method == "textDocument/completion" { return Ok(editor_completion(program, file, at)) }
+            tree = program.files[file].tree
+            index = editor_token(tree, at)
+            if index < 0 { return Ok("null") }
+            editor_symbol_at(program, file, index, uri.clone(), utf8) {
+                None Ok("null")
+                Some(symbol) {
+                    if method == "textDocument/hover" { return Ok(editor_hover(symbol)) }
+                    if method == "textDocument/definition" { return Ok(editor_location(symbol.uri, symbol.range)) }
+                    rename = method == "textDocument/rename"
+                    name = rpc_text(params, "newName")?
+                    if rename {
+                        if symbol.external { return Err("only a name this file or its project defines can be renamed") }
+                        if symbol.anonymous { return Err("the parameter of a function that takes 1 value is always `a`") }
+                        tokens = compiler.scan(name.clone())
+                        if tokens.count != 2 or tokens[0].kind != compiler.LexKind.Ident or tokens[0].value != name { return Err("`{name}` is not a name Hilen can use") }
+                    }
+                    context = rpc_object(rpc_field(params, "context"))?
+                    include = rename or rpc_field(context, "includeDeclaration") == "true"
+                    edits: [Text] = []
+                    locations: [Text] = []
+                    paths: [Text: I64] = [:]
+                    for i = 1..program.files.count {
+                        if program.files[i].package.is_empty { paths[program.files[i].path.clone()] = i }
+                    }
+                    order = [file]
+                    for path in paths.keys.sorted { order.append(paths[path]) }
+                    for unit in order {
+                        current = program.files[unit]
+                        address = if unit == file { uri.clone() } else { editor_uri(current.path) }
+                        items: [Text] = []
+                        for i = 0..current.tree.tokens.count {
+                            token = current.tree.tokens[i]
+                            if token.value != tree.tokens[index].value or token.kind != compiler.LexKind.Ident { continue }
+                            editor_symbol_at(program, unit, i, address.clone(), utf8) {
+                                None {}
+                                Some(other) {
+                                    if symbol.uri != other.uri or symbol.range.start.line != other.range.start.line or symbol.range.start.character != other.range.start.character { continue }
+                                    range = editor_range(current.tree.source, token, utf8)
+                                    if not include and symbol.uri == address and range.start.line == symbol.range.start.line and range.start.character == symbol.range.start.character { continue }
+                                    if rename { items.append("\{\"range\":{json(range)},\"newText\":{json(name)}}") }
+                                    else { locations.append(editor_location(address.clone(), range)) }
+                                }
+                            }
+                        }
+                        if not items.is_empty { edits.append("{json(address)}:[{items.join(",")}]") }
+                    }
+                    if rename { return Ok("\{\"changes\":\{{edits.join(",")}}}") }
+                    Ok("[{locations.join(",")}]")
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,8 @@
+[package]
+name = "standalone"
+
+[dependencies]
+compiler = { path = "../compiler" }
+
+[profile.debug]
+opt-level = 1

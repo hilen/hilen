@@ -1,0 +1,182 @@
+EditorPoint {
+    line: I64
+    character: I64
+}
+
+EditorRange {
+    start: EditorPoint
+    end: EditorPoint
+}
+
+editor_point(raw: Text) -> Result<EditorPoint> = from_json(raw)
+
+editor_units(byte: U8, utf8: Bool) -> I64 {
+    if utf8 { return 1 }
+    if byte >= 240 { return 2 }
+    if byte >= 128 and byte < 192 { return 0 }
+    1
+}
+
+editor_offset(text: Text, point: EditorPoint, utf8: Bool) -> I64 {
+    at = 0
+    line = 0
+    while line < point.line and at < text.size {
+        if text.byte(at) == '\n' { line++ }
+        at++
+    }
+    if utf8 {
+        stop = at + point.character
+        while at < stop and at < text.size and text.byte(at) != 10 and text.byte(at) != 13 { at++ }
+        while at < text.size and text.byte(at) >= 128 and text.byte(at) < 192 { at = at - 1 }
+        return at
+    }
+    column = 0
+    while at < text.size {
+        byte = text.byte(at)
+        if byte == '\n' or byte == 13 { break }
+        if byte < 128 or byte >= 192 {
+            if column >= point.character { break }
+        }
+        column += editor_units(byte, utf8)
+        at++
+    }
+    at
+}
+
+editor_position(text: Text, at: I64, utf8: Bool) -> EditorPoint {
+    line = 0
+    column = 0
+    for i = 0..at {
+        byte = text.byte(i)
+        if byte == '\n' { line++ column = 0 }
+        else { column += editor_units(byte, utf8) }
+    }
+    EditorPoint { line: line character: column }
+}
+
+editor_range(text: Text, token: compiler.Lexeme, utf8: Bool) -> EditorRange {
+    EditorRange { start: editor_position(text, token.start.offset, utf8) end: editor_position(text, token.end, utf8) }
+}
+
+editor_change(text: Text, change: Text, utf8: Bool) -> Result<Text> {
+    fields = rpc_object(change)?
+    replacement = rpc_text(fields, "text")?
+    raw = rpc_field(fields, "range")
+    if raw == "null" { return Ok(replacement) }
+    range: EditorRange = from_json(raw)?
+    start = editor_offset(text, range.start, utf8)
+    end = editor_offset(text, range.end, utf8)
+    if start > end { return Err("invalid edit range") }
+    Ok(text.part(0, start - 1) + replacement + text.part(end, text.size - 1))
+}
+
+editor_check(text: Text) -> Result<compiler.TypedProgram> {
+    unit = source_unit("editor", text.clone())?
+    project = Project { folder: "" name: "" files: [unit] }
+    project.add_readers?
+    compiler.check_entry(project.files, "")
+}
+
+editor_problem(text: Text, utf8: Bool, why: Text) -> Text {
+    parts = why.split(":")
+    start = EditorPoint { line: 0 character: 0 }
+    message = why.clone()
+    if parts.count >= 4 {
+        start.line = I64(parts[1].number.value_or(1)) - 1
+        start.character = I64(parts[2].number.value_or(1)) - 1
+        message = parts.slice(3, parts.count - 1).join(":").trim
+    }
+    range = EditorRange { start: start end: start }
+    for token in compiler.scan(text.clone()) {
+        if token.start.line == start.line + 1 and token.start.column == start.character + 1 {
+            range = editor_range(text, token, utf8)
+            break
+        }
+    }
+    "[\{\"range\":{json(range)},\"severity\":1,\"source\":\"hilen\",\"message\":{json(message)}}]"
+}
+
+editor_lenses(uri: Text, text: Text, utf8: Bool) -> Text {
+    if uri.starts_with("hilen:") { return "[]" }
+    items: [Text] = []
+    compiler.parse_source(text.clone()) {
+        Err(_) { return "[]" }
+        Ok(tree) {
+            for id in tree.nodes[tree.nodes.count - 1].parts {
+                node = tree.nodes[id]
+                test = node.kind == compiler.SyntaxKind.Test
+                if not test and node.kind != compiler.SyntaxKind.Function { continue }
+                if not test and not tree.nodes[node.parts[2]].parts.is_empty { continue }
+                token = tree.tokens[node.token]
+                range = editor_range(text, token, utf8)
+                args = [uri.clone()]
+                if test or token.value != "main" { args.append(token.value.clone()) }
+                items.append("\{\"range\":{json(range)},\"command\":\{\"title\":\"Run\",\"command\":\"hilen.run\",\"arguments\":{json(args)}}}")
+            }
+        }
+    }
+    "[{items.join(",")}]"
+}
+
+Editor {
+    initialize(params: [Text: Text]) -> Result<Text> {
+        caps = rpc_object(rpc_field(params, "capabilities"))?
+        general = rpc_object(rpc_field(caps, "general"))?
+        encodings = rpc_parts(rpc_field(general, "positionEncodings"), false)?
+        utf8 = false
+        for i = 0..encodings.count {
+            encoding = rpc_text(encodings, "{i}")?
+            if encoding == "utf-8" { utf8 = true break }
+
+        }
+        selected = if utf8 { "utf-8" } else { "utf-16" }
+        features = `"textDocumentSync":2,"documentOnTypeFormattingProvider":{"firstTriggerCharacter":"\n"},"hoverProvider":true,"definitionProvider":true,"completionProvider":{},"referencesProvider":true,"renameProvider":true,"codeLensProvider":{"resolveProvider":false},"inlayHintProvider":true,"semanticTokensProvider":{"legend":{"tokenTypes":["keyword","number","type","function","parameter","comment","variable","property","const","typeParameter","namespace","enumMember","string"],"tokenModifiers":["controlFlow"]},"full":true}`
+        Ok("\{\"serverInfo\":\{\"name\":\"hilen\"},\"capabilities\":\{\"positionEncoding\":\"{selected}\",{features}}}")
+    }
+
+    handle(method: Text, raw: Text) -> Result<Text> {
+        params = rpc_object(raw)?
+        if method == "initialize" { return initialize(params) }
+        if method == "hilen/explicit" or method == "hilen/c" { return show_view(rpc_text(params, "uri")?, method == "hilen/c") }
+        if method == "workspace/textDocumentContent" {
+            address = rpc_text(params, "uri")?
+            source = if content.contains(address) { content[address].clone() } else { editor_public(address)? }
+            return Ok("\{\"text\":{json(source)}}")
+        }
+        file = rpc_object(rpc_field(params, "textDocument"))?
+        uri = rpc_text(file, "uri")?
+        if method == "textDocument/didOpen" or method == "textDocument/didChange" or method == "textDocument/didClose" {
+            version = rpc_field(file, "version")
+            if method == "textDocument/didClose" {
+                docs.remove(uri)
+                publish(uri.clone(), "null", "[]")
+                folder = parent_folder(editor_path(uri)?)
+                for key in docs.keys.sorted {
+                    if parent_folder(editor_path(key)?) == folder {
+                        notify(key.clone(), "null")?
+                        break
+                    }
+                }
+            } else {
+                text = rpc_text(file, "text")?
+                if method == "textDocument/didChange" {
+                    text = if docs.contains(uri) { docs[uri].clone() } else { "" }
+                    changes = rpc_parts(rpc_field(params, "contentChanges"), false)?
+                    for i = 0..changes.count { text = editor_change(text, changes["{i}"], utf8)? }
+                }
+                docs[uri.clone()] = text
+                notify(uri.clone(), version)?
+            }
+            return Ok("")
+        }
+        text = if docs.contains(uri) { docs[uri].clone() } else { "" }
+        if ["textDocument/hover" "textDocument/definition" "textDocument/completion" "textDocument/references" "textDocument/rename"].contains(method) {
+            return editor_query(method, params, uri, text, utf8, docs.clone())
+        }
+        if method == "textDocument/onTypeFormatting" { return editor_arms(text, params, utf8) }
+        if method == "textDocument/codeLens" { return Ok(editor_lenses(uri, text, utf8)) }
+        if method == "textDocument/semanticTokens/full" { return Ok(editor_tokens(text, utf8)) }
+        if method == "textDocument/inlayHint" { return Ok(editor_hints(text, utf8)) }
+        Ok("")
+    }
+}

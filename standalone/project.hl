@@ -1,0 +1,243 @@
+Project {
+    buffers: [Text: Text] = [:]
+    interfaces: [Text: Text] = [:]
+    requirements: [Requirement] = []
+    links: [Text] = []
+    objects: [Text: [U8]] = [:]
+    folder: Text
+    name: Text
+    files: [compiler.SourceUnit]
+    script: Bool = false
+    profiles: Profiles = Profiles {}
+    sources: [Text: Text] = [:]
+    exports: [Text] = []
+    loaded: [Text: Text] = [:]
+    visiting: [Text: Bool] = [:]
+    has_main: Bool = false
+    has_manifest: Bool = false
+    input: Text = ""
+}
+
+export_names(path: Text, package: Text, code: Text, declared: Set<Text>) -> Result<[Text]> {
+    names: [Text] = []
+    owner = ""
+    previous = ""
+    for token in compiler.export_tokens(code.clone()) {
+        if token.kind == compiler.LexKind.Comment { continue }
+        place = "{path}:{token.start.line}:{token.start.column}"
+        if token.kind == compiler.LexKind.End {
+            if not owner.is_empty { return Err("{path}: the list of `{owner}` has no `}`") }
+            break
+        }
+        if token.kind == compiler.LexKind.Problem { return Err("{place}: {token.value}") }
+        if token.kind == compiler.LexKind.LeftBrace and not previous.is_empty and owner.is_empty {
+            if not declared.contains("{previous}.") { return Err("{place}: {previous} is not a type") }
+            owner = previous.clone()
+            names.append("{owner}.")
+            continue
+        }
+        if token.kind == compiler.LexKind.RightBrace and not owner.is_empty {
+            owner = ""
+            previous = ""
+            continue
+        }
+        if token.kind != compiler.LexKind.Ident {
+            bad = code.part(token.start.offset, token.end - 1)
+            if not owner.is_empty { return Err("{path}: `{bad}` is no method of `{owner}`") }
+            return Err("{path}: `{bad}` is no name of a struct, a function or a constant")
+        }
+        name = if owner.is_empty { token.value.clone() } else { "{owner}.{token.value}" }
+        if names.contains(name) { return Err("{path}: `{name}` stands twice in export.hl") }
+        if not declared.contains(name) {
+            if not owner.is_empty { return Err("{path}: `{owner}` has no method `{token.value}`") }
+            return Err("{path}: the library `{package}` has no struct, function or constant `{name}`")
+        }
+        previous = name.clone()
+        names.append(name)
+    }
+    Ok(names)
+}
+
+source_unit(path: Text, code: Text) -> Result<compiler.SourceUnit> {
+    compiler.parse_source(code) {
+        Ok(tree) Ok(compiler.SourceUnit { path: path tree: tree })
+        Err(why) Err("{path}:{why}")
+    }
+}
+
+method_owner(tree: compiler.SyntaxTree, node: compiler.SyntaxNode) -> Text {
+    name = tree.tokens[node.token].value
+    if node.parts[0] < 0 { return name.clone() }
+    "{tree.tokens[node.parts[0]].value}.{name}"
+}
+
+library_names(unit: compiler.SourceUnit, declared: Set<Text>) {
+    for id in unit.tree.nodes[unit.tree.nodes.count - 1].parts {
+        node = unit.tree.nodes[id]
+        token = unit.tree.tokens[node.token]
+        if node.kind == compiler.SyntaxKind.ImportBlock {
+            for i = 1..node.parts.count {
+                entry = unit.tree.nodes[node.parts[i]]
+                if entry.kind == compiler.SyntaxKind.Foreign or entry.kind == compiler.SyntaxKind.ForeignConstant or entry.kind == compiler.SyntaxKind.Handle {
+                    declared.insert(unit.tree.tokens[entry.token].value.clone());
+                }
+            }
+        } else if node.kind == compiler.SyntaxKind.Methods {
+            owner = method_owner(unit.tree, node)
+            if node.parts[0] >= 0 {
+                declared.insert(owner.clone())
+                declared.insert("{owner}.");
+            }
+            for i = 2..node.parts.count {
+                method = unit.tree.nodes[node.parts[i]]
+                declared.insert("{owner}.{compiler.method_spelling(unit.tree, method.token)}");
+            }
+        } else {
+            if node.kind == compiler.SyntaxKind.Structure or node.kind == compiler.SyntaxKind.Enumeration {
+                declared.insert("{token.value}.");
+            }
+            declared.insert(token.value.clone());
+        }
+    }
+}
+
+Project {
+    dependencies(directory: Text, paths: [Text: Text], binaries: Set<Text>, first: I64) -> Result {
+        imports = paths.keys.sorted
+        for i = first..files.count { files[i].imports = imports.clone() }
+        for key in imports {
+            library = join_path(directory, paths[key].clone())
+            canonical = resolve_path(library)?
+            if loaded.contains(key) {
+                if visiting[key] { return Err("{library}: dependency cycle through {key}") }
+                if loaded[key] != canonical { return Err("{library}: two different libraries named {key}") }
+                continue
+            }
+            loaded[key.clone()] = canonical
+            if binaries.contains(key) {
+                visiting[key.clone()] = false
+                add_archive(library, key.clone(), imports)?
+                continue
+            }
+            visiting[key.clone()] = true
+            dependency = read_manifest(library, "")?
+            if dependency.name != key {
+                return Err("{input}: {library}: this is the project `{dependency.name}`, the project file calls it `{key}`")
+            }
+            sources[join_path(library, "hilen.toml")] = dependency.source
+            begin = files.count
+            add_sources(library, dependency.name)?
+            dependencies(library, dependency.paths, dependency.binaries, begin)?
+            visiting[key.clone()] = false
+        }
+        Ok
+    }
+
+    add_file(path: Text, code: Text) -> Result {
+        sources[path.clone()] = code.clone()
+        files.append(source_unit(path, code)?)
+        Ok
+    }
+
+    add_sources(directory: Text, package: Text) -> Result {
+        first = files.count
+        names = read_folder(directory)?
+        for path in buffers.keys {
+            if parent_folder(path) == directory and not names.contains(file_name(path)) { names.append(file_name(path)) }
+        }
+        declared = Set<Text>()
+        for item in names {
+            if extension(item) != "hl" or item == "export.hl" { continue }
+            path = join_path(directory, item)
+            if not buffers.contains(path) and not file_exists(path) { continue }
+            code = if buffers.contains(path) { buffers[path].clone() } else { read_file(path)? }
+            if script_source(code) { continue }
+            sources[path.clone()] = code.clone()
+            unit = source_unit(path, code)?
+            unit.package = package.clone()
+            library_names(unit, declared)
+            files.append(unit)
+        }
+        if files.count == first and not (script and package.is_empty) { return Err("{directory}: no Hilen sources") }
+        export_path = join_path(directory, "export.hl")
+        label = if package.is_empty { name.clone() } else { package.clone() }
+        if package.is_empty { has_main = declared.contains("main") }
+        if not package.is_empty or not script and file_exists(export_path) {
+            if declared.contains("main") {
+                if not file_exists(export_path) {
+                    return Err("{input}: {directory}: `{label}` has a `main`, so it is a program and no library")
+                }
+                return Err("{input}: {export_path}: `{label}` has a `main`, so it is a program, which exports nothing")
+            }
+            if not file_exists(export_path) {
+                return Err("{input}: {export_path}: the library `{label}` has no such file, which names what it gives")
+            }
+            code = if buffers.contains(export_path) { buffers[export_path].clone() } else { read_file(export_path)? }
+            sources[export_path.clone()] = code.clone()
+            listed = export_names("{input}: {export_path}", label, code, declared)?
+            if package.is_empty { exports = listed.clone() }
+            for i = first..files.count {
+                files[i].exports = listed.clone()
+                validate_api(files[i].clone(), declared)?
+            }
+        }
+        Ok
+    }
+}
+
+script_source(code: Text) -> Bool = code.starts_with("#!/usr/bin/env hl") and code.lines[0].trim == "#!/usr/bin/env hl"
+
+script_folder(path: Text) -> Text {
+    folder = parent_folder(path)
+    while not file_exists(join_path(folder, "hilen.toml")) {
+        next = parent_folder(folder)
+        if next == folder { break }
+        folder = next
+    }
+    folder
+}
+
+load_project(input: Text) -> Result<Project> = project_files(input, [:])
+
+project_files(input: Text, buffers: [Text: Text]) -> Result<Project> {
+    directory = folder_exists(input)
+    if not directory and not buffers.contains(input) and not file_exists(input) { return Err("{input}: file not found") }
+    folder = if directory { input.clone() } else { parent_folder(input) }
+    code = ""
+    if buffers.contains(input) { code = buffers[input].clone() }
+    else if not directory { code = read_file(input)? }
+    script = script_source(code)
+    if script {
+        if not buffers.contains(input) { input = resolve_path(input)? }
+        folder = script_folder(input)
+    }
+    manifest_path = join_path(folder, "hilen.toml")
+    project = Project { input: input.clone() folder: folder.clone() name: "" files: [] script: script buffers: buffers }
+    if file_exists(manifest_path) {
+        project.has_manifest = true
+        manifest = read_manifest(folder, "")?
+        project.profiles = manifest.profiles
+        project.name = manifest.name
+        project.sources[manifest_path] = manifest.source
+        project.add_sources(folder, "")?
+        if script { project.add_file(input.clone(), code.clone())? }
+        project.loaded[project.name.clone()] = resolve_path(folder)?
+        project.visiting[project.name.clone()] = true
+        project.dependencies(folder, manifest.paths, manifest.binaries, 0)?
+    } else {
+        if directory { return Err("{input}: missing hilen.toml") }
+        if not script {
+            if extension(input) != "hl" { return Err("{input}: expected a .hl file") }
+            name = file_name(input)
+            stem = name.part(0, name.size - 4).clone()
+            if stem == "." or stem == ".." { return Err("{input}: invalid program name") }
+            project.name = stem
+        }
+        project.add_file(input.clone(), code)?
+    }
+    if script {
+        project.name = "script"
+        project.folder = join_path(cache_folder?, "hilen/scripts/{input.hash}")
+    }
+    Ok(project)
+}

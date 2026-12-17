@@ -6,7 +6,7 @@ use std::{
 
 use object::{File, Object, ObjectSymbol};
 
-use super::{folder, run_in};
+use super::{frontend::project, run_in};
 
 #[test]
 fn the_hilen_reader_matches_the_rust_reader_across_objects() {
@@ -16,21 +16,7 @@ fn the_hilen_reader_matches_the_rust_reader_across_objects() {
     print(compiler.small_list("bad.tbd", "arm64-macos", ["bad.o"]))
     print(compiler.small_list("missing.tbd", "arm64-macos", ["absent.o"]))
 }"#;
-    let dir = folder(&[
-        (
-            "compiler/hilen.toml",
-            include_str!("../../compiler/hilen.toml"),
-        ),
-        (
-            "compiler/export.hl",
-            include_str!("../../compiler/export.hl"),
-        ),
-        ("compiler/macho.hl", include_str!("../../compiler/macho.hl")),
-        (
-            "app/hilen.toml",
-            "[package]\nname = \"app\"\n[dependencies]\ncompiler = { path = \"../compiler\" }\n",
-        ),
-        ("app/main.hl", source),
+    let dir = project(source, &[
         (
             "a.c",
             "extern int local(void); extern int puts(const char *); int main(void) { return puts(\"ok\") + local(); }",

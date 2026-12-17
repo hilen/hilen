@@ -1,6 +1,7 @@
 #ifndef HILEN_TLS_H
 #define HILEN_TLS_H
 #include <stdint.h>
+#include <stdbool.h>
 
 typedef void *TlsSettings;
 typedef void *TlsClient;

@@ -1,0 +1,68 @@
+LibraryFile {
+    data: [U8]
+    at: I64
+}
+
+LibraryFile {
+    number -> Result<I64> {
+        if data.count - at < 8 { return Err("truncated library length") }
+        value = 0
+        for i = 0..8 {
+            value = value * 256 + I64(data[at + 7 - i])
+            if value > data.count { return Err("invalid library length") }
+        }
+        at += 8
+        Ok(value)
+    }
+
+    frame -> Result<I64> {
+        size = number?
+        if size > data.count - at { return Err("truncated library field") }
+        Ok(size)
+    }
+
+    text -> Result<Text> {
+        size = frame?
+        if size == 0 { return Ok("") }
+        start = at
+        at += size
+        Text.from_bytes(data.slice(start, at - 1))
+    }
+
+    exported -> Result<Text> {
+        if data.count >= OBJECT_MAGIC.size and data[5] == 'S' {
+            archive = native?
+            return Ok(archive.display)
+        }
+        magic = "HILENLB4"
+        if data.count < magic.size { return Err("missing library header") }
+        for i = 0..magic.size {
+            if data[i] != magic.byte(i) { return Err("incompatible library format") }
+        }
+        at = magic.size
+        about = text?
+        if not about.starts_with("\{") { return Err("missing library metadata") }
+        reader = JsonReader { text: about at: 0 }
+        reader.skip?
+        if reader.at != reader.text.size { return Err("invalid library metadata") }
+        output = text?
+        if frame? != 8 { return Err("invalid library object count") }
+        count = number?
+        for i = 0..count {
+            size = frame?
+            at += size
+        }
+        if at != data.count { return Err("trailing bytes in library") }
+        Ok(output)
+    }
+}
+
+library_file(path: Text) -> Result<U8> {
+    data = read_bytes(path)?
+    file = LibraryFile { data: data at: 0 }
+    file.exported {
+        Ok(text) write_source(text)
+        Err(why) { return Err("{path}: {why}") }
+    }
+    Ok(0)
+}

@@ -1,0 +1,163 @@
+whole(bits: I64, signed: Bool) -> compiler.NumberSpec {
+    compiler.NumberSpec { bits: bits signed: signed real: false }
+}
+
+floating(bits: I64) -> compiler.NumberSpec {
+    compiler.NumberSpec { bits: bits signed: true real: true }
+}
+
+number_types -> [compiler.NumberSpec] {
+    types = [floating(32) floating(64)]
+    for width in [8 16 32 64 128] {
+        types.append(whole(width, false))
+        types.append(whole(width, true))
+    }
+    types
+}
+
+fits_exactly(from: compiler.NumberSpec, to: compiler.NumberSpec) -> Bool {
+    if from.real { return to.real and from.bits <= to.bits }
+    if to.real {
+        precision = if to.bits == 32 { 24 } else { 53 }
+        return from.bits <= precision
+    }
+    if from.signed and not to.signed { return false }
+    source = if from.signed { from.bits - 1 } else { from.bits }
+    destination = if to.signed { to.bits - 1 } else { to.bits }
+    source <= destination
+}
+
+same_number(a: compiler.NumberSpec, b: compiler.NumberSpec) -> Bool {
+    a.bits == b.bits and a.signed == b.signed and a.real == b.real
+}
+
+test every_numeric_pair_and_integer_boundary_matches {
+    types = number_types
+    for from in types {
+        for to in types {
+            fits = fits_exactly(from, to)
+            expect(compiler.number_fits(from, to) == fits)
+            common = compiler.common_number(from, to)
+            if fits {
+                expect(same_number(common, to))
+            } else if fits_exactly(to, from) {
+                expect(same_number(common, from))
+            } else {
+                expect(common.bits == 0)
+            }
+        }
+        if from.real { continue }
+        all: U128 = 340282366920938463463374607431768211455
+        width = if from.signed { from.bits - 1 } else { from.bits }
+        largest = all shr (128 - width)
+        sizes = [U128(0) U128(1) largest - 1 largest all]
+        if largest < all {
+            sizes.append(largest + 1)
+            sizes.append(largest + 2)
+        }
+        for size in sizes {
+            expect(compiler.literal_fits(from, size, false) == (size <= largest))
+            negative = size == 0 or from.signed and size <= largest + 1
+            expect(compiler.literal_fits(from, size, true) == negative)
+        }
+    }
+}
+
+test a_whole_type_has_its_ends {
+    byte = whole(8, false)
+    small = whole(8, true)
+    expect(compiler.literal_fits(byte, 255, false))
+    expect(not compiler.literal_fits(byte, 256, false))
+    expect(not compiler.literal_fits(byte, 1, true))
+    expect(compiler.literal_fits(byte, 0, true))
+    expect(compiler.literal_fits(small, 127, false))
+    expect(compiler.literal_fits(small, 128, true))
+    expect(not compiler.literal_fits(small, 128, false))
+    expect(not compiler.literal_fits(small, 129, true))
+    wide = whole(128, true)
+    limit = U128(1) shl 127
+    expect(compiler.literal_fits(wide, limit, true))
+    expect(compiler.literal_fits(wide, limit - 1, false))
+    expect(not compiler.literal_fits(wide, limit, false))
+}
+
+test a_type_fits_another_when_nothing_is_lost {
+    byte = whole(8, false)
+    unsigned = whole(32, false)
+    wide = whole(64, true)
+    expect(compiler.number_fits(byte, unsigned))
+    expect(compiler.number_fits(byte, whole(16, true)))
+    expect(not compiler.number_fits(byte, whole(8, true)))
+    expect(not compiler.number_fits(whole(8, true), whole(64, false)))
+    expect(compiler.number_fits(whole(32, true), floating(64)))
+    expect(not compiler.number_fits(wide, floating(64)))
+    expect(compiler.number_fits(whole(16, false), floating(32)))
+    expect(not compiler.number_fits(unsigned, floating(32)))
+    expect(compiler.number_fits(floating(32), floating(64)))
+    expect(not compiler.number_fits(floating(64), floating(32)))
+    expect(same_number(compiler.common_number(byte, unsigned), unsigned))
+    expect(compiler.common_number(wide, floating(64)).bits == 0)
+    expect(compiler.common_number(whole(64, false), wide).bits == 0)
+}
+
+checked_source(source: Text) -> Result<compiler.TypedProgram> {
+    tree = compiler.parse_source(source)?
+    unit = compiler.SourceUnit { path: "unit.hl" tree: tree }
+    compiler.check_program([unit])
+}
+
+test a_name_means_its_number_type {
+    for name in ["F64" "F32" "I64" "U64" "U8" "I128" "U16"] {
+        program = checked_source("identity {name} = a\nmain \{}")!
+        ty = program.functions[0].result
+        expect(program.types[ty].name == name)
+    }
+    for name in ["U15" "I" "Point"] {
+        checked_source("identity(value: {name}) -> {name} = value\nmain \{}") {
+            Ok(_) expect(false)
+            Err(why) expect(why.contains("unknown type `{name}`"))
+        }
+    }
+}
+
+test a_message_names_a_type_with_its_article {
+    for name in ["F64" "I64" "U8" "I8" "U64"] {
+        article = if name.starts_with("U") { "a" } else { "an" }
+        checked_source("identity {name} = a\nmain \{ print(identity(false)) }") {
+            Ok(_) expect(false)
+            Err(why) expect(why.contains("{article} `{name}` is needed here"))
+        }
+    }
+}
+
+test inference_matches_for_joined_literals_and_conflicting_hints {
+    types = number_types
+    for dotted in [false true] {
+        expect(same_number(compiler.default_number(dotted), if dotted { floating(64) } else { whole(64, true) }))
+        for first in types {
+            for second in types {
+                slots = compiler.NumberInference.new
+                flags = [false dotted true false false]
+                for i = 0..flags.count { expect(slots.fresh(flags[i]) == i) }
+                slots.join(0, 1)
+                slots.settle(0, first)
+                slots.join(2, 0)
+                slots.settle(1, second)
+                slots.join(3, 2)
+                for i = 0..5 {
+                    separate = not dotted and not first.real and i >= 2
+                    unresolved = separate or dotted and not first.real and not second.real
+                    expected = if i == 4 { whole(64, true) } else if unresolved { floating(64) } else if dotted and not first.real { second } else { first }
+                    before = slots.resolve(i)
+                    if i == 4 or unresolved and (i == 0 or separate and i == 2) {
+                        expect(before.spec.bits == 0)
+                        expect(before.dotted == (i != 4))
+                        expect(before.parent == if i == 4 { 4 } else if separate { 2 } else { 1 })
+                    } else { expect(same_number(before.spec, expected)) }
+                    expect(same_number(slots.pin(i), expected))
+                    expect(same_number(slots.resolve(i).spec, expected))
+                }
+            }
+        }
+    }
+}

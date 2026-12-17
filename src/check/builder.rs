@@ -9,7 +9,7 @@ use super::{
     Tables,
     body::{Kind, Local, Scope},
     cases::{CASE_NUMBER, case_of},
-    expr::{live, unknown},
+    expr::unknown,
     heap::is_named,
     known::constant,
     template::Want,
@@ -17,7 +17,7 @@ use super::{
 use crate::{
     ast::{self, Comparison, Logic},
     error::{Error, Pos},
-    layout::{case_parts, live_part},
+    layout::case_parts,
     library::shared_type,
     meta::{BUILDER, Known},
     typed::{Block, Expr, ExprKind, Field, Place, Statement, Struct, Type, heap::HeapOp, part},
@@ -178,12 +178,9 @@ impl<'a> Scope<'a> {
             } else {
                 self.tagged(option, 1, Vec::new(), pos)?
             };
-            values.push((part(&tables.structs, builder, at).start, initial));
+            values.push((at, initial));
         }
-        Ok(Expr {
-            kind: ExprKind::Literal(values),
-            ty: Type::Struct(builder),
-        })
+        Ok(self.structure(builder, values))
     }
 
     /// The field a builder method takes, which has to be one of what the
@@ -391,20 +388,7 @@ impl<'a> Scope<'a> {
             values.push(value);
         }
         let value = match made.case {
-            None => {
-                let mut parts: Vec<(usize, Expr)> = values
-                    .into_iter()
-                    .enumerate()
-                    .map(|(at, value)| (part(&tables.structs, owner, at).start, value))
-                    .collect();
-                if tables.structs[owner].live {
-                    parts.push((live_part(&tables.structs, owner), live()));
-                }
-                Expr {
-                    kind: ExprKind::Literal(parts),
-                    ty: Type::Struct(owner),
-                }
-            }
+            None => self.structure(owner, values.into_iter().enumerate().collect()),
             Some(case) => self.tagged(owner, case, values, pos)?,
         };
         let some = self.tagged(result, 0, vec![value], pos)?;

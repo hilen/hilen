@@ -1,0 +1,136 @@
+sample(source: Text) -> Result<compiler.TypedProgram> {
+    tree = compiler.parse_source(source)?
+    unit = compiler.SourceUnit { path: "sample.hl" tree: tree }
+    compiler.check_program([unit])
+}
+
+test resolved_call {
+    sample("add(a: I64, b: I64) -> I64 = a + b\nmain \{ print(add(2, 3)) }") {
+        Ok(program) {
+            expect(program.entry == 1)
+            call = program.expressions[5]
+            expect(call.kind == compiler.SyntaxKind.Call)
+            expect(call.target == 0)
+            expect(program.types[call.ty].name == "I64")
+            expect(call.site.pos.line == 2)
+            expect(call.site.pos.column == 14)
+            expect(call.args.count == 2)
+            for arg in call.args { expect(program.expressions[arg].ty == call.ty) }
+        }
+        Err(why) {
+            print(why)
+            expect(false)
+        }
+    }
+}
+
+test wrong_argument {
+    sample("add(a: I64, b: I64) -> I64 = a + b\nmain \{ print(add(2, true)) }") {
+        Ok(_) expect(false)
+        Err(why) {
+            print(why)
+            expect(why == "sample.hl:2:21: an `I64` is needed here, but this is a `Bool`")
+        }
+    }
+}
+
+main {}
+
+test control_flow {
+    sample("Point \{ x: I64 y: I64 }\nlarger(p: Point) -> I64 \{ if p.x > p.y \{ p.x } else \{ p.y } }\nmain \{ p = Point \{ y: 3 x: 2 }\n i = 0\n while i < larger(p) \{ print(i)\n i++ } }") {
+        Ok(program) {
+            expect(program.types[program.locals[program.functions[0].params[0]].ty].fields.count == 2)
+            expect(program.blocks.count == 5)
+        }
+        Err(why) {
+            print(why)
+            expect(false)
+        }
+    }
+}
+
+test range_scope {
+    sample("main \{ for i = 1..=3 \{ print(i) } }") {
+        Ok(program) {
+            loop_id = program.blocks[program.functions[program.entry].body].statements[0]
+            expect(program.statements[loop_id].inclusive)
+        }
+        Err(why) {
+            print(why)
+            expect(false)
+        }
+    }
+    sample("main \{ for i = 1..3 \{ print(i) }\nprint(i) }") {
+        Ok(_) expect(false)
+        Err(why) expect(why.ends_with("unknown name `i`"))
+    }
+}
+
+test recursive_fields {
+    sample("First \{ b: Second }\nSecond \{ a: First }\nmain \{}") {
+        Ok(_) expect(false)
+        Err(why) expect(why == "sample.hl:1:9: a struct cannot hold itself, but `First` holds itself through this field")
+    }
+}
+
+two_files -> Result<compiler.TypedProgram> {
+    first = compiler.parse_source("main \{ x = 1\n print(add(x, 2)) }")?
+    second = compiler.parse_source("// addition\nadd(a: I64, b: I64) = a + b")?
+    app = compiler.SourceUnit { path: "main.hl" tree: first }
+    math = compiler.SourceUnit { path: "math.hl" tree: second }
+    compiler.check_program([app math])
+}
+
+test forward_result {
+    two_files {
+        Ok(program) {
+            expect(program.functions[1].site.file == 1)
+            expect(program.files[1].tree.comments.count == 1)
+            expect(program.types[program.functions[1].result].name == "I64")
+            expect(program.expressions[program.expressions.count - 1].site.file == 0)
+        }
+        Err(why) {
+            print(why)
+            expect(false)
+        }
+    }
+}
+
+test array_types {
+    sample("main \{ values: [I64] = []\n values.append(3)\n print(values[0])\n print(values.count) }") {
+        Ok(program) {
+            ty = program.locals[0].ty
+            expect(program.types[program.types[ty].element].name == "I64")
+        }
+        Err(why) {
+            print(why)
+            expect(false)
+        }
+    }
+    sample("main \{ values = [1 2]\n values.append(false) }") {
+        Ok(_) expect(false)
+        Err(why) expect(why == "sample.hl:2:16: an `I64` is needed here, but this is a `Bool`")
+    }
+}
+
+test results {
+    sample(`read(n: I64) -> Result<I64> {
+        if n < 0 { return Err("negative") }
+        Ok(n)
+    }
+    double(n: I64) -> Result<I64> {
+        x = read(n)?
+        Ok(x * 2)
+    }
+    main { double(3) { Ok(number) print(number) Err(why) print(why) } }`) {
+        Ok(program) {
+            ty = program.functions[0].result
+            expect(program.types[ty].family == "Result")
+            expect(program.functions[1].result == ty)
+        }
+        Err(why) {
+            print(why)
+            expect(false)
+        }
+    }
+}

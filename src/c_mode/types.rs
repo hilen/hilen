@@ -12,7 +12,7 @@ use super::{Region, Writer, emit::Out, names::capitals};
 use crate::{
     ast::{OPTION, RESULT},
     cdecl::{defines_struct, std_enums, std_structs},
-    layout::{Cases, cases, count},
+    layout::{Cases, cases, count, tag_bits},
     library::shared_type,
     number::{Whole, name_of},
     typed::{Struct, Type},
@@ -636,7 +636,8 @@ impl Writer<'_> {
     /// The head and the constants of the enum of C of the cases of the
     /// enum at `index`, up to its `}`.
     fn write_enum(&self, index: usize, out: &mut Out) {
-        let tag = tag_type(self.program.structs[index].cases.len());
+        let bits = tag_bits(self.program.structs[index].cases.len());
+        let tag = whole_type(Whole { bits, signed: false });
         out.line(&format!(
             "typedef enum {} : {tag} {{",
             self.case_types[index]
@@ -676,12 +677,6 @@ fn plain(item: &Struct) -> bool {
     !item.cases.is_empty() && item.cases.iter().all(|case| case.data.is_empty())
 }
 
-/// The C type of the number of the case of an enum of `cases` cases.
-fn tag_type(cases: usize) -> &'static str {
-    if cases <= 256 { "uint8_t" } else { "uint16_t" }
-}
-
-/// The C type of a whole number.
 /// The class of the standard library that holds an array or a dictionary.
 pub(super) fn list_class(ty: Type) -> &'static str {
     if matches!(ty, Type::Dict(_)) {

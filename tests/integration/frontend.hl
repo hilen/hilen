@@ -1,0 +1,99 @@
+
+test hilen_parses_its_own_sources_and_keeps_locations {
+    source = `check -> Result {
+        names = read_folder("compiler")?
+        for name in names {
+            if name.ends_with(".hl") and name != "export.hl" {
+                code = read_file(join_path("compiler", name.clone()))?
+                tree = compiler.parse_source(code)?
+                root = tree.nodes[tree.nodes.count - 1]
+                if root.kind != compiler.SyntaxKind.Program or root.parts.is_empty {
+                    return Err(name)
+                }
+            }
+        }
+        sample = compiler.parse_source("// hello\nmain \{ print(2 + 3 * 4) }")?
+        print(sample.comments.count)
+        print(sample.tokens[0].start.line)
+        for node in sample.nodes {
+            if node.kind == compiler.SyntaxKind.Binary {
+                print(sample.tokens[node.token].kind)
+            }
+        }
+        Ok
+    }
+
+    main {
+        print(check())
+        compiler.parse_source("main \{") {
+            Ok(_) print(false)
+            Err(why) print(why.starts_with("1:"))
+        }
+    }`
+    files = compiler_files(source)!
+    runs = project_runs(files, [["run" "app"]])!
+    expect(runs[0].code == 0)
+    expect(runs[0].output == `1
+    2
+    Star
+    Plus
+    Ok
+    true
+    `)
+}
+
+compiler_files(source: Text) -> Result<[Text: Text]> {
+    files = [
+        "app/hilen.toml": `[package]
+        name = "app"
+        [dependencies]
+        compiler = { path = "../compiler" }
+        `
+        "app/main.hl": source
+        "std/json.hl": embed_text("../../std/json.hl")
+        "std/functions.hl": embed_text("../../std/functions.hl")
+    ]
+    for name in read_folder("compiler")? {
+        if name.ends_with(".hl") or name.ends_with(".toml") {
+            path = join_path("compiler", name.clone())
+            files[path.clone()] = read_file(path)?
+        }
+    }
+    Ok(files)
+}
+
+test the_object_reader_agrees_with_nm_across_objects {
+    files = compiler_files(`main {
+        files = ["a.o" "b.o"]
+        print(compiler.small_list("names.tbd", "arm64-macos", files))
+        print(compiler.small_list("bad.tbd", "arm64-macos", ["bad.o"]))
+        print(compiler.small_list("missing.tbd", "arm64-macos", ["absent.o"]))
+    }`)!
+    files["a.c"] = `extern int local(void); extern int puts(const char *); int main(void) { return puts("ok") + local(); }`
+    files["b.c"] = `extern int puts(const char *); extern int getchar(void); int local(void) { return puts("again") + getchar(); }`
+    runs = project_steps(files, [
+        ProjectStep.Tool("cc" ["-arch" "arm64" "-c" "a.c"])
+        ProjectStep.Tool("cc" ["-arch" "arm64" "-c" "b.c"])
+        ProjectStep.Tool("nm" ["-g" "a.o" "b.o"])
+        ProjectStep.Tool("/bin/sh" ["-c" `head -c 40 b.o > bad.o`])
+        ProjectStep.Invoke(["run" "app"])
+        ProjectStep.Tool("/bin/cat" ["names.tbd"])
+        ProjectStep.Missing("bad.tbd")
+    ])!
+    needed = Set<Text>()
+    defined = Set<Text>()
+    for line in runs[2].output.lines {
+        parts = line.words
+        if parts.count == 2 and parts[0] == "U" { needed.insert(parts[1].clone()); }
+        if parts.count == 3 { defined.insert(parts[2].clone()); }
+    }
+    names = needed.difference(defined).values.sorted
+    expect(names.contains("_puts"))
+    expect(not names.contains("_local"))
+    expect(runs[4].code == 0)
+    expect(runs[4].output == `Some("names.tbd")
+    None
+    None
+    `)
+    expect(runs[5].output.contains("symbols: [ " + names.join(", ") + " ]"))
+}

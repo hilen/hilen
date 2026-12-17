@@ -1,0 +1,20 @@
+test every_branch_must_leave {
+    transfer = compiler.BlockEnd { transfer: true exit_call: false arguments: 0 conditional: false branches: 0 }
+    exit_call = compiler.BlockEnd { transfer: false exit_call: true arguments: 1 conditional: false branches: 0 }
+    empty = compiler.BlockEnd { transfer: false exit_call: false arguments: 0 conditional: false branches: 0 }
+    branch = compiler.BlockEnd { transfer: false exit_call: false arguments: 0 conditional: true branches: 2 }
+    expect(compiler.all_paths_leave([transfer]))
+    expect(compiler.all_paths_leave([exit_call]))
+    expect(compiler.all_paths_leave([branch transfer exit_call]))
+    expect(not compiler.all_paths_leave([branch transfer empty]))
+    branch.branches = 1
+    expect(not compiler.all_paths_leave([branch transfer]))
+    branch.conditional = false
+    branch.branches = 2
+    expect(compiler.all_paths_leave([branch transfer exit_call]))
+    expect(not compiler.all_paths_leave([branch transfer empty]))
+    for count in [0 2] {
+        exit_call.arguments = count
+        expect(not compiler.all_paths_leave([exit_call]))
+    }
+}

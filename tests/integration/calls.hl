@@ -1,0 +1,367 @@
+test the_counter_program_runs {
+    prints(`Counter {
+        count: F64
+        step: F64
+    }
+
+    Counter {
+        stepped {
+            count += step
+            count
+        }
+
+        bump {
+            stepped;
+        }
+
+        doubled = 2 * count
+
+        next -> Counter {
+            copy = self
+            copy.bump()
+            copy
+        }
+    }
+
+    main {
+        c = Counter { count: 0 step: 5 }
+        c.bump()
+        print(c.count)
+        print(c.doubled)
+        print(c.next.count)
+        print(c.count)
+    }
+    `, `5
+    10
+    10
+    5
+    `)
+}
+
+test a_call_that_gives_a_value_has_no_brackets {
+    prints(`Counter { count: F64 }
+
+    Counter {
+        bump { count = count + 1 }
+        peek { count }
+        bump_and_peek { bump() peek }
+    }
+
+    zero { 0.0 }
+    hello { print(7) }
+
+    main {
+        c = Counter { count: zero }
+        c.bump()
+        print(c.peek)
+        print(c.bump_and_peek)
+        print(c.count)
+        hello()
+    }
+    `, `1
+    2
+    2
+    7
+    `)
+}
+
+test a_call_in_the_wrong_form_is_refused {
+    reject(`Counter { count: F64 }
+    Counter {
+        bump { count = count + 1 }
+        peek { count }
+    }
+    zero { 0.0 }
+    hello { print(7) }
+    main {
+        c = Counter { count: 0 }
+        print(c.peek(1))
+    }
+    `, #`main.hl:10:13: wrong number of arguments for `peek`: 0 needed, 1 given
+    `#)
+    reject(`Counter { count: F64 }
+    Counter {
+        bump { count = count + 1 }
+        peek { count }
+    }
+    zero { 0.0 }
+    hello { print(7) }
+    main {
+        c = Counter { count: 0 }
+        c.bump
+    }
+    `, #`main.hl:10:7: `bump` gives no value, so it is called with `()`
+    `#)
+    reject(`Counter { count: F64 }
+    Counter {
+        bump { count = count + 1 }
+        peek { count }
+    }
+    zero { 0.0 }
+    hello { print(7) }
+    main {
+        c = Counter { count: 0 }
+        print(zero(1))
+    }
+    `, #`main.hl:10:11: wrong number of arguments for `zero`: 0 needed, 1 given
+    `#)
+    reject(`Counter { count: F64 }
+    Counter {
+        bump { count = count + 1 }
+        peek { count }
+    }
+    zero { 0.0 }
+    hello { print(7) }
+    main {
+        c = Counter { count: 0 }
+        hello
+    }
+    `, #`main.hl:10:5: `hello` gives no value, so it is called with `()`
+    `#)
+    reject(`Counter { count: F64 }
+    Counter {
+        bump { count = count + 1 }
+        peek { count }
+    }
+    zero { 0.0 }
+    hello { print(7) }
+    main {
+        c = Counter { count: 0 }
+        print(c.zero)
+    }
+    `, #`main.hl:10:13: `Counter` has no field and no method `zero`
+    `#)
+    reject(`Counter { count: F64 }
+    Counter {
+        bump { count = count + 1 }
+        peek { count }
+    }
+    zero { 0.0 }
+    hello { print(7) }
+    main {
+        c = Counter { count: 0 }
+        print(print)
+    }
+    `, #`main.hl:10:11: unknown name `print`
+    `#)
+}
+
+test a_method_read_like_a_field_cannot_have_the_name_of_a_field {
+    reject(`Counter { count: F64 }
+    Counter {
+        bump { count = count + 1 }
+        peek { count }
+    }
+    zero { 0.0 }
+    hello { print(7) }
+    Counter {
+        count { 1 }
+    }
+    `, #`main.hl:9:5: `Counter` has a field `count`, a method that is called with no `()` cannot have its name
+    `#)
+    prints(`Counter { count: F64 }
+    Counter {
+        bump { count = count + 1 }
+        peek { count }
+    }
+    zero { 0.0 }
+    hello { print(7) }
+    Counter {
+        count F64 { count * a }
+    }
+
+    main {
+        c = Counter { count: 3 }
+        print(c.count(2))
+        print(c.count)
+    }
+    `, `6
+    3
+    `)
+}
+
+test changed_parameters_move_only_when_kept {
+    freed(`Point {
+        x: F64
+        tags: [I64]
+    }
+
+    Point {
+        moved Point {
+            a.x = 10
+            a.tags.append(9)
+            a
+        }
+    }
+
+    Counter { count: F64 }
+    Counter { bump { count += 1 } }
+
+    bumped Counter -> Counter {
+        a.bump()
+        a
+    }
+
+    grow [I64] -> I64 {
+        a.append(4)
+        a = [7 8]
+        a.append(5)
+        a.count
+    }
+
+    early [I64] -> I64 {
+        a.append(1)
+        if a.count > 2 {
+            return a.count
+        }
+        0
+    }
+
+    loud Text -> Text {
+        a = a + "!"
+        a
+    }
+
+    main {
+        p = Point { x: 1 tags: [1] }
+        print(p.moved(p.clone()))
+        print(p)
+        c = Counter { count: 0 }
+        print(bumped(c))
+        print(c)
+        xs = [1 2 3]
+        print(grow(xs.clone()))
+        print(early(xs.clone()))
+        print(xs)
+        t = "hi"
+        print(loud(t.clone()))
+        print(t)
+    }
+    `, `Point { x: 10 tags: [1 9] }
+    Point { x: 1 tags: [1] }
+    Counter { count: 1 }
+    Counter { count: 1 }
+    3
+    4
+    [1 2 3]
+    hi!
+    hi
+    `)
+}
+
+test mutable_templates_and_early_returns_keep_the_callers_value {
+    freed(`push_one(xs: [T], item: T) { xs.append(item) }
+    add [Text] -> I64 {
+        push_one(a, "a")
+        if a.count == 1 { return a.count }
+        0
+    }
+    main {
+        xs: [Text] = []
+        print(add(xs))
+        print(add(xs))
+        print(xs)
+    }
+    `, `1
+    0
+    ["a" "a"]
+    `)
+}
+
+test separate_elements_can_change_together {
+    freed(`update(x: I64, y: I64) {
+        x += 2
+        y += 3
+    }
+    main {
+        xs: [I64] = [1 2]
+        update(xs[0], xs[1])
+        print(xs)
+    }
+    `, `[3 5]
+    `)
+    rejects_with(`update(x: I64, y: I64) {
+        x += 2
+        y += 3
+    }
+    main {
+        xs: [I64] = [1 2]
+        update(xs[0], xs[0])
+        print(xs)
+    }
+    `, `another argument`)
+}
+
+test changing_an_array_conflicts_with_a_live_element {
+    rejects_with(`grow [Text] { a.append("more") }
+    main {
+        words = ["one"]
+        first = words[0]
+        grow(words)
+        print(first)
+    }
+    `, `borrowed by`)
+}
+
+test a_method_can_change_its_receiver_and_an_argument {
+    freed(`Counter { value: I64 }
+    Counter {
+        step(other: I64) {
+            value += 1
+            other += value
+        }
+    }
+    main {
+        c = Counter { value: 1 }
+        n: I64 = 10
+        c.step(n)
+        print(c.value)
+        print(n)
+    }
+    `, `2
+    12
+    `)
+    rejects_with(`Counter { value: I64 }
+    Counter {
+        step(other: I64) {
+            value += 1
+            other += value
+        }
+    }
+    main {
+        c = Counter { value: 1 }
+        n: I64 = 10
+        c.step(c.value)
+        print(c.value)
+        print(n)
+    }
+    `, `another argument`)
+}
+
+test later_arguments_cannot_invalidate_an_element {
+    rejects_with(`update(x: I64, y: I64) { x += y }
+    grow [I64] -> I64 {
+        a.append(1)
+        a.count
+    }
+    main {
+        xs: [I64] = [1 2]
+        update(xs[0], grow(xs))
+    }
+    `, `argument`)
+}
+
+test a_call_with_no_brackets_can_change_its_struct {
+    prints(`Counter { count: F64 }
+    Counter {
+        next { count = count + 1 count }
+    }
+    main {
+        c = Counter { count: 0 }
+        print(c.next)
+        print(c.next)
+    }
+    `, `1
+    2
+    `)
+}

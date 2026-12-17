@@ -1,0 +1,96 @@
+copy_inputs(root: Text, folder: Text) -> Result<I64> {
+    destination = join_path(root, folder.clone())
+    make_folder(destination)?
+    count = 0
+    for name in read_folder(folder)? {
+        ext = extension(name)
+        if ext == "hl" or ext == "toml" or ext == "c" or ext == "h" {
+            copy_file(join_path(folder, name.clone()), join_path(destination, name.clone()))?
+            count++
+        }
+    }
+    Ok(count)
+}
+
+generated_files(root: Text, relative: Text) -> Result<[Text]> {
+    files: [Text] = []
+    for name in read_folder(join_path(root, relative.clone()))? {
+        child = join_path(relative, name.clone())
+        if folder_exists(join_path(root, child.clone())) {
+            for file in generated_files(root, child)? { files.append(file.clone()) }
+        } else if name.ends_with(".c") or name.ends_with(".h") {
+            files.append(child)
+        }
+    }
+    Ok(files)
+}
+
+compare_files(root: Text) -> Result {
+    first = join_path(root, "b")
+    second = join_path(root, "c")
+    before = generated_files(first, "")?
+    after = generated_files(second, "")?
+    if not before.contains("program.c") or not before.contains("program.h") { return Err("missing compiler output") }
+    if before.sorted.join("\n") != after.sorted.join("\n") { return Err("different file sets") }
+    for file in before {
+        status = run("/usr/bin/cmp", [join_path(first, file.clone()) join_path(second, file.clone())])?
+        if status != 0 { return Err("different output in {file}") }
+    }
+    print("{before.count} identical files")
+    Ok
+}
+
+isolated(root: Text, executable: Text, cache: Text, words: [Text]) -> Result {
+    arguments = ["-i" "HOME={root}" "PATH={root}/tools" "XDG_CACHE_HOME={root}/{cache}" "HILEN_TEST_COMPILER={root}/c/program" executable]
+    for word in words { arguments.append(word.clone()) }
+    result = capture_with("/usr/bin/env", arguments, root, [:])?
+    if result.code != 0 { return Err("{result.output}{result.errors}") }
+    print(result.output)
+    Ok
+}
+
+build_generations(root: Text, compiler: Text) -> Result {
+    for folder in ["standalone" "compiler" "std"] {
+        count = copy_inputs(root, folder.clone())?
+        print("{folder}: {count} inputs")
+    }
+    tools = join_path(root, "tools")
+    make_folder(tools)?
+    for tool in ["cc" "as" "ld" "cat"] {
+        path = resolve_path("/usr/bin/{tool}") {
+            Ok(file) file
+            Err(_) resolve_path("/bin/{tool}")?
+        }
+        make_symlink(path, join_path(tools, tool.clone()))?
+    }
+    first = join_path(root, "a")
+    copy_file(compiler, first)?
+    mode = run("/bin/chmod", ["755" first.clone()])?
+    if mode != 0 { return Err("cannot mark compiler executable") }
+    isolated(root, first, "cache-b", ["standalone" join_path(root, "b")])?
+    isolated(root, join_path(root, "b/program"), "cache-c", ["standalone" join_path(root, "c")])?
+    compare_files(root)?
+    final_compiler = join_path(root, "c/program")
+    reference = env("HILEN_COMPARE_RUNTIME").value_or(compiler)
+    compare_programs(root, reference, final_compiler.clone())?
+    copy_inputs(root, "tests/driver")?
+    cases = join_path(root, "cases")
+    make_folder(cases)?
+    for file in ["standalone.hl" "runner.hl" "hilen.toml"] {
+        copy_file(join_path("tests/integration", file.clone()), join_path(cases, file.clone()))?
+    }
+    isolated(root, final_compiler.clone(), "cache-tests", ["test" "cases"])?
+    isolated(root, final_compiler, "cache-tests", ["test" "tests/driver"])
+}
+
+test self_compilation {
+    selected = env("HILEN_TEST_COMPILER")!
+    compiler = resolve_path(selected)!
+    created = capture("/usr/bin/mktemp", ["-d" "/tmp/hilen.XXXXXXXX"])!
+    expect(created.code == 0)
+    root = created.output.trim
+    result = build_generations(root.clone(), compiler)
+    removed = capture("/bin/rm", ["-rf" root.clone()])!
+    expect(removed.code == 0)
+    result!
+}

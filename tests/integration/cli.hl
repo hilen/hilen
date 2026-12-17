@@ -1,0 +1,310 @@
+test cli_parses_flags_options_and_positionals {
+    freed(`Args {
+        repo: Text
+        folder: Text?
+        recursive: Flag
+        depth: Named<I64> = 10
+        extra: [Text]
+    }
+
+    main {
+        options: Args = cli_parse("clone", ["repo" "-r" "--depth" "5" "dir" "a" "b"])?
+        print(options)
+    }
+    `, `Args { repo: "repo" folder: Some("dir") recursive: true depth: 5 extra: ["a" "b"] }
+    `)
+}
+
+test cli_rejects_reserved_help_and_misplaced_lists {
+    freed(`Reserved { help: Flag }
+    WrongOrder { names: [Text] path: Text }
+
+    main {
+        print(cli_parse<Reserved>("test", []))
+        print(cli_parse<WrongOrder>("test", []))
+    }
+    `, `Err("--help is reserved")
+    Err("a list must be the last positional argument")
+    `)
+}
+
+test cli_defaults_work_in_literals_and_builders {
+    freed(`Settings {
+        // Limit the number of items
+        count: Named<I64> = 10
+        host: Text = "local"
+        active: Bool = true
+    }
+
+    main {
+        settings = Settings { host: "other" }
+        print(settings.count)
+        print(settings.host)
+        print(settings.active)
+        Settings.type {
+            Struct(info) {
+                print(info.fields[0].description)
+                print(info.fields[0].default)
+                draft = info.builder
+                draft.set(info.fields[0], 5)
+                print(draft.build?)
+            }
+            _ {}
+        }
+    }
+    `, `10
+    other
+    true
+    Limit the number of items
+    10
+    Settings { count: 5 host: "local" active: true }
+    `)
+    rejects_with(`Bad { amount: I64 = "no" }
+    main {}
+    `, `Text`)
+}
+
+test cli_direct_field_requires_a_type_even_with_args_in_scope {
+    rejects_with(`Args { repo: Text }
+
+    main {
+        repo = cli()?.repo
+        print(repo)
+    }
+    `, #`nothing here says what `T` of `cli` is`#)
+}
+
+test cli_uses_process_arguments_and_the_script_name {
+    first = script(`Args {
+        // Repository to clone
+        repo: Text
+        folder: Text?
+        // Clone submodules
+        recursive: Flag
+        // Limit commit history
+        depth: Named<I64> = 10
+    }
+
+    main {
+        options: Args = cli()?
+        print(options)
+    }
+    `, [`owner/repo` `-r`])!
+    expect(first.code == 0)
+    expect(first.output == `Args { repo: "owner/repo" folder: None recursive: true depth: 10 }
+    `)
+    second = script(`Args {
+        // Repository to clone
+        repo: Text
+        folder: Text?
+        // Clone submodules
+        recursive: Flag
+        // Limit commit history
+        depth: Named<I64> = 10
+    }
+
+    main {
+        options: Args = cli()?
+        print(options)
+    }
+    `, [`--help`])!
+    expect(second.code == 0)
+    expect(second.output.starts_with(`Usage: tool <repo> [folder] [options]`))
+    expect(second.output.contains(`repo  Repository to clone`))
+    expect(second.output.contains(`-r, --recursive  Clone submodules`))
+    expect(second.output.contains(`-d, --depth <I64>  Limit commit history [default: 10]`))
+    expect(second.output.contains(`-h, --help`))
+}
+
+test cli_maps_subcommands_to_enum_cases {
+    source = `Command {
+        Build
+        Flash(Text)
+        TestRun(I64 Text?)
+    }
+
+    main {
+        command: Command = cli()?
+        print(command)
+    }
+    `
+    first = script(source.clone(), [`flash` `disk2`])!
+    expect(first.code == 0)
+    expect(first.output == `Flash("disk2")
+    `)
+    second = script(source, [`test-run` `-2`])!
+    expect(second.code == 0)
+    expect(second.output == `TestRun(-2 None)
+    `)
+}
+
+test cli_reserves_help_and_disables_colliding_short_flags {
+    source = `Args {
+        debug: Flag
+        dry_run: Flag
+        host: Named<Text?>
+        ports: Named<[I64]>
+    }
+
+    main {
+        options: Args = cli()?
+        print(options)
+    }
+    `
+    first = script(source.clone(), [`-h`])!
+    expect(first.code == 0)
+    expect(first.output.contains(`--dry-run`))
+    expect(not first.output.contains(`-d,`))
+    expect(first.output.contains(`--host <Text>`))
+    expect(not first.output.contains(`-h, --host`))
+    second = script(source.clone(), [`--dry-run` `--ports=3` `-p` `4` `--host=a=b`])!
+    expect(second.code == 0)
+    expect(second.output == `Args { debug: false dry_run: true host: Some("a=b") ports: [3 4] }
+    `)
+    third = script(source, [`-d`])!
+    expect(third.code == 1)
+    expect(third.errors.contains(`unknown option -d`))
+}
+
+test cli_subcommands_take_a_struct_with_its_own_options {
+    source = `Upload {
+        path: Text
+        dry_run: Flag
+    }
+
+    Command {
+        List
+        Send(Upload)
+    }
+
+    main {
+        command: Command = cli()?
+        print(command)
+    }
+    `
+    first = script(source.clone(), [`send` `-d` `file`])!
+    expect(first.code == 0)
+    expect(first.output == `Send(Upload { path: "file" dry_run: true })
+    `)
+    second = script(source, [`send` `--help`])!
+    expect(second.code == 0)
+    expect(second.output.contains(`Usage: tool send <path>`))
+    expect(second.output.contains(`-d, --dry-run`))
+}
+
+test cli_defaults_survive_explicit_code {
+    runs = project_runs([
+        `tool.hl`: `Args {
+            // Repository to clone
+            repo: Text
+            folder: Text?
+            // Clone submodules
+            recursive: Flag
+            // Limit commit history
+            depth: Named<I64> = 10
+        }
+
+        main {
+            options: Args = cli()?
+            print(options)
+        }
+        `
+    ], [[`explicit` `tool.hl`]])!
+    expect(runs[0].code == 0)
+    expect(runs[0].output.contains(`depth: Named<I64> = 10`))
+    expect(runs[0].output.contains(`recursive: Flag`))
+    first = script(runs[0].output.clone(), [`repo`])!
+    expect(first.code == 0)
+    expect(first.output.contains(`recursive: false depth: 10`))
+}
+
+test cli_defaults_work_for_inherited_and_template_fields {
+    output = checked_output(`DEFAULT_COUNT = 5
+
+    Config {
+        count: I64 = DEFAULT_COUNT * 2
+    }
+
+    Local: Config {
+        path: Text = "."
+    }
+
+    Item<T> {
+        value: T
+        count: I64 = 3
+    }
+
+    main {
+        print(Local {})
+        print(Item { value: "hi" })
+        print(cli_parse<Local>("local", []))
+        print(from_json<Local>("\{}"))
+    }
+    `, "")
+    expect(output == `Local { count: 10 path: "." }
+    Item { value: "hi" count: 3 }
+    Ok(Local { count: 10 path: "." })
+    Ok(Local { count: 10 path: "." })
+    `)
+}
+
+test cli_direct_field_uses_the_explicit_type {
+    first = script(`Args { repo: Text }
+    Other { name: Text }
+
+    main {
+        repo = cli<Args>()?.repo
+        print(repo)
+        options: Other = cli()?
+        print(options.name)
+        print(cli<Other>()?.name)
+    }
+    `, [`owner/repo`])!
+    expect(first.code == 0)
+    expect(first.output == `owner/repo
+    owner/repo
+    owner/repo
+    `)
+}
+
+test cli_checks_required_arguments_and_values {
+    output = checked_output(`Args {
+        level: I64 = 4
+        path: Text
+        port: Named<U8>
+        tags: [Text]
+    }
+
+    main {
+        print(cli_parse<Args>("pack", ["--port" "9" "docs" "--" "-h" "--port"])?)
+        print(cli_parse<Args>("pack", ["2" "docs" "-p" "8"])?)
+        print(cli_parse<Args>("pack", ["--port" "256" "docs"]))
+        print(cli_parse<Args>("pack", ["--port"]))
+        print(cli_parse<Args>("pack", ["docs"]))
+        print(cli_parse<Args>("pack", ["-p" "2" "--port=5" "docs"]))
+    }
+    `, "")
+    expect(output.lines[0] == `Args { level: 4 path: "docs" port: 9 tags: ["-h" "--port"] }`)
+    expect(output.lines[1] == `Args { level: 2 path: "docs" port: 8 tags: [] }`)
+    expect(output.contains(`expected U8 for port`))
+    expect(output.contains(`missing value`))
+    expect(output.contains(`missing option`))
+    expect(output.contains(`duplicate option`))
+}
+
+test cli_accepts_an_empty_argument_struct {
+    source = `Args {}
+    main {
+        cli<Args>()?
+        print(1)
+    }
+    `
+    first = script(source.clone(), [])!
+    expect(first.code == 0)
+    expect(first.output == `1
+    `)
+    expect(first.errors.is_empty)
+    second = script(source, [`extra`])!
+    expect(second.code == 1)
+    expect(second.errors.contains(`unexpected argument extra`))
+}

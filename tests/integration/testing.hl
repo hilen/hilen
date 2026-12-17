@@ -1,0 +1,315 @@
+test an_expect_that_holds_does_nothing_and_frees_its_values {
+    freed(`main {
+        name = "a"
+        expect(name == "a")
+        expect(name + "b" != "a")
+        expect(1 < 2)
+        expect("a" < name + "b" < "z")
+        print("done")
+    }
+    `, `done
+    `)
+}
+
+test a_failed_expect_with_no_comparison_writes_no_values {
+    stopped(`main {
+        ready = false
+        expect(ready)
+    }
+    `, `main.hl:3:5: expect(ready) failed
+    `)
+}
+
+test a_failed_expect_names_its_place_its_code_and_both_values {
+    stops(`main {
+        x = 4
+        print(x)
+        expect(x + 0 == 5)
+        print("never")
+    }
+    `, `4
+    `, `main.hl:4:5: expect(x + 0 == 5) failed, left is 4, right is 5
+    `)
+    stopped(`main {
+        name = "London"
+        expect(name != "London")
+    }
+    `, `main.hl:3:5: expect(name != "London") failed, left is "London", right is "London"
+    `)
+}
+
+test hilen_test_runs_each_test_and_shows_what_a_failed_one_printed {
+    runs = project_runs([
+        `calc.hl`: `add(x: F64, y: F64) = x + y
+
+        test adds {
+            expect(add(2, 2) == 4)
+        }
+
+        test fails {
+            print("before")
+            eprint("to stderr")
+            expect(add(2, 2) == 5)
+            print("never")
+        }
+
+        test after {
+            expect(add(1, 1) == 2)
+        }
+        `
+    ], [[`test` `calc.hl`]])!
+    expect(runs[0].code == 1)
+    expect(runs[0].output == `ok adds
+    failed fails
+        before
+        to stderr
+        calc.hl:10:5: expect(add(2, 2) == 5) failed, left is 4, right is 5
+    ok after
+    2 passed, 1 failed
+    `)
+}
+
+test hilen_test_passes_when_every_test_does {
+    runs = project_runs([
+        `calc.hl`: `test one {
+            expect(1 + 1 == 2)
+            expect(args.is_empty)
+        }
+
+        main {
+        }
+        `
+        `plain.hl`: `main {
+            print(1)
+        }
+        `
+    ], [[`test` `calc.hl`] [`test` `plain.hl`]])!
+    expect(runs[0].code == 0)
+    expect(runs[0].output == `ok one
+    1 passed, 0 failed
+    `)
+    expect(runs[1].code == 0)
+    expect(runs[1].output == `no tests
+    `)
+}
+
+test hilen_test_runs_the_tests_of_every_file_of_a_library {
+    runs = project_runs([
+        `shapes/hilen.toml`: `[package]
+        name = "shapes"
+        `
+        `shapes/area.hl`: `square F64 = a * a
+
+        test squares {
+            expect(square(3) == 9)
+        }
+        `
+        `shapes/more.hl`: `double F64 = 2 * a
+
+        test doubles {
+            expect(double(2) == 5)
+        }
+        `
+        `shapes/export.hl`: `square
+        double
+        `
+    ], [[`test` `shapes`]])!
+    expect(runs[0].code == 1)
+    expect(runs[0].output == `ok squares
+    failed doubles
+        more.hl:4:5: expect(double(2) == 5) failed, left is 4, right is 5
+    1 passed, 1 failed
+    `)
+}
+
+test a_normal_build_leaves_the_tests_out {
+    prints(`test broken {
+        expect(nope == 1)
+    }
+
+    main {
+        print(1)
+    }
+    `, `1
+    `)
+    runs = project_runs([
+        `main.hl`: `test broken {
+            expect(nope == 1)
+        }
+
+        main {
+            print(1)
+        }
+        `
+    ], [[`test` `main.hl`]])!
+    expect(runs[0].code != 0)
+    expect(runs[0].errors == #`main.hl:2:12: unknown name `nope`
+    `#)
+}
+
+test a_test_has_a_name_that_no_function_has {
+    prints(`test {
+        print(1)
+    }
+
+    test checks {
+        test()
+    }
+
+    main {
+        test()
+    }
+    `, `1
+    `)
+    runs = project_runs([
+        `main.hl`: `test {
+            print(1)
+        }
+
+        test checks {
+            test()
+        }
+
+        main {
+            test()
+        }
+        `
+    ], [[`test` `main.hl`]])!
+    expect(runs[0].output == `ok checks
+    1 passed, 0 failed
+    `)
+    clash = project_runs([
+        `main.hl`: `add F64 = a + 1
+
+        test add {
+            expect(add(1) == 2)
+        }
+        `
+    ], [[`test` `main.hl`]])!
+    expect(clash[0].code != 0)
+    expect(clash[0].errors == #`main.hl:3:6: test `add` has the name of a function, `hl run` would start the function
+    `#)
+}
+
+test a_test_is_checked_like_main {
+    runs = project_runs([
+        `main.hl`: `test one {
+            expect(true)
+        }
+
+        test one {
+            expect(true)
+        }
+        `
+    ], [[`test` `main.hl`]])!
+    expect(runs[0].code != 0)
+    expect(runs[0].errors == #`main.hl:5:6: test `one` is defined twice
+    `#)
+    second = project_runs([
+        `main.hl`: `test one {
+            5
+        }
+        `
+    ], [[`test` `main.hl`]])!
+    expect(second[0].code != 0)
+    expect(second[0].errors == #`main.hl:2:5: a test gives no value, end this line with `;`
+    `#)
+    third = project_runs([
+        `main.hl`: `test one_Two {
+            expect(true)
+        }
+        `
+    ], [[`test` `main.hl`]])!
+    expect(third[0].code != 0)
+    expect(third[0].errors == #`main.hl:1:6: test `one_Two` is written in small letters, like `one_two`
+    `#)
+}
+
+test a_failed_expect_in_a_library_names_the_file_of_the_library {
+    runs = project_runs([
+        `geo/hilen.toml`: `[package]
+        name = "geo"
+        `
+        `geo/checks.hl`: `positive F64 -> F64 {
+            expect(a > 0)
+            a
+        }
+        `
+        `geo/export.hl`: `positive
+        `
+        `app/hilen.toml`: `[package]
+        name = "app"
+
+        [dependencies]
+        geo = { path = "../geo" }
+        `
+        `app/main.hl`: `main {
+            print(geo.positive(2))
+            print(geo.positive(-1))
+        }
+        `
+    ], [[`run` `app`] [`export` `geo`]])!
+    expect(runs[0].code == 1)
+    expect(runs[0].output == `2
+    `)
+    expect(runs[0].errors.lines[0] == `checks.hl:2:5: expect(a > 0) failed, left is -1, right is 0`)
+    expect(runs[1].output.contains(`positive F64 -> F64 { .. }`))
+}
+
+test a_failed_chain_writes_the_values_it_computed {
+    stopped(`main {
+        x = 5
+        expect(0 <= x < 1)
+    }
+    `, `main.hl:3:5: expect(0 <= x < 1) failed, the values are 0, 5 and 1
+    `)
+    stopped(`main {
+        x = -1
+        expect(0 <= x < 1)
+    }
+    `, `main.hl:3:5: expect(0 <= x < 1) failed, the values are 0 and -1
+    `)
+    stops(`step F64 {
+        print(a)
+        a
+    }
+
+    main {
+        expect(step(2) < step(1) < step(3))
+    }
+    `, `2
+    1
+    `, `main.hl:7:5: expect(step(2) < step(1) < step(3)) failed, the values are 2 and 1
+    `)
+}
+
+test hilen_run_starts_a_test_by_its_name {
+    runs = project_runs([
+        `calc.hl`: `add(x: F64, y: F64) = x + y
+
+        test adds {
+            expect(add(2, 2) == 4)
+        }
+
+        test fails {
+            print("before")
+            eprint("to stderr")
+            expect(add(2, 2) == 5)
+            print("never")
+        }
+
+        test after {
+            expect(add(1, 1) == 2)
+        }
+        `
+    ], [[`run` `calc.hl` `adds`] [`run` `calc.hl` `fails`]])!
+    expect(runs[0].code == 0)
+    expect(runs[0].output == `ok adds
+    `)
+    expect(runs[1].code == 1)
+    expect(runs[1].output == `before
+    `)
+    expect(runs[1].errors.starts_with(`to stderr
+    calc.hl:10:5: expect(add(2, 2) == 5) failed, left is 4, right is 5
+    `))
+}

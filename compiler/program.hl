@@ -1,0 +1,130 @@
+SourceUnit {
+    prebuilt: Bool = false
+    path: Text
+    tree: SyntaxTree
+    package: Text = ""
+    exports: [Text] = []
+    imports: [Text] = []
+}
+
+SourceSite {
+    file: I64
+    node: I64
+    pos: LexPoint
+}
+
+ProgramType {
+    parent: I64 = -1
+    inputs: [I64] = []
+    output: I64 = -1
+    builder: I64 = -1
+    builder_case: I64 = -1
+    record: I64 = -1
+    arguments: [I64] = []
+    c_type: Text = ""
+    heap: I64 = -1
+    clone_method: I64 = -1
+    destructor: I64 = -1
+    shared: I64 = -1
+    key: I64 = -1
+    mapped: I64 = -1
+    payloads: [[I64]] = []
+    family: Text = ""
+    variants: [Text] = []
+    element: I64 = -1
+    name: Text
+    fields: [I64]
+}
+
+ProgramLocal {
+    captured: Bool = false
+    c_out: Bool = false
+    c_release: Text = ""
+    name: Text
+    ty: I64
+    site: SourceSite
+}
+
+ProgramFunction {
+    extension_owner: Text = ""
+    static_owner: I64 = -1
+    deferred: Bool = false
+    literal_result: I64 = -1
+    inferred: Bool = false
+    lambda: Bool = false
+    template: I64 = -1
+    arguments: [I64] = []
+    foreign: Bool = false
+    c_constant: Bool = false
+    c_release: Text = ""
+    asynchronous: Bool = false
+    receiver: I64 = -1
+    name: Text
+    params: [I64]
+    result: I64
+    body: I64
+    site: SourceSite
+}
+
+ProgramExpr {
+    tags: [I64] = []
+    patterns: [[PatternStep]] = []
+    bindings: [[I64]] = []
+    kind: SyntaxKind
+    site: SourceSite
+    ty: I64
+    target: I64
+    args: [I64]
+    fields: [I64]
+}
+
+ProgramStmt {
+    guard_new: Bool = false
+    iterator: I64 = -1
+    patterns: [[PatternStep]] = []
+    bindings: [[I64]] = []
+    tags: [I64] = []
+    destination: I64 = -1
+    kind: SyntaxKind
+    site: SourceSite
+    local: I64
+    inclusive: Bool
+    args: [I64]
+    blocks: [I64]
+}
+
+ProgramBlock {
+    statements: [I64]
+}
+
+TypedProgram {
+    defaults: [I64: I64] = [:]
+    embedded_files: [I64: [U8]] = [:]
+    module: Text = ""
+    tests: [I64] = []
+    headers: [Text] = []
+    libraries: [Text] = []
+    files: [SourceUnit]
+    types: [ProgramType]
+    constants: [FoldValue]
+    locals: [ProgramLocal]
+    functions: [ProgramFunction]
+    blocks: [ProgramBlock]
+    statements: [ProgramStmt]
+    expressions: [ProgramExpr]
+    entry: I64
+    ownership: ProgramOwnership
+}
+
+TypedProgram {
+    token(site: SourceSite) -> Lexeme {
+        tree = files[site.file].tree
+        tree.tokens[tree.nodes[site.node].token].clone()
+    }
+
+    problem(site: SourceSite, reason: Text) -> Text {
+        unit = files[site.file]
+        label = if unit.prebuilt and not unit.package.is_empty { "the export of `{unit.package}`" } else { unit.path.clone() }
+        "{label}:{site.pos.line}:{site.pos.column}: {reason}"
+    }
+}

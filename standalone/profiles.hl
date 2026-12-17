@@ -1,0 +1,98 @@
+BuildOptions {
+    level: Text = "-O0"
+    debug: Bool = true
+    lto: Bool = false
+    flags: [Text] = []
+}
+
+Profiles {
+    debug: BuildOptions = BuildOptions {}
+    release: BuildOptions = BuildOptions { level: "-O3" debug: false lto: true }
+}
+
+optimization(flag: Text) -> Bool {
+    flag == "-O0" or flag == "-O1" or flag == "-O2" or flag == "-O3" or flag == "-Os"
+}
+
+BuildOptions {
+    configure(reader: TomlReader, index: I64) -> Result {
+        profile = reader.nodes[index]
+        if profile.kind != "table" and profile.kind != "inline" {
+            return Err(reader.problem(profile.start, "expected a profile table"))
+        }
+        for key in profile.children.keys.sorted {
+            id = profile.children[key]
+            value = reader.nodes[id]
+            if key == "opt-level" or key == "opt_level" {
+                level = "-O{value.scalar}"
+                if not optimization(level) { return Err(reader.problem(value.start, "expected 0, 1, 2, 3 or \"s\" for opt-level")) }
+            } else if key == "debug" or key == "lto" {
+                if value.kind != "bool" { return Err(reader.problem(value.start, "expected a boolean for {key}")) }
+                if key == "debug" { debug = value.scalar == "true" } else { lto = value.scalar == "true" }
+            } else if key == "flags" {
+                if value.kind != "array" { return Err(reader.problem(value.start, "expected an array of flags")) }
+                for item in value.items {
+                    if reader.nodes[item].kind != "text" { return Err(reader.problem(reader.nodes[item].start, "expected a text flag")) }
+                    flags.append(reader.nodes[item].scalar.clone())
+                }
+            } else {
+                return Err(reader.problem(manifest_key(reader, id), "unknown profile key {key}"))
+            }
+        }
+        Ok
+    }
+
+    override_flags(words: [Text]) {
+        for word in words {
+            if optimization(word) { level = word.clone() }
+            else if word == "-g" or word == "-g0" { debug = word == "-g" }
+            else if word == "-flto" or word == "-fno-lto" { lto = word == "-flto" }
+            else { flags.append(word.clone()) }
+        }
+    }
+
+    arguments -> [Text] {
+        result = [level.clone()]
+        if debug { result.append("-g") }
+        if lto { result.append("-flto") }
+        for flag in flags { result.append(flag.clone()) }
+        result
+    }
+}
+
+Profiles {
+    configure(reader: TomlReader, index: I64) -> Result {
+        profile = reader.nodes[index]
+        if profile.kind != "table" and profile.kind != "inline" {
+            return Err(reader.problem(profile.start, "expected a profile table"))
+        }
+        for key in profile.children.keys.sorted {
+            id = profile.children[key]
+            if key == "debug" { debug.configure(reader, id)? }
+            else if key == "release" { release.configure(reader, id)? }
+            else { return Err(reader.problem(manifest_key(reader, id), "unknown profile {key}")) }
+        }
+        Ok
+    }
+}
+
+BuildOptions {
+    resolve_flags -> Result {
+        directory = current_folder?
+        separate = false
+        for i = 0..flags.count {
+            flag = flags[i].clone()
+            if separate {
+                flags[i] = join_path(directory.clone(), flag)
+                separate = false
+            } else if flag == "-I" or flag == "-L" or flag == "-isystem" or flag == "-include" {
+                separate = true
+            } else if flag.starts_with("-I") or flag.starts_with("-L") {
+                prefix = flag.part(0, 1)
+                path = flag.part(2, flag.size - 1)
+                flags[i] = prefix + join_path(directory.clone(), path.clone())
+            }
+        }
+        Ok
+    }
+}

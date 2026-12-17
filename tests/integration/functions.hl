@@ -1,0 +1,414 @@
+test a_function_written_in_place_is_a_value {
+    prints(`main {
+        half: F64 -> F64 = a / 2
+        print(half(5))
+        add: (F64, F64) -> F64 = a + b
+        print(add(1, 2))
+        pick: (Text, I64) -> Text = if b > 0 { a + "{b}" } else { a.clone() }
+        print(pick("n", 2))
+        print(pick("n", 0))
+        print(half)
+        print(add)
+    }
+    `, `2.5
+    3
+    n2
+    n
+    F64 -> F64
+    (F64, F64) -> F64
+    `)
+}
+
+test a_function_keeps_the_names_around_it {
+    freed(`main {
+        step = 10
+        words = ["x" "yy"]
+        kept = words.clone()
+        add: I64 -> I64 = a + step
+        greet: Text -> Text = "hi " + a + " " + kept[1]
+        step = 20
+        words[1] = "zz"
+        print(add(1))
+        print(greet("bob"))
+        print(step)
+    }
+    `, `11
+    hi bob yy
+    20
+    `)
+}
+
+test a_named_function_is_passed_by_its_name {
+    prints(`double F64 = 2 * a
+
+    apply(f: F64 -> F64, x: F64) = f(x)
+
+    main {
+        print(apply(double, 4))
+        print(apply(sqrt, 16))
+        f: F64 -> F64 = double
+        print(f(1.5))
+        print([4 9].map(F64(a)).map(sqrt))
+    }
+    `, `8
+    4
+    3
+    [2 3]
+    `)
+}
+
+test a_struct_an_array_and_a_function_hold_and_give_functions {
+    freed(`Op { name: Text apply: F64 -> F64 }
+
+    scale F64 -> F64 -> F64 {
+        k = a
+        k * a
+    }
+
+    main {
+        fs: [F64 -> F64] = [a + 1 a * 2]
+        f = fs[1].clone()
+        print(f(4))
+        print(fs)
+        triple = scale(3)
+        print(triple(5))
+        op = Op { name: "half" apply: a / 2 }
+        print(op.apply(9))
+        print(op)
+        grid = [[1 2] [3]]
+        print(grid.map(a.map(a * 2)))
+    }
+    `, `8
+    [F64 -> F64 F64 -> F64]
+    15
+    4.5
+    Op { name: "half" apply: F64 -> F64 }
+    [[2 4] [6]]
+    `)
+}
+
+test a_template_takes_a_function {
+    prints(`square T = a * a
+
+    twice(f: T -> T, x: T) = f(f(x))
+
+    main {
+        print(twice(a * a, 3))
+        print(twice(sqrt, 16))
+        print(twice(square(a), 2.5))
+    }
+    `, `81
+    2
+    39.0625
+    `)
+}
+
+test a_function_in_place_changes_nothing_around_it_and_leaves_no_function {
+    reject(`main {
+        total = 0
+        g: F64 -> F64 = if a > 0 { total = a
+            total } else { a }
+        print(g(1))
+    }
+    `, #`main.hl:3:32: `total` is a name of the code around this function and cannot change
+    `#)
+    reject(`main {
+        g: F64 -> F64 = if a > 0 { return 1 } else { a }
+        print(g(1))
+    }
+    `, #`main.hl:2:32: `return` leaves a function, and a function written in place leaves with its value. Write its head, like `fn(a: F64) -> F64 { return 2 * a }`
+    `#)
+    reject(`main {
+        r: Result<F64> = Ok(1)
+        g: F64 -> F64 = r? + a
+        print(1)
+    }
+    `, #`main.hl:3:22: a `?` leaves a named function, a function written in place has none
+    `#)
+}
+
+test a_template_and_a_constant_hold_functions_in_place {
+    freed(`doubled [T] = a.map(a + a)
+
+    biggest [T] -> T? {
+        best = a.first
+        a.fold(best, if a.value_or(b) < b { Some(b) } else { a })
+    }
+
+    SQUARES = [1 2 3].map(a * a)
+
+    TWICE: F64 -> F64 = 2 * a
+
+    main {
+        print(doubled([1 2]))
+        print(doubled([1.5]))
+        print(doubled(["a" "b"]))
+        print(biggest([3 9 4]))
+        print(SQUARES)
+        print(SQUARES.map(a + 1))
+        print(TWICE(4))
+        f = TWICE
+        print(f(1.5))
+    }
+    `, `[2 4]
+    [3]
+    ["aa" "bb"]
+    Some(9)
+    [1 4 9]
+    [2 5 10]
+    8
+    3
+    `)
+}
+
+test a_template_struct_holds_a_function {
+    freed(`Gate { limit: T test: T -> Bool }
+
+    main {
+        gate = Gate { limit: 3 test: a < 3 }
+        print(gate.test(2))
+        print(gate.test(gate.limit))
+        root = Gate { limit: 2.0 test: sqrt(a) > 1 }
+        print(root.test(4))
+        print(root)
+        words: Gate<Text> = Gate { limit: "" test: a.count > 3 }
+        print(words.test("pear"))
+    }
+    `, `true
+    false
+    true
+    Gate { limit: 2 test: F64 -> Bool }
+    true
+    `)
+    reject(`Rule { name: Text test: T -> Bool }
+
+    main {
+        small = Rule { name: "small" test: a < 3 }
+    }
+    `, #`main.hl:4:42: nothing here says what `T` is, so the `a` of this function has no type. Give the function a place whose type is written, like `f: F64 -> F64 = 2 * a`
+    `#)
+}
+
+test a_function_type_names_a_copy_of_a_template {
+    prints(`Pair { first: T second: T }
+
+    main {
+        g: F64? -> F64 = a.value_or(0)
+        print(g(Some(2)))
+        h: Pair<I64> -> I64 = a.first + a.second
+        print(h(Pair { first: 1 second: 2 }))
+    }
+    `, `2
+    3
+    `)
+}
+
+test a_list_can_hold_plain_functions_and_closures_together {
+    freed(`double F64 = a * 2
+
+    main {
+        step = 3
+        ops: [F64 -> F64] = [double a + step]
+        copy = ops.clone()
+        first = copy[0].clone()
+        second = copy[1].clone()
+        print(first(4))
+        print(second(4))
+    }
+    `, `8
+    7
+    `)
+}
+
+test a_lookup_distinguishes_a_function_a_closure_and_none {
+    freed(`double F64 = a * 2
+
+    main {
+        step = 3
+        ops: [Text: F64 -> F64] = ["double": double "add": a + step]
+        for key in ["double" "add" "missing"] {
+            ops.get(key) {
+                Some(op) print(op(4))
+                None print("missing")
+            }
+        }
+    }
+    `, `8
+    7
+    missing
+    `)
+}
+
+test a_list_of_plain_functions_copies_the_pointers {
+    freed(`double F64 = a * 2
+
+    main {
+        ops: [F64 -> F64] = [double a * a]
+        copy = ops.clone()
+        first = copy[0].clone()
+        second = copy[1].clone()
+        print(first(4))
+        print(second(4))
+    }
+    `, `8
+    16
+    `)
+}
+
+test a_and_b_are_names_where_no_value_has_them {
+    prints(`f(x: I64) -> I64 {
+        a = x + 1
+        a
+    }
+
+    main {
+        a = 5
+        b = 2
+        print(a + b)
+        print(f(a))
+        xs = [1 2 3]
+        print(xs.map(2 * a))
+        print(xs.map(a * b))
+        print(xs.sorted_by(a > b))
+        print(a)
+    }
+    `, `7
+    6
+    [2 4 6]
+    [2 4 6]
+    [3 2 1]
+    5
+    `)
+    reject(`twice I64 {
+        b = 1
+        a + b
+    }
+
+    main {
+        print(twice(1))
+    }
+    `, #`main.hl:2:5: `b` is the name of a value a function takes, so nothing else can have this name
+    `#)
+    reject(`V { x: I64 }
+
+    V {
+        + V {
+            b = a.x
+            V { x: x + b }
+        }
+    }
+
+    main {
+        print(V { x: 1 } + V { x: 2 })
+    }
+    `, #`main.hl:5:9: `b` is the name of a value a function takes, so nothing else can have this name
+    `#)
+    reject(`main {
+        g: I64 -> I64 = if a > 0 { b = a
+            b } else { 0 }
+        print(g(1))
+    }
+    `, #`main.hl:2:32: `b` is the name of a value a function takes, so nothing else can have this name
+    `#)
+    prints(`f(a: F64, b: F64) = a + b
+
+    main {
+        print(f(1, 2))
+    }
+    `, `3
+    `)
+    reject(`main {
+        print(a)
+    }
+    `, #`main.hl:2:11: `a` is a value of a function written in place, and no function is needed here. A name that holds one has its type written, like `f: F64 -> F64 = 2 * a`
+    `#)
+}
+
+test a_wrong_function_value_is_refused {
+    reject(`main {
+        h: (F64, F64, F64) -> F64 = a + b
+        print(1)
+    }
+    `, #`main.hl:2:35: a function written in place takes 1 or 2 values, `a` and `b`, but one of 3 values is needed here. Write a named function and pass its name
+    `#)
+    reject(`main {
+        ws: [I64] = [1 2]
+        print(ws.map(sqrt))
+    }
+    `, #`main.hl:3:18: a function that takes an `I64` is needed here, but this is a `F64 -> F64`
+    `#)
+    reject(`square T = a * a
+
+    main {
+        print([1 2].map(square))
+    }
+    `, #`main.hl:4:21: `square` is a template, so its name alone is no value. Write the call, like `square(a)`
+    `#)
+    reject(`main {
+        f: F64 -> F64 = 5
+        print(1)
+    }
+    `, #`main.hl:2:21: `f` is declared as a `F64 -> F64`, but this is an `I64`
+    `#)
+    reject(`main {
+        half: F64 -> F64 = a / 2
+        print(half(1, 2))
+    }
+    `, #`main.hl:3:11: wrong number of arguments for `half`: 1 needed, 2 given
+    `#)
+    reject(`main {
+        half: F64 -> F64 = a / 2
+        print(half == half)
+    }
+    `, #`main.hl:3:11: `==` compares 2 numbers, 2 `Bool` values, 2 texts or 2 structs, but this is a `F64 -> F64`
+    `#)
+    reject(`main {
+        half: F64 -> F64 = a / 2
+        print(half.x)
+    }
+    `, `main.hl:3:16: a function has no fields
+    `)
+    reject(`main {
+        d: [F64 -> F64: F64] = [:]
+        print(1)
+    }
+    `, #`main.hl:2:8: the key of a dictionary cannot hold an array, a dictionary, a function, a heap or a `Weak`
+    `#)
+    reject(`main {
+        f: () -> F64 = 1
+        print(1)
+    }
+    `, #`main.hl:2:8: a function value takes a value, like `F64 -> F64`
+    `#)
+}
+
+test a_library_accepts_plain_functions_and_captured_values {
+    runs = project_runs([
+        `geo/hilen.toml`: `[package]
+        name = "geo"
+        `
+        `geo/export.hl`: `apply
+        `
+        `geo/apply.hl`: `apply(f: F64 -> F64, x: F64) = f(f(x))
+        `
+        `app/hilen.toml`: `[package]
+        name = "app"
+
+        [dependencies]
+        geo = { path = "../geo" }
+        `
+        `app/main.hl`: `double F64 = a * 2
+
+        main {
+            step = 3
+            add: F64 -> F64 = a + step
+            print(geo.apply(double, 4))
+            print(geo.apply(add, 4))
+        }
+        `
+    ], [[`run` `app`]])!
+    expect(runs[0].code == 0)
+    expect(runs[0].output == `16
+    10
+    `)
+}

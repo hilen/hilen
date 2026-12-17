@@ -1,0 +1,73 @@
+Resolver {
+    record_members(record: I64) -> Set<Text> {
+        head = records[record]
+        members = Set<Text>()
+        node = program.files[head.site.file].tree.nodes[head.site.node]
+        for i = 2..node.parts.count {
+            token = program.files[head.site.file].tree.nodes[node.parts[i]].token
+            members.insert(program.files[head.site.file].tree.tokens[token].value.clone());
+        }
+        for group in head.methods {
+            tree = program.files[group.file].tree
+            methods = tree.nodes[group.node]
+            for i = 2..methods.parts.count { members.insert(tree.tokens[tree.nodes[methods.parts[i]].token].value.clone()); }
+        }
+        members
+    }
+
+    check_record_names -> Result {
+        for record = 0..records.count {
+            names_in_scope = record_members(record)
+            groups = records[record].methods.clone()
+            for group in groups {
+                file = group.file
+                members = node_at(group.node)
+                for i = 2..members.parts.count {
+                    method = node_at(members.parts[i])
+                    scope = names_in_scope.clone()
+                    for param in node_at(method.parts[2]).parts { scope.insert(name_at(param)); }
+                    for j = 0..method.parts[5] {
+                        inner = node_at(j)
+                        if inner.token < method.parts[4] or inner.token >= method.end { continue }
+                        if inner.kind == SyntaxKind.Declare or inner.kind == SyntaxKind.Bind { scope.insert(name_at(j)); }
+                        if inner.kind == SyntaxKind.Assign and node_at(inner.parts[0]).kind == SyntaxKind.Variable { scope.insert(name_at(inner.parts[0])); }
+                        if inner.kind != SyntaxKind.Call { continue }
+                        name = name_at(j)
+                        if scope.contains(name.clone()) or math_function(name) or standard_call(name) { continue }
+                        if imported(j, 1, NO_INDEX)? >= 0 or imported(j, -4, NO_INDEX)? >= 0 or imported(j, -9, NO_INDEX)? >= 0 { continue }
+                        return Err(error_at(j, "unknown function `{name}`"))
+                    }
+                }
+            }
+        }
+        Ok
+    }
+
+    check_bare_fields(head: SyntaxNode) -> Result {
+        for param in node_at(head.parts[2]).parts {
+            formal = node_at(param)
+            record = bare_record(formal.parts[0])?
+            if record < 0 { continue }
+            members = record_members(record)
+            local_name = if formal.kind == SyntaxKind.Anonymous { "a" } else { name_at(param) }
+            for i = 0..head.parts[5] {
+                node = node_at(i)
+                if node.token < head.parts[4] or node.token >= head.end or node.kind != SyntaxKind.Member { continue }
+                if node_at(node.parts[0]).kind != SyntaxKind.Variable or name_at(node.parts[0]) != local_name { continue }
+                key = name_at(i)
+                if not members.contains(key.clone()) {
+                    return Err(error_at(i, "`{records[record].name}` has no field and no method `{key}`"))
+                }
+            }
+        }
+        Ok
+    }
+}
+
+standard_call(name: Text) -> Bool {
+    given = ["print" "eprint" "expect" "refuse" "seed" "sleep" "json" "pretty_json" "from_json" "embed_text" "embed_bytes"
+        "from_bytes" "env" "args" "home" "platform" "read_input" "random" "now" "letter" "exit" "run" "run_with" "capture" "capture_with"
+        "is_symlink" "file_exists" "folder_exists" "file_name" "parent_folder" "extension" "join_path" "read_symlink" "resolve_path" "read_file" "read_bytes"
+        "read_folder" "write_bytes" "append_bytes" "make_folder" "remove_folder" "remove_file" "write_file" "copy_file" "make_symlink" "rename"]
+    given.contains(name)
+}

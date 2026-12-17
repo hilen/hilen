@@ -364,7 +364,7 @@ impl Parser<'_> {
 /// The head of `[]=` writes the type of the element behind its `->`. A
 /// body of Hilen gets the new element as its second value, `b`, and gives
 /// nothing.
-fn element_written(mut function: Function) -> Function {
+pub(super) fn element_written(mut function: Function) -> Function {
     if function.name == Overload::IndexMut.written()
         && let Some(ty) = function.result.take()
     {

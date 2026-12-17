@@ -1,0 +1,56 @@
+CEmitter {
+    builder_op(id: I64, expr: ProgramExpr, line: Text) -> Result {
+        base = place(expr.args[0])?
+        draft = program.types[program.expressions[expr.args[0]].ty].clone()
+        if expr.target == BUILDER_SET {
+            slot = expr.fields[0]
+            arg = expr.args[1]
+            value(arg)?
+            ty = program.locals[slot].ty
+            label = type_name(ty)
+            tag = case_name(ty, 0)
+            field = program.types[ty].payloads[0][0]
+            source += line
+            if owning.contains(ty) { source += "    h_drop{ty}({base}.f{slot});\n" }
+            source += "    {base}.f{slot} = ({label})\{.tag = {tag}, .f{field} = t{arg}};\n"
+            return Ok
+        }
+        owner = draft.builder
+        fields = program.types[owner].fields.clone()
+        checks: [Text] = []
+        values: [Text] = []
+        payload = not program.types[owner].payloads.is_empty
+        if draft.builder_case >= 0 {
+            fields = []
+            if payload {
+                fields = program.types[owner].payloads[draft.builder_case].clone()
+                tag = case_name(owner, draft.builder_case)
+                values.append(".tag = {tag}")
+            }
+        }
+        for i = 0..fields.count {
+            field = fields[i]
+            inner = program.locals[field].ty
+            slot = draft.fields[i]
+            ty = program.locals[slot].ty
+            tag = case_name(ty, 0)
+            part = program.types[ty].payloads[0][0]
+            set = "{base}.f{slot}.tag == {tag}"
+            content = "{base}.f{slot}.f{part}"
+            if program.types[inner].family == "Option" {
+                empty = case_name(inner, 1)
+                label = type_name(inner)
+                content = "({set} ? {content} : ({label})\{.tag = {empty}})"
+            } else { checks.append(set) }
+            values.append(".{field_path(owner, field)} = {content}")
+        }
+        if values.is_empty { values.append("0") }
+        if checks.is_empty { checks.append("true") }
+        label = type_name(owner)
+        built = "({label})\{{values.join(", ")}}"
+        if draft.builder_case >= 0 and not payload { built = case_name(owner, draft.builder_case) }
+        array_option(id, expr.ty, checks.join(" && "), built)
+        if owning.contains(expr.ty) { source += "    h_retain{expr.ty}(t{id});\n" }
+        Ok
+    }
+}

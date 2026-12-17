@@ -1,0 +1,135 @@
+test an_open_file_has_its_explicit_code_with_the_lines_it_became {
+    editor = start_editor!
+    file = editor.file("main.hl")
+    source = `double F64 = 2 * a
+
+    main {
+        x = double(4)
+        print(x)
+    }
+    `
+    written = `fn double(a: F64) -> F64 {
+        return 2.0 * a
+    }
+
+    fn main() -> Void {
+        let x: F64 = double(4.0)
+        print(x)
+    }
+    `
+    editor.clean(file, source.clone())!
+    result = editor.view("hilen/explicit", file)!
+    expect(result.at("text").string == written)
+    expect(result.at("problem").raw == "null")
+    starts = result.at("starts").items
+    expected = [0 3 4 5 6 7]
+    expect(starts.count == expected.count)
+    for i = 0..starts.count {
+        expect(starts[i].items.count == 2)
+        expect(starts[i].items[0].number == i)
+        expect(starts[i].items[1].number == expected[i])
+    }
+    uri = result.at("uri").string
+    expect(uri.starts_with("hilen:explicit/main.hl?of="))
+    expect(editor.text_at(uri)! == written)
+    editor.clean(uri, written.clone())!
+    expect(editor.hover(uri, 5, 8)! == markdown("x: F64"))
+    editor.retype(file, 2, source.split("print(x)").join("print(y)"))!
+    expect(editor.problems!.at("diagnostics").items.count == 1)
+    again = editor.view("hilen/explicit", file)!
+    expect(again.at("text").string == written)
+    expect(again.at("problem.file").raw == "null")
+    expect(again.at("problem.line").number == 4)
+    editor.end!
+}
+
+test blank_lines_between_comments_stay {
+    editor = start_editor!
+    file = editor.file("main.hl")
+    source = `// About the file.
+
+    // Runs first.
+
+    main {
+        // Says hi.
+
+        // Once.
+        print("hi")
+    }
+    `
+    editor.clean(file, source.clone())!
+    result = editor.view("hilen/explicit", file)!
+    expect(result.at("text").string == source.split(`main {`).join(`fn main() -> Void {`))
+    for pair in result.at("starts").items {
+        expect(pair.items[0].number == pair.items[1].number)
+    }
+    editor.end!
+}
+
+test a_file_of_a_project_has_its_explicit_code_and_names_the_file_with_a_problem {
+    editor = start_editor!
+    source = `main {
+        print(half(3))
+    }
+    `
+    expected = `fn main() -> Void {
+        print(half(3.0))
+    }
+    `
+    editor.put(["app/hilen.toml": APP "app/a.hl": HALF "app/b.hl": source.clone()])!
+    file = editor.file("app/b.hl")
+    editor.clean(file, source.clone())!
+    result = editor.view("hilen/explicit", file)!
+    expect(result.at("text").string == expected)
+    expect(result.at("problem").raw == "null")
+    editor.put(["app/a.hl": "half F64 = nope\n"])!
+    editor.retype(file, 2, source)!
+    editor.problems!
+    editor.problems!
+    again = editor.view("hilen/explicit", file)!
+    expect(again.at("text").string == expected)
+    expect(again.at("problem.file").string == "a.hl")
+    expect(again.at("problem.line").number == 0)
+    editor.end!
+}
+
+test a_file_of_the_standard_library_and_an_export_have_explicit_code {
+    editor = start_editor!
+    time_view = editor.view("hilen/explicit", "hilen:std/time.hl")!
+    expect(time_view.at("text").string.contains(`impl Time {
+        fn +(self: Time, a: F64) -> Time {
+    `))
+    expect(time_view.at("problem").raw == "null")
+    expect(editor.text_at(time_view.at("uri").string)! == time_view.at("text").string)
+    editor.put([
+        "geo/hilen.toml": GEO
+        "geo/a.hl": "double F64 = 2 * a\n"
+        "geo/export.hl": "double\n"
+        "app/hilen.toml": BY_PATH
+        "app/main.hl": CALL_DOUBLE
+    ])!
+    editor.clean(editor.file("app/main.hl"), CALL_DOUBLE)!
+    export = editor.exported
+    explicit = editor.view("hilen/explicit", export)!
+    expect(explicit.at("text").string.contains(`fn double(a: F64) -> F64 {`))
+    editor.end!
+}
+
+test the_export_file_has_the_code_of_its_names {
+    editor = start_editor!
+    file = editor.gm!
+    result = editor.view("hilen/explicit", file)!
+    expect(result.at("problem").raw == "null")
+    expect(result.at("text").string.starts_with(`hello -> Text = "hello from gm"
+    `))
+    expect(not result.at("text").string.contains("secret"))
+    expect(result.at("starts").items.count == 1)
+    expect(result.at("starts.0.0").number == 0)
+    expect(result.at("starts.0.1").number == 0)
+    editor.retype(file, 2, "hello\nnope\n")!
+    issues = editor.problems!.at("diagnostics").items
+    expect(issues.count == 1)
+    expect(issues[0].at("range.start").line == 1)
+    expect(issues[0].at("message").string.ends_with(#`the library `gm` has no struct, function or constant `nope``#))
+    editor.end!
+}

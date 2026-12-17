@@ -90,15 +90,19 @@ link_symbols(objects: [Text]) -> Result<[Text]> {
     Ok(symbols.needed.difference(symbols.defined).values.sorted)
 }
 
+list_text(target: Text, names: [Text]) -> Text {
+    symbols = names.join(", ")
+    out = "--- !tapi-tbd\ntbd-version: 4\ntargets: [ {target} ]\n"
+    out += "install-name: '/usr/lib/libSystem.B.dylib'\nexports:\n"
+    out += "  - targets: [ {target} ]\n    symbols: [ {symbols} ]\n...\n"
+    out
+}
+
 small_list(path: Text, target: Text, objects: [Text]) -> Text? {
     link_symbols(objects) {
         Err(_) None
         Ok(names) {
-            symbols = names.join(", ")
-            out = "--- !tapi-tbd\ntbd-version: 4\ntargets: [ {target} ]\n"
-            out += "install-name: '/usr/lib/libSystem.B.dylib'\nexports:\n"
-            out += "  - targets: [ {target} ]\n    symbols: [ {symbols} ]\n...\n"
-            write_file(path, out) {
+            write_file(path, list_text(target, names)) {
                 Ok Some(path)
                 Err(_) None
             }

@@ -1,0 +1,214 @@
+test a_library_gives_only_what_its_export_names {
+    runs = project_steps(geo_project(`Point { length }
+    area
+    uses
+    `, `main {
+        p = geo.Point { x: 3 y: 4 }
+        print(p.length)
+        print(p.x)
+        print(area(2, 3))
+        print(uses(1))
+        print(helper(1))
+    }
+
+    helper F64 = a * 10
+    `), [
+        ProjectStep.Invoke([`run` `app`])
+        ProjectStep.Invoke([`export` `geo`])
+        ProjectStep.Write(`app/main.hl` `main {
+        print(geo.helper(1))
+    }
+    `)
+        ProjectStep.Invoke([`run` `app`])
+        ProjectStep.Write(`app/main.hl` `main {
+        p = geo.Point { x: 3 y: 4 }
+        print(p.scale(2))
+    }
+    `)
+        ProjectStep.Invoke([`run` `app`])
+        ProjectStep.Write(`geo/export.hl` `Point
+    `)
+        ProjectStep.Invoke([`run` `app`])
+    ])!
+    expect(runs[0].code == 0)
+    expect(runs[0].output == `5
+    3
+    6
+    4
+    10
+    `)
+    expect(runs[1].output == `Point { x: F64 y: F64 }
+
+    Point {
+        length -> F64 = sqrt(x^2 + y^2)
+    }
+
+    area(w: F64, h: F64) -> F64 = w * h
+
+    uses F64 -> F64 { .. }
+    `)
+    expect(runs[2].code != 0)
+    expect(runs[2].errors == #`app/main.hl:2:15: the library `geo` has no function `helper`
+    `#)
+    expect(runs[3].code != 0)
+    expect(runs[3].errors == #`app/main.hl:3:13: `Point` has no method `scale`
+    `#)
+    expect(runs[4].code == 0)
+    expect(runs[4].output == `Point { x: 6 y: 8 }
+    `)
+}
+
+test a_library_needs_its_export_file {
+    runs = project_steps(geo_project(`area
+    `, `main {
+        print(area(2, 3))
+    }
+    `), [
+        ProjectStep.Invoke([`run` `app`])
+        ProjectStep.Remove(`geo/export.hl`)
+        ProjectStep.Invoke([`run` `app`])
+        ProjectStep.Invoke([`geo`])
+    ])!
+    expect(runs[0].code == 0)
+    expect(runs[0].output == `6
+    `)
+    expect(runs[1].code != 0)
+    expect(runs[1].errors == #`app: app/../geo/export.hl: the library `geo` has no such file, which names what it gives
+    `#)
+    expect(runs[2].code != 0)
+    expect(runs[2].errors == #`geo: geo/export.hl: the library `geo` has no such file, which names what it gives
+    `#)
+}
+
+test a_program_has_no_export_file {
+    runs = project_steps(geo_project(`area
+    `, `main {
+        print(area(2, 3))
+    }
+    `), [
+        ProjectStep.Write(`app/export.hl` `main
+    `)
+        ProjectStep.Invoke([`run` `app`])
+    ])!
+    expect(runs[0].code != 0)
+    expect(runs[0].errors == #`app: app/export.hl: `app` has a `main`, so it is a program, which exports nothing
+    `#)
+}
+
+test each_name_of_the_export_file_is_a_thing_of_the_library {
+    runs = project_steps(geo_project(`area
+    nope
+    `, `main {
+        print(area(2, 3))
+    }
+    `), [
+        ProjectStep.Invoke([`run` `app`])
+        ProjectStep.Write(`geo/export.hl` `area
+    Point { size }
+    `)
+        ProjectStep.Invoke([`run` `app`])
+    ])!
+    expect(runs[0].code != 0)
+    expect(runs[0].errors == #`app: app/../geo/export.hl: the library `geo` has no struct, function or constant `nope`
+    `#)
+    expect(runs[1].code != 0)
+    expect(runs[1].errors == #`app: app/../geo/export.hl: `Point` has no method `size`
+    `#)
+}
+
+test an_exported_function_gives_only_exported_structs {
+    runs = project_steps(geo_project(`area
+    make
+    `, `main {
+        print(area(2, 3))
+    }
+    `), [
+        ProjectStep.Invoke([`run` `app`])
+        ProjectStep.Write(`geo/export.hl` `area
+    make
+    Shape
+    `)
+        ProjectStep.Invoke([`run` `app`])
+    ])!
+    expect(runs[0].code != 0)
+    expect(runs[0].errors == #`app/../geo/a.hl:16:1: `make` is exported, but it gives a `Shape`, which export.hl does not name
+    `#)
+    expect(runs[1].code == 0)
+    expect(runs[1].output == `6
+    `)
+}
+
+test an_exported_template_names_only_what_the_library_gives {
+    runs = project_steps(geo_project(`twice
+    `, `main {
+        print(twice(2.5))
+    }
+    `), [
+        ProjectStep.Invoke([`run` `app`])
+        ProjectStep.Write(`geo/export.hl` `twice
+    helper
+    `)
+        ProjectStep.Invoke([`run` `app`])
+    ])!
+    expect(runs[0].code != 0)
+    expect(runs[0].errors == #`app/../geo/a.hl:18:1: export.hl gives `twice`, but its code names `helper`, which export.hl does not give
+    `#)
+    expect(runs[1].code == 0)
+    expect(runs[1].output == `3.5
+    `)
+}
+
+test a_hidden_function_changes_its_callers_value {
+    runs = project_steps(geo_project(`grow
+    `, `main {
+        xs = [1]
+        grow(xs)
+        print(xs)
+    }
+    `), [
+        ProjectStep.Write(`geo/a.hl` `helper F64 = a + 1
+    grow [F64] { a.append(helper(1)) }
+    `)
+        ProjectStep.Invoke([`export` `geo`])
+        ProjectStep.Invoke([`run` `app`])
+    ])!
+    expect(runs[0].output.contains(`{ .. mut a }`))
+    expect(runs[1].code == 0)
+    expect(runs[1].output == `[1 2]
+    `)
+}
+
+geo_project(exports: Text, app: Text) -> [Text: Text] {
+    [
+        "geo/hilen.toml": `[package]
+        name = "geo"
+        `
+        "geo/a.hl": `Point { x: F64 y: F64 }
+
+        Point {
+            length = sqrt(x^2 + y^2)
+            scale F64 = Point { x: x * a y: y * a }
+        }
+
+        Shape { side: F64 }
+
+        area(w: F64, h: F64) -> F64 = w * h
+
+        helper F64 = a + 1
+
+        uses F64 = helper(a) * 2
+
+        make -> Shape = Shape { side: 1 }
+
+        twice T = helper(a)
+        `
+        "geo/export.hl": exports
+        "app/hilen.toml": `[package]
+        name = "app"
+
+        [dependencies]
+        geo = { path = "../geo" }
+        `
+        "app/main.hl": app
+    ]
+}

@@ -1,0 +1,166 @@
+SyntaxParser {
+    pattern -> Result<I64> {
+        owner = -1
+        if qualified(at) and kind(at + 3) == LexKind.Dot or capital(at) and (kind(at + 1) == LexKind.Dot or kind(at + 1) == LexKind.Less) {
+            library = -1
+            if qualified(at) {
+                library = at
+                at += 2
+            }
+            id = name?
+            args = types(false, false)?
+            need(Dot)?
+            owner = node(TypeName, id, [library NO_INDEX args])
+        }
+        id = name?
+        if not capital(id) and (owner >= 0 or not word(id, "_")) { return Err("expected a case") }
+        parts: [I64] = [owner]
+        if not word(id, "_") and tight(at) and take(LeftParen) {
+            while peek != LexKind.RightParen {
+                if capital(at) or qualified(at) and kind(at + 3) == LexKind.Dot {
+                    parts.append(pattern?)
+                } else {
+                    if peek == LexKind.Comma { return Err("the names of a case have no `,` between them") }
+                    binding = name?
+                    ty = -1
+                    if not word(binding, "_") and take(Colon) { ty = read_type(false)? }
+                    parts.append(node(Bind, binding, [ty]))
+                }
+            }
+            if parts.count == 1 { return Err("empty case pattern") }
+            at++
+        }
+        Ok(node(Pattern, id, parts))
+    }
+
+    matching(value: I64) -> Result<I64> {
+        open = at
+        need(LeftBrace)?
+        saved = mode
+        mode = ParseMode { bare: false lines: true spaced: false }
+        parts: [I64] = [value open]
+        while peek != LexKind.RightBrace {
+            head = pattern?
+            start = nodes[head].token
+            if peek == LexKind.FatArrow { at++ }
+            if ended {
+                at = start
+                label = tokens[start].value
+                return Err("an arm has its value on the line of its case, like `{label} 4` or `{label} \{ .. }`")
+            }
+            body = -1
+            if peek == LexKind.LeftBrace {
+                body = block?
+            } else {
+                if peek == LexKind.LeftParen { mark(ArmParen) }
+                inner = expression?
+                body = node(Tail, start, [inner])
+            }
+            parts.append(node(Arm, start, [head body]))
+        }
+        at++
+        mode = saved
+        Ok(node(MatchValue, nodes[value].token, parts))
+    }
+
+    branch(start: I64) -> Result<I64> {
+        test_value = condition?
+        yes = block?
+        no = -1
+        if take(Else) {
+            index = at
+            if take(If) {
+                inner = branch(index)?
+                no = node(Tail, index, [inner])
+            } else {
+                no = block?
+            }
+        }
+        Ok(node(Branch, start, [test_value yes no]))
+    }
+
+    loop_statement -> Result<I64> {
+        id = name?
+        ty = -1
+        if take(Colon) { ty = read_type(false)? }
+        each = take(In)
+        if not each { need(Equals)? }
+        first = condition?
+        if each and peek != LexKind.DotDot and peek != LexKind.DotDotEqual {
+            body = block?
+            return Ok(node(EachLoop, id, [ty first body]))
+        }
+        dots = at
+        if not take(DotDotEqual) { need(DotDot)? }
+        last = condition?
+        body = block?
+        Ok(node(ForLoop, id, [ty first last dots body]))
+    }
+
+    statement -> Result<I64> {
+        start = at
+        fresh = take(Let)
+        if fresh or peek == LexKind.Ident and kind(at + 1) == LexKind.Colon {
+            id = name?
+            ty = -1
+            if take(Colon) { ty = read_type(true)? }
+            equals = at
+            need(Equals)?
+            value = expression?
+            if take(Else) {
+                other = block?
+                target = leaf(Variable, id)
+                return Ok(node(Guard, equals, [target ty value other start]))
+            }
+            return Ok(node(Declare, id, [ty value]))
+        }
+        if take(While) {
+            test_value = condition?
+            body = block?
+            return Ok(node(WhileLoop, start, [test_value body]))
+        }
+        if take(For) { return loop_statement }
+        if take(Return) {
+            value = -1
+            if not ended { value = expression? }
+            return Ok(node(Leave, start, [value]))
+        }
+        if take(Break) { return Ok(leaf(BreakLoop, start)) }
+        if take(Continue) { return Ok(leaf(ContinueLoop, start)) }
+        left = if take(If) { branch(start)? } else { expression? }
+        op = at
+        if take(Equals) {
+            value = expression?
+            if take(Else) {
+                other = block?
+                return Ok(node(Guard, op, [left NO_INDEX value other start]))
+            }
+            return Ok(node(Assign, op, [left value]))
+        }
+        if take(PlusPlus) { return Ok(node(Update, op, [left NO_INDEX])) }
+        if take(PlusEquals) {
+            value = expression?
+            return Ok(node(Update, op, [left value]))
+        }
+        if peek == LexKind.RightBrace { return Ok(node(Tail, op, [left])) }
+        if take(Semicolon) {
+            if peek != LexKind.RightBrace { at = op return Err("a `;` stands only behind the last value of a block, which the block then does not give") }
+            return Ok(node(Discard, op, [left]))
+        }
+        Ok(node(Evaluate, start, [left]))
+    }
+
+    block -> Result<I64> {
+        start = at
+        need(LeftBrace)?
+        saved = mode
+        mode = ParseMode { bare: false lines: true spaced: false }
+        items: [I64] = []
+        while not take(RightBrace) {
+            items.append(statement?)
+            if peek == LexKind.Semicolon { return Err("a `;` stands only behind the last value of a block, which the block then does not give") }
+        }
+        mode = saved
+        Ok(node(Block, start, items))
+    }
+}

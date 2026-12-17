@@ -1,0 +1,243 @@
+SYSTEM_SOURCE = `#include "std/file.h"
+#include "std/callbacks.h"
+#include "std/dictionary.h"
+#include "std/process.h"
+#include "std/random.h"
+#include "std/system.h"
+#include "std/time.h"
+
+static inline TextView h_view(HText text) {
+    return hilen_view(text.bytes, text.size);
+}
+
+typedef struct HKeyPosition {
+    Text key;
+    int64_t index;
+} HKeyPosition;
+
+static const hilen_type h_position_type = {
+    .size = sizeof(int64_t),
+    .key_size = sizeof(Text),
+    .value_offset = offsetof(HKeyPosition, index),
+    .slot = sizeof(HKeyPosition),
+    .key_hash = Text_hash_callback,
+    .key_same = Text_same_callback,
+};
+
+static int64_t *h_text_order(HArray *map, size_t width) {
+    if (!map->count) return NULL;
+    int64_t *order = malloc(map->count * sizeof *order);
+    if (!order) h_error("out of memory");
+    Dictionary positions = Dictionary_new(map->count, &h_position_type);
+    for (int64_t i = 0; i < map->count; i++) {
+        const HText *name = (const HText *)((const char *)map->data + i * width);
+        Text key = {.view = h_view(*name)};
+        Dictionary_put(&positions, &key, &i, &h_position_type);
+    }
+    Array keys = Dictionary_keys(&positions, &h_position_type);
+    for (int64_t i = 0; i < keys.count; i++) {
+        Text *key = &((Text *)keys.data)[i];
+        order[i] = *(int64_t *)Dictionary_index(&positions, key, &h_position_type);
+    }
+    Array_drop(keys, &(hilen_type){.size = sizeof(Text)});
+    Dictionary_drop(positions, &h_position_type);
+    return order;
+}
+
+static HText h_import_text(Text text) {
+    HText imported = {0};
+    h_extend(&imported, text.view.bytes, text.view.length);
+    Text_drop(text);
+    return imported;
+}
+
+static HArray *h_import_texts(Array list) {
+    HArray *values = h_array(__builtin_FILE(), __builtin_LINE());
+    for (int64_t i = 0; i < list.count; i++) {
+        HText text = h_import_text(((Text *)list.data)[i]);
+        h_append(values, &text, sizeof text, __builtin_FILE(), __builtin_LINE());
+    }
+    Array_drop(list, &(hilen_type){.size = sizeof(Text)});
+    return values;
+}
+
+static HArray *h_import_bytes(Array list) {
+    HArray *values = h_array(__builtin_FILE(), __builtin_LINE());
+    if (list.count) {
+        values->data = malloc(list.count);
+        if (!values->data) h_fail(__builtin_FILE(), __builtin_LINE(), "out of memory");
+        values->count = values->capacity = list.count;
+        memcpy(values->data, list.data, list.count);
+    }
+    Array_drop(list, &(hilen_type){.size = 1});
+    return values;
+}
+
+static HText h_join_path(HText folder, HText name) {
+    HText result = {0};
+    if (folder.size && (!name.size || name.bytes[0] != '/')) {
+        h_extend(&result, folder.bytes, folder.size);
+        if (name.size && folder.bytes[folder.size - 1] != '/') h_extend(&result, "/", 1);
+    }
+    h_extend(&result, name.bytes, name.size);
+    return result;
+}
+
+`
+
+PROCESS_SOURCE = `static Result_Captured h_run(HText program, HArray *args, HText folder, Array variables, Text invalid, bool collect) {
+    Array arguments = Array_new(args->count, &(hilen_type){.size = sizeof(Text)});
+    for (int64_t i = 0; i < args->count; i++)
+        ((Text *)arguments.data)[i] = (Text){.view = h_view(((HText *)args->data)[i])};
+    Result_Captured result = invalid.view.bytes
+        ? (Result_Captured){.tag = RESULT_ERR, .as.Err = {invalid}}
+        : Captured_execute(h_view(program), &arguments, h_view(folder), &variables, collect);
+    Array_drop(arguments, &(hilen_type){.size = sizeof(Text)});
+    for (int64_t i = 0; i < variables.count; i++) Text_drop(((Text *)variables.data)[i]);
+    Array_drop(variables, &(hilen_type){.size = sizeof(Text)});
+    return result;
+}
+
+`
+
+CEmitter {
+    run_call(id: I64, expr: ProgramExpr, collect: Bool) {
+        source += "    Array vars{id} = hilen_texts_new();\n    Text invalid{id} = \{0};\n"
+        folder = "(HText)\{0}"
+        if expr.args.count == 4 {
+            folder = "t{expr.args[2]}"
+            env = expr.args[3]
+            map = program.expressions[env].ty
+            source += "    for (int64_t i = 0; i < t{env}->count; i++) \{\n"
+            source += "        HPair{map} pair = ((HPair{map}*)t{env}->data)[i];\n"
+            source += "        if (!pair.key.size || memchr(pair.key.bytes, '=', pair.key.size)) \{\n"
+            source += "            invalid{id} = Text_of_c(\"invalid environment name: \");\n"
+            source += "            Text_add_assign(&invalid{id}, h_view(pair.key));\n            break;\n        }\n"
+            source += "        Text entry = Text_new(pair.key.bytes, pair.key.size);\n"
+            source += "        Text_add_assign_bytes(&entry, \"=\", 1);\n"
+            source += "        Text_add_assign(&entry, h_view(pair.value));\n"
+            source += "        Array_append(&vars{id}, &(hilen_type)\{.size = sizeof(Text)}, &entry);\n    }\n"
+        }
+        source += "    Result_Captured r{id} = h_run(t{expr.args[0]}, t{expr.args[1]}, {folder}, vars{id}, invalid{id}, {collect});\n"
+    }
+
+    system_result(id: I64, expr: ProgramExpr, name: Text, call: Text) {
+        owner = expr.ty
+        ty = type_name(owner)
+        ok = case_name(owner, 0)
+        error = case_name(owner, 1)
+        fields = program.types[owner].payloads[0].clone()
+        why = program.types[owner].payloads[1][0]
+        collect = name == "capture" or name == "capture_with"
+        running = name == "run" or name == "run_with" or collect
+        if running {
+            run_call(id, expr, collect)
+        } else {
+            result = "Result"
+            if name == "tcp_receive" or name == "read_symlink" or name == "resolve_path" or name == "read_file" or name == "current_folder" or name == "hostname" or name == "home" or name == "from_bytes" { result = "Result_Text" }
+            if name == "file_info" { result = "Result_FileInfo" }
+            if name == "read_bytes" { result = "Result_U8_list" }
+            if name == "read_folder" { result = "Result_Text_list" }
+            source += "    {result} r{id} = {call};\n"
+        }
+        source += "    {ty} t{id} = \{.tag = {ok}};\n    if (r{id}.tag == RESULT_ERR) \{\n"
+        source += "        t{id}.tag = {error};\n        t{id}.f{why} = h_import_text(r{id}.as.Err.value_0);\n"
+        if not fields.is_empty {
+            source += "    } else \{\n"
+            item = "r{id}.as.Ok.value_0"
+            if name == "file_info" {
+                slots = program.types[program.locals[fields[0]].ty].fields.clone()
+                time = program.types[program.locals[slots[1]].ty].fields.clone()
+                dest = "t{id}.f{fields[0]}"
+                source += "        {dest}.f{slots[0]} = {item}.size;\n"
+                source += "        {dest}.f{slots[1]}.f{time[0]} = {item}.modified.stamp;\n"
+                source += "        {dest}.f{slots[1]}.f{time[1]} = {item}.modified.zone;\n"
+                source += "        {dest}.f{slots[2]} = {item}.is_file;\n"
+                source += "        {dest}.f{slots[3]} = {item}.is_folder;\n"
+                source += "        {dest}.f{slots[4]} = {item}.permissions;\n"
+            } else if collect {
+                slots = program.types[program.locals[fields[0]].ty].fields.clone()
+                source += "        t{id}.f{fields[0]}.f{slots[0]} = {item}.code;\n"
+                source += "        t{id}.f{fields[0]}.f{slots[1]} = h_import_text({item}.output);\n"
+                source += "        t{id}.f{fields[0]}.f{slots[2]} = h_import_text({item}.errors);\n"
+            } else if running {
+                source += "        t{id}.f{fields[0]} = {item}.code;\n"
+                source += "        Text_drop({item}.output);\n        Text_drop({item}.errors);\n"
+            } else {
+                convert = if name == "read_folder" { "texts" } else if name == "read_bytes" { "bytes" } else { "text" }
+                source += "        t{id}.f{fields[0]} = h_import_{convert}({item});\n"
+            }
+        }
+        source += "    }\n"
+    }
+
+    system_call(id: I64, expr: ProgramExpr, name: Text, line: Text) -> Result {
+        params: [Text] = []
+        for arg in expr.args {
+            value(arg)?
+            hold(arg, false)
+            if program.expressions[arg].ty == TEXT_TYPE and name != "join_path" {
+                params.append("h_view(t{arg})")
+            } else {
+                params.append("t{arg}")
+            }
+        }
+        source += line
+        list = params.join(", ")
+        call = "hilen_{name}({list})"
+        if name == "write_bytes" or name == "append_bytes" {
+            data = params[1]
+            call = "hilen_{name}({params[0]}, &(Array)\{.data = {data}->data, .count = {data}->count})"
+        }
+        if name == "from_bytes" {
+            call = "Text_from_bytes(&(Array)\{.data = {list}->data, .count = {list}->count})"
+        }
+        ty = type_name(expr.ty)
+        if name == "eprint" {
+            arg = expr.args[0]
+            inner = program.expressions[arg].ty
+            source += "    fflush(stdout);\n"
+            print_value(inner, "t{arg}", false, "(HWriter)\{.file = stderr}")
+            source += "    fputc('\\n', stderr);\n"
+        } else if name == "seed" {
+            source += "    {call};\n"
+        } else if name == "exit" {
+            source += "    exit({list});\n"
+        } else if name == "hash" {
+            source += "    uint64_t t{id} = Text_hash({list});\n"
+        } else if name == "number" {
+            some = case_name(expr.ty, 0)
+            none = case_name(expr.ty, 1)
+            field = program.types[expr.ty].payloads[0][0]
+            source += "    Option_F64 r{id} = Text_number({list});\n    {ty} t{id} = \{.tag = {none}};\n"
+            source += "    if (r{id}.tag == OPTION_SOME) \{\n        t{id}.tag = {some};\n        t{id}.f{field} = r{id}.as.Some.value_0;\n    }\n"
+        } else if name == "env" or name == "read_line" {
+            some = case_name(expr.ty, 0)
+            none = case_name(expr.ty, 1)
+            field = program.types[expr.ty].payloads[0][0]
+            source += "    Text r{id} = {call};\n    {ty} t{id} = \{.tag = {none}};\n"
+            source += "    if (r{id}.view.bytes) \{\n        t{id}.tag = {some};\n        t{id}.f{field} = h_import_text(r{id});\n    }\n"
+        } else if name == "now" or name == "time" {
+            fields = program.types[expr.ty].fields.clone()
+            source += "    Time r{id} = {call};\n    {ty} t{id} = \{.f{fields[0]} = r{id}.stamp, .f{fields[1]} = r{id}.zone};\n"
+        } else if program.types[expr.ty].family == "Result" {
+            system_result(id, expr, name, call)
+        } else {
+            if name == "args" {
+                call = "h_import_texts({call})"
+            } else if name == "bytes" {
+                call = "h_import_bytes(Text_bytes({list}))"
+            } else if name == "words" or name == "lines" or name == "split" {
+                call = "h_import_texts(Text_{name}({list}))"
+            } else if name == "trim" {
+                call = "h_import_text(Text_trim({list}))"
+            } else if name == "join_path" {
+                call = "h_join_path({list})"
+            } else if expr.ty == TEXT_TYPE {
+                call = "h_import_text({call})"
+            }
+            source += "    {ty} t{id} = {call};\n"
+        }
+        Ok
+    }
+}

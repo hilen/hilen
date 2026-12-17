@@ -278,11 +278,12 @@ Array Array_slice(const Array *list, int64_t from, int64_t to, const hilen_type 
 }
 
 Array Array_reversed(const Array *list, const hilen_type *type) {
-    Array made = hilen_part(list, 0, list->count, type);
+    Array made = Array_new(list->count, type);
     for (int64_t at = 0; at < list->count; at++) {
         memcpy(hilen_element(&made, type, at),
                hilen_element(list, type, list->count - 1 - at), (size_t)type->size);
     }
+    hilen_each_element(&made, type, 1);
     return made;
 }
 

@@ -1,0 +1,143 @@
+ASYNC_SOURCE = `#include "std/thread.h"
+#include <stdatomic.h>
+
+static HGuard *h_guard(int64_t owner, bool wait) {
+    int64_t id = hilen_guard(owner, wait, true);
+    if (!id) return NULL;
+    HGuard *guard = malloc(sizeof *guard);
+    if (!guard) h_fail(__builtin_FILE(), __builtin_LINE(), "out of memory");
+    guard->id = id;
+    guard->refs = 1;
+    return guard;
+}
+
+`
+
+CEmitter {
+    shared_lifetime(ty: I64, drop: Bool) {
+        family = program.types[ty].family
+        action = if drop { "drop" } else { "clone" }
+        if family == "MutexGuard" {
+            if drop {
+                source += "    if (value && !--value->refs) \{ hilen_guard_drop(value->id); free(value); }\n"
+            } else {
+                source += "    if (value) value->refs++;\n"
+            }
+        } else {
+            prefix = if family == "Atomic" { "atomic" } else if family == "Task" or family == "Future" or family == "DetachedTask" { "task" } else { "shared" }
+            source += "    if (value) hilen_{prefix}_{action}(value);\n"
+        }
+    }
+
+    async_helpers {
+        source += "static const hilen_type h_desc0 = \{.size = 1};\n"
+        for ty = 1..program.types.count {
+            name = type_name(ty)
+            extra = ""
+            if owning.contains(ty) {
+                source += "static void h_duplicate{ty}(void *slot, const hilen_type *inner) \{\n"
+                copy_member(ty, "*({name}*)slot")
+                source += "}\nstatic void h_release{ty}(void *slot, const hilen_type *inner) \{\n"
+                source += "    h_drop{ty}(*({name}*)slot);\n}\n"
+                extra = ", .clone = h_duplicate{ty}, .release = h_release{ty}"
+            }
+            source += "static const hilen_type h_desc{ty} = \{.size = sizeof({name}){extra}};\n"
+        }
+        for id = 0..program.expressions.count {
+            expr = program.expressions[id].clone()
+            if makes_task(expr) { worker(id, expr) }
+        }
+    }
+
+    makes_task(expr: ProgramExpr) -> Bool {
+        if expr.kind == SyntaxKind.Schedule { return true }
+        if expr.kind == SyntaxKind.Call and expr.target >= 0 { return program.functions[expr.target].asynchronous }
+        if expr.kind == SyntaxKind.MethodCall and expr.target == ASYNC_CALL {
+            name = program.token(expr.site).value
+            return name == "receive" or name == "lock" or name == "sleep" or name == "net_wait"
+        }
+        false
+    }
+
+    worker(id: I64, expr: ProgramExpr) {
+        thread = program.types[expr.ty].family == "Thread"
+        output = program.types[expr.ty].shared
+        name = type_name(output)
+        header += "typedef struct HWork{id} \{\n"
+        if expr.args.is_empty { header += "    char empty;\n" }
+        for arg in expr.args {
+            ty = type_name(program.expressions[arg].ty)
+            header += "    {ty} arg{arg};\n"
+        }
+        header += "} HWork{id};\n"
+        source += "static void h_free_work{id}(void *ptr, const hilen_type *inner) \{\n    HWork{id} *work = ptr;\n"
+        for arg in expr.args {
+            ty = program.expressions[arg].ty
+            if owning.contains(ty) { source += "    h_drop{ty}(work->arg{arg});\n" }
+        }
+        source += "}\nstatic const hilen_type h_work{id} = \{.size = sizeof(HWork{id}), .release = h_free_work{id}};\n"
+        input = if thread { "void *input, " } else { "" }
+        source += "static void h_worker{id}({input}void *ptr, void *out) \{\n    HWork{id} *work = ptr;\n"
+        if expr.target >= 0 {
+            params: [Text] = []
+            for i = 0..expr.args.count {
+                arg = expr.args[i]
+                local = program.functions[expr.target].params[i]
+                ty = program.locals[local].ty
+                if program.ownership.takes.contains(local) and owning.contains(ty) {
+                    source += "    h_retain{ty}(work->arg{arg});\n"
+                }
+                address = if changed(local) { "&" } else { "" }
+                params.append("{address}work->arg{arg}")
+            }
+            args = params.join(", ")
+            prefix = if output == UNIT_TYPE { "" } else { "*({name}*)out = " }
+            source += "    {prefix}{symbol_name(expr.target)}({args});\n"
+        } else {
+            operation = program.token(expr.site).value.clone()
+            input_name = "work->arg{expr.args[0]}"
+            if operation == "net_wait" {
+                source += "    *(int32_t*)out = hilen_net_wait({input_name}, work->arg{expr.args[1]}, work->arg{expr.args[2]});\n"
+            } else if operation == "sleep" {
+                source += "    if (!hilen_task_pause({input_name}, true)) hilen_sleep({input_name});\n"
+            } else if operation == "receive" {
+                source += "    {name} *value = out;\n"
+                receive(output, "(*value)", input_name, true)
+            } else {
+                source += "    *(HGuard**)out = h_guard({input_name}, true);\n"
+            }
+        }
+        source += "}\n\n"
+    }
+
+    launch(id: I64, expr: ProgramExpr, line: Text) -> Result {
+        for arg in expr.args {
+            value(arg)?
+            hold(arg, false)
+        }
+        source += "{line}    HWork{id} work{id} = \{0};\n"
+        for arg in expr.args {
+            member = "work{id}.arg{arg}"
+            source += "    {member} = t{arg};\n"
+            ty = program.expressions[arg].ty
+            copy_member(ty, member)
+        }
+        family = program.types[expr.ty].family
+        output = program.types[expr.ty].shared
+        if family == "Thread" {
+            source += "    int64_t t{id} = hilen_spawn(&h_desc0, \"\", &h_work{id}, &work{id}, &h_desc{output}, h_worker{id});\n"
+        } else {
+            mode = if family == "Task" { "HILEN_SCOPED" } else if family == "DetachedTask" { "HILEN_DETACHED" } else { "HILEN_LAZY" }
+            descriptor = if output == UNIT_TYPE { "NULL" } else { "&h_desc{output}" }
+            source += "    int64_t t{id} = hilen_task_new({mode}, &h_work{id}, &work{id}, {descriptor}, h_worker{id});\n"
+        }
+        Ok
+    }
+
+    receive(ty: I64, dest: Text, base: Text, wait: Bool) {
+        some = case_name(ty, 0)
+        none = case_name(ty, 1)
+        field = program.types[ty].payloads[0][0]
+        source += "    {dest}.tag = hilen_receive({base}, &{dest}.f{field}, {wait}) ? {some} : {none};\n"
+    }
+}

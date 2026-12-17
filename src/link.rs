@@ -3,6 +3,7 @@
 //! link starts the linker itself with that line.
 
 mod line;
+#[cfg(any(test, not(bootstrap)))]
 mod list;
 
 use std::{
@@ -14,10 +15,7 @@ use std::{
 use serde::{Deserialize, Serialize};
 use tempfile::tempdir;
 
-use self::{
-    line::{Learned, learn},
-    list::small_list,
-};
+use self::line::{Learned, learn};
 use crate::{
     cache::{keep, name_of, root},
     error::Error,
@@ -103,11 +101,13 @@ pub fn link(
         if !known.works {
             return through_cc(&objects, &flags, output, false).map(drop);
         }
-        // The small list has only the C functions of the system that the
-        // standard library names.
-        let listed = c.libraries.is_empty() && !c.unlisted;
-        let small = known.small.as_ref().filter(|_| listed);
-        let list = small.and_then(|small| small_list(&folder, &small.target, &objects));
+        #[cfg(not(bootstrap))]
+        let list = known.small.as_ref()
+            .filter(|_| c.libraries.is_empty() && !c.unlisted)
+            .and_then(|small| list::small_list(&folder, &small.target, &objects));
+        // The seed compiler links before the Hilen object reader exists.
+        #[cfg(bootstrap)]
+        let list: Option<PathBuf> = None;
         if known.link(&objects, &flags, output, list.as_deref()) {
             return Ok(());
         }

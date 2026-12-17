@@ -1,0 +1,217 @@
+test temporary_owners_and_empty_slices_stay_valid {
+    freed(`main {
+        part = ["one" "two"].slice(0, 0)
+        word = "hello".part(1, 3)
+        name = ["ab" "cd"].slice(0, 0)[0]
+        nested = ["hello"].slice(0, 0)[0].part(1, 2)
+        print(name)
+        print(nested)
+        print(part)
+        print(word)
+        print(part.slice(0, -1))
+    }
+    `, `ab
+    el
+    ["one"]
+    ell
+    []
+    `)
+}
+
+test explicit_clones_can_change_and_escape {
+    freed(`first Text -> Text = a.part(0, 0).clone()
+    main {
+        xs = ["a" "b"]
+        p = xs.slice(0, 0)
+        copy = p.clone()
+        copy.append("c")
+        print(xs)
+        print(copy)
+        word = first("hello")
+        word += "!"
+        print(word)
+    }
+    `, `["a" "b"]
+    ["a" "c"]
+    h!
+    `)
+}
+
+test a_live_slice_allows_changes_to_a_different_field {
+    freed(`State { at: I64 text: Text }
+    main {
+        state = State { at: 0 text: "hello" }
+        part = state.text.part(0, 1)
+        state.at += 1
+        print(part)
+        state.text += "!"
+        print(state.text)
+    }
+    `, `he
+    hello!
+    `)
+}
+
+test nested_slices_borrow_until_the_last_read {
+    source = `read [Text] { print(a) }
+    show Text { print(a) }
+    main {
+        xs = ["a" "b" "c"]
+        outer = xs.slice(1, 2)
+        inner = outer.slice(0, 0)
+        read(inner)
+        read(xs.slice(0, 2).slice(1, 1))
+        xs.append("d")
+        print(xs.count)
+        word = "aéz"
+        part = word.part(1, 3)
+        letter_pair = part.part(0, 1)
+        show(letter_pair)
+        word += "!"
+        print(word)
+    }
+    `
+    freed(source.clone(), `["b"]
+    ["b"]
+    4
+    é
+    aéz!
+    `)
+    copies(source.clone(), 0)
+    c = generated_c(source)
+    expect(c.contains(`Array_slice_view(`))
+    expect(c.contains(`Text_part_view(`))
+    expect(not c.contains(`Array_slice(`))
+    expect(not c.contains(`Text_part(`))
+}
+
+test a_live_slice_protects_the_original {
+    rejects_with(`main {
+        xs = [1 2]
+        word = "abc"
+        p = xs.slice(0, 1)
+        xs.append(3)
+        print(p)
+    }
+    `, `borrowed`)
+    rejects_with(`main {
+        xs = [1 2]
+        word = "abc"
+        p = xs.slice(0, 1)
+        q = p.slice(0, 0)
+        xs[0] = 4
+        print(q)
+    }
+    `, `borrowed`)
+    rejects_with(`main {
+        xs = [1 2]
+        word = "abc"
+        p = word.part(0, 0)
+        word += "!"
+        print(p)
+    }
+    `, `borrowed`)
+    rejects_with(`main {
+        xs = [1 2]
+        word = "abc"
+        p = xs.slice(0, 1)
+        moved = xs
+        print(p)
+    }
+    `, `borrowed`)
+}
+
+test keeping_or_changing_a_slice_requires_a_clone {
+    rejects_with(`main {
+        xs = [1 2]
+        word = "abc"
+        p = xs.slice(0, 1)
+        p.append(3)
+    }
+    `, `clone`)
+    rejects_with(`main {
+        xs = [1 2]
+        word = "abc"
+        p = xs.slice(0, 1)
+        p[0] = 4
+    }
+    `, `clone`)
+    rejects_with(`main {
+        xs = [1 2]
+        word = "abc"
+        p = word.part(0, 0)
+        p += "!"
+    }
+    `, `clone`)
+    rejects_with(`main {
+        xs = [1 2]
+        word = "abc"
+        p = xs.slice(0, 1)
+        kept = [p]
+    }
+    `, `clone`)
+    rejects_with(`main {
+        xs = [1 2]
+        word = "abc"
+        names: [Text] = []
+        names.append(word.part(0, 0))
+    }
+    `, `clone`)
+    rejects_with(`first Text -> Text = a.part(0, 0)
+    main {}
+    `, `clone`)
+    rejects_with(`first [Text] -> [Text] { p = a.slice(0, 0)
+        p
+    }
+    main {}
+    `, `clone`)
+}
+
+test comparing_views_and_iterating_heaps_do_not_copy {
+    source = `Node { id: I64 }
+    main {
+        nodes = [Heap.new(Node { id: 1 }) Heap.new(Node { id: 2 })]
+        view = nodes.slice(0, 0)
+        for n in view {
+            print(n.id)
+        }
+        word = "abcd"
+        left = word.part(0, 1)
+        right = word.part(2, 3)
+        print(left < right)
+        print(nodes.count)
+    }
+    `
+    freed(source.clone(), `1
+    true
+    2
+    `)
+    copies(source, 0)
+}
+
+test mutable_calls_and_consuming_loops_cannot_take_slices {
+    rejects_with(`change [Text] { a.append("x") }
+    main {
+        xs = ["a"]
+        part = xs.slice(0, 0)
+        kept: [Text] = []
+        change(part)
+    }
+    `, `clone`)
+    rejects_with(`change [Text] { a.append("x") }
+    main {
+        xs = ["a"]
+        part = xs.slice(0, 0)
+        kept: [Text] = []
+        for word in part { kept.append(word) }
+    }
+    `, `clone`)
+    rejects_with(`change [Text] { a.append("x") }
+    main {
+        xs = ["a"]
+        part = xs.slice(0, 0)
+        kept: [Text] = []
+        kept.append(part[0])
+    }
+    `, `clone`)
+}

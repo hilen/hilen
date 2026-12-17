@@ -1,0 +1,733 @@
+test a_heap_is_read_and_changed_where_it_is {
+    freed(`Point {
+        x: F64
+        y: F64
+    }
+
+    Point {
+        shift F64 {
+            x += a
+        }
+    }
+
+    main {
+        h = Heap.new(Point { x: 1 y: 2 })
+        print(h)
+        print(h.x)
+        h.y = 5
+        print(h)
+        h.shift(10)
+        print(h.x)
+        w: Weak<Point> = h
+        print(w)
+        print(w.x)
+        w.x = 7
+        print(h.x)
+        other = h
+        print(other.y)
+        print(w)
+    }
+    `, `Heap<Point> { x: 1 y: 2 }
+    1
+    Heap<Point> { x: 1 y: 5 }
+    11
+    Weak<Point>
+    11
+    7
+    5
+    Weak<Point>
+    `)
+}
+
+test a_tree_points_up_with_weak_values {
+    freed(`Node {
+        value: I64
+        parent: Weak<Node>
+        kids: [Heap<Node>]
+    }
+
+    Node {
+        adopt Heap<Node> {
+            kids.append(a)
+        }
+    }
+
+    sum Weak<Node> -> I64 {
+        total = a.value
+        for kid in a.kids {
+            total += sum(kid)
+        }
+        total
+    }
+
+    main {
+        root = Heap.new(Node { value: 1 parent: Weak.empty kids: [] })
+        kid = Heap.new(Node { value: 2 parent: root kids: [] })
+        root.adopt(kid)
+        leaf = Heap.new(Node { value: 3 parent: root.kids[0] kids: [] })
+        root.kids[0].adopt(leaf)
+        print(sum(root))
+        print(root.kids[0].parent.value)
+        up = root.kids[0].kids[0].parent.clone()
+        print(up.value)
+        print(root.kids.count)
+        print(root.parent)
+    }
+    `, `6
+    1
+    2
+    1
+    Weak<Node> empty
+    `)
+}
+
+test a_weak_is_empty_once_its_heap_is_dropped {
+    freed(`Box {
+        value: I64
+    }
+
+    keep Weak<Box> -> I64 = a.value
+
+    main {
+        w: Weak<Box> = Weak.empty
+        print(w)
+        h = Heap.new(Box { value: 4 })
+        w = h
+        print(keep(w))
+        h = Heap.new(Box { value: 5 })
+        print(w)
+        print(h.value)
+    }
+    `, `Weak<Box> empty
+    4
+    Weak<Box> empty
+    5
+    `)
+}
+
+test a_moved_heap_has_no_value {
+    reject(`B {
+        v: I64
+    }
+
+    main {
+        h = Heap.new(B { v: 1 })
+        g = h
+        print(h.v)
+    }
+    `, #`main.hl:8:11: `h` moved away on line 7, so it has no value here
+    `#)
+}
+
+test a_list_of_heaps_is_walked_and_changed {
+    freed(`Node {
+        value: I64
+        next: Heap<Node>?
+    }
+
+    total Weak<Node> -> I64 {
+        sum = a.value
+        next = a.next else { return sum }
+        sum + total(next)
+    }
+
+    main {
+        last = Heap.new(Node { value: 3 next: None })
+        middle = Heap.new(Node { value: 2 next: last })
+        head = Heap.new(Node { value: 1 next: middle })
+        print(total(head))
+        print(head.next!.value)
+        head.next!.value = 20
+        print(total(head))
+        second: Weak<Node> = head.next!
+        print(second.next!.value)
+        held: Heap<Node>? = Heap.new(Node { value: 9 next: None })
+        owner = held else { return }
+        print(owner.value)
+        stack = [Heap.new(Node { value: 4 next: None }) Heap.new(Node { value: 5 next: None })]
+        top = stack.pop()!
+        print(top.value)
+        print(stack.count)
+        for node in stack {
+            print(node.value)
+        }
+    }
+    `, `6
+    2
+    24
+    3
+    9
+    5
+    1
+    4
+    `)
+}
+
+test a_heap_gives_its_value_where_the_value_is_wanted {
+    freed(`Point {
+        x: F64
+        y: F64
+    }
+
+    length Point -> F64 = sqrt(a.x * a.x + a.y * a.y)
+
+    main {
+        h = Heap.new(Point { x: 3 y: 4 })
+        print(length(h))
+        w: Weak<Point> = h
+        print(length(w))
+        copy: Point = h
+        h.x = 0
+        print(copy)
+        print(h)
+    }
+    `, `5
+    5
+    Point { x: 3 y: 4 }
+    Heap<Point> { x: 0 y: 4 }
+    `)
+}
+
+test a_heap_moves_once {
+    reject(`Node {
+        value: I64
+        next: Heap<Node>?
+    }
+
+    main {
+        h = Heap.new(Node { value: 1 next: None })
+        nodes: [Heap<Node>] = []
+        for i in [1 2] {
+            nodes.append(h)
+        }
+    }
+    `, #`main.hl:10:22: `h` moves in a loop, so the next round has no value for it. Give it a new value in the loop after the move
+    `#)
+    reject(`Node {
+        value: I64
+        next: Heap<Node>?
+    }
+
+    main {
+        h = Heap.new(Node { value: 1 next: None })
+        if true {
+            g = h
+        }
+        print(h.value)
+    }
+    `, #`main.hl:11:11: `h` moved away on line 9, so it has no value here
+    `#)
+    reject(`Node {
+        value: I64
+        next: Heap<Node>?
+    }
+
+    main {
+        first = Heap.new(Node { value: 1 next: None })
+        second = Heap.new(Node { value: 2 next: first })
+        taken: Heap<Node>? = second.next
+    }
+    `, #`main.hl:9:33: a `Heap<Node>?` cannot move out of a heap, which keeps its value
+    `#)
+    reject(`Node {
+        value: I64
+        next: Heap<Node>?
+    }
+
+    show Weak<Node> = a.value
+
+    main {
+        first = Heap.new(Node { value: 1 next: None })
+        print(show(first.next))
+    }
+    `, #`main.hl:10:22: a `Weak<Node>` is needed here, but this is a `Heap<Node>?`
+    `#)
+    reject(`main {
+        keys = [Heap.new(1): 2]
+    }
+    `, #`main.hl:2:18: the key of a dictionary cannot hold an array, a dictionary, a function, a heap or a `Weak`
+    `#)
+}
+
+test a_loop_that_returns_leaves_its_node_free {
+    freed(`Node {
+        items: [I64]
+        kids: [Heap<Node>]
+    }
+
+    first Weak<Node> -> I64 {
+        for kid in a.kids {
+            return kid.items.count
+        }
+        -1
+    }
+
+    main {
+        n = Heap.new(Node { items: [] kids: [Heap.new(Node { items: [7] kids: [] })] })
+        print(first(n))
+        n.items.append(1)
+        print(n.items)
+    }
+    `, `1
+    [1]
+    `)
+}
+
+test a_value_that_holds_a_heap_is_lent_and_never_copied {
+    freed(`Node {
+        value: I64
+    }
+
+    Tree {
+        root: Heap<Node>
+        count: I64
+    }
+
+    grow Tree {
+        a.count = 1
+    }
+    main {
+        t = Tree { root: Heap.new(Node { value: 3 }) count: 0 }
+        grow(t)
+        print(t.count)
+    }
+    `, `1
+    `)
+    reject(`Node {
+        value: I64
+    }
+
+    Tree {
+        root: Heap<Node>
+        count: I64
+    }
+
+    main {
+        t = Tree { root: Heap.new(Node { value: 1 }) count: 0 }
+        f: I64 -> I64 = a + t.count
+    }
+    `, #`main.hl:12:23: a function written in place cannot keep `t`, which holds a heap
+    `#)
+    freed(`Node {
+        value: I64
+    }
+
+    Tree {
+        root: Heap<Node>
+        count: I64
+    }
+
+    main {
+        t = Tree { root: Heap.new(Node { value: 1 }) count: 0 }
+        for i in [t] {
+            print(i.root.value)
+        }
+    }
+    `, `1
+    `)
+}
+
+test json_writes_and_reads_a_heap_and_refuses_a_weak {
+    freed(`Node {
+        value: I64
+        next: Heap<Node>?
+    }
+
+    main {
+        n = Heap.new(Node { value: 1 next: Heap.new(Node { value: 2 next: None }) })
+        print(json(n))
+        back: Node = from_json("\{\"value\":3,\"next\":\{\"value\":4}}")!
+        print(back)
+        print(back.next!.value)
+    }
+    `, `{"value":1,"next":{"value":2}}
+    Node { value: 3 next: Some(Heap<Node> { value: 4 next: None }) }
+    4
+    `)
+    reject(`Node {
+        value: I64
+        up: Weak<Node>
+    }
+
+    main {
+        n = Heap.new(Node { value: 1 up: Weak.empty })
+        print(json(n))
+    }
+    `, #`main.hl:8:11: json cannot write the field up of Node, a `Weak` has no form in JSON. Give Node a method `json`, for the field `up`, in line 120 of `value` with `T` as `Node`
+    `#)
+    reject(`Node {
+        value: I64
+        up: Weak<Node>
+    }
+
+    main {
+        back: Node = from_json("")!
+    }
+    `, #`main.hl:7:18: from_json cannot read the field up of Node, a `Weak` has no form in JSON, for the field `up`, in line 352 of `value` with `T` as `Node`
+    `#)
+}
+
+test get_of_a_weak_gives_its_value_while_it_is_there {
+    freed(`Box {
+        value: I64
+    }
+
+    Node {
+        value: I64
+        kids: [Heap<Node>]
+    }
+
+    main {
+        h = Heap.new(Box { value: 4 })
+        w: Weak<Box> = h
+        print(w.get)
+        w.get {
+            Some(held) print(held.value)
+            None print("gone")
+        }
+        alive = w.get else { return }
+        print(alive.value)
+        h = Heap.new(Box { value: 5 })
+        print(w.get)
+        empty: Weak<Box> = Weak.empty
+        print(empty.get)
+        n = Heap.new(Node { value: 7 kids: [Heap.new(Node { value: 8 kids: [] })] })
+        m: Weak<Node> = n
+        print(m.get!.kids.count)
+        print(m.get!.value)
+    }
+    `, `Some(Box { value: 4 })
+    4
+    4
+    None
+    None
+    1
+    7
+    `)
+}
+
+test the_methods_of_std_heap_hilen_are_there {
+    freed(`Box {
+        value: I64
+    }
+
+    main {
+        h = Heap.new(Box { value: 1 })
+        w = h.weak
+        print(w.alive)
+        print(w.value)
+        h = Heap.new(Box { value: 2 })
+        print(w.alive)
+    }
+    `, `true
+    1
+    false
+    `)
+}
+
+test print_shows_a_heap_as_its_type_and_its_value_in_braces {
+    freed(`Shape {
+        Circle(F64)
+        Rect(F64 F64)
+    }
+
+    Spot {
+        x: F64
+        y: F64
+    }
+
+    Spot {
+        text = "({x}, {y})"
+    }
+
+    Node {
+        value: I64
+        next: Heap<Node>?
+    }
+
+    main {
+        print(Heap.new(1))
+        print([Heap.new(1) Heap.new(2)])
+        print(Heap.new([1 2]))
+        print(Heap.new(Shape.Rect(3 4)))
+        print(Heap.new(Spot { x: 1 y: 2 }))
+        print(Heap.new("hi"))
+        print(Heap.new(Node { value: 1 next: Heap.new(Node { value: 2 next: None }) }))
+        w: Weak<Spot> = Weak.empty
+        print(w)
+    }
+    `, `Heap<I64> { 1 }
+    [Heap<I64> { 1 } Heap<I64> { 2 }]
+    Heap<[I64]> { [1 2] }
+    Heap<Shape> { Rect(3 4) }
+    Heap<Spot> { (1, 2) }
+    Heap<Text> { "hi" }
+    Heap<Node> { value: 1 next: Some(Heap<Node> { value: 2 next: None }) }
+    Weak<Spot> empty
+    `)
+}
+
+test an_array_of_heaps_cannot_change_in_its_loop {
+    reject(`Node {
+        value: I64
+        kids: [Heap<Node>]
+    }
+
+    main {
+        nodes = [Heap.new(Node { value: 1 kids: [] })]
+        for n in nodes {
+            nodes.append(Heap.new(Node { value: n.value kids: [] }))
+        }
+    }
+    `, #`main.hl:9:15: `append` changes an array, and `nodes` is an array that a `for` loop walks, which cannot change
+    `#)
+    reject(`Node {
+        value: I64
+        kids: [Heap<Node>]
+    }
+
+    main {
+        t = Node { value: 1 kids: [Heap.new(Node { value: 2 kids: [] })] }
+        for k in t.kids {
+            t = Node { value: 3 kids: [] }
+        }
+    }
+    `, #`main.hl:9:9: `t.kids` is an array that a `for` loop walks and cannot change
+    `#)
+}
+
+test the_nodes_of_a_walked_array_can_change {
+    freed(`Node {
+        value: I64
+        kids: [Heap<Node>]
+    }
+
+    main {
+        nodes = [Heap.new(Node { value: 1 kids: [] }) Heap.new(Node { value: 2 kids: [] })]
+        for n in nodes {
+            nodes[0].value += n.value
+            nodes[1].kids.append(Heap.new(Node { value: 5 kids: [] }))
+        }
+        print(nodes[0].value)
+        print(nodes[1].kids.count)
+    }
+    `, `4
+    2
+    `)
+}
+
+test take_invalidates_weak_references_and_preserves_the_value {
+    freed(`Node { name: Text }
+    main {
+        h = Heap.new(Node { name: "one" })
+        w = h.weak
+        other = h.weak
+        node = h.take()
+        print(w.alive)
+        print(other.get)
+        print(node.name)
+        print(Heap.new("two").take())
+    }
+    `, `false
+    None
+    one
+    two
+    `)
+}
+
+test take_moves_nested_heaps_out_of_a_loop {
+    freed(`Node { label: Text }
+    Tree { root: Heap<Node> }
+    main {
+        trees = [Heap.new(Tree { root: Heap.new(Node { label: "a" }) }) Heap.new(Tree { root: Heap.new(Node { label: "b" }) })]
+        for owner in trees {
+            tree = owner.take()
+            node = tree.root.take()
+            print(node.label)
+        }
+    }
+    `, `a
+    b
+    `)
+}
+
+test take_drops_only_the_new_owner {
+    freed(`File { name: Text }
+    File {
+        drop { print("close {name}") }
+    }
+    main {
+        h = Heap.new(File { name: "one" })
+        file = h.take()
+        print(file.name)
+    }
+    `, `one
+    close one
+    `)
+}
+
+test take_preserves_child_owners_and_expires_self_references {
+    freed(`Node { name: Text me: Weak<Node> child: Heap<Node>? }
+    main {
+        child = Heap.new(Node { name: "child" me: Weak.empty child: None })
+        w = child.weak
+        h = Heap.new(Node { name: "parent" me: Weak.empty child: Some(child) })
+        h.me = h
+        node = h.take()
+        print(node.me.alive)
+        print(w.alive)
+        print(node.child!.name)
+    }
+    `, `false
+    true
+    child
+    `)
+}
+
+test take_chains_through_an_owned_field {
+    freed(`Tree { root: Heap<Text> }
+    main {
+        h = Heap.new(Tree { root: Heap.new("one") })
+        print(h.take().root.take())
+    }
+    `, `one
+    `)
+}
+
+test a_gone_or_empty_weak_stops_the_program {
+    stops(`Box {
+        value: I64
+    }
+
+    main {
+        w: Weak<Box> = Weak.empty
+        h = Heap.new(Box { value: 1 })
+        w = h
+        print(w.value)
+        h = Heap.new(Box { value: 2 })
+        print(w.value)
+    }
+    `, `1
+    `, #`error: the `Box` of this `Weak` is gone
+    `#)
+    stops(`Box {
+        value: I64
+    }
+
+    main {
+        w: Weak<Box> = Weak.empty
+        print(w.value)
+    }
+    `, "", #`error: this `Weak<Box>` is empty
+    `#)
+}
+
+test a_node_in_use_cannot_be_reached_or_changed {
+    stops(`Node {
+        value: I64
+        me: Weak<Node>
+    }
+
+    Node {
+        poke {
+            value = 1
+            print(me.value)
+        }
+    }
+
+    main {
+        n = Heap.new(Node { value: 0 me: Weak.empty })
+        n.me = n
+        n.poke()
+    }
+    `, "", #`error: this `Node` is in use by a changing method
+    `#)
+    stops(`Node {
+        items: [I64]
+        kids: [Heap<Node>]
+        me: Weak<Node>
+    }
+
+    main {
+        n = Heap.new(Node { items: [] kids: [Heap.new(Node { items: [] kids: [] me: Weak.empty })] me: Weak.empty })
+        n.me = n
+        for kid in n.kids {
+            print(kid.items.count)
+            n.me.items.append(1)
+        }
+    }
+    `, `0
+    `, #`error: this `Node` is in use by a loop or a call, so it cannot change now
+    `#)
+}
+
+test a_function_written_in_place_keeps_a_weak_to_a_heap {
+    freed(`Counter {
+        value: I64
+    }
+
+    main {
+        c = Heap.new(Counter { value: 5 })
+        plus: I64 -> I64 = a + c.value
+        print(plus(1))
+        c.value = 10
+        print(plus(1))
+    }
+    `, `6
+    11
+    `)
+    stops(`Counter {
+        value: I64
+    }
+
+    main {
+        c = Heap.new(Counter { value: 5 })
+        plus: I64 -> I64 = a + c.value
+        c = Heap.new(Counter { value: 0 })
+        print(plus(1))
+    }
+    `, "", #`error: the `Counter` of this `Weak` is gone
+    `#)
+}
+
+test take_needs_a_live_owner {
+    rejects_with(`main {
+        h = Heap.new("one")
+        w = h.weak
+        print(h.take())
+        print(h)
+    }
+    `, `moved away on line 4`)
+    rejects_with(`main {
+        h = Heap.new("one")
+        w = h.weak
+        print(w.take())
+        print(h)
+    }
+    `, `take`)
+}
+
+test take_rejects_borrowed_heaps {
+    rejects_with(`Node { child: Heap<Text> }
+    main {
+        h = Heap.new(Node { child: Heap.new("one") })
+        print(h.child.take())
+    }
+    `, `cannot move out of a heap`)
+    rejects_with(`read(a: &Heap<Text>) -> Text = a.take()
+    main {}
+    `, `lent`)
+}
+
+test take_refuses_a_live_weak_borrow {
+    expect(stop_report(`Node { words: [Text] }
+    main {
+        h = Heap.new(Node { words: ["one"] })
+        w = h.weak
+        for word in w.words {
+            print(h.take())
+            return
+        }
+    }
+    `).errors.contains(`in use by a loop or a call`))
+}

@@ -1,0 +1,221 @@
+FORMULA = `f F64 = a^2 + 3*a
+
+main {
+    print(f(4) / 2)
+    print(5344535435783465346875643584368954369853469854365983476534987564398756)
+}
+`
+
+FORMULA_PRINTS = `14
+5.344535435783466e+69
+`
+
+test a_file_named_functions_runs {
+    runs = run_in("functions.hl", `main {
+        print(1)
+    }
+    `, 2, false)!
+    expect(runs.count == 2)
+    for result in runs {
+        expect(result.code == 0)
+        expect(result.output == `1
+        `)
+    }
+}
+
+check_time(text: Text) {
+    parts = text.split(" ")
+    expect(parts.count == 2)
+    parts[0].number {
+        Some(number) {}
+        None { expect(false) }
+    }
+    expect(parts[1] == "ms" or parts[1] == "s")
+}
+
+test run_builds_the_program_and_starts_it {
+    runs = run_in("main.hl", FORMULA, 1, true)!
+    expect(runs[0].code == 0)
+    expect(runs[0].output == FORMULA_PRINTS)
+    told = runs[0].errors
+    prefix = "built in "
+    expect(told.starts_with(prefix))
+    expect(told.ends_with("\n"))
+    times = told.part(prefix.size, told.size - 2).split(", ran in ")
+    expect(times.count == 2)
+    check_time(times[0])
+    check_time(times[1])
+}
+
+test run_of_a_source_with_a_mistake_starts_nothing {
+    runs = run_in("main.hl", `f F64 {
+        a
+    }
+    `, 1, true)!
+    expect(runs[0].code == 1)
+    expect(runs[0].output.is_empty)
+    expect(runs[0].errors.ends_with(#`main.hl: no `main` function, a program starts in `main { }`
+    `#))
+}
+
+test a_formula_calls_another_function {
+    expect(successful(attempt(FORMULA, [:], false)!).output == FORMULA_PRINTS)
+}
+
+test operators_follow_the_order_of_hilen {
+    found = values(["1 + 2 * 3" "(1 + 2) * 3" "7 - 2 - 1" "8 / 4 / 2" "-2^2" "2^3^2" "2.0^-1" "2^10"])
+    expect(found == `7
+    9
+    4
+    1
+    -4
+    512
+    0.5
+    1024
+    `)
+}
+
+test numbers_print_in_their_shortest_form {
+    found = values([
+        "100" "1500" "-0.0" "0.0 * -1" "1.0 / 3" "0.1 + 0.2"
+        "1e20" "1.5e-7" "1.0 / 0" "-1.0 / 0" "0.0 / 0 - 0.0 / 0"
+    ])
+    expect(found == `100
+    1500
+    0
+    0
+    0.3333333333333333
+    0.30000000000000004
+    1e+20
+    1.5e-07
+    inf
+    -inf
+    nan
+    `)
+}
+
+test functions_take_several_values {
+    source = `area(width: F64, height: F64) {
+        width * height
+    }
+
+    double F64 = 2 * a
+
+    main {
+        print(double(area(3, 4)))
+        print(area(1.5, 2))
+    }
+    `
+    program = successful(attempt(source, [:], false)!)
+    expect(program.output == `24
+    3
+    `)
+}
+
+test an_unknown_function_is_refused {
+    reject(`main {
+        print(g(1))
+    }
+    `, #`main.hl:2:11: unknown function `g`
+    `#)
+}
+
+test an_unknown_name_is_refused {
+    reject(`f F64 {
+        y
+    }
+    `, #`main.hl:2:5: unknown name `y`
+    `#)
+}
+
+test a_wrong_number_of_arguments_is_refused {
+    reject(`f F64 {
+        a
+    }
+
+    main {
+        print(f(1, 2))
+    }
+    `, #`main.hl:6:11: wrong number of arguments for `f`: 1 needed, 2 given
+    `#)
+}
+
+test a_call_without_a_value_is_not_a_number {
+    reject(`main {
+        print(1 + print(1))
+    }
+    `, `main.hl:2:15: this call gives no value, but a number is needed here
+    `)
+}
+
+test a_call_without_a_value_cannot_be_printed {
+    reject(`main {
+        print(print(1))
+    }
+    `, `main.hl:2:11: this call gives no value, but a value is needed here
+    `)
+}
+
+test a_function_with_a_written_result_needs_a_value {
+    reject(`f -> F64 {
+    }
+    `, #`main.hl:2:1: `f` must give a `F64`, but its body ends without a value
+    `#)
+}
+
+test a_broken_formula_is_refused {
+    reject(`main {
+        print(1 +)
+    }
+    `, #`main.hl:2:14: expected a number, a name or `(`, found `)`
+    `#)
+}
+
+test a_program_needs_a_main {
+    reject(`f {
+    }
+    `, #`main.hl: no `main` function, a program starts in `main { }`
+    `#)
+}
+
+test main_rejects_other_return_types {
+    reject(`main {
+        1 + 2
+    }
+    `, #`main.hl:2:7: `main` can only give a `U8` exit code, end this line with `;` to discard the value
+    `#)
+    reject(`main F64 {
+    }
+    `, #`main.hl:1:1: `main` takes no parameters
+    `#)
+    reject(`main -> F64 {
+        1
+    }
+    `, #`main.hl:1:1: `main` can only give `Void` or a `U8` exit code, remove `-> F64`
+    `#)
+}
+
+test print_writes_a_text {
+    source = `main {
+        print("Ip V4")
+        print("say \"hi\"\tand \\ go\nnext")
+        print("")
+    }
+    `
+    program = successful(attempt(source, [:], false)!)
+    expect(program.output == `Ip V4
+    say "hi"	and \ go
+    next
+
+    `)
+    reject(`main {
+        print("abc
+    }
+    `, #`main.hl:2:11: this text has no `"` at its end, a text ends on its line
+    `#)
+    reject(`main {
+        print("a\q")
+    }
+    `, #`main.hl:2:13: a text knows the escapes `\"`, `\\`, `\{`, `\n` and `\t`
+    `#)
+}

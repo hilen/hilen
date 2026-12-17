@@ -1,7 +1,7 @@
 //! An `if` as a value. A condition the checker knows keeps 1 block, and
 //! the other one is not even read.
 
-use super::body::Scope;
+use super::{body::Scope, typing::{ExpressionRule as Rule, Operation}};
 use crate::{
     ast,
     error::{Error, Pos},
@@ -34,44 +34,37 @@ impl<'a> Scope<'a> {
         let declared = self.locals.len();
         let mut first = self.block(then, hint)?;
         let given = first.ty();
-        let then_end = self.branch_ends(&before);
-        let mut else_end = None;
+        let then_end = (!then.leaves()).then_some(self.branch_ends(&before));
+        let else_end;
         let (mut second, ty) = match otherwise {
             Some(block) => {
                 let second = self.block(block, hint.or(Some(given)))?;
-                let ended = self.branch_ends(&before);
-                if !block.leaves() {
-                    else_end = Some(ended);
-                }
+                else_end = (!block.leaves()).then_some(self.branch_ends(&before));
                 let other = second.ty();
-                // A block that ends with `return` or leaves its loop gives
-                // no value that could differ from the other one.
-                if then.leaves() {
-                    (second, other)
-                } else if block.leaves() {
-                    (second, given)
-                } else if self.trying() && !self.meet(other, given) {
-                    // A condition on `T`, like `T == F32`, is known in each
-                    // copy, which keeps only 1 block.
-                    (second, Type::Unknown)
-                } else if !self.meet(other, given) {
-                    let pos = block.tail.as_ref().map_or(block.end, |tail| tail.pos);
-                    return Err(Error::at(
-                        pos,
-                        format!(
-                            "this `else` gives {}, but its `if` gives {}",
-                            self.a(other),
-                            self.a(given)
-                        ),
-                    ));
-                } else {
-                    let ty = if given == Type::Unknown { other } else { given };
-                    (second, ty)
-                }
+                let rule = self.tables.branch_rule(
+                    self.now(given), self.now(other), then_end.is_none(), else_end.is_none(), self.trying(),
+                );
+                let result = match rule {
+                    Rule::UseLeft => given,
+                    Rule::UseRight => other,
+                    Rule::Wait => Type::Unknown,
+                    Rule::Infer => {
+                        self.meet(other, given);
+                        if given == Type::Unknown { other } else { given }
+                    }
+                    Rule::TypesDiffer => {
+                        let pos = block.tail.as_ref().map_or(block.end, |tail| tail.pos);
+                        return Err(Error::at(pos, format!(
+                            "this `else` gives {}, but its `if` gives {}", self.a(other), self.a(given)
+                        )));
+                    }
+                    _ => unreachable!("invalid branch rule"),
+                };
+                (second, result)
             }
             None => {
                 if let Some(tail) = &then.tail
-                    && !matches!(given, Type::Unit | Type::Unknown)
+                    && self.tables.expression_rule(Operation::WithoutElse, given, given) == Rule::Reject
                 {
                     return Err(Error::at(
                         tail.pos,
@@ -82,7 +75,6 @@ impl<'a> Scope<'a> {
                 (typed::Block::default(), Type::Unit)
             }
         };
-        let then_end = (!then.leaves()).then_some(then_end);
         let ends: Vec<Vec<(usize, Pos)>> = then_end.iter().chain(&else_end).cloned().collect();
         let missing = |end: &[(usize, Pos)]| self.moved_elsewhere(&before, declared, &ends, end);
         let then_drops = then_end.as_deref().map(missing).unwrap_or_default();
@@ -124,7 +116,7 @@ impl<'a> Scope<'a> {
                 let block = self.block(then, hint)?;
                 if otherwise.is_none()
                     && let Some(tail) = &then.tail
-                    && !matches!(block.ty(), Type::Unit | Type::Unknown)
+                    && self.tables.expression_rule(Operation::WithoutElse, block.ty(), block.ty()) == Rule::Reject
                 {
                     return Err(Error::at(
                         tail.pos,

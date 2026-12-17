@@ -1,0 +1,564 @@
+LexKind {
+    If
+    Else
+    Match
+    SelfValue
+    While
+    For
+    Break
+    Continue
+    Return
+    True
+    False
+    And
+    Or
+    Not
+    Xor
+    Shl
+    Shr
+    In
+    Import
+    Static
+    Fn
+    Struct
+    Enum
+    Impl
+    Const
+    Let
+    Mut
+    Ident
+    Number
+    Whole
+    Imaginary
+    Byte
+    Text
+    TextStart
+    TextMiddle
+    TextEnd
+    LeftParen
+    RightParen
+    LeftBrace
+    RightBrace
+    LeftBracket
+    RightBracket
+    Question
+    Ampersand
+    Exclamation
+    Comma
+    Colon
+    Semicolon
+    Arrow
+    FatArrow
+    Dot
+    DotDot
+    DotDotEqual
+    Equals
+    EqualEqual
+    NotEqual
+    Less
+    LessEqual
+    Greater
+    GreaterEqual
+    Plus
+    PlusEquals
+    PlusPlus
+    Minus
+    Star
+    Slash
+    Percent
+    Caret
+    End
+    Comment
+    Problem
+}
+
+LexPoint {
+    offset: I64
+    line: I64
+    column: I64
+}
+
+Lexeme {
+    kind: LexKind
+    start: LexPoint
+    end: I64
+    last_line: I64
+    value: Text
+    whole: U128
+    real: F64
+}
+
+Interpolation {
+    start: LexPoint
+    depth: I64
+}
+
+Lexer {
+    source: Text
+    at: I64
+    line: I64
+    column: I64
+    open: [Interpolation]
+    output: [Lexeme]
+    failed: Bool
+}
+
+lex_letter U8 -> Bool = a == '_' or a >= 'a' and a <= 'z' or a >= 'A' and a <= 'Z'
+
+lex_digit U8 -> Bool = a >= '0' and a <= '9'
+
+lex_space(code: I64) -> Bool {
+    code == 32 or code >= 9 and code <= 13 or code == 133 or code == 160 or code == 5760 or code >= 8192 and code <= 8202 or code == 8232 or code == 8233 or code == 8239 or code == 8287 or code == 12288
+}
+
+lex_word Text -> LexKind {
+    if a == "if" { return If }
+    if a == "else" { return Else }
+    if a == "self" { return SelfValue }
+    if a == "while" { return While }
+    if a == "for" { return For }
+    if a == "break" { return Break }
+    if a == "continue" { return Continue }
+    if a == "return" { return Return }
+    if a == "true" { return True }
+    if a == "false" { return False }
+    if a == "and" { return And }
+    if a == "or" { return Or }
+    if a == "not" { return Not }
+    if a == "xor" { return Xor }
+    if a == "shl" { return Shl }
+    if a == "shr" { return Shr }
+    if a == "in" { return In }
+    if a == "import" { return Import }
+    if a == "static" { return Static }
+    if a == "fn" { return Fn }
+    if a == "struct" { return Struct }
+    if a == "enum" { return Enum }
+    if a == "impl" { return Impl }
+    if a == "const" { return Const }
+    if a == "let" { return Let }
+    if a == "mut" { return Mut }
+    if a == "match" { return Match }
+    Ident
+}
+
+Lexer {
+    point -> LexPoint = LexPoint { offset: at line: line column: column }
+
+    ahead(n: I64) -> U8 = if at + n < source.size { source.byte(at + n) } else { 0 }
+
+    peek -> U8 = ahead(0)
+
+    code -> I64 {
+        first = I64(peek)
+        if first < 128 { return first }
+        second = I64(ahead(1)) - 128
+        if first < 224 { return (first - 192) * 64 + second }
+        third = I64(ahead(2)) - 128
+        if first < 240 { return (first - 224) * 4096 + second * 64 + third }
+        (first - 240) * 262144 + second * 4096 + third * 64 + I64(ahead(3)) - 128
+    }
+
+    bump {
+        byte = peek
+        at++
+        while at < source.size and peek >= 128 and peek < 192 {
+            at++
+        }
+        if byte == '\n' {
+            line++
+            column = 1
+        } else {
+            column++
+        }
+    }
+
+    eat(wanted: U8) -> Bool {
+        if peek != wanted { return false }
+        bump()
+        true
+    }
+
+    emit(start: LexPoint, kind: LexKind, value: Text) {
+        output.append(Lexeme {
+            kind: kind
+            start: start
+            end: at
+            last_line: line
+            value: value
+            whole: 0
+            real: 0
+        })
+    }
+
+    problem(start: LexPoint, why: Text) {
+        if not failed {
+            failed = true
+            emit(start, Problem, why)
+        }
+    }
+
+    comment {
+        start = point
+        while at < source.size and peek != '\n' {
+            bump()
+        }
+        emit(start, Comment, "")
+    }
+
+    space {
+        while at < source.size {
+            if lex_space(code) {
+                bump()
+            } else if peek == '/' and ahead(1) == '/' {
+                comment()
+            } else {
+                break
+            }
+        }
+    }
+
+    word(start: LexPoint) {
+        while lex_letter(peek) or lex_digit(peek) {
+            bump()
+        }
+        name = source.part(start.offset, at - 1).clone()
+        kind = lex_word(name)
+        emit(start, kind, name)
+    }
+
+    digits {
+        while lex_digit(peek) {
+            bump()
+        }
+    }
+
+    number(start: LexPoint) {
+        size: U128 = 0
+        whole = true
+        biggest = not U128(0)
+        while lex_digit(peek) {
+            digit = U128(peek - '0')
+            if size > (biggest - digit) / 10 {
+                whole = false
+            } else {
+                size = size * 10 + digit
+            }
+            bump()
+        }
+        if peek == '.' and lex_digit(ahead(1)) {
+            whole = false
+            bump()
+            digits()
+        }
+        if peek == 'e' or peek == 'E' {
+            sign = ahead(1) == '+' or ahead(1) == '-'
+            if lex_digit(ahead(1)) or sign and lex_digit(ahead(2)) {
+                whole = false
+                bump()
+                if sign { bump() }
+                digits()
+            }
+        }
+        end = at
+        imaginary = peek == 'i' and not lex_letter(ahead(1)) and not lex_digit(ahead(1))
+        if imaginary { bump() }
+        if whole and not imaginary {
+            emit(start, Whole, "")
+            output[output.count - 1].whole = size
+        } else {
+            value = source.part(start.offset, end - 1).number!
+            kind: LexKind = if imaginary { Imaginary } else { Number }
+            emit(start, kind, "")
+            output[output.count - 1].real = value
+        }
+    }
+
+    symbol(start: LexPoint) -> LexKind {
+        first = peek
+        bump()
+        if first == '(' {
+            return LeftParen
+        }
+        if first == ')' {
+            return RightParen
+        }
+        if first == '{' {
+            return LeftBrace
+        }
+        if first == '}' {
+            return RightBrace
+        }
+        if first == '[' {
+            return LeftBracket
+        }
+        if first == ']' {
+            return RightBracket
+        }
+        if first == '?' {
+            return Question
+        }
+        if first == '&' {
+            return Ampersand
+        }
+        if first == '!' {
+            if eat('=') { return NotEqual }
+            return Exclamation
+        }
+        if first == ',' {
+            return Comma
+        }
+        if first == ':' {
+            return Colon
+        }
+        if first == ';' {
+            return Semicolon
+        }
+        if first == '.' {
+            if eat('.') {
+                if eat('=') { return DotDotEqual }
+                return DotDot
+            }
+            return Dot
+        }
+        if first == '=' {
+            if eat('>') { return FatArrow }
+            if eat('=') { return EqualEqual }
+            return Equals
+        }
+        if first == '<' {
+            if eat('=') { return LessEqual }
+            return Less
+        }
+        if first == '>' {
+            if eat('=') { return GreaterEqual }
+            return Greater
+        }
+        if first == '+' {
+            if eat('=') { return PlusEquals }
+            if eat('+') { return PlusPlus }
+            return Plus
+        }
+        if first == '-' {
+            if eat('>') { return Arrow }
+            return Minus
+        }
+        if first == '*' {
+            return Star
+        }
+        if first == '/' {
+            return Slash
+        }
+        if first == '%' {
+            return Percent
+        }
+        if first == '^' {
+            return Caret
+        }
+        bad = source.part(start.offset, at - 1).clone()
+        problem(start, "unexpected character `{bad}`")
+        Problem
+    }
+
+    unended(start: LexPoint) {
+        problem(start, "this text has no `\"` at its end, a text ends on its line")
+    }
+
+    escape(single: Bool) -> I64 {
+        start = point
+        bump()
+        byte = peek
+        if byte == 'n' { return 10 }
+        if byte == 't' { return 9 }
+        if byte == '"' or byte == '\\' or byte == '{' or single and byte == 39 {
+            return I64(byte)
+        }
+        if single {
+            problem(start, "a letter in `'` knows the escapes `\\'`, `\\\"`, `\\\\`, `\\\{`, `\\n` and `\\t`")
+        } else {
+            problem(start, "a text knows the escapes `\\\"`, `\\\\`, `\\\{`, `\\n` and `\\t`")
+        }
+        -1
+    }
+
+    byte_literal(start: LexPoint) {
+        why = "a `'` holds 1 letter and ends with `'` on its line"
+        bump()
+        if at == source.size or peek == '\n' or peek == 39 {
+            problem(start, why)
+            return
+        }
+        before = at
+        value = if peek == '\\' { escape(true) } else { code }
+        if value < 0 { return }
+        bump()
+        if not eat(39) {
+            problem(start, why)
+            return
+        }
+        if value >= 128 {
+            problem(start, "a letter in `'` is 1 byte, but `{letter(value)}` has {at - before - 1} bytes")
+            return
+        }
+        emit(start, Byte, "")
+        output[output.count - 1].whole = U128(value)
+    }
+
+    quoted(start: LexPoint, rest: Bool) {
+        origin = if rest { open[open.count - 1].start } else { start }
+        bump()
+        value = ""
+        while at < source.size and peek != '\n' {
+            if peek == '"' or peek == '{' {
+                more = peek == '{'
+                bump()
+                if more and not rest {
+                    open.append(Interpolation { start: start depth: 0 })
+                } else if rest and not more {
+                    open.remove(open.count - 1)
+                }
+                if rest {
+                    kind: LexKind = if more { TextMiddle } else { TextEnd }
+                    emit(start, kind, value)
+                } else {
+                    kind: LexKind = if more { TextStart } else { Text }
+                    emit(start, kind, value)
+                }
+                return
+            }
+            if peek == '\\' {
+                escaped = escape(false)
+                if escaped < 0 { return }
+                value += letter(escaped)
+                bump()
+            } else {
+                begin = at
+                while at < source.size and peek != '\n' and peek != '"' and peek != '{' and peek != '\\' {
+                    bump()
+                }
+                value += source.part(begin, at - 1)
+            }
+        }
+        unended(origin)
+    }
+
+    raw(start: LexPoint) {
+        hashes = at - start.offset
+        bump()
+        begin = at
+        while at < source.size {
+            if peek == 96 {
+                matched = 0
+                while matched < hashes and ahead(matched + 1) == '#' { matched++ }
+                if matched == hashes { break }
+            }
+            bump()
+        }
+        if at == source.size {
+            if hashes > 0 {
+                closing = source.part(start.offset, begin - 2).clone()
+                problem(start, "expected `{closing} at the end of the raw text")
+                return
+            }
+            problem(start, "this raw text has no backtick at its end")
+            return
+        }
+        lines = source.part(begin, at - 1).split("\n")
+        for i = 0..=hashes { bump() }
+        last = lines.count - 1
+        cut = lex_indent(lines[last])
+        prefix = lines[last].part(0, cut - 1)
+        value = lines[0].clone()
+        for i = 1..lines.count {
+            value += "\n"
+            if i < last and lex_indent(lines[i]) == lines[i].size and (hashes == 0 or not lines[i].starts_with(prefix)) {
+                continue
+            }
+            if not lines[i].starts_with(prefix) {
+                where = LexPoint { offset: begin line: start.line + i column: 1 }
+                problem(where, "this line of a raw text has less in front of it than the line of its closing backtick")
+                return
+            }
+            value += lines[i].part(cut, lines[i].size - 1)
+        }
+        emit(start, Text, value)
+    }
+
+    run {
+        header = "#!/usr/bin/env hl"
+        if source.starts_with(header) {
+            start = point
+            at = header.size
+            column += header.size
+            while at < source.size and peek != '\n' and lex_space(code) {
+                bump()
+            }
+            if at == source.size or peek == '\n' {
+                emit(start, Comment, "")
+            } else {
+                at = start.offset
+                column = start.column
+            }
+        }
+        while true {
+            before = line
+            space()
+            if not open.is_empty and (before != line or at == source.size) {
+                first = open[0].start
+                unended(first)
+                open = []
+            }
+            start = point
+            if at == source.size {
+                emit(start, End, "")
+                break
+            }
+            byte = peek
+            if lex_digit(byte) {
+                number(start)
+            } else if byte == '"' {
+                quoted(start, false)
+            } else if byte == 39 {
+                byte_literal(start)
+            } else if byte == 96 or byte == '#' {
+                while eat('#') {}
+                if peek == 96 { raw(start) }
+                else { problem(start, "unexpected character `#`") }
+            } else if lex_letter(byte) {
+                word(start)
+            } else if byte == '}' and not open.is_empty and open[open.count - 1].depth == 0 {
+                quoted(start, true)
+            } else {
+                kind = symbol(start)
+                if not open.is_empty {
+                    last = open.count - 1
+                    if byte == '{' {
+                        open[last].depth++
+                    } else if byte == '}' {
+                        open[last].depth = open[last].depth - 1
+                    }
+                }
+                if kind != LexKind.Problem {
+                    emit(start, kind, "")
+                }
+            }
+        }
+    }
+}
+
+lex_indent Text -> I64 {
+    i = 0
+    while i < a.size and (a.byte(i) == ' ' or a.byte(i) == '\t') {
+        i++
+    }
+    i
+}
+
+scan(source: Text) -> [Lexeme] {
+    open: [Interpolation] = []
+    output: [Lexeme] = []
+    lexer = Lexer { source: source at: 0 line: 1 column: 1 open: open output: output failed: false }
+    lexer.run()
+    lexer.output
+}
+

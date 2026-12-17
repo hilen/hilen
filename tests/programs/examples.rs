@@ -8,6 +8,8 @@ use std::{
 
 use tempfile::tempdir;
 
+use super::compiler_path;
+
 fn run_words<'a>(path: &str, file: &'a str) -> Vec<&'a str> {
     let mut words = vec!["run", file];
     match path {
@@ -146,7 +148,7 @@ fn every_example_runs() {
     let kept = tempdir().unwrap();
     write(kept.path().join("notes.txt"), "hello").unwrap();
     let hilen = |words: &[&str]| {
-        let output = Command::new(env!("CARGO_BIN_EXE_hl"))
+        let output = Command::new(compiler_path())
             .args(words)
             .current_dir(kept.path())
             .env("XDG_CACHE_HOME", kept.path())
@@ -224,7 +226,7 @@ fn every_example_runs_the_same_in_explicit_code() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples");
     let kept = tempdir().unwrap();
     let hilen = |words: &[&str]| {
-        Command::new(env!("CARGO_BIN_EXE_hl"))
+        Command::new(compiler_path())
             .args(words)
             .current_dir(kept.path())
             .env("XDG_CACHE_HOME", kept.path())

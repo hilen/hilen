@@ -43,9 +43,9 @@ A task waits for socket readiness through kqueue on macOS and epoll on
 Linux. A blocking call outside the task pool uses poll.
 
 Build the native TLS library from the repository root with
-`cargo build -p hilen_tls --locked`. Run the [HTTPS example](../../examples/network/https/main.hl)
+`make tls`. Run the [HTTPS example](../../examples/network/https/main.hl)
 with `hl run examples/network/https/main.hl` from the same folder.
-For a release build, use `--release` for both commands. The example uses
+For a release build, add `--release` after `hl run`. The example uses
 OpenSSL to make a temporary localhost certificate in memory. It also
 accepts a certificate file and a key file after `--`.
 

@@ -1,0 +1,721 @@
+test a_parent_drop_runs_once_after_the_child_moves {
+    freed(`Animal { name: Text }
+
+    Animal {
+        drop {
+            print("drop {name}")
+        }
+    }
+
+    Dog: Animal { breed: Text }
+    Puppy: Dog { toy: Text }
+
+    main {
+        puppy = Puppy { name: "Rex" breed: "Beagle" toy: "ball" }
+        moved = puppy
+        print(moved.toy)
+    }
+    `, `ball
+    drop Rex
+    `)
+}
+
+test a_field_named_parent_is_separate_from_the_embedded_parent {
+    freed(`Dog: Animal {
+        parent: Text
+    }
+
+    Animal {
+        names: [Text]
+    }
+
+    main {
+        dog = Dog { names: ["Rex"] parent: "Sam" }
+        other = dog.clone()
+        other.names.append("Max")
+        print(dog.names)
+        print(other.names)
+        print(other.parent)
+    }
+    `, `["Rex"]
+    ["Rex" "Max"]
+    Sam
+    `)
+}
+
+test a_child_has_no_name_a_parent_has {
+    reject(`Animal {
+        name: Text
+        legs: I64
+    }
+
+    Animal {
+        walk = "{name} walks"
+
+        rename Text {
+            name = a
+        }
+    }
+
+    Dog: Animal {
+        breed: Text
+    }
+
+    Dog {
+        walk = "{breed}"
+    }
+    `, #`main.hl:19:5: `Dog` takes the method `walk` from `Animal`, so it cannot have its own `walk`
+    `#)
+    reject(`Animal {
+        name: Text
+        legs: I64
+    }
+
+    Animal {
+        walk = "{name} walks"
+
+        rename Text {
+            name = a
+        }
+    }
+
+    Dog: Animal {
+        breed: Text
+    }
+
+    Puppy: Dog {
+        age: I64
+    }
+
+    Puppy {
+        rename(first: Text, last: Text) {
+            name = first + last
+        }
+    }
+    `, #`main.hl:23:5: `Puppy` takes the method `rename` from `Animal`, so it cannot have its own `rename`
+    `#)
+    reject(`Animal {
+        name: Text
+        legs: I64
+    }
+
+    Animal {
+        walk = "{name} walks"
+
+        rename Text {
+            name = a
+        }
+    }
+
+    Dog: Animal {
+        breed: Text
+    }
+
+    Cat: Animal {
+        walk: Text
+    }
+    `, #`main.hl:19:5: `Cat` takes the method `walk` from `Animal`, so it cannot have a field `walk`
+    `#)
+    reject(`Animal {
+        name: Text
+        legs: I64
+    }
+
+    Animal {
+        walk = "{name} walks"
+
+        rename Text {
+            name = a
+        }
+    }
+
+    Dog: Animal {
+        breed: Text
+    }
+
+    Cat: Animal {
+        legs: F64
+    }
+    `, #`main.hl:19:5: `Animal` has a field `legs` already, so `Cat` cannot have one
+    `#)
+}
+
+test a_parent_is_a_struct_with_no_template {
+    reject(`Ip {
+        V4
+        V6
+    }
+
+    Host: Ip {
+        name: Text
+    }
+    `, #`main.hl:6:7: `Ip` is an enum, so `Host` cannot have it as its parent
+    `#)
+    reject(`Pair {
+        first: T
+        second: T
+    }
+
+    Named: Pair<F64> {
+        name: Text
+    }
+    `, #`main.hl:6:8: `Pair` is a template, so `Named` cannot have it as its parent
+    `#)
+    reject(`Size: F64 {
+        unit: Text
+    }
+    `, #`main.hl:1:7: `F64` is no struct, so `Size` cannot have it as its parent
+    `#)
+    reject(`Animal {
+        name: Text
+        legs: I64
+    }
+
+    Animal {
+        walk = "{name} walks"
+
+        rename Text {
+            name = a
+        }
+    }
+
+    Dog: Animal {
+        breed: Text
+    }
+
+    Box: Animal {
+        held: T
+    }
+    `, #`main.hl:18:1: `Box` has a parent, so it cannot be a template
+    `#)
+    reject(`A: B {
+        x: F64
+    }
+
+    B: A {
+        y: F64
+    }
+    `, #`main.hl:1:1: `A` cannot be its own parent, but its parents lead back to it
+    `#)
+    reject(`Base {
+        x: F64
+    }
+
+    Shape: Base {
+        Circle
+    }
+    `, #`main.hl:6:5: `Shape` has a parent, so it is a struct and holds fields, no cases
+    `#)
+    reject(`Animal {
+        pet: Dog
+    }
+
+    Dog: Animal {
+        breed: Text
+    }
+    `, #`main.hl:2:5: a struct cannot hold itself, but `Animal` holds itself through this field
+    `#)
+}
+
+test a_child_is_no_value_of_its_parent {
+    reject(`Animal {
+        name: Text
+        legs: I64
+    }
+
+    Animal {
+        walk = "{name} walks"
+
+        rename Text {
+            name = a
+        }
+    }
+
+    Dog: Animal {
+        breed: Text
+    }
+
+    far Animal = a.walk
+
+    main {
+        print(far(Dog { name: "Rex" legs: 4 breed: "lab" }))
+    }
+    `, #`main.hl:21:15: a `Animal` is needed here, but this is a `Dog`
+    `#)
+}
+
+test a_parent_method_changes_the_child_where_it_stands {
+    prints(`Animal {
+        name: Text
+        legs: I64
+    }
+
+    Animal {
+        walk = "{name} walks"
+
+        rename Text {
+            name = a
+        }
+    }
+
+    Dog: Animal {
+        breed: Text
+    }
+
+    Home {
+        dog: Dog
+    }
+
+    main {
+        dogs = [Dog { name: "Rex" legs: 4 breed: "lab" }]
+        dogs[0].rename("Max")
+        home = Home { dog: dogs[0].clone() }
+        home.dog.rename("Bo")
+        print(dogs)
+        print(home)
+        print(home.dog.walk)
+    }
+    `, `[Dog { name: "Max" legs: 4 breed: "lab" }]
+    Home { dog: Dog { name: "Bo" legs: 4 breed: "lab" } }
+    Bo walks
+    `)
+}
+
+test a_child_method_names_the_fields_and_methods_of_its_parents {
+    prints(`Animal {
+        name: Text
+        legs: I64
+    }
+
+    Animal {
+        walk = "{name} walks"
+
+        rename Text {
+            name = a
+        }
+    }
+
+    Dog: Animal {
+        breed: Text
+    }
+
+    Puppy: Dog {
+        age: I64
+    }
+
+    Puppy {
+        show = "{walk}, {breed}, {age}"
+
+        grow {
+            age++
+            rename("old {name}")
+        }
+    }
+
+    main {
+        puppy = Puppy { breed: "pug" age: 1 name: "Bo" legs: 4 }
+        puppy.grow()
+        print(puppy.show)
+        print(json(puppy))
+    }
+    `, `old Bo walks, pug, 2
+    {"name":"old Bo","legs":4,"breed":"pug","age":2}
+    `)
+}
+
+test text_json_and_operators_stay_with_their_struct {
+    prints(`Animal {
+        name: Text
+        legs: I64
+    }
+
+    Animal {
+        walk = "{name} walks"
+
+        rename Text {
+            name = a
+        }
+    }
+
+    Dog: Animal {
+        breed: Text
+    }
+
+    Animal {
+        text = "the animal {name}"
+        json = "\{\"animal\":{json(name)}}"
+        - = Animal { name: name.clone() legs: -legs }
+    }
+
+    Dog {
+        text = "the dog {name}"
+        json = "\{\"dog\":{json(name)}}"
+        - = Dog { name: name.clone() legs: -legs breed: breed.clone() }
+    }
+
+    Cat: Animal {
+        lives: I64
+    }
+
+    Bird: Animal {
+        text: Text
+    }
+
+    main {
+        dog = Dog { name: "Rex" legs: 4 breed: "lab" }
+        print(dog)
+        print(-dog)
+        print(json(dog))
+        cat = Cat { name: "Tom" legs: 4 lives: 9 }
+        print(cat)
+        print(json(cat))
+        print(Bird { name: "Kiwi" legs: 2 text: "tweet" })
+    }
+    `, `the dog Rex
+    the dog Rex
+    {"dog":"Rex"}
+    Cat { name: "Tom" legs: 4 lives: 9 }
+    {"name":"Tom","legs":4,"lives":9}
+    Bird { name: "Kiwi" legs: 2 text: "tweet" }
+    `)
+    reject(`Animal {
+        name: Text
+        legs: I64
+    }
+
+    Animal {
+        walk = "{name} walks"
+
+        rename Text {
+            name = a
+        }
+    }
+
+    Dog: Animal {
+        breed: Text
+    }
+
+    Cat: Animal {
+        lives: I64
+    }
+
+    Animal {
+        text = "the animal {name}"
+        - = Animal { name: name.clone() legs: -legs }
+    }
+
+    main {
+        cat = Cat { name: "Tom" legs: 4 lives: 9 }
+        print(cat.text)
+    }
+    `, #`main.hl:29:15: `Cat` has no field and no method `text`
+    `#)
+    reject(`Animal {
+        name: Text
+        legs: I64
+    }
+
+    Animal {
+        walk = "{name} walks"
+
+        rename Text {
+            name = a
+        }
+    }
+
+    Dog: Animal {
+        breed: Text
+    }
+
+    Cat: Animal {
+        lives: I64
+    }
+
+    Animal {
+        text = "the animal {name}"
+        - = Animal { name: name.clone() legs: -legs }
+    }
+
+    main {
+        cat = Cat { name: "Tom" legs: 4 lives: 9 }
+        print(-cat)
+    }
+    `, #`main.hl:29:11: `-` is not defined for a `Cat`
+    `#)
+}
+
+test reflection_lists_the_methods_a_child_takes {
+    prints(`Animal {
+        name: Text
+        legs: I64
+    }
+
+    Animal {
+        walk = "{name} walks"
+
+        rename Text {
+            name = a
+        }
+    }
+
+    Dog: Animal {
+        breed: Text
+    }
+
+    Dog {
+        bark = "{name} barks"
+    }
+
+    main {
+        dog = Dog { name: "Rex" legs: 4 breed: "lab" }
+        Dog.type {
+            Struct(info) {
+                print(info.fields.map(a.name))
+                print(info.methods.map(a.name))
+                info.method("walk") {
+                    Some(walk) print(walk.call(dog))
+                    None print("no walk")
+                }
+            }
+            _ {}
+        }
+    }
+    `, `["name" "legs" "breed"]
+    ["bark" "walk" "rename"]
+    Rex walks
+    `)
+}
+
+test a_child_can_have_a_parent_of_a_library {
+    runs = project_runs([
+        `geo/hilen.toml`: `[package]
+        name = "geo"
+        `
+        `geo/animals.hl`: `Animal {
+            name: Text
+            legs: I64
+        }
+
+        Animal {
+            walk = "{name} walks"
+
+            rename Text {
+                name = a
+            }
+        }
+
+        Dog: Animal {
+            breed: Text
+        }
+
+        Dog {
+            bark = "{name} barks"
+        }
+        `
+        `geo/export.hl`: `Animal
+        Dog
+        `
+        `app/hilen.toml`: `[package]
+        name = "app"
+
+        [dependencies]
+        geo = { path = "../geo" }
+        `
+        `app/main.hl`: `Cat: geo.Animal {
+            lives: I64
+        }
+
+        main {
+            cat = Cat { name: "Tom" legs: 4 lives: 9 }
+            cat.rename("Max")
+            print(cat.walk)
+            dog = geo.Dog { name: "Rex" legs: 4 breed: "lab" }
+            print(dog.bark)
+            print(dog.walk)
+        }
+        `
+        `lib/hilen.toml`: `[package]
+        name = "app"
+
+        [dependencies]
+        geo = { lib = "../geo/geo.hllib" }
+        `
+        `lib/main.hl`: `Cat: geo.Animal {
+            lives: I64
+        }
+
+        main {
+            cat = Cat { name: "Tom" legs: 4 lives: 9 }
+            cat.rename("Max")
+            print(cat.walk)
+            dog = geo.Dog { name: "Rex" legs: 4 breed: "lab" }
+            print(dog.bark)
+            print(dog.walk)
+        }
+        `
+    ], [[`run` `app`] [`geo`] [`run` `lib`]])!
+    expect(runs[0].code == 0)
+    expect(runs[0].output == `Max walks
+    Rex barks
+    Rex walks
+    `)
+    expect(runs[1].code == 0)
+    expect(runs[2].code == 0)
+    expect(runs[2].output == `Max walks
+    Rex barks
+    Rex walks
+    `)
+}
+
+test a_collection_uses_adapters_for_typed_clone_and_drop {
+    source = `Animal {
+        name: Text
+        legs: I64
+    }
+
+    Animal {
+        walk = "{name} walks"
+
+        rename Text {
+            name = a
+        }
+    }
+
+    Dog: Animal {
+        breed: Text
+    }
+
+    main {
+        dog = Dog { name: "Rex" legs: 4 breed: "Beagle" }
+        dogs = [dog.clone()]
+        print(dogs[0].walk)
+    }
+    `
+    freed(source.clone(), `Rex walks
+    `)
+    c = generated_c(source)
+    expect(c.contains(`clone_Dog(Dog *self) {`))
+    expect(c.contains(`.clone = clone_Dog_callback,`))
+    expect(c.contains(`clone_Dog_callback(void *ptr, const hilen_type *) {
+    ` + `    clone_Dog(ptr);`))
+    expect(not c.contains(`clone_Animal_callback`))
+    expect(c.contains(`drop_Dog(Dog *self) {`))
+    expect(c.contains(`drop_Dog(&dog);`))
+    expect(c.contains(`.release = drop_Dog_callback,`))
+    expect(c.contains(`drop_Dog_callback(void *ptr, const hilen_type *) {
+    ` + `    drop_Dog(ptr);`))
+    expect(not c.contains(`drop_Animal_callback`))
+}
+
+test a_parent_with_one_field_receives_the_struct_for_reads_and_writes {
+    source = `Animal {
+        name: Text
+    }
+
+    Animal {
+        walk = "{name} walks"
+
+        rename Text {
+            name = a
+        }
+    }
+
+    Dog: Animal {
+        breed: Text
+    }
+
+    main {
+        dog = Dog { name: "Rex" breed: "Beagle" }
+        print(dog.walk)
+        dog.rename("Max")
+        print(dog.walk)
+        print(dog.breed)
+    }
+    `
+    prints(source.clone(), `Rex walks
+    Max walks
+    Beagle
+    `)
+    c = generated_c(source)
+    expect(c.contains(`typedef struct Dog {
+        Animal parent;
+        Text breed;
+    } Dog;`))
+    expect(c.contains(`Animal_walk(const Animal *self)`))
+    expect(c.contains(`Animal_walk(&dog.parent)`))
+    expect(c.contains(`Animal_rename(Animal *self,`))
+    expect(c.contains(`Animal_rename(&dog.parent,`))
+    expect(c.contains(`} Dog;
+
+    static void drop_Dog(Dog *self) {
+    ` + `    drop_Animal(&self->parent);`))
+    expect(c.split(`static void drop_Dog(`).count - 1 == 1)
+}
+
+test each_type_keeps_its_methods_before_the_next_type {
+    source = `Animal {
+        name: Text
+        legs: I64
+    }
+
+    Animal {
+        walk = "{name} walks"
+
+        rename Text {
+            name = a
+        }
+    }
+
+    Dog: Animal {
+        breed: Text
+    }
+
+    Puppy: Dog {
+        toy: Text
+    }
+
+    Dog {
+        bark = "{name} barks"
+    }
+
+    Puppy {
+        play = "{name} plays"
+    }
+
+    main {
+        puppy = Puppy { name: "Rex" legs: 4 breed: "Beagle" toy: "ball" }
+        print(puppy.walk)
+        print(puppy.bark)
+        print(puppy.play)
+    }
+    `
+    c = generated_c(source.clone())
+    rest = c.clone()
+    for part in [
+        `} Animal;`
+        `drop_Animal(Animal *self) {`
+        `Text_drop(self->name);`
+        `Animal_walk(const Animal *self) {`
+        `Animal_rename(Animal *self,`
+        `} Dog;`
+        `drop_Dog(Dog *self) {`
+        `drop_Animal(&self->parent);`
+        `Text_drop(self->breed);`
+        `Dog_bark(const Dog *self) {`
+        `} Puppy;`
+        `drop_Puppy(Puppy *self) {`
+        `drop_Dog(&self->parent);`
+        `Text_drop(self->toy);`
+        `Puppy_play(const Puppy *self) {`
+        `static void hilen_main() {`
+        `drop_Puppy(&puppy);`
+    ] {
+        rest = after(rest, part.clone())
+    }
+    expect(not c.contains("Text_drop(self->parent."))
+    expect(not c.contains("void *ptr"))
+    freed(source, `Rex walks
+    Rex barks
+    Rex plays
+    `)
+}

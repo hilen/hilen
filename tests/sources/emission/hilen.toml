@@ -1,0 +1,5 @@
+[package]
+name = "emission"
+
+[dependencies]
+compiler = { path = "../../../compiler" }
