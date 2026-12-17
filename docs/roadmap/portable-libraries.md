@@ -18,6 +18,23 @@ The loader checks the compiler and target before using an archive.
 A project selects a compiled library with `lib = "libs/shapes.hllib"`
 or a source folder with `path = "../shapes"`.
 
+## Stable ABI
+
+The goal is for any Hilen compiler version to link libraries built by
+any other version for the same target. One application should be able
+to mix older and newer libraries without recompiling them.
+
+Define a stable application binary interface, or ABI. Specify how code
+names symbols, passes arguments, returns values, lays out data and
+transfers ownership across library boundaries. Include the runtime
+functions that compiled libraries call.
+
+Record the ABI and required features in each `.hllib`. Keep the archive
+format readable across compiler versions. Test both directions by linking
+an older application build with a newer library and a newer application
+build with an older library. Run both and check that values and memory
+ownership survive calls across the boundary.
+
 ## Why an object file does not travel
 
 A static library of C is a bundle of object files with machine code in them.

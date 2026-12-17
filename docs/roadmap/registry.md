@@ -30,6 +30,17 @@ Verify the registry signature on the release index and check each file
 against its checksum. The signature identifies the release accepted by the
 registry. It does not prove that the binary matches the published source.
 
+## Planned support for compiler updates
+
+Let publishers add a binary for a new compiler to an existing package
+version when the source and manifest are unchanged. Keep each signed
+build immutable. Select a build by target and [ABI compatibility](portable-libraries.md#stable-abi).
+Reuse it across compiler versions and record its checksum in the lock file.
+
+An application should be able to pick up a compatible `tls` binary
+without requiring new releases of `web` or any package that depends on
+`web`. Existing lock files must still resolve to their original builds.
+
 ## Service
 
 The [registry service](https://github.com/hilen/registry) is written in Hilen.
