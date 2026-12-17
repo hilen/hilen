@@ -25,6 +25,10 @@ The loop drops the unvisited elements when it exits early.
 
 ## Heaps
 
+When a call passes a temporary `Heap<T>` to a `Weak<T>` parameter, the
+caller keeps the heap alive through the call. A weak reference returned
+by the function expires when the caller releases that temporary.
+
 `h.take()` consumes the heap and gives its value to the caller.
 It does not clone or drop that value. Weak references to the heap expire
 immediately. A loop or call using the heap prevents extraction.

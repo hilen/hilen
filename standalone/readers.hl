@@ -121,7 +121,8 @@ Project {
             files.append(reader_unit("std/json.hl", JSON_SOURCE, json, methods)?)
         }
         if not toml.is_empty {
-            methods = ["peek" "problem" "space" "lines" "need" "add" "string" "key" "table" "header" "pair" "value" "document"]
+            methods = ["peek" "problem" "space" "lines" "need" "add" "digit" "radix" "digits" "clock_time"
+                       "temporal" "newline" "escape" "string" "key" "table" "header" "pair" "value" "document"]
             if needed.contains("from_toml") { methods.append("decode") }
             files.append(reader_unit("std/toml.hl", TOML_SOURCE, toml, methods)?)
         }

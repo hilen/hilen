@@ -81,6 +81,34 @@ test a_tree_points_up_with_weak_values {
     `)
 }
 
+test a_temporary_heap_lives_only_through_the_weak_call {
+    freed(`Node {
+        value: I64
+    }
+
+    tree I64 -> Heap<Node> = Heap.new(Node { value: a })
+
+    read_node Weak<Node> -> I64 = a.value
+
+    check Weak<Node> -> Weak<Node> {
+        print(a.value)
+        a
+    }
+
+    main {
+        print(read_node(tree(5)))
+        callback: Weak<Node> -> I64 = read_node
+        print(callback(tree(6)))
+        result = check(tree(7))
+        print(result)
+    }
+    `, `5
+    6
+    7
+    Weak<Node> empty
+    `)
+}
+
 test a_weak_is_empty_once_its_heap_is_dropped {
     freed(`Box {
         value: I64

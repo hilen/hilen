@@ -1,0 +1,32 @@
+# Building Hilen with Hilen
+
+The [compiler](../compiler/hilen.toml) checks Hilen and generates C.
+The [standalone driver](../standalone/hilen.toml) reads projects,
+invokes the system C compiler and runs tests.
+
+## Build on macOS
+
+Run `make standalone` from the repository root. The [Makefile](../Makefile)
+builds the seed compiler from the C files and headers in
+[compiler.tar.gz](../bootstrap/compiler.tar.gz). The seed builds
+the current compiler. That compiler builds the next one, which repeats
+the build in a separate directory.
+
+The final two builds must produce the same file names and identical bytes
+for every C file and header. Each build has a separate home folder.
+Its search path contains only `cc`, `as`, `ld` and `cat`.
+The verified executable is `target/self-host/hl`.
+
+## Tests
+
+Run `make test-standalone` to build the compiler, build the native
+network library and run the Hilen packages. Set `OPENSSL_PREFIX`
+to the OpenSSL installation if it differs from
+`/opt/homebrew/opt/openssl@3`.
+
+The test runner sets `HILEN_TEST_COMPILER` to the verified executable.
+The [self-compilation test](../tests/self_host/main.hl) repeats the
+build in an isolated folder and compares generated files.
+For a separate comparison of deterministic programs, the
+[integration runner](../tests/integration/runner.hl) accepts a
+different compiler through `HILEN_COMPARE_RUNTIME`.

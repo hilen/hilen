@@ -106,6 +106,8 @@ CEmitter {
         inner = program.types[owner].heap
         if op == HEAP_WEAK {
             source += "    HHeap *t{id} = t{arg};\n    h_retain{expr.ty}(t{id});\n"
+            hold(arg, false)
+            return Ok
         } else if op == HEAP_ALIVE {
             source += "    bool t{id} = t{arg} && t{arg}->data;\n"
         } else if op == HEAP_GET {

@@ -61,8 +61,7 @@ CEmitter {
     invoke(id: I64, expr: ProgramExpr, line: Text) -> Result {
         args: [Text] = []
         for arg in expr.args {
-            value(arg)?
-            hold(arg, false)
+            call_argument(arg, false)?
             if arg != expr.args[0] { args.append("&t{arg}") }
         }
         base = "t{expr.args[0]}"

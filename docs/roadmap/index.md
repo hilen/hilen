@@ -1,6 +1,5 @@
 # Roadmap
 
-- [Hilen compiler in Hilen](self-hosting.md) Build and verify the compiler from source.
 - [Project C files](c-build.md) Compile C sources and search project library folders.
 - [Native graphics](gpu.md#the-flat-wrapper) Call Dawn through a C wrapper.
 - [WebAssembly](webassembly.md) Build Hilen programs and the standard library for browsers.
@@ -9,7 +8,6 @@
 - [Portable libraries](portable-libraries.md) Use one `.hllib` across targets.
 - [`import C`](import-c.md) Support structs, callbacks and raw pointers.
 - [Operators](operators.md) Add `-=`, `*=`, `/=`, `%=` and `--`.
-- [Weak arguments](weak-arguments.md) Keep temporary heaps alive through the call.
-- [Linker cache](linker-cache.md) Track library search paths when reusing builds.
 - [Performance](performance.md) Profile the benchmark where Hilen trails most.
 - [Array safety](array-safety.md) Prove memory safety for every valid sequence of calls.
+- [macOS linking](../../compiler/macho.hl) Use the generated symbol list in the standalone linker. Fall back to the system list if an object cannot be read.

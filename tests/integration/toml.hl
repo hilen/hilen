@@ -46,3 +46,72 @@ test manifests_round_trip_and_errors_keep_their_position {
     expect(runs[0].output.contains(`2:1: duplicate key name`))
     expect(runs[0].output.contains(`1:8: expected Text`))
 }
+
+test toml_reads_dates_multiline_strings_and_radix_integers {
+    runs = project_runs([
+        `main.hl`: `Data { dates: [Text] lines: [Text] numbers: [U128] }
+
+        check -> Result {
+            data: Data = from_toml(embed_text("sample.toml"))?
+            crlf = letter(13) + "\n"
+            windows: Data = from_toml(embed_text("sample.toml").split("\n").join(crlf))?
+            expect(json(windows) == json(data))
+            for date in data.dates { print(date) }
+            for line in data.lines { print(line) }
+            for number in data.numbers { print(number) }
+            again: Data = from_toml(pretty_toml(data))?
+            print(json(again) == json(data))
+            Ok
+        }
+
+        main { print(check()) }`
+        `sample.toml`: `dates = [2000-02-29, 13:15, 23:59:59.123456789, 1979-05-27T07:32:00Z,
+                 1979-05-27 07:32:00.001-07:00, 2024-01-01t00:00:00, 2024-01-01T12:30+02:00]
+        lines = ["""
+        one
+        two\
+             three\u0021\U00000021""", '''
+        raw\n
+        end'''', """two quotes"""""]
+        numbers = [0xDe_ad, 0o7_55, 0b0010_1010, 0xffffffffffffffffffffffffffffffff]`
+    ], [[`run` `main.hl`]])!
+    expect(runs[0].code == 0)
+    expect(runs[0].output == `2000-02-29
+    13:15
+    23:59:59.123456789
+    1979-05-27T07:32:00Z
+    1979-05-27 07:32:00.001-07:00
+    2024-01-01t00:00:00
+    2024-01-01T12:30+02:00
+    one
+    twothree!!
+    raw\n
+    end'
+    two quotes""
+    57005
+    493
+    42
+    340282366920938463463374607431768211455
+    true
+    Ok
+    `)
+}
+
+test toml_rejects_bad_dates_strings_and_integers {
+    prints(`main {
+        for token in ["1900-02-29" "2024-04-31" "12:60:00" "24:00:00" "11:11:11." "12:00Z"
+                      "2000-01-01T00:00:00+24:00" "2000-01-01T12:00:01.1x" "'''open" "\"\"\"\\uD800\"\"\""] {
+            from_toml<[Text: Text]>("x = " + token) {
+                Ok(_) print(token)
+                Err(why) { if not why.starts_with("1:") { print(why) } }
+            }
+        }
+        for token in ["0x" "0x_1" "0o8" "0b2" "0xA_" "0b1__1" "+0x1" "0x100" "0x100000000000000000000000000000000"] {
+            from_toml<[Text: U8]>("x = " + token) {
+                Ok(_) print(token)
+                Err(why) { if not why.starts_with("1:5:") { print(why) } }
+            }
+        }
+        print("done")
+    }`, "done\n")
+}

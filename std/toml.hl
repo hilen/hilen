@@ -159,30 +159,193 @@ TomlReader {
         nodes.count - 1
     }
 
-    string -> Result<Text> {
-        if peek == '"' {
-            reader = JsonReader { text: text.clone() at: at }
-            reader.quoted {
-                Ok(value) {
-                    at = reader.at
-                    return Ok(value)
-                }
-                Err(why) { return Err(problem(reader.at, why)) }
+    digit(byte: U8) -> I64 {
+        if '0' <= byte <= '9' { return I64(byte - '0') }
+        if 'a' <= byte <= 'f' { return I64(byte - 'a') + 10 }
+        if 'A' <= byte <= 'F' { return I64(byte - 'A') + 10 }
+        -1
+    }
+
+    radix(token: Text, start: I64, base: I64) -> Result<Text> {
+        amount: U128 = 0
+        limit = not U128(0)
+        previous = false
+        for i = 2..token.size {
+            byte = token.byte(i)
+            if byte == '_' and previous {
+                previous = false
+                continue
             }
+            n = digit(byte)
+            if n < 0 or n >= base { return Err(problem(start, "invalid integer {token}")) }
+            if amount > (limit - U128(n)) / U128(base) {
+                return Err(problem(start, "integer out of range"))
+            }
+            amount = amount * U128(base) + U128(n)
+            previous = true
         }
-        at++
-        start = at
-        while at < text.size and peek != 39 and peek != '\n' {
+        if not previous { return Err(problem(start, "invalid integer {token}")) }
+        Ok("{amount}")
+    }
+
+    digits(count: I64) -> Result<I64> {
+        n = 0
+        for i = 0..count {
+            if peek < '0' or peek > '9' { return Err(problem(at, "expected a digit")) }
+            n = n * 10 + I64(peek - '0')
             at++
         }
-        value = text.part(start, at - 1).clone()
-        need(39)?
-        Ok(value)
+        Ok(n)
+    }
+
+    clock_time(start: I64, offset: Bool) -> Result {
+        hour = digits(2)?
+        need(':')?
+        minute = digits(2)?
+        if hour > 23 or minute > 59 { return Err(problem(start, "invalid time")) }
+        if not offset and peek == ':' {
+            at++
+            second = digits(2)?
+            if second > 59 { return Err(problem(start, "invalid second")) }
+            if peek == '.' {
+                at++
+                digits(1)?
+                while '0' <= peek <= '9' { at++ }
+            }
+        }
+        Ok
+    }
+
+    temporal(start: I64, dated: Bool) -> Result<I64> {
+        kind = "time"
+        if dated {
+            year = digits(4)?
+            need('-')?
+            month = digits(2)?
+            need('-')?
+            day = digits(2)?
+            leap = year % 4 == 0 and (year % 100 != 0 or year % 400 == 0)
+            february = if leap { 29 } else { 28 }
+            days = [31 february 31 30 31 30 31 31 30 31 30 31]
+            if month < 1 or month > 12 or day < 1 or day > days[month - 1] {
+                return Err(problem(start, "invalid date"))
+            }
+            kind = "date"
+            if peek == 'T' or peek == 't' or (peek == ' ' and at + 1 < text.size and '0' <= text.byte(at + 1) <= '9') {
+                at++
+                kind = "datetime"
+            }
+        }
+        if kind != "date" { clock_time(start, false)? }
+        if kind == "datetime" {
+            if peek == 'Z' or peek == 'z' {
+                at++
+                kind = "offset-datetime"
+            } else if peek == '+' or peek == '-' {
+                at++
+                clock_time(start, true)?
+                kind = "offset-datetime"
+            }
+        }
+        index = add(kind, start)
+        nodes[index].scalar = text.part(start, at - 1).clone()
+        Ok(index)
+    }
+
+    newline -> Result {
+        if peek == 13 { at++ }
+        need('\n')
+    }
+
+    escape(multi: Bool) -> Result<Text> {
+        if multi and json_blank(peek) {
+            space()
+            newline?
+            space()
+            while peek == '\n' or peek == 13 {
+                newline?
+                space()
+            }
+            return Ok("")
+        }
+        if peek == 'e' {
+            at++
+            return Ok(letter(27))
+        }
+        if peek == 'u' or peek == 'U' or peek == 'x' {
+            count = if peek == 'u' { 4 } else if peek == 'U' { 8 } else { 2 }
+            at++
+            code = 0
+            for i = 0..count {
+                n = digit(peek)
+                if n < 0 { return Err(problem(at, "expected a hex digit")) }
+                code = code * 16 + n
+                at++
+            }
+            if code > 1114111 or (code >= 55296 and code <= 57343) {
+                return Err(problem(at - count, "invalid Unicode scalar"))
+            }
+            return Ok(letter(code))
+        }
+        if peek == '/' or at == text.size { return Err(problem(at, "invalid escape")) }
+        reader = JsonReader { text: text.clone() at: at }
+        reader.escape {
+            Ok(value) {
+                at = reader.at
+                Ok(value)
+            }
+            Err(why) Err(problem(at, why))
+        }
+    }
+
+    string -> Result<Text> {
+        quote = peek
+        at++
+        multi = at + 1 < text.size and peek == quote and text.byte(at + 1) == quote
+        if multi {
+            at += 2
+            if peek == '\n' or peek == 13 { newline? }
+        }
+        made = ""
+        start = at
+        while at < text.size {
+            if peek == quote {
+                first = at
+                at++
+                if multi {
+                    while peek == quote and at - first < 5 { at++ }
+                    if at - first < 3 { continue }
+                }
+                end = if multi { at - 4 } else { first - 1 }
+                made += text.part(start, end)
+                return Ok(made)
+            }
+            if quote == '"' and peek == '\\' {
+                made += text.part(start, at - 1)
+                at++
+                made += escape(multi)?
+                start = at
+            } else if multi and (peek == '\n' or peek == 13) {
+                made += text.part(start, at - 1)
+                newline?
+                made += "\n"
+                start = at
+            } else {
+                if (peek < 32 and peek != '\t') or peek == 127 {
+                    return Err(problem(at, "invalid character in string"))
+                }
+                at++
+            }
+        }
+        Err(problem(at, "unfinished string"))
     }
 
     key -> Result<Text> {
         space()
         if peek == '"' or peek == 39 {
+            if at + 2 < text.size and text.byte(at + 1) == peek and text.byte(at + 2) == peek {
+                return Err(problem(at, "a key cannot be a multiline string"))
+            }
             return string
         }
         start = at
@@ -306,6 +469,12 @@ TomlReader {
             nodes[index].scalar = item
             return Ok(index)
         }
+        while '0' <= peek <= '9' { at++ }
+        if (at - start == 2 and peek == ':') or (at - start == 4 and peek == '-') {
+            dated = peek == '-'
+            at = start
+            return temporal(start, dated)
+        }
         while at < text.size and not json_blank(peek) and peek != ',' and peek != ']' and peek != '}' and peek != '#' {
             at++
         }
@@ -316,6 +485,13 @@ TomlReader {
         if token == "true" or token == "false" {
             index = add("bool", start)
             nodes[index].scalar = token.clone()
+            return Ok(index)
+        }
+        if token.starts_with("0x") or token.starts_with("0o") or token.starts_with("0b") {
+            base = if token.byte(1) == 'x' { 16 } else if token.byte(1) == 'o' { 8 } else { 2 }
+            decimal = radix(token, start, base)?
+            index = add("number", start)
+            nodes[index].scalar = decimal
             return Ok(index)
         }
         number = token.split("_").join("")
@@ -360,7 +536,7 @@ TomlReader {
                 return Ok(Some(decode(index)?))
             }
             Text {
-                if kind == "text" {
+                if kind == "text" or kind == "date" or kind == "time" or kind == "datetime" or kind == "offset-datetime" {
                     return Ok(nodes[index].scalar.clone())
                 }
             }

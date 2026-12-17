@@ -167,9 +167,8 @@ CEmitter {
                         continue
                     }
                 }
-                value(id)?
                 transfer = program.ownership.takes.contains(params[i])
-                hold(id, transfer)
+                call_argument(id, transfer)?
                 args.append("t{id}{projection}")
             }
         }
@@ -192,6 +191,17 @@ CEmitter {
             return "(((unsigned __int128)UINT64_C({high}) << 64) | UINT64_C({low}))"
         }
         "strtod(\"{token.real}\", NULL)"
+    }
+
+    call_argument(id: I64, transfer: Bool) -> Result {
+        if program.expressions[id].target == HEAP_WEAK {
+            // Release the owner with the call's arguments after the callee returns.
+            emit_value(id)?
+        } else {
+            value(id)?
+        }
+        hold(id, transfer)
+        Ok
     }
 
     hold(id: I64, transfer: Bool) {
