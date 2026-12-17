@@ -96,6 +96,26 @@ post() {
     printf 'POST /echo HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n%b' "$1" | connect
 }
 mkfifo request
+mkdir -p public/assets
+printf 'index' > public/index.html
+printf '\000\377\001' > public/assets/test.png
+ln -s ../../key.pem public/assets/key.pem
+get page > page.txt
+grep -q 'Content-Type: text/html; charset=utf-8' page.txt
+grep -q '<h1>Žeme</h1>' page.txt
+get note > note.txt
+grep -q 'HTTP/1.1 202' note.txt
+grep -q 'Content-Type: text/plain; charset=utf-8' note.txt
+grep -q ready note.txt
+get '' > index.txt
+grep -q index index.txt
+get assets/test.png > image.bin
+grep -aq 'Content-Type: image/png' image.bin
+tail -c 3 image.bin | cmp - public/assets/test.png
+for asset in missing key.pem ../../key.pem %2e%2e/%2e%2e/key.pem; do
+    get "assets/$asset" > missing.txt
+    grep -q 'HTTP/1.1 404' missing.txt
+done
 connect < request > split.txt &
 split=$!
 exec 3> request

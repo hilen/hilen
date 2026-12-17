@@ -11,6 +11,15 @@ echo(message: Message) -> Answer = Answer { received: message.text }
 health(request: web.Request) -> Message = Message { text: "ready" }
 
 route_message(request: web.Request) -> web.Response {
+    if request.path == "/page" {
+        return web.html(200, "<h1>Žeme</h1>")
+    }
+    if request.path == "/note" {
+        return web.text(202, "ready")
+    }
+    if request.path.starts_with("/assets/") or request.path == "/" {
+        return web.static("public", request.path)
+    }
     if request.path == "/echo" {
         return request.post(201, echo)
     }

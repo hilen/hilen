@@ -1,5 +1,6 @@
 [package]
 name = "sqlite"
+version = "1.0.0"
 
 [dependencies]
 db = { path = "../db" }

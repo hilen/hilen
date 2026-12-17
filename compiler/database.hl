@@ -167,6 +167,7 @@ Resolver {
     check_sql_argument(target: I64, param: I64, part: I64) -> Result {
         if program.locals[param].name != "sql_literal" { return Ok }
         if program.files[program.functions[target].site.file].package != "db" { return Ok }
+        if program.files[file].package == "db" and node_at(part).kind == SyntaxKind.Variable and name_at(part) == "sql_literal" { return Ok }
         if node_at(part).kind != SyntaxKind.Atom or program.token(site_at(part)).kind != LexKind.Text {
             return Err(error_at(part, "SQL must be a text literal. Pass values separately with $1, $2"))
         }

@@ -20,9 +20,9 @@ check_pool(pool: db.Pool) -> Result {
         Ok(_) { return Err("pool exceeded its limit") }
         Err(_) {}
     }
-    migrations.apply(connection, 1, schema)?
-    migrations.apply(connection, 1, schema)?
-    migrations.apply(connection, 2, broken) {
+    db.migrate(connection, 1, schema)?
+    db.migrate(connection, 1, schema)?
+    db.migrate(connection, 2, broken) {
         Ok { return Err("broken migration succeeded") }
         Err(_) {}
     }

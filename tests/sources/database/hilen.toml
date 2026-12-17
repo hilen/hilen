@@ -3,4 +3,3 @@ name = "database_tests"
 [dependencies]
 db = { path = "../../../libraries/db" }
 sqlite = { path = "../../../libraries/sqlite" }
-migrations = { path = "../../../libraries/migrations" }

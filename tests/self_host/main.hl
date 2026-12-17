@@ -74,6 +74,7 @@ build_generations(root: Text, compiler: Text) -> Result {
     reference = env("HILEN_COMPARE_RUNTIME").value_or(compiler)
     compare_programs(root, reference, final_compiler.clone())?
     copy_inputs(root, "tests/driver")?
+    copy_inputs(root, "tests/sources/database")?
     cases = join_path(root, "cases")
     make_folder(cases)?
     for file in ["standalone.hl" "runner.hl" "hilen.toml"] {

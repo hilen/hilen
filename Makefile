@@ -83,6 +83,32 @@ test-standalone: standalone tls crypto sqlite $(if $(wildcard target/package-tls
 
 DB_DIR = libraries/db/native
 PG_PREFIX ?= $(CURDIR)/target/pg
+PG_LICENSE ?= $(wildcard target/pg-build/postgresql-*/COPYRIGHT)
+
+.PHONY: package-libraries
+package-libraries: package-tls sqlite postgres
+	test -f "$(PG_LICENSE)"
+	mkdir -p target/package-crypto target/package-db target/package-sqlite target/package-postgres
+	$(CC) -std=c23 -O2 -I$(SSL_BUILD)/include -c $(CRYPTO_DIR)/crypto.c -o target/package-crypto/crypto.o
+	/usr/bin/libtool -static -o target/package-crypto/libhilen_crypto.a target/package-crypto/crypto.o $(SSL_BUILD)/libcrypto.a
+	cp $(CRYPTO_DIR)/hilen_crypto.h $(CRYPTO_DIR)/crypto.c $(SSL_BUILD)/LICENSE.txt target/package-crypto/
+	cp $(DB_DIR)/hilen_db.h target/package-db/
+	cp target/native/libhilen_sqlite.a target/package-sqlite/
+	cp target/native/libhilen_postgres.a $(DB_DIR)/hilen_postgres.h target/package-postgres/
+	@set -e; for driver in sqlite postgres; do \
+		cp libraries/$$driver/driver.h target/package-$$driver/; \
+		sed "s|../../$$driver/driver.h|driver.h|" $(DB_DIR)/database.c > target/package-$$driver/database.c; \
+	done
+	cd "$(PG_PREFIX)/include" && cp libpq-fe.h postgres_ext.h pg_config_ext.h "$(CURDIR)/target/package-postgres/"
+	/usr/bin/libtool -static -o target/package-postgres/libpq.a $(PG_PREFIX)/lib/libpq.a $(PG_PREFIX)/lib/libpgcommon_shlib.a $(PG_PREFIX)/lib/libpgport_shlib.a $(SSL_BUILD)/libssl.a $(SSL_BUILD)/libcrypto.a
+	cat "$(PG_LICENSE)" $(SSL_BUILD)/LICENSE.txt > target/package-postgres/LICENSE.txt
+	@set -eu; for name in sqlite postgres web; do \
+		dest=target/release-$$name; mkdir -p "$$dest"; \
+		cp libraries/$$name/*.hl "$$dest/"; \
+		dep=db; if test "$$name" = web; then dep=tls; fi; \
+		version=$$(awk -F'"' '/^version =/ {print $$2}' libraries/$$dep/hilen.toml); \
+		sed "s|^$$dep = .*|$$dep = \"$$version\"|" libraries/$$name/hilen.toml > "$$dest/hilen.toml"; \
+	done
 
 .PHONY: sqlite postgres
 sqlite: target/native/libhilen_sqlite.a

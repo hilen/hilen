@@ -31,6 +31,17 @@ in your home directory. A cached project can build offline.
 Templates specialize at compile time. Builds without external headers or
 concurrency can reuse a separate object for package specializations.
 
+## Serve a page
+
+In the [web library](../libraries/web), return `web.html(status, body)` for
+an HTML page or `web.text(status, body)` for plain text. Both use UTF-8.
+Use `web.reply` for JSON.
+
+Use `web.static("public", request.path)` to serve files from a dedicated
+public folder. A trailing slash selects `index.html`. Missing files, hidden
+path components and paths outside the folder return 404. The helper reads
+the whole file into memory. For large files use `HttpStream.send_file`.
+
 ## Publish a library
 
 Run `hl login` and enter the code on the GitHub page in your browser.
@@ -53,6 +64,14 @@ of SHA-256 checksums. On Apple silicon it also includes `macos-arm64.hllib`.
 An optional second folder supplies native headers, sources and static
 archives. Other targets need their own native dependencies.
 
-For the network library, run `make package-tls` from the repository root.
-After it succeeds, `hl publish libraries/tls target/package-tls` includes the
-wrapper, static OpenSSL libraries and license.
+## Prepare the official packages
+
+Run `make package-libraries` on Apple silicon. Set `PG_PREFIX` to the
+PostgreSQL installation and `PG_LICENSE` to its copyright file if they
+are outside `target/pg` and `target/pg-build`. The build needs the static
+PostgreSQL libraries and headers.
+
+Publish `tls`, `crypto` and `db` from `libraries/<name>`. Then publish
+`web`, `sqlite` and `postgres` from `target/release-<name>`. These copies
+pin the versions of their dependencies. For every package except `web`,
+pass `target/package-<name>` as the native folder to `hl publish --official`.

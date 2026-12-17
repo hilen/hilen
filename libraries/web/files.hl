@@ -1,0 +1,38 @@
+import std.file
+
+media_type(path: Text) -> Text {
+    ext = lower_ascii(extension(path))
+    if ext == "html" or ext == "htm" { return "text/html; charset=utf-8" }
+    if ext == "css" { return "text/css; charset=utf-8" }
+    if ext == "js" or ext == "mjs" { return "text/javascript; charset=utf-8" }
+    if ext == "txt" { return "text/plain; charset=utf-8" }
+    if ext == "json" { return "application/json" }
+    if ext == "svg" { return "image/svg+xml" }
+    if ext == "jpg" or ext == "jpeg" { return "image/jpeg" }
+    if ext == "png" or ext == "webp" or ext == "gif" or ext == "avif" { return "image/{ext}" }
+    if ext == "ico" { return "image/x-icon" }
+    if ext == "woff" or ext == "woff2" { return "font/{ext}" }
+    if ext == "wasm" { return "application/wasm" }
+    "application/octet-stream"
+}
+
+asset(root: Text, path: Text) -> Result<Response> {
+    base = resolve_path(root)?
+    file = base.clone()
+    for part in path.split("/") {
+        if part.is_empty { continue }
+        name = decode_part(part, false)?
+        if name.starts_with(".") or name.contains("/") or name.contains("\\") { return Err("invalid path") }
+        file = join_path(file, name)
+    }
+    if path.ends_with("/") { file = join_path(file, "index.html") }
+    full = resolve_path(file)?
+    if base != "/" and not full.starts_with("{base}/") { return Err("outside root") }
+    if not file_exists(full) { return Err("missing file") }
+    Ok(Response { status: 200 body: "" content_type: media_type(full) data: read_bytes(full)? })
+}
+
+static(root: Text, path: Text) -> Response = asset(root, path) {
+    Ok(response) response
+    Err(_) text(404, "File not found")
+}

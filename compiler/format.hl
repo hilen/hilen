@@ -235,6 +235,7 @@ export_tokens(source: Text) -> [Lexeme] {
     i = 0
     while i < tokens.count {
         token = tokens[i].clone()
+        if token.kind == LexKind.Static { token.kind = Ident }
         i++
         if token.kind == LexKind.LeftBrace { group = true }
         if token.kind == LexKind.RightBrace { group = false }

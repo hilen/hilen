@@ -5,3 +5,9 @@ Row
 connect
 pool
 bind
+migrate
+PoolHandle
+SessionHandle
+QueryHandle
+decode_rows
+boolean_text

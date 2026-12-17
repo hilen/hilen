@@ -1,6 +1,9 @@
 Request
 Response
 reply
+html
+text
+static
 problem
 serve_one
 serve

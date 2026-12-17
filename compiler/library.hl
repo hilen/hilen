@@ -38,7 +38,7 @@ library_symbol(program: TypedProgram, id: I64) -> Text {
     if name.is_empty or f.foreign { return "" }
     tree = unit.tree
     node = tree.nodes[f.site.node]
-    if f.template >= 0 or node.kind != SyntaxKind.Function and node.kind != SyntaxKind.StaticMethod {
+    if unit.package == "std" or f.template >= 0 or node.kind != SyntaxKind.Function and node.kind != SyntaxKind.StaticMethod {
         if program.module.is_empty { return "" }
         return "h_internal_{program.module}_{id}"
     }

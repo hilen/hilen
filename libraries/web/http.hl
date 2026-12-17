@@ -1,3 +1,6 @@
+import std.json
+import std.net
+
 Request {
     method: Text
     path: Text
@@ -9,7 +12,13 @@ Request {
 Response {
     status: I64
     body: Text
+    content_type: Text = "application/json"
+    data: [U8] = []
 }
+
+html(status: I64, body: Text) -> Response = Response { status: status body: body content_type: "text/html; charset=utf-8" }
+
+text(status: I64, body: Text) -> Response = Response { status: status body: body content_type: "text/plain; charset=utf-8" }
 
 Problem {
     error: Text
@@ -41,7 +50,9 @@ Response {
         connection = if keep { "keep-alive" } else { "close" }
         crlf = letter(13) + "\n"
         code = if status >= 200 and status <= 599 { status } else { 500 }
-        head = "HTTP/1.1 {code} {crlf}Content-Type: application/json{crlf}Content-Length: {body.size}{crlf}Connection: {connection}"
+        mime = if valid_header("Content-Type", content_type) { content_type.clone() } else { "application/octet-stream" }
+        length = body.size + data.count
+        head = "HTTP/1.1 {code} {crlf}Content-Type: {mime}{crlf}Content-Length: {length}{crlf}Connection: {connection}"
         "{head}{crlf}{crlf}{body}"
     }
 }

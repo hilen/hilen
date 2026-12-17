@@ -235,19 +235,15 @@ decode_rows<T>(rows: [Row]) -> Result<[T]> {
 
 Database {
     mapped<T>(sql_literal: Text, values: [Value]) -> Result<[T]> {
-        statement = start_query(handle, sql_literal, values, false)?
-        decode_rows<T>(statement.result?)
+        decode_rows<T>(query(sql_literal, values)?)
     }
 
     async mapped_async<T>(sql_literal: Text, values: [Value]) -> Result<[T]> {
-        statement = start_query(handle, sql_literal, values, true)?
-        while not hl_done(statement.handle) { sleep(0.001).await }
-        decode_rows<T>(statement.result?)
+        decode_rows<T>(query_async(sql_literal, values).await?)
     }
 
     inserted<T>(sql_literal: Text, values: [Value]) -> Result<T> {
-        statement = start_query(handle, sql_literal, values, false)?
-        rows = statement.result?
+        rows = query(sql_literal, values)?
         if rows.count != 1 { return Err("expected one inserted row") }
         rows[0].decode<T>()
     }
@@ -262,9 +258,7 @@ Database {
 
 Database {
     async inserted_async<T>(sql_literal: Text, values: [Value]) -> Result<T> {
-        statement = start_query(handle, sql_literal, values, true)?
-        while not hl_done(statement.handle) { sleep(0.001).await }
-        rows = statement.result?
+        rows = query_async(sql_literal, values).await?
         if rows.count != 1 { return Err("expected one inserted row") }
         rows[0].decode<T>()
     }

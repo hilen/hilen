@@ -41,7 +41,7 @@ test versioned_packages_link_offline_after_an_edit {
     driver_case([
         "base/hilen.toml": "[package]\nname = 'base'\nversion = '1.0.0'\n"
         "base/export.hl": "value\n"
-        "base/base.hl": "value -> I64 = 40\n"
+        "base/base.hl": "import std.time\nvalue -> I64 = 40\n"
         "geo/hilen.toml": "[package]\nname = 'geo'\nversion = '1.0.0'\n[dependencies]\nbase = '1.0.0'\n"
         "geo/export.hl": "answer\n"
         "geo/geo.hl": "answer -> I64 = base.value() + 2\n"
@@ -87,6 +87,26 @@ native_package_case(driver: Driver) -> Result {
     linked = capture("/usr/bin/otool", ["-L" driver.path("app/target/app")])?
     if linked.code != 0 or linked.output.contains("libssl") or linked.output.contains("libcrypto") { return Err(linked.output + linked.errors) }
     Ok
+}
+
+database_package_case(driver: Driver) -> Result {
+    repository = current_folder?
+    package_success(driver, ["publish" "{repository}/libraries/db" "{repository}/target/package-db"])?
+    package_success(driver, ["publish" "{repository}/target/release-sqlite" "{repository}/target/package-sqlite"])?
+    output = package_success(driver, ["run" "app"])?
+    if output != "database passed\n" { return Err(output) }
+    Ok
+}
+
+test published_sqlite_runs_database_migrations_and_queries {
+    if platform == "macos" and file_exists("target/package-sqlite/libhilen_sqlite.a") {
+        driver_case([
+            "app/hilen.toml": "[package]\nname = 'app'\n[dependencies]\ndb = '1.0.0'\nsqlite = '1.0.0'\n"
+            "app/main.hl": embed_text("../sources/database/main.hl")
+            "app/builder.hl": embed_text("../sources/database/builder.hl")
+            "app/sqlite.hl": embed_text("../sources/database/sqlite.hl")
+        ], database_package_case)!
+    }
 }
 
 test published_tls_needs_no_dynamic_openssl {

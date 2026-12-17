@@ -1,10 +1,11 @@
 # Databases
 
-Add [db](../libraries/db) and one driver to the dependencies in `hilen.toml`.
+Run `hl add db` and add one driver with `hl add sqlite` or `hl add postgres`.
+On Apple silicon the registry packages include the native drivers.
 The compiler rejects a project that includes both drivers.
 The [SQLite example](../examples/libraries/sqlite) shows the project layout.
 
-## Build a driver
+## Build a driver from source
 
 Run these commands from the repository root.
 
@@ -35,8 +36,8 @@ Raw queries check returned values when decoding rows.
 
 ## Migrations and tests
 
-Add [migrations](../libraries/migrations) to apply versioned changes.
-`migrations.apply` takes a connection, an integer version and a function.
+Use `db.migrate` to apply a schema change. It takes a connection, an integer
+version and a function.
 It records the version and runs the function in one transaction.
 It skips recorded versions and rolls back on error.
 

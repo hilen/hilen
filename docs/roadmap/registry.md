@@ -32,10 +32,10 @@ registry. It does not prove that the binary matches the published source.
 
 ## Service
 
-Write the service in Hilen in [hilen/registry](https://github.com/hilen/registry).
-Keep [hilen.dev](https://hilen.dev) for the language website.
-[libs.hilen.dev](https://libs.hilen.dev) serves only the package API at
-launch. Build the graphical client in Hilen when its GUI library is ready.
+The [registry service](https://github.com/hilen/registry) is written in Hilen.
+[libs.hilen.dev](https://libs.hilen.dev) serves the package API and a
+searchable list of packages with versions and install commands.
+[hilen.dev](https://hilen.dev) hosts the language website.
 
 Beekeeper runs the service through a Cloudflare tunnel. SQLite holds the
 metadata. The deployment data folder holds the database and release files.

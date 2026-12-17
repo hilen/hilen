@@ -224,6 +224,11 @@ Lexer {
         }
         name = source.part(start.offset, at - 1).clone()
         kind = lex_word(name)
+        if kind == LexKind.Static {
+            offset = 0
+            while ahead(offset) == ' ' or ahead(offset) == 9 { offset++ }
+            if ahead(offset) == '(' or not output.is_empty and output[output.count - 1].kind == LexKind.Dot { kind = Ident }
+        }
         emit(start, kind, name)
     }
 

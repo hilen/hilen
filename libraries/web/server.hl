@@ -1,3 +1,6 @@
+import std.net
+import std.thread
+
 serve_one(listener: TcpListener, config: tls.TlsConfig, route: Request -> Response) -> Result {
     socket = listener.accept?
     respond(socket, config, route)?
@@ -16,6 +19,7 @@ respond(socket: TcpStream, config: tls.TlsConfig, route: Request -> Response) ->
                         response = route(request)
                         keep = reader.keep and i < 99
                         stream.write(response.wire_for(keep))?
+                        if not response.data.is_empty { stream.write_bytes(response.data)? }
                         if not keep { return Ok }
                     }
                     None { return Ok }

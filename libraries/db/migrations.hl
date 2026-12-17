@@ -1,0 +1,18 @@
+install(connection: Database, version: I64, change: Database -> Result) -> Result {
+    connection.run("CREATE TABLE IF NOT EXISTS hilen_migrations (version BIGINT PRIMARY KEY)", [])?
+    recorded = connection.query("SELECT version FROM hilen_migrations WHERE version = $1", [bind(version)])?
+    if not recorded.is_empty { return Ok }
+    connection.run("INSERT INTO hilen_migrations (version) VALUES ($1)", [bind(version)])?
+    change(connection)
+}
+
+migrate(connection: Database, version: I64, change: Database -> Result) -> Result {
+    connection.begin?
+    install(connection, version, change) {
+        Ok connection.commit
+        Err(reason) {
+            connection.rollback?
+            Err(reason)
+        }
+    }
+}

@@ -32,6 +32,8 @@ to the OpenSSL installation if it differs from
 `make package-tls` checks the OpenSSL source archive against the digest
 in the Makefile and builds the static libraries from source. Run it before
 `make check` to include the test of the packaged library on Apple silicon.
+Run `make package-libraries` before `make check` to also test migrations
+and queries with the packaged SQLite driver.
 
 The test runner sets `HILEN_TEST_COMPILER` to the verified executable.
 The [self-compilation test](../tests/self_host/main.hl) repeats the
