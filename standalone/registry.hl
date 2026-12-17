@@ -18,8 +18,14 @@ digest_file(path: Text) -> Result<Text> {
     Ok(hash)
 }
 
+binary_target(identity: Text) -> Text {
+    if platform == "macos" and identity.contains("arm64") { return "macos-arm64" }
+    if platform == "linux" and identity.contains("x86_64") { return "linux-x64" }
+    ""
+}
+
 release_file(name: Text) -> Bool {
-    if name == "hilen.toml" or name == "macos-arm64.hllib" { return true }
+    if name == "hilen.toml" or name == "macos-arm64.hllib" or name == "linux-x64.hllib" { return true }
     if name == "LICENSE.txt" { return true }
     if name.starts_with(".") or not (name.ends_with(".hl") or name.ends_with(".c") or name.ends_with(".h") or name.starts_with("lib") and name.ends_with(".a")) { return false }
     for byte in name.bytes {
@@ -60,6 +66,38 @@ release_index(path: Text) -> Result<[Text: Text]> {
     Ok(entries)
 }
 
+extra_index(root: Text, folder: Text, expected: Text) -> Result<Bool> {
+    path = join_path(folder, "index")
+    if not file_exists(path) and expected.is_empty {
+        if not root.starts_with("https://") {
+            if not file_exists(join_path(root, "index")) { return Ok(false) }
+        } else {
+            make_folder(folder)?
+            temp = "{path}-{now.stamp}-{I64(random * 1000000000)}"
+            reply = capture("curl", ["-q" "-sS" "--max-time" "20" "--proto" "=https" "-w" "%\{http_code}" "-o" temp "{root}/index"])?
+            if reply.code == 0 and reply.output == "200" {
+                rename(temp, path)?
+                return Ok(true)
+            }
+            if file_exists(temp) { remove_file(temp)? }
+            if reply.code != 0 { return Err(reply.errors) }
+            if reply.output == "404" or reply.output == "400" { return Ok(false) }
+            return Err("cannot check {root}/index")
+        }
+    }
+    make_folder(folder)?
+    fetch_release(root, folder, "index", expected)?
+    Ok(true)
+}
+
+check_sources(first: [Text: Text], second: [Text: Text]) -> Result {
+    for file in first.keys {
+        if file != "hilen.toml" and not file.ends_with(".hl") { continue }
+        if not second.contains(file) or first[file] != second[file] { return Err("target source mismatch: {file}") }
+    }
+    Ok
+}
+
 publish_package(folder: Text, native: Text, official: Bool) -> Result<U8> {
     data = read_manifest(folder, "")?
     if data.version.is_empty { return Err("publish needs a package version") }
@@ -67,12 +105,20 @@ publish_package(folder: Text, native: Text, official: Bool) -> Result<U8> {
     registry = registry_root?
     remote = registry.starts_with("https://")
     if remote and not file_exists(registry_user?) { return Err("sign in with hl login before publishing") }
-    if remote and (platform != "macos" or not object_identity?.contains("arm64")) { return Err("publishing needs Apple silicon") }
+    target = binary_target(object_identity?)
+    if target.is_empty and (remote or not native.is_empty) { return Err("publishing binaries needs macOS arm64 or Linux x64") }
     root = if remote { join_path(cache_folder?, "hilen/uploads") } else { registry.clone() }
     parent = join_path(root, data.name.clone())
     make_folder(parent)?
     destination = join_path(parent, data.version.clone())
-    if folder_exists(destination) { return Err("{destination}: already published") }
+    main_index = ""
+    if folder_exists(destination) {
+        main_index = join_path(destination, "index")
+        original = release_index(main_index)?
+        if remote or target.is_empty or original.contains("{target}.hllib") { return Err("{destination}: already published") }
+        destination = join_path(destination, target.clone())
+        if folder_exists(destination) { return Err("{destination}: already published") }
+    }
     work = "{destination}-stage-{now.stamp}-{I64(random * 1000000000)}"
     make_folder(work)?
     index = ""
@@ -84,7 +130,6 @@ publish_package(folder: Text, native: Text, official: Bool) -> Result<U8> {
         index += "{digest_file(path)?} {name}\n"
     }
     if not native.is_empty {
-        if platform != "macos" or not object_identity?.contains("arm64") { return Err("native packages require Apple silicon") }
         for item in read_folder(native)?.sorted {
             if item.ends_with(".o") { continue }
             if is_symlink(join_path(native, item.clone())) or not release_file(item) or item.ends_with(".hl") or item == "hilen.toml" or item.ends_with(".hllib") { return Err("invalid native file {item}") }
@@ -96,15 +141,21 @@ publish_package(folder: Text, native: Text, official: Bool) -> Result<U8> {
     project = load_project(work)?
     if project.has_main or project.exports.is_empty { return Err("publish needs a library with exports") }
     project.add_readers?
-    if platform == "macos" and object_identity?.contains("arm64") {
+    if not target.is_empty {
         status = build_library(project, ["-O2" "-I{resolve_path(work)?}"])?
         if status != 0 { return Ok(status) }
-        path = join_path(work, "macos-arm64.hllib")
+        path = join_path(work, "{target}.hllib")
         rename(join_path(work, "{data.name}.hllib"), path.clone())?
-        index += "{digest_file(path)?} macos-arm64.hllib\n"
+        index += "{digest_file(path)?} {target}.hllib\n"
         remove_cache_folder(join_path(work, "target"))?
     }
     write_file(join_path(work, "index"), index.clone())?
+    if not main_index.is_empty {
+        original = release_index(main_index)?
+        built = release_index(join_path(work, "index"))?
+        check_sources(original, built)?
+        check_sources(built, original)?
+    }
     if remote {
         sent = publish_upload(work, official)
         remove_cache_folder(work)?
@@ -158,15 +209,38 @@ Resolution {
         data = read_manifest(folder, name.clone())?
         if data.version != version or not data.paths.keys.is_empty { return Err("{key}: invalid release manifest") }
         for child in data.versions.keys.sorted { resolve_package(child.clone(), data.versions[child].clone())? }
-        binary = "macos-arm64.hllib"
+        target = binary_target(identity)
+        binary = "{target}.hllib"
+        for system in ["linux-x64" "macos-arm64"] {
+            entry = "{key}/{system}"
+            if system != target and pinned.contains(entry) { resolved[entry.clone()] = pinned[entry].clone() }
+        }
+        if not target.is_empty and not entries.contains(binary) {
+            extra = "{key}/{target}"
+            directory = join_path(folder, target.clone())
+            checksum = if pinned.contains(extra) { pinned[extra].clone() } else { "" }
+            cached = file_exists(join_path(folder, "build-{identity.hash}/{name}.hllib"))
+            if (not cached or not checksum.is_empty) and extra_index("{root}/{target}", directory.clone(), checksum)? {
+                root += "/{target}"
+                folder = directory
+                if registry == PUBLIC_REGISTRY { verify_release(root, folder, extra.clone())? }
+                index = join_path(folder, "index")
+                other = release_index(index)?
+                if not other.contains(binary) { return Err("{extra}: missing binary") }
+                check_sources(entries, other)?
+                check_sources(other, entries)?
+                entries = other
+                resolved[extra] = digest_file(index)?
+            }
+        }
         for item in entries.keys.sorted {
-            if item.ends_with(".h") or item.ends_with(".a") and platform == "macos" and identity.contains("arm64") {
+            if item.ends_with(".h") or item.ends_with(".a") and entries.contains(binary) {
                 fetch_release(root, folder, item.clone(), entries[item].clone())?
                 flag = if item.ends_with(".h") { "-I{resolve_path(folder)?}" } else { "-L{resolve_path(folder)?}" }
                 if not native_flags.contains(flag) { native_flags.append(flag) }
             }
         }
-        if platform == "macos" and identity.contains("arm64") and entries.contains(binary) {
+        if entries.contains(binary) {
             fetch_release(root, folder, binary, entries[binary].clone())?
             path = join_path(folder, binary.clone())
             file = LibraryFile { data: read_bytes(path)? at: 0 }
@@ -182,7 +256,7 @@ Resolution {
         if not file_exists(path) {
             eprint("building {name} {version} from source")
             for item in entries.keys.sorted {
-                if item != binary and not item.ends_with(".a") { fetch_release(root, source, item.clone(), entries[item].clone())? }
+                if not item.ends_with(".hllib") and not item.ends_with(".a") { fetch_release(root, source, item.clone(), entries[item].clone())? }
             }
             project = load_project(source)?
             project.add_readers?

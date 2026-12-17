@@ -5,8 +5,8 @@
 The publisher runs `hl publish` in the library project. Hilen compiles the
 library on the publisher's machine and uploads the complete release. It
 includes the source, manifest, public interface, dependency versions,
-checksums and compiled static library. The first binary target is Apple
-silicon on macOS.
+checksums and compiled library. The registry accepts macOS arm64 and
+Linux x64 builds with separate signed indexes for the same sources.
 
 The registry stores and serves releases. It never builds or runs submitted
 code. Publishing needs no build worker, virtual machine or GitHub workflow.
@@ -34,7 +34,9 @@ registry. It does not prove that the binary matches the published source.
 
 The [registry service](https://github.com/hilen/registry) is written in Hilen.
 [libs.hilen.dev](https://libs.hilen.dev) serves the package API and a
-searchable list of packages with versions and install commands.
+searchable list of packages with versions, install commands and download
+counts. Each version shows its binaries, their sizes and its source files.
+The counter tracks completed `.hllib` transfers.
 [hilen.dev](https://hilen.dev) hosts the language website.
 
 Beekeeper runs the service through a Cloudflare tunnel. SQLite holds the

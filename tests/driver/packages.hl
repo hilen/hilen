@@ -15,6 +15,7 @@ package_case(driver: Driver) -> Result {
     if not file_exists(join_path(release, "export.hl")) { return Err("missing source") }
     machine = capture("cc", ["-dumpmachine"])?
     if platform == "macos" and machine.output.contains("arm64") and not file_exists(join_path(release, "macos-arm64.hllib")) { return Err("missing binary") }
+    if platform == "linux" and machine.output.contains("x86_64") and not file_exists(join_path(release, "linux-x64.hllib")) { return Err("missing Linux binary") }
     output = package_success(driver, ["run" "app"])?
     if output != "42\n" { return Err(output) }
     lock = driver.path("app/hilen.lock")
@@ -70,6 +71,35 @@ fallback_case(driver: Driver) -> Result {
     Ok
 }
 
+additional_target_case(driver: Driver) -> Result {
+    package_success(driver, ["publish" "calc"])?
+    release = driver.path("registry/calc/1.0.0")
+    target = if platform == "linux" { "linux-x64" } else { "macos-arm64" }
+    if not file_exists(join_path(release, "{target}.hllib")) { return Ok }
+    other = if platform == "linux" { "macos-arm64" } else { "linux-x64" }
+    index = join_path(release, "index")
+    original = read_file(index)?
+    write_file(index, original.split("{target}.hllib").join("{other}.hllib"))?
+    remove_file(join_path(release, "{target}.hllib"))?
+    package_success(driver, ["publish" "calc"])?
+    if package_run(driver, ["publish" "calc"])?.code == 0 { return Err("target overwritten") }
+    result = package_run(driver, ["run" "app"])?
+    if result.code != 0 or result.output != "7\n" or result.errors.contains("building calc") { return Err(result.errors) }
+    lock = read_file(driver.path("app/hilen.lock"))?
+    if not lock.contains("calc/1.0.0/{target} ") { return Err(lock) }
+    Ok
+}
+
+test a_second_binary_keeps_the_release_and_pins_its_own_index {
+    driver_case([
+        "calc/hilen.toml": "[package]\nname = 'calc'\nversion = '1.0.0'\n"
+        "calc/export.hl": "seven\n"
+        "calc/calc.hl": "seven -> I64 = 7\n"
+        "app/hilen.toml": "[package]\nname = 'demo'\n[dependencies]\ncalc = '1.0.0'\n"
+        "app/main.hl": "main \{ print(calc.seven()) }\n"
+    ], additional_target_case)!
+}
+
 test missing_binary_builds_once_and_package_commands_edit_the_manifest {
     driver_case([
         "calc/hilen.toml": "[package]\nname = 'calc'\nversion = '1.0.0'\n"
@@ -99,7 +129,7 @@ database_package_case(driver: Driver) -> Result {
 }
 
 test published_sqlite_runs_database_migrations_and_queries {
-    if platform == "macos" and file_exists("target/package-sqlite/libhilen_sqlite.a") {
+    if file_exists("target/package-sqlite/libhilen_sqlite.a") {
         driver_case([
             "app/hilen.toml": "[package]\nname = 'app'\n[dependencies]\ndb = '1.0.0'\nsqlite = '1.0.0'\n"
             "app/main.hl": embed_text("../sources/database/main.hl")

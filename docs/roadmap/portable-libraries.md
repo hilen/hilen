@@ -9,8 +9,8 @@ program file that runs on every system is no goal here.
 ## Current format
 
 The [package registry](../packages.md) keeps the source and the binary
-in separate files for each release. Apple silicon Macs get a native
-archive inside the `.hllib`. Other targets build from source.
+in separate files for each release. The `.hllib` contains a native archive
+on macOS arm64 and a native object on Linux x64. Other targets build from source.
 
 The [archive writer](../../standalone/archive.hl) stores the public Hilen
 code, signatures, dependencies, target identity and machine code.

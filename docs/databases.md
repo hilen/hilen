@@ -1,7 +1,7 @@
 # Databases
 
 Run `hl add db` and add one driver with `hl add sqlite` or `hl add postgres`.
-On Apple silicon the registry packages include the native drivers.
+The macOS arm64 and Linux x64 packages include the native drivers.
 The compiler rejects a project that includes both drivers.
 The [SQLite example](../examples/libraries/sqlite) shows the project layout.
 

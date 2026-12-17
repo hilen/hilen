@@ -85,13 +85,9 @@ DB_DIR = libraries/db/native
 PG_PREFIX ?= $(CURDIR)/target/pg
 PG_LICENSE ?= $(wildcard target/pg-build/postgresql-*/COPYRIGHT)
 
-.PHONY: package-libraries
-package-libraries: package-tls sqlite postgres
-	test -f "$(PG_LICENSE)"
-	mkdir -p target/package-crypto target/package-db target/package-sqlite target/package-postgres
-	$(CC) -std=c23 -O2 -I$(SSL_BUILD)/include -c $(CRYPTO_DIR)/crypto.c -o target/package-crypto/crypto.o
-	/usr/bin/libtool -static -o target/package-crypto/libhilen_crypto.a target/package-crypto/crypto.o $(SSL_BUILD)/libcrypto.a
-	cp $(CRYPTO_DIR)/hilen_crypto.h $(CRYPTO_DIR)/crypto.c $(SSL_BUILD)/LICENSE.txt target/package-crypto/
+.PHONY: package-libraries package-inputs
+package-inputs: sqlite postgres
+	mkdir -p target/package-crypto target/package-tls target/package-db target/package-sqlite target/package-postgres
 	cp $(DB_DIR)/hilen_db.h target/package-db/
 	cp target/native/libhilen_sqlite.a target/package-sqlite/
 	cp target/native/libhilen_postgres.a $(DB_DIR)/hilen_postgres.h target/package-postgres/
@@ -99,9 +95,6 @@ package-libraries: package-tls sqlite postgres
 		cp libraries/$$driver/driver.h target/package-$$driver/; \
 		sed "s|../../$$driver/driver.h|driver.h|" $(DB_DIR)/database.c > target/package-$$driver/database.c; \
 	done
-	cd "$(PG_PREFIX)/include" && cp libpq-fe.h postgres_ext.h pg_config_ext.h "$(CURDIR)/target/package-postgres/"
-	/usr/bin/libtool -static -o target/package-postgres/libpq.a $(PG_PREFIX)/lib/libpq.a $(PG_PREFIX)/lib/libpgcommon_shlib.a $(PG_PREFIX)/lib/libpgport_shlib.a $(SSL_BUILD)/libssl.a $(SSL_BUILD)/libcrypto.a
-	cat "$(PG_LICENSE)" $(SSL_BUILD)/LICENSE.txt > target/package-postgres/LICENSE.txt
 	@set -eu; for name in sqlite postgres web; do \
 		dest=target/release-$$name; mkdir -p "$$dest"; \
 		cp libraries/$$name/*.hl "$$dest/"; \
@@ -110,18 +103,63 @@ package-libraries: package-tls sqlite postgres
 		sed "s|^$$dep = .*|$$dep = \"$$version\"|" libraries/$$name/hilen.toml > "$$dest/hilen.toml"; \
 	done
 
+ifeq ($(shell uname -s),Linux)
+PG_INCLUDE ?= $(shell pg_config --includedir)
+PG_RELEASE = postgresql-17.5
+PG_BUILD = target/$(PG_RELEASE)
+PG_SHA256 = fcb7ab38e23b264d1902cb25e6adafb4525a6ebcbd015434aeef9eda80f528d8
+
+$(PG_BUILD)/.static-libs: $(SSL_BUILD)/libssl.a
+	curl --proto '=https' --proto-redir '=https' -fLsS https://ftp.postgresql.org/pub/source/v17.5/$(PG_RELEASE).tar.bz2 -o $(PG_BUILD).tar.bz2
+	printf '%s  %s\n' $(PG_SHA256) $(PG_BUILD).tar.bz2 | sha256sum -c -
+	tar -xjf $(PG_BUILD).tar.bz2 -C target
+	cd $(PG_BUILD) && ./configure --without-zlib --without-icu --without-readline --with-ssl=openssl CPPFLAGS=-I$(CURDIR)/$(SSL_BUILD)/include LDFLAGS=-L$(CURDIR)/$(SSL_BUILD)
+	$(MAKE) -C $(PG_BUILD)/src/backend -j6 generated-headers
+	$(MAKE) -C $(PG_BUILD)/src/interfaces/libpq -j6 libpq.a submake-libpgport
+	touch $@
+
+package-libraries: package-inputs $(PG_BUILD)/.static-libs
+	test "$$(uname -m)" = x86_64
+	cp $(PG_BUILD)/src/interfaces/libpq/libpq-fe.h $(PG_BUILD)/src/include/postgres_ext.h $(PG_BUILD)/src/include/pg_config_ext.h target/package-postgres/
+	cat $(PG_BUILD)/COPYRIGHT $(SSL_BUILD)/LICENSE.txt > target/package-postgres/LICENSE.txt
+	printf '%s\n' 'create target/package-postgres/libpq.a' 'addlib $(PG_BUILD)/src/interfaces/libpq/libpq.a' \
+		'addlib $(PG_BUILD)/src/common/libpgcommon_shlib.a' 'addlib $(PG_BUILD)/src/port/libpgport_shlib.a' \
+		'addlib $(SSL_BUILD)/libssl.a' 'addlib $(SSL_BUILD)/libcrypto.a' save end | ar -M
+	cp /usr/include/sqlite3.h "$$($(CC) -print-file-name=libsqlite3.a)" target/package-sqlite/
+	cp /usr/share/doc/libsqlite3-dev/copyright target/package-sqlite/LICENSE.txt
+	@set -eu; for lib in crypto tls; do \
+		dir=target/package-$$lib; src=libraries/$$lib/native; \
+		cp "$$src/hilen_$$lib.h" "$$src/$$lib.c" "$$dir/"; \
+		cp "$(SSL_BUILD)/LICENSE.txt" "$$dir/"; \
+		$(CC) -std=gnu23 -fPIC -O2 -I$(SSL_BUILD)/include -c "$$src/$$lib.c" -o "$$dir/$$lib.o"; \
+		{ echo "create $$dir/libhilen_$$lib.a"; echo "addmod $$dir/$$lib.o"; \
+		  if test "$$lib" = tls; then echo "addlib $(SSL_BUILD)/libssl.a"; fi; \
+		  echo "addlib $(SSL_BUILD)/libcrypto.a"; echo save; echo end; } | ar -M; \
+	done
+else
+PG_INCLUDE ?= $(PG_PREFIX)/include
+package-libraries: package-tls package-inputs
+	test -f "$(PG_LICENSE)"
+	cd "$(PG_INCLUDE)" && cp libpq-fe.h postgres_ext.h pg_config_ext.h "$(CURDIR)/target/package-postgres/"
+	$(CC) -std=c23 -O2 -I$(SSL_BUILD)/include -c $(CRYPTO_DIR)/crypto.c -o target/package-crypto/crypto.o
+	/usr/bin/libtool -static -o target/package-crypto/libhilen_crypto.a target/package-crypto/crypto.o $(SSL_BUILD)/libcrypto.a
+	cp $(CRYPTO_DIR)/hilen_crypto.h $(CRYPTO_DIR)/crypto.c $(SSL_BUILD)/LICENSE.txt target/package-crypto/
+	/usr/bin/libtool -static -o target/package-postgres/libpq.a $(PG_PREFIX)/lib/libpq.a $(PG_PREFIX)/lib/libpgcommon_shlib.a $(PG_PREFIX)/lib/libpgport_shlib.a $(SSL_BUILD)/libssl.a $(SSL_BUILD)/libcrypto.a
+	cat "$(PG_LICENSE)" $(SSL_BUILD)/LICENSE.txt > target/package-postgres/LICENSE.txt
+endif
+
 .PHONY: sqlite postgres
 sqlite: target/native/libhilen_sqlite.a
 postgres: target/native/libhilen_postgres.a
 
 target/native/libhilen_sqlite.a: $(DB_DIR)/database.c $(DB_DIR)/hilen_db.h libraries/sqlite/driver.h
 	mkdir -p $(@D)
-	$(CC) -std=c23 -O2 -DHILEN_SQLITE -c $< -o $(@D)/sqlite.o
+	$(CC) -std=c23 -O2 -pthread -DHILEN_SQLITE -c $< -o $(@D)/sqlite.o
 	ar rcs $@ $(@D)/sqlite.o
 
 target/native/libhilen_postgres.a: $(DB_DIR)/database.c $(DB_DIR)/hilen_db.h libraries/postgres/driver.h
 	mkdir -p $(@D)
-	$(CC) -std=c23 -O2 -DHILEN_POSTGRES -I$(PG_PREFIX)/include -c $< -o $(@D)/postgres.o
+	$(CC) -std=c23 -O2 -pthread -DHILEN_POSTGRES -I$(PG_INCLUDE) -c $< -o $(@D)/postgres.o
 	ar rcs $@ $(@D)/postgres.o
 
 DB_COMPILER ?= $(HL_BUILD)/hl

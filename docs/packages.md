@@ -49,27 +49,35 @@ Community package names start with your GitHub login at first sign-in.
 That name stays fixed when your login changes. The registry tracks ownership
 by account number. Only the official publisher can use `hl publish --official`.
 
-Public releases require Apple silicon on macOS and allow 100 MB combined,
-including the index. The client splits large uploads across requests.
+Publish on macOS arm64 or Linux x64. Each target allows 100 MB including
+the index. The client splits large uploads across requests.
 Use `hl withdraw anna/geo 1.0.0` to hide a release from new installations
 and updates. Projects that already locked it can still download it.
 
 Give the package a name and a version such as `1.0.0` in the `[package]`
 section of `hilen.toml`. List public names in `export.hl`. Use exact versions
 for dependencies. Run `hl publish geo` from the parent of the library folder.
-Each version has its own folder and cannot be overwritten.
+To add the other target, run the same command there with the same manifest
+and Hilen sources. Each build has a signed index. Publishing a second
+target leaves the original index and existing lock files valid. A published
+build cannot be replaced.
 
 The release contains the manifest, top-level Hilen sources and an index
-of SHA-256 checksums. On Apple silicon it also includes `macos-arm64.hllib`.
+of SHA-256 checksums. Its binary is `macos-arm64.hllib` or `linux-x64.hllib`.
 An optional second folder supplies native headers, sources and static
 archives. Other targets need their own native dependencies.
 
 ## Prepare the official packages
 
-Run `make package-libraries` on Apple silicon. Set `PG_PREFIX` to the
+Run `make package-libraries` on each target. On Apple silicon set `PG_PREFIX` to the
 PostgreSQL installation and `PG_LICENSE` to its copyright file if they
 are outside `target/pg` and `target/pg-build`. The build needs the static
 PostgreSQL libraries and headers.
+
+On Linux x64 use a C23 compiler, GNU Make, GNU ar, Perl, Bison, Flex,
+the SQLite and PostgreSQL development packages and their license files.
+The Linux recipe uses Debian paths and builds static OpenSSL and libpq
+from source.
 
 Publish `tls`, `crypto` and `db` from `libraries/<name>`. Then publish
 `web`, `sqlite` and `postgres` from `target/release-<name>`. These copies
