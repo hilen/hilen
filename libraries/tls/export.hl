@@ -5,6 +5,7 @@ SettingsHandle
 ClientHandle
 certificate_from_pem
 resolve
+resolve_for
 OutboundHandle
 Outbound
 start

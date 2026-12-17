@@ -1,0 +1,104 @@
+import C <hilen_process.h> {
+    ChildHandle = HilenChild *
+    hl_child_open(program: Text, arguments: [U8], folder: Text, variables: [U8]) -> ChildHandle?
+    hl_child_retain ChildHandle
+    hl_child_drop ChildHandle
+    hl_child_read(child: ChildHandle, errors: Bool, mut data: [U8]) -> I64
+    hl_child_write(child: ChildHandle, data: [U8], offset: I64) -> I64
+    hl_child_eof ChildHandle
+    hl_child_signal(child: ChildHandle, force: Bool) -> I32
+    hl_child_poll ChildHandle -> I32
+    hl_child_error -> CText
+}
+
+Child { handle: ChildHandle }
+
+child_arguments(items: [Text]) -> Result<[U8]> {
+    data: [U8] = []
+    for item in items {
+        for byte in item.bytes {
+            if byte == 0 { return Err("zero byte in process argument") }
+            data.append(byte)
+        }
+        data.append(0)
+    }
+    Ok(data)
+}
+
+start_process(program: Text, arguments: [Text]) -> Result<Child> {
+    Child.start(program, arguments, "", [:])
+}
+
+Child {
+    static start(program: Text, arguments: [Text], folder: Text, environment: [Text: Text]) -> Result<Child> {
+        if program.contains(letter(0)) or folder.contains(letter(0)) { return Err("zero byte in process path") }
+        vars: [Text] = []
+        for key in environment.keys {
+            if key.is_empty or key.contains("=") { return Err("invalid environment name") }
+            vars.append("{key}={environment[key]}")
+        }
+        hl_child_open(program, child_arguments(arguments)?, folder, child_arguments(vars)?) {
+            Some(raw) Ok(Child { handle: raw })
+            None Err(hl_child_error)
+        }
+    }
+
+    clone { hl_child_retain(handle) }
+    drop { hl_child_drop(handle) }
+
+    close_input { hl_child_eof(handle) }
+
+    async write(data: [U8]) -> Result {
+        offset = 0
+        while offset < data.count {
+            n = hl_child_write(handle, data, offset)
+            if n == -1 { return Err(hl_child_error) }
+            if n == -2 { sleep(0.002).await continue }
+            offset += n
+        }
+        Ok
+    }
+
+    async read_pipe(errors: Bool) -> Result<[U8]> {
+        data: [U8] = []
+        data.reserve(16384)
+        for i = 0..16384 { data.append(0) }
+        while true {
+            n = hl_child_read(handle, errors, data)
+            if n == -1 { return Err(hl_child_error) }
+            if n == 0 { return Ok([]) }
+            if n > 0 { return Ok(data.slice(0, n - 1).clone()) }
+            sleep(0.002).await
+        }
+        Err("pipe closed")
+    }
+
+    async stdout -> Result<[U8]> {
+        data = read_pipe(false).await?
+        Ok(data)
+    }
+    async stderr -> Result<[U8]> {
+        data = read_pipe(true).await?
+        Ok(data)
+    }
+
+    terminate -> Result {
+        if hl_child_signal(handle, false) != 0 { return Err(hl_child_error) }
+        Ok
+    }
+
+    kill -> Result {
+        if hl_child_signal(handle, true) != 0 { return Err(hl_child_error) }
+        Ok
+    }
+
+    async wait -> Result<I32> {
+        while true {
+            code = hl_child_poll(handle)
+            if code == -1 { return Err(hl_child_error) }
+            if code >= 0 { return Ok(code) }
+            sleep(0.005).await
+        }
+        Err("cannot wait for process")
+    }
+}

@@ -1,0 +1,5 @@
+[package]
+name = "log_features"
+
+[dependencies]
+log = { path = "../../../libraries/log" }

@@ -46,6 +46,9 @@ build(output: Text, generated: compiler.GeneratedC, arguments: [Text], version: 
 }
 
 compile(words: [Text]) -> Result<U8> {
+    if words.count >= 2 and words[0] == "db" and (words[1] == "generate" or words[1] == "migrate") {
+        return db_command(words)
+    }
     if not words.is_empty and words[0] == "withdraw" { return withdraw_release(words) }
     if not words.is_empty and words[0] == "login" { return registry_login(words) }
     if not words.is_empty and (words[0] == "search" or words[0] == "info") {
@@ -135,6 +138,10 @@ compile(words: [Text]) -> Result<U8> {
     module = if at == words.count and not project.script { project.name.clone() } else { "" }
     project.prepare_links(program)?
     generated = compiler.generate_build(program, module, not project.objects.keys.is_empty and at == words.count)?
+    if generated.source.contains("hilen_machine.h") {
+        identity = object_identity?
+        generated.source = "#define HILEN_APP_VERSION {json(project.build_version)}\n#define HILEN_COMPILER_VERSION {json(identity)}\n" + generated.source
+    }
     generated.objects = project.objects
     if not generated.specializations.is_empty {
         generated.objects[".templates"] = template_object(generated, options.arguments)?

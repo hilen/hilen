@@ -7,7 +7,7 @@
 #include <string.h>
 #include <time.h>
 
-typedef enum Kind : int32_t { NIL, STRING, INTEGER, REAL, BOOLEAN, BYTES } Kind;
+typedef enum Kind : int32_t { NIL, STRING, INTEGER, REAL, BOOLEAN, BYTES, TEXTS, SHORTS, INTS, LONGS, FLOATS, DOUBLES, BOOLS, PG_TIMESTAMP, PG_TIMESTAMPTZ, PG_JSON, PG_JSONB } Kind;
 typedef struct Cell {
     Kind kind;
     char *data;
@@ -212,7 +212,7 @@ DbQuery hl_query(DbSession session, const char *sql, int64_t count) {
 
 bool hl_bind(DbQuery query, int32_t type, const uint8_t *bytes, size_t length) {
     Query *q = query;
-    if (q->bound >= q->count || type < NIL || type > BYTES) return false;
+    if (q->bound >= q->count || type < NIL || type > PG_JSONB) return false;
     if (type != BYTES && length && memchr(bytes, 0, length)) return false;
     if (!assign_cell(&q->params[q->bound], type, bytes, length)) return false;
     q->bound++;

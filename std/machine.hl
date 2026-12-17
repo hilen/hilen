@@ -1,0 +1,91 @@
+import C <hilen_machine.h> {
+    hl_watch_shutdown -> I32
+    hl_shutdown_signal -> I32
+    hl_restore_signals
+    hl_build_version -> CText
+    hl_build_time -> CText
+    hl_build_compiler -> CText
+    SampleHandle = MachineSample *
+    hl_sample -> SampleHandle?
+    hl_sample_free SampleHandle
+    hl_os SampleHandle -> CText
+    hl_version SampleHandle -> CText
+    hl_architecture SampleHandle -> CText
+    hl_cpu_model SampleHandle -> CText
+    hl_logical SampleHandle -> I64
+    hl_physical SampleHandle -> I64
+    hl_memory_total SampleHandle -> I64
+    hl_memory_free SampleHandle -> I64
+    hl_memory_available SampleHandle -> I64
+    hl_resident SampleHandle -> I64
+    hl_uptime SampleHandle -> F64
+    hl_cpu_seconds SampleHandle -> F64
+    hl_sample_time SampleHandle -> F64
+}
+
+BuildInfo {
+    version: Text
+    compiled: Text
+    compiler: Text
+}
+
+build_info -> BuildInfo {
+    BuildInfo { version: hl_build_version compiled: hl_build_time compiler: hl_build_compiler }
+}
+
+watch_shutdown -> Result {
+    if hl_watch_shutdown != 0 {
+        return Err("cannot install termination handlers")
+    }
+    Ok
+}
+
+shutdown_signal -> I32 = hl_shutdown_signal
+restore_signals { hl_restore_signals() }
+
+SystemInfo {
+    hostname: Text
+    os: Text
+    os_version: Text
+    architecture: Text
+    cpu_model: Text
+    logical_cores: I64
+    physical_cores: I64?
+    total_bytes: I64
+    free_bytes: I64
+    available_bytes: I64
+    uptime_seconds: F64
+    process_bytes: I64
+    process_cpu_seconds: F64
+    sampled_at: F64
+}
+
+SystemInfo {
+    cpu_percent_since(previous: SystemInfo) -> Result<F64> {
+        elapsed = sampled_at - previous.sampled_at
+        if elapsed <= 0.0 or process_cpu_seconds < previous.process_cpu_seconds { return Err("invalid sample interval") }
+        Ok(100.0 * (process_cpu_seconds - previous.process_cpu_seconds) / elapsed)
+    }
+}
+
+system_info -> Result<SystemInfo> {
+    name = hostname?
+    hl_sample {
+        None Err("cannot read system information")
+        Some(s) {
+            cores: I64? = None
+            if hl_physical(s) > 0 { cores = Some(hl_physical(s)) }
+            info = SystemInfo {
+                hostname: name os: hl_os(s) os_version: hl_version(s)
+                architecture: hl_architecture(s) cpu_model: hl_cpu_model(s)
+                logical_cores: hl_logical(s) physical_cores: cores
+                total_bytes: hl_memory_total(s) free_bytes: hl_memory_free(s)
+                available_bytes: hl_memory_available(s) uptime_seconds: hl_uptime(s)
+                process_bytes: hl_resident(s) process_cpu_seconds: hl_cpu_seconds(s)
+                sampled_at: hl_sample_time(s)
+            }
+            hl_sample_free(s)
+            Ok(info)
+        }
+    }
+}

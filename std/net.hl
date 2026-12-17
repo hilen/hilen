@@ -49,10 +49,16 @@ TcpListener {
 }
 
 async tcp_connect_async(address: Text, port: I64) -> Result<TcpStream> {
+    stream = tcp_connect_for(address, port, 10.0).await?
+    Ok(stream)
+}
+
+async tcp_connect_for(address: Text, port: I64, seconds: F64) -> Result<TcpStream> {
+    if seconds <= 0.0 { return Err("connect timed out") }
     tcp_open(address, port, false) {
         Some(s) {
             stream = TcpStream { handle: s }
-            end = clock + 10.0
+            end = clock + seconds
             while clock < end {
                 ready = tcp_ready(s)
                 if ready > 0 { return Ok(stream) }

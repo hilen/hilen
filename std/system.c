@@ -1,6 +1,7 @@
 #define _POSIX_C_SOURCE 200809L
 
 #include <errno.h>
+#include <execinfo.h>
 #include <sys/utsname.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -9,6 +10,20 @@
 
 #include "memory.h"
 #include "system.h"
+
+Array hilen_stack_trace() {
+    void *addresses[64] = {};
+    int count = backtrace(addresses, 64);
+    char **names = backtrace_symbols(addresses, count);
+    Array result = hilen_texts_new();
+    if (names) {
+        for (int i = count - 1; i > 0; i--) {
+            hilen_texts_add(&result, names[i], (int64_t)strlen(names[i]));
+        }
+        free(names);
+    }
+    return result;
+}
 
 void hilen_fail(const char *message) {
     hilen_stop(message);
@@ -56,6 +71,7 @@ Text hilen_read_line() {
 }
 
 void hilen_fail_text(TextView text) {
+    hilen_report_failure(text.bytes, text.length);
     fflush(stdout);
     fprintf(stderr, "error: %.*s\n", (int)text.length, text.bytes);
     exit(1);

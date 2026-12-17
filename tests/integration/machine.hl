@@ -1,0 +1,15 @@
+test system_snapshot_and_process_usage {
+    prints(`import std.system
+    import std.thread
+    main {
+        first = system_info?
+        sleep(0.01).join
+        second = system_info?
+        print(first.hostname == hostname? and not first.os.is_empty and not first.os_version.is_empty)
+        print(not first.architecture.is_empty and not first.cpu_model.is_empty and first.logical_cores > 0)
+        print(first.physical_cores.value_or(1) <= first.logical_cores)
+        print(first.total_bytes >= first.available_bytes and first.available_bytes >= first.free_bytes)
+        print(first.process_bytes > 0 and first.uptime_seconds > 0.0 and second.cpu_percent_since(first)? >= 0.0)
+    }
+    `, "true\ntrue\ntrue\ntrue\ntrue\n")
+}

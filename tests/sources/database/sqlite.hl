@@ -11,3 +11,11 @@ release_failed(pool: db.Pool) -> Result {
     conn.begin?
     conn.run("INSERT INTO \"Fruit\" VALUES (42, 'uncommitted')", [])
 }
+
+check_arrays(conn: db.Database) -> Result {
+    values: [I64] = [1 2]
+    conn.query("SELECT $1", [db.bind(values)]) {
+        Ok(_) Err("SQLite accepted a PostgreSQL array")
+        Err(_) Ok
+    }
+}

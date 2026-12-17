@@ -1,0 +1,54 @@
+async delayed -> I64 {
+    sleep(20.0).await
+    42
+}
+
+async use_slot(pool: Semaphore) -> Result {
+    permit = pool.acquire.await?
+    sleep(0.01).await
+    pool.try_acquire { Some(_) { return Err("double permit") } None {} }
+    Ok
+}
+
+async check_runtime -> Result {
+    if "ЁЖ ΣΟΣ".lowercase != "ёж σος" or "straße".uppercase != "STRASSE" {
+        return Err("case")
+    }
+    if not "Ж字".is_letter or not "٣".is_digit or not "я5".is_alphanumeric {
+        return Err("classification")
+    }
+    if not "　".is_whitespace or "".is_letter or "🦊".is_alphanumeric {
+        return Err("classification")
+    }
+    if "А🦊".characters.count != 2 or "ааа".replace("аа", "б") != "ба" {
+        return Err("replace")
+    }
+    if "123".replace("", "x") != "123" {
+        return Err("empty pattern")
+    }
+    pool = semaphore(1)?
+    one = spawn use_slot(pool)
+    two = spawn use_slot(pool)
+    if not one.wait_for(2.0) {
+        return Err("first timeout")
+    }
+    one.await?
+    two.await?
+    semaphore(0) { Ok(_) { return Err("zero capacity") } Err(_) {} }
+    timer = spawn delayed
+    if timer.wait_for(0.01) {
+        return Err("timeout")
+    }
+    other = spawn delayed
+    other.cancel()
+    if other.wait_for(1.0) {
+        return Err("cancel")
+    }
+    Ok
+}
+
+async main {
+    checks = spawn check_runtime
+    checks.await?
+    print("runtime passed")
+}

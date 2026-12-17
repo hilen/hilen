@@ -1,0 +1,31 @@
+import std.time
+import std.json
+
+Timestamp {
+    micros: I64
+    zoned: Bool = true
+}
+
+Timestamp {
+    instant -> Time {
+        millis = micros / 1000
+        if micros % 1000 < 0 {
+            millis = millis - 1
+        }
+        Time { stamp: millis zone: 0 }
+    }
+}
+
+JsonValue {
+    raw: Text
+    binary: Bool = true
+}
+
+json_value<T>(item: T) -> JsonValue = JsonValue { raw: json(item) }
+
+JsonValue {
+    decode<T> -> Result<T> {
+        value: T = from_json(raw)?
+        Ok(value)
+    }
+}

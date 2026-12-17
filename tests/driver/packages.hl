@@ -131,7 +131,7 @@ database_package_case(driver: Driver) -> Result {
 test published_sqlite_runs_database_migrations_and_queries {
     if file_exists("target/package-sqlite/libhilen_sqlite.a") {
         driver_case([
-            "app/hilen.toml": "[package]\nname = 'app'\n[dependencies]\ndb = '1.0.0'\nsqlite = '1.0.0'\n"
+            "app/hilen.toml": "[package]\nname = 'app'\n[dependencies]\ndb = '1.1.0'\nsqlite = '1.1.0'\n"
             "app/main.hl": embed_text("../sources/database/main.hl")
             "app/builder.hl": embed_text("../sources/database/builder.hl")
             "app/sqlite.hl": embed_text("../sources/database/sqlite.hl")
@@ -139,10 +139,22 @@ test published_sqlite_runs_database_migrations_and_queries {
     }
 }
 
+test a_local_library_passes_on_native_registry_paths {
+    if platform == "macos" and file_exists("target/package-tls/libhilen_tls.a") {
+        driver_case([
+            "app/hilen.toml": "[package]\nname = 'app'\n[dependencies]\nlocal = \{ path = '../local' }\n"
+            "app/main.hl": "main \{ local.close() }\n"
+            "local/hilen.toml": "[package]\nname = 'local'\n[dependencies]\ntls = '1.1.0'\n"
+            "local/export.hl": "close\n"
+            "local/local.hl": "close \{ tls.close_idle(\"localhost\", 443, \"\") }\n"
+        ], native_package_case)!
+    }
+}
+
 test published_tls_needs_no_dynamic_openssl {
     if platform == "macos" and file_exists("target/package-tls/libhilen_tls.a") {
         driver_case([
-            "app/hilen.toml": "[package]\nname = 'app'\n[dependencies]\ntls = '1.0.0'\n"
+            "app/hilen.toml": "[package]\nname = 'app'\n[dependencies]\ntls = '1.1.0'\n"
             "app/main.hl": "main \{ tls.close_idle(\"localhost\", 443, \"\") }\n"
         ], native_package_case)!
     }

@@ -88,14 +88,21 @@ static void h_report_memory(void) {
 }
 #endif
 
+[[noreturn]] static void h_failure(const char *why) {
+#ifdef HILEN_RUNTIME
+    hilen_report_failure(why, strlen(why));
+#endif
+    exit(1);
+}
+
 static void h_error(const char *why) {
     fprintf(stderr, "error: %s\n", why);
-    exit(1);
+    h_failure(why);
 }
 
 static void h_fail(const char *file, int line, const char *why) {
     fprintf(stderr, "%s:%d: %s\n", file, line, why);
-    exit(1);
+    h_failure(why);
 }
 
 static _Atomic size_t *h_drop_counter(void) {
@@ -124,7 +131,7 @@ static void *h_heap_access(HHeap *heap, const char *name, bool change) {
     else if (heap->changing) fprintf(stderr, "error: this \140%s\140 is in use by a changing method\n", name);
     else if (heap->readers && change) fprintf(stderr, "error: this \140%s\140 is in use by a loop or a call, so it cannot change now\n", name);
     else return heap->data;
-    exit(1);
+    h_failure("runtime error");
 }
 
 static void h_extend(HText *dest, const char *bytes, size_t count) {
@@ -195,7 +202,7 @@ static int64_t h_count(HText text) {
 static uint8_t h_byte(HText text, int64_t i, const char *file, int line) {
     if (i < 0 || (uint64_t)i >= text.size) {
         fprintf(stderr, "error: the byte %lld is out of range of a text of %zu bytes\n", (long long)i, text.size);
-        exit(1);
+        h_failure("runtime error");
     }
     return (uint8_t)text.bytes[i];
 }
@@ -205,13 +212,13 @@ static HText h_Text_part_view(HText text, int64_t start, int64_t end, const char
     if (end < start) return out;
     if (start < 0 || (uint64_t)end >= text.size) {
         fprintf(stderr, "error: the part %lld to %lld is out of range of a text of %zu bytes\n", (long long)start, (long long)end, text.size);
-        exit(1);
+        h_failure("runtime error");
     }
     size_t past = (size_t)end + 1;
     if ((text.bytes[start] & 192) == 128 || (past < text.size && (text.bytes[past] & 192) == 128))
     {
         fprintf(stderr, "error: the part %lld to %lld of a text cuts a letter\n", (long long)start, (long long)end);
-        exit(1);
+        h_failure("runtime error");
     }
     if (text.owner) text.owner->refs++;
     return (HText){text.bytes + start, past - start, text.owner};
@@ -282,13 +289,13 @@ static HArray *h_array(const char *file, int line) {
 
 static void h_bad_index(int64_t index, int64_t count) {
     fprintf(stderr, "error: the index %lld is out of range of an array of %lld elements\n", (long long)index, (long long)count);
-    exit(1);
+    h_failure("runtime error");
 }
 
 static void h_reserve(HArray *array, int64_t count, size_t width) {
     if (count < 0) {
         fprintf(stderr, "error: \x60reserve\x60 takes a count from 0 on, not %lld\n", (long long)count);
-        exit(1);
+        h_failure("runtime error");
     }
     if (count <= array->capacity) return;
     if ((uint64_t)count > SIZE_MAX / width) h_fail(__builtin_FILE(), __builtin_LINE(), "array too large");
@@ -302,7 +309,7 @@ static HArray *h_Array_slice_view(HArray *base, int64_t first, int64_t last, siz
     if (first > last) return h_array(file, line);
     if (first < 0 || last >= base->count) {
         fprintf(stderr, "error: the slice %lld to %lld is out of range of an array of %lld elements\n", (long long)first, (long long)last, (long long)base->count);
-        exit(1);
+        h_failure("runtime error");
     }
     HArray *view = h_array(file, line);
     view->owner = base->owner ? base->owner : base;

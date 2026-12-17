@@ -1,3 +1,4 @@
+#include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -25,7 +26,39 @@ __attribute__((constructor)) static void hilen_watch() {
     }
 }
 
+static pthread_mutex_t handler_lock = PTHREAD_MUTEX_INITIALIZER;
+static HilenFailureHandler handler = {};
+
+static void clear_handler() {
+    hilen_set_failure_handler((HilenFailureHandler){});
+}
+
+void hilen_set_failure_handler(HilenFailureHandler next) {
+    static bool registered = false;
+    pthread_mutex_lock(&handler_lock);
+    if (!registered) {
+        atexit(clear_handler);
+        registered = true;
+    }
+    HilenFailureHandler previous = handler;
+    handler = next;
+    pthread_mutex_unlock(&handler_lock);
+    if (previous.release) previous.release(previous.context);
+}
+
+void hilen_report_failure(const char *message, size_t size) {
+    pthread_mutex_lock(&handler_lock);
+    HilenFailureHandler current = handler;
+    handler = (HilenFailureHandler){};
+    pthread_mutex_unlock(&handler_lock);
+    if (current.invoke) {
+        current.invoke(current.context, message, size);
+        current.release(current.context);
+    }
+}
+
 void hilen_stop(const char *message) {
+    hilen_report_failure(message, strlen(message));
     fflush(stdout);
     fprintf(stderr, "error: %s\n", message);
     exit(1);

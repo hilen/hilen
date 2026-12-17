@@ -36,6 +36,11 @@ CEmitter {
                 }
                 source += "    fputc('\\n', stderr);\n"
             }
+            if not fields.is_empty and program.locals[fields[0]].ty == TEXT_TYPE {
+                source += "    hilen_report_failure(t{arg}.f{fields[0]}.bytes, t{arg}.f{fields[0]}.size);\n"
+            } else {
+                source += "    hilen_report_failure(\"unhandled failure\", 17);\n"
+            }
             release(arg)
             source += "    exit(1);\n"
         } else {

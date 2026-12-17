@@ -175,6 +175,12 @@ Resolver {
             if name == "join" and asynchronous { return Err(error_at(index, "join needs an ordinary function")) }
             output = inner
             fields.append(function_id)
+        } else if (family == "Task" or family == "DetachedTask") and (name == "cancel" or name == "wait_for") {
+            if name == "wait_for" {
+                count = 1
+                inner = REAL_TYPE
+                output = BOOL_TYPE
+            }
         } else if waitable and name == "finished" {
             output = BOOL_TYPE
         } else if family == "Channel" {

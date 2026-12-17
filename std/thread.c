@@ -413,3 +413,57 @@ double hilen_atomic_add_f64(_Atomic double *cell, double amount) {
     }
     return old;
 }
+
+typedef struct HilenSemaphore {
+    Shared shared;
+    Waiters waiters;
+    int64_t available;
+} HilenSemaphore;
+
+typedef struct HilenPermit {
+    Shared shared;
+    HilenSemaphore *owner;
+} HilenPermit;
+
+static void destroy_semaphore(void *ptr) {
+    HilenSemaphore *sem = ptr;
+    destroy_waiters(&sem->waiters);
+}
+
+static void return_permit(void *ptr) {
+    HilenSemaphore *sem = ((HilenPermit *)ptr)->owner;
+    check(pthread_mutex_lock(&sem->waiters.lock));
+    sem->available++;
+    wake(&sem->waiters, false);
+    check(pthread_mutex_unlock(&sem->waiters.lock));
+    hilen_shared_drop((intptr_t)sem);
+}
+
+void hl_gate_clone(HilenGate gate) { hilen_shared_clone((intptr_t)gate); }
+void hl_gate_drop(HilenGate gate) { if (gate) hilen_shared_drop((intptr_t)gate); }
+void hl_slot_clone(HilenSlot slot) { hilen_shared_clone((intptr_t)slot); }
+void hl_slot_drop(HilenSlot slot) { if (slot) hilen_shared_drop((intptr_t)slot); }
+
+HilenGate hl_semaphore(int64_t count) {
+    HilenSemaphore *sem = create(sizeof(HilenSemaphore), destroy_semaphore);
+    init_waiters(&sem->waiters);
+    sem->available = count;
+    return sem;
+}
+
+HilenSlot hl_permit(HilenGate gate, bool wait) {
+    HilenSemaphore *sem = gate;
+    if (!enter(&sem->waiters, wait)) return 0;
+    while (!sem->available) {
+        if (!wait || !wait_for_change(&sem->waiters, true)) {
+            check(pthread_mutex_unlock(&sem->waiters.lock));
+            return 0;
+        }
+    }
+    sem->available--;
+    check(pthread_mutex_unlock(&sem->waiters.lock));
+    HilenPermit *permit = create(sizeof(HilenPermit), return_permit);
+    hl_gate_clone(gate);
+    permit->owner = sem;
+    return permit;
+}

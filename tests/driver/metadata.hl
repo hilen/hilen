@@ -1,0 +1,29 @@
+metadata_case(driver: Driver) -> Result {
+    text = driver.success(["run" "."])?
+    if text != "1.2.3\ntrue\ntrue\nmain.hl\n9\ntrue\n" {
+        return Err(text)
+    }
+    Ok
+}
+
+test build_details_and_shutdown {
+    driver_case([
+        "hilen.toml": "[package]\nname = 'metadata'\nversion = '1.2.3'\n"
+        "main.hl": `import std.system
+        import C <signal.h> {
+            raise I32 -> I32
+            SIGTERM: I32
+        }
+        location(caller_file: Text, caller_line: I64) { print(caller_file) print(caller_line) }
+        main {
+            print(build_info.version) print(not build_info.compiler.is_empty) print(not build_info.compiled.is_empty)
+            location()
+            watch_shutdown?
+            if raise(SIGTERM) != 0 {
+                exit(1)
+            }
+            print(shutdown_signal == SIGTERM)
+            restore_signals()
+        }`
+    ], metadata_case)!
+}

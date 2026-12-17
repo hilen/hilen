@@ -1,3 +1,6 @@
+MACHINE_SOURCE = embed_text("../std/machine.hl")
+SEMAPHORE_SOURCE = embed_text("../std/semaphore.hl")
+PROCESS_SOURCE = embed_text("../std/process.hl")
 STREAM_SOURCE = embed_text("../std/stream.hl")
 SOCKET_SOURCE = embed_text("../std/socket.hl")
 NETWORK_SOURCE = embed_text("../std/net.hl")
@@ -34,17 +37,23 @@ reader_uses(tree: compiler.SyntaxTree, needed: Set<Text>) {
     for node in tree.nodes {
         if node.kind == compiler.SyntaxKind.Variable or node.kind == compiler.SyntaxKind.Call or node.kind == compiler.SyntaxKind.TypeName or node.kind == compiler.SyntaxKind.Literal {
             key = tree.tokens[node.token].value
+            if key == "system_info" or key == "SystemInfo" or key == "BuildInfo" or key == "build_info" or key == "watch_shutdown" or key == "shutdown_signal" or key == "restore_signals" {
+                needed.insert("system");
+            }
             if key == "file_info" or key == "now" or key == "Time" or key == "time" { needed.insert("Time"); }
         }
         if node.kind == compiler.SyntaxKind.TypeName or node.kind == compiler.SyntaxKind.Literal {
             if node.parts[0] >= 0 and tree.tokens[node.parts[0]].value != "std" { continue }
         } else if node.kind == compiler.SyntaxKind.MethodCall {
             base = tree.nodes[node.parts[0]]
+            if base.kind == compiler.SyntaxKind.Variable and tree.tokens[base.token].value == "Child" { needed.insert("process"); }
             if base.kind != compiler.SyntaxKind.Variable or tree.tokens[base.token].value != "std" { continue }
         } else if node.kind != compiler.SyntaxKind.Call { continue }
         name = tree.tokens[node.token].value
+        if name == "Semaphore" or name == "Permit" or name == "semaphore" { needed.insert("thread"); }
+        if name == "Child" or name == "start_process" { needed.insert("process"); }
         if name == "open_file" or name == "FileStream" { needed.insert("file"); }
-        if name == "TcpStream" or name == "TcpListener" or name == "tcp_connect" or name == "tcp_connect_async" or name == "tcp_listen" { needed.insert("net"); }
+        if name == "TcpStream" or name == "TcpListener" or name == "tcp_connect" or name == "tcp_connect_for" or name == "tcp_connect_async" or name == "tcp_listen" { needed.insert("net"); }
         if name == "cli_parse" or name == "cli" { needed.insert("cli"); }
         if name == "toml" or name == "pretty_toml" or name == "from_toml" { needed.insert(name.clone()); }
         if name == "TomlReader" or name == "TomlNode" or name == "JsonReader" or name == "toml_bare" or name == "json_plain" or name == "json_blank" {
@@ -60,13 +69,31 @@ Project {
             if not unit.explicit_std { reader_uses(unit.tree, needed) continue }
             local = Set<Text>()
             reader_uses(unit.tree, local)
-            for module in ["net" "cli" "file"] {
+            for module in ["net" "cli" "file" "thread" "process" "system"] {
                 if local.contains(module) and not unit.modules.contains(module) { return Err("{unit.path}: add import std.{module}") }
             }
             for item in ["toml" "pretty_toml" "from_toml" "TomlReader" "TomlNode" "toml_bare"] {
                 if local.contains(item) and not unit.modules.contains("toml") { return Err("{unit.path}: add import std.toml") }
             }
             reader_uses(unit.tree, needed)
+        }
+        if needed.contains("system") {
+            machine = source_unit("std/machine.hl", MACHINE_SOURCE)?
+            machine.package = "std"
+            machine.exports = ["SystemInfo" "system_info" "BuildInfo" "build_info" "watch_shutdown" "shutdown_signal" "restore_signals"]
+            files.append(machine)
+        }
+        if needed.contains("thread") {
+            sem = source_unit("std/semaphore.hl", SEMAPHORE_SOURCE)?
+            sem.package = "std"
+            sem.exports = ["Semaphore" "Permit" "semaphore"]
+            files.append(sem)
+        }
+        if needed.contains("process") {
+            child = source_unit("std/process.hl", PROCESS_SOURCE)?
+            child.package = "std"
+            child.exports = ["Child" "start_process"]
+            files.append(child)
         }
         if needed.contains("file") {
             stream = source_unit("std/stream.hl", STREAM_SOURCE)?
@@ -81,7 +108,7 @@ Project {
             files.append(socket)
             network = source_unit("std/net.hl", NETWORK_SOURCE)?
             network.package = "std"
-            network.exports = ["tcp_listen" "tcp_connect" "tcp_connect_async"]
+            network.exports = ["tcp_listen" "tcp_connect" "tcp_connect_async" "tcp_connect_for"]
             root = network.tree.nodes.count - 1
             declarations: [I64] = []
             for index in network.tree.nodes[root].parts.clone() {

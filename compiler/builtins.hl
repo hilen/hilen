@@ -80,7 +80,11 @@ Resolver {
         } else if name == "env" {
             params.append(TEXT_TYPE)
             output = wrapped(index, "Option", TEXT_TYPE, UNIT_TYPE)
-        } else if name == "args" {
+        } else if name == "on_failure" {
+            params.append(function_type([TEXT_TYPE], UNIT_TYPE))
+        } else if name == "clear_failure_handler" {
+            output = UNIT_TYPE
+        } else if name == "args" or name == "stack_trace" {
             output = array_type(TEXT_TYPE)
         } else if name == "home" or name == "hostname" or name == "current_folder" {
             output = TEXT_TYPE
@@ -169,7 +173,7 @@ system_module(name: Text) -> Text {
     if name == "tcp_send" or name == "tcp_receive" or name == "tcp_error" or name == "net_wait" { return "net" }
     if name == "random" or name == "seed" { return "random" }
     if name == "time" or name == "clock" or name == "now" { return "time" }
-    system = ["read_line" "env" "args" "platform" "read_input" "hostname" "run" "capture" "run_with" "capture_with"]
+    system = ["stack_trace" "on_failure" "clear_failure_handler" "read_line" "env" "args" "platform" "read_input" "hostname" "run" "capture" "run_with" "capture_with"]
     if system.contains(name) { return "system" }
     "file"
 }

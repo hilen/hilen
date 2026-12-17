@@ -1,0 +1,67 @@
+import std.random
+import std.time
+
+http(host: Text) -> HttpsClient = HttpsClient { host: host port: 80 trust: "" secure: false }
+
+is_timeout(reason: Text) -> Bool {
+    ["request timed out" "HTTPS request timed out" "connect timed out" "name lookup timed out"
+     "read timed out" "write timed out" "socket timed out" "Connection timed out" "Operation timed out"].contains(reason)
+}
+
+percent_encode(text: Text) -> Text {
+    digits = "0123456789ABCDEF"
+    out = ""
+    for byte in text.bytes {
+        n = I64(byte)
+        if 'a' <= byte <= 'z' or 'A' <= byte <= 'Z' or '0' <= byte <= '9' or byte == '-' or byte == '.' or byte == '_' or byte == '~' {
+            out += letter(n)
+        } else {
+            out += "%" + digits.part(n / 16, n / 16) + digits.part(n % 16, n % 16)
+        }
+    }
+    out
+}
+
+query_path(path: Text, query: [Text: Text]) -> Text {
+    result = path.clone()
+    separator = "?"
+    if path.contains("?") {
+        separator = "&"
+    }
+    if path.ends_with("?") or path.ends_with("&") {
+        separator = ""
+    }
+    for key in query.keys.sorted {
+        result += "{separator}{percent_encode(key)}={percent_encode(query[key])}"
+        separator = "&"
+    }
+    result
+}
+
+HttpsClient {
+    async get_query(path: Text, query: [Text: Text]) -> Result<Response> {
+        response = get(query_path(path, query)).await?
+        Ok(response)
+    }
+
+    async post_form(path: Text, parts: [FormPart]) -> Result<Response> {
+        head = request_head("POST", path)?
+        stream = open_stream.await?
+        boundary = "hl{now.stamp}x{I64(random * 1000000000.0)}"
+        stream.send_form(head, boundary, parts)?
+        stream.receive_response
+    }
+}
+
+HttpStream {
+    receive_response -> Result<Response> {
+        response = read_head?
+        bytes = read_body?
+        mime = if response.headers.contains("content-type") {
+            response.headers["content-type"].clone()
+        } else {
+            "application/octet-stream"
+        }
+        Ok(Response { status: response.status body: "" headers: response.headers data: bytes content_type: mime })
+    }
+}

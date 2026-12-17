@@ -3,14 +3,79 @@ import std.json
 import std.time
 
 HttpsClient {
+    secure: Bool = true
     host: Text
     port: I64
     trust: Text
+    headers: [Text: Text] = [:]
+    limits: HttpLimits = HttpLimits {}
+    connect_timeout: F64 = 10.0
+    total_timeout: F64 = 30.0
 }
 
 https(host: Text) -> HttpsClient = HttpsClient { host: host port: 443 trust: "" }
 
 HttpsClient {
+    validate -> Result {
+        if host.is_empty or host.size > 253 or port < 1 or port > 65535 {
+            return Err("invalid server address")
+        }
+        for i = 0..host.size {
+            c = host.byte(i)
+            if not ('a' <= c <= 'z' or 'A' <= c <= 'Z' or '0' <= c <= '9' or c == '-' or c == '.') {
+                return Err("invalid server name")
+            }
+        }
+        if connect_timeout <= 0.0 or total_timeout <= 0.0 or limits.timeout <= 0.0 { return Err("invalid timeout") }
+        if limits.body < 0 or limits.headers <= 0 { return Err("invalid limits") }
+        Ok
+    }
+
+    request_head(method: Text, path: Text) -> Result<HttpHead> {
+        request_line(method, path)?
+        fields: [Text: Text] = [:]
+        for key in headers.keys {
+            name = lower_ascii(key)
+            if not valid_header(key, headers[key]) or fields.contains(name) { return Err("invalid or duplicate header") }
+            if name == "host" or name == "connection" or name == "content-length" or name == "transfer-encoding" {
+                return Err("reserved header")
+            }
+            fields[name] = headers[key].clone()
+        }
+        fields["host"] = if secure and port == 443 or not secure and port == 80 {
+            host.clone()
+        } else {
+            "{host}:{port}"
+        }
+        Ok(HttpHead { method: method target: path headers: fields })
+    }
+
+    async open_stream -> Result<HttpStream> {
+        validate?
+        end = clock + total_timeout
+        until = clock + connect_timeout
+        if until > end { until = end }
+        address = tls.resolve_for(host, until - clock).await?
+        socket = tcp_connect_for(address, port, until - clock).await?
+        if not secure {
+            plain = plain_stream(socket, limits)
+            plain.deadline = end
+            return Ok(plain)
+        }
+        connection = tls.connect(socket, host, trust)?
+        connection.handshake(until - clock)?
+        stream = secure_stream(connection, limits)
+        stream.deadline = end
+        Ok(stream)
+    }
+
+    async send_bytes(method: Text, path: Text, data: [U8]) -> Result<Response> {
+        head = request_head(method, path)?
+        stream = open_stream.await?
+        stream.write_body(head, data)?
+        stream.receive_response
+    }
+
     close_idle { tls.close_idle(host, port, trust) }
 
     async get(path: Text) -> Result<Response> {
@@ -25,60 +90,79 @@ HttpsClient {
 
     async send(method: Text, path: Text, body: Text) -> Result<Response> {
         if method != "GET" and method != "POST" { return Err("unsupported method") }
-        if not path.starts_with("/") { return Err("expected a path starting with /") }
-        for i = 0..path.size {
-            c = path.byte(i)
-            if c <= 32 or c >= 127 or c == '#' { return Err("invalid request path") }
-        }
-        if host.is_empty or host.size > 253 or port < 1 or port > 65535 {
-            return Err("invalid server address")
-        }
-        for i = 0..host.size {
-            c = host.byte(i)
-            if not ('a' <= c <= 'z' or 'A' <= c <= 'Z' or '0' <= c <= '9' or c == '-' or c == '.') {
-                return Err("invalid server name")
+        validate?
+        if not secure {
+            if method == "GET" and not body.is_empty {
+                return Err("unexpected GET body")
             }
+            head = request_head(method.clone(), path)?
+            if method == "POST" and not head.headers.contains("content-type") {
+                head.headers["content-type"] = "application/json"
+            }
+            stream = open_stream.await?
+            stream.write_body(head, body.bytes)?
+            result = stream.receive_response?
+            result.body = Text.from_bytes(result.data)?
+            result.data = []
+            return Ok(result)
         }
-        if body.size > 1048576 { return Err("request too large") }
+        deadline = clock + total_timeout
+        connect_end = clock + connect_timeout
+        if connect_end > deadline { connect_end = deadline }
+        if method == "GET" and not body.is_empty { return Err("unexpected GET body") }
+        if body.size > limits.body { return Err("request too large") }
         crlf = letter(13) + "\n"
-        authority = if port == 443 { host.clone() } else { "{host}:{port}" }
-        request = "{method} {path} HTTP/1.1{crlf}Host: {authority}{crlf}Accept: application/json{crlf}Connection: keep-alive{crlf}"
-        if method == "POST" {
-            request += "Content-Type: application/json{crlf}Content-Length: {body.size}{crlf}"
+        head = request_head(method.clone(), path.clone())?
+        request = "{method} {path} HTTP/1.1{crlf}Connection: keep-alive{crlf}"
+        for key in head.headers.keys.sorted {
+            request += "{key}: {head.headers[key]}{crlf}"
         }
+        if not head.headers.contains("accept") { request += "Accept: application/json{crlf}" }
+        if method == "POST" {
+            if not head.headers.contains("content-type") { request += "Content-Type: application/json{crlf}" }
+            request += "Content-Length: {body.size}{crlf}"
+        }
+        if request.size + 2 > limits.headers { return Err("headers too large") }
         request += crlf
         request += body
         stream = tls.reuse(host, port, trust, request) {
             Some(idle) idle
             None {
-                address = tls.resolve(host).await?
-                socket = tcp_connect_async(address, port).await?
-                tls.start(socket, host, trust, request)?
+                address = tls.resolve_for(host, connect_end - clock).await?
+                socket = tcp_connect_for(address, port, connect_end - clock).await?
+                fresh = tls.start(socket, host, trust, request)?
+                fresh.handshake(connect_end - clock)?
+                fresh
             }
         }
-        end = clock + 10.0
+        fields: [Text: Text] = [:]
+        end = clock + limits.timeout
         data = ""
         start = 0
         status = 0
         length = -1
         keep = false
         at = 0
-        while clock < end {
-            piece = stream.poll(end - clock)?
+        while clock < end and clock < deadline {
+            left = if end < deadline { end - clock } else { deadline - clock }
+            piece = stream.poll(left)?
             if piece.is_empty and not stream.eof {
                 continue
             }
+            end = clock + limits.timeout
             data += piece
-            if data.size > 1048576 + 16384 { return Err("response too large") }
+            if data.size - limits.headers > limits.body { return Err("response too large") }
             if start == 0 {
                 while at + 3 < data.size {
-                    if at >= 16384 { return Err("response headers too large") }
+                    if at >= limits.headers { return Err("response headers too large") }
                     if data.byte(at) == 13 and data.byte(at + 1) == 10 and data.byte(at + 2) == 13 and data.byte(at + 3) == 10 {
                         if at == 0 { return Err("missing response headers") }
-                        head = response_head(data.part(0, at - 1))?
-                        status = head.status
-                        length = head.length
-                        keep = head.keep
+                        parsed = response_head(data.part(0, at - 1))?
+                        if parsed.length > limits.body { return Err("response too large") }
+                        fields = parsed.headers
+                        status = parsed.status
+                        length = parsed.length
+                        keep = parsed.keep
                         start = at + 4
                         break
                     }
@@ -87,18 +171,18 @@ HttpsClient {
             }
             if start > 0 {
                 count = data.size - start
-                if count > 1048576 { return Err("response too large") }
+                if count > limits.body { return Err("response too large") }
                 if length >= 0 and count > length { return Err("unexpected trailing data") }
                 if count == length or (length == -1 and stream.eof) {
                     bytes = data.part(start, data.size - 1).clone()
                     if keep and length >= 0 { stream.recycle() }
-                    return Ok(Response { status: status body: bytes })
+                    return Ok(Response { status: status body: bytes headers: fields })
                 }
                 if length == -2 {
                     chunks(data, start)? {
                         Some(bytes) {
                             if keep { stream.recycle() }
-                            return Ok(Response { status: status body: bytes })
+                            return Ok(Response { status: status body: bytes headers: fields })
                         }
                         None {}
                     }
@@ -118,6 +202,7 @@ Response {
 }
 
 ResponseHead {
+    headers: [Text: Text]
     status: I64
     length: I64
     keep: Bool
@@ -134,8 +219,8 @@ size_number(text: Text, base: I64) -> Result<I64> {
             }
         }
         if digit >= base { return Err("invalid digit") }
+        if value > (9223372036854775807 - digit) / base { return Err("response too large") }
         value = value * base + digit
-        if value > 1048576 { return Err("response too large") }
     }
     Ok(value)
 }
@@ -173,7 +258,7 @@ response_head(text: Text) -> Result<ResponseHead> {
         }
     }
     if status == 204 or status == 304 { length = 0 }
-    Ok(ResponseHead { status: status length: length keep: keep })
+    Ok(ResponseHead { headers: header_fields(lines, 1)? status: status length: length keep: keep })
 }
 
 chunks(data: Text, start: I64) -> Result<Text?> {
@@ -186,7 +271,7 @@ chunks(data: Text, start: I64) -> Result<Text?> {
         if end == at or data.byte(end + 1) != 10 { return Err("invalid chunk header") }
         size = size_number(data.part(at, end - 1).split(";")[0], 16)?
         at = end + 2
-        if at + size + 2 > data.size { return Ok(None) }
+        if size > data.size - at - 2 { return Ok(None) }
         if data.byte(at + size) != 13 or data.byte(at + size + 1) != 10 {
             return Err("invalid chunk ending")
         }

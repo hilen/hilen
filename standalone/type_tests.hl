@@ -203,7 +203,7 @@ test a_text_has_its_type_and_a_value_in_braces_its_names {
 
 test a_dot_behind_a_text_offers_its_methods {
     ix = index_source(INDEX_TEXTS, true, [])
-    expect(ix.behind("name.", 0).labels == "bytes count is_empty number lines words trim size split contains starts_with ends_with byte part hash")
+    expect(ix.behind("name.", 0).labels == "utf16_length lowercase uppercase replace is_letter is_digit is_alphanumeric is_whitespace characters bytes count is_empty number lines words trim size split contains starts_with ends_with byte part hash")
 }
 
 test a_raw_text_is_a_text_and_the_code_around_it_is_read {

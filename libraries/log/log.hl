@@ -1,0 +1,250 @@
+import std.file
+import std.thread
+import std.time
+import std.json
+
+Level {
+    Trace
+    Debug
+    Info
+    Warn
+    Error
+}
+
+Level {
+    rank -> I64 = self {
+        Trace 0
+        Debug 1
+        Info 2
+        Warn 3
+        Error 4
+    }
+
+    label -> Text = self {
+        Trace "trace"
+        Debug "debug"
+        Info "info"
+        Warn "warn"
+        Error "error"
+    }
+}
+
+Settings {
+    minimum: Level = Info
+    console: Bool = true
+    path: Text = ""
+    structured: Bool = false
+    console_json: Bool? = None
+    file_json: Bool? = None
+    daily: Bool = false
+    background: Bool = false
+    capacity: I64 = 4096
+    rotate_bytes: I64 = 0
+    backups: I64 = 3
+}
+
+Entry {
+    file: Text = ""
+    line: I64 = 0
+    timestamp: Text
+    level: Text
+    message: Text
+    fields: [Text: Text]
+}
+
+Observer { receive: Entry -> Result }
+
+Entry {
+    render(structured: Bool) -> Text {
+        if structured {
+            return json(self)
+        }
+        text = "{timestamp} {level} {file}:{line} {json(message)}"
+        for key in fields.keys.sorted {
+            text += " {json(key)}={json(fields[key])}"
+        }
+        text
+    }
+}
+
+Sink {
+    settings: Settings
+    day: Mutex<Text>
+}
+
+Sink {
+    rotate(size: I64, date: Text) -> Result {
+        path = settings.path.clone()
+        held = day.lock.join
+        previous = held.load
+        if not file_exists(path) {
+            held.store(date)
+            return Ok
+        }
+        if settings.daily and previous.is_empty {
+            previous = file_info(path)?.modified.utc.text.part(0, 9).clone()
+        }
+        if settings.daily and previous != date {
+            archive = "{path}.{previous}"
+            i = 0
+            while file_exists(archive) {
+                i++
+                archive = "{path}.{previous}.{i}"
+            }
+            rename(path, archive)?
+            held.store(date)
+            return Ok
+        }
+        held.store(date)
+        if settings.rotate_bytes == 0 {
+            return Ok
+        }
+        length = file_info(path)?.size
+        if length == 0 or length + size <= settings.rotate_bytes {
+            return Ok
+        }
+        i = settings.backups
+        while i > 1 {
+            earlier = "{path}.{i - 1}"
+            if file_exists(earlier) {
+                rename(earlier, "{path}.{i}")?
+            }
+            i = i - 1
+        }
+        rename(path, "{path}.1")?
+        Ok
+    }
+
+    emit(entry: Entry, observer: Observer?) -> Result {
+        if not settings.path.is_empty {
+            line = entry.render(settings.file_json.value_or(settings.structured))
+            rotate(line.size + 1, entry.timestamp.part(0, 9).clone())?
+            append_file(settings.path, line + "\n")?
+        }
+        if settings.console {
+            print(entry.render(settings.console_json.value_or(settings.structured)))
+        }
+        observer {
+            Some(target) { target.receive(entry)? }
+            None {}
+        }
+        Ok
+    }
+}
+
+LogWork {
+    Record(Entry Observer?)
+    Barrier(Channel<Text>)
+}
+
+LogQueue {
+    inbox: Channel<LogWork>
+    pending: Atomic<I64>
+    worker: DetachedTask<Result>
+}
+
+async drain(sink: Sink, inbox: Channel<LogWork>, pending: Atomic<I64>) -> Result {
+    error = ""
+    while true {
+        inbox.receive.await {
+            None { break }
+            Some(work) work {
+                Record(entry observer) {
+                    sink.emit(entry, observer) {
+                        Ok {}
+                        Err(why) { error = why }
+                    }
+                    pending.add(-1)
+                }
+                Barrier(answer) {
+                    answer.send(error.clone())
+                    error = ""
+                }
+            }
+        }
+    }
+    if not error.is_empty {
+        return Err(error)
+    }
+    Ok
+}
+
+Logger {
+    observer: Observer? = None
+    sink: Sink
+    gate: Mutex<I64>
+    queue: LogQueue?
+}
+
+logger(settings: Settings) -> Result<Logger> {
+    if not settings.console and settings.path.is_empty {
+        return Err("missing log destination")
+    }
+    if settings.rotate_bytes < 0 or settings.backups < 1 or settings.capacity < 1 {
+        return Err("invalid log settings")
+    }
+    sink = Sink { settings: settings day: Mutex.new("") }
+    queue: LogQueue? = None
+    if sink.settings.background {
+        inbox: Channel<LogWork> = Channel.new
+        pending = Atomic.new(0)
+        worker = detach drain(sink.clone(), inbox, pending)
+        queue = Some(LogQueue { inbox: inbox pending: pending worker: worker })
+    }
+    Ok(Logger { sink: sink gate: Mutex.new(0) queue: queue })
+}
+
+Logger {
+    observe(receive: Entry -> Result) { observer = Some(Observer { receive: receive }) }
+
+    write(level: Level, message: Text, fields: [Text: Text], caller_file: Text, caller_line: I64) -> Result {
+        if level.rank < sink.settings.minimum.rank {
+            return Ok
+        }
+        entry = Entry { timestamp: now.utc.text + "Z" level: level.label message: message fields: fields file: caller_file line: caller_line }
+        queue {
+            Some(q) {
+                if q.pending.add(1) >= sink.settings.capacity {
+                    q.pending.add(-1)
+                    return Err("log queue full")
+                }
+                if not q.inbox.send(Record(entry observer.clone())) {
+                    q.pending.add(-1)
+                    return Err("logger is closed")
+                }
+                Ok
+            }
+            None {
+                held = gate.lock.join
+                sink.emit(entry, observer.clone())
+            }
+        }
+    }
+
+    flush -> Result {
+        queue {
+            Some(q) {
+                answer: Channel<Text> = Channel.new
+                if not q.inbox.send(Barrier(answer.clone())) {
+                    return Err("logger is closed")
+                }
+                failure = answer.receive.join.value_or("worker stopped")
+                if not failure.is_empty {
+                    return Err(failure)
+                }
+            }
+            None {}
+        }
+        Ok
+    }
+
+    shutdown -> Result {
+        queue {
+            Some(q) {
+                q.inbox.close()
+                q.worker.join
+            }
+            None Ok
+        }
+    }
+}

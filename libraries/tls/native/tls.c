@@ -117,14 +117,15 @@ TlsLookup hl_lookup(const char *host) {
     return query;
 }
 
-char *hl_lookup_poll(TlsLookup handle) {
+char *hl_lookup_poll(TlsLookup handle, double seconds) {
     Lookup *query = handle;
-    if (!atomic_load(&query->ready)) return wait_for(query->wake[0], false, 5) ? strdup("") : NULL;
+    if (!atomic_load(&query->ready)) return wait_for(query->wake[0], false, seconds) ? strdup("") : NULL;
     if (query->error) return failed(gai_strerror(query->error));
     return strdup(query->address);
 }
 
 typedef struct Stream {
+    atomic_int refs;
     SSL *ssl;
     int fd;
     double end;
@@ -149,6 +150,7 @@ static void destroy(Stream *s) {
 static Stream *stream(SSL_CTX *ctx, int fd) {
     Stream *s = calloc(1, sizeof *s);
     if (!s) return failed("out of memory");
+    s->refs = 1;
     s->fd = fcntl(fd, F_DUPFD_CLOEXEC, 0);
     if (s->fd < 0) {
         free(s);
@@ -225,7 +227,15 @@ TlsClient hl_tls_accept(TlsSettings settings, int32_t fd) {
     return s;
 }
 
-void hl_tls_close(TlsClient client) { destroy(client); }
+void hl_tls_clone(TlsClient client) {
+    Stream *s = client;
+    atomic_fetch_add(&s->refs, 1);
+}
+
+void hl_tls_close(TlsClient client) {
+    Stream *s = client;
+    if (atomic_fetch_sub(&s->refs, 1) == 1) destroy(s);
+}
 void hl_tls_begin(TlsClient client) { ((Stream *)client)->end = now() + 10; }
 
 static bool retry(Stream *s, int result) {
@@ -248,6 +258,21 @@ static bool retry(Stream *s, int result) {
     }
     s->broken = true;
     return false;
+}
+
+int32_t hl_handshake(TlsClient client, double seconds) {
+    Stream *s = client;
+    s->end = now() + seconds;
+    for (;;) {
+        ERR_clear_error();
+        int result = SSL_do_handshake(s->ssl);
+        if (result == 1) return 0;
+        if (!retry(s, result)) return -1;
+    }
+}
+
+int32_t hl_outbound_handshake(TlsOutbound handle, double seconds) {
+    return hl_handshake(handle, seconds);
 }
 
 static int send_buffer(Stream *s, const char *data, size_t size, size_t *sent, bool once) {

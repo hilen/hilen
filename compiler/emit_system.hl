@@ -6,6 +6,26 @@ SYSTEM_SOURCE = `#include "std/file.h"
 #include "std/system.h"
 #include "std/time.h"
 
+static void h_release_failure(void *context) {
+    HFunction *fn = context;
+    if (fn->state && !--fn->state->refs) fn->state->drop(fn->state);
+    free(fn);
+}
+
+static void h_invoke_failure(void *context, const char *message, size_t size) {
+    HFunction *fn = context;
+    HText text = {message, size, NULL};
+    fn->invoke(fn->state, (void *[]){&text}, NULL);
+}
+
+static void h_register_failure(HFunction fn) {
+    HFunction *saved = malloc(sizeof *saved);
+    if (!saved) h_error("out of memory");
+    if (fn.state) fn.state->refs++;
+    *saved = fn;
+    hilen_set_failure_handler((HilenFailureHandler){saved, h_invoke_failure, h_release_failure});
+}
+
 static inline TextView h_view(HText text) {
     return hilen_view(text.bytes, text.size);
 }
@@ -203,6 +223,12 @@ CEmitter {
             source += "    {call};\n"
         } else if name == "exit" {
             source += "    exit({list});\n"
+        } else if name == "utf16_length" {
+            source += "    int64_t t{id} = Text_utf16_length({list});\n"
+        } else if name == "on_failure" {
+            source += "    h_register_failure({list});\n"
+        } else if name == "clear_failure_handler" {
+            source += "    hilen_set_failure_handler((HilenFailureHandler)\{0});\n"
         } else if name == "hash" {
             source += "    uint64_t t{id} = Text_hash({list});\n"
         } else if name == "number" {
@@ -223,12 +249,16 @@ CEmitter {
         } else if program.types[expr.ty].family == "Result" {
             system_result(id, expr, name, call)
         } else {
-            if name == "args" {
+            if name == "args" or name == "stack_trace" {
                 call = "h_import_texts({call})"
             } else if name == "bytes" {
                 call = "h_import_bytes(Text_bytes({list}))"
-            } else if name == "words" or name == "lines" or name == "split" {
+            } else if name == "characters" or name == "words" or name == "lines" or name == "split" {
                 call = "h_import_texts(Text_{name}({list}))"
+            } else if name == "lowercase" or name == "uppercase" or name == "replace" {
+                call = "h_import_text(Text_{name}({list}))"
+            } else if name == "is_letter" or name == "is_digit" or name == "is_alphanumeric" or name == "is_whitespace" {
+                call = "Text_{name}({list})"
             } else if name == "trim" {
                 call = "h_import_text(Text_trim({list}))"
             } else if name == "join_path" {

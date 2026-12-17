@@ -58,6 +58,8 @@ RUNTIME_FUNCTION_C = embed_text("../std/function.c")
 RUNTIME_FUNCTION_H = embed_text("../std/function.h")
 RUNTIME_HEAP_C = embed_text("../std/heap.c")
 RUNTIME_HEAP_H = embed_text("../std/heap.h")
+RUNTIME_MACHINE_C = embed_text("../std/machine.c")
+RUNTIME_MACHINE_H = embed_text("../std/hilen_machine.h")
 RUNTIME_MEMORY_C = embed_text("../std/memory.c")
 RUNTIME_MEMORY_H = embed_text("../std/memory.h")
 RUNTIME_NUMBER_H = embed_text("../std/number.h")
@@ -74,6 +76,7 @@ RUNTIME_SYSTEM_C = embed_text("../std/system.c")
 RUNTIME_SYSTEM_H = embed_text("../std/system.h")
 RUNTIME_TASKS_C = embed_text("../std/tasks.c")
 RUNTIME_TEXT_C = embed_text("../std/text.c")
+RUNTIME_UNICODE = embed_text("../std/unicode.h")
 RUNTIME_TEXT_H = embed_text("../std/text.h")
 RUNTIME_THREAD_C = embed_text("../std/thread.c")
 RUNTIME_THREAD_H = embed_text("../std/thread.h")
@@ -102,6 +105,8 @@ runtime_files -> [RuntimeFile] {
         RuntimeFile { name: "function.h" code: RUNTIME_FUNCTION_H }
         RuntimeFile { name: "heap.c" code: RUNTIME_HEAP_C }
         RuntimeFile { name: "heap.h" code: RUNTIME_HEAP_H }
+        RuntimeFile { name: "machine.c" code: RUNTIME_MACHINE_C }
+        RuntimeFile { name: "hilen_machine.h" code: RUNTIME_MACHINE_H }
         RuntimeFile { name: "memory.c" code: RUNTIME_MEMORY_C }
         RuntimeFile { name: "memory.h" code: RUNTIME_MEMORY_H }
         RuntimeFile { name: "number.h" code: RUNTIME_NUMBER_H }
@@ -121,6 +126,7 @@ runtime_files -> [RuntimeFile] {
         RuntimeFile { name: "system.h" code: RUNTIME_SYSTEM_H }
         RuntimeFile { name: "tasks.c" code: RUNTIME_TASKS_C }
         RuntimeFile { name: "text.c" code: RUNTIME_TEXT_C }
+        RuntimeFile { name: "unicode.h" code: RUNTIME_UNICODE }
         RuntimeFile { name: "text.h" code: RUNTIME_TEXT_H }
         RuntimeFile { name: "thread.c" code: RUNTIME_THREAD_C }
         RuntimeFile { name: "thread.h" code: RUNTIME_THREAD_H }

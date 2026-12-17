@@ -34,6 +34,35 @@ structs. Column names must match the fields. The compiler checks field names
 and types in [builder queries](../tests/sources/database/builder.hl).
 Raw queries check returned values when decoding rows.
 
+## PostgreSQL values
+
+Use `db.bind` for one-dimensional arrays of integers, floating-point
+numbers, booleans or text. An array can be empty or hold optional values.
+A byte array stays binary. The SQLite driver rejects PostgreSQL arrays.
+
+Use `db.Timestamp` for microseconds since the Unix epoch. Set `zoned` to
+false for a timestamp without a time zone. The `instant` method returns
+a Hilen time with millisecond precision. Use `db.json_value` to encode
+a value as jsonb and `db.JsonValue.decode` to read it. A document holding
+the text `null` is distinct from a missing database value.
+
+## Generate models
+
+The `hl db` commands run [psql](https://www.postgresql.org/docs/current/app-psql.html)
+using its connection environment. Select the database before running them.
+
+- `hl db migrate` applies SQL files from `migrations` in filename order.
+  Use numbered filenames. Each file runs in its own transaction. The
+  command checks the recorded digest before skipping an applied file.
+  It uses an existing SQLx history table when present.
+- `hl db generate` reads the current schema and writes `models_generated.hl`.
+  It generates row types, inserts, lookups by primary key, updates,
+  deletes and methods for foreign keys. Keep manual methods in a separate
+  file. The command refuses to overwrite an edited output file.
+
+Both commands accept a path after the command name. For migration this
+is the input directory. For generation this is the output file.
+
 ## Migrations and tests
 
 Use `db.migrate` to apply a schema change. It takes a connection, an integer

@@ -300,7 +300,7 @@ static Fiber *take_ready(Fiber **parked, double *delay) {
     double now = hilen_clock();
     for (Fiber **link = parked; *link; link = &(*link)->next) {
         Fiber *fiber = *link;
-        bool wake = fiber->waiting ? fiber->waiting->done : fiber->deadline <= now;
+        bool wake = fiber->waiting ? (fiber->waiting->done || (fiber->deadline > 0 && fiber->deadline <= now)) : fiber->deadline <= now;
         if (fiber->signal) {
             wake = *fiber->signal != fiber->observed || (fiber->deadline > 0 && wake);
         }
@@ -308,7 +308,7 @@ static Fiber *take_ready(Fiber **parked, double *delay) {
             *link = fiber->next;
             return fiber;
         }
-        if (!fiber->waiting && (!fiber->signal || fiber->deadline > 0) &&
+        if (((!fiber->waiting && !fiber->signal) || fiber->deadline > 0) &&
             (*delay < 0 || fiber->deadline - now < *delay)) {
             *delay = fiber->deadline - now;
         }
@@ -452,6 +452,43 @@ bool hilen_task_finished(int64_t id) {
     return done;
 }
 
+void hilen_task_cancel(int64_t id) {
+    Job *job = (Job *)(intptr_t)id;
+    check(pthread_mutex_lock(&lock));
+    if (!job->done) job->cancel = true;
+    check(pthread_cond_broadcast(&ready));
+    check(pthread_mutex_unlock(&lock));
+}
+
+bool hilen_task_wait_for(int64_t id, double seconds) {
+    Job *job = (Job *)(intptr_t)id;
+    double end = hilen_clock() + seconds;
+    check(pthread_mutex_lock(&lock));
+    while (!job->done && !job->cancel && !(current && cancelled(current->job))) {
+        double left = end - hilen_clock();
+        if (!(left > 0)) {
+            job->cancel = true;
+            check(pthread_cond_broadcast(&ready));
+            break;
+        }
+        if (!current) {
+            wait_until(left);
+        } else {
+            current->waiting = job;
+            current->deadline = end;
+            current->interruptible = true;
+            check(pthread_mutex_unlock(&lock));
+            suspend();
+            current->waiting = nullptr;
+            current->deadline = 0;
+            check(pthread_mutex_lock(&lock));
+        }
+    }
+    bool success = job->done && !job->cancel;
+    check(pthread_mutex_unlock(&lock));
+    return success;
+}
+
 static void wait_job(Job *job, bool interruptible) {
     while (!job->done) {
         if (!current) {
@@ -460,6 +497,7 @@ static void wait_job(Job *job, bool interruptible) {
             if (interruptible && cancelled(current->job)) {
                 break;
             }
+            current->deadline = 0;
             current->waiting = job;
             current->interruptible = interruptible;
             check(pthread_mutex_unlock(&lock));
@@ -486,6 +524,7 @@ void hilen_task_wait(int64_t id, void *output, bool interruptible) {
     wait_job(job, interruptible);
     bool done = job->done;
     check(pthread_mutex_unlock(&lock));
+    if (done && output && job->cancel) hilen_stop("cancelled task has no result");
     if (done && output) {
         copy(job->output, output, job->result);
     }

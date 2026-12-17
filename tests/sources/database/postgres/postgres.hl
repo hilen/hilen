@@ -1,3 +1,5 @@
+import std.json
+
 test_pool -> Result<db.Pool> {
     postgres.open_database("host=/dev/null dbname=unavailable connect_timeout=1") {
         Ok(_) { return Err("opened invalid connection") }
@@ -10,6 +12,79 @@ release_failed(pool: db.Pool) -> Result {
     conn = pool.acquire?
     conn.query("SELECT pg_terminate_backend(pg_backend_pid())", []) {
         Ok(_) Err("expected connection failure")
+        Err(_) Ok
+    }
+}
+
+PgFruit {
+    id: I64
+    name: Text
+}
+
+Arrays {
+    labels: [Text?]
+    ids: [I64]
+    flags: [Bool?]
+    weights: [F64]
+    empty: [I32]
+}
+
+check_arrays(conn: db.Database) -> Result {
+    check_documents(conn)?
+    labels: [Text?] = [Some("NULL") None Some("") Some("a,b") Some(" }\\\"\{ ") Some("ёж\n🍋")]
+    ids: [I64] = [-1002291408233 42]
+    flags: [Bool?] = [Some(true) None Some(false)]
+    weights: [F64] = [1.25 -2.5]
+    empty: [I32] = []
+    values = [db.bind(labels.clone()) db.bind(ids.clone()) db.bind(flags.clone()) db.bind(weights.clone()) db.bind(empty)]
+    rows = conn.mapped<Arrays>("SELECT $1 AS labels, $2 AS ids, $3 AS flags, $4 AS weights, $5 AS empty WHERE 42 = ANY($2)", values)?
+    if rows.count != 1 {
+        return Err("array match failed")
+    }
+    row = rows[0]
+    if json(row.labels) != json(labels) or json(row.flags) != json(flags) or json(row.ids) != json(ids) {
+        return Err("array values changed")
+    }
+    if json(row.weights) != json(weights) or not row.empty.is_empty {
+        return Err("numeric arrays changed")
+    }
+    small: [I16?] = [Some(1) None Some(-2)]
+    decimals: [F32?] = [Some(1.25) None]
+    extra = conn.query("SELECT $1 AS small, $2 AS decimals", [db.bind(small) db.bind(decimals)])?
+    if extra[0].get("small")?.encoded != "[1,null,-2]" or extra[0].get("decimals")?.encoded != "[1.25,null]" {
+        return Err("nullable numbers changed")
+    }
+    names: [Text] = ["first" "second"]
+    nums: [I32] = [10 11]
+    fruits = conn.mapped_async<PgFruit>("SELECT unnest($1::int[]) AS id, unnest($2::text[]) AS name", [db.bind(nums) db.bind(names)]).join?
+    if fruits.count != 2 or fruits[1].name != "second" or fruits[0].id != 10 {
+        return Err("unnest failed")
+    }
+    Ok
+}
+
+Recorded {
+    sent: db.Timestamp
+    edited: db.Timestamp?
+    raw: db.JsonValue
+    note: db.JsonValue?
+}
+
+check_documents(conn: db.Database) -> Result {
+    conn.run("SET TIME ZONE 'Asia/Kathmandu'", [])?
+    sent = db.Timestamp { micros: -1234567 }
+    edited = db.Timestamp { micros: 1722734567123456 zoned: false }
+    raw = db.json_value(PgFruit { id: 44 name: "ёж" })
+    note = db.JsonValue { raw: "null" binary: false }
+    rows = conn.mapped<Recorded>("SELECT $1 AS sent, $2 AS edited, $3 AS raw, $4 AS note WHERE pg_typeof($1) = 'timestamptz'::regtype AND pg_typeof($2) = 'timestamp'::regtype AND pg_typeof($3) = 'jsonb'::regtype AND pg_typeof($4) = 'json'::regtype", [db.bind(sent) db.bind(edited) db.bind(raw) db.bind(note)])?
+    if rows.count != 1 or rows[0].sent.micros != -1234567 or rows[0].sent.instant.stamp != -1235 {
+        return Err("timestamp changed")
+    }
+    if rows[0].edited!.micros != 1722734567123456 or rows[0].raw.decode<PgFruit>()?.name != "ёж" or rows[0].note!.raw != "null" {
+        return Err("document changed")
+    }
+    conn.query("SELECT $1", [db.bind(db.JsonValue { raw: "invalid" })]) {
+        Ok(_) Err("invalid JSON accepted")
         Err(_) Ok
     }
 }

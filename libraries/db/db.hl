@@ -1,5 +1,6 @@
 import std.json
 import std.thread
+import std.time
 
 import C <hilen_db.h> {
     PoolHandle = DbPool
@@ -57,6 +58,9 @@ Value {
     Decimal(F64)
     Boolean(Bool)
     Binary([U8])
+    PgArray(I32 Text Text)
+    DateTime(Timestamp)
+    Document(JsonValue)
 }
 
 Value {
@@ -67,6 +71,17 @@ Value {
         Decimal(n) hl_bind(query, 3, "{n}".bytes)
         Boolean(b) hl_bind(query, 4, "{b}".bytes)
         Binary(data) hl_bind(query, 5, data)
+        DateTime(t) hl_bind(query, if t.zoned {
+            14
+        } else {
+            13
+        }, "{t.micros}".bytes)
+        Document(doc) hl_bind(query, if doc.binary {
+            16
+        } else {
+            15
+        }, doc.raw.bytes)
+        PgArray(kind wire _) hl_bind(query, kind, wire.bytes)
     }
 
     encoded -> Text = self {
@@ -76,6 +91,9 @@ Value {
         Decimal(n) json(n)
         Boolean(b) json(b)
         Binary(data) json(data)
+        DateTime(t) json(t)
+        Document(doc) json(doc)
+        PgArray(_ _ encoded) encoded.clone()
     }
 }
 
@@ -88,7 +106,18 @@ bind T -> Value = T.type {
         }
         if info.real { Decimal(F64(a)) } else { Integer(I64(a)) }
     }
-    Array(_) Binary(a)
+    Struct(_) {
+        if T.type == Timestamp.type {
+            DateTime(a)
+        } else if T.type == JsonValue.type {
+            Document(a)
+        } else if T.type == Time.type {
+            DateTime(Timestamp { micros: a.stamp * 1000 zoned: true })
+        } else {
+            refuse("unsupported database struct")
+        }
+    }
+    Array(_) bind_array(a)
     Option(_) a {
         Some(item) bind(item)
         None Null
@@ -157,6 +186,17 @@ Statement {
         if not hl_copy(handle, row, column, data) { return Err("cannot read column") }
         if kind == 5 { return Ok(Binary(data)) }
         text = Text.from_bytes(data)?
+        if kind == 13 or kind == 14 {
+            micros: I64 = from_json(text)?
+            return Ok(DateTime(Timestamp { micros: micros zoned: kind == 14 }))
+        }
+        if kind == 15 or kind == 16 {
+            return Ok(Document(JsonValue { raw: text binary: kind == 16 }))
+        }
+        if kind >= 6 {
+            encoded = array_json(text, kind)?
+            return Ok(PgArray(kind text encoded))
+        }
         if kind == 1 { return Ok(String(text)) }
         if kind == 2 {
             number: I64 = from_json(text)?

@@ -169,7 +169,7 @@ Resolver {
                             return dynamic_call(index, callable, node.parts[2])
                         }
                     }
-                    if owner == TEXT_TYPE and (name == "hash" or name == "bytes" or name == "words" or name == "lines" or name == "trim" or name == "number" or name == "split") {
+                    if owner == TEXT_TYPE and (name == "hash" or name == "bytes" or name == "utf16_length" or name == "lowercase" or name == "uppercase" or name == "replace" or name == "is_letter" or name == "is_digit" or name == "is_alphanumeric" or name == "is_whitespace" or name == "characters" or name == "words" or name == "lines" or name == "trim" or name == "number" or name == "split") {
                         return text_builtin(index, base_id, name)
                     }
                     target = method_id(owner, name.clone(), false)
@@ -224,7 +224,7 @@ Resolver {
                 return Ok(constant_expr(index, fold_string(label)))
             }
             if name == "tcp_error" and program.files[file].package == "std" { return builtin(index, name, []) }
-            if name == "clock" or name == "sleep" or name == "seed" or name == "read_line" or name == "env" or name == "current_folder" or name == "hostname" or name == "read_input" or name == "platform" or name == "args" or name == "random" or name == "home" or name == "now" { return builtin(index, name, []) }
+            if name == "clock" or name == "sleep" or name == "seed" or name == "read_line" or name == "env" or name == "current_folder" or name == "hostname" or name == "read_input" or name == "stack_trace" or name == "platform" or name == "args" or name == "random" or name == "home" or name == "now" { return builtin(index, name, []) }
         }
         if node.kind == SyntaxKind.Call and name == "embed_bytes" and owner_token < 0 {
             data = embedded_data(index)?
@@ -419,6 +419,16 @@ Resolver {
                     }
                     count = program.functions[target].params.count - args.count
                 }
+                location = false
+                if target >= 0 and count == inputs.count + 2 {
+                    parameters = program.functions[target].params
+                    path_param = program.locals[parameters[parameters.count - 2]]
+                    line_param = program.locals[parameters[parameters.count - 1]]
+                    if path_param.name == "caller_file" and path_param.ty == TEXT_TYPE and line_param.name == "caller_line" and line_param.ty == INT_TYPE {
+                        location = true
+                        count = inputs.count
+                    }
+                }
                 if inputs.count != count { return Err(error_at(index, "wrong number of arguments for `{name}`: {count} needed, {inputs.count} given")) }
                 for part in inputs {
                     want = NO_INDEX
@@ -436,6 +446,11 @@ Resolver {
                     if actual == UNIT_TYPE { return Err(error_at(part, "this call gives no value, but a value is needed here")) }
                     if want >= 0 { require_type(part, want, actual)? }
                     args.append(arg)
+                }
+                if location {
+                    path = file_name(program.files[site.file].path.clone())
+                    args.append(constant_expr(index, fold_string(path)))
+                    args.append(constant_expr(index, fold_integer(I128(site.pos.line))))
                 }
             }
             Unary {

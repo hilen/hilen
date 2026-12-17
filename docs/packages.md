@@ -45,6 +45,20 @@ From the compiler repo, `make view-tests` builds the [registry test](../tests/re
 with the installed `hl`. Run `tests/registry/views/target/views` to check layout,
 taps and offscreen rendering. The first build downloads the pinned releases.
 
+## Application libraries
+
+The [web client](../libraries/web) supports plain HTTP through `web.http`
+and encrypted connections through `web.https`. Use `get_query` for encoded
+parameters, `send_bytes` for binary data and `post_form` for multipart
+uploads. Check `web.is_timeout` when handling a failed request.
+
+The [log library](../libraries/log) has separate console and file formats.
+Use `daily` to rotate files at midnight in UTC and `background` to queue
+writes. Check the result of `flush` or `shutdown` for delivery errors.
+The compiler supplies the source filename and line to `write`.
+
+See the [runtime guide](runtime.md) for shutdown, tasks, text and child processes.
+
 ## Serve a page
 
 In the [web library](../libraries/web), return `web.html(status, body)` for

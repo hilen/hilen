@@ -76,6 +76,8 @@ Future {
 Task {}
 
 Task {
+    cancel { import C }
+    wait_for(seconds: F64) -> Bool { import C }
     static new(work: () -> T) -> Task<T> { import C }
     await -> T { import C }
     join -> T { import C }
@@ -87,6 +89,8 @@ Task {
 DetachedTask {}
 
 DetachedTask {
+    cancel { import C }
+    wait_for(seconds: F64) -> Bool { import C }
     static new(work: () -> T) -> DetachedTask<T> { import C }
     await -> T { import C }
     join -> T { import C }

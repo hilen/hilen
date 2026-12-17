@@ -1,0 +1,44 @@
+import std.process
+import std.thread
+
+async verify -> Result {
+    child = Child.start("/bin/sh", ["-c" "read line; echo $line; echo $TAG >&2; exit 7"], "/tmp", ["TAG": "test"])?
+    child.write("hello\n".bytes).await?
+    child.close_input()
+    if Text.from_bytes(child.stdout.await?)? != "hello\n" {
+        return Err("stdout")
+    }
+    if Text.from_bytes(child.stderr.await?)? != "test\n" {
+        return Err("stderr")
+    }
+    if child.wait.await? != 7 or child.wait.await? != 7 {
+        return Err("exit code")
+    }
+    echo = start_process("/bin/cat", [])?
+    echo.write([0 255 42]).await?
+    echo.close_input()
+    bytes = echo.stdout.await?
+    if bytes.count != 3 or bytes[0] != 0 or bytes[1] != 255 {
+        return Err("binary input")
+    }
+    if echo.wait.await? != 0 {
+        return Err("cat")
+    }
+    slow = start_process("/bin/sleep", ["20"])?
+    slow.terminate?
+    if slow.wait.await? != 143 {
+        return Err("terminate")
+    }
+    killed = start_process("/bin/sleep", ["20"])?
+    killed.kill?
+    if killed.wait.await? != 137 {
+        return Err("kill")
+    }
+    start_process("/no/such/tool", []) { Ok(_) { return Err("missing command") } Err(_) {} }
+    Ok
+}
+
+async main {
+    verify.await?
+    print("process passed")
+}

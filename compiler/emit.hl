@@ -231,6 +231,9 @@ CEmitter {
         result = ""
         for path in program.headers {
             if path == "hilen_net.h" { result += "#include \"std/hilen_net.h\"\n" }
+            else if path == "hilen_thread.h" { result += "#include \"std/thread.h\"\n" }
+            else if path == "hilen_process.h" { result += "#include \"std/process.h\"\n" }
+            else if path == "hilen_machine.h" { result += "#include \"std/hilen_machine.h\"\n" }
             else if path == "hilen_file.h" { result += "#include \"std/file.h\"\n" }
             else { result += "#include <{path}>\n" }
         }

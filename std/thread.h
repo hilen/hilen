@@ -44,6 +44,16 @@ int64_t hilen_task_new(hilen_task_mode mode, const hilen_type *type, const void 
                        const hilen_type *output, hilen_task_fn run);
 void hilen_task_clone(int64_t id);
 void hilen_task_drop(int64_t id);
+void hilen_task_cancel(int64_t id);
+bool hilen_task_wait_for(int64_t id, double seconds);
+typedef void *HilenGate;
+typedef void *HilenSlot;
+HilenGate hl_semaphore(int64_t count);
+HilenSlot hl_permit(HilenGate gate, bool wait);
+void hl_gate_clone(HilenGate gate);
+void hl_gate_drop(HilenGate gate);
+void hl_slot_clone(HilenSlot slot);
+void hl_slot_drop(HilenSlot slot);
 bool hilen_task_finished(int64_t id);
 void hilen_task_wait(int64_t id, void *output, bool interruptible);
 bool hilen_task_cancelled();

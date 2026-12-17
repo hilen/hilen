@@ -1,0 +1,128 @@
+model_command(driver: Driver, words: [Text]) -> Result<Captured> {
+    prefix = join_path(current_folder?, "target/pg")
+    search = env("PATH").value_or("")
+    capture_with(driver.compiler, words, driver.root, [
+        "PATH": "{prefix}/bin:{search}"
+        "PGHOST": driver.root.clone()
+        "PGDATABASE": "postgres"
+        "PGUSER": capture("id", ["-un"])?.output.trim.clone()
+    ])
+}
+
+model_ok(driver: Driver, words: [Text]) -> Result<Text> {
+    result = model_command(driver, words)?
+    if result.code != 0 { return Err(result.errors) }
+    Ok(result.output)
+}
+
+exercise_models(driver: Driver) -> Result {
+    repo = current_folder?
+    project = "[package]\nname = 'sample'\n[dependencies]\ndb = \{ path = '{repo}/libraries/db' }\npostgres = \{ path = '{repo}/libraries/postgres' }\n"
+    driver.write("hilen.toml", project)?
+    model_ok(driver, ["db" "migrate"])?
+    if not model_ok(driver, ["db" "migrate"])?.is_empty { return Err("migration repeated") }
+    model_ok(driver, ["db" "generate"])?
+    original = read_file(driver.path("models_generated.hl"))?
+    model_ok(driver, ["db" "generate"])?
+    if read_file(driver.path("models_generated.hl"))? != original { return Err("unstable output") }
+    source = model_ok(driver, ["run" "-I{repo}/libraries/db/native" "-L{repo}/target/native" "-I{repo}/target/pg/include" "-L{repo}/target/pg/lib" "."])?
+    if source != "models passed\n" { return Err(source) }
+    driver.write("models_generated.hl", "custom\n")?
+    refused = model_command(driver, ["db" "generate"])?
+    if refused.code == 0 or read_file(driver.path("models_generated.hl"))? != "custom\n" { return Err("overwrote user file") }
+    driver.write("models_generated.hl", original + "\n")?
+    changed = model_command(driver, ["db" "generate"])?
+    if changed.code == 0 or not changed.errors.contains("manual changes") { return Err("lost edits") }
+    driver.write("migrations/002_failure.sql", "CREATE TABLE test_rollback(id int); SELECT missing_column;")?
+    broken = model_command(driver, ["db" "migrate"])?
+    if broken.code == 0 { return Err("invalid migration succeeded") }
+    driver.write("migrations/002_failure.sql", "CREATE TABLE test_rollback(id int);")?
+    model_ok(driver, ["db" "migrate"])?
+    driver.write("migrations/001_schema.sql", "SELECT 1;")?
+    different = model_command(driver, ["db" "migrate"])?
+    if different.code == 0 or not different.errors.contains("differs") { return Err("missed migration change") }
+    Ok
+}
+
+model_cluster(driver: Driver) -> Result {
+    bin = join_path(current_folder?, "target/pg/bin")
+    init = capture_with("{bin}/initdb", ["-D" "pg" "--no-locale" "-E" "UTF8" "-A" "trust"], driver.root, [:])?
+    if init.code != 0 { return Err(init.errors) }
+    started = capture_with("{bin}/pg_ctl", ["-D" "pg" "-o" "-h '' -k {driver.root}" "-l" "pg.log" "-w" "start"], driver.root, [:])?
+    if started.code != 0 { return Err(started.errors) }
+    result = if file_exists(driver.path("migrations/002_next.up.sql")) {
+        sqlx_history(driver.clone())
+    } else {
+        exercise_models(driver.clone())
+    }
+    stopped = capture_with("{bin}/pg_ctl", ["-D" "pg" "-m" "fast" "-w" "stop"], driver.root, [:])?
+    if stopped.code != 0 { return Err(stopped.errors) }
+    result
+}
+
+test postgres_model_generation {
+    if file_exists("target/pg/bin/initdb") and file_exists("target/native/libhilen_postgres.a") {
+        driver_case([
+            "migrations/001_schema.sql": `CREATE TABLE teams(id integer GENERATED ALWAYS AS IDENTITY PRIMARY KEY, title text NOT NULL);
+            CREATE TABLE members(team_id int REFERENCES teams(id) NOT NULL, user_id bigint NOT NULL, nickname text, tags text[] NOT NULL, PRIMARY KEY(team_id,user_id));`
+            "main.hl": `check -> Result {
+                conn = postgres.open_database("dbname=postgres")?
+                team = Teams.insert(conn, NewTeams { title: "red" })?
+                item = Members.insert(conn, NewMembers { team_id: team.id user_id: 42 nickname: None tags: [Some("a,b") None] })?
+                if item.related_members_team_id_fkey(conn)?[0].title != "red" { return Err("relationship") }
+                item.nickname = Some("Ada")
+                saved = item.update(conn)?
+                found = Members.find(conn, team.id, 42)?
+                if found[0].nickname! != "Ada" or found[0].tags[0]! != "a,b" { return Err("wrong row") }
+                saved.delete(conn)?
+                if not Members.all(conn)?.is_empty { return Err("delete") }
+                Ok
+            }
+
+            main {
+                check?
+                print("models passed")
+            }`
+        ], model_cluster)!
+    }
+}
+
+sqlx_history(driver: Driver) -> Result {
+    script = driver.path("migrations/001_schema.sql")
+    digest = capture("shasum", ["-a" "384" script])?
+    if digest.code != 0 {
+        return Err(digest.errors)
+    }
+    checksum = digest.output.part(0, 95)
+    prefix = join_path(current_folder?, "target/pg/bin/psql")
+    sql = "CREATE TABLE _sqlx_migrations(version bigint PRIMARY KEY, description text, success boolean, checksum bytea, execution_time bigint); INSERT INTO _sqlx_migrations VALUES(1,'schema',true,decode('{checksum}','hex'),0)"
+    variables = ["PGHOST": driver.root.clone() "PGDATABASE": "postgres" "PGUSER": capture("id", ["-un"])?.output.trim.clone()]
+    created = capture_with(prefix, ["-X" "-c" sql], driver.root, variables)?
+    if created.code != 0 {
+        return Err(created.errors)
+    }
+    model_ok(driver, ["db" "migrate"])?
+    if not model_ok(driver, ["db" "migrate"])?.is_empty {
+        return Err("SQLx migration repeated")
+    }
+    count = capture_with(prefix, ["-XAt" "-c" "SELECT count(*) FROM _sqlx_migrations WHERE success AND length(checksum)=48"], driver.root, variables)?
+    if count.code != 0 or count.output.trim != "2" {
+        return Err("missing SQLx history")
+    }
+    driver.write("migrations/001_schema.sql", "SELECT 2;")?
+    changed = model_command(driver, ["db" "migrate"])?
+    if changed.code == 0 or not changed.errors.contains("differs") {
+        return Err("changed SQLx digest accepted")
+    }
+    Ok
+}
+
+test sqlx_migration_compatibility {
+    if file_exists("target/pg/bin/initdb") {
+        driver_case([
+            "migrations/001_schema.sql": "SELECT should_not_run;"
+            "migrations/002_next.up.sql": "CREATE TABLE second_table(id bigint);"
+            "migrations/002_next.down.sql": "DROP TABLE second_table;"
+        ], model_cluster)!
+    }
+}

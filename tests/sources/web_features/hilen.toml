@@ -1,0 +1,6 @@
+[package]
+name = "web_features"
+
+[dependencies]
+tls = { path = "../../../libraries/tls" }
+web = { path = "../../../libraries/web" }

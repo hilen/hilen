@@ -18,10 +18,13 @@ editor_books -> [EditorBook] {
         EditorBook { name: "number.hl" text: embed_text("../std/number.hl") }
         EditorBook { name: "random.hl" text: embed_text("../std/random.hl") }
         EditorBook { name: "system.hl" text: embed_text("../std/system.hl") }
+        EditorBook { name: "machine.hl" text: MACHINE_SOURCE }
         EditorBook { name: "stream.hl" text: embed_text("../std/stream.hl") }
         EditorBook { name: "file.hl" text: embed_text("../std/file.hl") }
         EditorBook { name: "json.hl" text: embed_text("../std/json.hl") }
         EditorBook { name: "toml.hl" text: embed_text("../std/toml.hl") }
+        EditorBook { name: "semaphore.hl" text: SEMAPHORE_SOURCE }
+        EditorBook { name: "process.hl" text: PROCESS_SOURCE }
         EditorBook { name: "thread.hl" text: embed_text("../std/thread.hl") }
         EditorBook { name: "cli.hl" text: embed_text("../std/cli.hl") }
         EditorBook { name: "socket.hl" text: embed_text("../std/socket.hl") }

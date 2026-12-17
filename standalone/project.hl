@@ -1,4 +1,5 @@
 Project {
+    build_version: Text = ""
     identity: Text = ""
     buffers: [Text: Text] = [:]
     interfaces: [Text: Text] = [:]
@@ -66,7 +67,7 @@ source_unit(path: Text, code: Text) -> Result<compiler.SourceUnit> {
             for i = 0..tree.tokens.count {
                 if tree.tokens[i].kind != compiler.LexKind.Import or i + 3 >= tree.tokens.count or tree.tokens[i + 1].value != "std" { continue }
                 module = tree.tokens[i + 3].value.clone()
-                known = ["file" "system" "thread" "random" "net" "json" "toml" "cli" "time" "math"]
+                known = ["process" "file" "system" "thread" "random" "net" "json" "toml" "cli" "time" "math"]
                 if not known.contains(module) { return Err("{path}:{tree.tokens[i].start.line}: unknown standard library {module}") }
                 if modules.contains(module) { return Err("{path}: duplicate import std.{module}") }
                 modules.append(module)
@@ -136,7 +137,13 @@ Project {
             }
             visiting[key.clone()] = true
             dependency = read_manifest(library, "")?
+            first_native = dependency.profiles.debug.flags.count
             resolve_versions(library, dependency)?
+            for i = first_native..dependency.profiles.debug.flags.count {
+                flag = dependency.profiles.debug.flags[i]
+                if not profiles.debug.flags.contains(flag) { profiles.debug.flags.append(flag.clone()) }
+                if not profiles.release.flags.contains(flag) { profiles.release.flags.append(flag.clone()) }
+            }
             if dependency.name != key {
                 return Err("{input}: {library}: this is the project `{dependency.name}`, the project file calls it `{key}`")
             }
@@ -236,6 +243,7 @@ project_files(input: Text, buffers: [Text: Text]) -> Result<Project> {
         project.has_manifest = true
         manifest = read_manifest(folder, "")?
         resolve_versions(folder, manifest)?
+        project.build_version = manifest.version.clone()
         project.profiles = manifest.profiles.clone()
         project.name = manifest.name.clone()
         project.sources[manifest_path] = manifest.source.clone()

@@ -4,7 +4,9 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <poll.h>
+#include <signal.h>
 #include <spawn.h>
+#include <sys/socket.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -269,4 +271,152 @@ Result_Captured Captured_execute(TextView program, const Array *arguments, TextV
         return (Result_Captured){ .tag = RESULT_ERR, .as.Err = { reason } };
     }
     return (Result_Captured){ .tag = RESULT_OK, .as.Ok = { result } };
+}
+
+static thread_local int child_error = 0;
+
+const char *hl_child_error() { return strerror(child_error); }
+
+static Array split_arguments(const uint8_t *bytes, size_t count) {
+    Array result = {};
+    for (size_t i = 0; i < count; i++) result.count += bytes[i] == 0;
+    Text *items = calloc(result.count, sizeof *items);
+    if (!items && result.count) hilen_stop("out of memory");
+    size_t start = 0;
+    for (int64_t i = 0; i < result.count; i++) {
+        const char *s = (const char *)bytes + start;
+        items[i].view = (TextView){s, (int64_t)strlen(s)};
+        start += items[i].view.length + 1;
+    }
+    result.data = (unsigned char *)items;
+    return result;
+}
+
+static int nonblocking(int fd) {
+    int flags = fcntl(fd, F_GETFL);
+    return flags < 0 || fcntl(fd, F_SETFL, flags | O_NONBLOCK) < 0 ? errno : 0;
+}
+
+HilenChild *hl_child_open(const char *program, const uint8_t *args, size_t count,
+                          const char *folder, const uint8_t *vars, size_t size) {
+    Array arguments = split_arguments(args, count);
+    Array variables = split_arguments(vars, size);
+    Launch launch = {};
+    int error = hilen_prepare_launch(&launch, (TextView){program, (int64_t)strlen(program)}, &arguments,
+                                     (TextView){folder, (int64_t)strlen(folder)}, &variables);
+    free(arguments.data);
+    free(variables.data);
+    posix_spawn_file_actions_t actions = {};
+    if (!error) error = posix_spawn_file_actions_init(&actions);
+    bool initialized = !error;
+    if (!error && *folder) error = posix_spawn_file_actions_addchdir_np(&actions, folder);
+    int input[2] = {-1, -1};
+    Stream out = {.reader = -1, .writer = -1}, err = {.reader = -1, .writer = -1};
+    if (!error && socketpair(AF_UNIX, SOCK_STREAM, 0, input)) error = errno;
+    for (int i = 0; !error && i < 2; i++) {
+        if (fcntl(input[i], F_SETFD, FD_CLOEXEC) < 0) error = errno;
+    }
+#ifdef SO_NOSIGPIPE
+    int yes = 1;
+    if (!error && setsockopt(input[0], SOL_SOCKET, SO_NOSIGPIPE, &yes, sizeof yes)) error = errno;
+#endif
+    if (!error) error = posix_spawn_file_actions_adddup2(&actions, input[1], STDIN_FILENO);
+    if (!error) error = hilen_redirect(&actions, &out, STDOUT_FILENO);
+    if (!error) error = hilen_redirect(&actions, &err, STDERR_FILENO);
+    if (!error) error = nonblocking(input[0]);
+    if (!error) error = nonblocking(out.reader);
+    if (!error) error = nonblocking(err.reader);
+    pid_t pid = 0;
+    if (!error) error = hilen_start_child(&launch, &actions, &pid);
+    if (initialized) posix_spawn_file_actions_destroy(&actions);
+    hilen_release_launch(launch);
+    hilen_close_stream(&input[1]);
+    hilen_close_stream(&out.writer);
+    hilen_close_stream(&err.writer);
+    if (error) {
+        hilen_close_stream(&input[0]);
+        hilen_close_stream(&out.reader);
+        hilen_close_stream(&err.reader);
+        child_error = error;
+        return NULL;
+    }
+    HilenChild *child = calloc(1, sizeof *child);
+    if (!child || pthread_mutex_init(&child->lock, NULL)) hilen_stop("cannot allocate child");
+    child->refs = 1;
+    child->pid = pid;
+    child->input = input[0];
+    child->output = out.reader;
+    child->errors = err.reader;
+    return child;
+}
+
+void hl_child_retain(HilenChild *child) { child->refs++; }
+
+void hl_child_drop(HilenChild *child) {
+    if (!child || child->refs-- != 1) return;
+    hilen_close_stream(&child->input);
+    close(child->output);
+    close(child->errors);
+    if (child->pid > 0) {
+        kill(child->pid, SIGKILL);
+        while (waitpid(child->pid, NULL, 0) < 0 && errno == EINTR) {}
+    }
+    pthread_mutex_destroy(&child->lock);
+    free(child);
+}
+
+static int64_t child_io(ssize_t n) {
+    if (n >= 0) return n;
+    child_error = errno;
+    return errno == EAGAIN || errno == EINTR ? -2 : -1;
+}
+
+int64_t hl_child_read(HilenChild *child, bool errors, uint8_t *data, size_t count) {
+    return child_io(read(errors ? child->errors : child->output, data, count));
+}
+
+int64_t hl_child_write(HilenChild *child, const uint8_t *data, size_t count, int64_t offset) {
+    pthread_mutex_lock(&child->lock);
+    int flags = 0;
+#ifdef MSG_NOSIGNAL
+    flags = MSG_NOSIGNAL;
+#endif
+    int64_t n = child_io(send(child->input, data + offset, count - offset, flags));
+    pthread_mutex_unlock(&child->lock);
+    return n;
+}
+
+void hl_child_eof(HilenChild *child) {
+    pthread_mutex_lock(&child->lock);
+    hilen_close_stream(&child->input);
+    pthread_mutex_unlock(&child->lock);
+}
+
+int32_t hl_child_signal(HilenChild *child, bool force) {
+    pthread_mutex_lock(&child->lock);
+    int status = child->pid > 0 ? kill(child->pid, force ? SIGKILL : SIGTERM) : 0;
+    if (status) child_error = errno;
+    pthread_mutex_unlock(&child->lock);
+    return status;
+}
+
+int32_t hl_child_poll(HilenChild *child) {
+    pthread_mutex_lock(&child->lock);
+    int code = child->code;
+    if (child->pid > 0) {
+        int status = 0;
+        pid_t pid = waitpid(child->pid, &status, WNOHANG);
+        if (pid > 0) {
+            child->pid = 0;
+            child->code = code = WIFEXITED(status) ? WEXITSTATUS(status) : 128 + WTERMSIG(status);
+        } else if (pid == 0 || errno == EINTR) {
+            code = -2;
+        } else {
+            child_error = errno;
+            if (errno == ECHILD) child->pid = 0;
+            code = -1;
+        }
+    }
+    pthread_mutex_unlock(&child->lock);
+    return code;
 }

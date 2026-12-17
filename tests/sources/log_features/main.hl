@@ -1,0 +1,77 @@
+import std.file
+import std.json
+import std.time
+import std.thread
+
+verify(path: Text) -> Result {
+    logger = log.logger(log.Settings { console: false path: path.clone() structured: true rotate_bytes: 1 backups: 2 })?
+    logger.write(Debug, "hidden", [:])?
+    if file_exists(path) {
+        return Err("filter")
+    }
+    for i = 0..4 {
+        logger.write(Info, "event\ntext", ["id": "{i}"])?
+    }
+    for i = 0..3 {
+        file = if i == 0 {
+            path.clone()
+        } else {
+            "{path}.{i}"
+        }
+        entry: log.Entry = from_json(read_file(file)?)?
+        if entry.fields["id"] != "{3 - i}" or entry.level != "info" or entry.message != "event\ntext" {
+            return Err("entry")
+        }
+        remove_file(file)?
+    }
+    if file_exists("{path}.3") {
+        return Err("rotation")
+    }
+    console = log.logger(log.Settings {})?
+    console.write(Warn, "console", ["where": "test"])?
+    Ok
+}
+
+main {
+    verify("target/log-feature-{now.stamp}.txt")?
+    verify_background("target/log-async-{now.stamp}.txt")?
+    print("logging passed")
+}
+
+slow(entry: log.Entry, ready: Channel<I64>, release: Channel<I64>) -> Result {
+    ready.send(entry.line)
+    release.receive.join {
+        None Err("closed")
+        Some(_) Ok
+    }
+}
+
+verify_background(path: Text) -> Result {
+    writer = log.logger(log.Settings { console: true console_json: false file_json: true path: path.clone() daily: true background: true capacity: 1 })?
+    yesterday = (now - 86400.0).utc.text
+    prior = log.Entry { timestamp: yesterday.clone() level: "info" message: "old" fields: [:] }
+    writer.sink.emit(prior, None)?
+    ready: Channel<I64> = Channel.new
+    release: Channel<I64> = Channel.new
+    started = ready.clone()
+    finish = release.clone()
+    writer.observe(slow(a, started, finish))
+    writer.write(Info, "current", [:])?
+    line = ready.receive.join.value_or(-1)
+    writer.write(Warn, "overflow", [:]) {
+        Ok { return Err("unbounded queue") }
+        Err(_) {}
+    }
+    release.send(1)
+    writer.flush?
+    writer.shutdown?
+    archive = "{path}.{yesterday.part(0, 9)}"
+    old: log.Entry = from_json(read_file(archive)?)?
+    entry: log.Entry = from_json(read_file(path)?)?
+    if entry.file != "main.hl" or entry.line != line or line <= 0 or entry.message != "current" or old.message != "old" {
+        return Err("log metadata or rotation")
+    }
+    remove_file(path)?
+    remove_file(archive)?
+    Ok
+}

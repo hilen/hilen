@@ -1,0 +1,172 @@
+db_identifier(name: Text) -> Result<Text> {
+    if name.is_empty { return Err("empty database identifier") }
+    for c in name.bytes {
+        if not ('a' <= c <= 'z' or 'A' <= c <= 'Z' or '0' <= c <= '9' or c == '_') {
+            return Err("unsupported database identifier {name}")
+        }
+    }
+    Ok("\"{name}\"")
+}
+
+db_model(table: Text) -> Text {
+    out = ""
+    for word in table.split("_") {
+        if word.is_empty { continue }
+        first = word.byte(0)
+        if 'a' <= first <= 'z' { out += letter(I64(first) - 32) }
+        else { out += letter(I64(first)) }
+        out += word.part(1, word.size - 1)
+    }
+    if out.is_empty or out.byte(0) < 'A' or out.byte(0) > 'Z' { return "Table{out}" }
+    out
+}
+
+db_field(name: Text) -> Text {
+    if project_name(name.clone()) and name != "self" and name != "conn" { return name }
+    "column_{name}"
+}
+
+DbColumn {
+    field_type -> Result<Text> {
+        array = kind.starts_with("_")
+        base = if array { kind.part(1, kind.size - 1).clone() } else { kind.clone() }
+        ty = ""
+        if base == "int2" { ty = "I16" }
+        else if base == "int4" { ty = "I32" }
+        else if base == "int8" { ty = "I64" }
+        else if base == "float4" { ty = "F32" }
+        else if base == "float8" { ty = "F64" }
+        else if base == "bool" { ty = "Bool" }
+        else if base == "text" or base == "varchar" or base == "bpchar" { ty = "Text" }
+        else if not array and (base == "timestamp" or base == "timestamptz") {
+            ty = "db.Timestamp"
+        } else if not array and (base == "json" or base == "jsonb") {
+            ty = "db.JsonValue"
+        }
+        else if not array and base == "bytea" { ty = "[U8]" }
+        else if not array and (enumeration or ["uuid" "numeric" "date" "time" "timetz" "interval" "inet"].contains(base)) { ty = "Text" }
+        else { return Err("unsupported type {kind} for {table_name}.{name}") }
+        if array { ty = "[{ty}?]" }
+        if nullable { ty += "?" }
+        Ok(ty)
+    }
+}
+
+DbSchema {
+    relation(table: Text) -> Result<Text> {
+        schema = db_identifier(schema_name.clone())?
+        name = db_identifier(table)?
+        Ok("{schema}.{name}")
+    }
+
+    projection(table: Text) -> Result<Text> {
+        parts: [Text] = []
+        for col in columns {
+            if col.table_name != table { continue }
+            sql = db_identifier(col.name.clone())?
+            field = db_field(col.name.clone())
+            parts.append("{sql} AS \"{field}\"")
+        }
+        Ok(parts.join(", "))
+    }
+
+    generate -> Result<Text> {
+        out = ""
+        tables = Set<Text>()
+        names = Set<Text>()
+        for col in columns.clone() {
+            if not tables.insert(col.table_name.clone()) { continue }
+            relation(col.table_name)?
+            model = db_model(col.table_name)
+            if not names.insert(model.clone()) or not names.insert("New{model}") { return Err("duplicate model {model}") }
+            out += generate_table(col.table_name.clone())?
+        }
+        Ok(out)
+    }
+
+    generate_table(table: Text) -> Result<Text> {
+        model = db_model(table.clone())
+        sql = relation(table.clone())?
+        selected = projection(table.clone())?
+        fields = Set<Text>()
+        row = ""
+        draft = ""
+        insert: [Text] = []
+        values: [Text] = []
+        inputs: [Text] = []
+        keys: [Text] = []
+        arguments: [Text] = []
+        params: [Text] = []
+        own_keys: [Text] = []
+        edits: [Text] = []
+        changes: [Text] = []
+        for col in columns {
+            if col.table_name != table { continue }
+            name = db_identifier(col.name.clone())?
+            field = db_field(col.name.clone())
+            if not fields.insert(field.clone()) { return Err("duplicate field {field} in {model}") }
+            ty = col.field_type?
+            line = "    {field}: {ty}\n"
+            row += line
+            if not col.automatic and not col.defaulted {
+                draft += line
+                insert.append(name.clone())
+                values.append("${insert.count}")
+                inputs.append("db.bind(data.{field})")
+            }
+            if col.primary_key {
+                params.append(", key_{field}: {ty}")
+                arguments.append("db.bind(key_{field})")
+                keys.append("{name} = ${arguments.count}")
+                own_keys.append("db.bind(self.{field}.clone())")
+            } else if not col.automatic {
+                changes.append(name.clone())
+                edits.append("db.bind(self.{field}.clone())")
+            }
+        }
+        out = "{model} \{\n{row}}\n\n"
+        data = ""
+        clause = "DEFAULT VALUES"
+        if not draft.is_empty {
+            out += "New{model} \{\n{draft}}\n\n"
+            data = ", data: New{model}"
+            clause = "({insert.join(", ")}) VALUES ({values.join(", ")})"
+        }
+        out += "{model} \{\n"
+        query = json("SELECT {selected} FROM {sql}")
+        out += "    static all(conn: db.Database) -> Result<[{model}]> = conn.mapped<{model}>({query}, [])\n"
+        add = json("INSERT INTO {sql} {clause} RETURNING {selected}")
+        out += "    static insert(conn: db.Database{data}) -> Result<{model}> = conn.inserted<{model}>({add}, [{inputs.join(" ")}])\n"
+        if not keys.is_empty {
+            condition = keys.join(" AND ")
+            find = json("SELECT {selected} FROM {sql} WHERE {condition}")
+            out += "    static find(conn: db.Database{params.join("")}) -> Result<[{model}]> = conn.mapped<{model}>({find}, [{arguments.join(" ")}])\n"
+            remove = json("DELETE FROM {sql} WHERE {condition}")
+            out += "    delete(conn: db.Database) -> Result = conn.run({remove}, [{own_keys.join(" ")}])\n"
+            if not edits.is_empty {
+                sets: [Text] = []
+                for i = 0..changes.count { sets.append("{changes[i]} = ${keys.count + i + 1}") }
+                change = json("UPDATE {sql} SET {sets.join(", ")} WHERE {condition} RETURNING {selected}")
+                out += "    update(conn: db.Database) -> Result<{model}> = conn.inserted<{model}>({change}, [{own_keys.join(" ")} {edits.join(" ")}])\n"
+            }
+        }
+        for link in references.clone() {
+            if link.table_name != table { continue }
+            parent = db_model(link.parent.clone())
+            parts: [Text] = []
+            args: [Text] = []
+            for i = 0..link.local_columns.count {
+                field = db_field(link.local_columns[i].clone())
+                name = db_identifier(link.parent_columns[i].clone())?
+                parts.append("{name} = ${i + 1}")
+                args.append("db.bind(self.{field}.clone())")
+            }
+            foreign = relation(link.parent.clone())?
+            projection_sql = projection(link.parent.clone())?
+            lookup = json("SELECT {projection_sql} FROM {foreign} WHERE {parts.join(" AND ")}")
+            db_identifier(link.name.clone())?
+            out += "    related_{link.name}(conn: db.Database) -> Result<[{parent}]> = conn.mapped<{parent}>({lookup}, [{args.join(" ")}])\n"
+        }
+        Ok(out + "}\n\n")
+    }
+}

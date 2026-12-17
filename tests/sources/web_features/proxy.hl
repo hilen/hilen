@@ -1,0 +1,87 @@
+import std.net
+import std.thread
+
+async proxy(listener: TcpListener) -> Result {
+    for i = 0..4 {
+        socket = listener.accept_for(3.0).await?
+        stream = web.plain_stream(socket, web.HttpLimits {})
+        head = stream.read_head?
+        if head.headers["authorization"] != "Bearer local" {
+            return Err("authorization missing")
+        }
+        if i == 0 {
+            if head.target != "/query" or head.headers["content-type"] != "application/json" {
+                return Err("query request")
+            }
+            if Text.from_bytes(stream.read_body?)? != `{"prompt":"test"}` {
+                return Err("query payload")
+            }
+        } else if i == 1 {
+            if head.target != "/describe?kind=photo&emoji=%F0%9F%90%93&name=a%20%26%2Bb" {
+                return Err("url encoding")
+            }
+            if stream.read_body?[0] != 255 {
+                return Err("binary request")
+            }
+        } else if i == 2 {
+            if head.target != "/imagine" {
+                return Err("wrong path")
+            }
+            stream.begin_form(head)?
+            if stream.next_part?!.name != "prompt" or Text.from_bytes(stream.part_chunk?)? != "draw this" {
+                return Err("prompt")
+            }
+            for n = 1..3 {
+                part = stream.next_part?!
+                data = stream.part_chunk?
+                if part.name != "image" or part.filename != "{n}" or data.count != 3 or data[0] != U8(n) or data[2] != 255 {
+                    return Err("image part")
+                }
+            }
+            stream.next_part? {
+                Some(_) { return Err("unexpected form field") }
+                None {}
+            }
+            stream.write_body(web.HttpHead { status: 200 }, [137 80 78 71])?
+            continue
+        } else {
+            sleep(0.2).await
+            continue
+        }
+        stream.write_body(web.HttpHead { status: 200 }, "ok".bytes)?
+    }
+    Ok
+}
+
+verify_proxy -> Result {
+    listener = tcp_listen("127.0.0.1", 0)?
+    client = web.http("localhost")
+    client.port = listener.port?
+    client.headers["Authorization"] = "Bearer local"
+    task = spawn proxy(listener)
+    if client.post("/query", ["prompt": "test"]).join?.body != "ok" {
+        return Err("response")
+    }
+    target = web.query_path("/describe?kind=photo", ["emoji": "🐓" "name": "a &+b"])
+    client.send_bytes("POST", target, [255]).join?
+    parts = [
+        web.FormPart { name: "prompt" content_type: "text/plain" data: "draw this".bytes }
+        web.FormPart { name: "image" filename: "1" data: [1 0 255] }
+        web.FormPart { name: "image" filename: "2" data: [2 0 255] }
+    ]
+    reply = client.post_form("/imagine", parts).join?
+    if reply.data.count != 4 or reply.data[0] != 137 {
+        return Err("image response")
+    }
+    client.limits.timeout = 0.04
+    client.get("/slow").join {
+        Ok(_) { return Err("missing timeout") }
+        Err(why) {
+            if not web.is_timeout(why) or web.is_timeout("read cancelled") {
+                return Err("timeout classification")
+            }
+        }
+    }
+    task.join?
+    Ok
+}

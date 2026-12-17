@@ -1,6 +1,24 @@
 letter(code: I64) -> Text { import C }
 
 Text {
+    utf16_length -> I64 { import C }
+
+    lowercase -> Text { import C }
+
+    uppercase -> Text { import C }
+
+    replace(pattern: Text, replacement: Text) -> Text { import C }
+
+    is_letter -> Bool { import C }
+
+    is_digit -> Bool { import C }
+
+    is_alphanumeric -> Bool { import C }
+
+    is_whitespace -> Bool { import C }
+
+    characters -> [Text] { import C }
+
     bytes -> [U8] { import C }
 
     static from_bytes(bytes: [U8]) -> Result<Text> { import C }

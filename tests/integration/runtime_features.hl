@@ -1,0 +1,25 @@
+check_feature(name: Text, message: Text) -> Result {
+    repo = current_folder?
+    flags = ["run" "-I{repo}/libraries/tls/native" "-L{repo}/target/native" "tests/sources/{name}_features"]
+    result = capture_with(compiler_path?, flags, repo, ["HILEN_WORKERS": "1"])?
+    if result.code != 0 or not result.output.contains(message) {
+        return Err("{name}: {result.code} {result.output} {result.errors}")
+    }
+    Ok
+}
+
+test unicode_and_task_controls {
+    check_feature("runtime", "runtime passed")!
+}
+
+test interactive_child_processes {
+    check_feature("process", "process passed")!
+}
+
+test structured_log_rotation {
+    check_feature("log", "logging passed")!
+}
+
+test web_client_headers_streams_and_timeouts {
+    check_feature("web", "web passed")!
+}

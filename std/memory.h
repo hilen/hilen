@@ -7,6 +7,14 @@
 extern _Atomic int64_t hilen_live;
 extern _Atomic int64_t hilen_clones;
 
+typedef struct HilenFailureHandler {
+    void *context;
+    void (*invoke)(void *, const char *, size_t);
+    void (*release)(void *);
+} HilenFailureHandler;
+
+void hilen_set_failure_handler(HilenFailureHandler handler);
+void hilen_report_failure(const char *message, size_t size);
 [[noreturn]] void hilen_stop(const char *message);
 
 typedef struct hilen_bytes {

@@ -14,6 +14,7 @@ Text hilen_read_line();
 Text hilen_read_input();
 void hilen_keep_args(int64_t argc, char **argv, int64_t skip);
 Array hilen_args();
+Array hilen_stack_trace();
 Text hilen_command_name();
 [[noreturn]] void hilen_exit(uint8_t code);
 

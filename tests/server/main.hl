@@ -7,8 +7,8 @@ acos atan atan2 sinh cosh tanh exp log
 log2 log10 sqrt floor ceil round trunc abs
 min max C I Option Result Heap Weak
 Time clock sleep now time letter Set random
-seed Captured env read_line read_input args exit platform
-hostname run capture run_with capture_with FileHandle FileStream SEEK_SET SEEK_CUR SEEK_END
+seed Captured stack_trace on_failure clear_failure_handler env read_line read_input args exit platform
+hostname run capture run_with capture_with SampleHandle BuildInfo SystemInfo hl_watch_shutdown hl_shutdown_signal hl_restore_signals hl_build_version hl_build_time hl_build_compiler hl_sample hl_sample_free hl_os hl_version hl_architecture hl_cpu_model hl_logical hl_physical hl_memory_total hl_memory_free hl_memory_available hl_resident hl_uptime hl_cpu_seconds hl_sample_time build_info watch_shutdown shutdown_signal restore_signals system_info FileHandle FileStream SEEK_SET SEEK_CUR SEEK_END
 hl_file_open hl_file_retain hl_file_drop hl_file_close hl_file_flush hl_file_seek
 hl_file_read hl_file_write hl_file_problem open_file FileInfo read_file write_file
 append_file read_bytes write_bytes append_bytes file_exists remove_file read_folder make_folder
@@ -17,11 +17,13 @@ resolve_path home current_folder change_folder file_info is_symlink make_symlink
 JsonWriter JsonReader json pretty_json from_json json_blank
 json_plain json_escape json_real json_whole json_error json_stop json_path TomlNode
 TomlReader toml pretty_toml toml_key toml_pair toml_table toml_value toml_bare
-from_toml Thread Mutex MutexLock MutexGuard Channel Atomic Future
+from_toml GateHandle SlotHandle Semaphore Permit hl_semaphore hl_permit hl_gate_clone hl_gate_drop
+hl_slot_clone hl_slot_drop semaphore ChildHandle Child hl_child_open hl_child_retain hl_child_drop
+hl_child_read hl_child_write hl_child_eof hl_child_signal hl_child_poll hl_child_error child_arguments start_process Thread Mutex MutexLock MutexGuard Channel Atomic Future
 Task DetachedTask CliField CliParser command_name cli_value cli_parse cli
 SocketHandle TcpListener TcpStream tcp_open tcp_take tcp_retain tcp_release tcp_fd
 tcp_port tcp_ready tcp_stopped tcp_stop tcp_wait_accept tcp_cancel tcp_read_buffer tcp_send_buffer net_wait tcp_error
-tcp_receive tcp_send tcp_listen tcp_connect_async tcp_connect Type NumberType FunctionType
+tcp_receive tcp_send tcp_listen tcp_connect_async tcp_connect_for tcp_connect Type NumberType FunctionType
 StructType EnumType Case Field Method Param Builder area
 main`
 

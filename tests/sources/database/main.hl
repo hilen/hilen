@@ -73,6 +73,7 @@ async verify -> Result {
         Ok(_) { return Err("missing parameter accepted") }
         Err(_) {}
     }
+    check_arrays(conn)?
     builder(conn)?
     async_writes(conn).await?
     typed = conn.table(Fruit).all_async().await?

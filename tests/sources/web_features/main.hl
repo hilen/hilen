@@ -1,0 +1,114 @@
+import std.net
+import std.json
+import std.time
+import std.thread
+import std.file
+import std.system
+
+route(request: web.Request) -> web.Response {
+    web.Response { status: 200 body: request.headers["authorization"] headers: ["X-Test": "ok"] }
+}
+
+async server(listener: TcpListener, config: tls.TlsConfig) -> Result {
+    for i = 0..2 {
+        socket = listener.accept_async.await?
+        stream = web.secure_stream(config.accept(socket)?, web.HttpLimits { body: 3000000 })
+        head = stream.read_head?
+        if head.headers["authorization"] != "Bearer test" {
+            return Err("authorization")
+        }
+        body = stream.read_body?
+        stream.write_body(web.HttpHead { status: 200 chunked: true headers: ["X-Reply": "yes"] }, body)?
+    }
+    for i = 0..2 {
+        waiting = listener.accept_async.await?
+        slow = web.secure_stream(config.accept(waiting)?, web.HttpLimits {})
+        slow.read_head?
+        sleep(0.15).await
+    }
+    peer = listener.accept_async.await?
+    web.respond(peer, config, route)?
+    Ok
+}
+
+async verify -> Result {
+    prefix = "target/web-{now.stamp}"
+    key = prefix + ".key"
+    cert = prefix + ".crt"
+    result = capture("openssl", [
+            "req" "-x509" "-newkey" "rsa:2048" "-nodes" "-days" "1"
+            "-subj" "/CN=localhost" "-addext" "subjectAltName=DNS:localhost"
+            "-addext" "basicConstraints=critical,CA:FALSE"
+            "-out" cert "-keyout" key
+    ])?
+    if result.code != 0 {
+        return Err(result.errors)
+    }
+    config = tls.load_certificate(cert, key)?
+    trust = read_file(cert)?
+    remove_file(cert)?
+    remove_file(key)?
+    listener = tcp_listen("127.0.0.1", 0)?
+    client = web.HttpsClient { host: "localhost" port: listener.port? trust: trust headers: ["Authorization": "Bearer test"] limits: web.HttpLimits { body: 3000000 timeout: 2.0 } total_timeout: 5.0 }
+    job = spawn server(listener, config)
+    data: [U8] = [255 0 128]
+    for i = 0..1050000 { data.append(42) }
+    reply = client.send_bytes("POST", "/upload", data).await?
+    if reply.data.count != data.count or reply.data[0] != 255 or reply.data[1] != 0 or reply.headers["x-reply"] != "yes" {
+        return Err("binary")
+    }
+    stream = client.open_stream.await?
+    request = client.request_head("PUT", "/stream")?
+    request.chunked = true
+    stream.write_head(request)?
+    stream.write_chunk([0 128])?
+    stream.write_chunk([255])?
+    stream.finish_body?
+    response = stream.read_head?
+    if response.status != 200 or stream.read_body?.count != 3 {
+        return Err("streaming")
+    }
+    client.limits.timeout = 0.04
+    client.get("/read").await {
+        Ok(_) { return Err("missing read timeout") }
+        Err(why) {
+            if not why.contains("timed out") {
+                return Err(why)
+            }
+        }
+    }
+    client.limits.timeout = 2.0
+    sleep(0.2).await
+    client.total_timeout = 0.06
+    client.send_bytes("GET", "/total", []).await {
+        Ok(_) { return Err("missing total timeout") }
+        Err(why) {
+            if not why.contains("timed out") {
+                return Err(why)
+            }
+        }
+    }
+    client.total_timeout = 5.0
+    answer = client.get("/headers").await?
+    if answer.body != "Bearer test" or answer.headers["x-test"] != "ok" {
+        return Err("text headers")
+    }
+    client.close_idle()
+    job.await?
+    client.headers["Test"] = "bad\nvalue"
+    client.request_head("GET", "/") { Ok(_) { return Err("injection") } Err(_) {} }
+    client.headers = [:]
+    client.connect_timeout = 0.05
+    client.open_stream.await { Ok(_) { return Err("connect timeout") } Err(why) {
+            if not why.contains("timed out") {
+                return Err(why)
+            }
+    } }
+    Ok
+}
+
+async main {
+    verify_proxy?
+    verify.await?
+    print("web passed")
+}

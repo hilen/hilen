@@ -1,0 +1,21 @@
+test failure_handler_receives_unhandled_errors {
+    trial = attempt(`import std.system
+    failed -> Result { Err("broken") }
+    main {
+        prefix = "caught"
+        on_failure(print("{prefix} {a}"))
+        failed?
+    }
+    `, [:], false)!
+    expect(trial.build.code == 0)
+    expect(trial.program!.code == 1)
+    expect(trial.program!.output == "caught broken\n")
+}
+
+test stack_trace_and_utf16_length {
+    prints(`main {
+        print("а🐓".utf16_length)
+        print(not stack_trace.is_empty)
+    }
+    `, "3\ntrue\n")
+}

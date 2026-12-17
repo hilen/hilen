@@ -29,6 +29,7 @@ static bool bind_sqlite(Query *q, sqlite3_stmt *stmt) {
             case INTEGER: rc = sqlite3_bind_int64(stmt, index, strtoll(c.data, NULL, 10)); break;
             case REAL: rc = sqlite3_bind_double(stmt, index, strtod(c.data, NULL)); break;
             case BOOLEAN: rc = sqlite3_bind_int(stmt, index, !strcmp(c.data, "true")); break;
+            default: return fail(q, "SQLite does not support array parameters");
             case BYTES: rc = sqlite3_bind_blob(stmt, index, c.data, c.size, SQLITE_STATIC); break;
         }
         if (rc != SQLITE_OK) return fail(q, "cannot bind parameter");

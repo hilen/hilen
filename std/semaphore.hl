@@ -1,0 +1,42 @@
+import C <hilen_thread.h> {
+    GateHandle = HilenGate
+    SlotHandle = HilenSlot
+    hl_semaphore I64 -> GateHandle
+    hl_permit(gate: GateHandle, wait: Bool) -> SlotHandle?
+    hl_gate_clone GateHandle
+    hl_gate_drop GateHandle
+    hl_slot_clone SlotHandle
+    hl_slot_drop SlotHandle
+}
+
+Semaphore { handle: GateHandle }
+Permit { handle: SlotHandle }
+
+semaphore(count: I64) -> Result<Semaphore> {
+    if count <= 0 { return Err("expected a positive permit count") }
+    Ok(Semaphore { handle: hl_semaphore(count) })
+}
+
+Semaphore {
+    clone { hl_gate_clone(handle) }
+    drop { hl_gate_drop(handle) }
+
+    async acquire -> Result<Permit> {
+        hl_permit(handle, true) {
+            Some(id) Ok(Permit { handle: id })
+            None Err("acquire cancelled")
+        }
+    }
+
+    try_acquire -> Permit? {
+        hl_permit(handle, false) {
+            Some(id) Some(Permit { handle: id })
+            None None
+        }
+    }
+}
+
+Permit {
+    clone { hl_slot_clone(handle) }
+    drop { hl_slot_drop(handle) }
+}

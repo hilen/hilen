@@ -6,6 +6,7 @@
 #include "memory.h"
 #include "result.h"
 #include "text.h"
+#include "unicode.h"
 
 static char hilen_empty_text[1] = "";
 
@@ -122,6 +123,15 @@ static int hilen_compare(TextView first, TextView second) {
 
 bool Text_lt(TextView first, TextView second) {
     return hilen_compare(first, second) < 0;
+}
+
+int64_t Text_utf16_length(TextView text) {
+    int64_t units = 0;
+    for (int64_t i = 0; i < text.length; i++) {
+        uint8_t c = text.bytes[i];
+        if ((c & 192) != 128) units += c >= 240 ? 2 : 1;
+    }
+    return units;
 }
 
 int64_t Text_count(TextView text) {
@@ -433,14 +443,13 @@ Text Text_part(TextView text, int64_t from, int64_t to) {
     return Text_new(part.bytes, part.length);
 }
 
-Text hilen_letter(int64_t code) {
+static int64_t encode_letter(int64_t code, char bytes[4]) {
     if (code < 0 || code > 0x10FFFF || (code >= 0xD800 && code <= 0xDFFF)) {
         char message[96] = {};
         snprintf(message, sizeof message, "%lld is the number of no letter", (long long)code);
         hilen_stop(message);
     }
     uint32_t number = (uint32_t)code;
-    char bytes[4] = {};
     int64_t length = 0;
     if (number < 0x80) {
         bytes[0] = (char)number;
@@ -461,7 +470,12 @@ Text hilen_letter(int64_t code) {
         bytes[3] = (char)(0x80 | (number & 0x3F));
         length = 4;
     }
-    return Text_new(bytes, length);
+    return length;
+}
+
+Text hilen_letter(int64_t code) {
+    char bytes[4] = {};
+    return Text_new(bytes, encode_letter(code, bytes));
 }
 
 static uint64_t hilen_mix(uint64_t hash, uint64_t bits) {
@@ -483,4 +497,103 @@ uint64_t hilen_hash_text(uint64_t hash, TextView text) {
 
 uint64_t Text_hash(TextView text) {
     return hilen_hash_text(HILEN_HASH_START, text);
+}
+
+enum : uint8_t { LETTER = 1, DIGIT = 2, SPACE = 4, CASED = 8, IGNORABLE = 16, NUMBER = 32 };
+
+static uint32_t next_letter(TextView text, int64_t *at) {
+    uint8_t first = text.bytes[(*at)++];
+    if (first < 128) return first;
+    int count = first < 224 ? 1 : first < 240 ? 2 : 3;
+    uint32_t code = first & (63 >> count);
+    while (count-- > 0) {
+        if (*at >= text.length || (text.bytes[*at] & 192) != 128) return 0xfffd;
+        code = (code << 6) | (text.bytes[(*at)++] & 63);
+    }
+    return code;
+}
+
+static UnicodeRange properties(uint32_t code) {
+    size_t lo = 0, hi = sizeof unicode_ranges / sizeof *unicode_ranges;
+    while (lo < hi) {
+        size_t mid = lo + (hi - lo) / 2;
+        UnicodeRange r = unicode_ranges[mid];
+        if (code < r.first) hi = mid;
+        else if (code > r.last) lo = mid + 1;
+        else return r;
+    }
+    return (UnicodeRange){};
+}
+
+static bool all_match(TextView text, uint8_t flags) {
+    for (int64_t at = 0; at < text.length;) {
+        if (!(properties(next_letter(text, &at)).flags & flags)) return false;
+    }
+    return text.length != 0;
+}
+
+bool Text_is_letter(TextView text) { return all_match(text, LETTER); }
+bool Text_is_digit(TextView text) { return all_match(text, DIGIT); }
+bool Text_is_alphanumeric(TextView text) { return all_match(text, LETTER | NUMBER); }
+bool Text_is_whitespace(TextView text) { return all_match(text, SPACE); }
+
+Array Text_characters(TextView text) {
+    Array result = hilen_texts_new();
+    for (int64_t at = 0; at < text.length;) {
+        int64_t start = at;
+        next_letter(text, &at);
+        hilen_texts_add(&result, text.bytes + start, at - start);
+    }
+    return result;
+}
+
+static bool followed_by_cased(TextView text, int64_t at) {
+    while (at < text.length) {
+        uint8_t flags = properties(next_letter(text, &at)).flags;
+        if (!(flags & IGNORABLE)) return flags & CASED;
+    }
+    return false;
+}
+
+static Text change_case(TextView text, bool upper) {
+    Text result = Text_new("", 0);
+    bool cased = false;
+    for (int64_t at = 0; at < text.length;) {
+        uint32_t code = next_letter(text, &at);
+        UnicodeRange r = properties(code);
+        int32_t delta = upper ? r.upper : r.lower;
+        if (!upper && code == 0x3a3 && cased && !followed_by_cased(text, at)) delta = 31;
+        if (!(r.flags & IGNORABLE)) cased = r.flags & CASED;
+        char bytes[4] = {};
+        if (delta >= 0x110000) {
+            const uint32_t *letters = expansions[delta - 0x110000];
+            for (int i = 0; i < 3 && letters[i]; i++) {
+                Text_add_assign_bytes(&result, bytes, encode_letter(letters[i], bytes));
+            }
+        } else {
+            Text_add_assign_bytes(&result, bytes, encode_letter(code + delta, bytes));
+        }
+    }
+    return result;
+}
+
+Text Text_lowercase(TextView text) { return change_case(text, false); }
+Text Text_uppercase(TextView text) { return change_case(text, true); }
+
+Text Text_replace(TextView text, TextView pattern, TextView replacement) {
+    if (!pattern.length) return Text_clone(text);
+    Text result = Text_new("", 0);
+    int64_t start = 0;
+    for (int64_t at = 0; at <= text.length - pattern.length;) {
+        if (memcmp(text.bytes + at, pattern.bytes, pattern.length)) {
+            at++;
+            continue;
+        }
+        Text_add_assign_bytes(&result, text.bytes + start, at - start);
+        Text_add_assign(&result, replacement);
+        at += pattern.length;
+        start = at;
+    }
+    Text_add_assign_bytes(&result, text.bytes + start, text.length - start);
+    return result;
 }

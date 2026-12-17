@@ -28,13 +28,23 @@ Resolver {
         inputs: [I64] = []
         if node.kind == SyntaxKind.MethodCall { inputs = node_at(node.parts[2]).parts }
         ty = TEXT_TYPE
-        if name == "split" {
+        if name == "replace" {
+            if inputs.count != 2 { return Err(error_at(index, "replace takes a pattern and replacement")) }
+            for part in inputs {
+                arg = value(part)?
+                require_type(part, TEXT_TYPE, program.expressions[arg].ty)?
+                args.append(arg)
+            }
+        } else if name == "split" {
             if inputs.count != 1 { return Err(error_at(index, "`split` takes a value, so it is called with `()`")) }
             separator = value(inputs[0])?
             require_type(index, TEXT_TYPE, program.expressions[separator].ty)?
             args.append(separator)
             ty = array_type(TEXT_TYPE)
         } else if not inputs.is_empty { return Err(error_at(index, "`{name}` takes no value")) }
+        if name.starts_with("is_") { ty = BOOL_TYPE }
+        if name == "characters" { ty = array_type(TEXT_TYPE) }
+        if name == "utf16_length" { ty = INT_TYPE }
         if name == "hash" { ty = UNSIGNED_TYPE }
         if name == "bytes" { ty = array_type(BYTE_TYPE) }
         if name == "lines" or name == "words" { ty = array_type(TEXT_TYPE) }

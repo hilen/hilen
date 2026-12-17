@@ -1,0 +1,165 @@
+DB_SCHEMA = `SELECT json_build_object(
+    'schema_name', current_schema(),
+    'columns', coalesce((
+        SELECT json_agg(row_to_json(c) ORDER BY c.table_name, c.position)
+        FROM (
+            SELECT t.relname AS table_name, a.attname AS name, a.attnum AS position,
+                   ty.typname AS kind, ty.typtype = 'e' AS enumeration,
+                   NOT a.attnotnull AS nullable, a.atthasdef AS defaulted,
+                   a.attidentity <> '' OR a.attgenerated <> '' AS automatic,
+                   EXISTS (SELECT 1 FROM pg_constraint k WHERE k.conrelid=t.oid
+                           AND k.contype='p' AND a.attnum=ANY(k.conkey)) AS primary_key
+            FROM pg_class t JOIN pg_attribute a ON a.attrelid=t.oid
+            JOIN pg_type ty ON ty.oid=a.atttypid
+            WHERE t.relnamespace=current_schema()::regnamespace
+              AND t.relkind IN ('r','p') AND NOT t.relispartition
+              AND t.relname NOT IN ('_hl_migrations', 'hilen_migrations', '_sqlx_migrations')
+              AND a.attnum>0 AND NOT a.attisdropped
+        ) c
+    ), '[]'::json),
+    'references', coalesce((
+        SELECT json_agg(row_to_json(r) ORDER BY r.table_name, r.name)
+        FROM (
+            SELECT t.relname AS table_name, k.conname AS name, p.relname AS parent,
+                   array_agg(a.attname ORDER BY n.i) AS local_columns,
+                   array_agg(b.attname ORDER BY n.i) AS parent_columns
+            FROM pg_constraint k JOIN pg_class t ON t.oid=k.conrelid
+            JOIN pg_class p ON p.oid=k.confrelid
+            JOIN LATERAL generate_subscripts(k.conkey,1) n(i) ON true
+            JOIN pg_attribute a ON a.attrelid=t.oid AND a.attnum=k.conkey[n.i]
+            JOIN pg_attribute b ON b.attrelid=p.oid AND b.attnum=k.confkey[n.i]
+            WHERE k.contype='f' AND t.relnamespace=current_schema()::regnamespace
+              AND t.relnamespace=p.relnamespace AND NOT t.relispartition
+            GROUP BY t.relname,k.conname,p.relname
+        ) r
+    ), '[]'::json)
+)`
+
+DbColumn {
+    table_name: Text
+    name: Text
+    kind: Text
+    enumeration: Bool
+    nullable: Bool
+    defaulted: Bool
+    automatic: Bool
+    primary_key: Bool
+}
+
+DbReference {
+    table_name: Text
+    name: Text
+    parent: Text
+    local_columns: [Text]
+    parent_columns: [Text]
+}
+
+DbSchema {
+    schema_name: Text
+    columns: [DbColumn]
+    references: [DbReference]
+}
+
+db_psql(options: [Text]) -> Result<Text> {
+    arguments = ["-X" "-w" "-qAt" "-v" "ON_ERROR_STOP=1"]
+    for word in options { arguments.append(word.clone()) }
+    result = capture("psql", arguments)?
+    if result.code != 0 { return Err(result.errors.trim.clone()) }
+    Ok(result.output.trim.clone())
+}
+
+db_migrate(folder: Text) -> Result {
+    sqlx = db_psql(["-c" "SELECT to_regclass('_sqlx_migrations') IS NOT NULL"])? == "t"
+    if not sqlx {
+        db_psql(["-c" "CREATE TABLE IF NOT EXISTS _hl_migrations (name text PRIMARY KEY, digest text NOT NULL)"])?
+    } else if db_psql(["-c" "SELECT count(*) FROM _sqlx_migrations WHERE NOT success"])? != "0" {
+        return Err("database contains a failed SQLx migration")
+    }
+    for name in read_folder(folder)?.sorted {
+        if not name.ends_with(".sql") or name.ends_with(".down.sql") { continue }
+        for c in name.bytes {
+            if not ('a' <= c <= 'z' or 'A' <= c <= 'Z' or '0' <= c <= '9' or c == '_' or c == '-' or c == '.') {
+                return Err("unsupported migration filename {name}")
+            }
+        }
+        file = join_path(folder, name.clone())
+        digest = ""
+        previous = ""
+        record = ""
+        if sqlx {
+            fields = name.split("_")
+            version = fields[0].clone()
+            if fields.count < 2 or version.is_empty {
+                return Err("expected a numbered SQLx migration: {name}")
+            }
+            for c in version.bytes {
+                if c < '0' or c > '9' {
+                    return Err("invalid SQLx migration version: {name}")
+                }
+            }
+            hash = capture("shasum", ["-a" "384" "--" file.clone()])?
+            if hash.code != 0 or hash.output.size < 96 {
+                return Err("cannot checksum {name}")
+            }
+            digest = hash.output.part(0, 95).clone()
+            previous = db_psql(["-c" "SELECT encode(checksum, 'hex') FROM _sqlx_migrations WHERE version={version}"])?
+            suffix = if name.ends_with(".up.sql") {
+                7
+            } else {
+                4
+            }
+            description = name.part(version.size + 1, name.size - suffix - 1).split("_").join(" ")
+            record = "INSERT INTO _sqlx_migrations(version, description, success, checksum, execution_time) VALUES ({version}, '{description}', true, decode('{digest}', 'hex'), 0)"
+        } else {
+            digest = digest_file(file)?
+            previous = db_psql(["-c" "SELECT digest FROM _hl_migrations WHERE name='{name}'"])?
+            record = "INSERT INTO _hl_migrations VALUES ('{name}','{digest}')"
+        }
+        if previous == digest {
+            continue
+        }
+        if not previous.is_empty {
+            return Err("{name} differs from the applied migration")
+        }
+        db_psql(["-1" "-c" record "-f" file])?
+        print("applied {name}")
+    }
+    Ok
+}
+
+db_generate(path: Text) -> Result {
+    if not path.ends_with(".hl") or is_symlink(path) { return Err("expected a regular .hl output file") }
+    if file_exists(path) {
+        old = read_file(path)?
+        if not old.starts_with("// hl db ") { return Err("refusing to overwrite {path}") }
+        marker = old.lines[0].clone()
+        rest = old.part(marker.size + 1, old.size - 1).clone()
+        if marker != "// hl db {rest.hash}" { return Err("preserving manual changes in {path}") }
+    }
+    raw = db_psql(["-c" DB_SCHEMA])?
+    schema: DbSchema = from_json(raw)?
+    code = schema.generate?
+    compiler.parse_source(code.clone())?
+    output = "// hl db {code.hash}\n" + code
+    if file_exists(path) and read_file(path)? == output { return Ok }
+    temp = "{path}.{now.stamp}.{I64(random * 1000000000)}"
+    write_file(temp.clone(), output)?
+    rename(temp, path)?
+    Ok
+}
+
+db_command(words: [Text]) -> Result<U8> {
+    if words.count >= 2 and words.count <= 3 {
+        if words[1] == "generate" {
+            path = if words.count == 3 { words[2].clone() } else { "models_generated.hl" }
+            db_generate(path)?
+            return Ok(0)
+        }
+        if words[1] == "migrate" {
+            path = if words.count == 3 { words[2].clone() } else { "migrations" }
+            db_migrate(path)?
+            return Ok(0)
+        }
+    }
+    Err("usage: hl db generate [file.hl] or hl db migrate [folder]")
+}
