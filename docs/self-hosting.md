@@ -22,6 +22,21 @@ the verified compiler. The first build in an empty cache also prepares the
 runtime with `/usr/bin/ar`. The linker takes the object files it needs from
 `libhilen.a`. See [packages](packages.md) for registry builds and imports.
 
+## Linux compiler image
+
+Run `docker build -t hilen:local .` at the repository root. The
+[Dockerfile](../Dockerfile) builds the seed and uses it to compile the
+standalone driver. The final image includes GCC, `/usr/local/bin/hl`
+and the standard library prepared by `hl prepare-std`.
+
+Run `docker run --rm --network none --read-only hilen:local hl prepare-std`
+to check that the runtime archive is ready. The command prints its path.
+
+For a shared builder, tag the image with the source commit and pin the
+published digest in the application's Dockerfile. Run `hl .` in the
+application directory. Mount the package cache at
+`/root/.cache/hilen/packages` to keep the image's runtime cache visible.
+
 ## Tests
 
 Run `make test-standalone` to build the compiler, build the native

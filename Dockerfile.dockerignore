@@ -1,0 +1,6 @@
+*
+!bootstrap/compiler.tar.gz
+!compiler/
+!standalone/
+!std/
+**/target/
