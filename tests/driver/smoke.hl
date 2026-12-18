@@ -1,0 +1,34 @@
+smoke_case(driver: Driver) -> Result {
+    output = driver.success(["run" "app"])?
+    if output != "scores: 14\n" {
+        return Err("unexpected output: {output}")
+    }
+    driver.write("app/main.hl", `main { print(scores.hidden()) }`)?
+    message = driver.failure(["app"])?
+    if not message.contains("no function `hidden`") {
+        return Err(message)
+    }
+    Ok
+}
+
+test smoke_nested_library_and_program {
+    driver_case([
+        "scores/hilen.toml": "[package]\nname = 'scores'\n"
+        "scores/export.hl": "total\n"
+        "scores/src/math/total.hl": `hidden -> I64 = 0
+
+        total(values: [I64]) -> Result<I64> {
+            if values.is_empty {
+                return Err("empty")
+            }
+            Ok(values.map(a * a).fold(hidden(), a + b))
+        }
+        `
+        "app/hilen.toml": "[package]\nname = 'app'\n[dependencies]\nscores = \{ path = '../scores' }\n"
+        "app/main.hl": `main {
+            sum = scores.total([1 2 3])?
+            print("scores: {sum}")
+        }
+        `
+    ], smoke_case)?
+}

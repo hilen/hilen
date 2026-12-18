@@ -56,6 +56,15 @@ application directory. Mount the package cache at
 
 ## Tests
 
+For routine pushes, run `make check`. It runs only `make smoke`.
+The installed `hl` builds the compiler from the current checkout without
+optimization. That compiler builds and runs a program with a nested library.
+The [smoke test](../tests/driver/smoke.hl) checks the output and verifies
+that the compiler rejects a call to a private function.
+
+Run `make check-full` only for major compiler changes. It runs
+`make test-standalone` and checks spelling.
+
 Run `make test-standalone` to build the compiler, build the native
 network library and run the Hilen packages. Set `OPENSSL_PREFIX`
 to the OpenSSL installation if it differs from
@@ -63,8 +72,8 @@ to the OpenSSL installation if it differs from
 
 `make package-tls` checks the OpenSSL source archive against the digest
 in the Makefile and builds the static libraries from source. Run it before
-`make check` to include the test of the packaged library on Apple silicon.
-Run `make package-libraries` before `make check` to also test migrations
+`make check-full` to include the test of the packaged library on Apple silicon.
+Run `make package-libraries` before `make check-full` to also test migrations
 and queries with the packaged SQLite driver.
 
 The test runner sets `HILEN_TEST_COMPILER` to the verified executable.

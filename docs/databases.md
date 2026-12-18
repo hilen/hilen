@@ -70,6 +70,6 @@ version and a function.
 It records the version and runs the function in one transaction.
 It skips recorded versions and rolls back on error.
 
-`make check` includes the SQLite and compiler tests. Run `make test-postgres`
+`make check-full` includes the SQLite and compiler tests. Run `make test-postgres`
 with a built compiler and a PostgreSQL installation that includes `initdb`
 and `pg_ctl`. The test starts a temporary server on a private local socket.

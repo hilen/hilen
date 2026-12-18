@@ -1,3 +1,26 @@
+source_paths(directory: Text, buffers: [Text: Text], root: Bool) -> Result<[Text]> {
+    paths: [Text] = []
+    names = read_folder(directory)?
+    for path in buffers.keys {
+        if parent_folder(path) == directory and not names.contains(file_name(path)) {
+            names.append(file_name(path))
+        }
+    }
+    for name in names.sorted {
+        path = join_path(directory, name.clone())
+        if (not root or name == "src") and not name.starts_with(".") and folder_exists(path) and not is_symlink(path) {
+            if not file_exists(join_path(path, "hilen.toml")) {
+                for child in source_paths(path, buffers, false)? {
+                    paths.append(child)
+                }
+            }
+        } else if extension(name) == "hl" and (buffers.contains(path) or file_exists(path)) {
+            paths.append(path)
+        }
+    }
+    Ok(paths)
+}
+
 Project {
     build_version: Text = ""
     identity: Text = ""
@@ -167,15 +190,12 @@ Project {
 
     add_sources(directory: Text, package: Text) -> Result {
         first = files.count
-        names = read_folder(directory)?
-        for path in buffers.keys {
-            if parent_folder(path) == directory and not names.contains(file_name(path)) { names.append(file_name(path)) }
-        }
         declared = Set<Text>()
-        for item in names {
-            if extension(item) != "hl" or item == "export.hl" { continue }
-            path = join_path(directory, item)
-            if not buffers.contains(path) and not file_exists(path) { continue }
+        export_path = join_path(directory, "export.hl")
+        for path in source_paths(directory, buffers, true)? {
+            if path == export_path {
+                continue
+            }
             code = if buffers.contains(path) { buffers[path].clone() } else { read_file(path)? }
             if script_source(code) { continue }
             sources[path.clone()] = code.clone()
@@ -185,7 +205,6 @@ Project {
             files.append(unit)
         }
         if files.count == first and not (script and package.is_empty) { return Err("{directory}: no Hilen sources") }
-        export_path = join_path(directory, "export.hl")
         label = if package.is_empty { name.clone() } else { package.clone() }
         if package.is_empty { has_main = declared.contains("main") }
         if not package.is_empty or not script and file_exists(export_path) {
@@ -225,6 +244,21 @@ script_folder(path: Text) -> Text {
 
 load_project(input: Text) -> Result<Project> = project_files(input, [:])
 
+source_folder(folder: Text) -> Text {
+    current = folder.clone()
+    while not file_exists(join_path(current, "hilen.toml")) {
+        parent = parent_folder(current)
+        if parent == current {
+            break
+        }
+        if file_name(current) == "src" and file_exists(join_path(parent, "hilen.toml")) {
+            return parent
+        }
+        current = parent
+    }
+    folder
+}
+
 project_files(input: Text, buffers: [Text: Text]) -> Result<Project> {
     directory = folder_exists(input)
     if not directory and not buffers.contains(input) and not file_exists(input) { return Err("{input}: file not found") }
@@ -236,6 +270,8 @@ project_files(input: Text, buffers: [Text: Text]) -> Result<Project> {
     if script {
         if not buffers.contains(input) { input = resolve_path(input)? }
         folder = script_folder(input)
+    } else if not directory {
+        folder = source_folder(folder)
     }
     manifest_path = join_path(folder, "hilen.toml")
     project = Project { input: input.clone() folder: folder.clone() name: "" files: [] script: script buffers: buffers }

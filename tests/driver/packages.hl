@@ -45,7 +45,7 @@ test versioned_packages_link_offline_after_an_edit {
         "base/base.hl": "import std.time\nvalue -> I64 = 40\n"
         "geo/hilen.toml": "[package]\nname = 'geo'\nversion = '1.0.0'\n[dependencies]\nbase = '1.0.0'\n"
         "geo/export.hl": "answer\n"
-        "geo/geo.hl": "answer -> I64 = base.value() + 2\n"
+        "geo/src/math/geo.hl": "answer -> I64 = base.value() + 2\n"
         "app/hilen.toml": "[package]\nname = 'app'\nversion = '1.0.0'\n[dependencies]\ngeo = '1.0.0'\n"
         "app/main.hl": "main \{ print(geo.answer()) }\n"
     ], package_case)!

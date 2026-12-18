@@ -38,7 +38,8 @@ Rules for an agent that works in this repo.
   `hilen-inspect --app <id> app restart-server c` starts a new clangd. The
   deploy is done when the newest log of codeloom has `the server clangd is
   ready` after that.
-- `make check` runs the standalone tests and typos.
+- For routine pushes, run `make check`. It runs only the smoke test.
+- Run `make check-full` only for major compiler changes.
 - Every struct and enum of C is defined with its name in 1 place, in the
   headers and C files of `std` and in the C that hilen writes:
   `typedef struct Array { ... } Array;` and

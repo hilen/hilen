@@ -1,7 +1,13 @@
 .DEFAULT_GOAL := standalone
 
-.PHONY: check install
-check: test-standalone
+.PHONY: smoke check check-full install
+smoke:
+	hl -O0 standalone
+	HILEN_TEST_COMPILER=standalone/target/standalone standalone/target/standalone test tests/driver --filter smoke_
+
+check: smoke
+
+check-full: test-standalone
 	typos
 
 HL_INSTALL ?= $(shell command -v hl || echo "$(HOME)/.local/bin/hl")

@@ -13,6 +13,10 @@ Use `hl add anna/geo` to install the latest available version.
 
 ## Use a package
 
+Hilen reads source files beside `hilen.toml` and in subfolders under `src`.
+All files share one package. Keep `export.hl` beside the manifest.
+Folders with their own manifest belong to separate projects.
+
 Run `hl add geo 1.0.0` in the project folder. Use `hl update geo 1.1.0`
 to select another exact version and `hl remove geo` to remove it.
 Keep `hilen.toml` and `hilen.lock` with the project. Hilen resolves indirect
@@ -113,7 +117,8 @@ and Hilen sources. Each build has a signed index. Publishing a second
 target leaves the original index and existing lock files valid. A published
 build cannot be replaced.
 
-The release contains the manifest, top-level Hilen sources and an index
+The registry stores all sources in one folder. Give each source file a unique name.
+The release contains the manifest, Hilen sources and an index
 of SHA-256 checksums. Its binary is `macos-arm64.hllib` or `linux-x64.hllib`.
 An optional second folder supplies native headers, sources and static
 archives. Other targets need their own native dependencies.

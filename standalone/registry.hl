@@ -122,11 +122,18 @@ publish_package(folder: Text, native: Text, official: Bool) -> Result<U8> {
     work = "{destination}-stage-{now.stamp}-{I64(random * 1000000000)}"
     make_folder(work)?
     index = ""
-    for name in read_folder(folder)?.sorted {
-        if name != "hilen.toml" and not name.ends_with(".hl") { continue }
-        if not release_file(name) or is_symlink(join_path(folder, name.clone())) { return Err("unsupported source name {name}") }
+    inputs = source_paths(folder, [:], true)?
+    inputs.append(join_path(folder, "hilen.toml"))
+    for source in inputs {
+        name = file_name(source)
+        if not release_file(name) or is_symlink(source) {
+            return Err("unsupported source name {name}")
+        }
         path = join_path(work, name.clone())
-        copy_file(join_path(folder, name.clone()), path.clone())?
+        if file_exists(path) {
+            return Err("duplicate package source name {name}")
+        }
+        copy_file(source.clone(), path.clone())?
         index += "{digest_file(path)?} {name}\n"
     }
     if not native.is_empty {

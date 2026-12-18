@@ -7,8 +7,8 @@ after the filename to the script and keep the caller's working folder.
 The compiler prints no timing line in script mode.
 
 The nearest `hilen.toml` above the real script path supplies the project
-settings and dependencies. Ordinary Hilen files next to the manifest are
-shared. Each script has its own `main` and runs independently. Without a
+settings and dependencies. Scripts share ordinary Hilen files beside the
+manifest and under `src`. Each script has its own `main` and runs independently. Without a
 manifest the script stands alone.
 
 Compiled scripts live under `hilen/scripts` in the user's cache folder.

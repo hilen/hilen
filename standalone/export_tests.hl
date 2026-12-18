@@ -87,6 +87,23 @@ test the_comment_above_a_thing_is_the_lines_right_above_it {
     expect(view.comments(0, 6, "") == "")
 }
 
+test nested_project_sources {
+    root = capture("/usr/bin/mktemp", ["-d"])!.output.trim
+    make_folder("{root}/src/geometry")!
+    make_folder("{root}/examples")!
+    write_file("{root}/hilen.toml", "[package]\nname = \"geo\"\n")!
+    write_file("{root}/export.hl", "area")!
+    write_file("{root}/examples/main.hl", `main {}`)!
+    path = "{root}/src/geometry/area.hl"
+    write_file(path.clone(), "area -> I64 = 1")!
+    expect(load_project(root.clone())!.files.count == 1)
+    project = project_files(path.clone(), [path.clone(): "area -> I64 = 2"])!
+    expect(project.folder == root)
+    expect(project.sources[path] == "area -> I64 = 2")
+    expect(project.exports.contains("area"))
+    expect(run("/bin/rm", ["-rf" root])! == 0)
+}
+
 test each_name_has_the_line_its_code_starts_on {
     root = capture("/usr/bin/mktemp", ["-d"])!.output.trim
     write_file(join_path(root, "hilen.toml"), `[package]
