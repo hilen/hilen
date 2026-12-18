@@ -4,23 +4,40 @@ The [compiler](../compiler/hilen.toml) checks Hilen and generates C.
 The [standalone driver](../standalone/hilen.toml) reads projects,
 invokes the system C compiler and runs tests.
 
-## Build on macOS
+## Build and install
 
-Run `make standalone` from the repository root. The [Makefile](../Makefile)
-builds the seed compiler from the C files and headers in
-[compiler.tar.gz](../bootstrap/compiler.tar.gz). The seed builds
-the current compiler. That compiler builds the next one, which repeats
-the build in a separate directory.
+Run `make install` from the repository root on macOS or Linux. It installs
+`hl` to the `hl` already on the search path, or else to `~/.local/bin/hl`.
+`HL_INSTALL` names another place.
+
+First [install.sh](../bootstrap/install.sh) looks for a C compiler that
+knows `-std=c23`. On Linux it installs what is missing with apt, dnf or
+pacman, through sudo: GCC 14 or newer, binutils, diffutils, the C library
+headers and ICU. On macOS the compiler comes with the Xcode command line
+tools. The script links the compiler, `as`, `ld` and `cat` into
+`target/tools`.
+
+`make standalone` builds the seed compiler from the C files and headers
+that an earlier compiler wrote, in [bootstrap/compiler](../bootstrap/compiler).
+The seed builds the current compiler. That compiler builds the next one,
+which repeats the build in a separate directory.
 
 The final two builds must produce the same file names and identical bytes
 for every C file and header. Each build has a separate home folder.
-Its search path contains only `cc`, `as`, `ld` and `cat`.
+Its search path contains only `target/tools`.
 The verified executable is `target/self-host/hl`.
 
-`make install` prepares the static runtime with `hl prepare-std` and installs
-the verified compiler. The first build in an empty cache also prepares the
-runtime with `/usr/bin/ar`. The linker takes the object files it needs from
-`libhilen.a`. See [packages](packages.md) for registry builds and imports.
+`make install` then installs the verified compiler and prepares the static
+runtime with `hl prepare-std`. When the system `cc` is older than the
+compiler the script found, `hl` is a small script that puts that compiler
+first on the search path as `cc`. The first build in an empty cache also
+prepares the runtime with `/usr/bin/ar`. The linker takes the object files
+it needs from `libhilen.a`. See [packages](packages.md) for registry builds
+and imports.
+
+`make test-install` runs `make install` in fresh containers of Ubuntu 24.04,
+Debian 13, Fedora and Arch Linux, then builds and runs a program with the
+installed `hl`.
 
 ## Linux compiler image
 

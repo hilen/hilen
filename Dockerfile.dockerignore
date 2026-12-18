@@ -1,5 +1,5 @@
 *
-!bootstrap/compiler.tar.gz
+!bootstrap/compiler/
 !compiler/
 !standalone/
 !std/

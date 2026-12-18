@@ -1,0 +1,486 @@
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "callbacks.h"
+#include "memory.h"
+#include "result.h"
+#include "text.h"
+
+static char hilen_empty_text[1] = "";
+
+Array Text_bytes(TextView text) {
+    Array bytes = Array_new(text.length, &(hilen_type){ .size = 1 });
+    if (text.length > 0) {
+        memcpy(bytes.data, text.bytes, (size_t)text.length);
+    }
+    return bytes;
+}
+
+static bool hilen_valid_utf8(const Array *bytes) {
+    int64_t at = 0;
+    while (at < bytes->count) {
+        uint8_t first = bytes->data[at++];
+        if (first < 0x80) {
+            continue;
+        }
+        if (first < 0xc2 || first > 0xf4) {
+            return false;
+        }
+        int extra = first < 0xe0 ? 1 : first < 0xf0 ? 2 : 3;
+        if (bytes->count - at < extra) {
+            return false;
+        }
+        uint8_t second = bytes->data[at];
+        if ((first == 0xe0 && second < 0xa0) || (first == 0xed && second >= 0xa0) ||
+            (first == 0xf0 && second < 0x90) || (first == 0xf4 && second >= 0x90)) {
+            return false;
+        }
+        for (int i = 0; i < extra; i++) {
+            if ((bytes->data[at++] & 0xc0) != 0x80) {
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
+Result_Text Text_from_bytes(const Array *bytes) {
+    if (!hilen_valid_utf8(bytes)) {
+        return (Result_Text){ .tag = RESULT_ERR, .as.Err = { Text_of_c("invalid UTF-8") } };
+    }
+    Text text = Text_new((const char *)bytes->data, bytes->count);
+    return (Result_Text){ .tag = RESULT_OK, .as.Ok = { text } };
+}
+
+static size_t hilen_text_bytes(int64_t capacity) {
+    return (size_t)capacity + 1;
+}
+
+Text Text_with_length(int64_t length) {
+    if (length == 0) {
+        return (Text){{hilen_empty_text, 0}, 0};
+    }
+    char *bytes = malloc(hilen_text_bytes(length));
+    bytes[length] = 0;
+    hilen_live++;
+    return (Text){{bytes, length}, length};
+}
+
+Text Text_new(const char *bytes, int64_t length) {
+    Text text = Text_with_length(length);
+    if (length > 0) {
+        memcpy((char *)text.view.bytes, bytes, (size_t)length);
+    }
+    return text;
+}
+
+Text Text_of_c(const char *bytes) {
+    if (bytes == nullptr) {
+        return (Text){0};
+    }
+    return Text_new(bytes, (int64_t)strlen(bytes));
+}
+
+Text Text_clone(TextView text) {
+    if (text.bytes == nullptr) {
+        return (Text){};
+    }
+    hilen_clones++;
+    return Text_new(text.bytes, text.length);
+}
+
+void Text_drop(Text text) {
+    if (text.capacity == 0) {
+        return;
+    }
+    free((char *)text.view.bytes);
+    hilen_live--;
+}
+
+const char *hilen_terminated(TextView text, Text *held) {
+    if (text.bytes == nullptr || text.bytes[text.length] == 0) {
+        return text.bytes;
+    }
+    *held = Text_new(text.bytes, text.length);
+    return held->view.bytes;
+}
+
+bool Text_eq(TextView first, TextView second) {
+    return first.length == second.length &&
+           memcmp(first.bytes, second.bytes, (size_t)first.length) == 0;
+}
+
+static int hilen_compare(TextView first, TextView second) {
+    int64_t shared = first.length < second.length ? first.length : second.length;
+    int found = memcmp(first.bytes, second.bytes, (size_t)shared);
+    if (found != 0) {
+        return found;
+    }
+    return (first.length > second.length) - (first.length < second.length);
+}
+
+bool Text_lt(TextView first, TextView second) {
+    return hilen_compare(first, second) < 0;
+}
+
+int64_t Text_count(TextView text) {
+    int64_t letters = 0;
+    for (int64_t at = 0; at < text.length; at++) {
+        letters += ((unsigned char)text.bytes[at] & 0xC0) != 0x80;
+    }
+    return letters;
+}
+
+bool Text_is_empty(TextView text) {
+    return text.length == 0;
+}
+
+void Text_add_assign_bytes(Text *text, const char *bytes, int64_t added) {
+    if (added == 0) {
+        return;
+    }
+    int64_t before = text->view.length;
+    int64_t length = before + added;
+    char *own = (char *)text->view.bytes;
+    if (length > text->capacity) {
+        int64_t capacity = text->capacity < 16 ? 32 : text->capacity * 2;
+        if (capacity < length) {
+            capacity = length;
+        }
+        if (text->capacity == 0) {
+            own = malloc(hilen_text_bytes(capacity));
+            memcpy(own, text->view.bytes, (size_t)before);
+            hilen_live++;
+        } else {
+            int same = bytes == text->view.bytes;
+            own = realloc(own, hilen_text_bytes(capacity));
+            if (same) {
+                bytes = own;
+            }
+        }
+        text->capacity = capacity;
+    }
+    memcpy(own + before, bytes, (size_t)added);
+    own[length] = 0;
+    text->view = (TextView){own, length};
+}
+
+void Text_add_assign(Text *text, TextView piece) {
+    Text_add_assign_bytes(text, piece.bytes, piece.length);
+}
+
+bool Text_eq_bytes(TextView text, const char *bytes, int64_t length) {
+    return text.length == length && memcmp(text.bytes, bytes, (size_t)length) == 0;
+}
+
+Text Text_add(TextView first, TextView second) {
+    Text text = Text_with_length(first.length + second.length);
+    if (text.view.length > 0) {
+        char *into = (char *)text.view.bytes;
+        memcpy(into, first.bytes, (size_t)first.length);
+        memcpy(into + first.length, second.bytes, (size_t)second.length);
+    }
+    return text;
+}
+
+static int hilen_digits(const char **at) {
+    const char *start = *at;
+    while (**at >= '0' && **at <= '9') {
+        (*at)++;
+    }
+    return *at > start;
+}
+
+static Option_F64 hilen_parse_number(const char *start) {
+    Option_F64 none = {.tag = OPTION_NONE};
+    const char *at = start;
+    if (*at == '+' || *at == '-') {
+        at++;
+    }
+    if (strcmp(at, "inf") != 0 && strcmp(at, "nan") != 0) {
+        if (!hilen_digits(&at)) {
+            return none;
+        }
+        if (*at == '.') {
+            at++;
+            if (!hilen_digits(&at)) {
+                return none;
+            }
+        }
+        if (*at == 'e' || *at == 'E') {
+            at++;
+            if (*at == '+' || *at == '-') {
+                at++;
+            }
+            if (!hilen_digits(&at)) {
+                return none;
+            }
+        }
+        if (*at != 0) {
+            return none;
+        }
+    }
+    return (Option_F64){.tag = OPTION_SOME, .as.Some.value_0 = strtod(start, nullptr)};
+}
+
+Option_F64 Text_number(TextView text) {
+    if (memchr(text.bytes, 0, (size_t)text.length) != nullptr) {
+        return (Option_F64){.tag = OPTION_NONE};
+    }
+    Text held = {};
+    Option_F64 number = hilen_parse_number(hilen_terminated(text, &held));
+    Text_drop(held);
+    return number;
+}
+
+static const hilen_type hilen_texts_type = {
+    .size = sizeof(Text),
+    .slot = sizeof(Text),
+    .clone = Text_clone_callback,
+    .release = Text_drop_callback,
+};
+
+Array hilen_texts_new() {
+    return Array_new(0, &hilen_texts_type);
+}
+
+void hilen_texts_add(Array *list, const char *bytes, int64_t length) {
+    Text text = Text_new(bytes, length);
+    Array_append(list, &hilen_texts_type, &text);
+}
+
+static void hilen_piece_add(Array *list, const char *bytes, int64_t length, bool views) {
+    if (!views) {
+        hilen_texts_add(list, bytes, length);
+        return;
+    }
+    Text piece = {{bytes, length}, 0};
+    Array_append(list, &hilen_texts_type, &piece);
+}
+
+static int hilen_blank(char c) {
+    return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\v' || c == '\f';
+}
+
+static Array hilen_lines(TextView text, bool views) {
+    Array lines = hilen_texts_new();
+    int64_t start = 0;
+    for (int64_t at = 0; at <= text.length; at++) {
+        if (at < text.length && text.bytes[at] != '\n') {
+            continue;
+        }
+        if (at == text.length && at == start) {
+            break;
+        }
+        int64_t end = at;
+        if (end > start && text.bytes[end - 1] == '\r') {
+            end--;
+        }
+        hilen_piece_add(&lines, text.bytes + start, end - start, views);
+        start = at + 1;
+    }
+    return lines;
+}
+
+Array Text_lines(TextView text) {
+    return hilen_lines(text, false);
+}
+
+Array Text_lines_views(TextView text) {
+    return hilen_lines(text, true);
+}
+
+static Array hilen_words(TextView text, bool views) {
+    Array words = hilen_texts_new();
+    int64_t at = 0;
+    while (at < text.length) {
+        while (at < text.length && hilen_blank(text.bytes[at])) {
+            at++;
+        }
+        int64_t start = at;
+        while (at < text.length && !hilen_blank(text.bytes[at])) {
+            at++;
+        }
+        if (at > start) {
+            hilen_piece_add(&words, text.bytes + start, at - start, views);
+        }
+    }
+    return words;
+}
+
+Array Text_words(TextView text) {
+    return hilen_words(text, false);
+}
+
+Array Text_words_views(TextView text) {
+    return hilen_words(text, true);
+}
+
+static Array hilen_split(TextView text, TextView separator, bool views) {
+    Array pieces = hilen_texts_new();
+    int64_t width = separator.length;
+    if (width == 0) {
+        int64_t start = 0;
+        for (int64_t at = 1; at <= text.length; at++) {
+            if (at == text.length || ((unsigned char)text.bytes[at] & 0xC0) != 0x80) {
+                hilen_piece_add(&pieces, text.bytes + start, at - start, views);
+                start = at;
+            }
+        }
+        return pieces;
+    }
+    int64_t start = 0;
+    int64_t at = 0;
+    while (at + width <= text.length) {
+        if (memcmp(text.bytes + at, separator.bytes, (size_t)width) == 0) {
+            hilen_piece_add(&pieces, text.bytes + start, at - start, views);
+            at += width;
+            start = at;
+        } else {
+            at++;
+        }
+    }
+    hilen_piece_add(&pieces, text.bytes + start, text.length - start, views);
+    return pieces;
+}
+
+Array Text_split(TextView text, TextView separator) {
+    return hilen_split(text, separator, false);
+}
+
+Array Text_split_views(TextView text, TextView separator) {
+    return hilen_split(text, separator, true);
+}
+
+TextView Text_trim_view(TextView text) {
+    int64_t start = 0;
+    int64_t end = text.length;
+    while (start < end && hilen_blank(text.bytes[start])) {
+        start++;
+    }
+    while (end > start && hilen_blank(text.bytes[end - 1])) {
+        end--;
+    }
+    return (TextView){text.bytes + start, end - start};
+}
+
+Text Text_trim(TextView text) {
+    TextView trimmed = Text_trim_view(text);
+    return Text_new(trimmed.bytes, trimmed.length);
+}
+
+bool Text_contains(TextView text, TextView part) {
+    for (int64_t at = 0; at + part.length <= text.length; at++) {
+        if (memcmp(text.bytes + at, part.bytes, (size_t)part.length) == 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool Text_starts_with(TextView text, TextView part) {
+    return part.length <= text.length &&
+           memcmp(text.bytes, part.bytes, (size_t)part.length) == 0;
+}
+
+bool Text_ends_with(TextView text, TextView part) {
+    int64_t from = text.length - part.length;
+    return from >= 0 && memcmp(text.bytes + from, part.bytes, (size_t)part.length) == 0;
+}
+
+int64_t Text_size(TextView text) {
+    return text.length;
+}
+
+int64_t Text_byte(TextView text, int64_t at) {
+    if (at < 0 || at >= text.length) {
+        char message[128] = {};
+        snprintf(message, sizeof message, "the byte %lld is out of range of a text of %lld bytes",
+                 (long long)at, (long long)text.length);
+        hilen_stop(message);
+    }
+    return (unsigned char)text.bytes[at];
+}
+
+static int hilen_inside_letter(TextView text, int64_t at) {
+    return at < text.length && ((unsigned char)text.bytes[at] & 0xC0) == 0x80;
+}
+
+TextView Text_part_view(TextView text, int64_t from, int64_t to) {
+    if (to < from) {
+        return (TextView){text.bytes, 0};
+    }
+    char message[160] = {};
+    if (from < 0 || to >= text.length) {
+        snprintf(message, sizeof message,
+                 "the part %lld to %lld is out of range of a text of %lld bytes", (long long)from,
+                 (long long)to, (long long)text.length);
+        hilen_stop(message);
+    }
+    int64_t start = from;
+    int64_t end = to + 1;
+    if (hilen_inside_letter(text, start) || hilen_inside_letter(text, end)) {
+        snprintf(message, sizeof message, "the part %lld to %lld of a text cuts a letter",
+                 (long long)from, (long long)to);
+        hilen_stop(message);
+    }
+    return (TextView){text.bytes + start, end - start};
+}
+
+Text Text_part(TextView text, int64_t from, int64_t to) {
+    TextView part = Text_part_view(text, from, to);
+    return Text_new(part.bytes, part.length);
+}
+
+Text hilen_letter(int64_t code) {
+    if (code < 0 || code > 0x10FFFF || (code >= 0xD800 && code <= 0xDFFF)) {
+        char message[96] = {};
+        snprintf(message, sizeof message, "%lld is the number of no letter", (long long)code);
+        hilen_stop(message);
+    }
+    uint32_t number = (uint32_t)code;
+    char bytes[4] = {};
+    int64_t length = 0;
+    if (number < 0x80) {
+        bytes[0] = (char)number;
+        length = 1;
+    } else if (number < 0x800) {
+        bytes[0] = (char)(0xC0 | (number >> 6));
+        bytes[1] = (char)(0x80 | (number & 0x3F));
+        length = 2;
+    } else if (number < 0x10000) {
+        bytes[0] = (char)(0xE0 | (number >> 12));
+        bytes[1] = (char)(0x80 | ((number >> 6) & 0x3F));
+        bytes[2] = (char)(0x80 | (number & 0x3F));
+        length = 3;
+    } else {
+        bytes[0] = (char)(0xF0 | (number >> 18));
+        bytes[1] = (char)(0x80 | ((number >> 12) & 0x3F));
+        bytes[2] = (char)(0x80 | ((number >> 6) & 0x3F));
+        bytes[3] = (char)(0x80 | (number & 0x3F));
+        length = 4;
+    }
+    return Text_new(bytes, length);
+}
+
+static uint64_t hilen_mix(uint64_t hash, uint64_t bits) {
+    hash ^= bits + 0x9e3779b97f4a7c15u + (hash << 6) + (hash >> 2);
+    hash ^= hash >> 31;
+    hash *= 0xbf58476d1ce4e5b9u;
+    hash ^= hash >> 29;
+    return hash;
+}
+
+uint64_t hilen_hash_text(uint64_t hash, TextView text) {
+    uint64_t letters = 0xcbf29ce484222325u;
+    for (int64_t at = 0; at < text.length; at++) {
+        letters ^= (unsigned char)text.bytes[at];
+        letters *= 0x100000001b3u;
+    }
+    return hilen_mix(hash, letters);
+}
+
+uint64_t Text_hash(TextView text) {
+    return hilen_hash_text(HILEN_HASH_START, text);
+}

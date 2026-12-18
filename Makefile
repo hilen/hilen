@@ -4,12 +4,19 @@
 check: test-standalone
 	typos
 
-HL_INSTALL ?= $(shell command -v hl || echo "$HOME/.local/bin/hl")
+HL_INSTALL ?= $(shell command -v hl || echo "$(HOME)/.local/bin/hl")
+HL_TOOLS = target/tools
 
 install: standalone
-	"$(HL_BUILD)/hl" prepare-std
-	mkdir -p "$(dir $(HL_INSTALL))"
-	install -m 755 "$(HL_BUILD)/hl" "$(HL_INSTALL)"
+	sh bootstrap/install.sh install "$(HL_BUILD)/hl" "$(HL_INSTALL)" "$(HL_TOOLS)"
+	"$(HL_INSTALL)" prepare-std
+
+.PHONY: tools test-install
+tools:
+	sh bootstrap/install.sh tools "$(HL_TOOLS)"
+
+test-install:
+	sh tests/install/run.sh
 
 OPENSSL_PREFIX ?= /opt/homebrew/opt/openssl@3
 TLS_DIR = libraries/tls/native
@@ -58,11 +65,10 @@ HL_PACKAGES = tests/compiler standalone tests/driver tests/sources/typed tests/s
 standalone: $(HL_BUILD)/seed/hl
 	$(eval work := $(shell mktemp -d "$(CURDIR)/$(HL_BUILD)/build.XXXXXXXX"))
 	test -n "$(work)"
-	mkdir "$(work)/tools" "$(work)/home-a" "$(work)/home-b" "$(work)/home-c"
-	ln -s /usr/bin/cc /usr/bin/as /usr/bin/ld /bin/cat "$(work)/tools/"
-	env -i HOME="$(work)/home-a" PATH="$(work)/tools" "$(HL_BUILD)/seed/hl" standalone "$(work)/a"
-	env -i HOME="$(work)/home-b" PATH="$(work)/tools" "$(work)/a/program" standalone "$(work)/b"
-	env -i HOME="$(work)/home-c" PATH="$(work)/tools" "$(work)/b/program" standalone "$(work)/c"
+	mkdir "$(work)/home-a" "$(work)/home-b" "$(work)/home-c"
+	env -i HOME="$(work)/home-a" PATH="$(CURDIR)/$(HL_TOOLS)" "$(HL_BUILD)/seed/hl" standalone "$(work)/a"
+	env -i HOME="$(work)/home-b" PATH="$(CURDIR)/$(HL_TOOLS)" "$(work)/a/program" standalone "$(work)/b"
+	env -i HOME="$(work)/home-c" PATH="$(CURDIR)/$(HL_TOOLS)" "$(work)/b/program" standalone "$(work)/c"
 	cd "$(work)/b" && find . \( -name '*.c' -o -name '*.h' \) -type f | LC_ALL=C sort > ../first
 	cd "$(work)/c" && find . \( -name '*.c' -o -name '*.h' \) -type f | LC_ALL=C sort > ../second
 	cmp "$(work)/first" "$(work)/second"
@@ -72,10 +78,17 @@ standalone: $(HL_BUILD)/seed/hl
 	cp "$(work)/c/program" "$(work)/hl"
 	mv "$(work)/hl" "$(HL_BUILD)/hl"
 
-$(HL_BUILD)/seed/hl: bootstrap/compiler.tar.gz
+ifeq ($(shell uname -s),Linux)
+SEED_STRIP = -Wl,--gc-sections
+SEED_LIBRARIES = -lm -latomic
+else
+SEED_STRIP = -Wl,-dead_strip
+SEED_LIBRARIES = -lm
+endif
+
+$(HL_BUILD)/seed/hl: $(wildcard bootstrap/compiler/*.[ch] bootstrap/compiler/std/*) | tools
 	mkdir -p "$(@D)"
-	tar -xzf "$<" -C "$(@D)"
-	cd "$(@D)" && $(CC) -std=c23 -pthread -ffunction-sections -fdata-sections -Wl,-dead_strip program.c std/*.c -lm -o hl
+	cd bootstrap/compiler && "$(CURDIR)/$(HL_TOOLS)/cc" -std=c23 -pthread -ffunction-sections -fdata-sections $(SEED_STRIP) program.c std/*.c $(SEED_LIBRARIES) -o "$(CURDIR)/$@"
 
 test-standalone: standalone tls crypto sqlite $(if $(wildcard target/package-tls/libhilen_tls.a),package-tls)
 	export HILEN_TEST_COMPILER="$(CURDIR)/$(HL_BUILD)/hl"; unset HILEN_COMPARE_RUNTIME; \

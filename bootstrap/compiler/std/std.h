@@ -1,0 +1,22 @@
+#ifndef HILEN_STD_H
+#define HILEN_STD_H
+#define _DEFAULT_SOURCE
+#define _DARWIN_C_SOURCE
+#include "array.h"
+#include "callbacks.h"
+#include "dictionary.h"
+#include "file.h"
+#include "function.h"
+#include "heap.h"
+#include "memory.h"
+#include "number.h"
+#include "option.h"
+#include "print.h"
+#include "process.h"
+#include "random.h"
+#include "result.h"
+#include "system.h"
+#include "text.hl.h"
+#include "thread.h"
+#include "time.h"
+#endif

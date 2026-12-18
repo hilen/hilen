@@ -1,0 +1,27 @@
+#ifndef HILEN_NET_H
+#define HILEN_NET_H
+#include "result.h"
+
+typedef struct HilenSocket {
+    _Atomic int refs;
+    _Atomic bool stopped;
+    int fd;
+} HilenSocket;
+
+HilenSocket *tcp_open(const char *address, int64_t port, bool server);
+HilenSocket *tcp_take(HilenSocket *listener);
+void tcp_retain(HilenSocket *socket);
+void tcp_release(HilenSocket *socket);
+int32_t tcp_fd(HilenSocket *socket);
+int64_t tcp_port(HilenSocket *socket);
+int64_t tcp_ready(HilenSocket *socket);
+bool tcp_stopped(HilenSocket *socket);
+void tcp_stop(HilenSocket *socket);
+void tcp_wake_acceptors(HilenSocket *socket);
+int32_t tcp_wait_accept(HilenSocket *socket, double seconds);
+void tcp_cancel(HilenSocket *socket);
+int32_t hilen_net_wait(int32_t fd, bool writing, double seconds);
+Text hilen_tcp_error(void);
+Result_Text hilen_tcp_receive(int32_t fd);
+int64_t hilen_tcp_send(int32_t fd, TextView data, int64_t offset);
+#endif
