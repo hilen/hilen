@@ -12,8 +12,10 @@ shared. Each script has its own `main` and runs independently. Without a
 manifest the script stands alone.
 
 Compiled scripts live under `hilen/scripts` in the user's cache folder.
-Hilen reuses a build while its sources, libraries, settings and compiler
-stay the same.
+Hilen reuses a build while its sources, libraries, settings, C headers and
+compiler stay the same. The clock macros of C, like `__TIME__`, do not count,
+so a program that reads its `build_info` keeps its build and reports the time
+of that build.
 
 ## Arguments
 

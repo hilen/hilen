@@ -128,7 +128,8 @@ compiler_version -> Result<Text> {
 }
 
 header_stamp(output: Text, flags: [Text]) -> Result<Text> {
-    arguments = ["-std=c23" "-pthread"]
+    // The clock macros change every second and would make every cached build look stale.
+    arguments = ["-std=c23" "-pthread" "-Wno-builtin-macro-redefined" "-D__DATE__=\"\"" "-D__TIME__=\"\"" "-D__TIMESTAMP__=\"\""]
     for flag in flags { arguments.append(flag.clone()) }
     arguments.append("-E")
     arguments.append("-P")

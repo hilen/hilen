@@ -983,6 +983,57 @@ test a_run_with_no_change_starts_the_kept_program {
     expect(runs[5].output == runs[8].output)
 }
 
+test a_program_that_reads_its_build_time_is_kept_after_the_clock_moves {
+    runs = project_steps([
+        "one.hl": `import std.system
+
+        main {
+            print(build_info.compiled)
+        }
+        `
+    ], [
+        ProjectStep.Invoke(["run" "one.hl"])
+        ProjectStep.Tool("/bin/sleep" ["1.2"])
+        ProjectStep.Invoke(["run" "one.hl"])
+        ProjectStep.Tool("/bin/ls" ["-1A" "target/.c/one"])
+    ])!
+    for result in runs { expect(result.code == 0) }
+    expect(runs[0].errors.starts_with("built in "))
+    expect(runs[2].errors.starts_with("no change since the last build, ran in "))
+    expect(runs[0].output.contains(":"))
+    expect(runs[2].output == runs[0].output)
+    expect(not runs[3].output.contains("-"))
+}
+
+test a_c_header_that_reads_the_clock_keeps_its_build_until_the_header_changes {
+    header = `#define LEVEL 1
+    static inline int level(void) { return sizeof(__DATE__ " " __TIME__ " " __TIMESTAMP__) > 1 ? LEVEL : 0; }
+    `
+    runs = project_steps([
+        "clock.h": header.clone()
+        "main.hl": `import C <clock.h> {
+            level -> I32
+        }
+
+        main {
+            print(level)
+        }
+        `
+    ], [
+        ProjectStep.Invoke(["run" "-I." "main.hl"])
+        ProjectStep.Tool("/bin/sleep" ["1.2"])
+        ProjectStep.Invoke(["run" "-I." "main.hl"])
+        ProjectStep.Write("clock.h" header.split("LEVEL 1").join("LEVEL 2"))
+        ProjectStep.Invoke(["run" "-I." "main.hl"])
+        ProjectStep.Invoke(["run" "-I." "main.hl"])
+    ])!
+    for result in runs { expect(result.code == 0) }
+    for i in [0 3] { expect(runs[i].errors.starts_with("built in ")) }
+    for i in [2 4] { expect(runs[i].errors.starts_with("no change since the last build, ran in ")) }
+    expect(runs[2].output == "1\n")
+    expect(runs[4].output == "2\n")
+}
+
 test a_build_of_kept_objects_links_with_no_cc {
     first = `main {
         print(2 ^ 3)
