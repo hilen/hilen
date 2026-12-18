@@ -17,6 +17,11 @@ Hilen reads source files beside `hilen.toml` and in subfolders under `src`.
 All files share one package. Keep `export.hl` beside the manifest.
 Folders with their own manifest belong to separate projects.
 
+The language server uses unsaved edits for files that exist on disk.
+An open tab for a deleted file does not add it back to the package.
+If the package fails to compile, Go to definition can still find names
+in the files the server can parse.
+
 Run `hl add geo 1.0.0` in the project folder. Use `hl update geo 1.1.0`
 to select another exact version and `hl remove geo` to remove it.
 Keep `hilen.toml` and `hilen.lock` with the project. Hilen resolves indirect

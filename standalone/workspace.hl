@@ -75,9 +75,23 @@ editor_public(uri: Text) -> Result<Text> {
     project.interface_text(program, key.clone())
 }
 
+editor_buffers(docs: [Text: Text]) -> Result<[Text: Text]> {
+    buffers: [Text: Text] = [:]
+    for key in docs.keys {
+        if key.starts_with("file:///") {
+            buffers[editor_path(key)?] = docs[key].clone()
+        }
+    }
+    Ok(buffers)
+}
+
+detached_source(path: Text) -> Bool {
+    path.ends_with(".hl") and not file_exists(path) and file_exists(join_path(source_folder(parent_folder(path)), "hilen.toml"))
+}
+
 editor_files(uri: Text, docs: [Text: Text]) -> Result<Project> {
     path = editor_path(uri)?
-    if uri.starts_with("hilen:") {
+    if uri.starts_with("hilen:") or detached_source(path) {
         text = if docs.contains(uri) { docs[uri].clone() } else { editor_public(uri)? }
         unit = source_unit(uri.clone(), text.clone())?
         if uri.starts_with("hilen:std/") {
@@ -92,11 +106,7 @@ editor_files(uri: Text, docs: [Text: Text]) -> Result<Project> {
         }
         return Ok(Project { folder: "" name: "" files: [unit] sources: [uri.clone(): text] })
     }
-    buffers: [Text: Text] = [:]
-    for key in docs.keys {
-        if key.starts_with("file:///") { buffers[editor_path(key)?] = docs[key].clone() }
-    }
-    project = project_files(path.clone(), buffers)?
+    project = project_files(path.clone(), editor_buffers(docs)?)?
     for i = 0..project.files.count {
         if project.files[i].path != path { continue }
         if i > 0 {
@@ -121,11 +131,11 @@ publish(uri: Text, version: Text, diagnostics: Text) {
 
 Editor {
     notify(uri: Text, version: Text) -> Result {
-        if uri.starts_with("hilen:") {
+        path = editor_path(uri)?
+        if uri.starts_with("hilen:") or detached_source(path) {
             publish(uri, version, "[]")
             return Ok
         }
-        path = editor_path(uri)?
         folder = parent_folder(path)
         message = ""
         target = uri.clone()

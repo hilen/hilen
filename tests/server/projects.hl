@@ -218,6 +218,94 @@ test a_struct_or_constant_of_another_file_of_the_project_leads_to_that_file {
     editor.end!
 }
 
+test deleted_tabs_do_not_restore_moved_declarations {
+    editor = start_editor!
+    shadow = "Shadow \{ tint: Color = Color \{} }\n"
+    editor.put([
+        "app/hilen.toml": APP
+        "app/src/rendering/shadow.hl": shadow.clone()
+        "app/src/rendering/colors.hl": "Color \{ red: F64 = 0 }\n"
+    ])!
+    current = editor.file("app/src/rendering/shadow.hl")
+    colors = editor.file("app/src/rendering/colors.hl")
+    editor.clean(current, shadow.clone())!
+    editor.clean(editor.file("app/views.hl"), shadow.clone())!
+    editor.clean(editor.file("app/src/old/views.hl"), "Color \{ old: Bool }\n")!
+    editor.retype(current, 2, shadow.clone())!
+    editor.notice(current, 0)!
+    expect(editor.target(current, 0, 28)! == colors + " Color")
+    editor.put(["app/other.hl": "broken \{ missing() }\n"])!
+    expect(editor.target(current, 0, 28)! == colors + " Color")
+    editor.put(["app/other.hl": shadow.clone()])!
+    editor.retype(current, 3, shadow)!
+    editor.notice(current, 0)!
+    duplicate = editor.notice(editor.file("app/other.hl"), 1)!
+    expect(duplicate.at("diagnostics.0.message").string == #`struct `Shadow` is defined twice`#)
+    editor.end!
+}
+
+test definition_at_the_end_of_a_selection {
+    editor = start_editor!
+    text = "Shadow \{ tint: Color = Color \{} }\n"
+    editor.put([
+        "app/hilen.toml": APP
+        "app/src/rendering/colors.hl": "Color \{ red: F64 = 0 }\n"
+        "app/src/rendering/shadow.hl": text.clone()
+    ])!
+    file = editor.file("app/src/rendering/shadow.hl")
+    editor.clean(file, text)!
+    target = editor.file("app/src/rendering/colors.hl") + " Color"
+    for column in [15 19 20 23 27 28] {
+        expect(editor.target(file, 0, column)! == target)
+    }
+    expect(editor.defined(file, 0, 29)!.raw == "null")
+    editor.end!
+}
+
+test definition_with_project_errors {
+    editor = start_editor!
+    text = "Shadow \{ tint: Color = Color \{} }\n"
+    editor.put([
+        "app/hilen.toml": APP
+        "app/src/types/colors.hl": "Color \{ red: F64 = 0 }\n"
+        "app/src/rendering/shadow.hl": text.clone()
+        "app/src/broken.hl": "broken \{ missing() }\n"
+    ])!
+    file = editor.file("app/src/rendering/shadow.hl")
+    colors = editor.file("app/src/types/colors.hl")
+    editor.open(file, text)!
+    editor.notice(file, 0)!
+    editor.notice(editor.file("app/src/broken.hl"), 1)!
+    expect(editor.target(file, 0, 16)! == colors + " Color")
+    expect(editor.target(file, 0, 28)! == colors + " Color")
+    editor.put(["app/src/broken.hl": "broken(\n"])!
+    expect(editor.target(file, 0, 28)! == colors + " Color")
+    editor.end!
+}
+
+test definition_uses_unsaved_sources_when_a_call_is_broken {
+    editor = start_editor!
+    editor.put([
+        "app/hilen.toml": APP
+        "app/src/types/colors.hl": "OldName \{ red: F64 = 0 }\n"
+        "app/main.hl": "main \{}\n"
+    ])!
+    colors = editor.file("app/src/types/colors.hl")
+    editor.clean(colors, "\nColor \{ red: F64 = 0 }\n")!
+    file = editor.file("app/main.hl")
+    editor.open(file, "main \{ tint = Color \{} print(tint.red) missing() }\n")!
+    editor.notice(file, 1)!
+    location = editor.defined(file, 0, 19)!
+    expect(location.at("uri").string == colors)
+    expect(location.at("range.start").line == 1)
+    expect(editor.defined(file, 0, 36)!.at("uri").string == colors)
+    local = editor.defined(file, 0, 33)!
+    expect(local.at("uri").string == file)
+    expect(local.at("range").is_range(0, 7, 11))
+    expect(editor.defined(file, 0, 45)!.raw == "null")
+    editor.end!
+}
+
 test a_rename_changes_every_file_of_the_project {
     editor = start_editor!
     text = `main {

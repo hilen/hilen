@@ -122,7 +122,7 @@ publish_package(folder: Text, native: Text, official: Bool) -> Result<U8> {
     work = "{destination}-stage-{now.stamp}-{I64(random * 1000000000)}"
     make_folder(work)?
     index = ""
-    inputs = source_paths(folder, [:], true)?
+    inputs = source_paths(folder, true)?
     inputs.append(join_path(folder, "hilen.toml"))
     for source in inputs {
         name = file_name(source)

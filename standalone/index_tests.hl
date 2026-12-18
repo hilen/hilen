@@ -40,6 +40,18 @@ test every_piece_gets_its_role {
     for token in ix.tree.tokens { expect(token.start.offset > last) last = token.start.offset }
 }
 
+test async_is_a_keyword_only_on_declarations {
+    ix = index_source(`async fetch_bytes(url: Text) -> Text { url }
+async fn load() {}
+main {
+    async = 1
+    print(async)
+}
+`, false, [])
+    expect(ix.marked(0).join("|") == "async|async|fn")
+    expect(ix.marked(6).join("|") == "async|async")
+}
+
 test a_call_leads_to_the_function {
     ix = index_source(INDEX_AREA, false, [])
     expect(ix.symbol("area", 2) == "area")

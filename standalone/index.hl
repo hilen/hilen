@@ -198,6 +198,9 @@ EditorIndex {
         item.owner = owner.clone()
         item.hidden = testing
         item.asynchronous = not testing and not foreign and node.parts[0] >= 0
+        if home.is_empty and item.asynchronous {
+            roles[tree_in.tokens[node.parts[0]].start.offset] = 0
+        }
         item.on_type = node.kind == compiler.SyntaxKind.StaticMethod
         name = item.name.clone()
         key = if owner.is_empty { "{prefix}{name}" } else { "{owner}.{name}" }

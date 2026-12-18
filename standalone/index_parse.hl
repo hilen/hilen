@@ -102,7 +102,7 @@ EditorIndex {
     }
 }
 
-index_source(source: Text, full: Bool, libraries: [EditorBook]) -> EditorIndex {
+editor_index(source: Text, full: Bool) -> EditorIndex {
     tree = editor_tree(source.clone())
     index = EditorIndex { source: source.clone() tree: tree.clone() }
     index.standard_names()
@@ -115,10 +115,15 @@ index_source(source: Text, full: Bool, libraries: [EditorBook]) -> EditorIndex {
             }
         }
     }
+    index
+}
+
+index_source(source: Text, full: Bool, libraries: [EditorBook]) -> EditorIndex {
+    index = editor_index(source.clone(), full)
     for book in libraries {
         index.declarations(editor_tree(book.text.clone()), book.name.clone(), book.name.clone())
     }
-    index.declarations(tree, "", "")
+    index.declarations(index.tree.clone(), "", "")
     editor_check(source.clone()) {
         Ok(program) index.settled(program, 0)
         Err(_) {}

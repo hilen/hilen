@@ -13,7 +13,9 @@ editor_location(uri: Text, range: EditorRange) -> Text = "\{\"uri\":{json(uri)},
 editor_token(tree: compiler.SyntaxTree, at: I64) -> I64 {
     for i = 0..tree.tokens.count {
         token = tree.tokens[i]
-        if token.start.offset <= at and at < token.end { return i }
+        if token.start.offset <= at and (at < token.end or at == token.end and token.kind == compiler.LexKind.Ident) {
+            return i
+        }
     }
     -1
 }
@@ -205,11 +207,59 @@ editor_hover(symbol: EditorSymbol) -> Text {
     "\{\"contents\":\{\"kind\":\"markdown\",\"value\":{json(label)}}}"
 }
 
+editor_definition(uri: Text, text: Text, at: I64, utf8: Bool, docs: [Text: Text]) -> Result<Text> {
+    index = editor_index(text.clone(), true)
+    pos = editor_token(index.tree, at)
+    if pos < 0 or index.tree.tokens[pos].kind != compiler.LexKind.Ident {
+        return Ok("null")
+    }
+    sources: [Text: Text] = [:]
+    if uri.starts_with("file:///") {
+        path = editor_path(uri)?
+        folder = if script_source(text) { script_folder(path) } else { source_folder(parent_folder(path)) }
+        if file_exists(join_path(folder, "hilen.toml")) {
+            buffers = editor_buffers(docs)?
+            for other in source_paths(folder, true)? {
+                if other == path or other == join_path(folder, "export.hl") {
+                    continue
+                }
+                code = if buffers.contains(other) { buffers[other].clone() } else { read_file(other)? }
+                if script_source(code) {
+                    continue
+                }
+                home = editor_uri(other)
+                index.declarations(editor_tree(code.clone()), home.clone(), "")
+                sources[home] = code
+            }
+        }
+    }
+    index.declarations(index.tree.clone(), "", "")
+    index.resolve_names()
+    token = index.tree.tokens[pos]
+    key = index.bindings.get(token.start.offset).value_or("")
+    if not index.entries.contains(key) {
+        return Ok("null")
+    }
+    item = index.entries[key]
+    if item.start < 0 or item.end <= item.start {
+        return Ok("null")
+    }
+    if not item.home.is_empty {
+        uri = item.home.clone()
+        text = if sources.contains(uri) { sources[uri].clone() } else { editor_book(uri)? }
+    }
+    range = EditorRange { start: editor_position(text, item.start, utf8) end: editor_position(text, item.end, utf8) }
+    Ok(editor_location(uri, range))
+}
+
 editor_query(method: Text, params: [Text: Text], uri: Text, text: Text, utf8: Bool, docs: [Text: Text]) -> Result<Text> {
     point = editor_point(rpc_field(params, "position"))?
     at = editor_offset(text, point, utf8)
-    editor_program(uri.clone(), docs) {
+    editor_program(uri.clone(), docs.clone()) {
         Err(_) {
+            if method == "textDocument/definition" {
+                return editor_definition(uri, text, at, utf8, docs)
+            }
             if method == "textDocument/completion" {
                 index = index_source(text.clone(), true, [])
                 return Ok(json(index.offers(at, true).items))

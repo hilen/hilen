@@ -1,20 +1,15 @@
-source_paths(directory: Text, buffers: [Text: Text], root: Bool) -> Result<[Text]> {
+source_paths(directory: Text, root: Bool) -> Result<[Text]> {
     paths: [Text] = []
     names = read_folder(directory)?
-    for path in buffers.keys {
-        if parent_folder(path) == directory and not names.contains(file_name(path)) {
-            names.append(file_name(path))
-        }
-    }
     for name in names.sorted {
         path = join_path(directory, name.clone())
         if (not root or name == "src") and not name.starts_with(".") and folder_exists(path) and not is_symlink(path) {
             if not file_exists(join_path(path, "hilen.toml")) {
-                for child in source_paths(path, buffers, false)? {
+                for child in source_paths(path, false)? {
                     paths.append(child)
                 }
             }
-        } else if extension(name) == "hl" and (buffers.contains(path) or file_exists(path)) {
+        } else if extension(name) == "hl" and file_exists(path) {
             paths.append(path)
         }
     }
@@ -192,7 +187,7 @@ Project {
         first = files.count
         declared = Set<Text>()
         export_path = join_path(directory, "export.hl")
-        for path in source_paths(directory, buffers, true)? {
+        for path in source_paths(directory, true)? {
             if path == export_path {
                 continue
             }
