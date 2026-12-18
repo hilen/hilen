@@ -443,26 +443,66 @@ static void *icu_symbol(const char *name) {
     return lib ? dlsym(lib, symbol) : NULL;
 }
 
-int64_t hl_named_zone(int64_t stamp, const char *name) {
+static void *open_named_calendar(const char *name) {
     void *(*create)(const uint16_t *, int32_t, const char *, int32_t, int32_t *) = icu_symbol("ucal_open");
-    void (*set)(void *, double, int32_t *) = icu_symbol("ucal_setMillis");
-    int32_t (*get)(const void *, int32_t, int32_t *) = icu_symbol("ucal_get");
     int32_t (*canonical)(const uint16_t *, int32_t, uint16_t *, int32_t, int8_t *, int32_t *) = icu_symbol("ucal_getCanonicalTimeZoneID");
-    void (*release)(void *) = icu_symbol("ucal_close");
-    if (!create || !set || !get || !release || !canonical || !*name || strlen(name) >= 256) return INT64_MAX;
+    if (!create || !canonical || !*name || strlen(name) >= 256) return NULL;
     uint16_t id[256] = {}, result[256];
     for (int i = 0; name[i]; i++) id[i] = (unsigned char)name[i];
     int32_t error = 0;
     int8_t known = 0;
     canonical(id, -1, result, 256, &known, &error);
-    if (error > 0 || !known) return INT64_MAX;
-    void *calendar = create(id, -1, "en", 1, &error);
+    if (error > 0 || !known) return NULL;
+    return create(id, -1, "en", 1, &error);
+}
+
+int64_t hl_named_zone(int64_t stamp, const char *name) {
+    void (*set)(void *, double, int32_t *) = icu_symbol("ucal_setMillis");
+    int32_t (*get)(const void *, int32_t, int32_t *) = icu_symbol("ucal_get");
+    void (*release)(void *) = icu_symbol("ucal_close");
+    if (!set || !get || !release) return INT64_MAX;
+    void *calendar = open_named_calendar(name);
     if (!calendar) return INT64_MAX;
+    int32_t error = 0;
     set(calendar, (double)stamp, &error);
     int64_t offset = get(calendar, 15, &error);
     offset += get(calendar, 16, &error);
     release(calendar);
     return error > 0 ? INT64_MAX : offset / 1000;
+}
+
+int64_t hl_from_named_local(int64_t wall, const char *name) {
+    void (*release)(void *) = icu_symbol("ucal_close");
+    void (*attribute)(void *, int32_t, int32_t) = icu_symbol("ucal_setAttribute");
+    void (*gregorian)(void *, double, int32_t *) = icu_symbol("ucal_setGregorianChange");
+    void (*clear)(void *) = icu_symbol("ucal_clear");
+    void (*date)(void *, int32_t, int32_t, int32_t, int32_t, int32_t, int32_t, int32_t *) = icu_symbol("ucal_setDateTime");
+    double (*millis)(const void *, int32_t *) = icu_symbol("ucal_getMillis");
+    if (!release || !attribute || !gregorian || !clear || !date || !millis) return INT64_MAX;
+
+    int64_t fraction = (wall % 1000 + 1000) % 1000;
+    time_t seconds = (wall - fraction) / 1000;
+    struct tm parts = {};
+    if (!gmtime_r(&seconds, &parts)) return INT64_MAX;
+    void *calendar = open_named_calendar(name);
+    if (!calendar) return INT64_MAX;
+
+    enum { lenient = 0, repeated_wall_time = 3, wall_time_last = 0, wall_time_first = 1 };
+    int32_t error = 0;
+    gregorian(calendar, -8640000000000000.0, &error);
+    attribute(calendar, lenient, 0);
+    double stamps[2] = {};
+    int32_t choices[] = {wall_time_last, wall_time_first};
+    for (int i = 0; i < 2; i++) {
+        attribute(calendar, repeated_wall_time, choices[i]);
+        clear(calendar);
+        date(calendar, parts.tm_year + 1900, parts.tm_mon, parts.tm_mday, parts.tm_hour, parts.tm_min, parts.tm_sec, &error);
+        stamps[i] = millis(calendar, &error);
+    }
+    release(calendar);
+    if (error > 0) return INT64_MAX - 1;
+    if (stamps[0] != stamps[1]) return INT64_MAX - 2;
+    return (int64_t)stamps[0] + fraction;
 }
 
 int64_t hl_unicode(const uint8_t *input, size_t count, int32_t form, uint8_t *output, size_t size) {

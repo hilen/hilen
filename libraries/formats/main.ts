@@ -13,6 +13,14 @@ import {chromium} from "playwright-core"
 type Box = {page:number, x:number, y:number, width:number, height:number}
 type Edit = {source:string, output:string, swaps:Record<string,string>, boxes:Box[]}
 type Files = Record<string,number[]>
+type Resource = {content_type:string, bytes:number[]}
+type Render = {
+    html:string
+    css:string
+    output:string
+    image:boolean
+    options?: {screen?:boolean, resources?:Record<string,Resource>}
+}
 
 function safeName(name:string) {
     if (!name || name.startsWith("/") || name.includes("\\") || name.includes("\0") ||
@@ -87,6 +95,54 @@ async function edit(options:Edit) {
     await writeFile(options.output,await document.save())
 }
 
+async function render(data:Render) {
+    const browser = await chromium.launch({executablePath:process.env.HILEN_CHROMIUM,headless:true})
+    try {
+        const page = await browser.newPage({javaScriptEnabled:false,serviceWorkers:"block"})
+        const base = "https://hilen.invalid/"
+        const resources = new Map<string,{contentType:string, body:Buffer}>()
+        const embedded: Record<string,string> = Object.create(null)
+        for (const [key, resource] of Object.entries(data.options?.resources ?? {})) {
+            const url = new URL(key, base)
+            url.hash = ""
+            const body = Buffer.from(resource.bytes)
+            const contentType = resource.content_type
+            if (url.protocol === "cid:") {
+                if (!/^[\w.+-]+\/[\w.+-]+$/.test(contentType)) throw Error("invalid embedded resource media type")
+                embedded[decodeURIComponent(url.href)] = `data:${contentType};base64,${body.toString("base64")}`
+            } else if (url.protocol === "http:" || url.protocol === "https:") {
+                resources.set(url.href, {contentType, body})
+            } else throw Error("unsupported render resource URL")
+        }
+        await page.route("**/*",route => {
+            const resource = resources.get(route.request().url())
+            return resource ? route.fulfill(resource) : route.abort()
+        })
+        if (data.options?.screen) await page.emulateMedia({media:"screen"})
+        let html = data.html
+        if (Object.keys(embedded).length) {
+            html = await page.evaluate(({source, urls}) => {
+                const doc = new DOMParser().parseFromString(source, "text/html")
+                for (const node of doc.querySelectorAll("[src], [href], [poster], [background]")) {
+                    for (const name of ["src", "href", "poster", "background"]) {
+                        const value = node.getAttribute(name)
+                        if (!value?.startsWith("cid:")) continue
+                        let key = value
+                        try { key = decodeURIComponent(value) } catch {}
+                        if (Object.hasOwn(urls, key)) node.setAttribute(name, urls[key])
+                    }
+                }
+                return (doc.doctype ? new XMLSerializer().serializeToString(doc.doctype) : "") + doc.documentElement.outerHTML
+            }, {source:html, urls:embedded})
+        }
+        const style = String(data.css).replace(/<\/style/gi,"<\\/style")
+        const baseTag = resources.size ? `<base href="${base}">` : ""
+        await page.setContent(`${baseTag}<style>${style}</style>${html}`,{timeout:15000})
+        if (data.image) await page.screenshot({path:data.output,type:"png",fullPage:true})
+        else await page.pdf({path:data.output,printBackground:true,preferCSSPageSize:true})
+    } finally { await browser.close() }
+}
+
 async function run(command:string, input:string) {
     const data = JSON.parse(input)
     switch (command) {
@@ -116,18 +172,7 @@ async function run(command:string, input:string) {
             document.addPage().drawText(data.text,{x:40,y:760,size:12})
             return writeFile(data.output,await document.save())
         }
-        case "html": {
-            const browser = await chromium.launch({executablePath:process.env.HILEN_CHROMIUM,headless:true})
-            try {
-                const page = await browser.newPage({javaScriptEnabled:false,serviceWorkers:"block"})
-                await page.route("**/*",route=>route.abort())
-                const style = String(data.css).replace(/<\/style/gi,"<\\/style")
-                await page.setContent(`<style>${style}</style>${data.html}`,{timeout:15000})
-                if (data.image) await page.screenshot({path:data.output,type:"png",fullPage:true})
-                else await page.pdf({path:data.output,printBackground:true,preferCSSPageSize:true})
-            } finally { await browser.close() }
-            return
-        }
+        case "html": return render(data)
         default: throw Error("unknown operation")
     }
 }

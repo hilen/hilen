@@ -45,7 +45,7 @@ reader_uses(tree: compiler.SyntaxTree, needed: Set<Text>) {
             }
             if key == "normalize_text" or key == "display_width" { needed.insert("text"); }
             if key == "unix_connect" or key == "unix_listen" or key == "network_interfaces" { needed.insert("net"); }
-            if key == "parse_iso8601" or key == "from_unix" { needed.insert("calendar"); }
+            if ["parse_iso8601" "parse_local_time" "from_unix"].contains(key) { needed.insert("calendar"); }
             if key == "file_info" or key == "now" or key == "Time" or key == "time" { needed.insert("Time"); }
         }
         if (node.kind == compiler.SyntaxKind.MethodCall or node.kind == compiler.SyntaxKind.Member) and ["iso8601" "format_time" "local_time" "in_zone" "unix_seconds"].contains(tree.tokens[node.token].value) { needed.insert("calendar"); }
@@ -147,7 +147,7 @@ Project {
         if needed.contains("calendar") {
             calendar = source_unit("std/calendar.hl", embed_text("../std/calendar.hl"))?
             calendar.package = "std"
-            calendar.exports = ["parse_iso8601" "from_unix"]
+            calendar.exports = ["parse_iso8601" "parse_local_time" "from_unix"]
             files.append(calendar)
             needed.insert("Time");
         }

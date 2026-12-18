@@ -45,6 +45,25 @@ main {
     if read_bytes(output.clone())?[0] != 137 {
         exit(8)
     }
+    markup = `<link rel="stylesheet" href="layout.css"><p>First</p><p class="next">Second</p>`
+    sheet = `@media screen { .next { break-before: page } }`
+    options = html.PdfOptions {
+        screen: true
+        resources: ["layout.css": html.Resource { content_type: "text/css" bytes: sheet.bytes }]
+    }
+    html.render_pdf_with(markup, "", output.clone(), options)?
+    if pdf.pages(output.clone())? != 2 {
+        exit(9)
+    }
+    embedded = `<link rel="stylesheet" href="cid:layout@example"><p>First</p><p class="next">Second</p>`
+    options = html.PdfOptions {
+        screen: true
+        resources: ["cid:layout@example": html.Resource { content_type: "text/css" bytes: sheet.bytes }]
+    }
+    html.render_pdf_with(embedded, "", output.clone(), options)?
+    if pdf.pages(output.clone())? != 2 {
+        exit(10)
+    }
     remove_file(path)?
     remove_file(output)?
     print("documents passed")

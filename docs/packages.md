@@ -61,7 +61,9 @@ The archive, diff, mail, plist, pdf and html packages use the shared
 `hilen-formats` program. Run `make install-formats` with Node and npm
 installed. Keep the checkout in place and put `$HOME/.local/bin` on PATH.
 `HILEN_FORMATS` selects another executable. The HTML renderer uses headless
-Chromium with scripts and external requests disabled. `HILEN_CHROMIUM`
+Chromium with page scripts disabled. Use `html.render_pdf_with` and
+`PdfOptions` to select screen styles or supply resources by URL. The renderer
+blocks requests for resources that the caller did not supply. `HILEN_CHROMIUM`
 selects a browser executable. Archive reads limit expanded data to 64 MiB.
 The plist package handles XML. PDF edits support white rectangles and
 UTF-16BE replacements in page content streams.

@@ -1,2 +1,5 @@
+Resource
+PdfOptions
 render_pdf
+render_pdf_with
 render_png

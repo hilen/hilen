@@ -49,6 +49,7 @@ const char *hl_background(int32_t timeout);
 int64_t hl_date_part(const char *input, bool offset);
 int64_t hl_unicode(const uint8_t *input, size_t count, int32_t form, uint8_t *output, size_t size);
 int64_t hl_named_zone(int64_t stamp, const char *name);
+int64_t hl_from_named_local(int64_t wall, const char *name);
 typedef struct HilenPty HilenPty;
 HilenPty *hl_pty_open(void);
 void hl_pty_drop(HilenPty *pty);

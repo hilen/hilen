@@ -1,9 +1,15 @@
 import std.json
 
-Render { html: Text css: Text output: Text image: Bool }
+Resource { content_type: Text bytes: [U8] }
+PdfOptions { screen: Bool = false resources: [Text: Resource] = [:] }
+Render { html: Text css: Text output: Text image: Bool options: PdfOptions = PdfOptions {} }
 
 render_pdf(html: Text, css: Text, output: Text) -> Result {
     formats.perform("html", json(Render { html: html css: css output: output image: false }))
+}
+
+render_pdf_with(html: Text, css: Text, output: Text, options: PdfOptions) -> Result {
+    formats.perform("html", json(Render { html: html css: css output: output image: false options: options }))
 }
 
 render_png(html: Text, css: Text, output: Text) -> Result {

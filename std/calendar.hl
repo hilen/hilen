@@ -1,6 +1,7 @@
 import C <hilen_machine.h> {
     hl_date_part(input: Text, offset: Bool) -> I64
     hl_named_zone(stamp: I64, name: Text) -> I64
+    hl_from_named_local(wall: I64, name: Text) -> I64
     hl_local_zone(stamp: I64) -> I64
     hl_date_format(stamp: I64, zone: I64, format: Text) -> CText
 }
@@ -9,6 +10,24 @@ parse_iso8601(input: Text) -> Result<Time> {
     stamp = hl_date_part(input, false)
     if input.contains(letter(0)) or stamp < -62135683200000 { return Err("invalid timestamp") }
     Ok(Time { stamp: stamp zone: hl_date_part(input, true) })
+}
+
+parse_local_time(input: Text, zone: Text) -> Result<Time> {
+    wall = parse_iso8601(input + "Z")?
+    if zone.contains(letter(0)) {
+        return Err("invalid time zone")
+    }
+    stamp = hl_from_named_local(wall.stamp, zone)
+    if stamp == 9223372036854775807 {
+        return Err("time zone unavailable")
+    }
+    if stamp == 9223372036854775806 {
+        return Err("nonexistent local time")
+    }
+    if stamp == 9223372036854775805 {
+        return Err("ambiguous local time")
+    }
+    Ok(Time { stamp: stamp zone: (wall.stamp - stamp) / 1000 })
 }
 
 from_unix(seconds: I64) -> Result<Time> {
@@ -38,8 +57,10 @@ Time {
         ms = (stamp % 1000 + 1000) % 1000
         if ms != 0 { date += ".{ms / 100}{ms / 10 % 10}{ms % 10}" }
         if zone == 0 { return Ok(date + "Z") }
-        offset = format_time("%z")?
-        if offset.size != 5 { return Err("invalid zone") }
-        Ok(date + offset.part(0, 2) + ":" + offset.part(3, 4))
+        offset = if zone < 0 { -zone } else { zone }
+        hours = offset / 3600
+        minutes = offset / 60 % 60
+        sign = if zone < 0 { "-" } else { "+" }
+        Ok(date + "{sign}{hours / 10}{hours % 10}:{minutes / 10}{minutes % 10}")
     }
 }

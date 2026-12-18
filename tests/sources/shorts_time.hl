@@ -12,5 +12,37 @@ main {
     if now.local_time.stamp <= 0 or date.unix_seconds != 0 {
         exit(1)
     }
+    for sample in ["2026-01-15T12:00:00.123" "2026-07-15T12:00:00.123"] {
+        offset = if sample.starts_with("2026-01") {
+            "-05:00"
+        } else {
+            "-04:00"
+        }
+        local = parse_local_time(sample.clone(), "America/Toronto")?
+        if local.iso8601? != sample + offset {
+            eprint("expected {sample}{offset}, got {local.iso8601?}, zone {local.zone}, stamp {local.stamp}")
+            exit(2)
+        }
+    }
+    parse_local_time("2026-03-08T02:30:00", "America/Toronto") {
+        Ok(_) exit(3)
+        Err(reason) {
+            if reason != "nonexistent local time" {
+                exit(3)
+            }
+        }
+    }
+    parse_local_time("2026-11-01T01:30:00", "America/Toronto") {
+        Ok(_) exit(4)
+        Err(reason) {
+            if reason != "ambiguous local time" {
+                exit(4)
+            }
+        }
+    }
+    parse_local_time("2026-01-01T00:00:00", "Invalid/Zone") {
+        Ok(_) exit(5)
+        Err(_) {}
+    }
     print("time passed")
 }
