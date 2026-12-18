@@ -141,14 +141,32 @@ editor_symbol_at(program: compiler.TypedProgram, file: I64, index: I64, uri: Tex
         }
         return Some(found)
     }
-    for id in tree.nodes[tree.nodes.count - 1].parts {
-        node = tree.nodes[id]
-        if node.kind != compiler.SyntaxKind.Structure and node.kind != compiler.SyntaxKind.Enumeration and node.kind != compiler.SyntaxKind.Constant { continue }
-        defined = tree.tokens[node.token]
-        if defined.value != name { continue }
-        found.range = editor_range(tree.source, defined, utf8)
-        found.label = tree.source.part(defined.start.offset, tree.tokens[node.end - 1].end - 1).clone()
-        return Some(found)
+    if index == 0 or tree.tokens[index - 1].kind != compiler.LexKind.Dot {
+        units = [file]
+        for i = 0..program.files.count {
+            if i != file and program.files[i].package.is_empty {
+                units.append(i)
+            }
+        }
+        for unit_id in units {
+            unit = program.files[unit_id]
+            for id in unit.tree.nodes[unit.tree.nodes.count - 1].parts {
+                node = unit.tree.nodes[id]
+                if node.kind != compiler.SyntaxKind.Structure and node.kind != compiler.SyntaxKind.Enumeration and node.kind != compiler.SyntaxKind.Constant {
+                    continue
+                }
+                defined = unit.tree.tokens[node.token]
+                if defined.value != name {
+                    continue
+                }
+                found.range = editor_range(unit.tree.source, defined, utf8)
+                found.label = unit.tree.source.part(defined.start.offset, unit.tree.tokens[node.end - 1].end - 1).clone()
+                if unit_id != file {
+                    found.uri = editor_uri(unit.path)
+                }
+                return Some(found)
+            }
+        }
     }
     for book in editor_books {
         if not book.text.contains(name) { continue }

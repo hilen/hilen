@@ -185,6 +185,39 @@ test a_name_with_its_library_in_front_leads_to_the_library {
     editor.end!
 }
 
+test a_struct_or_constant_of_another_file_of_the_project_leads_to_that_file {
+    editor = start_editor!
+    text = `Dog: Animal {
+        breed: Text
+    }
+
+    Kind {
+        Animal
+        Plant
+    }
+
+    main {
+        dog = Dog { name: "Rex" breed: "Beagle" }
+        print(dog.name)
+        print(Kind.Animal)
+        print(LEGS)
+    }
+    `
+    editor.put([
+        "app/hilen.toml": APP
+        "app/a.hl": "LEGS = 4\n\nAnimal \{\n    name: Text\n}\n"
+        "app/b.hl": text.clone()
+    ])!
+    file = editor.file("app/b.hl")
+    editor.clean(file, text)!
+    first = editor.file("app/a.hl")
+    expect(editor.target(file, 0, 6)! == first + " Animal")
+    expect(editor.hover(file, 0, 6)! == markdown("Animal \{\n    name: Text\n}"))
+    expect(editor.target(file, 13, 11)! == first + " LEGS")
+    expect(not editor.defined(file, 12, 16)!.raw.contains(first))
+    editor.end!
+}
+
 test a_rename_changes_every_file_of_the_project {
     editor = start_editor!
     text = `main {
