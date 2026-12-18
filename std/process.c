@@ -465,3 +465,15 @@ int32_t hl_child_poll(HilenChild *child) {
     pthread_mutex_unlock(&child->lock);
     return code;
 }
+
+int32_t hl_group_send(HilenChild *child, int32_t number) {
+    pthread_mutex_lock(&child->lock);
+    int status = -1;
+    if (!child->detached || child->pid <= 0) child_error = EINVAL;
+    else {
+        status = kill(-child->pid, number);
+        if (status) child_error = errno;
+    }
+    pthread_mutex_unlock(&child->lock);
+    return status;
+}

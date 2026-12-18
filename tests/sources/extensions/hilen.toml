@@ -1,0 +1,6 @@
+[package]
+name = "extensions"
+
+[dependencies]
+crypto = { path = "../../../libraries/crypto" }
+log = { path = "../../../libraries/log" }

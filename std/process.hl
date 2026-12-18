@@ -2,6 +2,7 @@ import C <hilen_process.h> {
     ChildHandle = HilenChild *
     hl_child_open(program: Text, arguments: [U8], folder: Text, variables: [U8], input: Text, output: Text, errors: Text, detached: Bool) -> ChildHandle?
     hl_child_id ChildHandle -> I32
+    hl_group_send(child: ChildHandle, number: I32) -> I32
     hl_child_send(child: ChildHandle, number: I32) -> I32
     hl_child_retain ChildHandle
     hl_child_drop ChildHandle
@@ -69,6 +70,11 @@ Child {
     }
 
     pid -> I32 = hl_child_id(handle)
+
+    signal_group(number: I32) -> Result {
+        if hl_group_send(handle, number) != 0 { return Err(hl_child_error) }
+        Ok
+    }
 
     send_signal(number: I32) -> Result {
         if hl_child_send(handle, number) != 0 { return Err(hl_child_error) }

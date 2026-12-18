@@ -3,6 +3,7 @@ import std.json
 import std.time
 
 HttpsClient {
+    certificate_name: Text = ""
     secure: Bool = true
     ip_version: I32 = 0
     proxy_host: Text = ""
@@ -108,7 +109,8 @@ HttpsClient {
             plain.deadline = end
             return Ok(plain)
         }
-        connection = tls.connect(socket, host, trust)?
+        identity = if certificate_name.is_empty { host.clone() } else { certificate_name.clone() }
+        connection = tls.connect_named(socket, identity, trust)?
         connection.handshake(until - clock)?
         stream = secure_stream(connection, limits)
         stream.deadline = end
@@ -137,7 +139,7 @@ HttpsClient {
     async send(method: Text, path: Text, body: Text) -> Result<Response> {
         if method != "GET" and method != "POST" { return Err("unsupported method") }
         validate?
-        if not secure or ip_version != 0 or not proxy_host.is_empty {
+        if not secure or not certificate_name.is_empty or ip_version != 0 or not proxy_host.is_empty {
             if method == "GET" and not body.is_empty {
                 return Err("unexpected GET body")
             }

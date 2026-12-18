@@ -43,3 +43,15 @@ for temporary paths, directory trees, glob patterns and file locks.
 `std.time` reads timestamps with offsets. `std.net` supports both IP versions
 and datagrams. Use `toml_document` in `std.toml` to edit keys and sections
 while preserving the surrounding source.
+
+## System scripts
+
+Use `std.text` for `normalize_text` and `display_width`. The latter sums
+code point widths. Use `Time.in_zone` from `std.time` for the offset of a
+named zone at that instant. These operations load ICU at runtime.
+
+`std.net` provides `unix_listen` and `unix_connect` for filesystem sockets.
+The listener owner removes the socket path. `std.terminal` provides
+`open_pty` with master and slave descriptors. A detached child started
+with `std.process` can receive a signal as a group through `signal_group`
+while the child is still active.

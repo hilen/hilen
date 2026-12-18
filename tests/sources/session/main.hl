@@ -1,0 +1,60 @@
+import std.net
+
+async redirect_server(listener: TcpListener, destination: I64) -> Result {
+    line = letter(13) + "\n"
+    for i = 0..2 {
+        peer = listener.accept_for(5.0).await?
+        request = peer.read_async.await?
+        if i == 0 {
+            peer.write("HTTP/1.1 302 Found{line}Location: /next{line}Set-Cookie: id=a; Path=/{line}Set-Cookie: b=c; Path=/private{line}Content-Length: 0{line}{line}")?
+        } else {
+            if not request.contains("cookie: id=a") or request.contains("b=c") {
+                return Err("cookie scope")
+            }
+            peer.write("HTTP/1.1 302 Found{line}Location: http://127.0.0.1:{destination}/finish{line}Content-Length: 0{line}{line}")?
+        }
+    }
+    Ok
+}
+
+async finish(listener: TcpListener) -> Result {
+    peer = listener.accept_for(5.0).await?
+    request = peer.read_async.await?
+    if request.contains("id=a") or request.contains("secret") {
+        return Err("credentials escaped")
+    }
+    line = letter(13) + "\n"
+    peer.write("HTTP/1.1 200 OK{line}Content-Length: 2{line}{line}ok")
+}
+
+async main {
+    first = tcp_listen("127.0.0.1", 0)?
+    second = tcp_listen("127.0.0.1", 0)?
+    client = web.http("127.0.0.1")
+    client.port = first.port?
+    client.headers["authorization"] = "secret"
+    session = web.Session { client: client }
+    task = spawn redirect_server(first, second.port?)
+    end = spawn finish(second)
+    response = session.get_follow("/start", 2)?
+    task.await?
+    end.await?
+    if Text.from_bytes(response.data)? != "ok" {
+        exit(1)
+    }
+    if session.cookie_header("/") != "id=a" {
+        exit(3)
+    }
+    session.store_cookie("unsafe=1; Secure", "/")
+    session.store_cookie("unsafe=2; Domain=other.test", "/")
+    session.client.host = "other.test"
+    if not session.cookie_header("/").is_empty {
+        exit(4)
+    }
+    session.client.host = "127.0.0.1"
+    session.store_cookie("id=deleted; Max-Age=0; Path=/", "/")
+    if not session.cookie_header("/").is_empty {
+        exit(2)
+    }
+    print("session passed")
+}

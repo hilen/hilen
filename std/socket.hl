@@ -8,6 +8,7 @@ import C <hilen_net.h> {
     hl_address(socket: SocketHandle, remote: Bool) -> CText
     hl_interface(index: I64) -> CText?
     hl_udp_open(address: Text, port: I64, server: Bool) -> SocketHandle?
+    hl_unix_open(path: Text, server: Bool) -> SocketHandle?
     tcp_open(address: Text, port: I64, server: Bool) -> SocketHandle?
     tcp_take SocketHandle -> SocketHandle?
     tcp_retain SocketHandle

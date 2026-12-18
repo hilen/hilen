@@ -13,6 +13,7 @@ editor_books -> [EditorBook] {
         EditorBook { name: "heap.hl" text: embed_text("../std/heap.hl") }
         EditorBook { name: "calendar.hl" text: embed_text("../std/calendar.hl") }
         EditorBook { name: "time.hl" text: embed_text("../std/time.hl") }
+        EditorBook { name: "unicode.hl" text: embed_text("../std/unicode.hl") }
         EditorBook { name: "text.hl" text: embed_text("../std/text.hl") }
         EditorBook { name: "array.hl" text: embed_text("../std/array.hl") }
         EditorBook { name: "dictionary.hl" text: embed_text("../std/dictionary.hl") }

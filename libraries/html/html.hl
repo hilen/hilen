@@ -1,0 +1,11 @@
+import std.json
+
+Render { html: Text css: Text output: Text image: Bool }
+
+render_pdf(html: Text, css: Text, output: Text) -> Result {
+    formats.perform("html", json(Render { html: html css: css output: output image: false }))
+}
+
+render_png(html: Text, css: Text, output: Text) -> Result {
+    formats.perform("html", json(Render { html: html css: css output: output image: true }))
+}

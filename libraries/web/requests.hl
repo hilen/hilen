@@ -62,6 +62,6 @@ HttpStream {
         } else {
             "application/octet-stream"
         }
-        Ok(Response { status: response.status body: "" headers: response.headers data: bytes content_type: mime })
+        Ok(Response { cookies: response.cookies status: response.status body: "" headers: response.headers data: bytes content_type: mime })
     }
 }

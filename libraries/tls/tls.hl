@@ -162,3 +162,10 @@ connect(socket: TcpStream, host: Text, trust: Text) -> Result<TlsStream> {
         None Err(hl_tls_error)
     }
 }
+
+connect_named(socket: TcpStream, certificate_name: Text, trust: Text) -> Result<TlsStream> {
+    if certificate_name.is_empty or certificate_name.contains(letter(0)) {
+        return Err("invalid certificate name")
+    }
+    connect(socket, certificate_name, trust)
+}

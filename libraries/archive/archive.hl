@@ -1,0 +1,22 @@
+import std.json
+
+Packing { kind: Text output: Text files: [Text: [U8]] }
+Reading { kind: Text source: Text }
+Pair { source: Text output: Text }
+
+pack(kind: Text, output: Text, files: [Text: [U8]]) -> Result {
+    formats.perform("pack", json(Packing { kind: kind output: output files: files }))
+}
+
+unpack(kind: Text, source: Text) -> Result<[Text: [U8]]> {
+    result = formats.invoke("unpack", json(Reading { kind: kind source: source }))?
+    from_json<[Text: [U8]]>(result)
+}
+
+gzip(source: Text, output: Text) -> Result {
+    formats.perform("gzip", json(Pair { source: source output: output }))
+}
+
+gunzip(source: Text, output: Text) -> Result {
+    formats.perform("gunzip", json(Pair { source: source output: output }))
+}

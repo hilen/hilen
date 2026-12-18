@@ -1,0 +1,9 @@
+import std.json
+
+encode<T>(value: T) -> Result<Text> {
+    from_json<Text>(formats.invoke("plist.write", json(value))?)
+}
+
+decode<T>(xml: Text) -> Result<T> {
+    from_json<T>(formats.invoke("plist.read", json(xml))?)
+}

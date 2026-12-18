@@ -1,0 +1,51 @@
+import std.file
+
+Settings { label: Text enabled: Bool }
+
+main {
+    path = temp_path(false)?
+    output = temp_path(false)?
+    for kind in ["zip" "tar" "tar.gz"] {
+        archive.pack(kind.clone(), path.clone(), ["a/b": "sample".bytes])?
+        files = archive.unpack(kind.clone(), path.clone())?
+        if Text.from_bytes(files["a/b"])? != "sample" {
+            exit(1)
+        }
+    }
+    write_file(path.clone(), "hello")?
+    archive.gzip(path.clone(), output.clone())?
+    archive.gunzip(output.clone(), path.clone())?
+    if read_file(path.clone())? != "hello" {
+        exit(2)
+    }
+    patch = diff.unified("sample", "a\n", "b\n")?
+    if diff.apply("a\n", patch)? != "b\n" {
+        exit(3)
+    }
+    xml = plist.encode(Settings { label: "a&b" enabled: true })?
+    settings = plist.decode<Settings>(xml)?
+    if settings.label != "a&b" or not settings.enabled {
+        exit(4)
+    }
+    write_file(path.clone(), "Subject: hello\nContent-Type: multipart/mixed; boundary=part\n\n--part\nContent-Type: text/plain\n\nok\n--part\nContent-Type: application/octet-stream\nContent-Disposition: attachment; filename=a\nContent-Transfer-Encoding: base64\n\neA==\n--part--\n")?
+    message = mail.parse(path.clone())?
+    if message.subject != "hello" or Text.from_bytes(message.attachments[0].bytes)? != "x" {
+        exit(5)
+    }
+    pdf.create(path.clone(), "hello")?
+    pdf.edit(path.clone(), output.clone(), ["missing": "changed"], [pdf.Box { page: 1 x: 1.0 y: 1.0 width: 10.0 height: 10.0 }])?
+    if pdf.pages(output.clone())? != 1 {
+        exit(6)
+    }
+    html.render_pdf("<p>hi</p>", `p { color: red }`, output.clone())?
+    if pdf.pages(output.clone())? != 1 {
+        exit(7)
+    }
+    html.render_png("<p>hi</p>", "", output.clone())?
+    if read_bytes(output.clone())?[0] != 137 {
+        exit(8)
+    }
+    remove_file(path)?
+    remove_file(output)?
+    print("documents passed")
+}

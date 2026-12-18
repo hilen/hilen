@@ -1,4 +1,8 @@
 # Tests of an unknown name misspell a name on purpose.
+[default.extend-identifiers]
+flateStream = "flateStream"
+EVP_des_ede3_cbc = "EVP_des_ede3_cbc"
+
 [default.extend-words]
 feld = "feld"
 heigth = "heigth"

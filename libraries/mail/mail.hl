@@ -1,0 +1,16 @@
+import std.json
+
+Header { key: Text value: Text }
+Attachment { name: Text mime: Text cid: Text bytes: [U8] }
+Message {
+    sender: Text
+    subject: Text
+    text: Text
+    html: Text
+    headers: [Header]
+    attachments: [Attachment]
+}
+
+parse(path: Text) -> Result<Message> {
+    from_json<Message>(formats.invoke("mail", json(path))?)
+}

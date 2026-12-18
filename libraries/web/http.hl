@@ -11,6 +11,7 @@ Request {
 }
 
 Response {
+    cookies: [Text] = []
     status: I64
     body: Text
     content_type: Text = "application/json"

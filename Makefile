@@ -219,3 +219,22 @@ test-scripts: regex xml tls crypto
 	done
 	"$(HL_BUILD)/hl" run -Ilibraries/tls/native -Ltarget/native tests/sources/shorts_web
 	"$(HL_BUILD)/hl" run -Ilibraries/crypto/native -Ilibraries/regex/native -Ilibraries/xml/native -Ltarget/native tests/sources/shorts_packages
+
+.PHONY: formats install-formats
+formats:
+	cd libraries/formats && npm ci --no-audit --no-fund
+	cd libraries/formats && npm run build
+
+install-formats: formats
+	cd libraries/formats && node node_modules/playwright-core/cli.js install chromium --only-shell
+	mkdir -p "$(HOME)/.local/bin"
+	ln -sfn "$(CURDIR)/libraries/formats/dist/main.mjs" "$(HOME)/.local/bin/hilen-formats"
+
+.PHONY: test-portable test-formats
+test-portable: tls crypto
+	"$(HL_BUILD)/hl" run tests/sources/portable.hl
+	"$(HL_BUILD)/hl" run -Ilibraries/crypto/native -Ltarget/native tests/sources/extensions
+	"$(HL_BUILD)/hl" run -Ilibraries/tls/native -Ltarget/native tests/sources/session
+
+test-formats:
+	HILEN_FORMATS="$(CURDIR)/libraries/formats/dist/main.mjs" "$(HL_BUILD)/hl" run tests/sources/documents

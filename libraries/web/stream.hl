@@ -28,6 +28,7 @@ HttpLimits {
 HttpHead {
     method: Text = ""
     target: Text = ""
+    cookies: [Text] = []
     status: I64 = 0
     headers: [Text: Text] = [:]
     length: I64 = 0
@@ -141,8 +142,18 @@ HttpStream {
         text = Text.from_bytes(raw.slice(0, raw.count - 5))?
         lines = text.split("{letter(13)}\n")
         if lines.is_empty { return Err("missing request or status line") }
-        fields = header_fields(lines, 1)?
         head = HttpHead {}
+        fields_input = [lines[0].clone()]
+        for i = 1..lines.count {
+            if lines[0].starts_with("HTTP/") and lower_ascii(lines[i]).starts_with("set-cookie:") {
+                value = lines[i].part(11, lines[i].size - 1).trim.clone()
+                if not valid_header("set-cookie", value) { return Err("invalid cookie") }
+                head.cookies.append(value)
+                if head.cookies.count > 1 { continue }
+            }
+            fields_input.append(lines[i].clone())
+        }
+        fields = header_fields(fields_input, 1)?
         if fields.contains("transfer-encoding") {
             if fields.contains("content-length") or lower_ascii(fields["transfer-encoding"]) != "chunked" { return Err("invalid transfer encoding") }
             head.chunked = true

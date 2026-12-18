@@ -1,0 +1,10 @@
+[package]
+name = "documents"
+
+[dependencies]
+archive = { path = "../../../libraries/archive" }
+mail = { path = "../../../libraries/mail" }
+plist = { path = "../../../libraries/plist" }
+diff = { path = "../../../libraries/diff" }
+pdf = { path = "../../../libraries/pdf" }
+html = { path = "../../../libraries/html" }

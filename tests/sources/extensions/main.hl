@@ -1,0 +1,15 @@
+main {
+    key = crypto.unhex("133457799bbcdff1133457799bbcdff1133457799bbcdff1")?
+    iv = crypto.unhex("0000000000000000")?
+    data = crypto.unhex("0123456789abcdef")?
+    cipher = crypto.legacy_triple_des_cbc(key.clone(), iv.clone(), data, true)?
+    if crypto.hex(cipher.clone()) != "85e813540f0ab405" {
+        exit(1)
+    }
+    if crypto.hex(crypto.legacy_triple_des_cbc(key, iv, cipher, false)?) != "0123456789abcdef" {
+        exit(2)
+    }
+    sink = log.logger(log.Settings { console: false syslog: true })?
+    sink.write(Info, "system log test", [:])?
+    print("extensions passed")
+}

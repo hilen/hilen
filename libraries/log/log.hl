@@ -1,3 +1,4 @@
+import std.system
 import std.file
 import std.thread
 import std.time
@@ -32,6 +33,7 @@ Level {
 Settings {
     minimum: Level = Info
     console: Bool = true
+    syslog: Bool = false
     path: Text = ""
     structured: Bool = false
     console_json: Bool? = None
@@ -121,6 +123,14 @@ Sink {
             rotate(line.size + 1, entry.timestamp.part(0, 9).clone())?
             append_file(settings.path, line + "\n")?
         }
+        if settings.syslog {
+            priority = "info"
+            if entry.level == "trace" or entry.level == "debug" { priority = "debug" }
+            if entry.level == "warn" { priority = "warning" }
+            if entry.level == "error" { priority = "err" }
+            sent = capture("logger", ["-p" "user.{priority}" "--" entry.render(settings.structured)])?
+            if sent.code != 0 { return Err(sent.errors) }
+        }
         if settings.console {
             print(entry.render(settings.console_json.value_or(settings.structured)))
         }
@@ -177,7 +187,7 @@ Logger {
 }
 
 logger(settings: Settings) -> Result<Logger> {
-    if not settings.console and settings.path.is_empty {
+    if not settings.console and not settings.syslog and settings.path.is_empty {
         return Err("missing log destination")
     }
     if settings.rotate_bytes < 0 or settings.backups < 1 or settings.capacity < 1 {

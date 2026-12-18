@@ -9,6 +9,7 @@ typedef struct HilenSocket {
     int fd;
 } HilenSocket;
 
+HilenSocket *hl_unix_open(const char *path, bool server);
 HilenSocket *tcp_open(const char *address, int64_t port, bool server);
 HilenSocket *tcp_take(HilenSocket *listener);
 void tcp_retain(HilenSocket *socket);

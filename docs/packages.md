@@ -46,6 +46,26 @@ From the compiler repo, `make view-tests` builds the [registry test](../tests/re
 with the installed `hl`. Run `tests/registry/views/target/views` to check layout,
 taps and offscreen rendering. The first build downloads the pinned releases.
 
+## Script libraries
+
+Use the local packages under `libraries/` as path dependencies.
+`web.Session` keeps cookies by origin and path. Its GET redirect handler
+starts with fresh headers on another origin and refuses a downgrade to HTTP.
+Set `certificate_name` when connecting to an address by IP with a certificate
+for a DNS name. Certificate and hostname checks stay enabled.
+
+Set `log.Settings.syslog` to send entries through the system logger.
+`crypto.legacy_triple_des_cbc` accepts whole blocks for legacy devices.
+
+The archive, diff, mail, plist, pdf and html packages use the shared
+`hilen-formats` program. Run `make install-formats` with Node and npm
+installed. Keep the checkout in place and put `$HOME/.local/bin` on PATH.
+`HILEN_FORMATS` selects another executable. The HTML renderer uses headless
+Chromium with scripts and external requests disabled. `HILEN_CHROMIUM`
+selects a browser executable. Archive reads limit expanded data to 64 MiB.
+The plist package handles XML. PDF edits support white rectangles and
+UTF-16BE replacements in page content streams.
+
 ## Application libraries
 
 The [web client](../libraries/web) supports plain HTTP through `web.http`

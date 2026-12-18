@@ -1,0 +1,14 @@
+import std.json
+
+Change { name: Text before: Text after: Text }
+Patch { before: Text patch: Text }
+
+unified(name: Text, before: Text, after: Text) -> Result<Text> {
+    input = Change { name: name before: before after: after }
+    from_json<Text>(formats.invoke("diff", json(input))?)
+}
+
+apply(before: Text, patch: Text) -> Result<Text> {
+    input = Patch { before: before patch: patch }
+    from_json<Text>(formats.invoke("patch", json(input))?)
+}

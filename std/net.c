@@ -13,6 +13,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+#include <sys/un.h>
 
 static thread_local int failure = 0;
 
@@ -308,5 +309,21 @@ HilenSocket *hl_udp_open(const char *address, int64_t port, bool server) {
     if (fd < 0 || !configure(fd)) return failed(fd);
     struct sockaddr *a = (struct sockaddr *)&addr;
     if (server ? bind(fd, a, len) : connect(fd, a, len)) return failed(fd);
+    return owned(fd);
+}
+
+HilenSocket *hl_unix_open(const char *path, bool server) {
+    struct sockaddr_un address = { .sun_family = AF_UNIX };
+    if (!*path || strlen(path) >= sizeof address.sun_path) {
+        errno = EINVAL;
+        return failed(-1);
+    }
+    strcpy(address.sun_path, path);
+    int fd = socket(AF_UNIX, SOCK_STREAM, 0);
+    if (fd < 0 || !configure(fd)) return failed(fd);
+    if (server) {
+        if (bind(fd, (struct sockaddr *)&address, sizeof address) || listen(fd, 128))
+            return failed(fd);
+    } else if (connect(fd, (struct sockaddr *)&address, sizeof address)) return failed(fd);
     return owned(fd);
 }

@@ -236,3 +236,19 @@ UdpSocket {
         Ok(count)
     }
 }
+
+unix_listen(path: Text) -> Result<TcpListener> {
+    if path.contains(letter(0)) { return Err("invalid socket path") }
+    hl_unix_open(path, true) {
+        Some(s) Ok(TcpListener { handle: s })
+        None Err(tcp_error)
+    }
+}
+
+unix_connect(path: Text) -> Result<TcpStream> {
+    if path.contains(letter(0)) { return Err("invalid socket path") }
+    hl_unix_open(path, false) {
+        Some(s) Ok(TcpStream { handle: s })
+        None Err(tcp_error)
+    }
+}

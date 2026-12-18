@@ -35,6 +35,10 @@ async main {
         Ok(_) print("unexpected trust")
         Err(reason) print(reason)
     }
+    named = web.HttpsClient { host: "127.0.0.1" certificate_name: "localhost" port: port trust: certificate.clone() }
+    if named.get("/health").await?.status != 200 {
+        exit(1)
+    }
     wrong = web.HttpsClient { host: "127.0.0.1" port: port trust: certificate }
     wrong.get("/health").await {
         Ok(_) print("unexpected name")

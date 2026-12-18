@@ -360,3 +360,147 @@ const char *hl_date_format(int64_t stamp, int64_t zone, const char *format) {
     if (!strftime(result, sizeof result, format, &parts)) return "";
     return result;
 }
+
+#include <fcntl.h>
+#include <poll.h>
+#include <stdatomic.h>
+#ifdef __APPLE__
+#include <util.h>
+#else
+#include <pty.h>
+#endif
+
+struct HilenPty {
+    _Atomic int refs;
+    int master, slave;
+};
+
+HilenPty *hl_pty_open(void) {
+    HilenPty *p = malloc(sizeof *p);
+    if (!p) return NULL;
+    if (openpty(&p->master, &p->slave, NULL, NULL, NULL)) {
+        free(p);
+        return NULL;
+    }
+    p->refs = 1;
+    if (fcntl(p->master, F_SETFD, FD_CLOEXEC) || fcntl(p->slave, F_SETFD, FD_CLOEXEC)) {
+        hl_pty_drop(p);
+        return NULL;
+    }
+    return p;
+}
+
+void hl_pty_retain(HilenPty *p) { p->refs++; }
+
+void hl_pty_drop(HilenPty *p) {
+    if (--p->refs == 0) {
+        close(p->master);
+        close(p->slave);
+        free(p);
+    }
+}
+
+int32_t hl_pty_fd(HilenPty *p, bool slave) { return slave ? p->slave : p->master; }
+
+int64_t hl_pty_read(HilenPty *p, uint8_t *data, size_t count, int32_t timeout) {
+    struct pollfd fd = { .fd = p->master, .events = POLLIN };
+    int ready = poll(&fd, 1, timeout);
+    return ready > 0 ? read(p->master, data, count) : ready;
+}
+
+int64_t hl_pty_write(HilenPty *p, const uint8_t *data, size_t count) {
+    return write(p->master, data, count);
+}
+
+#include <dlfcn.h>
+
+static void *icu_common, *icu_i18n;
+static char icu_suffix[16] = {};
+static pthread_once_t icu_once = PTHREAD_ONCE_INIT;
+
+static void load_icu(void) {
+#ifdef __APPLE__
+    icu_common = icu_i18n = dlopen("/usr/lib/libicucore.A.dylib", RTLD_LAZY);
+#else
+    for (int version = 99; version >= 60; version--) {
+        char path[64] = {};
+        snprintf(path, sizeof path, "libicuuc.so.%d", version);
+        icu_common = dlopen(path, RTLD_LAZY);
+        if (!icu_common) continue;
+        snprintf(icu_suffix, sizeof icu_suffix, "_%d", version);
+        snprintf(path, sizeof path, "libicui18n.so.%d", version);
+        icu_i18n = dlopen(path, RTLD_LAZY);
+        break;
+    }
+#endif
+}
+
+static void *icu_symbol(const char *name) {
+    pthread_once(&icu_once, load_icu);
+    void *lib = strncmp(name, "ucal_", 5) ? icu_common : icu_i18n;
+    char symbol[96] = {};
+    snprintf(symbol, sizeof symbol, "%s%s", name, icu_suffix);
+    return lib ? dlsym(lib, symbol) : NULL;
+}
+
+int64_t hl_named_zone(int64_t stamp, const char *name) {
+    void *(*create)(const uint16_t *, int32_t, const char *, int32_t, int32_t *) = icu_symbol("ucal_open");
+    void (*set)(void *, double, int32_t *) = icu_symbol("ucal_setMillis");
+    int32_t (*get)(const void *, int32_t, int32_t *) = icu_symbol("ucal_get");
+    int32_t (*canonical)(const uint16_t *, int32_t, uint16_t *, int32_t, int8_t *, int32_t *) = icu_symbol("ucal_getCanonicalTimeZoneID");
+    void (*release)(void *) = icu_symbol("ucal_close");
+    if (!create || !set || !get || !release || !canonical || !*name || strlen(name) >= 256) return INT64_MAX;
+    uint16_t id[256] = {}, result[256];
+    for (int i = 0; name[i]; i++) id[i] = (unsigned char)name[i];
+    int32_t error = 0;
+    int8_t known = 0;
+    canonical(id, -1, result, 256, &known, &error);
+    if (error > 0 || !known) return INT64_MAX;
+    void *calendar = create(id, -1, "en", 1, &error);
+    if (!calendar) return INT64_MAX;
+    set(calendar, (double)stamp, &error);
+    int64_t offset = get(calendar, 15, &error);
+    offset += get(calendar, 16, &error);
+    release(calendar);
+    return error > 0 ? INT64_MAX : offset / 1000;
+}
+
+int64_t hl_unicode(const uint8_t *input, size_t count, int32_t form, uint8_t *output, size_t size) {
+    int32_t (*normalize)(const uint16_t *, int32_t, int32_t, int32_t, uint16_t *, int32_t, int32_t *) = icu_symbol("unorm_normalize");
+    uint16_t *(*decode)(uint16_t *, int32_t, int32_t *, const char *, int32_t, int32_t *) = icu_symbol("u_strFromUTF8");
+    char *(*encode)(char *, int32_t, int32_t *, const uint16_t *, int32_t, int32_t *) = icu_symbol("u_strToUTF8");
+    int32_t (*property)(int32_t, int32_t) = icu_symbol("u_getIntPropertyValue");
+    if (!normalize || !decode || !encode || !property || count > INT32_MAX / 4) return -1;
+    if (!count) return 0;
+    int32_t error = 0, length = 0;
+    uint16_t *source = calloc(count + 1, sizeof *source);
+    if (!source) return -1;
+    decode(source, count + 1, &length, (const char *)input, count, &error);
+    int64_t result = -1;
+    if (error <= 0 && form == 0) {
+        result = 0;
+        for (int i = 0; i < length; i++) {
+            int32_t c = source[i];
+            if (c >= 0xd800 && c <= 0xdbff) c = 0x10000 + ((c - 0xd800) << 10) + source[++i] - 0xdc00;
+            int category = property(c, 0x1005);
+            if (category == 6 || category == 7 || category == 15 || category == 16) continue;
+            int width = property(c, 0x1004);
+            result += width == 3 || width == 5 ? 2 : 1;
+        }
+    } else if (error <= 0 && form >= 2 && form <= 5) {
+        int32_t n = normalize(source, length, form, 0, NULL, 0, &error);
+        if (error == 15 && n > 0 && n < INT32_MAX) {
+            uint16_t *buffer = calloc(n + 1, sizeof *buffer);
+            if (buffer) {
+                error = 0;
+                normalize(source, length, form, 0, buffer, n + 1, &error);
+                int32_t bytes = 0;
+                encode((char *)output, size, &bytes, buffer, n, &error);
+                if (error <= 0 || error == 15) result = bytes;
+                free(buffer);
+            }
+        }
+    }
+    free(source);
+    return result;
+}

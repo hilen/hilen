@@ -1,5 +1,6 @@
 import C "hilen_crypto" <hilen_crypto.h> {
     HashHandle = HashState
+    hl_legacy_des(key: [U8], iv: [U8], data: [U8], encrypt: Bool, mut out: [U8]) -> Bool
     hl_digest(bits: I32, keyed: Bool, key: [U8], data: [U8], mut out: [U8]) -> Bool
     hl_p256_sign(pem: [U8], message: [U8], mut signature: [U8]) -> Bool
     hl_p256_verify(pem: [U8], message: [U8], signature: [U8]) -> I32
@@ -205,4 +206,12 @@ unbase32(text: Text) -> Result<[U8]> {
     encoded = base32(result)
     if source != encoded and source != encoded.replace("=", "") { return Err("invalid base32 padding") }
     Ok(result)
+}
+
+legacy_triple_des_cbc(key: [U8], iv: [U8], data: [U8], encrypt: Bool) -> Result<[U8]> {
+    out = zeros(data.count + 8)
+    if not hl_legacy_des(key, iv, data, encrypt, out) {
+        return Err("expected 24 key bytes, 8 IV bytes and full legacy DES blocks")
+    }
+    Ok(out.slice(0, data.count - 1).clone())
 }

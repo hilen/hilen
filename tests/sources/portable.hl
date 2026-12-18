@@ -1,0 +1,39 @@
+import std.text
+import std.time
+import std.process
+import std.terminal
+import std.net
+import std.file
+
+main {
+    if normalize_text("é", "NFD")? != "e" + letter(769) or display_width("界é")? != 3 {
+        exit(1)
+    }
+    if from_unix(0)?.in_zone("America/Toronto")?.zone != -18000 or from_unix(16000000)?.in_zone("America/Toronto")?.zone != -14400 {
+        exit(2)
+    }
+    terminal = open_pty?
+    if not is_terminal(terminal.slave) or terminal.write("ok".bytes)? != 2 {
+        exit(3)
+    }
+    bytes: [U8] = [0 0]
+    if terminal.read(bytes, 1000)? <= 0 {
+        exit(4)
+    }
+    path = temp_path(false)?
+    remove_file(path)?
+    listener = unix_listen(path.clone())?
+    client = unix_connect(path.clone())?
+    peer = listener.accept?
+    remove_file(path)?
+    client.write("ok")?
+    if peer.read_async.join? != "ok" {
+        exit(5)
+    }
+    child = Child.launch("sleep", ["5"], ProcessOptions { detached: true input: "null" output: "null" errors: "null" })?
+    child.signal_group(15)?
+    if child.wait.join? == 0 {
+        exit(6)
+    }
+    print("portable passed")
+}

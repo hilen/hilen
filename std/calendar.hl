@@ -1,5 +1,6 @@
 import C <hilen_machine.h> {
     hl_date_part(input: Text, offset: Bool) -> I64
+    hl_named_zone(stamp: I64, name: Text) -> I64
     hl_local_zone(stamp: I64) -> I64
     hl_date_format(stamp: I64, zone: I64, format: Text) -> CText
 }
@@ -18,6 +19,13 @@ from_unix(seconds: I64) -> Result<Time> {
 Time {
     unix_seconds = stamp / 1000 - if stamp % 1000 < 0 { 1 } else { 0 }
     local_time = Time { stamp: stamp zone: hl_local_zone(stamp) }
+
+    in_zone(name: Text) -> Result<Time> {
+        if name.contains(letter(0)) { return Err("invalid time zone") }
+        offset = hl_named_zone(stamp, name)
+        if offset > 86400 { return Err("unknown time zone") }
+        Ok(Time { stamp: stamp zone: offset })
+    }
 
     format_time(pattern: Text) -> Result<Text> {
         value: Text = hl_date_format(stamp, zone, pattern)

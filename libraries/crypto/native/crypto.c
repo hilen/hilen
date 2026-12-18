@@ -156,3 +156,16 @@ int32_t hl_p256_verify(const uint8_t *pem, size_t len, const uint8_t *data, size
     EVP_PKEY_free(key);
     return status;
 }
+
+bool hl_legacy_des(const uint8_t *key, size_t keys, const uint8_t *iv, size_t ivs,
+                   const uint8_t *data, size_t count, bool encrypt, uint8_t *out, size_t capacity) {
+    if (keys != 24 || ivs != 8 || !count || count % 8 || count > INT_MAX || capacity < count + 8) return false;
+    EVP_CIPHER_CTX *ctx = EVP_CIPHER_CTX_new();
+    int n = 0, tail = 0;
+    bool ok = ctx && EVP_CipherInit_ex(ctx, EVP_des_ede3_cbc(), NULL, key, iv, encrypt) == 1 &&
+        EVP_CIPHER_CTX_set_padding(ctx, 0) == 1 &&
+        EVP_CipherUpdate(ctx, out, &n, data, (int)count) == 1 &&
+        EVP_CipherFinal_ex(ctx, out + n, &tail) == 1 && (size_t)(n + tail) == count;
+    EVP_CIPHER_CTX_free(ctx);
+    return ok;
+}

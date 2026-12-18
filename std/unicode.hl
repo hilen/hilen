@@ -1,0 +1,26 @@
+import C <hilen_machine.h> {
+    hl_unicode(data: [U8], form: I32, mut output: [U8]) -> I64
+}
+
+display_width(value: Text) -> Result<I64> {
+    buffer: [U8] = []
+    width = hl_unicode(value.bytes, 0, buffer)
+    if width < 0 { return Err("Unicode width unavailable") }
+    Ok(width)
+}
+
+normalize_text(value: Text, form: Text) -> Result<Text> {
+    mode: I32 = 0
+    if form == "NFD" { mode = 2 }
+    if form == "NFKD" { mode = 3 }
+    if form == "NFC" { mode = 4 }
+    if form == "NFKC" { mode = 5 }
+    if mode == 0 { return Err("unknown normalization form") }
+    buffer: [U8] = []
+    length = hl_unicode(value.bytes, mode, buffer)
+    if length < 0 { return Err("Unicode normalization unavailable") }
+    buffer.reserve(length)
+    for i = 0..length { buffer.append(0) }
+    if hl_unicode(value.bytes, mode, buffer) != length { return Err("normalization failed") }
+    Text.from_bytes(buffer)
+}

@@ -9,3 +9,6 @@
 /benchmarks/.venv
 
 /tests/registry/**/target
+
+/libraries/formats/node_modules/
+/libraries/formats/dist/

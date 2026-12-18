@@ -1,0 +1,25 @@
+import std.file
+import std.system
+import std.json
+
+invoke(operation: Text, input: Text) -> Result<Text> {
+    path = temp_path(false)?
+    write_file(path.clone(), input) {
+        Err(reason) {
+            remove_file(path)?
+            return Err(reason)
+        }
+        Ok {}
+    }
+    call = capture(env("HILEN_FORMATS").value_or("hilen-formats"), [operation path.clone()])
+    remove_file(path)?
+    reply = call?
+    if reply.code != 0 { return Err(reply.errors) }
+    Ok(reply.output)
+}
+
+perform(operation: Text, input: Text) -> Result {
+    answer = invoke(operation, input)?
+    if answer != "null" { return Err("unexpected response") }
+    Ok
+}

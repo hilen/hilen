@@ -25,3 +25,5 @@ plain_stream
 secure_stream
 FormPart
 PartInfo
+Session
+Cookie

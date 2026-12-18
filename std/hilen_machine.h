@@ -2,6 +2,7 @@
 #define HILEN_MACHINE_H
 
 #include <stdint.h>
+#include <stddef.h>
 
 typedef struct MachineSample {
     char os[256], version[256], architecture[256], model[256];
@@ -46,6 +47,15 @@ int32_t hl_key(int32_t timeout);
 const char *hl_background(int32_t timeout);
 
 int64_t hl_date_part(const char *input, bool offset);
+int64_t hl_unicode(const uint8_t *input, size_t count, int32_t form, uint8_t *output, size_t size);
+int64_t hl_named_zone(int64_t stamp, const char *name);
+typedef struct HilenPty HilenPty;
+HilenPty *hl_pty_open(void);
+void hl_pty_drop(HilenPty *pty);
+void hl_pty_retain(HilenPty *pty);
+int32_t hl_pty_fd(HilenPty *pty, bool slave);
+int64_t hl_pty_read(HilenPty *pty, uint8_t *data, size_t count, int32_t timeout);
+int64_t hl_pty_write(HilenPty *pty, const uint8_t *data, size_t count);
 int64_t hl_local_zone(int64_t stamp);
 const char *hl_date_format(int64_t stamp, int64_t zone, const char *format);
 #endif

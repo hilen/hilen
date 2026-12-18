@@ -1,4 +1,11 @@
 import C <hilen_machine.h> <unistd.h> {
+    PtyHandle = HilenPty *
+    hl_pty_open -> PtyHandle?
+    hl_pty_drop PtyHandle
+    hl_pty_retain PtyHandle
+    hl_pty_fd(handle: PtyHandle, slave: Bool) -> I32
+    hl_pty_read(handle: PtyHandle, mut data: [U8], timeout: I32) -> I64
+    hl_pty_write(handle: PtyHandle, data: [U8]) -> I64
     isatty(fd: I32) -> I32
     hl_dimension(fd: I32, width: Bool) -> I32
     hl_terminal_raw(enable: Bool) -> Bool
@@ -32,3 +39,31 @@ read_key(milliseconds: I32) -> Result<I32?> {
 terminal_background(milliseconds: I32) -> Text = hl_background(milliseconds)
 cursor_at(row: I64, column: I64) -> Text = letter(27) + "[{row};{column}H"
 terminal_style(code: I64) -> Text = letter(27) + "[{code}m"
+
+open_pty -> Result<PseudoTerminal> {
+    hl_pty_open {
+        Some(raw) Ok(PseudoTerminal { handle: raw })
+        None Err("cannot open pseudo-terminal")
+    }
+}
+
+PseudoTerminal {
+    handle: PtyHandle
+}
+
+PseudoTerminal {
+    clone { hl_pty_retain(handle) }
+    drop { hl_pty_drop(handle) }
+    master = hl_pty_fd(handle, false)
+    slave = hl_pty_fd(handle, true)
+    read(data: [U8], timeout: I32) -> Result<I64> {
+        count = hl_pty_read(handle, data, timeout)
+        if count < 0 { return Err("pseudo-terminal read failed") }
+        Ok(count)
+    }
+    write(data: [U8]) -> Result<I64> {
+        count = hl_pty_write(handle, data)
+        if count < 0 { return Err("pseudo-terminal write failed") }
+        Ok(count)
+    }
+}

@@ -1,0 +1,17 @@
+import std.json
+
+Box { page: I64 x: F64 y: F64 width: F64 height: F64 }
+Changes { source: Text output: Text swaps: [Text: Text] boxes: [Box] }
+Page { output: Text text: Text }
+
+create(output: Text, text: Text) -> Result {
+    formats.perform("pdf.create", json(Page { output: output text: text }))
+}
+
+pages(source: Text) -> Result<I64> {
+    from_json<I64>(formats.invoke("pdf.pages", json(source))?)
+}
+
+edit(source: Text, output: Text, swaps: [Text: Text], boxes: [Box]) -> Result {
+    formats.perform("pdf.edit", json(Changes { source: source output: output swaps: swaps boxes: boxes }))
+}

@@ -20,3 +20,4 @@ base64url
 unbase64url
 base32
 unbase32
+legacy_triple_des_cbc

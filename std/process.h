@@ -21,6 +21,7 @@ HilenChild *hl_child_open(const char *program, const uint8_t *args, size_t count
                           const char *folder, const uint8_t *vars, size_t size,
                           const char *input, const char *output, const char *errors, bool detached);
 int32_t hl_child_id(HilenChild *child);
+int32_t hl_group_send(HilenChild *child, int32_t number);
 int32_t hl_child_send(HilenChild *child, int32_t number);
 void hl_child_retain(HilenChild *child);
 void hl_child_drop(HilenChild *child);
