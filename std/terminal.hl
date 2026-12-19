@@ -1,6 +1,6 @@
 import C <hilen_machine.h> <unistd.h> {
     PtyHandle = HilenPty *
-    hl_pty_open -> PtyHandle?
+        hl_pty_open -> PtyHandle?
     hl_pty_drop PtyHandle
     hl_pty_retain PtyHandle
     hl_pty_fd(handle: PtyHandle, slave: Bool) -> I32
@@ -20,24 +20,34 @@ TerminalSize { columns: I32 rows: I32 }
 terminal_size(fd: I32) -> Result<TerminalSize> {
     width = hl_dimension(fd, true)
     height = hl_dimension(fd, false)
-    if width < 0 or height < 0 { return Err("cannot read terminal size") }
+    if width < 0 or height < 0 {
+        return Err("cannot read terminal size")
+    }
     Ok(TerminalSize { columns: width rows: height })
 }
 
 terminal_raw(enable: Bool) -> Result {
-    if not hl_terminal_raw(enable) { return Err("cannot change terminal mode") }
+    if not hl_terminal_raw(enable) {
+        return Err("cannot change terminal mode")
+    }
     Ok
 }
 
 read_key(milliseconds: I32) -> Result<I32?> {
     code = hl_key(milliseconds)
-    if code == -2 { return Ok(None) }
-    if code < 0 { return Err("cannot read terminal") }
+    if code == -2 {
+        return Ok(None)
+    }
+    if code < 0 {
+        return Err("cannot read terminal")
+    }
     Ok(Some(code))
 }
 
 terminal_background(milliseconds: I32) -> Text = hl_background(milliseconds)
+
 cursor_at(row: I64, column: I64) -> Text = letter(27) + "[{row};{column}H"
+
 terminal_style(code: I64) -> Text = letter(27) + "[{code}m"
 
 open_pty -> Result<PseudoTerminal> {
@@ -53,17 +63,26 @@ PseudoTerminal {
 
 PseudoTerminal {
     clone { hl_pty_retain(handle) }
+
     drop { hl_pty_drop(handle) }
+
     master = hl_pty_fd(handle, false)
+
     slave = hl_pty_fd(handle, true)
+
     read(data: [U8], timeout: I32) -> Result<I64> {
         count = hl_pty_read(handle, data, timeout)
-        if count < 0 { return Err("pseudo-terminal read failed") }
+        if count < 0 {
+            return Err("pseudo-terminal read failed")
+        }
         Ok(count)
     }
+
     write(data: [U8]) -> Result<I64> {
         count = hl_pty_write(handle, data)
-        if count < 0 { return Err("pseudo-terminal write failed") }
+        if count < 0 {
+            return Err("pseudo-terminal write failed")
+        }
         Ok(count)
     }
 }

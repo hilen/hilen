@@ -6,8 +6,12 @@ generated_sample(source: Text) -> compiler.GeneratedC {
 mapped_line(code: Text, part: Text) -> I64 {
     line = -1
     for row in code.lines {
-        if row.starts_with("#line ") { line = I64(row.words[1].number!) }
-        if row.contains(part) { return line }
+        if row.starts_with("#line ") {
+            line = I64(row.words[1].number!)
+        }
+        if row.contains(part) {
+            return line
+        }
     }
     -1
 }
@@ -46,7 +50,9 @@ test each_line_of_the_explicit_code_joins_the_line_it_came_from {
         for i = 0..result.starts.count {
             pair = result.starts[i]
             expect(pair[0] == i and pair[1] < result.text.lines.count)
-            if i > 0 { expect(pair[1] >= result.starts[i - 1][1]) }
+            if i > 0 {
+                expect(pair[1] >= result.starts[i - 1][1])
+            }
         }
         lines = result.text.lines
         if source.contains("print(text)") {

@@ -16,7 +16,11 @@ CEmitter {
         if expr.target == program.entry or program.tests.contains(expr.target) or program.functions[expr.target].name == "main" or forced {
             source += "    fflush(stdout);\n"
             if program.types[owner].family == "Option" or forced {
-                op = if forced { "!" } else { "?" }
+                op = if forced {
+                    "!"
+                } else {
+                    "?"
+                }
                 file = file_name(program.files[expr.site.file].path.clone())
                 prefix = "{file}:{expr.site.pos.line}:{expr.site.pos.column}: `{op}` found "
                 if program.types[owner].family == "Option" {

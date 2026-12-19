@@ -19,27 +19,47 @@ Time {
 
     year {
         shifted = days + 719468
-        era = (if shifted >= 0 { shifted } else { shifted - 146096 }) / 146097
+        era = (if shifted >= 0 {
+                shifted
+            } else {
+                shifted - 146096
+        }) / 146097
         of_era = shifted - era * 146097
         years = (of_era - of_era / 1460 + of_era / 36524 - of_era / 146096) / 365
         of_year = of_era - (365 * years + years / 4 - years / 100)
         march = (5 * of_year + 2) / 153
-        years + era * 400 + if march >= 10 { 1 } else { 0 }
+        years + era * 400 + if march >= 10 {
+            1
+        } else {
+            0
+        }
     }
 
     month {
         shifted = days + 719468
-        era = (if shifted >= 0 { shifted } else { shifted - 146096 }) / 146097
+        era = (if shifted >= 0 {
+                shifted
+            } else {
+                shifted - 146096
+        }) / 146097
         of_era = shifted - era * 146097
         years = (of_era - of_era / 1460 + of_era / 36524 - of_era / 146096) / 365
         of_year = of_era - (365 * years + years / 4 - years / 100)
         march = (5 * of_year + 2) / 153
-        if march < 10 { march + 3 } else { march - 9 }
+        if march < 10 {
+            march + 3
+        } else {
+            march - 9
+        }
     }
 
     day {
         shifted = days + 719468
-        era = (if shifted >= 0 { shifted } else { shifted - 146096 }) / 146097
+        era = (if shifted >= 0 {
+                shifted
+            } else {
+                shifted - 146096
+        }) / 146097
         of_era = shifted - era * 146097
         years = (of_era - of_era / 1460 + of_era / 36524 - of_era / 146096) / 365
         of_year = of_era - (365 * years + years / 4 - years / 100)

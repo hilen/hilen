@@ -2,33 +2,53 @@ Resolver {
     case_owner(index: I64, expected: I64, inputs: [I64], args: [I64]) -> Result<I64> {
         node = node_at(index)
         owner = node.parts[0]
-        if owner < 0 { return Ok(expected) }
+        if owner < 0 {
+            return Ok(expected)
+        }
         source = node_at(owner)
-        if not node_at(source.parts[2]).parts.is_empty { return type_at_node(owner) }
+        if not node_at(source.parts[2]).parts.is_empty {
+            return type_at_node(owner)
+        }
         name = name_at(owner)
         tag = name_at(index)
         if name == "Result" and tag == "Ok" or name == "Option" and tag == "Some" {
-            if expected >= 0 and program.types[expected].family == name { return Ok(expected) }
+            if expected >= 0 and program.types[expected].family == name {
+                return Ok(expected)
+            }
             if inputs.count == 1 {
                 arg = value(inputs[0])?
                 args.append(arg)
                 inner = program.expressions[arg].ty
-                failure = if name == "Result" { TEXT_TYPE } else { UNIT_TYPE }
+                failure = if name == "Result" {
+                    TEXT_TYPE
+                } else {
+                    UNIT_TYPE
+                }
                 return Ok(wrapped(index, name, inner, failure))
             }
         }
         record = imported(owner, -2, source.parts[0])?
-        if record < 0 { return type_at_node(owner) }
-        if expected >= 0 and program.types[expected].record == record { return Ok(expected) }
+        if record < 0 {
+            return type_at_node(owner)
+        }
+        if expected >= 0 and program.types[expected].record == record {
+            return Ok(expected)
+        }
         head = records[record].clone()
         declaration = program.files[head.site.file].tree.nodes[head.site.node].clone()
         chosen = empty_types(head.parameters.count)
         for i = 2..declaration.parts.count {
             variant = program.files[head.site.file].tree.nodes[declaration.parts[i]].clone()
-            if program.files[head.site.file].tree.tokens[variant.token].value != tag { continue }
-            if inputs.count != variant.parts.count { return Err(error_at(index, "wrong case argument count")) }
+            if program.files[head.site.file].tree.tokens[variant.token].value != tag {
+                continue
+            }
+            if inputs.count != variant.parts.count {
+                return Err(error_at(index, "wrong case argument count"))
+            }
             for j = 0..inputs.count {
-                if not chosen.contains(NO_INDEX) { break }
+                if not chosen.contains(NO_INDEX) {
+                    break
+                }
                 arg = value(inputs[j])?
                 args.append(arg)
                 infer_pattern(head.site.file, variant.parts[j], program.expressions[arg].ty, head.parameters, chosen)
@@ -43,7 +63,9 @@ Resolver {
         node = node_at(index)
         name = name_at(index)
         key = scoped(name.clone())
-        if names.find(0, key) >= 0 { return Err(error_at(index, "duplicate type {name}")) }
+        if names.find(0, key) >= 0 {
+            return Err(error_at(index, "duplicate type {name}"))
+        }
         variants = case_names(index)?
         id = program.types.count
         add_type(name)
@@ -57,21 +79,29 @@ Resolver {
         for i = 2..node.parts.count {
             part = node.parts[i]
             tag = name_at(part)
-            if variants.contains(tag.clone()) { return Err(error_at(part, "case `{tag}` is defined twice")) }
+            if variants.contains(tag.clone()) {
+                return Err(error_at(part, "case `{tag}` is defined twice"))
+            }
             variants.append(tag)
         }
-        if variants.is_empty { return Err(error_at(index, "empty enum")) }
+        if variants.is_empty {
+            return Err(error_at(index, "empty enum"))
+        }
         Ok(variants)
     }
 
     variant_at(index: I64, owner: I64) -> Result<I64> {
         name = name_at(index)
-        if owner < 0 { return Err(error_at(index, "expected enum type for {name}")) }
+        if owner < 0 {
+            return Err(error_at(index, "expected enum type for {name}"))
+        }
         if program.types[owner].variants.is_empty and node_at(index).parts[0] >= 0 {
             return Err(error_at(node_at(index).parts[0], "`{program.types[owner].name}` is a struct, only an enum has cases"))
         }
         tag = program.types[owner].variants.index_of(name.clone()).value_or(NO_INDEX)
-        if tag < 0 { return Err(error_at(index, "`{program.types[owner].name}` has no case `{name}`")) }
+        if tag < 0 {
+            return Err(error_at(index, "`{program.types[owner].name}` has no case `{name}`"))
+        }
         Ok(tag)
     }
 }

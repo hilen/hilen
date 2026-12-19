@@ -18,7 +18,11 @@ toml_key Text -> Text {
 }
 
 toml_pair(key: Text, data: T, pretty: Bool) -> Text {
-    separator = if pretty { " = " } else { "=" }
+    separator = if pretty {
+        " = "
+    } else {
+        "="
+    }
     toml_key(key) + separator + toml_value(data, pretty)
 }
 
@@ -65,7 +69,11 @@ toml_value(data: T, pretty: Bool) -> Text = T.type {
         for item in data {
             parts.append(toml_value(item, pretty))
         }
-        separator = if pretty { ", " } else { "," }
+        separator = if pretty {
+            ", "
+        } else {
+            ","
+        }
         "[" + parts.join(separator) + "]"
     }
     Text json(data)
@@ -96,7 +104,6 @@ TomlReader {
 
 toml_bare U8 -> Bool = a >= 'a' and a <= 'z' or a >= 'A' and a <= 'Z' or a >= '0' and a <= '9' or a == '_' or a == '-'
 
-
 from_toml Text -> Result<T> {
     nodes: [TomlNode] = []
     reader = TomlReader { text: a.clone() at: 0 nodes: nodes }
@@ -105,7 +112,11 @@ from_toml Text -> Result<T> {
 }
 
 TomlReader {
-    peek -> U8 = if at < text.size { text.byte(at) } else { 0 }
+    peek -> U8 = if at < text.size {
+        text.byte(at)
+    } else {
+        0
+    }
 
     problem(start: I64, why: Text) -> Text {
         line = 1
@@ -154,20 +165,26 @@ TomlReader {
         children: [Text: I64] = [:]
         items: [I64] = []
         nodes.append(TomlNode {
-            start: start
-            kind: kind
-            scalar: ""
-            children: children
-            items: items
-            declared: false
+                start: start
+                kind: kind
+                scalar: ""
+                children: children
+                items: items
+                declared: false
         })
         nodes.count - 1
     }
 
     digit(byte: U8) -> I64 {
-        if '0' <= byte <= '9' { return I64(byte - '0') }
-        if 'a' <= byte <= 'f' { return I64(byte - 'a') + 10 }
-        if 'A' <= byte <= 'F' { return I64(byte - 'A') + 10 }
+        if '0' <= byte <= '9' {
+            return I64(byte - '0')
+        }
+        if 'a' <= byte <= 'f' {
+            return I64(byte - 'a') + 10
+        }
+        if 'A' <= byte <= 'F' {
+            return I64(byte - 'A') + 10
+        }
         -1
     }
 
@@ -182,21 +199,27 @@ TomlReader {
                 continue
             }
             n = digit(byte)
-            if n < 0 or n >= base { return Err(problem(start, "invalid integer {token}")) }
+            if n < 0 or n >= base {
+                return Err(problem(start, "invalid integer {token}"))
+            }
             if amount > (limit - U128(n)) / U128(base) {
                 return Err(problem(start, "integer out of range"))
             }
             amount = amount * U128(base) + U128(n)
             previous = true
         }
-        if not previous { return Err(problem(start, "invalid integer {token}")) }
+        if not previous {
+            return Err(problem(start, "invalid integer {token}"))
+        }
         Ok("{amount}")
     }
 
     digits(count: I64) -> Result<I64> {
         n = 0
         for i = 0..count {
-            if peek < '0' or peek > '9' { return Err(problem(at, "expected a digit")) }
+            if peek < '0' or peek > '9' {
+                return Err(problem(at, "expected a digit"))
+            }
             n = n * 10 + I64(peek - '0')
             at++
         }
@@ -207,11 +230,15 @@ TomlReader {
         hour = digits(2)?
         need(':')?
         minute = digits(2)?
-        if hour > 23 or minute > 59 { return Err(problem(start, "invalid time")) }
+        if hour > 23 or minute > 59 {
+            return Err(problem(start, "invalid time"))
+        }
         if not offset and peek == ':' {
             at++
             second = digits(2)?
-            if second > 59 { return Err(problem(start, "invalid second")) }
+            if second > 59 {
+                return Err(problem(start, "invalid second"))
+            }
             if peek == '.' {
                 at++
                 digits(1)?
@@ -230,7 +257,11 @@ TomlReader {
             need('-')?
             day = digits(2)?
             leap = year % 4 == 0 and (year % 100 != 0 or year % 400 == 0)
-            february = if leap { 29 } else { 28 }
+            february = if leap {
+                29
+            } else {
+                28
+            }
             days = [31 february 31 30 31 30 31 31 30 31 30 31]
             if month < 1 or month > 12 or day < 1 or day > days[month - 1] {
                 return Err(problem(start, "invalid date"))
@@ -241,7 +272,9 @@ TomlReader {
                 kind = "datetime"
             }
         }
-        if kind != "date" { clock_time(start, false)? }
+        if kind != "date" {
+            clock_time(start, false)?
+        }
         if kind == "datetime" {
             if peek == 'Z' or peek == 'z' {
                 at++
@@ -258,7 +291,9 @@ TomlReader {
     }
 
     newline -> Result {
-        if peek == 13 { at++ }
+        if peek == 13 {
+            at++
+        }
         need('\n')
     }
 
@@ -278,12 +313,20 @@ TomlReader {
             return Ok(letter(27))
         }
         if peek == 'u' or peek == 'U' or peek == 'x' {
-            count = if peek == 'u' { 4 } else if peek == 'U' { 8 } else { 2 }
+            count = if peek == 'u' {
+                4
+            } else if peek == 'U' {
+                8
+            } else {
+                2
+            }
             at++
             code = 0
             for i = 0..count {
                 n = digit(peek)
-                if n < 0 { return Err(problem(at, "expected a hex digit")) }
+                if n < 0 {
+                    return Err(problem(at, "expected a hex digit"))
+                }
                 code = code * 16 + n
                 at++
             }
@@ -292,7 +335,9 @@ TomlReader {
             }
             return Ok(letter(code))
         }
-        if peek == '/' or at == text.size { return Err(problem(at, "invalid escape")) }
+        if peek == '/' or at == text.size {
+            return Err(problem(at, "invalid escape"))
+        }
         reader = JsonReader { text: text.clone() at: at }
         reader.escape {
             Ok(value) {
@@ -309,7 +354,9 @@ TomlReader {
         multi = at + 1 < text.size and peek == quote and text.byte(at + 1) == quote
         if multi {
             at += 2
-            if peek == '\n' or peek == 13 { newline? }
+            if peek == '\n' or peek == 13 {
+                newline?
+            }
         }
         made = ""
         start = at
@@ -319,9 +366,15 @@ TomlReader {
                 at++
                 if multi {
                     while peek == quote and at - first < 5 { at++ }
-                    if at - first < 3 { continue }
+                    if at - first < 3 {
+                        continue
+                    }
                 }
-                end = if multi { at - 4 } else { first - 1 }
+                end = if multi {
+                    at - 4
+                } else {
+                    first - 1
+                }
                 made += text.part(start, end)
                 return Ok(made)
             }
@@ -365,7 +418,11 @@ TomlReader {
 
     table(parent: I64, name: Text, start: I64, many: Bool) -> Result<I64> {
         if not nodes[parent].children.contains(name) {
-            kind = if many { "tables" } else { "table" }
+            kind = if many {
+                "tables"
+            } else {
+                "table"
+            }
             child = add(kind, start)
             nodes[parent].children[name.clone()] = child
         }
@@ -500,7 +557,13 @@ TomlReader {
             return Ok(index)
         }
         if token.starts_with("0x") or token.starts_with("0o") or token.starts_with("0b") {
-            base = if token.byte(1) == 'x' { 16 } else if token.byte(1) == 'o' { 8 } else { 2 }
+            base = if token.byte(1) == 'x' {
+                16
+            } else if token.byte(1) == 'o' {
+                8
+            } else {
+                2
+            }
             decimal = radix(token, start, base)?
             index = add("number", start)
             nodes[index].scalar = decimal
@@ -515,7 +578,9 @@ TomlReader {
             Ok(_) {}
             Err(_) { return Err(problem(start, "invalid value {token}")) }
         }
-        if reader.at != number.size { return Err(problem(start, "invalid value {token}")) }
+        if reader.at != number.size {
+            return Err(problem(start, "invalid value {token}"))
+        }
         index = add("number", start)
         nodes[index].scalar = number
         Ok(index)
@@ -540,7 +605,9 @@ TomlReader {
             nodes[entry].first = first
             after = at
             while after < text.size and text.byte(after) != 10 { after++ }
-            if after < text.size { after++ }
+            if after < text.size {
+                after++
+            }
             nodes[entry].after = after
             space()
             if at < text.size and peek != '#' and peek != '\n' and peek != 13 {
@@ -643,64 +710,98 @@ TomlDocument {
     lookup(path: [Text]) -> Result<I64> {
         index = 0
         for key in path {
-            if not nodes[index].children.contains(key) { return Err("missing key {key}") }
+            if not nodes[index].children.contains(key) {
+                return Err("missing key {key}")
+            }
             index = nodes[index].children[key]
         }
         Ok(index)
     }
 
     change(first: I64, after: I64, replacement: Text) -> Result {
-        if first < 0 or first > after or after > text.size { return Err("invalid edit range") }
+        if first < 0 or first > after or after > text.size {
+            return Err("invalid edit range")
+        }
         updated = ""
-        if first > 0 { updated = text.part(0, first - 1).clone() }
+        if first > 0 {
+            updated = text.part(0, first - 1).clone()
+        }
         updated += replacement
-        if after < text.size { updated += text.part(after, text.size - 1) }
+        if after < text.size {
+            updated += text.part(after, text.size - 1)
+        }
         parsed = toml_document(updated)?
         text = parsed.text
         nodes = parsed.nodes
         Ok
     }
 
-    newline_text = if text.contains(letter(13) + "\n") { letter(13) + "\n" } else { "\n" }
+    newline_text = if text.contains(letter(13) + "\n") {
+        letter(13) + "\n"
+    } else {
+        "\n"
+    }
 
     insert_line(pos: I64, line: Text) -> Result {
-        prefix = if pos > 0 and text.byte(pos - 1) != 10 { newline_text } else { "" }
+        prefix = if pos > 0 and text.byte(pos - 1) != 10 {
+            newline_text
+        } else {
+            ""
+        }
         change(pos, pos, prefix + line + newline_text)
     }
 
     set(section: [Text], key: Text, data: T) -> Result {
         index = lookup(section)?
-        if nodes[index].kind != "table" { return Err("expected a table") }
+        if nodes[index].kind != "table" {
+            return Err("expected a table")
+        }
         encoded = toml_value(data, true)
         if nodes[index].children.contains(key) {
             item = nodes[index].children[key]
-            if nodes[item].kind == "table" or nodes[item].kind == "tables" { return Err("expected a value") }
+            if nodes[item].kind == "table" or nodes[item].kind == "tables" {
+                return Err("expected a value")
+            }
             return change(nodes[item].start, nodes[item].end, encoded)
         }
-        if index != 0 and not nodes[index].declared { return Err("implicit table") }
-        pos = if index == 0 { 0 } else { nodes[index].after }
+        if index != 0 and not nodes[index].declared {
+            return Err("implicit table")
+        }
+        pos = if index == 0 {
+            0
+        } else {
+            nodes[index].after
+        }
         for child in nodes[index].children.keys {
             item = nodes[index].children[child]
-            if nodes[item].kind != "table" and nodes[item].after > pos { pos = nodes[item].after }
+            if nodes[item].kind != "table" and nodes[item].after > pos {
+                pos = nodes[item].after
+            }
         }
         insert_line(pos, toml_key(key) + " = " + encoded)
     }
 
     add_section(path: [Text]) -> Result {
-        if path.is_empty { return Err("missing section name") }
+        if path.is_empty {
+            return Err("missing section name")
+        }
         names: [Text] = []
         for key in path { names.append(toml_key(key.clone())) }
         insert_line(text.size, "[" + names.join(".") + "]")
     }
 
     remove(path: [Text]) -> Result {
-        if path.is_empty { return Err("missing key") }
+        if path.is_empty {
+            return Err("missing key")
+        }
         pending = [lookup(path)?]
         starts: [I64: I64] = [:]
         while not pending.is_empty {
             index = pending[pending.count - 1]
             pending.remove(pending.count - 1)
-            if nodes[index].after >= 0 { starts[nodes[index].first] = nodes[index].after }
+            if nodes[index].after >= 0 {
+                starts[nodes[index].first] = nodes[index].after
+            }
             if nodes[index].kind == "table" {
                 for key in nodes[index].children.keys { pending.append(nodes[index].children[key]) }
             }
@@ -708,14 +809,20 @@ TomlDocument {
                 for child in nodes[index].items { pending.append(child) }
             }
         }
-        if starts.keys.is_empty { return Err("cannot remove inline field") }
+        if starts.keys.is_empty {
+            return Err("cannot remove inline field")
+        }
         updated = ""
         pos = 0
         for first in starts.keys.sorted {
-            if first > pos { updated += text.part(pos, first - 1) }
+            if first > pos {
+                updated += text.part(pos, first - 1)
+            }
             pos = starts[first]
         }
-        if pos < text.size { updated += text.part(pos, text.size - 1) }
+        if pos < text.size {
+            updated += text.part(pos, text.size - 1)
+        }
         change(0, text.size, updated)
     }
 

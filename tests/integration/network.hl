@@ -6,12 +6,14 @@ test asynchronous_tcp {
 
 test_certificate(root: Text) -> Result {
     result = capture_with("openssl", [
-        "req" "-x509" "-newkey" "rsa:2048" "-nodes" "-days" "1"
-        "-subj" "/CN=localhost" "-addext" "subjectAltName=DNS:localhost"
-        "-addext" "basicConstraints=critical,CA:FALSE"
-        "-out" "cert.pem" "-keyout" "key.pem"
-    ], root, [:])?
-    if result.code != 0 { return Err(result.errors) }
+            "req" "-x509" "-newkey" "rsa:2048" "-nodes" "-days" "1"
+            "-subj" "/CN=localhost" "-addext" "subjectAltName=DNS:localhost"
+            "-addext" "basicConstraints=critical,CA:FALSE"
+            "-out" "cert.pem" "-keyout" "key.pem"
+        ], root, [:])?
+    if result.code != 0 {
+        return Err(result.errors)
+    }
     Ok
 }
 
@@ -38,14 +40,18 @@ https_demo(root: Text, compiler: Text) -> Result {
             arguments.append("0")
         }
         result = capture_with("/bin/sh", arguments, "", [
-            "HILEN_WORKERS": "1"
-            "XDG_CACHE_HOME": join_path(root, ".cache")
+                "HILEN_WORKERS": "1"
+                "XDG_CACHE_HOME": join_path(root, ".cache")
         ])?
-        if result.code != 0 { return Err(result.errors) }
+        if result.code != 0 {
+            return Err(result.errors)
+        }
         if result.output != `/health {"message":"ready"}
         /hello {"message":"Hello, Sam!"}
         /missing {"error":"unknown path"}
-        ` { return Err(result.output) }
+        ` {
+            return Err(result.output)
+        }
     }
     Ok
 }
@@ -66,9 +72,11 @@ build_https(root: Text, compiler: Text, name: Text, source: Text, manifest: Text
     config = manifest.split("../../../libraries").join("{repository}/libraries")
     write_file(join_path(folder, "hilen.toml"), config)?
     result = capture_with(compiler, [
-        "-I{repository}/libraries/tls/native" "-L{repository}/target/native" name
-    ], root, ["XDG_CACHE_HOME": join_path(root, ".cache")])?
-    if result.code != 0 { return Err(result.errors) }
+            "-I{repository}/libraries/tls/native" "-L{repository}/target/native" name
+        ], root, ["XDG_CACHE_HOME": join_path(root, ".cache")])?
+    if result.code != 0 {
+        return Err(result.errors)
+    }
     Ok
 }
 
@@ -167,7 +175,9 @@ check_https(root: Text, compiler: Text) -> Result {
     build_https(root, compiler, "app", embed_text("../sources/https/main.hl"), embed_text("../sources/https/hilen.toml"))?
     build_https(root, compiler, "client", embed_text("../sources/https_client/main.hl"), embed_text("../sources/https_client/hilen.toml"))?
     result = capture_with("/bin/sh", ["-c" HTTPS_SESSION], root, [:])?
-    if result.code != 0 { return Err(result.errors) }
+    if result.code != 0 {
+        return Err(result.errors)
+    }
     client = read_file(join_path(root, "client.txt"))?
     if not client.starts_with(`200 ready
     201 Labas, Žeme
@@ -188,7 +198,9 @@ check_https(root: Text, compiler: Text) -> Result {
         return Err(session)
     }
     cancelled = read_file(join_path(root, "cancel.txt"))?
-    if not cancelled.is_empty { return Err(cancelled) }
+    if not cancelled.is_empty {
+        return Err(cancelled)
+    }
     response_is(root, "stop", 200, `{"text":"stopping"}`)?
     response_is(root, "drain", 200, ready)
 }
@@ -207,9 +219,9 @@ reject_wrong_key(root: Text, compiler: Text) -> Result {
     make_folder(other)?
     test_certificate(other)?
     result = capture_with(compiler, [
-        "run" "examples/network/https/main.hl" "--"
-        join_path(root, "cert.pem") join_path(other, "key.pem") "--port" "0"
-    ], "", ["XDG_CACHE_HOME": join_path(root, ".cache")])?
+            "run" "examples/network/https/main.hl" "--"
+            join_path(root, "cert.pem") join_path(other, "key.pem") "--port" "0"
+        ], "", ["XDG_CACHE_HOME": join_path(root, ".cache")])?
     if result.code == 0 or not result.errors.contains("key values mismatch") {
         return Err("{result.code} {result.output} {result.errors}")
     }
@@ -228,7 +240,9 @@ binary_session(root: Text, compiler: Text, source: Text, expected: Text) -> Resu
     test_certificate(root)?
     build_https(root, compiler, "app", source, embed_text("../sources/https/hilen.toml") + "\ntls = \{ path = '../../../libraries/tls' }\n")?
     result = capture_with("app/target/server", [], root, [:])?
-    if result.code != 0 or result.output != expected { return Err("{result.output}{result.errors}") }
+    if result.code != 0 or result.output != expected {
+        return Err("{result.output}{result.errors}")
+    }
     Ok
 }
 
@@ -265,13 +279,23 @@ stream_transfer(root: Text, compiler: Text) -> Result {
     config = embed_text("../sources/transfer/hilen.toml").split("../../../libraries").join("{repo}/libraries")
     write_file(join_path(folder, "hilen.toml"), config)?
     build = capture_with(compiler, ["-O2" "-I{repo}/libraries/tls/native" "-I{repo}/libraries/crypto/native" "-L{repo}/target/native" "transfer"], root, [:])?
-    if build.code != 0 { return Err(build.errors) }
+    if build.code != 0 {
+        return Err(build.errors)
+    }
     binary = "transfer/target/transfer"
-    result = if platform == "macos" { capture_with("/usr/bin/time", ["-l" binary], root, [:])? }
-    else { capture_with(binary, [], root, [:])? }
-    if result.code != 0 or result.output != "104857600\ntrue\n" { return Err("{result.output}{result.errors}") }
+    result = if platform == "macos" {
+        capture_with("/usr/bin/time", ["-l" binary], root, [:])?
+    }
+    else {
+        capture_with(binary, [], root, [:])?
+    }
+    if result.code != 0 or result.output != "104857600\ntrue\n" {
+        return Err("{result.output}{result.errors}")
+    }
     for line in result.errors.lines {
-        if line.contains("maximum resident set size") { print(line.trim) }
+        if line.contains("maximum resident set size") {
+            print(line.trim)
+        }
     }
     Ok
 }

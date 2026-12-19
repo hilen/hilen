@@ -30,8 +30,12 @@ reader -> Result<Reader> {
 
 qualified(full: Text) -> Text {
     parts = full.split(letter(31))
-    if parts.count == 3 { return parts[2] + ":" + parts[1] }
-    if parts.count == 2 { return parts[1].clone() }
+    if parts.count == 3 {
+        return parts[2] + ":" + parts[1]
+    }
+    if parts.count == 2 {
+        return parts[1].clone()
+    }
     full
 }
 
@@ -39,11 +43,15 @@ Reader {
     drop { hl_xml_free(handle) }
 
     feed(chunk: [U8], final: Bool) -> Result<[Event]> {
-        if not hl_xml_feed(handle, chunk, final) { return Err(hl_xml_error(handle)) }
+        if not hl_xml_feed(handle, chunk, final) {
+            return Err(hl_xml_error(handle))
+        }
         result: [Event] = []
         while true {
             kind = hl_xml_field(handle, 0).value_or("")
-            if kind.is_empty { break }
+            if kind.is_empty {
+                break
+            }
             data = hl_xml_field(handle, 1).value_or("")
             item = Event { kind: kind.clone() }
             if kind == "text" {
@@ -54,17 +62,23 @@ Reader {
             } else {
                 item.name = qualified(data.clone())
                 parts = data.split(letter(31))
-                if parts.count > 1 { item.namespace = parts[0].clone() }
+                if parts.count > 1 {
+                    item.namespace = parts[0].clone()
+                }
                 i = 2
                 while true {
                     name = hl_xml_field(handle, i).value_or("")
-                    if name.is_empty { break }
+                    if name.is_empty {
+                        break
+                    }
                     item.attributes[qualified(name)] = hl_xml_field(handle, i + 1).value_or("")
                     i += 2
                 }
             }
             result.append(item)
-            if not hl_xml_next(handle) { break }
+            if not hl_xml_next(handle) {
+                break
+            }
         }
         Ok(result)
     }
@@ -86,7 +100,11 @@ serialize(events: [Event]) -> Result<Text> {
     pending = ""
     for item in events {
         if item.kind == "namespace" {
-            prefix = if item.name.is_empty { "" } else { ":" + item.name }
+            prefix = if item.name.is_empty {
+                ""
+            } else {
+                ":" + item.name
+            }
             pending += " xmlns{prefix}=\"{attribute(item.value)}\""
         } else if item.kind == "start" {
             result += "<{item.name}{pending}"
@@ -99,9 +117,13 @@ serialize(events: [Event]) -> Result<Text> {
             result += "</{item.name}>"
         } else if item.kind == "text" {
             result += escape(item.value)
-        } else { return Err("unknown XML event") }
+        } else {
+            return Err("unknown XML event")
+        }
     }
-    if not pending.is_empty { return Err("unused namespace") }
+    if not pending.is_empty {
+        return Err("unused namespace")
+    }
     parse(result)?
     Ok(result)
 }

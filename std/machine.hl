@@ -6,7 +6,7 @@ import C <hilen_machine.h> {
     hl_build_time -> CText
     hl_build_compiler -> CText
     SampleHandle = MachineSample *
-    hl_sample -> SampleHandle?
+        hl_sample -> SampleHandle?
     hl_sample_free SampleHandle
     hl_os SampleHandle -> CText
     hl_version SampleHandle -> CText
@@ -41,6 +41,7 @@ watch_shutdown -> Result {
 }
 
 shutdown_signal -> I32 = hl_shutdown_signal
+
 restore_signals { hl_restore_signals() }
 
 SystemInfo {
@@ -63,7 +64,9 @@ SystemInfo {
 SystemInfo {
     cpu_percent_since(previous: SystemInfo) -> Result<F64> {
         elapsed = sampled_at - previous.sampled_at
-        if elapsed <= 0.0 or process_cpu_seconds < previous.process_cpu_seconds { return Err("invalid sample interval") }
+        if elapsed <= 0.0 or process_cpu_seconds < previous.process_cpu_seconds {
+            return Err("invalid sample interval")
+        }
         Ok(100.0 * (process_cpu_seconds - previous.process_cpu_seconds) / elapsed)
     }
 }
@@ -74,7 +77,9 @@ system_info -> Result<SystemInfo> {
         None Err("cannot read system information")
         Some(s) {
             cores: I64? = None
-            if hl_physical(s) > 0 { cores = Some(hl_physical(s)) }
+            if hl_physical(s) > 0 {
+                cores = Some(hl_physical(s))
+            }
             info = SystemInfo {
                 hostname: name os: hl_os(s) os_version: hl_version(s)
                 architecture: hl_architecture(s) cpu_model: hl_cpu_model(s)
@@ -102,9 +107,13 @@ import C <hilen_machine.h> <unistd.h> <stdlib.h> {
 }
 
 process_id -> I32 = getpid
+
 user_id -> U32 = getuid
+
 group_id -> U32 = getgid
+
 user_name -> Text = hl_account(false)
+
 group_name -> Text = hl_account(true)
 
 environment -> [Text: Text] {
@@ -112,33 +121,47 @@ environment -> [Text: Text] {
     i = 0
     while true {
         entry: Text = hl_env_at(i)
-        if entry.is_empty { break }
+        if entry.is_empty {
+            break
+        }
         parts = entry.split("=")
-        if parts.count > 1 { result[parts[0]] = parts.slice(1, parts.count - 1).join("=") }
+        if parts.count > 1 {
+            result[parts[0]] = parts.slice(1, parts.count - 1).join("=")
+        }
         i++
     }
     result
 }
 
 set_env(name: Text, value: Text) -> Result {
-    if name.contains(letter(0)) or value.contains(letter(0)) or setenv(name, value, 1) != 0 { return Err("invalid environment variable") }
+    if name.contains(letter(0)) or value.contains(letter(0)) or setenv(name, value, 1) != 0 {
+        return Err("invalid environment variable")
+    }
     Ok
 }
 
 unset_env(name: Text) -> Result {
-    if name.contains(letter(0)) or unsetenv(name) != 0 { return Err("invalid environment variable") }
+    if name.contains(letter(0)) or unsetenv(name) != 0 {
+        return Err("invalid environment variable")
+    }
     Ok
 }
 
 find_executable(name: Text) -> Text? {
-    if name.contains(letter(0)) { return None }
+    if name.contains(letter(0)) {
+        return None
+    }
     if name.contains("/") {
-        if hl_executable(name) { return Some(name) }
+        if hl_executable(name) {
+            return Some(name)
+        }
         return None
     }
     for folder in env("PATH").value_or("/usr/bin:/bin").split(":") {
         path = join_path(folder, name)
-        if hl_executable(path) { return Some(path) }
+        if hl_executable(path) {
+            return Some(path)
+        }
     }
     None
 }

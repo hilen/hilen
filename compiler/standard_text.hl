@@ -3,10 +3,18 @@ view_literal(data: Text) -> Text = "\{{c_quoted(data)}, {data.size}}"
 CEmitter {
     known_text(id: I64) -> Text? {
         expr = program.expressions[id].clone()
-        if expr.ty != TEXT_TYPE { return None }
-        if expr.kind == SyntaxKind.Atom { return Some(program.token(expr.site).value.clone()) }
-        if expr.kind == SyntaxKind.Constant and expr.target >= 0 { return Some(program.constants[expr.target].text.clone()) }
-        if expr.kind != SyntaxKind.Binary or program.token(expr.site).kind != LexKind.Plus { return None }
+        if expr.ty != TEXT_TYPE {
+            return None
+        }
+        if expr.kind == SyntaxKind.Atom {
+            return Some(program.token(expr.site).value.clone())
+        }
+        if expr.kind == SyntaxKind.Constant and expr.target >= 0 {
+            return Some(program.constants[expr.target].text.clone())
+        }
+        if expr.kind != SyntaxKind.Binary or program.token(expr.site).kind != LexKind.Plus {
+            return None
+        }
         left = known_text(expr.args[0])?
         Some(left + known_text(expr.args[1])?)
     }
@@ -21,10 +29,14 @@ CEmitter {
 
     standard_place(id: I64) -> Text? {
         expr = program.expressions[id].clone()
-        if expr.kind == SyntaxKind.Variable { return standard_local(expr.target) }
+        if expr.kind == SyntaxKind.Variable {
+            return standard_local(expr.target)
+        }
         if expr.kind == SyntaxKind.Index {
             owner = program.expressions[expr.args[0]].ty
-            if program.types[owner].element < 0 { return None }
+            if program.types[owner].element < 0 {
+                return None
+            }
             base = standard_place(expr.args[0])?
             at = standard_value(expr.args[1], false)?
             return Some("(*({standard_name(expr.ty)} *)Array_index(&{base}, {at}, &{standard_table(expr.ty)}))")
@@ -33,7 +45,9 @@ CEmitter {
             base = standard_place(expr.args[0])?
             return Some("(*({standard_name(expr.ty)} *){base}->value)")
         }
-        if expr.kind != SyntaxKind.Member or expr.target < 0 or not expr.tags.is_empty { return None }
+        if expr.kind != SyntaxKind.Member or expr.target < 0 or not expr.tags.is_empty {
+            return None
+        }
         base = standard_place(expr.args[0])?
         owner = program.expressions[expr.args[0]].ty
         Some("{base}.{field_path(owner, expr.target)}")
@@ -43,18 +57,27 @@ CEmitter {
         rhs = standard_value(id, true)?
         Some(standard_temp(id, rhs)? + ".view")
     }
+
     standard_view(id: I64) -> Text? {
         expr = program.expressions[id].clone()
-        if expr.ty != TEXT_TYPE { return None }
-        if expr.kind == SyntaxKind.Variable and native_code.views.contains(expr.target) { return standard_local(expr.target) }
-        if expr.kind == SyntaxKind.Constant and expr.target >= 0 { return Some(program.token(expr.site).value.clone()) }
+        if expr.ty != TEXT_TYPE {
+            return None
+        }
+        if expr.kind == SyntaxKind.Variable and native_code.views.contains(expr.target) {
+            return standard_local(expr.target)
+        }
+        if expr.kind == SyntaxKind.Constant and expr.target >= 0 {
+            return Some(program.token(expr.site).value.clone())
+        }
         known_text(id) {
             Some(data) { return Some("(TextView){view_literal(data)}") }
             None {}
         }
         if expr.target == SYSTEM_CALL or expr.target == -10 {
             op = program.token(expr.site).value.clone()
-            if op == "trim" or op == "part" { return standard_text_call(expr, op, true) }
+            if op == "trim" or op == "part" {
+                return standard_text_call(expr, op, true)
+            }
         }
         if expr.kind == SyntaxKind.Variable or expr.kind == SyntaxKind.Member or expr.kind == SyntaxKind.Index {
             return Some(standard_place(id)? + ".view")
@@ -64,19 +87,33 @@ CEmitter {
     }
 
     standard_text_call(expr: ProgramExpr, op: Text, borrow: Bool) -> Text? {
-        if not ["trim" "part" "words" "lines" "split" "count" "size" "byte" "is_empty"].contains(op) { return None }
+        if not ["trim" "part" "words" "lines" "split" "count" "size" "byte" "is_empty"].contains(op) {
+            return None
+        }
         args: [Text] = []
         for arg in expr.args {
-            if program.expressions[arg].ty == TEXT_TYPE { args.append(standard_view(arg)?) }
-            else { args.append(standard_value(arg, false)?) }
+            if program.expressions[arg].ty == TEXT_TYPE {
+                args.append(standard_view(arg)?)
+            }
+            else {
+                args.append(standard_value(arg, false)?)
+            }
         }
-        suffix = if not borrow { "" } else if expr.ty == TEXT_TYPE { "_view" } else { "_views" }
+        suffix = if not borrow {
+            ""
+        } else if expr.ty == TEXT_TYPE {
+            "_view"
+        } else {
+            "_views"
+        }
         Some("Text_{op}{suffix}({args.join(", ")})")
     }
 
     standard_argument(id: I64) -> Text? {
         expr = program.expressions[id].clone()
-        if expr.kind == SyntaxKind.Variable or expr.kind == SyntaxKind.Member or expr.kind == SyntaxKind.Index { return standard_place(id) }
+        if expr.kind == SyntaxKind.Variable or expr.kind == SyntaxKind.Member or expr.kind == SyntaxKind.Index {
+            return standard_place(id)
+        }
         if expr.target == SYSTEM_CALL and program.types[expr.ty].element == TEXT_TYPE {
             key = program.token(expr.site).value.clone()
             pieces = standard_text_call(expr, key, true)?
@@ -87,8 +124,12 @@ CEmitter {
     }
 
     standard_call(expr: ProgramExpr) -> Text? {
-        if expr.target == NO_INDEX { return standard_print(expr.args[0]) }
-        if expr.target < 0 or not native_code.done.contains(expr.target) { return None }
+        if expr.target == NO_INDEX {
+            return standard_print(expr.args[0])
+        }
+        if expr.target < 0 or not native_code.done.contains(expr.target) {
+            return None
+        }
         f = program.functions[expr.target].clone()
         args: [Text] = []
         for i = 0..expr.args.count {
@@ -100,11 +141,15 @@ CEmitter {
                 input = program.expressions[arg].clone()
                 if input.kind == SyntaxKind.Variable and native_code.pointers.contains(input.target) and tail.is_empty {
                     args.append(program.locals[input.target].name.clone())
-                } else { args.append("&{name}{tail}") }
+                } else {
+                    args.append("&{name}{tail}")
+                }
             } else if native_code.views.contains(param) {
                 args.append(standard_view(arg)?)
             } else {
-                if program.locals[param].ty > LAST_BUILTIN and not native_code.functions.contains(program.locals[param].ty) { return None }
+                if program.locals[param].ty > LAST_BUILTIN and not native_code.functions.contains(program.locals[param].ty) {
+                    return None
+                }
                 args.append(standard_value(arg, true)?)
             }
         }
@@ -114,63 +159,113 @@ CEmitter {
     standard_value(id: I64, take: Bool) -> Text? {
         expr = program.expressions[id].clone()
         token = program.token(expr.site)
-        if expr.kind == SyntaxKind.Lambda { return standard_lambda(id, expr) }
-        if expr.target == DYNAMIC_CALL { return standard_invoke(expr) }
+        if expr.kind == SyntaxKind.Lambda {
+            return standard_lambda(id, expr)
+        }
+        if expr.target == DYNAMIC_CALL {
+            return standard_invoke(expr)
+        }
         if expr.ty == REAL_TYPE and (expr.kind == SyntaxKind.Atom or expr.kind == SyntaxKind.Binary or expr.target == MATH_PI or expr.kind == SyntaxKind.Call and native_code.numbers.contains(expr.target)) {
             return standard_real(id, false)
         }
-        if expr.kind == SyntaxKind.Constant and expr.ty == TEXT_TYPE and expr.target >= 0 { return Some("(Text)\{{token.value}, 0}") }
+        if expr.kind == SyntaxKind.Constant and expr.ty == TEXT_TYPE and expr.target >= 0 {
+            return Some("(Text)\{{token.value}, 0}")
+        }
         known_text(id) {
             Some(data) { return Some("(Text)\{{view_literal(data)}, 0}") }
             None {}
         }
         if expr.kind == SyntaxKind.Atom {
-            if token.kind == LexKind.Whole and token.whole < 9223372036854775808 { return Some("{token.whole}") }
-            if real_type(expr.ty) and token.kind != LexKind.Whole { return Some("(double){token.real}") }
-            if expr.ty == BOOL_TYPE { return Some(atom(token)) }
+            if token.kind == LexKind.Whole and token.whole < 9223372036854775808 {
+                return Some("{token.whole}")
+            }
+            if real_type(expr.ty) and token.kind != LexKind.Whole {
+                return Some("(double){token.real}")
+            }
+            if expr.ty == BOOL_TYPE {
+                return Some(atom(token))
+            }
             return None
         }
-        if expr.target == SYSTEM_CALL or expr.target == -10 { return standard_text_call(expr, token.value, false) }
-        if expr.target == HEAP_NEW or expr.target == HEAP_WEAK { return standard_construct(id, expr) }
+        if expr.target == SYSTEM_CALL or expr.target == -10 {
+            return standard_text_call(expr, token.value, false)
+        }
+        if expr.target == HEAP_NEW or expr.target == HEAP_WEAK {
+            return standard_construct(id, expr)
+        }
         if expr.kind == SyntaxKind.Call {
             call = standard_call(expr)?
-            if expr.ty == UNIT_TYPE { return Some(call) }
+            if expr.ty == UNIT_TYPE {
+                return Some(call)
+            }
             native_code.output += "    {standard_name(expr.ty)} called{id} = {call};\n"
             return Some("called{id}")
         }
-        if expr.kind == SyntaxKind.Interpolated { return standard_format(expr, false) }
+        if expr.kind == SyntaxKind.Interpolated {
+            return standard_format(expr, false)
+        }
         if expr.kind == SyntaxKind.Member and expr.target < 0 {
             base = standard_argument(expr.args[0])?
-            if program.types[program.expressions[expr.args[0]].ty].element < 0 { return None }
-            if token.value == "count" { return Some("{base}.count") }
-            if token.value == "is_empty" { return Some("{base}.count == 0") }
+            if program.types[program.expressions[expr.args[0]].ty].element < 0 {
+                return None
+            }
+            if token.value == "count" {
+                return Some("{base}.count")
+            }
+            if token.value == "is_empty" {
+                return Some("{base}.count == 0")
+            }
             return None
         }
         if expr.kind == SyntaxKind.Variable or expr.kind == SyntaxKind.Member or expr.kind == SyntaxKind.Index {
             if take and expr.ty == TEXT_TYPE {
-                if expr.kind == SyntaxKind.Variable and native_code.views.contains(expr.target) { return Some("(Text)\{{standard_local(expr.target)?}, 0}") }
-                if expr.kind != SyntaxKind.Variable or not program.ownership.moves.contains(id) { return Some("Text_clone({standard_view(id)?})") }
+                if expr.kind == SyntaxKind.Variable and native_code.views.contains(expr.target) {
+                    return Some("(Text)\{{standard_local(expr.target)?}, 0}")
+                }
+                if expr.kind != SyntaxKind.Variable or not program.ownership.moves.contains(id) {
+                    return Some("Text_clone({standard_view(id)?})")
+                }
                 name = standard_local(expr.target)?
                 native_code.output += "    Text moved{id} = {name};\n    {name} = (Text)\{0};\n"
                 return Some("moved{id}")
             }
-            if take and program.types[expr.ty].family == "Weak" { return Some("Weak_new({standard_place(id)?})") }
-            if take and expr.ty > LAST_BUILTIN and not standard_drop(expr.ty, "").is_empty { return None }
+            if take and program.types[expr.ty].family == "Weak" {
+                return Some("Weak_new({standard_place(id)?})")
+            }
+            if take and expr.ty > LAST_BUILTIN and not standard_drop(expr.ty, "").is_empty {
+                return None
+            }
             return standard_place(id)
         }
         if expr.kind == SyntaxKind.MethodCall and expr.target == -11 {
-            if expr.ty == TEXT_TYPE { return Some("Text_clone({standard_view(expr.args[0])?})") }
+            if expr.ty == TEXT_TYPE {
+                return Some("Text_clone({standard_view(expr.args[0])?})")
+            }
             return standard_copy(id, expr)
         }
         if expr.kind == SyntaxKind.Binary or expr.kind == SyntaxKind.Comparison {
             if program.expressions[expr.args[0]].ty == TEXT_TYPE {
-                op = if token.kind == LexKind.Plus { "add" } else if token.kind == LexKind.EqualEqual { "eq" } else { return None }
+                op = if token.kind == LexKind.Plus {
+                    "add"
+                } else if token.kind == LexKind.EqualEqual {
+                    "eq"
+                } else {
+                    return None
+                }
                 left = standard_view(expr.args[0])?
                 right = standard_view(expr.args[1])?
                 return Some("Text_{op}({left}, {right})")
             }
-            if expr.ty != INT_TYPE { return None }
-            op = if token.kind == LexKind.Plus { "add" } else if token.kind == LexKind.Star { "mul" } else { return None }
+            if expr.ty != INT_TYPE {
+                return None
+            }
+            op = if token.kind == LexKind.Plus {
+                "add"
+            } else if token.kind == LexKind.Star {
+                "mul"
+            } else {
+                return None
+            }
             left = standard_value(expr.args[0], false)?
             right = standard_value(expr.args[1], false)?
             return Some("int64_{op}({left}, {right})")

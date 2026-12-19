@@ -9,12 +9,18 @@ send_form(folder: Text, action: Text, fields: [Text]) -> Result<Text> {
     }
     args.append("{root}/v1/{action}")
     response = capture_with("curl", args, folder, [:])?
-    if response.code != 0 { return Err("{response.output.trim} {response.errors.trim}") }
+    if response.code != 0 {
+        return Err("{response.output.trim} {response.errors.trim}")
+    }
     Ok(response.output.trim.clone())
 }
 
 publish_upload(folder: Text, official: Bool) -> Result {
-    action = if official { "official" } else { "publish" }
+    action = if official {
+        "official"
+    } else {
+        "publish"
+    }
     names = release_index(join_path(folder, "index"))?.keys.sorted
     fields = ["index=@index"]
     size = file_info(join_path(folder, "index"))?.size
@@ -27,9 +33,13 @@ publish_upload(folder: Text, official: Bool) -> Result {
         }
         if length > UPLOAD_CHUNK {
             prefix = "pieces-{name}-"
-            if run_with("split", ["-b" "{UPLOAD_CHUNK}" name.clone() prefix], folder, [:])? != 0 { return Err("cannot split {name}") }
+            if run_with("split", ["-b" "{UPLOAD_CHUNK}" name.clone() prefix], folder, [:])? != 0 {
+                return Err("cannot split {name}")
+            }
             for piece in read_folder(folder)?.sorted {
-                if not piece.starts_with(prefix) { continue }
+                if not piece.starts_with(prefix) {
+                    continue
+                }
                 if size > 0 {
                     send_form(folder, "part", fields)?
                     fields = []

@@ -17,12 +17,16 @@ test a_block_holds_handles_a_freeing_function_and_heads {
     expect(program.headers.join("|") == "sqlite3.h")
     handles: [Text] = []
     for ty in program.types {
-        if ty.name == "SQLite3" or ty.name == "Destructor" { handles.append("{ty.name}={ty.c_type}") }
+        if ty.name == "SQLite3" or ty.name == "Destructor" {
+            handles.append("{ty.name}={ty.c_type}")
+        }
     }
     expect(handles.join("|") == "SQLite3=sqlite3 *|Destructor=sqlite3_destructor_type")
     names: [Text] = []
     for func in program.functions {
-        if func.foreign { names.append(func.name.clone()) }
+        if func.foreign {
+            names.append(func.name.clone())
+        }
     }
     expect(names.join("|") == "SQLITE_TRANSIENT|sqlite3_open|sqlite3_close|sqlite3_initialize")
     constant = program.functions[0]

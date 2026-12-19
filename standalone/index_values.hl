@@ -1,5 +1,7 @@
 index_output(ty: Text) -> Text {
-    if not ty.contains(" -> ") { return ty.clone() }
+    if not ty.contains(" -> ") {
+        return ty.clone()
+    }
     parts = ty.split(" -> ")
     parts[parts.count - 1].clone()
 }
@@ -7,13 +9,19 @@ index_output(ty: Text) -> Text {
 index_type_args(ty: Text) -> [Text] {
     args: [Text] = []
     code = index_inner(ty)
-    if code.is_empty { return args }
+    if code.is_empty {
+        return args
+    }
     start = 0
     depth = 0
     for i = 0..code.size {
         b = code.byte(i)
-        if b == '<' or b == '[' { depth++ }
-        if b == '>' or b == ']' { depth = depth - 1 }
+        if b == '<' or b == '[' {
+            depth++
+        }
+        if b == '>' or b == ']' {
+            depth = depth - 1
+        }
         if b == ',' and depth == 0 {
             args.append(code.part(start, i - 1).trim.clone())
             start = i + 1
@@ -24,14 +32,22 @@ index_type_args(ty: Text) -> [Text] {
 }
 
 index_replace(ty: Text, word: Text, value: Text) -> Text {
-    if ty == word { return value.clone() }
-    if ty == "{word}?" { return "{value}?" }
-    if ty == "[{word}]" { return "[{value}]" }
+    if ty == word {
+        return value.clone()
+    }
+    if ty == "{word}?" {
+        return "{value}?"
+    }
+    if ty == "[{word}]" {
+        return "[{value}]"
+    }
     if ty.contains("<") {
         result = ""
         start = 0
         for token in compiler.scan(ty.clone()) {
-            if token.kind != compiler.LexKind.Ident or token.value != word { continue }
+            if token.kind != compiler.LexKind.Ident or token.value != word {
+                continue
+            }
             result += ty.part(start, token.start.offset - 1)
             result += value
             start = token.end
@@ -43,62 +59,112 @@ index_replace(ty: Text, word: Text, value: Text) -> Text {
 
 EditorIndex {
     mark(pos: I64, key: Text) {
-        if pos < 0 or pos >= tree.tokens.count or key.is_empty { return }
+        if pos < 0 or pos >= tree.tokens.count or key.is_empty {
+            return
+        }
         token = tree.tokens[pos].clone()
-        if token.start.offset >= token.end { return }
+        if token.start.offset >= token.end {
+            return
+        }
         bindings[token.start.offset] = key.clone()
-        if entries.contains(key) { roles[token.start.offset] = entries[key].role }
+        if entries.contains(key) {
+            roles[token.start.offset] = entries[key].role
+        }
     }
 
     local(scope: I64, pos: I64, ty: Text, role: I64) {
-        if pos < 0 or pos >= tree.tokens.count or scope < 0 { return }
+        if pos < 0 or pos >= tree.tokens.count or scope < 0 {
+            return
+        }
         token = tree.tokens[pos].clone()
-        if token.value == "_" or token.value.is_empty { return }
+        if token.value == "_" or token.value.is_empty {
+            return
+        }
         key = "{scope}.{token.value}"
         if not entries.contains(key) {
             item = EditorName { name: token.value.clone() role: role start: token.start.offset end: token.end ty: ty.clone() }
             add_local(scope, item)
         }
-        if ty.starts_with("Weak<") { entries[key].ty = ty.clone() }
-        else if fixed.contains(token.start.offset) { entries[key].ty = fixed[token.start.offset].clone() }
-        else if entries[key].ty.is_empty { entries[key].ty = ty }
+        if ty.starts_with("Weak<") {
+            entries[key].ty = ty.clone()
+        }
+        else if fixed.contains(token.start.offset) {
+            entries[key].ty = fixed[token.start.offset].clone()
+        }
+        else if entries[key].ty.is_empty {
+            entries[key].ty = ty
+        }
         mark(pos, key)
     }
 
     result_of(key: Text, owner: Text) -> Text {
         ty = type_of(key)
-        if ty.is_empty or owner.is_empty { return ty }
+        if ty.is_empty or owner.is_empty {
+            return ty
+        }
         base = index_base(owner)
-        if ty == base and not owner.ends_with("?") { return owner.clone() }
+        if ty == base and not owner.ends_with("?") {
+            return owner.clone()
+        }
         values = index_type_args(owner)
         if not values.is_empty {
             if parameters.contains(base) and not parameters[base].is_empty {
                 for i = 0..parameters[base].count {
-                    v = if i < values.count { values[i].clone() } else { values[0].clone() }
+                    v = if i < values.count {
+                        values[i].clone()
+                    } else {
+                        values[0].clone()
+                    }
                     ty = index_replace(ty, parameters[base][i], v)
                 }
-            } else { ty = index_replace(ty, "T", values[0]) }
+            } else {
+                ty = index_replace(ty, "T", values[0])
+            }
         }
         ty
     }
 
     property(owner: Text, name: Text, inputs: [Text]) -> Text {
         base = index_base(owner)
-        first = if inputs.is_empty { "" } else { inputs[0].clone() }
-        if name == "new" and not first.is_empty { return "{base}<{first}>" }
-        if (name == "await" or name == "join") and (base == "Future" or base == "Task") { return index_inner(owner) }
-        if base == "Array" {
-            if name == "filter" or name == "reversed" or name == "sorted" { return owner.clone() }
-            if name == "first" or name == "last" { return "{index_element(owner)}?" }
-            if name == "fold" { return first }
+        first = if inputs.is_empty {
+            ""
+        } else {
+            inputs[0].clone()
         }
-        if base == "Dictionary" and name == "get" { return "{index_inner(owner).split(": ").last!}?" }
+        if name == "new" and not first.is_empty {
+            return "{base}<{first}>"
+        }
+        if (name == "await" or name == "join") and (base == "Future" or base == "Task") {
+            return index_inner(owner)
+        }
+        if base == "Array" {
+            if name == "filter" or name == "reversed" or name == "sorted" {
+                return owner.clone()
+            }
+            if name == "first" or name == "last" {
+                return "{index_element(owner)}?"
+            }
+            if name == "fold" {
+                return first
+            }
+        }
+        if base == "Dictionary" and name == "get" {
+            return "{index_inner(owner).split(": ").last!}?"
+        }
         key = member(owner, name)
         ty = result_of(key, owner)
-        if name == "weak" and base == "Heap" { return "Weak<{index_inner(owner)}>" }
-        if name == "receive" and base == "Channel" { return "Future<{index_inner(owner)}?>" }
-        if name == "lock" and base == "Mutex" { return "MutexLock<{index_inner(owner)}>" }
-        if name == "await" and base == "MutexLock" { return "MutexGuard<{index_inner(owner)}>" }
+        if name == "weak" and base == "Heap" {
+            return "Weak<{index_inner(owner)}>"
+        }
+        if name == "receive" and base == "Channel" {
+            return "Future<{index_inner(owner)}?>"
+        }
+        if name == "lock" and base == "Mutex" {
+            return "MutexLock<{index_inner(owner)}>"
+        }
+        if name == "await" and base == "MutexLock" {
+            return "MutexGuard<{index_inner(owner)}>"
+        }
         ty
     }
 
@@ -106,25 +172,43 @@ EditorIndex {
         node = tree.nodes[id].clone()
         name = index_name(tree, node)
         key = member(ty, name)
-        if not entries.contains(key) and variants.contains(name) { key = variants[name].clone() }
-        if not entries.contains(key) { return }
+        if not entries.contains(key) and variants.contains(name) {
+            key = variants[name].clone()
+        }
+        if not entries.contains(key) {
+            return
+        }
         mark(node.token, key.clone())
         params = entries[key].params.clone()
         for i = 1..node.parts.count {
             sub = tree.nodes[node.parts[i]].clone()
-            inner = if i <= params.count { index_replace(params[i - 1], "T", index_inner(ty)) } else { "" }
-            if sub.kind == compiler.SyntaxKind.Pattern { pattern_names(scope, node.parts[i], inner) }
-            else { local(scope, sub.token, inner, 6) }
+            inner = if i <= params.count {
+                index_replace(params[i - 1], "T", index_inner(ty))
+            } else {
+                ""
+            }
+            if sub.kind == compiler.SyntaxKind.Pattern {
+                pattern_names(scope, node.parts[i], inner)
+            }
+            else {
+                local(scope, sub.token, inner, 6)
+            }
         }
     }
 
     infer(scope: I64, id: I64) -> Text {
-        if id < 0 { return "" }
+        if id < 0 {
+            return ""
+        }
         node = tree.nodes[id].clone()
         pos = node.token
         name = index_name(tree, node)
         parts = node.parts.clone()
-        owner = if scope < 0 { "" } else { scopes[scope].owner.clone() }
+        owner = if scope < 0 {
+            ""
+        } else {
+            scopes[scope].owner.clone()
+        }
         token = tree.tokens[pos].clone()
         node.kind {
             Atom {
@@ -141,7 +225,9 @@ EditorIndex {
             }
             Interpolated {
                 for i = 0..parts.count {
-                    if i % 2 == 1 { infer(scope, parts[i]); }
+                    if i % 2 == 1 {
+                        infer(scope, parts[i]);
+                    }
                 }
                 return "Text"
             }
@@ -154,7 +240,9 @@ EditorIndex {
                 return type_of(key)
             }
             TypeOf {
-                if pos + 2 < tree.tokens.count { roles[tree.tokens[pos + 2].start.offset] = 0 }
+                if pos + 2 < tree.tokens.count {
+                    roles[tree.tokens[pos + 2].start.offset] = 0
+                }
                 return "Type"
             }
             Literal {
@@ -176,7 +264,11 @@ EditorIndex {
                 }
                 if parameters.contains(name) and parameters[name].count == types.count and not types.is_empty {
                     used: [Text] = []
-                    for ty in types { used.append(if ty.starts_with("[") { index_element(ty) } else { ty.clone() }) }
+                    for ty in types { used.append(if ty.starts_with("[") {
+                                index_element(ty)
+                            } else {
+                                ty.clone()
+                    }) }
                     return "{name}<{used.join(", ")}>"
                 }
                 return name
@@ -184,7 +276,9 @@ EditorIndex {
             Declare {
                 rhs = infer(scope, parts[1])
                 ty = index_type(tree, parts[0])
-                if ty.is_empty { ty = rhs }
+                if ty.is_empty {
+                    ty = rhs
+                }
                 local(scope, pos, ty, 6)
                 return ""
             }
@@ -194,9 +288,15 @@ EditorIndex {
                 if left.kind == compiler.SyntaxKind.Variable {
                     word = index_name(tree, left)
                     key = local_key(scope, word)
-                    if entries.contains(key) and entries[key].role == 7 { mark(left.token, key) }
-                    else { local(scope, left.token, rhs, 6) }
-                } else { infer(scope, parts[0]); }
+                    if entries.contains(key) and entries[key].role == 7 {
+                        mark(left.token, key)
+                    }
+                    else {
+                        local(scope, left.token, rhs, 6)
+                    }
+                } else {
+                    infer(scope, parts[0]);
+                }
                 return ""
             }
             Update {
@@ -205,7 +305,9 @@ EditorIndex {
                 if before == "I64" and after == "F64" {
                     left = tree.nodes[parts[0]].clone()
                     key = local_key(scope, index_name(tree, left))
-                    if entries.contains(key) and entries[key].role == 6 { entries[key].ty = after }
+                    if entries.contains(key) and entries[key].role == 6 {
+                        entries[key].ty = after
+                    }
                 }
                 return ""
             }
@@ -240,8 +342,12 @@ EditorIndex {
                 infer(scope, parts[0])
                 yes = infer(scope, parts[1])
                 no = infer(scope, parts[2])
-                if parts[2] < 0 { return "" }
-                if yes.is_empty or yes == "I64" and no == "C" { return no }
+                if parts[2] < 0 {
+                    return ""
+                }
+                if yes.is_empty or yes == "I64" and no == "C" {
+                    return no
+                }
                 return yes
             }
             MatchValue {
@@ -251,38 +357,56 @@ EditorIndex {
                     arm = tree.nodes[parts[i]].clone()
                     pattern_names(scope, arm.parts[0], ty.clone())
                     branch = infer(scope, arm.parts[1])
-                    if result.is_empty { result = branch }
+                    if result.is_empty {
+                        result = branch
+                    }
                 }
                 return result
             }
             Binary {
                 left = infer(scope, parts[0])
                 right = infer(scope, parts[1])
-                if left == "C" or right == "C" { return "C" }
-                if left == "Text" or right == "Text" { return "Text" }
-                if left == "T" or right == "T" { return "" }
+                if left == "C" or right == "C" {
+                    return "C"
+                }
+                if left == "Text" or right == "Text" {
+                    return "Text"
+                }
+                if left == "T" or right == "T" {
+                    return ""
+                }
                 if entries.contains(index_base(left)) and not ["F64" "I64" "F32"].contains(left) {
                     if name == "*" and left == right and not left.contains("<") {
                         for key in order {
                             item = entries[key]
-                            if item.owner == left and item.name == name and item.params.count == 1 and item.params[0] == right { return item.ty.clone() }
+                            if item.owner == left and item.name == name and item.params.count == 1 and item.params[0] == right {
+                                return item.ty.clone()
+                            }
                         }
                     }
                     return left
                 }
-                if index_upper(right) and right != "I64" and right != "F64" { return right }
-                if left == "F64" or right == "F64" { return "F64" }
+                if index_upper(right) and right != "I64" and right != "F64" {
+                    return right
+                }
+                if left == "F64" or right == "F64" {
+                    return "F64"
+                }
                 return left
             }
             Comparison {
                 for i = 0..parts.count {
-                    if i % 2 == 0 { infer(scope, parts[i]); }
+                    if i % 2 == 0 {
+                        infer(scope, parts[i]);
+                    }
                 }
                 return "Bool"
             }
             Unary {
                 base = infer(scope, parts[0])
-                if token.kind == compiler.LexKind.Exclamation or token.kind == compiler.LexKind.Question { return index_inner(base) }
+                if token.kind == compiler.LexKind.Exclamation or token.kind == compiler.LexKind.Question {
+                    return index_inner(base)
+                }
                 return base
             }
             Schedule {
@@ -293,12 +417,16 @@ EditorIndex {
                 ty = ""
                 for p in parts {
                     next = infer(scope, p)
-                    if ty.is_empty or next == "F64" { ty = next }
+                    if ty.is_empty or next == "F64" {
+                        ty = next
+                    }
                 }
                 return "[{ty}]"
             }
             DictionaryValue {
-                if parts.is_empty { return "[:]" }
+                if parts.is_empty {
+                    return "[:]"
+                }
                 key = infer(scope, parts[0])
                 value = infer(scope, parts[1])
                 return "[{key}: {value}]"

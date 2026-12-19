@@ -8,25 +8,35 @@ read_packet -> Result<Text> {
         read_line {
             None { return Ok("") }
             Some(line) {
-                if line.is_empty { break }
+                if line.is_empty {
+                    break
+                }
                 if line.starts_with("Content-Length:") {
                     raw = line.part(15, line.size - 1).trim
-                    if raw.is_empty { return Err("missing message length") }
+                    if raw.is_empty {
+                        return Err("missing message length")
+                    }
                     length = 0
                     for digit in raw.bytes {
-                        if digit < '0' or digit > '9' or length > 6710886 { return Err("invalid message length") }
+                        if digit < '0' or digit > '9' or length > 6710886 {
+                            return Err("invalid message length")
+                        }
                         length = length * 10 + I64(digit) - 48
                     }
                 }
             }
         }
     }
-    if length <= 0 { return Err("invalid message length") }
+    if length <= 0 {
+        return Err("invalid message length")
+    }
     data: [U8] = []
     data.reserve(length)
     for i = 0..length {
         byte = getchar()
-        if byte < 0 { return Err("incomplete editor message") }
+        if byte < 0 {
+            return Err("incomplete editor message")
+        }
         data.append(U8(byte))
     }
     Text.from_bytes(data)
@@ -46,12 +56,24 @@ rpc_error(id: Text, code: I64, message: Text) {
 
 rpc_parts(raw: Text, object: Bool) -> Result<[Text: Text]> {
     fields: [Text: Text] = [:]
-    if raw.is_empty or raw == "null" { return Ok(fields) }
+    if raw.is_empty or raw == "null" {
+        return Ok(fields)
+    }
     reader = JsonReader { text: raw.clone() at: 0 }
     reader.space()
-    open: U8 = if object { '{' } else { '[' }
-    close: U8 = if object { '}' } else { ']' }
-    if reader.peek != open { return Err("invalid editor parameters") }
+    open: U8 = if object {
+        '{'
+    } else {
+        '['
+    }
+    close: U8 = if object {
+        '}'
+    } else {
+        ']'
+    }
+    if reader.peek != open {
+        return Err("invalid editor parameters")
+    }
     reader.at++
     reader.space()
     while reader.peek != close {
@@ -59,7 +81,9 @@ rpc_parts(raw: Text, object: Bool) -> Result<[Text: Text]> {
         if object {
             key = reader.quoted?
             reader.space()
-            if reader.peek != ':' { return Err("expected a colon") }
+            if reader.peek != ':' {
+                return Err("expected a colon")
+            }
             reader.at++
             reader.space()
         }
@@ -67,8 +91,12 @@ rpc_parts(raw: Text, object: Bool) -> Result<[Text: Text]> {
         reader.skip?
         fields[key] = raw.part(start, reader.at - 1).clone()
         reader.space()
-        if reader.peek == close { break }
-        if reader.peek != ',' { return Err("expected a comma") }
+        if reader.peek == close {
+            break
+        }
+        if reader.peek != ',' {
+            return Err("expected a comma")
+        }
         reader.at++
         reader.space()
     }
@@ -77,11 +105,17 @@ rpc_parts(raw: Text, object: Bool) -> Result<[Text: Text]> {
 
 rpc_object(raw: Text) -> Result<[Text: Text]> = rpc_parts(raw, true)
 
-rpc_field(fields: [Text: Text], key: Text) -> Text = if fields.contains(key) { fields[key].clone() } else { "null" }
+rpc_field(fields: [Text: Text], key: Text) -> Text = if fields.contains(key) {
+    fields[key].clone()
+} else {
+    "null"
+}
 
 rpc_text(fields: [Text: Text], key: Text) -> Result<Text> {
     raw = rpc_field(fields, key)
-    if raw == "null" { return Ok("") }
+    if raw == "null" {
+        return Ok("")
+    }
     reader = JsonReader { text: raw at: 0 }
     reader.quoted
 }
@@ -100,32 +134,50 @@ serve_editor -> Result<U8> {
     editor = Editor {}
     while true {
         packet = read_packet?
-        if packet.is_empty { break }
+        if packet.is_empty {
+            break
+        }
         rpc_object(packet) {
             Err(why) rpc_error("null", -32700, why)
             Ok(message) {
                 method = rpc_text(message, "method")?
-                if method == "exit" { return Ok(if editor.stopping { 0 } else { 1 }) }
+                if method == "exit" {
+                    return Ok(if editor.stopping {
+                            0
+                        } else {
+                            1
+                    })
+                }
                 id = rpc_field(message, "id")
-                if method.is_empty { continue }
+                if method.is_empty {
+                    continue
+                }
                 if method == "shutdown" {
                     editor.stopping = true
                     rpc_result(id, "null")
                     continue
                 }
                 if editor.stopping {
-                    if id != "null" { rpc_error(id, -32600, "server is shutting down") }
+                    if id != "null" {
+                        rpc_error(id, -32600, "server is shutting down")
+                    }
                     continue
                 }
                 editor.handle(method, rpc_field(message, "params")) {
                     Ok(answer) {
                         if id != "null" {
-                            if answer.is_empty { rpc_error(id, -32601, "unknown method {method}") }
-                            else { rpc_result(id, answer) }
+                            if answer.is_empty {
+                                rpc_error(id, -32601, "unknown method {method}")
+                            }
+                            else {
+                                rpc_result(id, answer)
+                            }
                         }
                     }
                     Err(why) {
-                        if id != "null" { rpc_error(id, -32602, why) }
+                        if id != "null" {
+                            rpc_error(id, -32602, why)
+                        }
                     }
                 }
             }

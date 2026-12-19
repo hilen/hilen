@@ -27,11 +27,19 @@ CEmitter {
             hold(arg, false)
             args.append("t{arg}")
         }
-        if name == "size" { return Ok("(int64_t){args[0]}.size") }
-        if name == "is_empty" { return Ok("{args[0]}.size == 0") }
-        if name == "part" or name == "byte" { args.append("__builtin_FILE(), __builtin_LINE()") }
+        if name == "size" {
+            return Ok("(int64_t){args[0]}.size")
+        }
+        if name == "is_empty" {
+            return Ok("{args[0]}.size == 0")
+        }
+        if name == "part" or name == "byte" {
+            args.append("__builtin_FILE(), __builtin_LINE()")
+        }
         list = args.join(", ")
-        if name == "part" { return Ok("h_Text_part_view({list})") }
+        if name == "part" {
+            return Ok("h_Text_part_view({list})")
+        }
         Ok("h_{name}({list})")
     }
 }

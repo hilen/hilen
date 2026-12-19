@@ -5,7 +5,13 @@ operand(kind: compiler.OperandKind, known: Bool) -> compiler.Operand {
 operands -> [compiler.Operand] {
     types: [compiler.Operand] = []
     for spec in number_types {
-        kind = if spec.real { compiler.OperandKind.Floating } else if spec.signed { compiler.OperandKind.Signed } else { compiler.OperandKind.Unsigned }
+        kind = if spec.real {
+            compiler.OperandKind.Floating
+        } else if spec.signed {
+            compiler.OperandKind.Signed
+        } else {
+            compiler.OperandKind.Unsigned
+        }
         types.append(compiler.Operand { kind: kind known: true bits: spec.bits })
     }
     types += [
@@ -35,78 +41,160 @@ expected_rule(op: compiler.Operation, a: I64, b: I64, ordered: Bool, types: [com
     whole_right = b >= 2 and b <= 12
     op {
         RangeEnds {
-            if left.known and a > 12 { return InvalidLeft }
-            if right.known and b > 12 { return InvalidRight }
-            if a == 13 or b == 13 { return Wait }
-            if open { return Infer }
-            if a == b or a < 12 and b < 12 and fits_exactly(right.spec, left.spec) { return UseLeft }
-            if fits { return UseRight }
+            if left.known and a > 12 {
+                return InvalidLeft
+            }
+            if right.known and b > 12 {
+                return InvalidRight
+            }
+            if a == 13 or b == 13 {
+                return Wait
+            }
+            if open {
+                return Infer
+            }
+            if a == b or a < 12 and b < 12 and fits_exactly(right.spec, left.spec) {
+                return UseLeft
+            }
+            if fits {
+                return UseRight
+            }
             return NumbersDiffer
         }
         Negate {
-            if left.kind == compiler.OperandKind.Unsigned { return Reject }
-            if a <= 12 { return Accept }
-            if not left.known { return Wait }
+            if left.kind == compiler.OperandKind.Unsigned {
+                return Reject
+            }
+            if a <= 12 {
+                return Accept
+            }
+            if not left.known {
+                return Wait
+            }
             return Overload
         }
-        Complement { if whole_left { return Bitwise } return Logical }
-        Logic { if whole_left and whole_right { return Bitwise } return Logical }
+        Complement {
+            if whole_left {
+                return Bitwise
+            } return Logical
+        }
+        Logic {
+            if whole_left and whole_right {
+                return Bitwise
+            } return Logical
+        }
         Shift {
-            if left.known and not whole_left { return InvalidLeft }
-            if right.known and not whole_right { return InvalidRight }
+            if left.known and not whole_left {
+                return InvalidLeft
+            }
+            if right.known and not whole_right {
+                return InvalidRight
+            }
             return Accept
         }
         Convert {
-            if not left.known or a == b { return Accept }
-            if a < 12 { return Widen }
+            if not left.known or a == b {
+                return Accept
+            }
+            if a < 12 {
+                return Widen
+            }
             return Reject
         }
-        WithoutElse { if a == 13 or a == 16 { return Accept } return Reject }
+        WithoutElse {
+            if a == 13 or a == 16 {
+                return Accept
+            } return Reject
+        }
         JoinBranches {
-            if open { return Infer }
-            if not same { return TypesDiffer }
-            if a == 13 { return UseRight }
+            if open {
+                return Infer
+            }
+            if not same {
+                return TypesDiffer
+            }
+            if a == 13 {
+                return UseRight
+            }
             return UseLeft
         }
         Assign {
-            if open { return Infer }
-            if same { return Accept }
-            if fits { return Widen }
+            if open {
+                return Infer
+            }
+            if same {
+                return Accept
+            }
+            if fits {
+                return Widen
+            }
             return Reject
         }
         Optional {
-            if not right.known { return Reject }
-            if a == 12 and b < 12 { return Infer }
-            if not left.known { return Reject }
-            if same { return Accept }
-            if fits { return Widen }
+            if not right.known {
+                return Reject
+            }
+            if a == 12 and b < 12 {
+                return Infer
+            }
+            if not left.known {
+                return Reject
+            }
+            if same {
+                return Accept
+            }
+            if fits {
+                return Widen
+            }
             return Reject
         }
         _ {}
     }
     if a <= 12 and b <= 12 {
-        if open { return Infer }
-        if fits { return UseRight }
-        if fits_exactly(right.spec, left.spec) { return UseLeft }
+        if open {
+            return Infer
+        }
+        if fits {
+            return UseRight
+        }
+        if fits_exactly(right.spec, left.spec) {
+            return UseLeft
+        }
         return NumbersDiffer
     }
     if op == compiler.Operation.Arithmetic {
-        if not left.known or not right.known { return Wait }
+        if not left.known or not right.known {
+            return Wait
+        }
         return Overload
     }
     if op == compiler.Operation.Ordering {
-        if a >= 20 and a <= 22 and not ordered { return NoOrder }
+        if a >= 20 and a <= 22 and not ordered {
+            return NoOrder
+        }
         if a == 15 or a >= 20 and a <= 22 {
-            if same { return Accept }
+            if same {
+                return Accept
+            }
             return TypesDiffer
         }
-        if b == 15 and not left.known { return Accept }
-        if left.known and a >= 12 { return InvalidLeft }
-        if right.known and b >= 12 { return InvalidRight }
+        if b == 15 and not left.known {
+            return Accept
+        }
+        if left.known and a >= 12 {
+            return InvalidLeft
+        }
+        if right.known and b >= 12 {
+            return InvalidRight
+        }
         return Accept
     }
-    if a == 16 or a == 18 or a == 19 or a == 23 { return NoEquality }
-    if not same { return TypesDiffer }
+    if a == 16 or a == 18 or a == 19 or a == 23 {
+        return NoEquality
+    }
+    if not same {
+        return TypesDiffer
+    }
     compiler.ExpressionRule.Accept
 }
 
@@ -124,7 +212,9 @@ test operator_and_conversion_rules_match {
                 for ordered in [false true] {
                     actual = compiler.expression_rule(op, types[a], types[b], a == b, ordered)
                     expected = expected_rule(op, a, b, ordered, types)
-                    if actual != expected { print("{op} {a} {b} {ordered}") }
+                    if actual != expected {
+                        print("{op} {a} {b} {ordered}")
+                    }
                     expect(actual == expected)
                 }
             }
@@ -139,10 +229,18 @@ test branch_results_match_for_exits_and_unsettled_values {
             joined = expected_rule(compiler.Operation.JoinBranches, a, b, false, types)
             for mask = 0..8 {
                 rule = compiler.branch_rule(joined, bit(mask, 0), bit(mask, 1), bit(mask, 2))
-                if bit(mask, 0) { expect(rule == compiler.ExpressionRule.UseRight) }
-                else if bit(mask, 1) { expect(rule == compiler.ExpressionRule.UseLeft) }
-                else if bit(mask, 2) and joined == compiler.ExpressionRule.TypesDiffer { expect(rule == compiler.ExpressionRule.Wait) }
-                else { expect(rule == joined) }
+                if bit(mask, 0) {
+                    expect(rule == compiler.ExpressionRule.UseRight)
+                }
+                else if bit(mask, 1) {
+                    expect(rule == compiler.ExpressionRule.UseLeft)
+                }
+                else if bit(mask, 2) and joined == compiler.ExpressionRule.TypesDiffer {
+                    expect(rule == compiler.ExpressionRule.Wait)
+                }
+                else {
+                    expect(rule == joined)
+                }
             }
         }
     }
@@ -155,11 +253,17 @@ check_tree(op: compiler.TreeRule, rule: compiler.ExpressionRule, left: compiler.
     root = op
     result = 0
     if op == compiler.TreeRule.Binary {
-        if rule == compiler.ExpressionRule.NumbersDiffer { root = compiler.TreeRule.Incompatible }
-        else if rule == compiler.ExpressionRule.UseRight or left.kind == compiler.OperandKind.OpenNumber { result = 1 }
+        if rule == compiler.ExpressionRule.NumbersDiffer {
+            root = compiler.TreeRule.Incompatible
+        }
+        else if rule == compiler.ExpressionRule.UseRight or left.kind == compiler.OperandKind.OpenNumber {
+            result = 1
+        }
     } else if rule == compiler.ExpressionRule.Logical {
         result = 2
-        if op == compiler.TreeRule.Exclusive { root = compiler.TreeRule.NotEqual }
+        if op == compiler.TreeRule.Exclusive {
+            root = compiler.TreeRule.NotEqual
+        }
     } else if op == compiler.TreeRule.Complement {
         root = compiler.TreeRule.Flip
     } else if rule == compiler.ExpressionRule.Bitwise {
@@ -168,10 +272,16 @@ check_tree(op: compiler.TreeRule, rule: compiler.ExpressionRule, left: compiler.
             Disjunction compiler.TreeRule.BitOr
             _ compiler.TreeRule.BitXor
         }
-        if left.kind == compiler.OperandKind.OpenNumber { result = 1 }
+        if left.kind == compiler.OperandKind.OpenNumber {
+            result = 1
+        }
         else if numeric_right and not same {
-            if fits_exactly(left.spec, right.spec) { result = 1 }
-            else if not fits_exactly(right.spec, left.spec) { root = compiler.TreeRule.Incompatible }
+            if fits_exactly(left.spec, right.spec) {
+                result = 1
+            }
+            else if not fits_exactly(right.spec, left.spec) {
+                root = compiler.TreeRule.Incompatible
+            }
         }
     }
     expect(tree.root == root)
@@ -188,7 +298,11 @@ test operator_trees_match_for_numeric_conversions_and_open_literals {
     for i in indices {
         a = types[i]
         check_tree(compiler.TreeRule.Negative, compiler.ExpressionRule.Accept, a, a, true)
-        complement = if a.integer { compiler.ExpressionRule.Bitwise } else { compiler.ExpressionRule.Logical }
+        complement = if a.integer {
+            compiler.ExpressionRule.Bitwise
+        } else {
+            compiler.ExpressionRule.Logical
+        }
         check_tree(compiler.TreeRule.Complement, complement, a, a, true)
         if a.bits > 0 {
             for left in [true false] {
@@ -202,7 +316,11 @@ test operator_trees_match_for_numeric_conversions_and_open_literals {
                 rule = compiler.expression_rule(compiler.Operation.Arithmetic, a, b, i == j, false)
                 check_tree(compiler.TreeRule.Binary, rule, a, b, i == j)
             }
-            logic = if a.integer and b.integer { compiler.ExpressionRule.Bitwise } else { compiler.ExpressionRule.Logical }
+            logic = if a.integer and b.integer {
+                compiler.ExpressionRule.Bitwise
+            } else {
+                compiler.ExpressionRule.Logical
+            }
             for op in [compiler.TreeRule.Conjunction compiler.TreeRule.Disjunction compiler.TreeRule.Exclusive] {
                 check_tree(op, logic, a, b, i == j)
             }

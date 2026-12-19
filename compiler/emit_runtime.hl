@@ -2,7 +2,9 @@ c_quoted(value: Text) -> Text {
     out = "\""
     for i = 0..value.size {
         byte = value.byte(i)
-        if byte == '\n' { out += "\\n" }
+        if byte == '\n' {
+            out += "\\n"
+        }
         else if byte >= 32 and byte <= 126 and byte != '"' and byte != '\\' and byte != '?' {
             out += letter(I64(byte))
         } else {

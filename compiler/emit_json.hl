@@ -5,15 +5,21 @@ CEmitter {
         for expr in program.expressions {
             if expr.target == JSON_READ {
                 for ty in expr.fields {
-                    if not reads.contains(ty) { reads.append(ty) }
+                    if not reads.contains(ty) {
+                        reads.append(ty)
+                    }
                 }
             } else if expr.target == JSON_WRITE or expr.target == JSON_FORMAT {
                 for ty in expr.fields {
-                    if not writes.contains(ty) { writes.append(ty) }
+                    if not writes.contains(ty) {
+                        writes.append(ty)
+                    }
                 }
             }
         }
-        if reads.is_empty and writes.is_empty { return Ok }
+        if reads.is_empty and writes.is_empty {
+            return Ok
+        }
         source += JSON_RUNTIME
         for ty in writes { source += "static inline void j_write{ty}(HJson *j, {type_name(ty)} v);\n" }
         for ty in reads { source += "static bool j_read{ty}(HJson *j, {type_name(ty)} *out);\n" }
@@ -38,7 +44,9 @@ CEmitter {
             source += "    if (j_read{root}(&{name}, &t{id}.f{success})) \{\n"
             source += "        j_space(&{name});\n        if ({name}.at != {name}.input.size) j_expected(&{name}, \"the end of the text\");\n    }\n"
             source += "    if ({name}.error.size) \{\n"
-            if owning.contains(root) { source += "        h_drop{root}(t{id}.f{success});\n" }
+            if owning.contains(root) {
+                source += "        h_drop{root}(t{id}.f{success});\n"
+            }
             source += "        t{id} = ({ty})\{.tag = {err}, .f{failure} = {name}.error};\n    }\n"
         } else {
             pretty = expr.target == JSON_FORMAT
@@ -56,12 +64,20 @@ CEmitter {
         if ty == TEXT_TYPE {
             source += "    j_quoted(j, v);\n"
         } else if ty <= LAST_BUILTIN {
-            if real_type(ty) { source += "    if (!isfinite(v)) j_real_error(j, v);\n" }
+            if real_type(ty) {
+                source += "    if (!isfinite(v)) j_real_error(j, v);\n"
+            }
             print_value(ty, "v", false, "(HWriter)\{.text=&j->out}")
         } else if method >= 0 {
             param = program.functions[method].receiver
-            arg = if changed(param) { "&v" } else { "v" }
-            if program.ownership.takes.contains(param) and owning.contains(ty) { source += "    h_retain{ty}(v);\n" }
+            arg = if changed(param) {
+                "&v"
+            } else {
+                "v"
+            }
+            if program.ownership.takes.contains(param) and owning.contains(ty) {
+                source += "    h_retain{ty}(v);\n"
+            }
             source += "    HText text = h_fn{method}_json({arg});\n    h_extend(&j->out, text.bytes, text.size);\n    h_drop{TEXT_TYPE}(text);\n"
         } else if item.heap >= 0 {
             source += "    j_write{item.heap}(j, *({type_name(item.heap)}*)v->data);\n"
@@ -77,9 +93,13 @@ CEmitter {
             source += "    bool first = true;\n    j_open(j, \"\{\");\n    HPair{ty} *items = v->data;\n"
             source += "    for (int64_t i = 0; i < v->count; i++) \{\n        j_item(j, &first);\n"
             numeric = integer_type(item.key) or real_type(item.key)
-            if numeric { source += "        j_put(j, \"\\\"\");\n" }
+            if numeric {
+                source += "        j_put(j, \"\\\"\");\n"
+            }
             source += "        j_write{item.key}(j, items[i].key);\n"
-            if numeric { source += "        j_put(j, \"\\\"\");\n" }
+            if numeric {
+                source += "        j_put(j, \"\\\"\");\n"
+            }
             source += "        j_put(j, j->pretty ? \": \" : \":\");\n        j_write{item.mapped}(j, items[i].value);\n    }\n    j_close(j, \"}\", first);\n"
         } else if not item.variants.is_empty {
             write_json_cases(ty, item)
@@ -90,10 +110,14 @@ CEmitter {
                 inner = local.ty
                 path = field_path(ty, field)
                 optional = program.types[inner].family == "Option"
-                if optional { source += "    if (v.{path}.tag == {case_name(inner, 0)}) \{\n" }
+                if optional {
+                    source += "    if (v.{path}.tag == {case_name(inner, 0)}) \{\n"
+                }
                 source += "    j_item(j, &first);\n    j_key(j, \"{local.name}\");\n    j_field(j, \"{local.name}\");\n"
                 source += "    j_write{inner}(j, v.{path});\n    j->path.size = path;\n"
-                if optional { source += "    }\n" }
+                if optional {
+                    source += "    }\n"
+                }
             }
             source += "    j_close(j, \"}\", first);\n"
         }
@@ -101,7 +125,11 @@ CEmitter {
     }
 
     write_json_cases(ty: I64, item: ProgramType) {
-        selector = if item.payloads.is_empty { "v" } else { "v.tag" }
+        selector = if item.payloads.is_empty {
+            "v"
+        } else {
+            "v.tag"
+        }
         source += "    switch ({selector}) \{\n"
         for i = 0..item.variants.count {
             name = item.variants[i]
@@ -111,12 +139,18 @@ CEmitter {
             } else {
                 fields = item.payloads[i]
                 source += "        j_open(j, \"\{\");\n        j_line(j);\n        j_key(j, \"{name}\");\n"
-                if fields.count > 1 { source += "        bool first = true;\n        j_open(j, \"[\");\n" }
+                if fields.count > 1 {
+                    source += "        bool first = true;\n        j_open(j, \"[\");\n"
+                }
                 for field in fields {
-                    if fields.count > 1 { source += "        j_item(j, &first);\n" }
+                    if fields.count > 1 {
+                        source += "        j_item(j, &first);\n"
+                    }
                     source += "        j_write{program.locals[field].ty}(j, v.f{field});\n"
                 }
-                if fields.count > 1 { source += "        j_close(j, \"]\", first);\n" }
+                if fields.count > 1 {
+                    source += "        j_close(j, \"]\", first);\n"
+                }
                 source += "        j_close(j, \"}\", false);\n"
             }
             source += "        break;\n    }\n"

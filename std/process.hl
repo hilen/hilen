@@ -1,6 +1,6 @@
 import C <hilen_process.h> {
     ChildHandle = HilenChild *
-    hl_child_open(program: Text, arguments: [U8], folder: Text, variables: [U8], input: Text, output: Text, errors: Text, detached: Bool) -> ChildHandle?
+        hl_child_open(program: Text, arguments: [U8], folder: Text, variables: [U8], input: Text, output: Text, errors: Text, detached: Bool) -> ChildHandle?
     hl_child_id ChildHandle -> I32
     hl_group_send(child: ChildHandle, number: I32) -> I32
     hl_child_send(child: ChildHandle, number: I32) -> I32
@@ -30,7 +30,9 @@ child_arguments(items: [Text]) -> Result<[U8]> {
     data: [U8] = []
     for item in items {
         for byte in item.bytes {
-            if byte == 0 { return Err("zero byte in process argument") }
+            if byte == 0 {
+                return Err("zero byte in process argument")
+            }
             data.append(byte)
         }
         data.append(0)
@@ -49,18 +51,24 @@ Child {
 
     static launch(program: Text, arguments: [Text], options: ProcessOptions) -> Result<Child> {
         for path in [program.clone() options.folder.clone() options.input.clone() options.output.clone() options.errors.clone()] {
-            if path.contains(letter(0)) { return Err("zero byte in process path") }
+            if path.contains(letter(0)) {
+                return Err("zero byte in process path")
+            }
         }
         if options.detached and (options.input == "pipe" or options.output == "pipe" or options.errors == "pipe") {
             return Err("detached processes require explicit redirection")
         }
         vars: [Text] = []
         for key in options.environment.keys {
-            if key.is_empty or key.contains("=") { return Err("invalid environment name") }
+            if key.is_empty or key.contains("=") {
+                return Err("invalid environment name")
+            }
             vars.append("{key}={options.environment[key]}")
         }
         for key in options.unset {
-            if key.is_empty or key.contains("=") or options.environment.contains(key) { return Err("invalid environment removal") }
+            if key.is_empty or key.contains("=") or options.environment.contains(key) {
+                return Err("invalid environment removal")
+            }
             vars.append(key.clone())
         }
         hl_child_open(program, child_arguments(arguments)?, options.folder, child_arguments(vars)?, options.input, options.output, options.errors, options.detached) {
@@ -72,19 +80,27 @@ Child {
     pid -> I32 = hl_child_id(handle)
 
     signal_group(number: I32) -> Result {
-        if hl_group_send(handle, number) != 0 { return Err(hl_child_error) }
+        if hl_group_send(handle, number) != 0 {
+            return Err(hl_child_error)
+        }
         Ok
     }
 
     send_signal(number: I32) -> Result {
-        if hl_child_send(handle, number) != 0 { return Err(hl_child_error) }
+        if hl_child_send(handle, number) != 0 {
+            return Err(hl_child_error)
+        }
         Ok
     }
 
     poll -> Result<I32?> {
         code = hl_child_poll(handle)
-        if code == -1 { return Err(hl_child_error) }
-        if code == -2 { return Ok(None) }
+        if code == -1 {
+            return Err(hl_child_error)
+        }
+        if code == -2 {
+            return Ok(None)
+        }
         Ok(Some(code))
     }
 
@@ -92,13 +108,16 @@ Child {
         end = clock + seconds
         while true {
             code = poll?
-            if code != None or clock >= end { return Ok(code) }
+            if code != None or clock >= end {
+                return Ok(code)
+            }
             sleep(0.005).await
         }
         Ok(None)
     }
 
     clone { hl_child_retain(handle) }
+
     drop { hl_child_drop(handle) }
 
     close_input { hl_child_eof(handle) }
@@ -107,8 +126,12 @@ Child {
         offset = 0
         while offset < data.count {
             n = hl_child_write(handle, data, offset)
-            if n == -1 { return Err(hl_child_error) }
-            if n == -2 { sleep(0.002).await continue }
+            if n == -1 {
+                return Err(hl_child_error)
+            }
+            if n == -2 {
+                sleep(0.002).await continue
+            }
             offset += n
         }
         Ok
@@ -120,9 +143,15 @@ Child {
         for i = 0..16384 { data.append(0) }
         while true {
             n = hl_child_read(handle, errors, data)
-            if n == -1 { return Err(hl_child_error) }
-            if n == 0 { return Ok([]) }
-            if n > 0 { return Ok(data.slice(0, n - 1).clone()) }
+            if n == -1 {
+                return Err(hl_child_error)
+            }
+            if n == 0 {
+                return Ok([])
+            }
+            if n > 0 {
+                return Ok(data.slice(0, n - 1).clone())
+            }
             sleep(0.002).await
         }
         Err("pipe closed")
@@ -132,26 +161,35 @@ Child {
         data = read_pipe(false).await?
         Ok(data)
     }
+
     async stderr -> Result<[U8]> {
         data = read_pipe(true).await?
         Ok(data)
     }
 
     terminate -> Result {
-        if hl_child_signal(handle, false) != 0 { return Err(hl_child_error) }
+        if hl_child_signal(handle, false) != 0 {
+            return Err(hl_child_error)
+        }
         Ok
     }
 
     kill -> Result {
-        if hl_child_signal(handle, true) != 0 { return Err(hl_child_error) }
+        if hl_child_signal(handle, true) != 0 {
+            return Err(hl_child_error)
+        }
         Ok
     }
 
     async wait -> Result<I32> {
         while true {
             code = hl_child_poll(handle)
-            if code == -1 { return Err(hl_child_error) }
-            if code >= 0 { return Ok(code) }
+            if code == -1 {
+                return Err(hl_child_error)
+            }
+            if code >= 0 {
+                return Ok(code)
+            }
             sleep(0.005).await
         }
         Err("cannot wait for process")

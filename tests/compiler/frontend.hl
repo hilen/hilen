@@ -1,7 +1,9 @@
 source_checks(folder: Text, syntax: Bool) -> Result<I64> {
     count = 0
     for name in read_folder(folder)? {
-        if name == "target" or name == ".git" or name == ".venv" { continue }
+        if name == "target" or name == ".git" or name == ".venv" {
+            continue
+        }
         path = join_path(folder, name.clone())
         if folder_exists(path) {
             count += source_checks(path, syntax)?
@@ -11,25 +13,37 @@ source_checks(folder: Text, syntax: Bool) -> Result<I64> {
                 compiler.parse_source(source) {
                     Ok(tree) {
                         root = tree.nodes[tree.nodes.count - 1]
-                        if root.kind != compiler.SyntaxKind.Program or root.end != tree.tokens.count - 1 { return Err(path) }
+                        if root.kind != compiler.SyntaxKind.Program or root.end != tree.tokens.count - 1 {
+                            return Err(path)
+                        }
                         for item in root.parts {
                             node = tree.nodes[item]
-                            if node.token < 0 or node.end > root.end or node.end <= node.token { return Err(path) }
+                            if node.token < 0 or node.end > root.end or node.end <= node.token {
+                                return Err(path)
+                            }
                         }
                     }
                     Err(why) {
-                        if name != "export.hl" { return Err("{path}:{why}") }
+                        if name != "export.hl" {
+                            return Err("{path}:{why}")
+                        }
                     }
                 }
             } else {
                 tokens = compiler.scan(source.clone())
                 end = 0
                 for token in tokens {
-                    if token.kind == compiler.LexKind.Problem { return Err("{path}: {token.value}") }
-                    if token.start.offset < end or token.end < token.start.offset or token.end > source.size { return Err(path) }
+                    if token.kind == compiler.LexKind.Problem {
+                        return Err("{path}: {token.value}")
+                    }
+                    if token.start.offset < end or token.end < token.start.offset or token.end > source.size {
+                        return Err(path)
+                    }
                     end = token.end
                 }
-                if tokens[tokens.count - 1].kind != compiler.LexKind.End or end != source.size { return Err(path) }
+                if tokens[tokens.count - 1].kind != compiler.LexKind.End or end != source.size {
+                    return Err(path)
+                }
             }
             count++
         }
@@ -83,14 +97,22 @@ test list_minus_matches {
         tree = compiler.parse_source("main \{ print({lists[i]}) }")!
         found = false
         for node in tree.nodes {
-            if node.kind != compiler.SyntaxKind.ArrayValue and node.kind != compiler.SyntaxKind.DictionaryValue { continue }
+            if node.kind != compiler.SyntaxKind.ArrayValue and node.kind != compiler.SyntaxKind.DictionaryValue {
+                continue
+            }
             expect(not found)
             found = true
             expect((node.kind == compiler.SyntaxKind.DictionaryValue) == (i == 2))
             counts = [3 2 4 2]
             expect(node.parts.count == counts[i])
             unary = i == 0 or i == 2
-            slot = if i == 2 { 2 } else if unary { 1 } else { 0 }
+            slot = if i == 2 {
+                2
+            } else if unary {
+                1
+            } else {
+                0
+            }
             minus = tree.nodes[node.parts[slot]]
             expect(tree.tokens[minus.token].kind == compiler.LexKind.Minus)
             if unary {
@@ -105,7 +127,7 @@ test list_minus_matches {
 
 test syntax_edges_match {
     for source in [`main { p: Pair<I64>= x
-        print(-a^b^c + x * 4) }`
+    print(-a^b^c + x * 4) }`
         `main { print(x { Some(Circle(r)) r _ 0 }) }`
         `main { print(Thing(4 -3))
         print(a < b <= c and not d) }`

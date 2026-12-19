@@ -31,19 +31,29 @@ verify_ed25519<T>(token: Text, public_key: [U8], seconds: I64) -> Result<T> {
 
 verify_signature<T>(token: Text, algorithm: Text, pem: Text, key: [U8], seconds: I64) -> Result<T> {
     parts = token.split(".")
-    if parts.count != 3 { return Err("malformed token") }
+    if parts.count != 3 {
+        return Err("malformed token")
+    }
     payload = parts[0] + "." + parts[1]
     signature = crypto.unbase64url(parts[2])?
     valid = if algorithm == "ES256" {
         crypto.p256_verify(pem, payload.bytes, signature)?
     } else if algorithm == "EdDSA" {
         crypto.ed25519_verify(key, payload.bytes, signature)?
-    } else { return Err("unsupported algorithm") }
-    if not valid { return Err("invalid signature") }
+    } else {
+        return Err("unsupported algorithm")
+    }
+    if not valid {
+        return Err("invalid signature")
+    }
     header: Header = from_json(Text.from_bytes(crypto.unbase64url(parts[0])?)?)?
-    if header.alg != algorithm or header.typ != "JWT" { return Err("unexpected token type") }
+    if header.alg != algorithm or header.typ != "JWT" {
+        return Err("unexpected token type")
+    }
     body = Text.from_bytes(crypto.unbase64url(parts[1])?)?
     expiry: Expiration = from_json(body)?
-    if expiry.exp <= seconds { return Err("expired token") }
+    if expiry.exp <= seconds {
+        return Err("expired token")
+    }
     from_json<T>(body)
 }

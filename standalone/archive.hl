@@ -5,7 +5,9 @@ OBJECT_TYPES = embed_text("../compiler/program.hl")
 
 object_identity -> Result<Text> {
     machine = capture("cc", ["-dumpmachine"])?
-    if machine.code != 0 { return Err(machine.errors) }
+    if machine.code != 0 {
+        return Err(machine.errors)
+    }
     Ok("standalone-1-{machine.output.trim}-{OBJECT_COMPILER.hash}-{OBJECT_RUNTIME.hash}-{OBJECT_TYPES.hash}")
 }
 
@@ -43,9 +45,13 @@ LibraryFile {
     }
 
     native -> Result<ObjectArchive> {
-        if data.count < OBJECT_MAGIC.size { return Err("missing library header") }
+        if data.count < OBJECT_MAGIC.size {
+            return Err("missing library header")
+        }
         for i = 0..OBJECT_MAGIC.size {
-            if data[i] != OBJECT_MAGIC.byte(i) { return Err("incompatible .hllib compiler, rebuild the library with standalone") }
+            if data[i] != OBJECT_MAGIC.byte(i) {
+                return Err("incompatible .hllib compiler, rebuild the library with standalone")
+            }
         }
         at = OBJECT_MAGIC.size
         identity = text?
@@ -63,9 +69,13 @@ LibraryFile {
         links = text?.lines
         stamp = text?
         size = frame?
-        if size == 0 or at + size != data.count { return Err("invalid library object size") }
+        if size == 0 or at + size != data.count {
+            return Err("invalid library object size")
+        }
         object = data.slice(at, at + size - 1).clone()
-        if stamp != "{object_stamp(object)}" { return Err("library object checksum mismatch") }
+        if stamp != "{object_stamp(object)}" {
+            return Err("library object checksum mismatch")
+        }
         Ok(ObjectArchive { needs: needs links: links identity: identity package: package display: display signatures: signatures names: names object: object })
     }
 }
@@ -75,7 +85,9 @@ ObjectArchive {
         if file_exists(path) {
             old = LibraryFile { data: read_bytes(path)? at: 0 }
             known = old.native?
-            if known.package != package { return Err("{path}: refusing to replace a different library") }
+            if known.package != package {
+                return Err("{path}: refusing to replace a different library")
+            }
         }
         temp = "{path}-{now.stamp}-{I64(random * 1000000000)}"
         write_bytes(temp, encoded)?
@@ -108,8 +120,12 @@ ObjectArchive {
 Project {
     interface_text(program: compiler.TypedProgram, key: Text) -> Result<Text> {
         for unit in program.files {
-            if unit.package != key { continue }
-            if unit.prebuilt { return Ok(interfaces[key].clone()) }
+            if unit.package != key {
+                continue
+            }
+            if unit.prebuilt {
+                return Ok(interfaces[key].clone())
+            }
             view = LibraryView { package: key program: program.clone() sources: sources.clone() exports: unit.exports.clone() private: Set<Text>() }
             return view.public_text
         }
@@ -123,7 +139,9 @@ Project {
             }
         }
         for link in links {
-            if not program.libraries.contains(link) { program.libraries.append(link.clone()) }
+            if not program.libraries.contains(link) {
+                program.libraries.append(link.clone())
+            }
         }
         Ok
     }
@@ -131,9 +149,15 @@ Project {
     add_archive(path: Text, key: Text, siblings: [Text]) -> Result {
         file = LibraryFile { data: read_bytes(path)? at: 0 }
         archive = file.native?
-        if identity.is_empty { identity = object_identity? }
-        if archive.identity != identity { return Err("{path}: incompatible compiler or target, rebuild this library") }
-        if archive.package != key { return Err("{path}: expected library {key}, found {archive.package}") }
+        if identity.is_empty {
+            identity = object_identity?
+        }
+        if archive.identity != identity {
+            return Err("{path}: incompatible compiler or target, rebuild this library")
+        }
+        if archive.package != key {
+            return Err("{path}: expected library {key}, found {archive.package}")
+        }
         unit = source_unit(path.clone(), archive.signatures.clone())?
         for item in archive.needs {
             if not siblings.contains(item.name) {
@@ -143,7 +167,9 @@ Project {
             requirements.append(item.clone())
         }
         for link in archive.links {
-            if not link.is_empty and not links.contains(link) { links.append(link.clone()) }
+            if not link.is_empty and not links.contains(link) {
+                links.append(link.clone())
+            }
         }
         unit.prebuilt = true
         unit.package = key.clone()
@@ -173,20 +199,28 @@ build_library(project: Project, flags: [Text]) -> Result<U8> {
     generated = compiler.generate_c(view.program)?
     output = join_path(project.folder, "target/.c/{project.name}/object-{now.stamp}-{I64(random * 1000000000)}")
     make_folder(output)?
-    if not read_folder(output)?.is_empty { return Err("{output}: build folder must be empty") }
+    if not read_folder(output)?.is_empty {
+        return Err("{output}: build folder must be empty")
+    }
     write_file(join_path(output, "program.h"), generated.header)?
     write_file(join_path(output, "program.c"), generated.source)?
     write_runtime(output)?
     arguments = ["-std=c23" "-pthread" "-ffunction-sections" "-fdata-sections" "-c" "program.c" "-o" "library.o"]
     for flag in project.profiles.debug.flags {
-        if flag.starts_with("-I") and not flags.contains(flag) { arguments.append(flag.clone()) }
+        if flag.starts_with("-I") and not flags.contains(flag) {
+            arguments.append(flag.clone())
+        }
     }
     for flag in flags { arguments.append(flag.clone()) }
     status = run_with("cc", arguments, output, [:])?
-    if status != 0 { return Err("cc exited with status {status}") }
+    if status != 0 {
+        return Err("cc exited with status {status}")
+    }
     file = "library.o"
     if platform == "macos" {
-        if run_with("/usr/bin/ar", ["rcs" "library.a" "library.o"], output, [:])? != 0 { return Err("cannot archive {project.name}") }
+        if run_with("/usr/bin/ar", ["rcs" "library.a" "library.o"], output, [:])? != 0 {
+            return Err("cannot archive {project.name}")
+        }
         file = "library.a"
     }
     object = read_bytes(join_path(output, file))?

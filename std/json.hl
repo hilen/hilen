@@ -512,7 +512,11 @@ JsonReader {
                 negative = text.byte(start) == '-'
                 size: U128 = 0
                 if whole {
-                    first = if negative { start + 1 } else { start }
+                    first = if negative {
+                        start + 1
+                    } else {
+                        start
+                    }
                     biggest = not U128(0)
                     for place = first..at {
                         digit = U128(text.byte(place) - '0')
@@ -537,7 +541,11 @@ JsonReader {
                 fits = true
                 if kind.signed {
                     limit: U128 = 1 shl (kind.bits - 1)
-                    fits = if negative { size <= limit } else { size < limit }
+                    fits = if negative {
+                        size <= limit
+                    } else {
+                        size < limit
+                    }
                 } else {
                     fits = not negative or size == 0
                     if kind.bits < 128 {
@@ -731,7 +739,11 @@ JsonReader {
             scan?
             return Ok
         }
-        close: U8 = if byte == '{' { '}' } else { ']' }
+        close: U8 = if byte == '{' {
+            '}'
+        } else {
+            ']'
+        }
         at++
         space()
         if peek == close {
@@ -768,7 +780,11 @@ JsonReader {
         }
     }
 
-    peek -> U8 = if at < text.size { text.byte(at) } else { 0 }
+    peek -> U8 = if at < text.size {
+        text.byte(at)
+    } else {
+        0
+    }
 
     four(first: U8, second: U8, third: U8, fourth: U8) -> Bool {
         at + 3 < text.size and text.byte(at) == first and text.byte(at + 1) == second and text.byte(at + 2) == third and text.byte(at + 3) == fourth
@@ -779,7 +795,15 @@ JsonReader {
             return "the end of the text"
         }
         byte = text.byte(at)
-        size = if byte < 128 { 1 } else if byte < 224 { 2 } else if byte < 240 { 3 } else { 4 }
+        size = if byte < 128 {
+            1
+        } else if byte < 224 {
+            2
+        } else if byte < 240 {
+            3
+        } else {
+            4
+        }
         end = at + size - 1
         if end >= text.size {
             end = text.size - 1
@@ -818,7 +842,11 @@ json_escape U8 -> Text {
     "\\u00{hex.part(a / 16, a / 16)}{hex.part(a % 16, a % 16)}"
 }
 
-json_real F64 -> T = if T.type == F32.type { F32(a) } else { a }
+json_real F64 -> T = if T.type == F32.type {
+    F32(a)
+} else {
+    a
+}
 
 json_whole(size: U128, negative: Bool) -> T {
     if T.type == U8.type {
@@ -912,7 +940,11 @@ json_path(text: Text, end: I64) -> Text {
             }
         } else if byte == '{' or byte == '[' {
             keys.append("")
-            places.append(if byte == '{' { -1 } else { 0 })
+            places.append(if byte == '{' {
+                    -1
+                } else {
+                    0
+            })
         } else if byte == '}' or byte == ']' {
             keys.pop()
             places.pop();

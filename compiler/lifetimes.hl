@@ -36,11 +36,19 @@ Place {
 
 Place {
     overlaps(other: Place) -> Bool {
-        if local != other.local { return false }
+        if local != other.local {
+            return false
+        }
         for i = 0..path.count {
-            if i == other.path.count { break }
-            if path[i].field != other.path[i].field { return false }
-            if path[i].index >= 0 and other.path[i].index >= 0 and path[i].index != other.path[i].index { return false }
+            if i == other.path.count {
+                break
+            }
+            if path[i].field != other.path[i].field {
+                return false
+            }
+            if path[i].index >= 0 and other.path[i].index >= 0 and path[i].index != other.path[i].index {
+                return false
+            }
         }
         true
     }
@@ -74,7 +82,9 @@ LifetimePlan {
         while changed {
             changed = false
             for ty = 0..p.types.count {
-                if plan.owning[ty] { continue }
+                if plan.owning[ty] {
+                    continue
+                }
                 parent = p.types[ty].parent
                 if parent >= 0 and plan.owning[parent] {
                     plan.owning[ty] = true
@@ -105,7 +115,9 @@ LifetimePlan {
                 }
                 if f.foreign {
                     plan.roles[param] = Parameter
-                    if p.locals[param].c_out or p.locals[param].c_write { plan.modes[param] = Change }
+                    if p.locals[param].c_out or p.locals[param].c_write {
+                        plan.modes[param] = Change
+                    }
                     continue
                 }
                 site = p.locals[param].site
@@ -115,8 +127,14 @@ LifetimePlan {
                     plan.roles[param] = Receiver
                 } else {
                     lent = node.kind == SyntaxKind.Parameter and tree.tokens[node.parts[2] - 1].kind == LexKind.Ampersand
-                    plan.roles[param] = if lent { Borrowed } else { Parameter }
-                    if not lent and p.types[p.locals[param].ty].family == "Heap" { plan.modes[param] = Take }
+                    plan.roles[param] = if lent {
+                        Borrowed
+                    } else {
+                        Parameter
+                    }
+                    if not lent and p.types[p.locals[param].ty].family == "Heap" {
+                        plan.modes[param] = Take
+                    }
                 }
             }
             if not f.foreign and p.files[f.site.file].prebuilt and not specialized_function(p, f) {
@@ -126,14 +144,20 @@ LifetimePlan {
         }
         for expr in p.expressions {
             plan.uses.append(Read)
-            if expr.target == ARRAY_MAP or expr.target == ARRAY_FIND { plan.roles[expr.fields[0]] = Borrowed }
+            if expr.target == ARRAY_MAP or expr.target == ARRAY_FIND {
+                plan.roles[expr.fields[0]] = Borrowed
+            }
             for bindings in expr.bindings {
                 for local in bindings {
-                    if local >= 0 { plan.subjects[local] = expr.args[0] }
+                    if local >= 0 {
+                        plan.subjects[local] = expr.args[0]
+                    }
                 }
             }
             place = Place { local: NO_INDEX path: [] indices: [] }
-            if expr.kind == SyntaxKind.Variable { place.local = expr.target }
+            if expr.kind == SyntaxKind.Variable {
+                place.local = expr.target
+            }
             if expr.target == HEAP_DEREF {
                 place = plan.places[expr.args[0]].clone()
                 place.through_heap = true
@@ -143,7 +167,11 @@ LifetimePlan {
             } else if array_edge(p, expr) or expr.target == ARRAY_FIND {
                 place = plan.places[expr.args[0]].clone()
                 place.path.append(PlaceStep { field: NO_INDEX index: NO_INDEX })
-                place.indices.append(if expr.target == ARRAY_FIND { expr.args[1] } else { NO_INDEX })
+                place.indices.append(if expr.target == ARRAY_FIND {
+                        expr.args[1]
+                    } else {
+                        NO_INDEX
+                })
             } else if expr.kind == SyntaxKind.Unary and (p.token(expr.site).kind == LexKind.Exclamation or p.token(expr.site).kind == LexKind.Question) and array_edge(p, p.expressions[expr.args[0]]) {
                 place = plan.places[expr.args[0]].clone()
             } else if expr.kind == SyntaxKind.Index or expr.kind == SyntaxKind.MethodCall and expr.target == -3 {
@@ -181,10 +209,14 @@ LifetimePlan {
             i = i - 1
             id = p.blocks[block].statements[i]
             step = p.statements[id]
-            if step.kind == SyntaxKind.Leave { needed = [] }
+            if step.kind == SyntaxKind.Leave {
+                needed = []
+            }
             if step.kind == SyntaxKind.Declare or step.kind == SyntaxKind.Guard and step.guard_new {
                 at = needed.index_of(step.local).value_or(NO_INDEX)
-                if at >= 0 { needed.remove(at) }
+                if at >= 0 {
+                    needed.remove(at)
+                }
             }
             if step.kind == SyntaxKind.WhileLoop {
                 for arg in step.args { read_value(p, arg, needed) }
@@ -197,13 +229,21 @@ LifetimePlan {
                     tail = reads(p, child, incoming, false)
                 }
                 for local in reads(p, child, tail, record) {
-                    if arm < step.bindings.count and step.bindings[arm].contains(local) { continue }
-                    if not needed.contains(local) { needed.append(local) }
+                    if arm < step.bindings.count and step.bindings[arm].contains(local) {
+                        continue
+                    }
+                    if not needed.contains(local) {
+                        needed.append(local)
+                    }
                 }
             }
-            if step.destination >= 0 { read_value(p, step.destination, needed) }
+            if step.destination >= 0 {
+                read_value(p, step.destination, needed)
+            }
             for arg in step.args { read_value(p, arg, needed) }
-            if record { live[id] = needed.clone() }
+            if record {
+                live[id] = needed.clone()
+            }
         }
         needed
     }
@@ -211,11 +251,17 @@ LifetimePlan {
     // Reading a direct projection through a function borrows the argument.
     projection(p: TypedProgram, id: I64) -> Bool {
         f = p.functions[id]
-        if f.params.count != 1 or not owning[f.result] { return false }
+        if f.params.count != 1 or not owning[f.result] {
+            return false
+        }
         body = p.blocks[f.body]
-        if body.statements.count != 1 { return false }
+        if body.statements.count != 1 {
+            return false
+        }
         step = p.statements[body.statements[0]]
-        if step.kind != SyntaxKind.Leave or step.args.is_empty { return false }
+        if step.kind != SyntaxKind.Leave or step.args.is_empty {
+            return false
+        }
         expr = step.args[0]
         while true {
             value = p.expressions[expr]
@@ -231,10 +277,16 @@ LifetimePlan {
     binds_owner(p: TypedProgram, subject: I64, bindings: [I64]) -> Bool {
         place = places[subject]
         for local in bindings {
-            if local < 0 or not owning[p.locals[local].ty] { continue }
-            if modes[local] != AccessMode.Read { return true }
+            if local < 0 or not owning[p.locals[local].ty] {
+                continue
+            }
+            if modes[local] != AccessMode.Read {
+                return true
+            }
             owner = place.local
-            if owner >= 0 and place.path.is_empty and elements[owner] < 0 and (roles[owner] == LocalRole.Owned or modes[owner] == AccessMode.Take) { return true }
+            if owner >= 0 and place.path.is_empty and elements[owner] < 0 and (roles[owner] == LocalRole.Owned or modes[owner] == AccessMode.Take) {
+                return true
+            }
         }
         false
     }
@@ -257,7 +309,9 @@ LifetimePlan {
 
     takes_binding(bindings: [I64]) -> Bool {
         for local in bindings {
-            if local >= 0 and modes[local] == AccessMode.Take { return true }
+            if local >= 0 and modes[local] == AccessMode.Take {
+                return true
+            }
         }
         false
     }
@@ -265,7 +319,9 @@ LifetimePlan {
     infer(p: TypedProgram) {
         for step in p.statements {
             if step.kind == SyntaxKind.Assign or step.kind == SyntaxKind.Update {
-                if modes[step.local] != AccessMode.Take and (step.destination < 0 or not places[step.destination].through_heap) { modes[step.local] = Change }
+                if modes[step.local] != AccessMode.Take and (step.destination < 0 or not places[step.destination].through_heap) {
+                    modes[step.local] = Change
+                }
                 if step.destination >= 0 {
                     uses[step.destination] = Change
                     dest = p.expressions[step.destination]
@@ -291,13 +347,19 @@ LifetimePlan {
                 if owning[p.locals[step.local].ty] {
                     if step.guard_new and (loaned_element(arg) or places[arg].through_heap) {
                         elements[step.local] = arg
-                    } else { uses[arg] = Take }
+                    } else {
+                        uses[arg] = Take
+                    }
                 }
-                if not step.guard_new and modes[step.local] == AccessMode.Read { modes[step.local] = Change }
+                if not step.guard_new and modes[step.local] == AccessMode.Read {
+                    modes[step.local] = Change
+                }
             } else if step.kind == SyntaxKind.MatchValue and loaned_element(step.args[0]) {
                 for bindings in step.bindings {
                     for local in bindings {
-                        if local >= 0 and owning[p.locals[local].ty] { elements[local] = step.args[0] }
+                        if local >= 0 and owning[p.locals[local].ty] {
+                            elements[local] = step.args[0]
+                        }
                     }
                 }
             }
@@ -320,10 +382,14 @@ LifetimePlan {
                 if step.kind == SyntaxKind.EachLoop and modes[step.local] == AccessMode.Take {
                     uses[step.args[0]] = Take
                 }
-                if step.kind != SyntaxKind.MatchValue { continue }
+                if step.kind != SyntaxKind.MatchValue {
+                    continue
+                }
                 subject = step.args[0]
                 for bindings in step.bindings {
-                    if binds_owner(p, subject, bindings) { uses[subject] = Take }
+                    if binds_owner(p, subject, bindings) {
+                        uses[subject] = Take
+                    }
                 }
             }
             for local = 0..elements.count {
@@ -338,36 +404,56 @@ LifetimePlan {
             while i > 0 {
                 i = i - 1
                 expr = p.expressions[i]
-                if expr.kind == SyntaxKind.MethodCall and (expr.target == NO_INDEX or expr.target == ARRAY_CHANGE or expr.target == -17 or expr.target == -4) { receivers.insert(expr.args[0]); }
-                if uses[i] == AccessMode.Take and not owning[expr.ty] { uses[i] = Read }
+                if expr.kind == SyntaxKind.MethodCall and (expr.target == NO_INDEX or expr.target == ARRAY_CHANGE or expr.target == -17 or expr.target == -4) {
+                    receivers.insert(expr.args[0]);
+                }
+                if uses[i] == AccessMode.Take and not owning[expr.ty] {
+                    uses[i] = Read
+                }
                 local = places[i].local
                 if local >= 0 and not places[i].through_heap and uses[i] != AccessMode.Read and modes[local] != AccessMode.Take and modes[local] != uses[i] {
                     modes[local] = uses[i]
                     changed = true
                 }
                 if expr.kind == SyntaxKind.ArrayValue or expr.kind == SyntaxKind.Lambda {
-                    for arg in expr.args { uses[arg] = if uses[i] == AccessMode.Read { Read } else { Take } }
+                    for arg in expr.args { uses[arg] = if uses[i] == AccessMode.Read {
+                            Read
+                        } else {
+                            Take
+                    } }
                 } else if expr.kind == SyntaxKind.Literal or expr.kind == SyntaxKind.DictionaryValue or expr.kind == SyntaxKind.CaseValue {
                     for arg in expr.args { uses[arg] = Take }
                 } else if expr.target == ARRAY_MAP {
                     value = expr.args[1]
-                    uses[value] = if places[value].local == expr.fields[0] { Read } else { Take }
+                    uses[value] = if places[value].local == expr.fields[0] {
+                        Read
+                    } else {
+                        Take
+                    }
                 } else if expr.kind == SyntaxKind.Branch or expr.kind == SyntaxKind.MatchValue {
                     for at = 1..expr.args.count { uses[expr.args[at]] = uses[i] }
                     for bindings in expr.bindings {
-                        if takes_binding(bindings) { uses[expr.args[0]] = Take }
+                        if takes_binding(bindings) {
+                            uses[expr.args[0]] = Take
+                        }
                     }
                 } else if expr.kind == SyntaxKind.Unary and places[i].local < 0 and (p.token(expr.site).kind == LexKind.Question or p.token(expr.site).kind == LexKind.Exclamation) {
-                    if uses[i] == AccessMode.Take { uses[expr.args[0]] = Take }
+                    if uses[i] == AccessMode.Take {
+                        uses[expr.args[0]] = Take
+                    }
                 } else if expr.kind == SyntaxKind.MethodCall and (expr.target == NO_INDEX or expr.target == -4 or expr.target == BUILDER_SET) {
                     uses[expr.args[0]] = Change
                     uses[expr.args[1]] = Take
                 } else if expr.kind == SyntaxKind.MethodCall and (expr.target == ARRAY_CHANGE or expr.target == -17) {
                     uses[expr.args[0]] = Change
-                    if expr.args.count == 3 { uses[expr.args[2]] = Take }
+                    if expr.args.count == 3 {
+                        uses[expr.args[2]] = Take
+                    }
                 } else if expr.target == HEAP_NEW or expr.target == HEAP_TAKE or expr.target == EXPLICIT_DROP {
                     uses[expr.args[0]] = Take
-                    if expr.target == EXPLICIT_DROP { dropped.insert(expr.args[0]); }
+                    if expr.target == EXPLICIT_DROP {
+                        dropped.insert(expr.args[0]);
+                    }
                 } else if expr.kind == SyntaxKind.MethodCall and expr.target == ASYNC_CALL {
                     if p.token(expr.site).value == "drop" {
                         uses[expr.args[0]] = Take
@@ -375,22 +461,32 @@ LifetimePlan {
                     }
                 } else if expr.kind == SyntaxKind.Call and expr.target >= 0 {
                     f = p.functions[expr.target]
-                    if f.asynchronous { continue }
-                    if f.receiver >= 0 { receivers.insert(expr.args[0]); }
+                    if f.asynchronous {
+                        continue
+                    }
+                    if f.receiver >= 0 {
+                        receivers.insert(expr.args[0]);
+                    }
                     for at = 0..expr.args.count {
                         mode = modes[f.params[at]]
-                        if forwards[expr.target] and uses[i] == AccessMode.Read { mode = Read }
+                        if forwards[expr.target] and uses[i] == AccessMode.Read {
+                            mode = Read
+                        }
                         uses[expr.args[at]] = mode
                     }
                 }
             }
         }
         for id = 0..uses.count {
-            if uses[id] == AccessMode.Change and places[id].local >= 0 { changed_locals.insert(places[id].local); }
+            if uses[id] == AccessMode.Change and places[id].local >= 0 {
+                changed_locals.insert(places[id].local);
+            }
         }
         for index = 0..subjects.count {
             subject = subjects[index]
-            if subject >= 0 and places[subject].local >= 0 { uses[subject] = Read }
+            if subject >= 0 and places[subject].local >= 0 {
+                uses[subject] = Read
+            }
         }
     }
 }
@@ -417,11 +513,15 @@ LifetimeJoin {
             return
         }
         for id in priors {
-            if not moved.contains(id) { moved.append(id) }
+            if not moved.contains(id) {
+                moved.append(id)
+            }
         }
         shared: [I64] = []
         for local in cleared {
-            if empty.contains(local) { shared.append(local) }
+            if empty.contains(local) {
+                shared.append(local)
+            }
         }
         empty = shared
     }
@@ -441,11 +541,17 @@ LifetimeCheck {
 
 LifetimeCheck {
     available(p: TypedProgram, local: I64, site: SourceSite, target: I64) -> Result {
-        if plan.views[local] != NO_INDEX { return Err(p.problem(site, SLICE_ERROR)) }
+        if plan.views[local] != NO_INDEX {
+            return Err(p.problem(site, SLICE_ERROR))
+        }
         for id in walked {
-            if target >= 0 and plan.places[target].through_heap { continue }
+            if target >= 0 and plan.places[target].through_heap {
+                continue
+            }
             place = plan.places[id]
-            if place.local != local { continue }
+            if place.local != local {
+                continue
+            }
             if target < 0 or place.overlaps(plan.places[target]) {
                 name = plan.place_name(p, id)
                 return Err(p.problem(site, "`{name}` is an array that a `for` loop walks and cannot change"))
@@ -469,10 +575,18 @@ LifetimeCheck {
     readable(p: TypedProgram, local: I64, site: SourceSite, target: I64) -> Result {
         for prior in moved {
             part = plan.places[prior]
-            if part.local != local { continue }
-            if target >= 0 and part.indices.is_empty and not plan.places[target].overlaps(part) { continue }
+            if part.local != local {
+                continue
+            }
+            if target >= 0 and part.indices.is_empty and not plan.places[target].overlaps(part) {
+                continue
+            }
             line = p.expressions[prior].site.pos.line
-            prefix = if part.path.is_empty or not part.indices.is_empty { "" } else { "a part of " }
+            prefix = if part.path.is_empty or not part.indices.is_empty {
+                ""
+            } else {
+                "a part of "
+            }
             point = site
             if target >= 0 and part.path.is_empty {
                 base = target
@@ -494,11 +608,17 @@ LifetimeCheck {
         if mode == AccessMode.Change and plan.subjects[local] >= 0 {
             return Err(p.problem(site, "`{name}` is a read-only pattern binding"))
         }
-        if mode != AccessMode.Read { available(p, local, site, id)? }
+        if mode != AccessMode.Read {
+            available(p, local, site, id)?
+        }
         readable(p, local, site, id)?
         for prior in loans {
-            if mode == AccessMode.Read and plan.uses[prior] == AccessMode.Read { continue }
-            if mode == AccessMode.Read and plan.receivers.contains(prior) { continue }
+            if mode == AccessMode.Read and plan.uses[prior] == AccessMode.Read {
+                continue
+            }
+            if mode == AccessMode.Read and plan.receivers.contains(prior) {
+                continue
+            }
             if place.overlaps(plan.places[prior]) {
                 if mode == AccessMode.Take or plan.uses[prior] == AccessMode.Read and not plan.places[prior].indices.is_empty {
                     return Err(p.problem(site, "`{name}` is borrowed by an earlier argument"))
@@ -509,8 +629,12 @@ LifetimeCheck {
         if mode == AccessMode.Take {
             transferable(p, id)?
             role = plan.roles[local]
-            if role == LocalRole.Parameter and not place.path.is_empty { role = ParameterPart }
-            if role == LocalRole.Receiver and not place.path.is_empty { role = ReceiverPart }
+            if role == LocalRole.Parameter and not place.path.is_empty {
+                role = ParameterPart
+            }
+            if role == LocalRole.Receiver and not place.path.is_empty {
+                role = ReceiverPart
+            }
             rule = move_rule(role, local, NO_INDEX, plan.changed_locals.contains(local), false, false, false)
             if rule == MoveRule.Borrowed {
                 ty = p.types[p.expressions[id].ty].name
@@ -520,7 +644,9 @@ LifetimeCheck {
                 return Err(p.problem(site, "this method changes its struct, so `{name}` cannot move"))
             }
             if not binding and plan.subjects[local] < 0 {
-                if place.path.is_empty { empty.append(local) }
+                if place.path.is_empty {
+                    empty.append(local)
+                }
                 info.moves.append(id)
             }
             moved.append(id)
@@ -537,12 +663,18 @@ LifetimeCheck {
         if plan.places[id].local >= 0 {
             keys = plan.places[id].indices.clone()
             for key in keys {
-                if key >= 0 { expression(p, key)? }
+                if key >= 0 {
+                    expression(p, key)?
+                }
             }
             mode = plan.uses[id]
             step = p.statements[current]
-            if step.kind == SyntaxKind.MatchValue and id == step.args[0] { mode = Read }
-            if p.expressions[id].kind == SyntaxKind.Unary { info.early[id] = cleanup(0) }
+            if step.kind == SyntaxKind.MatchValue and id == step.args[0] {
+                mode = Read
+            }
+            if p.expressions[id].kind == SyntaxKind.Unary {
+                info.early[id] = cleanup(0)
+            }
             return access(p, id, mode, false)
         }
         expr = p.expressions[id]
@@ -558,7 +690,9 @@ LifetimeCheck {
                 floor = loans.count
                 if i <= expr.bindings.count and not expr.bindings[i - 1].is_empty {
                     if plan.takes_binding(expr.bindings[i - 1]) {
-                        if plan.places[subject].local >= 0 { access(p, subject, Take, true)? }
+                        if plan.places[subject].local >= 0 {
+                            access(p, subject, Take, true)?
+                        }
                     } else {
                         plan.sources(p, subject, loans)
                     }
@@ -567,7 +701,9 @@ LifetimeCheck {
                 if arm.kind == SyntaxKind.Block {
                     saved = current
                     scope = LoopLife { floor: active.count before: [] breaks: [] }
-                    if block(p, arm.target, scope, active.count)? { join.add(moved, empty) }
+                    if block(p, arm.target, scope, active.count)? {
+                        join.add(moved, empty)
+                    }
                     current = saved
                     while loans.count > floor { loans.pop!; }
                     continue
@@ -592,12 +728,16 @@ LifetimeCheck {
         }
         floor = loans.count
         for arg in expr.args {
-            if expr.kind == SyntaxKind.Call or expr.kind == SyntaxKind.MethodCall { argument(p, expr, arg)? }
+            if expr.kind == SyntaxKind.Call or expr.kind == SyntaxKind.MethodCall {
+                argument(p, expr, arg)?
+            }
             expression(p, arg)?
             if (expr.kind == SyntaxKind.Call or expr.kind == SyntaxKind.MethodCall) and plan.uses[arg] != AccessMode.Take {
                 count = loans.count
                 plan.sources(p, arg, loans)
-                if loans.count > count { info.loans.append(arg) }
+                if loans.count > count {
+                    info.loans.append(arg)
+                }
             }
         }
         while loans.count > floor { loans.pop!; }
@@ -612,10 +752,14 @@ LifetimeCheck {
 
     refilled(local: I64) {
         at = empty.index_of(local).value_or(NO_INDEX)
-        if at >= 0 { empty.remove(at) }
+        if at >= 0 {
+            empty.remove(at)
+        }
         kept: [I64] = []
         for prior in moved {
-            if plan.places[prior].local != local { kept.append(prior) }
+            if plan.places[prior].local != local {
+                kept.append(prior)
+            }
         }
         moved = kept
     }
@@ -643,11 +787,15 @@ LifetimeCheck {
             begin = floor
             if i > 0 {
                 i = i - 1
-                if floors[i] > begin { begin = floors[i] }
+                if floors[i] > begin {
+                    begin = floors[i]
+                }
             }
             for j = begin..end {
                 local = active[j]
-                if not empty.contains(local) { drops.append(local) }
+                if not empty.contains(local) {
+                    drops.append(local)
+                }
             }
             end = begin
         }
@@ -658,7 +806,9 @@ LifetimeCheck {
         outer: [I64] = []
         added: [I64] = []
         for prior in moved {
-            if scope.before.contains(prior) { continue }
+            if scope.before.contains(prior) {
+                continue
+            }
             local = plan.places[prior].local
             index = active.index_of(local).value_or(NO_INDEX)
             if index >= 0 {
@@ -679,7 +829,9 @@ LifetimeCheck {
         before = moved.clone()
         prior_empty = empty.clone()
         join = LifetimeJoin {}
-        if step.kind == SyntaxKind.Guard or step.kind == SyntaxKind.Branch and step.blocks.count < 2 { join.add(before, prior_empty) }
+        if step.kind == SyntaxKind.Guard or step.kind == SyntaxKind.Branch and step.blocks.count < 2 {
+            join.add(before, prior_empty)
+        }
         match_id = current
         for index = 0..step.blocks.count {
             child = step.blocks[index]
@@ -697,10 +849,14 @@ LifetimeCheck {
                     }
                 }
                 for local in bindings {
-                    if local >= 0 and plan.owning[p.locals[local].ty] { active.append(local) }
+                    if local >= 0 and plan.owning[p.locals[local].ty] {
+                        active.append(local)
+                    }
                 }
             }
-            if block(p, child, scope, floor)? { join.add(moved, empty) }
+            if block(p, child, scope, floor)? {
+                join.add(moved, empty)
+            }
         }
         moved = join.moved
         empty = join.empty
@@ -708,7 +864,9 @@ LifetimeCheck {
     }
 
     iteration(p: TypedProgram, step: ProgramStmt, inner: LoopLife) -> Result {
-        if step.kind != SyntaxKind.WhileLoop { inner.before = moved.clone() }
+        if step.kind != SyntaxKind.WhileLoop {
+            inner.before = moved.clone()
+        }
         after_condition = moved.clone()
         held = walked.count
         if step.kind == SyntaxKind.EachLoop {
@@ -729,16 +887,24 @@ LifetimeCheck {
             }
             active.append(step.iterator)
             inner.floor = active.count
-            if plan.owning[p.locals[step.local].ty] { active.append(step.local) }
+            if plan.owning[p.locals[step.local].ty] {
+                active.append(step.local)
+            }
         }
         base = inner.floor
-        if block(p, step.blocks[0], inner, base)? { repeat(p, inner)? }
+        if block(p, step.blocks[0], inner, base)? {
+            repeat(p, inner)?
+        }
         while walked.count > held { walked.pop!; }
-        if step.kind == SyntaxKind.EachLoop { active.pop!; }
+        if step.kind == SyntaxKind.EachLoop {
+            active.pop!;
+        }
         moved = after_condition
         empty = []
         for prior in inner.breaks {
-            if not moved.contains(prior) { moved.append(prior) }
+            if not moved.contains(prior) {
+                moved.append(prior)
+            }
         }
         Ok
     }
@@ -748,19 +914,29 @@ LifetimeCheck {
         falls = true
         for id in p.blocks[index].statements {
             step = p.statements[id]
-            if not falls { break }
+            if not falls {
+                break
+            }
             current = id
             inner = LoopLife { floor: active.count before: [] breaks: [] }
-            if step.kind == SyntaxKind.WhileLoop { inner.before = moved.clone() }
+            if step.kind == SyntaxKind.WhileLoop {
+                inner.before = moved.clone()
+            }
             for arg in step.args { expression(p, arg)? }
             if step.kind == SyntaxKind.Declare {
                 if plan.elements[step.local] >= 0 {
                     info.borrowed.append(step.local)
-                } else if plan.owning[p.locals[step.local].ty] { active.append(step.local) }
+                } else if plan.owning[p.locals[step.local].ty] {
+                    active.append(step.local)
+                }
             } else if step.kind == SyntaxKind.Guard {
-                if not step.guard_new { available(p, step.local, step.site, NO_INDEX)? }
+                if not step.guard_new {
+                    available(p, step.local, step.site, NO_INDEX)?
+                }
                 falls = branch(p, step, scope)?
-                if step.guard_new and plan.owning[p.locals[step.local].ty] { active.append(step.local) }
+                if step.guard_new and plan.owning[p.locals[step.local].ty] {
+                    active.append(step.local)
+                }
                 refilled(step.local)
             } else if step.destination >= 0 {
                 assign_part(p, step)?
@@ -791,14 +967,18 @@ LifetimeCheck {
                     for prior in moved {
                         local = plan.places[prior].local
                         at = active.index_of(local).value_or(NO_INDEX)
-                        if at >= 0 and at < scope.floor { scope.breaks.append(prior) }
+                        if at >= 0 and at < scope.floor {
+                            scope.breaks.append(prior)
+                        }
                     }
                 }
                 info.exits[id] = cleanup(scope.floor)
                 falls = false
             }
         }
-        if falls { info.drops[index] = cleanup(floor) }
+        if falls {
+            info.drops[index] = cleanup(floor)
+        }
         floors.remove(floors.count - 1)
         while active.count > floor {
             local = active.pop!
@@ -814,7 +994,9 @@ LifetimeCheck {
             if mode == AccessMode.Take {
                 active.append(param)
                 info.takes.append(param)
-            } else if mode == AccessMode.Change { info.changes.append(param) }
+            } else if mode == AccessMode.Change {
+                info.changes.append(param)
+            }
         }
         scope = LoopLife { floor: 0 before: [] breaks: [] }
         if block(p, f.body, scope, 0)? {}

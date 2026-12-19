@@ -79,7 +79,9 @@ CEmitter {
                 source += "    if (!seen{field}) \{ j->at = opened; return j_error(j, \"the key \\\"{slot.name}\\\" is missing\"); }\n"
             }
         }
-        if item.destructor >= 0 { source += "    out->drop_refs = h_drop_counter();\n" }
+        if item.destructor >= 0 {
+            source += "    out->drop_refs = h_drop_counter();\n"
+        }
         source += "    return true;\n"
         Ok
     }
@@ -100,13 +102,21 @@ CEmitter {
         source += "        j_space(j);\n        if (!j_take(j, ':')) \{ j_expected(j, \"\\140:\\140\"); goto bad; }\n"
         source += "        if (!j_read{mapped}(j, &pair.value)) goto bad;\n        h_put{ty}(*out, pair, __builtin_FILE(), __builtin_LINE());\n"
         source += "        j_space(j);\n        if (j_take(j, '}')) return true;\n        if (!j_take(j, ',')) return j_expected(j, \"\\140,\\140 or \\140}\\140\");\n        continue;\n    bad:\n"
-        if owning.contains(key) { source += "        h_drop{key}(pair.key);\n" }
-        if owning.contains(mapped) { source += "        h_drop{mapped}(pair.value);\n" }
+        if owning.contains(key) {
+            source += "        h_drop{key}(pair.key);\n"
+        }
+        if owning.contains(mapped) {
+            source += "        h_drop{mapped}(pair.value);\n"
+        }
         source += "        return false;\n    }\n"
     }
 
     read_json_cases(ty: I64, item: ProgramType) {
-        tag = if item.payloads.is_empty { "*out" } else { "out->tag" }
+        tag = if item.payloads.is_empty {
+            "*out"
+        } else {
+            "out->tag"
+        }
         source += "    bool object = j_take(j, '\{');\n    size_t opened = j->at, path = j->path.size;\n"
         source += "    HText key = \{0};\n    if (!j_string(j, &key)) \{ h_drop4(key); return false; }\n"
         for i = 0..item.variants.count {
@@ -123,8 +133,12 @@ CEmitter {
                 }
                 for k = 0..fields.count {
                     field = fields[k]
-                    if k > 0 { source += "        if (!j_take(j, ',')) return j_expected(j, \"\\140,\\140\");\n" }
-                    if fields.count > 1 { source += "        j->path.size = part;\n        j_index(j, {k});\n" }
+                    if k > 0 {
+                        source += "        if (!j_take(j, ',')) return j_expected(j, \"\\140,\\140\");\n"
+                    }
+                    if fields.count > 1 {
+                        source += "        j->path.size = part;\n        j_index(j, {k});\n"
+                    }
                     source += "        if (!j_read{program.locals[field].ty}(j, &out->f{field})) return false;\n        j_space(j);\n"
                 }
                 if fields.count > 1 {

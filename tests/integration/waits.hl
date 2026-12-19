@@ -206,19 +206,19 @@ test wait_modes_and_guard_ownership_are_checked {
 
 test explicit_waits_keep_their_types {
     runs = project_runs([
-        `main.hl`: `async main {
-            box = Mutex.new(4)
-            inbox: Channel<I64> = Channel.new
-            message = inbox.receive
-            timer = sleep(0.001)
-            lock = box.lock
-            held = lock.await
-            timer.await
-            inbox.send(held.load)
-            print(message.await.value_or(0))
-        }
-        `
-    ], [[`explicit` `main.hl`]])!
+            `main.hl`: `async main {
+                box = Mutex.new(4)
+                inbox: Channel<I64> = Channel.new
+                message = inbox.receive
+                timer = sleep(0.001)
+                lock = box.lock
+                held = lock.await
+                timer.await
+                inbox.send(held.load)
+                print(message.await.value_or(0))
+            }
+            `
+        ], [[`explicit` `main.hl`]])!
     expect(runs[0].code == 0)
     expect(runs[0].output.contains(`MutexGuard<I64>`))
     expect(runs[0].output.contains(`Future<Void>`))

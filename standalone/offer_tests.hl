@@ -392,16 +392,24 @@ test a_file_knows_what_a_function_of_a_third_file_gives {
         compiler.check_entry(files, "") {
             Err(why) { print(why) expect(false) }
             Ok(program) {
-                count = if sources.count == 4 { 4 } else { 6 }
+                count = if sources.count == 4 {
+                    4
+                } else {
+                    6
+                }
                 expect(program.functions.count == count)
                 for f in program.functions {
                     expect(program.files[f.site.file].package.is_empty)
-                    if f.name != "main" { expect(program.types[f.result].name == "I64") }
+                    if f.name != "main" {
+                        expect(program.types[f.result].name == "I64")
+                    }
                 }
                 if sources.count == 4 {
                     found = false
                     for slot in program.locals {
-                        if slot.name == "x" { found = program.types[slot.ty].name == "I64" }
+                        if slot.name == "x" {
+                            found = program.types[slot.ty].name == "I64"
+                        }
                     }
                     expect(found)
                 }

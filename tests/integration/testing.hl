@@ -40,24 +40,24 @@ test a_failed_expect_names_its_place_its_code_and_both_values {
 
 test hilen_test_runs_each_test_and_shows_what_a_failed_one_printed {
     runs = project_runs([
-        `calc.hl`: `add(x: F64, y: F64) = x + y
+            `calc.hl`: `add(x: F64, y: F64) = x + y
 
-        test adds {
-            expect(add(2, 2) == 4)
-        }
+            test adds {
+                expect(add(2, 2) == 4)
+            }
 
-        test fails {
-            print("before")
-            eprint("to stderr")
-            expect(add(2, 2) == 5)
-            print("never")
-        }
+            test fails {
+                print("before")
+                eprint("to stderr")
+                expect(add(2, 2) == 5)
+                print("never")
+            }
 
-        test after {
-            expect(add(1, 1) == 2)
-        }
-        `
-    ], [[`test` `calc.hl`]])!
+            test after {
+                expect(add(1, 1) == 2)
+            }
+            `
+        ], [[`test` `calc.hl`]])!
     expect(runs[0].code == 1)
     expect(runs[0].output == `ok adds
     ok after
@@ -71,19 +71,19 @@ test hilen_test_runs_each_test_and_shows_what_a_failed_one_printed {
 
 test hilen_test_passes_when_every_test_does {
     runs = project_runs([
-        `calc.hl`: `test one {
-            expect(1 + 1 == 2)
-            expect(args.is_empty)
-        }
+            `calc.hl`: `test one {
+                expect(1 + 1 == 2)
+                expect(args.is_empty)
+            }
 
-        main {
-        }
-        `
-        `plain.hl`: `main {
-            print(1)
-        }
-        `
-    ], [[`test` `calc.hl`] [`test` `plain.hl`]])!
+            main {
+            }
+            `
+            `plain.hl`: `main {
+                print(1)
+            }
+            `
+        ], [[`test` `calc.hl`] [`test` `plain.hl`]])!
     expect(runs[0].code == 0)
     expect(runs[0].output == `ok one
     1 passed, 0 failed
@@ -95,25 +95,25 @@ test hilen_test_passes_when_every_test_does {
 
 test hilen_test_runs_the_tests_of_every_file_of_a_library {
     runs = project_runs([
-        `shapes/hilen.toml`: `[package]
-        name = "shapes"
-        `
-        `shapes/area.hl`: `square F64 = a * a
+            `shapes/hilen.toml`: `[package]
+            name = "shapes"
+            `
+            `shapes/area.hl`: `square F64 = a * a
 
-        test squares {
-            expect(square(3) == 9)
-        }
-        `
-        `shapes/more.hl`: `double F64 = 2 * a
+            test squares {
+                expect(square(3) == 9)
+            }
+            `
+            `shapes/more.hl`: `double F64 = 2 * a
 
-        test doubles {
-            expect(double(2) == 5)
-        }
-        `
-        `shapes/export.hl`: `square
-        double
-        `
-    ], [[`test` `shapes`]])!
+            test doubles {
+                expect(double(2) == 5)
+            }
+            `
+            `shapes/export.hl`: `square
+            double
+            `
+        ], [[`test` `shapes`]])!
     expect(runs[0].code == 1)
     expect(runs[0].output == `ok squares
     failed doubles
@@ -133,15 +133,15 @@ test a_normal_build_leaves_the_tests_out {
     `, `1
     `)
     runs = project_runs([
-        `main.hl`: `test broken {
-            expect(nope == 1)
-        }
+            `main.hl`: `test broken {
+                expect(nope == 1)
+            }
 
-        main {
-            print(1)
-        }
-        `
-    ], [[`test` `main.hl`]])!
+            main {
+                print(1)
+            }
+            `
+        ], [[`test` `main.hl`]])!
     expect(runs[0].code != 0)
     expect(runs[0].errors == #`main.hl:2:12: unknown name `nope`
     `#)
@@ -162,30 +162,30 @@ test a_test_has_a_name_that_no_function_has {
     `, `1
     `)
     runs = project_runs([
-        `main.hl`: `test {
-            print(1)
-        }
+            `main.hl`: `test {
+                print(1)
+            }
 
-        test checks {
-            test()
-        }
+            test checks {
+                test()
+            }
 
-        main {
-            test()
-        }
-        `
-    ], [[`test` `main.hl`]])!
+            main {
+                test()
+            }
+            `
+        ], [[`test` `main.hl`]])!
     expect(runs[0].output == `ok checks
     1 passed, 0 failed
     `)
     clash = project_runs([
-        `main.hl`: `add F64 = a + 1
+            `main.hl`: `add F64 = a + 1
 
-        test add {
-            expect(add(1) == 2)
-        }
-        `
-    ], [[`test` `main.hl`]])!
+            test add {
+                expect(add(1) == 2)
+            }
+            `
+        ], [[`test` `main.hl`]])!
     expect(clash[0].code != 0)
     expect(clash[0].errors == #`main.hl:3:6: test `add` has the name of a function, `hl run` would start the function
     `#)
@@ -193,33 +193,33 @@ test a_test_has_a_name_that_no_function_has {
 
 test a_test_is_checked_like_main {
     runs = project_runs([
-        `main.hl`: `test one {
-            expect(true)
-        }
+            `main.hl`: `test one {
+                expect(true)
+            }
 
-        test one {
-            expect(true)
-        }
-        `
-    ], [[`test` `main.hl`]])!
+            test one {
+                expect(true)
+            }
+            `
+        ], [[`test` `main.hl`]])!
     expect(runs[0].code != 0)
     expect(runs[0].errors == #`main.hl:5:6: test `one` is defined twice
     `#)
     second = project_runs([
-        `main.hl`: `test one {
-            5
-        }
-        `
-    ], [[`test` `main.hl`]])!
+            `main.hl`: `test one {
+                5
+            }
+            `
+        ], [[`test` `main.hl`]])!
     expect(second[0].code != 0)
     expect(second[0].errors == #`main.hl:2:5: a test gives no value, end this line with `;`
     `#)
     third = project_runs([
-        `main.hl`: `test one_Two {
-            expect(true)
-        }
-        `
-    ], [[`test` `main.hl`]])!
+            `main.hl`: `test one_Two {
+                expect(true)
+            }
+            `
+        ], [[`test` `main.hl`]])!
     expect(third[0].code != 0)
     expect(third[0].errors == #`main.hl:1:6: test `one_Two` is written in small letters, like `one_two`
     `#)
@@ -227,28 +227,28 @@ test a_test_is_checked_like_main {
 
 test a_failed_expect_in_a_library_names_the_file_of_the_library {
     runs = project_runs([
-        `geo/hilen.toml`: `[package]
-        name = "geo"
-        `
-        `geo/checks.hl`: `positive F64 -> F64 {
-            expect(a > 0)
-            a
-        }
-        `
-        `geo/export.hl`: `positive
-        `
-        `app/hilen.toml`: `[package]
-        name = "app"
+            `geo/hilen.toml`: `[package]
+            name = "geo"
+            `
+            `geo/checks.hl`: `positive F64 -> F64 {
+                expect(a > 0)
+                a
+            }
+            `
+            `geo/export.hl`: `positive
+            `
+            `app/hilen.toml`: `[package]
+            name = "app"
 
-        [dependencies]
-        geo = { path = "../geo" }
-        `
-        `app/main.hl`: `main {
-            print(geo.positive(2))
-            print(geo.positive(-1))
-        }
-        `
-    ], [[`run` `app`] [`export` `geo`]])!
+            [dependencies]
+            geo = { path = "../geo" }
+            `
+            `app/main.hl`: `main {
+                print(geo.positive(2))
+                print(geo.positive(-1))
+            }
+            `
+        ], [[`run` `app`] [`export` `geo`]])!
     expect(runs[0].code == 1)
     expect(runs[0].output == `2
     `)
@@ -285,24 +285,24 @@ test a_failed_chain_writes_the_values_it_computed {
 
 test hilen_run_starts_a_test_by_its_name {
     runs = project_runs([
-        `calc.hl`: `add(x: F64, y: F64) = x + y
+            `calc.hl`: `add(x: F64, y: F64) = x + y
 
-        test adds {
-            expect(add(2, 2) == 4)
-        }
+            test adds {
+                expect(add(2, 2) == 4)
+            }
 
-        test fails {
-            print("before")
-            eprint("to stderr")
-            expect(add(2, 2) == 5)
-            print("never")
-        }
+            test fails {
+                print("before")
+                eprint("to stderr")
+                expect(add(2, 2) == 5)
+                print("never")
+            }
 
-        test after {
-            expect(add(1, 1) == 2)
-        }
-        `
-    ], [[`run` `calc.hl` `adds`] [`run` `calc.hl` `fails`]])!
+            test after {
+                expect(add(1, 1) == 2)
+            }
+            `
+        ], [[`run` `calc.hl` `adds`] [`run` `calc.hl` `fails`]])!
     expect(runs[0].code == 0)
     expect(runs[0].output == `ok adds
     `)
@@ -316,13 +316,13 @@ test hilen_run_starts_a_test_by_its_name {
 
 test hilen_test_lists_without_building_or_running {
     runs = project_steps([
-        "case.hl": `test one { expect(false) }
-        test tap { expect(false) }
-        test nested_tap { expect(false) }
-        `
-    ], [
-        ProjectStep.Invoke(["test" "--list" "case.hl" "--filter" "tap"])
-        ProjectStep.Missing("target")
+            "case.hl": `test one { expect(false) }
+            test tap { expect(false) }
+            test nested_tap { expect(false) }
+            `
+        ], [
+            ProjectStep.Invoke(["test" "--list" "case.hl" "--filter" "tap"])
+            ProjectStep.Missing("target")
     ])?
     expect(runs[0].code == 0)
     expect(runs[0].output == "tap\nnested_tap\n2 tests\n")
@@ -330,15 +330,15 @@ test hilen_test_lists_without_building_or_running {
 
 test hilen_test_selects_original_indices_and_collects_failures {
     runs = project_runs([
-        "case.hl": `test unrelated { expect(false) }
-        test tap { print("first") expect(false) }
-        test tap_inside { expect(true) }
-        test tap_outside { eprint("last") expect(false) }
-        `
-    ], [
-        ["test" "case.hl" "--filter" "tap"]
-        ["test" "--test-name" "tap_inside" "case.hl"]
-        ["test" "case.hl" "--test-name" "tap"]
+            "case.hl": `test unrelated { expect(false) }
+            test tap { print("first") expect(false) }
+            test tap_inside { expect(true) }
+            test tap_outside { eprint("last") expect(false) }
+            `
+        ], [
+            ["test" "case.hl" "--filter" "tap"]
+            ["test" "--test-name" "tap_inside" "case.hl"]
+            ["test" "case.hl" "--test-name" "tap"]
     ])?
     expect(runs[0].code == 1)
     expect(runs[0].output.starts_with("ok tap_inside\nfailed tap\n    first\n"))
@@ -352,15 +352,15 @@ test hilen_test_selects_original_indices_and_collects_failures {
 
 test hilen_test_rejects_empty_selections {
     runs = project_runs([
-        "case.hl": `test one { expect(true) }`
-        "empty.hl": `main {}`
-    ], [
-        ["test" "case.hl" "--filter" "other"]
-        ["test" "--list" "empty.hl"]
-        ["test" "case.hl" "--test-name" "on"]
-        ["test" "case.hl" "--filter"]
-        ["test" "case.hl" "--filter" "one" "--test-name" "one"]
-        ["test" "case.hl" "--unknown"]
+            "case.hl": `test one { expect(true) }`
+            "empty.hl": `main {}`
+        ], [
+            ["test" "case.hl" "--filter" "other"]
+            ["test" "--list" "empty.hl"]
+            ["test" "case.hl" "--test-name" "on"]
+            ["test" "case.hl" "--filter"]
+            ["test" "case.hl" "--filter" "one" "--test-name" "one"]
+            ["test" "case.hl" "--unknown"]
     ])?
     for result in runs { expect(result.code == 1) }
     expect(runs[0].errors.contains("no tests match other"))
@@ -373,13 +373,13 @@ test hilen_test_rejects_empty_selections {
 
 test hilen_test_builds_a_named_test_without_running_it {
     runs = project_steps([
-        "case.hl": `test first { expect(false) }
-        test second { write_file("ran", "yes")? }
-        `
-    ], [
-        ProjectStep.Invoke(["test" "--build-only" "case.hl" "--test-name" "second"])
-        ProjectStep.Missing("ran")
-        ProjectStep.Invoke(["test" "--build-only" "case.hl"])
+            "case.hl": `test first { expect(false) }
+            test second { write_file("ran", "yes")? }
+            `
+        ], [
+            ProjectStep.Invoke(["test" "--build-only" "case.hl" "--test-name" "second"])
+            ProjectStep.Missing("ran")
+            ProjectStep.Invoke(["test" "--build-only" "case.hl"])
     ])?
     expect(runs[0].code == 0)
     expect(runs[0].output.contains("1 "))

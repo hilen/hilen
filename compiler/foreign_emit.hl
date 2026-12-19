@@ -1,6 +1,8 @@
 CEmitter {
     c_inner(ty: I64) -> I64 {
-        if program.types[ty].family != "Option" { return ty }
+        if program.types[ty].family != "Option" {
+            return ty
+        }
         field = program.types[ty].payloads[0][0]
         program.locals[field].ty
     }
@@ -18,11 +20,15 @@ CEmitter {
         }
         if c_inner(ty) == TEXT_TYPE {
             source += "    h_extend(&{field}, {raw}, strlen({raw}));\n"
-            if not release_name.is_empty { source += "    {release_name}((void *){raw});\n" }
+            if not release_name.is_empty {
+                source += "    {release_name}((void *){raw});\n"
+            }
         } else {
             source += "    {field} = {raw};\n"
         }
-        if optional { source += "    }\n" }
+        if optional {
+            source += "    }\n"
+        }
     }
 
     foreign_call(id: I64, expr: ProgramExpr, line: Text) -> Result {
@@ -35,17 +41,27 @@ CEmitter {
             ty = program.expressions[arg].ty
             if program.locals[func.params[i]].c_out {
                 inner = c_inner(ty)
-                pointer = if inner == TEXT_TYPE { "char *" } else { type_name(inner) }
+                pointer = if inner == TEXT_TYPE {
+                    "char *"
+                } else {
+                    type_name(inner)
+                }
                 source += "    {pointer} out{arg} = NULL;\n"
                 params.append("&out{arg}")
                 outputs.append(i)
                 continue
             }
             if program.types[ty].element == BYTE_TYPE {
-                if program.locals[func.params[i]].c_write { heap_writes.insert(heap_base(arg)) }
+                if program.locals[func.params[i]].c_write {
+                    heap_writes.insert(heap_base(arg))
+                }
                 value(arg)?
                 hold(arg, false)
-                qualifier = if program.locals[func.params[i]].c_write { "" } else { "const " }
+                qualifier = if program.locals[func.params[i]].c_write {
+                    ""
+                } else {
+                    "const "
+                }
                 params.append("({qualifier}uint8_t *)t{arg}->data")
                 params.append("(size_t)t{arg}->count")
                 continue
@@ -75,14 +91,22 @@ CEmitter {
             params.append(text)
         }
         list = params.join(", ")
-        call = if func.c_constant { "({func.name})" } else { "{func.name}({list})" }
+        call = if func.c_constant {
+            "({func.name})"
+        } else {
+            "{func.name}({list})"
+        }
         source += line
         ty = type_name(expr.ty)
         inner = c_inner(expr.ty)
         if expr.ty == UNIT_TYPE {
             source += "    {call};\n"
         } else if inner == TEXT_TYPE or not program.types[inner].c_type.is_empty {
-            raw_type = if inner == TEXT_TYPE { "const char *" } else { type_name(inner) }
+            raw_type = if inner == TEXT_TYPE {
+                "const char *"
+            } else {
+                type_name(inner)
+            }
             source += "    {raw_type} raw{id} = {call};\n    {ty} t{id} = \{0};\n"
             pointer_output(expr.ty, "raw{id}", "t{id}", func.name.clone(), func.c_release.clone())
         } else {
@@ -93,7 +117,9 @@ CEmitter {
             slot = place(arg)?
             item = program.expressions[arg].ty
             item_type = type_name(item)
-            if owning.contains(item) { source += "    h_drop{item}({slot});\n" }
+            if owning.contains(item) {
+                source += "    h_drop{item}({slot});\n"
+            }
             source += "    {slot} = ({item_type})\{0};\n"
             release_name = program.locals[func.params[i]].c_release.clone()
             pointer_output(item, "out{arg}", slot, func.name.clone(), release_name)

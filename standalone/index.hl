@@ -16,13 +16,21 @@ EditorName {
 
 EditorName {
     description -> Text {
-        if role == 10 { return "" }
+        if role == 10 {
+            return ""
+        }
         if role == 3 {
-            if written or ty.is_empty or ty == "Void" or ty == "T" { return head.clone() }
+            if written or ty.is_empty or ty == "Void" or ty == "T" {
+                return head.clone()
+            }
             return "{head} -> {ty}"
         }
-        if not head.is_empty { return head.clone() }
-        if ty.is_empty { return name.clone() }
+        if not head.is_empty {
+            return head.clone()
+        }
+        if ty.is_empty {
+            return name.clone()
+        }
         "{name}: {ty}"
     }
 }
@@ -55,48 +63,84 @@ EditorIndex {
 
 index_name(tree: compiler.SyntaxTree, node: compiler.SyntaxNode) -> Text {
     token = tree.tokens[node.token]
-    if not token.value.is_empty { return token.value.clone() }
+    if not token.value.is_empty {
+        return token.value.clone()
+    }
     tree.source.part(token.start.offset, token.end - 1).clone()
 }
 
 index_span(tree: compiler.SyntaxTree, first: I64, end: I64) -> Text {
-    if first < 0 or end <= first or end > tree.tokens.count { return "" }
+    if first < 0 or end <= first or end > tree.tokens.count {
+        return ""
+    }
     start = tree.tokens[first].start.offset
     stop = tree.tokens[end - 1].end
-    if start >= stop or stop > tree.source.size { return "" }
+    if start >= stop or stop > tree.source.size {
+        return ""
+    }
     text = tree.source.part(start, stop - 1).clone()
-    if end < tree.tokens.count and tree.tokens[end].kind == compiler.LexKind.GreaterEqual and tree.tokens[end].start.offset == stop { text += ">" }
+    if end < tree.tokens.count and tree.tokens[end].kind == compiler.LexKind.GreaterEqual and tree.tokens[end].start.offset == stop {
+        text += ">"
+    }
     text
 }
 
 index_type(tree: compiler.SyntaxTree, id: I64) -> Text {
-    if id < 0 { return "" }
+    if id < 0 {
+        return ""
+    }
     node = tree.nodes[id]
     name = index_span(tree, node.token, node.end)
-    if name.ends_with("=") { name = name.part(0, name.size - 2).clone() }
-    if name == "Void" { return "" }
-    if name == "Flag" { return "Bool" }
-    if name.starts_with("Named<") { return name.part(6, name.size - 2).clone() }
-    if name.starts_with("Array<") { return "[{name.part(6, name.size - 2)}]" }
+    if name.ends_with("=") {
+        name = name.part(0, name.size - 2).clone()
+    }
+    if name == "Void" {
+        return ""
+    }
+    if name == "Flag" {
+        return "Bool"
+    }
+    if name.starts_with("Named<") {
+        return name.part(6, name.size - 2).clone()
+    }
+    if name.starts_with("Array<") {
+        return "[{name.part(6, name.size - 2)}]"
+    }
     name
 }
 
 index_base(ty: Text) -> Text {
-    if ty.starts_with("[") { return if ty.contains(": ") { "Dictionary" } else { "Array" } }
-    if ty.ends_with("?") { return "Option" }
+    if ty.starts_with("[") {
+        return if ty.contains(": ") {
+            "Dictionary"
+        } else {
+            "Array"
+        }
+    }
+    if ty.ends_with("?") {
+        return "Option"
+    }
     ty.split("<")[0].clone()
 }
 
 index_inner(ty: Text) -> Text {
-    if ty.ends_with("?") { return ty.part(0, ty.size - 2).clone() }
-    if ty.starts_with("[") { return ty.part(1, ty.size - 2).clone() }
-    if not ty.contains("<") { return "" }
+    if ty.ends_with("?") {
+        return ty.part(0, ty.size - 2).clone()
+    }
+    if ty.starts_with("[") {
+        return ty.part(1, ty.size - 2).clone()
+    }
+    if not ty.contains("<") {
+        return ""
+    }
     ty.part(index_base(ty).size + 1, ty.size - 2).clone()
 }
 
 index_element(ty: Text) -> Text {
     item = index_inner(ty)
-    if item.starts_with("Heap<") { return "Weak<{index_inner(item)}>" }
+    if item.starts_with("Heap<") {
+        return "Weak<{index_inner(item)}>"
+    }
     item
 }
 
@@ -110,53 +154,83 @@ index_entry(tree: compiler.SyntaxTree, id: I64, role: I64, home: Text) -> Editor
 
 EditorIndex {
     put(key: Text, item: EditorName) {
-        if not entries.contains(key) { order.append(key.clone()) }
-        if item.home.is_empty and item.start >= 0 { bindings[item.start] = key.clone() }
+        if not entries.contains(key) {
+            order.append(key.clone())
+        }
+        if item.home.is_empty and item.start >= 0 {
+            bindings[item.start] = key.clone()
+        }
         entries[key] = item
     }
 
     about(key: Text) -> Text {
-        if key == "F32" or key == "F64" { return "A built in real number, a {key.part(1, key.size - 1)} bit float." }
-        if key == "T" { return "The type of a template." }
-        if entries.contains(key) and entries[key].role == 9 { return "A type name of a template." }
+        if key == "F32" or key == "F64" {
+            return "A built in real number, a {key.part(1, key.size - 1)} bit float."
+        }
+        if key == "T" {
+            return "The type of a template."
+        }
+        if entries.contains(key) and entries[key].role == 9 {
+            return "A type name of a template."
+        }
         ""
     }
 
     description(key: Text) -> Text {
-        if not entries.contains(key) { return "" }
+        if not entries.contains(key) {
+            return ""
+        }
         entries[key].description
     }
 
     type_of(key: Text) -> Text {
-        if not entries.contains(key) { return "" }
+        if not entries.contains(key) {
+            return ""
+        }
         entries[key].ty.clone()
     }
 
     uses(key: Text) -> I64 {
         count = 0
-        for offset in bindings.keys { if bindings[offset] == key { count++ } }
+        for offset in bindings.keys {
+            if bindings[offset] == key {
+                count++
+            }
+        }
         count
     }
 
     key_at(at: I64) -> Text {
         for token in tree.tokens {
-            if token.start.offset > at { break }
-            if token.end >= at and bindings.contains(token.start.offset) { return bindings[token.start.offset].clone() }
+            if token.start.offset > at {
+                break
+            }
+            if token.end >= at and bindings.contains(token.start.offset) {
+                return bindings[token.start.offset].clone()
+            }
         }
         ""
     }
 
     member(ty: Text, word: Text) -> Text {
         owner = index_base(ty)
-        if packages.contains(owner) { return "{owner}.{word}" }
+        if packages.contains(owner) {
+            return "{owner}.{word}"
+        }
         if owner == "Heap" or owner == "Weak" {
-            if entries.contains("{owner}.{word}") { return "{owner}.{word}" }
+            if entries.contains("{owner}.{word}") {
+                return "{owner}.{word}"
+            }
             owner = index_base(index_inner(ty))
         }
         for i = 0..=parents.count {
             key = "{owner}.{word}"
-            if entries.contains(key) { return key }
-            if not parents.contains(owner) { break }
+            if entries.contains(key) {
+                return key
+            }
+            if not parents.contains(owner) {
+                break
+            }
             owner = parents[owner].clone()
         }
         ""
@@ -164,19 +238,29 @@ EditorIndex {
 
     local_key(scope: I64, word: Text) -> Text {
         key = "{scope}.{word}"
-        if entries.contains(key) { return key }
+        if entries.contains(key) {
+            return key
+        }
         if scope >= 0 and not scopes[scope].owner.is_empty {
             field = member(scopes[scope].owner, word)
-            if not field.is_empty { return field }
+            if not field.is_empty {
+                return field
+            }
         }
-        if entries.contains(word) { return word.clone() }
-        if variants.contains(word) { return variants[word].clone() }
+        if entries.contains(word) {
+            return word.clone()
+        }
+        if variants.contains(word) {
+            return variants[word].clone()
+        }
         ""
     }
 
     add_local(scope: I64, item: EditorName) {
         key = "{scope}.{item.name}"
-        if not entries.contains(key) { scopes[scope].names.append(item.name.clone()) }
+        if not entries.contains(key) {
+            scopes[scope].names.append(item.name.clone())
+        }
         put(key, item)
     }
 
@@ -185,9 +269,13 @@ EditorIndex {
         for part in tree_in.nodes[id].parts {
             entry = index_entry(tree_in, part, 9, home.clone())
             names.append(entry.name.clone())
-            if home.is_empty { put(entry.name.clone(), entry) }
+            if home.is_empty {
+                put(entry.name.clone(), entry)
+            }
         }
-        if not names.is_empty { parameters[owner] = names }
+        if not names.is_empty {
+            parameters[owner] = names
+        }
     }
 
     function(tree_in: compiler.SyntaxTree, id: I64, home: Text, owner: Text, prefix: Text) {
@@ -203,15 +291,43 @@ EditorIndex {
         }
         item.on_type = node.kind == compiler.SyntaxKind.StaticMethod
         name = item.name.clone()
-        key = if owner.is_empty { "{prefix}{name}" } else { "{owner}.{name}" }
-        if entries.contains(key) and not owner.is_empty { key += "#{id}" }
-        if not testing and not foreign { parameters_of(tree_in, node.parts[1], home.clone(), key.clone()) }
+        key = if owner.is_empty {
+            "{prefix}{name}"
+        } else {
+            "{owner}.{name}"
+        }
+        if entries.contains(key) and not owner.is_empty {
+            key += "#{id}"
+        }
+        if not testing and not foreign {
+            parameters_of(tree_in, node.parts[1], home.clone(), key.clone())
+        }
         params: [I64] = []
-        if not testing { params = tree_in.nodes[node.parts[if foreign { 1 } else { 2 }]].parts.clone() }
-        result = node.parts[if testing { 1 } else if foreign { 2 } else { 3 }]
-        head = if foreign { node.end } else if testing { node.parts[2] } else { node.parts[4] }
+        if not testing {
+            params = tree_in.nodes[node.parts[if foreign {
+                        1
+                    } else {
+                        2
+            }]].parts.clone()
+        }
+        result = node.parts[if testing {
+                1
+            } else if foreign {
+                2
+            } else {
+                3
+        }]
+        head = if foreign {
+            node.end
+        } else if testing {
+            node.parts[2]
+        } else {
+            node.parts[4]
+        }
         item.head = index_span(tree_in, node.token, head).trim.clone()
-        if item.head.ends_with("=") { item.head = item.head.part(0, item.head.size - 2).trim.clone() }
+        if item.head.ends_with("=") {
+            item.head = item.head.part(0, item.head.size - 2).trim.clone()
+        }
         item.written = result >= 0
         item.ty = index_type(tree_in, result)
         for part in params { item.params.append(index_type(tree_in, tree_in.nodes[part].parts[0])) }
@@ -220,33 +336,53 @@ EditorIndex {
             if body.kind == compiler.SyntaxKind.Tail {
                 tail = tree_in.nodes[body.parts[0]]
                 target = index_name(tree_in, tail)
-                if tail.kind == compiler.SyntaxKind.Call { item.ty = type_of(target) }
-                if tail.kind == compiler.SyntaxKind.Literal { item.ty = target }
+                if tail.kind == compiler.SyntaxKind.Call {
+                    item.ty = type_of(target)
+                }
+                if tail.kind == compiler.SyntaxKind.Literal {
+                    item.ty = target
+                }
             }
         }
-        if index_upper(name) and foreign { item.role = 8 }
+        if index_upper(name) and foreign {
+            item.role = 8
+        }
         put(key.clone(), item)
-        if not home.is_empty or foreign { return }
+        if not home.is_empty or foreign {
+            return
+        }
         first = tree_in.tokens[node.token].start.offset
         end = tree_in.tokens[node.end - 1].end
-        body = node.parts[if testing { 3 } else { 5 }]
+        body = node.parts[if testing {
+                3
+            } else {
+                5
+        }]
         scope = scopes.count
         scopes.append(EditorScope { key: key owner: owner first: first end: end body: body })
         for part in params {
             p = tree_in.nodes[part]
-            if p.kind == compiler.SyntaxKind.Receiver { continue }
+            if p.kind == compiler.SyntaxKind.Receiver {
+                continue
+            }
             slot = index_entry(tree_in, part, 4, "")
             slot.ty = index_type(tree_in, p.parts[0])
             if p.kind == compiler.SyntaxKind.Anonymous {
                 slot.name = "a"
                 add_local(scope, slot.clone())
                 bindings.remove(slot.start)
-            } else { add_local(scope, slot) }
+            } else {
+                add_local(scope, slot)
+            }
         }
     }
 
     declarations(tree_in: compiler.SyntaxTree, home: Text, package: Text) {
-        prefix = if package.is_empty { "" } else { "{package}." }
+        prefix = if package.is_empty {
+            ""
+        } else {
+            "{package}."
+        }
         if not package.is_empty {
             packages.insert(package.clone())
             put(package.clone(), EditorName { name: package.clone() role: 10 home: home.clone() start: 0 end: 0 ty: package.clone() })
@@ -257,7 +393,9 @@ EditorIndex {
             if node.kind == compiler.SyntaxKind.Function or node.kind == compiler.SyntaxKind.Test {
                 function(tree_in, id, home.clone(), "", prefix.clone())
             } else if node.kind == compiler.SyntaxKind.Methods {
-                if home.is_empty { methods.append([tree_in.tokens[node.token].start.offset tree_in.tokens[node.end - 1].end]) }
+                if home.is_empty {
+                    methods.append([tree_in.tokens[node.token].start.offset tree_in.tokens[node.end - 1].end])
+                }
                 for i = 2..node.parts.count { function(tree_in, node.parts[i], home.clone(), name.clone(), prefix.clone()) }
             } else if node.kind == compiler.SyntaxKind.Structure or node.kind == compiler.SyntaxKind.Enumeration {
                 item = index_entry(tree_in, id, 2, home.clone())
@@ -265,7 +403,9 @@ EditorIndex {
                 item.ty = name.clone()
                 put("{prefix}{name}", item)
                 parameters_of(tree_in, node.parts[0], home.clone(), name.clone())
-                if node.parts[1] >= 0 { parents[name.clone()] = index_type(tree_in, node.parts[1]) }
+                if node.parts[1] >= 0 {
+                    parents[name.clone()] = index_type(tree_in, node.parts[1])
+                }
                 for i = 2..node.parts.count {
                     field = node.parts[i]
                     part = tree_in.nodes[field]
@@ -278,7 +418,9 @@ EditorIndex {
                         entry.head = "{name}.{index_span(tree_in, part.token, part.end)}"
                         for v in part.parts { entry.params.append(index_type(tree_in, v)) }
                         variants[entry.name.clone()] = key.clone()
-                    } else { entry.ty = index_type(tree_in, part.parts[0]) }
+                    } else {
+                        entry.ty = index_type(tree_in, part.parts[0])
+                    }
                     put(key, entry)
                 }
             } else if node.kind == compiler.SyntaxKind.Constant {
@@ -289,9 +431,15 @@ EditorIndex {
             } else if node.kind == compiler.SyntaxKind.ImportBlock {
                 for i = 1..node.parts.count {
                     part = tree_in.nodes[node.parts[i]]
-                    if part.kind == compiler.SyntaxKind.Foreign { function(tree_in, node.parts[i], home.clone(), "", prefix.clone()) }
+                    if part.kind == compiler.SyntaxKind.Foreign {
+                        function(tree_in, node.parts[i], home.clone(), "", prefix.clone())
+                    }
                     else if part.kind == compiler.SyntaxKind.Handle or part.kind == compiler.SyntaxKind.ForeignConstant {
-                        entry = index_entry(tree_in, node.parts[i], if part.kind == compiler.SyntaxKind.Handle { 2 } else { 8 }, home.clone())
+                        entry = index_entry(tree_in, node.parts[i], if part.kind == compiler.SyntaxKind.Handle {
+                                2
+                            } else {
+                                8
+                            }, home.clone())
                         put("{prefix}{entry.name}", entry)
                     }
                 }

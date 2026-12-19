@@ -103,8 +103,12 @@ SyntaxParser {
 
 SyntaxParser {
     kind(index: I64) -> LexKind {
-        if index == split and index >= 0 { return Equals }
-        if index < 0 or index >= tokens.count { return End }
+        if index == split and index >= 0 {
+            return Equals
+        }
+        if index < 0 or index >= tokens.count {
+            return End
+        }
         tokens[index].kind
     }
 
@@ -113,7 +117,9 @@ SyntaxParser {
     word(index: I64, name: Text) -> Bool = kind(index) == LexKind.Ident and tokens[index].value.size == name.size and tokens[index].value.starts_with(name)
 
     capital(index: I64) -> Bool {
-        if kind(index) != LexKind.Ident { return false }
+        if kind(index) != LexKind.Ident {
+            return false
+        }
         first = tokens[index].value.byte(0)
         first >= 'A' and first <= 'Z'
     }
@@ -133,13 +139,17 @@ SyntaxParser {
     ended -> Bool = newline or peek == LexKind.End or peek == LexKind.RightBrace
 
     take(wanted: LexKind) -> Bool {
-        if peek != wanted { return false }
+        if peek != wanted {
+            return false
+        }
         at++
         true
     }
 
     need(wanted: LexKind) -> Result {
-        if not take(wanted) { return Err("unexpected token at {at}") }
+        if not take(wanted) {
+            return Err("unexpected token at {at}")
+        }
         Ok
     }
 
@@ -197,7 +207,9 @@ SyntaxParser {
                 } else {
                     items.append(read_type(true)?)
                 }
-                if not take(Comma) { break }
+                if not take(Comma) {
+                    break
+                }
             }
             close_type(split_allowed)?
         }
@@ -210,7 +222,9 @@ SyntaxParser {
             items: [I64] = []
             while peek != LexKind.RightParen {
                 items.append(read_type(true)?)
-                if not take(Comma) { break }
+                if not take(Comma) {
+                    break
+                }
             }
             need(RightParen)?
             need(Arrow)?
@@ -257,7 +271,9 @@ SyntaxParser {
     declared(defaults: Bool) -> Result<I64> {
         items: [I64] = []
         if peek == LexKind.Less {
-            if kind(at + 1) == LexKind.Greater { return Err("a `< >` behind a name holds the names of its types, like `<Key, Value>`") }
+            if kind(at + 1) == LexKind.Greater {
+                return Err("a `< >` behind a name holds the names of its types, like `<Key, Value>`")
+            }
             bracket()
             optional = false
             while true {
@@ -270,7 +286,9 @@ SyntaxParser {
                     return Err("required type after a default")
                 }
                 items.append(node(TypeParameter, id, [fallback]))
-                if not take(Comma) { break }
+                if not take(Comma) {
+                    break
+                }
             }
             close_type(false)?
         }
@@ -278,7 +296,9 @@ SyntaxParser {
     }
 
     after_angles(start: I64) -> I64 {
-        if kind(start) != LexKind.Less { return start }
+        if kind(start) != LexKind.Less {
+            return start
+        }
         index = start + 1
         depth = 1
         while index < tokens.count {
@@ -286,7 +306,9 @@ SyntaxParser {
                 Less { depth++ }
                 Greater {
                     depth = depth - 1
-                    if depth == 0 { return index + 1 }
+                    if depth == 0 {
+                        return index + 1
+                    }
                 }
                 Ident {}
                 LeftBracket {}
@@ -307,22 +329,32 @@ SyntaxParser {
     }
 
     after_type(start: I64) -> I64 {
-        if not type_at(start) { return start }
+        if not type_at(start) {
+            return start
+        }
         index = start
         if kind(index) == LexKind.LeftBracket {
             depth = 1
             index++
             while depth > 0 and index < tokens.count {
-                if kind(index) == LexKind.LeftBracket { depth++ }
-                if kind(index) == LexKind.RightBracket { depth = depth - 1 }
+                if kind(index) == LexKind.LeftBracket {
+                    depth++
+                }
+                if kind(index) == LexKind.RightBracket {
+                    depth = depth - 1
+                }
                 index++
             }
         } else {
-            if qualified(index) { index += 2 }
+            if qualified(index) {
+                index += 2
+            }
             index++
         }
         index = after_angles(index)
-        if kind(index) == LexKind.Question { index++ }
+        if kind(index) == LexKind.Question {
+            index++
+        }
         index
     }
 
@@ -333,15 +365,25 @@ SyntaxParser {
             if take(Mut) {}
             id = at
             receiver = method and items.is_empty and take(SelfValue)
-            if not receiver { need(Ident)? }
+            if not receiver {
+                need(Ident)?
+            }
             out = foreign and take(Arrow)
-            if not out { need(Colon)? }
+            if not out {
+                need(Colon)?
+            }
             if not foreign and take(Ampersand) {}
             type_start = at
             ty = read_type(not foreign)?
-            tag: SyntaxKind = if receiver { Receiver } else { Parameter }
+            tag: SyntaxKind = if receiver {
+                Receiver
+            } else {
+                Parameter
+            }
             items.append(node(tag, id, [ty start type_start]))
-            if not take(Comma) { break }
+            if not take(Comma) {
+                break
+            }
         }
         need(RightParen)?
         Ok(group(items))

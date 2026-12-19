@@ -102,11 +102,11 @@ test a_file_of_the_standard_library_and_an_export_have_explicit_code {
     expect(time_view.at("problem").raw == "null")
     expect(editor.text_at(time_view.at("uri").string)! == time_view.at("text").string)
     editor.put([
-        "geo/hilen.toml": GEO
-        "geo/a.hl": "double F64 = 2 * a\n"
-        "geo/export.hl": "double\n"
-        "app/hilen.toml": BY_PATH
-        "app/main.hl": CALL_DOUBLE
+            "geo/hilen.toml": GEO
+            "geo/a.hl": "double F64 = 2 * a\n"
+            "geo/export.hl": "double\n"
+            "app/hilen.toml": BY_PATH
+            "app/main.hl": CALL_DOUBLE
     ])!
     editor.clean(editor.file("app/main.hl"), CALL_DOUBLE)!
     export = editor.exported

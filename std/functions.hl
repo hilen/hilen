@@ -34,13 +34,25 @@ import C <math.h> {
 }
 
 abs T {
-    if a < 0 { -a } else { a }
+    if a < 0 {
+        -a
+    } else {
+        a
+    }
 }
 
 min(x: T, y: T) {
-    if y < x { y } else { x }
+    if y < x {
+        y
+    } else {
+        x
+    }
 }
 
 max(x: T, y: T) {
-    if y > x { y } else { x }
+    if y > x {
+        y
+    } else {
+        x
+    }
 }

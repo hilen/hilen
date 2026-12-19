@@ -29,13 +29,21 @@ C {
 
     ^ F64 {
         if a == floor(a) {
-            if a - a == 0 { whole(a) } else { formula(C { r: a i: 0 }) }
+            if a - a == 0 {
+                whole(a)
+            } else {
+                formula(C { r: a i: 0 })
+            }
         } else {
             formula(C { r: a i: 0 })
         }
     }
 
-    ^ C = if a.i == 0 { self ^ a.r } else { formula(a) }
+    ^ C = if a.i == 0 {
+        self^a.r
+    } else {
+        formula(a)
+    }
 
     conj = C { r: r i: -i }
 
@@ -58,14 +66,22 @@ C {
         } else {
             half = whole(floor(a / 2))
             square = half * half
-            if a == 2 * floor(a / 2) { square } else { square * self }
+            if a == 2 * floor(a / 2) {
+                square
+            } else {
+                square * self
+            }
         }
     }
 
     formula C {
         result = (log * a).exp
         if abs == 0 {
-            if a.r > 0 { C { r: 0 i: 0 } } else { result }
+            if a.r > 0 {
+                C { r: 0 i: 0 }
+            } else {
+                result
+            }
         } else {
             result
         }

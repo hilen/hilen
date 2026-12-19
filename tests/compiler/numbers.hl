@@ -16,14 +16,30 @@ number_types -> [compiler.NumberSpec] {
 }
 
 fits_exactly(from: compiler.NumberSpec, to: compiler.NumberSpec) -> Bool {
-    if from.real { return to.real and from.bits <= to.bits }
+    if from.real {
+        return to.real and from.bits <= to.bits
+    }
     if to.real {
-        precision = if to.bits == 32 { 24 } else { 53 }
+        precision = if to.bits == 32 {
+            24
+        } else {
+            53
+        }
         return from.bits <= precision
     }
-    if from.signed and not to.signed { return false }
-    source = if from.signed { from.bits - 1 } else { from.bits }
-    destination = if to.signed { to.bits - 1 } else { to.bits }
+    if from.signed and not to.signed {
+        return false
+    }
+    source = if from.signed {
+        from.bits - 1
+    } else {
+        from.bits
+    }
+    destination = if to.signed {
+        to.bits - 1
+    } else {
+        to.bits
+    }
     source <= destination
 }
 
@@ -46,9 +62,15 @@ test every_numeric_pair_and_integer_boundary_matches {
                 expect(common.bits == 0)
             }
         }
-        if from.real { continue }
+        if from.real {
+            continue
+        }
         all: U128 = 340282366920938463463374607431768211455
-        width = if from.signed { from.bits - 1 } else { from.bits }
+        width = if from.signed {
+            from.bits - 1
+        } else {
+            from.bits
+        }
         largest = all shr (128 - width)
         sizes = [U128(0) U128(1) largest - 1 largest all]
         if largest < all {
@@ -122,7 +144,11 @@ test a_name_means_its_number_type {
 
 test a_message_names_a_type_with_its_article {
     for name in ["F64" "I64" "U8" "I8" "U64"] {
-        article = if name.starts_with("U") { "a" } else { "an" }
+        article = if name.starts_with("U") {
+            "a"
+        } else {
+            "an"
+        }
         checked_source("identity {name} = a\nmain \{ print(identity(false)) }") {
             Ok(_) expect(false)
             Err(why) expect(why.contains("{article} `{name}` is needed here"))
@@ -133,7 +159,11 @@ test a_message_names_a_type_with_its_article {
 test inference_matches_for_joined_literals_and_conflicting_hints {
     types = number_types
     for dotted in [false true] {
-        expect(same_number(compiler.default_number(dotted), if dotted { floating(64) } else { whole(64, true) }))
+        expect(same_number(compiler.default_number(dotted), if dotted {
+                    floating(64)
+                } else {
+                    whole(64, true)
+        }))
         for first in types {
             for second in types {
                 slots = compiler.NumberInference.new
@@ -147,13 +177,29 @@ test inference_matches_for_joined_literals_and_conflicting_hints {
                 for i = 0..5 {
                     separate = not dotted and not first.real and i >= 2
                     unresolved = separate or dotted and not first.real and not second.real
-                    expected = if i == 4 { whole(64, true) } else if unresolved { floating(64) } else if dotted and not first.real { second } else { first }
+                    expected = if i == 4 {
+                        whole(64, true)
+                    } else if unresolved {
+                        floating(64)
+                    } else if dotted and not first.real {
+                        second
+                    } else {
+                        first
+                    }
                     before = slots.resolve(i)
                     if i == 4 or unresolved and (i == 0 or separate and i == 2) {
                         expect(before.spec.bits == 0)
                         expect(before.dotted == (i != 4))
-                        expect(before.parent == if i == 4 { 4 } else if separate { 2 } else { 1 })
-                    } else { expect(same_number(before.spec, expected)) }
+                        expect(before.parent == if i == 4 {
+                                4
+                            } else if separate {
+                                2
+                            } else {
+                                1
+                        })
+                    } else {
+                        expect(same_number(before.spec, expected))
+                    }
                     expect(same_number(slots.pin(i), expected))
                     expect(same_number(slots.resolve(i).spec, expected))
                 }

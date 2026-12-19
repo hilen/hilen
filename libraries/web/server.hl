@@ -19,14 +19,22 @@ respond(socket: TcpStream, config: tls.TlsConfig, route: Request -> Response) ->
                         response = route(request)
                         keep = reader.keep and i < 99
                         stream.write(response.wire_for(keep))?
-                        if not response.data.is_empty { stream.write_bytes(response.data)? }
-                        if not keep { return Ok }
+                        if not response.data.is_empty {
+                            stream.write_bytes(response.data)?
+                        }
+                        if not keep {
+                            return Ok
+                        }
                     }
                     None { return Ok }
                 }
             }
             Err(why) {
-                code = if why == "body too large" { 413 } else { 400 }
+                code = if why == "body too large" {
+                    413
+                } else {
+                    400
+                }
                 stream.write(problem(code, "invalid request").wire)?
                 return Ok
             }
@@ -36,7 +44,9 @@ respond(socket: TcpStream, config: tls.TlsConfig, route: Request -> Response) ->
 }
 
 async serve_async<T>(listener: TcpListener, cert: Text, key: Text, handler: T, limit: I64) -> Result {
-    if limit < 1 or limit > 256 { return Err("expected 1 to 256 connections") }
+    if limit < 1 or limit > 256 {
+        return Err("expected 1 to 256 connections")
+    }
     if limit > 1 {
         left = spawn serve_async(listener, cert, key, handler, limit / 2)
         serve_async(listener, cert, key, handler, limit - limit / 2).await?
@@ -47,14 +57,18 @@ async serve_async<T>(listener: TcpListener, cert: Text, key: Text, handler: T, l
     while not listener.stopped {
         listener.accept_async.await {
             Ok(socket) {
-                if listener.stopped { return Ok }
+                if listener.stopped {
+                    return Ok
+                }
                 respond(socket, config, handler.route(a.clone())) {
                     Ok {}
                     Err(_) {}
                 }
             }
             Err(why) {
-                if listener.stopped { return Ok }
+                if listener.stopped {
+                    return Ok
+                }
                 listener.stop()
                 return Err(why)
             }

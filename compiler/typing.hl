@@ -65,62 +65,122 @@ ExpressionRule {
 expression_rule(op: Operation, left: Operand, right: Operand, same: Bool, ordered: Bool) -> ExpressionRule {
     op {
         RangeEnds {
-            if left.known and not left.numeric { return InvalidLeft }
-            if right.known and not right.numeric { return InvalidRight }
-            if left.kind == OperandKind.UnknownValue or right.kind == OperandKind.UnknownValue { return Wait }
-            if left.kind == OperandKind.OpenNumber or right.kind == OperandKind.OpenNumber { return Infer }
-            if same { return UseLeft }
+            if left.known and not left.numeric {
+                return InvalidLeft
+            }
+            if right.known and not right.numeric {
+                return InvalidRight
+            }
+            if left.kind == OperandKind.UnknownValue or right.kind == OperandKind.UnknownValue {
+                return Wait
+            }
+            if left.kind == OperandKind.OpenNumber or right.kind == OperandKind.OpenNumber {
+                return Infer
+            }
+            if same {
+                return UseLeft
+            }
             if left.numeric and right.numeric {
-                if number_fits(left.spec, right.spec) { return UseRight }
-                if number_fits(right.spec, left.spec) { return UseLeft }
+                if number_fits(left.spec, right.spec) {
+                    return UseRight
+                }
+                if number_fits(right.spec, left.spec) {
+                    return UseLeft
+                }
             }
             NumbersDiffer
         }
         Negate {
-            if left.kind == OperandKind.Unsigned { return Reject }
-            if left.numeric { return Accept }
-            if not left.known { return Wait }
+            if left.kind == OperandKind.Unsigned {
+                return Reject
+            }
+            if left.numeric {
+                return Accept
+            }
+            if not left.known {
+                return Wait
+            }
             Overload
         }
         Complement {
-            if left.integer { Bitwise } else { Logical }
+            if left.integer {
+                Bitwise
+            } else {
+                Logical
+            }
         }
         Logic {
-            if left.integer and right.integer { Bitwise } else { Logical }
+            if left.integer and right.integer {
+                Bitwise
+            } else {
+                Logical
+            }
         }
         Shift {
-            if left.known and not left.integer { return InvalidLeft }
-            if right.known and not right.integer { return InvalidRight }
+            if left.known and not left.integer {
+                return InvalidLeft
+            }
+            if right.known and not right.integer {
+                return InvalidRight
+            }
             Accept
         }
         Convert {
-            if not left.known or same { return Accept }
-            if left.numeric { Widen } else { Reject }
+            if not left.known or same {
+                return Accept
+            }
+            if left.numeric {
+                Widen
+            } else {
+                Reject
+            }
         }
         WithoutElse {
-            if left.kind == OperandKind.VoidValue or left.kind == OperandKind.UnknownValue { return Accept }
+            if left.kind == OperandKind.VoidValue or left.kind == OperandKind.UnknownValue {
+                return Accept
+            }
             Reject
         }
         JoinBranches {
-            if left.kind == OperandKind.OpenNumber or right.kind == OperandKind.OpenNumber { return Infer }
-            if left.known and right.known and not same { return TypesDiffer }
-            if left.kind == OperandKind.UnknownValue { return UseRight }
+            if left.kind == OperandKind.OpenNumber or right.kind == OperandKind.OpenNumber {
+                return Infer
+            }
+            if left.known and right.known and not same {
+                return TypesDiffer
+            }
+            if left.kind == OperandKind.UnknownValue {
+                return UseRight
+            }
             UseLeft
         }
         Assign {
             if left.kind == OperandKind.OpenNumber or right.kind == OperandKind.OpenNumber {
                 return Infer
             }
-            if same or not left.known or not right.known { return Accept }
-            if left.numeric and right.numeric and number_fits(left.spec, right.spec) { return Widen }
+            if same or not left.known or not right.known {
+                return Accept
+            }
+            if left.numeric and right.numeric and number_fits(left.spec, right.spec) {
+                return Widen
+            }
             Reject
         }
         Optional {
-            if not right.known { return Reject }
-            if left.kind == OperandKind.OpenNumber and right.numeric { return Infer }
-            if not left.known { return Reject }
-            if same { return Accept }
-            if left.numeric and right.numeric and number_fits(left.spec, right.spec) { return Widen }
+            if not right.known {
+                return Reject
+            }
+            if left.kind == OperandKind.OpenNumber and right.numeric {
+                return Infer
+            }
+            if not left.known {
+                return Reject
+            }
+            if same {
+                return Accept
+            }
+            if left.numeric and right.numeric and number_fits(left.spec, right.spec) {
+                return Widen
+            }
             Reject
         }
         _ {
@@ -128,29 +188,47 @@ expression_rule(op: Operation, left: Operand, right: Operand, same: Bool, ordere
                 if left.kind == OperandKind.OpenNumber or right.kind == OperandKind.OpenNumber {
                     return Infer
                 }
-                if number_fits(left.spec, right.spec) { return UseRight }
-                if number_fits(right.spec, left.spec) { return UseLeft }
+                if number_fits(left.spec, right.spec) {
+                    return UseRight
+                }
+                if number_fits(right.spec, left.spec) {
+                    return UseLeft
+                }
                 return NumbersDiffer
             }
             if op == Operation.Arithmetic {
-                if not left.known or not right.known { return Wait }
+                if not left.known or not right.known {
+                    return Wait
+                }
                 return Overload
             }
             if op == Operation.Ordering {
-                if left.kind == OperandKind.Structure and not ordered { return NoOrder }
+                if left.kind == OperandKind.Structure and not ordered {
+                    return NoOrder
+                }
                 if left.kind == OperandKind.Structure or left.kind == OperandKind.StringValue {
-                    if same or not left.known or not right.known { return Accept }
+                    if same or not left.known or not right.known {
+                        return Accept
+                    }
                     return TypesDiffer
                 }
-                if right.kind == OperandKind.StringValue and not left.known { return Accept }
-                if left.known and not left.numeric { return InvalidLeft }
-                if right.known and not right.numeric { return InvalidRight }
+                if right.kind == OperandKind.StringValue and not left.known {
+                    return Accept
+                }
+                if left.known and not left.numeric {
+                    return InvalidLeft
+                }
+                if right.known and not right.numeric {
+                    return InvalidRight
+                }
                 return Accept
             }
             if left.known and not left.numeric and left.kind != OperandKind.Boolean and left.kind != OperandKind.Structure and left.kind != OperandKind.StringValue and left.kind != OperandKind.Reflection {
                 return NoEquality
             }
-            if left.known and right.known and not same { return TypesDiffer }
+            if left.known and right.known and not same {
+                return TypesDiffer
+            }
             Accept
         }
     }
@@ -175,19 +253,31 @@ CallRule {
 }
 
 call_rule(form: CallForm, needed: I64, given: I64, no_result: Bool) -> CallRule {
-    if form == CallForm.TypeArguments and needed == 0 { return NoTypeParameters }
-    if needed != given { return WrongCount }
-    if form == CallForm.Bare and no_result { return NeedsParentheses }
+    if form == CallForm.TypeArguments and needed == 0 {
+        return NoTypeParameters
+    }
+    if needed != given {
+        return WrongCount
+    }
+    if form == CallForm.Bare and no_result {
+        return NeedsParentheses
+    }
     Accept
 }
 
 call_effects(deferred: Bool, mutates: Bool, changes: Bool, reflection: Bool, known: Bool, trying: Bool) -> CallRule {
     if reflection and not trying {
-        if known { return UnknownBody }
+        if known {
+            return UnknownBody
+        }
         return UnknownArguments
     }
-    if deferred and mutates { return MutableDeferred }
-    if deferred and changes { return ChangedReceiver }
+    if deferred and mutates {
+        return MutableDeferred
+    }
+    if deferred and changes {
+        return ChangedReceiver
+    }
     Accept
 }
 
@@ -209,14 +299,22 @@ ArgumentKind {
 }
 
 template_argument(kind: ArgumentKind, heap: Bool, lent_to_c: Bool) -> ArgumentRule {
-    if kind == ArgumentKind.GenericFunction { return Delay }
-    if kind == ArgumentKind.OwnedHeap and not lent_to_c { return Take }
-    if kind == ArgumentKind.WeakReference and heap { return Weaken }
+    if kind == ArgumentKind.GenericFunction {
+        return Delay
+    }
+    if kind == ArgumentKind.OwnedHeap and not lent_to_c {
+        return Take
+    }
+    if kind == ArgumentKind.WeakReference and heap {
+        return Weaken
+    }
     Read
 }
 
 argument_rule(kind: ArgumentKind, takes: Bool, mutates: Bool, lent: Bool, moves: Bool, named: Bool) -> ArgumentRule {
-    if takes and lent { return RefuseLoan }
+    if takes and lent {
+        return RefuseLoan
+    }
     if not takes and not mutates and moves and kind != ArgumentKind.FunctionValue and named {
         return NoteLoan
     }
@@ -224,7 +322,9 @@ argument_rule(kind: ArgumentKind, takes: Bool, mutates: Bool, lent: Bool, moves:
 }
 
 implicit_receiver(explicit_types: Bool, generic: Bool, needed: I64, given: I64, has_function: Bool) -> Bool {
-    if explicit_types { return generic }
+    if explicit_types {
+        return generic
+    }
     needed == given or not has_function
 }
 
@@ -241,19 +341,35 @@ BodyRule {
 
 body_result(lambda: Bool, written: Bool, returned: Bool, exits: Bool, tail: Bool, same: Bool, widens: Bool, empty: Bool) -> BodyRule {
     if lambda {
-        if written { return Written }
-        if tail or not returned { return Tail }
+        if written {
+            return Written
+        }
+        if tail or not returned {
+            return Tail
+        }
         return Returned
     }
     if not written {
-        if not returned { return Tail }
-        if exits or same { return Returned }
+        if not returned {
+            return Tail
+        }
+        if exits or same {
+            return Returned
+        }
         return Conflict
     }
-    if exits or same { return Written }
-    if widens { return Widen }
-    if not tail { return MissingTail }
-    if empty { return VoidTail }
+    if exits or same {
+        return Written
+    }
+    if widens {
+        return Widen
+    }
+    if not tail {
+        return MissingTail
+    }
+    if empty {
+        return VoidTail
+    }
     WrongTail
 }
 
@@ -267,13 +383,21 @@ ReturnRule {
 }
 
 return_rule(constant: Bool, lambda: Bool, head: Bool, written: Bool, empty: Bool, value: Bool) -> ReturnRule {
-    if constant { return Outside }
-    if lambda and not head { return Headless }
+    if constant {
+        return Outside
+    }
+    if lambda and not head {
+        return Headless
+    }
     if not value {
-        if written and not empty { return Required }
+        if written and not empty {
+            return Required
+        }
         return Bare
     }
-    if written { return Typed }
+    if written {
+        return Typed
+    }
     Infer
 }
 
@@ -286,10 +410,14 @@ CopyRule {
 
 copy_rule(complete: Bool, from_values: Bool, trying: Bool, pending: Bool, written: Bool, own: Bool, given: Bool) -> CopyRule {
     if not complete {
-        if from_values or trying or pending { return Wait }
+        if from_values or trying or pending {
+            return Wait
+        }
         return Missing
     }
-    if not written and own and given { return Infer }
+    if not written and own and given {
+        return Infer
+    }
     Specialize
 }
 
@@ -301,9 +429,15 @@ ListRule {
 }
 
 list_rule(empty: Bool, expected: Bool, known: Bool, unknown: Bool) -> ListRule {
-    if expected and (empty or known) { return Context }
-    if not empty { return First }
-    if unknown { return Wait }
+    if expected and (empty or known) {
+        return Context
+    }
+    if not empty {
+        return First
+    }
+    if unknown {
+        return Wait
+    }
     Missing
 }
 
@@ -316,14 +450,20 @@ ValueRule {
 
 value_rule(expected: Bool, fits: Bool, empty: Bool, lending: Bool, literal: Bool) -> ValueRule {
     if not expected {
-        if empty { return VoidCall }
+        if empty {
+            return VoidCall
+        }
         return Read
     }
     if not fits {
-        if empty { return VoidCall }
+        if empty {
+            return VoidCall
+        }
         return WrongType
     }
-    if lending and not literal { return Read }
+    if lending and not literal {
+        return Read
+    }
     Take
 }
 
@@ -363,9 +503,15 @@ TypeMessage {
 }
 
 branch_rule(joined: ExpressionRule, first_leaves: Bool, second_leaves: Bool, trying: Bool) -> ExpressionRule {
-    if first_leaves { return UseRight }
-    if second_leaves { return UseLeft }
-    if trying and joined == ExpressionRule.TypesDiffer { return Wait }
+    if first_leaves {
+        return UseRight
+    }
+    if second_leaves {
+        return UseLeft
+    }
+    if trying and joined == ExpressionRule.TypesDiffer {
+        return Wait
+    }
     joined
 }
 
@@ -377,9 +523,15 @@ FieldRule {
 }
 
 field_rule(filled: Bool, callable: Bool, unknown: Bool) -> FieldRule {
-    if filled { return Written }
-    if callable { return Delay }
-    if unknown { return Unknown }
+    if filled {
+        return Written
+    }
+    if callable {
+        return Delay
+    }
+    if unknown {
+        return Unknown
+    }
     Infer
 }
 
@@ -410,10 +562,14 @@ OperatorTree {
 // Result types occupy slots 0 and 1 for the operands and 2 for Bool.
 operator_tree(op: TreeRule, rule: ExpressionRule, left: Operand, right: Operand, same: Bool, left_number: Bool, right_number: Bool) -> OperatorTree {
     tree = OperatorTree { root: op result: 0 convert_left: false convert_right: false }
-    if op == TreeRule.Negative or op == TreeRule.ShiftLeft or op == TreeRule.ShiftRight { return tree }
+    if op == TreeRule.Negative or op == TreeRule.ShiftLeft or op == TreeRule.ShiftRight {
+        return tree
+    }
     if rule == ExpressionRule.Logical {
         tree.result = 2
-        if op == TreeRule.Exclusive { tree.root = TreeRule.NotEqual }
+        if op == TreeRule.Exclusive {
+            tree.root = TreeRule.NotEqual
+        }
         return tree
     }
     if op == TreeRule.Complement {
@@ -459,12 +615,20 @@ ComparisonRule {
 }
 
 comparison_rule(equality: Bool, pending: Bool, missing: Bool, holds_list: Bool, wrong_result: Bool) -> ComparisonRule {
-    if pending { return Wait }
+    if pending {
+        return Wait
+    }
     if missing {
-        if not equality { return NoOrder }
-        if holds_list { return ListField }
+        if not equality {
+            return NoOrder
+        }
+        if holds_list {
+            return ListField
+        }
         return BuiltIn
     }
-    if wrong_result { return WrongResult }
+    if wrong_result {
+        return WrongResult
+    }
     Call
 }

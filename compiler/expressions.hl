@@ -38,8 +38,12 @@ SyntaxParser {
         }
         while not newline {
             level = precedence(peek)
-            if level < minimum { break }
-            if mode.spaced and peek == LexKind.Minus and not tight(at) and tight(at + 1) { break }
+            if level < minimum {
+                break
+            }
+            if mode.spaced and peek == LexKind.Minus and not tight(at) and tight(at + 1) {
+                break
+            }
             op = at
             if level == 4 {
                 links: [I64] = [left]
@@ -51,7 +55,11 @@ SyntaxParser {
                 left = node(Comparison, op, links)
             } else {
                 at++
-                next = if level == 8 { 7 } else { level + 1 }
+                next = if level == 8 {
+                    7
+                } else {
+                    level + 1
+                }
                 right = binary(next)?
                 left = node(Binary, op, [left right])
             }
@@ -75,17 +83,25 @@ SyntaxParser {
             if not spaced and take(Let) {
                 id = name?
                 ty = -1
-                if take(Colon) { ty = read_type(true)? }
+                if take(Colon) {
+                    ty = read_type(true)?
+                }
                 args.append(node(Fresh, start, [id ty]))
             } else {
                 lent = not spaced and take(Ampersand)
                 value = expression?
-                if lent { leaf(Borrow, nodes[value].token); }
+                if lent {
+                    leaf(Borrow, nodes[value].token);
+                }
                 args.append(value)
             }
-            if spaced and peek == LexKind.Comma { return Err("the values of a case have no `,` between them") }
+            if spaced and peek == LexKind.Comma {
+                return Err("the values of a case have no `,` between them")
+            }
             if not spaced and not take(Comma) {
-                if peek != LexKind.RightParen { return Err("expected `,` or `)`") }
+                if peek != LexKind.RightParen {
+                    return Err("expected `,` or `)`")
+                }
                 break
             }
         }
@@ -108,7 +124,11 @@ SyntaxParser {
 
     list(start: I64, long: Bool, dictionary: Bool) -> Result<I64> {
         saved = enter(not long)
-        close: LexKind = if long { RightParen } else { RightBracket }
+        close: LexKind = if long {
+            RightParen
+        } else {
+            RightBracket
+        }
         values: [I64] = []
         pairs = dictionary
         if not long and take(Colon) {
@@ -118,17 +138,25 @@ SyntaxParser {
         }
         while peek != close {
             first = expression?
-            if not long and values.is_empty { pairs = peek == LexKind.Colon }
+            if not long and values.is_empty {
+                pairs = peek == LexKind.Colon
+            }
             values.append(first)
             if pairs {
                 need(Colon)?
                 values.append(expression?)
             }
-            if long and not take(Comma) { break }
+            if long and not take(Comma) {
+                break
+            }
         }
         need(close)?
         mode = saved
-        tag: SyntaxKind = if pairs { DictionaryValue } else { ArrayValue }
+        tag: SyntaxKind = if pairs {
+            DictionaryValue
+        } else {
+            ArrayValue
+        }
         Ok(node(tag, start, values))
     }
 
@@ -137,8 +165,12 @@ SyntaxParser {
         saved = enter(false)
         fields: [I64] = [library types_index]
         while peek != LexKind.RightBrace {
-            if peek == LexKind.Comma { return Err("the values of a struct have no `,` between them") }
-            if peek != LexKind.Ident { return Err("expected a field name or `}`") }
+            if peek == LexKind.Comma {
+                return Err("the values of a struct have no `,` between them")
+            }
+            if peek != LexKind.Ident {
+                return Err("expected a field name or `}`")
+            }
             key = name?
             need(Colon)?
             value = expression?
@@ -156,19 +188,27 @@ SyntaxParser {
             at++
             names: [I64] = []
             while peek != LexKind.RightBracket {
-                if take(Ampersand) { mark(Borrow) }
+                if take(Ampersand) {
+                    mark(Borrow)
+                }
                 names.append(name?)
-                if not take(Comma) { break }
+                if not take(Comma) {
+                    break
+                }
             }
             need(RightBracket)?
             captures = group(names)
         }
-        if tight(at) { mark(LambdaHead) }
+        if tight(at) {
+            mark(LambdaHead)
+        }
         need(LeftParen)?
         saved = enter(false)
         params = parameters(false, false)?
         result = -1
-        if take(Arrow) { result = read_type(true)? }
+        if take(Arrow) {
+            result = read_type(true)?
+        }
         mode = saved
         body = block?
         Ok(node(Lambda, start, [captures params result body]))
@@ -178,10 +218,14 @@ SyntaxParser {
         saved = enter(false)
         pieces: [I64] = [start]
         while true {
-            if peek == LexKind.TextEnd or peek == LexKind.TextMiddle { return Err("a `\{ }` in a text holds a value, write `\\\{` for a `\{` as a letter") }
+            if peek == LexKind.TextEnd or peek == LexKind.TextMiddle {
+                return Err("a `\{ }` in a text holds a value, write `\\\{` for a `\{` as a letter")
+            }
             pieces.append(expression?)
             pieces.append(at)
-            if take(TextEnd) { break }
+            if take(TextEnd) {
+                break
+            }
             need(TextMiddle)?
         }
         mode = saved
@@ -200,7 +244,9 @@ SyntaxParser {
         if (word(id, "Array") or word(id, "Dictionary")) and peek == LexKind.Dot and kind(at + 2) == LexKind.LeftParen and (word(at + 1, "new") or word(at + 1, "empty")) {
             empty = word(at + 1, "empty")
             at += 3
-            if empty and peek != LexKind.RightParen { return Err("expected empty list") }
+            if empty and peek != LexKind.RightParen {
+                return Err("expected empty list")
+            }
             if not empty and word(id, "Array") {
                 args = arguments(false)?
                 return Ok(node(ArrayValue, id, nodes[args].parts.clone()))
@@ -220,7 +266,11 @@ SyntaxParser {
         if capital(id) and not newline and peek == LexKind.LeftParen {
             return variant(-1, id)
         }
-        after = if tight(at) { kind(after_angles(at)) } else { peek }
+        after = if tight(at) {
+            kind(after_angles(at))
+        } else {
+            peek
+        }
         if not newline and after == LexKind.LeftParen {
             written = types(true, false)?
             need(LeftParen)?
@@ -247,7 +297,9 @@ SyntaxParser {
 
     atom -> Result<I64> {
         start = at
-        if peek == LexKind.End { return Err("missing expression") }
+        if peek == LexKind.End {
+            return Err("missing expression")
+        }
         at++
         kind(start) {
             Ident named(start)

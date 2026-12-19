@@ -1,6 +1,6 @@
 import C <hilen_file.h> <stdio.h> {
     FileHandle = HilenFile *
-    SEEK_SET: I32
+        SEEK_SET: I32
     SEEK_CUR: I32
     SEEK_END: I32
     hl_file_open(path: Text, mode: Text) -> FileHandle?
@@ -34,59 +34,82 @@ open_file(path: Text, mode: Text) -> Result<FileStream> {
 
 FileStream {
     clone { hl_file_retain(handle) }
+
     drop { hl_file_drop(handle) }
 
     lock(wait: Bool) -> Result {
-        if hl_file_lock(handle, false, wait) != 0 { return Err(hl_file_problem) }
+        if hl_file_lock(handle, false, wait) != 0 {
+            return Err(hl_file_problem)
+        }
         Ok
     }
 
     unlock -> Result {
-        if hl_file_lock(handle, true, false) != 0 { return Err(hl_file_problem) }
+        if hl_file_lock(handle, true, false) != 0 {
+            return Err(hl_file_problem)
+        }
         Ok
     }
 
     close -> Result {
-        if hl_file_close(handle) != 0 { return Err(hl_file_problem) }
+        if hl_file_close(handle) != 0 {
+            return Err(hl_file_problem)
+        }
         Ok
     }
 
     flush -> Result {
-        if hl_file_flush(handle) != 0 { return Err(hl_file_problem) }
+        if hl_file_flush(handle) != 0 {
+            return Err(hl_file_problem)
+        }
         Ok
     }
 
     move_to(offset: I64, origin: I32) -> Result<I64> {
         pos = hl_file_seek(handle, offset, origin)
-        if pos < 0 { return Err(hl_file_problem) }
+        if pos < 0 {
+            return Err(hl_file_problem)
+        }
         Ok(pos)
     }
 
     seek(offset: I64) -> Result<I64> = move_to(offset, SEEK_SET)
+
     position -> Result<I64> = move_to(0, SEEK_CUR)
+
     seek_end -> Result<I64> = move_to(0, SEEK_END)
 
     read_into(data: [U8]) -> Result<I64> {
         count = hl_file_read(handle, data)
-        if count < 0 { return Err(hl_file_problem) }
+        if count < 0 {
+            return Err(hl_file_problem)
+        }
         Ok(count)
     }
 
     write(data: [U8]) -> Result {
-        if hl_file_write(handle, data) != 0 { return Err(hl_file_problem) }
+        if hl_file_write(handle, data) != 0 {
+            return Err(hl_file_problem)
+        }
         Ok
     }
 }
 
 temp_path(folder: Bool) -> Result<Text> {
     path: Text = hl_temp_path(folder)
-    if path.is_empty { return Err(hl_file_problem) }
+    if path.is_empty {
+        return Err(hl_file_problem)
+    }
     Ok(path)
 }
 
 set_permissions(path: Text, mode: I64) -> Result {
-    if path.contains(letter(0)) { return Err("invalid path") }
-    if hl_file_permissions(path, mode) != 0 { return Err(hl_file_problem) }
+    if path.contains(letter(0)) {
+        return Err("invalid path")
+    }
+    if hl_file_permissions(path, mode) != 0 {
+        return Err(hl_file_problem)
+    }
     Ok
 }
 
@@ -105,14 +128,18 @@ walk_folder(root: Text) -> Result<[Text]> {
 glob(root: Text, pattern: Text) -> Result<[Text]> {
     paths: [Text] = []
     parts = pattern.split("/")
-    if parts.is_empty or pattern.is_empty { return Err("missing pattern") }
+    if parts.is_empty or pattern.is_empty {
+        return Err("missing pattern")
+    }
     if parts[0] == "**" and parts.count > 1 {
         for item in glob(root, parts.slice(1, parts.count - 1).join("/"))? { paths.append(item.clone()) }
     }
     for name in read_folder(root)? {
         path = join_path(root, name)
         if parts[0] == "**" {
-            if parts.count == 1 { paths.append(path.clone()) }
+            if parts.count == 1 {
+                paths.append(path.clone())
+            }
             if not is_symlink(path) and folder_exists(path) {
                 for item in glob(path, pattern)? { paths.append(item.clone()) }
             }
@@ -128,9 +155,15 @@ glob(root: Text, pattern: Text) -> Result<[Text]> {
 }
 
 remove_tree(path: Text) -> Result {
-    if path.ends_with("/") or file_name(path) == "." or file_name(path) == ".." { return Err("expected a folder name") }
-    if is_symlink(path) { return remove_file(path) }
-    if path.is_empty or resolve_path(path)? == "/" { return Err("invalid removal path") }
+    if path.ends_with("/") or file_name(path) == "." or file_name(path) == ".." {
+        return Err("expected a folder name")
+    }
+    if is_symlink(path) {
+        return remove_file(path)
+    }
+    if path.is_empty or resolve_path(path)? == "/" {
+        return Err("invalid removal path")
+    }
     for item in walk_folder(path)?.reversed {
         if is_symlink(item) or not folder_exists(item) {
             remove_file(item)?
@@ -142,7 +175,9 @@ remove_tree(path: Text) -> Result {
 }
 
 copy_tree(source: Text, target: Text) -> Result {
-    if is_symlink(source) or is_symlink(target) or folder_exists(target) or file_exists(target) { return Err("expected a new destination") }
+    if is_symlink(source) or is_symlink(target) or folder_exists(target) or file_exists(target) {
+        return Err("expected a new destination")
+    }
     items = walk_folder(source)?
     make_folder(target)?
     for item in items {

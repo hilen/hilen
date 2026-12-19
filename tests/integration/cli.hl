@@ -194,22 +194,22 @@ test cli_subcommands_take_a_struct_with_its_own_options {
 
 test cli_defaults_survive_explicit_code {
     runs = project_runs([
-        `tool.hl`: `Args {
-            // Repository to clone
-            repo: Text
-            folder: Text?
-            // Clone submodules
-            recursive: Flag
-            // Limit commit history
-            depth: Named<I64> = 10
-        }
+            `tool.hl`: `Args {
+                // Repository to clone
+                repo: Text
+                folder: Text?
+                // Clone submodules
+                recursive: Flag
+                // Limit commit history
+                depth: Named<I64> = 10
+            }
 
-        main {
-            options: Args = cli()?
-            print(options)
-        }
-        `
-    ], [[`explicit` `tool.hl`]])!
+            main {
+                options: Args = cli()?
+                print(options)
+            }
+            `
+        ], [[`explicit` `tool.hl`]])!
     expect(runs[0].code == 0)
     expect(runs[0].output.contains(`depth: Named<I64> = 10`))
     expect(runs[0].output.contains(`recursive: Flag`))

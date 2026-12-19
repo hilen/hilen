@@ -26,7 +26,9 @@ test crypto_vectors {
     write_file(join_path(root, "hilen.toml"), "[package]\nname = 'vectors'\n[dependencies]\ncrypto = \{ path = '{repository}/libraries/crypto' }\n")!
     result = capture_with(compiler_path!, ["run" "-I{repository}/libraries/crypto/native" "-L{repository}/target/native" "."], root, [:])!
     discard_folder(root)!
-    if result.code != 0 { print(result.errors) }
+    if result.code != 0 {
+        print(result.errors)
+    }
     expect(result.code == 0)
     expect(result.output == `ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad
     ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad

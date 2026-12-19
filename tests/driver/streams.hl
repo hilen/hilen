@@ -1,6 +1,8 @@
 stream_roundtrip(driver: Driver) -> Result {
     output = driver.success(["run" "main.hl"])?
-    if output != "4\n2\n2\n255\n128\n0\nclosed\n" { return Err(output) }
+    if output != "4\n2\n2\n255\n128\n0\nclosed\n" {
+        return Err(output)
+    }
     Ok
 }
 
@@ -27,7 +29,9 @@ test file_streams_read_seek_and_close {
 
 socket_roundtrip(driver: Driver) -> Result {
     output = driver.success(["run" "main.hl"])?
-    if output != "0\n255\n128\n" { return Err(output) }
+    if output != "0\n255\n128\n" {
+        return Err(output)
+    }
     Ok
 }
 

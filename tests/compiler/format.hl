@@ -311,6 +311,25 @@ test a_comment_stays_with_the_spaces_in_front_of_it {
     `)
 }
 
+test a_branch_after_multiline_text_keeps_its_body {
+    source = #`main {
+        if text != `one
+        two
+        ` { return Err(text) }
+    }
+    `#
+    expected = #`main {
+        if text != `one
+        two
+        ` {
+            return Err(text)
+        }
+    }
+    `#
+    expect(compiler.format_source(source)! == expected)
+    expect(compiler.format_source(expected.clone())! == expected)
+}
+
 test the_lines_stay_as_typed {
     source = `Counter { count: F64 }
 
@@ -351,8 +370,12 @@ formatted_files(folder: Text, unchanged: Bool) -> Result<I64> {
             text = read_file(path)?
             once = compiler.format_source(text.clone())?
             twice = compiler.format_source(once.clone())?
-            if twice != once { return Err("{path} changes on a second format") }
-            if unchanged and once != text { return Err("{path} is not formatted") }
+            if twice != once {
+                return Err("{path} changes on a second format")
+            }
+            if unchanged and once != text {
+                return Err("{path} is not formatted")
+            }
             count++
         }
     }

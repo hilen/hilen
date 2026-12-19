@@ -29,7 +29,11 @@ CliField {
         name = if field.name == "{field.index}" {
             "arg{field.index + 1}"
         } else {
-            if field.named { field.name.split("_").join("-") } else { field.name }
+            if field.named {
+                field.name.split("_").join("-")
+            } else {
+                field.name
+            }
         }
         CliField {
             name: name
@@ -57,8 +61,16 @@ CliField {
     }
 
     usage -> Text {
-        label = if many { "{name}..." } else { name.clone() }
-        if optional { "[{label}]" } else { "<{label}>" }
+        label = if many {
+            "{name}..."
+        } else {
+            name.clone()
+        }
+        if optional {
+            "[{label}]"
+        } else {
+            "<{label}>"
+        }
     }
 
     help(fields: [CliField]) -> Text {

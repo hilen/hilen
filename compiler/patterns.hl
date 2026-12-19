@@ -19,20 +19,26 @@ Resolver {
                 }
             }
         }
-        if name_at(index) == "_" { return Ok(NO_INDEX) }
+        if name_at(index) == "_" {
+            return Ok(NO_INDEX)
+        }
         variant_at(index, ty)
     }
 
     check_pattern(index: I64, owner: I64, path: [I64], steps: [PatternStep]) -> Result {
         tag = pattern_tag(index, owner)?
-        if tag < 0 { return Ok }
+        if tag < 0 {
+            return Ok
+        }
         steps.append(PatternStep { path: path.clone() owner: owner tag: tag })
         pattern = node_at(index)
         fields = holds(owner, tag)
         count = pattern.parts.count - 1
         if count != fields.count {
             name = name_at(index)
-            if fields.is_empty { return Err(error_at(index, "`{name}` holds no value, so its arm has no `()`")) }
+            if fields.is_empty {
+                return Err(error_at(index, "`{name}` holds no value, so its arm has no `()`"))
+            }
             if count == 0 and fields.count == 1 {
                 return Err(error_at(index, "`{name}` holds 1 value, so its arm has a name for each right behind it, like `{name}(x)`, with `_` for one it does not use"))
             }
@@ -52,8 +58,14 @@ Resolver {
     }
 
     missing_case(rows: [[PatternStep]]) -> Text {
-        if rows.is_empty { return "" }
-        for row in rows { if row.is_empty { return "" } }
+        if rows.is_empty {
+            return ""
+        }
+        for row in rows {
+            if row.is_empty {
+                return ""
+            }
+        }
         first = rows[0][0]
         for tag = 0..program.types[first.owner].variants.count {
             rest: [[PatternStep]] = []
@@ -62,14 +74,24 @@ Resolver {
                 remaining: [PatternStep] = []
                 for step in row {
                     if same_types(step.path, first.path) {
-                        if step.tag != tag { matches = false }
-                    } else { remaining.append(step.clone()) }
+                        if step.tag != tag {
+                            matches = false
+                        }
+                    } else {
+                        remaining.append(step.clone())
+                    }
                 }
-                if matches { rest.append(remaining) }
+                if matches {
+                    rest.append(remaining)
+                }
             }
-            if rest.is_empty { return program.types[first.owner].variants[tag].clone() }
+            if rest.is_empty {
+                return program.types[first.owner].variants[tag].clone()
+            }
             missing = missing_case(rest)
-            if not missing.is_empty { return missing }
+            if not missing.is_empty {
+                return missing
+            }
         }
         ""
     }
@@ -78,22 +100,34 @@ Resolver {
         node = node_at(index)
         place = site_at(index)
         place.pos = program.files[file].tree.tokens[node.parts[1]].start
-        if program.types[ty].variants.is_empty { return Err(program.problem(place, "a number has no cases, only the value of an enum has arms")) }
+        if program.types[ty].variants.is_empty {
+            return Err(program.problem(place, "a number has no cases, only the value of an enum has arms"))
+        }
         tags: [I64] = []
         for i = 2..node.parts.count {
             head = node_at(node.parts[i]).parts[0]
-            if tags.contains(NO_INDEX) { return Err(error_at(head, "`_` stands for every case that is left, so no arm stands behind it")) }
+            if tags.contains(NO_INDEX) {
+                return Err(error_at(head, "`_` stands for every case that is left, so no arm stands behind it"))
+            }
             steps: [PatternStep] = []
             check_pattern(head, ty, [], steps)?
-            tag = if steps.is_empty { NO_INDEX } else { steps[0].tag }
+            tag = if steps.is_empty {
+                NO_INDEX
+            } else {
+                steps[0].tag
+            }
             for prior in patterns {
-                if prior.count == 1 and prior[0].tag == tag { return Err(error_at(head, "`{name_at(head)}` has an arm already")) }
+                if prior.count == 1 and prior[0].tag == tag {
+                    return Err(error_at(head, "`{name_at(head)}` has an arm already"))
+                }
             }
             tags.append(tag)
             patterns.append(steps)
         }
         missing = missing_case(patterns)
-        if not missing.is_empty { return Err(program.problem(place, "this match has no arm for `{missing}`, add one, or `_` for every case that is left")) }
+        if not missing.is_empty {
+            return Err(program.problem(place, "this match has no arm for `{missing}`, add one, or `_` for every case that is left"))
+        }
         Ok(tags)
     }
 }
@@ -101,8 +135,12 @@ Resolver {
 CEmitter {
     match_place(id: I64) -> Bool {
         expr = program.expressions[id]
-        if expr.kind == SyntaxKind.Variable { return true }
-        if expr.kind != SyntaxKind.Member or expr.target < 0 or not expr.tags.is_empty { return false }
+        if expr.kind == SyntaxKind.Variable {
+            return true
+        }
+        if expr.kind != SyntaxKind.Member or expr.target < 0 or not expr.tags.is_empty {
+            return false
+        }
         match_place(expr.args[0])
     }
 
@@ -113,17 +151,23 @@ CEmitter {
             path = subject.clone()
             for field in step.path { path += ".f{field}" }
             if step.tag >= 0 {
-                if not program.types[step.owner].payloads.is_empty { path += ".tag" }
+                if not program.types[step.owner].payloads.is_empty {
+                    path += ".tag"
+                }
                 tests.append("{path} == {case_name(step.owner, step.tag)}")
             } else {
                 local = step.local
                 ty = step.owner
                 declarations += location(program.locals[local].site)
                 declarations += "    {type_name(ty)} v{local} = {path};\n"
-                if retain and owning.contains(ty) { declarations += "    h_retain{ty}(v{local});\n" }
+                if retain and owning.contains(ty) {
+                    declarations += "    h_retain{ty}(v{local});\n"
+                }
             }
         }
-        if conditional { source += "    if ({tests.join(" && ")}) " }
+        if conditional {
+            source += "    if ({tests.join(" && ")}) "
+        }
         source += "\{\n{declarations}"
     }
 }

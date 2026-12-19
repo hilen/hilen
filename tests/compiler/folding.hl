@@ -7,10 +7,13 @@ term(op: Text, kind: compiler.FoldKind, number: I128, text: Text) -> compiler.Fo
 }
 
 integer_term(op: Text, n: I128) -> compiler.FoldTerm = term(op, compiler.FoldKind.Whole, n, "")
+
 string_term(op: Text, text: Text) -> compiler.FoldTerm = term(op, compiler.FoldKind.StringValue, 0, text)
 
 boolean_term(op: Text, n: I64) -> compiler.FoldTerm {
-    if n < 0 { return term(op, compiler.FoldKind.Unknown, 0, "") }
+    if n < 0 {
+        return term(op, compiler.FoldKind.Unknown, 0, "")
+    }
     term(op, compiler.FoldKind.Boolean, I128(n), "")
 }
 
@@ -24,7 +27,11 @@ test constant_bits_match_for_each_integer_width {
         top = I128(1) shl (bits - 1)
         for value in [I128(0) I128(1) top - 1 top top + 1 top * 2 - 1] {
             expect(compiler.constant_integer(value, bits, false) == value)
-            expected = if value >= top { value - 2 * top } else { value }
+            expected = if value >= top {
+                value - 2 * top
+            } else {
+                value
+            }
             expect(compiler.constant_integer(value, bits, true) == expected)
         }
     }
@@ -51,13 +58,27 @@ test folding_comparisons_matches_the_reference {
                 kind = left.value.kind
                 comparable = kind == right.value.kind and (kind == compiler.FoldKind.Whole or kind == compiler.FoldKind.StringValue)
                 value = compiler.evaluate([left right])
-                if op == "==" { expect_truth(value, i == j) }
-                else if op == "!=" { expect_truth(value, i != j) }
-                else if not comparable { expect(value.kind == compiler.FoldKind.Unknown) }
-                else if op == "<" { expect_truth(value, ranks[i] < ranks[j]) }
-                else if op == "<=" { expect_truth(value, ranks[i] <= ranks[j]) }
-                else if op == ">" { expect_truth(value, ranks[i] > ranks[j]) }
-                else { expect_truth(value, ranks[i] >= ranks[j]) }
+                if op == "==" {
+                    expect_truth(value, i == j)
+                }
+                else if op == "!=" {
+                    expect_truth(value, i != j)
+                }
+                else if not comparable {
+                    expect(value.kind == compiler.FoldKind.Unknown)
+                }
+                else if op == "<" {
+                    expect_truth(value, ranks[i] < ranks[j])
+                }
+                else if op == "<=" {
+                    expect_truth(value, ranks[i] <= ranks[j])
+                }
+                else if op == ">" {
+                    expect_truth(value, ranks[i] > ranks[j])
+                }
+                else {
+                    expect_truth(value, ranks[i] >= ranks[j])
+                }
             }
         }
     }
@@ -68,18 +89,32 @@ test folding_stops_at_a_decisive_operand {
         for b = -1..2 {
             for op in ["and" "or" "xor"] {
                 result = compiler.evaluate([boolean_term(op.clone(), a) boolean_term("", b)])
-                if op == "and" and a == 0 { expect_truth(result, false) }
-                else if op == "or" and a == 1 { expect_truth(result, true) }
-                else if a < 0 or b < 0 { expect(result.kind == compiler.FoldKind.Unknown) }
-                else if op == "xor" { expect_truth(result, a != b) }
-                else { expect_truth(result, b == 1) }
+                if op == "and" and a == 0 {
+                    expect_truth(result, false)
+                }
+                else if op == "or" and a == 1 {
+                    expect_truth(result, true)
+                }
+                else if a < 0 or b < 0 {
+                    expect(result.kind == compiler.FoldKind.Unknown)
+                }
+                else if op == "xor" {
+                    expect_truth(result, a != b)
+                }
+                else {
+                    expect_truth(result, b == 1)
+                }
             }
         }
     }
     for op in [">" "<"] {
         result = compiler.evaluate([integer_term("compare", 1) integer_term(op.clone(), 2) boolean_term("<", -1)])
-        if op == ">" { expect_truth(result, false) }
-        else { expect(result.kind == compiler.FoldKind.Unknown) }
+        if op == ">" {
+            expect_truth(result, false)
+        }
+        else {
+            expect(result.kind == compiler.FoldKind.Unknown)
+        }
     }
 }
 
@@ -95,7 +130,13 @@ test folding_text_matches_unicode_and_embedded_zeros {
     inputs = ["" "abc" "{letter(0)}a{letter(0)}" "é🦀ž" "\t\n {letter(13)}" "{letter(133)}name{letter(160)}" "{letter(8203)}x{letter(65279)}"]
     for i = 0..inputs.count {
         text = inputs[i]
-        expected = if i == 4 { "" } else if i == 5 { "name" } else { text.clone() }
+        expected = if i == 4 {
+            ""
+        } else if i == 5 {
+            "name"
+        } else {
+            text.clone()
+        }
         expect(compiler.evaluate([string_term("Text_trim", text.clone())]).text == expected)
         expect(compiler.evaluate([string_term("Text_count", text.clone())]).number == I128(text.count))
         expect(compiler.evaluate([string_term("Text_size", text.clone())]).number == I128(text.size))
@@ -116,20 +157,34 @@ test folding_text_matches_unicode_and_embedded_zeros {
 }
 
 magnitude(value: I128) -> U128 {
-    if value == LOW { return U128(1) shl 127 }
-    if value < 0 { return U128(-value) }
+    if value == LOW {
+        return U128(1) shl 127
+    }
+    if value < 0 {
+        return U128(-value)
+    }
     U128(value)
 }
 
 representable(left: I128, right: I128, op: Text) -> Bool {
     negative = left < 0
     other = right < 0
-    if op == "-" { other = not other }
-    if op == "*" { negative = negative != other }
+    if op == "-" {
+        other = not other
+    }
+    if op == "*" {
+        negative = negative != other
+    }
     limit = U128(HIGH)
-    if negative { limit += 1 }
-    if op == "*" { return right == 0 or magnitude(left) <= limit / magnitude(right) }
-    if negative != other { return true }
+    if negative {
+        limit += 1
+    }
+    if op == "*" {
+        return right == 0 or magnitude(left) <= limit / magnitude(right)
+    }
+    if negative != other {
+        return true
+    }
     magnitude(left) <= limit and magnitude(right) <= limit - magnitude(left)
 }
 
@@ -139,7 +194,9 @@ test folding_keeps_signed_boundaries_and_declines_overflow {
     expect(numbers.count == 17)
     for left in numbers {
         negated = compiler.evaluate([integer_term("-", left)])
-        if left == LOW { expect(negated.kind == compiler.FoldKind.Unknown) }
+        if left == LOW {
+            expect(negated.kind == compiler.FoldKind.Unknown)
+        }
         else {
             expect(negated.kind == compiler.FoldKind.Whole)
             expect(negated.number == -left)
@@ -151,9 +208,15 @@ test folding_keeps_signed_boundaries_and_declines_overflow {
                     expect(result.kind == compiler.FoldKind.Unknown)
                 } else {
                     expect(result.kind == compiler.FoldKind.Whole)
-                    if op == "+" { expect(result.number == left + right) }
-                    else if op == "-" { expect(result.number == left - right) }
-                    else { expect(result.number == left * right) }
+                    if op == "+" {
+                        expect(result.number == left + right)
+                    }
+                    else if op == "-" {
+                        expect(result.number == left - right)
+                    }
+                    else {
+                        expect(result.number == left * right)
+                    }
                 }
             }
         }

@@ -15,7 +15,9 @@ Resolver {
         head = records[record]
         declared = node_at(group.parts[1])
         for i = 0..declared.parts.count {
-            if i < head.parameters.count and name_at(declared.parts[i]) == head.parameters[i] { continue }
+            if i < head.parameters.count and name_at(declared.parts[i]) == head.parameters[i] {
+                continue
+            }
             names_written = head.parameters.join(", ")
             return Err(error_at(declared.parts[i], "a block of methods writes the type names of `{head.name}` as `{head.name}` defines them, `<{names_written}>`"))
         }
@@ -42,11 +44,15 @@ Resolver {
 
     record_depth(id: I64) -> I64 {
         item = program.types[id]
-        if item.record < 0 { return 0 }
+        if item.record < 0 {
+            return 0
+        }
         depth = 1
         for inner in item.arguments {
             nested = record_depth(inner) + 1
-            if depth < nested { depth = nested }
+            if depth < nested {
+                depth = nested
+            }
         }
         depth
     }
@@ -57,7 +63,9 @@ Resolver {
         params = node_at(node.parts[0])
         parameters = declared_names(params.parts)?
         implicit = parameters.is_empty
-        if implicit { parameters.append("T") }
+        if implicit {
+            parameters.append("T")
+        }
         defaults = empty_types(parameters.count)
         keys: [Text] = []
         callbacks: [Text] = []
@@ -68,9 +76,13 @@ Resolver {
                 fallback = node_at(params.parts[slot]).parts[0]
                 defaults[slot] = fallback
                 if fallback >= 0 {
-                    if template_slot(fallback, name) { return Err(error_at(fallback, "a default type cannot depend on itself")) }
+                    if template_slot(fallback, name) {
+                        return Err(error_at(fallback, "a default type cannot depend on itself"))
+                    }
                     for other = slot..parameters.count {
-                        if template_slot(fallback, parameters[other]) { return Err(error_at(fallback, "unknown type `{parameters[other]}`")) }
+                        if template_slot(fallback, parameters[other]) {
+                            return Err(error_at(fallback, "unknown type `{parameters[other]}`"))
+                        }
                     }
                 }
             }
@@ -78,13 +90,19 @@ Resolver {
                 field = node_at(node.parts[i])
                 if enumeration {
                     for part in field.parts {
-                        if template_slot(part, param) { used = true }
+                        if template_slot(part, param) {
+                            used = true
+                        }
                     }
                 } else {
                     if not template_slot(field.parts[0], param) {
-                        if param != "T" { continue }
+                        if param != "T" {
+                            continue
+                        }
                         reference = bare_record(field.parts[0])?
-                        if reference < 0 or not records[reference].implicit { continue }
+                        if reference < 0 or not records[reference].implicit {
+                            continue
+                        }
                     }
                     used = true
                     key = name_at(node.parts[i])
@@ -96,7 +114,9 @@ Resolver {
                 }
             }
             if not used {
-                if implicit { return Ok(false) }
+                if implicit {
+                    return Ok(false)
+                }
                 return Err(error_at(params.parts[slot], "the type name `{param}` stands in no field and no case of `{name}`, so no value could tell its type"))
             }
         }
@@ -125,9 +145,13 @@ Resolver {
             return Err(error_at(index, "cannot infer type arguments for `{head.name}`"))
         }
         for i = 0..program.types.count {
-            if program.types[i].record == record and same_types(program.types[i].arguments, arguments) { return Ok(i) }
+            if program.types[i].record == record and same_types(program.types[i].arguments, arguments) {
+                return Ok(i)
+            }
         }
-        if specialization_depth >= 48 { return Err(error_at(index, "recursive type expansion")) }
+        if specialization_depth >= 48 {
+            return Err(error_at(index, "recursive type expansion"))
+        }
         labels: [Text] = []
         for arg in arguments {
             if record_depth(arg) >= 8 {
@@ -155,7 +179,9 @@ Resolver {
             for i = 2..node.parts.count {
                 field = node.parts[i]
                 ty = type_at_node(node_at(field).parts[0])?
-                if ty == id { return Err(error_at(field, "a struct cannot hold itself, but `{head.name}` holds itself through this field")) }
+                if ty == id {
+                    return Err(error_at(field, "a struct cannot hold itself, but `{head.name}` holds itself through this field"))
+                }
                 slot = local(field, ty)
                 fields.append(program.locals.count)
                 program.locals.append(slot)
@@ -180,7 +206,9 @@ Resolver {
         prior_names = default_names.clone()
         prior_types = default_types.clone()
         for i = 0..chosen.count {
-            if chosen[i] >= 0 or head.defaults[i] < 0 { continue }
+            if chosen[i] >= 0 or head.defaults[i] < 0 {
+                continue
+            }
             file = head.site.file
             default_names = head.parameters.clone()
             default_types = chosen.clone()
@@ -196,25 +224,33 @@ Resolver {
         params = node_at(types)
         head = records[record].clone()
         if params.parts.is_empty {
-            if current_record >= 0 and program.types[current_record].record == record { return Ok(current_record) }
+            if current_record >= 0 and program.types[current_record].record == record {
+                return Ok(current_record)
+            }
             if specializing >= 0 {
                 template = templates[specializing]
                 open = template.open.index_of(index).value_or(NO_INDEX)
                 if open >= 0 {
                     owner = concrete[template.parameters.count + open]
-                    if program.types[owner].record != record { return Err(error_at(index, "expected `{head.name}`")) }
+                    if program.types[owner].record != record {
+                        return Err(error_at(index, "expected `{head.name}`"))
+                    }
                     return Ok(owner)
                 }
             }
             if head.implicit {
                 arg = bound_type("T")
-                if arg >= 0 { return record_type(index, record, [arg]) }
+                if arg >= 0 {
+                    return record_type(index, record, [arg])
+                }
             }
             if head.defaults[0] < 0 {
                 examples: [Text] = []
                 for item in head.parameters { examples.append("F64") }
                 hint = examples.join(", ")
-                if head.implicit { return Err(error_at(index, "`{head.name}` with no `< >` is a `{head.name}` of `T`, which is known only in a template, and this code is in none. Write the type in full, like `{head.name}<F64>`")) }
+                if head.implicit {
+                    return Err(error_at(index, "`{head.name}` with no `< >` is a `{head.name}` of `T`, which is known only in a template, and this code is in none. Write the type in full, like `{head.name}<F64>`"))
+                }
                 return Err(error_at(index, "`{head.name}` is written with its types in `< >` here, like `{head.name}<{hint}>`"))
             }
         }
@@ -235,24 +271,34 @@ Resolver {
         chosen = empty_types(head.parameters.count)
         for i = 2..node.parts.count {
             key = name_at(node.parts[i])
-            if not head.fields.contains(key.clone()) { continue }
+            if not head.fields.contains(key.clone()) {
+                continue
+            }
             for j = 2..declaration.parts.count {
                 field = program.files[head.site.file].tree.nodes[declaration.parts[j]].clone()
-                if program.files[head.site.file].tree.tokens[field.token].value != key { continue }
+                if program.files[head.site.file].tree.tokens[field.token].value != key {
+                    continue
+                }
                 part = node_at(node.parts[i]).parts[0]
                 rhs = node_at(part)
-                if (rhs.kind == SyntaxKind.ArrayValue or rhs.kind == SyntaxKind.DictionaryValue) and rhs.parts.is_empty { continue }
+                if (rhs.kind == SyntaxKind.ArrayValue or rhs.kind == SyntaxKind.DictionaryValue) and rhs.parts.is_empty {
+                    continue
+                }
                 arg = value(part)?
                 saved[i] = arg
                 infer_pattern(head.site.file, field.parts[0], program.expressions[arg].ty, head.parameters, chosen)
                 break
             }
-            if not chosen.contains(NO_INDEX) { break }
+            if not chosen.contains(NO_INDEX) {
+                break
+            }
         }
         record_defaults(record, chosen)?
         if chosen.contains(NO_INDEX) and not head.callbacks.is_empty {
             for i = 2..node.parts.count {
-                if not head.callbacks.contains(name_at(node.parts[i])) { continue }
+                if not head.callbacks.contains(name_at(node.parts[i])) {
+                    continue
+                }
                 init = node_at(node.parts[i])
                 slot = chosen.index_of(NO_INDEX)!
                 parameter = head.parameters[slot]
@@ -269,9 +315,13 @@ Resolver {
             file = unit
             root = node_at(program.files[file].tree.nodes.count - 1)
             for index in root.parts {
-                if node_at(index).kind != SyntaxKind.Methods { continue }
+                if node_at(index).kind != SyntaxKind.Methods {
+                    continue
+                }
                 record = imported(index, -2, NO_INDEX)?
-                if record < 0 { continue }
+                if record < 0 {
+                    continue
+                }
                 validate_group(index, record)?
                 site = site_at(index)
                 records[record].methods.append(site)
@@ -287,18 +337,28 @@ Resolver {
         name = name_at(index)
         head = records[record].clone()
         inputs: [I64] = []
-        if call.kind == SyntaxKind.MethodCall { inputs = node_at(call.parts[2]).parts }
+        if call.kind == SyntaxKind.MethodCall {
+            inputs = node_at(call.parts[2]).parts
+        }
         for group in head.methods {
             node = program.files[group.file].tree.nodes[group.node].clone()
             for i = 2..node.parts.count {
                 method = program.files[group.file].tree.nodes[node.parts[i]].clone()
-                if method.kind != SyntaxKind.StaticMethod or program.files[group.file].tree.tokens[method.token].value != name { continue }
-                if expected >= 0 and program.types[expected].record == record { return Ok(expected) }
+                if method.kind != SyntaxKind.StaticMethod or program.files[group.file].tree.tokens[method.token].value != name {
+                    continue
+                }
+                if expected >= 0 and program.types[expected].record == record {
+                    return Ok(expected)
+                }
                 params = program.files[group.file].tree.nodes[method.parts[2]].parts.clone()
-                if inputs.count != params.count { return Err(error_at(index, "wrong number of arguments for `{name}`: {params.count} needed, {inputs.count} given")) }
+                if inputs.count != params.count {
+                    return Err(error_at(index, "wrong number of arguments for `{name}`: {params.count} needed, {inputs.count} given"))
+                }
                 chosen = empty_types(head.parameters.count)
                 for j = 0..inputs.count {
-                    if not chosen.contains(NO_INDEX) { break }
+                    if not chosen.contains(NO_INDEX) {
+                        break
+                    }
                     input = value(inputs[j])?
                     pattern = program.files[group.file].tree.nodes[params[j]].parts[0]
                     infer_pattern(group.file, pattern, program.expressions[input].ty, head.parameters, chosen)

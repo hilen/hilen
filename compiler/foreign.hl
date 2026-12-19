@@ -28,9 +28,15 @@ Resolver {
         if not fresh and node.kind != SyntaxKind.Variable {
             return Err(error_at(index, "`{name}` gives a value back here, so a name stands here"))
         }
-        key = if fresh { program.files[file].tree.tokens[node.parts[0]].value.clone() } else { name_at(index) }
+        key = if fresh {
+            program.files[file].tree.tokens[node.parts[0]].value.clone()
+        } else {
+            name_at(index)
+        }
         slot = lookup(key.clone(), active)
-        if fresh and slot >= 0 { return Err(error_at(index, "`{key}` is already defined in this function")) }
+        if fresh and slot >= 0 {
+            return Err(error_at(index, "`{key}` is already defined in this function"))
+        }
         if fresh and node.parts[1] >= 0 {
             written = type_at_node(node.parts[1])?
             require_type(index, ty, written)?
@@ -45,7 +51,11 @@ Resolver {
             program.statements.append(ProgramStmt { kind: Declare site: site local: slot inclusive: false args: [empty] blocks: [] })
         } else if program.locals[slot].ty != ty {
             got = program.types[program.locals[slot].ty].name
-            article = if got.starts_with("I") or got.starts_with("F") { "an" } else { "a" }
+            article = if got.starts_with("I") or got.starts_with("F") {
+                "an"
+            } else {
+                "a"
+            }
             return Err(error_at(index, "`{name}` gives a `{program.types[ty].name}` back here, but this is {article} `{got}`"))
         }
         id = program.expressions.count
@@ -55,8 +65,16 @@ Resolver {
 
     c_name(index: I64, handle: Bool) -> Result<Text> {
         part = node_at(index)
-        begin = if handle { part.token + 2 } else { part.token + 1 }
-        end = if handle { part.end } else { part.end - 1 }
+        begin = if handle {
+            part.token + 2
+        } else {
+            part.token + 1
+        }
+        end = if handle {
+            part.end
+        } else {
+            part.end - 1
+        }
         words: [Text] = []
         for i = begin..end {
             token = program.files[file].tree.tokens[i]
@@ -66,8 +84,14 @@ Resolver {
             }
             words.append(name)
         }
-        if words.is_empty { return Err(error_at(index, "missing C name")) }
-        separator = if handle { " " } else { "" }
+        if words.is_empty {
+            return Err(error_at(index, "missing C name"))
+        }
+        separator = if handle {
+            " "
+        } else {
+            ""
+        }
         Ok(words.join(separator))
     }
 
@@ -75,18 +99,28 @@ Resolver {
         node = node_at(index)
         if pass == 0 and node.parts[0] >= 0 {
             library = program.files[file].tree.tokens[node.parts[0]].value.clone()
-            if not import_name(library, false) { return Err(error_at(index, "invalid library name")) }
-            if not program.libraries.contains(library) { program.libraries.append(library) }
+            if not import_name(library, false) {
+                return Err(error_at(index, "invalid library name"))
+            }
+            if not program.libraries.contains(library) {
+                program.libraries.append(library)
+            }
         }
         release = "free"
         for i = 1..node.parts.count {
             part = node.parts[i]
             kind = node_at(part).kind
-            if kind == SyntaxKind.Frees { release = name_at(part) }
-            if pass != 0 { continue }
+            if kind == SyntaxKind.Frees {
+                release = name_at(part)
+            }
+            if pass != 0 {
+                continue
+            }
             if kind == SyntaxKind.Header {
                 path = c_name(part, false)?
-                if not program.headers.contains(path) { program.headers.append(path) }
+                if not program.headers.contains(path) {
+                    program.headers.append(path)
+                }
             } else if kind == SyntaxKind.Handle {
                 name = name_at(part)
                 key = scoped(name.clone())
@@ -96,7 +130,9 @@ Resolver {
                         return Err(error_at(part, "type `{name}` is defined twice"))
                     }
                 }
-                if names.find(0, key) >= 0 { return Err(error_at(part, "type `{name}` is defined twice")) }
+                if names.find(0, key) >= 0 {
+                    return Err(error_at(part, "type `{name}` is defined twice"))
+                }
                 spelling = c_name(part, true)?
                 add_type(name)
                 program.types[program.types.count - 1].c_type = spelling
@@ -106,26 +142,36 @@ Resolver {
             for i = 1..node.parts.count {
                 part = node.parts[i]
                 kind = node_at(part).kind
-                if kind == SyntaxKind.Foreign or kind == SyntaxKind.ForeignConstant { c_signature(part, release.clone())? }
+                if kind == SyntaxKind.Foreign or kind == SyntaxKind.ForeignConstant {
+                    c_signature(part, release.clone())?
+                }
             }
         }
         Ok
     }
 
     c_value(index: I64, input: Bool, name: Text) -> Result<I64> {
-        if index < 0 { return Ok(UNIT_TYPE) }
+        if index < 0 {
+            return Ok(UNIT_TYPE)
+        }
         part = node_at(index)
         if part.kind == SyntaxKind.OptionalType {
             inner = c_value(part.parts[0], input, name)?
-            if inner != TEXT_TYPE and program.types[inner].c_type.is_empty { return Err(error_at(index, "expected optional text or handle")) }
+            if inner != TEXT_TYPE and program.types[inner].c_type.is_empty {
+                return Err(error_at(index, "expected optional text or handle"))
+            }
             return Ok(wrapped(index, "Option", inner, UNIT_TYPE))
         }
         if part.kind == SyntaxKind.TypeName and name_at(index) == "CText" {
-            if input { return Err(error_at(index, "a `CText` is a text that C gives, so a value `{name}` takes is a `Text`")) }
+            if input {
+                return Err(error_at(index, "a `CText` is a text that C gives, so a value `{name}` takes is a `Text`"))
+            }
             return Ok(TEXT_TYPE)
         }
         ty = type_at_node(index)?
-        if input and part.kind == SyntaxKind.ArrayType and program.types[ty].element == BYTE_TYPE { return Ok(ty) }
+        if input and part.kind == SyntaxKind.ArrayType and program.types[ty].element == BYTE_TYPE {
+            return Ok(ty)
+        }
         if not program.types[ty].c_type.is_empty or ty <= LAST_BUILTIN and ty != WIDE_TYPE and ty != WIDE_UNSIGNED_TYPE and (ty != UNIT_TYPE or not input) {
             return Ok(ty)
         }
@@ -139,7 +185,9 @@ Resolver {
             return Err(error_at(index, "`{name}` belongs to the standard library, a program cannot define it"))
         }
         symbol = scoped(name.clone())
-        if names.find(1, symbol.clone()) >= 0 { return Err(error_at(index, "duplicate function {name}")) }
+        if names.find(1, symbol.clone()) >= 0 {
+            return Err(error_at(index, "duplicate function {name}"))
+        }
         params: [I64] = []
         constant = node.kind == SyntaxKind.ForeignConstant
         result_index = node.parts[0]
@@ -156,7 +204,9 @@ Resolver {
                     }
                 }
                 slot = local(arg, ty)
-                if param.kind == SyntaxKind.Anonymous { slot.name = "a" }
+                if param.kind == SyntaxKind.Anonymous {
+                    slot.name = "a"
+                }
                 if param.kind == SyntaxKind.Parameter and program.files[file].tree.tokens[param.parts[1]].kind == LexKind.Mut {
                     if out or node_at(param.parts[0]).kind != SyntaxKind.ArrayType or program.types[ty].element != BYTE_TYPE {
                         return Err(error_at(arg, "a mutable C buffer needs type `[U8]`"))
@@ -164,13 +214,17 @@ Resolver {
                     slot.c_write = true
                 }
                 slot.c_out = out
-                if out and name_at(param.parts[0]) != "CText" { slot.c_release = release.clone() }
+                if out and name_at(param.parts[0]) != "CText" {
+                    slot.c_release = release.clone()
+                }
                 params.append(program.locals.count)
                 program.locals.append(slot)
             }
         }
         output = c_value(result_index, false, name.clone())?
-        if result_index >= 0 and name_at(result_index) == "CText" or constant { release = "" }
+        if result_index >= 0 and name_at(result_index) == "CText" or constant {
+            release = ""
+        }
         names.define(1, symbol, program.functions.count)
         site = site_at(index)
         body = program.blocks.count

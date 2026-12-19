@@ -1,11 +1,17 @@
 Resolver {
     implicit_names -> Bool {
-        if function_id < 0 { return false }
+        if function_id < 0 {
+            return false
+        }
         func = program.functions[function_id]
-        if func.lambda { return program.files[func.site.file].tree.nodes[func.site.node].kind != SyntaxKind.Lambda }
+        if func.lambda {
+            return program.files[func.site.file].tree.nodes[func.site.node].kind != SyntaxKind.Lambda
+        }
         for id in func.params {
             site = program.locals[id].site
-            if program.files[site.file].tree.nodes[site.node].kind == SyntaxKind.Anonymous { return true }
+            if program.files[site.file].tree.nodes[site.node].kind == SyntaxKind.Anonymous {
+                return true
+            }
         }
         false
     }
@@ -19,11 +25,17 @@ Resolver {
 
     check_inline(index: I64) -> Result {
         node = node_at(index)
-        if node.kind != SyntaxKind.Branch { return Ok }
+        if node.kind != SyntaxKind.Branch {
+            return Ok
+        }
         for i = 1..node.parts.count {
-            if node.parts[i] < 0 { continue }
+            if node.parts[i] < 0 {
+                continue
+            }
             block = node_at(node.parts[i])
-            if block.kind != SyntaxKind.Block { continue }
+            if block.kind != SyntaxKind.Block {
+                continue
+            }
             for step in block.parts {
                 part = node_at(step)
                 if part.kind == SyntaxKind.Leave {
@@ -51,22 +63,30 @@ Resolver {
         seen = Set<I64>()
         while not todo.is_empty {
             current = todo.pop!
-            if not seen.insert(current) { continue }
+            if not seen.insert(current) {
+                continue
+            }
             item = program.types[current]
             if item.family == "Heap" {
                 name = program.locals[local_id].name
                 return Err(error_at(index, "a function written in place cannot keep `{name}`, which holds a heap"))
             }
             for field in item.fields { todo.append(program.locals[field].ty) }
-            if item.element >= 0 { todo.append(item.element) }
-            if item.mapped >= 0 { todo.append(item.mapped) }
+            if item.element >= 0 {
+                todo.append(item.element)
+            }
+            if item.mapped >= 0 {
+                todo.append(item.mapped)
+            }
         }
         Ok(ty)
     }
 
     check_captures(index: I64, outer: [I64], captures: [I64: I64]) -> Result {
         node = node_at(index)
-        if node.kind != SyntaxKind.Lambda or node.parts[0] < 0 { return Ok }
+        if node.kind != SyntaxKind.Lambda or node.parts[0] < 0 {
+            return Ok
+        }
         listed = Set<I64>()
         for token in node_at(node.parts[0]).parts {
             tree = program.files[file].tree
@@ -79,7 +99,9 @@ Resolver {
             if tree.tokens[token - 1].kind == LexKind.Ampersand {
                 return Err(program.problem(site, "the function keeps `{name}`, so no `&` stands in front of it"))
             }
-            if not listed.insert(slot) { return Err(program.problem(site, "duplicate capture `{name}`")) }
+            if not listed.insert(slot) {
+                return Err(program.problem(site, "duplicate capture `{name}`"))
+            }
         }
         for slot in outer {
             if captures.contains(slot) and not listed.contains(slot) {
@@ -111,10 +133,14 @@ Resolver {
         explicit: [I64] = []
         if node.kind == SyntaxKind.Lambda {
             explicit = node_at(node.parts[1]).parts
-            if count != explicit.count { return Err(error_at(index, "wrong parameter count")) }
+            if count != explicit.count {
+                return Err(error_at(index, "wrong parameter count"))
+            }
             if node.parts[2] >= 0 {
                 written = type_at_node(node.parts[2])?
-                if output < 0 { output = written }
+                if output < 0 {
+                    output = written
+                }
                 require_type(index, output, written)?
             }
         }
@@ -146,29 +172,47 @@ Resolver {
         first_stmt = program.statements.count
         if node.kind == SyntaxKind.Lambda {
             block = body(node.parts[3], true)?
-            if output < 0 { output = if result < 0 { UNIT_TYPE } else { result } }
+            if output < 0 {
+                output = if result < 0 {
+                    UNIT_TYPE
+                } else {
+                    result
+                }
+            }
             program.functions[function_id].body = block
         } else {
             check_inline(index)?
             value_id = expected_value(index, output)?
-            if output < 0 { output = program.expressions[value_id].ty }
+            if output < 0 {
+                output = program.expressions[value_id].ty
+            }
             require_type(index, output, program.expressions[value_id].ty)?
             program.functions[function_id].body = program.blocks.count
             program.blocks.append(ProgramBlock { statements: [program.statements.count] })
-            tag: SyntaxKind = if output == UNIT_TYPE { Evaluate } else { Leave }
+            tag: SyntaxKind = if output == UNIT_TYPE {
+                Evaluate
+            } else {
+                Leave
+            }
             program.statements.append(ProgramStmt { kind: tag site: site local: NO_INDEX inclusive: false args: [value_id] blocks: [] })
         }
         for i = first_stmt..program.statements.count {
-            if outer.contains(program.statements[i].local) { return Err(error_at(index, "a captured variable cannot change")) }
+            if outer.contains(program.statements[i].local) {
+                return Err(error_at(index, "a captured variable cannot change"))
+            }
         }
         captures: [I64: I64] = [:]
         fields: [I64] = []
         args: [I64] = []
         limit = program.expressions.count
         for i = first..limit {
-            if program.expressions[i].kind != SyntaxKind.Variable { continue }
+            if program.expressions[i].kind != SyntaxKind.Variable {
+                continue
+            }
             from = program.expressions[i].target
-            if not outer.contains(from) { continue }
+            if not outer.contains(from) {
+                continue
+            }
             if not captures.contains(from) {
                 ty = capture_type(index, from)?
                 slot = program.locals.count
@@ -183,7 +227,9 @@ Resolver {
                 arg = program.expressions.count
                 original = program.expressions[i].clone()
                 program.expressions.append(original)
-                if ty != program.locals[from].ty { arg = heap_node(site, HEAP_WEAK, ty, arg) }
+                if ty != program.locals[from].ty {
+                    arg = heap_node(site, HEAP_WEAK, ty, arg)
+                }
                 args.append(arg)
             }
             slot = captures[from]

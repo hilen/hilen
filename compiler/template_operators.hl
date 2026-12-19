@@ -12,10 +12,16 @@ Resolver {
         found: [I64] = []
         for id = 0..program.functions.count {
             item = program.functions[id]
-            if item.template >= 0 or item.receiver < 0 or item.name != "operator_{op}" or item.params.count != 2 { continue }
-            if program.locals[item.receiver].ty != owner { continue }
+            if item.template >= 0 or item.receiver < 0 or item.name != "operator_{op}" or item.params.count != 2 {
+                continue
+            }
+            if program.locals[item.receiver].ty != owner {
+                continue
+            }
             want = program.locals[item.params[1]].ty
-            if want == actual or literal and real_type(want) { found.append(id) }
+            if want == actual or literal and real_type(want) {
+                found.append(id)
+            }
         }
         found
     }
@@ -29,16 +35,22 @@ Resolver {
         count = direct.count
         for id = 0..templates.count {
             head = templates[id].clone()
-            if head.owner != owner or program.token(head.site).kind != op { continue }
+            if head.owner != owner or program.token(head.site).kind != op {
+                continue
+            }
             tree = program.files[head.site.file].tree
             params = tree.nodes[tree.nodes[head.site.node].parts[2]].parts
-            if params.count != 1 { continue }
+            if params.count != 1 {
+                continue
+            }
             pattern = tree.nodes[params[0]].parts[0]
             formal = tree.nodes[pattern]
             if formal.kind == SyntaxKind.TypeName {
                 key = tree.tokens[formal.token].value
                 if not head.parameters.contains(key) {
-                    if program.types[actual].record < 0 or records[program.types[actual].record].name != key { continue }
+                    if program.types[actual].record < 0 or records[program.types[actual].record].name != key {
+                        continue
+                    }
                 }
             }
             chosen = empty_types(head.parameters.count + head.open.count)
@@ -47,7 +59,9 @@ Resolver {
             } else {
                 chosen[head.parameters.count] = actual
             }
-            if chosen.contains(NO_INDEX) { continue }
+            if chosen.contains(NO_INDEX) {
+                continue
+            }
             count++
             selected = id
             arguments = chosen
@@ -57,11 +71,17 @@ Resolver {
             right_name = program.types[actual].name
             return Err(error_at(index, "`{c_operator(op)}` is defined twice for {type_article(left_name)} `{left_name}` and {type_article(right_name)} `{right_name}`"))
         }
-        if selected >= 0 { return specialize(index, selected, arguments) }
-        if direct.is_empty { return Ok(NO_INDEX) }
+        if selected >= 0 {
+            return specialize(index, selected, arguments)
+        }
+        if direct.is_empty {
+            return Ok(NO_INDEX)
+        }
         target = direct[0]
         want = program.locals[program.functions[target].params[1]].ty
-        if actual != want { program.expressions[right].ty = want }
+        if actual != want {
+            program.expressions[right].ty = want
+        }
         resolve_use(index, target)?
         Ok(target)
     }

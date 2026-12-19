@@ -20,7 +20,9 @@ Resolver {
                 if compare >= 0 {
                     resolve_use(index, compare)?
                     func = program.functions[compare].clone()
-                    if func.params.count == 2 and program.locals[func.params[1]].ty == element and func.result == BOOL_TYPE and parts.is_empty { return Ok(owner) }
+                    if func.params.count == 2 and program.locals[func.params[1]].ty == element and func.result == BOOL_TYPE and parts.is_empty {
+                        return Ok(owner)
+                    }
                 }
                 return Err(error_at(index, "`sorted` puts in order numbers, texts and values whose type has its own `<`, but this is a `{program.types[owner].name}`. Say the order with `sorted_by`, like `xs.sorted_by(a.size < b.size)`"))
             }
@@ -41,7 +43,9 @@ Resolver {
                 output = wrapped(index, "Option", INT_TYPE, UNIT_TYPE)
             }
         } else if name == "join" {
-            if element != TEXT_TYPE { return Err(error_at(index, "`join` is a method of `[Text]`, but this is a `{program.types[owner].name}`")) }
+            if element != TEXT_TYPE {
+                return Err(error_at(index, "`join` is a method of `[Text]`, but this is a `{program.types[owner].name}`"))
+            }
             params.append(TEXT_TYPE)
             output = TEXT_TYPE
         } else if name == "slice" {
@@ -51,9 +55,15 @@ Resolver {
             params = [INT_TYPE element]
         } else if name == "remove" {
             params.append(INT_TYPE)
-        } else { return Err(error_at(index, "an array has no method `{name}`")) }
-        if params.is_empty and not parts.is_empty { return Err(error_at(index, "`{name}` takes no value")) }
-        if params.count != parts.count { return Err(error_at(index, "wrong argument count to {name}")) }
+        } else {
+            return Err(error_at(index, "an array has no method `{name}`"))
+        }
+        if params.is_empty and not parts.is_empty {
+            return Err(error_at(index, "`{name}` takes no value"))
+        }
+        if params.count != parts.count {
+            return Err(error_at(index, "wrong argument count to {name}"))
+        }
         for i = 0..parts.count {
             arg = expected_value(parts[i], params[i])?
             require_type(parts[i], params[i], program.expressions[arg].ty)?

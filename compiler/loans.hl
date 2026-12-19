@@ -2,14 +2,20 @@ TEMPORARY_VIEW = -2
 SLICE_ERROR = "a slice is borrowed, use `.clone()` to keep or change it"
 
 array_edge(p: TypedProgram, expr: ProgramExpr) -> Bool {
-    if expr.kind != SyntaxKind.MethodCall or expr.target != ARRAY_READ { return false }
+    if expr.kind != SyntaxKind.MethodCall or expr.target != ARRAY_READ {
+        return false
+    }
     name = p.token(expr.site).value
     name == "first" or name == "last"
 }
 
 slice_call(p: TypedProgram, expr: ProgramExpr) -> Bool {
-    if expr.kind != SyntaxKind.MethodCall { return false }
-    if expr.target == ARRAY_READ { return p.token(expr.site).value == "slice" }
+    if expr.kind != SyntaxKind.MethodCall {
+        return false
+    }
+    if expr.target == ARRAY_READ {
+        return p.token(expr.site).value == "slice"
+    }
     expr.target == -10 and p.token(expr.site).value == "part"
 }
 
@@ -23,7 +29,9 @@ LifetimePlan {
         place = places[id]
         name = p.locals[place.local].name.clone()
         for part in place.path {
-            if part.field >= 0 { name += ".{p.locals[part.field].name}" }
+            if part.field >= 0 {
+                name += ".{p.locals[part.field].name}"
+            }
         }
         name
     }
@@ -32,7 +40,9 @@ LifetimePlan {
         bindings: [I64] = []
         for i = 0..p.expressions.count { bindings.append(NO_INDEX) }
         for step in p.statements {
-            if step.kind == SyntaxKind.Declare { bindings[step.args[0]] = step.local }
+            if step.kind == SyntaxKind.Declare {
+                bindings[step.args[0]] = step.local
+            }
         }
         for id = 0..p.expressions.count {
             expr = p.expressions[id]
@@ -42,24 +52,38 @@ LifetimePlan {
             } else if slice_call(p, expr) {
                 base = expr.args[0]
                 root = origins[base]
-                if root == NO_INDEX { root = if places[base].local >= 0 { base } else { TEMPORARY_VIEW } }
+                if root == NO_INDEX {
+                    root = if places[base].local >= 0 {
+                        base
+                    } else {
+                        TEMPORARY_VIEW
+                    }
+                }
             } else if expr.kind == SyntaxKind.Index or expr.kind == SyntaxKind.Member and expr.target >= 0 or array_edge(p, expr) {
                 root = origins[expr.args[0]]
             }
             origins.append(root)
-            if bindings[id] >= 0 and owning[expr.ty] { views[bindings[id]] = root }
+            if bindings[id] >= 0 and owning[expr.ty] {
+                views[bindings[id]] = root
+            }
         }
     }
 
     slice_conflict(lent: I64, local: I64, target: I64) -> Bool {
         source = views[lent]
-        if source < 0 { return false }
+        if source < 0 {
+            return false
+        }
         place = places[source]
-        if place.local == local { return target < 0 or place.overlaps(places[target]) }
+        if place.local == local {
+            return target < 0 or place.overlaps(places[target])
+        }
         owner = place.local
         while owner >= 0 and elements[owner] >= 0 {
             owner = places[elements[owner]].local
-            if owner == local { return true }
+            if owner == local {
+                return true
+            }
         }
         false
     }
@@ -91,7 +115,9 @@ LifetimeCheck {
 
     special_use(p: TypedProgram, id: I64) -> Result {
         expr = p.expressions[id]
-        if expr.kind != SyntaxKind.MethodCall or expr.target != -11 and expr.target != EXPLICIT_DROP { return Ok }
+        if expr.kind != SyntaxKind.MethodCall or expr.target != -11 and expr.target != EXPLICIT_DROP {
+            return Ok
+        }
         value = p.expressions[expr.args[0]]
         name = p.types[value.ty].name
         what = "{type_article(name)} `{name}`"
@@ -102,17 +128,29 @@ LifetimeCheck {
         seen = Set<I64>()
         while not pending.is_empty {
             index = pending.pop!
-            if not seen.insert(index) { continue }
+            if not seen.insert(index) {
+                continue
+            }
             item = p.types[index]
             if expr.target == EXPLICIT_DROP {
-                if item.destructor >= 0 or item.heap >= 0 or item.shared >= 0 { return Ok }
+                if item.destructor >= 0 or item.heap >= 0 or item.shared >= 0 {
+                    return Ok
+                }
             } else {
-                if item.family == "Heap" { return Err(p.problem(expr.site, "{what} cannot be cloned, a heap has 1 owner and is never copied")) }
-                if item.destructor >= 0 and item.clone_method < 0 { return Err(p.problem(expr.site, "{what} cannot be cloned, `{item.name}` has `drop` code and no `clone` code, so it is never copied")) }
+                if item.family == "Heap" {
+                    return Err(p.problem(expr.site, "{what} cannot be cloned, a heap has 1 owner and is never copied"))
+                }
+                if item.destructor >= 0 and item.clone_method < 0 {
+                    return Err(p.problem(expr.site, "{what} cannot be cloned, `{item.name}` has `drop` code and no `clone` code, so it is never copied"))
+                }
             }
             for field in item.fields { pending.append(p.locals[field].ty) }
-            if item.element >= 0 { pending.append(item.element) }
-            if item.mapped >= 0 { pending.append(item.mapped) }
+            if item.element >= 0 {
+                pending.append(item.element)
+            }
+            if item.mapped >= 0 {
+                pending.append(item.mapped)
+            }
         }
         if expr.target == EXPLICIT_DROP {
             return Err(p.problem(expr.site, "{what} has no `drop` of its own, so no code runs when it goes"))
@@ -125,8 +163,12 @@ LifetimeCheck {
         family = p.types[expr.ty].family
         step = p.statements[current]
         if step.kind == SyntaxKind.Evaluate and step.args[0] == id {
-            if family == "Future" { return Err(p.problem(expr.site, "unused future, use `.await` or `.join`")) }
-            if family == "Task" { return Err(p.problem(expr.site, "keep the task to wait for it or use `detach`")) }
+            if family == "Future" {
+                return Err(p.problem(expr.site, "unused future, use `.await` or `.join`"))
+            }
+            if family == "Task" {
+                return Err(p.problem(expr.site, "keep the task to wait for it or use `detach`"))
+            }
         }
         if family == "Task" and plan.uses[id] == AccessMode.Take {
             initial = expr.kind == SyntaxKind.Schedule and step.kind == SyntaxKind.Declare and step.args[0] == id
@@ -134,18 +176,30 @@ LifetimeCheck {
                 return Err(p.problem(expr.site, "a scoped task stays in its block, use `detach` to let it leave"))
             }
         }
-        if expr.kind != SyntaxKind.Schedule and (expr.kind != SyntaxKind.Call or expr.target < 0 or not p.functions[expr.target].asynchronous) { return Ok }
+        if expr.kind != SyntaxKind.Schedule and (expr.kind != SyntaxKind.Call or expr.target < 0 or not p.functions[expr.target].asynchronous) {
+            return Ok
+        }
         f = p.functions[expr.target]
         for i = 0..expr.args.count {
             arg = expr.args[i]
             value = p.expressions[arg]
             owner = p.types[value.ty].family
-            if owner == "Task" { return Err(p.problem(value.site, "a scoped task cannot be cloned")) }
-            if owner == "MutexGuard" { return Err(p.problem(value.site, "MutexGuard cannot be cloned")) }
-            if plan.origins[arg] != NO_INDEX { return Err(p.problem(value.site, SLICE_ERROR)) }
+            if owner == "Task" {
+                return Err(p.problem(value.site, "a scoped task cannot be cloned"))
+            }
+            if owner == "MutexGuard" {
+                return Err(p.problem(value.site, "MutexGuard cannot be cloned"))
+            }
+            if plan.origins[arg] != NO_INDEX {
+                return Err(p.problem(value.site, SLICE_ERROR))
+            }
             param = f.params[i]
-            if family == "Thread" or plan.modes[param] != AccessMode.Change { continue }
-            if f.receiver == param { return Err(p.problem(expr.site, "a scheduled method cannot change its receiver")) }
+            if family == "Thread" or plan.modes[param] != AccessMode.Change {
+                continue
+            }
+            if f.receiver == param {
+                return Err(p.problem(expr.site, "a scheduled method cannot change its receiver"))
+            }
             return Err(p.problem(expr.site, "a scheduled call cannot borrow a value to change it"))
         }
         Ok
@@ -169,13 +223,17 @@ LifetimeCheck {
             }
             if not place.through_heap and p.types[expr.ty].element >= 0 {
                 for prior in walked {
-                    if not place.overlaps(plan.places[prior]) { continue }
+                    if not place.overlaps(plan.places[prior]) {
+                        continue
+                    }
                     owner = plan.place_name(p, prior)
                     return Err(p.problem(call.site, "`{name}` changes an array, and `{owner}` is an array that a `for` loop walks, which cannot change"))
                 }
             }
         }
-        if not written_loan(p, expr.site) { return Ok }
+        if not written_loan(p, expr.site) {
+            return Ok
+        }
         if mode == AccessMode.Change {
             return Err(p.problem(expr.site, "this argument changes, so it cannot be lent with `&`"))
         }

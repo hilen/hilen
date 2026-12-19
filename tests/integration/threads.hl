@@ -666,14 +666,14 @@ test tasks_methods_and_errors {
 
 test tasks_explicit_round_trip {
     runs = project_runs([
-        `main.hl`: `async twice I64 = 2 * a
+            `main.hl`: `async twice I64 = 2 * a
 
-        async main {
-            job = spawn twice(21)
-            print(job.await)
-        }
-        `
-    ], [[`explicit` `main.hl`]])!
+            async main {
+                job = spawn twice(21)
+                print(job.await)
+            }
+            `
+        ], [[`explicit` `main.hl`]])!
     expect(runs[0].code == 0)
     expect(runs[0].output.contains(`async fn twice`))
     expect(runs[0].output.contains(`spawn twice`))

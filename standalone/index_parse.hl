@@ -2,7 +2,11 @@ editor_insert(anchor: compiler.Lexeme, kind: compiler.LexKind) -> compiler.Lexem
     added = anchor.clone()
     added.kind = kind
     added.end = added.start.offset
-    added.value = if kind == compiler.LexKind.Ident { "_" } else { "" }
+    added.value = if kind == compiler.LexKind.Ident {
+        "_"
+    } else {
+        ""
+    }
     added
 }
 
@@ -19,10 +23,18 @@ editor_tree(text: Text) -> compiler.SyntaxTree {
     for i = 0..words.count {
         token = words[i].clone()
         kind = token.kind
-        if kind == compiler.LexKind.Comment or kind == compiler.LexKind.Problem { continue }
-        next = if i + 1 < words.count { words[i + 1].kind } else { compiler.LexKind.End }
+        if kind == compiler.LexKind.Comment or kind == compiler.LexKind.Problem {
+            continue
+        }
+        next = if i + 1 < words.count {
+            words[i + 1].kind
+        } else {
+            compiler.LexKind.End
+        }
         newline = i == 0 or token.start.line > words[i - 1].last_line
-        if newline { indent = token.start.column }
+        if newline {
+            indent = token.start.column
+        }
         if not tokens.is_empty and tokens.last!.kind == compiler.LexKind.Dot and kind != compiler.LexKind.Ident {
             tokens.append(editor_insert(token, Ident))
         }
@@ -40,7 +52,13 @@ editor_tree(text: Text) -> compiler.SyntaxTree {
             }
         }
         if kind == compiler.LexKind.LeftBrace or kind == compiler.LexKind.LeftParen or kind == compiler.LexKind.LeftBracket {
-            close: compiler.LexKind = if kind == compiler.LexKind.LeftBrace { RightBrace } else if kind == compiler.LexKind.LeftParen { RightParen } else { RightBracket }
+            close: compiler.LexKind = if kind == compiler.LexKind.LeftBrace {
+                RightBrace
+            } else if kind == compiler.LexKind.LeftParen {
+                RightParen
+            } else {
+                RightBracket
+            }
             closes.append(close)
             indents.append(indent)
         }
@@ -54,9 +72,15 @@ editor_tree(text: Text) -> compiler.SyntaxTree {
             continue
         }
         if kind == compiler.LexKind.Ident and i > 0 and not closes.is_empty {
-            if newline and next != compiler.LexKind.LeftBrace and i + 1 < words.count and words[i + 1].start.line > token.start.line and closes.count == 1 { continue }
-            if words[i - 1].kind == compiler.LexKind.LeftBrace and not newline and (next == compiler.LexKind.RightBrace or next == compiler.LexKind.End) and i > 1 and index_upper(words[i - 2].value) { continue }
-            if (next == compiler.LexKind.End or i + 1 < words.count and words[i + 1].start.line > token.start.line) and not newline and (words[i - 1].kind == compiler.LexKind.Whole or words[i - 1].kind == compiler.LexKind.RightBrace) { continue }
+            if newline and next != compiler.LexKind.LeftBrace and i + 1 < words.count and words[i + 1].start.line > token.start.line and closes.count == 1 {
+                continue
+            }
+            if words[i - 1].kind == compiler.LexKind.LeftBrace and not newline and (next == compiler.LexKind.RightBrace or next == compiler.LexKind.End) and i > 1 and index_upper(words[i - 2].value) {
+                continue
+            }
+            if (next == compiler.LexKind.End or i + 1 < words.count and words[i + 1].start.line > token.start.line) and not newline and (words[i - 1].kind == compiler.LexKind.Whole or words[i - 1].kind == compiler.LexKind.RightBrace) {
+                continue
+            }
         }
         tokens.append(token)
     }
@@ -71,9 +95,15 @@ editor_tree(text: Text) -> compiler.SyntaxTree {
 }
 
 index_builtin(name: Text) -> Text {
-    if name == "print" or name == "eprint" { return "fn {name}<T>(a: T) -> Void" }
-    if name == "expect" { return "fn expect(a: Bool) -> Void" }
-    if name == "refuse" { return "fn refuse(a: Text) -> Void" }
+    if name == "print" or name == "eprint" {
+        return "fn {name}<T>(a: T) -> Void"
+    }
+    if name == "expect" {
+        return "fn expect(a: Bool) -> Void"
+    }
+    if name == "refuse" {
+        return "fn refuse(a: Text) -> Void"
+    }
     ""
 }
 
@@ -83,21 +113,31 @@ EditorIndex {
             put(name.clone(), EditorName { name: name.clone() role: 3 head: index_builtin(name) })
         }
         for name in ["F32" "F64" "I8" "I16" "I32" "I64" "I128" "U8" "U16" "U32" "U64" "U128" "Bool" "Text" "Array" "Dictionary" "T"] {
-            put(name.clone(), EditorName { name: name.clone() role: if name == "T" { 9 } else { 2 } head: name.clone() ty: name.clone() })
+            put(name.clone(), EditorName { name: name.clone() role: if name == "T" {
+                        9
+                    } else {
+                        2
+                    } head: name.clone() ty: name.clone() })
         }
     }
 
     settled(program: compiler.TypedProgram, file: I64) {
         for slot in program.locals {
-            if slot.site.file != file or slot.ty < 0 or slot.captured { continue }
+            if slot.site.file != file or slot.ty < 0 or slot.captured {
+                continue
+            }
             node = program.files[file].tree.nodes[slot.site.node]
             if node.kind == compiler.SyntaxKind.Variable or node.kind == compiler.SyntaxKind.Declare or node.kind == compiler.SyntaxKind.EachLoop or node.kind == compiler.SyntaxKind.Bind {
                 fixed[slot.site.pos.offset] = program.types[slot.ty].name.clone()
             }
         }
         for f in program.functions {
-            if f.site.file != file or f.template >= 0 or f.lambda or f.result < 0 { continue }
-            if f.result > 0 { fixed[f.site.pos.offset] = program.types[f.result].name.clone() }
+            if f.site.file != file or f.template >= 0 or f.lambda or f.result < 0 {
+                continue
+            }
+            if f.result > 0 {
+                fixed[f.site.pos.offset] = program.types[f.result].name.clone()
+            }
         }
     }
 }
@@ -108,7 +148,9 @@ editor_index(source: Text, full: Bool) -> EditorIndex {
     index.standard_names()
     if full {
         for book in editor_books {
-            if book.text == source { continue }
+            if book.text == source {
+                continue
+            }
             compiler.parse_source(book.text.clone()) {
                 Ok(lib) index.declarations(lib, "hilen:std/{book.name}", "")
                 Err(_) {}

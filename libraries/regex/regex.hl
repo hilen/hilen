@@ -19,7 +19,9 @@ Groups {
 Match { start: I64 end: I64 groups: [Text?] }
 
 compile(pattern: Text) -> Result<Pattern> {
-    if pattern.contains(letter(0)) { return Err("invalid pattern") }
+    if pattern.contains(letter(0)) {
+        return Err("invalid pattern")
+    }
     hl_regex_compile(pattern) {
         Some(handle) Ok(Pattern { handle: handle })
         None Err(hl_regex_error)
@@ -27,20 +29,27 @@ compile(pattern: Text) -> Result<Pattern> {
 }
 
 segment(input: Text, start: I64, end: I64) -> Text {
-    if start >= end { return "" }
+    if start >= end {
+        return ""
+    }
     input.part(start, end - 1).clone()
 }
 
 Pattern {
     clone { hl_regex_retain(handle) }
+
     drop { hl_regex_free(handle) }
 
     search(input: Text, start: I64) -> Result<Match?> {
-        if start < 0 or start > input.size or input.contains(letter(0)) { return Err("invalid search input") }
+        if start < 0 or start > input.size or input.contains(letter(0)) {
+            return Err("invalid search input")
+        }
         hl_regex_find(handle, input, start) {
             None {
                 reason: Text = hl_regex_error
-                if reason.is_empty { return Ok(None) }
+                if reason.is_empty {
+                    return Ok(None)
+                }
                 Err(reason)
             }
             Some(raw) {

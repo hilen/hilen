@@ -43,6 +43,7 @@ connect(url: Text) -> Result<Database> {
 
 Pool {
     clone { hl_pool_retain(handle) }
+
     drop { hl_pool_drop(handle) }
 
     acquire -> Result<Database> = hl_acquire(handle) {
@@ -72,15 +73,15 @@ Value {
         Boolean(b) hl_bind(query, 4, "{b}".bytes)
         Binary(data) hl_bind(query, 5, data)
         DateTime(t) hl_bind(query, if t.zoned {
-            14
-        } else {
-            13
-        }, "{t.micros}".bytes)
+                14
+            } else {
+                13
+            }, "{t.micros}".bytes)
         Document(doc) hl_bind(query, if doc.binary {
-            16
-        } else {
-            15
-        }, doc.raw.bytes)
+                16
+            } else {
+                15
+            }, doc.raw.bytes)
         PgArray(kind wire _) hl_bind(query, kind, wire.bytes)
     }
 
@@ -104,7 +105,11 @@ bind T -> Value = T.type {
         if info.bits > 64 or not info.signed and not info.real and info.bits == 64 {
             refuse("database integers must fit in I64")
         }
-        if info.real { Decimal(F64(a)) } else { Integer(I64(a)) }
+        if info.real {
+            Decimal(F64(a))
+        } else {
+            Integer(I64(a))
+        }
     }
     Struct(_) {
         if T.type == Timestamp.type {
@@ -133,7 +138,9 @@ Row {
 Row {
     get(name: Text) -> Result<Value> {
         for i = 0..names.count {
-            if names[i] == name { return Ok(values[i].clone()) }
+            if names[i] == name {
+                return Ok(values[i].clone())
+            }
         }
         Err("missing column {name}")
     }
@@ -142,7 +149,9 @@ Row {
         pairs: [Text] = []
         seen = Set<Text>()
         for i = 0..names.count {
-            if not seen.insert(names[i].clone()) { return Err("duplicate column {names[i]}") }
+            if not seen.insert(names[i].clone()) {
+                return Err("duplicate column {names[i]}")
+            }
             encoded = values[i].encoded
             T.type {
                 Struct(info) {
@@ -168,8 +177,12 @@ Row {
 }
 
 boolean_text(text: Text) -> Text {
-    if text == "0" { return "false" }
-    if text == "1" { return "true" }
+    if text == "0" {
+        return "false"
+    }
+    if text == "1" {
+        return "true"
+    }
     text
 }
 
@@ -178,13 +191,19 @@ Statement {
 
     read(row: I64, column: I64) -> Result<Value> {
         kind = hl_kind(handle, row, column)
-        if kind == 0 { return Ok(Null) }
+        if kind == 0 {
+            return Ok(Null)
+        }
         size = hl_size(handle, row, column)
         data: [U8] = []
         data.reserve(size)
         for i = 0..size { data.append(0) }
-        if not hl_copy(handle, row, column, data) { return Err("cannot read column") }
-        if kind == 5 { return Ok(Binary(data)) }
+        if not hl_copy(handle, row, column, data) {
+            return Err("cannot read column")
+        }
+        if kind == 5 {
+            return Ok(Binary(data))
+        }
         text = Text.from_bytes(data)?
         if kind == 13 or kind == 14 {
             micros: I64 = from_json(text)?
@@ -197,7 +216,9 @@ Statement {
             encoded = array_json(text, kind)?
             return Ok(PgArray(kind text encoded))
         }
-        if kind == 1 { return Ok(String(text)) }
+        if kind == 1 {
+            return Ok(String(text))
+        }
         if kind == 2 {
             number: I64 = from_json(text)?
             return Ok(Integer(number))
@@ -233,9 +254,13 @@ start_query(session: SessionHandle, sql: Text, values: [Value], background: Bool
         Some(raw) {
             statement = Statement { handle: raw }
             for item in values {
-                if not item.send(raw) { return Err("invalid database parameter") }
+                if not item.send(raw) {
+                    return Err("invalid database parameter")
+                }
             }
-            if not hl_execute(raw, background) { return Err("cannot start database query") }
+            if not hl_execute(raw, background) {
+                return Err("cannot start database query")
+            }
             Ok(statement)
         }
     }
@@ -243,6 +268,7 @@ start_query(session: SessionHandle, sql: Text, values: [Value], background: Bool
 
 Database {
     clone { hl_retain(handle) }
+
     drop { hl_release(handle) }
 
     query(sql_literal: Text, values: [Value]) -> Result<[Row]> {
@@ -263,7 +289,9 @@ Database {
     }
 
     begin -> Result = run("BEGIN", [])
+
     commit -> Result = run("COMMIT", [])
+
     rollback -> Result = run("ROLLBACK", [])
 }
 
@@ -284,7 +312,9 @@ Database {
 
     inserted<T>(sql_literal: Text, values: [Value]) -> Result<T> {
         rows = query(sql_literal, values)?
-        if rows.count != 1 { return Err("expected one inserted row") }
+        if rows.count != 1 {
+            return Err("expected one inserted row")
+        }
         rows[0].decode<T>()
     }
 
@@ -299,7 +329,9 @@ Database {
 Database {
     async inserted_async<T>(sql_literal: Text, values: [Value]) -> Result<T> {
         rows = query_async(sql_literal, values).await?
-        if rows.count != 1 { return Err("expected one inserted row") }
+        if rows.count != 1 {
+            return Err("expected one inserted row")
+        }
         rows[0].decode<T>()
     }
 }

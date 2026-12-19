@@ -127,7 +127,11 @@ TypedProgram {
 
     problem(site: SourceSite, reason: Text) -> Text {
         unit = files[site.file]
-        label = if unit.prebuilt and not unit.package.is_empty { "the export of `{unit.package}`" } else { unit.path.clone() }
+        label = if unit.prebuilt and not unit.package.is_empty {
+            "the export of `{unit.package}`"
+        } else {
+            unit.path.clone()
+        }
         "{label}:{site.pos.line}:{site.pos.column}: {reason}"
     }
 }

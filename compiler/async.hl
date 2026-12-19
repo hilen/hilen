@@ -10,10 +10,16 @@ Resolver {
         checked = Set<I64>()
         while not pending.is_empty {
             id = pending.pop!
-            if not checked.insert(id) { continue }
+            if not checked.insert(id) {
+                continue
+            }
             item = program.types[id]
-            if item.family == "Weak" or item.family == "Heap" or item.family == "MutexGuard" { return false }
-            if item.element >= 0 { pending.append(item.element) }
+            if item.family == "Weak" or item.family == "Heap" or item.family == "MutexGuard" {
+                return false
+            }
+            if item.element >= 0 {
+                pending.append(item.element)
+            }
             if item.key >= 0 {
                 pending.append(item.key)
                 pending.append(item.mapped)
@@ -25,9 +31,13 @@ Resolver {
 
     validate_atomics -> Result {
         for expr in program.expressions {
-            if expr.kind != SyntaxKind.Schedule { continue }
+            if expr.kind != SyntaxKind.Schedule {
+                continue
+            }
             for arg in expr.args {
-                if not thread_safe(program.expressions[arg].ty) { return Err(program.problem(expr.site, "value cannot be copied between threads")) }
+                if not thread_safe(program.expressions[arg].ty) {
+                    return Err(program.problem(expr.site, "value cannot be copied between threads"))
+                }
             }
         }
         for id = 0..program.types.count {
@@ -35,28 +45,40 @@ Resolver {
             if family == "Channel" or family == "Mutex" or family == "Thread" {
                 if not thread_safe(program.types[id].shared) {
                     for local in program.locals {
-                        if local.ty == id { return Err(program.problem(local.site, "value cannot be copied between threads")) }
+                        if local.ty == id {
+                            return Err(program.problem(local.site, "value cannot be copied between threads"))
+                        }
                     }
                     for expr in program.expressions {
-                        if expr.ty == id { return Err(program.problem(expr.site, "value cannot be copied between threads")) }
+                        if expr.ty == id {
+                            return Err(program.problem(expr.site, "value cannot be copied between threads"))
+                        }
                     }
                     return Err("value cannot be copied between threads")
                 }
             }
-            if program.types[id].family != "Atomic" { continue }
+            if program.types[id].family != "Atomic" {
+                continue
+            }
             pending = [program.types[id].shared]
             checked = Set<I64>()
             while not pending.is_empty {
                 inner = pending.pop!
-                if not checked.insert(inner) { continue }
+                if not checked.insert(inner) {
+                    continue
+                }
                 ty = program.types[inner]
                 if inner == TEXT_TYPE or ty.element >= 0 or ty.key >= 0 or ty.shared >= 0 or ty.family == "Weak" or ty.family == "Heap" {
                     why = "an atomic value needs a plain type"
                     for local in program.locals {
-                        if local.ty == id { return Err(program.problem(local.site, why)) }
+                        if local.ty == id {
+                            return Err(program.problem(local.site, why))
+                        }
                     }
                     for expr in program.expressions {
-                        if expr.ty == id { return Err(program.problem(expr.site, why)) }
+                        if expr.ty == id {
+                            return Err(program.problem(expr.site, why))
+                        }
                     }
                     return Err(why)
                 }
@@ -68,7 +90,9 @@ Resolver {
 
     shared_type(family: Text, inner: I64) -> I64 {
         for id = 0..program.types.count {
-            if program.types[id].shared == inner and program.types[id].family == family { return id }
+            if program.types[id].shared == inner and program.types[id].family == family {
+                return id
+            }
         }
         id = program.types.count
         name = "{family}<{program.types[inner].name}>"
@@ -78,7 +102,9 @@ Resolver {
 
     async_type(index: I64, family: Text, parameters: I64) -> Result<I64> {
         types = node_at(parameters)
-        if types.parts.count != 1 { return Err(error_at(index, "expected one type in {family}")) }
+        if types.parts.count != 1 {
+            return Err(error_at(index, "expected one type in {family}"))
+        }
         inner = type_at_node(types.parts[0])?
         if inner == UNIT_TYPE and (family == "Channel" or family == "Mutex" or family == "Atomic") {
             return Err(error_at(index, "expected a value type"))
@@ -97,8 +123,14 @@ Resolver {
         syntax = node_at(index)
         id = value(syntax.parts[0])?
         expr = program.expressions[id].clone()
-        if expr.kind != SyntaxKind.Call or expr.target < 0 { return Err(error_at(index, "expected a function call")) }
-        family = if name_at(index) == "spawn" { "Task" } else { "DetachedTask" }
+        if expr.kind != SyntaxKind.Call or expr.target < 0 {
+            return Err(error_at(index, "expected a function call"))
+        }
+        family = if name_at(index) == "spawn" {
+            "Task"
+        } else {
+            "DetachedTask"
+        }
         inner = program.functions[expr.target].result
         expr.kind = Schedule
         expr.site = site_at(index)
@@ -108,32 +140,58 @@ Resolver {
     }
 
     task_builtin(index: I64, name: Text) -> Result<I64> {
-        module = if name == "sleep" { "thread" } else { "random" }
-        if program.files[file].explicit_std and not program.files[file].modules.contains(module) { return Err(error_at(index, "{name} needs import std.{module}")) }
+        module = if name == "sleep" {
+            "thread"
+        } else {
+            "random"
+        }
+        if program.files[file].explicit_std and not program.files[file].modules.contains(module) {
+            return Err(error_at(index, "{name} needs import std.{module}"))
+        }
         syntax = node_at(index)
         args = node_at(syntax.parts[1])
-        if args.parts.count != 1 { return Err(error_at(index, "expected one argument to {name}")) }
-        expected = if name == "sleep" { REAL_TYPE } else { UNSIGNED_TYPE }
+        if args.parts.count != 1 {
+            return Err(error_at(index, "expected one argument to {name}"))
+        }
+        expected = if name == "sleep" {
+            REAL_TYPE
+        } else {
+            UNSIGNED_TYPE
+        }
         arg = expected_value(args.parts[0], expected)?
         actual = program.expressions[arg].ty
-        if actual != expected { return Err(error_at(args.parts[0], "{describe_number(expected)} is needed here, but this is {describe_number(actual)}")) }
-        ty = if name == "sleep" { shared_type("Future", UNIT_TYPE) } else { UNIT_TYPE }
+        if actual != expected {
+            return Err(error_at(args.parts[0], "{describe_number(expected)} is needed here, but this is {describe_number(actual)}"))
+        }
+        ty = if name == "sleep" {
+            shared_type("Future", UNIT_TYPE)
+        } else {
+            UNIT_TYPE
+        }
         Ok(async_op(index, ty, [arg], []))
     }
 
     async_inputs(index: I64) -> [I64] {
         node = node_at(index)
-        if node.kind == SyntaxKind.Member { return [] }
+        if node.kind == SyntaxKind.Member {
+            return []
+        }
         node_at(node.parts[2]).parts
     }
 
     async_constructor(index: I64, expected: I64) -> Result<I64> {
-        if program.files[file].explicit_std and not program.files[file].modules.contains("thread") { return Err(error_at(index, "add import std.thread")) }
+        if program.files[file].explicit_std and not program.files[file].modules.contains("thread") {
+            return Err(error_at(index, "add import std.thread"))
+        }
         node = node_at(index)
         family = name_at(node.parts[0])
         inputs = async_inputs(index)
-        if family == "Thread" and name_at(index) == "spawn" { return thread_spawn(index, inputs) }
-        if name_at(index) != "new" { return Err(error_at(index, "expected {family}.new")) }
+        if family == "Thread" and name_at(index) == "spawn" {
+            return thread_spawn(index, inputs)
+        }
+        if name_at(index) != "new" {
+            return Err(error_at(index, "expected {family}.new"))
+        }
         if family == "Channel" {
             if expected < 0 or program.types[expected].family != family or not inputs.is_empty {
                 return Err(error_at(index, "expected a channel type"))
@@ -144,10 +202,14 @@ Resolver {
             return Err(error_at(index, "expected one value in {family}.new"))
         }
         wanted = NO_INDEX
-        if expected >= 0 and program.types[expected].family == family { wanted = program.types[expected].shared }
+        if expected >= 0 and program.types[expected].family == family {
+            wanted = program.types[expected].shared
+        }
         arg = expected_value(inputs[0], wanted)?
         inner = program.expressions[arg].ty
-        if inner == UNIT_TYPE { return Err(error_at(index, "expected a value")) }
+        if inner == UNIT_TYPE {
+            return Err(error_at(index, "expected a value"))
+        }
         ty = shared_type(family, inner)
         Ok(async_op(index, ty, [arg], []))
     }
@@ -166,13 +228,19 @@ Resolver {
         output = UNIT_TYPE
         count = 0
         if name == "clone" {
-            if family == "Task" or family == "MutexGuard" { return Err(error_at(index, "{family} cannot be cloned")) }
+            if family == "Task" or family == "MutexGuard" {
+                return Err(error_at(index, "{family} cannot be cloned"))
+            }
             output = owner
         } else if name == "drop" {
             output = UNIT_TYPE
         } else if waitable and (name == "await" or name == "join") {
-            if name == "await" and not asynchronous { return Err(error_at(index, "await needs an async function")) }
-            if name == "join" and asynchronous { return Err(error_at(index, "join needs an ordinary function")) }
+            if name == "await" and not asynchronous {
+                return Err(error_at(index, "await needs an async function"))
+            }
+            if name == "join" and asynchronous {
+                return Err(error_at(index, "join needs an ordinary function"))
+            }
             output = inner
             fields.append(function_id)
         } else if (family == "Task" or family == "DetachedTask") and (name == "cancel" or name == "wait_for") {
@@ -189,19 +257,31 @@ Resolver {
                 output = BOOL_TYPE
             } else if name == "receive" or name == "try_receive" {
                 output = wrapped(index, "Option", inner, UNIT_TYPE)
-                if name == "receive" { output = shared_type("Future", output) }
-            } else if name != "close" { return Err(error_at(index, "unknown channel operation {name}")) }
+                if name == "receive" {
+                    output = shared_type("Future", output)
+                }
+            } else if name != "close" {
+                return Err(error_at(index, "unknown channel operation {name}"))
+            }
         } else if family == "Mutex" and (name == "lock" or name == "try_lock") {
             guard = shared_type("MutexGuard", inner)
-            if name == "lock" { output = shared_type("Future", guard) } else { output = wrapped(index, "Option", guard, UNIT_TYPE) }
+            if name == "lock" {
+                output = shared_type("Future", guard)
+            } else {
+                output = wrapped(index, "Option", guard, UNIT_TYPE)
+            }
         } else if family == "Atomic" or guarded {
-            if family == "Mutex" and asynchronous { return Err(error_at(index, "use lock.await in an async function")) }
+            if family == "Mutex" and asynchronous {
+                return Err(error_at(index, "use lock.await in an async function"))
+            }
             if name == "load" {
                 output = inner
             } else if name == "store" {
                 count = 1
             } else if name == "update" and guarded {
-                if inputs.count != 1 { return Err(error_at(index, "update needs one expression")) }
+                if inputs.count != 1 {
+                    return Err(error_at(index, "update needs one expression"))
+                }
                 local = program.locals.count
                 site = site_at(index)
                 program.locals.append(ProgramLocal { name: "a" ty: inner site: site })
@@ -211,15 +291,23 @@ Resolver {
                 require_type(index, inner, program.expressions[rhs].ty)?
                 return Ok(async_op(index, UNIT_TYPE, [base rhs], [local]))
             } else if family == "Atomic" and (name == "swap" or name == "add") {
-                if name == "add" and not operand(inner).numeric { return Err(error_at(index, "atomic addition needs a number")) }
+                if name == "add" and not operand(inner).numeric {
+                    return Err(error_at(index, "atomic addition needs a number"))
+                }
                 count = 1
                 output = inner
             } else if family == "Atomic" and name == "compare_exchange" {
                 count = 2
                 output = BOOL_TYPE
-            } else { return Err(error_at(index, "unknown {family} operation {name}")) }
-        } else { return Err(error_at(index, "unknown {family} operation {name}")) }
-        if count != inputs.count { return Err(error_at(index, "expected {count} arguments to {name}")) }
+            } else {
+                return Err(error_at(index, "unknown {family} operation {name}"))
+            }
+        } else {
+            return Err(error_at(index, "unknown {family} operation {name}"))
+        }
+        if count != inputs.count {
+            return Err(error_at(index, "expected {count} arguments to {name}"))
+        }
         for part in inputs {
             arg = expected_value(part, inner)?
             require_type(part, inner, program.expressions[arg].ty)?

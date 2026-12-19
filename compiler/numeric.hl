@@ -16,16 +16,26 @@ real_type(ty: I64) -> Bool = ty == REAL_TYPE or ty == F32_TYPE
 
 integer_spec(ty: I64) -> NumberSpec {
     bits = 64
-    if ty == BYTE_TYPE or ty == I8_TYPE { bits = 8 }
-    if ty == U16_TYPE or ty == I16_TYPE { bits = 16 }
-    if ty == U32_TYPE or ty == I32_TYPE { bits = 32 }
-    if ty == WIDE_TYPE or ty == WIDE_UNSIGNED_TYPE { bits = 128 }
+    if ty == BYTE_TYPE or ty == I8_TYPE {
+        bits = 8
+    }
+    if ty == U16_TYPE or ty == I16_TYPE {
+        bits = 16
+    }
+    if ty == U32_TYPE or ty == I32_TYPE {
+        bits = 32
+    }
+    if ty == WIDE_TYPE or ty == WIDE_UNSIGNED_TYPE {
+        bits = 128
+    }
     signed = ty == INT_TYPE or ty == WIDE_TYPE or ty >= I8_TYPE and ty <= I32_TYPE
     NumberSpec { bits: bits signed: signed real: false }
 }
 
 integer_min(ty: I64) -> Text {
-    if ty == WIDE_TYPE { return "((__int128)INT64_MIN * ((__int128)1 << 64))" }
+    if ty == WIDE_TYPE {
+        return "((__int128)INT64_MIN * ((__int128)1 << 64))"
+    }
     "INT{integer_spec(ty).bits}_MIN"
 }
 
@@ -46,8 +56,16 @@ CEmitter {
             source += "    {ty} t{id} = \{0};\n    if (__builtin_add_overflow(t{arg}, 0, &t{id})) {fail};\n"
         } else if integer_type(expr.ty) {
             spec = integer_spec(expr.ty)
-            bits = if spec.signed { spec.bits - 1 } else { spec.bits }
-            lower = if spec.signed { "-0x1p{bits}" } else { "0.0" }
+            bits = if spec.signed {
+                spec.bits - 1
+            } else {
+                spec.bits
+            }
+            lower = if spec.signed {
+                "-0x1p{bits}"
+            } else {
+                "0.0"
+            }
             source += "    double truncated{id} = trunc(t{arg});\n"
             source += "    if (!(truncated{id} >= {lower} && truncated{id} < 0x1p{bits})) {fail};\n"
             source += "    {ty} t{id} = ({ty})truncated{id};\n"
@@ -78,7 +96,9 @@ CEmitter {
         i = expr.args.count
         while i > 1 {
             i = i - 1
-            if owning.contains(program.expressions[expr.args[i]].ty) { finish(pending.count - 1) }
+            if owning.contains(program.expressions[expr.args[i]].ty) {
+                finish(pending.count - 1)
+            }
             source += "    }\n"
         }
         Ok
@@ -104,7 +124,11 @@ CEmitter {
             message = c_quoted("a shift moves {type_article(name)} `{name}` by 0 to {bits - 1} bits")
             source += "    if ({right} < 0 || {right} >= {bits}) h_error({message});\n"
             if op == LexKind.Shl {
-                unsigned = if bits == 128 { "unsigned __int128" } else { "uint64_t" }
+                unsigned = if bits == 128 {
+                    "unsigned __int128"
+                } else {
+                    "uint64_t"
+                }
                 left = "(({unsigned}){left})"
             }
         }
@@ -119,12 +143,18 @@ CEmitter {
         right = expr.args[1]
         source += line
         if real_type(expr.ty) {
-            fn_name = if expr.ty == F32_TYPE { "powf" } else { "pow" }
+            fn_name = if expr.ty == F32_TYPE {
+                "powf"
+            } else {
+                "pow"
+            }
             source += "    {ty} t{id} = {fn_name}(t{left}, t{right});\n"
             return
         }
         source += "    {ty} t{id} = 1;\n    \{\n        {ty} base = t{left}, power = t{right};\n"
-        if integer_spec(expr.ty).signed { source += "        if (power < 0) h_error(\"a whole number has no power below 0\");\n" }
+        if integer_spec(expr.ty).signed {
+            source += "        if (power < 0) h_error(\"a whole number has no power below 0\");\n"
+        }
         source += "        while (power) \{\n            if (power & 1) \{\n"
         integer(expr.ty, "t{id}", "^", "t{id}", "base")
         source += "            }\n            power >>= 1;\n            if (!power) break;\n"

@@ -1,7 +1,9 @@
 CEmitter {
     copy_helpers {
         for ty = LAST_BUILTIN + 1..program.types.count {
-            if unused.contains(ty) or not owning.contains(ty) { continue }
+            if unused.contains(ty) or not owning.contains(ty) {
+                continue
+            }
             name = type_name(ty)
             head = "static {name} h_copy{ty}({name} value)"
             header += "{head};\n"
@@ -9,8 +11,12 @@ CEmitter {
             mapped = program.types[ty].mapped
             key = program.types[ty].key
             record = item < 0 and mapped < 0 and program.types[ty].shared < 0 and program.types[ty].heap < 0 and program.types[ty].family != "Function"
-            if record { source += "static void clone_{name}({name} *self) \{\n" }
-            else { source += "{head} \{\n" }
+            if record {
+                source += "static void clone_{name}({name} *self) \{\n"
+            }
+            else {
+                source += "{head} \{\n"
+            }
             if program.types[ty].shared >= 0 or program.types[ty].heap >= 0 or program.types[ty].family == "Function" {
                 source += "    h_retain{ty}(value);\n    return value;\n"
             } else if item >= 0 or mapped >= 0 {
@@ -33,21 +39,33 @@ CEmitter {
                 method = program.types[ty].clone_method
                 if method >= 0 {
                     receiver = program.functions[method].receiver
-                    argument = if changed(receiver) { "self" } else { "*self" }
+                    argument = if changed(receiver) {
+                        "self"
+                    } else {
+                        "*self"
+                    }
                     source += "    h_fn{method}_clone({argument});\n"
                 }
-                if program.types[ty].destructor >= 0 { source += "    self->drop_refs = h_drop_counter();\n" }
+                if program.types[ty].destructor >= 0 {
+                    source += "    self->drop_refs = h_drop_counter();\n"
+                }
                 parent = program.types[ty].parent
-                if parent >= 0 { copy_member(parent, "self->parent") }
+                if parent >= 0 {
+                    copy_member(parent, "self->parent")
+                }
                 fields = program.types[ty].fields.clone()
                 for field in fields {
-                    if parent >= 0 and program.types[parent].fields.contains(field) { continue }
+                    if parent >= 0 and program.types[parent].fields.contains(field) {
+                        continue
+                    }
                     member = program.locals[field].ty
                     copy_member(member, "self->{member_name(field)}")
                 }
             }
             source += "}\n\n"
-            if record { source += "{head} \{\n    clone_{name}(&value);\n    return value;\n}\n\n" }
+            if record {
+                source += "{head} \{\n    clone_{name}(&value);\n    return value;\n}\n\n"
+            }
         }
     }
 
@@ -67,7 +85,11 @@ CEmitter {
         if not owning.contains(expr.ty) and not expr.fields.is_empty {
             method = expr.fields[0]
             receiver = program.functions[method].receiver
-            argument = if changed(receiver) { "&t{arg}" } else { "t{arg}" }
+            argument = if changed(receiver) {
+                "&t{arg}"
+            } else {
+                "t{arg}"
+            }
             source += "{line}    h_fn{method}_clone({argument});\n"
         }
         source += "{line}    {ty} {name} = t{arg};\n"
@@ -88,7 +110,9 @@ CEmitter {
                     result = step.args[0]
                     value(result)?
                     source += "    t{id} = t{result};\n"
-                } else { statement(step, item)? }
+                } else {
+                    statement(step, item)?
+                }
             }
             cleanup(program.ownership.drops[child].clone())
             return Ok
@@ -128,14 +152,26 @@ CEmitter {
         source += "{line}    {ty} t{id} = \{0};\n"
         simple = true
         for steps in expr.patterns {
-            for step in steps { if step.tag >= 0 and not step.path.is_empty { simple = false } }
+            for step in steps {
+                if step.tag >= 0 and not step.path.is_empty {
+                    simple = false
+                }
+            }
         }
         if simple {
-            selector = if program.types[owner].payloads.is_empty { read.clone() } else { "{read}.tag" }
+            selector = if program.types[owner].payloads.is_empty {
+                read.clone()
+            } else {
+                "{read}.tag"
+            }
             source += "    switch ({selector}) \{\n"
             for i = 0..expr.tags.count {
                 tag = expr.tags[i]
-                label = if tag < 0 { "default" } else { "case {case_name(owner, tag)}" }
+                label = if tag < 0 {
+                    "default"
+                } else {
+                    "case {case_name(owner, tag)}"
+                }
                 source += "    {label}: "
                 emit_pattern(read.clone(), expr.patterns[i].clone(), false, false)
                 branch_output(id, expr.args[i + 1])?
@@ -145,7 +181,9 @@ CEmitter {
             return Ok
         }
         for i = 0..expr.tags.count {
-            if i > 0 { source += " else " }
+            if i > 0 {
+                source += " else "
+            }
             emit_pattern(read.clone(), expr.patterns[i].clone(), i + 1 < expr.tags.count, false)
             arg = expr.args[i + 1]
             branch_output(id, arg)?

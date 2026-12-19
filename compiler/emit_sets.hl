@@ -10,9 +10,13 @@ CEmitter {
             key = program.types[ty].key
             source += "{line}    HPair{ty} *found{id} = h_find{ty}({base}, t{arg});\n"
             source += "    bool t{id} = found{id} != NULL;\n    if (t{id}) \{\n"
-            if owning.contains(key) { source += "        h_drop{key}(found{id}->key);\n" }
+            if owning.contains(key) {
+                source += "        h_drop{key}(found{id}->key);\n"
+            }
             mapped = program.types[ty].mapped
-            if owning.contains(mapped) { source += "        h_drop{mapped}(found{id}->value);\n" }
+            if owning.contains(mapped) {
+                source += "        h_drop{mapped}(found{id}->value);\n"
+            }
             source += "        HPair{ty} *end = (HPair{ty}*){base}->data + --{base}->count;\n"
             source += "        memmove(found{id}, found{id} + 1, (size_t)(end - found{id}) * sizeof *end);\n    }\n"
         } else if expr.target == -4 {
@@ -25,15 +29,23 @@ CEmitter {
             source += "    for (int64_t i = 0; i < {base}->count; i++) \{\n"
             source += "        HPair{ty} pair = ((HPair{ty}*){base}->data)[i];\n"
             method = program.token(expr.site).value
-            if method == "difference" { source += "        if (h_find{ty}(t{arg}, pair.key)) continue;\n" }
-            if method == "intersection" { source += "        if (!h_find{ty}(t{arg}, pair.key)) continue;\n" }
-            if owning.contains(key) { source += "        h_retain{key}(pair.key);\n" }
+            if method == "difference" {
+                source += "        if (h_find{ty}(t{arg}, pair.key)) continue;\n"
+            }
+            if method == "intersection" {
+                source += "        if (!h_find{ty}(t{arg}, pair.key)) continue;\n"
+            }
+            if owning.contains(key) {
+                source += "        h_retain{key}(pair.key);\n"
+            }
             source += "        h_append(t{id}, &pair, sizeof pair, __builtin_FILE(), __builtin_LINE());\n    }\n"
             if method == "union" {
                 source += "    for (int64_t i = 0; i < t{arg}->count; i++) \{\n"
                 source += "        HPair{ty} pair = ((HPair{ty}*)t{arg}->data)[i];\n"
                 source += "        if (h_find{ty}(t{id}, pair.key)) continue;\n"
-                if owning.contains(key) { source += "        h_retain{key}(pair.key);\n" }
+                if owning.contains(key) {
+                    source += "        h_retain{key}(pair.key);\n"
+                }
                 source += "        h_append(t{id}, &pair, sizeof pair, __builtin_FILE(), __builtin_LINE());\n    }\n"
             }
         }

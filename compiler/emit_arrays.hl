@@ -5,13 +5,17 @@ CEmitter {
             lifetime(TEXT_TYPE, true)
         }
         for ty = LAST_BUILTIN + 1..program.types.count {
-            if program.types[ty].family == "Function" or program.types[ty].shared >= 0 or program.types[ty].heap >= 0 or program.types[ty].destructor >= 0 or program.types[ty].element >= 0 or program.types[ty].key >= 0 { owning.insert(ty); }
+            if program.types[ty].family == "Function" or program.types[ty].shared >= 0 or program.types[ty].heap >= 0 or program.types[ty].destructor >= 0 or program.types[ty].element >= 0 or program.types[ty].key >= 0 {
+                owning.insert(ty);
+            }
         }
         changed_types = true
         while changed_types {
             changed_types = false
             for ty = LAST_BUILTIN + 1..program.types.count {
-                if owning.contains(ty) { continue }
+                if owning.contains(ty) {
+                    continue
+                }
                 if owning.contains(program.types[ty].parent) {
                     changed_types = owning.insert(ty)
                     continue
@@ -26,8 +30,12 @@ CEmitter {
             }
         }
         for ty = LAST_BUILTIN + 1..program.types.count {
-            if unused.contains(ty) { continue }
-            if program.types[ty].key >= 0 { dictionary_helpers(ty) }
+            if unused.contains(ty) {
+                continue
+            }
+            if program.types[ty].key >= 0 {
+                dictionary_helpers(ty)
+            }
             if owning.contains(ty) {
                 lifetime(ty, false)
                 lifetime(ty, true)
@@ -37,7 +45,11 @@ CEmitter {
     }
 
     lifetime(ty: I64, drop: Bool) {
-        action = if drop { "drop" } else { "retain" }
+        action = if drop {
+            "drop"
+        } else {
+            "retain"
+        }
         head = "static inline void h_{action}{ty}({type_name(ty)} value)"
         header += "{head};\n"
         item = program.types[ty].element
@@ -46,7 +58,9 @@ CEmitter {
         if record_drop {
             name = type_name(ty)
             source += "static void drop_{name}({name} *self) \{\n"
-        } else { source += "{head} \{\n" }
+        } else {
+            source += "{head} \{\n"
+        }
         if program.types[ty].family == "Function" {
             if drop {
                 source += "    if (value.state && !--value.state->refs) value.state->drop(value.state);\n"
@@ -88,15 +102,25 @@ CEmitter {
             custom_lifetime(ty, drop)
             parent = program.types[ty].parent
             if owning.contains(parent) {
-                if drop and parent < ty { source += "    drop_{type_name(parent)}(&self->parent);\n" }
-                else if drop { source += "    h_drop{parent}(self->parent);\n" }
-                else { source += "    h_retain{parent}(value.parent);\n" }
+                if drop and parent < ty {
+                    source += "    drop_{type_name(parent)}(&self->parent);\n"
+                }
+                else if drop {
+                    source += "    h_drop{parent}(self->parent);\n"
+                }
+                else {
+                    source += "    h_retain{parent}(value.parent);\n"
+                }
             }
             fields = program.types[ty].fields.clone()
             for field in fields {
-                if parent >= 0 and program.types[parent].fields.contains(field) { continue }
+                if parent >= 0 and program.types[parent].fields.contains(field) {
+                    continue
+                }
                 inner = program.locals[field].ty
-                if not owning.contains(inner) { continue }
+                if not owning.contains(inner) {
+                    continue
+                }
                 member = member_name(field)
                 if drop {
                     for tag = 0..program.types[ty].payloads.count {
@@ -105,17 +129,25 @@ CEmitter {
                         }
                     }
                     source += "    h_drop{inner}(self->{member});\n"
-                } else { source += "    h_retain{inner}(value.{member});\n" }
+                } else {
+                    source += "    h_retain{inner}(value.{member});\n"
+                }
             }
         }
         source += "}\n\n"
-        if record_drop { source += "{head} \{\n    drop_{type_name(ty)}(&value);\n}\n\n" }
+        if record_drop {
+            source += "{head} \{\n    drop_{type_name(ty)}(&value);\n}\n\n"
+        }
     }
 
     printer(ty: I64) {
         family = program.types[ty].family
         short = family == "Weak" or family == "Function" or not program.types[ty].c_type.is_empty
-        storage = if short { "static inline" } else { "static" }
+        storage = if short {
+            "static inline"
+        } else {
+            "static"
+        }
         head = "{storage} void h_print{ty}(HWriter stream, {type_name(ty)} value)"
         header += "{head};\n"
         source += "{head} \{\n"
@@ -139,7 +171,11 @@ CEmitter {
             print_value(item, "(({element}*)value->data)[i]", true, "stream")
             source += "    }\n    h_char(']', stream);\n"
         } else if not program.types[ty].variants.is_empty {
-            selector = if program.types[ty].payloads.is_empty { "value" } else { "value.tag" }
+            selector = if program.types[ty].payloads.is_empty {
+                "value"
+            } else {
+                "value.tag"
+            }
             source += "    switch ({selector}) \{\n"
             for i = 0..program.types[ty].variants.count {
                 tag = case_name(ty, i)
@@ -149,7 +185,9 @@ CEmitter {
                     if not fields.is_empty {
                         source += "    h_char('(', stream);\n"
                         for k = 0..fields.count {
-                            if k > 0 { source += "    h_char(' ', stream);\n" }
+                            if k > 0 {
+                                source += "    h_char(' ', stream);\n"
+                            }
                             field = fields[k]
                             inner = program.locals[field].ty
                             print_value(inner, "value.{field_path(ty, field)}", true, "stream")
@@ -168,7 +206,9 @@ CEmitter {
                 inner = program.locals[field].ty
                 print_value(inner, "value.{field_path(ty, field)}", true, "stream")
             }
-            if not fields.is_empty { source += "    h_char(' ', stream);\n" }
+            if not fields.is_empty {
+                source += "    h_char(' ', stream);\n"
+            }
             source += "    h_char('}', stream);\n"
         }
         source += "}\n\n"
@@ -177,20 +217,30 @@ CEmitter {
     cleanup(locals: [I64]) {
         for local in locals {
             heap = heap_loops.get(local).value_or(NO_INDEX)
-            if heap >= 0 { source += "    heap{heap}->readers--;\n" }
-            if native.contains(local) { continue }
+            if heap >= 0 {
+                source += "    heap{heap}->readers--;\n"
+            }
+            if native.contains(local) {
+                continue
+            }
             ty = program.locals[local].ty
             if owning.contains(ty) {
                 name = variable(local)
-                if named.contains(ty) { source += "    drop_{type_name(ty)}(&{name});\n" }
-                else { source += "    h_drop{ty}({name});\n" }
+                if named.contains(ty) {
+                    source += "    drop_{type_name(ty)}(&{name});\n"
+                }
+                else {
+                    source += "    h_drop{ty}({name});\n"
+                }
             }
         }
     }
 
     release(id: I64) {
         ty = program.expressions[id].ty
-        if owning.contains(ty) { source += "    h_drop{ty}(t{id});\n" }
+        if owning.contains(ty) {
+            source += "    h_drop{ty}(t{id});\n"
+        }
     }
 
     push_item(base: Text, id: I64) {

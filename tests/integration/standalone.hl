@@ -1,9 +1,9 @@
 test integer_call {
     runs = project_runs([
-        `sum.hl`: `add(a: I64, b: I64) -> I64 = a + b
-        main { print(add(2, 3)) }
-        `
-    ], [[`run` `sum.hl`]])!
+            `sum.hl`: `add(a: I64, b: I64) -> I64 = a + b
+            main { print(add(2, 3)) }
+            `
+        ], [[`run` `sum.hl`]])!
     expect(runs[0].code == 0)
     expect(runs[0].output == `5
     `)
@@ -11,10 +11,10 @@ test integer_call {
 
 test wrong_argument {
     runs = project_runs([
-        `wrong.hl`: `add(a: I64, b: I64) -> I64 = a + b
-        main { print(add(2, true)) }
-        `
-    ], [[`run` `wrong.hl`]])!
+            `wrong.hl`: `add(a: I64, b: I64) -> I64 = a + b
+            main { print(add(2, true)) }
+            `
+        ], [[`run` `wrong.hl`]])!
     expect(runs[0].code != 0)
     expect(runs[0].errors.contains(`wrong.hl:2:21`))
     expect(runs[0].errors.contains(`I64`))
@@ -23,28 +23,28 @@ test wrong_argument {
 
 test fields_loops_and_returns {
     runs = project_runs([
-        `app/hilen.toml`: `[package]
-        name = "app"
-        `
-        `app/point.hl`: `Point { x: I64 y: I64 }
+            `app/hilen.toml`: `[package]
+            name = "app"
+            `
+            `app/point.hl`: `Point { x: I64 y: I64 }
 
-        bigger(p: Point) -> I64 {
-            if p.x > p.y { return p.x }
-            p.y
-        }
-        `
-        `app/main.hl`: `main {
-            p = Point { y: 3 x: 2 }
-            total = 0
-            for i = 1..=bigger(p) { total += i }
-            while total > 4 { total = total - 1 }
-            print(total)
-            print(total == 4)
-            print("done")
-            print(1.5 + 2.25)
-        }
-        `
-    ], [[`run` `app`]])!
+            bigger(p: Point) -> I64 {
+                if p.x > p.y { return p.x }
+                p.y
+            }
+            `
+            `app/main.hl`: `main {
+                p = Point { y: 3 x: 2 }
+                total = 0
+                for i = 1..=bigger(p) { total += i }
+                while total > 4 { total = total - 1 }
+                print(total)
+                print(total == 4)
+                print("done")
+                print(1.5 + 2.25)
+            }
+            `
+        ], [[`run` `app`]])!
     expect(runs[0].code == 0)
     expect(runs[0].output == `4
     true
@@ -55,16 +55,16 @@ test fields_loops_and_returns {
 
 test calls_run_in_order {
     runs = project_runs([
-        `order.hl`: `show(n: I64) -> I64 {
-            print(n)
-            n
-        }
+            `order.hl`: `show(n: I64) -> I64 {
+                print(n)
+                n
+            }
 
-        subtract(x: I64, y: I64) -> I64 = x - y
+            subtract(x: I64, y: I64) -> I64 = x - y
 
-        main { print(subtract(show(7), show(2))) }
-        `
-    ], [[`run` `order.hl`]])!
+            main { print(subtract(show(7), show(2))) }
+            `
+        ], [[`run` `order.hl`]])!
     expect(runs[0].code == 0)
     expect(runs[0].output == `7
     2
@@ -74,24 +74,24 @@ test calls_run_in_order {
 
 test path_dependency {
     runs = project_runs([
-        `geo/hilen.toml`: `[package]
-        name = "geo"
-        `
-        `geo/export.hl`: `Point
-        sum
-        `
-        `geo/point.hl`: `Point { x: I64 y: I64 }
-        sum(p: Point) -> I64 = p.x + p.y
-        `
-        `app/hilen.toml`: `[package]
-        name = "app"
-        [dependencies]
-        geo = { path = "../geo" }
-        `
-        `app/main.hl`: `main { p: geo.Point = geo.Point { x: 2 y: 3 }
-         print(geo.sum(p)) }
-        `
-    ], [[`run` `app`]])!
+            `geo/hilen.toml`: `[package]
+            name = "geo"
+            `
+            `geo/export.hl`: `Point
+            sum
+            `
+            `geo/point.hl`: `Point { x: I64 y: I64 }
+            sum(p: Point) -> I64 = p.x + p.y
+            `
+            `app/hilen.toml`: `[package]
+            name = "app"
+            [dependencies]
+            geo = { path = "../geo" }
+            `
+            `app/main.hl`: `main { p: geo.Point = geo.Point { x: 2 y: 3 }
+             print(geo.sum(p)) }
+            `
+        ], [[`run` `app`]])!
     expect(runs[0].code == 0)
     expect(runs[0].output == `5
     `)
@@ -99,17 +99,17 @@ test path_dependency {
 
 test constants_and_arrays {
     runs = project_runs([
-        `values.hl`: `COUNT = 2
-        LIMIT = COUNT + 1
+            `values.hl`: `COUNT = 2
+            LIMIT = COUNT + 1
 
-        main {
-            values: [I64] = []
-            for i = 0..LIMIT { values.append(i * i) }
-            print(values.count)
-            print(values[2])
-        }
-        `
-    ], [[`run` `values.hl`]])!
+            main {
+                values: [I64] = []
+                for i = 0..LIMIT { values.append(i * i) }
+                print(values.count)
+                print(values[2])
+            }
+            `
+        ], [[`run` `values.hl`]])!
     expect(runs[0].code == 0)
     expect(runs[0].output == `3
     4
@@ -118,33 +118,33 @@ test constants_and_arrays {
 
 test later_constant_is_hidden {
     runs = project_runs([
-        `later.hl`: `A = B
-        B = 1
-        main { print(A) }
-        `
-    ], [[`run` `later.hl`]])!
+            `later.hl`: `A = B
+            B = 1
+            main { print(A) }
+            `
+        ], [[`run` `later.hl`]])!
     expect(runs[0].code != 0)
     expect(runs[0].errors.contains(#`later.hl:1:5: unknown name `B``#))
 }
 
 test method_and_field_updates {
     runs = project_runs([
-        `counter.hl`: `Counter { n: I64 }
+            `counter.hl`: `Counter { n: I64 }
 
-        Counter {
-            bump(step: I64) { n += step }
-            double -> I64 = n * 2
-        }
+            Counter {
+                bump(step: I64) { n += step }
+                double -> I64 = n * 2
+            }
 
-        main {
-            c = Counter { n: 1 }
-            c.bump(2)
-            print(c.double)
-            c.n = 7
-            print(c.n)
-        }
-        `
-    ], [[`run` `counter.hl`]])!
+            main {
+                c = Counter { n: 1 }
+                c.bump(2)
+                print(c.double)
+                c.n = 7
+                print(c.n)
+            }
+            `
+        ], [[`run` `counter.hl`]])!
     expect(runs[0].code == 0)
     expect(runs[0].output == `6
     7
@@ -153,23 +153,23 @@ test method_and_field_updates {
 
 test enum_cases_and_match {
     runs = project_runs([
-        `cases.hl`: `Color { Red Green Blue }
+            `cases.hl`: `Color { Red Green Blue }
 
-        value(color: Color) -> I64 {
-            color {
-                Red 1
-                Green 2
-                _ 3
+            value(color: Color) -> I64 {
+                color {
+                    Red 1
+                    Green 2
+                    _ 3
+                }
             }
-        }
 
-        main {
-            print(value(Color.Green))
-            print(value(Blue))
-            print(Color.Red == Color.Green)
-        }
-        `
-    ], [[`run` `cases.hl`]])!
+            main {
+                print(value(Color.Green))
+                print(value(Blue))
+                print(Color.Red == Color.Green)
+            }
+            `
+        ], [[`run` `cases.hl`]])!
     expect(runs[0].code == 0)
     expect(runs[0].output == `2
     3
@@ -179,37 +179,37 @@ test enum_cases_and_match {
 
 test results_and_options {
     runs = project_runs([
-        `cases.hl`: `read(n: I64) -> Result<I64> {
-            if n < 0 { return Err("negative") }
-            Ok(n)
-        }
-
-        double(n: I64) -> Result<I64> {
-            x = read(n)?
-            Ok(x * 2)
-        }
-
-        maybe(n: I64) -> I64? {
-            if n > 0 { return Some(n) }
-            None
-        }
-
-        main {
-            double(3) {
-                Ok(number) print(number)
-                Err(why) print(why)
+            `cases.hl`: `read(n: I64) -> Result<I64> {
+                if n < 0 { return Err("negative") }
+                Ok(n)
             }
-            double(-1) {
-                Ok(number) print(number)
-                Err(why) print(why)
+
+            double(n: I64) -> Result<I64> {
+                x = read(n)?
+                Ok(x * 2)
             }
-            maybe(4) {
-                Some(number) print(number)
-                None print(0)
+
+            maybe(n: I64) -> I64? {
+                if n > 0 { return Some(n) }
+                None
             }
-        }
-        `
-    ], [[`run` `cases.hl`]])!
+
+            main {
+                double(3) {
+                    Ok(number) print(number)
+                    Err(why) print(why)
+                }
+                double(-1) {
+                    Ok(number) print(number)
+                    Err(why) print(why)
+                }
+                maybe(4) {
+                    Some(number) print(number)
+                    None print(0)
+                }
+            }
+            `
+        ], [[`run` `cases.hl`]])!
     expect(runs[0].code == 0)
     expect(runs[0].output == `6
     negative
@@ -219,17 +219,17 @@ test results_and_options {
 
 test integer_widths {
     runs = project_runs([
-        `numbers.hl`: `main {
-            n: U8 = 200
-            print(n + 50)
-            print(n / 2)
-            wide: U128 = 340282366920938463463374607431768211455
-            print(wide / 3)
-            small: I128 = 9223372036854775808
-            print(-small)
-        }
-        `
-    ], [[`run` `numbers.hl`]])!
+            `numbers.hl`: `main {
+                n: U8 = 200
+                print(n + 50)
+                print(n / 2)
+                wide: U128 = 340282366920938463463374607431768211455
+                print(wide / 3)
+                small: I128 = 9223372036854775808
+                print(-small)
+            }
+            `
+        ], [[`run` `numbers.hl`]])!
     expect(runs[0].code == 0)
     expect(runs[0].output == `250
     100
@@ -240,20 +240,20 @@ test integer_widths {
 
 test dictionary_entries {
     runs = project_runs([
-        `entries.hl`: `main {
-            ages: [Text: I64] = ["first": 5]
-            ages["second"] = 3
-            ages["first"] = 7
-            print(ages.count)
-            print(ages["first"])
-            print(ages.contains("missing"))
-            ages.get("second") {
-                Some(n) print(n)
-                None print(0)
+            `entries.hl`: `main {
+                ages: [Text: I64] = ["first": 5]
+                ages["second"] = 3
+                ages["first"] = 7
+                print(ages.count)
+                print(ages["first"])
+                print(ages.contains("missing"))
+                ages.get("second") {
+                    Some(n) print(n)
+                    None print(0)
+                }
             }
-        }
-        `
-    ], [[`run` `entries.hl`]])!
+            `
+        ], [[`run` `entries.hl`]])!
     expect(runs[0].code == 0)
     expect(runs[0].output == `2
     7
@@ -264,17 +264,17 @@ test dictionary_entries {
 
 test iterate_arrays {
     runs = project_runs([
-        `iterate.hl`: `main {
-            numbers = [1 2 3 4]
-            for n in numbers {
-                if n == 2 { continue }
-                if n == 4 { break }
-                print(n)
+            `iterate.hl`: `main {
+                numbers = [1 2 3 4]
+                for n in numbers {
+                    if n == 2 { continue }
+                    if n == 4 { break }
+                    print(n)
+                }
+                print(numbers.count)
             }
-            print(numbers.count)
-        }
-        `
-    ], [[`run` `iterate.hl`]])!
+            `
+        ], [[`run` `iterate.hl`]])!
     expect(runs[0].code == 0)
     expect(runs[0].output == `1
     3
@@ -284,21 +284,21 @@ test iterate_arrays {
 
 test sets_and_field_defaults {
     runs = project_runs([
-        `names.hl`: `Settings {
-            name: Text = "desk"
-            values: [I64] = []
-        }
+            `names.hl`: `Settings {
+                name: Text = "desk"
+                values: [I64] = []
+            }
 
-        main {
-            settings = Settings {}
-            seen = Set<Text>()
-            print(seen.insert(settings.name))
-            print(seen.insert("desk"))
-            print(seen.contains("desk"))
-            print(settings.values.count)
-        }
-        `
-    ], [[`run` `names.hl`]])!
+            main {
+                settings = Settings {}
+                seen = Set<Text>()
+                print(seen.insert(settings.name))
+                print(seen.insert("desk"))
+                print(seen.contains("desk"))
+                print(settings.values.count)
+            }
+            `
+        ], [[`run` `names.hl`]])!
     expect(runs[0].code == 0)
     expect(runs[0].output == `true
     false
@@ -309,19 +309,19 @@ test sets_and_field_defaults {
 
 test text_and_control_flow {
     runs = project_runs([
-        `text.hl`: `main {
-            name = "pond"
-            name += "s"
-            print("{name}: {name.count}")
-            copy = name.clone()
-            print(copy.part(1, 2))
-            n = if name.contains("on") { 4 } else { 6 }
-            print(0 < n <= 4)
-            print(I64(2.9))
-            print(Text.from_bytes(name.bytes)?)
-        }
-        `
-    ], [[`run` `text.hl`]])!
+            `text.hl`: `main {
+                name = "pond"
+                name += "s"
+                print("{name}: {name.count}")
+                copy = name.clone()
+                print(copy.part(1, 2))
+                n = if name.contains("on") { 4 } else { 6 }
+                print(0 < n <= 4)
+                print(I64(2.9))
+                print(Text.from_bytes(name.bytes)?)
+            }
+            `
+        ], [[`run` `text.hl`]])!
     expect(runs[0].code == 0)
     expect(runs[0].output == `ponds: 5
     on
@@ -333,15 +333,15 @@ test text_and_control_flow {
 
 test arrays_clone_independently {
     runs = project_runs([
-        `copy.hl`: `main {
-            a = [[1 2] [3 4]]
-            b = a.clone()
-            b[0][0] = 9
-            print(a[0][0])
-            print(b[0][0])
-        }
-        `
-    ], [[`run` `copy.hl`]])!
+            `copy.hl`: `main {
+                a = [[1 2] [3 4]]
+                b = a.clone()
+                b[0][0] = 9
+                print(a[0][0])
+                print(b[0][0])
+            }
+            `
+        ], [[`run` `copy.hl`]])!
     expect(runs[0].code == 0)
     expect(runs[0].output == `1
     9
@@ -350,17 +350,17 @@ test arrays_clone_independently {
 
 test receiver_reads_before_mutation {
     runs = project_runs([
-        `receiver.hl`: `Counter { n: I64 }
-        Counter {
-            bump(step: I64) { n += step }
-        }
-        main {
-            c = Counter { n: 2 }
-            c.bump(c.n)
-            print(c.n)
-        }
-        `
-    ], [[`run` `receiver.hl`]])!
+            `receiver.hl`: `Counter { n: I64 }
+            Counter {
+                bump(step: I64) { n += step }
+            }
+            main {
+                c = Counter { n: 2 }
+                c.bump(c.n)
+                print(c.n)
+            }
+            `
+        ], [[`run` `receiver.hl`]])!
     expect(runs[0].code == 0)
     expect(runs[0].output == `4
     `)
@@ -368,15 +368,15 @@ test receiver_reads_before_mutation {
 
 test an_optional_project_type_is_defined_before_its_wrapper {
     runs = project_runs([
-        `app/hilen.toml`: `[package]
-        name = "app"
-        `
-        `app/point.hl`: `Point { x: I64 }
-        `
-        `app/main.hl`: `main { p: Point? = Some(Point { x: 4 })
-         print(p!) }
-        `
-    ], [[`run` `app`]])!
+            `app/hilen.toml`: `[package]
+            name = "app"
+            `
+            `app/point.hl`: `Point { x: I64 }
+            `
+            `app/main.hl`: `main { p: Point? = Some(Point { x: 4 })
+             print(p!) }
+            `
+        ], [[`run` `app`]])!
     expect(runs[0].code == 0)
     expect(runs[0].output == `Point { x: 4 }
     `)
@@ -384,10 +384,10 @@ test an_optional_project_type_is_defined_before_its_wrapper {
 
 test a_default_can_construct_a_set_in_a_plain_struct {
     runs = project_runs([
-        `tags.hl`: `Tags { names: Set<Text> = Set<Text>() }
-        main { print(Tags {}.names.count) }
-        `
-    ], [[`run` `tags.hl`]])!
+            `tags.hl`: `Tags { names: Set<Text> = Set<Text>() }
+            main { print(Tags {}.names.count) }
+            `
+        ], [[`run` `tags.hl`]])!
     expect(runs[0].code == 0)
     expect(runs[0].output == `0
     `)

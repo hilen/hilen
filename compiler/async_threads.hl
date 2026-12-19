@@ -1,17 +1,25 @@
 Resolver {
     thread_spawn(index: I64, inputs: [I64]) -> Result<I64> {
-        if inputs.count != 2 { return Err(error_at(index, "Thread.spawn needs an input and a function")) }
+        if inputs.count != 2 {
+            return Err(error_at(index, "Thread.spawn needs an input and a function"))
+        }
         arg = value(inputs[0])?
         inner = program.expressions[arg].ty
         work = inputs[1]
         target = NO_INDEX
         args = [arg]
-        if node_at(work).kind == SyntaxKind.Variable { target = imported(work, 1, NO_INDEX)? }
+        if node_at(work).kind == SyntaxKind.Variable {
+            target = imported(work, 1, NO_INDEX)?
+        }
         if target >= 0 {
-            if program.functions[target].params.count != 1 { return Err(error_at(index, "expected a worker with one input")) }
+            if program.functions[target].params.count != 1 {
+                return Err(error_at(index, "expected a worker with one input"))
+            }
             param = program.functions[target].params[0]
             require_type(index, program.locals[param].ty, inner)?
-            if program.functions[target].result < 0 { resolve_function(target)? }
+            if program.functions[target].result < 0 {
+                resolve_function(target)?
+            }
         } else {
             target = thread_lambda(index, work, inner, args)?
         }
@@ -31,12 +39,18 @@ Resolver {
         node = node_at(index)
         for id in outer {
             slot = program.locals[id].clone()
-            if slot.name == "a" { continue }
+            if slot.name == "a" {
+                continue
+            }
             used = false
             for i = node.token..node.end {
-                if program.files[file].tree.tokens[i].value == slot.name { used = true }
+                if program.files[file].tree.tokens[i].value == slot.name {
+                    used = true
+                }
             }
-            if not used { continue }
+            if not used {
+                continue
+            }
             args.append(program.expressions.count)
             program.expressions.append(ProgramExpr { kind: Variable site: site ty: slot.ty target: id args: [] fields: [] })
             active.append(program.locals.count)

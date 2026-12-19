@@ -3,7 +3,9 @@ ARRAY_FIND = -62
 
 Resolver {
     array_callback(index: I64, base: I64, inputs: [I64], name: Text) -> Result<I64> {
-        if inputs.count != 1 { return Err(error_at(index, "expected one array expression")) }
+        if inputs.count != 1 {
+            return Err(error_at(index, "expected one array expression"))
+        }
         ty = program.types[program.expressions[base].ty].element
         site = site_at(index)
         local_id = program.locals.count
@@ -16,16 +18,30 @@ Resolver {
         }
         active.pop!
         actual = program.expressions[expression_id].ty
-        if actual == UNIT_TYPE { return Err(error_at(inputs[0], "expected a value")) }
+        if actual == UNIT_TYPE {
+            return Err(error_at(inputs[0], "expected a value"))
+        }
         find = name == "find"
         if name != "map" and actual != BOOL_TYPE {
             label = program.types[actual].name
             return Err(error_at(inputs[0], "a `Bool` is needed here, but this is {type_article(label)} `{label}`"))
         }
-        output = if find { wrapped(index, "Option", ty, UNIT_TYPE) } else { array_type(actual) }
-        if name == "filter" { output = program.expressions[base].ty }
-        if name == "any" or name == "all" { output = BOOL_TYPE }
-        op = if find { ARRAY_FIND } else { ARRAY_MAP }
+        output = if find {
+            wrapped(index, "Option", ty, UNIT_TYPE)
+        } else {
+            array_type(actual)
+        }
+        if name == "filter" {
+            output = program.expressions[base].ty
+        }
+        if name == "any" or name == "all" {
+            output = BOOL_TYPE
+        }
+        op = if find {
+            ARRAY_FIND
+        } else {
+            ARRAY_MAP
+        }
         id = program.expressions.count
         program.expressions.append(ProgramExpr { kind: MethodCall site: site ty: output target: op args: [base expression_id] fields: [local_id] })
         Ok(id)
@@ -58,16 +74,22 @@ CEmitter {
             some = case_name(expr.ty, 0)
             field = program.types[expr.ty].fields[0]
             source += "        if (t{arg}) \{\n            t{id}.tag = {some};\n            t{id}.f{field} = v{local};\n"
-            if owning.contains(element) { source += "            h_retain{element}(v{local});\n" }
+            if owning.contains(element) {
+                source += "            h_retain{element}(v{local});\n"
+            }
             source += "            break;\n        }\n"
         } else {
             if name == "any" or name == "all" {
                 source += "        if (t{arg} != t{id}) \{ t{id} = t{arg}; break; }\n"
             } else if name == "filter" {
                 source += "        if (t{arg}) \{\n"
-                if owning.contains(element) { source += "            h_retain{element}(v{local});\n" }
+                if owning.contains(element) {
+                    source += "            h_retain{element}(v{local});\n"
+                }
                 source += "            h_append(t{id}, &v{local}, sizeof v{local}, __builtin_FILE(), __builtin_LINE());\n        }\n"
-            } else { push_item("t{id}", arg) }
+            } else {
+                push_item("t{id}", arg)
+            }
         }
         source += "    }\n"
         Ok

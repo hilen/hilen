@@ -11,7 +11,9 @@ CEmitter {
             tag = case_name(ty, 0)
             field = program.types[ty].payloads[0][0]
             source += line
-            if owning.contains(ty) { source += "    h_drop{ty}({base}.f{slot});\n" }
+            if owning.contains(ty) {
+                source += "    h_drop{ty}({base}.f{slot});\n"
+            }
             source += "    {base}.f{slot} = ({label})\{.tag = {tag}, .f{field} = t{arg}};\n"
             return Ok
         }
@@ -41,16 +43,26 @@ CEmitter {
                 empty = case_name(inner, 1)
                 label = type_name(inner)
                 content = "({set} ? {content} : ({label})\{.tag = {empty}})"
-            } else { checks.append(set) }
+            } else {
+                checks.append(set)
+            }
             values.append(".{field_path(owner, field)} = {content}")
         }
-        if values.is_empty { values.append("0") }
-        if checks.is_empty { checks.append("true") }
+        if values.is_empty {
+            values.append("0")
+        }
+        if checks.is_empty {
+            checks.append("true")
+        }
         label = type_name(owner)
         built = "({label})\{{values.join(", ")}}"
-        if draft.builder_case >= 0 and not payload { built = case_name(owner, draft.builder_case) }
+        if draft.builder_case >= 0 and not payload {
+            built = case_name(owner, draft.builder_case)
+        }
         array_option(id, expr.ty, checks.join(" && "), built)
-        if owning.contains(expr.ty) { source += "    h_retain{expr.ty}(t{id});\n" }
+        if owning.contains(expr.ty) {
+            source += "    h_retain{expr.ty}(t{id});\n"
+        }
         // Retain the borrowed fields before starting the new owner's lifetime.
         current = owner
         while current >= 0 {

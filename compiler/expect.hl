@@ -2,7 +2,9 @@ EXPECT_CALL = -50
 
 Resolver {
     expectation(index: I64, inputs: [I64]) -> Result<I64> {
-        if inputs.count != 1 { return Err(error_at(index, "expect needs one condition")) }
+        if inputs.count != 1 {
+            return Err(error_at(index, "expect needs one condition"))
+        }
         test_id = expected_value(inputs[0], BOOL_TYPE)?
         require_type(index, BOOL_TYPE, program.expressions[test_id].ty)?
         site = site_at(index)
@@ -22,7 +24,9 @@ CEmitter {
     }
 
     comparison_test(first: I64, second: I64, op: Text) -> Text {
-        if program.expressions[first].ty == TEXT_TYPE { return "h_compare(t{first}, t{second}) {op} 0" }
+        if program.expressions[first].ty == TEXT_TYPE {
+            return "h_compare(t{first}, t{second}) {op} 0"
+        }
         "t{first} {op} t{second}"
     }
 
@@ -40,15 +44,27 @@ CEmitter {
             arg = condition.args[i]
             value(arg)?
             hold(arg, false)
-            if i == 0 { continue }
+            if i == 0 {
+                continue
+            }
             token = parts[i * 2 - 1]
             op = c_operator(program.files[condition.site.file].tree.tokens[token].kind)
             test = comparison_test(condition.args[i - 1], arg, op)
             source += "{line}    if (!({test})) \{\n        fflush(stdout);\n        fputs({message}, stderr);\n"
             for j = 0..=i {
                 separator = if condition.args.count == 2 {
-                    if j == 0 { ", left is " } else { ", right is " }
-                } else if j == 0 { ", the values are " } else if j == i { " and " } else { ", " }
+                    if j == 0 {
+                        ", left is "
+                    } else {
+                        ", right is "
+                    }
+                } else if j == 0 {
+                    ", the values are "
+                } else if j == i {
+                    " and "
+                } else {
+                    ", "
+                }
                 source += "        fputs(\"{separator}\", stderr);\n"
                 id = condition.args[j]
                 ty = program.expressions[id].ty

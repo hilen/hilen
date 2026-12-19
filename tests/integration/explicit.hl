@@ -517,11 +517,11 @@ test a_test_has_a_head_like_a_function {
     `, `3
     `)
     runs = project_runs([
-        `main.hl`: `test fn adds() -> F64 {
-            expect(true)
-        }
-        `
-    ], [[`test` `main.hl`]])!
+            `main.hl`: `test fn adds() -> F64 {
+                expect(true)
+            }
+            `
+        ], [[`test` `main.hl`]])!
     expect(runs[0].code != 0)
     expect(runs[0].errors == #`main.hl:1:19: test `adds` gives no value, so its head writes `-> Void` or nothing
     `#)
@@ -529,51 +529,51 @@ test a_test_has_a_head_like_a_function {
 
 test a_match_has_explicit_patterns_and_arrows {
     runs = project_runs([
-        `main.hl`: `Shape {
-            Circle(F64)
-            Rect(F64 F64)
-        }
-
-        File {
-            name: Text
-        }
-
-        File {
-            drop {
-                print("close {name}")
+            `main.hl`: `Shape {
+                Circle(F64)
+                Rect(F64 F64)
             }
-        }
 
-        area Shape -> F64 = a {
-            Circle(r) PI * r^2
-            Rect(w h) { w * h }
-        }
+            File {
+                name: Text
+            }
 
-        half F64 -> Result<F64> = if a >= 0 { Ok(a / 2) } else { Err("{a} is below 0") }
-
-        twice F64 -> Result<F64> {
-            f = File { name: "kept" }
-            h = half(a)?
-            Ok(h * 4)
-        }
-
-        main {
-            shape = Shape.Rect(3 4)
-            shape {
-                Circle(r) print(r)
-                Rect(_ h) {
-                    print(h)
+            File {
+                drop {
+                    print("close {name}")
                 }
             }
-            print(area(shape))
-            Shape.type {
-                Enum(info) print(info.cases.count)
-                _ {}
+
+            area Shape -> F64 = a {
+                Circle(r) PI * r^2
+                Rect(w h) { w * h }
             }
-            print(twice(-1))
-        }
-        `
-    ], [[`explicit` `main.hl`]])!
+
+            half F64 -> Result<F64> = if a >= 0 { Ok(a / 2) } else { Err("{a} is below 0") }
+
+            twice F64 -> Result<F64> {
+                f = File { name: "kept" }
+                h = half(a)?
+                Ok(h * 4)
+            }
+
+            main {
+                shape = Shape.Rect(3 4)
+                shape {
+                    Circle(r) print(r)
+                    Rect(_ h) {
+                        print(h)
+                    }
+                }
+                print(area(shape))
+                Shape.type {
+                    Enum(info) print(info.cases.count)
+                    _ {}
+                }
+                print(twice(-1))
+            }
+            `
+        ], [[`explicit` `main.hl`]])!
     expect(runs[0].code == 0)
     expect(runs[0].output == `enum Shape {
         Circle(F64)
@@ -638,17 +638,17 @@ test a_match_has_explicit_patterns_and_arrows {
 
 test an_empty_line_stands_between_items_only_where_the_source_has_one {
     runs = project_runs([
-        `main.hl`: `TAU = 2 * PI
-        HALF: F64 = 0.5
-        // A quarter of a whole.
-        QUARTER = HALF / 2
+            `main.hl`: `TAU = 2 * PI
+            HALF: F64 = 0.5
+            // A quarter of a whole.
+            QUARTER = HALF / 2
 
-        double F64 = 2 * a
-        main {
-            print(double(QUARTER))
-        }
-        `
-    ], [[`explicit` `main.hl`]])!
+            double F64 = 2 * a
+            main {
+                print(double(QUARTER))
+            }
+            `
+        ], [[`explicit` `main.hl`]])!
     expect(runs[0].code == 0)
     expect(runs[0].output == `const TAU = 2 * PI
     const HALF: F64 = 0.5
@@ -666,19 +666,19 @@ test an_empty_line_stands_between_items_only_where_the_source_has_one {
 
 test a_list_is_written_with_its_long_names {
     runs = project_runs([
-        `main.hl`: `main {
-            primes = [2 3 5]
-            empty: [I64] = []
-            grid = [[1 0] [0 1]]
-            ages = ["ann": 30 "john": 40]
-            none: [Text: I64] = [:]
-            print(primes)
-            print(empty.count + none.count)
-            print(grid[1])
-            print(ages["ann"])
-        }
-        `
-    ], [[`explicit` `main.hl`]])!
+            `main.hl`: `main {
+                primes = [2 3 5]
+                empty: [I64] = []
+                grid = [[1 0] [0 1]]
+                ages = ["ann": 30 "john": 40]
+                none: [Text: I64] = [:]
+                print(primes)
+                print(empty.count + none.count)
+                print(grid[1])
+                print(ages["ann"])
+            }
+            `
+        ], [[`explicit` `main.hl`]])!
     expect(runs[0].code == 0)
     expect(runs[0].output == `fn main() -> Void {
         let primes: Array<I64> = Array.new(2, 3, 5)
@@ -696,24 +696,24 @@ test a_list_is_written_with_its_long_names {
 
 test typed_errors_keep_their_type_when_a_question_mark_expands {
     runs = project_runs([
-        `main.hl`: `File { name: Text }
-        File {
-            drop { print(name) }
-        }
+            `main.hl`: `File { name: Text }
+            File {
+                drop { print(name) }
+            }
 
-        parse I64 -> Result<I64, I64> = Err(a)
+            parse I64 -> Result<I64, I64> = Err(a)
 
-        read I64 -> Result<Void, I64> {
-            f = File { name: "closed" }
-            parse(a)?
-            Ok
-        }
+            read I64 -> Result<Void, I64> {
+                f = File { name: "closed" }
+                parse(a)?
+                Ok
+            }
 
-        main {
-            print(read(4))
-        }
-        `
-    ], [[`explicit` `main.hl`]])!
+            main {
+                print(read(4))
+            }
+            `
+        ], [[`explicit` `main.hl`]])!
     expect(runs[0].code == 0)
     expect(runs[0].output.contains(`Err(why: I64)`))
     prints(runs[0].output.clone(), `closed

@@ -10,7 +10,9 @@ EXPLICIT_DROP = -58
 Resolver {
     heap_type(family: Text, inner: I64) -> I64 {
         for id = 0..program.types.count {
-            if program.types[id].heap == inner and program.types[id].family == family { return id }
+            if program.types[id].heap == inner and program.types[id].family == family {
+                return id
+            }
         }
         id = program.types.count
         name = "{family}<{program.types[inner].name}>"
@@ -21,7 +23,9 @@ Resolver {
     heap_node(site: SourceSite, op: I64, ty: I64, base: I64) -> I64 {
         id = program.expressions.count
         args: [I64] = []
-        if base >= 0 { args.append(base) }
+        if base >= 0 {
+            args.append(base)
+        }
         program.expressions.append(ProgramExpr { kind: MethodCall site: site ty: ty target: op args: args fields: [] })
         id
     }
@@ -30,7 +34,9 @@ Resolver {
         syntax = node_at(index)
         name = name_at(index)
         inputs: [I64] = []
-        if syntax.kind == SyntaxKind.MethodCall { inputs = node_at(syntax.parts[2]).parts }
+        if syntax.kind == SyntaxKind.MethodCall {
+            inputs = node_at(syntax.parts[2]).parts
+        }
         site = site_at(index)
         if family == "Weak" {
             if name == "new" and inputs.count == 1 {
@@ -49,11 +55,19 @@ Resolver {
             }
             return Ok(heap_node(site, WEAK_EMPTY, expected, NO_INDEX))
         }
-        if name != "new" or inputs.count != 1 { return Err(error_at(index, "Heap.new needs one value")) }
-        want = if expected >= 0 { program.types[expected].heap } else { NO_INDEX }
+        if name != "new" or inputs.count != 1 {
+            return Err(error_at(index, "Heap.new needs one value"))
+        }
+        want = if expected >= 0 {
+            program.types[expected].heap
+        } else {
+            NO_INDEX
+        }
         arg = expected_value(inputs[0], want)?
         inner = program.expressions[arg].ty
-        if inner == UNIT_TYPE { return Err(error_at(index, "Heap.new needs a value")) }
+        if inner == UNIT_TYPE {
+            return Err(error_at(index, "Heap.new needs a value"))
+        }
         ty = heap_type("Heap", inner)
         Ok(heap_node(site, HEAP_NEW, ty, arg))
     }
@@ -65,16 +79,24 @@ Resolver {
         name = name_at(index)
         site = site_at(index)
         syntax = node_at(index)
-        if syntax.kind == SyntaxKind.MethodCall and not node_at(syntax.parts[2]).parts.is_empty { return Ok(NO_INDEX) }
+        if syntax.kind == SyntaxKind.MethodCall and not node_at(syntax.parts[2]).parts.is_empty {
+            return Ok(NO_INDEX)
+        }
         if family == "Weak" {
-            if name == "alive" { return Ok(heap_node(site, HEAP_ALIVE, BOOL_TYPE, base)) }
+            if name == "alive" {
+                return Ok(heap_node(site, HEAP_ALIVE, BOOL_TYPE, base))
+            }
             if name == "get" {
                 maybe = wrapped(index, "Option", inner, UNIT_TYPE)
                 return Ok(heap_node(site, HEAP_GET, maybe, base))
             }
-            if name == "take" { return Err(error_at(index, "`take()` needs the owner of the heap")) }
+            if name == "take" {
+                return Err(error_at(index, "`take()` needs the owner of the heap"))
+            }
         } else {
-            if name == "take" { return Ok(heap_node(site, HEAP_TAKE, inner, base)) }
+            if name == "take" {
+                return Ok(heap_node(site, HEAP_TAKE, inner, base))
+            }
             if name == "weak" {
                 weak = heap_type("Weak", inner)
                 return Ok(heap_node(site, HEAP_WEAK, weak, base))
@@ -89,25 +111,39 @@ Resolver {
         }
         arg = raw_value(index, expected)?
         ty = program.expressions[arg].ty
-        if expected < 0 or ty == expected { return Ok(arg) }
-        if number_context(arg, expected) { return Ok(arg) }
-        if infer_list(arg, expected) { return Ok(arg) }
-        if can_widen(ty, expected) { return Ok(widen(arg, expected)) }
-        if ty == INT_TYPE and real_type(expected) and captured_whole(arg) { return Ok(widen(arg, expected)) }
+        if expected < 0 or ty == expected {
+            return Ok(arg)
+        }
+        if number_context(arg, expected) {
+            return Ok(arg)
+        }
+        if infer_list(arg, expected) {
+            return Ok(arg)
+        }
+        if can_widen(ty, expected) {
+            return Ok(widen(arg, expected))
+        }
+        if ty == INT_TYPE and real_type(expected) and captured_whole(arg) {
+            return Ok(widen(arg, expected))
+        }
         site = site_at(index)
         if program.types[expected].family == "Weak" and program.types[ty].family == "Option" {
             return Err(error_at(index, "a `{program.types[expected].name}` is needed here, but this is a `{program.types[ty].name}`"))
         }
         inner = program.types[ty].heap
         if inner >= 0 {
-            if expected == inner { return Ok(heap_node(site, HEAP_DEREF, inner, arg)) }
+            if expected == inner {
+                return Ok(heap_node(site, HEAP_DEREF, inner, arg))
+            }
             if program.types[expected].family == "Weak" and program.types[expected].heap == inner {
                 return Ok(heap_node(site, HEAP_WEAK, expected, arg))
             }
         }
         if program.types[expected].family == "Option" {
             inner_type = program.locals[program.types[expected].fields[0]].ty
-            if inner_type != ty and not number_context(arg, inner_type) { return Ok(arg) }
+            if inner_type != ty and not number_context(arg, inner_type) {
+                return Ok(arg)
+            }
             id = program.expressions.count
             program.expressions.append(ProgramExpr { kind: CaseValue site: site ty: expected target: 0 args: [arg] fields: [] })
             return Ok(id)

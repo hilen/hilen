@@ -13,22 +13,22 @@ smoke_case(driver: Driver) -> Result {
 
 test smoke_nested_library_and_program {
     driver_case([
-        "scores/hilen.toml": "[package]\nname = 'scores'\n"
-        "scores/export.hl": "total\n"
-        "scores/src/math/total.hl": `hidden -> I64 = 0
+            "scores/hilen.toml": "[package]\nname = 'scores'\n"
+            "scores/export.hl": "total\n"
+            "scores/src/math/total.hl": `hidden -> I64 = 0
 
-        total(values: [I64]) -> Result<I64> {
-            if values.is_empty {
-                return Err("empty")
+            total(values: [I64]) -> Result<I64> {
+                if values.is_empty {
+                    return Err("empty")
+                }
+                Ok(values.map(a * a).fold(hidden(), a + b))
             }
-            Ok(values.map(a * a).fold(hidden(), a + b))
-        }
-        `
-        "app/hilen.toml": "[package]\nname = 'app'\n[dependencies]\nscores = \{ path = '../scores' }\n"
-        "app/main.hl": `main {
-            sum = scores.total([1 2 3])?
-            print("scores: {sum}")
-        }
-        `
-    ], smoke_case)?
+            `
+            "app/hilen.toml": "[package]\nname = 'app'\n[dependencies]\nscores = \{ path = '../scores' }\n"
+            "app/main.hl": `main {
+                sum = scores.total([1 2 3])?
+                print("scores: {sum}")
+            }
+            `
+        ], smoke_case)?
 }

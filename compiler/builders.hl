@@ -8,7 +8,9 @@ Resolver {
             return Err(error_at(index, "a `Builder` builds a struct or a case of an enum"))
         }
         for i = 0..program.types.count {
-            if program.types[i].builder == owner and program.types[i].builder_case == variant { return Ok(i) }
+            if program.types[i].builder == owner and program.types[i].builder_case == variant {
+                return Ok(i)
+            }
         }
         fields = program.types[owner].fields.clone()
         name = program.types[owner].name.clone()
@@ -32,10 +34,14 @@ Resolver {
 
     written_builder(index: I64, params: I64) -> Result<I64> {
         inputs = node_at(params)
-        if inputs.parts.count != 1 { return Err(error_at(index, "expected one type in Builder")) }
+        if inputs.parts.count != 1 {
+            return Err(error_at(index, "expected one type in Builder"))
+        }
         inner = inputs.parts[0]
         part = node_at(inner)
-        if part.kind != SyntaxKind.TypeName { return Err(error_at(inner, "a `Builder` builds a struct or a case of an enum")) }
+        if part.kind != SyntaxKind.TypeName {
+            return Err(error_at(inner, "a `Builder` builds a struct or a case of an enum"))
+        }
         owner = imported(inner, 0, part.parts[0])?
         tag = NO_INDEX
         if owner >= 0 and part.parts[1] >= 0 {
@@ -59,7 +65,11 @@ Resolver {
                 actual = program.types[base.owner].fields[args.count]
                 inputs.append(default_field(actual)?)
             }
-            tag = if inputs.is_empty { 1 } else { 0 }
+            tag = if inputs.is_empty {
+                1
+            } else {
+                0
+            }
             args.append(program.expressions.count)
             program.expressions.append(ProgramExpr { kind: CaseValue site: site ty: inner target: tag args: inputs fields: [] })
         }
@@ -72,10 +82,22 @@ Resolver {
         node = node_at(index)
         name = name_at(index)
         inputs: [I64] = []
-        if node.kind == SyntaxKind.MethodCall { inputs = node_at(node.parts[2]).parts }
-        count = if name == "set" { 2 } else if name == "get" { 1 } else { 0 }
-        if name != "set" and name != "get" and name != "build" { return Err(error_at(index, "unknown builder method {name}")) }
-        if inputs.count != count { return Err(error_at(index, "wrong number of arguments for `{name}`: {count} needed, {inputs.count} given")) }
+        if node.kind == SyntaxKind.MethodCall {
+            inputs = node_at(node.parts[2]).parts
+        }
+        count = if name == "set" {
+            2
+        } else if name == "get" {
+            1
+        } else {
+            0
+        }
+        if name != "set" and name != "get" and name != "build" {
+            return Err(error_at(index, "unknown builder method {name}"))
+        }
+        if inputs.count != count {
+            return Err(error_at(index, "wrong number of arguments for `{name}`: {count} needed, {inputs.count} given"))
+        }
         draft = program.types[program.expressions[base].ty].clone()
         site = site_at(index)
         args = [base]
@@ -87,7 +109,9 @@ Resolver {
             ty = wrapped(index, "Option", draft.builder, UNIT_TYPE)
         } else {
             field = metadata(inputs[0])
-            if field.shape != "Field" or field.owner != draft.builder or field.variant != draft.builder_case { return Err(error_at(inputs[0], "expected a field of this builder")) }
+            if field.shape != "Field" or field.owner != draft.builder or field.variant != draft.builder_case {
+                return Err(error_at(inputs[0], "expected a field of this builder"))
+            }
             slot = draft.fields[field.index]
             if name == "get" {
                 kind = Member

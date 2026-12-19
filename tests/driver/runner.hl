@@ -18,28 +18,38 @@ Driver {
 
     success(words: [Text]) -> Result<Text> {
         result = launch(words)?
-        if result.code != 0 { return Err(result.errors) }
+        if result.code != 0 {
+            return Err(result.errors)
+        }
         Ok(result.output)
     }
 
     failure(words: [Text]) -> Result<Text> {
         result = launch(words)?
-        if result.code == 0 { return Err("command unexpectedly succeeded") }
+        if result.code == 0 {
+            return Err("command unexpectedly succeeded")
+        }
         Ok(result.errors)
     }
 }
 
 driver_case(files: [Text: Text], check: Driver -> Result) -> Result {
     selected = env("HILEN_TEST_COMPILER").value_or("")
-    if selected.is_empty { return Err("set HILEN_TEST_COMPILER to the standalone compiler") }
+    if selected.is_empty {
+        return Err("set HILEN_TEST_COMPILER to the standalone compiler")
+    }
     compiler = resolve_path(selected)?
     created = capture("/usr/bin/mktemp", ["-d" "/tmp/hilen.XXXXXXXX"])?
-    if created.code != 0 { return Err(created.errors) }
+    if created.code != 0 {
+        return Err(created.errors)
+    }
     root = created.output.trim.clone()
     driver = Driver { root: root.clone() compiler: compiler }
     result = prepare(driver, files, check)
     removed = capture("/bin/rm", ["-rf" root])?
-    if removed.code != 0 { return Err(removed.errors) }
+    if removed.code != 0 {
+        return Err(removed.errors)
+    }
     result
 }
 

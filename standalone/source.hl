@@ -1,14 +1,66 @@
+import C <unistd.h> {
+    isatty(fd: I32) -> I32
+}
+
 write_source(text: Text) {
-    if text.is_empty { return }
-    if text.ends_with("\n") { print(text.part(0, text.size - 2)) } else { print(text) }
+    if text.is_empty {
+        return
+    }
+    if text.ends_with("\n") {
+        print(text.part(0, text.size - 2))
+    } else {
+        print(text)
+    }
+}
+
+format_project -> Result {
+    files = capture("git", ["ls-files" "-z" "--cached" "--others" "--exclude-standard" "--" "*.hl"])?
+    if files.code != 0 {
+        return Err(files.errors)
+    }
+    changes: [Text: Text] = [:]
+    for path in files.output.split(letter(0)) {
+        if path.is_empty or is_symlink(path) or not file_exists(path) {
+            continue
+        }
+        source = read_file(path)?
+        compiler.format_source(source.clone()) {
+            Err(why) {
+                return Err("{path}: {why}")
+            }
+            Ok(formatted) {
+                if formatted != source {
+                    changes[path.clone()] = formatted
+                }
+            }
+        }
+    }
+    for path in changes.keys.sorted {
+        write_file(path, changes[path].clone())?
+    }
+    Ok
 }
 
 source_command(words: [Text]) -> Result<U8> {
-    if words.count == 1 and words[0] == "fmt" {
-        write_source(compiler.format_source(read_input)?)
+    if words[0] == "fmt" {
+        if words.count != 1 {
+            return Err("usage: hl fmt")
+        }
+        source = if isatty(0) == 1 {
+            ""
+        } else {
+            read_input
+        }
+        if source.is_empty {
+            format_project?
+        } else {
+            write_source(compiler.format_source(source)?)
+        }
         return Ok(0)
     }
-    if words.count != 2 { return Err("expected a source file") }
+    if words.count != 2 {
+        return Err("expected a source file")
+    }
     project = load_project(words[1].clone())?
     project.add_readers?
     program = compiler.check_entry(project.files, "")?

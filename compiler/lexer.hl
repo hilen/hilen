@@ -112,50 +112,114 @@ lex_space(code: I64) -> Bool {
 }
 
 lex_word Text -> LexKind {
-    if a == "if" { return If }
-    if a == "else" { return Else }
-    if a == "self" { return SelfValue }
-    if a == "while" { return While }
-    if a == "for" { return For }
-    if a == "break" { return Break }
-    if a == "continue" { return Continue }
-    if a == "return" { return Return }
-    if a == "true" { return True }
-    if a == "false" { return False }
-    if a == "and" { return And }
-    if a == "or" { return Or }
-    if a == "not" { return Not }
-    if a == "xor" { return Xor }
-    if a == "shl" { return Shl }
-    if a == "shr" { return Shr }
-    if a == "in" { return In }
-    if a == "import" { return Import }
-    if a == "static" { return Static }
-    if a == "fn" { return Fn }
-    if a == "struct" { return Struct }
-    if a == "enum" { return Enum }
-    if a == "impl" { return Impl }
-    if a == "const" { return Const }
-    if a == "let" { return Let }
-    if a == "mut" { return Mut }
-    if a == "match" { return Match }
+    if a == "if" {
+        return If
+    }
+    if a == "else" {
+        return Else
+    }
+    if a == "self" {
+        return SelfValue
+    }
+    if a == "while" {
+        return While
+    }
+    if a == "for" {
+        return For
+    }
+    if a == "break" {
+        return Break
+    }
+    if a == "continue" {
+        return Continue
+    }
+    if a == "return" {
+        return Return
+    }
+    if a == "true" {
+        return True
+    }
+    if a == "false" {
+        return False
+    }
+    if a == "and" {
+        return And
+    }
+    if a == "or" {
+        return Or
+    }
+    if a == "not" {
+        return Not
+    }
+    if a == "xor" {
+        return Xor
+    }
+    if a == "shl" {
+        return Shl
+    }
+    if a == "shr" {
+        return Shr
+    }
+    if a == "in" {
+        return In
+    }
+    if a == "import" {
+        return Import
+    }
+    if a == "static" {
+        return Static
+    }
+    if a == "fn" {
+        return Fn
+    }
+    if a == "struct" {
+        return Struct
+    }
+    if a == "enum" {
+        return Enum
+    }
+    if a == "impl" {
+        return Impl
+    }
+    if a == "const" {
+        return Const
+    }
+    if a == "let" {
+        return Let
+    }
+    if a == "mut" {
+        return Mut
+    }
+    if a == "match" {
+        return Match
+    }
     Ident
 }
 
 Lexer {
     point -> LexPoint = LexPoint { offset: at line: line column: column }
 
-    ahead(n: I64) -> U8 = if at + n < source.size { source.byte(at + n) } else { 0 }
+    ahead(n: I64) -> U8 = if at + n < source.size {
+        source.byte(at + n)
+    } else {
+        0
+    }
 
     peek -> U8 = ahead(0)
 
     code -> I64 {
         first = I64(peek)
-        if first < 128 { return first }
+        if first < 128 {
+            return first
+        }
         second = I64(ahead(1)) - 128
-        if first < 224 { return (first - 192) * 64 + second }
+        if first < 224 {
+            return (first - 192) * 64 + second
+        }
         third = I64(ahead(2)) - 128
-        if first < 240 { return (first - 224) * 4096 + second * 64 + third }
+        if first < 240 {
+            return (first - 224) * 4096 + second * 64 + third
+        }
         (first - 240) * 262144 + second * 4096 + third * 64 + I64(ahead(3)) - 128
     }
 
@@ -174,20 +238,22 @@ Lexer {
     }
 
     eat(wanted: U8) -> Bool {
-        if peek != wanted { return false }
+        if peek != wanted {
+            return false
+        }
         bump()
         true
     }
 
     emit(start: LexPoint, kind: LexKind, value: Text) {
         output.append(Lexeme {
-            kind: kind
-            start: start
-            end: at
-            last_line: line
-            value: value
-            whole: 0
-            real: 0
+                kind: kind
+                start: start
+                end: at
+                last_line: line
+                value: value
+                whole: 0
+                real: 0
         })
     }
 
@@ -227,7 +293,9 @@ Lexer {
         if kind == LexKind.Static {
             offset = 0
             while ahead(offset) == ' ' or ahead(offset) == 9 { offset++ }
-            if ahead(offset) == '(' or not output.is_empty and output[output.count - 1].kind == LexKind.Dot { kind = Ident }
+            if ahead(offset) == '(' or not output.is_empty and output[output.count - 1].kind == LexKind.Dot {
+                kind = Ident
+            }
         }
         emit(start, kind, name)
     }
@@ -261,19 +329,27 @@ Lexer {
             if lex_digit(ahead(1)) or sign and lex_digit(ahead(2)) {
                 whole = false
                 bump()
-                if sign { bump() }
+                if sign {
+                    bump()
+                }
                 digits()
             }
         }
         end = at
         imaginary = peek == 'i' and not lex_letter(ahead(1)) and not lex_digit(ahead(1))
-        if imaginary { bump() }
+        if imaginary {
+            bump()
+        }
         if whole and not imaginary {
             emit(start, Whole, "")
             output[output.count - 1].whole = size
         } else {
             value = source.part(start.offset, end - 1).number!
-            kind: LexKind = if imaginary { Imaginary } else { Number }
+            kind: LexKind = if imaginary {
+                Imaginary
+            } else {
+                Number
+            }
             emit(start, kind, "")
             output[output.count - 1].real = value
         }
@@ -307,7 +383,9 @@ Lexer {
             return Ampersand
         }
         if first == '!' {
-            if eat('=') { return NotEqual }
+            if eat('=') {
+                return NotEqual
+            }
             return Exclamation
         }
         if first == ',' {
@@ -321,31 +399,47 @@ Lexer {
         }
         if first == '.' {
             if eat('.') {
-                if eat('=') { return DotDotEqual }
+                if eat('=') {
+                    return DotDotEqual
+                }
                 return DotDot
             }
             return Dot
         }
         if first == '=' {
-            if eat('>') { return FatArrow }
-            if eat('=') { return EqualEqual }
+            if eat('>') {
+                return FatArrow
+            }
+            if eat('=') {
+                return EqualEqual
+            }
             return Equals
         }
         if first == '<' {
-            if eat('=') { return LessEqual }
+            if eat('=') {
+                return LessEqual
+            }
             return Less
         }
         if first == '>' {
-            if eat('=') { return GreaterEqual }
+            if eat('=') {
+                return GreaterEqual
+            }
             return Greater
         }
         if first == '+' {
-            if eat('=') { return PlusEquals }
-            if eat('+') { return PlusPlus }
+            if eat('=') {
+                return PlusEquals
+            }
+            if eat('+') {
+                return PlusPlus
+            }
             return Plus
         }
         if first == '-' {
-            if eat('>') { return Arrow }
+            if eat('>') {
+                return Arrow
+            }
             return Minus
         }
         if first == '*' {
@@ -373,8 +467,12 @@ Lexer {
         start = point
         bump()
         byte = peek
-        if byte == 'n' { return 10 }
-        if byte == 't' { return 9 }
+        if byte == 'n' {
+            return 10
+        }
+        if byte == 't' {
+            return 9
+        }
         if byte == '"' or byte == '\\' or byte == '{' or single and byte == 39 {
             return I64(byte)
         }
@@ -394,8 +492,14 @@ Lexer {
             return
         }
         before = at
-        value = if peek == '\\' { escape(true) } else { code }
-        if value < 0 { return }
+        value = if peek == '\\' {
+            escape(true)
+        } else {
+            code
+        }
+        if value < 0 {
+            return
+        }
         bump()
         if not eat(39) {
             problem(start, why)
@@ -410,7 +514,11 @@ Lexer {
     }
 
     quoted(start: LexPoint, rest: Bool) {
-        origin = if rest { open[open.count - 1].start } else { start }
+        origin = if rest {
+            open[open.count - 1].start
+        } else {
+            start
+        }
         bump()
         value = ""
         while at < source.size and peek != '\n' {
@@ -423,17 +531,27 @@ Lexer {
                     open.remove(open.count - 1)
                 }
                 if rest {
-                    kind: LexKind = if more { TextMiddle } else { TextEnd }
+                    kind: LexKind = if more {
+                        TextMiddle
+                    } else {
+                        TextEnd
+                    }
                     emit(start, kind, value)
                 } else {
-                    kind: LexKind = if more { TextStart } else { Text }
+                    kind: LexKind = if more {
+                        TextStart
+                    } else {
+                        Text
+                    }
                     emit(start, kind, value)
                 }
                 return
             }
             if peek == '\\' {
                 escaped = escape(false)
-                if escaped < 0 { return }
+                if escaped < 0 {
+                    return
+                }
                 value += letter(escaped)
                 bump()
             } else {
@@ -455,7 +573,9 @@ Lexer {
             if peek == 96 {
                 matched = 0
                 while matched < hashes and ahead(matched + 1) == '#' { matched++ }
-                if matched == hashes { break }
+                if matched == hashes {
+                    break
+                }
             }
             bump()
         }
@@ -527,8 +647,12 @@ Lexer {
                 byte_literal(start)
             } else if byte == 96 or byte == '#' {
                 while eat('#') {}
-                if peek == 96 { raw(start) }
-                else { problem(start, "unexpected character `#`") }
+                if peek == 96 {
+                    raw(start)
+                }
+                else {
+                    problem(start, "unexpected character `#`")
+                }
             } else if lex_letter(byte) {
                 word(start)
             } else if byte == '}' and not open.is_empty and open[open.count - 1].depth == 0 {
@@ -566,4 +690,3 @@ scan(source: Text) -> [Lexeme] {
     lexer.run()
     lexer.output
 }
-

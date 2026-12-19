@@ -5,9 +5,13 @@ evaluate(root: Text, compiler: Text, mode: Text, source: Text) -> Result<Capture
     if mode == "fmt" {
         return capture_with("/bin/sh", ["-c" `/bin/cat case.hl | "$1" fmt` "fmt" compiler], root, environment)
     }
-    if mode == "explicit" { return capture_with(compiler, ["explicit" "case.hl"], root, environment) }
+    if mode == "explicit" {
+        return capture_with(compiler, ["explicit" "case.hl"], root, environment)
+    }
     built = capture_with(compiler, ["case.hl"], root, environment)?
-    if built.code != 0 or mode == "reject" { return Ok(built) }
+    if built.code != 0 or mode == "reject" {
+        return Ok(built)
+    }
     capture_with(join_path(root, "target/case"), [], root, [:])
 }
 
@@ -52,7 +56,9 @@ compare_programs(root: Text, reference: Text, compiler: Text) -> Result {
         expected = evaluate("{root}/reference-{name}", reference, item[1], item[2])?
         actual = evaluate("{root}/final-{name}", compiler, item[1], item[2])?
         if item[1] == "reject" {
-            if expected.code == 0 { return Err("accepted {name}") }
+            if expected.code == 0 {
+                return Err("accepted {name}")
+            }
         } else if name != "status" and expected.code != 0 {
             return Err("{name}: {expected.errors}")
         }

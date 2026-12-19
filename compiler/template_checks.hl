@@ -28,13 +28,25 @@ Resolver {
                     for param in node_at(method.parts[2]).parts { scope.insert(name_at(param)); }
                     for j = 0..method.parts[5] {
                         inner = node_at(j)
-                        if inner.token < method.parts[4] or inner.token >= method.end { continue }
-                        if inner.kind == SyntaxKind.Declare or inner.kind == SyntaxKind.Bind { scope.insert(name_at(j)); }
-                        if inner.kind == SyntaxKind.Assign and node_at(inner.parts[0]).kind == SyntaxKind.Variable { scope.insert(name_at(inner.parts[0])); }
-                        if inner.kind != SyntaxKind.Call { continue }
+                        if inner.token < method.parts[4] or inner.token >= method.end {
+                            continue
+                        }
+                        if inner.kind == SyntaxKind.Declare or inner.kind == SyntaxKind.Bind {
+                            scope.insert(name_at(j));
+                        }
+                        if inner.kind == SyntaxKind.Assign and node_at(inner.parts[0]).kind == SyntaxKind.Variable {
+                            scope.insert(name_at(inner.parts[0]));
+                        }
+                        if inner.kind != SyntaxKind.Call {
+                            continue
+                        }
                         name = name_at(j)
-                        if scope.contains(name.clone()) or math_function(name) or standard_call(name) { continue }
-                        if imported(j, 1, NO_INDEX)? >= 0 or imported(j, -4, NO_INDEX)? >= 0 or imported(j, -9, NO_INDEX)? >= 0 { continue }
+                        if scope.contains(name.clone()) or math_function(name) or standard_call(name) {
+                            continue
+                        }
+                        if imported(j, 1, NO_INDEX)? >= 0 or imported(j, -4, NO_INDEX)? >= 0 or imported(j, -9, NO_INDEX)? >= 0 {
+                            continue
+                        }
                         return Err(error_at(j, "unknown function `{name}`"))
                     }
                 }
@@ -47,13 +59,23 @@ Resolver {
         for param in node_at(head.parts[2]).parts {
             formal = node_at(param)
             record = bare_record(formal.parts[0])?
-            if record < 0 { continue }
+            if record < 0 {
+                continue
+            }
             members = record_members(record)
-            local_name = if formal.kind == SyntaxKind.Anonymous { "a" } else { name_at(param) }
+            local_name = if formal.kind == SyntaxKind.Anonymous {
+                "a"
+            } else {
+                name_at(param)
+            }
             for i = 0..head.parts[5] {
                 node = node_at(i)
-                if node.token < head.parts[4] or node.token >= head.end or node.kind != SyntaxKind.Member { continue }
-                if node_at(node.parts[0]).kind != SyntaxKind.Variable or name_at(node.parts[0]) != local_name { continue }
+                if node.token < head.parts[4] or node.token >= head.end or node.kind != SyntaxKind.Member {
+                    continue
+                }
+                if node_at(node.parts[0]).kind != SyntaxKind.Variable or name_at(node.parts[0]) != local_name {
+                    continue
+                }
                 key = name_at(i)
                 if not members.contains(key.clone()) {
                     return Err(error_at(i, "`{records[record].name}` has no field and no method `{key}`"))

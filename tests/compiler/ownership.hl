@@ -2,21 +2,35 @@ bit(mask: I64, index: I64) -> Bool = (mask shr index) % 2 == 1
 
 expected_move(role: compiler.LocalRole, floor: I64, changes: Bool, heap: Bool, array: Bool, dropping: Bool) -> compiler.MoveRule {
     if dropping {
-        if role == compiler.LocalRole.Owned { return compiler.MoveRule.Allow }
-        if role == compiler.LocalRole.Parameter and floor < 0 { return compiler.MoveRule.TakeParameter }
+        if role == compiler.LocalRole.Owned {
+            return compiler.MoveRule.Allow
+        }
+        if role == compiler.LocalRole.Parameter and floor < 0 {
+            return compiler.MoveRule.TakeParameter
+        }
         return compiler.MoveRule.Borrowed
     }
     if floor < 0 and not heap {
-        if role == compiler.LocalRole.ReceiverPart and changes { return compiler.MoveRule.ChangedPart }
+        if role == compiler.LocalRole.ReceiverPart and changes {
+            return compiler.MoveRule.ChangedPart
+        }
         if role == compiler.LocalRole.ParameterPart or role == compiler.LocalRole.ReceiverPart {
             return compiler.MoveRule.TakeParameter
         }
     }
-    if floor > 1 { return compiler.MoveRule.Captured }
-    if role == compiler.LocalRole.Owned { return compiler.MoveRule.Allow }
-    if role == compiler.LocalRole.Receiver and changes { return compiler.MoveRule.ChangedSelf }
+    if floor > 1 {
+        return compiler.MoveRule.Captured
+    }
+    if role == compiler.LocalRole.Owned {
+        return compiler.MoveRule.Allow
+    }
+    if role == compiler.LocalRole.Receiver and changes {
+        return compiler.MoveRule.ChangedSelf
+    }
     if role == compiler.LocalRole.Parameter or role == compiler.LocalRole.Receiver {
-        if floor < 0 and (not heap or array) { return compiler.MoveRule.TakeParameter }
+        if floor < 0 and (not heap or array) {
+            return compiler.MoveRule.TakeParameter
+        }
     }
     compiler.MoveRule.Borrowed
 }

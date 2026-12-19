@@ -1,5 +1,7 @@
 hotp(key: [U8], counter: I64, digits: I64) -> Result<Text> {
-    if key.is_empty or counter < 0 or digits < 6 or digits > 8 { return Err("invalid OTP settings") }
+    if key.is_empty or counter < 0 or digits < 6 or digits > 8 {
+        return Err("invalid OTP settings")
+    }
     block: [U8] = []
     remaining = counter
     for i = 0..8 {
@@ -15,7 +17,9 @@ hotp(key: [U8], counter: I64, digits: I64) -> Result<Text> {
 }
 
 totp(secret: Text, seconds: I64, period: I64, digits: I64) -> Result<Text> {
-    if seconds < 0 or period <= 0 { return Err("invalid time") }
+    if seconds < 0 or period <= 0 {
+        return Err("invalid time")
+    }
     hotp(crypto.unbase32(secret)?, seconds / period, digits)
 }
 
@@ -32,7 +36,9 @@ component(value: Text) -> Text {
 }
 
 provision(issuer: Text, account: Text, secret: Text) -> Result<Text> {
-    if issuer.is_empty or account.is_empty or secret.is_empty or issuer.contains(":") or account.contains(":") { return Err("invalid account") }
+    if issuer.is_empty or account.is_empty or secret.is_empty or issuer.contains(":") or account.contains(":") {
+        return Err("invalid account")
+    }
     key = crypto.base32(crypto.unbase32(secret)?).replace("=", "")
     provider = component(issuer)
     Ok("otpauth://totp/{provider}:{component(account)}?secret={key}&issuer={provider}")

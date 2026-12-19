@@ -290,39 +290,39 @@ test a_constant_of_c_is_read_by_its_name {
 
 test a_library_gives_its_c_functions_and_its_c_library_to_its_users {
     runs = project_runs([
-        `chars/hilen.toml`: `[package]
-        name = "chars"
-        `
-        `chars/chars.hl`: `import C "sqlite3" <sqlite3.h> {
-            sqlite3_libversion_number -> I32
-        }
+            `chars/hilen.toml`: `[package]
+            name = "chars"
+            `
+            `chars/chars.hl`: `import C "sqlite3" <sqlite3.h> {
+                sqlite3_libversion_number -> I32
+            }
 
-        import C <ctype.h> {
-            toupper I32 -> I32
-        }
+            import C <ctype.h> {
+                toupper I32 -> I32
+            }
 
-        upper I32 -> I32 = toupper(a)
+            upper I32 -> I32 = toupper(a)
 
-        version_above I32 -> Bool = sqlite3_libversion_number > a
-        `
-        `chars/export.hl`: `upper
-        version_above
-        toupper
-        sqlite3_libversion_number
-        `
-        `app/hilen.toml`: `[package]
-        name = "app"
+            version_above I32 -> Bool = sqlite3_libversion_number > a
+            `
+            `chars/export.hl`: `upper
+            version_above
+            toupper
+            sqlite3_libversion_number
+            `
+            `app/hilen.toml`: `[package]
+            name = "app"
 
-        [dependencies]
-        chars = { path = "../chars" }
-        `
-        `app/main.hl`: `main {
-            print(chars.upper(98))
-            print(chars.toupper(99))
-            print(chars.version_above(3000000))
-        }
-        `
-    ], [[`run` `app`] [`export` `chars`]])!
+            [dependencies]
+            chars = { path = "../chars" }
+            `
+            `app/main.hl`: `main {
+                print(chars.upper(98))
+                print(chars.toupper(99))
+                print(chars.version_above(3000000))
+            }
+            `
+        ], [[`run` `app`] [`export` `chars`]])!
     expect(runs[0].code == 0)
     expect(runs[0].output == `66
     67
@@ -355,15 +355,21 @@ test a_null_where_the_head_has_no_question_mark_stops_the_program {
 
 links_sqlite(root: Text, compiler: Text, source: Text) -> Result<Bool> {
     trial = execute_case(compiler, root.clone(), source, [:], false, false)?
-    if trial.build.code != 0 { return Err(trial.build.errors) }
+    if trial.build.code != 0 {
+        return Err(trial.build.errors)
+    }
     bytes = read_bytes(join_path(root, "target/main"))?
     library = "libsqlite3".bytes
     for i = 0..=bytes.count - library.count {
         matches = true
         for j = 0..library.count {
-            if bytes[i + j] != library[j] { matches = false break }
+            if bytes[i + j] != library[j] {
+                matches = false break
+            }
         }
-        if matches { return Ok(true) }
+        if matches {
+            return Ok(true)
+        }
     }
     Ok(false)
 }
@@ -390,7 +396,9 @@ test only_a_program_that_calls_sqlite_links_it {
 
 check_headers(root: Text, compiler: Text, source: Text) -> Result<Text> {
     trial = execute_case(compiler, root.clone(), source, [:], true, false)?
-    if trial.build.code != 0 { return Err(trial.build.errors) }
+    if trial.build.code != 0 {
+        return Err(trial.build.errors)
+    }
     folder = join_path(root, "target/.c/main/std")
     headers = read_folder(folder)?
     if not headers.contains("complex.hl.h") or not headers.contains("text.hl.h") {
@@ -398,10 +406,14 @@ check_headers(root: Text, compiler: Text, source: Text) -> Result<Text> {
     }
     file = join_path(folder, "alone.c")
     for name in headers {
-        if not name.ends_with(".hl.h") { continue }
+        if not name.ends_with(".hl.h") {
+            continue
+        }
         write_file(file, "#include \"{name}\"\n")?
         result = capture("cc", ["-std=c23" "-fsyntax-only" "-iquote" folder.clone() file.clone()])?
-        if result.code != 0 { return Err("{name}: {result.errors}") }
+        if result.code != 0 {
+            return Err("{name}: {result.errors}")
+        }
     }
     Ok(trial.generated)
 }

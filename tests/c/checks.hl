@@ -14,9 +14,13 @@ code_only(text: Text) -> Result<Text> {
             previous: U8 = 32
             while i < bytes.count {
                 next = bytes[i]
-                if next != 10 { bytes[i] = 32 }
+                if next != 10 {
+                    bytes[i] = 32
+                }
                 i++
-                if previous == '*' and next == '/' { break }
+                if previous == '*' and next == '/' {
+                    break
+                }
                 previous = next
             }
         } else if current == 34 or current == 39 {
@@ -26,7 +30,9 @@ code_only(text: Text) -> Result<Text> {
                 next = bytes[i]
                 bytes[i] = 32
                 i++
-                if next == current { break }
+                if next == current {
+                    break
+                }
                 if next == 92 and i < bytes.count {
                     bytes[i] = 32
                     i++
@@ -44,7 +50,9 @@ files_in(folder: Text, endings: [Text]) -> Result<[Text]> {
     for name in read_folder(folder)? {
         path = join_path(folder, name.clone())
         if folder_exists(path) {
-            if name == "target" { continue }
+            if name == "target" {
+                continue
+            }
             for file in files_in(path, endings)? { found.append(file.clone()) }
         } else if endings.contains(extension(name)) {
             found.append(path)
@@ -73,7 +81,9 @@ check_file(file: Text, text: Text, kind: Check) -> Result {
             }
         }
     }
-    if not issues.is_empty { return Err("{file}: {issues}") }
+    if not issues.is_empty {
+        return Err("{file}: {issues}")
+    }
     Ok
 }
 
@@ -89,41 +99,57 @@ check_standard(kind: Check) -> Result {
 check_generated(compiler: Text, root: Text, kind: Check) -> Result {
     files: [Text] = []
     folders = ["tests/sources" "examples"]
-    if kind != Check.Values { folders.append("benchmarks") }
+    if kind != Check.Values {
+        folders.append("benchmarks")
+    }
     for folder in folders {
         for file in files_in(folder.clone(), ["hl"])? {
-            if parent_folder(file) != "examples/libraries/gm" { files.append(resolve_path(file)?) }
+            if parent_folder(file) != "examples/libraries/gm" {
+                files.append(resolve_path(file)?)
+            }
         }
     }
-    if files.count < 8 { return Err("only {files.count} programs found") }
+    if files.count < 8 {
+        return Err("only {files.count} programs found")
+    }
     native = resolve_path("libraries/tls/native")?
     failures: [Text] = []
     for file in files.sorted {
         output = capture_with(compiler, ["c" file.clone()], root, [
-            "C_INCLUDE_PATH": native.clone()
-            "XDG_CACHE_HOME": root.clone()
+                "C_INCLUDE_PATH": native.clone()
+                "XDG_CACHE_HOME": root.clone()
         ])?
-        if output.code != 0 { return Err("{file}: {output.errors}") }
+        if output.code != 0 {
+            return Err("{file}: {output.errors}")
+        }
         check_file(file.clone(), output.output, kind) {
             Ok {}
             Err(why) { failures.append(why) }
         }
     }
-    if not failures.is_empty { return Err(failures.join("\n")) }
+    if not failures.is_empty {
+        return Err(failures.join("\n"))
+    }
     print("{files.count} programs checked")
     Ok
 }
 
 programs(kind: Check) -> Result {
     selected = env("HILEN_TEST_COMPILER").value_or("")
-    if selected.is_empty { return Err("set HILEN_TEST_COMPILER") }
+    if selected.is_empty {
+        return Err("set HILEN_TEST_COMPILER")
+    }
     compiler = resolve_path(selected)?
     created = capture("/usr/bin/mktemp", ["-d" "/tmp/hilen.XXXXXXXX"])?
-    if created.code != 0 { return Err(created.errors) }
+    if created.code != 0 {
+        return Err(created.errors)
+    }
     root = created.output.trim.clone()
     result = check_generated(compiler, root.clone(), kind)
     removed = capture("/bin/rm", ["-rf" root])?
-    if removed.code != 0 { return Err(removed.errors) }
+    if removed.code != 0 {
+        return Err(removed.errors)
+    }
     result
 }
 
@@ -151,11 +177,15 @@ test hilen_writes_no_function_of_1_line {
     compiler = resolve_path(env("HILEN_TEST_COMPILER")!)!
     paths: [Text] = []
     for name in read_folder("tests/sources")! {
-        if name.ends_with(".hl") { paths.append("tests/sources/{name}") }
+        if name.ends_with(".hl") {
+            paths.append("tests/sources/{name}")
+        }
     }
     for name in read_folder("benchmarks")! {
         path = "benchmarks/{name}/{name}.hl"
-        if file_exists(path) { paths.append(path) }
+        if file_exists(path) {
+            paths.append(path)
+        }
     }
     expect(paths.count > 10)
     for path in paths {
@@ -164,9 +194,15 @@ test hilen_writes_no_function_of_1_line {
         lines = code_only(output.output)!.lines
         for i = 0..lines.count {
             head = lines[i]
-            if not head.ends_with(") \{") or head.starts_with(" ") or head.starts_with("static inline ") { continue }
-            if i > 0 and lines[i - 1].starts_with("#line ") { continue }
-            if head.starts_with("static void drop_") or head.starts_with("static void clone_") { continue }
+            if not head.ends_with(") \{") or head.starts_with(" ") or head.starts_with("static inline ") {
+                continue
+            }
+            if i > 0 and lines[i - 1].starts_with("#line ") {
+                continue
+            }
+            if head.starts_with("static void drop_") or head.starts_with("static void clone_") {
+                continue
+            }
             depth = 1
             body = 0
             j = i + 1
@@ -174,12 +210,18 @@ test hilen_writes_no_function_of_1_line {
                 row = lines[j].trim
                 depth += row.split("\{").count - row.split("}").count
                 if depth > 0 and not row.is_empty and row != "}" {
-                    if row.starts_with("#line ") { body = 2 }
-                    else if not row.ends_with(" = ptr;") and not row.ends_with(" = first;") and not row.ends_with(" = second;") { body++ }
+                    if row.starts_with("#line ") {
+                        body = 2
+                    }
+                    else if not row.ends_with(" = ptr;") and not row.ends_with(" = first;") and not row.ends_with(" = second;") {
+                        body++
+                    }
                 }
                 j++
             }
-            if body == 1 { print("{path}: {head}") }
+            if body == 1 {
+                print("{path}: {head}")
+            }
             expect(body != 1)
         }
     }

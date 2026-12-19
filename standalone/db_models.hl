@@ -1,5 +1,7 @@
 db_identifier(name: Text) -> Result<Text> {
-    if name.is_empty { return Err("empty database identifier") }
+    if name.is_empty {
+        return Err("empty database identifier")
+    }
     for c in name.bytes {
         if not ('a' <= c <= 'z' or 'A' <= c <= 'Z' or '0' <= c <= '9' or c == '_') {
             return Err("unsupported database identifier {name}")
@@ -11,43 +13,81 @@ db_identifier(name: Text) -> Result<Text> {
 db_model(table: Text) -> Text {
     out = ""
     for word in table.split("_") {
-        if word.is_empty { continue }
+        if word.is_empty {
+            continue
+        }
         first = word.byte(0)
-        if 'a' <= first <= 'z' { out += letter(I64(first) - 32) }
-        else { out += letter(I64(first)) }
+        if 'a' <= first <= 'z' {
+            out += letter(I64(first) - 32)
+        }
+        else {
+            out += letter(I64(first))
+        }
         out += word.part(1, word.size - 1)
     }
-    if out.is_empty or out.byte(0) < 'A' or out.byte(0) > 'Z' { return "Table{out}" }
+    if out.is_empty or out.byte(0) < 'A' or out.byte(0) > 'Z' {
+        return "Table{out}"
+    }
     out
 }
 
 db_field(name: Text) -> Text {
-    if project_name(name.clone()) and name != "self" and name != "conn" { return name }
+    if project_name(name.clone()) and name != "self" and name != "conn" {
+        return name
+    }
     "column_{name}"
 }
 
 DbColumn {
     field_type -> Result<Text> {
         array = kind.starts_with("_")
-        base = if array { kind.part(1, kind.size - 1).clone() } else { kind.clone() }
+        base = if array {
+            kind.part(1, kind.size - 1).clone()
+        } else {
+            kind.clone()
+        }
         ty = ""
-        if base == "int2" { ty = "I16" }
-        else if base == "int4" { ty = "I32" }
-        else if base == "int8" { ty = "I64" }
-        else if base == "float4" { ty = "F32" }
-        else if base == "float8" { ty = "F64" }
-        else if base == "bool" { ty = "Bool" }
-        else if base == "text" or base == "varchar" or base == "bpchar" { ty = "Text" }
+        if base == "int2" {
+            ty = "I16"
+        }
+        else if base == "int4" {
+            ty = "I32"
+        }
+        else if base == "int8" {
+            ty = "I64"
+        }
+        else if base == "float4" {
+            ty = "F32"
+        }
+        else if base == "float8" {
+            ty = "F64"
+        }
+        else if base == "bool" {
+            ty = "Bool"
+        }
+        else if base == "text" or base == "varchar" or base == "bpchar" {
+            ty = "Text"
+        }
         else if not array and (base == "timestamp" or base == "timestamptz") {
             ty = "db.Timestamp"
         } else if not array and (base == "json" or base == "jsonb") {
             ty = "db.JsonValue"
         }
-        else if not array and base == "bytea" { ty = "[U8]" }
-        else if not array and (enumeration or ["uuid" "numeric" "date" "time" "timetz" "interval" "inet"].contains(base)) { ty = "Text" }
-        else { return Err("unsupported type {kind} for {table_name}.{name}") }
-        if array { ty = "[{ty}?]" }
-        if nullable { ty += "?" }
+        else if not array and base == "bytea" {
+            ty = "[U8]"
+        }
+        else if not array and (enumeration or ["uuid" "numeric" "date" "time" "timetz" "interval" "inet"].contains(base)) {
+            ty = "Text"
+        }
+        else {
+            return Err("unsupported type {kind} for {table_name}.{name}")
+        }
+        if array {
+            ty = "[{ty}?]"
+        }
+        if nullable {
+            ty += "?"
+        }
         Ok(ty)
     }
 }
@@ -62,7 +102,9 @@ DbSchema {
     projection(table: Text) -> Result<Text> {
         parts: [Text] = []
         for col in columns {
-            if col.table_name != table { continue }
+            if col.table_name != table {
+                continue
+            }
             sql = db_identifier(col.name.clone())?
             field = db_field(col.name.clone())
             parts.append("{sql} AS \"{field}\"")
@@ -75,10 +117,14 @@ DbSchema {
         tables = Set<Text>()
         names = Set<Text>()
         for col in columns.clone() {
-            if not tables.insert(col.table_name.clone()) { continue }
+            if not tables.insert(col.table_name.clone()) {
+                continue
+            }
             relation(col.table_name)?
             model = db_model(col.table_name)
-            if not names.insert(model.clone()) or not names.insert("New{model}") { return Err("duplicate model {model}") }
+            if not names.insert(model.clone()) or not names.insert("New{model}") {
+                return Err("duplicate model {model}")
+            }
             out += generate_table(col.table_name.clone())?
         }
         Ok(out)
@@ -101,10 +147,14 @@ DbSchema {
         edits: [Text] = []
         changes: [Text] = []
         for col in columns {
-            if col.table_name != table { continue }
+            if col.table_name != table {
+                continue
+            }
             name = db_identifier(col.name.clone())?
             field = db_field(col.name.clone())
-            if not fields.insert(field.clone()) { return Err("duplicate field {field} in {model}") }
+            if not fields.insert(field.clone()) {
+                return Err("duplicate field {field} in {model}")
+            }
             ty = col.field_type?
             line = "    {field}: {ty}\n"
             row += line
@@ -151,7 +201,9 @@ DbSchema {
             }
         }
         for link in references.clone() {
-            if link.table_name != table { continue }
+            if link.table_name != table {
+                continue
+            }
             parent = db_model(link.parent.clone())
             parts: [Text] = []
             args: [Text] = []

@@ -65,7 +65,11 @@ test nested_patterns_share_parameters_and_keep_earlier_bindings {
             }
             result = compiler.match_types(pattern, [-1])
             expect(result.accepted == (first == other or other < 0))
-            expect(result.bindings[0] == if other < 0 { -1 } else { first })
+            expect(result.bindings[0] == if other < 0 {
+                    -1
+                } else {
+                    first
+            })
             expect(not compiler.match_types([parameter(0, 1) concrete(0, 2)], result.bindings).accepted)
             mismatch = [
                 container(compiler.TypeForm.ArrayOf, 1, 2) parameter(0, 2)
@@ -106,10 +110,18 @@ test method_and_operator_indices_match_the_reference {
     direct[1] = concrete(4, 2)
     expect(compiler.choose_operator(-1, false, true, [candidate(0, 0, true)], direct).template == -1)
     for actual in [1 2 -1] {
-        right = if actual < 0 { container(compiler.TypeForm.Unresolved, 0, 4) } else { concrete(actual, 4) }
+        right = if actual < 0 {
+            container(compiler.TypeForm.Unresolved, 0, 4)
+        } else {
+            concrete(actual, 4)
+        }
         terms = [parameter(0, 1) concrete(1, 2) parameter(0, 3) right]
         times = compiler.choose_operator(-1, false, true, [candidate(3, 0, true)], terms)
-        expect(times.template == if actual == 2 { -1 } else { 3 })
+        expect(times.template == if actual == 2 {
+                -1
+            } else {
+                3
+        })
         unary = [candidate(4, 0, false)]
         expect(compiler.choose_operator(-1, false, false, unary, terms).template == 4)
         expect(compiler.choose_operator(-1, false, true, unary, terms).template == -1)

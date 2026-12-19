@@ -49,30 +49,72 @@ CEmitter {
 
 CEmitter {
     type_name(ty: I64) -> Text {
-        if named.contains(ty) { return named[ty].clone() }
-        if ty == UNIT_TYPE { return "void" }
-        if ty == INT_TYPE { return "int64_t" }
-        if ty == I8_TYPE { return "int8_t" }
-        if ty == I16_TYPE { return "int16_t" }
-        if ty == I32_TYPE { return "int32_t" }
-        if ty == U16_TYPE { return "uint16_t" }
-        if ty == U32_TYPE { return "uint32_t" }
-        if ty == F32_TYPE { return "float" }
-        if ty == BYTE_TYPE { return "uint8_t" }
-        if ty == UNSIGNED_TYPE { return "uint64_t" }
-        if ty == WIDE_TYPE { return "__int128" }
-        if ty == WIDE_UNSIGNED_TYPE { return "unsigned __int128" }
-        if ty == REAL_TYPE { return "double" }
-        if ty == BOOL_TYPE { return "bool" }
-        if ty == TEXT_TYPE { return "HText" }
-        if program.types[ty].family == "Function" { return "HFunction" }
-        if program.types[ty].heap >= 0 { return "HHeap *" }
-        if program.types[ty].shared >= 0 {
-            if program.types[ty].family == "Atomic" { return "void *" }
-            if program.types[ty].family == "MutexGuard" { return "HGuard *" }
+        if named.contains(ty) {
+            return named[ty].clone()
+        }
+        if ty == UNIT_TYPE {
+            return "void"
+        }
+        if ty == INT_TYPE {
             return "int64_t"
         }
-        if program.types[ty].element >= 0 or program.types[ty].key >= 0 { return "HArray *" }
+        if ty == I8_TYPE {
+            return "int8_t"
+        }
+        if ty == I16_TYPE {
+            return "int16_t"
+        }
+        if ty == I32_TYPE {
+            return "int32_t"
+        }
+        if ty == U16_TYPE {
+            return "uint16_t"
+        }
+        if ty == U32_TYPE {
+            return "uint32_t"
+        }
+        if ty == F32_TYPE {
+            return "float"
+        }
+        if ty == BYTE_TYPE {
+            return "uint8_t"
+        }
+        if ty == UNSIGNED_TYPE {
+            return "uint64_t"
+        }
+        if ty == WIDE_TYPE {
+            return "__int128"
+        }
+        if ty == WIDE_UNSIGNED_TYPE {
+            return "unsigned __int128"
+        }
+        if ty == REAL_TYPE {
+            return "double"
+        }
+        if ty == BOOL_TYPE {
+            return "bool"
+        }
+        if ty == TEXT_TYPE {
+            return "HText"
+        }
+        if program.types[ty].family == "Function" {
+            return "HFunction"
+        }
+        if program.types[ty].heap >= 0 {
+            return "HHeap *"
+        }
+        if program.types[ty].shared >= 0 {
+            if program.types[ty].family == "Atomic" {
+                return "void *"
+            }
+            if program.types[ty].family == "MutexGuard" {
+                return "HGuard *"
+            }
+            return "int64_t"
+        }
+        if program.types[ty].element >= 0 or program.types[ty].key >= 0 {
+            return "HArray *"
+        }
         "H{ty}"
     }
 
@@ -80,7 +122,9 @@ CEmitter {
         groups: [I64: [I64]] = [:]
         for id = 0..program.functions.count {
             site = program.functions[id].site
-            if not groups.contains(site.file) { groups[site.file] = [] }
+            if not groups.contains(site.file) {
+                groups[site.file] = []
+            }
             groups[site.file].append(id)
         }
         result: [I64] = []
@@ -88,7 +132,9 @@ CEmitter {
             lines: [I64: [I64]] = [:]
             for id in groups[file] {
                 line = program.functions[id].site.pos.line
-                if not lines.contains(line) { lines[line] = [] }
+                if not lines.contains(line) {
+                    lines[line] = []
+                }
                 lines[line].append(id)
             }
             for line in lines.keys.sorted { result += lines[line] }
@@ -104,48 +150,82 @@ CEmitter {
     case_name(ty: I64, index: I64) -> Text {
         name = program.types[ty].variants[index]
         family = program.types[ty].family
-        if family == "Result" or family == "Option" { return "{c_label(family)}_{c_label(name)}" }
-        if named.contains(ty) { return "{c_label(named[ty])}_{c_label(name)}" }
+        if family == "Result" or family == "Option" {
+            return "{c_label(family)}_{c_label(name)}"
+        }
+        if named.contains(ty) {
+            return "{c_label(named[ty])}_{c_label(name)}"
+        }
         result = "H{ty}_CASE{index}_"
         for i = 0..name.size {
             byte = name.byte(i)
-            if byte >= 'a' and byte <= 'z' { byte = byte - 'a' + 'A' }
+            if byte >= 'a' and byte <= 'z' {
+                byte = byte - 'a' + 'A'
+            }
             result += letter(I64(byte))
         }
         result
     }
 
     compact_option(ty: I64) -> Bool {
-        if program.types[ty].family != "Option" or program.types[ty].fields.count != 1 { return false }
+        if program.types[ty].family != "Option" or program.types[ty].fields.count != 1 {
+            return false
+        }
         inner = program.locals[program.types[ty].fields[0]].ty
-        if not named.contains(inner) or not program.types[inner].payloads.is_empty { return false }
+        if not named.contains(inner) or not program.types[inner].payloads.is_empty {
+            return false
+        }
         count = program.types[inner].variants.count
-        if count == 0 or count >= 256 { return false }
+        if count == 0 or count >= 256 {
+            return false
+        }
         for item in program.types {
-            if item.element == ty or item.key == ty or item.mapped == ty { return false }
-            for field in item.fields { if program.locals[field].ty == ty { return false } }
+            if item.element == ty or item.key == ty or item.mapped == ty {
+                return false
+            }
+            for field in item.fields {
+                if program.locals[field].ty == ty {
+                    return false
+                }
+            }
         }
         for expr in program.expressions {
-            if expr.ty == ty and expr.kind != SyntaxKind.CaseValue and expr.kind != SyntaxKind.Variable { return false }
+            if expr.ty == ty and expr.kind != SyntaxKind.CaseValue and expr.kind != SyntaxKind.Variable {
+                return false
+            }
             for arg in expr.args {
-                if program.expressions[arg].ty != ty { continue }
-                if expr.kind != SyntaxKind.Call or expr.target != NO_INDEX { return false }
+                if program.expressions[arg].ty != ty {
+                    continue
+                }
+                if expr.kind != SyntaxKind.Call or expr.target != NO_INDEX {
+                    return false
+                }
             }
         }
         for step in program.statements {
             if step.kind == SyntaxKind.Guard or step.kind == SyntaxKind.MatchValue {
-                if program.expressions[step.args[0]].ty == ty { return false }
+                if program.expressions[step.args[0]].ty == ty {
+                    return false
+                }
             }
         }
         true
     }
 
     define(ty: I64) {
-        if program.types[ty].family == "Function" { return }
-        if program.types[ty].shared >= 0 or program.types[ty].heap >= 0 { return }
-        if ty <= LAST_BUILTIN or program.types[ty].element >= 0 or program.types[ty].key >= 0 or not defined.insert(ty) { return }
+        if program.types[ty].family == "Function" {
+            return
+        }
+        if program.types[ty].shared >= 0 or program.types[ty].heap >= 0 {
+            return
+        }
+        if ty <= LAST_BUILTIN or program.types[ty].element >= 0 or program.types[ty].key >= 0 or not defined.insert(ty) {
+            return
+        }
         parent = program.types[ty].parent
-        if parent >= 0 { define(parent) }
+        if parent >= 0 {
+            define(parent)
+        }
         fields = program.types[ty].fields.clone()
         for field in fields {
             inner = program.locals[field].ty
@@ -165,29 +245,59 @@ CEmitter {
         payload = not program.types[ty].payloads.is_empty
         standard = program.types[ty].family == "Result" or program.types[ty].family == "Option"
         if not standard and not program.types[ty].variants.is_empty {
-            tag_type = if payload { "{name}_Case" } else { name.clone() }
-            width = if program.types[ty].variants.count <= 256 { "uint8_t" } else { "uint32_t" }
+            tag_type = if payload {
+                "{name}_Case"
+            } else {
+                name.clone()
+            }
+            width = if program.types[ty].variants.count <= 256 {
+                "uint8_t"
+            } else {
+                "uint32_t"
+            }
             header += "typedef enum {tag_type} : {width} \{\n"
             for i = 0..program.types[ty].variants.count {
                 tag = case_name(ty, i)
-                separator = if i + 1 == program.types[ty].variants.count { "" } else { "," }
+                separator = if i + 1 == program.types[ty].variants.count {
+                    ""
+                } else {
+                    ","
+                }
                 header += "    {tag}{separator}\n"
             }
             header += "} {tag_type};\n\n"
-            if not payload { return }
+            if not payload {
+                return
+            }
         }
         begin = header.size
         header += "typedef struct {name} \{\n"
-        if parent >= 0 { header += "    {type_name(parent)} parent;\n" }
-        if program.types[ty].destructor >= 0 { header += "    _Atomic size_t *drop_refs;\n" }
+        if parent >= 0 {
+            header += "    {type_name(parent)} parent;\n"
+        }
+        if program.types[ty].destructor >= 0 {
+            header += "    _Atomic size_t *drop_refs;\n"
+        }
         if payload {
-            label = if standard { program.types[ty].family.clone() } else { name.clone() }
+            label = if standard {
+                program.types[ty].family.clone()
+            } else {
+                name.clone()
+            }
             header += "    {label}_Case tag;\n"
-        } else if fields.is_empty { header += "    char empty;\n" }
+        } else if fields.is_empty {
+            header += "    char empty;\n"
+        }
         for field in fields {
-            if parent >= 0 and program.types[parent].fields.contains(field) { continue }
+            if parent >= 0 and program.types[parent].fields.contains(field) {
+                continue
+            }
             item = program.locals[field]
-            line = if member_names.contains(field) { "" } else { location(item.site) }
+            line = if member_names.contains(field) {
+                ""
+            } else {
+                location(item.site)
+            }
             field_type = type_name(item.ty)
             header += "{line}    {field_type} {member_name(field)};\n"
         }
@@ -209,7 +319,9 @@ CEmitter {
 
     variable(local: I64) -> Text {
         name = local_symbol(local)
-        if changed(local) or indirect.contains(local) { return "(*{name})" }
+        if changed(local) or indirect.contains(local) {
+            return "(*{name})"
+        }
         name
     }
 
@@ -217,25 +329,51 @@ CEmitter {
         func = program.functions[id]
         params: [Text] = []
         for param in func.params {
-            pointer = if changed(param) or indirect.contains(param) { "*" } else { "" }
-            qualifier = if indirect.contains(param) and not changed(param) { "const " } else { "" }
+            pointer = if changed(param) or indirect.contains(param) {
+                "*"
+            } else {
+                ""
+            }
+            qualifier = if indirect.contains(param) and not changed(param) {
+                "const "
+            } else {
+                ""
+            }
             params.append("{qualifier}{type_name(program.locals[param].ty)} {pointer}{local_symbol(param)}")
         }
-        if params.is_empty and not symbols.contains(id) { params.append("void") }
+        if params.is_empty and not symbols.contains(id) {
+            params.append("void")
+        }
         args = params.join(", ")
-        storage = if symbols.contains(id) { "static " } else { "" }
+        storage = if symbols.contains(id) {
+            "static "
+        } else {
+            ""
+        }
         "{storage}{type_name(func.result)} {symbol_name(id)}({args})"
     }
 
     c_imports -> Text {
         result = ""
         for path in program.headers {
-            if path == "hilen_net.h" { result += "#include \"std/hilen_net.h\"\n" }
-            else if path == "hilen_thread.h" { result += "#include \"std/thread.h\"\n" }
-            else if path == "hilen_process.h" { result += "#include \"std/process.h\"\n" }
-            else if path == "hilen_machine.h" { result += "#include \"std/hilen_machine.h\"\n" }
-            else if path == "hilen_file.h" { result += "#include \"std/file.h\"\n" }
-            else { result += "#include <{path}>\n" }
+            if path == "hilen_net.h" {
+                result += "#include \"std/hilen_net.h\"\n"
+            }
+            else if path == "hilen_thread.h" {
+                result += "#include \"std/thread.h\"\n"
+            }
+            else if path == "hilen_process.h" {
+                result += "#include \"std/process.h\"\n"
+            }
+            else if path == "hilen_machine.h" {
+                result += "#include \"std/hilen_machine.h\"\n"
+            }
+            else if path == "hilen_file.h" {
+                result += "#include \"std/file.h\"\n"
+            }
+            else {
+                result += "#include <{path}>\n"
+            }
         }
         result
     }
@@ -249,16 +387,22 @@ CEmitter {
                     linked[id] = symbol.clone()
                     for param in f.params {
                         key = program.locals[param].name.clone()
-                        if direct_symbol(key) and program.locals[param].ty == REAL_TYPE { local_names[param] = key }
+                        if direct_symbol(key) and program.locals[param].ty == REAL_TYPE {
+                            local_names[param] = key
+                        }
                     }
-                } else { header += "#define h_fn{id}_{f.name} {symbol}\n" }
+                } else {
+                    header += "#define h_fn{id}_{f.name} {symbol}\n"
+                }
             }
         }
         if runtime {
             source += SYSTEM_SOURCE
             for id = 0..program.expressions.count {
                 expr = program.expressions[id].clone()
-                if expr.kind != SyntaxKind.Call or expr.target != SYSTEM_CALL { continue }
+                if expr.kind != SyntaxKind.Call or expr.target != SYSTEM_CALL {
+                    continue
+                }
                 key = program.token(expr.site).value
                 if key == "run" or key == "run_with" or key == "capture" or key == "capture_with" {
                     source += PROCESS_SOURCE
@@ -273,8 +417,12 @@ CEmitter {
                 break
             }
         }
-        if complex_needed { source += COMPLEX_RUNTIME }
-        if runtime { header += "#include \"std/result.h\"\n" }
+        if complex_needed {
+            source += COMPLEX_RUNTIME
+        }
+        if runtime {
+            header += "#include \"std/result.h\"\n"
+        }
         if not program.headers.is_empty {
             header += "#ifndef HILEN_IMPORTED_HEADERS\n#define HILEN_IMPORTED_HEADERS\n"
             header += c_imports()
@@ -282,12 +430,20 @@ CEmitter {
         }
         concurrent = false
         for item in program.types {
-            if item.shared >= 0 { concurrent = true }
+            if item.shared >= 0 {
+                concurrent = true
+            }
         }
-        if concurrent { source += ASYNC_SOURCE }
-        if not project.is_empty { start_headers() }
+        if concurrent {
+            source += ASYNC_SOURCE
+        }
+        if not project.is_empty {
+            start_headers()
+        }
         for ty = LAST_BUILTIN + 1..program.types.count { define(ty) }
-        if not project.is_empty { project_heads() }
+        if not project.is_empty {
+            project_heads()
+        }
         collection_methods()
         resources()
         direct_names()
@@ -298,23 +454,37 @@ CEmitter {
             native = local_atomics()
             async_helpers()
         }
-        if not project.is_empty { start_pieces() }
-        helpers = if split_templates and not concurrent { source.clone() } else { "" }
+        if not project.is_empty {
+            start_pieces()
+        }
+        helpers = if split_templates and not concurrent {
+            source.clone()
+        } else {
+            ""
+        }
         for id in function_order {
-            if program.functions[id].foreign or program.functions[id].deferred { continue }
+            if program.functions[id].foreign or program.functions[id].deferred {
+                continue
+            }
             line = location(program.functions[id].site)
             head = signature(id)
-            if project.is_empty { header += "{line}{head};\n" }
+            if project.is_empty {
+                header += "{line}{head};\n"
+            }
             unit = program.files[program.functions[id].site.file]
             dependency = not program.module.is_empty and not unit.package.is_empty and unit.package != "std"
             specialized = specialized_function(program, program.functions[id])
             if (unit.prebuilt or dependency) and not specialized {
                 site = program.functions[id].site
                 kind = program.files[site.file].tree.nodes[site.node].kind
-                if kind == SyntaxKind.Function or kind == SyntaxKind.StaticMethod { continue }
+                if kind == SyntaxKind.Function or kind == SyntaxKind.StaticMethod {
+                    continue
+                }
             }
             node = unit.tree.nodes[program.functions[id].site.node]
-            if node.kind == SyntaxKind.Function and unit.tree.nodes[node.parts[5]].kind == SyntaxKind.HiddenBody { continue }
+            if node.kind == SyntaxKind.Function and unit.tree.nodes[node.parts[5]].kind == SyntaxKind.HiddenBody {
+                continue
+            }
             separate = not helpers.is_empty and unit.prebuilt and specialized and not head.starts_with("static ")
             begin = source.size
             source += "{line}{head} \{\n"
@@ -322,7 +492,9 @@ CEmitter {
             block(body)?
             source += "}\n\n"
             if separate {
-                if specializations.is_empty { specializations = helpers.clone() }
+                if specializations.is_empty {
+                    specializations = helpers.clone()
+                }
                 specializations += source.part(begin, source.size - 1)
                 source = source.part(0, begin - 1).clone()
             } else if not project.is_empty {
@@ -338,13 +510,21 @@ CEmitter {
             test_entry(runtime)
             return Ok
         }
-        if program.entry < 0 { return Ok }
+        if program.entry < 0 {
+            return Ok
+        }
         entry = program.functions[program.entry].name.clone()
         result = program.functions[program.entry].result
         arguments = false
-        for unit in program.files { if unit.prebuilt { arguments = true } }
+        for unit in program.files {
+            if unit.prebuilt {
+                arguments = true
+            }
+        }
         for expr in program.expressions {
-            if expr.target == SYSTEM_CALL and program.token(expr.site).value == "args" { arguments = true }
+            if expr.target == SYSTEM_CALL and program.token(expr.site).value == "args" {
+                arguments = true
+            }
         }
         if arguments {
             source += "int main(int argc, char **argv) \{\n    hilen_keep_args(argc, argv, 0);\n"
@@ -364,7 +544,9 @@ CEmitter {
             source += "    {ty} value = {call};\n"
             print_value(result, "value", false, "(HWriter)\{.file = stdout}")
             source += "    putchar('\\n');\n"
-            if owning.contains(result) { source += "    h_drop{result}(value);\n" }
+            if owning.contains(result) {
+                source += "    h_drop{result}(value);\n"
+            }
         }
         source += "    return 0;\n}\n"
         Ok
@@ -377,24 +559,52 @@ generate_project(program: TypedProgram, name: Text) -> Result<GeneratedC> = gene
 
 generate_build(program: TypedProgram, name: Text, split_templates: Bool) -> Result<GeneratedC> {
     runtime = not program.headers.is_empty or not program.module.is_empty
-    for file in program.files { if file.prebuilt { runtime = true } }
+    for file in program.files {
+        if file.prebuilt {
+            runtime = true
+        }
+    }
     for item in program.types {
-        if item.family == "Result" or item.family == "Option" or item.shared >= 0 or real_type(item.element) or item.key == TEXT_TYPE or real_type(item.key) or real_type(item.mapped) { runtime = true }
-        for slot in item.fields { if real_type(program.locals[slot].ty) { runtime = true } }
+        if item.family == "Result" or item.family == "Option" or item.shared >= 0 or real_type(item.element) or item.key == TEXT_TYPE or real_type(item.key) or real_type(item.mapped) {
+            runtime = true
+        }
+        for slot in item.fields {
+            if real_type(program.locals[slot].ty) {
+                runtime = true
+            }
+        }
     }
     for expr in program.expressions {
-        if expr.kind == SyntaxKind.Call and expr.target == NO_INDEX and not expr.args.is_empty and program.expressions[expr.args[0]].ty == INT_TYPE { runtime = true }
-        if expr.kind == SyntaxKind.Binary and expr.ty == TEXT_TYPE { runtime = true }
-        if real_type(expr.ty) or expr.kind == SyntaxKind.MethodCall and expr.target == ASYNC_CALL { runtime = true }
-        if expr.kind != SyntaxKind.Call or expr.target != SYSTEM_CALL { continue }
+        if expr.kind == SyntaxKind.Call and expr.target == NO_INDEX and not expr.args.is_empty and program.expressions[expr.args[0]].ty == INT_TYPE {
+            runtime = true
+        }
+        if expr.kind == SyntaxKind.Binary and expr.ty == TEXT_TYPE {
+            runtime = true
+        }
+        if real_type(expr.ty) or expr.kind == SyntaxKind.MethodCall and expr.target == ASYNC_CALL {
+            runtime = true
+        }
+        if expr.kind != SyntaxKind.Call or expr.target != SYSTEM_CALL {
+            continue
+        }
         builtin = program.token(expr.site).value
-        if builtin != "exit" and builtin != "eprint" { runtime = true }
+        if builtin != "exit" and builtin != "eprint" {
+            runtime = true
+        }
     }
     emitter = CEmitter { program: program header: C_HEADER source: C_SOURCE defined: Set<I64>() owning: Set<I64>() pending: [] }
-    if runtime { emitter.source = "#define HILEN_RUNTIME\n" + emitter.source }
+    if runtime {
+        emitter.source = "#define HILEN_RUNTIME\n" + emitter.source
+    }
     single = emitter.program.module.is_empty and emitter.program.headers.is_empty
-    for i = 1..emitter.program.files.count { if emitter.program.files[i].package != "std" { single = false } }
-    if single { emitter.private_names() }
+    for i = 1..emitter.program.files.count {
+        if emitter.program.files[i].package != "std" {
+            single = false
+        }
+    }
+    if single {
+        emitter.private_names()
+    }
     if single {
         emitter.standard_program {
             Some(code) { return Ok(GeneratedC { header: "" source: code needs_runtime: true }) }
@@ -410,9 +620,15 @@ generate_build(program: TypedProgram, name: Text, split_templates: Bool) -> Resu
     }
     if runtime {
         prefix = "#include \"std/std.h\"\n"
-        if emitter.program.headers.is_empty { prefix += "#include <math.h>\n" }
-        else { prefix += emitter.c_imports() + "#define HILEN_IMPORTED_HEADERS\n" }
-        if not emitter.specializations.is_empty { emitter.specializations = prefix.clone() + emitter.specializations }
+        if emitter.program.headers.is_empty {
+            prefix += "#include <math.h>\n"
+        }
+        else {
+            prefix += emitter.c_imports() + "#define HILEN_IMPORTED_HEADERS\n"
+        }
+        if not emitter.specializations.is_empty {
+            emitter.specializations = prefix.clone() + emitter.specializations
+        }
         emitter.source = prefix + emitter.source
     }
     Ok(GeneratedC { specializations: emitter.specializations network: emitter.program.headers.contains("hilen_net.h") external_headers: not emitter.program.headers.is_empty parts: emitter.split_units libraries: emitter.program.libraries needs_runtime: runtime header: emitter.header source: emitter.source })

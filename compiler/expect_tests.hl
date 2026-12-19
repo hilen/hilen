@@ -4,21 +4,31 @@ Resolver {
     collect_tests -> Result {
         seen = Set<Text>()
         for unit = 0..program.files.count {
-            if not program.files[unit].package.is_empty { continue }
+            if not program.files[unit].package.is_empty {
+                continue
+            }
             file = unit
             root = node_at(program.files[file].tree.nodes.count - 1)
             for index in root.parts {
                 node = node_at(index)
-                if node.kind != SyntaxKind.Test { continue }
+                if node.kind != SyntaxKind.Test {
+                    continue
+                }
                 name = name_at(index)
                 lower = ""
                 for byte in name.bytes {
                     letter_id = I64(byte)
-                    if byte >= 'A' and byte <= 'Z' { letter_id += 32 }
+                    if byte >= 'A' and byte <= 'Z' {
+                        letter_id += 32
+                    }
                     lower += letter(letter_id)
                 }
-                if lower != name { return Err(error_at(index, "test `{name}` is written in small letters, like `{lower}`")) }
-                if not seen.insert(name.clone()) { return Err(error_at(index, "test `{name}` is defined twice")) }
+                if lower != name {
+                    return Err(error_at(index, "test `{name}` is written in small letters, like `{lower}`"))
+                }
+                if not seen.insert(name.clone()) {
+                    return Err(error_at(index, "test `{name}` is defined twice"))
+                }
                 if names.find(1, name.clone()) >= 0 {
                     return Err(error_at(index, "test `{name}` has the name of a function, `hl run` would start the function"))
                 }

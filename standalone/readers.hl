@@ -16,13 +16,17 @@ reader_unit(path: Text, code: Text, exports: [Text], methods: [Text]) -> Result<
     declarations: [I64] = []
     for id in unit.tree.nodes[root].parts.clone() {
         node = unit.tree.nodes[id].clone()
-        if not exports.contains(unit.tree.tokens[node.token].value) { continue }
+        if not exports.contains(unit.tree.tokens[node.token].value) {
+            continue
+        }
         if node.kind == compiler.SyntaxKind.Methods {
             parts = [node.parts[0] node.parts[1]]
             for i = 2..node.parts.count {
                 method = node.parts[i]
                 token = unit.tree.nodes[method].token
-                if methods.contains(unit.tree.tokens[token].value) { parts.append(method) }
+                if methods.contains(unit.tree.tokens[token].value) {
+                    parts.append(method)
+                }
             }
             unit.tree.nodes[id].parts = parts
         }
@@ -38,31 +42,65 @@ reader_uses(tree: compiler.SyntaxTree, needed: Set<Text>) {
     for node in tree.nodes {
         if node.kind == compiler.SyntaxKind.Variable or node.kind == compiler.SyntaxKind.Call or node.kind == compiler.SyntaxKind.TypeName or node.kind == compiler.SyntaxKind.Literal {
             key = tree.tokens[node.token].value
-            if ["is_terminal" "TerminalSize" "terminal_size" "terminal_raw" "read_key" "terminal_background" "cursor_at" "terminal_style" "PseudoTerminal" "open_pty"].contains(key) { needed.insert("terminal"); }
-            if ["process_id" "user_id" "group_id" "user_name" "group_name" "environment" "set_env" "unset_env" "find_executable"].contains(key) { needed.insert("system"); }
+            if ["is_terminal" "TerminalSize" "terminal_size" "terminal_raw" "read_key" "terminal_background" "cursor_at" "terminal_style" "PseudoTerminal" "open_pty"].contains(key) {
+                needed.insert("terminal");
+            }
+            if ["process_id" "user_id" "group_id" "user_name" "group_name" "environment" "set_env" "unset_env" "find_executable"].contains(key) {
+                needed.insert("system");
+            }
             if key == "system_info" or key == "SystemInfo" or key == "BuildInfo" or key == "build_info" or key == "watch_shutdown" or key == "shutdown_signal" or key == "restore_signals" {
                 needed.insert("system");
             }
-            if key == "normalize_text" or key == "display_width" { needed.insert("text"); }
-            if key == "unix_connect" or key == "unix_listen" or key == "network_interfaces" { needed.insert("net"); }
-            if ["parse_iso8601" "parse_local_time" "from_unix"].contains(key) { needed.insert("calendar"); }
-            if key == "file_info" or key == "now" or key == "Time" or key == "time" { needed.insert("Time"); }
+            if key == "normalize_text" or key == "display_width" {
+                needed.insert("text");
+            }
+            if key == "unix_connect" or key == "unix_listen" or key == "network_interfaces" {
+                needed.insert("net");
+            }
+            if ["parse_iso8601" "parse_local_time" "from_unix"].contains(key) {
+                needed.insert("calendar");
+            }
+            if key == "file_info" or key == "now" or key == "Time" or key == "time" {
+                needed.insert("Time");
+            }
         }
-        if (node.kind == compiler.SyntaxKind.MethodCall or node.kind == compiler.SyntaxKind.Member) and ["iso8601" "format_time" "local_time" "in_zone" "unix_seconds"].contains(tree.tokens[node.token].value) { needed.insert("calendar"); }
+        if (node.kind == compiler.SyntaxKind.MethodCall or node.kind == compiler.SyntaxKind.Member) and ["iso8601" "format_time" "local_time" "in_zone" "unix_seconds"].contains(tree.tokens[node.token].value) {
+            needed.insert("calendar");
+        }
         if node.kind == compiler.SyntaxKind.TypeName or node.kind == compiler.SyntaxKind.Literal {
-            if node.parts[0] >= 0 and tree.tokens[node.parts[0]].value != "std" { continue }
+            if node.parts[0] >= 0 and tree.tokens[node.parts[0]].value != "std" {
+                continue
+            }
         } else if node.kind == compiler.SyntaxKind.MethodCall {
             base = tree.nodes[node.parts[0]]
-            if base.kind == compiler.SyntaxKind.Variable and tree.tokens[base.token].value == "Child" { needed.insert("process"); }
-            if base.kind != compiler.SyntaxKind.Variable or tree.tokens[base.token].value != "std" { continue }
-        } else if node.kind != compiler.SyntaxKind.Call { continue }
+            if base.kind == compiler.SyntaxKind.Variable and tree.tokens[base.token].value == "Child" {
+                needed.insert("process");
+            }
+            if base.kind != compiler.SyntaxKind.Variable or tree.tokens[base.token].value != "std" {
+                continue
+            }
+        } else if node.kind != compiler.SyntaxKind.Call {
+            continue
+        }
         name = tree.tokens[node.token].value
-        if name == "Semaphore" or name == "Permit" or name == "semaphore" { needed.insert("thread"); }
-        if name == "ProcessOptions" or name == "Child" or name == "start_process" { needed.insert("process"); }
-        if name == "temp_path" or name == "set_permissions" or name == "glob" or name == "walk_folder" or name == "copy_tree" or name == "remove_tree" or name == "open_file" or name == "FileStream" { needed.insert("file"); }
-        if name == "UdpSocket" or name == "udp_open" or name == "resolve_host" or name == "network_interfaces" or name == "TcpStream" or name == "TcpListener" or name == "tcp_connect" or name == "tcp_connect_for" or name == "tcp_connect_async" or name == "tcp_listen" { needed.insert("net"); }
-        if name == "cli_parse" or name == "cli" { needed.insert("cli"); }
-        if name == "TomlDocument" or name == "toml_document" or name == "toml" or name == "pretty_toml" or name == "from_toml" { needed.insert(name.clone()); }
+        if name == "Semaphore" or name == "Permit" or name == "semaphore" {
+            needed.insert("thread");
+        }
+        if name == "ProcessOptions" or name == "Child" or name == "start_process" {
+            needed.insert("process");
+        }
+        if name == "temp_path" or name == "set_permissions" or name == "glob" or name == "walk_folder" or name == "copy_tree" or name == "remove_tree" or name == "open_file" or name == "FileStream" {
+            needed.insert("file");
+        }
+        if name == "UdpSocket" or name == "udp_open" or name == "resolve_host" or name == "network_interfaces" or name == "TcpStream" or name == "TcpListener" or name == "tcp_connect" or name == "tcp_connect_for" or name == "tcp_connect_async" or name == "tcp_listen" {
+            needed.insert("net");
+        }
+        if name == "cli_parse" or name == "cli" {
+            needed.insert("cli");
+        }
+        if name == "TomlDocument" or name == "toml_document" or name == "toml" or name == "pretty_toml" or name == "from_toml" {
+            needed.insert(name.clone());
+        }
         if name == "TomlReader" or name == "TomlNode" or name == "JsonReader" or name == "toml_bare" or name == "json_plain" or name == "json_blank" {
             needed.insert(name.clone());
         }
@@ -73,15 +111,23 @@ Project {
     add_readers -> Result {
         needed = Set<Text>()
         for unit in files {
-            if not unit.explicit_std { reader_uses(unit.tree, needed) continue }
+            if not unit.explicit_std {
+                reader_uses(unit.tree, needed) continue
+            }
             local = Set<Text>()
             reader_uses(unit.tree, local)
-            if local.contains("calendar") and not unit.modules.contains("time") { return Err("{unit.path}: add import std.time") }
+            if local.contains("calendar") and not unit.modules.contains("time") {
+                return Err("{unit.path}: add import std.time")
+            }
             for module in ["text" "terminal" "net" "cli" "file" "thread" "process" "system"] {
-                if local.contains(module) and not unit.modules.contains(module) { return Err("{unit.path}: add import std.{module}") }
+                if local.contains(module) and not unit.modules.contains(module) {
+                    return Err("{unit.path}: add import std.{module}")
+                }
             }
             for item in ["TomlDocument" "toml_document" "toml" "pretty_toml" "from_toml" "TomlReader" "TomlNode" "toml_bare"] {
-                if local.contains(item) and not unit.modules.contains("toml") { return Err("{unit.path}: add import std.toml") }
+                if local.contains(item) and not unit.modules.contains("toml") {
+                    return Err("{unit.path}: add import std.toml")
+                }
             }
             reader_uses(unit.tree, needed)
         }
@@ -133,7 +179,9 @@ Project {
             declarations: [I64] = []
             for index in network.tree.nodes[root].parts.clone() {
                 node = network.tree.nodes[index]
-                if node.kind == compiler.SyntaxKind.Function and not network.exports.contains(network.tree.tokens[node.token].value) { continue }
+                if node.kind == compiler.SyntaxKind.Function and not network.exports.contains(network.tree.tokens[node.token].value) {
+                    continue
+                }
                 declarations.append(index)
             }
             network.tree.nodes[root].parts = declarations
@@ -158,7 +206,9 @@ Project {
         toml: [Text] = []
         json: [Text] = []
         edit = needed.contains("toml_document") or needed.contains("TomlDocument")
-        if edit { needed.insert("TomlReader"); }
+        if edit {
+            needed.insert("TomlReader");
+        }
         if edit or needed.contains("toml") or needed.contains("pretty_toml") {
             toml = ["toml" "pretty_toml" "toml_value" "toml_table" "toml_key" "toml_pair"]
             needed.insert("toml_bare");
@@ -179,23 +229,33 @@ Project {
             needed.insert("json_blank")
             needed.insert("json_plain");
         }
-        if needed.contains("TomlNode") { toml.append("TomlNode") }
-        if needed.contains("toml_bare") { toml.append("toml_bare") }
-        if needed.contains("json_plain") { json.append("json_plain") }
-        if needed.contains("json_blank") { json.append("json_blank") }
+        if needed.contains("TomlNode") {
+            toml.append("TomlNode")
+        }
+        if needed.contains("toml_bare") {
+            toml.append("toml_bare")
+        }
+        if needed.contains("json_plain") {
+            json.append("json_plain")
+        }
+        if needed.contains("json_blank") {
+            json.append("json_blank")
+        }
         if not json.is_empty {
             methods = ["peek" "quoted" "escape" "hex" "found" "scan" "four" "skip" "space"]
             files.append(reader_unit("std/json.hl", JSON_SOURCE, json, methods)?)
         }
         if not toml.is_empty {
             methods = ["peek" "problem" "space" "lines" "need" "add" "digit" "radix" "digits" "clock_time"
-                       "temporal" "newline" "escape" "string" "key" "table" "header" "pair" "value" "document"]
+                "temporal" "newline" "escape" "string" "key" "table" "header" "pair" "value" "document"]
             if edit {
                 toml.append("TomlDocument")
                 toml.append("toml_document")
                 for method in ["change" "lookup" "newline_text" "insert_line" "set" "add_section" "remove" "save"] { methods.append(method.clone()) }
             }
-            if needed.contains("from_toml") { methods.append("decode") }
+            if needed.contains("from_toml") {
+                methods.append("decode")
+            }
             files.append(reader_unit("std/toml.hl", TOML_SOURCE, toml, methods)?)
         }
         Ok

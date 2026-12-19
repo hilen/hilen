@@ -1,39 +1,39 @@
 test manifests_round_trip_and_errors_keep_their_position {
     runs = project_runs([
-        `main.hl`: `Package { name: Text }
-        Profile { opt_level: I64 lto: Bool flags: [Text] debug: Bool? }
-        Manifest { package: Package profile: [Text: Profile] dependencies: [Text: [Text: Text]] }
+            `main.hl`: `Package { name: Text }
+            Profile { opt_level: I64 lto: Bool flags: [Text] debug: Bool? }
+            Manifest { package: Package profile: [Text: Profile] dependencies: [Text: [Text: Text]] }
 
-        check(data: Text) -> Result {
-            parsed: Manifest = from_toml(data)?
-            print(parsed.package.name)
-            print(parsed.profile["release"].debug)
-            print(parsed.profile["release"].opt_level)
-            print(parsed.dependencies["gm"]["path"])
-            first: Manifest = from_toml(toml(parsed))?
-            second: Manifest = from_toml(pretty_toml(parsed))?
-            print(json(first) == json(parsed))
-            print(json(second) == json(parsed))
-            Ok
-        }
+            check(data: Text) -> Result {
+                parsed: Manifest = from_toml(data)?
+                print(parsed.package.name)
+                print(parsed.profile["release"].debug)
+                print(parsed.profile["release"].opt_level)
+                print(parsed.dependencies["gm"]["path"])
+                first: Manifest = from_toml(toml(parsed))?
+                second: Manifest = from_toml(pretty_toml(parsed))?
+                print(json(first) == json(parsed))
+                print(json(second) == json(parsed))
+                Ok
+            }
 
-        main {
-            print(check(embed_text("sample.toml")))
-            print(from_toml<Package>("name = 'a'\nname = 'b'"))
-            print(from_toml<Package>("name = 1"))
-        }`
-        `sample.toml`: `[package]
-        name = "demo" # package name
+            main {
+                print(check(embed_text("sample.toml")))
+                print(from_toml<Package>("name = 'a'\nname = 'b'"))
+                print(from_toml<Package>("name = 1"))
+            }`
+            `sample.toml`: `[package]
+            name = "demo" # package name
 
-        [dependencies]
-        gm = { path = '../gm' }
+            [dependencies]
+            gm = { path = '../gm' }
 
-        [profile.release]
-        opt-level = 3
-        lto = true
-        flags = ["-O3", "-g",]
-        `
-    ], [[`run` `main.hl`]])!
+            [profile.release]
+            opt-level = 3
+            lto = true
+            flags = ["-O3", "-g",]
+            `
+        ], [[`run` `main.hl`]])!
     expect(runs[0].code == 0)
     expect(runs[0].output.starts_with(`demo
     None
@@ -49,32 +49,32 @@ test manifests_round_trip_and_errors_keep_their_position {
 
 test toml_reads_dates_multiline_strings_and_radix_integers {
     runs = project_runs([
-        `main.hl`: `Data { dates: [Text] lines: [Text] numbers: [U128] }
+            `main.hl`: `Data { dates: [Text] lines: [Text] numbers: [U128] }
 
-        check -> Result {
-            data: Data = from_toml(embed_text("sample.toml"))?
-            crlf = letter(13) + "\n"
-            windows: Data = from_toml(embed_text("sample.toml").split("\n").join(crlf))?
-            expect(json(windows) == json(data))
-            for date in data.dates { print(date) }
-            for line in data.lines { print(line) }
-            for number in data.numbers { print(number) }
-            again: Data = from_toml(pretty_toml(data))?
-            print(json(again) == json(data))
-            Ok
-        }
+            check -> Result {
+                data: Data = from_toml(embed_text("sample.toml"))?
+                crlf = letter(13) + "\n"
+                windows: Data = from_toml(embed_text("sample.toml").split("\n").join(crlf))?
+                expect(json(windows) == json(data))
+                for date in data.dates { print(date) }
+                for line in data.lines { print(line) }
+                for number in data.numbers { print(number) }
+                again: Data = from_toml(pretty_toml(data))?
+                print(json(again) == json(data))
+                Ok
+            }
 
-        main { print(check()) }`
-        `sample.toml`: `dates = [2000-02-29, 13:15, 23:59:59.123456789, 1979-05-27T07:32:00Z,
-                 1979-05-27 07:32:00.001-07:00, 2024-01-01t00:00:00, 2024-01-01T12:30+02:00]
-        lines = ["""
-        one
-        two\
-             three\u0021\U00000021""", '''
-        raw\n
-        end'''', """two quotes"""""]
-        numbers = [0xDe_ad, 0o7_55, 0b0010_1010, 0xffffffffffffffffffffffffffffffff]`
-    ], [[`run` `main.hl`]])!
+            main { print(check()) }`
+            `sample.toml`: `dates = [2000-02-29, 13:15, 23:59:59.123456789, 1979-05-27T07:32:00Z,
+                     1979-05-27 07:32:00.001-07:00, 2024-01-01t00:00:00, 2024-01-01T12:30+02:00]
+            lines = ["""
+            one
+            two\
+                 three\u0021\U00000021""", '''
+            raw\n
+            end'''', """two quotes"""""]
+            numbers = [0xDe_ad, 0o7_55, 0b0010_1010, 0xffffffffffffffffffffffffffffffff]`
+        ], [[`run` `main.hl`]])!
     expect(runs[0].code == 0)
     expect(runs[0].output == `2000-02-29
     13:15

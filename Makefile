@@ -1,11 +1,15 @@
 .DEFAULT_GOAL := standalone
 
-.PHONY: smoke check check-full install
+.PHONY: fmt smoke check check-full install
+fmt:
+	hl fmt
+
 smoke:
 	hl -O0 standalone
 	HILEN_TEST_COMPILER=standalone/target/standalone standalone/target/standalone test tests/driver --filter smoke_
 
-check: smoke
+check: fmt
+	$(MAKE) smoke
 
 check-full: test-standalone
 	typos

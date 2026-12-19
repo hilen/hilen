@@ -1,84 +1,98 @@
 test a_hilen_file_names_its_c_file {
     driver_case([
-        "app/hilen.toml": `[package]
-        name = "app"
-        [dependencies]
-        shapes = { path = "../shapes" }`
-        "app/main.hl": `main { print(shapes.area(7)) }`
-        "shapes/hilen.toml": `[package]
-        name = "shapes"`
-        "shapes/export.hl": "area"
-        "shapes/round.hl": `area I64 -> I64 = a * a`
-    ], linked_files)!
+            "app/hilen.toml": `[package]
+            name = "app"
+            [dependencies]
+            shapes = { path = "../shapes" }`
+            "app/main.hl": `main { print(shapes.area(7)) }`
+            "shapes/hilen.toml": `[package]
+            name = "shapes"`
+            "shapes/export.hl": "area"
+            "shapes/round.hl": `area I64 -> I64 = a * a`
+        ], linked_files)!
 }
 
 linked_files(driver: Driver) -> Result {
     answer = driver.success(["run" "app"])?
-    if answer != "49\n" { return Err(answer) }
+    if answer != "49\n" {
+        return Err(answer)
+    }
     root = driver.path("app/target/.c/app")
     main = read_file(join_path(root, "main.c"))?
     library = read_file(join_path(root, "shapes/round.c"))?
     header = read_file(join_path(root, "shapes/shapes.h"))?
-    if not main.contains(`#include "shapes/shapes.h"`) { return Err(main) }
-    if not library.contains(`#include "shapes.h"`) { return Err(library) }
-    if not header.contains("int64_t hilen_fn_shapes_area(int64_t);") { return Err(header) }
+    if not main.contains(`#include "shapes/shapes.h"`) {
+        return Err(main)
+    }
+    if not library.contains(`#include "shapes.h"`) {
+        return Err(library)
+    }
+    if not header.contains("int64_t hilen_fn_shapes_area(int64_t);") {
+        return Err(header)
+    }
     Ok
 }
 
 test a_header_declares_its_functions_types_and_cases {
     driver_case([
-        "sample.h": `typedef enum Shade { RED = 5, GREEN } Shade;
-        typedef struct Point { int x; } Point;
-        #define EMPTY
-        #define twice(x) ((x) * 2)
-        static inline int sample(void) { return twice(GREEN); }`
-        "main.hl": `import C <sample.h> {
-            sample -> I32
-        }
-        twice I64 = a + 1
-        main {
-            print(sample)
-            print(twice(8))
-        }`
-    ], imported_headers)!
+            "sample.h": `typedef enum Shade { RED = 5, GREEN } Shade;
+            typedef struct Point { int x; } Point;
+            #define EMPTY
+            #define twice(x) ((x) * 2)
+            static inline int sample(void) { return twice(GREEN); }`
+            "main.hl": `import C <sample.h> {
+                sample -> I32
+            }
+            twice I64 = a + 1
+            main {
+                print(sample)
+                print(twice(8))
+            }`
+        ], imported_headers)!
 }
 
 imported_headers(driver: Driver) -> Result {
     output = driver.success(["run" "-I." "main.hl"])?
-    if output != "12\n9\n" { return Err(output) }
+    if output != "12\n9\n" {
+        return Err(output)
+    }
     code = read_file(driver.path("target/.c/main/main.c"))?
-    if not code.contains("#include <sample.h>") or code.contains("int32_t sample(") { return Err(code) }
+    if not code.contains("#include <sample.h>") or code.contains("int32_t sample(") {
+        return Err(code)
+    }
     Ok
 }
 
 test c_buffers_preserve_all_bytes_and_mutate_the_caller {
     driver_case([
-        "buffers.h": `#include <stdint.h>
-        #include <stddef.h>
-        static int64_t change(uint8_t *p, size_t n, const uint8_t *q, size_t m) {
-            if (n != m) return -1;
-            for (size_t i = 0; i < n; i++) p[i] = q[i];
-            return (int64_t)n;
-        }`
-        "main.hl": `import C <buffers.h> {
-            change(mut dest: [U8], src: [U8]) -> I64
-        }
-        main {
-            dest: [U8] = [1 2 3]
-            src: [U8] = [4 0 255 128]
-            print(change(dest, src.slice(1, 3)))
-            print(dest[0])
-            print(dest[1])
-            print(dest[2])
-            empty: [U8] = []
-            print(change(empty, []))
-        }`
-    ], buffer_case)!
+            "buffers.h": `#include <stdint.h>
+            #include <stddef.h>
+            static int64_t change(uint8_t *p, size_t n, const uint8_t *q, size_t m) {
+                if (n != m) return -1;
+                for (size_t i = 0; i < n; i++) p[i] = q[i];
+                return (int64_t)n;
+            }`
+            "main.hl": `import C <buffers.h> {
+                change(mut dest: [U8], src: [U8]) -> I64
+            }
+            main {
+                dest: [U8] = [1 2 3]
+                src: [U8] = [4 0 255 128]
+                print(change(dest, src.slice(1, 3)))
+                print(dest[0])
+                print(dest[1])
+                print(dest[2])
+                empty: [U8] = []
+                print(change(empty, []))
+            }`
+        ], buffer_case)!
 }
 
 buffer_case(driver: Driver) -> Result {
     output = driver.success(["run" "-I." "main.hl"])?
-    if output != "3\n0\n255\n128\n0\n" { return Err(output) }
+    if output != "3\n0\n255\n128\n0\n" {
+        return Err(output)
+    }
     driver.write("main.hl", `import C <buffers.h> {
         change(mut dest: [U8], src: [U8]) -> I64
     }
@@ -87,6 +101,8 @@ buffer_case(driver: Driver) -> Result {
         print(change(data, data))
     }`)?
     message = driver.failure(["-I." "main.hl"])?
-    if message.is_empty or message.contains("cc exited") { return Err(message) }
+    if message.is_empty or message.contains("cc exited") {
+        return Err(message)
+    }
     Ok
 }

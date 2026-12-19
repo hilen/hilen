@@ -209,36 +209,36 @@ test a_template_struct_needs_its_types_outside_a_head {
 
 test a_library_gives_its_type_names {
     runs = project_runs([
-        `store/hilen.toml`: `[package]
-        name = "store"
-        `
-        `store/table.hl`: `Table<Key, Value> {
-            keys: [Key]
-            values: [Value]
-        }
+            `store/hilen.toml`: `[package]
+            name = "store"
+            `
+            `store/table.hl`: `Table<Key, Value> {
+                keys: [Key]
+                values: [Value]
+            }
 
-        Table {
-            first_key -> Key? = keys.first
-        }
+            Table {
+                first_key -> Key? = keys.first
+            }
 
-        keys_of<Key, Value> Table<Key, Value> -> [Key] = a.keys
-        `
-        `store/export.hl`: `Table
-        keys_of
-        `
-        `app/hilen.toml`: `[package]
-        name = "app"
+            keys_of<Key, Value> Table<Key, Value> -> [Key] = a.keys
+            `
+            `store/export.hl`: `Table
+            keys_of
+            `
+            `app/hilen.toml`: `[package]
+            name = "app"
 
-        [dependencies]
-        store = { path = "../store" }
-        `
-        `app/main.hl`: `main {
-            t = store.Table { keys: ["a"] values: [1] }
-            print(t.first_key)
-            print(store.keys_of(t))
-        }
-        `
-    ], [[`run` `app`] [`export` `store`]])!
+            [dependencies]
+            store = { path = "../store" }
+            `
+            `app/main.hl`: `main {
+                t = store.Table { keys: ["a"] values: [1] }
+                print(t.first_key)
+                print(store.keys_of(t))
+            }
+            `
+        ], [[`run` `app`] [`export` `store`]])!
     expect(runs[0].code == 0)
     expect(runs[0].output == `Some("a")
     ["a"]

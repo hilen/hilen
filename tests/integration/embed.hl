@@ -1,21 +1,21 @@
 test embedded_files_are_relative_and_changes_rebuild_the_program {
     runs = project_steps([
-        "src/main.hl": `WORDS = embed_text("words.txt")
-        DATA = embed_bytes("data.bin")
-        main {
-            print(WORDS)
-            print(DATA)
-            print(embed_bytes("empty").count)
-        }`
-        "src/words.txt": "one"
-        "src/empty": ""
-    ], [
-        ProjectStep.Bytes("src/data.bin" [0 255])
-        ProjectStep.Invoke(["run" "src/main.hl"])
-        ProjectStep.Bytes("src/data.bin" [1 128])
-        ProjectStep.Invoke(["run" "src/main.hl"])
-        ProjectStep.Write("src/words.txt" "two")
-        ProjectStep.Invoke(["run" "src/main.hl"])
+            "src/main.hl": `WORDS = embed_text("words.txt")
+            DATA = embed_bytes("data.bin")
+            main {
+                print(WORDS)
+                print(DATA)
+                print(embed_bytes("empty").count)
+            }`
+            "src/words.txt": "one"
+            "src/empty": ""
+        ], [
+            ProjectStep.Bytes("src/data.bin" [0 255])
+            ProjectStep.Invoke(["run" "src/main.hl"])
+            ProjectStep.Bytes("src/data.bin" [1 128])
+            ProjectStep.Invoke(["run" "src/main.hl"])
+            ProjectStep.Write("src/words.txt" "two")
+            ProjectStep.Invoke(["run" "src/main.hl"])
     ])!
     for result in runs { expect(result.code == 0) }
     expect(runs[0].output == `one
@@ -34,14 +34,14 @@ test embedded_files_are_relative_and_changes_rebuild_the_program {
 
 test embedding_checks_paths_and_text {
     runs = project_steps(["main.hl": `main { print(embed_text("bad")) }`], [
-        ProjectStep.Invoke(["run" "main.hl"])
-        ProjectStep.Bytes("bad" [255])
-        ProjectStep.Invoke(["run" "main.hl"])
+            ProjectStep.Invoke(["run" "main.hl"])
+            ProjectStep.Bytes("bad" [255])
+            ProjectStep.Invoke(["run" "main.hl"])
     ])!
     expect(runs[0].code != 0)
     expect(runs[0].errors.contains("cannot embed"))
     expect(runs[1].code != 0)
     expect(runs[1].errors.contains("invalid UTF-8"))
     rejects_with(`main { path = "bad"
-     print(embed_bytes(path)) }`, "string literal")
+    print(embed_bytes(path)) }`, "string literal")
 }

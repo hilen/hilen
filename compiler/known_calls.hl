@@ -24,13 +24,17 @@ Resolver {
     }
 
     known_call(index: I64, id: I64) -> Result<KnownResult> {
-        if specialization_depth >= 48 { return Err(error_at(index, "recursive reflection")) }
+        if specialization_depth >= 48 {
+            return Err(error_at(index, "recursive reflection"))
+        }
         site = known_functions[id]
         head = program.files[site.file].tree.nodes[site.node].clone()
         params = program.files[site.file].tree.nodes[head.parts[2]].parts.clone()
         call = node_at(index)
         inputs = node_at(call.parts[1])
-        if params.count != inputs.parts.count { return Err(error_at(index, "wrong reflection argument count")) }
+        if params.count != inputs.parts.count {
+            return Err(error_at(index, "wrong reflection argument count"))
+        }
         bindings: [Known] = []
         for i = 0..params.count {
             param = program.files[site.file].tree.nodes[params[i]].clone()
@@ -39,12 +43,18 @@ Resolver {
             input = inputs.parts[i]
             item = metadata(input)
             if meta_type(type_name) {
-                if item.shape.is_empty { return Err(error_at(input, "expected a known {type_name}")) }
+                if item.shape.is_empty {
+                    return Err(error_at(input, "expected a known {type_name}"))
+                }
             } else {
                 actual = value(input)?
                 item = Known { shape: "Value" value: actual }
             }
-            item.name = if param.kind == SyntaxKind.Anonymous { "a" } else { program.files[site.file].tree.tokens[param.token].value.clone() }
+            item.name = if param.kind == SyntaxKind.Anonymous {
+                "a"
+            } else {
+                program.files[site.file].tree.tokens[param.token].value.clone()
+            }
             bindings.append(item)
         }
         old_file = file
@@ -53,11 +63,19 @@ Resolver {
         known = bindings
         specialization_depth++
         result_node = node_at(head.parts[5])
-        if result_node.kind == SyntaxKind.Block and result_node.parts.count == 1 { result_node = node_at(result_node.parts[0]) }
-        if result_node.kind != SyntaxKind.Tail and result_node.kind != SyntaxKind.Leave { return Err(error_at(site.node, "expected a reflection value")) }
+        if result_node.kind == SyntaxKind.Block and result_node.parts.count == 1 {
+            result_node = node_at(result_node.parts[0])
+        }
+        if result_node.kind != SyntaxKind.Tail and result_node.kind != SyntaxKind.Leave {
+            return Err(error_at(site.node, "expected a reflection value"))
+        }
         expr = result_node.parts[0]
         output = KnownResult {}
-        label = if head.parts[3] < 0 { "" } else { name_at(head.parts[3]) }
+        label = if head.parts[3] < 0 {
+            ""
+        } else {
+            name_at(head.parts[3])
+        }
         if meta_type(label) {
             output.info = known_result(expr)?
         } else {
@@ -75,12 +93,18 @@ Resolver {
 
     known_result(index: I64) -> Result<Known> {
         node = node_at(index)
-        if node.kind != SyntaxKind.MatchValue { return Ok(metadata(index)) }
+        if node.kind != SyntaxKind.MatchValue {
+            return Ok(metadata(index))
+        }
         subject = node_at(node.parts[0])
-        if subject.kind != SyntaxKind.MethodCall or name_at(node.parts[0]) != "find" { return Err(error_at(index, "expected a known selection")) }
+        if subject.kind != SyntaxKind.MethodCall or name_at(node.parts[0]) != "find" {
+            return Err(error_at(index, "expected a known selection"))
+        }
         selection = known_list(subject.parts[0])?
         inputs = node_at(subject.parts[2])
-        if inputs.parts.count != 1 { return Err(error_at(index, "expected a predicate")) }
+        if inputs.parts.count != 1 {
+            return Err(error_at(index, "expected a predicate"))
+        }
         found = Known {}
         for candidate in selection.entries {
             binding = candidate.clone()
@@ -93,10 +117,16 @@ Resolver {
                 break
             }
         }
-        tag = if found.shape.is_empty { "None" } else { "Some" }
+        tag = if found.shape.is_empty {
+            "None"
+        } else {
+            "Some"
+        }
         for i = 2..node.parts.count {
             arm = node_at(node.parts[i])
-            if name_at(arm.parts[0]) != tag { continue }
+            if name_at(arm.parts[0]) != tag {
+                continue
+            }
             pattern = node_at(arm.parts[0])
             if pattern.parts.count > 1 {
                 found.name = name_at(pattern.parts[1])
@@ -116,7 +146,9 @@ Resolver {
                 found = known_call(index, id)?
                 if found.expr >= 0 {
                     expr = program.expressions[found.expr]
-                    if expr.kind == SyntaxKind.Constant and expr.target >= 0 { return Ok(program.constants[expr.target].clone()) }
+                    if expr.kind == SyntaxKind.Constant and expr.target >= 0 {
+                        return Ok(program.constants[expr.target].clone())
+                    }
                 }
             }
         }

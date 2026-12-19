@@ -56,7 +56,11 @@ application directory. Mount the package cache at
 
 ## Tests
 
-For routine pushes, run `make check`. It runs only `make smoke`.
+For routine pushes, run `make check`. It runs `make fmt` before `make smoke`.
+Run `hl fmt` from the repository root to format Hilen files in place.
+It includes tracked files and new files that Git does not ignore.
+It skips symbolic links. Pipe source text to `hl fmt` to format one file
+on standard output without writing to disk.
 The installed `hl` builds the compiler from the current checkout without
 optimization. That compiler builds and runs a program with a nested library.
 The [smoke test](../tests/driver/smoke.hl) checks the output and verifies

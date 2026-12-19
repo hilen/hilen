@@ -64,7 +64,9 @@ db_psql(options: [Text]) -> Result<Text> {
     arguments = ["-X" "-w" "-qAt" "-v" "ON_ERROR_STOP=1"]
     for word in options { arguments.append(word.clone()) }
     result = capture("psql", arguments)?
-    if result.code != 0 { return Err(result.errors.trim.clone()) }
+    if result.code != 0 {
+        return Err(result.errors.trim.clone())
+    }
     Ok(result.output.trim.clone())
 }
 
@@ -76,7 +78,9 @@ db_migrate(folder: Text) -> Result {
         return Err("database contains a failed SQLx migration")
     }
     for name in read_folder(folder)?.sorted {
-        if not name.ends_with(".sql") or name.ends_with(".down.sql") { continue }
+        if not name.ends_with(".sql") or name.ends_with(".down.sql") {
+            continue
+        }
         for c in name.bytes {
             if not ('a' <= c <= 'z' or 'A' <= c <= 'Z' or '0' <= c <= '9' or c == '_' or c == '-' or c == '.') {
                 return Err("unsupported migration filename {name}")
@@ -128,20 +132,28 @@ db_migrate(folder: Text) -> Result {
 }
 
 db_generate(path: Text) -> Result {
-    if not path.ends_with(".hl") or is_symlink(path) { return Err("expected a regular .hl output file") }
+    if not path.ends_with(".hl") or is_symlink(path) {
+        return Err("expected a regular .hl output file")
+    }
     if file_exists(path) {
         old = read_file(path)?
-        if not old.starts_with("// hl db ") { return Err("refusing to overwrite {path}") }
+        if not old.starts_with("// hl db ") {
+            return Err("refusing to overwrite {path}")
+        }
         marker = old.lines[0].clone()
         rest = old.part(marker.size + 1, old.size - 1).clone()
-        if marker != "// hl db {rest.hash}" { return Err("preserving manual changes in {path}") }
+        if marker != "// hl db {rest.hash}" {
+            return Err("preserving manual changes in {path}")
+        }
     }
     raw = db_psql(["-c" DB_SCHEMA])?
     schema: DbSchema = from_json(raw)?
     code = schema.generate?
     compiler.parse_source(code.clone())?
     output = "// hl db {code.hash}\n" + code
-    if file_exists(path) and read_file(path)? == output { return Ok }
+    if file_exists(path) and read_file(path)? == output {
+        return Ok
+    }
     temp = "{path}.{now.stamp}.{I64(random * 1000000000)}"
     write_file(temp.clone(), output)?
     rename(temp, path)?
@@ -151,12 +163,20 @@ db_generate(path: Text) -> Result {
 db_command(words: [Text]) -> Result<U8> {
     if words.count >= 2 and words.count <= 3 {
         if words[1] == "generate" {
-            path = if words.count == 3 { words[2].clone() } else { "models_generated.hl" }
+            path = if words.count == 3 {
+                words[2].clone()
+            } else {
+                "models_generated.hl"
+            }
             db_generate(path)?
             return Ok(0)
         }
         if words[1] == "migrate" {
-            path = if words.count == 3 { words[2].clone() } else { "migrations" }
+            path = if words.count == 3 {
+                words[2].clone()
+            } else {
+                "migrations"
+            }
             db_migrate(path)?
             return Ok(0)
         }

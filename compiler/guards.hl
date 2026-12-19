@@ -1,7 +1,11 @@
 type_article(name: Text) -> Text {
-    if name.is_empty { return "a" }
+    if name.is_empty {
+        return "a"
+    }
     first = name.byte(0)
-    if name == "F32" or name == "F64" or first == 'A' or first == 'I' or first == 'E' or first == 'O' { return "an" }
+    if name == "F32" or name == "F64" or first == 'A' or first == 'I' or first == 'E' or first == 'O' {
+        return "an"
+    }
     "a"
 }
 
@@ -9,10 +13,14 @@ Resolver {
     guard_statement(index: I64) -> Result<I64> {
         node = node_at(index)
         target = node.parts[0]
-        if node_at(target).kind != SyntaxKind.Variable { return Err(error_at(target, "a guard needs a local name")) }
+        if node_at(target).kind != SyntaxKind.Variable {
+            return Err(error_at(target, "a guard needs a local name"))
+        }
         name = name_at(target)
         slot = lookup(name, active)
-        if node.parts[1] >= 0 or program.files[file].tree.tokens[node.parts[4]].kind == LexKind.Let { slot = NO_INDEX }
+        if node.parts[1] >= 0 or program.files[file].tree.tokens[node.parts[4]].kind == LexKind.Let {
+            slot = NO_INDEX
+        }
         fresh = slot < 0
         input = node.parts[2]
         wrapped_id = value(input)?
@@ -22,7 +30,9 @@ Resolver {
             why = "an `else` behind a value unwraps an `Option` or a `Result`, but this is {type_article(wrapper.name)} `{wrapper.name}`"
             return Err(error_at(input, why))
         }
-        if wrapper.payloads[0].is_empty { return Err(error_at(input, "a bare `Result` holds no value, so an `else` behind it has nothing to give")) }
+        if wrapper.payloads[0].is_empty {
+            return Err(error_at(input, "a bare `Result` holds no value, so an `else` behind it has nothing to give"))
+        }
         ty = program.locals[wrapper.payloads[0][0]].ty
         if node.parts[1] >= 0 {
             written = type_at_node(node.parts[1])?
@@ -32,9 +42,13 @@ Resolver {
             slot = program.locals.count
             item = local(target, ty)
             program.locals.append(item)
-        } else { require_type(input, program.locals[slot].ty, ty)? }
+        } else {
+            require_type(input, program.locals[slot].ty, ty)?
+        }
         other = guard_fallback(node.parts[3], slot, ty)?
-        if fresh { active.append(slot) }
+        if fresh {
+            active.append(slot)
+        }
         site = site_at(index)
         id = program.statements.count
         program.statements.append(ProgramStmt { kind: Guard site: site local: slot guard_new: fresh inclusive: false args: [wrapped_id] blocks: [other] })
@@ -55,14 +69,20 @@ Resolver {
                 expr = expected_value(inner, ty)?
                 actual = program.expressions[expr].ty
                 if actual == UNIT_TYPE {
-                    if name_at(inner) != "exit" { return Err(error_at(inner, "this `else` leaves with `return`, `break`, `continue` or `exit`, or it gives {needed}")) }
+                    if name_at(inner) != "exit" {
+                        return Err(error_at(inner, "this `else` leaves with `return`, `break`, `continue` or `exit`, or it gives {needed}"))
+                    }
                 } else if actual != ty {
                     got = program.types[actual].name
                     why = "this `else` gives {type_article(got)} `{got}`, but the value in front of it holds {needed}"
                     return Err(error_at(inner, why))
                 }
                 site = site_at(inner)
-                tag: SyntaxKind = if actual == UNIT_TYPE { Evaluate } else { Assign }
+                tag: SyntaxKind = if actual == UNIT_TYPE {
+                    Evaluate
+                } else {
+                    Assign
+                }
                 items.append(program.statements.count)
                 program.statements.append(ProgramStmt { kind: tag site: site local: slot inclusive: false args: [expr] blocks: [] })
                 complete = true
@@ -72,7 +92,9 @@ Resolver {
             }
         }
         active = saved
-        if not complete { return Err(error_at(index, "this `else` leaves with `return`, `break`, `continue` or `exit`, or it gives {needed}")) }
+        if not complete {
+            return Err(error_at(index, "this `else` leaves with `return`, `break`, `continue` or `exit`, or it gives {needed}"))
+        }
         id = program.blocks.count
         program.blocks.append(ProgramBlock { statements: items })
         Ok(id)

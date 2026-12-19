@@ -125,11 +125,19 @@ Sink {
         }
         if settings.syslog {
             priority = "info"
-            if entry.level == "trace" or entry.level == "debug" { priority = "debug" }
-            if entry.level == "warn" { priority = "warning" }
-            if entry.level == "error" { priority = "err" }
+            if entry.level == "trace" or entry.level == "debug" {
+                priority = "debug"
+            }
+            if entry.level == "warn" {
+                priority = "warning"
+            }
+            if entry.level == "error" {
+                priority = "err"
+            }
             sent = capture("logger", ["-p" "user.{priority}" "--" entry.render(settings.structured)])?
-            if sent.code != 0 { return Err(sent.errors) }
+            if sent.code != 0 {
+                return Err(sent.errors)
+            }
         }
         if settings.console {
             print(entry.render(settings.console_json.value_or(settings.structured)))

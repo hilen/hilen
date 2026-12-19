@@ -23,19 +23,27 @@ bind_array<T>(items: [T]) -> Value {
 }
 
 array_json(text: Text, kind: I32) -> Result<Text> {
-    if not text.starts_with("\{") or not text.ends_with("}") { return Err("unsupported array bounds") }
+    if not text.starts_with("\{") or not text.ends_with("}") {
+        return Err("unsupported array bounds")
+    }
     last = text.size - 1
     i = 1
     output: [Text] = []
     while i < last {
         quoted = text.byte(i) == '"'
-        if quoted { i++ }
+        if quoted {
+            i++
+        }
         start = i
         value = ""
         while i < last {
             c = text.byte(i)
-            if quoted and c == '"' or not quoted and c == ',' { break }
-            if not quoted and c == '{' { return Err("multidimensional array") }
+            if quoted and c == '"' or not quoted and c == ',' {
+                break
+            }
+            if not quoted and c == '{' {
+                return Err("multidimensional array")
+            }
             if c == '\\' {
                 value += text.part(start, i - 1)
                 i++
@@ -43,21 +51,39 @@ array_json(text: Text, kind: I32) -> Result<Text> {
             }
             i++
         }
-        if i > last { return Err("invalid array escape") }
+        if i > last {
+            return Err("invalid array escape")
+        }
         value += text.part(start, i - 1)
         if quoted {
-            if i >= last { return Err("missing array quote") }
+            if i >= last {
+                return Err("missing array quote")
+            }
             i++
         }
-        if not quoted and value == "NULL" { output.append("null") }
-        else if kind == 6 { output.append(json(value)) }
-        else if kind == 12 { output.append(if value == "t" { "true" } else { "false" }) }
+        if not quoted and value == "NULL" {
+            output.append("null")
+        }
+        else if kind == 6 {
+            output.append(json(value))
+        }
+        else if kind == 12 {
+            output.append(if value == "t" {
+                    "true"
+                } else {
+                    "false"
+            })
+        }
         else {
-            if value == "Infinity" or value == "-Infinity" or value == "NaN" { return Err("nonfinite array value") }
+            if value == "Infinity" or value == "-Infinity" or value == "NaN" {
+                return Err("nonfinite array value")
+            }
             output.append(value.clone())
         }
         if i < last {
-            if text.byte(i) != ',' { return Err("invalid array separator") }
+            if text.byte(i) != ',' {
+                return Err("invalid array separator")
+            }
             i++
         }
     }
@@ -68,19 +94,43 @@ array_kind<T>(items: [T]) -> I32 = T.type {
     Text 6
     Bool 12
     Number(n) {
-        if n.real { if n.bits == 32 { 10 } else { 11 } }
-        else if n.bits <= 8 or n.bits == 16 and n.signed { 7 }
-        else if n.bits <= 16 or n.bits == 32 and n.signed { 8 }
-        else { 9 }
+        if n.real {
+            if n.bits == 32 {
+                10
+            } else {
+                11
+            }
+        }
+        else if n.bits <= 8 or n.bits == 16 and n.signed {
+            7
+        }
+        else if n.bits <= 16 or n.bits == 32 and n.signed {
+            8
+        }
+        else {
+            9
+        }
     }
     Option(inner) inner {
         Text 6
         Bool 12
         Number(n) {
-            if n.real { if n.bits == 32 { 10 } else { 11 } }
-            else if n.bits <= 8 or n.bits == 16 and n.signed { 7 }
-            else if n.bits <= 16 or n.bits == 32 and n.signed { 8 }
-            else { 9 }
+            if n.real {
+                if n.bits == 32 {
+                    10
+                } else {
+                    11
+                }
+            }
+            else if n.bits <= 8 or n.bits == 16 and n.signed {
+                7
+            }
+            else if n.bits <= 16 or n.bits == 32 and n.signed {
+                8
+            }
+            else {
+                9
+            }
         }
         _ refuse("unsupported nullable array element")
     }

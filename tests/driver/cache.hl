@@ -6,18 +6,32 @@ test a_program_is_fresh_for_the_key_it_was_built_from {
 fresh_program(driver: Driver) -> Result {
     for entry in ["main" "hello"] {
         args = ["run" "main.hl"]
-        if entry != "main" { args.append(entry.clone()) }
-        wanted = if entry == "main" { "1\n" } else { "2\n" }
+        if entry != "main" {
+            args.append(entry.clone())
+        }
+        wanted = if entry == "main" {
+            "1\n"
+        } else {
+            "2\n"
+        }
         for i = 0..2 {
             result = driver.launch(args.clone())?
-            if result.code != 0 or result.output != wanted { return Err(result.errors) }
-            if result.errors.starts_with("no change") != (i == 1) { return Err(result.errors) }
+            if result.code != 0 or result.output != wanted {
+                return Err(result.errors)
+            }
+            if result.errors.starts_with("no change") != (i == 1) {
+                return Err(result.errors)
+            }
         }
     }
     changed = driver.launch(["run" "-O1" "main.hl"])?
-    if changed.code != 0 or not changed.errors.starts_with("built in ") { return Err(changed.errors) }
+    if changed.code != 0 or not changed.errors.starts_with("built in ") {
+        return Err(changed.errors)
+    }
     other = driver.launch(["run" "main.hl" "hello"])?
-    if other.output != "2\n" or not other.errors.starts_with("no change") { return Err(other.errors) }
+    if other.output != "2\n" or not other.errors.starts_with("no change") {
+        return Err(other.errors)
+    }
     Ok
 }
 
@@ -30,12 +44,20 @@ published_image(driver: Driver) -> Result {
     target = driver.path("target/main")
     folder = parent_folder(resolve_path(target)?)
     image = join_path(folder, "image")
-    if run("/usr/bin/cmp", [target.clone() image.clone()])? != 0 { return Err("incomplete image") }
+    if run("/usr/bin/cmp", [target.clone() image.clone()])? != 0 {
+        return Err("incomplete image")
+    }
     failed = driver.failure(["-fno-such-hilen-option" "main.hl"])?
-    if not failed.contains("cc exited") { return Err(failed) }
-    if run("/usr/bin/cmp", [target.clone() image])? != 0 { return Err("failed build changed program") }
+    if not failed.contains("cc exited") {
+        return Err(failed)
+    }
+    if run("/usr/bin/cmp", [target.clone() image])? != 0 {
+        return Err("failed build changed program")
+    }
     output = capture(target, [])?
-    if output.code != 0 or output.output != "7\n" { return Err(output.errors) }
+    if output.code != 0 or output.output != "7\n" {
+        return Err(output.errors)
+    }
     for name in read_folder(parent_folder(folder.clone()))? {
         path = join_path(parent_folder(folder.clone()), name.clone())
         if folder_exists(path) and not is_symlink(path) and path != folder {
@@ -56,11 +78,17 @@ replace_program(driver: Driver) -> Result {
         driver.write("main.hl", "main \{ print({value}) }")?
         driver.success(["main.hl"])?
         info = capture("/usr/bin/stat", ["-L" "-f" "%i" target.clone()])?
-        if info.code != 0 or info.output.is_empty { return Err(info.errors) }
-        if not previous.is_empty and info.output != previous { return Err("changed file identity") }
+        if info.code != 0 or info.output.is_empty {
+            return Err(info.errors)
+        }
+        if not previous.is_empty and info.output != previous {
+            return Err("changed file identity")
+        }
         previous = info.output.clone()
         ran = capture(target, [])?
-        if ran.code != 0 or ran.output != "{value}\n" { return Err(ran.errors) }
+        if ran.code != 0 or ran.output != "{value}\n" {
+            return Err(ran.errors)
+        }
     }
     Ok
 }

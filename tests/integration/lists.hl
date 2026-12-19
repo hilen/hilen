@@ -414,37 +414,37 @@ test a_wrong_index_or_key_stops_the_program {
 
 test a_library_gives_and_takes_lists {
     runs = project_runs([
-        `geo/hilen.toml`: `[package]
-        name = "geo"
-        `
-        `geo/numbers.hl`: `evens F64 -> [F64] {
-            found: [F64] = []
-            for i = 1..=a {
-                if i / 2 == floor(i / 2) {
-                    found.append(i)
+            `geo/hilen.toml`: `[package]
+            name = "geo"
+            `
+            `geo/numbers.hl`: `evens F64 -> [F64] {
+                found: [F64] = []
+                for i = 1..=a {
+                    if i / 2 == floor(i / 2) {
+                        found.append(i)
+                    }
                 }
+                found
             }
-            found
-        }
 
-        first [F64] -> F64? = if a.is_empty { None } else { Some(a[0]) }
-        `
-        `geo/export.hl`: `evens
-        first
-        `
-        `app/hilen.toml`: `[package]
-        name = "app"
+            first [F64] -> F64? = if a.is_empty { None } else { Some(a[0]) }
+            `
+            `geo/export.hl`: `evens
+            first
+            `
+            `app/hilen.toml`: `[package]
+            name = "app"
 
-        [dependencies]
-        geo = { path = "../geo" }
-        `
-        `app/main.hl`: `main {
-            print(evens(6))
-            print(first(evens(6)))
-            print(first(evens(1)))
-        }
-        `
-    ], [[`run` `app`] [`export` `geo`]])!
+            [dependencies]
+            geo = { path = "../geo" }
+            `
+            `app/main.hl`: `main {
+                print(evens(6))
+                print(first(evens(6)))
+                print(first(evens(1)))
+            }
+            `
+        ], [[`run` `app`] [`export` `geo`]])!
     expect(runs[0].code == 0)
     expect(runs[0].output == `[2 4 6]
     Some(2)
@@ -458,55 +458,55 @@ test a_library_gives_and_takes_lists {
 
 test a_library_gives_and_takes_functions {
     runs = project_runs([
-        `geo/hilen.toml`: `[package]
-        name = "geo"
-        `
-        `geo/values.hl`: `apply(f: F64 -> F64, x: F64) = f(x)
+            `geo/hilen.toml`: `[package]
+            name = "geo"
+            `
+            `geo/values.hl`: `apply(f: F64 -> F64, x: F64) = f(x)
 
-        folded(f: (F64, F64) -> F64, x: F64) -> F64 {
-            f(x, 1) + f(x, 2) + f(x, 3) + f(x, 4) + f(x, 5) + f(x, 6) + f(x, 7) + f(x, 8) + f(x, 9) + f(x, 10) + f(x, 11) + f(x, 12)
-        }
+            folded(f: (F64, F64) -> F64, x: F64) -> F64 {
+                f(x, 1) + f(x, 2) + f(x, 3) + f(x, 4) + f(x, 5) + f(x, 6) + f(x, 7) + f(x, 8) + f(x, 9) + f(x, 10) + f(x, 11) + f(x, 12)
+            }
 
-        adder F64 -> F64 -> F64 {
-            k = a
-            a + k
-        }
+            adder F64 -> F64 -> F64 {
+                k = a
+                a + k
+            }
 
-        maker F64 {
-            k = a
-            g: F64 -> F64 = a * k
-            g
-        }
+            maker F64 {
+                k = a
+                g: F64 -> F64 = a * k
+                g
+            }
 
-        scaled [F64] -> [F64] {
-            k = a.count * 1 + a.count * 2 + a.count * 3 + a.count * 4 + a.count * 5 + a.count * 6 + a.count * 7 + a.count * 8
-            a.map(a * F64(k))
-        }
-        `
-        `geo/export.hl`: `apply
-        folded
-        adder
-        maker
-        scaled
-        `
-        `app/hilen.toml`: `[package]
-        name = "app"
+            scaled [F64] -> [F64] {
+                k = a.count * 1 + a.count * 2 + a.count * 3 + a.count * 4 + a.count * 5 + a.count * 6 + a.count * 7 + a.count * 8
+                a.map(a * F64(k))
+            }
+            `
+            `geo/export.hl`: `apply
+            folded
+            adder
+            maker
+            scaled
+            `
+            `app/hilen.toml`: `[package]
+            name = "app"
 
-        [dependencies]
-        geo = { path = "../geo" }
-        `
-        `app/main.hl`: `main {
-            print(apply(a + 1, 2))
-            print(geo.apply(sqrt, 16))
-            print(folded(a * b, 2))
-            add = adder(10)
-            print(add(5))
-            m = maker(3)
-            print(m(4))
-            print(scaled([1 2]))
-        }
-        `
-    ], [[`run` `app`] [`export` `geo`]])!
+            [dependencies]
+            geo = { path = "../geo" }
+            `
+            `app/main.hl`: `main {
+                print(apply(a + 1, 2))
+                print(geo.apply(sqrt, 16))
+                print(folded(a * b, 2))
+                add = adder(10)
+                print(add(5))
+                m = maker(3)
+                print(m(4))
+                print(scaled([1 2]))
+            }
+            `
+        ], [[`run` `app`] [`export` `geo`]])!
     expect(runs[0].code == 0)
     expect(runs[0].output == `3
     4

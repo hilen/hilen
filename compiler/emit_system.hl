@@ -154,10 +154,18 @@ CEmitter {
             run_call(id, expr, collect)
         } else {
             result = "Result"
-            if name == "tcp_receive" or name == "read_symlink" or name == "resolve_path" or name == "read_file" or name == "current_folder" or name == "hostname" or name == "home" or name == "from_bytes" { result = "Result_Text" }
-            if name == "file_info" { result = "Result_FileInfo" }
-            if name == "read_bytes" { result = "Result_U8_list" }
-            if name == "read_folder" { result = "Result_Text_list" }
+            if name == "tcp_receive" or name == "read_symlink" or name == "resolve_path" or name == "read_file" or name == "current_folder" or name == "hostname" or name == "home" or name == "from_bytes" {
+                result = "Result_Text"
+            }
+            if name == "file_info" {
+                result = "Result_FileInfo"
+            }
+            if name == "read_bytes" {
+                result = "Result_U8_list"
+            }
+            if name == "read_folder" {
+                result = "Result_Text_list"
+            }
             source += "    {result} r{id} = {call};\n"
         }
         source += "    {ty} t{id} = \{.tag = {ok}};\n    if (r{id}.tag == RESULT_ERR) \{\n"
@@ -184,7 +192,13 @@ CEmitter {
                 source += "        t{id}.f{fields[0]} = {item}.code;\n"
                 source += "        Text_drop({item}.output);\n        Text_drop({item}.errors);\n"
             } else {
-                convert = if name == "read_folder" { "texts" } else if name == "read_bytes" { "bytes" } else { "text" }
+                convert = if name == "read_folder" {
+                    "texts"
+                } else if name == "read_bytes" {
+                    "bytes"
+                } else {
+                    "text"
+                }
                 source += "        t{id}.f{fields[0]} = h_import_{convert}({item});\n"
             }
         }

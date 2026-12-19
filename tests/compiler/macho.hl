@@ -56,7 +56,9 @@ test an_unreadable_object_leaves_the_system_list_in_use {
     bytes = object_bytes(["_puts"], [1])
     write_bytes(good, bytes.clone())!
     for size in [0 4 32 40 56 bytes.count - 1] {
-        if size > 0 { write_bytes(bad, bytes.slice(0, size - 1).clone())! }
+        if size > 0 {
+            write_bytes(bad, bytes.slice(0, size - 1).clone())!
+        }
         compiler.small_list(out.clone(), "arm64-macos", [good.clone() bad.clone()]) {
             Some(_) expect(false)
             None expect(not file_exists(out))

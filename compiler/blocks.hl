@@ -13,21 +13,29 @@ SyntaxParser {
             owner = node(TypeName, id, [library NO_INDEX args])
         }
         id = name?
-        if not capital(id) and (owner >= 0 or not word(id, "_")) { return Err("expected a case") }
+        if not capital(id) and (owner >= 0 or not word(id, "_")) {
+            return Err("expected a case")
+        }
         parts: [I64] = [owner]
         if not word(id, "_") and tight(at) and take(LeftParen) {
             while peek != LexKind.RightParen {
                 if capital(at) or qualified(at) and kind(at + 3) == LexKind.Dot {
                     parts.append(pattern?)
                 } else {
-                    if peek == LexKind.Comma { return Err("the names of a case have no `,` between them") }
+                    if peek == LexKind.Comma {
+                        return Err("the names of a case have no `,` between them")
+                    }
                     binding = name?
                     ty = -1
-                    if not word(binding, "_") and take(Colon) { ty = read_type(false)? }
+                    if not word(binding, "_") and take(Colon) {
+                        ty = read_type(false)?
+                    }
                     parts.append(node(Bind, binding, [ty]))
                 }
             }
-            if parts.count == 1 { return Err("empty case pattern") }
+            if parts.count == 1 {
+                return Err("empty case pattern")
+            }
             at++
         }
         Ok(node(Pattern, id, parts))
@@ -42,7 +50,9 @@ SyntaxParser {
         while peek != LexKind.RightBrace {
             head = pattern?
             start = nodes[head].token
-            if peek == LexKind.FatArrow { at++ }
+            if peek == LexKind.FatArrow {
+                at++
+            }
             if ended {
                 at = start
                 label = tokens[start].value
@@ -52,7 +62,9 @@ SyntaxParser {
             if peek == LexKind.LeftBrace {
                 body = block?
             } else {
-                if peek == LexKind.LeftParen { mark(ArmParen) }
+                if peek == LexKind.LeftParen {
+                    mark(ArmParen)
+                }
                 inner = expression?
                 body = node(Tail, start, [inner])
             }
@@ -82,16 +94,22 @@ SyntaxParser {
     loop_statement -> Result<I64> {
         id = name?
         ty = -1
-        if take(Colon) { ty = read_type(false)? }
+        if take(Colon) {
+            ty = read_type(false)?
+        }
         each = take(In)
-        if not each { need(Equals)? }
+        if not each {
+            need(Equals)?
+        }
         first = condition?
         if each and peek != LexKind.DotDot and peek != LexKind.DotDotEqual {
             body = block?
             return Ok(node(EachLoop, id, [ty first body]))
         }
         dots = at
-        if not take(DotDotEqual) { need(DotDot)? }
+        if not take(DotDotEqual) {
+            need(DotDot)?
+        }
         last = condition?
         body = block?
         Ok(node(ForLoop, id, [ty first last dots body]))
@@ -103,7 +121,9 @@ SyntaxParser {
         if fresh or peek == LexKind.Ident and kind(at + 1) == LexKind.Colon {
             id = name?
             ty = -1
-            if take(Colon) { ty = read_type(true)? }
+            if take(Colon) {
+                ty = read_type(true)?
+            }
             equals = at
             need(Equals)?
             value = expression?
@@ -119,15 +139,27 @@ SyntaxParser {
             body = block?
             return Ok(node(WhileLoop, start, [test_value body]))
         }
-        if take(For) { return loop_statement }
+        if take(For) {
+            return loop_statement
+        }
         if take(Return) {
             value = -1
-            if not ended { value = expression? }
+            if not ended {
+                value = expression?
+            }
             return Ok(node(Leave, start, [value]))
         }
-        if take(Break) { return Ok(leaf(BreakLoop, start)) }
-        if take(Continue) { return Ok(leaf(ContinueLoop, start)) }
-        left = if take(If) { branch(start)? } else { expression? }
+        if take(Break) {
+            return Ok(leaf(BreakLoop, start))
+        }
+        if take(Continue) {
+            return Ok(leaf(ContinueLoop, start))
+        }
+        left = if take(If) {
+            branch(start)?
+        } else {
+            expression?
+        }
         op = at
         if take(Equals) {
             value = expression?
@@ -137,14 +169,20 @@ SyntaxParser {
             }
             return Ok(node(Assign, op, [left value]))
         }
-        if take(PlusPlus) { return Ok(node(Update, op, [left NO_INDEX])) }
+        if take(PlusPlus) {
+            return Ok(node(Update, op, [left NO_INDEX]))
+        }
         if take(PlusEquals) {
             value = expression?
             return Ok(node(Update, op, [left value]))
         }
-        if peek == LexKind.RightBrace { return Ok(node(Tail, op, [left])) }
+        if peek == LexKind.RightBrace {
+            return Ok(node(Tail, op, [left]))
+        }
         if take(Semicolon) {
-            if peek != LexKind.RightBrace { at = op return Err("a `;` stands only behind the last value of a block, which the block then does not give") }
+            if peek != LexKind.RightBrace {
+                at = op return Err("a `;` stands only behind the last value of a block, which the block then does not give")
+            }
             return Ok(node(Discard, op, [left]))
         }
         Ok(node(Evaluate, start, [left]))
@@ -158,7 +196,9 @@ SyntaxParser {
         items: [I64] = []
         while not take(RightBrace) {
             items.append(statement?)
-            if peek == LexKind.Semicolon { return Err("a `;` stands only behind the last value of a block, which the block then does not give") }
+            if peek == LexKind.Semicolon {
+                return Err("a `;` stands only behind the last value of a block, which the block then does not give")
+            }
         }
         mode = saved
         Ok(node(Block, start, items))

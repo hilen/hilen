@@ -1,4 +1,3 @@
-
 test hilen_parses_its_own_sources_and_keeps_locations {
     source = `check -> Result {
         names = read_folder("compiler")?
@@ -72,20 +71,24 @@ test the_object_reader_agrees_with_nm_across_objects {
     files["a.c"] = `extern int local(void); extern int puts(const char *); int main(void) { return puts("ok") + local(); }`
     files["b.c"] = `extern int puts(const char *); extern int getchar(void); int local(void) { return puts("again") + getchar(); }`
     runs = project_steps(files, [
-        ProjectStep.Tool("cc" ["-arch" "arm64" "-c" "a.c"])
-        ProjectStep.Tool("cc" ["-arch" "arm64" "-c" "b.c"])
-        ProjectStep.Tool("nm" ["-g" "a.o" "b.o"])
-        ProjectStep.Tool("/bin/sh" ["-c" `head -c 40 b.o > bad.o`])
-        ProjectStep.Invoke(["run" "app"])
-        ProjectStep.Tool("/bin/cat" ["names.tbd"])
-        ProjectStep.Missing("bad.tbd")
+            ProjectStep.Tool("cc" ["-arch" "arm64" "-c" "a.c"])
+            ProjectStep.Tool("cc" ["-arch" "arm64" "-c" "b.c"])
+            ProjectStep.Tool("nm" ["-g" "a.o" "b.o"])
+            ProjectStep.Tool("/bin/sh" ["-c" `head -c 40 b.o > bad.o`])
+            ProjectStep.Invoke(["run" "app"])
+            ProjectStep.Tool("/bin/cat" ["names.tbd"])
+            ProjectStep.Missing("bad.tbd")
     ])!
     needed = Set<Text>()
     defined = Set<Text>()
     for line in runs[2].output.lines {
         parts = line.words
-        if parts.count == 2 and parts[0] == "U" { needed.insert(parts[1].clone()); }
-        if parts.count == 3 { defined.insert(parts[2].clone()); }
+        if parts.count == 2 and parts[0] == "U" {
+            needed.insert(parts[1].clone());
+        }
+        if parts.count == 3 {
+            defined.insert(parts[2].clone());
+        }
     }
     names = needed.difference(defined).values.sorted
     expect(names.contains("_puts"))

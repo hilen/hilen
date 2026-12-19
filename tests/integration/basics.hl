@@ -77,8 +77,8 @@ test operators_follow_the_order_of_hilen {
 
 test numbers_print_in_their_shortest_form {
     found = values([
-        "100" "1500" "-0.0" "0.0 * -1" "1.0 / 3" "0.1 + 0.2"
-        "1e20" "1.5e-7" "1.0 / 0" "-1.0 / 0" "0.0 / 0 - 0.0 / 0"
+            "100" "1500" "-0.0" "0.0 * -1" "1.0 / 3" "0.1 + 0.2"
+            "1e20" "1.5e-7" "1.0 / 0" "-1.0 / 0" "0.0 / 0 - 0.0 / 0"
     ])
     expect(found == `100
     1500

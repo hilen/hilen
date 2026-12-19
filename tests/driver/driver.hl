@@ -3,7 +3,9 @@ reader_case(driver: Driver) -> Result {
     if output != `true
     true
     false
-    ` { return Err(output) }
+    ` {
+        return Err(output)
+    }
     Ok
 }
 
@@ -16,7 +18,9 @@ test reader_helpers_load_without_the_decoders {
 
 manifest_case(driver: Driver) -> Result {
     message = driver.failure(["run" "app"])?
-    if message != "app: missing hilen.toml\n" { return Err(message) }
+    if message != "app: missing hilen.toml\n" {
+        return Err(message)
+    }
     Ok
 }
 
@@ -27,7 +31,9 @@ test a_project_folder_needs_a_manifest {
 check_manifest(driver: Driver, source: Text, reason: Text) -> Result {
     driver.write("app/hilen.toml", source)?
     message = driver.failure(["run" "app"])?
-    if message != "app/hilen.toml:{reason}\n" { return Err(message) }
+    if message != "app/hilen.toml:{reason}\n" {
+        return Err(message)
+    }
     Ok
 }
 
@@ -60,32 +66,36 @@ private_case(driver: Driver) -> Result {
         } else {
             #`unknown function `hidden``#
         }
-        if not message.starts_with("app/main.hl:1:") or not message.ends_with("{expected}\n") { return Err(message) }
+        if not message.starts_with("app/main.hl:1:") or not message.ends_with("{expected}\n") {
+            return Err(message)
+        }
     }
     Ok
 }
 
 test private_library_functions_stay_private {
     driver_case([
-        "geo/hilen.toml": `[package]
-        name = "geo"
-        `
-        "geo/export.hl": "visible\n"
-        "geo/calc.hl": `hidden(x: I64) -> I64 = x + 1
-        visible(x: I64) -> I64 = hidden(x)
-        `
-        "app/hilen.toml": `[package]
-        name = "app"
+            "geo/hilen.toml": `[package]
+            name = "geo"
+            `
+            "geo/export.hl": "visible\n"
+            "geo/calc.hl": `hidden(x: I64) -> I64 = x + 1
+            visible(x: I64) -> I64 = hidden(x)
+            `
+            "app/hilen.toml": `[package]
+            name = "app"
 
-        [dependencies]
-        geo = { path = "../geo" }
-        `
-    ], private_case)!
+            [dependencies]
+            geo = { path = "../geo" }
+            `
+        ], private_case)!
 }
 
 preserved_case(driver: Driver) -> Result {
     message = driver.failure(["main.hl" "out"])?
-    if message != "out: output folder must be empty\n" { return Err(message) }
+    if message != "out: output folder must be empty\n" {
+        return Err(message)
+    }
     header = read_file(driver.path("out/program.h"))?
     if header != "keep" or file_exists(driver.path("out/program.c")) or file_exists(driver.path("out/program")) {
         return Err("output changed")
@@ -128,7 +138,9 @@ tool_folder(root: Text) -> Result<Text> {
                 break
             }
         }
-        if not is_symlink(link) { return Err("missing {tool}") }
+        if not is_symlink(link) {
+            return Err("missing {tool}")
+        }
     }
     Ok(tools)
 }
@@ -137,33 +149,49 @@ isolated_case(driver: Driver) -> Result {
     copy = driver.path("standalone")
     copy_file(driver.compiler, copy)?
     mode = capture("/bin/chmod", ["755" copy.clone()])?
-    if mode.code != 0 { return Err(mode.errors) }
+    if mode.code != 0 {
+        return Err(mode.errors)
+    }
     tools = tool_folder(driver.root.clone())?
     result = capture_with(copy, ["run" "main.hl"], driver.root, [
-        "PATH": tools
-        "XDG_CACHE_HOME": driver.path("cache")
-        "HILEN_SAMPLE": "example"
+            "PATH": tools
+            "XDG_CACHE_HOME": driver.path("cache")
+            "HILEN_SAMPLE": "example"
     ])?
-    if result.code != 0 { return Err(result.errors) }
+    if result.code != 0 {
+        return Err(result.errors)
+    }
     if result.output != `sample.txt
     true
     hello
     0
     example
     0
-    ` { return Err(result.output) }
-    if folder_exists(driver.path("data")) { return Err("data folder left behind") }
+    ` {
+        return Err(result.output)
+    }
+    if folder_exists(driver.path("data")) {
+        return Err("data folder left behind")
+    }
     generated = driver.path("target/.c/main")
     builds: [Text] = []
     for name in read_folder(generated)? {
         path = join_path(generated, name.clone())
-        if not is_symlink(path) and folder_exists(path) { builds.append(path) }
+        if not is_symlink(path) and folder_exists(path) {
+            builds.append(path)
+        }
     }
-    if builds.count != 1 { return Err("expected one build: {builds}") }
+    if builds.count != 1 {
+        return Err("expected one build: {builds}")
+    }
     headers = join_path(generated, "std")
-    if not is_symlink(headers) or not file_exists(join_path(headers, "std.h")) { return Err("missing headers") }
+    if not is_symlink(headers) or not file_exists(join_path(headers, "std.h")) {
+        return Err("missing headers")
+    }
     actual = resolve_path(headers)?
     expected = resolve_path(join_path(builds[0], "std"))?
-    if actual != expected { return Err(actual) }
+    if actual != expected {
+        return Err(actual)
+    }
     Ok
 }

@@ -36,48 +36,48 @@ test script_path_errors_leave_the_folder_unchanged {
 
 test binary_files_and_text_preserve_bytes {
     runs = project_runs([
-        `main.hl`: `check_bytes -> Result {
-            path = "bytes.bin"
-            write_bytes(path, [])?
-            empty = read_bytes(path)?
-            print(empty.count)
-            bytes: [U8] = []
-            for i = 0..256 {
-                bytes.append(U8(i))
-            }
-            write_bytes(path, bytes)?
-            append_bytes(path, [0 255])?
-            read = read_bytes(path)?
-            print(read.count)
-            for i = 0..256 {
-                if read[i] != U8(i) {
-                    return Err("wrong byte")
+            `main.hl`: `check_bytes -> Result {
+                path = "bytes.bin"
+                write_bytes(path, [])?
+                empty = read_bytes(path)?
+                print(empty.count)
+                bytes: [U8] = []
+                for i = 0..256 {
+                    bytes.append(U8(i))
                 }
+                write_bytes(path, bytes)?
+                append_bytes(path, [0 255])?
+                read = read_bytes(path)?
+                print(read.count)
+                for i = 0..256 {
+                    if read[i] != U8(i) {
+                        return Err("wrong byte")
+                    }
+                }
+                print(read[256])
+                print(read[257])
+                read[0] = 9
+                write_bytes(path, [read[0]])?
+                short = read_bytes(path)?
+                print(short)
+                text = "aė水🍐"
+                copy = Text.from_bytes(text.bytes)?
+                print(copy == text)
+                zero = Text.from_bytes([0 65])?
+                print(zero.bytes)
+                print(Text.from_bytes([192 128]))
+                print(Text.from_bytes([237 160 128]))
+                print(Text.from_bytes([244 144 128 128]))
+                print(Text.from_bytes([226 130]))
+                Ok
             }
-            print(read[256])
-            print(read[257])
-            read[0] = 9
-            write_bytes(path, [read[0]])?
-            short = read_bytes(path)?
-            print(short)
-            text = "aė水🍐"
-            copy = Text.from_bytes(text.bytes)?
-            print(copy == text)
-            zero = Text.from_bytes([0 65])?
-            print(zero.bytes)
-            print(Text.from_bytes([192 128]))
-            print(Text.from_bytes([237 160 128]))
-            print(Text.from_bytes([244 144 128 128]))
-            print(Text.from_bytes([226 130]))
-            Ok
-        }
 
-        main {
-            print(check_bytes())
-            print(read_bytes("missing.bin"))
-        }
-        `
-    ], [[`run` `main.hl`]])!
+            main {
+                print(check_bytes())
+                print(read_bytes("missing.bin"))
+            }
+            `
+        ], [[`run` `main.hl`]])!
     expect(runs[0].code == 0)
     expect(runs[0].output == `0
     258
@@ -216,9 +216,9 @@ file_inputs -> [Text: Text] {
 
 test a_program_makes_reads_and_removes_files {
     runs = project_steps(file_inputs, [
-        ProjectStep.Invoke(["run" "main.hl"])
-        ProjectStep.Missing("data")
-        ProjectStep.CheckFile("lines.txt")
+            ProjectStep.Invoke(["run" "main.hl"])
+            ProjectStep.Missing("data")
+            ProjectStep.CheckFile("lines.txt")
     ])!
     expect(runs[0].code == 0)
     expect(runs[0].output == FILE_OUTPUT)
@@ -226,8 +226,8 @@ test a_program_makes_reads_and_removes_files {
 
 test every_text_of_a_file_is_freed {
     runs = project_steps(file_inputs, [
-        ProjectStep.Invoke(["main.hl"])
-        ProjectStep.Execute("target/main" ["HILEN_LISTS": "1"])
+            ProjectStep.Invoke(["main.hl"])
+            ProjectStep.Execute("target/main" ["HILEN_LISTS": "1"])
     ])!
     expect(runs[0].code == 0)
     expect(runs[1].code == 0)

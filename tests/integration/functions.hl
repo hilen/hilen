@@ -384,29 +384,29 @@ test a_wrong_function_value_is_refused {
 
 test a_library_accepts_plain_functions_and_captured_values {
     runs = project_runs([
-        `geo/hilen.toml`: `[package]
-        name = "geo"
-        `
-        `geo/export.hl`: `apply
-        `
-        `geo/apply.hl`: `apply(f: F64 -> F64, x: F64) = f(f(x))
-        `
-        `app/hilen.toml`: `[package]
-        name = "app"
+            `geo/hilen.toml`: `[package]
+            name = "geo"
+            `
+            `geo/export.hl`: `apply
+            `
+            `geo/apply.hl`: `apply(f: F64 -> F64, x: F64) = f(f(x))
+            `
+            `app/hilen.toml`: `[package]
+            name = "app"
 
-        [dependencies]
-        geo = { path = "../geo" }
-        `
-        `app/main.hl`: `double F64 = a * 2
+            [dependencies]
+            geo = { path = "../geo" }
+            `
+            `app/main.hl`: `double F64 = a * 2
 
-        main {
-            step = 3
-            add: F64 -> F64 = a + step
-            print(geo.apply(double, 4))
-            print(geo.apply(add, 4))
-        }
-        `
-    ], [[`run` `app`]])!
+            main {
+                step = 3
+                add: F64 -> F64 = a + step
+                print(geo.apply(double, 4))
+                print(geo.apply(add, 4))
+            }
+            `
+        ], [[`run` `app`]])!
     expect(runs[0].code == 0)
     expect(runs[0].output == `16
     10

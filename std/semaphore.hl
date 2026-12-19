@@ -13,12 +13,15 @@ Semaphore { handle: GateHandle }
 Permit { handle: SlotHandle }
 
 semaphore(count: I64) -> Result<Semaphore> {
-    if count <= 0 { return Err("expected a positive permit count") }
+    if count <= 0 {
+        return Err("expected a positive permit count")
+    }
     Ok(Semaphore { handle: hl_semaphore(count) })
 }
 
 Semaphore {
     clone { hl_gate_clone(handle) }
+
     drop { hl_gate_drop(handle) }
 
     async acquire -> Result<Permit> {
@@ -38,5 +41,6 @@ Semaphore {
 
 Permit {
     clone { hl_slot_clone(handle) }
+
     drop { hl_slot_drop(handle) }
 }

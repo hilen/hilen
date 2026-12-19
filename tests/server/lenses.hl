@@ -83,7 +83,9 @@ test a_file_with_raw_texts_keeps_its_lens_and_its_colors {
     for i = 0..tokens.count {
         if i % 5 == 0 {
             line += tokens[i]
-            if colored.is_empty or tokens[i] != 0 { colored.append("{line}") }
+            if colored.is_empty or tokens[i] != 0 {
+                colored.append("{line}")
+            }
         }
     }
     expect(colored.join(" ") == "0 1 4 5 6 7 8 9 10")

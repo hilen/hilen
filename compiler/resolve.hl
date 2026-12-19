@@ -57,7 +57,9 @@ Resolver {
 
     array_type(element: I64) -> I64 {
         for id = 0..program.types.count {
-            if program.types[id].element == element { return id }
+            if program.types[id].element == element {
+                return id
+            }
         }
         name = "[{program.types[element].name}]"
         program.types.append(ProgramType { name: name fields: [] element: element })
@@ -65,9 +67,13 @@ Resolver {
     }
 
     dictionary_type(index: I64, key: I64, mapped: I64) -> Result<I64> {
-        if key <= UNIT_TYPE or mapped <= UNIT_TYPE { return Err(error_at(index, "expected dictionary key and value types")) }
+        if key <= UNIT_TYPE or mapped <= UNIT_TYPE {
+            return Err(error_at(index, "expected dictionary key and value types"))
+        }
         for id = 0..program.types.count {
-            if program.types[id].key == key and program.types[id].mapped == mapped and program.types[id].family.is_empty { return Ok(id) }
+            if program.types[id].key == key and program.types[id].mapped == mapped and program.types[id].family.is_empty {
+                return Ok(id)
+            }
         }
         location = site_at(index)
         key_sites.append(location)
@@ -80,15 +86,21 @@ Resolver {
 
     set_type(index: I64, args: I64) -> Result<I64> {
         params = node_at(args)
-        if params.parts.count != 1 { return Err(error_at(index, "Set needs a key type")) }
+        if params.parts.count != 1 {
+            return Err(error_at(index, "Set needs a key type"))
+        }
         key = type_at_node(params.parts[0])?
         make_set(index, key)
     }
 
     make_set(index: I64, key: I64) -> Result<I64> {
-        if key <= UNIT_TYPE { return Err(error_at(index, "expected a set element type")) }
+        if key <= UNIT_TYPE {
+            return Err(error_at(index, "expected a set element type"))
+        }
         for id = 0..program.types.count {
-            if program.types[id].key == key and program.types[id].family == "Set" { return Ok(id) }
+            if program.types[id].key == key and program.types[id].family == "Set" {
+                return Ok(id)
+            }
         }
         site = site_at(index)
         key_sites.append(site)
@@ -100,23 +112,41 @@ Resolver {
     }
 
     type_at_node(index: I64) -> Result<I64> {
-        if index < 0 { return Ok(UNIT_TYPE) }
+        if index < 0 {
+            return Ok(UNIT_TYPE)
+        }
         node = node_at(index)
-        if node.kind == SyntaxKind.FunctionType { return written_function(index) }
-        if node.kind == SyntaxKind.OptionalType { return wrapped_type(index) }
+        if node.kind == SyntaxKind.FunctionType {
+            return written_function(index)
+        }
+        if node.kind == SyntaxKind.OptionalType {
+            return wrapped_type(index)
+        }
         if node.kind == SyntaxKind.TypeName and node.parts[0] < 0 {
             family = name_at(index)
             fallback = default_names.index_of(family.clone()).value_or(NO_INDEX)
-            if fallback >= 0 { return Ok(default_types[fallback]) }
+            if fallback >= 0 {
+                return Ok(default_types[fallback])
+            }
             binding = bound_type(family)
-            if binding >= 0 { return Ok(binding) }
+            if binding >= 0 {
+                return Ok(binding)
+            }
             record = imported(index, -2, NO_INDEX)?
-            if record >= 0 { return written_record(index, record, node.parts[2]) }
-            if family == "Captured" and names.find(0, "Captured") < 0 { return Ok(captured_type(index)) }
-            if family == "Flag" { return Ok(BOOL_TYPE) }
+            if record >= 0 {
+                return written_record(index, record, node.parts[2])
+            }
+            if family == "Captured" and names.find(0, "Captured") < 0 {
+                return Ok(captured_type(index))
+            }
+            if family == "Flag" {
+                return Ok(BOOL_TYPE)
+            }
             if family == "Named" {
                 params = node_at(node.parts[2])
-                if params.parts.count != 1 { return Err(error_at(index, "Named needs one type")) }
+                if params.parts.count != 1 {
+                    return Err(error_at(index, "Named needs one type"))
+                }
                 return type_at_node(params.parts[0])
             }
             if family == "Array" or family == "Dictionary" {
@@ -130,25 +160,43 @@ Resolver {
                     mapped = type_at_node(params.parts[1])?
                     return dictionary_type(index, key, mapped)
                 }
-                if family == "Array" { return Err(error_at(index, "`Array` takes 1 type, like `Array<F64>`")) }
+                if family == "Array" {
+                    return Err(error_at(index, "`Array` takes 1 type, like `Array<F64>`"))
+                }
                 return Err(error_at(index, "`Dictionary` takes 2 types, like `Dictionary<Text, F64>`"))
             }
             if family == "Heap" or family == "Weak" {
                 params = node_at(node.parts[2])
-                if params.parts.count != 1 { return Err(error_at(index, "expected one type in {family}")) }
+                if params.parts.count != 1 {
+                    return Err(error_at(index, "expected one type in {family}"))
+                }
                 inner = type_at_node(params.parts[0])?
-                if inner == UNIT_TYPE { return Err(error_at(index, "expected a value type")) }
+                if inner == UNIT_TYPE {
+                    return Err(error_at(index, "expected a value type"))
+                }
                 return Ok(heap_type(family, inner))
             }
-            if async_family(family) { return async_type(index, family, node.parts[2]) }
-            if family == "Builder" { return written_builder(index, node.parts[2]) }
-            if family == "C" and names.find(0, "C") < 0 { return Ok(complex_type(index)) }
-            if family == "Set" { return set_type(index, node.parts[2]) }
-            if family == "Result" or family == "Option" { return wrapped_type(index) }
+            if async_family(family) {
+                return async_type(index, family, node.parts[2])
+            }
+            if family == "Builder" {
+                return written_builder(index, node.parts[2])
+            }
+            if family == "C" and names.find(0, "C") < 0 {
+                return Ok(complex_type(index))
+            }
+            if family == "Set" {
+                return set_type(index, node.parts[2])
+            }
+            if family == "Result" or family == "Option" {
+                return wrapped_type(index)
+            }
         }
         if node.kind == SyntaxKind.ArrayType {
             element = type_at_node(node.parts[0])?
-            if element == UNIT_TYPE { return Err(error_at(index, "invalid array element")) }
+            if element == UNIT_TYPE {
+                return Err(error_at(index, "invalid array element"))
+            }
             return Ok(array_type(element))
         }
         if node.kind == SyntaxKind.DictionaryType {
@@ -165,8 +213,12 @@ Resolver {
         }
         name = name_at(index)
         id = imported(index, 0, node.parts[0])?
-        if id < 0 and name == "T" { return Err(error_at(index, "`T` is known only in a template, and this code is in none")) }
-        if id < 0 { return Err(error_at(index, "unknown type `{name}`")) }
+        if id < 0 and name == "T" {
+            return Err(error_at(index, "`T` is known only in a template, and this code is in none"))
+        }
+        if id < 0 {
+            return Err(error_at(index, "unknown type `{name}`"))
+        }
         Ok(id)
     }
 
@@ -179,7 +231,9 @@ Resolver {
         while i > 0 {
             i = i - 1
             id = ids[i]
-            if program.locals[id].name == name { return id }
+            if program.locals[id].name == name {
+                return id
+            }
         }
         NO_INDEX
     }
@@ -194,30 +248,50 @@ Resolver {
         node = node_at(index)
         name = name_at(index)
         if owner < 0 and program.files[file].package.is_empty {
-            if name == "eprint" or name == "expect" { return Err(error_at(index, "`{name}` is built in and cannot be defined")) }
+            if name == "eprint" or name == "expect" {
+                return Err(error_at(index, "`{name}` is built in and cannot be defined"))
+            }
             if name == "env" or name == "read_line" or name == "read_input" or name == "read_file" or name == "now" or name == "time" or name == "clock" or name == "random" or name == "seed" or math_function(name) {
                 return Err(error_at(index, "`{name}` belongs to the standard library, a program cannot define it"))
             }
         }
-        if owner >= 0 and name.is_empty { name = "operator_{program.token(site_at(index)).kind}" }
-        if name == "operator_Minus" and node_at(node.parts[2]).parts.is_empty { name = "negate_Minus" }
-        if name == "operator_LeftBracket" and program.files[file].tree.tokens[node.parts[6] - 1].kind == LexKind.Equals { name = "operator_SetIndex" }
+        if owner >= 0 and name.is_empty {
+            name = "operator_{program.token(site_at(index)).kind}"
+        }
+        if name == "operator_Minus" and node_at(node.parts[2]).parts.is_empty {
+            name = "negate_Minus"
+        }
+        if name == "operator_LeftBracket" and program.files[file].tree.tokens[node.parts[6] - 1].kind == LexKind.Equals {
+            name = "operator_SetIndex"
+        }
         symbol = scoped(name.clone())
         family = 1
         if owner >= 0 {
             family = 3 + owner * 2
-            if node.kind == SyntaxKind.StaticMethod { family++ }
+            if node.kind == SyntaxKind.StaticMethod {
+                family++
+            }
             symbol = name.clone()
         }
-        if owner < 0 and specializing < 0 and register_known(index, symbol.clone()) { return Ok }
-        if specializing < 0 and (current_record < 0 or not node_at(node.parts[1]).parts.is_empty) and register_template(index, owner, symbol.clone(), family)? { return Ok }
-        if specializing >= 0 { symbol = "{symbol}<{specializing}:{concrete}>" }
+        if owner < 0 and specializing < 0 and register_known(index, symbol.clone()) {
+            return Ok
+        }
+        if specializing < 0 and (current_record < 0 or not node_at(node.parts[1]).parts.is_empty) and register_template(index, owner, symbol.clone(), family)? {
+            return Ok
+        }
+        if specializing >= 0 {
+            symbol = "{symbol}<{specializing}:{concrete}>"
+        }
         if specializing < 0 and binary_template(name) and names.find(family, symbol.clone()) >= 0 {
             overloads.insert("{owner}.{name}");
         }
         if not binary_template(name) and (names.find(family, symbol.clone()) >= 0 or specializing < 0 and names.find(-family - 3, symbol.clone()) >= 0) {
             if owner >= 0 {
-                what = if node.kind == SyntaxKind.StaticMethod { "`static` function" } else { "method" }
+                what = if node.kind == SyntaxKind.StaticMethod {
+                    "`static` function"
+                } else {
+                    "method"
+                }
                 return Err(error_at(index, "{what} `{name}` is defined twice for `{program.types[owner].name}`"))
             }
             return Err(error_at(index, "function `{name}` is defined twice"))
@@ -234,7 +308,9 @@ Resolver {
         for param in parameters.parts {
             part = node_at(param)
             if part.kind == SyntaxKind.Receiver {
-                if self_id < 0 or param != parameters.parts[0] { return Err(error_at(param, "unexpected receiver")) }
+                if self_id < 0 or param != parameters.parts[0] {
+                    return Err(error_at(param, "unexpected receiver"))
+                }
                 written = type_at_node(part.parts[0])?
                 if written != owner {
                     actual = program.types[owner].name
@@ -246,20 +322,32 @@ Resolver {
                 program.locals[self_id].site = location
                 continue
             }
-            if part.kind == SyntaxKind.Parameter { check_case(param, "parameter")? }
-            if part.kind != SyntaxKind.Parameter and part.kind != SyntaxKind.Anonymous { return Err(error_at(param, "expected named parameter")) }
+            if part.kind == SyntaxKind.Parameter {
+                check_case(param, "parameter")?
+            }
+            if part.kind != SyntaxKind.Parameter and part.kind != SyntaxKind.Anonymous {
+                return Err(error_at(param, "expected named parameter"))
+            }
             key = name_at(param)
-            if lookup(key, params) >= 0 { return Err(error_at(param, "duplicate parameter")) }
+            if lookup(key, params) >= 0 {
+                return Err(error_at(param, "duplicate parameter"))
+            }
             ty = type_at_node(part.parts[0])?
-            if ty == UNIT_TYPE { return Err(error_at(part.parts[0], "expected a value type")) }
+            if ty == UNIT_TYPE {
+                return Err(error_at(part.parts[0], "expected a value type"))
+            }
             slot = local(param, ty)
-            if part.kind == SyntaxKind.Anonymous { slot.name = "a" }
+            if part.kind == SyntaxKind.Anonymous {
+                slot.name = "a"
+            }
             params.append(program.locals.count)
             program.locals.append(slot)
         }
         output = type_at_node(node.parts[3])?
         if name == "operator_SetIndex" {
-            if output == UNIT_TYPE { return Err(error_at(index, "an index setter needs its value type")) }
+            if output == UNIT_TYPE {
+                return Err(error_at(index, "an index setter needs its value type"))
+            }
             location = site_at(index)
             params.append(program.locals.count)
             program.locals.append(ProgramLocal { name: "b" ty: output site: location })
@@ -268,7 +356,9 @@ Resolver {
         id = program.functions.count
         if owner > UNIT_TYPE and binary_template(name) and specializing < 0 and current_record < 0 {
             op = c_operator(program.token(site_at(index)).kind)
-            if params.count != 2 { return Err(error_at(index, "`{op}` stands between 2 values, so it takes the right one as its 1 parameter")) }
+            if params.count != 2 {
+                return Err(error_at(index, "`{op}` stands between 2 values, so it takes the right one as its 1 parameter"))
+            }
             prior = names.find(family, symbol.clone())
             if prior >= 0 and program.locals[program.functions[prior].params[1]].ty == program.locals[params[1]].ty {
                 return Err(error_at(index, "`{op}` is defined twice for these types"))
@@ -281,25 +371,37 @@ Resolver {
             }
             overloads.insert("{owner}.{name}");
         }
-        if self_id >= 0 and name == "clone" and params.count == 1 { program.types[owner].clone_method = id }
+        if self_id >= 0 and name == "clone" and params.count == 1 {
+            program.types[owner].clone_method = id
+        }
         if self_id >= 0 and name == "drop" {
-            if params.count != 1 or output != UNIT_TYPE { return Err(error_at(index, "`drop` takes no value and gives none, the compiler calls it")) }
+            if params.count != 1 or output != UNIT_TYPE {
+                return Err(error_at(index, "`drop` takes no value and gives none, the compiler calls it"))
+            }
             program.types[owner].destructor = id
         }
         if owner < 0 and name == "main" {
-            if not program.files[file].package.is_empty { return Err(error_at(index, "library cannot define main")) }
-            if not params.is_empty { return Err(error_at(index, "`main` takes no parameters")) }
+            if not program.files[file].package.is_empty {
+                return Err(error_at(index, "library cannot define main"))
+            }
+            if not params.is_empty {
+                return Err(error_at(index, "`main` takes no parameters"))
+            }
             if output != UNIT_TYPE and output != BYTE_TYPE {
                 written = program.types[output].name
                 return Err(error_at(index, "`main` can only give `Void` or a `U8` exit code, remove `-> {written}`"))
             }
-            if node.parts[3] < 0 { output = NO_INDEX }
+            if node.parts[3] < 0 {
+                output = NO_INDEX
+            }
         } else if node.parts[3] < 0 {
             output = NO_INDEX
         }
         names.define(family, symbol, id)
         item = ProgramFunction { asynchronous: node.parts[0] >= 0 receiver: self_id name: name.clone() params: params result: output body: -1 site: site_at(index) }
-        if node.kind == SyntaxKind.StaticMethod { item.static_owner = owner }
+        if node.kind == SyntaxKind.StaticMethod {
+            item.static_owner = owner
+        }
         item.inferred = node.parts[3] < 0
         item.template = specializing
         item.deferred = current_record >= 0 and specializing < 0 and self_id >= 0 and name != "text" and name != "drop" and name != "clone"
@@ -315,7 +417,9 @@ Resolver {
     collect -> Result {
         declarations()
         for pass = 0..2 {
-            if pass == 1 { register_record_methods? }
+            if pass == 1 {
+                register_record_methods?
+            }
             for unit = 0..program.files.count {
                 file = unit
                 root = node_at(program.files[file].tree.nodes.count - 1)
@@ -327,24 +431,38 @@ Resolver {
                             return Err(error_at(index, "`{name_at(index)}` belongs to the standard library, a program cannot define it"))
                         }
                     }
-                    if node.kind == SyntaxKind.Test { continue }
+                    if node.kind == SyntaxKind.Test {
+                        continue
+                    }
                     if node.kind == SyntaxKind.ImportBlock {
                         c_import(index, pass)?
                     } else if node.kind == SyntaxKind.Structure {
                         name = name_at(index)
-                        if name == "T" { return Err(error_at(index, "`T` stands for any type in a template, so no struct can have the name")) }
+                        if name == "T" {
+                            return Err(error_at(index, "`T` stands for any type in a template, so no struct can have the name"))
+                        }
                         symbol = scoped(name.clone())
                         if pass == 0 {
-                            if name == "Bool" or name == "Text" or integer_type(names.find(0, name.clone())) or real_type(names.find(0, name.clone())) or name == "Array" or name == "Dictionary" or name == "Field" or name == "StructType" or name == "EnumType" { return Err(error_at(index, "`{name}` is built in and cannot be defined")) }
+                            if name == "Bool" or name == "Text" or integer_type(names.find(0, name.clone())) or real_type(names.find(0, name.clone())) or name == "Array" or name == "Dictionary" or name == "Field" or name == "StructType" or name == "EnumType" {
+                                return Err(error_at(index, "`{name}` is built in and cannot be defined"))
+                            }
                             if record_head(index, name.clone())? {
-                                if node.parts[1] >= 0 { return Err(error_at(index, "`{name}` has a parent, so it cannot be a template")) }
+                                if node.parts[1] >= 0 {
+                                    return Err(error_at(index, "`{name}` has a parent, so it cannot be a template"))
+                                }
                                 continue
                             }
-                            if names.find(0, symbol.clone()) >= 0 { return Err(error_at(index, "struct `{name}` is defined twice")) }
-                            if not node_at(node.parts[0]).parts.is_empty { return Err(error_at(index, "unsupported structure")) }
+                            if names.find(0, symbol.clone()) >= 0 {
+                                return Err(error_at(index, "struct `{name}` is defined twice"))
+                            }
+                            if not node_at(node.parts[0]).parts.is_empty {
+                                return Err(error_at(index, "unsupported structure"))
+                            }
                             add_type(name)
                         } else {
-                            if names.find(-2, symbol.clone()) >= 0 { continue }
+                            if names.find(-2, symbol.clone()) >= 0 {
+                                continue
+                            }
                             id = names.find(0, symbol)
                             if node.parts[1] >= 0 {
                                 parent = parent_type(node.parts[1], name.clone())?
@@ -357,12 +475,18 @@ Resolver {
                                 field = node.parts[i]
                                 check_case(field, "field")?
                                 key = name_at(field)
-                                if lookup(key.clone(), fields) >= 0 { return Err(error_at(field, "field `{key}` is used twice")) }
+                                if lookup(key.clone(), fields) >= 0 {
+                                    return Err(error_at(field, "field `{key}` is used twice"))
+                                }
                                 part = node_at(field)
                                 field_type = name_at(part.parts[0])
-                                if field_type == "Field" or field_type == "StructType" or field_type == "EnumType" { return Err(error_at(part.parts[0], "a struct cannot hold a `{field_type}`, which exists only while the program is built")) }
+                                if field_type == "Field" or field_type == "StructType" or field_type == "EnumType" {
+                                    return Err(error_at(part.parts[0], "a struct cannot hold a `{field_type}`, which exists only while the program is built"))
+                                }
                                 ty = type_at_node(part.parts[0])?
-                                if ty == UNIT_TYPE { return Err(error_at(part.parts[0], "expected a value type")) }
+                                if ty == UNIT_TYPE {
+                                    return Err(error_at(part.parts[0], "expected a value type"))
+                                }
                                 slot = local(field, ty)
                                 fields.append(program.locals.count)
                                 program.locals.append(slot)
@@ -370,15 +494,25 @@ Resolver {
                             program.types[id].fields = fields
                         }
                     } else if node.kind == SyntaxKind.Enumeration {
-                        if pass == 0 and record_head(index, name_at(index))? { continue }
-                        if pass == 1 and imported(index, -2, NO_INDEX)? >= 0 { continue }
-                        if pass == 0 { enumeration(index)? } else { payloads_at(index)? }
+                        if pass == 0 and record_head(index, name_at(index))? {
+                            continue
+                        }
+                        if pass == 1 and imported(index, -2, NO_INDEX)? >= 0 {
+                            continue
+                        }
+                        if pass == 0 {
+                            enumeration(index)?
+                        } else {
+                            payloads_at(index)?
+                        }
                     } else if node.kind == SyntaxKind.Constant {
                         check_case(index, "constant")?
                         if pass == 0 {
                             name = name_at(index)
                             key = scoped(name.clone())
-                            if names.find(2, key.clone()) >= 0 { return Err(error_at(index, "constant `{name}` is defined twice")) }
+                            if names.find(2, key.clone()) >= 0 {
+                                return Err(error_at(index, "constant `{name}` is defined twice"))
+                            }
                             names.define(2, key, constants.count)
                             site = site_at(index)
                             constants.append(site)
@@ -386,9 +520,13 @@ Resolver {
                             program.constants.append(unfolded)
                         }
                     } else if node.kind == SyntaxKind.Methods {
-                        if pass == 1 and imported(index, -2, NO_INDEX)? < 0 { method_group(index)? }
+                        if pass == 1 and imported(index, -2, NO_INDEX)? < 0 {
+                            method_group(index)?
+                        }
                     } else if pass == 1 {
-                        if node.kind != SyntaxKind.Function { return Err(error_at(index, "unsupported declaration {node.kind}")) }
+                        if node.kind != SyntaxKind.Function {
+                            return Err(error_at(index, "unsupported declaration {node.kind}"))
+                        }
                         signature(index, NO_INDEX)?
                     }
                 }
@@ -396,7 +534,9 @@ Resolver {
         }
         inherit_fields?
         for func in program.functions {
-            if func.receiver < 0 or func.params.count != 1 { continue }
+            if func.receiver < 0 or func.params.count != 1 {
+                continue
+            }
             owner = program.locals[func.receiver].ty
             if lookup(func.name.clone(), program.types[owner].fields) >= 0 {
                 return Err(program.problem(func.site, "`{program.types[owner].name}` has a field `{func.name}`, a method that is called with no `()` cannot have its name"))
@@ -435,8 +575,14 @@ Resolver {
         if not start.is_empty {
             entry = names.find(1, start.clone())
             if entry < 0 {
-                path = if program.files.is_empty { "<input>" } else { program.files[0].path.clone() }
-                if start == "main" { return Ok }
+                path = if program.files.is_empty {
+                    "<input>"
+                } else {
+                    program.files[0].path.clone()
+                }
+                if start == "main" {
+                    return Ok
+                }
                 return Err("{path}: no function `{start}` to run, the program has none of that name")
             }
             if not program.functions[entry].params.is_empty {
@@ -456,7 +602,9 @@ Resolver {
             pending = [key_types[i]]
             while not pending.is_empty {
                 ty = pending.pop!
-                if not checked.insert(ty) { continue }
+                if not checked.insert(ty) {
+                    continue
+                }
                 item = program.types[ty]
                 if item.element >= 0 or item.key >= 0 or item.heap >= 0 or item.family == "Function" {
                     return Err(program.problem(key_sites[i], "the key of a dictionary cannot hold an array, a dictionary, a function, a heap or a `Weak`"))

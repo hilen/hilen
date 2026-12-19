@@ -100,7 +100,9 @@ test an_editor_gets_what_stands_behind_a_dot {
     for i = 0..expected.count { expect(tokens[i + 1 + 2 * (i / 3)] == expected[i]) }
     variable = false
     for i = 0..tokens.count {
-        if i % 5 == 3 and tokens[i] == 6 { variable = true }
+        if i % 5 == 3 and tokens[i] == 6 {
+            variable = true
+        }
     }
     expect(variable)
     editor.change(MAIN_URI, 2, `[{"range":{"start":{"line":8,"character":20},"end":{"line":8,"character":21}},"text":"z"}]`)!
@@ -116,7 +118,9 @@ Editor {
         response = ask("textDocument/inlayHint", `{"textDocument":{"uri":"file:///project/main.hl"},"range":{"start":{"line":0,"character":0},"end":{"line":999,"character":0}}}`)?
         found: [Text] = []
         for hint in response.items {
-            if hint.at("paddingLeft").raw != "true" { return Err(hint.raw.clone()) }
+            if hint.at("paddingLeft").raw != "true" {
+                return Err(hint.raw.clone())
+            }
             position = hint.at("position")
             label = hint.at("label").string
             found.append("{position.line}:{position.column} {label}")

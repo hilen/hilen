@@ -1,10 +1,16 @@
 CEmitter {
     text_method(ty: I64) -> I64 {
-        if ty <= LAST_BUILTIN { return NO_INDEX }
+        if ty <= LAST_BUILTIN {
+            return NO_INDEX
+        }
         for id = 0..program.functions.count {
             func = program.functions[id]
-            if func.receiver < 0 or func.name != "text" or func.result != TEXT_TYPE or func.params.count != 1 { continue }
-            if program.locals[func.receiver].ty == ty { return id }
+            if func.receiver < 0 or func.name != "text" or func.result != TEXT_TYPE or func.params.count != 1 {
+                continue
+            }
+            if program.locals[func.receiver].ty == ty {
+                return id
+            }
         }
         NO_INDEX
     }
@@ -13,10 +19,16 @@ CEmitter {
         method = text_method(ty)
         if method >= 0 {
             local = program.functions[method].receiver
-            argument = if changed(local) { "&written" } else { "written" }
+            argument = if changed(local) {
+                "&written"
+            } else {
+                "written"
+            }
             name = type_name(ty)
             source += "    \{\n        {name} written = {value};\n"
-            if owning.contains(ty) and program.ownership.takes.contains(local) { source += "        h_retain{ty}(written);\n" }
+            if owning.contains(ty) and program.ownership.takes.contains(local) {
+                source += "        h_retain{ty}(written);\n"
+            }
             source += "        HText rendered = h_fn{method}_text({argument});\n"
             source += "        h_bytes(rendered.bytes, rendered.size, {stream});\n        h_drop{TEXT_TYPE}(rendered);\n    }\n"
             return
@@ -30,7 +42,11 @@ CEmitter {
         } else if ty == INT_TYPE {
             source += "    h_whole({stream}, {value}, {value} < 0);\n"
         } else if integer_type(ty) {
-            negative = if integer_spec(ty).signed { "{value} < 0" } else { "false" }
+            negative = if integer_spec(ty).signed {
+                "{value} < 0"
+            } else {
+                "false"
+            }
             source += "    h_whole({stream}, {value}, {negative});\n"
         } else if real_type(ty) {
             single = ty == F32_TYPE
@@ -58,14 +74,22 @@ CEmitter {
                 source += "    {dest} = {left} % ({right} == -1 ? 1 : {right});\n"
             }
         } else {
-            name = if op == "+" { "add" } else if op == "-" { "sub" } else { "mul" }
+            name = if op == "+" {
+                "add"
+            } else if op == "-" {
+                "sub"
+            } else {
+                "mul"
+            }
             source += "    if (__builtin_{name}_overflow({left}, {right}, &{dest})) {overflow};\n"
         }
     }
 
     place(id: I64) -> Result<Text> {
         expr = program.expressions[id].clone()
-        if expr.kind == SyntaxKind.Variable { return Ok(variable(expr.target)) }
+        if expr.kind == SyntaxKind.Variable {
+            return Ok(variable(expr.target))
+        }
         if expr.target == HEAP_DEREF {
             base = place(expr.args[0])?
             name = c_quoted(program.types[expr.ty].name)
@@ -126,7 +150,9 @@ CEmitter {
             if ty == INT_TYPE {
                 if program.expressions[id].kind == SyntaxKind.Atom {
                     literal = program.token(program.expressions[id].site)
-                    if literal.kind == LexKind.Whole { return Ok("hilen_print_int64_line({literal.whole})") }
+                    if literal.kind == LexKind.Whole {
+                        return Ok("hilen_print_int64_line({literal.whole})")
+                    }
                 }
                 value(id)?
                 return Ok("hilen_print_int64_line(t{id})")
@@ -181,13 +207,21 @@ CEmitter {
             text = c_quoted(token.value)
             return "(HText)\{{text}, {token.value.size}}"
         }
-        if token.kind == LexKind.True { return "true" }
-        if token.kind == LexKind.False { return "false" }
-        if token.kind == LexKind.Byte { return "{token.whole}" }
+        if token.kind == LexKind.True {
+            return "true"
+        }
+        if token.kind == LexKind.False {
+            return "false"
+        }
+        if token.kind == LexKind.Byte {
+            return "{token.whole}"
+        }
         if token.kind == LexKind.Whole {
             high = token.whole shr 64
             low = token.whole and 18446744073709551615
-            if high == 0 { return "UINT64_C({low})" }
+            if high == 0 {
+                return "UINT64_C({low})"
+            }
             return "(((unsigned __int128)UINT64_C({high}) << 64) | UINT64_C({low}))"
         }
         "strtod(\"{token.real}\", NULL)"
@@ -220,7 +254,9 @@ CEmitter {
     finish(floor: I64) {
         while pending.count > floor {
             arg = pending.pop!
-            if not arg.transfer { release(arg.id) }
+            if not arg.transfer {
+                release(arg.id)
+            }
         }
     }
 
@@ -237,13 +273,21 @@ CEmitter {
         expr = program.expressions[id].clone()
         token = program.token(expr.site)
         line = location(expr.site)
-        if expr.kind == SyntaxKind.Call and (expr.target == COMPLEX_OP or expr.target == COMPLEX_VALUE) { return complex_operation(id, expr, line) }
-        if expr.kind == SyntaxKind.Lambda { return make_function(id, expr, line) }
-        if expr.target == ARRAY_REDUCE { return emit_reduce(id, expr, line) }
+        if expr.kind == SyntaxKind.Call and (expr.target == COMPLEX_OP or expr.target == COMPLEX_VALUE) {
+            return complex_operation(id, expr, line)
+        }
+        if expr.kind == SyntaxKind.Lambda {
+            return make_function(id, expr, line)
+        }
+        if expr.target == ARRAY_REDUCE {
+            return emit_reduce(id, expr, line)
+        }
         if expr.target == ARRAY_APPLY or expr.target == ARRAY_PREDICATE or expr.target == ARRAY_ORDER {
             return apply_array(id, expr, line)
         }
-        if expr.kind == SyntaxKind.Call and expr.target == DYNAMIC_CALL { return invoke(id, expr, line) }
+        if expr.kind == SyntaxKind.Call and expr.target == DYNAMIC_CALL {
+            return invoke(id, expr, line)
+        }
         if expr.kind == SyntaxKind.Call and expr.target == EXPECT_CALL {
             return expect_value(expr, line)
         }
@@ -260,8 +304,12 @@ CEmitter {
         if expr.kind == SyntaxKind.Call and expr.target >= 0 and program.functions[expr.target].foreign {
             return foreign_call(id, expr, line)
         }
-        if makes_task(expr) { return launch(id, expr, line) }
-        if expr.target <= HEAP_NEW and expr.target >= EXPLICIT_DROP { return heap_value(id, expr, line) }
+        if makes_task(expr) {
+            return launch(id, expr, line)
+        }
+        if expr.target <= HEAP_NEW and expr.target >= EXPLICIT_DROP {
+            return heap_value(id, expr, line)
+        }
         if expr.kind == SyntaxKind.MethodCall and expr.target == ASYNC_CALL {
             return async_value(id, expr, token.value, line)
         }
@@ -286,30 +334,48 @@ CEmitter {
             value(fallback)?
             hold(fallback, false)
             source += "{line}    {ty} t{id} = t{subject}.tag == {tag} ? t{subject}.f{field} : t{fallback};\n"
-            if owning.contains(expr.ty) { source += "    h_retain{expr.ty}(t{id});\n" }
+            if owning.contains(expr.ty) {
+                source += "    h_retain{expr.ty}(t{id});\n"
+            }
             return Ok
         }
-        if expr.kind == SyntaxKind.Call and expr.target == -14 { return convert_number(id, expr, line) }
-        if expr.kind == SyntaxKind.MethodCall and (expr.target == BUILDER_SET or expr.target == BUILDER_BUILD) { return builder_op(id, expr, line) }
+        if expr.kind == SyntaxKind.Call and expr.target == -14 {
+            return convert_number(id, expr, line)
+        }
+        if expr.kind == SyntaxKind.MethodCall and (expr.target == BUILDER_SET or expr.target == BUILDER_BUILD) {
+            return builder_op(id, expr, line)
+        }
         if expr.kind == SyntaxKind.MethodCall and expr.target == CASE_IS {
             base = place(expr.args[0])?
             owner = program.expressions[expr.args[0]].ty
             tag = case_name(owner, expr.fields[0])
-            if not program.types[owner].payloads.is_empty { base += ".tag" }
+            if not program.types[owner].payloads.is_empty {
+                base += ".tag"
+            }
             source += "{line}    bool t{id} = {base} == {tag};\n"
             return Ok
         }
-        if expr.kind == SyntaxKind.Branch { return conditional_value(id, expr, line) }
-        if expr.kind == SyntaxKind.Comparison and expr.args.count > 2 { return chain(id, expr, line) }
-        if expr.kind == SyntaxKind.MatchValue { return match_value(id, expr, line) }
-        if expr.target == ARRAY_FIND or expr.target == ARRAY_MAP { return emit_callback(id, expr, line) }
+        if expr.kind == SyntaxKind.Branch {
+            return conditional_value(id, expr, line)
+        }
+        if expr.kind == SyntaxKind.Comparison and expr.args.count > 2 {
+            return chain(id, expr, line)
+        }
+        if expr.kind == SyntaxKind.MatchValue {
+            return match_value(id, expr, line)
+        }
+        if expr.target == ARRAY_FIND or expr.target == ARRAY_MAP {
+            return emit_callback(id, expr, line)
+        }
         if expr.kind == SyntaxKind.MethodCall and (expr.target == NO_INDEX or expr.target == ARRAY_CHANGE or expr.target == -4 or expr.target == -17) {
             heap_writes.insert(heap_base(expr.args[0]));
         }
         if expr.kind == SyntaxKind.MethodCall and (expr.target == ARRAY_CHANGE or expr.target == ARRAY_READ) {
             return array_operation(id, expr, token.value, line)
         }
-        if expr.kind == SyntaxKind.MethodCall and expr.target == -11 { return copy_value(id, expr, line) }
+        if expr.kind == SyntaxKind.MethodCall and expr.target == -11 {
+            return copy_value(id, expr, line)
+        }
         if expr.target == -10 and (expr.kind == SyntaxKind.Member or expr.kind == SyntaxKind.MethodCall) {
             text = text_operation(expr, token.value)?
             source += "{line}    {ty} t{id} = {text};\n"
@@ -352,8 +418,16 @@ CEmitter {
             Constant {
                 item = program.constants[expr.target]
                 item.kind {
-                    Whole { text = if item.number == -9223372036854775808 { "INT64_MIN" } else { "INT64_C({item.number})" } }
-                    Boolean { text = if item.number == 0 { "false" } else { "true" } }
+                    Whole { text = if item.number == -9223372036854775808 {
+                            "INT64_MIN"
+                        } else {
+                            "INT64_C({item.number})"
+                    } }
+                    Boolean { text = if item.number == 0 {
+                            "false"
+                        } else {
+                            "true"
+                    } }
                     StringValue {
                         escaped = c_quoted(item.text)
                         text = "(HText)\{{escaped}, {item.text.size}}"
@@ -372,7 +446,11 @@ CEmitter {
                     return Ok
                 } else {
                     base = place(expr.args[0])?
-                    text = if expr.target == -6 { "({base}->count == 0)" } else { "{base}->count" }
+                    text = if expr.target == -6 {
+                        "({base}->count == 0)"
+                    } else {
+                        "{base}->count"
+                    }
                 }
             }
             Index { text = place(id)? }
@@ -412,9 +490,15 @@ CEmitter {
                 return Ok
             }
             MethodCall {
-                if expr.target == -4 or expr.target == -5 or expr.target == -17 { return set_call(id, expr, line) }
-                if expr.target == -2 or expr.target == -3 { return dictionary_get(id, expr, line) }
-                if expr.target >= 0 or token.value != "append" { return Err(program.problem(expr.site, "cannot emit {token.value}")) }
+                if expr.target == -4 or expr.target == -5 or expr.target == -17 {
+                    return set_call(id, expr, line)
+                }
+                if expr.target == -2 or expr.target == -3 {
+                    return dictionary_get(id, expr, line)
+                }
+                if expr.target >= 0 or token.value != "append" {
+                    return Err(program.problem(expr.site, "cannot emit {token.value}"))
+                }
                 base = place(expr.args[0])?
                 arg = expr.args[1]
                 value(arg)?
@@ -426,7 +510,9 @@ CEmitter {
                 fields: [Text] = []
                 current = expr.ty
                 while current >= 0 {
-                    if program.types[current].destructor >= 0 { fields.append("{parent_path(expr.ty, current)}.drop_refs = h_drop_counter()") }
+                    if program.types[current].destructor >= 0 {
+                        fields.append("{parent_path(expr.ty, current)}.drop_refs = h_drop_counter()")
+                    }
                     current = program.types[current].parent
                 }
                 for i = 0..expr.args.count {
@@ -435,7 +521,9 @@ CEmitter {
                     hold(arg, true)
                     fields.append(".{field_path(expr.ty, expr.fields[i])} = t{arg}")
                 }
-                if fields.is_empty { fields.append("0") }
+                if fields.is_empty {
+                    fields.append("0")
+                }
                 list = fields.join(", ")
                 text = "({ty})\{{list}}"
             }
@@ -459,7 +547,11 @@ CEmitter {
                     integer(expr.ty, "t{id}", "-", "0", "t{arg}")
                     return Ok
                 }
-                text = if token.kind == LexKind.Not { "!t{arg}" } else { "-t{arg}" }
+                text = if token.kind == LexKind.Not {
+                    "!t{arg}"
+                } else {
+                    "-t{arg}"
+                }
             }
             _ {
                 if expr.kind != SyntaxKind.Binary and expr.kind != SyntaxKind.Comparison {
@@ -475,7 +567,11 @@ CEmitter {
                     return Ok
                 }
                 if token.kind == LexKind.And or token.kind == LexKind.Or {
-                    test = if token.kind == LexKind.And { "t{id}" } else { "!t{id}" }
+                    test = if token.kind == LexKind.And {
+                        "t{id}"
+                    } else {
+                        "!t{id}"
+                    }
                     source += "{line}    bool t{id} = t{first};\n    if ({test}) \{\n"
                     value(second)?
                     source += "    t{id} = t{second};\n    }\n"
@@ -490,7 +586,9 @@ CEmitter {
                     for input in expr.args {
                         source += "    for (int64_t i = 0; i < t{input}->count; i++) \{\n"
                         source += "        {item} next = (({item}*)t{input}->data)[i];\n"
-                        if owning.contains(inner) { source += "        h_retain{inner}(next);\n" }
+                        if owning.contains(inner) {
+                            source += "        h_retain{inner}(next);\n"
+                        }
                         source += "        h_append(t{id}, &next, sizeof next, __builtin_FILE(), __builtin_LINE());\n    }\n"
                     }
                     return Ok
@@ -501,7 +599,9 @@ CEmitter {
                     return Ok
                 }
                 op = c_operator(token.kind)
-                if op.is_empty { return Err(program.problem(expr.site, "cannot emit {token.kind}")) }
+                if op.is_empty {
+                    return Err(program.problem(expr.site, "cannot emit {token.kind}"))
+                }
                 value(second)?
                 hold(second, false)
                 if integer_type(expr.ty) {
@@ -515,7 +615,11 @@ CEmitter {
                     text = "h_import_text(Text_add(h_view(t{first}), h_view(t{second})))"
                 } else if not program.types[program.expressions[first].ty].payloads.is_empty and expr.kind == SyntaxKind.Comparison {
                     equal = same_key(program.expressions[first].ty, "t{first}", "t{second}")
-                    text = if token.kind == LexKind.NotEqual { "!({equal})" } else { "({equal})" }
+                    text = if token.kind == LexKind.NotEqual {
+                        "!({equal})"
+                    } else {
+                        "({equal})"
+                    }
                 } else if program.expressions[first].ty == TEXT_TYPE {
                     text = "h_compare(t{first}, t{second}) {op} 0"
                 } else {

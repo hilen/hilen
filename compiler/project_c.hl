@@ -1,44 +1,70 @@
 project_guard(name: Text) -> Text {
     out = "HILEN_PROJECT_"
     for byte in name.bytes {
-        if byte >= 'a' and byte <= 'z' { out += letter(I64(byte - 'a' + 'A')) }
-        else { out += letter(I64(byte)) }
+        if byte >= 'a' and byte <= 'z' {
+            out += letter(I64(byte - 'a' + 'A'))
+        }
+        else {
+            out += letter(I64(byte))
+        }
     }
     out + "_H"
 }
 
 project_header(name: Text, package: Text) -> Text {
-    if package.is_empty { return "{name}.h" }
+    if package.is_empty {
+        return "{name}.h"
+    }
     "{package}/{package}.h"
 }
 
 project_piece(path: Text) -> Text {
     name = file_name(path)
-    if not name.ends_with(".hl") or name.size < 4 { return "" }
+    if not name.ends_with(".hl") or name.size < 4 {
+        return ""
+    }
     stem = name.part(0, name.size - 4)
     for byte in stem.bytes {
-        if not (byte >= 'a' and byte <= 'z' or byte >= 'A' and byte <= 'Z' or byte >= '0' and byte <= '9' or byte == '_' or byte == '-') { return "" }
+        if not (byte >= 'a' and byte <= 'z' or byte >= 'A' and byte <= 'Z' or byte >= '0' and byte <= '9' or byte == '_' or byte == '-') {
+            return ""
+        }
     }
     "{stem}.c"
 }
 
 CEmitter {
     prepare_project(name: Text) {
-        if name.is_empty or name == "program" or program.files.count < 2 { return }
-        for ty in program.types { if ty.parent >= 0 { return } }
+        if name.is_empty or name == "program" or program.files.count < 2 {
+            return
+        }
+        for ty in program.types {
+            if ty.parent >= 0 {
+                return
+            }
+        }
         paths = Set<Text>()
         for file in program.files {
-            if file.prebuilt or file.package == "std" { return }
+            if file.prebuilt or file.package == "std" {
+                return
+            }
             leaf = project_piece(file.path.clone())
-            if leaf.is_empty or leaf == "program.c" or not paths.insert("{file.package}/{leaf}") { return }
+            if leaf.is_empty or leaf == "program.c" or not paths.insert("{file.package}/{leaf}") {
+                return
+            }
         }
         project = name
         used = Set<Text>()
         for id = LAST_BUILTIN + 1..program.types.count {
             ty = program.types[id].clone()
-            if ty.fields.is_empty or not ty.family.is_empty or not ty.variants.is_empty or ty.record >= 0 { continue }
-            if ty.name.starts_with("H") or ty.name == "Time" or ty.name == "Text" or ty.name == "Array" or ty.name == "Result" or ty.name == "FileInfo" { continue }
-            if used.insert(ty.name.clone()) { named[id] = ty.name.clone() }
+            if ty.fields.is_empty or not ty.family.is_empty or not ty.variants.is_empty or ty.record >= 0 {
+                continue
+            }
+            if ty.name.starts_with("H") or ty.name == "Time" or ty.name == "Text" or ty.name == "Array" or ty.name == "Result" or ty.name == "FileInfo" {
+                continue
+            }
+            if used.insert(ty.name.clone()) {
+                named[id] = ty.name.clone()
+            }
         }
         retain_shared_definitions()
     }
@@ -49,24 +75,32 @@ CEmitter {
             entry = program.types[id]
             for field in entry.fields {
                 inner = program.locals[field].ty
-                if not named.contains(inner) { continue }
+                if not named.contains(inner) {
+                    continue
+                }
                 if not named.contains(id) {
                     pending.append(inner)
                 } else {
                     first = program.types[inner].fields[0]
                     parent = program.files[program.locals[field].site.file].package
                     child = program.files[program.locals[first].site.file].package
-                    if parent != child { pending.append(inner) }
+                    if parent != child {
+                        pending.append(inner)
+                    }
                 }
             }
         }
         while not pending.is_empty {
             id = pending.pop!
-            if not named.contains(id) { continue }
+            if not named.contains(id) {
+                continue
+            }
             named.remove(id)
             for field in program.types[id].fields {
                 inner = program.locals[field].ty
-                if named.contains(inner) { pending.append(inner) }
+                if named.contains(inner) {
+                    pending.append(inner)
+                }
             }
         }
     }
@@ -74,38 +108,58 @@ CEmitter {
     part_file(file: I64) -> Text {
         unit = program.files[file]
         leaf = project_piece(unit.path.clone())
-        if unit.package.is_empty { return leaf }
+        if unit.package.is_empty {
+            return leaf
+        }
         "{unit.package}/{leaf}"
     }
 
     start_headers {
         for unit in program.files.clone() {
-            name = if unit.package.is_empty { project.clone() } else { unit.package.clone() }
+            name = if unit.package.is_empty {
+                project.clone()
+            } else {
+                unit.package.clone()
+            }
             path = project_header(project.clone(), unit.package.clone())
-            if split_units.contains(path.clone()) { continue }
+            if split_units.contains(path.clone()) {
+                continue
+            }
             guard = project_guard(name)
             split_units[path] = "#ifndef {guard}\n#define {guard}\n"
         }
     }
 
     add_part(path: Text, content: Text) {
-        prior = if split_units.contains(path.clone()) { split_units[path.clone()].clone() } else { "" }
+        prior = if split_units.contains(path.clone()) {
+            split_units[path.clone()].clone()
+        } else {
+            ""
+        }
         split_units[path] = prior + content
     }
 
     emit_decl(id: I64) -> Text {
         func = program.functions[id]
         unit = program.files[func.site.file]
-        if func.receiver >= 0 or func.template >= 0 or func.foreign or func.name.is_empty { return "" }
+        if func.receiver >= 0 or func.template >= 0 or func.foreign or func.name.is_empty {
+            return ""
+        }
         node = unit.tree.nodes[func.site.node]
-        if node.kind != SyntaxKind.Function { return "" }
-        if not unit.package.is_empty { return "hilen_fn_{unit.package}_{func.name}" }
+        if node.kind != SyntaxKind.Function {
+            return ""
+        }
+        if not unit.package.is_empty {
+            return "hilen_fn_{unit.package}_{func.name}"
+        }
         "hilen_fn_{func.name}"
     }
 
     project_heads {
         for id = 0..program.functions.count {
-            if program.functions[id].foreign { continue }
+            if program.functions[id].foreign {
+                continue
+            }
             func = program.functions[id].clone()
             symbol = emit_decl(id)
             name = "h_fn{id}_{func.name}"
@@ -115,10 +169,16 @@ CEmitter {
             }
             params: [Text] = []
             for slot in func.params {
-                pointer = if changed(slot) { " *" } else { "" }
+                pointer = if changed(slot) {
+                    " *"
+                } else {
+                    ""
+                }
                 params.append("{type_name(program.locals[slot].ty)}{pointer}")
             }
-            if params.is_empty { params.append("void") }
+            if params.is_empty {
+                params.append("void")
+            }
             line = location(func.site)
             label = type_name(func.result)
             path = project_header(project.clone(), program.files[func.site.file].package.clone())
@@ -127,7 +187,9 @@ CEmitter {
         files = split_units.keys.sorted
         for path in files {
             add_part(path.clone(), "#endif\n")
-            if path != "{project}.h" { header += "#include \"{path}\"\n" }
+            if path != "{project}.h" {
+                header += "#include \"{path}\"\n"
+            }
         }
         header += "#include \"{project}.h\"\n"
     }
@@ -136,7 +198,11 @@ CEmitter {
         for i = 0..program.files.count {
             path = part_file(i)
             unit = program.files[i].clone()
-            name = if unit.package.is_empty { project.clone() } else { unit.package.clone() }
+            name = if unit.package.is_empty {
+                project.clone()
+            } else {
+                unit.package.clone()
+            }
             text = "#include \"{name}.h\"\n"
             if unit.package.is_empty {
                 for library in unit.imports { text += "#include \"{library}/{library}.h\"\n" }

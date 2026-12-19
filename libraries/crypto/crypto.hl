@@ -38,13 +38,17 @@ Sha256 {
     drop { hl_sha_free(handle) }
 
     update(data: [U8]) -> Result {
-        if not hl_sha_update(handle, data) { return Err("cannot update sha256") }
+        if not hl_sha_update(handle, data) {
+            return Err("cannot update sha256")
+        }
         Ok
     }
 
     digest -> Result<[U8]> {
         data = zeros(32)
-        if not hl_sha_finish(handle, data) { return Err("cannot finish sha256") }
+        if not hl_sha_finish(handle, data) {
+            return Err("cannot finish sha256")
+        }
         Ok(data)
     }
 }
@@ -56,27 +60,37 @@ sha256(data: [U8]) -> Result<[U8]> {
 }
 
 secure_bytes(count: I64) -> Result<[U8]> {
-    if count < 0 { return Err("negative byte count") }
+    if count < 0 {
+        return Err("negative byte count")
+    }
     data = zeros(count)
-    if not hl_secure_bytes(data) { return Err("cannot generate random bytes") }
+    if not hl_secure_bytes(data) {
+        return Err("cannot generate random bytes")
+    }
     Ok(data)
 }
 
 ed25519_public(seed_bytes: [U8]) -> Result<[U8]> {
     key = zeros(32)
-    if not hl_ed_public(seed_bytes, key) { return Err("cannot derive key from ed25519 seed") }
+    if not hl_ed_public(seed_bytes, key) {
+        return Err("cannot derive key from ed25519 seed")
+    }
     Ok(key)
 }
 
 ed25519_sign(seed_bytes: [U8], message: [U8]) -> Result<[U8]> {
     signature = zeros(64)
-    if not hl_ed_sign(seed_bytes, message, signature) { return Err("cannot sign ed25519 message") }
+    if not hl_ed_sign(seed_bytes, message, signature) {
+        return Err("cannot sign ed25519 message")
+    }
     Ok(signature)
 }
 
 ed25519_verify(key: [U8], message: [U8], signature: [U8]) -> Result<Bool> {
     status = hl_ed_verify(key, message, signature)
-    if status < 0 { return Err("cannot verify ed25519 signature") }
+    if status < 0 {
+        return Err("cannot verify ed25519 signature")
+    }
     Ok(status == 1)
 }
 
@@ -91,14 +105,22 @@ hex(data: [U8]) -> Text {
 }
 
 nibble(byte: U8) -> Result<I64> {
-    if '0' <= byte <= '9' { return Ok(I64(byte) - 48) }
-    if 'a' <= byte <= 'f' { return Ok(I64(byte) - 87) }
-    if 'A' <= byte <= 'F' { return Ok(I64(byte) - 55) }
+    if '0' <= byte <= '9' {
+        return Ok(I64(byte) - 48)
+    }
+    if 'a' <= byte <= 'f' {
+        return Ok(I64(byte) - 87)
+    }
+    if 'A' <= byte <= 'F' {
+        return Ok(I64(byte) - 55)
+    }
     Err("invalid hex digit")
 }
 
 unhex(text: Text) -> Result<[U8]> {
-    if text.size % 2 != 0 { return Err("odd number of hex digits") }
+    if text.size % 2 != 0 {
+        return Err("odd number of hex digits")
+    }
     data: [U8] = []
     data.reserve(text.size / 2)
     for i = 0..text.size / 2 {
@@ -112,41 +134,60 @@ unhex(text: Text) -> Result<[U8]> {
 base64(data: [U8]) -> Result<Text> {
     count = (data.count + 2) / 3 * 4
     encoded = zeros(count + 1)
-    if not hl_encode64(data, encoded) { return Err("base64 encoding failed") }
+    if not hl_encode64(data, encoded) {
+        return Err("base64 encoding failed")
+    }
     Text.from_bytes(encoded.slice(0, count - 1))
 }
 
 unbase64(text: Text) -> Result<[U8]> {
-    if text.size % 4 != 0 { return Err("invalid base64 length") }
+    if text.size % 4 != 0 {
+        return Err("invalid base64 length")
+    }
     data = zeros(text.size / 4 * 3)
     count = hl_decode64(text.bytes, data)
-    if count < 0 { return Err("invalid base64") }
+    if count < 0 {
+        return Err("invalid base64")
+    }
     while data.count > count { data.remove(data.count - 1) }
-    if base64(data)? != text { return Err("invalid base64 padding") }
+    if base64(data)? != text {
+        return Err("invalid base64 padding")
+    }
     Ok(data)
 }
 
 digest(bits: I32, keyed: Bool, key: [U8], data: [U8]) -> Result<[U8]> {
-    if bits != 160 and bits != 256 and bits != 384 and bits != 512 { return Err("unsupported digest") }
+    if bits != 160 and bits != 256 and bits != 384 and bits != 512 {
+        return Err("unsupported digest")
+    }
     out = zeros(I64(bits) / 8)
-    if not hl_digest(bits, keyed, key, data, out) { return Err("digest failed") }
+    if not hl_digest(bits, keyed, key, data, out) {
+        return Err("digest failed")
+    }
     Ok(out)
 }
 
 sha1(data: [U8]) -> Result<[U8]> = digest(160, false, [], data)
+
 sha384(data: [U8]) -> Result<[U8]> = digest(384, false, [], data)
+
 sha512(data: [U8]) -> Result<[U8]> = digest(512, false, [], data)
+
 hmac(bits: I32, key: [U8], data: [U8]) -> Result<[U8]> = digest(bits, true, key, data)
 
 p256_sign(pem: Text, message: [U8]) -> Result<[U8]> {
     sig = zeros(64)
-    if not hl_p256_sign(pem.bytes, message, sig) { return Err("P-256 signing failed") }
+    if not hl_p256_sign(pem.bytes, message, sig) {
+        return Err("P-256 signing failed")
+    }
     Ok(sig)
 }
 
 p256_verify(pem: Text, message: [U8], signature: [U8]) -> Result<Bool> {
     status = hl_p256_verify(pem.bytes, message, signature)
-    if status < 0 { return Err("P-256 verification failed") }
+    if status < 0 {
+        return Err("P-256 verification failed")
+    }
     Ok(status == 1)
 }
 
@@ -156,7 +197,9 @@ base64url(data: [U8]) -> Result<Text> {
 }
 
 unbase64url(text: Text) -> Result<[U8]> {
-    if text.size % 4 == 1 or text.contains("=") or text.contains("+") or text.contains("/") { return Err("invalid base64url") }
+    if text.size % 4 == 1 or text.contains("=") or text.contains("+") or text.contains("/") {
+        return Err("invalid base64url")
+    }
     standard = text.replace("-", "+").replace("_", "/")
     while standard.size % 4 != 0 { standard += "=" }
     unbase64(standard)
@@ -191,9 +234,17 @@ unbase32(text: Text) -> Result<[U8]> {
     value = 0
     scale = 1
     for c in source.bytes {
-        if c == '=' { break }
-        digit = if 'A' <= c <= 'Z' { I64(c) - 65 } else {
-            if '2' <= c <= '7' { I64(c) - 24 } else { return Err("invalid base32") }
+        if c == '=' {
+            break
+        }
+        digit = if 'A' <= c <= 'Z' {
+            I64(c) - 65
+        } else {
+            if '2' <= c <= '7' {
+                I64(c) - 24
+            } else {
+                return Err("invalid base32")
+            }
         }
         value = value * 32 + digit
         scale = scale * 32
@@ -204,7 +255,9 @@ unbase32(text: Text) -> Result<[U8]> {
         }
     }
     encoded = base32(result)
-    if source != encoded and source != encoded.replace("=", "") { return Err("invalid base32 padding") }
+    if source != encoded and source != encoded.replace("=", "") {
+        return Err("invalid base32 padding")
+    }
     Ok(result)
 }
 

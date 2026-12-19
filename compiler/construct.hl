@@ -15,7 +15,9 @@ literal_plan(names: [Text], defaults: [I64], supplied: [Text], generic: Bool) ->
     for at = 0..names.count { given.append(false) }
     for name in supplied {
         field = field_index(names, name)
-        if field == NO_INDEX { return plan }
+        if field == NO_INDEX {
+            return plan
+        }
         if given[field] {
             plan.duplicate = true
             return plan
@@ -24,13 +26,17 @@ literal_plan(names: [Text], defaults: [I64], supplied: [Text], generic: Bool) ->
         plan.fields.append(field)
     }
     for field = 0..names.count {
-        if given[field] { continue }
+        if given[field] {
+            continue
+        }
         if defaults[field] != NO_INDEX {
             plan.defaults.append(field)
         } else if plan.missing == NO_INDEX {
             plan.missing = field
             // Template defaults can still constrain a type before a missing field is reported.
-            if not generic { break }
+            if not generic {
+                break
+            }
         }
     }
     plan
@@ -45,19 +51,33 @@ literal_parts(widths: [I64], fields: [I64], live: Bool) -> [I64] {
     }
     parts: [I64] = []
     for field in fields { parts.append(offsets[field]) }
-    if live { parts.append(total) }
+    if live {
+        parts.append(total)
+    }
     parts
 }
 
 case_problem(name: Text, holds: I64, given: I64, arm: Bool) -> Text {
-    if arm and holds == given { return "" }
+    if arm and holds == given {
+        return ""
+    }
     if holds == 0 {
-        if arm { return "`{name}` holds no value, so its arm has no `()`" }
-        if given == NO_INDEX { return "" }
+        if arm {
+            return "`{name}` holds no value, so its arm has no `()`"
+        }
+        if given == NO_INDEX {
+            return ""
+        }
         return "`{name}` holds no value, so it has no `()`"
     }
-    if holds == given { return "" }
-    count = if holds == 1 { "1 value" } else { "{holds} values" }
+    if holds == given {
+        return ""
+    }
+    count = if holds == 1 {
+        "1 value"
+    } else {
+        "{holds} values"
+    }
     if arm {
         if given == 0 {
             example = "x"
@@ -67,9 +87,17 @@ case_problem(name: Text, holds: I64, given: I64, arm: Bool) -> Text {
         return "`{name}` holds {count}, but this arm names {given}"
     }
     if given == NO_INDEX {
-        what = if holds == 1 { "it" } else { "them" }
+        what = if holds == 1 {
+            "it"
+        } else {
+            "them"
+        }
         return "`{name}` holds {count}, write {what} in `()` behind it, like `{name}(..)`"
     }
-    amount = if given == 1 { "1 is" } else { "{given} are" }
+    amount = if given == 1 {
+        "1 is"
+    } else {
+        "{given} are"
+    }
     "`{name}` holds {count}, but {amount} given"
 }

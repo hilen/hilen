@@ -177,7 +177,9 @@ test the_runtime_includes_its_public_headers {
         expect(RUNTIME_STD_H.contains("#include \"{name}.h\""))
         found = false
         for file in runtime_files {
-            if file.name == "{name}.h" and not file.code.is_empty { found = true }
+            if file.name == "{name}.h" and not file.code.is_empty {
+                found = true
+            }
         }
         expect(found)
     }

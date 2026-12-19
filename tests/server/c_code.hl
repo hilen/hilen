@@ -142,7 +142,9 @@ test an_open_file_has_its_c_as_a_file_with_the_lines_it_became {
     found = false
     for command in listed.items {
         file = command.at("file").string
-        if not file.ends_with("/text.c") { continue }
+        if not file.ends_with("/text.c") {
+            continue
+        }
         expect(file_exists(file))
         arguments = from_json<[Text]>(command.at("arguments").raw)!
         expect(arguments.contains("-std=c23"))
@@ -182,7 +184,9 @@ test only_the_c_of_the_standard_library_of_the_server_stays {
         make_folder(to)!
         for name in read_folder(from)! {
             path = join_path(from, name.clone())
-            if file_exists(path) { copy_file(path, join_path(to, name.clone()))! }
+            if file_exists(path) {
+                copy_file(path, join_path(to, name.clone()))!
+            }
         }
     }
     previous = join_path(all, "0123456789abcdef")
@@ -215,11 +219,11 @@ test the_export_of_a_library_shows_its_c {
     }
     `
     editor.put([
-        "geo/hilen.toml": GEO
-        "geo/shapes.hl": "twice F64 -> F64 = 2 * a\n\nbig F64 -> F64 = {big}\n"
-        "geo/export.hl": "twice\nbig\n"
-        "app/hilen.toml": BY_PATH
-        "app/main.hl": source.clone()
+            "geo/hilen.toml": GEO
+            "geo/shapes.hl": "twice F64 -> F64 = 2 * a\n\nbig F64 -> F64 = {big}\n"
+            "geo/export.hl": "twice\nbig\n"
+            "app/hilen.toml": BY_PATH
+            "app/main.hl": source.clone()
     ])!
     file = editor.file("app/main.hl")
     editor.clean(file, source)!
@@ -234,7 +238,9 @@ test the_export_of_a_library_shows_its_c {
         if byte == '_' or byte >= 'A' and byte <= 'Z' or byte >= 'a' and byte <= 'z' or byte >= '0' and byte <= '9' {
             name += letter(I64(byte))
         } else {
-            if name.contains("twice") { break }
+            if name.contains("twice") {
+                break
+            }
             name = ""
         }
     }
@@ -244,7 +250,9 @@ test the_export_of_a_library_shows_its_c {
     found = false
     for pair in view.at("starts").items {
         at = pair.items[1].number
-        if at < lines.count and lines[at].contains("big") and lines[at].ends_with(");") { found = true }
+        if at < lines.count and lines[at].contains("big") and lines[at].ends_with(");") {
+            found = true
+        }
     }
     expect(found)
     editor.end!
@@ -258,7 +266,9 @@ test the_export_file_shows_the_c_of_its_names {
     expect(not view.at("text").string.contains("secret"))
     found = false
     for line in view.mapped(0) {
-        if line.contains("hilen_fn_gm_hello") { found = true }
+        if line.contains("hilen_fn_gm_hello") {
+            found = true
+        }
     }
     expect(found)
     editor.end!

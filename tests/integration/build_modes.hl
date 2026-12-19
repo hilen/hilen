@@ -1,40 +1,40 @@
 test manifest_rejects_an_invalid_optimization_level {
     runs = project_runs([
-        `app/hilen.toml`: `[package]
-        name = 'app'
-        [profile.debug]
-        opt-level = 7
-        `
-        `app/main.hl`: `main {}
-        `
-    ], [[`run` `app`]])!
+            `app/hilen.toml`: `[package]
+            name = 'app'
+            [profile.debug]
+            opt-level = 7
+            `
+            `app/main.hl`: `main {}
+            `
+        ], [[`run` `app`]])!
     expect(runs[0].code != 0)
     expect(runs[0].errors.contains(`opt-level`))
 }
 
 test binary_library_keeps_external_link_requirements {
     runs = project_steps([
-        `db/hilen.toml`: `[package]
-        name = 'db'
-        `
-        `db/export.hl`: `recent
-        `
-        `db/lib.hl`: `import C "sqlite3" <sqlite3.h> {
-            sqlite3_libversion_number -> I32
-        }
-        recent -> Bool = sqlite3_libversion_number > 3000000
-        `
-        `app/hilen.toml`: `[package]
-        name = 'app'
-        [dependencies]
-        db = { lib = '../db/db.hllib' }
-        `
-        `app/main.hl`: `main { print(db.recent()) }
-        `
-    ], [
-        ProjectStep.Invoke([`db`])
-        ProjectStep.Remove(`db/lib.hl`)
-        ProjectStep.Invoke([`run` `app`])
+            `db/hilen.toml`: `[package]
+            name = 'db'
+            `
+            `db/export.hl`: `recent
+            `
+            `db/lib.hl`: `import C "sqlite3" <sqlite3.h> {
+                sqlite3_libversion_number -> I32
+            }
+            recent -> Bool = sqlite3_libversion_number > 3000000
+            `
+            `app/hilen.toml`: `[package]
+            name = 'app'
+            [dependencies]
+            db = { lib = '../db/db.hllib' }
+            `
+            `app/main.hl`: `main { print(db.recent()) }
+            `
+        ], [
+            ProjectStep.Invoke([`db`])
+            ProjectStep.Remove(`db/lib.hl`)
+            ProjectStep.Invoke([`run` `app`])
     ])!
     expect(runs[0].code == 0)
     expect(runs[1].code == 0)
@@ -44,25 +44,25 @@ test binary_library_keeps_external_link_requirements {
 
 test profile_selection_and_overrides_rebuild_the_program {
     runs = project_steps([
-        `app/hilen.toml`: `[package]
-        name = "app"
-        [profile.debug]
-        opt-level = 1
-        flags = ["-DTEST=1"]
-        [profile.release]
-        opt-level = "s"
-        debug = false
-        lto = false
-        `
-        `app/main.hl`: `main { print(42) }
-        `
-    ], [
-        ProjectStep.Invoke(["run" "app"])
-        ProjectStep.Invoke(["run" "-O1" "app"])
-        ProjectStep.Invoke(["run" "--release" "app"])
-        ProjectStep.Invoke(["run" "--release" "-Os" "app"])
-        ProjectStep.Invoke(["run" "--release" "-g0" "app"])
-        ProjectStep.Invoke(["run" "--release" "-g" "app"])
+            `app/hilen.toml`: `[package]
+            name = "app"
+            [profile.debug]
+            opt-level = 1
+            flags = ["-DTEST=1"]
+            [profile.release]
+            opt-level = "s"
+            debug = false
+            lto = false
+            `
+            `app/main.hl`: `main { print(42) }
+            `
+        ], [
+            ProjectStep.Invoke(["run" "app"])
+            ProjectStep.Invoke(["run" "-O1" "app"])
+            ProjectStep.Invoke(["run" "--release" "app"])
+            ProjectStep.Invoke(["run" "--release" "-Os" "app"])
+            ProjectStep.Invoke(["run" "--release" "-g0" "app"])
+            ProjectStep.Invoke(["run" "--release" "-g" "app"])
     ])!
     for result in runs { expect(result.code == 0) }
     for i in [0 2 5] { expect(runs[i].errors.starts_with("built in ")) }
@@ -71,13 +71,13 @@ test profile_selection_and_overrides_rebuild_the_program {
 
 test named_start_and_program_arguments {
     runs = project_steps([
-        `main.hl`: `main { print(1) }
-        answer = 42
-        show { print(args[0]) }
-        `
-    ], [
-        ProjectStep.Invoke(["run" "main.hl" "answer"])
-        ProjectStep.Invoke(["run" "main.hl" "show" "--" "two words"])
+            `main.hl`: `main { print(1) }
+            answer = 42
+            show { print(args[0]) }
+            `
+        ], [
+            ProjectStep.Invoke(["run" "main.hl" "answer"])
+            ProjectStep.Invoke(["run" "main.hl" "show" "--" "two words"])
     ])!
     expect(runs[0].code == 0)
     expect(runs[0].output == "42\n")
@@ -87,36 +87,36 @@ test named_start_and_program_arguments {
 
 test selective_exports_keep_private_methods_inside_the_library {
     runs = project_steps([
-        `geo/hilen.toml`: `[package]
-        name = 'geo'
-        `
-        `geo/export.hl`: `Point { double }
-        answer
-        `
-        `geo/lib.hl`: `// A position
-        Point { x: I64 }
+            `geo/hilen.toml`: `[package]
+            name = 'geo'
+            `
+            `geo/export.hl`: `Point { double }
+            answer
+            `
+            `geo/lib.hl`: `// A position
+            Point { x: I64 }
 
-        Point {
-            double -> I64 = x + x
-            triple -> I64 = x + x + x
-        }
+            Point {
+                double -> I64 = x + x
+                triple -> I64 = x + x + x
+            }
 
-        answer = 42
-        private_value = 10
-        `
-        `app/hilen.toml`: `[package]
-        name = 'app'
-        [dependencies]
-        geo = { path = '../geo' }
-        `
-        `app/main.hl`: `main { p = geo.Point { x: 3 }
-        ` + ` print(p.double) }`
-    ], [
-        ProjectStep.Invoke(["export" "geo"])
-        ProjectStep.Invoke(["run" "app"])
-        ProjectStep.Write("app/main.hl" `main { p = geo.Point { x: 3 }
-        ` + ` print(p.triple) }`)
-        ProjectStep.Invoke(["run" "app"])
+            answer = 42
+            private_value = 10
+            `
+            `app/hilen.toml`: `[package]
+            name = 'app'
+            [dependencies]
+            geo = { path = '../geo' }
+            `
+            `app/main.hl`: `main { p = geo.Point { x: 3 }
+            ` + ` print(p.double) }`
+        ], [
+            ProjectStep.Invoke(["export" "geo"])
+            ProjectStep.Invoke(["run" "app"])
+            ProjectStep.Write("app/main.hl" `main { p = geo.Point { x: 3 }
+            ` + ` print(p.triple) }`)
+            ProjectStep.Invoke(["run" "app"])
     ])!
     expect(runs[0].code == 0)
     expect(runs[0].output == `// A position
@@ -136,43 +136,43 @@ test selective_exports_keep_private_methods_inside_the_library {
 
 test nested_libraries_only_expose_direct_imports {
     runs = project_steps([
-        `base/hilen.toml`: `[package]
-        name = 'base'
-        `
-        `base/export.hl`: `base_value
-        `
-        `base/lib.hl`: `base_value -> I64 = 20
-        `
-        `geo/hilen.toml`: `[package]
-        name = 'geo'
-        [dependencies]
-        base = { path = '../base' }
-        `
-        `geo/lib.hl`: `answer -> I64 = base.base_value() + 2
-        `
-        `geo/export.hl`: `answer
-        `
-        `app/hilen.toml`: `[package]
-        name = 'app'
-        [dependencies]
-        geo = { path = '../geo' }
-        `
-        `app/main.hl`: `main { print(geo.answer()) }
-        `
-    ], [
-        ProjectStep.Invoke(["run" "app"])
-        ProjectStep.Write("base/lib.hl" `base_value -> I64 = 30
-        `)
-        ProjectStep.Invoke(["run" "app"])
-        ProjectStep.Write("app/main.hl" `main { print(base_value()) }
-        `)
-        ProjectStep.Invoke(["run" "app"])
-        ProjectStep.Write("base/hilen.toml" `[package]
-        name = 'base'
-        [dependencies]
-        geo = { path = '../geo' }
-        `)
-        ProjectStep.Invoke(["run" "app"])
+            `base/hilen.toml`: `[package]
+            name = 'base'
+            `
+            `base/export.hl`: `base_value
+            `
+            `base/lib.hl`: `base_value -> I64 = 20
+            `
+            `geo/hilen.toml`: `[package]
+            name = 'geo'
+            [dependencies]
+            base = { path = '../base' }
+            `
+            `geo/lib.hl`: `answer -> I64 = base.base_value() + 2
+            `
+            `geo/export.hl`: `answer
+            `
+            `app/hilen.toml`: `[package]
+            name = 'app'
+            [dependencies]
+            geo = { path = '../geo' }
+            `
+            `app/main.hl`: `main { print(geo.answer()) }
+            `
+        ], [
+            ProjectStep.Invoke(["run" "app"])
+            ProjectStep.Write("base/lib.hl" `base_value -> I64 = 30
+            `)
+            ProjectStep.Invoke(["run" "app"])
+            ProjectStep.Write("app/main.hl" `main { print(base_value()) }
+            `)
+            ProjectStep.Invoke(["run" "app"])
+            ProjectStep.Write("base/hilen.toml" `[package]
+            name = 'base'
+            [dependencies]
+            geo = { path = '../geo' }
+            `)
+            ProjectStep.Invoke(["run" "app"])
     ])!
     expect(runs[0].code == 0)
     expect(runs[0].output == "22\n")
@@ -186,53 +186,53 @@ test nested_libraries_only_expose_direct_imports {
 
 test binary_imports_require_matching_siblings {
     runs = project_steps([
-        `base/hilen.toml`: `[package]
-        name = 'base'
-        `
-        `base/export.hl`: `value
-        `
-        `base/lib.hl`: `value -> I64 = 20
-        `
-        `geo/hilen.toml`: `[package]
-        name = 'geo'
-        [dependencies]
-        base = { path = '../base' }
-        `
-        `geo/export.hl`: `answer
-        `
-        `geo/lib.hl`: `answer -> I64 = base.value() + 2
-        `
-        `app/hilen.toml`: `[package]
-        name = 'app'
-        [dependencies]
-        geo = { lib = '../geo/geo.hllib' }
-        `
-        `app/main.hl`: `main { print(geo.answer()) }
-        `
-    ], [
-        ProjectStep.Invoke(["geo"])
-        ProjectStep.Remove("geo/lib.hl")
-        ProjectStep.Invoke(["run" "app"])
-        ProjectStep.Write("app/hilen.toml" `[package]
-        name = 'app'
-        [dependencies]
-        geo = { lib = '../geo/geo.hllib' }
-        base = { path = '../base' }
-        `)
-        ProjectStep.Invoke(["run" "app"])
-        ProjectStep.Invoke(["base"])
-        ProjectStep.Write("app/hilen.toml" `[package]
-        name = 'app'
-        [dependencies]
-        geo = { lib = '../geo/geo.hllib' }
-        base = { lib = '../base/base.hllib' }
-        `)
-        ProjectStep.Remove("base/lib.hl")
-        ProjectStep.Invoke(["run" "app"])
-        ProjectStep.Write("base/lib.hl" `value -> I64 = 40
-        `)
-        ProjectStep.Invoke(["base"])
-        ProjectStep.Invoke(["run" "app"])
+            `base/hilen.toml`: `[package]
+            name = 'base'
+            `
+            `base/export.hl`: `value
+            `
+            `base/lib.hl`: `value -> I64 = 20
+            `
+            `geo/hilen.toml`: `[package]
+            name = 'geo'
+            [dependencies]
+            base = { path = '../base' }
+            `
+            `geo/export.hl`: `answer
+            `
+            `geo/lib.hl`: `answer -> I64 = base.value() + 2
+            `
+            `app/hilen.toml`: `[package]
+            name = 'app'
+            [dependencies]
+            geo = { lib = '../geo/geo.hllib' }
+            `
+            `app/main.hl`: `main { print(geo.answer()) }
+            `
+        ], [
+            ProjectStep.Invoke(["geo"])
+            ProjectStep.Remove("geo/lib.hl")
+            ProjectStep.Invoke(["run" "app"])
+            ProjectStep.Write("app/hilen.toml" `[package]
+            name = 'app'
+            [dependencies]
+            geo = { lib = '../geo/geo.hllib' }
+            base = { path = '../base' }
+            `)
+            ProjectStep.Invoke(["run" "app"])
+            ProjectStep.Invoke(["base"])
+            ProjectStep.Write("app/hilen.toml" `[package]
+            name = 'app'
+            [dependencies]
+            geo = { lib = '../geo/geo.hllib' }
+            base = { lib = '../base/base.hllib' }
+            `)
+            ProjectStep.Remove("base/lib.hl")
+            ProjectStep.Invoke(["run" "app"])
+            ProjectStep.Write("base/lib.hl" `value -> I64 = 40
+            `)
+            ProjectStep.Invoke(["base"])
+            ProjectStep.Invoke(["run" "app"])
     ])!
     for i in [0 2 3 4 5] { expect(runs[i].code == 0) }
     expect(runs[1].code != 0)
@@ -245,21 +245,21 @@ test binary_imports_require_matching_siblings {
 
 test rebuilding_a_static_library_relinks_the_program {
     runs = project_steps([
-        "main.hl": `import C "answer" <answer.h> {
-            answer -> I32
-        }
-        main { print(answer) }
-        `
-        "answer.h": "int answer(void);"
-        "answer.c": `int answer(void) { return 12; }`
-    ], [
-        ProjectStep.Tool("cc" ["-c" "answer.c" "-o" "answer.o"])
-        ProjectStep.Tool("ar" ["rcs" "libanswer.a" "answer.o"])
-        ProjectStep.Invoke(["run" "-I." "-L." "main.hl"])
-        ProjectStep.Write("answer.c" `int answer(void) { return 34; }`)
-        ProjectStep.Tool("cc" ["-c" "answer.c" "-o" "answer.o"])
-        ProjectStep.Tool("ar" ["rcs" "libanswer.a" "answer.o"])
-        ProjectStep.Invoke(["run" "-I." "-L." "main.hl"])
+            "main.hl": `import C "answer" <answer.h> {
+                answer -> I32
+            }
+            main { print(answer) }
+            `
+            "answer.h": "int answer(void);"
+            "answer.c": `int answer(void) { return 12; }`
+        ], [
+            ProjectStep.Tool("cc" ["-c" "answer.c" "-o" "answer.o"])
+            ProjectStep.Tool("ar" ["rcs" "libanswer.a" "answer.o"])
+            ProjectStep.Invoke(["run" "-I." "-L." "main.hl"])
+            ProjectStep.Write("answer.c" `int answer(void) { return 34; }`)
+            ProjectStep.Tool("cc" ["-c" "answer.c" "-o" "answer.o"])
+            ProjectStep.Tool("ar" ["rcs" "libanswer.a" "answer.o"])
+            ProjectStep.Invoke(["run" "-I." "-L." "main.hl"])
     ])?
     if runs[2].code != 0 {
         print(runs[2].errors)

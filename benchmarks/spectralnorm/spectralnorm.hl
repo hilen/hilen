@@ -37,7 +37,11 @@ fixed(x: F64, places: I64) -> Text {
     while part.count < places {
         part = "0" + part
     }
-    sign = if x < 0 and n != 0 { "-" } else { "" }
+    sign = if x < 0 and n != 0 {
+        "-"
+    } else {
+        ""
+    }
     "{sign}{n / scale}.{part}"
 }
 

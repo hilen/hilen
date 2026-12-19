@@ -1,12 +1,12 @@
 test a_variant_names_a_c_file_of_the_program {
     runs = project_runs([
-        `main.hl`: `main {
-            print(7)
-        }
-        `
-        `other.fast.c`: `int x;
-        `
-    ], [[`compare` `main.hl` `other.fast.c`]])!
+            `main.hl`: `main {
+                print(7)
+            }
+            `
+            `other.fast.c`: `int x;
+            `
+        ], [[`compare` `main.hl` `other.fast.c`]])!
     expect(runs[0].code != 0)
     expect(runs[0].errors.contains(#`the program has no C file `other.c`, its C files are main.c`#))
 }
@@ -18,24 +18,36 @@ compare_variants(root: Text, compiler: Text) -> Result {
     `)?
     cache = ["XDG_CACHE_HOME": join_path(root, ".cache")]
     alone = capture_with(compiler, ["compare" "main.hl" "--runs" "1"], root, cache)?
-    if alone.code != 0 { return Err(alone.errors) }
+    if alone.code != 0 {
+        return Err(alone.errors)
+    }
     rows = alone.output.lines
     if rows.count != 2 or rows[1].words[0] != "hilen" or rows[1].words[1] != "-" {
         return Err(alone.output)
     }
     c = read_file(join_path(root, "target/.c/main/main.c"))?
-    if not c.contains("hilen_print_int64_line(7);") { return Err(c) }
+    if not c.contains("hilen_print_int64_line(7);") {
+        return Err(c)
+    }
     write_file(join_path(root, "main.copy.c"), c)?
     write_file(join_path(root, "main.eight.c"), c.split("(7);").join("(8);"))?
     same = capture_with(compiler, ["compare" "main.hl" "main.copy.c" "--runs" "2" "--asm" "asm"], root, cache)?
-    if same.code != 0 { return Err(same.errors) }
+    if same.code != 0 {
+        return Err(same.errors)
+    }
     copy = same.output.lines[2].words
-    if copy[0] != "copy" or copy[1] != "same" { return Err(same.output) }
+    if copy[0] != "copy" or copy[1] != "same" {
+        return Err(same.output)
+    }
     original = read_file(join_path(root, "asm/hilen.s"))?
     second = read_file(join_path(root, "asm/copy.s"))?
-    if not original.contains("main>:\n") or original != second { return Err("different assembly") }
+    if not original.contains("main>:\n") or original != second {
+        return Err("different assembly")
+    }
     other = capture_with(compiler, ["compare" "main.hl" "main.copy.c" "main.eight.c" "--runs" "1"], root, cache)?
-    if other.code == 0 { return Err("expected different output") }
+    if other.code == 0 {
+        return Err("expected different output")
+    }
     lines = other.output.lines
     if lines.count != 4 or lines[2].words[0] != "copy" or lines[2].words[1] != "same" or lines[3].words[0] != "eight" or lines[3].words[1] != "differs" {
         return Err(other.output)

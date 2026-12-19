@@ -42,12 +42,12 @@ test every_piece_gets_its_role {
 
 test async_is_a_keyword_only_on_declarations {
     ix = index_source(`async fetch_bytes(url: Text) -> Text { url }
-async fn load() {}
-main {
-    async = 1
-    print(async)
-}
-`, false, [])
+    async fn load() {}
+    main {
+        async = 1
+        print(async)
+    }
+    `, false, [])
     expect(ix.marked(0).join("|") == "async|async|fn")
     expect(ix.marked(6).join("|") == "async|async")
 }

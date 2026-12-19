@@ -1,7 +1,11 @@
 c_word(text: Text) -> Bool {
-    if text.is_empty or lex_digit(text.byte(0)) { return false }
+    if text.is_empty or lex_digit(text.byte(0)) {
+        return false
+    }
     for byte in text.bytes {
-        if byte > 127 or not lex_letter(byte) and not lex_digit(byte) and byte != '_' { return false }
+        if byte > 127 or not lex_letter(byte) and not lex_digit(byte) and byte != '_' {
+            return false
+        }
     }
     true
 }
@@ -11,11 +15,17 @@ c_label(text: Text) -> Text {
     lower = false
     digit = false
     for byte in text.bytes {
-        if (lower or digit) and byte >= 'A' and byte <= 'Z' { out += "_" }
+        if (lower or digit) and byte >= 'A' and byte <= 'Z' {
+            out += "_"
+        }
         lower = byte >= 'a' and byte <= 'z'
         digit = lex_digit(byte)
-        if lower { out += letter(I64(byte - 'a' + 'A')) }
-        else { out += letter(I64(byte)) }
+        if lower {
+            out += letter(I64(byte - 'a' + 'A'))
+        }
+        else {
+            out += letter(I64(byte))
+        }
     }
     out
 }
@@ -26,32 +36,50 @@ CEmitter {
         used = reserved.set
         for ty = LAST_BUILTIN + 1..program.types.count {
             item = program.types[ty].clone()
-            if not item.family.is_empty or not item.c_type.is_empty or item.record >= 0 or not c_word(item.name) { continue }
-            if item.name.starts_with("H") and item.name.size > 1 and lex_digit(item.name.byte(1)) { continue }
-            if used.contains(item.name) or used.contains("{item.name}_Case") { continue }
+            if not item.family.is_empty or not item.c_type.is_empty or item.record >= 0 or not c_word(item.name) {
+                continue
+            }
+            if item.name.starts_with("H") and item.name.size > 1 and lex_digit(item.name.byte(1)) {
+                continue
+            }
+            if used.contains(item.name) or used.contains("{item.name}_Case") {
+                continue
+            }
             tags = Set<Text>()
             unique = true
             for variant in item.variants {
                 key = "{c_label(item.name)}_{c_label(variant)}"
-                if not c_word(variant) or used.contains(key) or not tags.insert(key.clone()) { unique = false }
+                if not c_word(variant) or used.contains(key) or not tags.insert(key.clone()) {
+                    unique = false
+                }
             }
-            if not unique { continue }
+            if not unique {
+                continue
+            }
             for key in tags { used.insert(key.clone()); }
             used.insert(item.name.clone())
             used.insert("{item.name}_Case")
             named[ty] = item.name.clone()
-            if not item.variants.is_empty { continue }
+            if not item.variants.is_empty {
+                continue
+            }
             for field in item.fields {
                 key = program.locals[field].name.clone()
-                if not c_word(key) or key == "parent" or key == "drop_refs" or key.starts_with("f") { continue }
-                if c_reserved(key) { continue }
+                if not c_word(key) or key == "parent" or key == "drop_refs" or key.starts_with("f") {
+                    continue
+                }
+                if c_reserved(key) {
+                    continue
+                }
                 member_names[field] = key.clone()
             }
         }
     }
 
     member_name(field: I64) -> Text {
-        if member_names.contains(field) { return member_names[field].clone() }
+        if member_names.contains(field) {
+            return member_names[field].clone()
+        }
         "f{field}"
     }
 }
@@ -63,44 +91,82 @@ c_reserved(name: Text) -> Bool {
 
 CEmitter {
     private_unused(ty: I64) -> Bool {
-        if not project.is_empty or not named.contains(ty) or program.types[ty].destructor >= 0 { return false }
-        for item in program.types {
-            if item.parent == ty or item.element == ty or item.key == ty or item.mapped == ty or item.heap == ty or item.shared == ty or item.builder == ty or item.output == ty or item.inputs.contains(ty) { return false }
+        if not project.is_empty or not named.contains(ty) or program.types[ty].destructor >= 0 {
+            return false
         }
-        for local in program.locals { if local.ty == ty { return false } }
-        for expr in program.expressions { if expr.ty == ty { return false } }
-        for f in program.functions { if f.result == ty or f.static_owner == ty { return false } }
+        for item in program.types {
+            if item.parent == ty or item.element == ty or item.key == ty or item.mapped == ty or item.heap == ty or item.shared == ty or item.builder == ty or item.output == ty or item.inputs.contains(ty) {
+                return false
+            }
+        }
+        for local in program.locals {
+            if local.ty == ty {
+                return false
+            }
+        }
+        for expr in program.expressions {
+            if expr.ty == ty {
+                return false
+            }
+        }
+        for f in program.functions {
+            if f.result == ty or f.static_owner == ty {
+                return false
+            }
+        }
         true
     }
 
     collection_method(ty: I64, name: Text) -> I64 {
         for id = 0..program.functions.count {
             f = program.functions[id]
-            if f.receiver < 0 or program.locals[f.receiver].ty != ty or f.name != name { continue }
-            if f.params.count == 1 and name == "hash" and f.result == UNSIGNED_TYPE { return id }
-            if f.params.count == 2 and f.result == BOOL_TYPE and program.locals[f.params[1]].ty == ty { return id }
+            if f.receiver < 0 or program.locals[f.receiver].ty != ty or f.name != name {
+                continue
+            }
+            if f.params.count == 1 and name == "hash" and f.result == UNSIGNED_TYPE {
+                return id
+            }
+            if f.params.count == 2 and f.result == BOOL_TYPE and program.locals[f.params[1]].ty == ty {
+                return id
+            }
         }
         NO_INDEX
     }
 
     collection_methods {
         for ty = LAST_BUILTIN + 1..program.types.count {
-            if not named.contains(ty) { continue }
+            if not named.contains(ty) {
+                continue
+            }
             name = type_name(ty)
             for op in ["hash" "operator_Less" "operator_EqualEqual"] {
                 id = collection_method(ty, op)
-                if id < 0 { continue }
+                if id < 0 {
+                    continue
+                }
                 f = program.functions[id].clone()
-                if changed(f.receiver) or program.ownership.takes.contains(f.receiver) { continue }
+                if changed(f.receiver) or program.ownership.takes.contains(f.receiver) {
+                    continue
+                }
                 if op == "hash" {
                     source += "static uint64_t hash_{name}(const {name} *value) \{\n    return h_fn{id}_hash(*value);\n}\n"
                     hashes.insert(ty);
                 } else {
-                    if changed(f.params[1]) or program.ownership.takes.contains(f.params[1]) { continue }
-                    prefix = if op == "operator_Less" { "order" } else { "same" }
+                    if changed(f.params[1]) or program.ownership.takes.contains(f.params[1]) {
+                        continue
+                    }
+                    prefix = if op == "operator_Less" {
+                        "order"
+                    } else {
+                        "same"
+                    }
                     source += "static bool {prefix}_{name}(const {name} *one, const {name} *other) \{\n    return h_fn{id}_{op}(*one, *other);\n}\n"
-                    if op == "operator_Less" { orders.insert(ty); }
-                    else { equalities.insert(ty); }
+                    if op == "operator_Less" {
+                        orders.insert(ty);
+                    }
+                    else {
+                        equalities.insert(ty);
+                    }
                 }
             }
         }

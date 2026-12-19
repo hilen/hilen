@@ -3,16 +3,26 @@ CEmitter {
         local = Set<I64>()
         direct = Set<I64>()
         for stmt in program.statements {
-            if stmt.kind != SyntaxKind.Declare { continue }
+            if stmt.kind != SyntaxKind.Declare {
+                continue
+            }
             initial = program.expressions[stmt.args[0]]
-            if initial.target != ASYNC_CALL or program.types[initial.ty].family != "Atomic" { continue }
-            if program.token(initial.site).value == "new" { local.insert(stmt.local); }
+            if initial.target != ASYNC_CALL or program.types[initial.ty].family != "Atomic" {
+                continue
+            }
+            if program.token(initial.site).value == "new" {
+                local.insert(stmt.local);
+            }
         }
         for stmt in program.statements {
-            if stmt.kind == SyntaxKind.Assign { local.remove(stmt.local); }
+            if stmt.kind == SyntaxKind.Assign {
+                local.remove(stmt.local);
+            }
         }
         for expr in program.expressions {
-            if expr.target != ASYNC_CALL or expr.args.is_empty { continue }
+            if expr.target != ASYNC_CALL or expr.args.is_empty {
+                continue
+            }
             method = program.token(expr.site).value
             if method == "load" or method == "add" or method == "store" or method == "swap" or method == "compare_exchange" {
                 direct.insert(expr.args[0]);
@@ -20,7 +30,9 @@ CEmitter {
         }
         for id = 0..program.expressions.count {
             expr = program.expressions[id]
-            if expr.kind == SyntaxKind.Variable and not direct.contains(id) { local.remove(expr.target); }
+            if expr.kind == SyntaxKind.Variable and not direct.contains(id) {
+                local.remove(expr.target);
+            }
         }
         local
     }
@@ -66,10 +78,20 @@ CEmitter {
             return
         }
         value_arg = "t{expr.args[1]}"
-        if name == "store" { source += "    atomic_store({cell}, {value_arg});\n" }
-        if name == "swap" { source += "    {item} t{id} = atomic_exchange({cell}, {value_arg});\n" }
+        if name == "store" {
+            source += "    atomic_store({cell}, {value_arg});\n"
+        }
+        if name == "swap" {
+            source += "    {item} t{id} = atomic_exchange({cell}, {value_arg});\n"
+        }
         if name == "add" {
-            method = if inner == REAL_TYPE { "hilen_atomic_add_f64" } else if inner == F32_TYPE { "hilen_atomic_add_f32" } else { "atomic_fetch_add" }
+            method = if inner == REAL_TYPE {
+                "hilen_atomic_add_f64"
+            } else if inner == F32_TYPE {
+                "hilen_atomic_add_f32"
+            } else {
+                "atomic_fetch_add"
+            }
             source += "    {item} t{id} = {method}({cell}, {value_arg});\n"
         }
         if name == "compare_exchange" {
@@ -103,7 +125,9 @@ CEmitter {
             }
         }
         for i = 0..expr.args.count {
-            if i == 1 and name == "update" { break }
+            if i == 1 and name == "update" {
+                break
+            }
             arg = expr.args[i]
             value(arg)?
             hold(arg, false)
@@ -139,14 +163,20 @@ CEmitter {
             } else {
                 interrupt = name == "await"
                 source += "    hilen_task_wait({base}, {output}, {interrupt});\n"
-                if interrupt { cancelled(id, expr) }
+                if interrupt {
+                    cancelled(id, expr)
+                }
             }
         } else if name == "cancel" {
             source += "    hilen_task_cancel({base});\n"
         } else if name == "wait_for" {
             source += "    bool t{id} = hilen_task_wait_for({base}, t{expr.args[1]});\n"
         } else if name == "finished" {
-            method = if family == "Thread" { "hilen_finished" } else { "hilen_task_finished" }
+            method = if family == "Thread" {
+                "hilen_finished"
+            } else {
+                "hilen_task_finished"
+            }
             source += "    bool t{id} = {method}({base});\n"
         } else if family == "Atomic" {
             atomic_op(id, expr, name, base)
@@ -167,9 +197,15 @@ CEmitter {
                 source += "    {ty} t{id} = \{0};\n    hilen_guard_load({base}->id, &t{id});\n"
             }
         } else if name == "store" or name == "update" {
-            guard = if family == "Mutex" { base.clone() } else { "{base}->id" }
+            guard = if family == "Mutex" {
+                base.clone()
+            } else {
+                "{base}->id"
+            }
             arg = expr.args[1]
-            if family == "Mutex" { source += "    hilen_lock({guard});\n" }
+            if family == "Mutex" {
+                source += "    hilen_lock({guard});\n"
+            }
             if name == "update" {
                 local = expr.fields[0]
                 item = type_name(inner)
@@ -178,7 +214,9 @@ CEmitter {
                 hold(arg, false)
             }
             source += "    hilen_guard_store({guard}, &t{arg});\n"
-            if family == "Mutex" { source += "    hilen_unlock({guard});\n" }
+            if family == "Mutex" {
+                source += "    hilen_unlock({guard});\n"
+            }
         } else {
             return Err(program.problem(expr.site, "cannot emit {name}"))
         }

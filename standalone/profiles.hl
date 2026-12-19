@@ -25,14 +25,26 @@ BuildOptions {
             value = reader.nodes[id]
             if key == "opt-level" or key == "opt_level" {
                 level = "-O{value.scalar}"
-                if not optimization(level) { return Err(reader.problem(value.start, "expected 0, 1, 2, 3 or \"s\" for opt-level")) }
+                if not optimization(level) {
+                    return Err(reader.problem(value.start, "expected 0, 1, 2, 3 or \"s\" for opt-level"))
+                }
             } else if key == "debug" or key == "lto" {
-                if value.kind != "bool" { return Err(reader.problem(value.start, "expected a boolean for {key}")) }
-                if key == "debug" { debug = value.scalar == "true" } else { lto = value.scalar == "true" }
+                if value.kind != "bool" {
+                    return Err(reader.problem(value.start, "expected a boolean for {key}"))
+                }
+                if key == "debug" {
+                    debug = value.scalar == "true"
+                } else {
+                    lto = value.scalar == "true"
+                }
             } else if key == "flags" {
-                if value.kind != "array" { return Err(reader.problem(value.start, "expected an array of flags")) }
+                if value.kind != "array" {
+                    return Err(reader.problem(value.start, "expected an array of flags"))
+                }
                 for item in value.items {
-                    if reader.nodes[item].kind != "text" { return Err(reader.problem(reader.nodes[item].start, "expected a text flag")) }
+                    if reader.nodes[item].kind != "text" {
+                        return Err(reader.problem(reader.nodes[item].start, "expected a text flag"))
+                    }
                     flags.append(reader.nodes[item].scalar.clone())
                 }
             } else {
@@ -44,17 +56,29 @@ BuildOptions {
 
     override_flags(words: [Text]) {
         for word in words {
-            if optimization(word) { level = word.clone() }
-            else if word == "-g" or word == "-g0" { debug = word == "-g" }
-            else if word == "-flto" or word == "-fno-lto" { lto = word == "-flto" }
-            else { flags.append(word.clone()) }
+            if optimization(word) {
+                level = word.clone()
+            }
+            else if word == "-g" or word == "-g0" {
+                debug = word == "-g"
+            }
+            else if word == "-flto" or word == "-fno-lto" {
+                lto = word == "-flto"
+            }
+            else {
+                flags.append(word.clone())
+            }
         }
     }
 
     arguments -> [Text] {
         result = [level.clone()]
-        if debug { result.append("-g") }
-        if lto { result.append("-flto") }
+        if debug {
+            result.append("-g")
+        }
+        if lto {
+            result.append("-flto")
+        }
         for flag in flags { result.append(flag.clone()) }
         result
     }
@@ -68,9 +92,15 @@ Profiles {
         }
         for key in profile.children.keys.sorted {
             id = profile.children[key]
-            if key == "debug" { debug.configure(reader, id)? }
-            else if key == "release" { release.configure(reader, id)? }
-            else { return Err(reader.problem(manifest_key(reader, id), "unknown profile {key}")) }
+            if key == "debug" {
+                debug.configure(reader, id)?
+            }
+            else if key == "release" {
+                release.configure(reader, id)?
+            }
+            else {
+                return Err(reader.problem(manifest_key(reader, id), "unknown profile {key}"))
+            }
         }
         Ok
     }

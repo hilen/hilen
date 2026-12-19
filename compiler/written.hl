@@ -1,20 +1,32 @@
 check_written(program: TypedProgram) -> Result {
     for func in program.functions {
-        if func.foreign { continue }
+        if func.foreign {
+            continue
+        }
         tree = program.files[func.site.file].tree
         node = tree.nodes[func.site.node]
-        if node.kind != SyntaxKind.Function and node.kind != SyntaxKind.StaticMethod { continue }
+        if node.kind != SyntaxKind.Function and node.kind != SyntaxKind.StaticMethod {
+            continue
+        }
         for param in tree.nodes[node.parts[2]].parts {
             part = tree.nodes[param]
-            if part.kind != SyntaxKind.Parameter and part.kind != SyntaxKind.Receiver { continue }
+            if part.kind != SyntaxKind.Parameter and part.kind != SyntaxKind.Receiver {
+                continue
+            }
             marked = tree.tokens[part.parts[1]].kind == LexKind.Mut
             for local in func.params {
                 slot = program.locals[local]
-                if slot.site.node != param { continue }
+                if slot.site.node != param {
+                    continue
+                }
                 changed = program.ownership.changes.contains(local)
                 if part.kind == SyntaxKind.Receiver {
-                    if marked and not changed { return Err(program.problem(slot.site, "`{func.name}` does not change its value, so its `self` has no `mut`")) }
-                    if not marked and changed { return Err(program.problem(slot.site, "`{func.name}` changes its value, so its head writes `mut self`")) }
+                    if marked and not changed {
+                        return Err(program.problem(slot.site, "`{func.name}` does not change its value, so its `self` has no `mut`"))
+                    }
+                    if not marked and changed {
+                        return Err(program.problem(slot.site, "`{func.name}` changes its value, so its head writes `mut self`"))
+                    }
                 } else if marked and not changed {
                     return Err(program.problem(slot.site, "`{func.name}` does not change `{slot.name}`, so `{slot.name}` has no `mut`"))
                 }

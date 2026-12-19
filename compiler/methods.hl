@@ -1,7 +1,9 @@
 method_spelling(tree: SyntaxTree, index: I64) -> Text {
     token = tree.tokens[index]
     if token.kind == LexKind.LeftBracket {
-        if tree.tokens[index + 2].kind == LexKind.Equals { return "[]=" }
+        if tree.tokens[index + 2].kind == LexKind.Equals {
+            return "[]="
+        }
         return "[]"
     }
     tree.source.part(token.start.offset, token.end - 1).clone()
@@ -10,19 +12,31 @@ method_spelling(tree: SyntaxTree, index: I64) -> Text {
 Resolver {
     method_group(index: I64) -> Result {
         node = node_at(index)
-        if not node_at(node.parts[1]).parts.is_empty { return Err(error_at(index, "unsupported method owner")) }
+        if not node_at(node.parts[1]).parts.is_empty {
+            return Err(error_at(index, "unsupported method owner"))
+        }
         owner = imported(index, 0, node.parts[0])?
-        if owner == BOOL_TYPE or owner == TEXT_TYPE { return Err(error_at(index, "`{name_at(index)}` is built in and gets no methods")) }
+        if owner == BOOL_TYPE or owner == TEXT_TYPE {
+            return Err(error_at(index, "`{name_at(index)}` is built in and gets no methods"))
+        }
         if owner < 0 and name_at(index) == "C" and node.parts.count > 2 {
             first = node.parts[2]
             op = c_operator(program.token(site_at(first)).kind)
-            subject = if op.is_empty { "the method `{name_at(first)}` of `C`" } else { "`{op}` for these types" }
+            subject = if op.is_empty {
+                "the method `{name_at(first)}` of `C`"
+            } else {
+                "`{op}` for these types"
+            }
             return Err(error_at(first, "{subject} belongs to the standard library, a program cannot define it"))
         }
-        if owner <= UNIT_TYPE { return Err(error_at(index, "unknown struct `{name_at(index)}`")) }
+        if owner <= UNIT_TYPE {
+            return Err(error_at(index, "unknown struct `{name_at(index)}`"))
+        }
         if operand(owner).numeric {
             for i = 2..node.parts.count {
-                if node_at(node.parts[i]).kind == SyntaxKind.StaticMethod { return Err(error_at(node.parts[i], "`{name_at(index)}` is built in, only a struct has `static` functions")) }
+                if node_at(node.parts[i]).kind == SyntaxKind.StaticMethod {
+                    return Err(error_at(node.parts[i], "`{name_at(index)}` is built in, only a struct has `static` functions"))
+                }
                 if program.token(site_at(node.parts[i])).kind == LexKind.Ident {
                     return Err(error_at(node.parts[i], "`{name_at(index)}` is built in and gets only operators, like `+ C \{ .. }`, no method with a name"))
                 }
@@ -39,7 +53,9 @@ Resolver {
     }
 
     implicit_field(name: Text) -> I64 {
-        if receiver < 0 { return NO_INDEX }
+        if receiver < 0 {
+            return NO_INDEX
+        }
         owner = program.locals[receiver].ty
         lookup(name, program.types[owner].fields)
     }
@@ -53,25 +69,35 @@ Resolver {
 
     method_id(owner: I64, name: Text, is_static: Bool) -> I64 {
         family = 3 + owner * 2
-        if is_static { family++ }
+        if is_static {
+            family++
+        }
         id = names.find(family, name.clone())
         if id < 0 and not is_static and inherited(name) and program.types[owner].parent >= 0 {
             return method_id(program.types[owner].parent, name, false)
         }
-        if id < 0 { return id }
+        if id < 0 {
+            return id
+        }
         unit = program.functions[id].site.file
-        if program.files[unit].package == program.files[file].package { return id }
+        if program.files[unit].package == program.files[file].package {
+            return id
+        }
         extended = program.functions[id].extension_owner
         exports = program.files[unit].exports
         prefix = "{program.types[owner].name}."
         if not extended.is_empty {
-            if not program.files[file].imports.contains(program.files[unit].package) or not exports.contains(extended) { return NO_INDEX }
+            if not program.files[file].imports.contains(program.files[unit].package) or not exports.contains(extended) {
+                return NO_INDEX
+            }
             prefix = "{extended}."
         }
         if exports.contains(prefix.clone()) {
             tree = program.files[unit].tree
             token = tree.nodes[program.functions[id].site.node].token
-            if not exports.contains(prefix + method_spelling(tree, token)) { return NO_INDEX }
+            if not exports.contains(prefix + method_spelling(tree, token)) {
+                return NO_INDEX
+            }
         }
         id
     }
@@ -79,14 +105,22 @@ Resolver {
     destination_at(index: I64) -> Result<I64> {
         dest = node_at(index)
         if dest.kind == SyntaxKind.Atom and program.token(site_at(index)).kind == LexKind.SelfValue and receiver >= 0 {
-            if operand(program.locals[receiver].ty).numeric { return Err(error_at(index, "`self` is the number of its method and cannot change")) }
+            if operand(program.locals[receiver].ty).numeric {
+                return Err(error_at(index, "`self` is the number of its method and cannot change"))
+            }
             return Ok(self_value(site_at(index)))
         }
         if dest.kind == SyntaxKind.Variable {
             key = name_at(index)
-            if lookup(key.clone(), active) >= 0 { return Ok(NO_INDEX) }
-            if imported(index, 2, NO_INDEX)? >= 0 or key == "PI" { return Err(error_at(index, "`{key}` is a constant and cannot change")) }
-            if implicit_field(key) < 0 { return Ok(NO_INDEX) }
+            if lookup(key.clone(), active) >= 0 {
+                return Ok(NO_INDEX)
+            }
+            if imported(index, 2, NO_INDEX)? >= 0 or key == "PI" {
+                return Err(error_at(index, "`{key}` is a constant and cannot change"))
+            }
+            if implicit_field(key) < 0 {
+                return Ok(NO_INDEX)
+            }
         } else if dest.kind == SyntaxKind.Index {
             return value(index)
         } else if dest.kind != SyntaxKind.Member {
@@ -146,7 +180,9 @@ Resolver {
                 exits = last.kind == SyntaxKind.Leave
                 if last.kind == SyntaxKind.Tail {
                     inner = node_at(last.parts[0])
-                    if inner.kind == SyntaxKind.Call and name_at(last.parts[0]) == "exit" { exits = true }
+                    if inner.kind == SyntaxKind.Call and name_at(last.parts[0]) == "exit" {
+                        exits = true
+                    }
                 }
             }
             if exits and expected > UNIT_TYPE {
@@ -157,7 +193,9 @@ Resolver {
             }
             if node.parts.count > 1 {
                 last = node_at(node.parts[node.parts.count - 1])
-                if last.kind != SyntaxKind.Tail { return Err(error_at(index, "expected a branch value")) }
+                if last.kind != SyntaxKind.Tail {
+                    return Err(error_at(index, "expected a branch value"))
+                }
                 scope = active.count
                 prior = known.count
                 items: [I64] = []
@@ -174,11 +212,15 @@ Resolver {
                 program.expressions.append(ProgramExpr { kind: Block site: site ty: ty target: block args: [] fields: [] })
                 return Ok(program.expressions.count - 1)
             }
-            if node.parts.is_empty { return Err(error_at(index, "expected a branch value")) }
+            if node.parts.is_empty {
+                return Err(error_at(index, "expected a branch value"))
+            }
             tail = node.parts[0]
         }
         part = node_at(tail)
-        if part.kind != SyntaxKind.Tail { return Err(error_at(tail, "expected a branch value")) }
+        if part.kind != SyntaxKind.Tail {
+            return Err(error_at(tail, "expected a branch value"))
+        }
         expected_value(part.parts[0], expected)
     }
 }

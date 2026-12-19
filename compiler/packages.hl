@@ -1,7 +1,9 @@
 Resolver {
     scoped(name: Text) -> Text {
         package = program.files[file].package
-        if package.is_empty { return name }
+        if package.is_empty {
+            return name
+        }
         "{package}.{name}"
     }
 
@@ -10,22 +12,36 @@ Resolver {
         if owner < 0 {
             key = scoped(name.clone())
             local_id = names.find(family, key)
-            if local_id >= 0 { return Ok(local_id) }
+            if local_id >= 0 {
+                return Ok(local_id)
+            }
             if family == 0 {
                 primitive = names.find(0, name.clone())
-                if primitive >= 0 and primitive <= LAST_BUILTIN { return Ok(primitive) }
+                if primitive >= 0 and primitive <= LAST_BUILTIN {
+                    return Ok(primitive)
+                }
             }
         }
         found = NO_INDEX
         first = ""
         for unit in program.files {
-            if unit.package.is_empty { continue }
-            if unit.package != "std" and not program.files[file].imports.contains(unit.package) { continue }
-            if owner >= 0 and unit.package != program.files[file].tree.tokens[owner].value { continue }
-            if not unit.exports.contains(name.clone()) { continue }
+            if unit.package.is_empty {
+                continue
+            }
+            if unit.package != "std" and not program.files[file].imports.contains(unit.package) {
+                continue
+            }
+            if owner >= 0 and unit.package != program.files[file].tree.tokens[owner].value {
+                continue
+            }
+            if not unit.exports.contains(name.clone()) {
+                continue
+            }
             key = "{unit.package}.{name}"
             id = names.find(family, key)
-            if id < 0 { continue }
+            if id < 0 {
+                continue
+            }
             if found >= 0 and found != id {
                 next = unit.package.clone()
                 return Err(error_at(index, "`{name}` is in the libraries `{first}` and `{next}`, write `{first}.{name}` or `{next}.{name}`"))
@@ -38,12 +54,20 @@ Resolver {
 
     package_at(index: I64) -> I64 {
         base = node_at(index)
-        if base.kind != SyntaxKind.Variable { return NO_INDEX }
+        if base.kind != SyntaxKind.Variable {
+            return NO_INDEX
+        }
         name = name_at(index)
-        if lookup(name.clone(), active) >= 0 { return NO_INDEX }
-        if name != "std" and not program.files[file].imports.contains(name) { return NO_INDEX }
+        if lookup(name.clone(), active) >= 0 {
+            return NO_INDEX
+        }
+        if name != "std" and not program.files[file].imports.contains(name) {
+            return NO_INDEX
+        }
         for unit in program.files {
-            if unit.package == name { return base.token }
+            if unit.package == name {
+                return base.token
+            }
         }
         NO_INDEX
     }
@@ -55,11 +79,17 @@ Resolver {
         for pass = 0..2 {
             for id = 0..program.functions.count {
                 function = program.functions[id]
-                if function.receiver >= 0 or function.foreign or function.template >= 0 or function.name.is_empty { continue }
+                if function.receiver >= 0 or function.foreign or function.template >= 0 or function.name.is_empty {
+                    continue
+                }
                 unit = program.files[function.site.file]
-                if unit.package == "std" or unit.package.is_empty != (pass == 1) { continue }
+                if unit.package == "std" or unit.package.is_empty != (pass == 1) {
+                    continue
+                }
                 node = unit.tree.nodes[function.site.node]
-                if node.kind != SyntaxKind.Function { continue }
+                if node.kind != SyntaxKind.Function {
+                    continue
+                }
                 name = function.name.clone()
                 symbol = name.clone()
                 if not unit.package.is_empty {
@@ -76,14 +106,20 @@ Resolver {
                     other = program.files[previous.site.file].package
                     if other != unit.package {
                         first = "{other}.{previous.name}"
-                        next = if unit.package.is_empty { name.clone() } else { "{unit.package}.{name}" }
+                        next = if unit.package.is_empty {
+                            name.clone()
+                        } else {
+                            "{unit.package}.{name}"
+                        }
                         if not program.files[previous.site.file].exports.contains(previous.name.clone()) and unit.exports.contains(name.clone()) {
                             earlier = first
                             first = next
                             next = earlier
                         }
                         why = "`{first}` and `{next}` get the same C name `hilen_fn_{symbol}`, so one of them needs another name"
-                        if unit.package.is_empty { return Err(program.problem(function.site, why)) }
+                        if unit.package.is_empty {
+                            return Err(program.problem(function.site, why))
+                        }
                         root = parent_folder(program.files[0].path.clone())
                         return Err("{root}: {why}")
                     }
@@ -95,9 +131,13 @@ Resolver {
     }
 
     check_reserved(index: I64) -> Result {
-        if not program.files[file].package.is_empty or program.files[file].imports.is_empty { return Ok }
+        if not program.files[file].package.is_empty or program.files[file].imports.is_empty {
+            return Ok
+        }
         node = node_at(index)
-        if node.kind != SyntaxKind.Structure and node.kind != SyntaxKind.Enumeration and node.kind != SyntaxKind.Constant and node.kind != SyntaxKind.Function { return Ok }
+        if node.kind != SyntaxKind.Structure and node.kind != SyntaxKind.Enumeration and node.kind != SyntaxKind.Constant and node.kind != SyntaxKind.Function {
+            return Ok
+        }
         name = name_at(index)
         for unit in program.files {
             if not unit.package.is_empty and program.files[file].imports.contains(unit.package) and unit.exports.contains(name.clone()) {
@@ -109,7 +149,9 @@ Resolver {
 
     qualified_constant(index: I64, owner: I64) -> Result<I64> {
         target = imported(index, 2, owner)?
-        if target < 0 { return Ok(NO_INDEX) }
+        if target < 0 {
+            return Ok(NO_INDEX)
+        }
         resolve_constant(target)?
         tag: SyntaxKind = Constant
         ty = constant_type(program.constants[target].kind)

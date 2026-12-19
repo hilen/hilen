@@ -15,9 +15,13 @@ editor_hash(value: U64) -> Text {
 }
 
 editor_cache_name(name: Text) -> Bool {
-    if name.size != 16 { return false }
+    if name.size != 16 {
+        return false
+    }
     for b in name.bytes {
-        if not ('0' <= b <= '9' or 'a' <= b <= 'f') { return false }
+        if not ('0' <= b <= '9' or 'a' <= b <= 'f') {
+            return false
+        }
     }
     true
 }
@@ -39,7 +43,9 @@ editor_runtime -> Result<Text> {
         write_file(join_path(real, ".clangd"), "Diagnostics:\n  UnusedIncludes: None\n")?
         commands: [EditorCommand] = []
         for file in runtime_files {
-            if not file.name.ends_with(".c") { continue }
+            if not file.name.ends_with(".c") {
+                continue
+            }
             source = join_path(real, "std/{file.name}")
             args = ["cc" "-std=c23" "-I{real}" "-I{real}/std" "-c" source.clone()]
             commands.append(EditorCommand { directory: real.clone() file: source arguments: args })
@@ -47,9 +53,13 @@ editor_runtime -> Result<Text> {
         write_file(database, json(commands))?
     }
     for name in read_folder(root)? {
-        if name == version or not editor_cache_name(name) { continue }
+        if name == version or not editor_cache_name(name) {
+            continue
+        }
         old = join_path(root, name.clone())
-        if not is_symlink(old) and folder_exists(join_path(old, "of")) { remove_cache_folder(old)? }
+        if not is_symlink(old) and folder_exists(join_path(old, "of")) {
+            remove_cache_folder(old)?
+        }
     }
     Ok(real)
 }
@@ -59,14 +69,20 @@ editor_c_path(uri: Text) -> Result<Text> {
     folder = join_path(root, "of/{editor_hash(uri.hash)}")
     make_folder(folder)?
     name = file_name(editor_path(uri)?.split("?")[0])
-    stem = if name.ends_with(".hl") and name.size > 3 { name.part(0, name.size - 4).clone() } else { "main" }
+    stem = if name.ends_with(".hl") and name.size > 3 {
+        name.part(0, name.size - 4).clone()
+    } else {
+        "main"
+    }
     Ok(join_path(folder, "{stem}.c"))
 }
 
 editor_has_main(tree: compiler.SyntaxTree) -> Bool {
     for id in tree.nodes[tree.nodes.count - 1].parts {
         node = tree.nodes[id]
-        if node.kind == compiler.SyntaxKind.Function and tree.tokens[node.token].value == "main" { return true }
+        if node.kind == compiler.SyntaxKind.Function and tree.tokens[node.token].value == "main" {
+            return true
+        }
     }
     false
 }
@@ -79,22 +95,34 @@ CachedView {
 trim_editor_views(kept: Text) -> Result {
     root = parent_folder(kept)
     names = read_folder(root)?
-    if names.count <= 256 { return Ok }
+    if names.count <= 256 {
+        return Ok
+    }
     entries: [CachedView] = []
     for name in names {
-        if not editor_cache_name(name) { continue }
+        if not editor_cache_name(name) {
+            continue
+        }
         path = join_path(root, name.clone())
-        if path == kept or is_symlink(path) { continue }
+        if path == kept or is_symlink(path) {
+            continue
+        }
         file_info(path) {
             Ok(info) {
-                if info.is_folder { entries.append(CachedView { folder: path stamp: info.modified.stamp }) }
+                if info.is_folder {
+                    entries.append(CachedView { folder: path stamp: info.modified.stamp })
+                }
             }
             Err(why) {
-                if folder_exists(path) { return Err(why) }
+                if folder_exists(path) {
+                    return Err(why)
+                }
             }
         }
     }
-    if entries.count <= 255 { return Ok }
+    if entries.count <= 255 {
+        return Ok
+    }
     ordered = entries.sorted_by(a.stamp < b.stamp or a.stamp == b.stamp and a.folder < b.folder)
     for i = 0..entries.count - 255 {
         remove_cache_folder(ordered[i].folder.clone())?
@@ -119,16 +147,28 @@ editor_text_runtime(destination: Text) -> Result<EditorView> {
     code = "#include \"std/std.h\"\n\n"
     starts: [[I64]] = [[0 0]]
     for node in tree.nodes {
-        if node.kind != compiler.SyntaxKind.Function or node.parts[3] < 0 or not tree.nodes[node.parts[2]].parts.is_empty { continue }
+        if node.kind != compiler.SyntaxKind.Function or node.parts[3] < 0 or not tree.nodes[node.parts[2]].parts.is_empty {
+            continue
+        }
         token = tree.tokens[node.token]
         name = token.value
         result = tree.nodes[node.parts[3]]
         ty = tree.tokens[result.token].value.clone()
-        if result.kind == compiler.SyntaxKind.ArrayType { ty = "Array" }
-        else if result.kind == compiler.SyntaxKind.OptionalType { ty = "Option_F64" }
-        else if ty == "I64" { ty = "int64_t" }
-        else if ty == "Bool" { ty = "bool" }
-        if not RUNTIME_TEXT_H.contains(" Text_{name}(TextView text);") { continue }
+        if result.kind == compiler.SyntaxKind.ArrayType {
+            ty = "Array"
+        }
+        else if result.kind == compiler.SyntaxKind.OptionalType {
+            ty = "Option_F64"
+        }
+        else if ty == "I64" {
+            ty = "int64_t"
+        }
+        else if ty == "Bool" {
+            ty = "bool"
+        }
+        if not RUNTIME_TEXT_H.contains(" Text_{name}(TextView text);") {
+            continue
+        }
         starts.append([(token.start.line - 1) code.lines.count])
         code += "{ty} hilen_fn_Text_{name}(TextView self) \{\n    return Text_{name}(self);\n}\n\n"
     }
@@ -138,7 +178,9 @@ editor_text_runtime(destination: Text) -> Result<EditorView> {
 
 editor_c_view(uri: Text, docs: [Text: Text]) -> Result<EditorView> {
     destination = editor_c_path(uri.clone())?
-    if uri == "hilen:std/text.hl" { return editor_text_runtime(destination) }
+    if uri == "hilen:std/text.hl" {
+        return editor_text_runtime(destination)
+    }
     project = editor_files(uri.clone(), docs)?
     export = file_name(uri) == "export.hl"
     if export {
@@ -148,15 +190,23 @@ editor_c_view(uri: Text, docs: [Text: Text]) -> Result<EditorView> {
         project.files = [source_unit(uri.clone(), code)?]
     }
     library = uri.starts_with("hilen:export/")
-    if library { project.files[0].prebuilt = true }
-    start = if project.has_main and not export or not project.has_manifest and not library and editor_has_main(project.files[0].tree) { "main" } else { "" }
+    if library {
+        project.files[0].prebuilt = true
+    }
+    start = if project.has_main and not export or not project.has_manifest and not library and editor_has_main(project.files[0].tree) {
+        "main"
+    } else {
+        ""
+    }
     program = compiler.check_entry(project.files, start)?
     original = program.files[0].tree.source.clone()
     if library {
         name = file_name(uri.split("?")[0])
         program.module = name.part(0, name.size - 4).clone()
         program.files[0].prebuilt = false
-    } else if export { program.module = project.name.clone() }
+    } else if export {
+        program.module = project.name.clone()
+    }
     generated = compiler.generate_c(program)?
     result = EditorView { uri: editor_uri(destination) }
     lines = generated.source.split("#include \"program.h\"").join(generated.header).lines
@@ -182,21 +232,35 @@ editor_c_starts(original: Text, lines: [Text]) -> [[I64]] {
             starts.append([source.count i])
             break
         }
-        if not line.starts_with("#line ") or i + 1 == lines.count { continue }
+        if not line.starts_with("#line ") or i + 1 == lines.count {
+            continue
+        }
         next = lines[i + 1]
-        if next.ends_with(");") and definitions.contains(next.part(0, next.size - 2)) { continue }
+        if next.ends_with(");") and definitions.contains(next.part(0, next.size - 2)) {
+            continue
+        }
         words = line.words
-        if words.count < 2 { continue }
+        if words.count < 2 {
+            continue
+        }
         at = I64(words[1].number.value_or(0)) - 1
-        if at <= last or at >= source.count { continue }
+        if at <= last or at >= source.count {
+            continue
+        }
         skip = at
-        if last < 0 { skip = 0 }
+        if last < 0 {
+            skip = 0
+        }
         while skip > last + 1 {
             before = source[skip - 1].trim
-            if not before.is_empty and not before.starts_with("//") { break }
+            if not before.is_empty and not before.starts_with("//") {
+                break
+            }
             skip = skip - 1
         }
-        if skip < at { starts.append([skip i + 1]) }
+        if skip < at {
+            starts.append([skip i + 1])
+        }
         starts.append([at i + 1])
         last = at
     }

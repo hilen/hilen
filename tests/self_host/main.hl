@@ -30,11 +30,17 @@ compare_files(root: Text) -> Result {
     second = join_path(root, "c")
     before = generated_files(first, "")?
     after = generated_files(second, "")?
-    if not before.contains("program.c") or not before.contains("program.h") { return Err("missing compiler output") }
-    if before.sorted.join("\n") != after.sorted.join("\n") { return Err("different file sets") }
+    if not before.contains("program.c") or not before.contains("program.h") {
+        return Err("missing compiler output")
+    }
+    if before.sorted.join("\n") != after.sorted.join("\n") {
+        return Err("different file sets")
+    }
     for file in before {
         status = run("/usr/bin/cmp", [join_path(first, file.clone()) join_path(second, file.clone())])?
-        if status != 0 { return Err("different output in {file}") }
+        if status != 0 {
+            return Err("different output in {file}")
+        }
     }
     print("{before.count} identical files")
     Ok
@@ -44,7 +50,9 @@ isolated(root: Text, executable: Text, cache: Text, words: [Text]) -> Result {
     arguments = ["-i" "HOME={root}" "PATH={root}/tools" "XDG_CACHE_HOME={root}/{cache}" "HILEN_TEST_COMPILER={root}/c/program" executable]
     for word in words { arguments.append(word.clone()) }
     result = capture_with("/usr/bin/env", arguments, root, [:])?
-    if result.code != 0 { return Err("{result.output}{result.errors}") }
+    if result.code != 0 {
+        return Err("{result.output}{result.errors}")
+    }
     print(result.output)
     Ok
 }
@@ -66,7 +74,9 @@ build_generations(root: Text, compiler: Text) -> Result {
     first = join_path(root, "a")
     copy_file(compiler, first)?
     mode = run("/bin/chmod", ["755" first.clone()])?
-    if mode != 0 { return Err("cannot mark compiler executable") }
+    if mode != 0 {
+        return Err("cannot mark compiler executable")
+    }
     isolated(root, first, "cache-b", ["standalone" join_path(root, "b")])?
     isolated(root, join_path(root, "b/program"), "cache-c", ["standalone" join_path(root, "c")])?
     compare_files(root)?

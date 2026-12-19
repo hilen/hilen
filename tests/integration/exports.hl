@@ -13,22 +13,22 @@ test a_library_gives_only_what_its_export_names {
 
     helper F64 = a * 10
     `), [
-        ProjectStep.Invoke([`run` `app`])
-        ProjectStep.Invoke([`export` `geo`])
-        ProjectStep.Write(`app/main.hl` `main {
-        print(geo.helper(1))
-    }
-    `)
-        ProjectStep.Invoke([`run` `app`])
-        ProjectStep.Write(`app/main.hl` `main {
-        p = geo.Point { x: 3 y: 4 }
-        print(p.scale(2))
-    }
-    `)
-        ProjectStep.Invoke([`run` `app`])
-        ProjectStep.Write(`geo/export.hl` `Point
-    `)
-        ProjectStep.Invoke([`run` `app`])
+            ProjectStep.Invoke([`run` `app`])
+            ProjectStep.Invoke([`export` `geo`])
+            ProjectStep.Write(`app/main.hl` `main {
+                print(geo.helper(1))
+            }
+            `)
+            ProjectStep.Invoke([`run` `app`])
+            ProjectStep.Write(`app/main.hl` `main {
+                p = geo.Point { x: 3 y: 4 }
+                print(p.scale(2))
+            }
+            `)
+            ProjectStep.Invoke([`run` `app`])
+            ProjectStep.Write(`geo/export.hl` `Point
+            `)
+            ProjectStep.Invoke([`run` `app`])
     ])!
     expect(runs[0].code == 0)
     expect(runs[0].output == `5
@@ -64,10 +64,10 @@ test a_library_needs_its_export_file {
         print(area(2, 3))
     }
     `), [
-        ProjectStep.Invoke([`run` `app`])
-        ProjectStep.Remove(`geo/export.hl`)
-        ProjectStep.Invoke([`run` `app`])
-        ProjectStep.Invoke([`geo`])
+            ProjectStep.Invoke([`run` `app`])
+            ProjectStep.Remove(`geo/export.hl`)
+            ProjectStep.Invoke([`run` `app`])
+            ProjectStep.Invoke([`geo`])
     ])!
     expect(runs[0].code == 0)
     expect(runs[0].output == `6
@@ -86,9 +86,9 @@ test a_program_has_no_export_file {
         print(area(2, 3))
     }
     `), [
-        ProjectStep.Write(`app/export.hl` `main
-    `)
-        ProjectStep.Invoke([`run` `app`])
+            ProjectStep.Write(`app/export.hl` `main
+            `)
+            ProjectStep.Invoke([`run` `app`])
     ])!
     expect(runs[0].code != 0)
     expect(runs[0].errors == #`app: app/export.hl: `app` has a `main`, so it is a program, which exports nothing
@@ -102,11 +102,11 @@ test each_name_of_the_export_file_is_a_thing_of_the_library {
         print(area(2, 3))
     }
     `), [
-        ProjectStep.Invoke([`run` `app`])
-        ProjectStep.Write(`geo/export.hl` `area
-    Point { size }
-    `)
-        ProjectStep.Invoke([`run` `app`])
+            ProjectStep.Invoke([`run` `app`])
+            ProjectStep.Write(`geo/export.hl` `area
+            Point { size }
+            `)
+            ProjectStep.Invoke([`run` `app`])
     ])!
     expect(runs[0].code != 0)
     expect(runs[0].errors == #`app: app/../geo/export.hl: the library `geo` has no struct, function or constant `nope`
@@ -123,12 +123,12 @@ test an_exported_function_gives_only_exported_structs {
         print(area(2, 3))
     }
     `), [
-        ProjectStep.Invoke([`run` `app`])
-        ProjectStep.Write(`geo/export.hl` `area
-    make
-    Shape
-    `)
-        ProjectStep.Invoke([`run` `app`])
+            ProjectStep.Invoke([`run` `app`])
+            ProjectStep.Write(`geo/export.hl` `area
+            make
+            Shape
+            `)
+            ProjectStep.Invoke([`run` `app`])
     ])!
     expect(runs[0].code != 0)
     expect(runs[0].errors == #`app/../geo/a.hl:16:1: `make` is exported, but it gives a `Shape`, which export.hl does not name
@@ -144,11 +144,11 @@ test an_exported_template_names_only_what_the_library_gives {
         print(twice(2.5))
     }
     `), [
-        ProjectStep.Invoke([`run` `app`])
-        ProjectStep.Write(`geo/export.hl` `twice
-    helper
-    `)
-        ProjectStep.Invoke([`run` `app`])
+            ProjectStep.Invoke([`run` `app`])
+            ProjectStep.Write(`geo/export.hl` `twice
+            helper
+            `)
+            ProjectStep.Invoke([`run` `app`])
     ])!
     expect(runs[0].code != 0)
     expect(runs[0].errors == #`app/../geo/a.hl:18:1: export.hl gives `twice`, but its code names `helper`, which export.hl does not give
@@ -166,11 +166,11 @@ test a_hidden_function_changes_its_callers_value {
         print(xs)
     }
     `), [
-        ProjectStep.Write(`geo/a.hl` `helper F64 = a + 1
-    grow [F64] { a.append(helper(1)) }
-    `)
-        ProjectStep.Invoke([`export` `geo`])
-        ProjectStep.Invoke([`run` `app`])
+            ProjectStep.Write(`geo/a.hl` `helper F64 = a + 1
+            grow [F64] { a.append(helper(1)) }
+            `)
+            ProjectStep.Invoke([`export` `geo`])
+            ProjectStep.Invoke([`run` `app`])
     ])!
     expect(runs[0].output.contains(`{ .. mut a }`))
     expect(runs[1].code == 0)
@@ -215,35 +215,35 @@ geo_project(exports: Text, app: Text) -> [Text: Text] {
 
 test library_methods_keep_their_receiver_type_arguments {
     runs = project_steps([
-        "kit/hilen.toml": `[package]
-        name = "kit"
-        `
-        "kit/export.hl": "Box\n"
-        "kit/box.hl": `Box { value: T }
-        Box { read = value.clone() }
-        `
-        "app/hilen.toml": `[package]
-        name = "app"
-        [dependencies]
-        kit = { path = "../kit" }
-        `
-        "app/main.hl": `main {
-            first = kit.Box { value: 3 }
-            second = kit.Box { value: "text" }
-            print(first.read)
-            print(second.read)
-        }
-        `
-    ], [
-        ProjectStep.Invoke(["run" "app"])
-        ProjectStep.Invoke(["kit"])
-        ProjectStep.Remove("kit/box.hl")
-        ProjectStep.Write("app/hilen.toml" `[package]
-        name = "app"
-        [dependencies]
-        kit = { lib = "../kit/kit.hllib" }
-        `)
-        ProjectStep.Invoke(["run" "app"])
+            "kit/hilen.toml": `[package]
+            name = "kit"
+            `
+            "kit/export.hl": "Box\n"
+            "kit/box.hl": `Box { value: T }
+            Box { read = value.clone() }
+            `
+            "app/hilen.toml": `[package]
+            name = "app"
+            [dependencies]
+            kit = { path = "../kit" }
+            `
+            "app/main.hl": `main {
+                first = kit.Box { value: 3 }
+                second = kit.Box { value: "text" }
+                print(first.read)
+                print(second.read)
+            }
+            `
+        ], [
+            ProjectStep.Invoke(["run" "app"])
+            ProjectStep.Invoke(["kit"])
+            ProjectStep.Remove("kit/box.hl")
+            ProjectStep.Write("app/hilen.toml" `[package]
+            name = "app"
+            [dependencies]
+            kit = { lib = "../kit/kit.hllib" }
+            `)
+            ProjectStep.Invoke(["run" "app"])
     ])?
     expect(runs[0].code == 0)
     expect(runs[0].output == "3\ntext\n")

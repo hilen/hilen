@@ -57,14 +57,20 @@ publish_link(root: Text, name: Text, relative: Text, prefix: Text, leaf: Text, s
     target = join_path(root, name.clone())
     if is_symlink(target) {
         current = read_symlink(target)?
-        if current == relative { return Ok }
+        if current == relative {
+            return Ok
+        }
         parent = parent_folder(current)
         if not current.starts_with(prefix) or file_name(current) != leaf or not file_exists(join_path(root, "{parent}/inputs")) {
-            if skip_existing { return Ok }
+            if skip_existing {
+                return Ok
+            }
             return Err("{target}: refusing to replace an unrelated link")
         }
     } else if file_exists(target) or folder_exists(target) {
-        if skip_existing { return Ok }
+        if skip_existing {
+            return Ok
+        }
         return Err("{target}: refusing to replace an existing file")
     }
     temporary = join_path(root, ".link-{now.stamp}-{I64(random * 1000000000)}")
@@ -79,47 +85,71 @@ Cached {
 
 managed_program(root: Text, name: Text) -> Result<Text> {
     link = join_path(root, name.clone())
-    if not is_symlink(link) { return Ok("") }
+    if not is_symlink(link) {
+        return Ok("")
+    }
     relative = read_symlink(link)?
     parent = parent_folder(relative)
-    if file_name(relative) != "program" or parent_folder(parent) != ".c/{name}" { return Ok("") }
+    if file_name(relative) != "program" or parent_folder(parent) != ".c/{name}" {
+        return Ok("")
+    }
     key = file_name(parent)
-    if key.is_empty { return Ok("") }
+    if key.is_empty {
+        return Ok("")
+    }
     for byte in key.bytes {
-        if byte != '-' and (byte < '0' or byte > '9') { return Ok("") }
+        if byte != '-' and (byte < '0' or byte > '9') {
+            return Ok("")
+        }
     }
     folder = join_path(root, parent)
     program = join_path(root, relative)
-    if not file_exists(program) or is_symlink(program) or is_symlink(folder) { return Ok("") }
-    if not file_exists(join_path(folder, "inputs")) or not file_exists(join_path(folder, "image")) { return Ok("") }
+    if not file_exists(program) or is_symlink(program) or is_symlink(folder) {
+        return Ok("")
+    }
+    if not file_exists(join_path(folder, "inputs")) or not file_exists(join_path(folder, "image")) {
+        return Ok("")
+    }
     Ok(program)
 }
 
 matches_file(path: Text, bytes: [U8]) -> Result<Bool> {
-    if not file_exists(path) or is_symlink(path) { return Ok(false) }
+    if not file_exists(path) or is_symlink(path) {
+        return Ok(false)
+    }
     actual = read_bytes(path)?
-    if actual.count != bytes.count { return Ok(false) }
+    if actual.count != bytes.count {
+        return Ok(false)
+    }
     for i = 0..bytes.count {
-        if actual[i] != bytes[i] { return Ok(false) }
+        if actual[i] != bytes[i] {
+            return Ok(false)
+        }
     }
     Ok(true)
 }
 
 objects_match(output: Text, objects: [Text: [U8]]) -> Result<Bool> {
     for name in objects.keys {
-        if not matches_file(join_path(output, "{name}.o"), objects[name])? { return Ok(false) }
+        if not matches_file(join_path(output, "{name}.o"), objects[name])? {
+            return Ok(false)
+        }
     }
     Ok(true)
 }
 
 compiler_version -> Result<Text> {
     version = capture("cc", ["--version"])?
-    if version.code != 0 { return Ok("") }
+    if version.code != 0 {
+        return Ok("")
+    }
     env("PATH") {
         Some(paths) {
             for path in paths.split(":") {
                 tool = join_path(path.clone(), "cc")
-                if file_exists(tool) { return Ok("{resolve_path(tool)?}\n{version.output}") }
+                if file_exists(tool) {
+                    return Ok("{resolve_path(tool)?}\n{version.output}")
+                }
             }
         }
         None {}
@@ -135,15 +165,21 @@ header_stamp(output: Text, flags: [Text]) -> Result<Text> {
     arguments.append("-P")
     arguments.append("program.c")
     result = capture_with("cc", arguments, output, [:])?
-    if result.code != 0 { return Err(result.errors) }
+    if result.code != 0 {
+        return Err(result.errors)
+    }
     Ok("{result.output.size}:{result.output.hash}")
 }
 
 publish_program(root: Text, name: Text, program: Text, image: Text) -> Result {
     current = managed_program(root, name)?
-    if current.is_empty or current == program { return Ok }
+    if current.is_empty or current == program {
+        return Ok
+    }
     old_image = join_path(parent_folder(current), "image")
-    if not matches_file(current, read_bytes(old_image)?)? { return Err("{current}: modified outside this build") }
+    if not matches_file(current, read_bytes(old_image)?)? {
+        return Err("{current}: modified outside this build")
+    }
     copy_file(image, current)?
     rename(current, program)
 }
@@ -152,22 +188,34 @@ cached_program(root: Text, name: Text, sources: [Text: Text], generated: compile
     directory = join_path(root, ".c/{name}")
     make_folder(directory)?
     descriptor = open(directory, O_RDONLY)
-    if descriptor < 0 { return Err("{directory}: cannot open build directory") }
+    if descriptor < 0 {
+        return Err("{directory}: cannot open build directory")
+    }
     if flock(descriptor, LOCK_EX) != 0 {
-        if close(descriptor) != 0 { return Err("{directory}: cannot close build directory") }
+        if close(descriptor) != 0 {
+            return Err("{directory}: cannot close build directory")
+        }
         return Err("{directory}: cannot lock build directory")
     }
     result = build_locked(root, name, sources, generated, flags, execute)
-    if close(descriptor) != 0 { return Err("{directory}: cannot close build directory") }
+    if close(descriptor) != 0 {
+        return Err("{directory}: cannot close build directory")
+    }
     result
 }
 
 remove_cache_folder(path: Text) -> Result {
-    if is_symlink(path) { return remove_file(path) }
+    if is_symlink(path) {
+        return remove_file(path)
+    }
     for entry in read_folder(path)? {
         child = join_path(path, entry.clone())
-        if not is_symlink(child) and folder_exists(child) { remove_cache_folder(child)? }
-        else { remove_file(child)? }
+        if not is_symlink(child) and folder_exists(child) {
+            remove_cache_folder(child)?
+        }
+        else {
+            remove_file(child)?
+        }
     }
     remove_folder(path)
 }
@@ -180,7 +228,9 @@ build_image(temporary: Text, output: Text, generated: compiler.GeneratedC, argum
     }
     copy_file(join_path(temporary, "program"), join_path(temporary, "image"))?
     write_file(join_path(temporary, "inputs"), stamp)?
-    if chmod(join_path(temporary, "image"), 448) != 0 { return Err("{temporary}: cannot mark image executable") }
+    if chmod(join_path(temporary, "image"), 448) != 0 {
+        return Err("{temporary}: cannot mark image executable")
+    }
     rename(temporary, output)
 }
 
@@ -255,9 +305,13 @@ build_locked(root: Text, name: Text, sources: [Text: Text], generated: compiler.
     }
     if not reused {
         temporary = "{output}-{now.stamp}-{I64(random * 1000000000)}"
-        if is_symlink(temporary) or folder_exists(temporary) { return Err("{temporary}: build folder already exists") }
+        if is_symlink(temporary) or folder_exists(temporary) {
+            return Err("{temporary}: build folder already exists")
+        }
         make_folder(temporary)?
-        if not read_folder(temporary)?.is_empty { return Err("{temporary}: build folder must be empty") }
+        if not read_folder(temporary)?.is_empty {
+            return Err("{temporary}: build folder must be empty")
+        }
         build_image(temporary.clone(), output.clone(), generated, arguments, version, flags, stamp) {
             Ok {}
             Err(why) {
@@ -273,7 +327,9 @@ build_locked(root: Text, name: Text, sources: [Text: Text], generated: compiler.
     }
     publish_link(root, name, "{relative}/program", prefix.clone(), "program", execute)?
     directory = join_path(root, prefix)
-    if pieces.is_empty { publish_link(directory, "main.c", "{key}/program.c", "", "program.c", true)? }
+    if pieces.is_empty {
+        publish_link(directory, "main.c", "{key}/program.c", "", "program.c", true)?
+    }
     for part in pieces {
         parent = parent_folder(part.clone())
         if parent == "." or parent.is_empty {
@@ -282,7 +338,9 @@ build_locked(root: Text, name: Text, sources: [Text: Text], generated: compiler.
             publish_link(directory, parent.clone(), "{key}/{parent}", "", parent.clone(), true)?
         }
     }
-    if generated.needs_runtime { publish_link(directory, "std", "{key}/std", "", "std", true)? }
+    if generated.needs_runtime {
+        publish_link(directory, "std", "{key}/std", "", "std", true)?
+    }
     publish_link(directory, "program.h", "{key}/program.h", "", "program.h", true)?
     Ok(Cached { program: image reused: reused })
 }
@@ -295,7 +353,9 @@ template_object(generated: compiler.GeneratedC, flags: [Text]) -> Result<[U8]> {
     folder = join_path(root, "{stamp.hash}")
     marker = join_path(folder, "inputs")
     path = join_path(folder, "templates.o")
-    if file_exists(path) and read_file(marker)? == stamp { return read_bytes(path) }
+    if file_exists(path) and read_file(marker)? == stamp {
+        return read_bytes(path)
+    }
     work = "{folder}-{now.stamp}-{I64(random * 1000000000)}"
     make_folder(work)?
     write_runtime(work)?
@@ -312,7 +372,9 @@ template_object(generated: compiler.GeneratedC, flags: [Text]) -> Result<[U8]> {
         Ok {}
         Err(why) {
             remove_cache_folder(work)?
-            if not file_exists(path) or read_file(marker)? != stamp { return Err(why) }
+            if not file_exists(path) or read_file(marker)? != stamp {
+                return Err(why)
+            }
         }
     }
     read_bytes(path)

@@ -5,7 +5,7 @@ http(host: Text) -> HttpsClient = HttpsClient { host: host port: 80 trust: "" se
 
 is_timeout(reason: Text) -> Bool {
     ["request timed out" "HTTPS request timed out" "connect timed out" "name lookup timed out"
-     "read timed out" "write timed out" "socket timed out" "Connection timed out" "Operation timed out"].contains(reason)
+        "read timed out" "write timed out" "socket timed out" "Connection timed out" "Operation timed out"].contains(reason)
 }
 
 percent_encode(text: Text) -> Text {

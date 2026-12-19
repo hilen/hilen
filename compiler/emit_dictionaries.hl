@@ -1,8 +1,14 @@
 CEmitter {
     same_key(ty: I64, first: Text, second: Text) -> Text {
-        if equalities.contains(ty) { return "same_{type_name(ty)}(&({first}), &({second}))" }
-        if ty == TEXT_TYPE { return "h_compare({first}, {second}) == 0" }
-        if real_type(ty) { return "({first} == {second} || (isnan({first}) && isnan({second})))" }
+        if equalities.contains(ty) {
+            return "same_{type_name(ty)}(&({first}), &({second}))"
+        }
+        if ty == TEXT_TYPE {
+            return "h_compare({first}, {second}) == 0"
+        }
+        if real_type(ty) {
+            return "({first} == {second} || (isnan({first}) && isnan({second})))"
+        }
         if ty <= LAST_BUILTIN or not program.types[ty].variants.is_empty and program.types[ty].payloads.is_empty {
             return "{first} == {second}"
         }
@@ -23,7 +29,9 @@ CEmitter {
             path = field_path(ty, field)
             checks.append(same_key(inner, "{first}.{path}", "{second}.{path}"))
         }
-        if checks.is_empty { return "true" }
+        if checks.is_empty {
+            return "true"
+        }
         checks.join(" && ")
     }
 
@@ -47,13 +55,19 @@ CEmitter {
         source += "    for (int64_t i = 0; i < map->count; i++) \{\n        if ({compare}) return &pairs[i];\n    }\n    return NULL;\n}\n\n"
         source += "static void h_put{ty}(HArray *map, {pair} pair, const char *file, int line) \{\n"
         source += "    {pair} *old = h_find{ty}(map, pair.key);\n    if (old) \{\n"
-        if owning.contains(key) { source += "        h_drop{key}(old->key);\n" }
-        if owning.contains(mapped) { source += "        h_drop{mapped}(old->value);\n" }
+        if owning.contains(key) {
+            source += "        h_drop{key}(old->key);\n"
+        }
+        if owning.contains(mapped) {
+            source += "        h_drop{mapped}(old->value);\n"
+        }
         source += "        *old = pair;\n    } else \{\n        h_append(map, &pair, sizeof pair, file, line);\n    }\n}\n\n"
         source += "static HArray *h_keys{ty}(HArray *map, const char *file, int line) \{\n"
         source += "    HArray *keys = h_array(file, line);\n    {pair} *pairs = map->data;\n"
         source += "    for (int64_t i = 0; i < map->count; i++) \{\n"
-        if owning.contains(key) { source += "        h_retain{key}(pairs[i].key);\n" }
+        if owning.contains(key) {
+            source += "        h_retain{key}(pairs[i].key);\n"
+        }
         source += "        h_append(keys, &pairs[i].key, sizeof pairs[i].key, file, line);\n    }\n    return keys;\n}\n\n"
     }
 
@@ -61,14 +75,22 @@ CEmitter {
         key = program.types[ty].key
         mapped = program.types[ty].mapped
         source += "    HPair{ty} *pairs = value->data;\n    h_char('[', stream);\n    if (!value->count) h_char(':', stream);\n"
-        if key == TEXT_TYPE { source += "    int64_t *order = h_text_order(value, sizeof *pairs);\n" }
+        if key == TEXT_TYPE {
+            source += "    int64_t *order = h_text_order(value, sizeof *pairs);\n"
+        }
         source += "    for (int64_t pos = 0; pos < value->count; pos++) \{\n    if (pos) h_char(' ', stream);\n"
-        position = if key == TEXT_TYPE { "order[pos]" } else { "pos" }
+        position = if key == TEXT_TYPE {
+            "order[pos]"
+        } else {
+            "pos"
+        }
         print_value(key, "pairs[{position}].key", true, "stream")
         source += "    h_string(\": \", stream);\n"
         print_value(mapped, "pairs[{position}].value", true, "stream")
         source += "    }\n    h_char(']', stream);\n"
-        if key == TEXT_TYPE { source += "    free(order);\n" }
+        if key == TEXT_TYPE {
+            source += "    free(order);\n"
+        }
     }
 
     put(ty: I64, base: Text, key: I64, item: I64) {
@@ -92,7 +114,9 @@ CEmitter {
             field = program.types[expr.ty].payloads[0][0]
             source += "    {name} t{id} = \{.tag = {none}};\n    if (pair{id}) \{\n"
             source += "        t{id}.tag = {some};\n        t{id}.f{field} = pair{id}->value;\n"
-            if owning.contains(expr.ty) { source += "        h_retain{expr.ty}(t{id});\n" }
+            if owning.contains(expr.ty) {
+                source += "        h_retain{expr.ty}(t{id});\n"
+            }
             source += "    }\n"
         }
         Ok

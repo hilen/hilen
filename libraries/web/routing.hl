@@ -13,39 +13,81 @@ decode_part(value: Text, query: Bool) -> Result<Text> {
         byte = I64(value.byte(pos))
         pos++
         if byte == 37 {
-            if pos + 2 > value.size { return Err("missing escape digits") }
-            if value.byte(pos) >= 128 or value.byte(pos + 1) >= 128 { return Err("invalid escape") }
+            if pos + 2 > value.size {
+                return Err("missing escape digits")
+            }
+            if value.byte(pos) >= 128 or value.byte(pos + 1) >= 128 {
+                return Err("invalid escape")
+            }
             byte = size_number(value.part(pos, pos + 1), 16)?
             pos += 2
         } else {
-            if query and byte == 43 { byte = 32 }
+            if query and byte == 43 {
+                byte = 32
+            }
         }
         if left > 0 {
-            if byte < 128 or byte >= 192 { return Err("invalid UTF-8") }
+            if byte < 128 or byte >= 192 {
+                return Err("invalid UTF-8")
+            }
             code = code * 64 + byte - 128
             left = left - 1
             if left == 0 {
-                if code < minimum or code > 1114111 or 55296 <= code <= 57343 { return Err("invalid UTF-8") }
+                if code < minimum or code > 1114111 or 55296 <= code <= 57343 {
+                    return Err("invalid UTF-8")
+                }
                 result += letter(code)
             }
         } else {
-            if byte < 32 or byte == 127 { return Err("invalid character") }
+            if byte < 32 or byte == 127 {
+                return Err("invalid character")
+            }
             if byte < 128 {
                 result += letter(byte)
             } else {
-                if byte < 194 or byte >= 245 { return Err("invalid UTF-8") }
-                left = if byte < 224 { 1 } else { if byte < 240 { 2 } else { 3 } }
-                minimum = if left == 1 { 128 } else { if left == 2 { 2048 } else { 65536 } }
-                code = byte % (if left == 1 { 32 } else { if left == 2 { 16 } else { 8 } })
+                if byte < 194 or byte >= 245 {
+                    return Err("invalid UTF-8")
+                }
+                left = if byte < 224 {
+                    1
+                } else {
+                    if byte < 240 {
+                        2
+                    } else {
+                        3
+                    }
+                }
+                minimum = if left == 1 {
+                    128
+                } else {
+                    if left == 2 {
+                        2048
+                    } else {
+                        65536
+                    }
+                }
+                code = byte % (if left == 1 {
+                        32
+                    } else {
+                        if left == 2 {
+                            16
+                        } else {
+                            8
+                        }
+                })
             }
         }
     }
-    if left != 0 { return Err("incomplete UTF-8") }
+    if left != 0 {
+        return Err("incomplete UTF-8")
+    }
     Ok(result)
 }
 
 parse_target(raw: Text) -> Result<Target> {
-    if raw.contains("#") { return Err("invalid target") }
+    if raw.contains("#") {
+        return Err("invalid target")
+    }
     pos = 0
     while pos < raw.size and raw.byte(pos) != '?' { pos++ }
     path = raw.part(0, pos - 1).clone()
@@ -55,7 +97,11 @@ parse_target(raw: Text) -> Result<Target> {
             eq = 0
             while eq < pair.size and pair.byte(eq) != '=' { eq++ }
             key = decode_part(pair.part(0, eq - 1), true)?
-            value = if eq == pair.size { "" } else { decode_part(pair.part(eq + 1, pair.size - 1), true)? }
+            value = if eq == pair.size {
+                ""
+            } else {
+                decode_part(pair.part(eq + 1, pair.size - 1), true)?
+            }
             query[key] = value
         }
     }
@@ -68,19 +114,25 @@ Request {
     params(pattern: Text) -> [Text: Text]? {
         wanted = pattern.split("/")
         actual = path.split("/")
-        if wanted.count != actual.count { return None }
+        if wanted.count != actual.count {
+            return None
+        }
         found: [Text: Text] = [:]
         for i = 0..wanted.count {
             part = wanted[i].clone()
             if part.starts_with(":") {
-                if part.size < 2 or actual[i].is_empty { return None }
+                if part.size < 2 or actual[i].is_empty {
+                    return None
+                }
                 name = part.part(1, part.size - 1).clone()
                 decode_part(actual[i], false) {
                     Ok(value) { found[name] = value }
                     Err(_) { return None }
                 }
             } else {
-                if part != actual[i] { return None }
+                if part != actual[i] {
+                    return None
+                }
             }
         }
         Some(found)

@@ -835,43 +835,43 @@ test the_case_of_an_enum_with_values_is_an_enum_of_c {
 
 test a_library_gives_its_enums_with_their_methods {
     runs = project_runs([
-        `geo/hilen.toml`: `[package]
-        name = "geo"
-        `
-        `geo/shapes.hl`: `// A shape of the plane.
-        Shape {
-            // A circle by its radius.
-            Circle(F64)
-            Square(F64)
-        }
-
-        Shape {
-            // The area.
-            area = self {
-                Circle(r) 3 * r^2
-                Square(s) s^2
+            `geo/hilen.toml`: `[package]
+            name = "geo"
+            `
+            `geo/shapes.hl`: `// A shape of the plane.
+            Shape {
+                // A circle by its radius.
+                Circle(F64)
+                Square(F64)
             }
-        }
-        `
-        `geo/export.hl`: `Shape
-        `
-        `app/hilen.toml`: `[package]
-        name = "app"
 
-        [dependencies]
-        geo = { path = "../geo" }
-        `
-        `app/main.hl`: `main {
-            s = geo.Shape.Square(3)
-            print(s.area)
-            print(s)
-            s {
-                Circle(r) print(r)
-                Square(side) print(side)
+            Shape {
+                // The area.
+                area = self {
+                    Circle(r) 3 * r^2
+                    Square(s) s^2
+                }
             }
-        }
-        `
-    ], [[`run` `app`] [`export` `geo`]])!
+            `
+            `geo/export.hl`: `Shape
+            `
+            `app/hilen.toml`: `[package]
+            name = "app"
+
+            [dependencies]
+            geo = { path = "../geo" }
+            `
+            `app/main.hl`: `main {
+                s = geo.Shape.Square(3)
+                print(s.area)
+                print(s)
+                s {
+                    Circle(r) print(r)
+                    Square(side) print(side)
+                }
+            }
+            `
+        ], [[`run` `app`] [`export` `geo`]])!
     expect(runs[0].code == 0)
     expect(runs[0].output == `9
     Square(3)

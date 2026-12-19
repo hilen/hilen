@@ -13,32 +13,46 @@ Resolver {
             uses.append(caller)
             resolve_function(id)?
             uses.pop!;
-        } else if program.functions[id].result < 0 { resolve_function(id)? }
+        } else if program.functions[id].result < 0 {
+            resolve_function(id)?
+        }
         Ok
     }
 
     template_slot(index: I64, name: Text) -> Bool {
-        if index < 0 { return false }
+        if index < 0 {
+            return false
+        }
         node = node_at(index)
         if node.kind == SyntaxKind.ArrayType or node.kind == SyntaxKind.OptionalType {
             return template_slot(node.parts[0], name)
         }
         if node.kind == SyntaxKind.FunctionType or node.kind == SyntaxKind.DictionaryType {
             for part in node.parts {
-                if template_slot(part, name) { return true }
+                if template_slot(part, name) {
+                    return true
+                }
             }
         }
-        if node.kind != SyntaxKind.TypeName { return false }
-        if name_at(index) == name { return true }
+        if node.kind != SyntaxKind.TypeName {
+            return false
+        }
+        if name_at(index) == name {
+            return true
+        }
         for item in node_at(node.parts[2]).parts {
-            if template_slot(item, name) { return true }
+            if template_slot(item, name) {
+                return true
+            }
         }
         false
     }
 
     bare_record(index: I64) -> Result<I64> {
         node = node_at(index)
-        if node.kind != SyntaxKind.TypeName or not node_at(node.parts[2]).parts.is_empty { return Ok(NO_INDEX) }
+        if node.kind != SyntaxKind.TypeName or not node_at(node.parts[2]).parts.is_empty {
+            return Ok(NO_INDEX)
+        }
         imported(index, -2, node.parts[0])
     }
 
@@ -66,9 +80,15 @@ Resolver {
                 implicit = true
             }
         }
-        if parameters.is_empty and implicit { parameters.append("T") }
-        if parameters.is_empty and open.is_empty { return Ok(false) }
-        if owner < 0 and symbol == "main" { return Err(error_at(index, "`main` takes no parameters")) }
+        if parameters.is_empty and implicit {
+            parameters.append("T")
+        }
+        if parameters.is_empty and open.is_empty {
+            return Ok(false)
+        }
+        if owner < 0 and symbol == "main" {
+            return Err(error_at(index, "`main` takes no parameters"))
+        }
         if not binary_template(symbol) and (names.find(-family - 3, symbol.clone()) >= 0 or names.find(family, symbol.clone()) >= 0) {
             return Err(error_at(index, "function `{symbol}` is defined twice"))
         }
@@ -81,7 +101,9 @@ Resolver {
                 selected.append(parameters.count + at)
             } else {
                 for i = 0..parameters.count {
-                    if template_slot(pattern, parameters[i]) or parameters[i] == "T" and bare_record(pattern)? >= 0 { selected.append(i) }
+                    if template_slot(pattern, parameters[i]) or parameters[i] == "T" and bare_record(pattern)? >= 0 {
+                        selected.append(i)
+                    }
                 }
             }
             slots.append(selected)
@@ -97,16 +119,24 @@ Resolver {
         for id = 0..program.functions.count {
             item = program.functions[id]
             if item.template == template and same_types(item.arguments, arguments) {
-                if item.result < 0 { resolve_function(id)? }
+                if item.result < 0 {
+                    resolve_function(id)?
+                }
                 return Ok(id)
             }
         }
-        if specialization_depth >= 48 { return Err(error_at(index, "recursive template expansion")) }
+        if specialization_depth >= 48 {
+            return Err(error_at(index, "recursive template expansion"))
+        }
         prior_file = file
         prior_template = specializing
         prior_type = concrete.clone()
         prior_record = current_record
-        current_record = if head.owner >= 0 and program.types[head.owner].record >= 0 { head.owner } else { NO_INDEX }
+        current_record = if head.owner >= 0 and program.types[head.owner].record >= 0 {
+            head.owner
+        } else {
+            NO_INDEX
+        }
         file = head.site.file
         specializing = template
         concrete = arguments
@@ -127,7 +157,9 @@ Resolver {
 
     inferred_callback(template: I64, pattern: I64, chosen: [I64], input: I64) -> Result<I64> {
         named = named_callback(input)?
-        if named >= 0 { return Ok(named) }
+        if named >= 0 {
+            return Ok(named)
+        }
         prior_file = file
         prior_template = specializing
         prior_type = concrete.clone()
@@ -138,7 +170,9 @@ Resolver {
         inputs: [I64] = []
         for i = 0..parts.count - 1 {
             ty = type_at_node(parts[i])?
-            if ty < 0 { return Err(error_at(parts[i], "cannot infer function parameter")) }
+            if ty < 0 {
+                return Err(error_at(parts[i], "cannot infer function parameter"))
+            }
             inputs.append(ty)
         }
         file = prior_file
@@ -153,15 +187,21 @@ Resolver {
         node = program.files[head.site.file].tree.nodes[head.site.node].clone()
         params = program.files[head.site.file].tree.nodes[node.parts[2]].parts.clone()
         name = name_at(index)
-        if inputs.count != params.count { return Err(error_at(index, "wrong number of arguments for `{name}`: {params.count} needed, {inputs.count} given")) }
+        if inputs.count != params.count {
+            return Err(error_at(index, "wrong number of arguments for `{name}`: {params.count} needed, {inputs.count} given"))
+        }
         if not written.is_empty and written.count != head.parameters.count {
             return Err(error_at(index, type_count_error(name, head.parameters, written.count, true)))
         }
         chosen = empty_types(head.parameters.count + head.open.count)
         for i = 0..written.count {
-            if written[i] >= 0 { chosen[i] = type_at_node(written[i])? }
+            if written[i] >= 0 {
+                chosen[i] = type_at_node(written[i])?
+            }
         }
-        if head.parameters.count == 1 and chosen[0] < 0 { chosen[0] = named_argument_type(head, params, inputs)? }
+        if head.parameters.count == 1 and chosen[0] < 0 {
+            chosen[0] = named_argument_type(head, params, inputs)?
+        }
         if expected > UNIT_TYPE {
             infer_pattern(head.site.file, node.parts[3], expected, head.parameters, chosen)
             if head.parameters.count == 1 and chosen[0] < 0 and node.parts[3] >= 0 {
@@ -169,9 +209,13 @@ Resolver {
                 if result_node.kind == SyntaxKind.TypeName or result_node.kind == SyntaxKind.OptionalType {
                     used = false
                     for slots in head.slots {
-                        if slots.contains(0) { used = true }
+                        if slots.contains(0) {
+                            used = true
+                        }
                     }
-                    if not used { chosen[0] = expected }
+                    if not used {
+                        chosen[0] = expected
+                    }
                 }
             }
         }
@@ -180,13 +224,23 @@ Resolver {
             for i = 0..inputs.count {
                 unresolved = false
                 for slot in head.slots[i] {
-                    if chosen[slot] < 0 { unresolved = true }
+                    if chosen[slot] < 0 {
+                        unresolved = true
+                    }
                 }
-                if not unresolved { continue }
+                if not unresolved {
+                    continue
+                }
                 pattern = program.files[head.site.file].tree.nodes[params[i]].parts[0]
                 callback = program.files[head.site.file].tree.nodes[pattern].kind == SyntaxKind.FunctionType
-                if callback != (pass == 1) { continue }
-                arg = if callback { inferred_callback(template, pattern, chosen, inputs[i])? } else { value(inputs[i])? }
+                if callback != (pass == 1) {
+                    continue
+                }
+                arg = if callback {
+                    inferred_callback(template, pattern, chosen, inputs[i])?
+                } else {
+                    value(inputs[i])?
+                }
                 saved[i] = arg
                 actual = program.expressions[arg].ty
                 written_type = program.files[head.site.file].tree.nodes[pattern].clone()
@@ -205,9 +259,15 @@ Resolver {
             }
         }
         for i = 0..head.parameters.count {
-            if chosen[i] >= 0 { continue }
+            if chosen[i] >= 0 {
+                continue
+            }
             hints: [Text] = []
-            for j = 0..head.parameters.count { hints.append(if i == j { "Point" } else { "_" }) }
+            for j = 0..head.parameters.count { hints.append(if i == j {
+                        "Point"
+                    } else {
+                        "_"
+            }) }
             hint = hints.join(", ")
             return Err(error_at(index, "nothing here says what `{head.parameters[i]}` of `{name}` is. Give the place a type, like `p: Point = {name}(..)`, or write it in the call, like `{name}<{hint}>(..)`"))
         }
@@ -215,23 +275,35 @@ Resolver {
         func = program.functions[target].clone()
         args: [I64] = []
         if func.receiver >= 0 {
-            if base >= 0 { args.append(base) } else { args.append(self_value(site)) }
+            if base >= 0 {
+                args.append(base)
+            } else {
+                args.append(self_value(site))
+            }
         }
         for i = 0..inputs.count {
             check_sql_argument(target, func.params[args.count], inputs[i])?
             want = program.locals[func.params[args.count]].ty
-            arg = if saved[i] >= 0 { saved[i] } else { expected_value(inputs[i], want)? }
+            arg = if saved[i] >= 0 {
+                saved[i]
+            } else {
+                expected_value(inputs[i], want)?
+            }
             got = program.expressions[arg].ty
             if got != want {
                 pattern = program.files[head.site.file].tree.nodes[params[i]].parts[0]
                 slot = pattern_slot(head.site.file, pattern, head.parameters)
-                if slot >= 0 { return Err(template_mismatch(inputs[i], head.parameters[slot], "call", want, got)) }
+                if slot >= 0 {
+                    return Err(template_mismatch(inputs[i], head.parameters[slot], "call", want, got))
+                }
             }
             require_type(inputs[i], want, got)?
             args.append(arg)
         }
         output = func.result
-        if func.asynchronous { output = shared_type("Future", output) }
+        if func.asynchronous {
+            output = shared_type("Future", output)
+        }
         id = program.expressions.count
         program.expressions.append(ProgramExpr { kind: Call site: site ty: output target: target args: args fields: [] })
         Ok(id)
@@ -240,9 +312,13 @@ Resolver {
 
 Resolver {
     template_error(index: I64, problem: Text) -> Text {
-        if uses.is_empty { return error_at(index, problem) }
+        if uses.is_empty {
+            return error_at(index, problem)
+        }
         if specializing < 0 {
-            if current_record < 0 { return error_at(index, problem) }
+            if current_record < 0 {
+                return error_at(index, problem)
+            }
             item = program.types[current_record]
             group = records[item.record]
             method = program.functions[function_id].name
@@ -267,7 +343,9 @@ Resolver {
     refusal(index: I64) -> Text {
         node = node_at(index)
         inputs = node_at(node.parts[1])
-        if inputs.parts.count != 1 { return error_at(index, "refuse needs a known text") }
+        if inputs.parts.count != 1 {
+            return error_at(index, "refuse needs a known text")
+        }
         text = node_at(inputs.parts[0])
         if text.kind == SyntaxKind.Interpolated {
             detail = ""
@@ -276,14 +354,18 @@ Resolver {
                     detail += program.files[file].tree.tokens[text.parts[i]].value
                 } else {
                     folded = known_value(text.parts[i])
-                    if folded.kind != FoldKind.StringValue { return error_at(index, "refuse needs a known text") }
+                    if folded.kind != FoldKind.StringValue {
+                        return error_at(index, "refuse needs a known text")
+                    }
                     detail += folded.text
                 }
             }
             return template_error(index, detail)
         }
         message = known_value(inputs.parts[0])
-        if message.kind != FoldKind.StringValue { return error_at(index, "refuse needs a known text") }
+        if message.kind != FoldKind.StringValue {
+            return error_at(index, "refuse needs a known text")
+        }
         template_error(index, message.text)
     }
 }
@@ -293,21 +375,29 @@ Resolver {
         check_record_names?
         for template_id = 0..templates.count {
             template = templates[template_id].clone()
-            if template.owner >= 0 { continue }
+            if template.owner >= 0 {
+                continue
+            }
             file = template.site.file
             head = node_at(template.site.node)
             check_bare_fields(head)?
             locals = Set<Text>()
             for param in node_at(head.parts[2]).parts {
-                if node_at(param).kind == SyntaxKind.Anonymous { locals.insert("a"); }
-                else { locals.insert(name_at(param)); }
+                if node_at(param).kind == SyntaxKind.Anonymous {
+                    locals.insert("a");
+                }
+                else {
+                    locals.insert(name_at(param));
+                }
             }
             begin = head.parts[4]
             unit = program.files[file]
             if not unit.package.is_empty and unit.exports.contains(name_at(template.site.node)) {
                 for pos = begin..head.end {
                     token = unit.tree.tokens[pos]
-                    if token.kind != LexKind.Ident or unit.exports.contains(token.value) { continue }
+                    if token.kind != LexKind.Ident or unit.exports.contains(token.value) {
+                        continue
+                    }
                     candidate = "{unit.package}.{token.value}"
                     if names.find(1, candidate) >= 0 {
                         label = name_at(template.site.node)
@@ -317,20 +407,34 @@ Resolver {
             }
             for i = 0..head.parts[5] {
                 node = node_at(i)
-                if node.token < begin or node.token >= head.end { continue }
+                if node.token < begin or node.token >= head.end {
+                    continue
+                }
                 if node.kind == SyntaxKind.Bind or node.kind == SyntaxKind.Declare or node.kind == SyntaxKind.EachLoop or node.kind == SyntaxKind.ForLoop {
                     locals.insert(name_at(i));
                 }
-                if node.kind == SyntaxKind.Assign and node_at(node.parts[0]).kind == SyntaxKind.Variable { locals.insert(name_at(node.parts[0])); }
+                if node.kind == SyntaxKind.Assign and node_at(node.parts[0]).kind == SyntaxKind.Variable {
+                    locals.insert(name_at(node.parts[0]));
+                }
             }
             for i = 0..head.parts[5] {
                 node = node_at(i)
-                if node.token < begin or node.token >= head.end or node.kind != SyntaxKind.Variable { continue }
+                if node.token < begin or node.token >= head.end or node.kind != SyntaxKind.Variable {
+                    continue
+                }
                 key = name_at(i)
-                if key.is_empty or key.byte(0) < 'a' or key.byte(0) > 'z' or locals.contains(key.clone()) { continue }
-                if key == "command_name" and unit.package == "std" { continue }
-                if key == "read_line" or key == "hostname" or key == "current_folder" or key == "clock" or key == "a" or key == "b" or key == "args" or key == "home" or key == "now" or key == "platform" or key == "random" or key == "read_input" { continue }
-                if imported(i, 1, NO_INDEX)? >= 0 or imported(i, -4, NO_INDEX)? >= 0 or package_at(i) >= 0 { continue }
+                if key.is_empty or key.byte(0) < 'a' or key.byte(0) > 'z' or locals.contains(key.clone()) {
+                    continue
+                }
+                if key == "command_name" and unit.package == "std" {
+                    continue
+                }
+                if key == "read_line" or key == "hostname" or key == "current_folder" or key == "clock" or key == "a" or key == "b" or key == "args" or key == "home" or key == "now" or key == "platform" or key == "random" or key == "read_input" {
+                    continue
+                }
+                if imported(i, 1, NO_INDEX)? >= 0 or imported(i, -4, NO_INDEX)? >= 0 or package_at(i) >= 0 {
+                    continue
+                }
                 return Err(error_at(i, "unknown name `{key}`"))
             }
         }

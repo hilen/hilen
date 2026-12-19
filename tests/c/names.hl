@@ -18,7 +18,9 @@ broken_names(code: Text) -> [Text] {
         line = lines[i].split("##").join("")
         start = 0
         for at = 0..=line.size {
-            if at < line.size and identifier_byte(line.byte(at)) { continue }
+            if at < line.size and identifier_byte(line.byte(at)) {
+                continue
+            }
             if at > start {
                 word = line.part(start, at - 1)
                 if word.starts_with("_") or word.ends_with("_") or word.contains("__") {

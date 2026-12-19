@@ -43,21 +43,33 @@ test visibility_agrees_for_all_declaration_combinations {
         }
         for i = 0..units.count {
             unit = units[i]
-            expect(names.find(unit, "Point") == if bit(mask, i) { 10 + i } else { -1 })
+            expect(names.find(unit, "Point") == if bit(mask, i) {
+                    10 + i
+                } else {
+                    -1
+            })
             expect(names.find(unit, "absent") == -1)
             expect(names.resolve(unit, "absent", imports[i]).index == -1)
             found = names.resolve(unit, "Point", imports[i])
             visible: [I64] = []
-            if bit(mask, i) { visible.append(i) }
-            else if bit(mask, 1) { visible.append(1) }
+            if bit(mask, i) {
+                visible.append(i)
+            }
+            else if bit(mask, 1) {
+                visible.append(1)
+            }
             else {
                 for library in imports[i] {
                     index = I64(library) + 2
-                    if bit(mask, index) { visible.append(index) }
+                    if bit(mask, index) {
+                        visible.append(index)
+                    }
                 }
             }
             expect(found.ambiguous == (visible.count > 1))
-            if visible.is_empty { expect(found.index == -1) }
+            if visible.is_empty {
+                expect(found.index == -1)
+            }
             else {
                 expect(found.unit == units[visible[0]])
                 expect(found.index == 10 + visible[0])

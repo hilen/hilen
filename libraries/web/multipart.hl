@@ -15,9 +15,13 @@ PartInfo {
 }
 
 valid_boundary(value: Text) -> Bool {
-    if value.is_empty or value.size > 70 { return false }
+    if value.is_empty or value.size > 70 {
+        return false
+    }
     for c in value.bytes {
-        if not ('a' <= c <= 'z' or 'A' <= c <= 'Z' or '0' <= c <= '9' or c == '-' or c == '_' or c == '.') { return false }
+        if not ('a' <= c <= 'z' or 'A' <= c <= 'Z' or '0' <= c <= '9' or c == '-' or c == '_' or c == '.') {
+            return false
+        }
     }
     true
 }
@@ -27,60 +31,96 @@ form_label(text: Text) -> Bool {
 }
 
 unquote_label(text: Text) -> Result<Text> {
-    if text.size < 2 or not text.starts_with("\"") or not text.ends_with("\"") { return Err("expected quoted field") }
+    if text.size < 2 or not text.starts_with("\"") or not text.ends_with("\"") {
+        return Err("expected quoted field")
+    }
     label = text.part(1, text.size - 2).clone()
-    if not form_label(label) { return Err("invalid form field") }
+    if not form_label(label) {
+        return Err("invalid form field")
+    }
     Ok(label)
 }
 
 part_info(fields: [Text: Text]) -> Result<PartInfo> {
-    if fields.contains("transfer-encoding") or fields.contains("content-length") { return Err("unexpected multipart framing") }
-    if not fields.contains("content-disposition") { return Err("missing content disposition") }
+    if fields.contains("transfer-encoding") or fields.contains("content-length") {
+        return Err("unexpected multipart framing")
+    }
+    if not fields.contains("content-disposition") {
+        return Err("missing content disposition")
+    }
     pieces = fields["content-disposition"].split(";")
-    if lower_ascii(pieces[0].trim) != "form-data" { return Err("expected form data") }
+    if lower_ascii(pieces[0].trim) != "form-data" {
+        return Err("expected form data")
+    }
     name = ""
     filename = ""
     for i = 1..pieces.count {
         item = pieces[i].trim
-        if item.starts_with("name=") and name.is_empty { name = unquote_label(item.part(5, item.size - 1))? }
-        else if item.starts_with("filename=") and filename.is_empty { filename = unquote_label(item.part(9, item.size - 1))? }
-        else { return Err("invalid part parameter") }
+        if item.starts_with("name=") and name.is_empty {
+            name = unquote_label(item.part(5, item.size - 1))?
+        }
+        else if item.starts_with("filename=") and filename.is_empty {
+            filename = unquote_label(item.part(9, item.size - 1))?
+        }
+        else {
+            return Err("invalid part parameter")
+        }
     }
-    if name.is_empty { return Err("missing form field name") }
+    if name.is_empty {
+        return Err("missing form field name")
+    }
     Ok(PartInfo { name: name filename: filename headers: fields })
 }
 
 HttpStream {
     send_form(head: HttpHead, token: Text, parts: [FormPart]) -> Result {
-        if not valid_boundary(token) or parts.is_empty { return Err("invalid multipart form") }
+        if not valid_boundary(token) or parts.is_empty {
+            return Err("invalid multipart form")
+        }
         newline = letter(13) + "\n"
         closing = "--{token}--{newline}"
         total = closing.size
         prefixes: [Text] = []
         sizes: [I64] = []
         for part in parts {
-            if part.name.is_empty or not form_label(part.name) or not form_label(part.filename) or not valid_header("content-type", part.content_type) { return Err("invalid form field") }
+            if part.name.is_empty or not form_label(part.name) or not form_label(part.filename) or not valid_header("content-type", part.content_type) {
+                return Err("invalid form field")
+            }
             prefix = "--{token}{newline}Content-Disposition: form-data; name=\"{part.name}\""
-            if not part.filename.is_empty { prefix += "; filename=\"{part.filename}\"" }
+            if not part.filename.is_empty {
+                prefix += "; filename=\"{part.filename}\""
+            }
             prefix += "{newline}Content-Type: {part.content_type}{newline}{newline}"
-            if prefix.size > limits.headers { return Err("headers too large") }
+            if prefix.size > limits.headers {
+                return Err("headers too large")
+            }
             size = part.data.count
             if not part.path.is_empty {
-                if size != 0 { return Err("choose a file or bytes") }
+                if size != 0 {
+                    return Err("choose a file or bytes")
+                }
                 size = file_info(part.path)?.size
             }
-            if total > limits.body or prefix.size + 2 > limits.body - total or size < 0 or size > limits.body - total - prefix.size - 2 { return Err("body too large") }
+            if total > limits.body or prefix.size + 2 > limits.body - total or size < 0 or size > limits.body - total - prefix.size - 2 {
+                return Err("body too large")
+            }
             total += prefix.size + size + 2
             prefixes.append(prefix)
             sizes.append(size)
         }
         request = head.clone()
-        request.length = if request.chunked { 0 } else { total }
+        request.length = if request.chunked {
+            0
+        } else {
+            total
+        }
         request.headers["Content-Type"] = "multipart/form-data; boundary={token}"
         write_head(request)?
         for i = 0..parts.count {
             write_chunk(prefixes[i].bytes)?
-            if parts[i].path.is_empty { write_chunk(parts[i].data)? }
+            if parts[i].path.is_empty {
+                write_chunk(parts[i].data)?
+            }
             else {
                 file = open_file(parts[i].path, "r")?
                 write_file_body(file, sizes[i])?
@@ -92,7 +132,9 @@ HttpStream {
     }
 
     form_byte -> Result<U8> {
-        if not more_body? { return Err("truncated multipart body") }
+        if not more_body? {
+            return Err("truncated multipart body")
+        }
         refill?
         byte = buffer[offset]
         offset++
@@ -101,18 +143,30 @@ HttpStream {
     }
 
     begin_form(head: HttpHead) -> Result {
-        if not form_done or not head.headers.contains("content-type") { return Err("expected multipart content type") }
+        if not form_done or not head.headers.contains("content-type") {
+            return Err("expected multipart content type")
+        }
         fields = head.headers["content-type"].split(";")
-        if fields.count != 2 or lower_ascii(fields[0].trim) != "multipart/form-data" { return Err("expected multipart form") }
+        if fields.count != 2 or lower_ascii(fields[0].trim) != "multipart/form-data" {
+            return Err("expected multipart form")
+        }
         parameter = fields[1].trim
-        if not parameter.starts_with("boundary=") or parameter.size <= 9 { return Err("missing multipart boundary") }
+        if not parameter.starts_with("boundary=") or parameter.size <= 9 {
+            return Err("missing multipart boundary")
+        }
         token = parameter.part(9, parameter.size - 1).clone()
-        if token.starts_with("\"") { token = unquote_label(token)? }
-        if not valid_boundary(token) { return Err("invalid multipart boundary") }
+        if token.starts_with("\"") {
+            token = unquote_label(token)?
+        }
+        if not valid_boundary(token) {
+            return Err("invalid multipart boundary")
+        }
         newline = letter(13) + "\n"
         first = "--{token}{newline}"
         for byte in first.bytes {
-            if form_byte? != byte { return Err("invalid initial boundary") }
+            if form_byte? != byte {
+                return Err("invalid initial boundary")
+            }
         }
         marker = "{newline}--{token}"
         boundary = marker.bytes
@@ -121,14 +175,22 @@ HttpStream {
     }
 
     next_part -> Result<PartInfo?> {
-        if part_open { return Err("unfinished part") }
-        if form_done { return Ok(None) }
+        if part_open {
+            return Err("unfinished part")
+        }
+        if form_done {
+            return Ok(None)
+        }
         raw: [U8] = []
         while true {
-            if raw.count >= limits.headers { return Err("part headers too large") }
+            if raw.count >= limits.headers {
+                return Err("part headers too large")
+            }
             raw.append(form_byte?)
             n = raw.count
-            if n >= 4 and raw[n - 4] == 13 and raw[n - 3] == 10 and raw[n - 2] == 13 and raw[n - 1] == 10 { break }
+            if n >= 4 and raw[n - 4] == 13 and raw[n - 3] == 10 and raw[n - 2] == 13 and raw[n - 1] == 10 {
+                break
+            }
         }
         text = Text.from_bytes(raw.slice(0, raw.count - 5))?
         fields = header_fields(text.split("{letter(13)}\n"), 0)?
@@ -138,7 +200,9 @@ HttpStream {
     }
 
     part_chunk -> Result<[U8]> {
-        if not part_open { return Ok([]) }
+        if not part_open {
+            return Ok([])
+        }
         chunk: [U8] = []
         chunk.reserve(65536)
         while chunk.count < 65536 {
@@ -159,9 +223,13 @@ HttpStream {
                     part_open = false
                     if last == 45 {
                         if more_body? {
-                            if form_byte? != 13 or form_byte? != 10 { return Err("invalid multipart ending") }
+                            if form_byte? != 13 or form_byte? != 10 {
+                                return Err("invalid multipart ending")
+                            }
                         }
-                        if more_body? { return Err("extra bytes after multipart form") }
+                        if more_body? {
+                            return Err("extra bytes after multipart form")
+                        }
                         form_done = true
                     }
                     break
@@ -171,14 +239,20 @@ HttpStream {
                 for byte in part_data { chunk.append(byte) }
                 part_data = []
             }
-            if next == 13 { part_data.append(next) }
-            else { chunk.append(next) }
+            if next == 13 {
+                part_data.append(next)
+            }
+            else {
+                chunk.append(next)
+            }
         }
         Ok(chunk)
     }
 
     save_part(file: FileStream) -> Result {
-        if not part_open { return Err("missing multipart field") }
+        if not part_open {
+            return Err("missing multipart field")
+        }
         while part_open { file.write(part_chunk?)? }
         Ok
     }

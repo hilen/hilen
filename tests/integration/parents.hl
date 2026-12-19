@@ -488,72 +488,72 @@ test reflection_lists_the_methods_a_child_takes {
 
 test a_child_can_have_a_parent_of_a_library {
     runs = project_runs([
-        `geo/hilen.toml`: `[package]
-        name = "geo"
-        `
-        `geo/animals.hl`: `Animal {
-            name: Text
-            legs: I64
-        }
-
-        Animal {
-            walk = "{name} walks"
-
-            rename Text {
-                name = a
+            `geo/hilen.toml`: `[package]
+            name = "geo"
+            `
+            `geo/animals.hl`: `Animal {
+                name: Text
+                legs: I64
             }
-        }
 
-        Dog: Animal {
-            breed: Text
-        }
+            Animal {
+                walk = "{name} walks"
 
-        Dog {
-            bark = "{name} barks"
-        }
-        `
-        `geo/export.hl`: `Animal
-        Dog
-        `
-        `app/hilen.toml`: `[package]
-        name = "app"
+                rename Text {
+                    name = a
+                }
+            }
 
-        [dependencies]
-        geo = { path = "../geo" }
-        `
-        `app/main.hl`: `Cat: geo.Animal {
-            lives: I64
-        }
+            Dog: Animal {
+                breed: Text
+            }
 
-        main {
-            cat = Cat { name: "Tom" legs: 4 lives: 9 }
-            cat.rename("Max")
-            print(cat.walk)
-            dog = geo.Dog { name: "Rex" legs: 4 breed: "lab" }
-            print(dog.bark)
-            print(dog.walk)
-        }
-        `
-        `lib/hilen.toml`: `[package]
-        name = "app"
+            Dog {
+                bark = "{name} barks"
+            }
+            `
+            `geo/export.hl`: `Animal
+            Dog
+            `
+            `app/hilen.toml`: `[package]
+            name = "app"
 
-        [dependencies]
-        geo = { lib = "../geo/geo.hllib" }
-        `
-        `lib/main.hl`: `Cat: geo.Animal {
-            lives: I64
-        }
+            [dependencies]
+            geo = { path = "../geo" }
+            `
+            `app/main.hl`: `Cat: geo.Animal {
+                lives: I64
+            }
 
-        main {
-            cat = Cat { name: "Tom" legs: 4 lives: 9 }
-            cat.rename("Max")
-            print(cat.walk)
-            dog = geo.Dog { name: "Rex" legs: 4 breed: "lab" }
-            print(dog.bark)
-            print(dog.walk)
-        }
-        `
-    ], [[`run` `app`] [`geo`] [`run` `lib`]])!
+            main {
+                cat = Cat { name: "Tom" legs: 4 lives: 9 }
+                cat.rename("Max")
+                print(cat.walk)
+                dog = geo.Dog { name: "Rex" legs: 4 breed: "lab" }
+                print(dog.bark)
+                print(dog.walk)
+            }
+            `
+            `lib/hilen.toml`: `[package]
+            name = "app"
+
+            [dependencies]
+            geo = { lib = "../geo/geo.hllib" }
+            `
+            `lib/main.hl`: `Cat: geo.Animal {
+                lives: I64
+            }
+
+            main {
+                cat = Cat { name: "Tom" legs: 4 lives: 9 }
+                cat.rename("Max")
+                print(cat.walk)
+                dog = geo.Dog { name: "Rex" legs: 4 breed: "lab" }
+                print(dog.bark)
+                print(dog.walk)
+            }
+            `
+        ], [[`run` `app`] [`geo`] [`run` `lib`]])!
     expect(runs[0].code == 0)
     expect(runs[0].output == `Max walks
     Rex barks

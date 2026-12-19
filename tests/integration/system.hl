@@ -54,13 +54,13 @@ test script_process_arguments_status_and_streams {
 
 test exit_ends_the_program_with_its_code {
     runs = project_runs([
-        `main.hl`: `main {
-            print("before")
-            exit(3)
-            print("after")
-        }
-        `
-    ], [[`run` `main.hl`]])!
+            `main.hl`: `main {
+                print("before")
+                exit(3)
+                print("after")
+            }
+            `
+        ], [[`run` `main.hl`]])!
     expect(runs[0].code == 3)
     expect(runs[0].output == `before
     `)
@@ -116,21 +116,21 @@ test the_functions_of_the_system_are_called_like_the_others {
 
 test a_block_that_exits_gives_no_value {
     runs = project_runs([
-        `main.hl`: `age Text -> I64 = a.number {
-            Some(n) I64(n)
-            None {
-                eprint("{a} is no number")
-                exit(2)
+            `main.hl`: `age Text -> I64 = a.number {
+                Some(n) I64(n)
+                None {
+                    eprint("{a} is no number")
+                    exit(2)
+                }
             }
-        }
 
-        main {
-            print(age("42"))
-            print(if age("7") > 5 { 1 } else { exit(4) })
-            print(age("x"))
-        }
-        `
-    ], [[`run` `main.hl`]])!
+            main {
+                print(age("42"))
+                print(if age("7") > 5 { 1 } else { exit(4) })
+                print(age("x"))
+            }
+            `
+        ], [[`run` `main.hl`]])!
     expect(runs[0].code == 2)
     expect(runs[0].output == `42
     1
@@ -244,15 +244,15 @@ test script_process_inherits_input_and_rejects_bad_names {
 
 test args_gives_what_hilen_run_passes_behind_the_dashes {
     runs = project_runs([
-        `greet.hl`: `main {
-            print(args)
-        }
+            `greet.hl`: `main {
+                print(args)
+            }
 
-        hello {
-            print(args.count)
-        }
-        `
-    ], [[`run` `greet.hl`] [`run` `greet.hl` `--` `London` `two words`] [`run` `greet.hl` `hello` `--` `a` `b`] [`run` `greet.hl` `hello` `a`]])!
+            hello {
+                print(args.count)
+            }
+            `
+        ], [[`run` `greet.hl`] [`run` `greet.hl` `--` `London` `two words`] [`run` `greet.hl` `hello` `--` `a` `b`] [`run` `greet.hl` `hello` `a`]])!
     expect(runs[0].output == `[]
     `)
     expect(runs[1].output == `["London" "two words"]
@@ -287,30 +287,30 @@ test args_reaches_a_call_in_another_file_or_a_library {
     }
     `
     runs = project_runs([
-        "words/hilen.toml": `[package]
-        name = "words"
-        `
-        "words/shout.hl": shout.clone()
-        "words/export.hl": "shout\n"
-        "app/hilen.toml": `[package]
-        name = "app"
+            "words/hilen.toml": `[package]
+            name = "words"
+            `
+            "words/shout.hl": shout.clone()
+            "words/export.hl": "shout\n"
+            "app/hilen.toml": `[package]
+            name = "app"
 
-        [dependencies]
-        words = { path = "../words" }
-        `
-        "app/main.hl": `main {
-            words.shout()
-        }
-        `
-        "two/hilen.toml": `[package]
-        name = "two"
-        `
-        "two/main.hl": `main {
-            shout()
-        }
-        `
-        "two/shout.hl": shout
-    ], [["run" "app" "--" "a" "b"] ["run" "two" "--" "a" "b"]])!
+            [dependencies]
+            words = { path = "../words" }
+            `
+            "app/main.hl": `main {
+                words.shout()
+            }
+            `
+            "two/hilen.toml": `[package]
+            name = "two"
+            `
+            "two/main.hl": `main {
+                shout()
+            }
+            `
+            "two/shout.hl": shout
+        ], [["run" "app" "--" "a" "b"] ["run" "two" "--" "a" "b"]])!
     for result in runs {
         expect(result.code == 0)
         expect(result.output == `2

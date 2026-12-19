@@ -16,7 +16,11 @@ static HGuard *h_guard(int64_t owner, bool wait) {
 CEmitter {
     shared_lifetime(ty: I64, drop: Bool) {
         family = program.types[ty].family
-        action = if drop { "drop" } else { "clone" }
+        action = if drop {
+            "drop"
+        } else {
+            "clone"
+        }
         if family == "MutexGuard" {
             if drop {
                 source += "    if (value && !--value->refs) \{ hilen_guard_drop(value->id); free(value); }\n"
@@ -24,7 +28,13 @@ CEmitter {
                 source += "    if (value) value->refs++;\n"
             }
         } else {
-            prefix = if family == "Atomic" { "atomic" } else if family == "Task" or family == "Future" or family == "DetachedTask" { "task" } else { "shared" }
+            prefix = if family == "Atomic" {
+                "atomic"
+            } else if family == "Task" or family == "Future" or family == "DetachedTask" {
+                "task"
+            } else {
+                "shared"
+            }
             source += "    if (value) hilen_{prefix}_{action}(value);\n"
         }
     }
@@ -45,13 +55,19 @@ CEmitter {
         }
         for id = 0..program.expressions.count {
             expr = program.expressions[id].clone()
-            if makes_task(expr) { worker(id, expr) }
+            if makes_task(expr) {
+                worker(id, expr)
+            }
         }
     }
 
     makes_task(expr: ProgramExpr) -> Bool {
-        if expr.kind == SyntaxKind.Schedule { return true }
-        if expr.kind == SyntaxKind.Call and expr.target >= 0 { return program.functions[expr.target].asynchronous }
+        if expr.kind == SyntaxKind.Schedule {
+            return true
+        }
+        if expr.kind == SyntaxKind.Call and expr.target >= 0 {
+            return program.functions[expr.target].asynchronous
+        }
         if expr.kind == SyntaxKind.MethodCall and expr.target == ASYNC_CALL {
             name = program.token(expr.site).value
             return name == "receive" or name == "lock" or name == "sleep" or name == "net_wait"
@@ -64,7 +80,9 @@ CEmitter {
         output = program.types[expr.ty].shared
         name = type_name(output)
         header += "typedef struct HWork{id} \{\n"
-        if expr.args.is_empty { header += "    char empty;\n" }
+        if expr.args.is_empty {
+            header += "    char empty;\n"
+        }
         for arg in expr.args {
             ty = type_name(program.expressions[arg].ty)
             header += "    {ty} arg{arg};\n"
@@ -73,10 +91,16 @@ CEmitter {
         source += "static inline void h_free_work{id}(void *ptr, const hilen_type *inner) \{\n    HWork{id} *work = ptr;\n"
         for arg in expr.args {
             ty = program.expressions[arg].ty
-            if owning.contains(ty) { source += "    h_drop{ty}(work->arg{arg});\n" }
+            if owning.contains(ty) {
+                source += "    h_drop{ty}(work->arg{arg});\n"
+            }
         }
         source += "}\nstatic const hilen_type h_work{id} = \{.size = sizeof(HWork{id}), .release = h_free_work{id}};\n"
-        input = if thread { "void *input, " } else { "" }
+        input = if thread {
+            "void *input, "
+        } else {
+            ""
+        }
         source += "static inline void h_worker{id}({input}void *ptr, void *out) \{\n    HWork{id} *work = ptr;\n"
         if expr.target >= 0 {
             params: [Text] = []
@@ -87,11 +111,19 @@ CEmitter {
                 if program.ownership.takes.contains(local) and owning.contains(ty) {
                     source += "    h_retain{ty}(work->arg{arg});\n"
                 }
-                address = if changed(local) { "&" } else { "" }
+                address = if changed(local) {
+                    "&"
+                } else {
+                    ""
+                }
                 params.append("{address}work->arg{arg}")
             }
             args = params.join(", ")
-            prefix = if output == UNIT_TYPE { "" } else { "*({name}*)out = " }
+            prefix = if output == UNIT_TYPE {
+                ""
+            } else {
+                "*({name}*)out = "
+            }
             source += "    {prefix}{symbol_name(expr.target)}({args});\n"
         } else {
             operation = program.token(expr.site).value.clone()
@@ -127,8 +159,18 @@ CEmitter {
         if family == "Thread" {
             source += "    int64_t t{id} = hilen_spawn(&h_desc0, \"\", &h_work{id}, &work{id}, &h_desc{output}, h_worker{id});\n"
         } else {
-            mode = if family == "Task" { "HILEN_SCOPED" } else if family == "DetachedTask" { "HILEN_DETACHED" } else { "HILEN_LAZY" }
-            descriptor = if output == UNIT_TYPE { "NULL" } else { "&h_desc{output}" }
+            mode = if family == "Task" {
+                "HILEN_SCOPED"
+            } else if family == "DetachedTask" {
+                "HILEN_DETACHED"
+            } else {
+                "HILEN_LAZY"
+            }
+            descriptor = if output == UNIT_TYPE {
+                "NULL"
+            } else {
+                "&h_desc{output}"
+            }
             source += "    int64_t t{id} = hilen_task_new({mode}, &h_work{id}, &work{id}, {descriptor}, h_worker{id});\n"
         }
         Ok

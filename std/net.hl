@@ -1,6 +1,9 @@
 async net_wait(fd: I32, writing: Bool, seconds: F64) -> I32 { import C }
+
 tcp_error -> Text { import C }
+
 tcp_receive I32 -> Result<Text> { import C }
+
 tcp_send(fd: I32, data: Text, offset: I64) -> I64 { import C }
 
 tcp_listen(address: Text, port: I64) -> Result<TcpListener> {
@@ -12,14 +15,20 @@ tcp_listen(address: Text, port: I64) -> Result<TcpListener> {
 
 TcpListener {
     clone { tcp_retain(handle) }
+
     drop { tcp_release(handle) }
 
     port -> Result<I64> {
         n = tcp_port(handle)
-        if n < 0 { Err(tcp_error) } else { Ok(n) }
+        if n < 0 {
+            Err(tcp_error)
+        } else {
+            Ok(n)
+        }
     }
 
     stopped = tcp_stopped(handle)
+
     stop { tcp_stop(handle) }
 
     async accept_async -> Result<TcpStream> {
@@ -34,13 +43,23 @@ TcpListener {
                 Some(s) { return Ok(TcpStream { handle: s }) }
                 None {
                     why = tcp_error
-                    if not why.is_empty { return Err(why) }
+                    if not why.is_empty {
+                        return Err(why)
+                    }
                 }
             }
-            delay = if seconds > 0.0 { end - clock } else { 3600.0 }
+            delay = if seconds > 0.0 {
+                end - clock
+            } else {
+                3600.0
+            }
             ready = tcp_wait_accept(handle, delay)
-            if ready < 0 { return Err("accept cancelled") }
-            if ready == 0 and seconds > 0.0 { return Err("accept timed out") }
+            if ready < 0 {
+                return Err("accept cancelled")
+            }
+            if ready == 0 and seconds > 0.0 {
+                return Err("accept timed out")
+            }
         }
         Err("listener stopped")
     }
@@ -54,16 +73,24 @@ async tcp_connect_async(address: Text, port: I64) -> Result<TcpStream> {
 }
 
 async tcp_connect_for(address: Text, port: I64, seconds: F64) -> Result<TcpStream> {
-    if seconds <= 0.0 { return Err("connect timed out") }
+    if seconds <= 0.0 {
+        return Err("connect timed out")
+    }
     tcp_open(address, port, false) {
         Some(s) {
             stream = TcpStream { handle: s }
             end = clock + seconds
             while clock < end {
                 ready = tcp_ready(s)
-                if ready > 0 { return Ok(stream) }
-                if ready < 0 { return Err(tcp_error) }
-                if net_wait(tcp_fd(s), true, end - clock).await < 0 { return Err("connect cancelled") }
+                if ready > 0 {
+                    return Ok(stream)
+                }
+                if ready < 0 {
+                    return Err(tcp_error)
+                }
+                if net_wait(tcp_fd(s), true, end - clock).await < 0 {
+                    return Err("connect cancelled")
+                }
             }
             Err("connect timed out")
         }
@@ -75,6 +102,7 @@ tcp_connect(address: Text, port: I64) -> Result<TcpStream> = tcp_connect_async(a
 
 TcpStream {
     clone { tcp_retain(handle) }
+
     drop { tcp_release(handle) }
 
     cancel { tcp_cancel(handle) }
@@ -87,10 +115,16 @@ TcpStream {
         end = clock + seconds
         while clock < end {
             n = tcp_read_buffer(descriptor, data)
-            if n >= 0 { return Ok(n) }
+            if n >= 0 {
+                return Ok(n)
+            }
             why = tcp_error
-            if not why.is_empty { return Err(why) }
-            if net_wait(descriptor, false, end - clock).join < 0 { return Err("read cancelled") }
+            if not why.is_empty {
+                return Err(why)
+            }
+            if net_wait(descriptor, false, end - clock).join < 0 {
+                return Err("read cancelled")
+            }
         }
         Err("read timed out")
     }
@@ -101,14 +135,24 @@ TcpStream {
         end = clock + seconds
         offset = 0
         while offset < data.count {
-            if clock >= end { return Err("write timed out") }
+            if clock >= end {
+                return Err("write timed out")
+            }
             sent = tcp_send_buffer(descriptor, data, offset)
-            if sent == 0 { return Err("socket closed") }
+            if sent == 0 {
+                return Err("socket closed")
+            }
             if sent < 0 {
                 why = tcp_error
-                if not why.is_empty { return Err(why) }
-                if net_wait(descriptor, true, end - clock).join < 0 { return Err("write cancelled") }
-            } else { offset += sent }
+                if not why.is_empty {
+                    return Err(why)
+                }
+                if net_wait(descriptor, true, end - clock).join < 0 {
+                    return Err("write cancelled")
+                }
+            } else {
+                offset += sent
+            }
         }
         Ok
     }
@@ -119,10 +163,14 @@ TcpStream {
             tcp_receive(descriptor) {
                 Ok(data) { return Ok(data) }
                 Err(why) {
-                    if not why.is_empty { return Err(why) }
+                    if not why.is_empty {
+                        return Err(why)
+                    }
                 }
             }
-            if net_wait(descriptor, false, end - clock).await < 0 { return Err("read cancelled") }
+            if net_wait(descriptor, false, end - clock).await < 0 {
+                return Err("read cancelled")
+            }
         }
         Err("read timed out")
     }
@@ -131,12 +179,18 @@ TcpStream {
         end = clock + 10.0
         offset = 0
         while offset < data.size {
-            if clock >= end { return Err("write timed out") }
+            if clock >= end {
+                return Err("write timed out")
+            }
             sent = tcp_send(descriptor, data, offset)
             if sent < 0 {
                 why = tcp_error
-                if not why.is_empty { return Err(why) }
-                if net_wait(descriptor, true, end - clock).await < 0 { return Err("write cancelled") }
+                if not why.is_empty {
+                    return Err(why)
+                }
+                if net_wait(descriptor, true, end - clock).await < 0 {
+                    return Err("write cancelled")
+                }
             } else {
                 offset += sent
             }
@@ -145,6 +199,7 @@ TcpStream {
     }
 
     read -> Result<Text> = read_async.join
+
     write(data: Text) -> Result = write_async(data).join
 }
 
@@ -154,8 +209,12 @@ HostLookup {
 }
 
 async resolve_host(host: Text, version: I32, seconds: F64) -> Result<Text> {
-    if version != 0 and version != 4 and version != 6 { return Err("invalid IP version") }
-    if host.contains(letter(0)) { return Err("invalid hostname") }
+    if version != 0 and version != 4 and version != 6 {
+        return Err("invalid IP version")
+    }
+    if host.contains(letter(0)) {
+        return Err("invalid hostname")
+    }
     hl_net_lookup(host, version) {
         None Err(hl_net_lookup_error)
         Some(raw) {
@@ -165,7 +224,9 @@ async resolve_host(host: Text, version: I32, seconds: F64) -> Result<Text> {
                 hl_net_lookup_poll(query.handle, end - clock) {
                     None { return Err(hl_net_lookup_error) }
                     Some(address) {
-                        if not address.is_empty { return Ok(address) }
+                        if not address.is_empty {
+                            return Ok(address)
+                        }
                     }
                 }
             }
@@ -181,7 +242,9 @@ network_interfaces -> Result<[Text]> {
         hl_interface(i) {
             None { return Err(tcp_error) }
             Some(entry) {
-                if entry.is_empty { return Ok(entries) }
+                if entry.is_empty {
+                    return Ok(entries)
+                }
                 entries.append(entry)
             }
         }
@@ -193,7 +256,9 @@ network_interfaces -> Result<[Text]> {
 TcpStream {
     address(remote: Bool) -> Result<Text> {
         ip: Text = hl_address(handle, remote)
-        if ip.is_empty { return Err(tcp_error) }
+        if ip.is_empty {
+            return Err(tcp_error)
+        }
         Ok(ip)
     }
 }
@@ -209,36 +274,49 @@ udp_open(address: Text, port: I64, server: Bool) -> Result<UdpSocket> {
 
 UdpSocket {
     clone { tcp_retain(handle) }
+
     drop { tcp_release(handle) }
 
     address(remote: Bool) -> Result<Text> {
         ip: Text = hl_address(handle, remote)
-        if ip.is_empty { return Err(tcp_error) }
+        if ip.is_empty {
+            return Err(tcp_error)
+        }
         Ok(ip)
     }
 
     port -> Result<I64> {
         n = tcp_port(handle)
-        if n < 0 { return Err(tcp_error) }
+        if n < 0 {
+            return Err(tcp_error)
+        }
         Ok(n)
     }
 
     send(data: [U8]) -> Result {
-        if tcp_send_buffer(tcp_fd(handle), data, 0) != data.count { return Err(tcp_error) }
+        if tcp_send_buffer(tcp_fd(handle), data, 0) != data.count {
+            return Err(tcp_error)
+        }
         Ok
     }
 
     receive(data: [U8], seconds: F64) -> Result<I64> {
         fd = tcp_fd(handle)
-        if net_wait(fd, false, seconds).join <= 0 { return Err("receive timed out") }
+        if net_wait(fd, false, seconds).join <= 0 {
+            return Err("receive timed out")
+        }
         count = tcp_read_buffer(fd, data)
-        if count < 0 { return Err(tcp_error) }
+        if count < 0 {
+            return Err(tcp_error)
+        }
         Ok(count)
     }
 }
 
 unix_listen(path: Text) -> Result<TcpListener> {
-    if path.contains(letter(0)) { return Err("invalid socket path") }
+    if path.contains(letter(0)) {
+        return Err("invalid socket path")
+    }
     hl_unix_open(path, true) {
         Some(s) Ok(TcpListener { handle: s })
         None Err(tcp_error)
@@ -246,7 +324,9 @@ unix_listen(path: Text) -> Result<TcpListener> {
 }
 
 unix_connect(path: Text) -> Result<TcpStream> {
-    if path.contains(letter(0)) { return Err("invalid socket path") }
+    if path.contains(letter(0)) {
+        return Err("invalid socket path")
+    }
     hl_unix_open(path, false) {
         Some(s) Ok(TcpStream { handle: s })
         None Err(tcp_error)

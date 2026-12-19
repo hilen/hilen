@@ -5,10 +5,14 @@ ARRAY_REDUCE = -68
 
 Resolver {
     reduce_array(index: I64, base: I64, inputs: [I64]) -> Result<I64> {
-        if inputs.count != 2 { return Err(error_at(index, "fold needs an initial value and a function")) }
+        if inputs.count != 2 {
+            return Err(error_at(index, "fold needs an initial value and a function"))
+        }
         initial = value(inputs[0])?
         ty = program.expressions[initial].ty
-        if ty == UNIT_TYPE { return Err(error_at(inputs[0], "expected an initial value")) }
+        if ty == UNIT_TYPE {
+            return Err(error_at(inputs[0], "expected an initial value"))
+        }
         element = program.types[program.expressions[base].ty].element
         if real_type(element) and integer_type(ty) and node_at(inputs[0]).kind == SyntaxKind.Atom {
             initial = widen(initial, element)
@@ -25,27 +29,45 @@ Resolver {
     array_function(index: I64, base: I64, code: I64, name: Text) -> Result<I64> {
         owner = program.expressions[base].ty
         element = program.types[owner].element
-        op = if name == "sorted_by" { ARRAY_ORDER } else if name == "find" { ARRAY_PREDICATE } else { ARRAY_APPLY }
+        op = if name == "sorted_by" {
+            ARRAY_ORDER
+        } else if name == "find" {
+            ARRAY_PREDICATE
+        } else {
+            ARRAY_APPLY
+        }
         callable = named_callback(code)?
         if callable < 0 {
             node = node_at(code)
             output = BOOL_TYPE
             if op == ARRAY_APPLY {
-                if node.kind != SyntaxKind.Lambda { return Ok(NO_INDEX) }
+                if node.kind != SyntaxKind.Lambda {
+                    return Ok(NO_INDEX)
+                }
                 output = type_at_node(node.parts[2])?
-                if output <= UNIT_TYPE { return Err(error_at(code, "map needs a function that gives a value")) }
+                if output <= UNIT_TYPE {
+                    return Err(error_at(code, "map needs a function that gives a value"))
+                }
             } else if op == ARRAY_PREDICATE and node.kind != SyntaxKind.Lambda {
                 return Ok(NO_INDEX)
             }
             params = [element]
-            if op == ARRAY_ORDER { params.append(element) }
+            if op == ARRAY_ORDER {
+                params.append(element)
+            }
             signature = function_type(params, output)
             callable = closure_value(signature, code)?
         }
         ty = program.expressions[callable].ty
         signature = program.types[ty].clone()
-        count = if op == ARRAY_ORDER { 2 } else { 1 }
-        if signature.inputs.count != count { return Err(error_at(code, "expected {count} parameters")) }
+        count = if op == ARRAY_ORDER {
+            2
+        } else {
+            1
+        }
+        if signature.inputs.count != count {
+            return Err(error_at(code, "expected {count} parameters"))
+        }
         for input in signature.inputs {
             if input != element {
                 want = program.types[element].name
@@ -54,11 +76,15 @@ Resolver {
         }
         result_ty = owner
         if op == ARRAY_APPLY {
-            if signature.output == UNIT_TYPE { return Err(error_at(code, "map needs a function that gives a value")) }
+            if signature.output == UNIT_TYPE {
+                return Err(error_at(code, "map needs a function that gives a value"))
+            }
             result_ty = array_type(signature.output)
         } else {
             require_type(code, BOOL_TYPE, signature.output)?
-            if op == ARRAY_PREDICATE { result_ty = wrapped(index, "Option", element, UNIT_TYPE) }
+            if op == ARRAY_PREDICATE {
+                result_ty = wrapped(index, "Option", element, UNIT_TYPE)
+            }
         }
         site = site_at(index)
         id = program.expressions.count
@@ -122,7 +148,9 @@ CEmitter {
                 some = case_name(expr.ty, 0)
                 field = program.types[expr.ty].fields[0]
                 source += "        if (result) \{\n"
-                if owning.contains(element) { source += "            h_retain{element}(input);\n" }
+                if owning.contains(element) {
+                    source += "            h_retain{element}(input);\n"
+                }
                 source += "            t{id}.tag = {some};\n            t{id}.f{field} = input;\n            break;\n        }\n"
             } else {
                 source += "        h_append(t{id}, &result, sizeof result, __builtin_FILE(), __builtin_LINE());\n"

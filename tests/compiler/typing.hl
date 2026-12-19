@@ -4,10 +4,18 @@ test call_and_argument_rules_match {
             for given = 0..4 {
                 for void in [true false] {
                     rule = compiler.call_rule(form, needed, given, void)
-                    if form == compiler.CallForm.TypeArguments and needed == 0 { expect(rule == compiler.CallRule.NoTypeParameters) }
-                    else if needed != given { expect(rule == compiler.CallRule.WrongCount) }
-                    else if form == compiler.CallForm.Bare and void { expect(rule == compiler.CallRule.NeedsParentheses) }
-                    else { expect(rule == compiler.CallRule.Accept) }
+                    if form == compiler.CallForm.TypeArguments and needed == 0 {
+                        expect(rule == compiler.CallRule.NoTypeParameters)
+                    }
+                    else if needed != given {
+                        expect(rule == compiler.CallRule.WrongCount)
+                    }
+                    else if form == compiler.CallForm.Bare and void {
+                        expect(rule == compiler.CallRule.NeedsParentheses)
+                    }
+                    else {
+                        expect(rule == compiler.CallRule.Accept)
+                    }
                 }
             }
         }
@@ -21,24 +29,52 @@ test call_and_argument_rules_match {
         f = bit(mask, 5)
         effect = compiler.call_effects(a, b, c, d, e, f)
         if d and not f {
-            expect(effect == if e { compiler.CallRule.UnknownBody } else { compiler.CallRule.UnknownArguments })
-        } else if a and b { expect(effect == compiler.CallRule.MutableDeferred) }
-        else if a and c { expect(effect == compiler.CallRule.ChangedReceiver) }
-        else { expect(effect == compiler.CallRule.Accept) }
-        kind = if f { compiler.ArgumentKind.FunctionValue } else { compiler.ArgumentKind.Ordinary }
+            expect(effect == if e {
+                    compiler.CallRule.UnknownBody
+                } else {
+                    compiler.CallRule.UnknownArguments
+            })
+        } else if a and b {
+            expect(effect == compiler.CallRule.MutableDeferred)
+        }
+        else if a and c {
+            expect(effect == compiler.CallRule.ChangedReceiver)
+        }
+        else {
+            expect(effect == compiler.CallRule.Accept)
+        }
+        kind = if f {
+            compiler.ArgumentKind.FunctionValue
+        } else {
+            compiler.ArgumentKind.Ordinary
+        }
         rule = compiler.argument_rule(kind, a, b, c, d, e)
-        if a and c { expect(rule == compiler.ArgumentRule.RefuseLoan) }
-        else if not a and not b and d and e and not f { expect(rule == compiler.ArgumentRule.NoteLoan) }
-        else { expect(rule == compiler.ArgumentRule.Read) }
+        if a and c {
+            expect(rule == compiler.ArgumentRule.RefuseLoan)
+        }
+        else if not a and not b and d and e and not f {
+            expect(rule == compiler.ArgumentRule.NoteLoan)
+        }
+        else {
+            expect(rule == compiler.ArgumentRule.Read)
+        }
     }
     for heap in [false true] {
         for lent in [false true] {
             expect(compiler.template_argument(compiler.ArgumentKind.Ordinary, heap, lent) == compiler.ArgumentRule.Read)
             expect(compiler.template_argument(compiler.ArgumentKind.GenericFunction, heap, lent) == compiler.ArgumentRule.Delay)
             owner = compiler.template_argument(compiler.ArgumentKind.OwnedHeap, heap, lent)
-            expect(owner == if lent { compiler.ArgumentRule.Read } else { compiler.ArgumentRule.Take })
+            expect(owner == if lent {
+                    compiler.ArgumentRule.Read
+                } else {
+                    compiler.ArgumentRule.Take
+            })
             weak = compiler.template_argument(compiler.ArgumentKind.WeakReference, heap, lent)
-            expect(weak == if heap { compiler.ArgumentRule.Weaken } else { compiler.ArgumentRule.Read })
+            expect(weak == if heap {
+                    compiler.ArgumentRule.Weaken
+                } else {
+                    compiler.ArgumentRule.Read
+            })
         }
     }
 }
@@ -55,55 +91,129 @@ test body_and_specialization_rules_match {
         h = bit(mask, 7)
         body = compiler.body_result(a, b, c, d, e, f, g, h)
         if b {
-            if a or d or f { expect(body == compiler.BodyRule.Written) }
-            else if g { expect(body == compiler.BodyRule.Widen) }
-            else if not e { expect(body == compiler.BodyRule.MissingTail) }
-            else if h { expect(body == compiler.BodyRule.VoidTail) }
-            else { expect(body == compiler.BodyRule.WrongTail) }
-        } else if not c or a and e { expect(body == compiler.BodyRule.Tail) }
-        else if a or d or f { expect(body == compiler.BodyRule.Returned) }
-        else { expect(body == compiler.BodyRule.Conflict) }
+            if a or d or f {
+                expect(body == compiler.BodyRule.Written)
+            }
+            else if g {
+                expect(body == compiler.BodyRule.Widen)
+            }
+            else if not e {
+                expect(body == compiler.BodyRule.MissingTail)
+            }
+            else if h {
+                expect(body == compiler.BodyRule.VoidTail)
+            }
+            else {
+                expect(body == compiler.BodyRule.WrongTail)
+            }
+        } else if not c or a and e {
+            expect(body == compiler.BodyRule.Tail)
+        }
+        else if a or d or f {
+            expect(body == compiler.BodyRule.Returned)
+        }
+        else {
+            expect(body == compiler.BodyRule.Conflict)
+        }
         result = compiler.return_rule(a, b, c, d, e, f)
-        if a { expect(result == compiler.ReturnRule.Outside) }
-        else if b and not c { expect(result == compiler.ReturnRule.Headless) }
-        else if not f and d and not e { expect(result == compiler.ReturnRule.Required) }
-        else if not f { expect(result == compiler.ReturnRule.Bare) }
-        else if d { expect(result == compiler.ReturnRule.Typed) }
-        else { expect(result == compiler.ReturnRule.Infer) }
+        if a {
+            expect(result == compiler.ReturnRule.Outside)
+        }
+        else if b and not c {
+            expect(result == compiler.ReturnRule.Headless)
+        }
+        else if not f and d and not e {
+            expect(result == compiler.ReturnRule.Required)
+        }
+        else if not f {
+            expect(result == compiler.ReturnRule.Bare)
+        }
+        else if d {
+            expect(result == compiler.ReturnRule.Typed)
+        }
+        else {
+            expect(result == compiler.ReturnRule.Infer)
+        }
         copy = compiler.copy_rule(a, b, c, d, e, f, g)
         if not a {
-            expect(copy == if b or c or d { compiler.CopyRule.Wait } else { compiler.CopyRule.Missing })
-        } else if not e and f and g { expect(copy == compiler.CopyRule.Infer) }
-        else { expect(copy == compiler.CopyRule.Specialize) }
+            expect(copy == if b or c or d {
+                    compiler.CopyRule.Wait
+                } else {
+                    compiler.CopyRule.Missing
+            })
+        } else if not e and f and g {
+            expect(copy == compiler.CopyRule.Infer)
+        }
+        else {
+            expect(copy == compiler.CopyRule.Specialize)
+        }
         value = compiler.value_rule(a, b, c, d, e)
         if a and b {
-            expect(value == if d and not e { compiler.ValueRule.Read } else { compiler.ValueRule.Take })
-        } else if c { expect(value == compiler.ValueRule.VoidCall) }
-        else if a { expect(value == compiler.ValueRule.WrongType) }
-        else { expect(value == compiler.ValueRule.Read) }
+            expect(value == if d and not e {
+                    compiler.ValueRule.Read
+                } else {
+                    compiler.ValueRule.Take
+            })
+        } else if c {
+            expect(value == compiler.ValueRule.VoidCall)
+        }
+        else if a {
+            expect(value == compiler.ValueRule.WrongType)
+        }
+        else {
+            expect(value == compiler.ValueRule.Read)
+        }
         field = compiler.field_rule(a, b, c)
-        if a { expect(field == compiler.FieldRule.Written) }
-        else if b { expect(field == compiler.FieldRule.Delay) }
-        else if c { expect(field == compiler.FieldRule.Unknown) }
-        else { expect(field == compiler.FieldRule.Infer) }
+        if a {
+            expect(field == compiler.FieldRule.Written)
+        }
+        else if b {
+            expect(field == compiler.FieldRule.Delay)
+        }
+        else if c {
+            expect(field == compiler.FieldRule.Unknown)
+        }
+        else {
+            expect(field == compiler.FieldRule.Infer)
+        }
         list = compiler.list_rule(a, b, c, d)
-        if a and b or not a and b and c { expect(list == compiler.ListRule.Context) }
-        else if not a { expect(list == compiler.ListRule.First) }
-        else if d { expect(list == compiler.ListRule.Wait) }
-        else { expect(list == compiler.ListRule.Missing) }
+        if a and b or not a and b and c {
+            expect(list == compiler.ListRule.Context)
+        }
+        else if not a {
+            expect(list == compiler.ListRule.First)
+        }
+        else if d {
+            expect(list == compiler.ListRule.Wait)
+        }
+        else {
+            expect(list == compiler.ListRule.Missing)
+        }
     }
 }
 
 test comparison_overloads_match_for_missing_and_delayed_calls {
     for mask = 0..32 {
         result = compiler.comparison_rule(bit(mask, 0), bit(mask, 1), bit(mask, 2), bit(mask, 3), bit(mask, 4))
-        if bit(mask, 1) { expect(result == compiler.ComparisonRule.Wait) }
+        if bit(mask, 1) {
+            expect(result == compiler.ComparisonRule.Wait)
+        }
         else if bit(mask, 2) {
-            if not bit(mask, 0) { expect(result == compiler.ComparisonRule.NoOrder) }
-            else if bit(mask, 3) { expect(result == compiler.ComparisonRule.ListField) }
-            else { expect(result == compiler.ComparisonRule.BuiltIn) }
-        } else if bit(mask, 4) { expect(result == compiler.ComparisonRule.WrongResult) }
-        else { expect(result == compiler.ComparisonRule.Call) }
+            if not bit(mask, 0) {
+                expect(result == compiler.ComparisonRule.NoOrder)
+            }
+            else if bit(mask, 3) {
+                expect(result == compiler.ComparisonRule.ListField)
+            }
+            else {
+                expect(result == compiler.ComparisonRule.BuiltIn)
+            }
+        } else if bit(mask, 4) {
+            expect(result == compiler.ComparisonRule.WrongResult)
+        }
+        else {
+            expect(result == compiler.ComparisonRule.Call)
+        }
     }
 }
 

@@ -1,7 +1,11 @@
 same_types(left: [I64], right: [I64]) -> Bool {
-    if left.count != right.count { return false }
+    if left.count != right.count {
+        return false
+    }
     for i = 0..left.count {
-        if left[i] != right[i] { return false }
+        if left[i] != right[i] {
+            return false
+        }
     }
     true
 }
@@ -15,10 +19,20 @@ empty_types(count: I64) -> [I64] {
 type_count_error(name: Text, parameters: [Text], got: I64, function: Bool) -> Text {
     labels = ""
     for i = 0..parameters.count {
-        if i > 0 { labels += if i == parameters.count - 1 { " and " } else { ", " } }
+        if i > 0 {
+            labels += if i == parameters.count - 1 {
+                " and "
+            } else {
+                ", "
+            }
+        }
         labels += "`{parameters[i]}`"
     }
-    noun = if function { "type names" } else { "types" }
+    noun = if function {
+        "type names"
+    } else {
+        "types"
+    }
     "`{name}` has {parameters.count} {noun}, {labels}, but this `< >` gives {got}"
 }
 
@@ -30,7 +44,9 @@ Resolver {
             if key.byte(0) < 'A' or key.byte(0) > 'Z' {
                 return Err(error_at(id, "the type name `{key}` starts with a capital letter, like a struct"))
             }
-            if parameters.contains(key.clone()) { return Err(error_at(id, "the type name `{key}` is declared twice")) }
+            if parameters.contains(key.clone()) {
+                return Err(error_at(id, "the type name `{key}` is declared twice"))
+            }
             if imported(id, 0, NO_INDEX)? >= 0 or imported(id, -2, NO_INDEX)? >= 0 {
                 return Err(error_at(id, "`{key}` is a type already, a type name needs a name of its own"))
             }
@@ -45,18 +61,24 @@ Resolver {
     bound_type(name: Text) -> I64 {
         if specializing >= 0 {
             slot = templates[specializing].parameters.index_of(name.clone()).value_or(NO_INDEX)
-            if slot >= 0 { return concrete[slot] }
+            if slot >= 0 {
+                return concrete[slot]
+            }
         }
         if current_record >= 0 {
             item = program.types[current_record]
             slot = records[item.record].parameters.index_of(name).value_or(NO_INDEX)
-            if slot >= 0 and slot < item.arguments.count { return item.arguments[slot] }
+            if slot >= 0 and slot < item.arguments.count {
+                return item.arguments[slot]
+            }
         }
         NO_INDEX
     }
 
     infer_pattern(unit: I64, index: I64, ty: I64, parameters: [Text], arguments: [I64]) {
-        if ty < 0 or index < 0 { return }
+        if ty < 0 or index < 0 {
+            return
+        }
         tree = program.files[unit].tree
         pattern = tree.nodes[index]
         item = program.types[ty]
@@ -66,7 +88,9 @@ Resolver {
             infer_pattern(unit, pattern.parts[0], item.key, parameters, arguments)
             infer_pattern(unit, pattern.parts[1], item.mapped, parameters, arguments)
         } else if pattern.kind == SyntaxKind.FunctionType and item.family == "Function" {
-            if pattern.parts.count != item.inputs.count + 1 { return }
+            if pattern.parts.count != item.inputs.count + 1 {
+                return
+            }
             for i = 0..item.inputs.count { infer_pattern(unit, pattern.parts[i], item.inputs[i], parameters, arguments) }
             infer_pattern(unit, pattern.parts[item.inputs.count], item.output, parameters, arguments)
         } else if pattern.kind == SyntaxKind.OptionalType {
@@ -77,28 +101,48 @@ Resolver {
             key = tree.tokens[pattern.token].value
             slot = parameters.index_of(key).value_or(NO_INDEX)
             if slot >= 0 {
-                if arguments[slot] < 0 { arguments[slot] = ty }
+                if arguments[slot] < 0 {
+                    arguments[slot] = ty
+                }
                 return
             }
-            if (key == "Result" or key == "Option") and item.family != key { return }
+            if (key == "Result" or key == "Option") and item.family != key {
+                return
+            }
             parts = tree.nodes[pattern.parts[2]].parts
             if parts.is_empty and item.record >= 0 and records[item.record].implicit {
                 at = parameters.index_of("T").value_or(NO_INDEX)
-                if at >= 0 and arguments[at] < 0 { arguments[at] = item.arguments[0] }
+                if at >= 0 and arguments[at] < 0 {
+                    arguments[at] = item.arguments[0]
+                }
             }
             for i = 0..parts.count {
                 inner = NO_INDEX
                 if i < item.arguments.count {
                     inner = item.arguments[i]
                 } else if item.family == "Option" or item.family == "Result" {
-                    if i < item.payloads.count and not item.payloads[i].is_empty { inner = program.locals[item.payloads[i][0]].ty }
+                    if i < item.payloads.count and not item.payloads[i].is_empty {
+                        inner = program.locals[item.payloads[i][0]].ty
+                    }
                 } else if i == 0 {
-                    if item.element >= 0 { inner = item.element }
-                    if item.key >= 0 { inner = item.key }
-                    if item.heap >= 0 { inner = item.heap }
-                    if item.shared >= 0 { inner = item.shared }
-                } else if i == 1 { inner = item.mapped }
-                if inner >= 0 { infer_pattern(unit, parts[i], inner, parameters, arguments) }
+                    if item.element >= 0 {
+                        inner = item.element
+                    }
+                    if item.key >= 0 {
+                        inner = item.key
+                    }
+                    if item.heap >= 0 {
+                        inner = item.heap
+                    }
+                    if item.shared >= 0 {
+                        inner = item.shared
+                    }
+                } else if i == 1 {
+                    inner = item.mapped
+                }
+                if inner >= 0 {
+                    infer_pattern(unit, parts[i], inner, parameters, arguments)
+                }
             }
         }
     }
@@ -106,7 +150,9 @@ Resolver {
     pattern_slot(unit: I64, index: I64, parameters: [Text]) -> I64 {
         tree = program.files[unit].tree
         node = tree.nodes[index]
-        if node.kind != SyntaxKind.TypeName { return NO_INDEX }
+        if node.kind != SyntaxKind.TypeName {
+            return NO_INDEX
+        }
         parameters.index_of(tree.tokens[node.token].value).value_or(NO_INDEX)
     }
 

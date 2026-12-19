@@ -415,34 +415,34 @@ test a_wrong_loop_is_refused {
 
 test a_library_gives_a_bool_and_a_loop {
     runs = project_runs([
-        `geo/hilen.toml`: `[package]
-        name = "geo"
-        `
-        `geo/numbers.hl`: `positive F64 = a > 0
+            `geo/hilen.toml`: `[package]
+            name = "geo"
+            `
+            `geo/numbers.hl`: `positive F64 = a > 0
 
-        sum_to F64 {
-            total = 0
-            for i = 1..=a {
-                total += i
+            sum_to F64 {
+                total = 0
+                for i = 1..=a {
+                    total += i
+                }
+                total
             }
-            total
-        }
-        `
-        `geo/export.hl`: `positive
-        sum_to
-        `
-        `app/hilen.toml`: `[package]
-        name = "app"
+            `
+            `geo/export.hl`: `positive
+            sum_to
+            `
+            `app/hilen.toml`: `[package]
+            name = "app"
 
-        [dependencies]
-        geo = { path = "../geo" }
-        `
-        `app/main.hl`: `main {
-            print(positive(2) and not positive(-2))
-            print(sum_to(4))
-        }
-        `
-    ], [[`run` `app`] [`export` `geo`]])!
+            [dependencies]
+            geo = { path = "../geo" }
+            `
+            `app/main.hl`: `main {
+                print(positive(2) and not positive(-2))
+                print(sum_to(4))
+            }
+            `
+        ], [[`run` `app`] [`export` `geo`]])!
     expect(runs[0].code == 0)
     expect(runs[0].output == `true
     10

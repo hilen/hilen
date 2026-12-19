@@ -51,29 +51,55 @@ Screen {
 
 check -> Result {
     screen = ui.create<Screen>()?
-    if screen.button.title != "0" or screen.child.calls != 1 { return Err("setup order") }
-    if screen.data.score != 7 or screen.data.place != "ordinary" { return Err("data defaults") }
-    if not ui.tap(screen, 22, 15, 320, 240) or screen.child.nested_taps != 1 { return Err("nested tap") }
+    if screen.button.title != "0" or screen.child.calls != 1 {
+        return Err("setup order")
+    }
+    if screen.data.score != 7 or screen.data.place != "ordinary" {
+        return Err("data defaults")
+    }
+    if not ui.tap(screen, 22, 15, 320, 240) or screen.child.nested_taps != 1 {
+        return Err("nested tap")
+    }
     before = ui.new_canvas(640, 480, 320, 240)?
     ui.paint(screen, before, 320, 240)
-    if sample(before.handle, 245, 240) > 100 or sample(before.handle, 12, 12) < 200 { return Err("button placement") }
-    if ink(before.handle, 20, 100) == 0 { return Err("missing label") }
-    if ui.tap(screen, 108, 120, 320, 240) { return Err("tap outside button") }
-    if not ui.tap(screen, 160, 120, 320, 240) { return Err("button ignored tap") }
-    if ui.tap(screen, 160, 120, 640, 480) { return Err("old hit area after resize") }
-    if not ui.tap(screen, 320, 240, 640, 480) { return Err("new hit area after resize") }
-    if screen.child.label.title != "2" or screen.child.calls != 1 { return Err("state after taps") }
+    if sample(before.handle, 245, 240) > 100 or sample(before.handle, 12, 12) < 200 {
+        return Err("button placement")
+    }
+    if ink(before.handle, 20, 100) == 0 {
+        return Err("missing label")
+    }
+    if ui.tap(screen, 108, 120, 320, 240) {
+        return Err("tap outside button")
+    }
+    if not ui.tap(screen, 160, 120, 320, 240) {
+        return Err("button ignored tap")
+    }
+    if ui.tap(screen, 160, 120, 640, 480) {
+        return Err("old hit area after resize")
+    }
+    if not ui.tap(screen, 320, 240, 640, 480) {
+        return Err("new hit area after resize")
+    }
+    if screen.child.label.title != "2" or screen.child.calls != 1 {
+        return Err("state after taps")
+    }
     after = ui.new_canvas(640, 480, 320, 240)?
     ui.paint(screen, after, 320, 240)
-    if ink(before.handle, 20, 100) == ink(after.handle, 20, 100) { return Err("label did not repaint") }
+    if ink(before.handle, 20, 100) == ink(after.handle, 20, 100) {
+        return Err("label did not repaint")
+    }
     device = gpu.request_device?
     start = now
     while not device.ready? {
-        if now - start > 10 { return Err("device timeout") }
+        if now - start > 10 {
+            return Err("device timeout")
+        }
         sleep(0.001).join
     }
     surface = device.offscreen(640, 480)?
-    if not before.present(surface)? or not after.present(surface)? { return Err("frame skipped") }
+    if not before.present(surface)? or not after.present(surface)? {
+        return Err("frame skipped")
+    }
     Ok
 }
 

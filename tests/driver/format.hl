@@ -1,0 +1,33 @@
+format_case(driver: Driver) -> Result {
+    for words in [["init" "-q"] ["add" "tracked.hl"]] {
+        git = capture_with("git", words, driver.root, [:])?
+        if git.code != 0 {
+            return Err(git.errors)
+        }
+    }
+    driver.write(".gitignore", "tracked.hl\ngenerated/\n")?
+    driver.write("src/.gitignore", "*.hl\n!keep me.hl\n")?
+    driver.write("wrong.hl", "main \{ print( }")?
+    error = driver.failure(["fmt"])?
+    expect(error.contains("wrong.hl"))
+    expect(read_file(driver.path("tracked.hl"))? == "main\{}")
+    remove_file(driver.path("wrong.hl"))?
+    driver.success(["fmt"])?
+    for path in ["tracked.hl" "src/keep me.hl" ".hidden/new.hl" "target/new.hl"] {
+        expect(read_file(driver.path(path))? == "main \{}\n")
+    }
+    expect(read_file(driver.path("generated/file.hl"))? == "invalid(")
+    expect(read_file(driver.path("src/skip.hl"))? == "invalid(")
+    Ok
+}
+
+test format_project_follows_git_ignores {
+    driver_case([
+            "tracked.hl": "main\{}"
+            "src/keep me.hl": "main\{}"
+            ".hidden/new.hl": "main\{}"
+            "target/new.hl": "main\{}"
+            "generated/file.hl": "invalid("
+            "src/skip.hl": "invalid("
+        ], format_case)?
+}

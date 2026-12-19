@@ -56,6 +56,7 @@ certificate_from_pem(chain: Text, secret: Text) -> Result<TlsConfig> {
 
 TlsConfig {
     clone { hl_tls_retain(settings) }
+
     drop { hl_tls_release(settings) }
 
     accept(socket: TcpStream) -> Result<TlsStream> {
@@ -68,28 +69,43 @@ TlsConfig {
 
 TlsStream {
     clone { hl_tls_clone(client) }
+
     drop { hl_tls_close(client) }
+
     handshake(seconds: F64) -> Result {
-        if seconds <= 0.0 { return Err("connect timed out") }
-        if hl_handshake(client, seconds) != 0 { return Err(hl_tls_error) }
+        if seconds <= 0.0 {
+            return Err("connect timed out")
+        }
+        if hl_handshake(client, seconds) != 0 {
+            return Err(hl_tls_error)
+        }
         Ok
     }
+
     begin { hl_tls_begin(client) }
 
     read_into(data: [U8]) -> Result<I64> = read_for(data, 10.0)
 
     read_for(data: [U8], seconds: F64) -> Result<I64> {
-        if seconds <= 0.0 { return Err("read timed out") }
+        if seconds <= 0.0 {
+            return Err("read timed out")
+        }
         count = hl_tls_read_into(client, data, seconds)
-        if count < 0 { return Err(hl_tls_error) }
+        if count < 0 {
+            return Err(hl_tls_error)
+        }
         Ok(count)
     }
 
     write_bytes(data: [U8]) -> Result = write_for(data, 10.0)
 
     write_for(data: [U8], seconds: F64) -> Result {
-        if seconds <= 0.0 { return Err("write timed out") }
-        if hl_tls_write_bytes(client, data, seconds) != 0 { return Err(hl_tls_error) }
+        if seconds <= 0.0 {
+            return Err("write timed out")
+        }
+        if hl_tls_write_bytes(client, data, seconds) != 0 {
+            return Err(hl_tls_error)
+        }
         Ok
     }
 
@@ -101,7 +117,9 @@ TlsStream {
     }
 
     write(data: Text) -> Result {
-        if hl_tls_write(client, data) != 0 { return Err(hl_tls_error) }
+        if hl_tls_write(client, data) != 0 {
+            return Err(hl_tls_error)
+        }
         Ok
     }
 }
@@ -140,12 +158,19 @@ start(socket: TcpStream, host: Text, trust: Text, request: Text) -> Result<Outbo
 
 Outbound {
     drop { hl_outbound_drop(handle) }
+
     handshake(seconds: F64) -> Result {
-        if seconds <= 0.0 { return Err("connect timed out") }
-        if hl_outbound_handshake(handle, seconds) != 0 { return Err(hl_tls_error) }
+        if seconds <= 0.0 {
+            return Err("connect timed out")
+        }
+        if hl_outbound_handshake(handle, seconds) != 0 {
+            return Err(hl_tls_error)
+        }
         Ok
     }
+
     recycle { hl_recycle(handle) }
+
     eof = hl_outbound_eof(handle)
 
     poll(seconds: F64) -> Result<Text> {

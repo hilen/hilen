@@ -1,5 +1,7 @@
 declares_bare(line: Text) -> Bool {
-    if not line.ends_with(";") or line.contains("=") or line.contains("\{") or line.contains("}") { return false }
+    if not line.ends_with(";") or line.contains("=") or line.contains("\{") or line.contains("}") {
+        return false
+    }
     body = line.part(0, line.size - 2).clone()
     prefix = body.split("alignas(")
     if prefix.count > 1 {
@@ -10,12 +12,18 @@ declares_bare(line: Text) -> Bool {
         }
     }
     head = body.split("[")[0]
-    if head.contains("(") or head.contains(")") { return false }
+    if head.contains("(") or head.contains(")") {
+        return false
+    }
     names = head.split("*").join(" ").words
-    if names.count < 2 { return false }
+    if names.count < 2 {
+        return false
+    }
     for word in names {
         for byte in word.bytes {
-            if not identifier_byte(byte) { return false }
+            if not identifier_byte(byte) {
+                return false
+            }
         }
     }
     excluded = ["return" "goto" "case" "typedef" "extern" "else"]
@@ -23,11 +31,17 @@ declares_bare(line: Text) -> Bool {
 }
 
 opens_fields(prefix: Text) -> Bool {
-    if prefix.trim.ends_with("=") { return true }
+    if prefix.trim.ends_with("=") {
+        return true
+    }
     words = prefix.words
     for i = 0..words.count {
-        if i + 2 < words.count { continue }
-        if words[i] == "struct" or words[i] == "union" or words[i] == "enum" { return true }
+        if i + 2 < words.count {
+            continue
+        }
+        if words[i] == "struct" or words[i] == "union" or words[i] == "enum" {
+            return true
+        }
     }
     false
 }
@@ -42,8 +56,12 @@ without_value(code: Text) -> [Text] {
             found.append("{i + 1}: {line}")
         }
         for j = 0..line.size {
-            if line.byte(j) == 123 { fields.append(opens_fields(line.part(0, j - 1))) }
-            if line.byte(j) == 125 { fields.pop(); }
+            if line.byte(j) == 123 {
+                fields.append(opens_fields(line.part(0, j - 1)))
+            }
+            if line.byte(j) == 125 {
+                fields.pop();
+            }
         }
     }
     found

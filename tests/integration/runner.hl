@@ -8,7 +8,9 @@ Trial {
 compiler_path -> Result<Text> {
     env("HILEN_TEST_COMPILER") {
         Some(path) {
-            if path.is_empty { return Err("empty HILEN_TEST_COMPILER") }
+            if path.is_empty {
+                return Err("empty HILEN_TEST_COMPILER")
+            }
             resolve_path(path)
         }
         None { Err("set HILEN_TEST_COMPILER to the compiler under test") }
@@ -20,9 +22,15 @@ execute_case(compiler: Text, root: Text, source: Text, variables: [Text: Text], 
     write_file(file, source)?
     built = capture_with(compiler, [file], root, ["XDG_CACHE_HOME": join_path(root, ".cache")])?
     trial = Trial { root: root.clone() build: built program: None generated: "" }
-    if trial.build.code != 0 { return Ok(trial) }
-    if inspect { trial.generated = read_file(join_path(root, "target/.c/main/main.c"))? }
-    if not execute { return Ok(trial) }
+    if trial.build.code != 0 {
+        return Ok(trial)
+    }
+    if inspect {
+        trial.generated = read_file(join_path(root, "target/.c/main/main.c"))?
+    }
+    if not execute {
+        return Ok(trial)
+    }
     program = capture_with(join_path(root, "target/main"), [], root, variables)?
     trial.program = Some(program)
     Ok(trial)
@@ -30,13 +38,17 @@ execute_case(compiler: Text, root: Text, source: Text, variables: [Text: Text], 
 
 temporary_folder -> Result<Text> {
     created = capture("/usr/bin/mktemp", ["-d" "/tmp/hilen.XXXXXXXX"])?
-    if created.code != 0 { return Err(created.errors) }
+    if created.code != 0 {
+        return Err(created.errors)
+    }
     Ok(created.output.trim.clone())
 }
 
 discard_folder(root: Text) -> Result {
     removed = capture("/bin/rm", ["-rf" root])?
-    if removed.code != 0 { return Err(removed.errors) }
+    if removed.code != 0 {
+        return Err(removed.errors)
+    }
     Ok
 }
 
@@ -54,9 +66,13 @@ check_source(source: Text, variables: [Text: Text], inspect: Bool, execute: Bool
     peer {
         None { isolated_trial(compiler, source, variables, inspect, execute) }
         Some(path) {
-            if path.is_empty { return Err("empty HILEN_COMPARE_RUNTIME") }
+            if path.is_empty {
+                return Err("empty HILEN_COMPARE_RUNTIME")
+            }
             other = resolve_path(path)?
-            if compiler == other { return Err("choose different compilers") }
+            if compiler == other {
+                return Err("choose different compilers")
+            }
             trial = isolated_trial(compiler, source.clone(), variables.clone(), inspect, execute)?
             reference = isolated_trial(other, source, variables, false, execute)?
             compare_result("build", trial.build, trial.root, reference.build, reference.root)?
@@ -85,10 +101,14 @@ isolated_trial(compiler: Text, source: Text, variables: [Text: Text], inspect: B
 }
 
 successful(trial: Trial) -> Captured {
-    if trial.build.code != 0 { print(trial.build.errors) }
+    if trial.build.code != 0 {
+        print(trial.build.errors)
+    }
     expect(trial.build.code == 0)
     program = trial.program!
-    if program.code != 0 { print(program.errors) }
+    if program.code != 0 {
+        print(program.errors)
+    }
     expect(program.code == 0)
     program
 }
@@ -108,14 +128,20 @@ values(expressions: [Text]) -> Text {
 
 run_file(compiler: Text, root: Text, name: Text, source: Text, repeats: I64, absolute: Bool) -> Result<[Captured]> {
     file = join_path(root, name.clone())
-    argument = if absolute { file.clone() } else { name }
+    argument = if absolute {
+        file.clone()
+    } else {
+        name
+    }
     write_file(file, source)?
     results: [Captured] = []
     for i = 0..repeats {
         output = capture_with(compiler, ["run" argument.clone()], root, ["XDG_CACHE_HOME": join_path(root, ".cache")])?
         results.append(output)
     }
-    if file_exists(join_path(root, "main")) { return Err("run left main next to the source") }
+    if file_exists(join_path(root, "main")) {
+        return Err("run left main next to the source")
+    }
     Ok(results)
 }
 
@@ -134,7 +160,9 @@ prints(source: Text, expected: Text) {
 
 checked_output(source: Text, workers: Text) -> Text {
     variables = ["HILEN_LISTS": "1"]
-    if not workers.is_empty { variables["HILEN_WORKERS"] = workers }
+    if not workers.is_empty {
+        variables["HILEN_WORKERS"] = workers
+    }
     program = successful(attempt(source, variables, false)!)
     expect(program.errors == `lists left: 0
     `)
@@ -191,7 +219,9 @@ rejects_with(source: Text, message: Text) {
 
 generated_c(source: Text) -> Text {
     trial = compile_only(source)!
-    if trial.build.code != 0 { print(trial.build.errors) }
+    if trial.build.code != 0 {
+        print(trial.build.errors)
+    }
     expect(trial.build.code == 0)
     trial.generated
 }
@@ -227,26 +257,38 @@ run_project(compiler: Text, root: Text, files: [Text: Text], steps: [ProjectStep
             Remove(name) { remove_file(join_path(root, name.clone()))? }
             Tool(tool arguments) {
                 result = capture_with(tool, arguments, root, [:])?
-                if result.code != 0 { return Err("{tool}: {result.errors}") }
+                if result.code != 0 {
+                    return Err("{tool}: {result.errors}")
+                }
                 results.append(result)
             }
             Link(target name) {
-                path = if target.is_empty { compiler.clone() } else { join_path(root, target.clone()) }
+                path = if target.is_empty {
+                    compiler.clone()
+                } else {
+                    join_path(root, target.clone())
+                }
                 make_folder(parent_folder(join_path(root, name.clone())))?
                 make_symlink(path, join_path(root, name.clone()))?
             }
             WithPath(name arguments) {
                 path = env("PATH").value_or("")
-                tool = if name.is_empty { compiler.clone() } else { join_path(root, name.clone()) }
+                tool = if name.is_empty {
+                    compiler.clone()
+                } else {
+                    join_path(root, name.clone())
+                }
                 result = capture_with(tool, arguments, root, [
-                    "PATH": "{root}/bin:{path}"
-                    "XDG_CACHE_HOME": join_path(root, ".cache")
+                        "PATH": "{root}/bin:{path}"
+                        "XDG_CACHE_HOME": join_path(root, ".cache")
                 ])?
                 results.append(result)
             }
             Missing(name) {
                 path = join_path(root, name.clone())
-                if file_exists(path) or folder_exists(path) { return Err("unexpected path: {path}") }
+                if file_exists(path) or folder_exists(path) {
+                    return Err("unexpected path: {path}")
+                }
             }
             Execute(name variables) {
                 output = capture_with(join_path(root, name.clone()), [], root, variables)?
@@ -254,7 +296,9 @@ run_project(compiler: Text, root: Text, files: [Text: Text], steps: [ProjectStep
             }
             CheckFile(name) {
                 info = file_info(join_path(root, name.clone()))?
-                if not info.is_file { return Err("expected a file") }
+                if not info.is_file {
+                    return Err("expected a file")
+                }
             }
         }
     }
@@ -299,9 +343,13 @@ format_input(input: Text) -> Result<Captured> {
 
 run_input(compiler: Text, root: Text, source: Text, input: Text, variables: [Text: Text]) -> Result<Captured> {
     trial = execute_case(compiler, root.clone(), source, [:], false, false)?
-    if trial.build.code != 0 { return Err(trial.build.errors) }
+    if trial.build.code != 0 {
+        return Err(trial.build.errors)
+    }
     result = pipe_input(root, input, [join_path(root, "target/main")], variables)?
-    if result.code != 0 { return Err(result.errors.clone()) }
+    if result.code != 0 {
+        return Err(result.errors.clone())
+    }
     Ok(result)
 }
 

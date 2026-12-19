@@ -2,14 +2,20 @@ database_rejection(body: Text, both: Bool, reason: Text) -> Result {
     root = temporary_folder?
     repository = current_folder?
     manifest = "[package]\nname = 'guard'\n[dependencies]\ndb = \{ path = '{repository}/libraries/db' }\nsqlite = \{ path = '{repository}/libraries/sqlite' }\n"
-    if both { manifest += "postgres = \{ path = '{repository}/libraries/postgres' }\n" }
+    if both {
+        manifest += "postgres = \{ path = '{repository}/libraries/postgres' }\n"
+    }
     source = "Fruit \{ id: I64 }\nmain \{\n    conn = sqlite.open_database(\":memory:\")?\n    input = \"1\"\n    {body}\n}\n"
     write_file(join_path(root, "hilen.toml"), manifest)?
     write_file(join_path(root, "main.hl"), source)?
     result = capture_with(compiler_path?, ["-I{repository}/libraries/db/native" "-L{repository}/target/native" "."], root, [:])?
     discard_folder(root)?
-    if result.code == 0 { return Err("compiled invalid database call {body}") }
-    if not result.errors.contains(reason) { return Err(result.errors) }
+    if result.code == 0 {
+        return Err("compiled invalid database call {body}")
+    }
+    if not result.errors.contains(reason) {
+        return Err(result.errors)
+    }
     Ok
 }
 
@@ -31,7 +37,9 @@ test database_rejects_unsafe_queries {
 test database_sqlite {
     repository = current_folder!
     result = capture_with(compiler_path!, ["run" "-I{repository}/libraries/db/native" "-L{repository}/target/native" "tests/sources/database"], repository, [:])!
-    if result.code != 0 { print(result.errors) }
+    if result.code != 0 {
+        print(result.errors)
+    }
     expect(result.code == 0)
     expect(result.output == "database passed\n")
 }

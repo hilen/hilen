@@ -14,19 +14,31 @@ Resolver {
         bindings: [[I64]] = []
         if kind == SyntaxKind.Assign or kind == SyntaxKind.Update and node.parts[1] >= 0 {
             operator_id = operator_assignment(index)?
-            if operator_id >= 0 { return Ok(operator_id) }
+            if operator_id >= 0 {
+                return Ok(operator_id)
+            }
         }
         kind {
             Guard { return guard_statement(index) }
             Assign {
                 destination = destination_at(node.parts[0])?
                 slot = root_local(node.parts[0], destination)?
-                if destination < 0 { check_loop_write(node.parts[0], slot)? }
-                want = if slot < 0 { NO_INDEX } else { program.locals[slot].ty }
-                if destination >= 0 { want = program.expressions[destination].ty }
+                if destination < 0 {
+                    check_loop_write(node.parts[0], slot)?
+                }
+                want = if slot < 0 {
+                    NO_INDEX
+                } else {
+                    program.locals[slot].ty
+                }
+                if destination >= 0 {
+                    want = program.expressions[destination].ty
+                }
                 rhs = expected_value(node.parts[1], want)?
                 ty = program.expressions[rhs].ty
-                if ty == UNIT_TYPE { return Err(error_at(node.parts[1], "this call gives no value, but a value is needed here")) }
+                if ty == UNIT_TYPE {
+                    return Err(error_at(node.parts[1], "this call gives no value, but a value is needed here"))
+                }
                 if slot < 0 {
                     check_implicit(node.parts[0], name_at(node.parts[0]))?
                     kind = SyntaxKind.Declare
@@ -44,7 +56,9 @@ Resolver {
                     program.locals.append(item)
                     if not known.is_empty and loops == 0 and function_id >= 0 {
                         folded = known_value(node.parts[1])
-                        if folded.kind != FoldKind.Unknown and immutable_name(index, name_at(node.parts[0])) { folded_locals[slot] = folded }
+                        if folded.kind != FoldKind.Unknown and immutable_name(index, name_at(node.parts[0])) {
+                            folded_locals[slot] = folded
+                        }
                     }
                     active.append(slot)
                 } else {
@@ -55,7 +69,9 @@ Resolver {
             Declare {
                 check_case(index, "local")?
                 key = name_at(index)
-                if lookup(key.clone(), active) >= 0 { return Err(error_at(index, "`{key}` is already defined in this function")) }
+                if lookup(key.clone(), active) >= 0 {
+                    return Err(error_at(index, "`{key}` is already defined in this function"))
+                }
                 want = type_at_node(node.parts[0])?
                 check_implicit(index, key)?
                 if want >= 0 and program.types[want].family == "Function" and node_at(node.parts[1]).kind == SyntaxKind.Atom {
@@ -66,7 +82,9 @@ Resolver {
                 }
                 rhs = expected_value(node.parts[1], want)?
                 ty = program.expressions[rhs].ty
-                if ty == UNIT_TYPE { return Err(error_at(node.parts[1], "this call gives no value, but a value is needed here")) }
+                if ty == UNIT_TYPE {
+                    return Err(error_at(node.parts[1], "this call gives no value, but a value is needed here"))
+                }
                 if node.parts[0] >= 0 and want >= 0 {
                     if want != ty and (operand(want).numeric and operand(ty).numeric or want > LAST_BUILTIN and program.types[want].family.is_empty and program.types[want].element < 0 and program.types[want].key < 0) {
                         return Err(error_at(node.parts[1], "`{key}` is declared as {describe_number(want)}, but this is {describe_number(ty)}"))
@@ -85,15 +103,23 @@ Resolver {
                 }
                 destination = destination_at(node.parts[0])?
                 slot = root_local(node.parts[0], destination)?
-                if destination < 0 { check_loop_write(node.parts[0], slot)? }
-                if slot < 0 { return Err(error_at(node.parts[0], "unknown name `{name_at(node.parts[0])}`")) }
+                if destination < 0 {
+                    check_loop_write(node.parts[0], slot)?
+                }
+                if slot < 0 {
+                    return Err(error_at(node.parts[0], "unknown name `{name_at(node.parts[0])}`"))
+                }
                 ty = program.locals[slot].ty
-                if destination >= 0 { ty = program.expressions[destination].ty }
+                if destination >= 0 {
+                    ty = program.expressions[destination].ty
+                }
                 if program.types[ty].family == "Complex" {
                     if node.parts[1] >= 0 {
                         rhs = value(node.parts[1])?
                         actual = program.expressions[rhs].ty
-                        if actual != ty and not operand(actual).numeric { return Err(error_at(index, "expected a number or a `C`")) }
+                        if actual != ty and not operand(actual).numeric {
+                            return Err(error_at(index, "expected a number or a `C`"))
+                        }
                         args.append(rhs)
                     }
                 } else if not operand(ty).numeric and (ty != TEXT_TYPE and program.types[ty].element < 0 or node.parts[1] < 0) {
@@ -101,16 +127,22 @@ Resolver {
                     if method >= 0 and node.parts[1] >= 0 {
                         resolve_use(index, method)?
                         output = program.functions[method].result
-                        if output != ty { return Err(error_at(index, "{describe_number(ty)} is needed here, but `+` gives {describe_number(output)}")) }
+                        if output != ty {
+                            return Err(error_at(index, "{describe_number(ty)} is needed here, but `+` gives {describe_number(output)}"))
+                        }
                         rhs = expected_value(node.parts[1], program.locals[program.functions[method].params[1]].ty)?
                         lhs = value(node.parts[0])?
                         args.append(invoke_operator(index, method, [lhs rhs])?)
                         kind = SyntaxKind.Assign
-                    } else { return Err(error_at(index, "`+` is not defined for {describe_number(ty)} and an `I64`")) }
+                    } else {
+                        return Err(error_at(index, "`+` is not defined for {describe_number(ty)} and an `I64`"))
+                    }
                 } else if node.parts[1] >= 0 {
                     rhs = expected_value(node.parts[1], ty)?
                     actual = program.expressions[rhs].ty
-                    if destination < 0 and ty != actual and local_context(slot, actual) { ty = actual }
+                    if destination < 0 and ty != actual and local_context(slot, actual) {
+                        ty = actual
+                    }
                     require_type(index, ty, actual)?
                     args.append(rhs)
                 }
@@ -119,7 +151,9 @@ Resolver {
                 collection = value(node.parts[1])?
                 owner = program.expressions[collection].ty
                 element = program.types[owner].element
-                if program.types[owner].family == "Set" { element = program.types[owner].key }
+                if program.types[owner].family == "Set" {
+                    element = program.types[owner].key
+                }
                 if element < 0 {
                     label = program.types[owner].name
                     return Err(error_at(node.parts[1], "`for .. in` walks the elements of an array, but this is {type_article(label)} `{label}`"))
@@ -148,18 +182,30 @@ Resolver {
             }
             ForLoop {
                 check_case(index, "local")?
-                if lookup(name_at(index), active) >= 0 { return Err(error_at(index, "`{name_at(index)}` is already defined in this function")) }
+                if lookup(name_at(index), active) >= 0 {
+                    return Err(error_at(index, "`{name_at(index)}` is already defined in this function"))
+                }
                 ty = NO_INDEX
-                if node.parts[0] >= 0 { ty = type_at_node(node.parts[0])? }
+                if node.parts[0] >= 0 {
+                    ty = type_at_node(node.parts[0])?
+                }
                 for i = 1..3 {
-                    bound = if node.parts[0] < 0 and i == 2 and numeric_literal(args[0], INT_TYPE) { value(node.parts[i])? } else { expected_value(node.parts[i], ty)? }
+                    bound = if node.parts[0] < 0 and i == 2 and numeric_literal(args[0], INT_TYPE) {
+                        value(node.parts[i])?
+                    } else {
+                        expected_value(node.parts[i], ty)?
+                    }
                     actual = program.expressions[bound].ty
                     if not operand(actual).numeric {
                         label = program.types[actual].name
                         return Err(error_at(node.parts[i], "the end of a range is a number, but this is {type_article(label)} `{label}`"))
                     }
-                    if ty < 0 { ty = actual }
-                    if ty != actual and node.parts[0] < 0 and i == 2 and number_context(args[0], actual) { ty = actual }
+                    if ty < 0 {
+                        ty = actual
+                    }
+                    if ty != actual and node.parts[0] < 0 and i == 2 and number_context(args[0], actual) {
+                        ty = actual
+                    }
                     if ty != actual {
                         return Err(error_at(node.parts[i], "the 2 ends of a range are numbers of 1 type, but these are {describe_number(ty)} and {describe_number(actual)}"))
                     }
@@ -167,7 +213,9 @@ Resolver {
                 }
                 inclusive = program.files[file].tree.tokens[node.parts[3]].kind == LexKind.DotDotEqual
                 slot = program.locals.count
-                if node.parts[0] < 0 { ranges[slot] = args.clone() }
+                if node.parts[0] < 0 {
+                    ranges[slot] = args.clone()
+                }
                 item = local(index, ty)
                 program.locals.append(item)
                 active.append(slot)
@@ -185,10 +233,14 @@ Resolver {
                 loops = loops - 1
             }
             BreakLoop {
-                if loops == 0 { return Err(error_at(index, "`break` stands only inside a loop")) }
+                if loops == 0 {
+                    return Err(error_at(index, "`break` stands only inside a loop"))
+                }
             }
             ContinueLoop {
-                if loops == 0 { return Err(error_at(index, "`continue` stands only inside a loop")) }
+                if loops == 0 {
+                    return Err(error_at(index, "`continue` stands only inside a loop"))
+                }
             }
             Leave {
                 ty = UNIT_TYPE
@@ -201,9 +253,13 @@ Resolver {
                 if func.name == "main" and result < 0 and ty != UNIT_TYPE and ty != BYTE_TYPE {
                     return Err(program.problem(func.site, "`main` can only give a `U8` exit code, end this line with `;` to discard the value"))
                 }
-                if result > UNIT_TYPE and ty == UNIT_TYPE { return Err(error_at(index, "`{func.name}` must give {describe_number(result)}, so this `return` needs a value")) }
+                if result > UNIT_TYPE and ty == UNIT_TYPE {
+                    return Err(error_at(index, "`{func.name}` must give {describe_number(result)}, so this `return` needs a value"))
+                }
                 if result > UNIT_TYPE and result != ty {
-                    if func.inferred { return Err(error_at(index, "this `return` gives {describe_number(ty)}, but the one before it gives {describe_number(result)}")) }
+                    if func.inferred {
+                        return Err(error_at(index, "this `return` gives {describe_number(ty)}, but the one before it gives {describe_number(result)}"))
+                    }
                     return Err(error_at(node.parts[0], "{describe_number(result)} is needed here, but this is {describe_number(ty)}"))
                 }
                 if result < 0 {
@@ -213,7 +269,9 @@ Resolver {
                 require_type(index, result, ty)?
             }
             _ {
-                if kind != SyntaxKind.Evaluate and kind != SyntaxKind.Tail and kind != SyntaxKind.Discard { return Err(error_at(index, "unsupported statement {kind}")) }
+                if kind != SyntaxKind.Evaluate and kind != SyntaxKind.Tail and kind != SyntaxKind.Discard {
+                    return Err(error_at(index, "unsupported statement {kind}"))
+                }
                 inner = node_at(node.parts[0])
                 returns = tail and kind == SyntaxKind.Tail and result != UNIT_TYPE
                 if inner.kind == SyntaxKind.MatchValue {
@@ -251,16 +309,26 @@ Resolver {
                         else_depth++
                         blocks.append(body(inner.parts[2], returns)?)
                         else_depth = else_depth - 1
-                    } else if returns and result > UNIT_TYPE { return Err(error_at(index, "missing else")) }
+                    } else if returns and result > UNIT_TYPE {
+                        return Err(error_at(index, "missing else"))
+                    }
                 } else {
-                    want = if returns { result } else { NO_INDEX }
+                    want = if returns {
+                        result
+                    } else {
+                        NO_INDEX
+                    }
                     if returns and want < 0 and receiver >= 0 and (inner.kind == SyntaxKind.Variable or inner.kind == SyntaxKind.CaseValue) {
                         owner = program.locals[receiver].ty
-                        if program.types[owner].variants.contains(name_at(node.parts[0])) { want = owner }
+                        if program.types[owner].variants.contains(name_at(node.parts[0])) {
+                            want = owner
+                        }
                     }
                     expr = expected_value(node.parts[0], want)?
                     args.append(expr)
-                    if kind == SyntaxKind.Discard and program.expressions[expr].ty == UNIT_TYPE { return Err(error_at(index, "this gives no value, so no `;` stands behind it")) }
+                    if kind == SyntaxKind.Discard and program.expressions[expr].ty == UNIT_TYPE {
+                        return Err(error_at(index, "this gives no value, so no `;` stands behind it"))
+                    }
                     if kind == SyntaxKind.Tail and program.expressions[expr].target == SYSTEM_CALL and name_at(node.parts[0]) == "exit" {
                         returns = false
                         kind = SyntaxKind.Leave
@@ -295,14 +363,18 @@ Resolver {
                             return Err(result_mismatch(node.parts[0], program.expressions[expr].ty))
                         }
                     } else {
-                        if program.types[program.expressions[expr].ty].family == "Future" { return Err(error_at(node.parts[0], "unused future")) }
+                        if program.types[program.expressions[expr].ty].family == "Future" {
+                            return Err(error_at(node.parts[0], "unused future"))
+                        }
                         if kind == SyntaxKind.Tail and loops > 0 and inner.kind == SyntaxKind.Variable and program.expressions[expr].ty != UNIT_TYPE {
                             return Err(error_at(node.parts[0], "a loop gives no value, end this line with `;`"))
                         }
                         if kind == SyntaxKind.Tail and program.tests.contains(function_id) and program.expressions[expr].ty != UNIT_TYPE {
                             return Err(error_at(node.parts[0], "a test gives no value, end this line with `;`"))
                         }
-                        if tail and kind == SyntaxKind.Tail { require_type(index, UNIT_TYPE, program.expressions[expr].ty)? }
+                        if tail and kind == SyntaxKind.Tail {
+                            require_type(index, UNIT_TYPE, program.expressions[expr].ty)?
+                        }
                         kind = SyntaxKind.Evaluate
                     }
                 }
@@ -325,9 +397,13 @@ Resolver {
         items: [I64] = []
         expand_block(index, tail, items)?
         if tail and result > UNIT_TYPE {
-            if items.is_empty { return Err(missing_result(node.end - 1)) }
+            if items.is_empty {
+                return Err(missing_result(node.end - 1))
+            }
             last = program.statements[items[items.count - 1]]
-            if last.kind != SyntaxKind.Leave and last.kind != SyntaxKind.MatchValue and (last.kind != SyntaxKind.Branch or last.blocks.count != 2) { return Err(missing_result(node.end - 1)) }
+            if last.kind != SyntaxKind.Leave and last.kind != SyntaxKind.MatchValue and (last.kind != SyntaxKind.Branch or last.blocks.count != 2) {
+                return Err(missing_result(node.end - 1))
+            }
         }
         id = program.blocks.count
         program.blocks.append(ProgramBlock { statements: items })
@@ -335,7 +411,9 @@ Resolver {
     }
 
     resolve_function(id: I64) -> Result {
-        if program.functions[id].body >= 0 { return Ok }
+        if program.functions[id].body >= 0 {
+            return Ok
+        }
         program.functions[id].deferred = false
         site = program.functions[id].site
         if program.functions[id].body == -2 {
@@ -345,7 +423,11 @@ Resolver {
                 tree = program.files[site.file].tree
                 block = tree.nodes[head.parts[5]]
                 if block.kind == SyntaxKind.Tail or block.kind == SyntaxKind.Block and block.parts.count == 1 {
-                    last = if block.kind == SyntaxKind.Tail { block.clone() } else { tree.nodes[block.parts[0]].clone() }
+                    last = if block.kind == SyntaxKind.Tail {
+                        block.clone()
+                    } else {
+                        tree.nodes[block.parts[0]].clone()
+                    }
                     if last.kind == SyntaxKind.Tail {
                         name = func.name
                         return Err(program.problem(site, "cannot tell what `{name}` gives, every way through it needs what `{name}` gives. Write its type behind a `->`"))
@@ -360,7 +442,9 @@ Resolver {
         prior_record = current_record
         current_record = -1
         self_id = program.functions[id].receiver
-        if self_id >= 0 and program.types[program.locals[self_id].ty].record >= 0 { current_record = program.locals[self_id].ty }
+        if self_id >= 0 and program.types[program.locals[self_id].ty].record >= 0 {
+            current_record = program.locals[self_id].ty
+        }
         previous_known = known.clone()
         previous_meta_loop = meta_loop
         previous_meta_exit = meta_exit
@@ -385,11 +469,25 @@ Resolver {
         result = program.functions[id].result
         loops = 0
         node = node_at(site.node)
-        body_index = if node.kind == SyntaxKind.Test { node.parts[3] } else { node.parts[5] }
-        block = if node_at(body_index).kind == SyntaxKind.HiddenBody { library_body(id, body_index)? } else { body(body_index, true)? }
-        if program.functions[id].result == UNIT_TYPE and result > UNIT_TYPE { return Err(program.problem(site, "recursive call needs a result type")) }
+        body_index = if node.kind == SyntaxKind.Test {
+            node.parts[3]
+        } else {
+            node.parts[5]
+        }
+        block = if node_at(body_index).kind == SyntaxKind.HiddenBody {
+            library_body(id, body_index)?
+        } else {
+            body(body_index, true)?
+        }
+        if program.functions[id].result == UNIT_TYPE and result > UNIT_TYPE {
+            return Err(program.problem(site, "recursive call needs a result type"))
+        }
         program.functions[id].body = block
-        program.functions[id].result = if result < 0 { UNIT_TYPE } else { result }
+        program.functions[id].result = if result < 0 {
+            UNIT_TYPE
+        } else {
+            result
+        }
         file = previous_file
         current_record = prior_record
         known = previous_known
@@ -412,28 +510,44 @@ Resolver {
             return Err("select one database backend in hilen.toml")
         }
         check_template_names?
-        if testing { collect_tests? }
+        if testing {
+            collect_tests?
+        }
         for id = 0..constants.count { resolve_constant(id)? }
         next = 0
         while next < program.functions.count {
-            if not program.functions[next].deferred { resolve_function(next)? }
+            if not program.functions[next].deferred {
+                resolve_function(next)?
+            }
             next++
         }
         for id = 0..program.functions.count {
-            if not program.functions[id].deferred { continue }
+            if not program.functions[id].deferred {
+                continue
+            }
             program.functions[id].body = program.blocks.count
-            if program.functions[id].result < 0 { program.functions[id].result = UNIT_TYPE }
+            if program.functions[id].result < 0 {
+                program.functions[id].result = UNIT_TYPE
+            }
             program.blocks.append(ProgramBlock { statements: [] })
         }
         for ty = LAST_BUILTIN + 1..program.types.count {
-            if program.types[ty].builder >= 0 or not program.types[ty].variants.is_empty { continue }
+            if program.types[ty].builder >= 0 or not program.types[ty].variants.is_empty {
+                continue
+            }
             fields = program.types[ty].fields.clone()
             for field in fields {
-                if program.defaults.contains(field) { continue }
+                if program.defaults.contains(field) {
+                    continue
+                }
                 origin = program.locals[field].site
                 part = program.files[origin.file].tree.nodes[origin.node].clone()
-                if part.kind != SyntaxKind.Field or part.parts[1] < 0 { continue }
-                if program.types[ty].record >= 0 { current_record = ty }
+                if part.kind != SyntaxKind.Field or part.parts[1] < 0 {
+                    continue
+                }
+                if program.types[ty].record >= 0 {
+                    current_record = ty
+                }
                 expr = default_field(field)?
                 program.defaults[field] = expr
                 current_record = NO_INDEX
@@ -459,7 +573,11 @@ check_unit(files: [SourceUnit], start: Text, testing: Bool) -> Result<TypedProgr
     check_ownership(resolver.program)?
     check_written(resolver.program)?
     if resolver.start == "main" and resolver.program.entry < 0 {
-        path = if resolver.program.files.is_empty { "<input>" } else { resolver.program.files[0].path.clone() }
+        path = if resolver.program.files.is_empty {
+            "<input>"
+        } else {
+            resolver.program.files[0].path.clone()
+        }
         return Err("{path}: no `main` function, a program starts in `main \{ }`")
     }
     Ok(resolver.program)

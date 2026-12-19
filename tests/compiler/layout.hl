@@ -17,7 +17,9 @@ member(nodes: [compiler.LayoutNode], variant: I64, fields: [compiler.LayoutNode]
     for i = 0..fields.count {
         field = fields[i].clone()
         field.end += offset
-        if i == 0 { field.variant = variant }
+        if i == 0 {
+            field.variant = variant
+        }
         nodes.append(field)
     }
     nodes[0].end = nodes.count
@@ -112,7 +114,11 @@ test an_option_of_an_optional_text_gets_a_tag {
 
 test tag_width_and_last_spare_value {
     for size in [1 254 255 256 257 65535 65536] {
-        width = if size <= 256 { 8 } else { 16 }
+        width = if size <= 256 {
+            8
+        } else {
+            16
+        }
         expect(compiler.tag_bits(size) == width)
         available = (1 shl width) - size
         inner = optional_layout(structure(size, false, false))
@@ -122,14 +128,30 @@ test tag_width_and_last_spare_value {
             layout_is(outer, 2, 2)
         } else {
             layout_is(inner, 1, size)
-            if available == 1 { layout_is(outer, 2, -1) }
-            else { layout_is(outer, 1, size + 1) }
+            if available == 1 {
+                layout_is(outer, 2, -1)
+            }
+            else {
+                layout_is(outer, 1, size + 1)
+            }
         }
         for item in [inner outer] {
             layout = compiler.value_layout(item, -1)
-            start = if layout.none < 0 { 1 } else { 0 }
+            start = if layout.none < 0 {
+                1
+            } else {
+                0
+            }
             case_is(item, 0, start, layout.parts)
-            case_is(item, 1, if start == 0 { 0 } else { layout.parts }, if start == 0 { 0 } else { layout.parts })
+            case_is(item, 1, if start == 0 {
+                    0
+                } else {
+                    layout.parts
+                }, if start == 0 {
+                    0
+                } else {
+                    layout.parts
+            })
         }
     }
 }
@@ -162,11 +184,17 @@ test only_the_standard_option_with_one_payload_can_omit_its_tag {
     for optional in [false true] {
         for cases in [1 2 3] {
             for variant in [0 1] {
-                if variant >= cases { continue }
+                if variant >= cases {
+                    continue
+                }
                 nodes = structure(cases, optional, false)
                 member(nodes, variant, [node(compiler.LayoutKind.TextValue, 0)])
-                if optional and cases == 2 and variant == 0 { layout_is(nodes, 3, 0) }
-                else { layout_is(nodes, 4, -1) }
+                if optional and cases == 2 and variant == 0 {
+                    layout_is(nodes, 3, 0)
+                }
+                else {
+                    layout_is(nodes, 4, -1)
+                }
                 member(nodes, variant, [node(compiler.LayoutKind.Boolean, 0)])
                 layout_is(nodes, 5, -1)
             }
@@ -188,16 +216,34 @@ check_nested(kind: compiler.LayoutKind, bits: I64, parts: I64, spare: I64) {
     expect(compiler.value_layout(item, -1).fields == parts + 5)
     first = optional_layout(field.clone())
     second = optional_layout(first.clone())
-    width = if spare < 0 { parts + 1 } else { parts }
+    width = if spare < 0 {
+        parts + 1
+    } else {
+        parts
+    }
     layout_is(first, width, spare)
-    second_tag = if spare < 0 { 2 } else if spare == 2 { 3 } else { -1 }
-    layout_is(second, if second_tag < 0 { width + 1 } else { width }, second_tag)
+    second_tag = if spare < 0 {
+        2
+    } else if spare == 2 {
+        3
+    } else {
+        -1
+    }
+    layout_is(second, if second_tag < 0 {
+            width + 1
+        } else {
+            width
+        }, second_tag)
     event = structure(4, false, false)
     member(event, 1, field)
     member(event, 1, item.clone())
     member(event, 3, second)
     middle = 7 + 2 * parts
-    total = middle + width + if second_tag < 0 { 1 } else { 0 }
+    total = middle + width + if second_tag < 0 {
+        1
+    } else {
+        0
+    }
     case_is(event, 0, 1, 1)
     case_is(event, 1, 1, middle)
     case_is(event, 2, middle, middle)
@@ -214,7 +260,11 @@ check_nested(kind: compiler.LayoutKind, bits: I64, parts: I64, spare: I64) {
 
 test nested_fields_cases_and_options_for_each_kind {
     for bits in [8 16 32 64 128] {
-        check_nested(compiler.LayoutKind.WholeNumber, bits, if bits == 128 { 2 } else { 1 }, -1)
+        check_nested(compiler.LayoutKind.WholeNumber, bits, if bits == 128 {
+                2
+            } else {
+                1
+            }, -1)
     }
     for bits in [32 64] { check_nested(compiler.LayoutKind.RealNumber, bits, 1, -1) }
     check_nested(compiler.LayoutKind.NoValue, 0, 0, -1)

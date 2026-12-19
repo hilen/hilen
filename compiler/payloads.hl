@@ -21,8 +21,12 @@ Resolver {
             slots: [I64] = []
             for item in part.parts {
                 ty = type_at_node(item)?
-                if ty == id { return Err(error_at(node.parts[i], "an enum cannot hold itself, its value would never end, but `{program.types[id].name}` holds itself through this case")) }
-                if ty == UNIT_TYPE { return Err(error_at(item, "invalid case payload")) }
+                if ty == id {
+                    return Err(error_at(node.parts[i], "an enum cannot hold itself, its value would never end, but `{program.types[id].name}` holds itself through this case"))
+                }
+                if ty == UNIT_TYPE {
+                    return Err(error_at(item, "invalid case payload"))
+                }
                 site = site_at(item)
                 slot = payload_field(site, ty)
                 fields.append(slot)
@@ -40,10 +44,22 @@ Resolver {
     wrapped(index: I64, family: Text, success: I64, failure: I64) -> I64 {
         for id = 0..program.types.count {
             item = program.types[id]
-            if item.family != family { continue }
-            first = if item.payloads[0].is_empty { UNIT_TYPE } else { program.locals[item.payloads[0][0]].ty }
-            second = if item.payloads[1].is_empty { UNIT_TYPE } else { program.locals[item.payloads[1][0]].ty }
-            if first == success and second == failure { return id }
+            if item.family != family {
+                continue
+            }
+            first = if item.payloads[0].is_empty {
+                UNIT_TYPE
+            } else {
+                program.locals[item.payloads[0][0]].ty
+            }
+            second = if item.payloads[1].is_empty {
+                UNIT_TYPE
+            } else {
+                program.locals[item.payloads[1][0]].ty
+            }
+            if first == success and second == failure {
+                return id
+            }
         }
         site = site_at(index)
         fields: [I64] = []
@@ -64,7 +80,9 @@ Resolver {
             name = "Result"
             if failure != TEXT_TYPE {
                 name = "Result<{program.types[success].name}, {program.types[failure].name}>"
-            } else if success != UNIT_TYPE { name = "Result<{program.types[success].name}>" }
+            } else if success != UNIT_TYPE {
+                name = "Result<{program.types[success].name}>"
+            }
         }
         id = program.types.count
         program.types.append(ProgramType { name: name family: family variants: variants fields: fields payloads: payloads })
@@ -75,21 +93,35 @@ Resolver {
         node = node_at(index)
         if node.kind == SyntaxKind.OptionalType {
             inner = type_at_node(node.parts[0])?
-            if inner == UNIT_TYPE { return Err(error_at(index, "empty optional type")) }
+            if inner == UNIT_TYPE {
+                return Err(error_at(index, "empty optional type"))
+            }
             return Ok(wrapped(index, "Option", inner, UNIT_TYPE))
         }
         family = name_at(index)
         params = node_at(node.parts[2])
-        if family == "Option" and params.parts.count != 1 or params.parts.count > 2 { return Err(error_at(index, "wrong type argument count")) }
+        if family == "Option" and params.parts.count != 1 or params.parts.count > 2 {
+            return Err(error_at(index, "wrong type argument count"))
+        }
         success = UNIT_TYPE
-        failure = if family == "Result" { TEXT_TYPE } else { UNIT_TYPE }
-        if not params.parts.is_empty { success = type_at_node(params.parts[0])? }
-        if params.parts.count == 2 { failure = type_at_node(params.parts[1])? }
+        failure = if family == "Result" {
+            TEXT_TYPE
+        } else {
+            UNIT_TYPE
+        }
+        if not params.parts.is_empty {
+            success = type_at_node(params.parts[0])?
+        }
+        if params.parts.count == 2 {
+            failure = type_at_node(params.parts[1])?
+        }
         Ok(wrapped(index, family, success, failure))
     }
 
     holds(owner: I64, tag: I64) -> [I64] {
-        if program.types[owner].payloads.is_empty or tag < 0 { return [] }
+        if program.types[owner].payloads.is_empty or tag < 0 {
+            return []
+        }
         program.types[owner].payloads[tag].clone()
     }
 
@@ -123,7 +155,9 @@ Resolver {
                 continue
             }
             for prior in slots {
-                if prior >= 0 and program.locals[prior].name == name { return Err(error_at(part, "duplicate binding")) }
+                if prior >= 0 and program.locals[prior].name == name {
+                    return Err(error_at(part, "duplicate binding"))
+                }
             }
             slot = program.locals.count
             item = local(part, ty)
@@ -138,12 +172,18 @@ Resolver {
     propagated(index: I64, owner: I64) -> Result<I64> {
         family = program.types[owner].family.clone()
         if family != "Result" and family != "Option" {
-            op = if program.token(site_at(index)).kind == LexKind.Question { "?" } else { "!" }
+            op = if program.token(site_at(index)).kind == LexKind.Question {
+                "?"
+            } else {
+                "!"
+            }
             return Err(error_at(index, "a `{op}` stands behind a `Result` or an optional value, but this is {describe_number(owner)}"))
         }
         if function_id != program.entry and not program.tests.contains(function_id) and program.functions[function_id].name != "main" and program.token(site_at(index)).kind == LexKind.Question {
             if result <= UNIT_TYPE or program.types[result].family != family {
-                if result < 0 { return Err(error_at(index, "incompatible return type for ?")) }
+                if result < 0 {
+                    return Err(error_at(index, "incompatible return type for ?"))
+                }
                 name = program.functions[function_id].name
                 if family == "Result" {
                     return Err(error_at(index, "this `?` passes an `Err` up, so `{name}` has to give a `Result`, but it gives {describe_number(result)}"))
@@ -153,7 +193,9 @@ Resolver {
             if family == "Result" {
                 from = holds(owner, 1)
                 to = holds(result, 1)
-                if from.count != to.count { return Err(error_at(index, "incompatible error type")) }
+                if from.count != to.count {
+                    return Err(error_at(index, "incompatible error type"))
+                }
                 if not from.is_empty and program.locals[from[0]].ty != program.locals[to[0]].ty {
                     actual = describe_number(program.locals[from[0]].ty)
                     want = program.types[program.locals[to[0]].ty].name
@@ -162,7 +204,9 @@ Resolver {
             }
         }
         fields = holds(owner, 0)
-        if fields.is_empty { return Ok(UNIT_TYPE) }
+        if fields.is_empty {
+            return Ok(UNIT_TYPE)
+        }
         Ok(program.locals[fields[0]].ty)
     }
 }

@@ -3,7 +3,9 @@ MATH_SOURCE = embed_text("../std/functions.hl")
 math_line(name: Text) -> I64 {
     lines = MATH_SOURCE.lines
     for i = 0..lines.count {
-        if lines[i].starts_with("{name} ") or lines[i].starts_with("{name}(") { return i + 2 }
+        if lines[i].starts_with("{name} ") or lines[i].starts_with("{name}(") {
+            return i + 2
+        }
     }
     0
 }
@@ -18,7 +20,9 @@ math_function(name: Text) -> Bool {
 
 Resolver {
     can_widen(from: I64, to: I64) -> Bool {
-        if from == to or not operand(from).numeric or not operand(to).numeric { return false }
+        if from == to or not operand(from).numeric or not operand(to).numeric {
+            return false
+        }
         number_fits(operand(from).spec, operand(to).spec)
     }
 
@@ -30,13 +34,23 @@ Resolver {
     }
 
     math_call(index: I64, name: Text, inputs: [I64], expected: I64) -> Result<I64> {
-        if program.files[file].explicit_std and not program.files[file].modules.contains("math") { return Err(error_at(index, "{name} needs import std.math")) }
+        if program.files[file].explicit_std and not program.files[file].modules.contains("math") {
+            return Err(error_at(index, "{name} needs import std.math"))
+        }
         order = name == "min" or name == "max"
-        count = if order or name == "atan2" { 2 } else { 1 }
-        if inputs.count != count { return Err(error_at(index, "wrong number of arguments for `{name}`: {count} needed, {inputs.count} given")) }
+        count = if order or name == "atan2" {
+            2
+        } else {
+            1
+        }
+        if inputs.count != count {
+            return Err(error_at(index, "wrong number of arguments for `{name}`: {count} needed, {inputs.count} given"))
+        }
         args: [I64] = []
         want = REAL_TYPE
-        if order or name == "abs" { want = expected }
+        if order or name == "abs" {
+            want = expected
+        }
         for part in inputs {
             arg = expected_value(part, want)?
             actual = program.expressions[arg].ty
@@ -71,13 +85,21 @@ Resolver {
         node = node_at(index)
         if node.kind == SyntaxKind.Branch {
             for i = 1..node.parts.count {
-                if node.parts[i] < 0 { continue }
+                if node.parts[i] < 0 {
+                    continue
+                }
                 block = node_at(node.parts[i])
-                if block.kind != SyntaxKind.Block { continue }
+                if block.kind != SyntaxKind.Block {
+                    continue
+                }
                 for step in block.parts {
                     part = node_at(step)
-                    if part.kind == SyntaxKind.Assign { return Err(error_at(part.parts[0], "the value of a constant cannot declare a name")) }
-                    if part.kind == SyntaxKind.Declare { return Err(error_at(step, "the value of a constant cannot declare a name")) }
+                    if part.kind == SyntaxKind.Assign {
+                        return Err(error_at(part.parts[0], "the value of a constant cannot declare a name"))
+                    }
+                    if part.kind == SyntaxKind.Declare {
+                        return Err(error_at(step, "the value of a constant cannot declare a name"))
+                    }
                 }
             }
         }
@@ -92,8 +114,12 @@ Resolver {
         program.functions.append(ProgramFunction { name: "constant{id}" params: [] result: wanted body: -2 site: site })
         arg = expected_value(index, wanted)?
         actual = program.expressions[arg].ty
-        if actual == UNIT_TYPE { return Err(error_at(index, "this call gives no value, but a value is needed here")) }
-        if wanted >= 0 and actual != wanted { return constant_mismatch(site.node, index, wanted, actual) }
+        if actual == UNIT_TYPE {
+            return Err(error_at(index, "this call gives no value, but a value is needed here"))
+        }
+        if wanted >= 0 and actual != wanted {
+            return constant_mismatch(site.node, index, wanted, actual)
+        }
         program.functions[function_id].body = program.blocks.count
         program.functions[function_id].result = actual
         program.blocks.append(ProgramBlock { statements: [program.statements.count] })
@@ -110,8 +136,16 @@ Resolver {
         name = name_at(declaration)
         requested = program.types[want].name
         given = program.types[actual].name
-        first = if requested.starts_with("I") or requested.starts_with("F") { "an" } else { "a" }
-        second = if given.starts_with("I") or given.starts_with("F") { "an" } else { "a" }
+        first = if requested.starts_with("I") or requested.starts_with("F") {
+            "an"
+        } else {
+            "a"
+        }
+        second = if given.starts_with("I") or given.starts_with("F") {
+            "an"
+        } else {
+            "a"
+        }
         Err(error_at(index, "`{name}` is declared as {first} `{requested}`, but this is {second} `{given}`"))
     }
 }
@@ -138,10 +172,20 @@ CEmitter {
             }
         } else if name == "min" or name == "max" {
             right = params[1]
-            op = if name == "min" { "<" } else { ">" }
-            test = if expr.ty == TEXT_TYPE { "h_compare({right}, {left}) {op} 0" } else { "{right} {op} {left}" }
+            op = if name == "min" {
+                "<"
+            } else {
+                ">"
+            }
+            test = if expr.ty == TEXT_TYPE {
+                "h_compare({right}, {left}) {op} 0"
+            } else {
+                "{right} {op} {left}"
+            }
             source += "    {ty} t{id} = {test} ? {right} : {left};\n"
-            if owning.contains(expr.ty) { source += "    h_retain{expr.ty}(t{id});\n" }
+            if owning.contains(expr.ty) {
+                source += "    h_retain{expr.ty}(t{id});\n"
+            }
         } else {
             args = params.join(", ")
             source += "    {ty} t{id} = {name}({args});\n"
