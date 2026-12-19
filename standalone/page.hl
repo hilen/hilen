@@ -1,0 +1,246 @@
+import C <stdio.h> {
+    CFile = FILE *
+        stdout: CFile
+    stderr: CFile
+    fputc(byte: I32, file: CFile) -> I32
+    fflush(file: CFile) -> I32
+}
+
+PAGE_SCRIPT = embed_text("../std/web/page.js")
+PAGE_PORT = 8000
+PAGE_BODY_LIMIT = 16777216
+
+html_text(text: Text) -> Text = text.split("&").join("&amp;").split("<").join("&lt;")
+
+// `<` would end the script element early.
+page_html(name: Text, file: Text, words: [Text], report: Bool) -> Text {
+    program = `{"file":` + json(file) + `,"words":` + json(words) + `,"report":` + "{report}" + `}`
+    `<!doctype html>
+    <html lang="en">
+    <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>` + html_text(name) + `</title>
+    <script type="application/json" id="hilen">` + program.split("<").join("\\u003c") + `</script>
+    <script type="module" src="page.js"></script>
+    </head>
+    <body></body>
+    </html>
+    `
+}
+
+write_page(folder: Text, name: Text, program: Text) -> Result {
+    make_folder(folder)?
+    copy_file(program, join_path(folder, "{name}.wasm"))?
+    write_file(join_path(folder, "page.js"), PAGE_SCRIPT)?
+    write_file(join_path(folder, "index.html"), page_html(name, "{name}.wasm", [name.clone()], false))
+}
+
+PageFile {
+    kind: Text
+    content: Text
+}
+
+PageEvent {
+    Output(Bool Text)
+    Exit(U8)
+}
+
+PageSite {
+    port: I64
+    files: [Text: PageFile]
+    events: Channel<PageEvent>
+}
+
+PageRequest {
+    method: Text
+    path: Text
+    headers: [Text: Text]
+    body: Text
+}
+
+header_name(text: Text) -> Text {
+    name = ""
+    for byte in text.bytes {
+        capital = byte >= 'A' and byte <= 'Z'
+        name += letter(I64(byte) + if capital {
+                32
+            } else {
+                0
+        })
+    }
+    name
+}
+
+page_head(text: Text) -> PageRequest? {
+    lines = text.split(letter(13) + "\n")
+    words = lines[0].split(" ")
+    if words.count != 3 {
+        return None
+    }
+    headers: [Text: Text] = [:]
+    for i = 1..lines.count {
+        parts = lines[i].split(":")
+        if parts.count > 1 {
+            headers[header_name(parts[0])] = parts.slice(1, parts.count - 1).join(":").trim
+        }
+    }
+    Some(PageRequest { method: words[0].clone() path: words[1].clone() headers: headers body: "" })
+}
+
+async read_page_request(socket: TcpStream) -> Result<PageRequest> {
+    end = letter(13) + "\n" + letter(13) + "\n"
+    data = ""
+    while not data.contains(end) {
+        piece = socket.read_async.await?
+        if piece.is_empty or data.size > 65536 {
+            return Err("invalid request")
+        }
+        data += piece
+    }
+    size = data.split(end)[0].size
+    page_head(data.part(0, size - 1)) {
+        Some(request) {
+            length = request.headers.get("content-length").value_or("0").number.value_or(-1.0)
+            if length < 0 or length > F64(PAGE_BODY_LIMIT) {
+                return Err("invalid length")
+            }
+            start = size + end.size
+            while data.size < start + I64(length) {
+                piece = socket.read_async.await?
+                if piece.is_empty {
+                    return Err("unfinished request")
+                }
+                data += piece
+            }
+            if length > 0 {
+                request.body = data.part(start, start + I64(length) - 1).clone()
+            }
+            Ok(request)
+        }
+        None Err("invalid request")
+    }
+}
+
+page_response(status: Text, file: PageFile) -> Text {
+    newline = letter(13) + "\n"
+    [
+        "HTTP/1.1 {status}"
+        "Content-Type: {file.kind}"
+        "Content-Length: {file.content.size}"
+        "Cross-Origin-Opener-Policy: same-origin"
+        "Cross-Origin-Embedder-Policy: require-corp"
+        "Cache-Control: no-store"
+        "Connection: close"
+        ""
+        file.content.clone()
+    ].join(newline)
+}
+
+PageSite {
+    // Any web site can send a request to this machine, so only the own page
+    // gets an answer.
+    trusts(request: PageRequest) -> Bool {
+        host = request.headers.get("host").value_or("")
+        if host != "127.0.0.1:{port}" and host != "localhost:{port}" {
+            return false
+        }
+        request.method == "GET" or request.headers.get("origin").value_or("") == "http://{host}"
+    }
+
+    event(request: PageRequest) -> PageEvent? {
+        parts = request.path.split("/")
+        if request.method != "POST" or parts.count != 3 {
+            return None
+        }
+        if parts[1] == "output" and (parts[2] == "1" or parts[2] == "2") {
+            return Some(Output(parts[2] == "2" request.body.clone()))
+        }
+        code = parts[2].number.value_or(-1.0)
+        if parts[1] == "exit" and code >= 0 and code <= 255 {
+            return Some(Exit(U8(code)))
+        }
+        None
+    }
+}
+
+async answer_page(socket: TcpStream, site: PageSite) -> Result {
+    request = read_page_request(socket).await?
+    empty = PageFile { kind: "text/plain" content: "" }
+    if not site.trusts(request) {
+        socket.write_async(page_response("403 Forbidden", empty)).await?
+        return Ok
+    }
+    site.event(request) {
+        Some(event) {
+            socket.write_async(page_response("200 OK", empty)).await?
+            site.events.send(event)
+            return Ok
+        }
+        None {}
+    }
+    if request.method == "GET" and site.files.contains(request.path) {
+        socket.write_async(page_response("200 OK", site.files[request.path])).await?
+        return Ok
+    }
+    socket.write_async(page_response("404 Not Found", empty)).await?
+    Ok
+}
+
+async accept_pages(listener: TcpListener, site: PageSite) {
+    while not listener.stopped {
+        listener.accept_async.await {
+            Ok(socket) { detach answer_page(socket, site.clone()) }
+            Err(_) sleep(0.1).await
+        }
+    }
+}
+
+page_listener -> Result<TcpListener> = tcp_listen("127.0.0.1", PAGE_PORT) {
+    Ok(listener) Ok(listener)
+    Err(_) tcp_listen("127.0.0.1", 0)
+}
+
+show_output(failure: Bool, text: Text) -> Result {
+    file = if failure {
+        stderr
+    } else {
+        stdout
+    }
+    for byte in text.bytes { fputc(I32(byte), file) }
+    if fflush(file) != 0 {
+        return Err("cannot write the output of the page")
+    }
+    Ok
+}
+
+serve_page(name: Text, program: Text, words: [Text]) -> Result<U8> {
+    listener = page_listener?
+    port = listener.port?
+    all = [name.clone()]
+    for word in words { all.append(word.clone()) }
+    events: Channel<PageEvent> = Channel.new
+    site = PageSite {
+        port: port
+        events: events.clone()
+        files: [
+            "/": PageFile { kind: "text/html; charset=utf-8" content: page_html(name, "program.wasm", all, true) }
+            "/page.js": PageFile { kind: "text/javascript; charset=utf-8" content: PAGE_SCRIPT }
+            "/program.wasm": PageFile { kind: "application/wasm" content: read_file(program)? }
+        ]
+    }
+    detach accept_pages(listener, site)
+    eprint("open http://127.0.0.1:{port}/ in a browser, Ctrl C ends the run")
+    while true {
+        events.receive.join {
+            Some(event) {
+                event {
+                    Output(failure text) show_output(failure, text)?
+                    Exit(code) { return Ok(code) }
+                }
+            }
+            None { break }
+        }
+    }
+    Err("the server of the page stopped")
+}

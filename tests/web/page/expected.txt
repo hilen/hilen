@@ -1,0 +1,8 @@
+web
+squares: 34
+sum: 5050
+steps: 2000
+Point { x: 2000 y: 4000 z: 6000 }
+cannot read notes.txt: a browser has no files
+false
+txt

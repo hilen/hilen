@@ -1,5 +1,8 @@
 # Hilen runtime
 
+A program in a browser has no files, sockets or child processes, see
+[programs in a browser](browser.md).
+
 ## Text
 
 Use `lowercase` and `uppercase` for Unicode case conversion. The

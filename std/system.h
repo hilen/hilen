@@ -20,5 +20,6 @@ Text hilen_command_name();
 
 Text hilen_platform();
 Result_Text hilen_hostname();
+int64_t hilen_processors();
 
 #endif

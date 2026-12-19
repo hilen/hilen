@@ -1,28 +1,20 @@
 #define _POSIX_C_SOURCE 200809L
 
-#include <errno.h>
-#include <execinfo.h>
-#include <sys/utsname.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/types.h>
 
+#include "hilen_machine.h"
 #include "memory.h"
 #include "system.h"
 
-Array hilen_stack_trace() {
-    void *addresses[64] = {};
-    int count = backtrace(addresses, 64);
-    char **names = backtrace_symbols(addresses, count);
-    Array result = hilen_texts_new();
-    if (names) {
-        for (int i = count - 1; i > 0; i--) {
-            hilen_texts_add(&result, names[i], (int64_t)strlen(names[i]));
-        }
-        free(names);
-    }
-    return result;
+extern char **environ;
+
+const char *hl_env_at(int64_t index) {
+    if (index < 0) return "";
+    for (int64_t i = 0; environ[i]; i++) if (i == index) return environ[i];
+    return "";
 }
 
 void hilen_fail(const char *message) {
@@ -130,26 +122,4 @@ Array hilen_args() {
 
 void hilen_exit(uint8_t code) {
     exit((int)code);
-}
-
-Text hilen_platform() {
-    struct utsname host = {};
-    if (uname(&host) != 0) {
-        return Text_of_c("unknown");
-    }
-    if (strcmp(host.sysname, "Darwin") == 0) {
-        return Text_of_c("macos");
-    }
-    if (strcmp(host.sysname, "Linux") == 0) {
-        return Text_of_c("linux");
-    }
-    return Text_of_c(host.sysname);
-}
-
-Result_Text hilen_hostname() {
-    struct utsname host = {};
-    if (uname(&host) != 0) {
-        return (Result_Text){ .tag = RESULT_ERR, .as.Err = { Text_of_c(strerror(errno)) } };
-    }
-    return (Result_Text){ .tag = RESULT_OK, .as.Ok = { Text_of_c(host.nodename) } };
 }

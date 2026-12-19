@@ -50,6 +50,7 @@ RUNTIME_ARRAY_C = embed_text("../std/array.c")
 RUNTIME_ARRAY_H = embed_text("../std/array.h")
 RUNTIME_CALLBACKS_C = embed_text("../std/callbacks.c")
 RUNTIME_CALLBACKS_H = embed_text("../std/callbacks.h")
+RUNTIME_DATE_C = embed_text("../std/date.c")
 RUNTIME_DICTIONARY_C = embed_text("../std/dictionary.c")
 RUNTIME_DICTIONARY_H = embed_text("../std/dictionary.h")
 RUNTIME_FILE_C = embed_text("../std/file.c")
@@ -58,6 +59,7 @@ RUNTIME_FUNCTION_C = embed_text("../std/function.c")
 RUNTIME_FUNCTION_H = embed_text("../std/function.h")
 RUNTIME_HEAP_C = embed_text("../std/heap.c")
 RUNTIME_HEAP_H = embed_text("../std/heap.h")
+RUNTIME_HOST_C = embed_text("../std/host.c")
 RUNTIME_MACHINE_C = embed_text("../std/machine.c")
 RUNTIME_MACHINE_H = embed_text("../std/hilen_machine.h")
 RUNTIME_MEMORY_C = embed_text("../std/memory.c")
@@ -65,6 +67,7 @@ RUNTIME_MEMORY_H = embed_text("../std/memory.h")
 RUNTIME_NUMBER_H = embed_text("../std/number.h")
 RUNTIME_OPTION_H = embed_text("../std/option.h")
 RUNTIME_SHORTEST_C = embed_text("../std/shortest.c")
+RUNTIME_PATH_C = embed_text("../std/path.c")
 RUNTIME_PRINT_C = embed_text("../std/print.c")
 RUNTIME_PRINT_H = embed_text("../std/print.h")
 RUNTIME_PROCESS_C = embed_text("../std/process.c")
@@ -72,6 +75,8 @@ RUNTIME_PROCESS_H = embed_text("../std/process.h")
 RUNTIME_RANDOM_C = embed_text("../std/random.c")
 RUNTIME_RANDOM_H = embed_text("../std/random.h")
 RUNTIME_RESULT_H = embed_text("../std/result.h")
+RUNTIME_STACK_C = embed_text("../std/stack.c")
+RUNTIME_STACK_H = embed_text("../std/stack.h")
 RUNTIME_SYSTEM_C = embed_text("../std/system.c")
 RUNTIME_SYSTEM_H = embed_text("../std/system.h")
 RUNTIME_TASKS_C = embed_text("../std/tasks.c")
@@ -82,6 +87,14 @@ RUNTIME_THREAD_C = embed_text("../std/thread.c")
 RUNTIME_THREAD_H = embed_text("../std/thread.h")
 RUNTIME_TIME_C = embed_text("../std/time.c")
 RUNTIME_TIME_H = embed_text("../std/time.h")
+
+WEB_ATOMIC_C = embed_text("../std/web/atomic.c")
+WEB_FILE_C = embed_text("../std/web/file.c")
+WEB_HOST_C = embed_text("../std/web/host.c")
+WEB_MACHINE_C = embed_text("../std/web/machine.c")
+WEB_NET_C = embed_text("../std/web/net.c")
+WEB_PROCESS_C = embed_text("../std/web/process.c")
+WEB_STACK_C = embed_text("../std/web/stack.c")
 
 RuntimeFile {
     name: Text
@@ -97,6 +110,7 @@ runtime_files -> [RuntimeFile] {
         RuntimeFile { name: "array.h" code: RUNTIME_ARRAY_H }
         RuntimeFile { name: "callbacks.c" code: RUNTIME_CALLBACKS_C }
         RuntimeFile { name: "callbacks.h" code: RUNTIME_CALLBACKS_H }
+        RuntimeFile { name: "date.c" code: RUNTIME_DATE_C }
         RuntimeFile { name: "dictionary.c" code: RUNTIME_DICTIONARY_C }
         RuntimeFile { name: "dictionary.h" code: RUNTIME_DICTIONARY_H }
         RuntimeFile { name: "file.c" code: RUNTIME_FILE_C }
@@ -105,6 +119,7 @@ runtime_files -> [RuntimeFile] {
         RuntimeFile { name: "function.h" code: RUNTIME_FUNCTION_H }
         RuntimeFile { name: "heap.c" code: RUNTIME_HEAP_C }
         RuntimeFile { name: "heap.h" code: RUNTIME_HEAP_H }
+        RuntimeFile { name: "host.c" code: RUNTIME_HOST_C }
         RuntimeFile { name: "machine.c" code: RUNTIME_MACHINE_C }
         RuntimeFile { name: "hilen_machine.h" code: RUNTIME_MACHINE_H }
         RuntimeFile { name: "memory.c" code: RUNTIME_MEMORY_C }
@@ -112,6 +127,7 @@ runtime_files -> [RuntimeFile] {
         RuntimeFile { name: "number.h" code: RUNTIME_NUMBER_H }
         RuntimeFile { name: "option.h" code: RUNTIME_OPTION_H }
         RuntimeFile { name: "shortest.c" code: RUNTIME_SHORTEST_C }
+        RuntimeFile { name: "path.c" code: RUNTIME_PATH_C }
         RuntimeFile { name: "print.c" code: RUNTIME_PRINT_C }
         RuntimeFile { name: "print.h" code: RUNTIME_PRINT_H }
         RuntimeFile { name: "process.c" code: RUNTIME_PROCESS_C }
@@ -119,6 +135,8 @@ runtime_files -> [RuntimeFile] {
         RuntimeFile { name: "random.c" code: RUNTIME_RANDOM_C }
         RuntimeFile { name: "random.h" code: RUNTIME_RANDOM_H }
         RuntimeFile { name: "result.h" code: RUNTIME_RESULT_H }
+        RuntimeFile { name: "stack.c" code: RUNTIME_STACK_C }
+        RuntimeFile { name: "stack.h" code: RUNTIME_STACK_H }
         RuntimeFile { name: "system.c" code: RUNTIME_SYSTEM_C }
         RuntimeFile { name: "complex.hl.h" code: RUNTIME_COMPLEX_H }
         RuntimeFile { name: "text.hl.h" code: RUNTIME_TEXT_API }
@@ -135,20 +153,34 @@ runtime_files -> [RuntimeFile] {
     ]
 }
 
-runtime_arguments -> [Text] {
-    strip = if platform == "macos" {
-        "-Wl,-dead_strip"
-    } else {
-        "-Wl,--gc-sections"
+web_files -> [RuntimeFile] {
+    own = [
+        "file.c": WEB_FILE_C
+        "host.c": WEB_HOST_C
+        "machine.c": WEB_MACHINE_C
+        "net.c": WEB_NET_C
+        "process.c": WEB_PROCESS_C
+        "stack.c": WEB_STACK_C
+    ]
+    files = [RuntimeFile { name: "atomic.c" code: WEB_ATOMIC_C }]
+    for file in runtime_files {
+        if file.name == "readiness.c" {
+            continue
+        }
+        code = if own.contains(file.name) {
+            own[file.name].clone()
+        } else {
+            file.code.clone()
+        }
+        files.append(RuntimeFile { name: file.name.clone() code: code })
     }
-    arguments = ["-std=c23" "-ffunction-sections" "-fdata-sections" "-pthread" strip "program.c"]
-    arguments
+    files
 }
 
-runtime_archive(version: Text) -> Result<Text> {
+runtime_archive(version: Text, tools: Toolchain) -> Result<Text> {
     stamp = BuildStamp {}
     stamp.record(version)
-    stamp.record(platform)
+    stamp.record(tools.target)
     stamp.record("c23-O2-sections-1")
     for key in ["SDKROOT" "MACOSX_DEPLOYMENT_TARGET" "CPATH" "C_INCLUDE_PATH"] {
         env(key) {
@@ -156,7 +188,7 @@ runtime_archive(version: Text) -> Result<Text> {
             None stamp.record("")
         }
     }
-    for file in runtime_files {
+    for file in tools.files {
         stamp.record(file.name)
         stamp.record(file.code)
     }
@@ -170,20 +202,21 @@ runtime_archive(version: Text) -> Result<Text> {
     }
     work = join_path(root, "build-{now.stamp}-{I64(random * 1000000000)}")
     make_folder(work)?
-    write_runtime(work)?
+    write_files(work, tools.files)?
     arguments = ["-std=c23" "-pthread" "-ffunction-sections" "-fdata-sections" "-O2" "-c"]
+    for flag in tools.flags { arguments.append(flag.clone()) }
     members = ["rcs" "libhilen.a"]
-    for file in runtime_files {
+    for file in tools.files {
         if not file.name.ends_with(".c") {
             continue
         }
         arguments.append("std/{file.name}")
         members.append(file.name.part(0, file.name.size - 2) + "o")
     }
-    if run_with("cc", arguments, work, [:])? != 0 {
+    if run_with(tools.cc, arguments, work, [:])? != 0 {
         return Err("cannot build standard library")
     }
-    if run_with("/usr/bin/ar", members, work, [:])? != 0 {
+    if run_with(tools.ar, members, work, [:])? != 0 {
         return Err("cannot archive standard library")
     }
     write_file(join_path(work, "inputs"), stamp.text.clone())?
@@ -199,9 +232,11 @@ runtime_archive(version: Text) -> Result<Text> {
     Ok(archive)
 }
 
-write_runtime(output: Text) -> Result {
+write_runtime(output: Text) -> Result = write_files(output, runtime_files)
+
+write_files(output: Text, files: [RuntimeFile]) -> Result {
     folder = join_path(output, "std")
     make_folder(folder)?
-    for file in runtime_files { write_file(join_path(folder, file.name.clone()), file.code)? }
+    for file in files { write_file(join_path(folder, file.name.clone()), file.code)? }
     Ok
 }

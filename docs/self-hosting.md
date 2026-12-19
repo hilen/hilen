@@ -70,9 +70,10 @@ Run `make check-full` only for major compiler changes. It runs
 `make test-standalone` and checks spelling.
 
 Run `make test-standalone` to build the compiler, build the native
-network library and run the Hilen packages. Set `OPENSSL_PREFIX`
+network library and run the Hilen packages. On macOS set `OPENSSL_PREFIX`
 to the OpenSSL installation if it differs from
-`/opt/homebrew/opt/openssl@3`.
+`/opt/homebrew/opt/openssl@3`. On Linux the first run builds OpenSSL from
+source. See [programs in a browser](browser.md#tests) for the browser tests.
 
 `make package-tls` checks the OpenSSL source archive against the digest
 in the Makefile and builds the static libraries from source. Run it before

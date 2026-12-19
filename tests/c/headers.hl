@@ -48,8 +48,9 @@ test cc_tells_the_macros_of_the_headers {
 test cc_tells_the_names_of_hilen_h {
     found = capture("cc", ["-std=c23" "-E" "-P" "-include" "math.h" "-x" "c" "/dev/null"])!
     expect(found.code == 0)
+    names = found.output.replace(" (", "(")
     for name in ["sqrt(" "pow(" "hypot(" "sqrtf(" "double_t;"] {
-        expect(found.output.contains(name))
+        expect(names.contains(name))
     }
     missing = capture("cc", ["-E" "-include" "no/such/header.h" "-x" "c" "/dev/null"])!
     expect(missing.code != 0)

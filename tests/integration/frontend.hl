@@ -62,6 +62,10 @@ compiler_files(source: Text) -> Result<[Text: Text]> {
 }
 
 test the_object_reader_agrees_with_nm_across_objects {
+    // Only the C compiler of a Mac writes the objects this reads.
+    if platform != "macos" {
+        return
+    }
     files = compiler_files(`main {
         files = ["a.o" "b.o"]
         print(compiler.small_list("names.tbd", "arm64-macos", files))

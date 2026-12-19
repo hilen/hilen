@@ -1,0 +1,13 @@
+write_lines(first: I64) -> I64 {
+    for i = first..first + 5000 { print("line {i} with some more words, ąčę") }
+    5000
+}
+
+main {
+    total = 0
+    for part = 0..4 {
+        job = Thread.spawn(part * 5000, write_lines)
+        total += job.join
+    }
+    print("lines: {total}")
+}

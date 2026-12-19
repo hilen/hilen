@@ -954,7 +954,12 @@ test a_run_with_no_change_starts_the_kept_program {
     }
     `
     changed = files["geo/shapes.hl"].split("a * 30").join("a * 31")
-    inode = ProjectStep.Tool("/usr/bin/stat" ["-L" "-f" "%i" "app/target/app"])
+    format = if platform == "macos" {
+        "-f"
+    } else {
+        "-c"
+    }
+    inode = ProjectStep.Tool("/usr/bin/stat" ["-L" format "%i" "app/target/app"])
     runs = project_steps(files, [
             ProjectStep.Invoke(["run" "app"])
             ProjectStep.Invoke(["run" "app"])

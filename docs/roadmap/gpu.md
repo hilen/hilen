@@ -149,8 +149,10 @@ strings. The wrapper gives `webgpu.h` that same shape.
 - The flat functions are written again in TypeScript over `navigator.gpu`, as
   the imports of the WebAssembly module of the program.
 - A handle is the index of a JavaScript object in a table.
-- The page gets the adapter and the device before it starts Hilen, so Hilen never
-  waits.
+- `main` runs in a Web Worker. A call that gives a promise, like the one for
+  the device, waits through JavaScript Promise Integration, see
+  [programs in a browser](../browser.md).
+- A window fills the page. `resize` returns an `Err`.
 - No Emscripten and no C++ run in the browser.
 - WebKit fails a pipeline when an override constant goes to an entry point that
   does not read it. Constants go only to the entry point that reads them.

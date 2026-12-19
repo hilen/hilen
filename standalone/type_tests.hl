@@ -279,7 +279,7 @@ test the_standard_library_reads_its_own_names {
     ix = index_source(editor_books[2].text.clone(), true, [])
     expect(ix.symbol("exp(r)", 0) == "exp")
     expect(ix.entries["exp"].home == "hilen:std/functions.hl")
-    expect(ix.symbol("whole(a) }", 0) == "C.whole")
+    expect(ix.symbol("whole(a)", 0) == "C.whole")
     expect(ix.description("C.conj") == "conj -> C")
     expect(ix.description("C.arg") == "arg -> F64")
     expect(ix.description("C.exp") == "exp -> C")

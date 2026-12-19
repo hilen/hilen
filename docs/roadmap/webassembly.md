@@ -1,9 +1,11 @@
-# A WebAssembly backend
+# Browser builds
 
-- Now: a build compiles the C of a program with the `cc` of the machine it
-  runs on, for that machine. No build makes WebAssembly, so no Hilen program
-  runs in a browser.
-- Needed: a build of the C of a program and of the standard library for
-  WebAssembly. A function of an `import C` block becomes an import of the
-  module, which the host page gives.
-- Blocks: every browser target, the GPU library in the browser among them.
+`hl --target web` builds a program and the standard library for
+[the browser](../browser.md). Still needed:
+
+- A function of an `import C` block comes from a `name.js` in the browser.
+  Calls that change the page go to its main thread.
+- The [web client](../../libraries/web) loads through `fetch`.
+- The [registry](registry.md) and `hl publish` accept `web` as a target.
+- The window and GPU libraries get a browser version, see
+  [gpu.md](gpu.md#in-the-browser).

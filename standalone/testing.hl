@@ -50,7 +50,7 @@ run_tests(project: Project, selection: TestSelection, flags: [Text]) -> Result<U
     generated = compiler.generate_c(program)?
     generated.objects = project.objects
     root = join_path(project.folder, "target")
-    cached = cached_program(root, "{project.name}-tests", project.sources, generated, flags, true)?
+    cached = cached_program(root, "{project.name}-tests", project.sources, generated, flags, true, native_tools)?
     if selection.build_only {
         print("{indices[0]} {cached.program}")
         return Ok(0)

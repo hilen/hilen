@@ -1,0 +1,5 @@
+main {
+    print("before")
+    eprint("a reason")
+    exit(3)
+}

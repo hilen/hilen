@@ -1,0 +1,4 @@
+main {
+    print("started")
+    sleep(60).join
+}

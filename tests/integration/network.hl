@@ -22,9 +22,9 @@ https_demo(root: Text, compiler: Text) -> Result {
     for supplied in [false true] {
         arguments = ["-c" `"$@" &
         child=$!
-        end=$((SECONDS + 20))
+        end=$(($(date +%s) + 20))
         while kill -0 "$child" 2>/dev/null; do
-            if [ "$SECONDS" -ge "$end" ]; then
+            if [ "$(date +%s)" -ge "$end" ]; then
                 kill -KILL "$child"
                 wait "$child"
                 exit 1

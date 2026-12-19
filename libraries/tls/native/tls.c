@@ -69,6 +69,53 @@ static void destroy(Stream *s) {
     free(s);
 }
 
+#ifdef MSG_NOSIGNAL
+static BIO_METHOD *quiet = NULL;
+static pthread_once_t quiet_once = PTHREAD_ONCE_INIT;
+
+// The socket of OpenSSL writes without this flag, and on Linux a write to a
+// closed connection then ends the whole program.
+static int quiet_write(BIO *bio, const char *data, int size) {
+    int sent = (int)send((int)(intptr_t)BIO_get_data(bio), data, (size_t)size, MSG_NOSIGNAL);
+    BIO_clear_retry_flags(bio);
+    if (sent <= 0 && BIO_sock_should_retry(sent)) BIO_set_retry_write(bio);
+    return sent;
+}
+
+static int quiet_read(BIO *bio, char *data, int size) {
+    int got = (int)recv((int)(intptr_t)BIO_get_data(bio), data, (size_t)size, 0);
+    BIO_clear_retry_flags(bio);
+    if (got == 0) BIO_set_flags(bio, BIO_FLAGS_IN_EOF);
+    else if (got < 0 && BIO_sock_should_retry(got)) BIO_set_retry_read(bio);
+    return got;
+}
+
+static long quiet_control(BIO *bio, int command, long number, void *pointer) {
+    if (command == BIO_CTRL_EOF) return BIO_test_flags(bio, BIO_FLAGS_IN_EOF) != 0;
+    return command == BIO_CTRL_FLUSH;
+}
+
+static void make_quiet(void) {
+    quiet = BIO_meth_new(BIO_get_new_index() | BIO_TYPE_SOURCE_SINK, "quiet socket");
+    if (!quiet) return;
+    BIO_meth_set_write(quiet, quiet_write);
+    BIO_meth_set_read(quiet, quiet_read);
+    BIO_meth_set_ctrl(quiet, quiet_control);
+}
+
+static bool attach(SSL *ssl, int fd) {
+    pthread_once(&quiet_once, make_quiet);
+    BIO *bio = quiet ? BIO_new(quiet) : NULL;
+    if (!bio) return false;
+    BIO_set_data(bio, (void *)(intptr_t)fd);
+    BIO_set_init(bio, 1);
+    SSL_set_bio(ssl, bio, bio);
+    return true;
+}
+#else
+static bool attach(SSL *ssl, int fd) { return SSL_set_fd(ssl, fd); }
+#endif
+
 static Stream *stream(SSL_CTX *ctx, int fd) {
     Stream *s = calloc(1, sizeof *s);
     if (!s) return failed("out of memory");
@@ -79,7 +126,7 @@ static Stream *stream(SSL_CTX *ctx, int fd) {
         return failed(strerror(errno));
     }
     s->ssl = SSL_new(ctx);
-    if (!s->ssl || !SSL_set_fd(s->ssl, s->fd)) {
+    if (!s->ssl || !attach(s->ssl, s->fd)) {
         SSL_free(s->ssl);
         close(s->fd);
         free(s);

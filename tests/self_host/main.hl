@@ -4,7 +4,7 @@ copy_inputs(root: Text, folder: Text) -> Result<I64> {
     count = 0
     for name in read_folder(folder)? {
         ext = extension(name)
-        if ext == "hl" or ext == "toml" or ext == "c" or ext == "h" {
+        if ["hl" "toml" "c" "h" "js"].contains(ext) {
             copy_file(join_path(folder, name.clone()), join_path(destination, name.clone()))?
             count++
         }
@@ -57,20 +57,25 @@ isolated(root: Text, executable: Text, cache: Text, words: [Text]) -> Result {
     Ok
 }
 
+link_tools(folder: Text, names: [Text]) -> Result {
+    for name in names {
+        path = resolve_path("/usr/bin/{name}") {
+            Ok(file) file
+            Err(_) resolve_path("/bin/{name}")?
+        }
+        make_symlink(path, join_path(folder, name.clone()))?
+    }
+    Ok
+}
+
 build_generations(root: Text, compiler: Text) -> Result {
-    for folder in ["standalone" "compiler" "std"] {
+    for folder in ["standalone" "compiler" "std" "std/web"] {
         count = copy_inputs(root, folder.clone())?
         print("{folder}: {count} inputs")
     }
     tools = join_path(root, "tools")
     make_folder(tools)?
-    for tool in ["cc" "as" "ld" "cat"] {
-        path = resolve_path("/usr/bin/{tool}") {
-            Ok(file) file
-            Err(_) resolve_path("/bin/{tool}")?
-        }
-        make_symlink(path, join_path(tools, tool.clone()))?
-    }
+    link_tools(tools.clone(), ["cc" "as" "ld" "cat"])?
     first = join_path(root, "a")
     copy_file(compiler, first)?
     mode = run("/bin/chmod", ["755" first.clone()])?
@@ -85,6 +90,13 @@ build_generations(root: Text, compiler: Text) -> Result {
     compare_programs(root, reference, final_compiler.clone())?
     copy_inputs(root, "tests/driver")?
     copy_inputs(root, "tests/sources/database")?
+    // A build needs only the tools above. The tests also call git, and packages
+    // are checked with sha256sum on Linux.
+    more = ["git"]
+    if platform == "linux" {
+        more.append("sha256sum")
+    }
+    link_tools(tools, more)?
     cases = join_path(root, "cases")
     make_folder(cases)?
     for file in ["standalone.hl" "runner.hl" "hilen.toml"] {

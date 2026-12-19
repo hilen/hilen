@@ -339,43 +339,6 @@ Result_Text_list hilen_read_folder(TextView path) {
     return (Result_Text_list){ .tag = RESULT_OK, .as.Ok = { list } };
 }
 
-static TextView hilen_trim_slashes(TextView path) {
-    while (path.length > 1 && path.bytes[path.length - 1] == '/') {
-        path.length--;
-    }
-    return path;
-}
-
-static int64_t hilen_name_start(TextView path) {
-    int64_t at = path.length;
-    while (at > 0 && path.bytes[at - 1] != '/') {
-        at--;
-    }
-    return at;
-}
-
-Text hilen_file_name(TextView path) {
-    path = hilen_trim_slashes(path);
-    int64_t start = hilen_name_start(path);
-    return Text_new(path.bytes + start, path.length - start);
-}
-
-Text hilen_parent_folder(TextView path) {
-    path.length = hilen_name_start(hilen_trim_slashes(path));
-    return path.length == 0 ? Text_of_c(".") : Text_clone(hilen_trim_slashes(path));
-}
-
-Text hilen_extension(TextView path) {
-    path = hilen_trim_slashes(path);
-    int64_t start = hilen_name_start(path);
-    for (int64_t at = path.length - 1; at > start; at--) {
-        if (path.bytes[at] == '.') {
-            return Text_new(path.bytes + at + 1, path.length - at - 1);
-        }
-    }
-    return Text_of_c("");
-}
-
 static Result_Text hilen_path_error(Text reason) {
     return (Result_Text){ .tag = RESULT_ERR, .as.Err = { reason } };
 }
@@ -610,7 +573,6 @@ int32_t hl_file_flush(HilenFile *file) {
     return status;
 }
 
-#include <fnmatch.h>
 #include <sys/file.h>
 
 int32_t hl_file_lock(HilenFile *file, bool release, bool wait) {
@@ -622,9 +584,6 @@ int32_t hl_file_lock(HilenFile *file, bool release, bool wait) {
     return status;
 }
 
-bool hl_file_matches(const char *pattern, const char *path) {
-    return fnmatch(pattern, path, FNM_PATHNAME) == 0;
-}
 
 int32_t hl_file_permissions(const char *path, int64_t mode) {
     if (mode < 0 || mode > 07777) { file_error = EINVAL; return -1; }

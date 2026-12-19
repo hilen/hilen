@@ -1,0 +1,12 @@
+main {
+    moments = [
+        time(2026, 7, 1, 12, 30, 5)
+        time(2026, 1, 1, 0, 0, 0)
+        time(2026, 3, 29, 3, 30, 0)
+        time(2026, 14, 35, 25, 0, 0)
+        time(2000, 2, 29, 23, 59, 59)
+    ]
+    for moment in moments { print("{moment} {moment.zone} {moment.stamp}") }
+    print(now.zone == time(now.year, now.month, now.day, now.hour, now.minute, 0).zone)
+    print(Time { stamp: 1751360400000 zone: 0 }.local_time)
+}

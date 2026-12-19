@@ -1,0 +1,55 @@
+Point {
+    x: I64
+    y: I64
+    z: I64
+}
+
+async square(n: I64) -> I64 {
+    sleep(F64(n) / 1000.0).await
+    n * n
+}
+
+async add_up(inbox: Channel<I64>) -> I64 {
+    total = 0
+    open = true
+    while open {
+        inbox.receive.await {
+            Some(n) { total += n }
+            None { open = false }
+        }
+    }
+    total
+}
+
+count_up(cell: Atomic<Point>) -> I64 {
+    for i = 0..1000 {
+        old = cell.load
+        while not cell.compare_exchange(old, Point { x: old.x + 1 y: old.y + 2 z: old.z + 3 }) {
+            old = cell.load
+        }
+    }
+    1000
+}
+
+main {
+    print(platform)
+    one = spawn square(5)
+    two = spawn square(3)
+    print("squares: {one.join + two.join}")
+    inbox: Channel<I64> = Channel.new
+    sum = spawn add_up(inbox)
+    for n = 1..=100 { inbox.send(n) }
+    inbox.close()
+    print("sum: {sum.join}")
+    cell = Atomic.new(Point { x: 0 y: 0 z: 0 })
+    first = Thread.spawn(cell, count_up)
+    second = Thread.spawn(cell, count_up)
+    print("steps: {first.join + second.join}")
+    print(cell.load)
+    read_file("notes.txt") {
+        Ok(text) print(text)
+        Err(why) print(why)
+    }
+    print(file_exists("notes.txt"))
+    print(extension("notes.txt"))
+}

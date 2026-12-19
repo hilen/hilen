@@ -3,6 +3,7 @@
 
 #include <stdint.h>
 #include <stddef.h>
+#include <stdlib.h>
 
 typedef struct MachineSample {
     char os[256], version[256], architecture[256], model[256];
@@ -11,20 +12,20 @@ typedef struct MachineSample {
 } MachineSample;
 
 MachineSample *hl_sample();
-void hl_sample_free(MachineSample *sample);
-const char *hl_os(MachineSample *sample);
-const char *hl_version(MachineSample *sample);
-const char *hl_architecture(MachineSample *sample);
-const char *hl_cpu_model(MachineSample *sample);
-int64_t hl_logical(MachineSample *sample);
-int64_t hl_physical(MachineSample *sample);
-int64_t hl_memory_total(MachineSample *sample);
-int64_t hl_memory_free(MachineSample *sample);
-int64_t hl_memory_available(MachineSample *sample);
-int64_t hl_resident(MachineSample *sample);
-double hl_uptime(MachineSample *sample);
-double hl_cpu_seconds(MachineSample *sample);
-double hl_sample_time(MachineSample *sample);
+static inline void hl_sample_free(MachineSample *s) { free(s); }
+static inline const char *hl_os(MachineSample *s) { return s->os; }
+static inline const char *hl_version(MachineSample *s) { return s->version; }
+static inline const char *hl_architecture(MachineSample *s) { return s->architecture; }
+static inline const char *hl_cpu_model(MachineSample *s) { return s->model; }
+static inline int64_t hl_logical(MachineSample *s) { return s->logical; }
+static inline int64_t hl_physical(MachineSample *s) { return s->physical; }
+static inline int64_t hl_memory_total(MachineSample *s) { return s->total; }
+static inline int64_t hl_memory_free(MachineSample *s) { return s->free; }
+static inline int64_t hl_memory_available(MachineSample *s) { return s->available; }
+static inline int64_t hl_resident(MachineSample *s) { return s->resident; }
+static inline double hl_uptime(MachineSample *s) { return s->uptime; }
+static inline double hl_cpu_seconds(MachineSample *s) { return s->cpu; }
+static inline double hl_sample_time(MachineSample *s) { return s->sampled; }
 
 int32_t hl_watch_shutdown();
 int32_t hl_shutdown_signal();
@@ -39,6 +40,10 @@ void hl_restore_signals();
 #define hl_build_compiler() HILEN_COMPILER_VERSION
 
 const char *hl_env_at(int64_t index);
+#ifdef __wasm__
+uint32_t getuid(void);
+uint32_t getgid(void);
+#endif
 bool hl_executable(const char *path);
 const char *hl_account(bool group);
 int32_t hl_dimension(int32_t fd, bool width);

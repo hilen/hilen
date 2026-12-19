@@ -68,6 +68,10 @@ test an_unreadable_object_leaves_the_system_list_in_use {
 }
 
 test the_functions_are_the_ones_the_objects_call_and_none_defines {
+    // Only the C compiler of a Mac writes the objects this reads.
+    if platform != "macos" {
+        return
+    }
     root = capture("/usr/bin/mktemp", ["-d"])!.output.trim
     source = join_path(root, "sample.c")
     write_file(source, `extern double strtod(const char *, char **);

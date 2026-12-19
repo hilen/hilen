@@ -1,0 +1,6 @@
+main {
+    numbers = [1 2 3]
+    at = args.count + 5
+    print("before")
+    print(numbers[at])
+}

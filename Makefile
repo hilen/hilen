@@ -28,30 +28,44 @@ tools:
 test-install:
 	sh tests/install/run.sh
 
+SSL_RELEASE = openssl-3.5.10
+SSL_SHA256 = 809c73022dfbda5dc7c6c6908cb838d59cbbace61c02f4e6b5cbf0b3c456ca03
+SSL_BUILD = target/$(SSL_RELEASE)
+
+ifeq ($(shell uname -s),Linux)
+SSL_INCLUDE = $(SSL_BUILD)/include
+SSL_LIB = $(SSL_BUILD)
+SSL_STANDARD = gnu23
+join_archive = printf '%s\n' 'create $(1)' 'addmod $(2)' $(foreach lib,$(3),'addlib $(lib)') save end | ar -M
+else
 OPENSSL_PREFIX ?= /opt/homebrew/opt/openssl@3
+SSL_INCLUDE = $(OPENSSL_PREFIX)/include
+SSL_LIB = $(OPENSSL_PREFIX)/lib
+SSL_STANDARD = c23
+join_archive = /usr/bin/libtool -static -o $(1) $(2) $(3)
+endif
+
 TLS_DIR = libraries/tls/native
 
 .PHONY: tls
 tls: target/native/libhilen_tls.a
 
-target/native/libhilen_tls.a: $(TLS_DIR)/tls.c $(TLS_DIR)/hilen_tls.h $(OPENSSL_PREFIX)/lib/libssl.a $(OPENSSL_PREFIX)/lib/libcrypto.a
+target/native/libhilen_tls.a: $(TLS_DIR)/tls.c $(TLS_DIR)/hilen_tls.h $(SSL_LIB)/libssl.a $(SSL_LIB)/libcrypto.a
 	mkdir -p $(@D)
-	$(CC) -std=c23 -O2 -I$(OPENSSL_PREFIX)/include -c $< -o $(@D)/tls.o
-	/usr/bin/libtool -static -o $@ $(@D)/tls.o $(OPENSSL_PREFIX)/lib/libssl.a $(OPENSSL_PREFIX)/lib/libcrypto.a
+	$(CC) -std=$(SSL_STANDARD) -O2 -I$(SSL_INCLUDE) -c $< -o $(@D)/tls.o
+	$(call join_archive,$@,$(@D)/tls.o,$(SSL_LIB)/libssl.a $(SSL_LIB)/libcrypto.a)
 
 CRYPTO_DIR = libraries/crypto/native
 
 .PHONY: crypto
 crypto: target/native/libhilen_crypto.a
 
-target/native/libhilen_crypto.a: $(CRYPTO_DIR)/crypto.c $(CRYPTO_DIR)/hilen_crypto.h $(OPENSSL_PREFIX)/lib/libcrypto.a
+target/native/libhilen_crypto.a: $(CRYPTO_DIR)/crypto.c $(CRYPTO_DIR)/hilen_crypto.h $(SSL_LIB)/libcrypto.a
 	mkdir -p $(@D)
-	$(CC) -std=c23 -O2 -I$(OPENSSL_PREFIX)/include -c $< -o $(@D)/crypto.o
-	/usr/bin/libtool -static -o $@ $(@D)/crypto.o $(OPENSSL_PREFIX)/lib/libcrypto.a
+	$(CC) -std=$(SSL_STANDARD) -O2 -I$(SSL_INCLUDE) -c $< -o $(@D)/crypto.o
+	$(call join_archive,$@,$(@D)/crypto.o,$(SSL_LIB)/libcrypto.a)
 
-SSL_RELEASE = openssl-3.5.10
-SSL_SHA256 = 809c73022dfbda5dc7c6c6908cb838d59cbbace61c02f4e6b5cbf0b3c456ca03
-SSL_BUILD = target/$(SSL_RELEASE)
+$(SSL_BUILD)/libcrypto.a: $(SSL_BUILD)/libssl.a
 
 $(SSL_BUILD)/libssl.a:
 	mkdir -p target
@@ -200,6 +214,45 @@ test-postgres: postgres
 	sed -e 's|../../../../libraries|$(CURDIR)/libraries|g' $(DB_TEST)/postgres/hilen.toml > "$$work/hilen.toml"; \
 	cp $(DB_TEST)/main.hl $(DB_TEST)/builder.hl $(DB_TEST)/postgres/postgres.hl "$$work/"; \
 	PGHOST="$$work" PGUSER=$$(id -un) "$(DB_COMPILER)" run -I"$(CURDIR)/$(DB_DIR)" -L"$(CURDIR)/target/native" -I"$(PG_PREFIX)/include" -L"$(PG_PREFIX)/lib" "$$work"
+
+WEB_HL ?= $(HL_BUILD)/hl
+WEB_CC = $(WASI_SDK)/bin/clang --target=wasm32-wasip1-threads
+WEB_FLAGS = -std=c23 -O2 -pthread -Wall -Wextra -Werror -Wno-unused-parameter -Wno-sign-compare -Wno-atomic-alignment -D_WASI_EMULATED_GETPID
+WEB_LINK = -Wl,--import-memory,--export-memory,--shared-memory,--initial-memory=33554432,--max-memory=1073741824 -lwasi-emulated-getpid
+WEB_REPLACED = $(addprefix std/,file.c host.c machine.c net.c process.c readiness.c stack.c)
+WEB_FILES = $(filter-out $(WEB_REPLACED),$(wildcard std/*.c)) $(wildcard std/web/*.c)
+
+WEB_STRIP = import { stripTypeScriptTypes } from "node:module"; import { readFileSync, writeFileSync } from "node:fs"; \
+	writeFileSync(process.argv[2], stripTypeScriptTypes(readFileSync(process.argv[1], "utf8")).replace(/[ \t]+$$/gm, "").replace(/\n{3,}/g, "\n\n"));
+
+WEB_PAGE = node --no-warnings --input-type=module -e '$(WEB_STRIP)' std/web/page.ts
+
+.PHONY: web-page
+web-page:
+	$(WEB_PAGE) std/web/page.js
+
+.PHONY: test-web
+test-web:
+	@test -n "$(WASI_SDK)" || { echo "Set WASI_SDK to a folder of wasi-sdk 35"; exit 1; }
+	mkdir -p target/web
+	$(WEB_CC) $(WEB_FLAGS) -iquote std $(WEB_FILES) tests/web/tasks.c $(WEB_LINK) -o target/web/tasks.wasm
+	$(WEB_PAGE) target/web/page.js
+	cmp target/web/page.js std/web/page.js
+	node tests/web/host.ts target/web/tasks.wasm
+	WASI_SDK="$(abspath $(WASI_SDK))" "$(WEB_HL)" --target web tests/web/page
+	node tests/web/host.ts tests/web/page/target/web/page.wasm | diff tests/web/page/expected.txt -
+
+# Run make install-formats first, it installs the browser.
+WEB_BROWSER ?= chromium
+WEB_PROGRAMS = tests/web/page $(wildcard tests/web/programs/*.hl examples/memory/*.hl examples/threads/*.hl) \
+	$(shell find examples/basics -name '*.hl' | sort) examples/projects/import_c.hl examples/projects/multiple_files \
+	examples/system/arguments.hl examples/system/input.hl examples/system/time.hl \
+	"examples/system/cli.hl -- demo -r src" "examples/system/subcommands.hl -- flash disk2"
+
+.PHONY: test-browser
+test-browser:
+	node tests/web/browser.ts "$(WEB_HL)" $(WEB_BROWSER) $(WEB_PROGRAMS)
+	node tests/web/server.ts "$(WEB_HL)" $(WEB_BROWSER)
 
 .PHONY: view-tests
 view-tests:

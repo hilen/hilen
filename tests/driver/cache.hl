@@ -73,11 +73,16 @@ test a_new_program_goes_into_the_same_file {
 
 replace_program(driver: Driver) -> Result {
     target = driver.path("target/main")
+    format = if platform == "macos" {
+        "-f"
+    } else {
+        "-c"
+    }
     previous = ""
     for value in [1 22 333 1] {
         driver.write("main.hl", "main \{ print({value}) }")?
         driver.success(["main.hl"])?
-        info = capture("/usr/bin/stat", ["-L" "-f" "%i" target.clone()])?
+        info = capture("/usr/bin/stat", ["-L" format.clone() "%i" target.clone()])?
         if info.code != 0 or info.output.is_empty {
             return Err(info.errors)
         }

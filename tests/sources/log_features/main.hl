@@ -33,6 +33,7 @@ verify(path: Text) -> Result {
 }
 
 main {
+    make_folder("target")?
     verify("target/log-feature-{now.stamp}.txt")?
     verify_background("target/log-async-{now.stamp}.txt")?
     print("logging passed")

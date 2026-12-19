@@ -36,7 +36,7 @@ run_sample(path: Text, code: compiler.GeneratedC) -> Result<Captured> {
             "-Wl,--gc-sections"
         }
         flags = ["-std=c23" "-iquote" headers "-ffunction-sections" "-fdata-sections" "-pthread" strip "program.c"]
-        for file in ["file" "process" "system" "random" "time" "shortest" "function" "heap" "dictionary" "array" "callbacks" "memory" "text" "tasks" "thread" "print"] {
+        for file in ["file" "host" "path" "process" "stack" "system" "random" "time" "shortest" "function" "heap" "dictionary" "array" "callbacks" "memory" "text" "tasks" "thread" "print"] {
             flags.append("{root}/std/{file}.c")
         }
     }

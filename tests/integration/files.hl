@@ -205,7 +205,7 @@ test script_paths_metadata_and_links {
     false
     true
     `
-    expect(result.output == expected)
+    expect(result.output == expected.replace("macos", platform))
 }
 
 file_inputs -> [Text: Text] {

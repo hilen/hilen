@@ -18,9 +18,9 @@ BuildStamp {
     }
 }
 
-build_stamp(sources: [Text: Text], generated: compiler.GeneratedC, flags: [Text]) -> Text {
+build_stamp(sources: [Text: Text], generated: compiler.GeneratedC, flags: [Text], tools: Toolchain) -> Text {
     stamp = BuildStamp {}
-    stamp.record(platform)
+    stamp.record(tools.target)
     for key in ["SDKROOT" "MACOSX_DEPLOYMENT_TARGET" "CPATH" "C_INCLUDE_PATH" "LIBRARY_PATH"] {
         env(key) {
             Some(value) stamp.record(value)
@@ -45,7 +45,7 @@ build_stamp(sources: [Text: Text], generated: compiler.GeneratedC, flags: [Text]
         stamp.record("{object_stamp(generated.objects[key])}")
     }
     if generated.needs_runtime {
-        for file in runtime_files {
+        for file in tools.files {
             stamp.record(file.name)
             stamp.record(file.code)
         }
@@ -138,8 +138,8 @@ objects_match(output: Text, objects: [Text: [U8]]) -> Result<Bool> {
     Ok(true)
 }
 
-compiler_version -> Result<Text> {
-    version = capture("cc", ["--version"])?
+compiler_version(tools: Toolchain) -> Result<Text> {
+    version = capture(tools.cc, ["--version"])?
     if version.code != 0 {
         return Ok("")
     }
@@ -157,14 +157,15 @@ compiler_version -> Result<Text> {
     Ok(version.output)
 }
 
-header_stamp(output: Text, flags: [Text]) -> Result<Text> {
+header_stamp(output: Text, flags: [Text], tools: Toolchain) -> Result<Text> {
     // The clock macros change every second and would make every cached build look stale.
     arguments = ["-std=c23" "-pthread" "-Wno-builtin-macro-redefined" "-D__DATE__=\"\"" "-D__TIME__=\"\"" "-D__TIMESTAMP__=\"\""]
+    for flag in tools.flags { arguments.append(flag.clone()) }
     for flag in flags { arguments.append(flag.clone()) }
     arguments.append("-E")
     arguments.append("-P")
     arguments.append("program.c")
-    result = capture_with("cc", arguments, output, [:])?
+    result = capture_with(tools.cc, arguments, output, [:])?
     if result.code != 0 {
         return Err(result.errors)
     }
@@ -184,7 +185,7 @@ publish_program(root: Text, name: Text, program: Text, image: Text) -> Result {
     rename(current, program)
 }
 
-cached_program(root: Text, name: Text, sources: [Text: Text], generated: compiler.GeneratedC, flags: [Text], execute: Bool) -> Result<Cached> {
+cached_program(root: Text, name: Text, sources: [Text: Text], generated: compiler.GeneratedC, flags: [Text], execute: Bool, tools: Toolchain) -> Result<Cached> {
     directory = join_path(root, ".c/{name}")
     make_folder(directory)?
     descriptor = open(directory, O_RDONLY)
@@ -197,7 +198,7 @@ cached_program(root: Text, name: Text, sources: [Text: Text], generated: compile
         }
         return Err("{directory}: cannot lock build directory")
     }
-    result = build_locked(root, name, sources, generated, flags, execute)
+    result = build_locked(root, name, sources, generated, flags, execute, tools)
     if close(descriptor) != 0 {
         return Err("{directory}: cannot close build directory")
     }
@@ -220,11 +221,11 @@ remove_cache_folder(path: Text) -> Result {
     remove_folder(path)
 }
 
-build_image(temporary: Text, output: Text, generated: compiler.GeneratedC, arguments: [Text], version: Text, flags: [Text], stamp: Text) -> Result {
-    build(temporary.clone(), generated, arguments, version.clone())?
+build_image(temporary: Text, output: Text, generated: compiler.GeneratedC, arguments: [Text], version: Text, flags: [Text], stamp: Text, tools: Toolchain) -> Result {
+    build(temporary.clone(), generated, arguments, version.clone(), tools)?
     write_file(join_path(temporary, "compiler"), version)?
     if generated.external_headers {
-        write_file(join_path(temporary, "headers"), header_stamp(temporary, flags)?)?
+        write_file(join_path(temporary, "headers"), header_stamp(temporary, flags, tools)?)?
     }
     copy_file(join_path(temporary, "program"), join_path(temporary, "image"))?
     write_file(join_path(temporary, "inputs"), stamp)?
@@ -263,11 +264,11 @@ archive_inputs(arguments: [Text]) -> Result<Text> {
     Ok(stamp.text)
 }
 
-build_locked(root: Text, name: Text, sources: [Text: Text], generated: compiler.GeneratedC, flags: [Text], execute: Bool) -> Result<Cached> {
+build_locked(root: Text, name: Text, sources: [Text: Text], generated: compiler.GeneratedC, flags: [Text], execute: Bool, tools: Toolchain) -> Result<Cached> {
     pieces = generated.parts.keys.sorted
-    arguments = compiler_arguments(generated, flags)
-    stamp = build_stamp(sources, generated, arguments) + archive_inputs(arguments)?
-    version = compiler_version?
+    arguments = compiler_arguments(generated, flags, tools)
+    stamp = build_stamp(sources, generated, arguments, tools) + archive_inputs(arguments)?
+    version = compiler_version(tools)?
     prefix = ".c/{name}/"
     digest = stamp.hash
     key = "{digest}"
@@ -289,7 +290,7 @@ build_locked(root: Text, name: Text, sources: [Text: Text], generated: compiler.
             if stamp == kept and objects_match(output, generated.objects)? {
                 compatible = version.is_empty or read_file(tool)? == version
                 if compatible and generated.external_headers {
-                    compatible = file_exists(headers) and read_file(headers)? == header_stamp(output, flags)?
+                    compatible = file_exists(headers) and read_file(headers)? == header_stamp(output, flags, tools)?
                 }
                 if compatible and (restore or matches_file(program, read_bytes(image)?)?) {
                     reused = true
@@ -312,7 +313,7 @@ build_locked(root: Text, name: Text, sources: [Text: Text], generated: compiler.
         if not read_folder(temporary)?.is_empty {
             return Err("{temporary}: build folder must be empty")
         }
-        build_image(temporary.clone(), output.clone(), generated, arguments, version, flags, stamp) {
+        build_image(temporary.clone(), output.clone(), generated, arguments, version, flags, stamp, tools) {
             Ok {}
             Err(why) {
                 remove_cache_folder(temporary)?
@@ -347,7 +348,8 @@ build_locked(root: Text, name: Text, sources: [Text: Text], generated: compiler.
 
 template_object(generated: compiler.GeneratedC, flags: [Text]) -> Result<[U8]> {
     unit = compiler.GeneratedC { needs_runtime: true header: generated.header.clone() source: generated.specializations.clone() }
-    stamp = build_stamp(["compiler": compiler_version?], unit, flags)
+    tools = native_tools
+    stamp = build_stamp(["compiler": compiler_version(tools)?], unit, flags, tools)
     root = join_path(cache_folder?, "hilen/templates")
     make_folder(root)?
     folder = join_path(root, "{stamp.hash}")

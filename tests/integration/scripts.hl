@@ -27,7 +27,12 @@ test executable_script_runs_from_the_callers_folder {
 }
 
 test standalone_script_reuses_its_program_until_the_source_changes {
-    stamp = ProjectStep.Tool("/bin/sh" ["-c" `stat -f "%Fm %N" .cache/hilen/scripts/*/target/script`])
+    command = if platform == "macos" {
+        `stat -f "%Fm %N" .cache/hilen/scripts/*/target/script`
+    } else {
+        `stat -c "%.Y %n" .cache/hilen/scripts/*/target/script`
+    }
+    stamp = ProjectStep.Tool("/bin/sh" ["-c" command])
     runs = project_steps(["hello": `#!/usr/bin/env hl
     main { print(1) }
     `], [

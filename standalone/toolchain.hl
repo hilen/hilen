@@ -1,0 +1,121 @@
+WASI_SDK = "35"
+
+Toolchain {
+    target: Text
+    cc: Text
+    ar: Text
+    flags: [Text]
+    links: [Text]
+    files: [RuntimeFile]
+}
+
+native_tools -> Toolchain {
+    links = if platform == "macos" {
+        ["-Wl,-dead_strip"]
+    } else if platform == "linux" {
+        ["-Wl,--gc-sections" "-latomic"]
+    } else {
+        ["-Wl,--gc-sections"]
+    }
+    Toolchain { target: platform cc: "cc" ar: "/usr/bin/ar" flags: [] links: links files: runtime_files }
+}
+
+web_tools -> Result<Toolchain> {
+    sdk = web_sdk?
+    Ok(Toolchain {
+            target: "web"
+            cc: join_path(sdk, "bin/clang")
+            ar: join_path(sdk, "bin/llvm-ar")
+            flags: ["--target=wasm32-wasip1-threads" "-pthread" "-D_WASI_EMULATED_GETPID" "-Wno-atomic-alignment"]
+            links: [
+                "-lwasi-emulated-getpid"
+                "-Wl,--import-memory,--export-memory,--shared-memory"
+                "-Wl,--initial-memory=33554432,--max-memory=1073741824"
+                "-Wl,--stack-first,-z,stack-size=8388608"
+            ]
+            files: web_files
+    })
+}
+
+Download {
+    name: Text
+    digest: Text
+    megabytes: I64
+}
+
+sdk_download(system: Text, machine: Text) -> Download? {
+    arm = machine == "arm64" or machine == "aarch64"
+    if system == "macos" and arm {
+        return Some(Download { name: "arm64-macos" digest: "257b6c4cf1fa06006418c59e7c53a5ccf7d7020a8f18698ddef5550c17db3109" megabytes: 178 })
+    }
+    if system == "macos" and machine == "x86_64" {
+        return Some(Download { name: "x86_64-macos" digest: "6499bc021cfe4d9130505ea54e3fa2334c994db8839051fb400eefbbe55f3b52" megabytes: 181 })
+    }
+    if system == "linux" and arm {
+        return Some(Download { name: "arm64-linux" digest: "9f80f1cf1a9fcbcd205a9ac1f0a73b3e979b1f21a91838969429a4fd6401c76d" megabytes: 196 })
+    }
+    if system == "linux" and machine == "x86_64" {
+        return Some(Download { name: "x86_64-linux" digest: "92848e3c1e3ba924d88489232ab916af7e7ff143ae9dd5f0e437ee0ba4e88d72" megabytes: 195 })
+    }
+    None
+}
+
+web_sdk -> Result<Text> {
+    chosen = env("WASI_SDK").value_or("")
+    if not chosen.is_empty {
+        folder = join_path(current_folder?, chosen.clone())
+        if not file_exists(join_path(folder, "bin/clang")) {
+            return Err("WASI_SDK: {chosen} has no bin/clang, it has to be the folder of wasi-sdk {WASI_SDK}")
+        }
+        return Ok(folder)
+    }
+    root = join_path(cache_folder?, "hilen")
+    folder = join_path(root, "wasi-sdk-{WASI_SDK}")
+    if file_exists(join_path(folder, "bin/clang")) {
+        return Ok(folder)
+    }
+    machine = capture("uname", ["-m"])?.output.trim
+    sdk_download(platform, machine) {
+        Some(download) {
+            make_folder(root)?
+            work = "{folder}-{now.stamp}-{I64(random * 1000000000)}"
+            make_folder(work)?
+            load_sdk(work.clone(), folder.clone(), download) {
+                Ok {}
+                Err(why) {
+                    remove_cache_folder(work)?
+                    return Err(why)
+                }
+            }
+            Ok(folder)
+        }
+        None Err("wasi-sdk has no build for {platform} {machine}, set WASI_SDK to a folder of wasi-sdk {WASI_SDK}")
+    }
+}
+
+load_sdk(work: Text, folder: Text, download: Download) -> Result {
+    name = "wasi-sdk-{WASI_SDK}.0-{download.name}.tar.gz"
+    source = "https://github.com/WebAssembly/wasi-sdk/releases/download/wasi-sdk-{WASI_SDK}/{name}"
+    archive = join_path(work, name)
+    eprint("loading the compiler for browser builds, {download.megabytes} MB: {source}")
+    if run("curl", ["-q" "-fsSL" "--retry" "3" "--proto" "=https" "--proto-redir" "=https" "-o" archive source])? != 0 {
+        return Err("cannot download {source}")
+    }
+    if digest_file(archive)? != download.digest {
+        return Err("{source}: checksum mismatch")
+    }
+    if run("tar", ["-xzf" archive "-C" work "--strip-components=1"])? != 0 {
+        return Err("cannot unpack {archive}")
+    }
+    remove_file(archive)?
+    rename(work, folder) {
+        Ok {}
+        Err(why) {
+            if not file_exists(join_path(folder, "bin/clang")) {
+                return Err(why)
+            }
+            remove_cache_folder(work)?
+        }
+    }
+    Ok
+}

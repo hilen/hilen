@@ -165,11 +165,11 @@ test a_file_that_is_no_library_says_so {
 
 test other_texts_get_another_name {
     generated = compiler.GeneratedC { header: "" source: "" }
-    first = build_stamp(["a": "b"], generated, [])
-    expect(first == build_stamp(["a": "b"], generated, []))
-    expect(first != build_stamp(["a": "c"], generated, []))
-    expect(first != build_stamp(["a": "b"], generated, ["-O3"]))
-    expect(build_stamp(["ab": "c"], generated, []) != build_stamp(["a": "bc"], generated, []))
+    first = build_stamp(["a": "b"], generated, [], native_tools)
+    expect(first == build_stamp(["a": "b"], generated, [], native_tools))
+    expect(first != build_stamp(["a": "c"], generated, [], native_tools))
+    expect(first != build_stamp(["a": "b"], generated, ["-O3"], native_tools))
+    expect(build_stamp(["ab": "c"], generated, [], native_tools) != build_stamp(["a": "bc"], generated, [], native_tools))
 }
 
 test the_runtime_includes_its_public_headers {

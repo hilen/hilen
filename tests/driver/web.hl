@@ -1,0 +1,26 @@
+web_errors(driver: Driver) -> Result {
+    wanted = [
+        "--target takes the name of a target, and the only one is web\n"
+        "--target takes the name of a target, and the only one is web\n"
+        "tool: a script has no folder for a page, use hl run --target web\n"
+    ]
+    calls = [["--target" "phone" "main.hl"] ["--target"] ["--target" "web" "tool"]]
+    for i = 0..calls.count {
+        message = driver.failure(calls[i].clone())?
+        if not message.ends_with(wanted[i]) {
+            return Err(message)
+        }
+    }
+    missing = capture_with(driver.compiler, ["--target" "web" "main.hl"], driver.root, ["XDG_CACHE_HOME": driver.path(".cache") "WASI_SDK": "nowhere"])?
+    if missing.code == 0 or missing.errors != "WASI_SDK: nowhere has no bin/clang, it has to be the folder of wasi-sdk 35\n" {
+        return Err(missing.errors)
+    }
+    if folder_exists(driver.path("target")) {
+        return Err("a refused build left files behind")
+    }
+    Ok
+}
+
+test a_browser_build_names_what_it_cannot_do {
+    driver_case(["main.hl": "main \{}\n" "tool": "#!/usr/bin/env hl\nmain \{}\n"], web_errors)!
+}

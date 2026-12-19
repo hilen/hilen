@@ -223,7 +223,7 @@ compare_command(words: [Text]) -> Result<U8> {
                 }
             }
         }
-        build = cached_program(root.clone(), name, project.sources.clone(), code, options.arguments, false)?
+        build = cached_program(root.clone(), name, project.sources.clone(), code, options.arguments, false, native_tools)?
         entries.append(Comparison { name: label.clone() path: build.program code: 0 output: "" best: -1 })
     }
     for i = 0..runs {
