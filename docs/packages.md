@@ -22,6 +22,8 @@ It matches letters in order, ignores case for English letters and returns up to
 500 declarations. It includes fields and methods and skips function parameters.
 
 The language server uses unsaved edits for files that exist on disk.
+Errors are tracked across folders of the same package. A missing exported
+name is marked in `export.hl`.
 An open tab for a deleted file does not add it back to the package.
 If the package fails to compile, Go to definition can still find names
 in the files the server can parse.

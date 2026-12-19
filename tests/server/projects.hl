@@ -390,3 +390,33 @@ test script_in_a_subfolder_sees_shared_code {
     expect(editor.problems!.at("diagnostics.0.range.start").line == 1)
     editor.end!
 }
+
+test export_changes_clear_errors_in_nested_sources {
+    editor = start_editor!
+    editor.put([
+            "geo/hilen.toml": GEO
+            "geo/export.hl": "half\ndouble\n"
+            "geo/src/math/scale.hl": HALF + DOUBLE
+            "geo/src/values.hl": "value = 1\n"
+    ])!
+    exports = editor.file("geo/export.hl")
+    source = editor.file("geo/src/math/scale.hl")
+    editor.clean(exports, "half\ndouble\n")!
+    editor.open(source, HALF)!
+    editor.notice(source, 0)!
+    problem = editor.notice(exports, 1)!
+    expect(problem.at("diagnostics.0.range").is_range(1, 0, 6))
+    expect(problem.at("diagnostics.0.message").string == #`the library `geo` has no struct, function or constant `double``#)
+    editor.retype(exports, 2, "half\n")!
+    editor.notice(exports, 0)!
+    editor.retype(source, 2, "half F64 = nope\n")!
+    editor.notice(source, 1)!
+    editor.retype(exports, 3, "half\n")!
+    editor.notice(exports, 0)!
+    editor.notice(source, 1)!
+    values = editor.file("geo/src/values.hl")
+    editor.open(values, "nope = 1.0\n")!
+    editor.notice(values, 0)!
+    editor.notice(source, 0)!
+    editor.end!
+}

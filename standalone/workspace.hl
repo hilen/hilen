@@ -185,6 +185,8 @@ Editor {
             return Ok
         }
         folder = parent_folder(path)
+        root = source_folder(folder.clone())
+        exports = join_path(root, "export.hl")
         message = ""
         target = uri.clone()
         editor_program(uri.clone(), docs.clone()) {
@@ -194,15 +196,22 @@ Editor {
                 parts = why.split(":")
                 if parts.count >= 3 and parts[0].starts_with("/") and parts[1].number.value_or(0) > 0 {
                     target = editor_uri(parts[0])
-                } else if file_name(path) == "export.hl" {
-                    names = docs[uri].lines
-                    for i = 0..names.count {
-                        if why.ends_with("`{names[i]}`") {
-                            message = "{path}:{i + 1}:1: {why}"
+                } else if why.starts_with("{path}: {exports}: ") and file_exists(exports) {
+                    target = editor_uri(exports)
+                    message = parts.slice(2, parts.count - 1).join(":").trim
+                    code = if docs.contains(target) {
+                        docs[target].clone()
+                    } else {
+                        read_file(exports)?
+                    }
+                    for token in compiler.export_tokens(code) {
+                        if token.kind == compiler.LexKind.Ident and why.ends_with("`{token.value}`") {
+                            message = "{exports}:{token.start.line}:{token.start.column}: {message}"
+                            break
                         }
                     }
-                } else if file_exists(join_path(folder, "hilen.toml")) {
-                    manifest = join_path(folder, "hilen.toml")
+                } else if file_exists(join_path(root, "hilen.toml")) {
+                    manifest = join_path(root, "hilen.toml")
                     lines = read_file(manifest)?.lines
                     for i = 0..lines.count {
                         pair = lines[i].split("=")
@@ -233,14 +242,14 @@ Editor {
         if not addresses.contains(target) {
             addresses.append(target.clone())
         }
-        if previous.contains(folder) and not addresses.contains(previous[folder]) {
-            addresses.append(previous[folder].clone())
+        if previous.contains(root) and not addresses.contains(previous[root]) {
+            addresses.append(previous[root].clone())
         }
-        if target != uri {
-            previous[folder.clone()] = target.clone()
+        if not message.is_empty {
+            previous[root.clone()] = target.clone()
         }
         else {
-            previous.remove(folder)
+            previous.remove(root)
         }
         for key in addresses {
             current = if key == uri {
@@ -260,7 +269,7 @@ Editor {
             publish(key.clone(), current, diagnostics)
         }
         for key in docs.keys {
-            if not key.starts_with("hilen:export/") or not key.ends_with("?project={editor_escape(folder, false)}") {
+            if not key.starts_with("hilen:export/") or not key.ends_with("?project={editor_escape(root, false)}") {
                 continue
             }
             editor_public(key.clone()) {

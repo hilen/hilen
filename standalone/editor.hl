@@ -201,9 +201,9 @@ Editor {
             if method == "textDocument/didClose" {
                 docs.remove(uri)
                 publish(uri.clone(), "null", "[]")
-                folder = parent_folder(editor_path(uri)?)
+                folder = source_folder(parent_folder(editor_path(uri)?))
                 for key in docs.keys.sorted {
-                    if parent_folder(editor_path(key)?) == folder {
+                    if key.starts_with("file:///") and source_folder(parent_folder(editor_path(key)?)) == folder {
                         notify(key.clone(), "null")?
                         break
                     }
