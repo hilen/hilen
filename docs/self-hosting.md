@@ -97,3 +97,9 @@ For a single test, `hl test --build-only --test-name NAME PROJECT` prints
 the test index and the path to the executable. Pass the index as its argument.
 In Codeloom, click the run button for a Hilen test to run it normally.
 Shift-click to preview a view test. Both use the compiler in the run command.
+
+## Recursive functions
+
+Hilen can infer `Void` across a chain of recursive calls when a path through
+the cycle ends without a value. A visitor that loops over children can use
+this form. A function that only returns its own call still needs a return type.

@@ -1,0 +1,109 @@
+SymbolLocation {
+    uri: Text
+    range: EditorRange
+}
+
+WorkspaceSymbol {
+    name: Text
+    kind: I64
+    location: SymbolLocation
+}
+
+SymbolFile {
+    source: Text
+    names: [EditorName]
+}
+
+symbol_file(source: Text) -> SymbolFile {
+    tree = editor_tree(source.clone())
+    index = EditorIndex { source: source.clone() tree: tree.clone() }
+    index.declarations(tree, "", "")
+    names: [EditorName] = []
+    for key in index.order {
+        item = index.entries[key]
+        if item.start >= 0 and [2 3 7 8 11].contains(item.role) {
+            names.append(item.clone())
+        }
+    }
+    SymbolFile { source: source names: names }
+}
+
+EditorName {
+    symbol_kind -> I64 {
+        if role == 2 {
+            return 23
+        }
+        if role == 3 {
+            return if owner.is_empty {
+                12
+            } else {
+                6
+            }
+        }
+        if role == 7 {
+            return 8
+        }
+        if role == 11 {
+            return 22
+        }
+        14
+    }
+}
+
+symbol_letter(byte: U8) -> U8 {
+    if byte >= 'A' and byte <= 'Z' {
+        return U8(I64(byte) + 32)
+    }
+    byte
+}
+
+symbol_matches(name: Text, query: Text) -> Bool {
+    at = 0
+    for i = 0..name.size {
+        if at == query.size {
+            return true
+        }
+        if symbol_letter(name.byte(i)) == symbol_letter(query.byte(at)) {
+            at++
+        }
+    }
+    at == query.size
+}
+
+Editor {
+    workspace_symbols(query: Text) -> Result<Text> {
+        buffers = editor_buffers(docs)?
+        paths: [Text] = []
+        if not root.is_empty and folder_exists(root) {
+            paths = source_paths(root, true)?
+        }
+        for path in buffers.keys.sorted {
+            if path.ends_with(".hl") and not paths.contains(path) and (root.is_empty or path.starts_with("{root}/")) {
+                paths.append(path.clone())
+            }
+        }
+        found: [WorkspaceSymbol] = []
+        for path in paths {
+            source = if buffers.contains(path) {
+                buffers[path].clone()
+            } else {
+                read_file(path)?
+            }
+            if not symbols.contains(path) or symbols[path].source != source {
+                symbols[path.clone()] = symbol_file(source.clone())
+            }
+            for item in symbols[path].names {
+                if not symbol_matches(item.name, query) {
+                    continue
+                }
+                range = EditorRange { start: editor_position(source, item.start, utf8) end: editor_position(source, item.end, utf8) }
+                location = SymbolLocation { uri: editor_uri(path) range: range }
+                found.append(WorkspaceSymbol { name: item.name.clone() kind: item.symbol_kind location: location })
+                if found.count == 500 {
+                    return Ok(json(found))
+                }
+            }
+        }
+        Ok(json(found))
+    }
+}

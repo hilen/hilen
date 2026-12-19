@@ -121,6 +121,8 @@ rpc_text(fields: [Text: Text], key: Text) -> Result<Text> {
 }
 
 Editor {
+    root: Text = ""
+    symbols: [Text: SymbolFile] = [:]
     docs: [Text: Text] = [:]
     utf8: Bool = false
     stopping: Bool = false

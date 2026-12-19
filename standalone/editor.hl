@@ -148,6 +148,13 @@ editor_lenses(uri: Text, text: Text, utf8: Bool) -> Text {
 
 Editor {
     initialize(params: [Text: Text]) -> Result<Text> {
+        folders = rpc_parts(rpc_field(params, "workspaceFolders"), false)?
+        if folders.contains("0") {
+            folder = rpc_object(folders["0"])?
+            root = editor_path(rpc_text(folder, "uri")?)?
+        } else {
+            root = editor_path(rpc_text(params, "rootUri")?)?
+        }
         caps = rpc_object(rpc_field(params, "capabilities"))?
         general = rpc_object(rpc_field(caps, "general"))?
         encodings = rpc_parts(rpc_field(general, "positionEncodings"), false)?
@@ -163,7 +170,7 @@ Editor {
         } else {
             "utf-16"
         }
-        features = `"textDocumentSync":2,"documentOnTypeFormattingProvider":{"firstTriggerCharacter":"\n"},"hoverProvider":true,"definitionProvider":true,"completionProvider":{},"referencesProvider":true,"renameProvider":true,"codeLensProvider":{"resolveProvider":false},"inlayHintProvider":true,"semanticTokensProvider":{"legend":{"tokenTypes":["keyword","number","type","function","parameter","comment","variable","property","const","typeParameter","namespace","enumMember","string"],"tokenModifiers":["controlFlow"]},"full":true}`
+        features = `"textDocumentSync":2,"documentOnTypeFormattingProvider":{"firstTriggerCharacter":"\n"},"workspaceSymbolProvider":true,"hoverProvider":true,"definitionProvider":true,"completionProvider":{},"referencesProvider":true,"renameProvider":true,"codeLensProvider":{"resolveProvider":false},"inlayHintProvider":true,"semanticTokensProvider":{"legend":{"tokenTypes":["keyword","number","type","function","parameter","comment","variable","property","const","typeParameter","namespace","enumMember","string"],"tokenModifiers":["controlFlow"]},"full":true}`
         Ok("\{\"serverInfo\":\{\"name\":\"hilen\"},\"capabilities\":\{\"positionEncoding\":\"{selected}\",{features}}}")
     }
 
@@ -171,6 +178,9 @@ Editor {
         params = rpc_object(raw)?
         if method == "initialize" {
             return initialize(params)
+        }
+        if method == "workspace/symbol" {
+            return workspace_symbols(rpc_text(params, "query")?)
         }
         if method == "hilen/explicit" or method == "hilen/c" {
             return show_view(rpc_text(params, "uri")?, method == "hilen/c")

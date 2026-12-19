@@ -1,0 +1,33 @@
+test workspace_symbols_follow_open_edits {
+    uri = "file:///sample/point.hl"
+    editor = Editor {}
+    editor.docs[uri.clone()] = INDEX_POINT
+    reply = editor.handle("workspace/symbol", `{"query":"SUM"}`)!
+    found = from_json<[WorkspaceSymbol]>(reply)!
+    expect(found.count == 1)
+    expect(found[0].name == "sum")
+    expect(found[0].kind == 6)
+    expect(found[0].location.uri == uri)
+    expect(found[0].location.range.start.line == 4)
+    expect(found[0].location.range.start.character == 4)
+    editor.docs[uri.clone()] = INDEX_AREA
+    expect(editor.workspace_symbols("sum")! == "[]")
+    matches = from_json<[WorkspaceSymbol]>(editor.workspace_symbols("area")!)!
+    expect(matches.count == 1 and matches[0].kind == 12)
+}
+
+test workspace_symbols_skip_function_and_method_parameters {
+    editor = Editor {}
+    editor.docs["file:///sample/drag.hl"] = `VIEW_COUNT = 1
+    Panel { view: I64 }
+    Panel {
+        visit(view: I64) { print(view) }
+    }
+    finish_drag(view: I64) { print(view) }
+    `
+    found = from_json<[WorkspaceSymbol]>(editor.workspace_symbols("view")!)!
+    expect(found.count == 2)
+    expect(found[0].name == "VIEW_COUNT" and found[0].kind == 14)
+    expect(found[1].name == "view" and found[1].kind == 8)
+    expect(found[1].location.range.start.line == 1)
+}

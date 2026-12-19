@@ -33,6 +33,7 @@ Resolver {
     key_types: [I64]
     evaluating: [Bool]
     resolving: [I64] = []
+    function_stack: [I64] = []
     initializing: [I64] = []
     c_declarations: [I64] = []
     file: I64

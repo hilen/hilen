@@ -1,3 +1,31 @@
+void_exit(tree: SyntaxTree, index: I64) {
+    node = tree.nodes[index]
+    if node.kind == SyntaxKind.Block {
+        if node.parts.is_empty {
+            return true
+        }
+        return void_exit(tree, node.parts[node.parts.count - 1])
+    }
+    if node.kind == SyntaxKind.Leave {
+        return node.parts[0] < 0
+    }
+    if node.kind != SyntaxKind.Tail {
+        return true
+    }
+    value = tree.nodes[node.parts[0]]
+    if value.kind == SyntaxKind.Branch {
+        return value.parts[2] < 0 or void_exit(tree, value.parts[1]) or void_exit(tree, value.parts[2])
+    }
+    if value.kind == SyntaxKind.MatchValue {
+        for i = 2..value.parts.count {
+            if void_exit(tree, tree.nodes[value.parts[i]].parts[1]) {
+                return true
+            }
+        }
+    }
+    false
+}
+
 Resolver {
     statement_at(index: I64, tail: Bool) -> Result<I64> {
         node = node_at(index)
@@ -410,6 +438,29 @@ Resolver {
         Ok(id)
     }
 
+    recursive_void(id: I64) {
+        i = function_stack.count
+        while i > 0 {
+            i = i - 1
+            current = function_stack[i]
+            func = program.functions[current]
+            if func.result == UNIT_TYPE {
+                return true
+            }
+            tree = program.files[func.site.file].tree
+            head = tree.nodes[func.site.node]
+            if head.kind == SyntaxKind.Function or head.kind == SyntaxKind.StaticMethod {
+                if void_exit(tree, head.parts[5]) {
+                    return true
+                }
+            }
+            if current == id {
+                break
+            }
+        }
+        false
+    }
+
     resolve_function(id: I64) -> Result {
         if program.functions[id].body >= 0 {
             return Ok
@@ -417,27 +468,15 @@ Resolver {
         program.functions[id].deferred = false
         site = program.functions[id].site
         if program.functions[id].body == -2 {
-            func = program.functions[id]
-            head = program.files[site.file].tree.nodes[site.node]
-            if head.kind == SyntaxKind.Function or head.kind == SyntaxKind.StaticMethod {
-                tree = program.files[site.file].tree
-                block = tree.nodes[head.parts[5]]
-                if block.kind == SyntaxKind.Tail or block.kind == SyntaxKind.Block and block.parts.count == 1 {
-                    last = if block.kind == SyntaxKind.Tail {
-                        block.clone()
-                    } else {
-                        tree.nodes[block.parts[0]].clone()
-                    }
-                    if last.kind == SyntaxKind.Tail {
-                        name = func.name
-                        return Err(program.problem(site, "cannot tell what `{name}` gives, every way through it needs what `{name}` gives. Write its type behind a `->`"))
-                    }
-                }
+            if not recursive_void(id) {
+                name = program.functions[id].name
+                return Err(program.problem(site, "cannot tell what `{name}` gives, every way through it needs what `{name}` gives. Write its type behind a `->`"))
             }
             program.functions[id].result = UNIT_TYPE
             return Ok
         }
         program.functions[id].body = -2
+        function_stack.append(id)
         previous_file = file
         prior_record = current_record
         current_record = -1
@@ -479,6 +518,7 @@ Resolver {
         } else {
             body(body_index, true)?
         }
+        function_stack.pop!
         if program.functions[id].result == UNIT_TYPE and result > UNIT_TYPE {
             return Err(program.problem(site, "recursive call needs a result type"))
         }

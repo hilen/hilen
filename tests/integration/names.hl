@@ -311,3 +311,62 @@ test a_function_that_only_calls_itself_needs_its_type_written {
     }
     `)!.build.code == 0)
 }
+
+test recursive_void_through_a_visitor {
+    prints(`Node { children: [Node] = [] }
+    Visitor {}
+
+    Visitor {
+        visit_child(child: T) {
+            select_child(child)
+        }
+    }
+
+    select_child(view: T) {
+        print(view.children.count)
+        select_view(view)
+    }
+
+    select_view(view: T) = visit_children(view, Visitor {})
+
+    visit_children<T, U>(view: T, visitor: U) {
+        for child in view.children {
+            visitor.visit_child(child)
+        }
+    }
+
+    main {
+        Visitor {}.visit_child(Node { children: [Node {}] })
+    }
+    `, `1
+    0
+    `)
+}
+
+test recursive_void_has_an_empty_branch {
+    prints(`count_down(n: I64) {
+        if n > 0 {
+            print(n)
+            count_down(n - 1)
+        }
+    }
+
+    main {
+        count_down(2)
+    }
+    `, `2
+    1
+    `)
+}
+
+test recursive_void_cannot_come_from_the_caller {
+    reject(`start(n: I64) = repeat(n)
+    repeat(n: I64) = start(n)
+
+    main {
+        start(1)
+        print(0)
+    }
+    `, #`main.hl:1:1: cannot tell what `start` gives, every way through it needs what `start` gives. Write its type behind a `->`
+    `#)
+}

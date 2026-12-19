@@ -17,6 +17,10 @@ Hilen reads source files beside `hilen.toml` and in subfolders under `src`.
 All files share one package. Keep `export.hl` beside the manifest.
 Folders with their own manifest belong to separate projects.
 
+The language server searches project symbols in the root folder and under `src`.
+It matches letters in order, ignores case for English letters and returns up to
+500 declarations. It includes fields and methods and skips function parameters.
+
 The language server uses unsaved edits for files that exist on disk.
 An open tab for a deleted file does not add it back to the package.
 If the package fails to compile, Go to definition can still find names
