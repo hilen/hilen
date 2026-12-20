@@ -50,10 +50,12 @@ CEmitter {
         if runtime {
             source += "    hilen_keep_args(argc, argv, 1);\n"
         } else {
-            source += "    atexit(h_report_memory);\n"
+            source += "    hl_at_exit(h_report_memory);\n"
         }
-        source += "    char *end;\n    long test = strtol(argv[1], &end, 10);\n"
-        source += "    if (*end || end == argv[1]) return 1;\n    switch (test) \{\n"
+        source += "    int64_t test = 0;\n    if (!*argv[1]) return 1;\n"
+        source += "    for (const char *digit = argv[1]; *digit; digit++) \{\n"
+        source += "        if (*digit < '0' || *digit > '9' || test > INT32_MAX) return 1;\n"
+        source += "        test = test * 10 + (*digit - '0');\n    }\n    switch (test) \{\n"
         for i = 0..program.tests.count {
             id = program.tests[i]
             source += "    case {i}: h_fn{id}_{program.functions[id].name}(); return 0;\n"

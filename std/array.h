@@ -7,8 +7,8 @@
 
 typedef void (*hilen_each)(void *);
 typedef uint64_t (*hilen_key_hash)(const void *);
-typedef bool (*hilen_key_same)(const void *, const void *);
-typedef bool (*hilen_key_less)(const void *, const void *);
+typedef int32_t (*hilen_key_same)(const void *, const void *);
+typedef int32_t (*hilen_key_less)(const void *, const void *);
 
 /* The table of a list, a dictionary or a heap. `clone` and `release` copy
    or drop an element where it stands, `write` writes it the way `print`
@@ -42,8 +42,8 @@ typedef struct Array {
     int64_t capacity;
 } Array;
 
-typedef bool (*hilen_predicate)(const void *, const void *);
-typedef bool (*hilen_less)(const void *, const void *, const void *);
+typedef int32_t (*hilen_predicate)(const void *, const void *);
+typedef int32_t (*hilen_less)(const void *, const void *, const void *);
 
 Array Array_new(int64_t count, const hilen_type *type);
 Array Array_clone(const Array *list, const hilen_type *type);

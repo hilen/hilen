@@ -134,8 +134,9 @@ void hilen_int128_operator(int64_t op, int64_t is_signed, const uint64_t *left, 
     out[1] = (uint64_t)(result >> 64);
 }
 
-void hilen_int128_shift(int64_t up, int64_t is_signed, const uint64_t *value, hilen_uint128 by,
+void hilen_int128_shift(int64_t up, int64_t is_signed, const uint64_t *value, const uint64_t *amount,
                         uint64_t *out) {
+    hilen_uint128 by = ((hilen_uint128)amount[1] << 64) | amount[0];
     if (by >= 128) {
         hilen_stop(is_signed ? "a shift moves an `I128` by 0 to 127 bits"
                             : "a shift moves a `U128` by 0 to 127 bits");
@@ -199,11 +200,11 @@ uint64_t uint64_hash(uint64_t value) {
     return hilen_hash_bits(HILEN_HASH_START, value);
 }
 
-uint64_t int8_hash(int8_t value) {
+uint64_t int8_hash(int32_t value) {
     return hilen_hash_bits(HILEN_HASH_START, (uint64_t)(uint8_t)value);
 }
 
-uint64_t int16_hash(int16_t value) {
+uint64_t int16_hash(int32_t value) {
     return hilen_hash_bits(HILEN_HASH_START, (uint64_t)(uint16_t)value);
 }
 
@@ -215,12 +216,12 @@ uint64_t int128_hash(__int128 value) {
     return hilen_hash_int128((unsigned __int128)value);
 }
 
-uint64_t uint8_hash(uint8_t value) {
-    return hilen_hash_bits(HILEN_HASH_START, value);
+uint64_t uint8_hash(int32_t value) {
+    return hilen_hash_bits(HILEN_HASH_START, (uint8_t)value);
 }
 
-uint64_t uint16_hash(uint16_t value) {
-    return hilen_hash_bits(HILEN_HASH_START, value);
+uint64_t uint16_hash(int32_t value) {
+    return hilen_hash_bits(HILEN_HASH_START, (uint16_t)value);
 }
 
 uint64_t uint32_hash(uint32_t value) {

@@ -112,6 +112,8 @@ static bool platform_sample(MachineSample *s) {
 static bool platform_sample(MachineSample *s) { return false; }
 #endif
 
+void hl_sample_free(MachineSample *s) { free(s); }
+
 MachineSample *hl_sample() {
     struct utsname host = {};
     struct rusage usage = {};
@@ -183,7 +185,7 @@ bool hl_executable(const char *path) {
     return stat(path, &status) == 0 && S_ISREG(status.st_mode) && access(path, X_OK) == 0;
 }
 
-const char *hl_account(bool group) {
+const char *hl_account(int32_t group) {
     static thread_local char buf[16384] = {};
     if (group) {
         struct group item = {}, *found = NULL;
@@ -195,7 +197,7 @@ const char *hl_account(bool group) {
     return "";
 }
 
-int32_t hl_dimension(int32_t fd, bool width) {
+int32_t hl_dimension(int32_t fd, int32_t width) {
     struct winsize size = {};
     if (ioctl(fd, TIOCGWINSZ, &size)) return -1;
     return width ? size.ws_col : size.ws_row;
@@ -209,7 +211,7 @@ static void restore_mode(void) {
     if (raw_active && !tcsetattr(0, TCSANOW, &saved_mode)) raw_active = false;
 }
 
-bool hl_terminal_raw(bool enable) {
+bool hl_terminal_raw(int32_t enable) {
     pthread_mutex_lock(&mode_lock);
     bool ok = false;
     if (!enable) {
@@ -297,7 +299,7 @@ void hl_pty_drop(HilenPty *p) {
     }
 }
 
-int32_t hl_pty_fd(HilenPty *p, bool slave) { return slave ? p->slave : p->master; }
+int32_t hl_pty_fd(HilenPty *p, int32_t slave) { return slave ? p->slave : p->master; }
 
 int64_t hl_pty_read(HilenPty *p, uint8_t *data, size_t count, int32_t timeout) {
     struct pollfd fd = { .fd = p->master, .events = POLLIN };

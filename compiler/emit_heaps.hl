@@ -51,9 +51,9 @@ CEmitter {
                 name = type_name(inner)
                 source += "        h_drop{inner}(*({name}*)value->data);\n"
             }
-            source += "        free(value->data);\n        value->data = NULL;\n    }\n"
+            source += "        hl_free(value->data);\n        value->data = NULL;\n    }\n"
         }
-        source += "    if (!--value->weak) \{ free(value); hilen_live--; }\n"
+        source += "    if (!--value->weak) \{ hl_free(value); hilen_live--; }\n"
     }
 
     custom_lifetime(ty: I64, drop: Bool) {
@@ -72,7 +72,7 @@ CEmitter {
             "*self"
         }
         source += "    if (self->drop_refs && !--*self->drop_refs) \{\n"
-        source += "        free(self->drop_refs);\n        hilen_live--;\n        self->drop_refs = NULL;\n        h_fn{id}_drop({arg});\n    }\n"
+        source += "        hl_free(self->drop_refs);\n        hilen_live--;\n        self->drop_refs = NULL;\n        h_fn{id}_drop({arg});\n    }\n"
     }
 
     heap_print(ty: I64) {
@@ -143,7 +143,7 @@ CEmitter {
             ty = type_name(inner)
             name = c_quoted(program.types[inner].name)
             source += "    {ty} t{id} = *({ty}*)h_heap_access(t{arg}, {name}, true);\n"
-            source += "    free(t{arg}->data);\n    t{arg}->data = NULL;\n"
+            source += "    hl_free(t{arg}->data);\n    t{arg}->data = NULL;\n"
         }
         release(arg)
         Ok

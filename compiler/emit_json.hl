@@ -65,7 +65,7 @@ CEmitter {
             source += "    j_quoted(j, v);\n"
         } else if ty <= LAST_BUILTIN {
             if real_type(ty) {
-                source += "    if (!isfinite(v)) j_real_error(j, v);\n"
+                source += "    if (!__builtin_isfinite(v)) j_real_error(j, v);\n"
             }
             print_value(ty, "v", false, "(HWriter)\{.text=&j->out}")
         } else if method >= 0 {

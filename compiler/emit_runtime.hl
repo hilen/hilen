@@ -20,7 +20,7 @@ C_HEADER = `#ifndef HILEN_PROGRAM_H
 #include <stdbool.h>
 #include <stdint.h>
 #include <stddef.h>
-#include <stdio.h>
+#include "std/core.h"
 
 typedef struct HClosure {
     _Atomic size_t refs;
@@ -58,7 +58,7 @@ typedef struct HText {
 } HText;
 
 typedef struct HWriter {
-    FILE *file;
+    int32_t stream;
     HText *text;
 } HWriter;
 
@@ -73,42 +73,63 @@ typedef struct HArray {
 `
 
 C_SOURCE = `#include "program.h"
-#include <math.h>
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
 
 #ifdef HILEN_RUNTIME
 #include "std/memory.h"
 #else
 static _Atomic int64_t hilen_live = 0;
 static _Atomic int64_t hilen_clones = 0;
+#endif
 
+/* Writes a message to stderr in pieces, with no memory, so it works when
+   memory has run out. Each %s writes name and each %d the next number. */
+static void h_report(const char *message, const char *name, int64_t first, int64_t second, int64_t third) {
+    int64_t numbers[3] = {first, second, third};
+    size_t used = 0;
+    for (const char *mark; (mark = __builtin_strchr(message, '%')); message = mark + 2) {
+        hl_write(HILEN_STREAM_ERRORS, message, (size_t)(mark - message));
+        if (mark[1] == 's') {
+            hl_write(HILEN_STREAM_ERRORS, name, __builtin_strlen(name));
+            continue;
+        }
+        int64_t number = numbers[used++ % 3];
+        uint64_t left = number < 0 ? -(uint64_t)number : (uint64_t)number;
+        char digits[24] = {0};
+        size_t at = sizeof digits;
+        do digits[--at] = (char)('0' + left % 10); while (left /= 10);
+        if (number < 0) digits[--at] = '-';
+        hl_write(HILEN_STREAM_ERRORS, digits + at, sizeof digits - at);
+    }
+    hl_write(HILEN_STREAM_ERRORS, message, __builtin_strlen(message));
+}
+
+#ifndef HILEN_RUNTIME
 static void h_report_memory(void) {
-    if (getenv("HILEN_CLONES")) fprintf(stderr, "clones: %lld\n", (long long)hilen_clones);
-    if (getenv("HILEN_LISTS")) fprintf(stderr, "lists left: %lld\n", (long long)hilen_live);
+    if (hl_variable("HILEN_CLONES")) h_report("clones: %d\n", "", hilen_clones, 0, 0);
+    if (hl_variable("HILEN_LISTS")) h_report("lists left: %d\n", "", hilen_live, 0, 0);
 }
 #endif
 
 [[noreturn]] static void h_failure(const char *why) {
 #ifdef HILEN_RUNTIME
-    hilen_report_failure(why, strlen(why));
+    hilen_report_failure(why, __builtin_strlen(why));
 #endif
-    exit(1);
+    hl_exit(1);
 }
 
 static void h_error(const char *why) {
-    fprintf(stderr, "error: %s\n", why);
+    h_report("error: %s\n", why, 0, 0, 0);
     h_failure(why);
 }
 
 static void h_fail(const char *file, int line, const char *why) {
-    fprintf(stderr, "%s:%d: %s\n", file, line, why);
+    h_report("%s:%d: ", file, line, 0, 0);
+    h_report("%s\n", why, 0, 0, 0);
     h_failure(why);
 }
 
 static _Atomic size_t *h_drop_counter(void) {
-    _Atomic size_t *count = malloc(sizeof *count);
+    _Atomic size_t *count = hl_alloc(sizeof *count);
     if (!count) h_fail(__builtin_FILE(), __builtin_LINE(), "out of memory");
     *count = 1;
     hilen_live++;
@@ -116,9 +137,9 @@ static _Atomic size_t *h_drop_counter(void) {
 }
 
 static HHeap *h_heap(const void *item, size_t size) {
-    HHeap *heap = malloc(sizeof *heap);
-    if (!heap || !(heap->data = malloc(size))) h_fail(__builtin_FILE(), __builtin_LINE(), "out of memory");
-    memcpy(heap->data, item, size);
+    HHeap *heap = hl_alloc(sizeof *heap);
+    if (!heap || !(heap->data = hl_alloc(size))) h_fail(__builtin_FILE(), __builtin_LINE(), "out of memory");
+    __builtin_memcpy(heap->data, item, size);
     heap->strong = 1;
     heap->weak = 1;
     heap->readers = 0;
@@ -128,10 +149,10 @@ static HHeap *h_heap(const void *item, size_t size) {
 }
 
 static void *h_heap_access(HHeap *heap, const char *name, bool change) {
-    if (!heap) fprintf(stderr, "error: this \140Weak<%s>\140 is empty\n", name);
-    else if (!heap->data) fprintf(stderr, "error: the \140%s\140 of this \140Weak\140 is gone\n", name);
-    else if (heap->changing) fprintf(stderr, "error: this \140%s\140 is in use by a changing method\n", name);
-    else if (heap->readers && change) fprintf(stderr, "error: this \140%s\140 is in use by a loop or a call, so it cannot change now\n", name);
+    if (!heap) h_report("error: this \140Weak<%s>\140 is empty\n", name, 0, 0, 0);
+    else if (!heap->data) h_report("error: the \140%s\140 of this \140Weak\140 is gone\n", name, 0, 0, 0);
+    else if (heap->changing) h_report("error: this \140%s\140 is in use by a changing method\n", name, 0, 0, 0);
+    else if (heap->readers && change) h_report("error: this \140%s\140 is in use by a loop or a call, so it cannot change now\n", name, 0, 0, 0);
     else return heap->data;
     h_failure("runtime error");
 }
@@ -145,20 +166,20 @@ static void h_extend(HText *dest, const char *bytes, size_t count) {
     if (!old || old->refs > 1 || dest->bytes != old->bytes || size > old->capacity) {
         size_t capacity = size > limit / 2 ? size : size * 2;
         if (capacity < 32) capacity = 32;
-        HStorage *storage = malloc(sizeof *storage + capacity + 1);
+        HStorage *storage = hl_alloc(sizeof *storage + capacity + 1);
         if (!storage) h_fail(__builtin_FILE(), __builtin_LINE(), "out of memory");
         storage->capacity = capacity;
         storage->refs = 1;
         hilen_live++;
-        if (dest->size) memcpy(storage->bytes, dest->bytes, dest->size);
+        if (dest->size) __builtin_memcpy(storage->bytes, dest->bytes, dest->size);
         dest->bytes = storage->bytes;
         dest->owner = storage;
     }
-    memcpy(dest->owner->bytes + dest->size, bytes, count);
+    __builtin_memcpy(dest->owner->bytes + dest->size, bytes, count);
     dest->size = size;
     dest->owner->bytes[size] = 0;
     if (old && old != dest->owner && !--old->refs) {
-        free(old);
+        hl_free(old);
         hilen_live--;
     }
 }
@@ -174,23 +195,23 @@ static HText h_copy_text(HText value) {
 
 static void h_bytes(const char *bytes, size_t count, HWriter stream) {
     if (!count) return;
-    if (stream.file) fwrite(bytes, 1, count, stream.file);
+    if (stream.stream) hl_write(stream.stream, bytes, count);
     else h_extend(stream.text, bytes, count);
 }
 
 static void h_char(char c, HWriter stream) {
-    if (stream.file) fputc((unsigned char)c, stream.file);
+    if (stream.stream) hl_write(stream.stream, &c, 1);
     else h_extend(stream.text, &c, 1);
 }
 
 static void h_string(const char *s, HWriter stream) {
-    if (stream.file) fputs(s, stream.file);
-    else h_extend(stream.text, s, strlen(s));
+    if (stream.stream) hl_write(stream.stream, s, __builtin_strlen(s));
+    else h_extend(stream.text, s, __builtin_strlen(s));
 }
 
 static int h_compare(HText a, HText b) {
     size_t size = a.size < b.size ? a.size : b.size;
-    int order = size ? memcmp(a.bytes, b.bytes, size) : 0;
+    int order = size ? __builtin_memcmp(a.bytes, b.bytes, size) : 0;
     if (order) return order;
     return (a.size > b.size) - (a.size < b.size);
 }
@@ -203,7 +224,7 @@ static int64_t h_count(HText text) {
 
 static uint8_t h_byte(HText text, int64_t i, const char *file, int line) {
     if (i < 0 || (uint64_t)i >= text.size) {
-        fprintf(stderr, "error: the byte %lld is out of range of a text of %zu bytes\n", (long long)i, text.size);
+        h_report("error: the byte %d is out of range of a text of %d bytes\n", "", i, (int64_t)text.size, 0);
         h_failure("runtime error");
     }
     return (uint8_t)text.bytes[i];
@@ -213,13 +234,13 @@ static HText h_Text_part_view(HText text, int64_t start, int64_t end, const char
     HText out = {0};
     if (end < start) return out;
     if (start < 0 || (uint64_t)end >= text.size) {
-        fprintf(stderr, "error: the part %lld to %lld is out of range of a text of %zu bytes\n", (long long)start, (long long)end, text.size);
+        h_report("error: the part %d to %d is out of range of a text of %d bytes\n", "", start, end, (int64_t)text.size);
         h_failure("runtime error");
     }
     size_t past = (size_t)end + 1;
     if ((text.bytes[start] & 192) == 128 || (past < text.size && (text.bytes[past] & 192) == 128))
     {
-        fprintf(stderr, "error: the part %lld to %lld of a text cuts a letter\n", (long long)start, (long long)end);
+        h_report("error: the part %d to %d of a text cuts a letter\n", "", start, end, 0);
         h_failure("runtime error");
     }
     if (text.owner) text.owner->refs++;
@@ -228,18 +249,18 @@ static HText h_Text_part_view(HText text, int64_t start, int64_t end, const char
 
 static bool h_starts_with(HText text, HText part) {
     if (!part.size) return true;
-    return part.size <= text.size && !memcmp(text.bytes, part.bytes, part.size);
+    return part.size <= text.size && !__builtin_memcmp(text.bytes, part.bytes, part.size);
 }
 
 static bool h_ends_with(HText text, HText part) {
     if (!part.size) return true;
-    return part.size <= text.size && !memcmp(text.bytes + (text.size - part.size), part.bytes, part.size);
+    return part.size <= text.size && !__builtin_memcmp(text.bytes + (text.size - part.size), part.bytes, part.size);
 }
 
 static bool h_contains(HText text, HText part) {
     if (!part.size) return true;
     for (size_t i = 0; i + part.size <= text.size; i++)
-        if (!memcmp(text.bytes + i, part.bytes, part.size)) return true;
+        if (!__builtin_memcmp(text.bytes + i, part.bytes, part.size)) return true;
     return false;
 }
 
@@ -282,7 +303,7 @@ static void h_real(HWriter stream, double value, bool single) {
 #endif
 
 static HArray *h_array(const char *file, int line) {
-    HArray *a = calloc(1, sizeof *a);
+    HArray *a = hl_alloc_zero(1, sizeof *a);
     if (!a) h_fail(file, line, "out of memory");
     a->refs = 1;
     hilen_live++;
@@ -290,18 +311,18 @@ static HArray *h_array(const char *file, int line) {
 }
 
 static void h_bad_index(int64_t index, int64_t count) {
-    fprintf(stderr, "error: the index %lld is out of range of an array of %lld elements\n", (long long)index, (long long)count);
+    h_report("error: the index %d is out of range of an array of %d elements\n", "", index, count, 0);
     h_failure("runtime error");
 }
 
 static void h_reserve(HArray *array, int64_t count, size_t width) {
     if (count < 0) {
-        fprintf(stderr, "error: \x60reserve\x60 takes a count from 0 on, not %lld\n", (long long)count);
+        h_report("error: \x60reserve\x60 takes a count from 0 on, not %d\n", "", count, 0, 0);
         h_failure("runtime error");
     }
     if (count <= array->capacity) return;
     if ((uint64_t)count > SIZE_MAX / width) h_fail(__builtin_FILE(), __builtin_LINE(), "array too large");
-    void *data = realloc(array->data, count * width);
+    void *data = hl_resize(array->data, count * width);
     if (!data) h_fail(__builtin_FILE(), __builtin_LINE(), "out of memory");
     array->data = data;
     array->capacity = count;
@@ -310,7 +331,7 @@ static void h_reserve(HArray *array, int64_t count, size_t width) {
 static HArray *h_Array_slice_view(HArray *base, int64_t first, int64_t last, size_t width, const char *file, int line) {
     if (first > last) return h_array(file, line);
     if (first < 0 || last >= base->count) {
-        fprintf(stderr, "error: the slice %lld to %lld is out of range of an array of %lld elements\n", (long long)first, (long long)last, (long long)base->count);
+        h_report("error: the slice %d to %d is out of range of an array of %d elements\n", "", first, last, base->count);
         h_failure("runtime error");
     }
     HArray *view = h_array(file, line);
@@ -326,12 +347,12 @@ static void h_append(HArray *a, const void *value, size_t width, const char *fil
         if (a->capacity > INT64_MAX / 2) h_fail(file, line, "array too large");
         int64_t capacity = a->capacity ? a->capacity * 2 : 4;
         if ((uint64_t)capacity > SIZE_MAX / width) h_fail(file, line, "array too large");
-        void *data = realloc(a->data, capacity * width);
+        void *data = hl_resize(a->data, capacity * width);
         if (!data) h_fail(file, line, "out of memory");
         a->data = data;
         a->capacity = capacity;
     }
-    memcpy((char *)a->data + a->count * width, value, width);
+    __builtin_memcpy((char *)a->data + a->count * width, value, width);
     a->count++;
 }
 

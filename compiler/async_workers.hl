@@ -4,7 +4,7 @@ ASYNC_SOURCE = `#include "std/thread.h"
 static HGuard *h_guard(int64_t owner, bool wait) {
     int64_t id = hilen_guard(owner, wait, true);
     if (!id) return NULL;
-    HGuard *guard = malloc(sizeof *guard);
+    HGuard *guard = hl_alloc(sizeof *guard);
     if (!guard) h_fail(__builtin_FILE(), __builtin_LINE(), "out of memory");
     guard->id = id;
     guard->refs = 1;
@@ -23,7 +23,7 @@ CEmitter {
         }
         if family == "MutexGuard" {
             if drop {
-                source += "    if (value && !--value->refs) \{ hilen_guard_drop(value->id); free(value); }\n"
+                source += "    if (value && !--value->refs) \{ hilen_guard_drop(value->id); hl_free(value); }\n"
             } else {
                 source += "    if (value) value->refs++;\n"
             }

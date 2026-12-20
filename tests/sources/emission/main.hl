@@ -20,24 +20,47 @@ compile_sample(source: Text) -> Result<Captured> {
     result
 }
 
+compiler_headers -> Result<Text> {
+    clang = capture("cc", ["-print-resource-dir"])?
+    if clang.code == 0 {
+        return Ok(join_path(clang.output.trim, "include"))
+    }
+    gcc = capture("cc", ["-print-file-name=include"])?
+    if gcc.code != 0 {
+        return Err(gcc.errors)
+    }
+    Ok(gcc.output.trim)
+}
+
 run_sample(path: Text, code: compiler.GeneratedC) -> Result<Captured> {
     write_file(join_path(path, "program.h"), code.header)?
     write_file(join_path(path, "program.c"), code.source)?
-    flags = ["-std=c11" "program.c"]
+    root = current_folder?
+    if not file_exists(join_path(root, "std/system.c")) {
+        root = resolve_path("../../..")?
+    }
+    headers = join_path(root, "tests/sources/emission/target/.c/emission-tests")
+    flags = ["-std=c11" "-iquote" headers.clone() "program.c" "{root}/std/core.c"]
     if code.needs_runtime {
-        root = current_folder?
-        if not file_exists(join_path(root, "std/system.c")) {
-            root = resolve_path("../../..")?
-        }
-        headers = join_path(root, "tests/sources/emission/target/.c/emission-tests")
         strip = if platform == "macos" {
             "-Wl,-dead_strip"
         } else {
             "-Wl,--gc-sections"
         }
-        flags = ["-std=c23" "-iquote" headers "-ffunction-sections" "-fdata-sections" "-pthread" strip "program.c"]
-        for file in ["file" "host" "path" "process" "stack" "system" "random" "time" "shortest" "function" "heap" "dictionary" "array" "callbacks" "memory" "text" "tasks" "thread" "print"] {
+        flags = ["-std=c23" "-iquote" headers.clone() "-ffunction-sections" "-fdata-sections" "-pthread" strip "program.c"]
+        for file in ["core" "file" "host" "path" "process" "stack" "system" "random" "time" "shortest" "function" "heap" "dictionary" "array" "callbacks" "memory" "text" "tasks" "thread" "print"] {
             flags.append("{root}/std/{file}.c")
+        }
+    }
+    if not code.external_headers {
+        standard = if code.needs_runtime {
+            "-std=c23"
+        } else {
+            "-std=c11"
+        }
+        alone = capture_with("cc", [standard "-ffreestanding" "-nostdinc" "-isystem" compiler_headers? "-iquote" headers "-fsyntax-only" "program.c"], path, [:])?
+        if alone.code != 0 {
+            return Err("the C needs the C library: {alone.errors}")
         }
     }
     flags += ["-lm" "-o" "sample"]

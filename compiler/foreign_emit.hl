@@ -19,7 +19,7 @@ CEmitter {
             source += "    hilen_refuse_null({raw}, \"{name}\");\n"
         }
         if c_inner(ty) == TEXT_TYPE {
-            source += "    h_extend(&{field}, {raw}, strlen({raw}));\n"
+            source += "    h_extend(&{field}, {raw}, __builtin_strlen({raw}));\n"
             if not release_name.is_empty {
                 source += "    {release_name}((void *){raw});\n"
             }

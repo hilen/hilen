@@ -4,9 +4,11 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <poll.h>
+#include <pthread.h>
 #include <signal.h>
 #include <spawn.h>
 #include <sys/socket.h>
+#include <sys/types.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -15,6 +17,17 @@
 
 #include "memory.h"
 #include "process.h"
+
+typedef struct HilenChild {
+    _Atomic size_t refs;
+    pthread_mutex_t lock;
+    pid_t pid, original;
+    bool detached;
+    int input;
+    int output;
+    int errors;
+    int code;
+} HilenChild;
 
 extern char **environ;
 
@@ -247,7 +260,7 @@ static int hilen_process(const Launch *launch, bool collect, Stream streams[2], 
 }
 
 Result_Captured Captured_execute(TextView program, const Array *arguments, TextView folder,
-                                 const Array *variables, bool collect) {
+                                 const Array *variables, int32_t collect) {
     Launch launch = {};
     int error = hilen_prepare_launch(&launch, program, arguments, folder, variables);
     Stream streams[2] = {
@@ -308,8 +321,14 @@ static int redirect_path(posix_spawn_file_actions_t *actions, int fd, const char
 }
 
 HilenChild *hl_child_open(const char *program, const uint8_t *args, size_t count,
-                          const char *folder, const uint8_t *vars, size_t size,
-                          const char *in, const char *out_path, const char *err_path, bool detached) {
+                          const uint8_t *vars, size_t size, const uint8_t *places, size_t length,
+                          int32_t detached) {
+    Array paths = split_arguments(places, length);
+    if (paths.count != 4) hilen_stop("a child takes a folder and 3 streams");
+    const Text *path = (const Text *)paths.data;
+    const char *folder = path[0].view.bytes, *in = path[1].view.bytes;
+    const char *out_path = path[2].view.bytes, *err_path = path[3].view.bytes;
+    free(paths.data);
     Array arguments = split_arguments(args, count);
     Array variables = split_arguments(vars, size);
     Launch launch = {};
@@ -412,7 +431,7 @@ static int64_t child_io(ssize_t n) {
     return errno == EAGAIN || errno == EINTR ? -2 : -1;
 }
 
-int64_t hl_child_read(HilenChild *child, bool errors, uint8_t *data, size_t count) {
+int64_t hl_child_read(HilenChild *child, int32_t errors, uint8_t *data, size_t count) {
     return child_io(read(errors ? child->errors : child->output, data, count));
 }
 
@@ -433,7 +452,7 @@ void hl_child_eof(HilenChild *child) {
     pthread_mutex_unlock(&child->lock);
 }
 
-int32_t hl_child_signal(HilenChild *child, bool force) {
+int32_t hl_child_signal(HilenChild *child, int32_t force) {
     return hl_child_send(child, force ? SIGKILL : SIGTERM);
 }
 

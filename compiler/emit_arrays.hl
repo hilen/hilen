@@ -73,7 +73,7 @@ CEmitter {
             shared_lifetime(ty, drop)
         } else if ty == TEXT_TYPE {
             if drop {
-                source += "    if (value.owner && !--value.owner->refs) \{ free(value.owner); hilen_live--; }\n"
+                source += "    if (value.owner && !--value.owner->refs) \{ hl_free(value.owner); hilen_live--; }\n"
             } else {
                 source += "    if (value.owner) value.owner->refs++;\n"
             }
@@ -81,7 +81,7 @@ CEmitter {
             if drop {
                 source += "    if (!value || --value->refs) return;\n    hilen_live--;\n"
                 if item >= 0 {
-                    source += "    if (value->owner) \{ h_drop{ty}(value->owner); free(value); return; }\n"
+                    source += "    if (value->owner) \{ h_drop{ty}(value->owner); hl_free(value); return; }\n"
                 }
                 if owning.contains(item) {
                     element = type_name(item)
@@ -94,7 +94,7 @@ CEmitter {
                 if owning.contains(key) {
                     source += "    for (int64_t i = 0; i < value->count; i++) h_drop{key}(((HPair{ty}*)value->data)[i].key);\n"
                 }
-                source += "    free(value->data);\n    free(value);\n"
+                source += "    hl_free(value->data);\n    hl_free(value);\n"
             } else {
                 source += "    if (value) value->refs++;\n"
             }

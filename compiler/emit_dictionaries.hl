@@ -7,7 +7,7 @@ CEmitter {
             return "h_compare({first}, {second}) == 0"
         }
         if real_type(ty) {
-            return "({first} == {second} || (isnan({first}) && isnan({second})))"
+            return "({first} == {second} || (__builtin_isnan({first}) && __builtin_isnan({second})))"
         }
         if ty <= LAST_BUILTIN or not program.types[ty].variants.is_empty and program.types[ty].payloads.is_empty {
             return "{first} == {second}"
@@ -89,7 +89,7 @@ CEmitter {
         print_value(mapped, "pairs[{position}].value", true, "stream")
         source += "    }\n    h_char(']', stream);\n"
         if key == TEXT_TYPE {
-            source += "    free(order);\n"
+            source += "    hl_free(order);\n"
         }
     }
 

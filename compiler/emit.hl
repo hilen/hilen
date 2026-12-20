@@ -352,7 +352,30 @@ CEmitter {
         } else {
             ""
         }
-        "{storage}{type_name(func.result)} {symbol_name(id)}({args})"
+        "{storage}{result_type(id)} {symbol_name(id)}({args})"
+    }
+
+    // Code built for an Apple system expects a result narrower than 32 bits to
+    // come widened, and a library built with the Linux rules does not widen it,
+    // so a function that another object can call returns it as `int32_t`.
+    result_type(id: I64) {
+        ty = program.functions[id].result
+        if symbols.contains(id) or not narrow_value(ty) {
+            return type_name(ty)
+        }
+        "int32_t"
+    }
+
+    narrow_value(ty: I64) {
+        if ty == BOOL_TYPE or ty == I8_TYPE or ty == BYTE_TYPE or ty == I16_TYPE or ty == U16_TYPE or compact.contains(ty) {
+            return true
+        }
+        if ty <= LAST_BUILTIN or not defined.contains(ty) or not program.types[ty].c_type.is_empty {
+            return false
+        }
+        item = program.types[ty]
+        standard = item.family == "Result" or item.family == "Option"
+        not standard and item.payloads.is_empty and not item.variants.is_empty and item.variants.count <= 256
     }
 
     c_imports -> Text {
@@ -533,7 +556,7 @@ CEmitter {
         } else if runtime {
             source += "int main() \{\n"
         } else {
-            source += "int main() \{\n    atexit(h_report_memory);\n"
+            source += "int main() \{\n    hl_at_exit(h_report_memory);\n"
         }
         call = "h_fn{program.entry}_{entry}()"
         if result == UNIT_TYPE {
@@ -544,8 +567,8 @@ CEmitter {
         } else {
             ty = type_name(result)
             source += "    {ty} value = {call};\n"
-            print_value(result, "value", false, "(HWriter)\{.file = stdout}")
-            source += "    putchar('\\n');\n"
+            print_value(result, "value", false, "(HWriter)\{.stream = HILEN_STREAM_OUTPUT}")
+            source += "    h_char('\\n', (HWriter)\{.stream = HILEN_STREAM_OUTPUT});\n"
             if owning.contains(result) {
                 source += "    h_drop{result}(value);\n"
             }
@@ -622,10 +645,7 @@ generate_build(program: TypedProgram, name: Text, split_templates: Bool) -> Resu
     }
     if runtime {
         prefix = "#include \"std/std.h\"\n"
-        if emitter.program.headers.is_empty {
-            prefix += "#include <math.h>\n"
-        }
-        else {
+        if not emitter.program.headers.is_empty {
             prefix += emitter.c_imports() + "#define HILEN_IMPORTED_HEADERS\n"
         }
         if not emitter.specializations.is_empty {

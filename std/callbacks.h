@@ -34,7 +34,7 @@ extern hilen_element_callback hilen_write_double_callback;
 extern hilen_element_callback hilen_write_float_callback;
 extern hilen_element_callback hilen_write_bool_callback;
 
-bool Text_same_callback(const void *first, const void *second);
+int32_t Text_same_callback(const void *first, const void *second);
 uint64_t Text_hash_callback(const void *ptr);
 
 #endif

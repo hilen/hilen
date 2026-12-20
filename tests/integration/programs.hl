@@ -36,7 +36,7 @@ test a_number_from_c_needs_no_local {
     program = successful(trial.clone())
     expect(program.output == `5
     `)
-    expect(trial.generated.contains(`    return sqrt(pow(self->x, 2.0) + pow(self->y, 2.0));
+    expect(trial.generated.contains(`    return __builtin_sqrt(__builtin_pow(self->x, 2.0) + __builtin_pow(self->y, 2.0));
     `))
     expect(not trial.generated.contains("raw"))
 }

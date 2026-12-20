@@ -1,6 +1,4 @@
-JSON_RUNTIME = `#include <stdarg.h>
-
-typedef struct HJson {
+JSON_RUNTIME = `typedef struct HJson {
     HText input;
     HText error;
     HText path;
@@ -11,7 +9,7 @@ typedef struct HJson {
 } HJson;
 
 static inline void j_put(HJson *j, const char *s) {
-    h_extend(&j->out, s, strlen(s));
+    h_extend(&j->out, s, __builtin_strlen(s));
 }
 
 static void j_line(HJson *j) {
@@ -60,8 +58,7 @@ static void j_quoted(HJson *j, HText text) {
             case '\b': j_put(j, "\\b"); break;
             case '\f': j_put(j, "\\f"); break;
             default: {
-                char hex[7] = {0};
-                snprintf(hex, sizeof hex, "\\u%04x", c);
+                char hex[7] = {'\\', 'u', '0', '0', "0123456789abcdef"[c >> 4], "0123456789abcdef"[c & 15], 0};
                 j_put(j, hex);
             }
         }
@@ -72,23 +69,28 @@ static void j_quoted(HJson *j, HText text) {
 
 static void j_field(HJson *j, const char *name) {
     if (j->path.size) h_extend(&j->path, ".", 1);
-    h_extend(&j->path, name, strlen(name));
+    h_extend(&j->path, name, __builtin_strlen(name));
 }
 
 static void j_index(HJson *j, int64_t i) {
-    char text[32] = {0};
-    int n = snprintf(text, sizeof text, "[%lld]", (long long)i);
-    h_extend(&j->path, text, n);
+    HWriter path = {.text = &j->path};
+    h_char('[', path);
+    h_whole(path, (unsigned __int128)(__int128)i, i < 0);
+    h_char(']', path);
 }
 
 static void j_real_error(HJson *j, double number) {
-    fprintf(stderr, "error: json cannot write %g", number);
-    if (j->path.size) fprintf(stderr, ", at %.*s", (int)j->path.size, j->path.bytes);
-    fputc('\n', stderr);
-    exit(1);
+    h_report("error: json cannot write %s", number != number ? "nan" : number > 0 ? "inf" : "-inf", 0, 0, 0);
+    if (j->path.size) {
+        h_report(", at ", "", 0, 0, 0);
+        hl_write(HILEN_STREAM_ERRORS, j->path.bytes, j->path.size);
+    }
+    hl_write(HILEN_STREAM_ERRORS, "\n", 1);
+    hl_exit(1);
 }
 
-static bool j_error(HJson *j, const char *format, ...) {
+/* Each %s of message writes name and each %t writes the found text. */
+static bool j_error(HJson *j, const char *message, const char *name, const char *found, size_t size) {
     if (j->error.size) return false;
     size_t line = 1, col = 1;
     for (size_t i = 0; i < j->at; ++i) {
@@ -96,32 +98,29 @@ static bool j_error(HJson *j, const char *format, ...) {
         if (c == '\n') { ++line; col = 1; }
         else if ((c & 192) != 128) ++col;
     }
+    HWriter error = {.text = &j->error};
     if (j->path.size) {
-        h_extend(&j->error, j->path.bytes, j->path.size);
-        h_extend(&j->error, " at ", 4);
+        h_bytes(j->path.bytes, j->path.size, error);
+        h_string(" at ", error);
     }
-    char where[64] = {0};
-    int length = snprintf(where, sizeof where, "%zu:%zu: ", line, col);
-    h_extend(&j->error, where, length);
-    va_list args, copy;
-    va_start(args, format);
-    va_copy(copy, args);
-    int size = vsnprintf(NULL, 0, format, copy);
-    va_end(copy);
-    char *message = size < 0 ? NULL : malloc((size_t)size + 1);
-    if (!message) h_fail(__builtin_FILE(), __builtin_LINE(), "cannot format JSON error");
-    vsnprintf(message, (size_t)size + 1, format, args);
-    va_end(args);
-    h_extend(&j->error, message, size);
-    free(message);
+    h_whole(error, line, false);
+    h_char(':', error);
+    h_whole(error, col, false);
+    h_string(": ", error);
+    for (const char *mark; (mark = __builtin_strchr(message, '%')); message = mark + 2) {
+        h_bytes(message, (size_t)(mark - message), error);
+        if (mark[1] == 's') h_string(name, error);
+        else h_bytes(found, size, error);
+    }
+    h_string(message, error);
     return false;
 }
 
 static bool j_expected(HJson *j, const char *what) {
-    if (j->at == j->input.size) return j_error(j, "expected %s, found the end of the text", what);
+    if (j->at == j->input.size) return j_error(j, "expected %s, found the end of the text", what, "", 0);
     size_t end = j->at + 1;
     while (end < j->input.size && (j->input.bytes[end] & 192) == 128) ++end;
-    return j_error(j, "expected %s, found \"%.*s\"", what, (int)(end - j->at), j->input.bytes + j->at);
+    return j_error(j, "expected %s, found \"%t\"", what, j->input.bytes + j->at, end - j->at);
 }
 
 static inline unsigned char j_peek(HJson *j) {
@@ -129,7 +128,7 @@ static inline unsigned char j_peek(HJson *j) {
 }
 
 static inline void j_space(HJson *j) {
-    while (j_peek(j) && strchr(" \t\r\n", j_peek(j))) ++j->at;
+    while (j_peek(j) && __builtin_strchr(" \t\r\n", j_peek(j))) ++j->at;
 }
 
 static bool j_take(HJson *j, unsigned char c) {
@@ -140,8 +139,8 @@ static bool j_take(HJson *j, unsigned char c) {
 }
 
 static bool j_word(HJson *j, const char *s) {
-    size_t len = strlen(s);
-    if (len > j->input.size - j->at || memcmp(j->input.bytes + j->at, s, len)) return false;
+    size_t len = __builtin_strlen(s);
+    if (len > j->input.size - j->at || __builtin_memcmp(j->input.bytes + j->at, s, len)) return false;
     j->at += len;
     return true;
 }
@@ -164,7 +163,10 @@ static bool j_string(HJson *j, HText *text) {
     ++j->at;
     while (j->at < j->input.size) {
         unsigned char c = j_peek(j);
-        if (c < 32) return j_error(j, "a text holds a byte below 32 only as an escape, found the byte %u", c);
+        if (c < 32) {
+            char digits[2] = {(char)('0' + c / 10), (char)('0' + c % 10)};
+            return j_error(j, "a text holds a byte below 32 only as an escape, found the byte %t", "", digits + (c < 10), 2 - (c < 10));
+        }
         ++j->at;
         if (c == '"') return true;
         if (c == '\\') {
@@ -175,12 +177,12 @@ static bool j_string(HJson *j, HText *text) {
                 int code = j_hex(j);
                 if (code < 0) return false;
                 if (code >= 0xd800 && code < 0xdc00) {
-                    if (!j_word(j, "\\u")) return j_error(j, "a high half of a pair of escapes has no low half behind it");
+                    if (!j_word(j, "\\u")) return j_error(j, "a high half of a pair of escapes has no low half behind it", "", "", 0);
                     int low = j_hex(j);
-                    if (low < 0xdc00 || low >= 0xe000) return j_error(j, "a high half of a pair of escapes has no low half behind it");
+                    if (low < 0xdc00 || low >= 0xe000) return j_error(j, "a high half of a pair of escapes has no low half behind it", "", "", 0);
                     code = 0x10000 + (code - 0xd800) * 1024 + low - 0xdc00;
                 } else if (code >= 0xdc00 && code < 0xe000) {
-                    return j_error(j, "a low half of a pair of escapes stands with no high half in front of it");
+                    return j_error(j, "a low half of a pair of escapes stands with no high half in front of it", "", "", 0);
                 }
                 int n = code < 128 ? 1 : code < 2048 ? 2 : code < 65536 ? 3 : 4;
                 char bytes[4] = {0};
@@ -190,7 +192,7 @@ static bool j_string(HJson *j, HText *text) {
                 continue;
             }
             const char *names = "\"\\/bfnrt";
-            const char *letter = strchr(names, c);
+            const char *letter = __builtin_strchr(names, c);
             if (!letter) { --j->at; return j_expected(j, "an escape"); }
             c = "\"\\/\b\f\n\r\t"[letter - names];
         }
@@ -228,19 +230,14 @@ static bool j_number(HJson *j, const char *name, int bits, bool sign, unsigned _
     size_t length = j->at - start;
     unsigned __int128 size = 0;
     if (real || fraction) {
-        char *str = malloc(length + 1);
-        if (!str) h_fail(__builtin_FILE(), __builtin_LINE(), "out of memory");
-        memcpy(str, first, length);
-        str[length] = 0;
-        double number = strtod(str, NULL);
-        free(str);
+        double number = hl_parse_real(first, length);
         if (real) { *real = number; return true; }
-        if (floor(number) != number) {
+        if (__builtin_floor(number) != number) {
             j->at = start;
-            return j_error(j, "expected a whole number, found %.*s", (int)length, first);
+            return j_error(j, "expected a whole number, found %t", "", first, length);
         }
-        if (fabs(number) >= 0x1p127) goto overflow;
-        size = (unsigned __int128)fabs(number);
+        if (__builtin_fabs(number) >= 0x1p127) goto overflow;
+        size = (unsigned __int128)__builtin_fabs(number);
     } else {
         for (size_t i = digits; i < j->at; ++i) {
             unsigned digit = j->input.bytes[i] - '0';
@@ -257,15 +254,15 @@ static bool j_number(HJson *j, const char *name, int bits, bool sign, unsigned _
     return true;
 overflow:
     j->at = start;
-    return j_error(j, "expected a number that fits in %s, found %.*s", name, (int)length, first);
+    return j_error(j, "expected a number that fits in %s, found %t", name, first, length);
 }
 
 static inline bool j_named(HText key, const char *name) {
-    return key.size == strlen(name) && (!key.size || !memcmp(key.bytes, name, key.size));
+    return key.size == __builtin_strlen(name) && (!key.size || !__builtin_memcmp(key.bytes, name, key.size));
 }
 
 static bool j_skip(HJson *j, unsigned nesting) {
-    if (nesting > 512) return j_error(j, "JSON nesting too deep");
+    if (nesting > 512) return j_error(j, "JSON nesting too deep", "", "", 0);
     if (j_word(j, "true") || j_word(j, "false") || j_word(j, "null")) return true;
     unsigned char c = j_peek(j);
     if (c == '"') {

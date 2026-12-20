@@ -39,7 +39,7 @@ CEmitter {
             read_json_struct(ty, item)?
         }
         source += "}\n\nstatic bool j_read{ty}(HJson *j, {name} *out) \{\n"
-        source += "    if (j->depth >= 512) return j_error(j, \"JSON nesting too deep\");\n    j->depth++;\n    j_space(j);\n"
+        source += "    if (j->depth >= 512) return j_error(j, \"JSON nesting too deep\", \"\", \"\", 0);\n    j->depth++;\n    j_space(j);\n"
         source += "    bool valid = j_value{ty}(j, out);\n    j->depth--;\n    return valid;\n}\n"
         Ok
     }
@@ -76,7 +76,7 @@ CEmitter {
                 value(default_id)?
                 source += "        out->{field_path(owner, field)} = t{default_id};\n    }\n"
             } else if program.types[slot.ty].family != "Option" {
-                source += "    if (!seen{field}) \{ j->at = opened; return j_error(j, \"the key \\\"{slot.name}\\\" is missing\"); }\n"
+                source += "    if (!seen{field}) \{ j->at = opened; return j_error(j, \"the key \\\"{slot.name}\\\" is missing\", \"\", \"\", 0); }\n"
             }
         }
         if item.destructor >= 0 {
@@ -94,7 +94,7 @@ CEmitter {
         if integer_type(key) or real_type(key) {
             source += "        HText text = \{0};\n        if (!j_string(j, &text)) \{ h_drop4(text); return false; }\n"
             source += "        HJson k = \{.input = text};\n        if (!j_read{key}(&k, &pair.key) || k.at != text.size) \{\n"
-            source += "            j->at = start;\n            j_error(j, \"expected a key that is a number of the type {program.types[key].name}, found \\\"%.*s\\\"\", (int)text.size, text.bytes ? text.bytes : \"\");\n"
+            source += "            j->at = start;\n            j_error(j, \"expected a key that is a number of the type {program.types[key].name}, found \\\"%t\\\"\", \"\", text.bytes ? text.bytes : \"\", text.size);\n"
             source += "            h_drop4(k.error);\n            h_drop4(text);\n            return false;\n        }\n        h_drop4(text);\n"
         } else {
             source += "        if (!j_read{key}(j, &pair.key)) goto bad;\n"

@@ -59,7 +59,7 @@ static socklen_t numeric(const char *address, int64_t port, struct sockaddr_stor
     return 0;
 }
 
-HilenSocket *tcp_open(const char *address, int64_t port, bool server) {
+HilenSocket *tcp_open(const char *address, int64_t port, int32_t server) {
     struct sockaddr_storage addr = {};
     socklen_t size = numeric(address, port, &addr);
     if (!size) { errno = EINVAL; return failed(-1); }
@@ -269,7 +269,7 @@ const char *hl_net_lookup_poll(void *handle, double seconds) {
     return query->address;
 }
 
-const char *hl_address(HilenSocket *s, bool remote) {
+const char *hl_address(HilenSocket *s, int32_t remote) {
     static thread_local char result[128] = {};
     struct sockaddr_storage addr = {};
     socklen_t len = sizeof addr;
@@ -301,7 +301,7 @@ const char *hl_interface(int64_t index) {
     return result;
 }
 
-HilenSocket *hl_udp_open(const char *address, int64_t port, bool server) {
+HilenSocket *hl_udp_open(const char *address, int64_t port, int32_t server) {
     struct sockaddr_storage addr = {};
     socklen_t len = numeric(address, port, &addr);
     if (!len) { errno = EINVAL; return failed(-1); }
@@ -312,7 +312,7 @@ HilenSocket *hl_udp_open(const char *address, int64_t port, bool server) {
     return owned(fd);
 }
 
-HilenSocket *hl_unix_open(const char *path, bool server) {
+HilenSocket *hl_unix_open(const char *path, int32_t server) {
     struct sockaddr_un address = { .sun_family = AF_UNIX };
     if (!*path || strlen(path) >= sizeof address.sun_path) {
         errno = EINVAL;

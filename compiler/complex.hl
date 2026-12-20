@@ -43,20 +43,20 @@ Resolver {
 }
 
 COMPLEX_RUNTIME = `#include "std/complex.hl.h"
-static double complex h_power_complex(double complex base, double complex exponent) {
-    double r = creal(exponent);
-    if (cimag(exponent) == 0 && isfinite(r) && r == floor(r)) {
-        double complex result = 1;
-        double n = fabs(r);
+static _Complex double h_power_complex(_Complex double base, _Complex double exponent) {
+    double r = __builtin_creal(exponent);
+    if (__builtin_cimag(exponent) == 0 && __builtin_isfinite(r) && r == __builtin_floor(r)) {
+        _Complex double result = 1;
+        double n = __builtin_fabs(r);
         while (n > 0) {
-            if (fmod(n, 2) != 0) result *= base;
-            n = floor(n / 2);
+            if (__builtin_fmod(n, 2) != 0) result *= base;
+            n = __builtin_floor(n / 2);
             if (n > 0) base *= base;
         }
         return r < 0 ? 1 / result : result;
     }
-    if (cabs(base) == 0 && r > 0) return 0;
-    return cexp(clog(base) * exponent);
+    if (__builtin_cabs(base) == 0 && r > 0) return 0;
+    return __builtin_cexp(__builtin_clog(base) * exponent);
 }
 
 `
@@ -65,19 +65,19 @@ CEmitter {
     complex_arg(id: I64) -> Text {
         ty = program.expressions[id].ty
         if program.types[ty].family != "Complex" {
-            return "((double complex)t{id})"
+            return "((_Complex double)t{id})"
         }
         fields = program.types[ty].fields
-        "(t{id}.f{fields[0]} + t{id}.f{fields[1]} * I)"
+        "__builtin_complex(t{id}.f{fields[0]}, t{id}.f{fields[1]})"
     }
 
     complex_operation(id: I64, expr: ProgramExpr, line: Text) -> Result {
         token = program.token(expr.site)
         ty = type_name(expr.ty)
-        text = "I"
+        text = "__builtin_complex(0.0, 1.0)"
         if expr.args.is_empty {
             if token.kind == LexKind.Imaginary {
-                text = "({token.real} * I)"
+                text = "__builtin_complex(0.0, {real_literal(token.real)})"
             }
         } else {
             for arg in expr.args { value(arg)? }
@@ -87,19 +87,19 @@ CEmitter {
                     text = "-{left}"
                 }
                 else if token.value == "abs" {
-                    text = "cabs({left})"
+                    text = "__builtin_cabs({left})"
                 }
                 else if token.value == "arg" {
-                    text = "carg({left})"
+                    text = "__builtin_carg({left})"
                 }
                 else if token.value == "conj" {
-                    text = "conj({left})"
+                    text = "__builtin_conj({left})"
                 }
                 else if token.value == "exp" {
-                    text = "cexp({left})"
+                    text = "__builtin_cexp({left})"
                 }
                 else if token.value == "log" {
-                    text = "clog({left})"
+                    text = "__builtin_clog({left})"
                 }
                 else {
                     return Err(program.problem(expr.site, "unknown complex operation"))
@@ -125,8 +125,8 @@ CEmitter {
             source += "{line}    double t{id} = {text};\n"
         } else {
             fields = program.types[expr.ty].fields.clone()
-            source += "{line}    double complex z{id} = {text};\n"
-            source += "    {ty} t{id} = \{.f{fields[0]} = creal(z{id}), .f{fields[1]} = cimag(z{id})};\n"
+            source += "{line}    _Complex double z{id} = {text};\n"
+            source += "    {ty} t{id} = \{.f{fields[0]} = __builtin_creal(z{id}), .f{fields[1]} = __builtin_cimag(z{id})};\n"
         }
         Ok
     }

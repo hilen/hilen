@@ -66,6 +66,6 @@ int64_t hl_file_read(HilenFile *file, uint8_t *data, size_t count) { return -1; 
 int32_t hl_file_write(HilenFile *file, const uint8_t *data, size_t count) { return -1; }
 int64_t hl_file_seek(HilenFile *file, int64_t offset, int32_t origin) { return -1; }
 int32_t hl_file_flush(HilenFile *file) { return -1; }
-int32_t hl_file_lock(HilenFile *file, bool release, bool wait) { return -1; }
+int32_t hl_file_lock(HilenFile *file, int32_t release, int32_t wait) { return -1; }
 int32_t hl_file_permissions(const char *path, int64_t mode) { return -1; }
-const char *hl_temp_path(bool folder) { return ""; }
+const char *hl_temp_path(int32_t folder) { return ""; }

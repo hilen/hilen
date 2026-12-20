@@ -18,7 +18,7 @@ CEmitter {
                 source += "        h_drop{mapped}(found{id}->value);\n"
             }
             source += "        HPair{ty} *end = (HPair{ty}*){base}->data + --{base}->count;\n"
-            source += "        memmove(found{id}, found{id} + 1, (size_t)(end - found{id}) * sizeof *end);\n    }\n"
+            source += "        __builtin_memmove(found{id}, found{id} + 1, (size_t)(end - found{id}) * sizeof *end);\n    }\n"
         } else if expr.target == -4 {
             source += "{line}    bool t{id} = !h_find{ty}({base}, t{arg});\n"
             source += "    h_put{ty}({base}, (HPair{ty})\{.key = t{arg}, .value = true}, __builtin_FILE(), __builtin_LINE());\n"

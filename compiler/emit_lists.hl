@@ -116,7 +116,7 @@ CEmitter {
             fresh = "t{expr.args[2]}"
             source += "    if ({at} < 0 || {at} > {base}->count) h_bad_index({at}, {base}->count);\n"
             source += "    h_append({base}, &{fresh}, sizeof({item}), __builtin_FILE(), __builtin_LINE());\n"
-            source += "    memmove({items} + {at} + 1, {items} + {at}, ({base}->count - 1 - {at}) * sizeof({item}));\n"
+            source += "    __builtin_memmove({items} + {at} + 1, {items} + {at}, ({base}->count - 1 - {at}) * sizeof({item}));\n"
             source += "    {items}[{at}] = {fresh};\n"
         } else if name == "remove" {
             at = "t{expr.args[1]}"
@@ -125,7 +125,7 @@ CEmitter {
                 source += "    h_drop{element}({items}[{at}]);\n"
             }
             source += "    {base}->count--;\n"
-            source += "    memmove({items} + {at}, {items} + {at} + 1, ({base}->count - {at}) * sizeof({item}));\n"
+            source += "    __builtin_memmove({items} + {at}, {items} + {at} + 1, ({base}->count - {at}) * sizeof({item}));\n"
         } else {
             return Err(program.problem(expr.site, "cannot emit {name}"))
         }

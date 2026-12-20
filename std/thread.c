@@ -255,7 +255,7 @@ void hilen_mutex_load(int64_t id, void *result) {
     hilen_unlock(id);
 }
 
-int64_t hilen_guard(int64_t id, bool wait, bool interruptible) {
+int64_t hilen_guard(int64_t id, int32_t wait, int32_t interruptible) {
     if (!acquire((Locked *)(intptr_t)id, wait, interruptible)) {
         return 0;
     }
@@ -343,7 +343,7 @@ bool hilen_send(int64_t id, const void *value) {
     return true;
 }
 
-bool hilen_receive(int64_t id, void *result, bool wait) {
+bool hilen_receive(int64_t id, void *result, int32_t wait) {
     Queue *queue = (Queue *)(intptr_t)id;
     if (!enter(&queue->waiters, wait)) {
         return false;
@@ -451,7 +451,7 @@ HilenGate hl_semaphore(int64_t count) {
     return sem;
 }
 
-HilenSlot hl_permit(HilenGate gate, bool wait) {
+HilenSlot hl_permit(HilenGate gate, int32_t wait) {
     HilenSemaphore *sem = gate;
     if (!enter(&sem->waiters, wait)) return 0;
     while (!sem->available) {

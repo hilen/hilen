@@ -87,11 +87,11 @@ test a_print_with_values_in_braces_is_1_call {
     Peter: 10
     5 0 5 -5
     `)
-    expect(c.contains(`hilen_printf("%t is %d years old\n", name, b);`))
-    expect(c.contains(`hilen_printf("%d %u %D %U %F %f %b 100%%\n", (int64_t)small, (uint64_t)big, wide, huge, half, real, yes);`))
-    expect(c.contains(`hilen_printf("Point { x: %d y: %d }", p.x, p.y);`))
-    expect(c.contains(`hilen_format("%t: %d", name, b)`))
-    expect(c.contains(`hilen_printf("%d %d %d %d\n", int64_add(2, 3), int64_mul(a, 0), (int64_t)5, (int64_t)(-5));`))
+    expect(c.contains(`hilen_print_parts("%t is %d years old\n", (HilenPart[]){{.text = name}, {.whole = b}}, 2);`))
+    expect(c.contains(`hilen_print_parts("%d %u %D %U %F %f %b 100%%\n", (HilenPart[]){{.whole = (int64_t)small}, {.natural = (uint64_t)big}, {.wide = wide}, {.wide_natural = huge}, {.real = half}, {.real = real}, {.truth = yes}}, 7);`))
+    expect(c.contains(`hilen_print_parts("Point { x: %d y: %d }", (HilenPart[]){{.whole = p.x}, {.whole = p.y}}, 2);`))
+    expect(c.contains(`hilen_format_parts("%t: %d", (HilenPart[]){{.text = name}, {.whole = b}}, 2)`))
+    expect(c.contains(`hilen_print_parts("%d %d %d %d\n", (HilenPart[]){{.whole = int64_add(2, 3)}, {.whole = int64_mul(a, 0)}, {.whole = (int64_t)5}, {.whole = (int64_t)(-5)}}, 4);`))
     expect(not c.contains(`hilen_print_begin`))
     expect(c.contains(`Array_write(words, &table_Text_list);`))
     expect(c.contains(`    .write = hilen_write_text_callback,

@@ -205,7 +205,7 @@ CEmitter {
                 return ""
             }
             if token.kind == LexKind.Caret {
-                return "pow({left}, {right})"
+                return "__builtin_pow({left}, {right})"
             }
             if token.kind != LexKind.Plus and token.kind != LexKind.Minus and token.kind != LexKind.Star and token.kind != LexKind.Slash {
                 return ""
@@ -222,7 +222,7 @@ CEmitter {
                 return ""
             }
             if expr.target == MATH_CALL and token.value == "sqrt" {
-                return "sqrt({input})"
+                return "__builtin_sqrt({input})"
             }
             if symbols.contains(expr.target) {
                 f = program.functions[expr.target]

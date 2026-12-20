@@ -6,7 +6,7 @@ CEmitter {
             return standard_format(expr, true)
         }
         if ty == TEXT_TYPE {
-            return Some("hilen_printf(\"%t\\n\", {standard_view(id)?})")
+            return Some("hilen_print_text_line({standard_view(id)?})")
         }
         if ty == INT_TYPE {
             return Some("hilen_print_int64_line({standard_value(id, false)?})")
@@ -46,16 +46,16 @@ CEmitter {
 
     standard_fields(ty: I64, name: Text, title: Text) -> Text? {
         format = "{title} \{"
-        args = ""
+        args: [Text] = []
         for field in program.types[ty].fields.clone() {
             if program.locals[field].ty != INT_TYPE {
                 return standard_record(ty, name, title)
             }
             format += " {program.locals[field].name}: %d"
-            args += ", {name}.{field_path(ty, field)}"
+            args.append(".whole = {name}.{field_path(ty, field)}")
         }
         format += " }"
-        Some("    hilen_printf({c_quoted(format)}{args});\n")
+        Some("    hilen_print_parts({c_quoted(format)}{print_parts(args)});\n")
     }
 
     standard_format(expr: ProgramExpr, line: Bool) -> Text? {
@@ -90,14 +90,16 @@ CEmitter {
             ty = program.expressions[id].ty
             if ty == TEXT_TYPE {
                 format += "%t"
-                args.append(standard_view(id)?)
+                args.append(".text = {standard_view(id)?}")
             } else if integer_type(ty) {
                 val = standard_value(id, false)?
+                field = ".wide"
                 if ty == WIDE_TYPE {
                     format += "%D"
                 }
                 else if ty == WIDE_UNSIGNED_TYPE {
                     format += "%U"
+                    field = ".wide_natural"
                 }
                 else {
                     signed = integer_spec(ty).signed
@@ -105,6 +107,11 @@ CEmitter {
                         "%d"
                     } else {
                         "%u"
+                    }
+                    field = if signed {
+                        ".whole"
+                    } else {
+                        ".natural"
                     }
                     cast = if signed {
                         "int64_t"
@@ -119,7 +126,7 @@ CEmitter {
                         val = "({cast}){val}"
                     }
                 }
-                args.append(val)
+                args.append("{field} = {val}")
             } else if real_type(ty) or ty == BOOL_TYPE {
                 format += if ty == BOOL_TYPE {
                     "%b"
@@ -128,7 +135,12 @@ CEmitter {
                 } else {
                     "%F"
                 }
-                args.append(standard_value(id, false)?)
+                field = if ty == BOOL_TYPE {
+                    ".truth"
+                } else {
+                    ".real"
+                }
+                args.append("{field} = {standard_value(id, false)?}")
             } else {
                 return None
             }
@@ -137,15 +149,17 @@ CEmitter {
             format += "\n"
         }
         name = if line {
-            "hilen_printf"
+            "hilen_print_parts"
         } else {
-            "hilen_format"
+            "hilen_format_parts"
         }
-        tail = if args.is_empty {
-            ""
-        } else {
-            ", " + args.join(", ")
-        }
-        Some("{name}({c_quoted(format)}{tail})")
+        Some("{name}({c_quoted(format)}{print_parts(args)})")
     }
+}
+
+print_parts(args: [Text]) {
+    if args.is_empty {
+        return ", NULL, 0"
+    }
+    ", (HilenPart[])\{\{" + args.join("}, \{") + "}}, {args.count}"
 }

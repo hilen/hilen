@@ -1,5 +1,4 @@
 #include <math.h>
-#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -274,11 +273,11 @@ void hilen_print_uint64_line(uint64_t value) {
     hilen_print_bytes(at, (size_t)(text + sizeof text - at));
 }
 
-void hilen_print_bool(bool value) {
+void hilen_print_bool(int32_t value) {
     hilen_print_bytes(value ? "true" : "false", value ? 4 : 5);
 }
 
-void hilen_print_bool_line(bool value) {
+void hilen_print_bool_line(int32_t value) {
     hilen_print_bytes(value ? "true\n" : "false\n", value ? 5 : 6);
 }
 
@@ -299,7 +298,7 @@ void Option_write(Option option, hilen_on_element write, const hilen_type *inner
     }
 }
 
-void Result_write(bool ok, void *value, hilen_on_element write, const hilen_type *inner) {
+void Result_write(int32_t ok, void *value, hilen_on_element write, const hilen_type *inner) {
     if (!ok) {
         hilen_write_case("Err(", value, hilen_write_text_callback, nullptr);
     } else if (write == nullptr) {
@@ -342,6 +341,13 @@ void hilen_print_text(TextView text) {
     hilen_print_bytes(text.bytes, (size_t)text.length);
 }
 
+void hilen_print_text_line(TextView text) {
+    hilen_print_hold();
+    hilen_print_bytes(text.bytes, (size_t)text.length);
+    hilen_print_bytes("\n", 1);
+    hilen_print_release();
+}
+
 void hilen_print_quoted(TextView text) {
     hilen_print_bytes("\"", 1);
     int64_t start = 0;
@@ -374,45 +380,46 @@ void hilen_print_quoted(TextView text) {
     hilen_print_bytes("\"", 1);
 }
 
-static void hilen_print_values(const char *format, va_list values) {
+static void hilen_print_values(const char *format, const HilenPart *parts, int64_t count) {
+    int64_t used = 0;
     for (const char *at = strchr(format, '%'); at != nullptr; at = strchr(format, '%')) {
         if (at > format) {
             hilen_print_bytes(format, (size_t)(at - format));
         }
+        if (at[1] != '%' && used == count) {
+            hilen_stop("a format of print has more codes than values");
+        }
         switch (at[1]) {
         case 't':
-            hilen_print_text(va_arg(values, TextView));
+            hilen_print_text(parts[used++].text);
             break;
         case 'q':
-            hilen_print_quoted(va_arg(values, TextView));
-            break;
-        case 's':
-            hilen_print_c(va_arg(values, const char *));
+            hilen_print_quoted(parts[used++].text);
             break;
         case 'd':
-            hilen_print_int64(va_arg(values, int64_t));
+            hilen_print_int64(parts[used++].whole);
             break;
         case 'u':
-            hilen_print_uint64(va_arg(values, uint64_t));
+            hilen_print_uint64(parts[used++].natural);
             break;
         case 'D': {
-            __int128 value = va_arg(values, __int128);
+            __int128 value = parts[used++].wide;
             hilen_print_int128((uint64_t)value, (uint64_t)(value >> 64), 1);
             break;
         }
         case 'U': {
-            hilen_uint128 value = va_arg(values, hilen_uint128);
+            hilen_uint128 value = parts[used++].wide_natural;
             hilen_print_int128((uint64_t)value, (uint64_t)(value >> 64), 0);
             break;
         }
         case 'f':
-            hilen_print_double(va_arg(values, double));
+            hilen_print_double(parts[used++].real);
             break;
         case 'F':
-            hilen_print_float(va_arg(values, double));
+            hilen_print_float(parts[used++].real);
             break;
         case 'b':
-            hilen_print_bool(va_arg(values, int) != 0);
+            hilen_print_bool(parts[used++].truth != 0);
             break;
         case '%':
             hilen_print_bytes("%", 1);
@@ -425,21 +432,15 @@ static void hilen_print_values(const char *format, va_list values) {
     hilen_print_bytes(format, strlen(format));
 }
 
-void hilen_printf(const char *format, ...) {
-    va_list values = {};
-    va_start(values, format);
+void hilen_print_parts(const char *format, const HilenPart *parts, int64_t count) {
     hilen_print_hold();
-    hilen_print_values(format, values);
+    hilen_print_values(format, parts, count);
     hilen_print_release();
-    va_end(values);
 }
 
-Text hilen_format(const char *format, ...) {
+Text hilen_format_parts(const char *format, const HilenPart *parts, int64_t count) {
     hilen_print_begin();
-    va_list values = {};
-    va_start(values, format);
-    hilen_print_values(format, values);
-    va_end(values);
+    hilen_print_values(format, parts, count);
     return hilen_print_end();
 }
 

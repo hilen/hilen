@@ -571,9 +571,9 @@ test a_text_constant_is_a_c_constant_and_known_texts_join {
     c = generated_c(source)
     expect(c.contains(`static const TextView GREETING = {"hello", 5};`))
     expect(c.contains(`static const TextView FULL = {"hello world", 11};`))
-    expect(c.contains(`hilen_printf("%t\n", GREETING);`))
+    expect(c.contains(`hilen_print_text_line(GREETING);`))
     expect(c.contains(`(Person){ .name = (Text){GREETING, 0} }`))
-    expect(c.contains(`hilen_printf("%t\n", (TextView){"hello!", 6});`))
+    expect(c.contains(`hilen_print_text_line((TextView){"hello!", 6});`))
     expect(c.contains(`TextView both = {"ab", 2};`))
     expect(c.contains(`Text_add(word, (TextView){"!", 1})`))
 }
@@ -619,7 +619,7 @@ test a_part_that_is_only_read_is_a_view {
       a b  a b
     `)
     c = generated_c(source)
-    expect(c.contains(`hilen_printf("%t\n", Text_trim_view(line.view));`))
+    expect(c.contains(`hilen_print_text_line(Text_trim_view(line.view));`))
     expect(c.contains(`Text_part_view(line.view, 2, 2)`))
     expect(c.contains(`Text_split_views(line.view, (TextView){" ", 1})`))
     expect(c.contains(`Text_words_views(line.view)`))

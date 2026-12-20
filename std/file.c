@@ -4,6 +4,7 @@
 
 #include <dirent.h>
 #include <errno.h>
+#include <pthread.h>
 #include <pwd.h>
 #include <stdio.h>
 #include <stdatomic.h>
@@ -15,6 +16,12 @@
 
 #include "file.h"
 #include "memory.h"
+
+typedef struct HilenFile {
+    _Atomic int refs;
+    pthread_mutex_t lock;
+    FILE *stream;
+} HilenFile;
 
 static Text hilen_reason(const char *verb, TextView path, const TextView *to,
                         const char *reason) {
@@ -575,7 +582,7 @@ int32_t hl_file_flush(HilenFile *file) {
 
 #include <sys/file.h>
 
-int32_t hl_file_lock(HilenFile *file, bool release, bool wait) {
+int32_t hl_file_lock(HilenFile *file, int32_t release, int32_t wait) {
     pthread_mutex_lock(&file->lock);
     int flags = release ? LOCK_UN : LOCK_EX | (wait ? 0 : LOCK_NB);
     int status = file->stream ? flock(fileno(file->stream), flags) : -1;
@@ -592,7 +599,7 @@ int32_t hl_file_permissions(const char *path, int64_t mode) {
     return status;
 }
 
-const char *hl_temp_path(bool folder) {
+const char *hl_temp_path(int32_t folder) {
     static thread_local char path[4096] = {};
     const char *root = getenv("TMPDIR");
     int n = snprintf(path, sizeof path, "%s/hilen-XXXXXX", root && *root ? root : "/tmp");

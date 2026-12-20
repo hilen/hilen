@@ -188,7 +188,7 @@ CEmitter {
             }
         } else {
             args = params.join(", ")
-            source += "    {ty} t{id} = {name}({args});\n"
+            source += "    {ty} t{id} = __builtin_{name}({args});\n"
         }
         Ok
     }

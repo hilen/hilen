@@ -1,10 +1,10 @@
 # Portable library files
 
-A library file that works on every system Hilen builds for. A program on
-Linux, macOS or Windows uses the same `.hllib`, and the compiler of the
-program turns it into a native object for its own machine. The program stays
-a normal program of its system, linked by the linker of that system. 1
-program file that runs on every system is no goal here.
+A Hilen library is built once for each CPU. On ARM64 that is 1 object. The
+same object links into native programs for Linux, macOS, iOS and Android, and
+later Windows. Each program is still compiled and linked for its own system,
+by the linker of that system. A library and its dependencies are never built
+again for a system. 1 program file that runs on every system is no goal here.
 
 ## Current format
 
@@ -59,13 +59,9 @@ It links only on the system it was made for, for these reasons.
 - Machine code is for 1 CPU. An x86-64 object links only into an x86-64
   program, which runs on an Apple silicon mac only under Rosetta.
 
-A tool like objconv converts an object file between ELF, COFF, OMF and
-Mach-O and renames its symbols. It changes neither the calling rules nor the
-calls into the system, so it helps only for code that calls nothing of the
-system and uses the same calling rules on both sides.
-
-The container is no problem: a `.lib` of Windows starts with the same
-`!<arch>` signature as a `.a` of Unix. The objects in it are.
+The plan below works because the ARM64 rules of the 5 systems are close
+enough. 1 set of flags removes the differences that flags can fix, and the
+boundary rules avoid the rest.
 
 ## Portable programs are another thing
 
@@ -82,98 +78,148 @@ one of the system.
   a program of it reaches them only with work of its own.
 - Virus scanners of Windows often flag its program files by mistake.
 
-A Hilen library that becomes a native object on each machine needs none of
-this. The program links the C library, the system calls and the linker of
-its own system.
+A Hilen library built once for each CPU needs none of this. The program links
+the C library, the system calls and the linker of its own system.
 
-## What is portable already
+## How 1 object travels
 
-- The export is Hilen code. A small function ships its whole body in it, so
-  the program takes it into its callers itself. A body that names what
-  `export.hl` does not give ships as `{ .. }`.
-- The C that hilen writes of a Hilen file has no code for 1 target, see
-  `compiler/emit.hl`. The C compiler of each machine lays out every struct, and
-  the table of each list type takes its sizes from it with `sizeof`.
-- The C compiler of a machine gives each call the calling rules of that
-  machine.
-- The compiler caches complete builds in `standalone/cache.hl`.
+- The library is compiled with 1 set of flags that is safe on every ARM64
+  system:
 
-## The change
+  ```
+  --target=aarch64-unknown-linux-gnu -ffreestanding -ffixed-x18 -fsigned-char
+  -fno-stack-protector -fstack-clash-protection -mno-outline-atomics
+  -fno-math-errno -fPIE -fno-omit-frame-pointer -mfix-cortex-a53-835769
+  ```
 
-- The library file holds code with no target in it. The compiler of a
-  program makes the machine code from it on its own machine at the first
-  use, and keeps it the way it keeps the object of a C file now.
-- The file can also hold ready objects for some targets, each with its
-  triple. A program on such a target compiles nothing.
+  `-fPIE` is required. With `-fno-pic` the linker of Android refuses a table
+  of pointers in read-only data.
+- The library object calls only the Hilen runtime, a few plain C functions
+  and the helpers of the C compiler. The runtime, `libhilen.a`, is built once
+  for each system and ships with `hl`. It makes the calls into the system.
+- A converter writes the same machine code into the object format of each
+  system: ELF, Mach-O or COFF.
 
-## The forms of the code
+## The boundary rules
 
-3 forms, none of them chosen.
+These hold at every call between library code and the runtime or the program:
 
-### Hilen source
+- No varargs and no `va_list`.
+- No `bool`, 8 bit or 16 bit argument by value into code built for a system.
+- No `bool`, 8 bit or 16 bit result from library code to code built for a
+  system. Code built for an Apple system expects such a result widened to 32
+  bits, and code built with the Linux rules does not widen it.
+- At most 8 integer and 8 floating point arguments.
+- No `__int128` by value.
+- No data of the C library, like `stderr` and `stdout`.
+- No `long`, `long double` or `wchar_t`.
+- No thread locals.
 
-- The export already writes Hilen code. It would write every body, not only
-  the bodies of the small functions, and also the bodies of what
-  `export.hl` keeps in the library.
-- It is the least work. The path that builds a library from a folder does
-  the rest.
-- It keeps working with a newer compiler while the language stays the same.
-- Anyone can read the code of the library.
-- Each first use parses, checks and compiles the whole library.
+## Decisions
 
-### The checked program
+- Libraries link statically into native programs. Nothing is loaded at run
+  time.
+- Linking goes by symbol name, with no versioned table of function pointers.
+- No zig, anywhere.
+- The tools of this work are written in Hilen.
+- The C dependencies are ported or rewritten in Hilen. A fork is allowed.
+  There is no `.hllib` that holds a C archive for each system.
+- Linux is 1 target. Hilen has no musl target.
+- Windows on ARM64 comes last.
 
-- The typed program in `compiler/program.hl` needs a versioned file format.
-- The form is Hilen's own, so it does not change with the C compiler.
-- The WebAssembly backend could read it too, see
-  [the WebAssembly plan](webassembly.md).
-- A first use skips the parse and the check.
-- The form changes with the compiler. A newer compiler has to read the older
-  forms, or the library is built again, which needs its source.
+## Done: the C that hilen writes needs no C library
 
-### The C
+- It includes no header of the C library. It includes only the headers of
+  the C compiler, like `stdint.h` and `stddef.h`, and the headers of `std`.
+- Plain functions are compiler builtins, like `__builtin_memcpy`,
+  `__builtin_strlen`, `__builtin_pow` and the other math functions. The C
+  compiler can still inline them.
+- Output, `exit`, the environment, memory and the parse of a real number go
+  through small runtime functions in `std/core.h`: `hl_write`, `hl_flush`,
+  `hl_exit`, `hl_at_exit`, `hl_variable`, `hl_parse_real`, `hl_alloc`,
+  `hl_alloc_zero`, `hl_resize` and `hl_free`. A program with no runtime links
+  only this 1 small object of `libhilen.a`.
+- The generated C builds each error message itself and writes it in pieces
+  with `hl_write`. It needs no memory, so it works when memory runs out.
+- A real number literal is a C literal, not a call of `strtod`.
+- `print` with values calls `hilen_print_parts` with an array of `HilenPart`.
+  `hilen_format_parts` builds a text the same way. A line of 1 text calls
+  `hilen_print_text_line`.
+- The runtime functions that took a small value by value take an `int32_t`.
+  `hl_child_open` takes 8 arguments: the folder and the 3 streams come in 1
+  packed list. `hilen_int128_shift` takes its amount through a pointer. The 4
+  callback types that compare return an `int32_t`.
+- `HilenFile` and `HilenChild` are opaque, so `file.h` and `process.h` include
+  no `stdio.h` and no `pthread.h`.
+- A function that another object can call returns a `Bool`, `I8`, `U8`,
+  `I16`, `U16` or an enum of 1 byte as an `int32_t`, see `result_type` in
+  `compiler/emit.hl`.
 
-- The C that hilen writes of each Hilen file, the one a build compiles now,
-  see `compiler/emit.hl`.
-- The `cc` of the machine that uses the library compiles it, with the
-  options of that build.
-- Anyone can read the code of the library.
-- A first use runs only `cc`, with no parse and no check of Hilen.
-- It needs the headers of the standard library it was written for, so a
-  newer compiler with other headers builds the library again, which needs
-  its source.
+How it is proven:
 
-## Needed for any form
+- Before a sample of `tests/sources/emission` is built, its C must compile
+  with `-ffreestanding -nostdinc` and only the headers of the C compiler. A
+  header of the C library then fails as a missing file, and a function or
+  data of the C library fails as undeclared.
+- The C of `libraries/log` compiles the same way. Its object names only
+  runtime functions, `memcmp`, `memcpy`, `strchr` and `strlen`, and the
+  compiler helpers `__aarch64_ldadd8_acq_rel`, `__udivti3`, `__umodti3` and
+  `__fixunsdfti`.
+- The seed builds the compiler, which then builds itself twice, and the last
+  2 builds write the same C.
+- A hand-written C object, compiled once on Linux, passes its 11 checks on
+  Linux, macOS, the iOS simulator and Android. Its files are on m1 in
+  `~/.local/share/hlport/proof`, with `elf2macho.hl`, the converter to
+  Mach-O.
 
-- The file names the target of any machine code it holds, and the loader checks
-  it, with a message that says which target the file is for.
-- The C of the standard library builds on each system. `std/file.c` and
-  `std/random.c` include POSIX headers like `dirent.h`, `unistd.h` and
-  `sys/stat.h`, which Windows does not have. See
-  [the platform plan](platforms.md).
-- The C functions of the standard library that library code calls keep the
-  same names and the same parameters on every system.
-- `import C "sqlite3"` becomes the flag `-lsqlite3`, the form of `cc`, in
-  `compiler_arguments` in `standalone/main.hl`. A linker of Windows names a
-  library another way. The file keeps the name, and the flag comes from the
-  machine that links.
-- The C library is on the machine that links, and its headers on the
-  machine that compiles. Each `import C` block names its headers, like
-  `import C "sqlite3" <sqlite3.h> {`, and the C includes them.
-- `import C` has no type for the `long` of C. A C function that takes one
-  gets `I64` or `I32` in the block. Its header gives C the real type and C
-  converts the value, so on Windows, where a `long` has 32 bits, a bigger
-  value loses its high bits.
-- Texts go to C as `char *`, and a handle as the C type its line names, like
-  `SQLite3 = sqlite3 *`, see `compiler/foreign_emit.hl`. So they have
-  the size of a pointer of the target.
-- A standalone `.hllib` can travel without its source. Registry releases
-  also provide source for a compiler that needs to build its own copy.
+Not proven yet:
+
+- A build of the new C on macOS and for the web target. The web runtime files
+  compile.
+- That an object with the portable flags links and runs with the C of hilen.
+  The proof above used hand-written C.
+
+## Left to do
+
+1. The compiler helpers `__divti3`, `__udivti3`, `__umodti3` and
+   `__fixunsdfti` leave library code or move into the runtime. They come from
+   division of 128 bit integers and from a real number turned into a 128 bit
+   integer.
+2. `libraries/log` is built once with the portable flags. Its object may name
+   only runtime functions and the plain functions `memcpy`, `memmove`,
+   `memset`, `memcmp`, `strlen`, `strchr` and the math functions.
+3. The converter goes into the compiler, in Hilen. Its start is
+   `elf2macho.hl`, which writes Mach-O for macOS, iOS and the iOS simulator.
+   It still needs COFF for Windows, unwind tables, relocations with an
+   offset to an undefined symbol, which need `ARM64_RELOC_ADDEND` on Mach-O,
+   and dead stripping with `MH_SUBSECTIONS_VIA_SYMBOLS`. The generated C
+   shares 2 counters of the runtime as data, `hilen_live` and
+   `hilen_clones`, so the converter also carries relocations to data.
+4. The converted `log` is linked and run on every target.
+5. The `.hllib` holds 1 object for each CPU. Its identity today is the output
+   of `cc -dumpmachine`, in `object_identity` of `standalone/archive.hl`.
+   `build_library` there writes the object, `standalone/runtime.hl` builds
+   `libhilen.a` for each machine, and `standalone/main.hl` has
+   `compiler_arguments`.
+6. The C dependencies become portable:
+   - a small portable C layer of own headers and code, compiled with the
+     portable flags, which calls the Hilen runtime
+   - SQLite with `SQLITE_OS_OTHER=1` and a file layer, a VFS, on the Hilen
+     runtime
+   - Expat as it is, with its debug output and its seed replaced
+   - OpenSSL as a small fork that replaces about 15 system files and adds a
+     file for threads
+   - libpq and ICU rewritten in Hilen. The rewrite of ICU also removes the
+     `dlopen` of `std/machine.c`.
+   - a regex engine, not chosen yet
+7. Windows on ARM64. The C of the runtime includes POSIX headers like
+   `dirent.h`, `unistd.h` and `sys/stat.h`, which Windows does not have, see
+   [the platform plan](platforms.md). `import C "sqlite3"` becomes the flag
+   `-lsqlite3` in `compiler_arguments`, and a linker of Windows names a
+   library another way.
 
 ## Open questions
 
-- How long the first use of a big library takes in each form. Not measured.
-- Which targets get ready objects in the file, if any.
 - How a newer compiler reads the library file of an older one.
 
 ## Sources
@@ -190,7 +236,6 @@ its own system.
 - [x/sys commit, raw syscalls are not a supported ABI on Darwin](https://go.googlesource.com/sys/+/45d26eb94bf33c7922ce3a86c8e5428d9d5193b1)
 - [golang-nuts, Go on macOS uses libc](https://groups.google.com/g/golang-nuts/c/uX8eUeyuuAY/m/CfhlczbrAwAJ)
 - [SysWhispers4, system call numbers between builds of Windows 11](https://www.mintlify.com/JoasASantos/SysWhispers4/advanced/syscall-table-updates)
-- [Debian, the objconv package](https://packages.debian.org/en/sid/objconv)
 - [Cosmopolitan](https://github.com/jart/cosmopolitan)
 - [Cosmopolitan, `libc/calls/write.c`](https://github.com/jart/cosmopolitan/blob/master/libc/calls/write.c)
 - [Cosmopolitan, `libc/dce.h`](https://github.com/jart/cosmopolitan/blob/master/libc/dce.h)

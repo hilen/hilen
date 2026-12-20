@@ -1,9 +1,8 @@
 #ifndef HILEN_FILE_H
 #define HILEN_FILE_H
 
+#include <stddef.h>
 #include <stdint.h>
-#include <stdio.h>
-#include <pthread.h>
 
 #include "result.h"
 #include "text.h"
@@ -52,11 +51,7 @@ bool hilen_is_symlink(TextView path);
 Result hilen_make_symlink(TextView target, TextView path);
 Result_Text hilen_read_symlink(TextView path);
 
-typedef struct HilenFile {
-    _Atomic int refs;
-    pthread_mutex_t lock;
-    FILE *stream;
-} HilenFile;
+typedef struct HilenFile HilenFile;
 HilenFile *hl_file_open(const char *path, const char *mode);
 void hl_file_retain(HilenFile *file);
 void hl_file_drop(HilenFile *file);
@@ -66,8 +61,8 @@ int32_t hl_file_write(HilenFile *file, const uint8_t *data, size_t count);
 int64_t hl_file_seek(HilenFile *file, int64_t offset, int32_t origin);
 int32_t hl_file_flush(HilenFile *file);
 const char *hl_file_problem(void);
-int32_t hl_file_lock(HilenFile *file, bool release, bool wait);
+int32_t hl_file_lock(HilenFile *file, int32_t release, int32_t wait);
 bool hl_file_matches(const char *pattern, const char *path);
 int32_t hl_file_permissions(const char *path, int64_t mode);
-const char *hl_temp_path(bool folder);
+const char *hl_temp_path(int32_t folder);
 #endif

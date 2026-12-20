@@ -14,7 +14,7 @@ CEmitter {
         fields = program.types[owner].payloads[1].clone()
         forced = program.token(expr.site).kind == LexKind.Exclamation
         if expr.target == program.entry or program.tests.contains(expr.target) or program.functions[expr.target].name == "main" or forced {
-            source += "    fflush(stdout);\n"
+            source += "    hl_flush(HILEN_STREAM_OUTPUT);\n"
             if program.types[owner].family == "Option" or forced {
                 op = if forced {
                     "!"
@@ -25,20 +25,20 @@ CEmitter {
                 prefix = "{file}:{expr.site.pos.line}:{expr.site.pos.column}: `{op}` found "
                 if program.types[owner].family == "Option" {
                     message = c_quoted("{prefix}`None`\n")
-                    source += "    fputs({message}, stderr);\n"
+                    source += "    h_string({message}, (HWriter)\{.stream = HILEN_STREAM_ERRORS});\n"
                 } else {
                     message = c_quoted(prefix)
-                    source += "    fputs({message}, stderr);\n"
-                    print_value(owner, "t{arg}", false, "(HWriter)\{.file = stderr}")
-                    source += "    fputc('\\n', stderr);\n"
+                    source += "    h_string({message}, (HWriter)\{.stream = HILEN_STREAM_ERRORS});\n"
+                    print_value(owner, "t{arg}", false, "(HWriter)\{.stream = HILEN_STREAM_ERRORS}")
+                    source += "    h_char('\\n', (HWriter)\{.stream = HILEN_STREAM_ERRORS});\n"
                 }
             } else {
-                source += "    fputs(\"error: \", stderr);\n"
+                source += "    h_string(\"error: \", (HWriter)\{.stream = HILEN_STREAM_ERRORS});\n"
                 if not fields.is_empty {
                     ty = program.locals[fields[0]].ty
-                    print_value(ty, "t{arg}.f{fields[0]}", false, "(HWriter)\{.file = stderr}")
+                    print_value(ty, "t{arg}.f{fields[0]}", false, "(HWriter)\{.stream = HILEN_STREAM_ERRORS}")
                 }
-                source += "    fputc('\\n', stderr);\n"
+                source += "    h_char('\\n', (HWriter)\{.stream = HILEN_STREAM_ERRORS});\n"
             }
             if not fields.is_empty and program.locals[fields[0]].ty == TEXT_TYPE {
                 source += "    hilen_report_failure(t{arg}.f{fields[0]}.bytes, t{arg}.f{fields[0]}.size);\n"
@@ -46,7 +46,7 @@ CEmitter {
                 source += "    hilen_report_failure(\"unhandled failure\", 17);\n"
             }
             release(arg)
-            source += "    exit(1);\n"
+            source += "    hl_exit(1);\n"
         } else {
             result = program.functions[expr.target].result
             tag = case_name(result, 1)

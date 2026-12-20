@@ -9,7 +9,7 @@ SYSTEM_SOURCE = `#include "std/file.h"
 static void h_release_failure(void *context) {
     HFunction *fn = context;
     if (fn->state && !--fn->state->refs) fn->state->drop(fn->state);
-    free(fn);
+    hl_free(fn);
 }
 
 static void h_invoke_failure(void *context, const char *message, size_t size) {
@@ -19,7 +19,7 @@ static void h_invoke_failure(void *context, const char *message, size_t size) {
 }
 
 static void h_register_failure(HFunction fn) {
-    HFunction *saved = malloc(sizeof *saved);
+    HFunction *saved = hl_alloc(sizeof *saved);
     if (!saved) h_error("out of memory");
     if (fn.state) fn.state->refs++;
     *saved = fn;
@@ -46,7 +46,7 @@ static const hilen_type h_position_type = {
 
 static int64_t *h_text_order(HArray *map, size_t width) {
     if (!map->count) return NULL;
-    int64_t *order = malloc(map->count * sizeof *order);
+    int64_t *order = hl_alloc(map->count * sizeof *order);
     if (!order) h_error("out of memory");
     Dictionary positions = Dictionary_new(map->count, &h_position_type);
     for (int64_t i = 0; i < map->count; i++) {
@@ -84,10 +84,10 @@ static HArray *h_import_texts(Array list) {
 static HArray *h_import_bytes(Array list) {
     HArray *values = h_array(__builtin_FILE(), __builtin_LINE());
     if (list.count) {
-        values->data = malloc(list.count);
+        values->data = hl_alloc(list.count);
         if (!values->data) h_fail(__builtin_FILE(), __builtin_LINE(), "out of memory");
         values->count = values->capacity = list.count;
-        memcpy(values->data, list.data, list.count);
+        __builtin_memcpy(values->data, list.data, list.count);
     }
     Array_drop(list, &(hilen_type){.size = 1});
     return values;
@@ -130,7 +130,7 @@ CEmitter {
             map = program.expressions[env].ty
             source += "    for (int64_t i = 0; i < t{env}->count; i++) \{\n"
             source += "        HPair{map} pair = ((HPair{map}*)t{env}->data)[i];\n"
-            source += "        if (!pair.key.size || memchr(pair.key.bytes, '=', pair.key.size)) \{\n"
+            source += "        if (!pair.key.size || __builtin_memchr(pair.key.bytes, '=', pair.key.size)) \{\n"
             source += "            invalid{id} = Text_of_c(\"invalid environment name: \");\n"
             source += "            Text_add_assign(&invalid{id}, h_view(pair.key));\n            break;\n        }\n"
             source += "        Text entry = Text_new(pair.key.bytes, pair.key.size);\n"
@@ -230,13 +230,13 @@ CEmitter {
         if name == "eprint" {
             arg = expr.args[0]
             inner = program.expressions[arg].ty
-            source += "    fflush(stdout);\n"
-            print_value(inner, "t{arg}", false, "(HWriter)\{.file = stderr}")
-            source += "    fputc('\\n', stderr);\n"
+            source += "    hl_flush(HILEN_STREAM_OUTPUT);\n"
+            print_value(inner, "t{arg}", false, "(HWriter)\{.stream = HILEN_STREAM_ERRORS}")
+            source += "    h_char('\\n', (HWriter)\{.stream = HILEN_STREAM_ERRORS});\n"
         } else if name == "seed" {
             source += "    {call};\n"
         } else if name == "exit" {
-            source += "    exit({list});\n"
+            source += "    hl_exit({list});\n"
         } else if name == "utf16_length" {
             source += "    int64_t t{id} = Text_utf16_length({list});\n"
         } else if name == "on_failure" {

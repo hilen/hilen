@@ -44,11 +44,9 @@ build_stamp(sources: [Text: Text], generated: compiler.GeneratedC, flags: [Text]
         stamp.record(key)
         stamp.record("{object_stamp(generated.objects[key])}")
     }
-    if generated.needs_runtime {
-        for file in tools.files {
-            stamp.record(file.name)
-            stamp.record(file.code)
-        }
+    for file in tools.files {
+        stamp.record(file.name)
+        stamp.record(file.code)
     }
     stamp.text
 }
@@ -339,9 +337,7 @@ build_locked(root: Text, name: Text, sources: [Text: Text], generated: compiler.
             publish_link(directory, parent.clone(), "{key}/{parent}", "", parent.clone(), true)?
         }
     }
-    if generated.needs_runtime {
-        publish_link(directory, "std", "{key}/std", "", "std", true)?
-    }
+    publish_link(directory, "std", "{key}/std", "", "std", true)?
     publish_link(directory, "program.h", "{key}/program.h", "", "program.h", true)?
     Ok(Cached { program: image reused: reused })
 }

@@ -1,6 +1,6 @@
 import C <hilen_process.h> {
     ChildHandle = HilenChild *
-        hl_child_open(program: Text, arguments: [U8], folder: Text, variables: [U8], input: Text, output: Text, errors: Text, detached: Bool) -> ChildHandle?
+        hl_child_open(program: Text, arguments: [U8], variables: [U8], places: [U8], detached: Bool) -> ChildHandle?
     hl_child_id ChildHandle -> I32
     hl_group_send(child: ChildHandle, number: I32) -> I32
     hl_child_send(child: ChildHandle, number: I32) -> I32
@@ -71,7 +71,8 @@ Child {
             }
             vars.append(key.clone())
         }
-        hl_child_open(program, child_arguments(arguments)?, options.folder, child_arguments(vars)?, options.input, options.output, options.errors, options.detached) {
+        places = child_arguments([options.folder.clone() options.input.clone() options.output.clone() options.errors.clone()])?
+        hl_child_open(program, child_arguments(arguments)?, child_arguments(vars)?, places, options.detached) {
             Some(raw) Ok(Child { handle: raw })
             None Err(hl_child_error)
         }

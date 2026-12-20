@@ -200,9 +200,8 @@ test hilen_h_gives_the_c_functions_of_numbers {
     c = generated_c(source)
     expect(not c.contains(`double pow(`))
     expect(not c.contains(`double sqrt(`))
-    expect(c.contains(`#include "std/std.h"
-    #include <math.h>
-    `))
+    expect(not c.contains(`<math.h>`))
+    expect(c.contains(`__builtin_sqrt(`))
     expect(c.contains(`NAN_2`))
     expect(c.contains(`hypot_2(`))
     expect(c.contains(`.hypot`))

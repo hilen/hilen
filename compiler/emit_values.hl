@@ -114,7 +114,7 @@ CEmitter {
                 path = file_name(program.files[location.file].path.clone())
                 problem = "{path}:{location.pos.line}:{location.pos.column}: `get` reads the field `{position}` of `{name}.{label}`, but the value is another case\n"
                 message = c_quoted(problem)
-                source += "    if ({text}.tag != {tag}) \{ fputs({message}, stderr); exit(1); }\n"
+                source += "    if ({text}.tag != {tag}) \{ h_string({message}, (HWriter)\{.stream = HILEN_STREAM_ERRORS}); hl_exit(1); }\n"
             }
             if program.expressions[base].kind == SyntaxKind.Variable and indirect.contains(program.expressions[base].target) {
                 return Ok("{local_symbol(program.expressions[base].target)}->{field_path(program.expressions[base].ty, field)}")
@@ -132,7 +132,7 @@ CEmitter {
             if program.types[container].key >= 0 {
                 hold(index, false)
                 source += "{line}    HPair{container} *pair{id} = h_find{container}({base}, t{index});\n"
-                source += "    if (!pair{id}) \{ fputs(\"error: the dictionary has no such key\\n\", stderr); exit(1); }\n"
+                source += "    if (!pair{id}) \{ h_string(\"error: the dictionary has no such key\\n\", (HWriter)\{.stream = HILEN_STREAM_ERRORS}); hl_exit(1); }\n"
                 return Ok("pair{id}->value")
             }
             source += "{line}    if (t{index} < 0 || t{index} >= {base}->count) h_bad_index(t{index}, {base}->count);\n"
@@ -159,9 +159,9 @@ CEmitter {
             }
             value(id)?
             source += line
-            print_value(ty, "t{id}", false, "(HWriter)\{.file = stdout}")
+            print_value(ty, "t{id}", false, "(HWriter)\{.stream = HILEN_STREAM_OUTPUT}")
             hold(id, false)
-            return Ok("putchar('\\n')")
+            return Ok("h_char('\\n', (HWriter)\{.stream = HILEN_STREAM_OUTPUT})")
         }
         params = program.functions[expr.target].params.clone()
         args: [Text] = []
@@ -224,7 +224,7 @@ CEmitter {
             }
             return "(((unsigned __int128)UINT64_C({high}) << 64) | UINT64_C({low}))"
         }
-        "strtod(\"{token.real}\", NULL)"
+        real_literal(token.real)
     }
 
     call_argument(id: I64, transfer: Bool) -> Result {
@@ -490,7 +490,7 @@ CEmitter {
                         source += "    static const uint8_t bytes{id}[] = \{"
                         for byte in bytes { source += "{byte}," }
                         source += "};\n    h_reserve(t{id}, {bytes.count}, 1);\n"
-                        source += "    memcpy(t{id}->data, bytes{id}, {bytes.count});\n    t{id}->count = {bytes.count};\n"
+                        source += "    __builtin_memcpy(t{id}->data, bytes{id}, {bytes.count});\n    t{id}->count = {bytes.count};\n"
                     }
                 }
                 for arg in expr.args {
@@ -620,7 +620,7 @@ CEmitter {
                     return Ok
                 }
                 if binary_kind(token.kind) == LexKind.Percent and real_type(expr.ty) {
-                    text = "fmod(t{first}, t{second})"
+                    text = "__builtin_fmod(t{first}, t{second})"
                 } else if expr.ty == TEXT_TYPE {
                     text = "h_import_text(Text_add(h_view(t{first}), h_view(t{second})))"
                 } else if not program.types[program.expressions[first].ty].payloads.is_empty and expr.kind == SyntaxKind.Comparison {
@@ -652,4 +652,18 @@ CEmitter {
         heap_call(expr, false)
         Ok
     }
+}
+
+real_literal(value: F64) {
+    text = "{value}"
+    if text.contains("inf") {
+        if value < 0 {
+            return "(-__builtin_inf())"
+        }
+        return "__builtin_inf()"
+    }
+    if not text.contains(".") and not text.contains("e") {
+        text += ".0"
+    }
+    text
 }

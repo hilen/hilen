@@ -129,5 +129,5 @@ test method_instances_keep_their_own_result_types {
     expect(code.source.contains("int64_t h_fn1_get("))
     expect(code.source.contains("void h_fn2_set("))
     expect(code.source.contains("int64_t h_fn3_other("))
-    expect(code.source.contains("bool h_fn4_other("))
+    expect(code.source.contains("int32_t h_fn4_other("))
 }

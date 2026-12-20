@@ -120,6 +120,6 @@ Array hilen_args() {
     return args;
 }
 
-void hilen_exit(uint8_t code) {
-    exit((int)code);
+void hilen_exit(int32_t code) {
+    exit((uint8_t)code);
 }

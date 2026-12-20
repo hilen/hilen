@@ -3,7 +3,6 @@
 
 #include <stdint.h>
 #include <stddef.h>
-#include <stdlib.h>
 
 typedef struct MachineSample {
     char os[256], version[256], architecture[256], model[256];
@@ -12,7 +11,7 @@ typedef struct MachineSample {
 } MachineSample;
 
 MachineSample *hl_sample();
-static inline void hl_sample_free(MachineSample *s) { free(s); }
+void hl_sample_free(MachineSample *s);
 static inline const char *hl_os(MachineSample *s) { return s->os; }
 static inline const char *hl_version(MachineSample *s) { return s->version; }
 static inline const char *hl_architecture(MachineSample *s) { return s->architecture; }
@@ -45,13 +44,13 @@ uint32_t getuid(void);
 uint32_t getgid(void);
 #endif
 bool hl_executable(const char *path);
-const char *hl_account(bool group);
-int32_t hl_dimension(int32_t fd, bool width);
-bool hl_terminal_raw(bool enable);
+const char *hl_account(int32_t group);
+int32_t hl_dimension(int32_t fd, int32_t width);
+bool hl_terminal_raw(int32_t enable);
 int32_t hl_key(int32_t timeout);
 const char *hl_background(int32_t timeout);
 
-int64_t hl_date_part(const char *input, bool offset);
+int64_t hl_date_part(const char *input, int32_t offset);
 int64_t hl_unicode(const uint8_t *input, size_t count, int32_t form, uint8_t *output, size_t size);
 int64_t hl_named_zone(int64_t stamp, const char *name);
 int64_t hl_from_named_local(int64_t wall, const char *name);
@@ -59,7 +58,7 @@ typedef struct HilenPty HilenPty;
 HilenPty *hl_pty_open(void);
 void hl_pty_drop(HilenPty *pty);
 void hl_pty_retain(HilenPty *pty);
-int32_t hl_pty_fd(HilenPty *pty, bool slave);
+int32_t hl_pty_fd(HilenPty *pty, int32_t slave);
 int64_t hl_pty_read(HilenPty *pty, uint8_t *data, size_t count, int32_t timeout);
 int64_t hl_pty_write(HilenPty *pty, const uint8_t *data, size_t count);
 int64_t hl_local_zone(int64_t stamp);

@@ -20,9 +20,7 @@ compiler_arguments(generated: compiler.GeneratedC, flags: [Text], tools: Toolcha
     arguments.append("program.c")
     for key in generated.objects.keys.sorted { arguments.append("{key}.o") }
     for flag in flags { arguments.append(flag.clone()) }
-    if generated.needs_runtime {
-        arguments.append("std/libhilen.a")
-    }
+    arguments.append("std/libhilen.a")
     for lib in generated.libraries { arguments.append("-l{lib}") }
     if generated.needs_runtime or tools.target == "web" {
         for flag in tools.links { arguments.append(flag.clone()) }
@@ -41,16 +39,14 @@ build(output: Text, generated: compiler.GeneratedC, arguments: [Text], version: 
         make_folder(parent_folder(path))?
         write_file(path, generated.parts[part])?
     }
-    if generated.needs_runtime {
-        folder = join_path(output, "std")
-        make_folder(folder)?
-        for file in tools.files {
-            if file.name.ends_with(".h") {
-                write_file(join_path(folder, file.name.clone()), file.code)?
-            }
+    folder = join_path(output, "std")
+    make_folder(folder)?
+    for file in tools.files {
+        if file.name.ends_with(".h") {
+            write_file(join_path(folder, file.name.clone()), file.code)?
         }
-        copy_file(runtime_archive(version, tools)?, join_path(folder, "libhilen.a"))?
     }
+    copy_file(runtime_archive(version, tools)?, join_path(folder, "libhilen.a"))?
     for key in generated.objects.keys.sorted {
         write_bytes(join_path(output, "{key}.o"), generated.objects[key])?
     }

@@ -106,7 +106,7 @@ Resolver {
                 program.libraries.append(library)
             }
         }
-        release = "free"
+        release = "hl_free"
         for i = 1..node.parts.count {
             part = node.parts[i]
             kind = node_at(part).kind

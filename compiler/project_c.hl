@@ -180,7 +180,7 @@ CEmitter {
                 params.append("void")
             }
             line = location(func.site)
-            label = type_name(func.result)
+            label = result_type(id)
             path = project_header(project.clone(), program.files[func.site.file].package.clone())
             add_part(path, "{line}{label} {name}({params.join(", ")});\n")
         }

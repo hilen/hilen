@@ -22,7 +22,7 @@ ELEMENT(Text_clone_callback, Text, *value = Text_clone(value->view))
 ELEMENT(Text_drop_callback, Text, Text_drop(*value))
 ELEMENT(hilen_write_text_callback, Text, hilen_print_quoted(value->view))
 
-bool Text_same_callback(const void *first, const void *second) {
+int32_t Text_same_callback(const void *first, const void *second) {
     const Text *one = first;
     const Text *other = second;
     return Text_eq(one->view, other->view);

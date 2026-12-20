@@ -66,7 +66,7 @@ CEmitter {
             } else {
                 "0.0"
             }
-            source += "    double truncated{id} = trunc(t{arg});\n"
+            source += "    double truncated{id} = __builtin_trunc(t{arg});\n"
             source += "    if (!(truncated{id} >= {lower} && truncated{id} < 0x1p{bits})) {fail};\n"
             source += "    {ty} t{id} = ({ty})truncated{id};\n"
         } else {
@@ -144,9 +144,9 @@ CEmitter {
         source += line
         if real_type(expr.ty) {
             fn_name = if expr.ty == F32_TYPE {
-                "powf"
+                "__builtin_powf"
             } else {
-                "pow"
+                "__builtin_pow"
             }
             source += "    {ty} t{id} = {fn_name}(t{left}, t{right});\n"
             return

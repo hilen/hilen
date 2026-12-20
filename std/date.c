@@ -60,7 +60,7 @@ static bool split_date(const char *p, int64_t *stamp, int64_t *zone) {
     return true;
 }
 
-int64_t hl_date_part(const char *input, bool offset) {
+int64_t hl_date_part(const char *input, int32_t offset) {
     int64_t stamp = 0, zone = 0;
     if (!split_date(input, &stamp, &zone)) return INT64_MIN;
     return offset ? zone : stamp;

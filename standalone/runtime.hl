@@ -1,8 +1,7 @@
 RUNTIME_COMPLEX_H = `#ifndef HILEN_COMPLEX_HL_H
 #define HILEN_COMPLEX_HL_H
-#include <complex.h>
 
-static inline double complex hilen_op_C_add_C(double complex left, double complex right) {
+static inline _Complex double hilen_op_C_add_C(_Complex double left, _Complex double right) {
     return left + right;
 }
 #endif
@@ -25,6 +24,7 @@ RUNTIME_STD_H = `#ifndef HILEN_STD_H
 #define _DARWIN_C_SOURCE
 #include "array.h"
 #include "callbacks.h"
+#include "core.h"
 #include "dictionary.h"
 #include "file.h"
 #include "function.h"
@@ -50,6 +50,8 @@ RUNTIME_ARRAY_C = embed_text("../std/array.c")
 RUNTIME_ARRAY_H = embed_text("../std/array.h")
 RUNTIME_CALLBACKS_C = embed_text("../std/callbacks.c")
 RUNTIME_CALLBACKS_H = embed_text("../std/callbacks.h")
+RUNTIME_CORE_C = embed_text("../std/core.c")
+RUNTIME_CORE_H = embed_text("../std/core.h")
 RUNTIME_DATE_C = embed_text("../std/date.c")
 RUNTIME_DICTIONARY_C = embed_text("../std/dictionary.c")
 RUNTIME_DICTIONARY_H = embed_text("../std/dictionary.h")
@@ -110,6 +112,8 @@ runtime_files -> [RuntimeFile] {
         RuntimeFile { name: "array.h" code: RUNTIME_ARRAY_H }
         RuntimeFile { name: "callbacks.c" code: RUNTIME_CALLBACKS_C }
         RuntimeFile { name: "callbacks.h" code: RUNTIME_CALLBACKS_H }
+        RuntimeFile { name: "core.c" code: RUNTIME_CORE_C }
+        RuntimeFile { name: "core.h" code: RUNTIME_CORE_H }
         RuntimeFile { name: "date.c" code: RUNTIME_DATE_C }
         RuntimeFile { name: "dictionary.c" code: RUNTIME_DICTIONARY_C }
         RuntimeFile { name: "dictionary.h" code: RUNTIME_DICTIONARY_H }

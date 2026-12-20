@@ -149,7 +149,7 @@ static int32_t wait_for(int32_t fd, bool writing, double seconds, HilenSocket *l
     return watch.ready ? 1 : 0;
 }
 
-int32_t hilen_net_wait(int32_t fd, bool writing, double seconds) {
+int32_t hilen_net_wait(int32_t fd, int32_t writing, double seconds) {
     return wait_for(fd, writing, seconds, nullptr);
 }
 
