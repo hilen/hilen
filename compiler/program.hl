@@ -88,6 +88,7 @@ ProgramStmt {
     bindings: [[I64]] = []
     tags: [I64] = []
     destination: I64 = -1
+    compound: Bool = false
     kind: SyntaxKind
     site: SourceSite
     local: I64

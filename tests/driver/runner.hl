@@ -39,14 +39,14 @@ driver_case(files: [Text: Text], check: Driver -> Result) -> Result {
         return Err("set HILEN_TEST_COMPILER to the standalone compiler")
     }
     compiler = resolve_path(selected)?
-    created = capture("/usr/bin/mktemp", ["-d" "/tmp/hilen.XXXXXXXX"])?
+    created = capture("mktemp", ["-d" "/tmp/hilen.XXXXXXXX"])?
     if created.code != 0 {
         return Err(created.errors)
     }
     root = created.output.trim.clone()
     driver = Driver { root: root.clone() compiler: compiler }
     result = prepare(driver, files, check)
-    removed = capture("/bin/rm", ["-rf" root])?
+    removed = capture("rm", ["-rf" root])?
     if removed.code != 0 {
         return Err(removed.errors)
     }

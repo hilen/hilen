@@ -670,145 +670,7 @@ Resolver {
                     context = program.locals[program.types[expected].fields[0]].ty
                 }
                 left = expected_value(node.parts[0], context)?
-                hint = program.expressions[left].ty
-                custom = operator_call(index, left, hint, token.kind)?
-                if custom >= 0 {
-                    return Ok(custom)
-                }
-                if program.types[hint].family == "Complex" and token.kind == LexKind.Caret {
-                    hint = REAL_TYPE
-                }
-                shift = token.kind == LexKind.Shl or token.kind == LexKind.Shr
-                if shift {
-                    hint = INT_TYPE
-                }
-                right = expected_value(node.parts[1], hint)?
-                args.append(left)
-                args.append(right)
-                ty = program.expressions[left].ty
-                actual = program.expressions[right].ty
-                if program.types[ty].family == "Complex" or operand(ty).numeric and program.types[actual].family == "Complex" {
-                    return complex_value(index, args)
-                }
-                owner = ty
-                if ty == INT_TYPE and actual > LAST_BUILTIN and program.token(program.expressions[left].site).kind == LexKind.Whole and has_template_operator(REAL_TYPE, token.kind) {
-                    owner = REAL_TYPE
-                }
-                if has_template_operator(owner, token.kind) {
-                    method = template_operator(index, owner, token.kind, right)?
-                    if method >= 0 {
-                        program.expressions[left].ty = owner
-                        return invoke_operator(index, method, args)
-                    }
-                }
-                if actual == UNIT_TYPE or ty == UNIT_TYPE {
-                    at = if ty == UNIT_TYPE {
-                        0
-                    } else {
-                        1
-                    }
-                    return Err(error_at(node.parts[at], "this call gives no value, but a number is needed here"))
-                }
-                if real_type(actual) and ty == INT_TYPE and program.token(program.expressions[left].site).kind == LexKind.Whole {
-                    program.expressions[left].ty = actual
-                    hint = actual
-                    ty = actual
-                } else if not shift and ty != actual and number_context(left, actual) {
-                    hint = actual
-                    ty = actual
-                } else if not shift and can_widen(ty, actual) {
-                    args[0] = widen(left, actual)
-                    hint = actual
-                    ty = actual
-                }
-                if hint != actual and meta_loop > 0 and not known.is_empty {
-                    binding = known[known.count - 1]
-                    if binding.shape == "Field" {
-                        field = reflected_name(binding)
-                        symbol = c_operator(token.kind)
-                        left_name = program.types[hint].name
-                        right_name = if program.token(program.expressions[right].site).kind == LexKind.Whole {
-                            "F64"
-                        } else {
-                            program.types[actual].name.clone()
-                        }
-                        why = "`{symbol}` is not defined for {type_article(left_name)} `{left_name}` and {type_article(right_name)} `{right_name}`, for the field `{field}`"
-                        return Err(error_at(index, why))
-                    }
-                }
-                if hint != actual and operand(hint).numeric and operand(actual).numeric {
-                    if token.kind == LexKind.And or token.kind == LexKind.Or or token.kind == LexKind.Xor {
-                        word = if token.kind == LexKind.And {
-                            "and"
-                        } else if token.kind == LexKind.Or {
-                            "or"
-                        } else {
-                            "xor"
-                        }
-                        return Err(error_at(index, "`{word}` works bit by bit on 2 whole numbers of 1 type, but these are {describe_number(hint)} and {describe_number(actual)}"))
-                    }
-                    return Err(mixed_numbers(index, hint, actual, c_operator(token.kind), "works on"))
-                }
-                if hint != actual and actual == BOOL_TYPE and (token.kind == LexKind.And or token.kind == LexKind.Or) {
-                    require_type(node.parts[0], BOOL_TYPE, hint)?
-                }
-                if hint == BOOL_TYPE and actual != BOOL_TYPE and token.kind == LexKind.Plus {
-                    return Err(error_at(index, "`+` is not defined for a `Bool` and {describe_number(actual)}"))
-                }
-                if hint != actual and (hint == TEXT_TYPE or hint > LAST_BUILTIN or actual > LAST_BUILTIN) {
-                    return Err(error_at(index, "`{c_operator(token.kind)}` is not defined for {describe_number(hint)} and {describe_number(actual)}"))
-                }
-                require_type(index, hint, program.expressions[right].ty)?
-                if token.kind == LexKind.Plus and program.types[ty].element >= 0 {
-                    program.expressions.append(ProgramExpr { kind: Binary site: site ty: ty target: NO_INDEX args: args fields: [] })
-                    return Ok(program.expressions.count - 1)
-                }
-                if ty > LAST_BUILTIN {
-                    label = program.types[ty].name
-                    symbol = c_operator(token.kind)
-                    message = "`{symbol}` is not defined for a `{label}` and a `{label}`"
-                    return Err(template_error(index, message))
-                }
-                if shift and not integer_type(ty) {
-                    return Err(error_at(node.parts[0], "a shift works on whole numbers, but this is {describe_number(ty)}"))
-                }
-                token.kind {
-                    And {
-                        if not integer_type(ty) {
-                            require_type(index, BOOL_TYPE, ty)?
-                        }
-                    }
-                    Or {
-                        if not integer_type(ty) {
-                            require_type(index, BOOL_TYPE, ty)?
-                        }
-                    }
-                    Xor {
-                        if not integer_type(ty) {
-                            require_type(index, BOOL_TYPE, ty)?
-                        }
-                    }
-                    Percent {
-                        if not operand(ty).numeric {
-                            return Err(error_at(index, "expected numbers"))
-                        }
-                    }
-                    Caret {
-                        if not operand(ty).numeric {
-                            return Err(error_at(index, "expected numbers"))
-                        }
-                    }
-                    Plus {
-                        if ty != TEXT_TYPE and not operand(ty).numeric {
-                            return Err(error_at(index, "expected numbers or text"))
-                        }
-                    }
-                    _ {
-                        if not operand(ty).numeric {
-                            return Err(error_at(index, "expected numbers"))
-                        }
-                    }
-                }
+                return binary_value(index, left, token.kind)
             }
             Comparison {
                 left = value(node.parts[0])?
@@ -1281,5 +1143,152 @@ Resolver {
         id = program.expressions.count
         program.expressions.append(ProgramExpr { kind: node.kind site: site ty: ty target: target args: args fields: members patterns: patterns tags: tags bindings: bindings })
         Ok(id)
+    }
+
+    binary_value(index: I64, left: I64, kind: LexKind) -> Result<I64> {
+        node = node_at(index)
+        site = site_at(index)
+        args: [I64] = []
+        hint = program.expressions[left].ty
+        custom = operator_call(index, left, hint, kind)?
+        if custom >= 0 {
+            return Ok(custom)
+        }
+        if program.types[hint].family == "Complex" and kind == LexKind.Caret {
+            hint = REAL_TYPE
+        }
+        shift = kind == LexKind.Shl or kind == LexKind.Shr
+        if shift {
+            hint = INT_TYPE
+        }
+        right = expected_value(node.parts[1], hint)?
+        args.append(left)
+        args.append(right)
+        ty = program.expressions[left].ty
+        actual = program.expressions[right].ty
+        if program.types[ty].family == "Complex" or operand(ty).numeric and program.types[actual].family == "Complex" {
+            return complex_value(index, args)
+        }
+        owner = ty
+        if ty == INT_TYPE and actual > LAST_BUILTIN and program.token(program.expressions[left].site).kind == LexKind.Whole and has_template_operator(REAL_TYPE, kind) {
+            owner = REAL_TYPE
+        }
+        if has_template_operator(owner, kind) {
+            method = template_operator(index, owner, kind, right)?
+            if method >= 0 {
+                program.expressions[left].ty = owner
+                return invoke_operator(index, method, args)
+            }
+        }
+        if actual == UNIT_TYPE or ty == UNIT_TYPE {
+            at = if ty == UNIT_TYPE {
+                0
+            } else {
+                1
+            }
+            return Err(error_at(node.parts[at], "this call gives no value, but a number is needed here"))
+        }
+        if real_type(actual) and ty == INT_TYPE and program.token(program.expressions[left].site).kind == LexKind.Whole {
+            program.expressions[left].ty = actual
+            hint = actual
+            ty = actual
+        } else if not shift and ty != actual and number_context(left, actual) {
+            hint = actual
+            ty = actual
+        } else if not shift and can_widen(ty, actual) {
+            args[0] = widen(left, actual)
+            hint = actual
+            ty = actual
+        }
+        if hint != actual and meta_loop > 0 and not known.is_empty {
+            binding = known[known.count - 1]
+            if binding.shape == "Field" {
+                field = reflected_name(binding)
+                symbol = c_operator(kind)
+                left_name = program.types[hint].name
+                right_name = if program.token(program.expressions[right].site).kind == LexKind.Whole {
+                    "F64"
+                } else {
+                    program.types[actual].name.clone()
+                }
+                why = "`{symbol}` is not defined for {type_article(left_name)} `{left_name}` and {type_article(right_name)} `{right_name}`, for the field `{field}`"
+                return Err(error_at(index, why))
+            }
+        }
+        if hint != actual and operand(hint).numeric and operand(actual).numeric {
+            if kind == LexKind.And or kind == LexKind.Or or kind == LexKind.Xor {
+                word = if kind == LexKind.And {
+                    "and"
+                } else if kind == LexKind.Or {
+                    "or"
+                } else {
+                    "xor"
+                }
+                return Err(error_at(index, "`{word}` works bit by bit on 2 whole numbers of 1 type, but these are {describe_number(hint)} and {describe_number(actual)}"))
+            }
+            return Err(mixed_numbers(index, hint, actual, c_operator(kind), "works on"))
+        }
+        if hint != actual and actual == BOOL_TYPE and (kind == LexKind.And or kind == LexKind.Or) {
+            require_type(node.parts[0], BOOL_TYPE, hint)?
+        }
+        if hint == BOOL_TYPE and actual != BOOL_TYPE and kind == LexKind.Plus {
+            return Err(error_at(index, "`+` is not defined for a `Bool` and {describe_number(actual)}"))
+        }
+        if hint != actual and (hint == TEXT_TYPE or hint > LAST_BUILTIN or actual > LAST_BUILTIN) {
+            return Err(error_at(index, "`{c_operator(kind)}` is not defined for {describe_number(hint)} and {describe_number(actual)}"))
+        }
+        require_type(index, hint, program.expressions[right].ty)?
+        if kind == LexKind.Plus and program.types[ty].element >= 0 {
+            program.expressions.append(ProgramExpr { kind: Binary site: site ty: ty target: NO_INDEX args: args fields: [] })
+            return Ok(program.expressions.count - 1)
+        }
+        if ty > LAST_BUILTIN {
+            label = program.types[ty].name
+            symbol = c_operator(kind)
+            message = "`{symbol}` is not defined for a `{label}` and a `{label}`"
+            return Err(template_error(index, message))
+        }
+        if shift and not integer_type(ty) {
+            return Err(error_at(node.parts[0], "a shift works on whole numbers, but this is {describe_number(ty)}"))
+        }
+        kind {
+            And {
+                if not integer_type(ty) {
+                    require_type(index, BOOL_TYPE, ty)?
+                }
+            }
+            Or {
+                if not integer_type(ty) {
+                    require_type(index, BOOL_TYPE, ty)?
+                }
+            }
+            Xor {
+                if not integer_type(ty) {
+                    require_type(index, BOOL_TYPE, ty)?
+                }
+            }
+            Percent {
+                if not operand(ty).numeric {
+                    return Err(error_at(index, "expected numbers"))
+                }
+            }
+            Caret {
+                if not operand(ty).numeric {
+                    return Err(error_at(index, "expected numbers"))
+                }
+            }
+            Plus {
+                if ty != TEXT_TYPE and not operand(ty).numeric {
+                    return Err(error_at(index, "expected numbers or text"))
+                }
+            }
+            _ {
+                if not operand(ty).numeric {
+                    return Err(error_at(index, "expected numbers"))
+                }
+            }
+        }
+        program.expressions.append(ProgramExpr { kind: Binary site: site ty: ty target: NO_INDEX args: args fields: [] })
+        Ok(program.expressions.count - 1)
     }
 }

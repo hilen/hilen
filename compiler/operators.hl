@@ -1,4 +1,12 @@
+PLACE_READ = -112
+
 Resolver {
+    place_read(index: I64, ty: I64) -> I64 {
+        id = program.expressions.count
+        program.expressions.append(ProgramExpr { kind: Unary site: site_at(index) ty: ty target: PLACE_READ args: [] fields: [] })
+        id
+    }
+
     operator_call(index: I64, first: I64, owner: I64, op: LexKind) -> Result<I64> {
         if owner <= LAST_BUILTIN or has_template_operator(owner, op) {
             return Ok(NO_INDEX)

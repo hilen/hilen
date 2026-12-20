@@ -13,6 +13,7 @@ SyntaxParser {
         EqualEqual true
         Less true
         PlusEquals true
+        MinusEquals true
         LeftBracket true
         _ false
     }
@@ -175,6 +176,8 @@ SyntaxParser {
             if take(LeftBracket) {
                 need(RightBracket)?
                 if tight(at) and take(Equals) {}
+            } else if peek == LexKind.MinusEquals {
+                split = at
             } else {
                 at++
             }

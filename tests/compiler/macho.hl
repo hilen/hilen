@@ -32,7 +32,7 @@ test the_list_names_the_system_library_and_each_function {
 }
 
 test the_cached_list_matches_the_symbols_left_open_across_objects {
-    root = capture("/usr/bin/mktemp", ["-d"])!.output.trim
+    root = capture("mktemp", ["-d"])!.output.trim
     first = join_path(root, "first object.o")
     second = join_path(root, "second.o")
     write_bytes(first, object_bytes(["_puts" "_own" "_abs"], [1 1 1]))!
@@ -45,11 +45,11 @@ test the_cached_list_matches_the_symbols_left_open_across_objects {
             expect(read_file(path)! == compiler.list_text(target.clone(), ["_abs" "_puts"]))
         }
     }
-    expect(run("/bin/rm", ["-rf" root])! == 0)
+    expect(run("rm", ["-rf" root])! == 0)
 }
 
 test an_unreadable_object_leaves_the_system_list_in_use {
-    root = capture("/usr/bin/mktemp", ["-d"])!.output.trim
+    root = capture("mktemp", ["-d"])!.output.trim
     good = join_path(root, "good.o")
     bad = join_path(root, "bad.o")
     out = join_path(root, "list.tbd")
@@ -64,7 +64,7 @@ test an_unreadable_object_leaves_the_system_list_in_use {
             None expect(not file_exists(out))
         }
     }
-    expect(run("/bin/rm", ["-rf" root])! == 0)
+    expect(run("rm", ["-rf" root])! == 0)
 }
 
 test the_functions_are_the_ones_the_objects_call_and_none_defines {
@@ -72,7 +72,7 @@ test the_functions_are_the_ones_the_objects_call_and_none_defines {
     if platform != "macos" {
         return
     }
-    root = capture("/usr/bin/mktemp", ["-d"])!.output.trim
+    root = capture("mktemp", ["-d"])!.output.trim
     source = join_path(root, "sample.c")
     write_file(source, `extern double strtod(const char *, char **);
     void hilen_fail(void) {}
@@ -83,5 +83,5 @@ test the_functions_are_the_ones_the_objects_call_and_none_defines {
     names = compiler.link_symbols([object])!
     expect(names.contains("_strtod") and not names.contains("_hilen_fail"))
     expect(names.join(" ") == names.sorted.join(" "))
-    expect(run("/bin/rm", ["-rf" root])! == 0)
+    expect(run("rm", ["-rf" root])! == 0)
 }

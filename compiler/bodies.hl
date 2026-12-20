@@ -37,10 +37,11 @@ Resolver {
         iterator = NO_INDEX
         destination = NO_INDEX
         inclusive = false
+        compound = false
         patterns: [[PatternStep]] = []
         tags: [I64] = []
         bindings: [[I64]] = []
-        if kind == SyntaxKind.Assign or kind == SyntaxKind.Update and node.parts[1] >= 0 {
+        if kind == SyntaxKind.Assign or kind == SyntaxKind.Update and program.token(site).kind == LexKind.PlusEquals {
             operator_id = operator_assignment(index)?
             if operator_id >= 0 {
                 return Ok(operator_id)
@@ -141,38 +142,42 @@ Resolver {
                 if destination >= 0 {
                     ty = program.expressions[destination].ty
                 }
-                if program.types[ty].family == "Complex" {
-                    if node.parts[1] >= 0 {
-                        rhs = value(node.parts[1])?
-                        actual = program.expressions[rhs].ty
-                        if actual != ty and not operand(actual).numeric {
-                            return Err(error_at(index, "expected a number or a `C`"))
+                op = program.token(site).kind
+                if node.parts[1] < 0 {
+                    if program.types[ty].family != "Complex" and not operand(ty).numeric {
+                        symbol = if op == LexKind.PlusPlus {
+                            "+"
+                        } else {
+                            "-"
                         }
-                        args.append(rhs)
+                        return Err(error_at(index, "`{symbol}` is not defined for {describe_number(ty)} and an `I64`"))
                     }
-                } else if not operand(ty).numeric and (ty != TEXT_TYPE and program.types[ty].element < 0 or node.parts[1] < 0) {
-                    method = method_id(ty, "operator_Plus", false)
-                    if method >= 0 and node.parts[1] >= 0 {
-                        resolve_use(index, method)?
-                        output = program.functions[method].result
-                        if output != ty {
-                            return Err(error_at(index, "{describe_number(ty)} is needed here, but `+` gives {describe_number(output)}"))
-                        }
-                        rhs = expected_value(node.parts[1], program.locals[program.functions[method].params[1]].ty)?
-                        lhs = value(node.parts[0])?
-                        args.append(invoke_operator(index, method, [lhs rhs])?)
-                        kind = SyntaxKind.Assign
-                    } else {
-                        return Err(error_at(index, "`+` is not defined for {describe_number(ty)} and an `I64`"))
-                    }
-                } else if node.parts[1] >= 0 {
+                } else if op == LexKind.PlusEquals and (ty == TEXT_TYPE or program.types[ty].element >= 0) {
                     rhs = expected_value(node.parts[1], ty)?
-                    actual = program.expressions[rhs].ty
-                    if destination < 0 and ty != actual and local_context(slot, actual) {
-                        ty = actual
-                    }
-                    require_type(index, ty, actual)?
+                    require_type(index, ty, program.expressions[rhs].ty)?
                     args.append(rhs)
+                } else {
+                    left = if destination >= 0 {
+                        place_read(index, ty)
+                    } else {
+                        value(node.parts[0])?
+                    }
+                    base = binary_kind(op)
+                    changed = binary_value(index, left, base)?
+                    if destination < 0 {
+                        ty = program.locals[slot].ty
+                    }
+                    output = program.expressions[changed].ty
+                    if output != ty {
+                        symbol = if base == LexKind.Caret {
+                            "^"
+                        } else {
+                            c_operator(base)
+                        }
+                        return Err(error_at(index, "{describe_number(ty)} is needed here, but `{symbol}` gives {describe_number(output)}"))
+                    }
+                    args.append(changed)
+                    compound = true
                 }
             }
             EachLoop {
@@ -409,7 +414,7 @@ Resolver {
             }
         }
         id = program.statements.count
-        program.statements.append(ProgramStmt { iterator: iterator bindings: bindings patterns: patterns tags: tags destination: destination kind: kind site: site local: slot inclusive: inclusive args: args blocks: blocks })
+        program.statements.append(ProgramStmt { iterator: iterator bindings: bindings patterns: patterns tags: tags destination: destination compound: compound kind: kind site: site local: slot inclusive: inclusive args: args blocks: blocks })
         Ok(id)
     }
 

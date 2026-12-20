@@ -105,7 +105,7 @@ test the_types_of_reflection_have_explicit_code {
 }
 
 test each_name_stands_next_to_its_code {
-    folder = capture("/usr/bin/mktemp", ["-d" "/tmp/hilen.XXXXXXXX"])!
+    folder = capture("mktemp", ["-d" "/tmp/hilen.XXXXXXXX"])!
     expect(folder.code == 0)
     root = folder.output.trim
     write_file(join_path(root, "hilen.toml"), `[package]
@@ -123,7 +123,7 @@ test each_name_stands_next_to_its_code {
     uri = editor_uri(path)
     first = editor_explicit(uri.clone(), [:])
     second = editor_explicit(uri.clone(), [uri.clone(): "area\n"])
-    removed = capture("/bin/rm", ["-rf" root.clone()])!
+    removed = capture("rm", ["-rf" root.clone()])!
     expect(removed.code == 0)
     expect(json(first!.starts) == "[[0,0],[1,0],[2,2]]")
     expect(json(second!.starts) == "[[0,0]]")

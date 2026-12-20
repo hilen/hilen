@@ -25,6 +25,8 @@ CEmitter {
     linked: [I64: Text] = [:]
     local_names: [I64: Text] = [:]
     indirect: Set<I64> = Set<I64>()
+    places: [I64: Text] = [:]
+    ready: Set<I64> = Set<I64>()
     ordered: I64 = 0
     hashes: Set<I64> = Set<I64>()
     orders: Set<I64> = Set<I64>()

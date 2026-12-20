@@ -241,17 +241,17 @@ start_editor -> Result<Editor> {
     if selected.is_empty or not file_exists(selected) {
         return Err("set HILEN_TEST_COMPILER")
     }
-    created = capture("/usr/bin/mktemp", ["-d" "/tmp/hilen.XXXXXXXX"])?
+    created = capture("mktemp", ["-d" "/tmp/hilen.XXXXXXXX"])?
     if created.code != 0 {
         return Err(created.errors)
     }
     root = created.output.trim.clone()
     pipe = join_path(root, "requests")
-    status = run("/usr/bin/mkfifo", [pipe.clone()])?
+    status = run("mkfifo", [pipe.clone()])?
     if status != 0 {
         return Err("cannot create request pipe")
     }
-    command = "trap '/bin/rm -rf {root}' EXIT\nXDG_CACHE_HOME={root}/cache \"$HILEN_TEST_COMPILER\" lsp < {pipe}"
+    command = "trap 'rm -rf {root}' EXIT\nXDG_CACHE_HOME={root}/cache \"$HILEN_TEST_COMPILER\" lsp < {pipe}"
     output = popen(command, "r") else { return Err("server did not start") }
     input = fopen(pipe, "w") else { return Err("cannot open request pipe") }
     editor = Editor { root: root input: input output: output }

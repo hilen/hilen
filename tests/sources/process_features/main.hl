@@ -14,7 +14,7 @@ async verify -> Result {
     if child.wait.await? != 7 or child.wait.await? != 7 {
         return Err("exit code")
     }
-    echo = start_process("/bin/cat", [])?
+    echo = start_process("cat", [])?
     echo.write([0 255 42]).await?
     echo.close_input()
     bytes = echo.stdout.await?
@@ -24,12 +24,12 @@ async verify -> Result {
     if echo.wait.await? != 0 {
         return Err("cat")
     }
-    slow = start_process("/bin/sleep", ["20"])?
+    slow = start_process("sleep", ["20"])?
     slow.terminate?
     if slow.wait.await? != 143 {
         return Err("terminate")
     }
-    killed = start_process("/bin/sleep", ["20"])?
+    killed = start_process("sleep", ["20"])?
     killed.kill?
     if killed.wait.await? != 137 {
         return Err("kill")

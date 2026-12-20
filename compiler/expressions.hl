@@ -28,7 +28,15 @@ SyntaxParser {
         if minimum <= 3 and take(Not) {
             operand = binary(3)?
             left = node(Unary, start, [operand])
+        } else if peek == LexKind.MinusMinus {
+            return Err("`--` only lowers a value by 1, like `x--`. Write `-(-b)` for the negative of a negative value")
         } else if peek == LexKind.Minus {
+            if not tight(at + 1) {
+                if at > 0 and kind(at - 1) == LexKind.Minus {
+                    return Err("a `-` in front of a value touches it, write `a - -b`")
+                }
+                return Err("a `-` in front of a value touches it, write `-b`")
+            }
             mark(Negation)
             at++
             operand = binary(7)?
@@ -37,12 +45,22 @@ SyntaxParser {
             left = postfix?
         }
         while not newline {
+            if peek == LexKind.MinusMinus and at + 1 < tokens.count {
+                next = tokens[at + 1]
+                closer = next.kind == LexKind.RightBrace or next.kind == LexKind.RightParen or next.kind == LexKind.RightBracket or next.kind == LexKind.Comma or next.kind == LexKind.End
+                if next.start.line <= tokens[at].last_line and not closer {
+                    return Err("`--` stands only behind a value it lowers by 1, like `x--`. Write `a - -b` to take away a negative value")
+                }
+            }
             level = precedence(peek)
             if level < minimum {
                 break
             }
             if mode.spaced and peek == LexKind.Minus and not tight(at) and tight(at + 1) {
                 break
+            }
+            if peek == LexKind.Minus and tight(at) != tight(at + 1) {
+                return Err("a `-` between 2 values has the same space on both sides, write `a - b`")
             }
             op = at
             if level == 4 {

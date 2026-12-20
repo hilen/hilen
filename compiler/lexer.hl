@@ -63,10 +63,16 @@ LexKind {
     PlusEquals
     PlusPlus
     Minus
+    MinusEquals
+    MinusMinus
     Star
+    StarEquals
     Slash
+    SlashEquals
     Percent
+    PercentEquals
     Caret
+    CaretEquals
     End
     Comment
     Problem
@@ -440,18 +446,36 @@ Lexer {
             if eat('>') {
                 return Arrow
             }
+            if eat('=') {
+                return MinusEquals
+            }
+            if eat('-') {
+                return MinusMinus
+            }
             return Minus
         }
         if first == '*' {
+            if eat('=') {
+                return StarEquals
+            }
             return Star
         }
         if first == '/' {
+            if eat('=') {
+                return SlashEquals
+            }
             return Slash
         }
         if first == '%' {
+            if eat('=') {
+                return PercentEquals
+            }
             return Percent
         }
         if first == '^' {
+            if eat('=') {
+                return CaretEquals
+            }
             return Caret
         }
         bad = source.part(start.offset, at - 1).clone()

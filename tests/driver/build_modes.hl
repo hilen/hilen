@@ -87,7 +87,7 @@ test cache_tracks_headers_and_compiler_selection {
             `value.h`: `#define VALUE 11
             `
             `bin/cc`: `#!/bin/sh
-            exec /usr/bin/cc -DOTHER=1 "$@"
+            PATH=${PATH#*:} exec cc -DOTHER=1 "$@"
             `
         ], headers_case)!
 }
@@ -222,7 +222,7 @@ check_header(driver: Driver, path: Text, expected: Text, reused: Bool) -> Result
 }
 
 headers_case(driver: Driver) -> Result {
-    mode = capture("/bin/chmod", ["755" driver.path("bin/cc")])?
+    mode = capture("chmod", ["755" driver.path("bin/cc")])?
     if mode.code != 0 {
         return Err(mode.errors)
     }
@@ -245,7 +245,7 @@ test a_held_file_is_left_alone_and_the_next_one_is_taken {
 
 during_run(driver: Driver) -> Result {
     script = `set -eu
-    /usr/bin/mkfifo input
+    mkfifo input
     exec 3<>input
     "$1" run main.hl < input > first &
     child=$!
@@ -255,7 +255,7 @@ during_run(driver: Driver) -> Result {
         kill -0 "$child"
         i=$((i + 1))
         [ "$i" -lt 1000 ]
-        /bin/sleep 0.01
+        sleep 0.01
     done
     printf 'main { print(42) }\n' > main.hl
     "$1" run main.hl > second

@@ -259,6 +259,9 @@ Resolver {
         if owner >= 0 and name.is_empty {
             name = "operator_{program.token(site_at(index)).kind}"
         }
+        if name == "operator_MinusEquals" {
+            name = "operator_Minus"
+        }
         if name == "operator_Minus" and node_at(node.parts[2]).parts.is_empty {
             name = "negate_Minus"
         }

@@ -80,7 +80,7 @@ test the_object_reader_agrees_with_nm_across_objects {
             ProjectStep.Tool("nm" ["-g" "a.o" "b.o"])
             ProjectStep.Tool("/bin/sh" ["-c" `head -c 40 b.o > bad.o`])
             ProjectStep.Invoke(["run" "app"])
-            ProjectStep.Tool("/bin/cat" ["names.tbd"])
+            ProjectStep.Tool("cat" ["names.tbd"])
             ProjectStep.Missing("bad.tbd")
     ])!
     needed = Set<Text>()

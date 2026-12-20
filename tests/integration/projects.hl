@@ -928,7 +928,7 @@ test run_starts_the_function_it_names {
 }
 
 test a_second_build_takes_the_kept_code_and_makes_the_same_program {
-    list = ProjectStep.Tool("/bin/ls" ["-1A" "app/target/.c/app"])
+    list = ProjectStep.Tool("ls" ["-1A" "app/target/.c/app"])
     runs = project_steps(shapes_project, [
             ProjectStep.Invoke(["run" "app"])
             list.clone()
@@ -959,7 +959,7 @@ test a_run_with_no_change_starts_the_kept_program {
     } else {
         "-c"
     }
-    inode = ProjectStep.Tool("/usr/bin/stat" ["-L" format "%i" "app/target/app"])
+    inode = ProjectStep.Tool("stat" ["-L" format "%i" "app/target/app"])
     runs = project_steps(files, [
             ProjectStep.Invoke(["run" "app"])
             ProjectStep.Invoke(["run" "app"])
@@ -998,9 +998,9 @@ test a_program_that_reads_its_build_time_is_kept_after_the_clock_moves {
             `
         ], [
             ProjectStep.Invoke(["run" "one.hl"])
-            ProjectStep.Tool("/bin/sleep" ["1.2"])
+            ProjectStep.Tool("sleep" ["1.2"])
             ProjectStep.Invoke(["run" "one.hl"])
-            ProjectStep.Tool("/bin/ls" ["-1A" "target/.c/one"])
+            ProjectStep.Tool("ls" ["-1A" "target/.c/one"])
     ])!
     for result in runs { expect(result.code == 0) }
     expect(runs[0].errors.starts_with("built in "))
@@ -1026,7 +1026,7 @@ test a_c_header_that_reads_the_clock_keeps_its_build_until_the_header_changes {
             `
         ], [
             ProjectStep.Invoke(["run" "-I." "main.hl"])
-            ProjectStep.Tool("/bin/sleep" ["1.2"])
+            ProjectStep.Tool("sleep" ["1.2"])
             ProjectStep.Invoke(["run" "-I." "main.hl"])
             ProjectStep.Write("clock.h" header.split("LEVEL 1").join("LEVEL 2"))
             ProjectStep.Invoke(["run" "-I." "main.hl"])
@@ -1057,7 +1057,7 @@ test a_build_of_kept_objects_links_with_no_cc {
             `)
             ProjectStep.Invoke(["run" "one.hl"])
             ProjectStep.Write("one.hl" first)
-            ProjectStep.Tool("/bin/chmod" ["755" "bin/cc"])
+            ProjectStep.Tool("chmod" ["755" "bin/cc"])
             ProjectStep.WithPath("" ["run" "one.hl"])
     ])!
     for result in runs { expect(result.code == 0) }
@@ -1092,10 +1092,10 @@ test a_project_shares_its_structs_and_functions_in_1_header {
             `
         ], [
             ProjectStep.Invoke(["run" "app"])
-            ProjectStep.Tool("/bin/cat" ["app/target/.c/app/app.h"])
-            ProjectStep.Tool("/bin/cat" ["app/target/.c/app/a.c"])
-            ProjectStep.Tool("/bin/cat" ["app/target/.c/app/b.c"])
-            ProjectStep.Tool("/bin/cat" ["app/target/.c/app/main.c"])
+            ProjectStep.Tool("cat" ["app/target/.c/app/app.h"])
+            ProjectStep.Tool("cat" ["app/target/.c/app/a.c"])
+            ProjectStep.Tool("cat" ["app/target/.c/app/b.c"])
+            ProjectStep.Tool("cat" ["app/target/.c/app/main.c"])
     ])!
     expect(runs[0].code == 0)
     expect(runs[0].output == "5\n")
@@ -1117,8 +1117,8 @@ test a_project_shares_its_structs_and_functions_in_1_header {
 test a_library_gives_its_structs_and_functions_in_its_header {
     runs = project_steps(shapes_project, [
             ProjectStep.Invoke(["run" "app"])
-            ProjectStep.Tool("/bin/cat" ["app/target/.c/app/geo/geo.h"])
-            ProjectStep.Tool("/bin/cat" ["app/target/.c/app/main.c"])
+            ProjectStep.Tool("cat" ["app/target/.c/app/geo/geo.h"])
+            ProjectStep.Tool("cat" ["app/target/.c/app/main.c"])
     ])!
     expect(runs[0].code == 0)
     expect(runs[0].output == SHAPES_OUTPUT)

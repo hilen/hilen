@@ -31,7 +31,8 @@ The verified executable is `target/self-host/hl`.
 runtime with `hl prepare-std`. When the system `cc` is older than the
 compiler the script found, `hl` is a small script that puts that compiler
 first on the search path as `cc`. The first build in an empty cache also
-prepares the runtime with `/usr/bin/ar`. The linker takes the object files
+prepares the runtime with `/usr/bin/ar`, or with the `ar` on the search path
+where `/usr/bin/ar` is missing, like on NixOS. The linker takes the object files
 it needs from `libhilen.a`. See [packages](packages.md) for registry builds
 and imports.
 

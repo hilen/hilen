@@ -8,10 +8,6 @@ stdenv.mkDerivation {
     fileset = lib.fileset.unions [ ./bootstrap ./compiler ./standalone ./std ];
   };
   nativeBuildInputs = [ makeWrapper ];
-  postPatch = ''
-    substituteInPlace standalone/runtime.hl standalone/archive.hl \
-      --replace-fail /usr/bin/ar "${binutils}/bin/ar"
-  '';
   buildPhase = ''
     export HOME="$TMPDIR"
     $CC -O0 -std=c23 -pthread -ffunction-sections -fdata-sections -Wl,--gc-sections \

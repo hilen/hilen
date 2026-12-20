@@ -83,7 +83,7 @@ test numbers_text_and_recovery_match {
     expect(lex_kinds(`'a' '\n' '\\' '\'' 'ė' '🍐' x`) == "Byte Byte Byte Byte Problem Ident End")
     expect(lex_kinds(`"a {f(Point { x: 1 })} b {"{x}"} done"`) == "TextStart Ident LeftParen Ident LeftBrace Ident Colon Whole RightBrace RightParen TextMiddle TextStart Ident TextEnd TextEnd End")
     expect(lex_kinds("if else match self while for break continue return true false and or not xor shl shr in import static fn struct enum impl const let mut") == "If Else Match SelfValue While For Break Continue Return True False And Or Not Xor Shl Shr In Import Static Fn Struct Enum Impl Const Let Mut End")
-    expect(lex_kinds("()\{}[]?&!,:; -> => . .. ..= = == != < <= > >= + += ++ - * / % ^") == "LeftParen RightParen LeftBrace RightBrace LeftBracket RightBracket Question Ampersand Exclamation Comma Colon Semicolon Arrow FatArrow Dot DotDot DotDotEqual Equals EqualEqual NotEqual Less LessEqual Greater GreaterEqual Plus PlusEquals PlusPlus Minus Star Slash Percent Caret End")
+    expect(lex_kinds("()\{}[]?&!,:; -> => . .. ..= = == != < <= > >= + += ++ - -= -- * *= / /= % %= ^ ^=") == "LeftParen RightParen LeftBrace RightBrace LeftBracket RightBracket Question Ampersand Exclamation Comma Colon Semicolon Arrow FatArrow Dot DotDot DotDotEqual Equals EqualEqual NotEqual Less LessEqual Greater GreaterEqual Plus PlusEquals PlusPlus Minus MinusEquals MinusMinus Star StarEquals Slash SlashEquals Percent PercentEquals Caret CaretEquals End")
     raw = compiler.scan("##`one `# two`## next")
     expect(raw[0].value == "one `# two" and raw[1].value == "next")
     for bad in ["`open" "#`open`" "#name" "`\n a\n  ` x" `'\z' x` "'' x" "'a x" `"bad\q" name` "🍐... @ a // ok"] {
@@ -92,7 +92,7 @@ test numbers_text_and_recovery_match {
 }
 
 test list_minus_matches {
-    lists = ["[5 -7 2]" "[5 - 7 2]" "[1: 5 -7: 2]" "Array.new(5 -7, 2)"]
+    lists = ["[5 -7 2]" "[5 - 7 2]" "[1: 5 -7: 2]"]
     for i = 0..lists.count {
         tree = compiler.parse_source("main \{ print({lists[i]}) }")!
         found = false
@@ -103,7 +103,7 @@ test list_minus_matches {
             expect(not found)
             found = true
             expect((node.kind == compiler.SyntaxKind.DictionaryValue) == (i == 2))
-            counts = [3 2 4 2]
+            counts = [3 2 4]
             expect(node.parts.count == counts[i])
             unary = i == 0 or i == 2
             slot = if i == 2 {
@@ -122,6 +122,10 @@ test list_minus_matches {
             }
         }
         expect(found)
+    }
+    compiler.parse_source("main \{ print(Array.new(5 -7, 2)) }") {
+        Ok(_) expect(false)
+        Err(why) expect(why == "1:26: a `-` between 2 values has the same space on both sides, write `a - b`")
     }
 }
 

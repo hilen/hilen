@@ -44,14 +44,14 @@ published_image(driver: Driver) -> Result {
     target = driver.path("target/main")
     folder = parent_folder(resolve_path(target)?)
     image = join_path(folder, "image")
-    if run("/usr/bin/cmp", [target.clone() image.clone()])? != 0 {
+    if run("cmp", [target.clone() image.clone()])? != 0 {
         return Err("incomplete image")
     }
     failed = driver.failure(["-fno-such-hilen-option" "main.hl"])?
     if not failed.contains("cc exited") {
         return Err(failed)
     }
-    if run("/usr/bin/cmp", [target.clone() image])? != 0 {
+    if run("cmp", [target.clone() image])? != 0 {
         return Err("failed build changed program")
     }
     output = capture(target, [])?
@@ -82,7 +82,7 @@ replace_program(driver: Driver) -> Result {
     for value in [1 22 333 1] {
         driver.write("main.hl", "main \{ print({value}) }")?
         driver.success(["main.hl"])?
-        info = capture("/usr/bin/stat", ["-L" format.clone() "%i" target.clone()])?
+        info = capture("stat", ["-L" format.clone() "%i" target.clone()])?
         if info.code != 0 or info.output.is_empty {
             return Err(info.errors)
         }

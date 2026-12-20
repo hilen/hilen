@@ -13,7 +13,7 @@ compile_sample(source: Text) -> Result<Captured> {
     }
     path = folder.output.trim
     result = run_sample(path.clone(), code)
-    removed = capture("/bin/rm", ["-rf" path.clone()])?
+    removed = capture("rm", ["-rf" path.clone()])?
     if removed.code != 0 {
         return Err(removed.errors)
     }

@@ -88,7 +88,7 @@ test the_comment_above_a_thing_is_the_lines_right_above_it {
 }
 
 test nested_project_sources {
-    root = capture("/usr/bin/mktemp", ["-d"])!.output.trim
+    root = capture("mktemp", ["-d"])!.output.trim
     make_folder("{root}/src/geometry")!
     make_folder("{root}/examples")!
     write_file("{root}/hilen.toml", "[package]\nname = \"geo\"\n")!
@@ -101,11 +101,11 @@ test nested_project_sources {
     expect(project.folder == root)
     expect(project.sources[path] == "area -> I64 = 2")
     expect(project.exports.contains("area"))
-    expect(run("/bin/rm", ["-rf" root])! == 0)
+    expect(run("rm", ["-rf" root])! == 0)
 }
 
 test each_name_has_the_line_its_code_starts_on {
-    root = capture("/usr/bin/mktemp", ["-d"])!.output.trim
+    root = capture("mktemp", ["-d"])!.output.trim
     write_file(join_path(root, "hilen.toml"), `[package]
     name = "geo"
     `)!
@@ -128,6 +128,6 @@ test each_name_has_the_line_its_code_starts_on {
     toupper
     `)!
     result = editor_explicit(editor_uri(path), [:])
-    expect(run("/bin/rm", ["-rf" root])! == 0)
+    expect(run("rm", ["-rf" root])! == 0)
     expect(json(result!.starts) == "[[0,0],[1,2],[2,9]]")
 }

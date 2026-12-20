@@ -3,7 +3,7 @@ evaluate(root: Text, compiler: Text, mode: Text, source: Text) -> Result<Capture
     write_file(join_path(root, "case.hl"), source)?
     environment = ["XDG_CACHE_HOME": join_path(root, "cache")]
     if mode == "fmt" {
-        return capture_with("/bin/sh", ["-c" `/bin/cat case.hl | "$1" fmt` "fmt" compiler], root, environment)
+        return capture_with("/bin/sh", ["-c" `cat case.hl | "$1" fmt` "fmt" compiler], root, environment)
     }
     if mode == "explicit" {
         return capture_with(compiler, ["explicit" "case.hl"], root, environment)

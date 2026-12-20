@@ -228,7 +228,7 @@ traced_build(driver: Driver, words: [Text]) -> Result<Text> {
 }
 
 trace_case(driver: Driver) -> Result {
-    mode = capture("/bin/chmod", ["755" driver.path("bin/cc")])?
+    mode = capture("chmod", ["755" driver.path("bin/cc")])?
     if mode.code != 0 {
         return Err(mode.errors)
     }
@@ -247,7 +247,7 @@ trace_case(driver: Driver) -> Result {
     if repeated.contains("program.c") {
         return Err(repeated)
     }
-    symbols = capture("/usr/bin/nm", [driver.path("app/target/demo")])?
+    symbols = capture("nm", [driver.path("app/target/demo")])?
     if symbols.code != 0 or symbols.output.contains("tcp_open") or symbols.output.contains("hilen_shared_clone") {
         return Err("unrelated runtime symbols or nm failed: {symbols.errors}")
     }
@@ -263,7 +263,7 @@ test an_edit_only_compiles_the_app {
     driver_case([
             "bin/cc": `#!/bin/sh
             echo "$*" >> "$CALLS"
-            exec /usr/bin/cc "$@"
+            PATH=${PATH#*:} exec cc "$@"
             `
             "calc/hilen.toml": "[package]\nname = 'calc'\nversion = '1.0.0'\n"
             "calc/export.hl": "seven\nsame\n"

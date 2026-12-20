@@ -39,11 +39,17 @@ test the_spaces_of_a_line_follow_its_operators {
     `)
     expect(compiler.format_source(`main{x=1
     x+=2
-    x ++
+    x-=1
+    x*=3
+    x++
+    x--
     }
     `)! == `main { x = 1
         x += 2
+        x -= 1
+        x *= 3
         x++
+        x--
     }
     `)
 }
@@ -58,8 +64,8 @@ test a_value_in_the_braces_of_a_text_stands_right_at_them {
 }
 
 test a_power_has_no_spaces_and_a_minus_in_front_of_a_value_none_behind_it {
-    expect(compiler.format_source(`main{x= - a - - b
-    print(2 ^ - 1 + (1+2) ^ (3))}
+    expect(compiler.format_source(`main{x= -a - -b
+    print(2 ^ -1 + (1+2) ^ (3))}
     `)! == `main { x = -a - -b
         print(2^-1 + (1 + 2)^(3)) }
     `)

@@ -106,8 +106,8 @@ CEmitter {
                 }
             } else {
                 right = complex_arg(expr.args[1])
-                op = c_operator(token.kind)
-                if token.kind == LexKind.Caret {
+                op = c_operator(binary_kind(token.kind))
+                if binary_kind(token.kind) == LexKind.Caret {
                     text = "h_power_complex({left}, {right})"
                 }
                 else if op == "+" and program.expressions[expr.args[0]].ty == expr.ty and program.expressions[expr.args[1]].ty == expr.ty {

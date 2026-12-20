@@ -37,7 +37,7 @@ compare_files(root: Text) -> Result {
         return Err("different file sets")
     }
     for file in before {
-        status = run("/usr/bin/cmp", [join_path(first, file.clone()) join_path(second, file.clone())])?
+        status = run("cmp", [join_path(first, file.clone()) join_path(second, file.clone())])?
         if status != 0 {
             return Err("different output in {file}")
         }
@@ -78,7 +78,7 @@ build_generations(root: Text, compiler: Text) -> Result {
     link_tools(tools.clone(), ["cc" "as" "ld" "cat"])?
     first = join_path(root, "a")
     copy_file(compiler, first)?
-    mode = run("/bin/chmod", ["755" first.clone()])?
+    mode = run("chmod", ["755" first.clone()])?
     if mode != 0 {
         return Err("cannot mark compiler executable")
     }
@@ -109,11 +109,11 @@ build_generations(root: Text, compiler: Text) -> Result {
 test self_compilation {
     selected = env("HILEN_TEST_COMPILER")!
     compiler = resolve_path(selected)!
-    created = capture("/usr/bin/mktemp", ["-d" "/tmp/hilen.XXXXXXXX"])!
+    created = capture("mktemp", ["-d" "/tmp/hilen.XXXXXXXX"])!
     expect(created.code == 0)
     root = created.output.trim
     result = build_generations(root.clone(), compiler)
-    removed = capture("/bin/rm", ["-rf" root.clone()])!
+    removed = capture("rm", ["-rf" root.clone()])!
     expect(removed.code == 0)
     result!
 }

@@ -1,0 +1,275 @@
+test the_compound_forms_follow_their_binary_operator {
+    prints(`main {
+        a = 20
+        a -= 6
+        a *= 3
+        a /= 4
+        a %= 7
+        a ^= 2
+        a--
+        print(a)
+        r = 7.5
+        r -= 0.5
+        r *= 2
+        r /= 4
+        r %= 2
+        r ^= 3
+        r--
+        print(r)
+    }
+    `, `8
+    2.375
+    `)
+}
+
+test a_compound_form_finds_its_target_once {
+    prints(`Money {
+        cents: I64
+    }
+
+    Money {
+        + Money = Money { cents: cents + a.cents }
+        - Money = Money { cents: cents - a.cents }
+    }
+
+    Counter {
+        calls: I64
+    }
+
+    Counter {
+        next -> I64 {
+            calls += 1
+            0
+        }
+    }
+
+    main {
+        counter = Counter { calls: 0 }
+        numbers = [10 20]
+        numbers[counter.next()] -= 4
+        numbers[counter.next()] *= 3
+        wallet = [Money { cents: 5 }]
+        wallet[counter.next()] += Money { cents: 2 }
+        wallet[counter.next()] -= Money { cents: 1 }
+        print("{counter.calls} {numbers[0]} {wallet[0].cents}")
+    }
+    `, `4 18 6
+    `)
+}
+
+test the_right_side_of_a_compound_form_runs_before_its_target_is_found {
+    prints(`target -> I64 {
+        print("target")
+        0
+    }
+
+    amount -> I64 {
+        print("amount")
+        4
+    }
+
+    main {
+        numbers = [10]
+        numbers[target()] -= amount()
+        numbers[target()] += amount()
+        print(numbers[0])
+    }
+    `, `amount
+    target
+    amount
+    target
+    10
+    `)
+}
+
+test a_compound_form_stops_where_its_binary_operator_stops {
+    stopped(`main {
+        x: U8 = 0
+        x--
+        print(x)
+    }
+    `, "error: the result of `-` does not fit a `U8`, which holds 0 to 255\n")
+    stopped(`main {
+        x = 7
+        zero = 0
+        x /= zero
+        print(x)
+    }
+    `, "error: division by 0\n")
+}
+
+test a_compound_form_works_on_complex_numbers {
+    prints(`main {
+        z = 1 + 2i
+        z *= 2i
+        z -= 1
+        z /= 2
+        z ^= 2
+        z += 1i
+        print(z)
+    }
+    `, `C { r: 5.25 i: -4 }
+    `)
+}
+
+test a_compound_form_uses_the_binary_method_of_a_type {
+    prints(`V {
+        x: F64
+        y: F64
+    }
+
+    V {
+        - V = V { x: x - a.x y: y - a.y }
+        * F64 = V { x: x * a y: y * a }
+    }
+
+    main {
+        v = V { x: 4 y: 6 }
+        v -= V { x: 1 y: 1 }
+        v *= 2
+        print(v)
+    }
+    `, `V { x: 6 y: 10 }
+    `)
+    rejects_with(`Stamp {
+        at: F64
+    }
+
+    Stamp {
+        - Stamp = at - a.at
+    }
+
+    main {
+        s = Stamp { at: 5 }
+        s -= Stamp { at: 2 }
+        print(s.at)
+    }
+    `, "is needed here, but `-` gives")
+}
+
+test a_compound_form_frees_what_its_type_holds {
+    freed(`Bag {
+        items: [I64]
+    }
+
+    Bag {
+        - Bag = Bag { items: [items.count - a.items.count] }
+    }
+
+    main {
+        bags = [Bag { items: [1 2 3] }]
+        bags[0] -= Bag { items: [2] }
+        print(bags[0].items[0])
+        bag = Bag { items: [4 5] }
+        bag -= Bag { items: [5] }
+        print(bag.items[0])
+    }
+    `, `2
+    1
+    `)
+}
+
+test a_compound_form_can_turn_a_whole_number_into_a_real {
+    prints(`main {
+        total = 0
+        total -= 0.5
+        count = 10
+        count -= 3
+        print("{total} {count}")
+    }
+    `, `-0.5 7
+    `)
+}
+
+test a_tight_minus_equals_head_is_the_negation_of_a_type {
+    prints(`V {
+        x: F64
+    }
+
+    V {
+        -=V { x: -x }
+    }
+
+    main {
+        v = V { x: 3 }
+        print((-v).x)
+    }
+    `, `-3
+    `)
+}
+
+test the_spaces_around_a_minus_have_1_reading {
+    prints(`main {
+        a = 5
+        b = 2
+        print(a - -b)
+        print(a-b)
+        print([a -b].count)
+        print(-(-b))
+        a--
+        print(a)
+    }
+    `, `7
+    3
+    2
+    2
+    4
+    `)
+    rejects_with(`main {
+        a = 5
+        b = 2
+        print(a--b)
+    }
+    `, "`--` stands only behind a value it lowers by 1")
+    rejects_with(`main {
+        a = 5
+        b = 2
+        print(a --b)
+    }
+    `, "`--` stands only behind a value it lowers by 1")
+    rejects_with(`main {
+        a = 5
+        b = 2
+        print(a - - b)
+    }
+    `, "write `a - -b`")
+    rejects_with(`main {
+        b = 2
+        print(- b)
+    }
+    `, "a `-` in front of a value touches it, write `-b`")
+    rejects_with(`main {
+        print(2 ^ - 1)
+    }
+    `, "a `-` in front of a value touches it, write `-b`")
+    rejects_with(`main {
+        a = 5
+        b = 2
+        print(a -b)
+    }
+    `, "a `-` between 2 values has the same space on both sides")
+    rejects_with(`main {
+        a = 5
+        b = 2
+        print(a- b)
+    }
+    `, "a `-` between 2 values has the same space on both sides")
+    rejects_with(`main {
+        b = 2
+        c = --b
+        print(c)
+    }
+    `, "`--` only lowers a value by 1")
+    rejects_with(`main {
+        x = 1
+        x ++
+        print(x)
+    }
+    `, "`++` touches the value it changes, write `x++`")
+    rejects_with(`main {
+        x = 1
+        x --
+        print(x)
+    }
+    `, "`--` touches the value it changes, write `x--`")
+}

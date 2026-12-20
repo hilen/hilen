@@ -1,4 +1,39 @@
 CEmitter {
+    // The right side runs before the target place is found, as for `+=` of a number.
+    compound_update(stmt: ProgramStmt, index: I64, line: Text) -> Result {
+        result = stmt.args[0]
+        operands = program.expressions[result].args.clone()
+        if operands.count != 2 {
+            return Err(program.problem(stmt.site, "cannot emit this change of a value"))
+        }
+        value(operands[1])?
+        ready.insert(operands[1])
+        dest = ""
+        dest_type = UNIT_TYPE
+        if stmt.destination >= 0 {
+            heap_writes.insert(heap_base(stmt.destination))
+            floor = pending.count
+            dest = place(stmt.destination)?
+            dest_type = program.expressions[stmt.destination].ty
+            finish(floor)
+        } else {
+            dest = variable(stmt.local)
+            dest_type = program.locals[stmt.local].ty
+        }
+        if program.expressions[operands[0]].target == PLACE_READ {
+            places[operands[0]] = dest.clone()
+        }
+        value(result)?
+        exits = program.ownership.exits[index].clone()
+        cleanup(exits)
+        source += line
+        if owning.contains(dest_type) {
+            source += "    h_drop{dest_type}({dest});\n"
+        }
+        source += "    {dest} = t{result};\n"
+        Ok
+    }
+
     block(index: I64) -> Result {
         items = program.blocks[index].statements.clone()
         for id in items {
@@ -21,6 +56,9 @@ CEmitter {
         }
         if stmt.kind == SyntaxKind.WhileLoop {
             source += "{line}    for (;;) \{\n"
+        }
+        if stmt.compound {
+            return compound_update(stmt, index, line)
         }
         if (not symbols.is_empty or not linked.is_empty and stmt.kind == SyntaxKind.Leave) and stmt.args.count == 1 and (stmt.kind == SyntaxKind.Declare or stmt.kind == SyntaxKind.Leave or stmt.kind == SyntaxKind.Update) {
             input = stmt.args[0]
@@ -125,13 +163,14 @@ CEmitter {
                 source += "    {dest} = {arg};\n"
             }
             Update {
+                op = if program.token(stmt.site).kind == LexKind.MinusMinus {
+                    "-"
+                } else {
+                    "+"
+                }
                 if program.types[dest_type].family == "Complex" {
                     fields = program.types[dest_type].fields.clone()
-                    if not stmt.args.is_empty and program.expressions[stmt.args[0]].ty == dest_type {
-                        for field in fields { source += "    {dest}.f{field} += {arg}.f{field};\n" }
-                    } else {
-                        source += "    {dest}.f{fields[0]} += {arg};\n"
-                    }
+                    source += "    {dest}.f{fields[0]} {op}= {arg};\n"
                 } else if program.types[dest_type].element >= 0 {
                     inner = program.types[dest_type].element
                     item = type_name(inner)
@@ -146,9 +185,9 @@ CEmitter {
                     source += "    h_extend(&{dest}, {arg}.bytes, {arg}.size);\n"
                     release(stmt.args[0])
                 } else if integer_type(dest_type) {
-                    integer(dest_type, dest, "+", dest, arg)
+                    integer(dest_type, dest, op, dest, arg)
                 } else {
-                    source += "    {dest} += {arg};\n"
+                    source += "    {dest} {op}= {arg};\n"
                 }
             }
             Evaluate {

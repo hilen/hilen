@@ -405,3 +405,15 @@ c_operator(kind: LexKind) -> Text = kind {
     LessEqual "<="
     _ ""
 }
+
+binary_kind(kind: LexKind) -> LexKind = kind {
+    PlusEquals Plus
+    MinusEquals Minus
+    StarEquals Star
+    SlashEquals Slash
+    PercentEquals Percent
+    CaretEquals Caret
+    _ kind
+}
+
+compound(kind: LexKind) -> Bool = binary_kind(kind) != kind

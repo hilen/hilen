@@ -169,10 +169,20 @@ SyntaxParser {
             }
             return Ok(node(Assign, op, [left value]))
         }
-        if take(PlusPlus) {
+        if peek == LexKind.PlusPlus or peek == LexKind.MinusMinus {
+            if not tight(op) {
+                symbol = if peek == LexKind.PlusPlus {
+                    "++"
+                } else {
+                    "--"
+                }
+                return Err("`{symbol}` touches the value it changes, write `x{symbol}`")
+            }
+            at++
             return Ok(node(Update, op, [left NO_INDEX]))
         }
-        if take(PlusEquals) {
+        if compound(peek) {
+            at++
             value = expression?
             return Ok(node(Update, op, [left value]))
         }

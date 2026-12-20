@@ -129,7 +129,7 @@ tool_folder(root: Text) -> Result<Text> {
     tools = join_path(root, "tools")
     make_folder(tools)?
     paths = env("PATH").value_or("").split(":")
-    for tool in ["cc" "as" "ld" "cat"] {
+    for tool in ["cc" "as" "ld" "cat" "ar"] {
         link = join_path(tools, tool.clone())
         for folder in paths {
             file = join_path(folder, tool.clone())
@@ -148,7 +148,7 @@ tool_folder(root: Text) -> Result<Text> {
 isolated_case(driver: Driver) -> Result {
     copy = driver.path("standalone")
     copy_file(driver.compiler, copy)?
-    mode = capture("/bin/chmod", ["755" copy.clone()])?
+    mode = capture("chmod", ["755" copy.clone()])?
     if mode.code != 0 {
         return Err(mode.errors)
     }

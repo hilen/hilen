@@ -14,7 +14,7 @@ test executable_script_runs_from_the_callers_folder {
             }
             `
         ], [
-            ProjectStep.Tool("/bin/chmod" ["755" "tools/bin/my tool.sh"])
+            ProjectStep.Tool("chmod" ["755" "tools/bin/my tool.sh"])
             ProjectStep.Link("tools/bin/my tool.sh" "short")
             ProjectStep.Link("" "bin/hl")
             ProjectStep.WithPath("short" ["two words" "--release" "--"])

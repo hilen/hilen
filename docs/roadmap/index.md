@@ -9,7 +9,6 @@
 - [Stable ABI](portable-libraries.md#stable-abi) Link libraries built by different Hilen compiler versions.
 - [Package registry](registry.md) Publish locally built libraries and download matching binaries.
 - [`import C`](import-c.md) Support structs, callbacks and raw pointers.
-- [Operators](operators.md) Add `-=`, `*=`, `/=`, `%=` and `--`.
 - [Performance](performance.md) Profile the benchmark where Hilen trails most.
 - [Array safety](array-safety.md) Prove memory safety for every valid sequence of calls.
 - [macOS linking](../../compiler/macho.hl) Use the generated symbol list in the standalone linker. Fall back to the system list if an object cannot be read.

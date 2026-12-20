@@ -22,7 +22,7 @@ format_open(k: LexKind) -> Bool = k == LexKind.LeftBrace or k == LexKind.LeftPar
 format_close(k: LexKind) -> Bool = k == LexKind.RightBrace or k == LexKind.RightParen or k == LexKind.RightBracket
 
 format_more(k: LexKind) -> Bool {
-    precedence(k) > 0 or k == LexKind.Equals or k == LexKind.PlusEquals or k == LexKind.Arrow or k == LexKind.Dot or k == LexKind.DotDot or k == LexKind.DotDotEqual or k == LexKind.Not
+    precedence(k) > 0 or k == LexKind.Equals or compound(k) or k == LexKind.Arrow or k == LexKind.Dot or k == LexKind.DotDot or k == LexKind.DotDotEqual or k == LexKind.Not
 }
 
 format_spaces(count: I64) -> Text {
@@ -114,7 +114,7 @@ FormatNotes {
         if a == LexKind.DotDot and (b == LexKind.RightBrace or b == LexKind.Mut) {
             return true
         }
-        if b == LexKind.RightParen or b == LexKind.Comma or b == LexKind.Semicolon or b == LexKind.Colon or b == LexKind.Dot or b == LexKind.DotDot or b == LexKind.DotDotEqual or b == LexKind.PlusPlus or b == LexKind.RightBracket or b == LexKind.Question or b == LexKind.Exclamation {
+        if b == LexKind.RightParen or b == LexKind.Comma or b == LexKind.Semicolon or b == LexKind.Colon or b == LexKind.Dot or b == LexKind.DotDot or b == LexKind.DotDotEqual or b == LexKind.PlusPlus or b == LexKind.MinusMinus or b == LexKind.RightBracket or b == LexKind.Question or b == LexKind.Exclamation {
             return false
         }
         if a == LexKind.LeftParen or a == LexKind.LeftBracket or a == LexKind.Dot or a == LexKind.DotDot or a == LexKind.DotDotEqual {
@@ -216,6 +216,8 @@ FormatNotes {
                 raw = spelling(source, token)
                 if token.kind == LexKind.GreaterEqual and brackets.contains(i) {
                     text += "> ="
+                } else if token.kind == LexKind.MinusEquals and operators.contains(i) {
+                    text += "- ="
                 } else if token.last_line > token.start.line {
                     text += format_raw(raw, indent)
                 } else {
@@ -276,6 +278,11 @@ FormatNotes {
             }
             if old.kind == LexKind.GreaterEqual and brackets.contains(i) {
                 if read.kind != LexKind.Greater or after.tokens[next + 1].kind != LexKind.Equals {
+                    return false
+                }
+                next++
+            } else if old.kind == LexKind.MinusEquals and operators.contains(i) {
+                if read.kind != LexKind.Minus or after.tokens[next + 1].kind != LexKind.Equals {
                     return false
                 }
                 next++

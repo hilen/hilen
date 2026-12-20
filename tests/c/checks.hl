@@ -140,13 +140,13 @@ programs(kind: Check) -> Result {
         return Err("set HILEN_TEST_COMPILER")
     }
     compiler = resolve_path(selected)?
-    created = capture("/usr/bin/mktemp", ["-d" "/tmp/hilen.XXXXXXXX"])?
+    created = capture("mktemp", ["-d" "/tmp/hilen.XXXXXXXX"])?
     if created.code != 0 {
         return Err(created.errors)
     }
     root = created.output.trim.clone()
     result = check_generated(compiler, root.clone(), kind)
-    removed = capture("/bin/rm", ["-rf" root])?
+    removed = capture("rm", ["-rf" root])?
     if removed.code != 0 {
         return Err(removed.errors)
     }

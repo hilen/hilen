@@ -245,6 +245,9 @@ CEmitter {
     }
 
     value(id: I64) -> Result {
+        if ready.remove(id) {
+            return Ok
+        }
         floor = pending.count
         emit_value(id)?
         finish(floor)
@@ -278,6 +281,13 @@ CEmitter {
         }
         if expr.kind == SyntaxKind.Lambda {
             return make_function(id, expr, line)
+        }
+        if expr.target == PLACE_READ {
+            source += "{line}    {type_name(expr.ty)} t{id} = {places[id]};\n"
+            if owning.contains(expr.ty) {
+                source += "    h_retain{expr.ty}(t{id});\n"
+            }
+            return Ok
         }
         if expr.target == ARRAY_REDUCE {
             return emit_reduce(id, expr, line)
@@ -593,12 +603,12 @@ CEmitter {
                     }
                     return Ok
                 }
-                if token.kind == LexKind.Caret {
+                if binary_kind(token.kind) == LexKind.Caret {
                     value(second)?
                     power_value(id, expr, line)
                     return Ok
                 }
-                op = c_operator(token.kind)
+                op = c_operator(binary_kind(token.kind))
                 if op.is_empty {
                     return Err(program.problem(expr.site, "cannot emit {token.kind}"))
                 }
@@ -609,7 +619,7 @@ CEmitter {
                     integer(expr.ty, "t{id}", op, "t{first}", "t{second}")
                     return Ok
                 }
-                if token.kind == LexKind.Percent and real_type(expr.ty) {
+                if binary_kind(token.kind) == LexKind.Percent and real_type(expr.ty) {
                     text = "fmod(t{first}, t{second})"
                 } else if expr.ty == TEXT_TYPE {
                     text = "h_import_text(Text_add(h_view(t{first}), h_view(t{second})))"

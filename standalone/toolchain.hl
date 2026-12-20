@@ -17,7 +17,12 @@ native_tools -> Toolchain {
     } else {
         ["-Wl,--gc-sections"]
     }
-    Toolchain { target: platform cc: "cc" ar: "/usr/bin/ar" flags: [] links: links files: runtime_files }
+    ar = if file_exists("/usr/bin/ar") {
+        "/usr/bin/ar"
+    } else {
+        "ar"
+    }
+    Toolchain { target: platform cc: "cc" ar: ar flags: [] links: links files: runtime_files }
 }
 
 web_tools -> Result<Toolchain> {

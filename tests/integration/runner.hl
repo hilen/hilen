@@ -37,7 +37,7 @@ execute_case(compiler: Text, root: Text, source: Text, variables: [Text: Text], 
 }
 
 temporary_folder -> Result<Text> {
-    created = capture("/usr/bin/mktemp", ["-d" "/tmp/hilen.XXXXXXXX"])?
+    created = capture("mktemp", ["-d" "/tmp/hilen.XXXXXXXX"])?
     if created.code != 0 {
         return Err(created.errors)
     }
@@ -45,7 +45,7 @@ temporary_folder -> Result<Text> {
 }
 
 discard_folder(root: Text) -> Result {
-    removed = capture("/bin/rm", ["-rf" root])?
+    removed = capture("rm", ["-rf" root])?
     if removed.code != 0 {
         return Err(removed.errors)
     }
@@ -328,7 +328,7 @@ script(source: Text, arguments: [Text]) -> Result<Captured> {
 
 pipe_input(root: Text, input: Text, command: [Text], variables: [Text: Text]) -> Result<Captured> {
     write_file(join_path(root, "stdin"), input)?
-    words = ["-c" `/bin/cat stdin | "$@"` "input"]
+    words = ["-c" `cat stdin | "$@"` "input"]
     for word in command { words.append(word.clone()) }
     capture_with("/bin/sh", words, root, variables)
 }
