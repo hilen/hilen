@@ -1,23 +1,23 @@
-.DEFAULT_GOAL := standalone
+.DEFAULT_GOAL := driver
 
 .PHONY: fmt smoke check check-full install
 fmt:
 	hl fmt
 
 smoke:
-	hl -O0 standalone
-	HILEN_TEST_COMPILER=standalone/target/standalone standalone/target/standalone test tests/driver --filter smoke_
+	hl -O0 driver
+	HILEN_TEST_COMPILER=driver/target/driver driver/target/driver test tests/driver --filter smoke_
 
 check: fmt
 	$(MAKE) smoke
 
-check-full: test-standalone
+check-full: test-driver
 	typos
 
 HL_INSTALL ?= $(shell command -v hl || echo "$(HOME)/.local/bin/hl")
 HL_TOOLS = target/tools
 
-install: standalone
+install: driver
 	sh bootstrap/install.sh install "$(HL_BUILD)/hl" "$(HL_INSTALL)" "$(HL_TOOLS)"
 	"$(HL_INSTALL)" prepare-std
 
@@ -83,16 +83,16 @@ package-tls: $(SSL_BUILD)/libssl.a
 	cp $(TLS_DIR)/hilen_tls.h $(TLS_DIR)/tls.c $(SSL_BUILD)/LICENSE.txt target/package-tls/
 
 HL_BUILD = target/self-host
-HL_PACKAGES = tests/compiler standalone tests/driver tests/sources/typed tests/sources/lifetimes tests/sources/emission tests/c tests/server tests/integration tests/self_host
+HL_PACKAGES = tests/compiler driver tests/driver tests/sources/typed tests/sources/lifetimes tests/sources/emission tests/c tests/server tests/integration tests/self_host
 
-.PHONY: standalone test-standalone
-standalone: $(HL_BUILD)/seed/hl
+.PHONY: driver test-driver
+driver: $(HL_BUILD)/seed/hl
 	$(eval work := $(shell mktemp -d "$(CURDIR)/$(HL_BUILD)/build.XXXXXXXX"))
 	test -n "$(work)"
 	mkdir "$(work)/home-a" "$(work)/home-b" "$(work)/home-c"
-	env -i HOME="$(work)/home-a" PATH="$(CURDIR)/$(HL_TOOLS)" "$(HL_BUILD)/seed/hl" standalone "$(work)/a"
-	env -i HOME="$(work)/home-b" PATH="$(CURDIR)/$(HL_TOOLS)" "$(work)/a/program" standalone "$(work)/b"
-	env -i HOME="$(work)/home-c" PATH="$(CURDIR)/$(HL_TOOLS)" "$(work)/b/program" standalone "$(work)/c"
+	env -i HOME="$(work)/home-a" PATH="$(CURDIR)/$(HL_TOOLS)" "$(HL_BUILD)/seed/hl" driver "$(work)/a"
+	env -i HOME="$(work)/home-b" PATH="$(CURDIR)/$(HL_TOOLS)" "$(work)/a/program" driver "$(work)/b"
+	env -i HOME="$(work)/home-c" PATH="$(CURDIR)/$(HL_TOOLS)" "$(work)/b/program" driver "$(work)/c"
 	cd "$(work)/b" && find . \( -name '*.c' -o -name '*.h' \) -type f | LC_ALL=C sort > ../first
 	cd "$(work)/c" && find . \( -name '*.c' -o -name '*.h' \) -type f | LC_ALL=C sort > ../second
 	cmp "$(work)/first" "$(work)/second"
@@ -114,7 +114,7 @@ $(HL_BUILD)/seed/hl: $(wildcard bootstrap/compiler/*.[ch] bootstrap/compiler/std
 	mkdir -p "$(@D)"
 	cd bootstrap/compiler && "$(CURDIR)/$(HL_TOOLS)/cc" -std=c23 -pthread -ffunction-sections -fdata-sections $(SEED_STRIP) program.c std/*.c $(SEED_LIBRARIES) -o "$(CURDIR)/$@"
 
-test-standalone: standalone tls crypto sqlite $(if $(wildcard target/package-tls/libhilen_tls.a),package-tls)
+test-driver: driver tls crypto sqlite $(if $(wildcard target/package-tls/libhilen_tls.a),package-tls)
 	export HILEN_TEST_COMPILER="$(CURDIR)/$(HL_BUILD)/hl"; unset HILEN_COMPARE_RUNTIME; \
 	for package in $(HL_PACKAGES); do "$$HILEN_TEST_COMPILER" test "$$package" || exit 1; done
 
@@ -252,6 +252,7 @@ WEB_PROGRAMS = tests/web/page $(wildcard tests/web/programs/*.hl examples/memory
 .PHONY: test-browser
 test-browser:
 	node tests/web/browser.ts "$(WEB_HL)" $(WEB_BROWSER) $(WEB_PROGRAMS)
+	node tests/web/portable.ts "$(WEB_HL)" $(WEB_BROWSER)
 	node tests/web/server.ts "$(WEB_HL)" $(WEB_BROWSER)
 
 .PHONY: view-tests

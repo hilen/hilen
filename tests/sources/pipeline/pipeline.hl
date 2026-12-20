@@ -1,0 +1,88 @@
+import std.thread
+
+process(label: Text, data: [I64], transform: I64 -> I64) -> Result<Text> {
+    point = measure.Point { x: 8.5 y: -2.25 }
+    sample = measure.Sample { origin: point scale: 4.0 label: label values: data }
+    report = measure.evaluate(sample, transform)?
+    if report.output.x != -9.0 or report.output.y != 4.5 or report.input.values.count != report.labels.count {
+        return Err("damaged report")
+    }
+    Ok("{report.input.label}:{report.total}:{report.labels.last!}")
+}
+
+async accumulate(index: I64, count: Atomic<I64>, sum: Mutex<I64>) -> I64 {
+    data: [I64] = []
+    for i = 0..256 {
+        data.append(index + i)
+    }
+    value = data[255] - 255
+    held = sum.lock.await
+    held.update(a + value)
+    count.add(1)
+    value
+}
+
+async pending(ready: Channel<I64>, gate: Channel<I64>, done: Atomic<I64>) {
+    held = ["waiting" "for input"]
+    ready.send(held.count)
+    gate.receive.await
+    done.add(1)
+}
+
+cancel_one(done: Atomic<I64>) -> Result {
+    ready: Channel<I64> = Channel.new
+    gate: Channel<I64> = Channel.new
+    job = spawn pending(ready, gate, done)
+    if ready.receive.join.value_or(0) != 2 {
+        return Err("worker did not start")
+    }
+    job.cancel()
+    if job.wait_for(2.0) {
+        return Err("cancelled task returned")
+    }
+    Ok
+}
+
+exercise_buffer(round: I64) -> Result {
+    bytes: [U8] = []
+    bytes.reserve(1048576)
+    for i = 0..1048576 {
+        bytes.append(U8((i + round) % 256))
+    }
+    copy = bytes.clone()
+    copy[0] = 255
+    if bytes[0] != U8(round) or copy[0] != 255 or copy.count != 1048576 {
+        return Err("shared buffer changed")
+    }
+    for i = 1..copy.count {
+        if copy[i] != U8((i + round) % 256) {
+            return Err("corrupt buffer")
+        }
+    }
+    Ok
+}
+
+stress -> Result {
+    count = Atomic.new(0)
+    sum = Mutex.new(0)
+    done = Atomic.new(0)
+    total = 0
+    for batch = 0..512 {
+        base = batch * 4
+        one = spawn accumulate(base, count, sum)
+        two = spawn accumulate(base + 1, count, sum)
+        three = spawn accumulate(base + 2, count, sum)
+        four = spawn accumulate(base + 3, count, sum)
+        total += one.join + two.join + three.join + four.join
+    }
+    for i = 0..64 {
+        cancel_one(done)?
+    }
+    for i = 0..8 {
+        exercise_buffer(i)?
+    }
+    if done.load != 0 or count.load != 2048 or total != 2096128 or sum.load != total {
+        return Err("wrong shared counters")
+    }
+    Ok
+}

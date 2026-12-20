@@ -28,7 +28,7 @@ CEmitter {
                 value = "*({name}*)args[{i}]"
                 if expr.target >= 0 {
                     param = program.functions[expr.target].params[i]
-                    if changed(param) {
+                    if changed(param) or indirect.contains(param) {
                         value = "({name}*)args[{i}]"
                     }
                     if program.ownership.takes.contains(param) and owning.contains(ty) {

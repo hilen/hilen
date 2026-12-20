@@ -12,7 +12,7 @@ Start a run only when the user asks for one.
 Build the compiler first. Run the benchmarks on the same builder.
 
 ```sh
-far make standalone
+far make driver
 far 'cd benchmarks && ./run.py'
 far 'cd benchmarks && ./run.py nbody fasta'
 ```
@@ -25,7 +25,7 @@ Then it runs each program 3 times at the official size, with its output sent
 to `/dev/null`, and prints the best time, the CPU time of that run and the
 load of the machine when the program started.
 
-The runner uses `target/self-host/hl` from `make standalone`.
+The runner uses `target/self-host/hl` from `make driver`.
 The builder also needs clang, swiftc, go and uv.
 
 ## The tests

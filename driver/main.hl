@@ -17,12 +17,23 @@ compiler_arguments(generated: compiler.GeneratedC, flags: [Text], tools: Toolcha
         ["-std=c11"]
     }
     for flag in tools.flags { arguments.append(flag.clone()) }
+    if tools.target == "macos" and flags.contains("-O0") {
+        arguments.append("-Wl,-stack_size,0x4000000")
+    }
     arguments.append("program.c")
+    if mobile_target(tools.target) {
+        arguments.append("entry.c")
+        if tools.target == "android" {
+            arguments.append("android.c")
+        } else {
+            arguments.append("ios.m")
+        }
+    }
     for key in generated.objects.keys.sorted { arguments.append("{key}.o") }
     for flag in flags { arguments.append(flag.clone()) }
     arguments.append("std/libhilen.a")
     for lib in generated.libraries { arguments.append("-l{lib}") }
-    if generated.needs_runtime or tools.target == "web" {
+    if generated.needs_runtime or mobile_target(tools.target) or tools.target == "web" or tools.target == "windows" {
         for flag in tools.links { arguments.append(flag.clone()) }
     }
     arguments.append("-lm")
@@ -49,6 +60,12 @@ build(output: Text, generated: compiler.GeneratedC, arguments: [Text], version: 
     copy_file(runtime_archive(version, tools)?, join_path(folder, "libhilen.a"))?
     for key in generated.objects.keys.sorted {
         write_bytes(join_path(output, "{key}.o"), generated.objects[key])?
+    }
+    if tools.target == "windows" {
+        return windows_link(output, tools, arguments)
+    }
+    if arguments.contains("-g") {
+        arguments.append("-fdebug-prefix-map={resolve_path(output)?}={current_folder?}")
     }
     status = run_with(tools.cc, arguments, output, [:])?
     if status != 0 {
@@ -80,14 +97,21 @@ compile(words: [Text]) -> Result<U8> {
         return Ok(0)
     }
     if not words.is_empty and words[0] == "publish" {
-        official = words.count > 1 and words[1] == "--official"
-        first = if official {
-            2
-        } else {
-            1
+        official = false
+        binary_only = false
+        first = 1
+        while first < words.count and words[first].starts_with("--") {
+            if words[first] == "--official" and not official {
+                official = true
+            } else if words[first] == "--binary-only" and not binary_only {
+                binary_only = true
+            } else {
+                return Err("invalid publish option {words[first]}")
+            }
+            first++
         }
         if words.count > first + 2 {
-            return Err("usage: hl publish [--official] [folder] [native folder]")
+            return Err("usage: hl publish [--official] [--binary-only] [folder] [native folder]")
         }
         folder = if words.count > first {
             words[first].clone()
@@ -99,7 +123,7 @@ compile(words: [Text]) -> Result<U8> {
         } else {
             ""
         }
-        return publish_package(folder, native, official)
+        return publish_package(folder, native, official, binary_only)
     }
     if not words.is_empty and (words[0] == "add" or words[0] == "update" or words[0] == "remove") {
         return edit_dependency(words)
@@ -123,7 +147,7 @@ compile(words: [Text]) -> Result<U8> {
     }
     started = now.stamp
     if words.is_empty {
-        return Err("usage: standalone [run] [flags] <input> [empty output folder]")
+        return Err("usage: hl [run] [flags] <input> [empty output folder]")
     }
     if words[0] == "export" {
         if words.count != 2 {
@@ -139,6 +163,8 @@ compile(words: [Text]) -> Result<U8> {
     }
     release = false
     web = false
+    windows_arm = false
+    mobile = ""
     flags: [Text] = []
     while at < words.count and words[at].starts_with("-") {
         if words[at] == "--release" {
@@ -146,10 +172,24 @@ compile(words: [Text]) -> Result<U8> {
         }
         else if words[at] == "--target" {
             at++
-            if at == words.count or words[at] != "web" {
-                return Err("--target takes the name of a target, and the only one is web")
+            if at == words.count or web or windows_arm or not mobile.is_empty {
+                return Err("expected one target, web, ios, ios-simulator, android or windows-arm64")
             }
-            web = true
+            if mobile_target(words[at]) {
+                mobile = words[at].clone()
+                if execute and mobile == "ios" {
+                    return Err("a device build needs signing and installation, use --target ios-simulator to run")
+                }
+            } else if words[at] == "windows-arm64" {
+                if platform != "windows" or execute {
+                    return Err("windows-arm64 requires a Windows build without run")
+                }
+                windows_arm = true
+            } else if words[at] == "web" {
+                web = true
+            } else {
+                return Err("unknown target {words[at]}, expected web, ios, ios-simulator, android or windows-arm64")
+            }
         }
         else if words[at] == "--" {
             at++ break
@@ -164,7 +204,18 @@ compile(words: [Text]) -> Result<U8> {
     }
     input = words[at].clone()
     at++
-    project = load_project(input)?
+    project = if not mobile.is_empty {
+        project_for_target(input.clone(), [:], mobile_identity(mobile.clone()))?
+    } else if web {
+        project_for_target(input.clone(), [:], web_identity)?
+    } else if windows_arm {
+        project_for_target(input.clone(), [:], "hl-1-aarch64-w64-windows-gnu")?
+    } else {
+        load_project(input)?
+    }
+    if not mobile.is_empty and (project.script or not project.has_manifest or not project.has_main) {
+        return Err("a mobile app needs a project with main")
+    }
     if web and project.script and not execute {
         return Err("{input}: a script has no folder for a page, use hl run --target web")
     }
@@ -201,9 +252,6 @@ compile(words: [Text]) -> Result<U8> {
         return Err("unexpected arguments")
     }
     project.add_readers?
-    if web and project.has_manifest and not project.has_main {
-        return Err("{project.input}: this project has no `main`, so there is no page to build")
-    }
     if start == "main" and project.has_manifest and not project.script and not project.has_main {
         path = join_path(project.folder, "export.hl")
         if not file_exists(path) {
@@ -237,24 +285,29 @@ compile(words: [Text]) -> Result<U8> {
         ""
     }
     project.prepare_links(program)?
-    if web and not project.objects.keys.is_empty {
-        return Err("{project.objects.keys.sorted.join(", ")}: this library comes only as a binary for another system")
-    }
-    generated = compiler.generate_build(program, module, not project.objects.keys.is_empty and at == words.count)?
+    generated = compiler.generate_build(program, module, mobile.is_empty and not web and not project.objects.keys.is_empty and at == words.count)?
     if generated.source.contains("hilen_machine.h") {
         identity = object_identity?
         generated.source = "#define HILEN_APP_VERSION {json(project.build_version)}\n#define HILEN_COMPILER_VERSION {json(identity)}\n" + generated.source
     }
     generated.objects = project.objects
-    if not generated.specializations.is_empty {
-        generated.objects[".templates"] = template_object(generated, options.arguments)?
-    }
-    tools = if web {
+    tools = if not mobile.is_empty {
+        mobile_entry(generated, mobile.clone())
+        mobile_tools(mobile.clone())?
+    } else if web {
         web_tools?
+    } else if windows_arm {
+        windows_tools(true)
     } else {
         native_tools
     }
+    if not generated.specializations.is_empty {
+        generated.objects[".templates"] = template_object(generated, options.arguments, tools)?
+    }
     arguments = compiler_arguments(generated, options.arguments, tools)
+    if not mobile.is_empty and (at < words.count or not passed.is_empty or start != "main") {
+        return Err("mobile builds take a project folder and no extra arguments")
+    }
     if at < words.count {
         output = words[at].clone()
         make_folder(output)?
@@ -264,8 +317,12 @@ compile(words: [Text]) -> Result<U8> {
         build(output, generated, arguments, compiler_version(tools)?, tools)?
         return Ok(0)
     }
-    root = if web {
+    root = if not mobile.is_empty {
+        join_path(project.folder, "target/{mobile}")
+    } else if web {
         join_path(project.folder, "target/.web")
+    } else if windows_arm {
+        join_path(project.folder, "target/windows-arm64")
     } else {
         join_path(project.folder, "target")
     }
@@ -274,7 +331,15 @@ compile(words: [Text]) -> Result<U8> {
     } else {
         "{project.name}-{start}"
     }
-    cached = cached_program(root, name, project.sources, generated, options.arguments, execute or project.script, tools)?
+    cached = cached_program(root.clone(), name, project.sources, generated, options.arguments, execute or project.script, tools)?
+    if not mobile.is_empty {
+        path = mobile_package(root.clone(), mobile.clone(), name.clone(), cached.program)?
+        print(path)
+        if execute {
+            launch_mobile(mobile, name, path)?
+        }
+        return Ok(0)
+    }
     if web and not execute {
         write_page(join_path(project.folder, "target/web"), name, cached.program)?
         return Ok(0)

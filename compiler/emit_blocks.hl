@@ -6,6 +6,14 @@ CEmitter {
         if operands.count != 2 {
             return Err(program.problem(stmt.site, "cannot emit this change of a value"))
         }
+        if stmt.destination >= 0 and not symbols.is_empty and program.token(stmt.site).kind == LexKind.PlusEquals and program.ownership.exits[index].is_empty {
+            dest = simple_real(stmt.destination, false)
+            right = simple_real(operands[1], true)
+            if not dest.is_empty and not right.is_empty {
+                source += "{line}    {dest} = {dest} + {right};\n"
+                return Ok
+            }
+        }
         value(operands[1])?
         ready.insert(operands[1])
         dest = ""
@@ -60,7 +68,7 @@ CEmitter {
         if stmt.compound {
             return compound_update(stmt, index, line)
         }
-        if (not symbols.is_empty or not linked.is_empty and stmt.kind == SyntaxKind.Leave) and stmt.args.count == 1 and (stmt.kind == SyntaxKind.Declare or stmt.kind == SyntaxKind.Leave or stmt.kind == SyntaxKind.Update) {
+        if (not symbols.is_empty or not linked.is_empty and stmt.kind == SyntaxKind.Leave) and stmt.args.count == 1 and (stmt.kind == SyntaxKind.Declare or stmt.kind == SyntaxKind.Leave) {
             input = stmt.args[0]
             direct = simple_real(input, false)
             if stmt.kind == SyntaxKind.Declare and not direct.is_empty {
@@ -70,13 +78,6 @@ CEmitter {
             if stmt.kind == SyntaxKind.Leave and not direct.is_empty and program.ownership.exits[index].is_empty {
                 source += "{line}    return {direct};\n"
                 return Ok
-            }
-            if stmt.kind == SyntaxKind.Update and stmt.destination >= 0 and not direct.is_empty {
-                dest = simple_real(stmt.destination, false)
-                if not dest.is_empty {
-                    source += "{line}    {dest} = {dest} + {direct};\n"
-                    return Ok
-                }
             }
             expr = program.expressions[input].clone()
             if stmt.kind == SyntaxKind.Declare and ordered_real(expr, stmt.local, line.clone()) {

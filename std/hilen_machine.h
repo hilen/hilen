@@ -1,6 +1,7 @@
 #ifndef HILEN_MACHINE_H
 #define HILEN_MACHINE_H
 
+#include "abi.h"
 #include <stdint.h>
 #include <stddef.h>
 
@@ -10,8 +11,15 @@ typedef struct MachineSample {
     double uptime, cpu, sampled;
 } MachineSample;
 
-MachineSample *hl_sample();
-void hl_sample_free(MachineSample *s);
+HILEN_CALL int32_t hl_getpid(void);
+HILEN_CALL uint32_t hl_getuid(void);
+HILEN_CALL uint32_t hl_getgid(void);
+HILEN_CALL int32_t hl_setenv(const char *name, const char *value, int32_t replace);
+HILEN_CALL int32_t hl_unsetenv(const char *name);
+HILEN_CALL int32_t hl_isatty(int32_t fd);
+
+HILEN_CALL MachineSample *hl_sample();
+HILEN_CALL void hl_sample_free(MachineSample *s);
 static inline const char *hl_os(MachineSample *s) { return s->os; }
 static inline const char *hl_version(MachineSample *s) { return s->version; }
 static inline const char *hl_architecture(MachineSample *s) { return s->architecture; }
@@ -26,41 +34,41 @@ static inline double hl_uptime(MachineSample *s) { return s->uptime; }
 static inline double hl_cpu_seconds(MachineSample *s) { return s->cpu; }
 static inline double hl_sample_time(MachineSample *s) { return s->sampled; }
 
-int32_t hl_watch_shutdown();
-int32_t hl_shutdown_signal();
-void hl_restore_signals();
+HILEN_CALL int32_t hl_watch_shutdown();
+HILEN_CALL int32_t hl_shutdown_signal();
+HILEN_CALL void hl_restore_signals();
 
 #ifndef HILEN_APP_VERSION
 #define HILEN_APP_VERSION ""
-#define HILEN_COMPILER_VERSION "standalone-1"
+#define HILEN_COMPILER_VERSION "hl-1"
 #endif
 #define hl_build_version() HILEN_APP_VERSION
 #define hl_build_time() __DATE__ " " __TIME__
 #define hl_build_compiler() HILEN_COMPILER_VERSION
 
-const char *hl_env_at(int64_t index);
+HILEN_CALL const char *hl_env_at(int64_t index);
 #ifdef __wasm__
 uint32_t getuid(void);
 uint32_t getgid(void);
 #endif
-bool hl_executable(const char *path);
-const char *hl_account(int32_t group);
-int32_t hl_dimension(int32_t fd, int32_t width);
-bool hl_terminal_raw(int32_t enable);
-int32_t hl_key(int32_t timeout);
-const char *hl_background(int32_t timeout);
+HILEN_CALL bool hl_executable(const char *path);
+HILEN_CALL const char *hl_account(int32_t group);
+HILEN_CALL int32_t hl_dimension(int32_t fd, int32_t width);
+HILEN_CALL bool hl_terminal_raw(int32_t enable);
+HILEN_CALL int32_t hl_key(int32_t timeout);
+HILEN_CALL const char *hl_background(int32_t timeout);
 
-int64_t hl_date_part(const char *input, int32_t offset);
-int64_t hl_unicode(const uint8_t *input, size_t count, int32_t form, uint8_t *output, size_t size);
-int64_t hl_named_zone(int64_t stamp, const char *name);
-int64_t hl_from_named_local(int64_t wall, const char *name);
+HILEN_CALL int64_t hl_date_part(const char *input, int32_t offset);
+HILEN_CALL int64_t hl_unicode(const uint8_t *input, size_t count, int32_t form, uint8_t *output, size_t size);
+HILEN_CALL int64_t hl_named_zone(int64_t stamp, const char *name);
+HILEN_CALL int64_t hl_from_named_local(int64_t wall, const char *name);
 typedef struct HilenPty HilenPty;
-HilenPty *hl_pty_open(void);
-void hl_pty_drop(HilenPty *pty);
-void hl_pty_retain(HilenPty *pty);
-int32_t hl_pty_fd(HilenPty *pty, int32_t slave);
-int64_t hl_pty_read(HilenPty *pty, uint8_t *data, size_t count, int32_t timeout);
-int64_t hl_pty_write(HilenPty *pty, const uint8_t *data, size_t count);
-int64_t hl_local_zone(int64_t stamp);
-const char *hl_date_format(int64_t stamp, int64_t zone, const char *format);
+HILEN_CALL HilenPty *hl_pty_open(void);
+HILEN_CALL void hl_pty_drop(HilenPty *pty);
+HILEN_CALL void hl_pty_retain(HilenPty *pty);
+HILEN_CALL int32_t hl_pty_fd(HilenPty *pty, int32_t slave);
+HILEN_CALL int64_t hl_pty_read(HilenPty *pty, uint8_t *data, size_t count, int32_t timeout);
+HILEN_CALL int64_t hl_pty_write(HilenPty *pty, const uint8_t *data, size_t count);
+HILEN_CALL int64_t hl_local_zone(int64_t stamp);
+HILEN_CALL const char *hl_date_format(int64_t stamp, int64_t zone, const char *format);
 #endif

@@ -100,7 +100,7 @@ static bool cancelled(Job *job) {
     return job->cancel || stopping;
 }
 
-bool hilen_task_cancelled() {
+HILEN_CALL bool hilen_task_cancelled() {
     if (!current) {
         return false;
     }
@@ -110,7 +110,7 @@ bool hilen_task_cancelled() {
     return stop;
 }
 
-bool hilen_task_pause(double seconds, int32_t interruptible) {
+HILEN_CALL bool hilen_task_pause(double seconds, int32_t interruptible) {
     if (!current) {
         return false;
     }
@@ -120,11 +120,11 @@ bool hilen_task_pause(double seconds, int32_t interruptible) {
     return true;
 }
 
-bool hilen_task_running() {
+HILEN_CALL bool hilen_task_running() {
     return current != nullptr;
 }
 
-void hilen_task_park(const _Atomic uint64_t *signal, uint64_t observed, int32_t interruptible) {
+HILEN_CALL void hilen_task_park(const _Atomic uint64_t *signal, uint64_t observed, int32_t interruptible) {
     current->deadline = 0;
     current->signal = signal;
     current->observed = observed;
@@ -133,7 +133,7 @@ void hilen_task_park(const _Atomic uint64_t *signal, uint64_t observed, int32_t 
     current->signal = nullptr;
 }
 
-void hilen_task_park_until(const _Atomic uint64_t *signal, double deadline) {
+HILEN_CALL void hilen_task_park_until(const _Atomic uint64_t *signal, double deadline) {
     current->deadline = deadline;
     current->signal = signal;
     current->observed = 0;
@@ -142,7 +142,7 @@ void hilen_task_park_until(const _Atomic uint64_t *signal, double deadline) {
     current->signal = nullptr;
 }
 
-void hilen_task_notify() {
+HILEN_CALL void hilen_task_notify() {
     check(pthread_mutex_lock(&lock));
     check(pthread_cond_broadcast(&ready));
     check(pthread_mutex_unlock(&lock));
@@ -294,7 +294,7 @@ static void start_pool() {
     check(atexit(shutdown_pool));
 }
 
-int64_t hilen_task_new(int32_t mode, const hilen_type *type, const void *work,
+HILEN_CALL int64_t hilen_task_new(int32_t mode, const hilen_type *type, const void *work,
                        const hilen_type *output, hilen_task_fn run) {
     Job *job = allocate(sizeof(Job));
     job->mode = mode;
@@ -326,14 +326,14 @@ int64_t hilen_task_new(int32_t mode, const hilen_type *type, const void *work,
     return (intptr_t)job;
 }
 
-void hilen_task_clone(int64_t id) {
+HILEN_CALL void hilen_task_clone(int64_t id) {
     Job *job = (Job *)(intptr_t)id;
     check(pthread_mutex_lock(&lock));
     job->handles++;
     check(pthread_mutex_unlock(&lock));
 }
 
-bool hilen_task_finished(int64_t id) {
+HILEN_CALL bool hilen_task_finished(int64_t id) {
     Job *job = (Job *)(intptr_t)id;
     check(pthread_mutex_lock(&lock));
     bool done = job->done;
@@ -341,7 +341,7 @@ bool hilen_task_finished(int64_t id) {
     return done;
 }
 
-void hilen_task_cancel(int64_t id) {
+HILEN_CALL void hilen_task_cancel(int64_t id) {
     Job *job = (Job *)(intptr_t)id;
     check(pthread_mutex_lock(&lock));
     if (!job->done) job->cancel = true;
@@ -349,7 +349,7 @@ void hilen_task_cancel(int64_t id) {
     check(pthread_mutex_unlock(&lock));
 }
 
-bool hilen_task_wait_for(int64_t id, double seconds) {
+HILEN_CALL bool hilen_task_wait_for(int64_t id, double seconds) {
     Job *job = (Job *)(intptr_t)id;
     double end = hilen_clock() + seconds;
     check(pthread_mutex_lock(&lock));
@@ -397,7 +397,7 @@ static void wait_job(Job *job, bool interruptible) {
     }
 }
 
-void hilen_task_wait(int64_t id, void *output, int32_t interruptible) {
+HILEN_CALL void hilen_task_wait(int64_t id, void *output, int32_t interruptible) {
     Job *job = (Job *)(intptr_t)id;
     check(pthread_mutex_lock(&lock));
     if (!job->started) {
@@ -419,7 +419,7 @@ void hilen_task_wait(int64_t id, void *output, int32_t interruptible) {
     }
 }
 
-void hilen_task_drop(int64_t id) {
+HILEN_CALL void hilen_task_drop(int64_t id) {
     Job *job = (Job *)(intptr_t)id;
     check(pthread_mutex_lock(&lock));
     if (job->handles == 1 && job->mode == HILEN_SCOPED && !job->done) {

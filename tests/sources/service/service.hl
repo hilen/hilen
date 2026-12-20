@@ -1,0 +1,163 @@
+import std.net
+import std.thread
+import std.file
+import std.json
+import std.text
+
+dispatch(label: Text, data: [I64], transform: I64 -> I64) -> Result<Text> {
+    pipeline.process(label, data, transform)
+}
+
+Message {
+    line: Text
+    body: Text
+}
+
+Query {
+    name: Text
+    values: [I64]
+    offset: I64
+}
+
+send_message(socket: TcpStream, line: Text, body: Text) -> Result {
+    end = letter(13) + "\n"
+    socket.write("{line}{end}Host: 127.0.0.1{end}Content-Length: {body.size}{end}{end}")?
+    if not body.is_empty {
+        socket.write(body)?
+    }
+    Ok
+}
+
+read_message(socket: TcpStream) -> Result<Message> {
+    separator = letter(13) + "\n"
+    header: [U8] = []
+    byte: [U8] = [0]
+    while true {
+        if header.count >= 4096 or socket.read_for(byte, 5.0)? != 1 {
+            return Err("invalid HTTP header")
+        }
+        header.append(byte[0])
+        n = header.count
+        if n >= 4 and header[n - 4] == 13 and header[n - 3] == 10 and header[n - 2] == 13 and header[n - 1] == 10 {
+            break
+        }
+    }
+    lines = Text.from_bytes(header)?.split(separator)
+    size = -1
+    for line in lines {
+        if line.starts_with("Content-Length: ") {
+            if size >= 0 or line.size == 16 {
+                return Err("invalid length")
+            }
+            size = 0
+            for digit in line.part(16, line.size - 1).bytes {
+                if digit < '0' or digit > '9' {
+                    return Err("invalid digit")
+                }
+                size = size * 10 + I64(digit) - 48
+                if size > 131072 {
+                    return Err("body too large")
+                }
+            }
+        }
+    }
+    if size < 0 {
+        return Err("missing length")
+    }
+    data: [U8] = []
+    data.reserve(size)
+    chunk: [U8] = []
+    for i = 0..1024 {
+        chunk.append(0)
+    }
+    while data.count < size {
+        if size - data.count < chunk.count {
+            chunk = chunk.slice(0, size - data.count - 1).clone()
+        }
+        n = socket.read_for(chunk, 5.0)?
+        if n == 0 {
+            return Err("short body")
+        }
+        data += chunk.slice(0, n - 1)
+    }
+    Ok(Message { line: lines[0].clone() body: Text.from_bytes(data)? })
+}
+
+route(socket: TcpStream, path: Text) -> Result {
+    for i = 0..5 {
+        request = read_message(socket)?
+        if request.line == "PUT /file HTTP/1.1" {
+            write_file(path, request.body)?
+            send_message(socket, "HTTP/1.1 201 Created", "saved")?
+        } else if request.line == "GET /file HTTP/1.1" {
+            send_message(socket, "HTTP/1.1 200 OK", read_file(path)?)?
+        } else if request.line == "POST /sum HTTP/1.1" {
+            query: Query = from_json(request.body)?
+            offset = query.offset
+            dispatch(query.name, query.values, a + offset) {
+                Ok(value) {
+                    send_message(socket, "HTTP/1.1 200 OK", json(value))?
+                }
+                Err(why) {
+                    send_message(socket, "HTTP/1.1 422 Unprocessable Content", json(why))?
+                }
+            }
+        } else {
+            send_message(socket, "HTTP/1.1 404 Not Found", "missing")?
+        }
+    }
+    Ok
+}
+
+handle(socket: TcpStream) -> Result {
+    path = temp_path(false)?
+    result = route(socket, path.clone())
+    remove_file(path)?
+    result
+}
+
+request(socket: TcpStream, line: Text, body: Text, status: Text, expected: Text) -> Result {
+    send_message(socket, "{line} HTTP/1.1", body)?
+    response = read_message(socket)?
+    if response.line != "HTTP/1.1 {status}" or response.body != expected {
+        return Err("{line} returned {response.line} with {response.body.size} bytes")
+    }
+    Ok
+}
+
+Visitor {
+    name: Text
+    port: I64
+}
+
+visit(client: Visitor) -> Result {
+    socket = tcp_connect("127.0.0.1", client.port)?
+    name = client.name.clone()
+    content = name.clone()
+    for i = 0..13 {
+        content += content.clone()
+    }
+    request(socket, "PUT /file", content.clone(), "201 Created", "saved")?
+    request(socket, "GET /file", "", "200 OK", content)?
+    query = Query { name: name.clone() values: [2 3 5] offset: 7 }
+    request(socket, "POST /sum", json(query), "200 OK", json("{name}:31:{name}/12"))?
+    empty = Query { name: name.clone() values: [] offset: 0 }
+    request(socket, "POST /sum", json(empty), "422 Unprocessable Content", json("empty sample: {name}"))?
+    request(socket, "GET /unknown", "", "404 Not Found", "missing")
+}
+
+serve -> Result {
+    listener = tcp_listen("127.0.0.1", 0)?
+    port = listener.port?
+    first = Thread.spawn(Visitor { name: "east" port: port }, visit)
+    second = Thread.spawn(Visitor { name: "west" port: port }, visit)
+    left = listener.accept_for(5.0).join?
+    right = listener.accept_for(5.0).join?
+    one = Thread.spawn(left, handle)
+    two = Thread.spawn(right, handle)
+    one.join?
+    two.join?
+    first.join?
+    second.join?
+    Ok
+}

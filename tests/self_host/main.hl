@@ -4,7 +4,7 @@ copy_inputs(root: Text, folder: Text) -> Result<I64> {
     count = 0
     for name in read_folder(folder)? {
         ext = extension(name)
-        if ["hl" "toml" "c" "h" "js"].contains(ext) {
+        if ["hl" "toml" "c" "h" "js" "m" "java" "plist" "xml"].contains(ext) {
             copy_file(join_path(folder, name.clone()), join_path(destination, name.clone()))?
             count++
         }
@@ -47,7 +47,14 @@ compare_files(root: Text) -> Result {
 }
 
 isolated(root: Text, executable: Text, cache: Text, words: [Text]) -> Result {
-    arguments = ["-i" "HOME={root}" "PATH={root}/tools" "XDG_CACHE_HOME={root}/{cache}" "HILEN_TEST_COMPILER={root}/c/program" executable]
+    arguments = ["-i" "HOME={root}" "PATH={root}/tools" "XDG_CACHE_HOME={root}/{cache}" "HILEN_TEST_COMPILER={root}/c/program"]
+    if cache == "cache-tests" {
+        env("HILEN_CLANG") {
+            Some(path) arguments.append("HILEN_CLANG={path}")
+            None {}
+        }
+    }
+    arguments.append(executable)
     for word in words { arguments.append(word.clone()) }
     result = capture_with("/usr/bin/env", arguments, root, [:])?
     if result.code != 0 {
@@ -69,7 +76,7 @@ link_tools(folder: Text, names: [Text]) -> Result {
 }
 
 build_generations(root: Text, compiler: Text) -> Result {
-    for folder in ["standalone" "compiler" "std" "std/web"] {
+    for folder in ["driver" "driver/mobile" "compiler" "std" "std/web" "std/windows"] {
         count = copy_inputs(root, folder.clone())?
         print("{folder}: {count} inputs")
     }
@@ -82,24 +89,25 @@ build_generations(root: Text, compiler: Text) -> Result {
     if mode != 0 {
         return Err("cannot mark compiler executable")
     }
-    isolated(root, first, "cache-b", ["standalone" join_path(root, "b")])?
-    isolated(root, join_path(root, "b/program"), "cache-c", ["standalone" join_path(root, "c")])?
+    isolated(root, first, "cache-b", ["driver" join_path(root, "b")])?
+    isolated(root, join_path(root, "b/program"), "cache-c", ["driver" join_path(root, "c")])?
     compare_files(root)?
     final_compiler = join_path(root, "c/program")
     reference = env("HILEN_COMPARE_RUNTIME").value_or(compiler)
     compare_programs(root, reference, final_compiler.clone())?
     copy_inputs(root, "tests/driver")?
     copy_inputs(root, "tests/sources/database")?
-    // A build needs only the tools above. The tests also call git, and packages
-    // are checked with sha256sum on Linux.
-    more = ["git"]
+    more = ["git" "mktemp" "rm" "ar" "chmod" "cmp" "stat" "nm" "mkfifo" "sleep" "uname"]
     if platform == "linux" {
         more.append("sha256sum")
+        if env("HILEN_CLANG").value_or("").is_empty {
+            more.append("clang")
+        }
     }
     link_tools(tools, more)?
     cases = join_path(root, "cases")
     make_folder(cases)?
-    for file in ["standalone.hl" "runner.hl" "hilen.toml"] {
+    for file in ["driver.hl" "runner.hl" "hilen.toml"] {
         copy_file(join_path("tests/integration", file.clone()), join_path(cases, file.clone()))?
     }
     isolated(root, final_compiler.clone(), "cache-tests", ["test" "cases"])?

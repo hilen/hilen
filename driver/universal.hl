@@ -1,0 +1,242 @@
+library_targets_available(path: Text) -> Result<Bool> {
+    targets = capture(path, ["--print-targets"])?
+    Ok(targets.code == 0 and targets.output.contains("aarch64") and targets.output.contains("x86-64") and targets.output.contains("wasm32"))
+}
+
+library_compiler -> Result<Text> {
+    configured = env("HILEN_CLANG").value_or("")
+    if not configured.is_empty {
+        if not library_targets_available(configured.clone())? {
+            return Err("HILEN_CLANG needs ARM64, x86-64 and wasm32 targets: {configured}")
+        }
+        return Ok(configured)
+    }
+    for path in ["/opt/homebrew/opt/llvm/bin/clang" "/usr/local/opt/llvm/bin/clang"] {
+        if platform == "macos" and file_exists(path) and library_targets_available(path.clone())? {
+            return Ok(path.clone())
+        }
+    }
+    separator = if platform == "windows" {
+        ";"
+    } else {
+        ":"
+    }
+    for folder in env("PATH").value_or("").split(separator) {
+        if folder.is_empty {
+            continue
+        }
+        for name in ["clang" "clang-23" "clang-22" "clang-21" "clang-20" "clang-19"] {
+            path = join_path(folder.clone(), name.clone())
+            if platform == "windows" {
+                path += ".exe"
+            }
+            if not file_exists(path) {
+                continue
+            }
+            if library_targets_available(path.clone())? {
+                return Ok(resolve_path(path)?)
+            }
+        }
+    }
+    Err("building libraries requires Clang with ARM64, x86-64 and wasm32 targets, set HILEN_CLANG to its path")
+}
+
+WasmCursor {
+    at: I64 = 0
+}
+
+WasmCursor {
+    matches_name(data: [U8], name: Text) -> Bool {
+        for i = 0..name.size {
+            if data[at + i] != name.byte(i) {
+                return false
+            }
+        }
+        true
+    }
+
+    wasm_number(data: [U8], end: I64) -> I64 {
+        value = 0
+        for i = 0..5 {
+            if at >= end {
+                return -1
+            }
+            byte = I64(data[at])
+            at++
+            if i == 4 and byte > 15 {
+                return -1
+            }
+            value = value or ((byte and 127) shl (7 * i))
+            if byte < 128 {
+                return value
+            }
+        }
+        -1
+    }
+
+    wasm_object(data: [U8]) -> Bool {
+        if data.count < 8 or data[0] != 0 or data[1] != 'a' or data[2] != 's' or data[3] != 'm' or data[4] != 1 or data[5] != 0 or data[6] != 0 or data[7] != 0 {
+            return false
+        }
+        at = 8
+        linking = false
+        while at < data.count {
+            kind = data[at]
+            at++
+            size = wasm_number(data, data.count)
+            if size < 0 or size > data.count - at {
+                return false
+            }
+            end = at + size
+            if kind == 0 {
+                length = wasm_number(data, end)
+                if length < 0 or length > end - at {
+                    return false
+                }
+                if length == 7 and matches_name(data, "linking") {
+                    at += length
+                    if linking or wasm_number(data, end) != 2 {
+                        return false
+                    }
+                    linking = true
+                }
+            }
+            at = end
+        }
+        linking
+    }
+}
+
+object_word(data: [U8], at: I64, width: I64) -> I64 {
+    value = 0
+    for i = 0..width {
+        value = value or (I64(data[at + i]) shl (8 * i))
+    }
+    value
+}
+
+library_object(target: Text, data: [U8]) -> Bool {
+    if target == "wasm32" {
+        file = WasmCursor {}
+        return file.wasm_object(data)
+    }
+    if target != "arm64" and target != "x86_64" {
+        return false
+    }
+    machine = if target == "arm64" {
+        183
+    } else {
+        62
+    }
+    if data.count < 64 or object_word(data, 0, 4) != 1179403647 or object_word(data, 4, 3) != 65794 or object_word(data, 16, 2) != 1 or object_word(data, 18, 2) != machine or object_word(data, 20, 4) != 1 or object_word(data, 52, 2) != 64 or object_word(data, 58, 2) != 64 {
+        return false
+    }
+    table = object_word(data, 40, 8)
+    total = object_word(data, 60, 2)
+    if table < 64 or total == 0 or table > data.count - total * 64 or object_word(data, 62, 2) >= total {
+        return false
+    }
+    symbols = false
+    for i = 0..total {
+        at = table + 64 * i
+        kind = object_word(data, at + 4, 4)
+        start = object_word(data, at + 24, 8)
+        size = object_word(data, at + 32, 8)
+        if start < 0 or size < 0 or (kind != 8 and (start > data.count or size > data.count - start)) {
+            return false
+        }
+        if kind == 2 {
+            link = object_word(data, at + 40, 4)
+            if symbols or size < 24 or size % 24 != 0 or object_word(data, at + 56, 8) != 24 or link >= total or object_word(data, table + link * 64 + 4, 4) != 3 {
+                return false
+            }
+            symbols = true
+        }
+    }
+    symbols
+}
+
+ObjectArchive {
+    select_object(host: Text) -> Result<[U8]> {
+        if host == mobile_identity("android") {
+            return Ok(objects["arm64"].clone())
+        }
+        if host == mobile_identity("ios") or host == mobile_identity("ios-simulator") {
+            apple = if host == mobile_identity("ios") {
+                2
+            } else {
+                7
+            }
+            arm = ElfObject { data: objects["arm64"].clone() }
+            return arm.mach(apple, 1048576)
+        }
+        if host == web_identity {
+            if not links.is_empty {
+                return Err("{package} needs native libraries: {links.join(", ")}")
+            }
+            return Ok(objects["wasm32"].clone())
+        }
+        if host.starts_with("hl-1-arm64-apple-") {
+            arm = ElfObject { data: objects["arm64"].clone() }
+            return arm.mach(1, 720896)
+        }
+        if host.starts_with("hl-1-x86_64-") and (host.contains("-mingw32") or host.contains("-windows-gnu")) {
+            elf = ElfObject { data: objects["x86_64"].clone() }
+            return elf.coff("x86_64")
+        }
+        if host.starts_with("hl-1-aarch64-") and (host.contains("-mingw32") or host.contains("-windows-gnu")) {
+            elf = ElfObject { data: objects["arm64"].clone() }
+            return elf.coff("arm64")
+        }
+        if host.contains("linux") {
+            if host.starts_with("hl-1-aarch64-") {
+                return Ok(objects["arm64"].clone())
+            }
+            if host.starts_with("hl-1-x86_64-") {
+                return Ok(objects["x86_64"].clone())
+            }
+        }
+        Err("no library linker for {host}")
+    }
+}
+
+compile_object(cc: Text, target: Text, folder: Text, flags: [Text]) -> Result<[U8]> {
+    compile_unit(cc, target.clone(), folder, flags, "program.c", "{target}.o")
+}
+
+compile_unit(cc: Text, target: Text, folder: Text, flags: [Text], source: Text, file: Text) -> Result<[U8]> {
+    arguments = ["-std=c23" "-c" source "-o" file.clone()]
+    separate = false
+    for flag in flags {
+        if separate or optimization(flag) or flag.starts_with("-I") or flag.starts_with("-D") or flag.starts_with("-U") or flag.starts_with("-idirafter") or flag == "-include" or flag == "-isystem" {
+            arguments.append(flag.clone())
+        }
+        separate = not separate and (flag == "-I" or flag == "-D" or flag == "-U" or flag == "-include" or flag == "-isystem")
+    }
+    if separate {
+        return Err("missing compiler flag argument")
+    }
+    arguments += ["-ffreestanding" "-fno-lto" "-ffunction-sections" "-fno-math-errno" "-fno-stack-protector"]
+    if flags.contains("-g") {
+        arguments += ["-gdwarf-4" "-g" "-fdebug-compilation-dir={current_folder?}" "-fno-optimize-sibling-calls"]
+    }
+    if target != "wasm32" {
+        arguments += ["-funwind-tables" "-fno-omit-frame-pointer" "-mno-omit-leaf-frame-pointer"]
+    }
+    if target == "arm64" {
+        arguments += portable_flags
+    } else if target == "x86_64" {
+        arguments += ["--target=x86_64-unknown-linux-gnu" "-mno-red-zone" "-fPIE" "-fdirect-access-external-data" "-fno-jump-tables"]
+    } else {
+        arguments += ["--target=wasm32-wasip1-threads" "-pthread" "-matomics" "-mbulk-memory" "-Wno-atomic-alignment"]
+    }
+    status = run_with(cc, arguments, folder, [:])?
+    if status != 0 {
+        return Err("cannot build {target} library object, {cc} exited with status {status}")
+    }
+    data = read_bytes(join_path(folder, file))?
+    if not library_object(target.clone(), data) {
+        return Err("unexpected {target} object format")
+    }
+    Ok(data)
+}

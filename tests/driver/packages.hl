@@ -17,12 +17,8 @@ package_case(driver: Driver) -> Result {
     if not file_exists(join_path(release, "export.hl")) {
         return Err("missing source")
     }
-    machine = capture("cc", ["-dumpmachine"])?
-    if platform == "macos" and machine.output.contains("arm64") and not file_exists(join_path(release, "macos-arm64.hllib")) {
-        return Err("missing binary")
-    }
-    if platform == "linux" and machine.output.contains("x86_64") and not file_exists(join_path(release, "linux-x64.hllib")) {
-        return Err("missing Linux binary")
+    if not file_exists(join_path(release, "universal.hllib")) {
+        return Err("missing universal binary")
     }
     output = package_success(driver, ["run" "app"])?
     if output != "42\n" {
@@ -102,7 +98,8 @@ fallback_case(driver: Driver) -> Result {
 }
 
 additional_target_case(driver: Driver) -> Result {
-    package_success(driver, ["publish" "calc"])?
+    make_folder(driver.path("native"))?
+    package_success(driver, ["publish" "calc" "native"])?
     release = driver.path("registry/calc/1.0.0")
     target = if platform == "linux" {
         "linux-x64"
@@ -121,8 +118,8 @@ additional_target_case(driver: Driver) -> Result {
     original = read_file(index)?
     write_file(index, original.split("{target}.hllib").join("{other}.hllib"))?
     remove_file(join_path(release, "{target}.hllib"))?
-    package_success(driver, ["publish" "calc"])?
-    if package_run(driver, ["publish" "calc"])?.code == 0 {
+    package_success(driver, ["publish" "calc" "native"])?
+    if package_run(driver, ["publish" "calc" "native"])?.code == 0 {
         return Err("target overwritten")
     }
     result = package_run(driver, ["run" "app"])?
@@ -134,6 +131,37 @@ additional_target_case(driver: Driver) -> Result {
         return Err(lock)
     }
     Ok
+}
+
+binary_only_case(driver: Driver) -> Result {
+    package_success(driver, ["publish" "--binary-only" "calc"])?
+    release = driver.path("registry/calc/1.0.0")
+    for item in read_folder(release)? {
+        if item.ends_with(".hl") {
+            return Err("source in binary release: {item}")
+        }
+    }
+    if not file_exists(join_path(release, "universal.hllib")) {
+        return Err("missing universal binary")
+    }
+    if package_run(driver, ["publish" "calc"])?.code == 0 {
+        return Err("universal release overwritten")
+    }
+    result = package_run(driver, ["run" "app"])?
+    if result.code != 0 or result.output != "7\n" or result.errors.contains("building calc") {
+        return Err(result.errors + result.output)
+    }
+    Ok
+}
+
+test binary_only_releases_link_without_sources {
+    driver_case([
+            "calc/hilen.toml": "[package]\nname = 'calc'\nversion = '1.0.0'\n"
+            "calc/export.hl": "seven\n"
+            "calc/calc.hl": "seven -> I64 = 7\n"
+            "app/hilen.toml": "[package]\nname = 'demo'\n[dependencies]\ncalc = '1.0.0'\n"
+            "app/main.hl": "main \{ print(calc.seven()) }\n"
+        ], binary_only_case)!
 }
 
 test a_second_binary_keeps_the_release_and_pins_its_own_index {

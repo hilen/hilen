@@ -11,6 +11,9 @@ broken_names(code: Text) -> [Text] {
         "__APPLE__" "__linux__" "_POSIX_C_SOURCE" "_SC_NPROCESSORS_ONLN"
         "_SC_PAGESIZE" "_XOPEN_SOURCE" "__aarch64__" "__asm__" "__x86_64__"
         "_Static_assert" "__attribute__" "__int128" "__DATE__" "__TIME__" "__wasm__"
+        "__ANDROID__" "__clang__" "_WIN32" "_WIN32_WINNT" "_O_BINARY" "_O_RDONLY" "_O_WRONLY"
+        "_close" "_fileno" "_fullpath" "_get_osfhandle" "_isatty" "_mkdir" "_mkgmtime"
+        "_open_osfhandle" "_putenv_s" "_read" "_wcsnicmp" "_write"
     ]
     broken: [Text] = []
     lines = code.lines

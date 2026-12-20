@@ -1,0 +1,266 @@
+ElfObject {
+    coff_section(name: Text, section: I64, selection: I64) -> I64 {
+        id = entries.bytes.count / 18
+        entries.word(0)
+        entries.word(4 + names.bytes.count)
+        names.bytes += name.bytes
+        names.bytes.append(0)
+        entries.word(0)
+        entries.put(sections[section].order, 2)
+        entries.put(0, 2)
+        entries.put(3, 1)
+        entries.put(1, 1)
+        entries.word(sections[section].size)
+        entries.word(0)
+        entries.word(0)
+        entries.put(sections[section].order, 2)
+        entries.put(selection, 1)
+        entries.put(0, 3)
+        id
+    }
+
+    coff_symbols -> Result {
+        table = sections[symbols].clone()
+        strings = sections[table.link].clone()
+        functions: [I64: I64] = [:]
+        for i = 0..sections.count {
+            if sections[i].order != 0 and sections[i].name.starts_with(".text.") {
+                functions[i] = coff_section(".text", i, 1)
+            }
+        }
+        for i = 0..table.size / 24 {
+            at = table.start + i * 24
+            index = read(at + 6, 2)
+            binding = read(at + 4, 1) shr 4
+            if i == 0 or index == 65521 or (index < sections.count and index != 0 and sections[index].order == 0) {
+                indices.append(-1)
+                continue
+            }
+            if index >= sections.count or binding > 1 or (index == 0 and binding == 0) {
+                return Err("unsupported ELF symbol {i}")
+            }
+            value = read(at + 8, 8)
+            if value < 0 or value > sections[index].size {
+                return Err("invalid ELF symbol value")
+            }
+            name = "local{i}"
+            function = (read(at + 4, 1) and 15) == 2
+            if functions.contains(index) and binding == 0 and not function and value == 0 {
+                indices.append(functions[index])
+                continue
+            }
+            if binding != 0 or function {
+                start = strings.start + read(at, 4)
+                end = start
+                limit = strings.start + strings.size
+                while end < limit and data[end] != 0 {
+                    end++
+                }
+                if end >= limit or end == start {
+                    return Err("invalid ELF symbol name")
+                }
+                name = Text.from_bytes(data.slice(start, end - 1))?
+                if index == 0 and windows_helpers.contains(name) {
+                    name = "bridge_{name}"
+                }
+            }
+            indices.append(entries.bytes.count / 18)
+            entries.word(0)
+            entries.word(4 + names.bytes.count)
+            names.bytes += name.bytes
+            names.bytes.append(0)
+            entries.word(value)
+            entries.put(sections[index].order, 2)
+            if function {
+                entries.put(32, 2)
+            } else {
+                entries.put(0, 2)
+            }
+            entries.put(3 - binding, 1)
+            entries.put(0, 1)
+        }
+        Ok
+    }
+
+    arm64_reference(index: I64, addend: I64) -> Result<I64> {
+        if addend == 0 {
+            return Ok(indices[index])
+        }
+        // A page and its low offset must refer to the same address even across a page boundary.
+        entry = sections[symbols].start + 24 * index
+        section = read(entry + 6, 2)
+        value = read(entry + 8, 8)
+        if section == 0 or addend < -value or addend > sections[section].size - value {
+            return Err("unsupported ARM64 symbol offset")
+        }
+        id = entries.bytes.count / 18
+        entries.word(0)
+        entries.word(4 + names.bytes.count)
+        names.bytes += "offset{id}".bytes
+        names.bytes.append(0)
+        entries.word(value + addend)
+        entries.put(sections[section].order, 2)
+        entries.put(0, 2)
+        entries.put(3, 1)
+        entries.put(0, 1)
+        Ok(id)
+    }
+
+    coff_relocations(arm: Bool) -> Result {
+        for id = 0..sections.count {
+            table = sections[id].clone()
+            if table.kind != 4 {
+                continue
+            }
+            target = table.info
+            if target >= sections.count or table.link != symbols or table.size % 24 != 0 {
+                return Err("invalid ELF relocation table")
+            }
+            if sections[target].order == 0 {
+                continue
+            }
+            if table.size / 24 >= 65535 or not sections[target].relocations.bytes.is_empty {
+                return Err("unsupported Windows relocation count")
+            }
+            records = ObjectBytes {}
+            for i = 0..table.size / 24 {
+                at = table.start + 24 * i
+                offset = read(at, 8)
+                kind = read(at + 8, 4)
+                index = read(at + 12, 4)
+                addend = read(at + 16, 8)
+                if index >= indices.count or indices[index] < 0 or offset < 0 or offset > sections[target].size - 4 {
+                    return Err("invalid Windows relocation")
+                }
+                reference = indices[index]
+                width = 8
+                if sections[target].debug and ((arm and kind == 258) or (not arm and kind == 10)) {
+                    width = 4
+                    kind = if arm {
+                        8
+                    } else {
+                        11
+                    }
+                } else if arm and kind == 261 and sections[target].name == ".eh_frame" {
+                    kind = 17
+                    width = 4
+                } else if arm and kind != 257 {
+                    reference = arm64_reference(index, addend)?
+                    width = 0
+                    if kind == 282 or kind == 283 {
+                        kind = 3
+                    } else if kind == 275 or kind == 311 {
+                        kind = 4
+                    } else if kind == 277 {
+                        kind = 6
+                    } else if kind == 312 {
+                        // Static linking replaces the indirect pointer load with its address.
+                        instruction = object_word(image.bytes, sections[target].address + offset, 4)
+                        if (instruction shr 22) != 997 {
+                            return Err("expected ARM64 pointer load")
+                        }
+                        addend = 2432696320 or (instruction and 1023)
+                        width = 4
+                        kind = 6
+                    } else if kind == 278 or kind == 284 or kind == 285 or kind == 286 or kind == 299 {
+                        kind = 7
+                    } else {
+                        return Err("unsupported Windows ARM64 relocation {kind}")
+                    }
+                } else if arm {
+                    kind = 14
+                } else if kind == 2 or kind == 4 {
+                    // COFF measures from the end of the field, ELF from its start.
+                    if addend < -2147483652 or addend > 2147483643 {
+                        return Err("Windows relative offset does not fit")
+                    }
+                    addend += 4
+                    width = 4
+                    kind = 4
+                } else if kind != 1 {
+                    return Err("unsupported x86-64 relocation {kind}")
+                }
+                if offset > sections[target].size - width {
+                    return Err("truncated Windows relocation")
+                }
+                for j = 0..width {
+                    image.bytes[sections[target].address + offset + j] = U8((addend shr (8 * j)) and 255)
+                }
+                records.word(offset)
+                records.word(reference)
+                records.put(kind, 2)
+            }
+            sections[target].relocations = records
+        }
+        Ok
+    }
+
+    coff(target: Text) -> Result<[U8]> {
+        parse(target.clone(), false)?
+        coff_symbols?
+        coff_relocations(target == "arm64")?
+        start = 20 + count * 40
+        headers = ObjectBytes {}
+        records = ObjectBytes {}
+        for section in sections {
+            if section.order == 0 {
+                continue
+            }
+            if section.alignment > 13 {
+                return Err("unsupported Windows section alignment")
+            }
+            name = ".rdata"
+            flags = 1073741888
+            if section.debug or section.name == ".eh_frame" {
+                name = "/{names.bytes.count + 4}"
+                if name.size > 8 {
+                    return Err("Windows section name offset does not fit")
+                }
+                names.bytes += section.name.bytes
+                names.bytes.append(0)
+                if section.debug {
+                    flags = 1107296320
+                }
+            } else if (section.flags and 4) != 0 {
+                name = ".text"
+                flags = 1610612768
+                if section.name.starts_with(".text.") {
+                    flags = flags or 4096
+                }
+            } else if (section.flags and 1) != 0 {
+                name = ".data"
+                flags = 3221225536
+            }
+            headers.label(name)
+            headers.word(section.size)
+            headers.word(start + section.address)
+            if section.relocations.bytes.is_empty {
+                headers.word(0)
+            } else {
+                headers.word(start + image.bytes.count + records.bytes.count)
+            }
+            headers.word(0)
+            headers.word(section.relocations.bytes.count / 10)
+            headers.word(flags or ((section.alignment + 1) shl 20))
+            records.bytes += section.relocations.bytes
+        }
+        out = ObjectBytes {}
+        if target == "arm64" {
+            out.put(43620, 2)
+        } else {
+            out.put(34404, 2)
+        }
+        out.put(count, 2)
+        out.word(0)
+        out.word(start + image.bytes.count + records.bytes.count)
+        out.word(entries.bytes.count / 18)
+        out.word(0)
+        out.bytes += headers.bytes
+        out.bytes += image.bytes
+        out.bytes += records.bytes
+        out.bytes += entries.bytes
+        out.word(4 + names.bytes.count)
+        out.bytes += names.bytes
+        Ok(out.bytes)
+    }
+}

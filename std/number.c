@@ -6,7 +6,7 @@
 #include "memory.h"
 #include "number.h"
 
-double hilen_rest(double value, double by) {
+HILEN_CALL double hilen_rest(double value, double by) {
     return fmod(value, by);
 }
 
@@ -44,7 +44,7 @@ static hilen_uint128 hilen_power_wide(hilen_uint128 base, hilen_uint128 power, i
     return negative && odd ? -result : result;
 }
 
-int64_t hilen_power(int64_t base, int64_t power, int64_t is_signed, int64_t bits,
+HILEN_CALL int64_t hilen_power(int64_t base, int64_t power, int64_t is_signed, int64_t bits,
                       const char *message) {
     if (is_signed && power < 0) {
         hilen_stop("a whole number has no power below 0");
@@ -61,7 +61,7 @@ static int hilen_times(hilen_uint128 first, hilen_uint128 second, hilen_uint128 
 
 enum { WIDE_ADD = 0, WIDE_SUBTRACT = 1, WIDE_MULTIPLY = 2, WIDE_DIVIDE = 3, WIDE_REST = 4, WIDE_POWER = 5 };
 
-void hilen_int128_operator(int64_t op, int64_t is_signed, const uint64_t *left, const uint64_t *right,
+HILEN_CALL void hilen_int128_operator(int64_t op, int64_t is_signed, const uint64_t *left, const uint64_t *right,
                        uint64_t *out, const char *message) {
     hilen_uint128 first = ((hilen_uint128)left[1] << 64) | left[0];
     hilen_uint128 second = ((hilen_uint128)right[1] << 64) | right[0];
@@ -134,7 +134,7 @@ void hilen_int128_operator(int64_t op, int64_t is_signed, const uint64_t *left, 
     out[1] = (uint64_t)(result >> 64);
 }
 
-void hilen_int128_shift(int64_t up, int64_t is_signed, const uint64_t *value, const uint64_t *amount,
+HILEN_CALL void hilen_int128_shift(int64_t up, int64_t is_signed, const uint64_t *value, const uint64_t *amount,
                         uint64_t *out) {
     hilen_uint128 by = ((hilen_uint128)amount[1] << 64) | amount[0];
     if (by >= 128) {
@@ -153,12 +153,12 @@ void hilen_int128_shift(int64_t up, int64_t is_signed, const uint64_t *value, co
     out[1] = (uint64_t)(moved >> 64);
 }
 
-double hilen_int128_to_double(uint64_t low, uint64_t high, int64_t is_signed) {
+HILEN_CALL double hilen_int128_to_double(uint64_t low, uint64_t high, int64_t is_signed) {
     hilen_uint128 value = ((hilen_uint128)high << 64) | low;
     return is_signed ? (double)(__int128)value : (double)value;
 }
 
-void hilen_double_to_int128(double value, int64_t is_signed, uint64_t *out, const char *message) {
+HILEN_CALL void hilen_double_to_int128(double value, int64_t is_signed, uint64_t *out, const char *message) {
     double whole = trunc(value);
     double top = is_signed ? 0x1p127 : 0x1p128;
     double bottom = is_signed ? -0x1p127 : 0.0;
@@ -170,7 +170,7 @@ void hilen_double_to_int128(double value, int64_t is_signed, uint64_t *out, cons
     out[1] = (uint64_t)(result >> 64);
 }
 
-int64_t hilen_double_index(double index) {
+HILEN_CALL int64_t hilen_double_index(double index) {
     if (index != floor(index) || !(index >= -9e18 && index <= 9e18)) {
         char message[96] = {};
         snprintf(message, sizeof message, "the index %g is no whole number", index);
@@ -184,50 +184,50 @@ static uint64_t hilen_hash_int128(unsigned __int128 value) {
     return hilen_hash_bits(low, (uint64_t)(value >> 64));
 }
 
-uint64_t double_hash(double value) {
+HILEN_CALL uint64_t double_hash(double value) {
     return hilen_hash_double(HILEN_HASH_START, value);
 }
 
-uint64_t float_hash(float value) {
+HILEN_CALL uint64_t float_hash(float value) {
     return hilen_hash_double(HILEN_HASH_START, (double)value);
 }
 
-uint64_t int64_hash(int64_t value) {
+HILEN_CALL uint64_t int64_hash(int64_t value) {
     return hilen_hash_bits(HILEN_HASH_START, (uint64_t)value);
 }
 
-uint64_t uint64_hash(uint64_t value) {
+HILEN_CALL uint64_t uint64_hash(uint64_t value) {
     return hilen_hash_bits(HILEN_HASH_START, value);
 }
 
-uint64_t int8_hash(int32_t value) {
+HILEN_CALL uint64_t int8_hash(int32_t value) {
     return hilen_hash_bits(HILEN_HASH_START, (uint64_t)(uint8_t)value);
 }
 
-uint64_t int16_hash(int32_t value) {
+HILEN_CALL uint64_t int16_hash(int32_t value) {
     return hilen_hash_bits(HILEN_HASH_START, (uint64_t)(uint16_t)value);
 }
 
-uint64_t int32_hash(int32_t value) {
+HILEN_CALL uint64_t int32_hash(int32_t value) {
     return hilen_hash_bits(HILEN_HASH_START, (uint64_t)(uint32_t)value);
 }
 
-uint64_t int128_hash(__int128 value) {
+HILEN_CALL uint64_t int128_hash(__int128 value) {
     return hilen_hash_int128((unsigned __int128)value);
 }
 
-uint64_t uint8_hash(int32_t value) {
+HILEN_CALL uint64_t uint8_hash(int32_t value) {
     return hilen_hash_bits(HILEN_HASH_START, (uint8_t)value);
 }
 
-uint64_t uint16_hash(int32_t value) {
+HILEN_CALL uint64_t uint16_hash(int32_t value) {
     return hilen_hash_bits(HILEN_HASH_START, (uint16_t)value);
 }
 
-uint64_t uint32_hash(uint32_t value) {
+HILEN_CALL uint64_t uint32_hash(uint32_t value) {
     return hilen_hash_bits(HILEN_HASH_START, value);
 }
 
-uint64_t uint128_hash(unsigned __int128 value) {
+HILEN_CALL uint64_t uint128_hash(unsigned __int128 value) {
     return hilen_hash_int128(value);
 }

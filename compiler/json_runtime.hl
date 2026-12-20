@@ -237,12 +237,12 @@ static bool j_number(HJson *j, const char *name, int bits, bool sign, unsigned _
             return j_error(j, "expected a whole number, found %t", "", first, length);
         }
         if (__builtin_fabs(number) >= 0x1p127) goto overflow;
-        size = (unsigned __int128)__builtin_fabs(number);
+        hl_wide_from_real(__builtin_fabs(number), &size);
     } else {
         for (size_t i = digits; i < j->at; ++i) {
             unsigned digit = j->input.bytes[i] - '0';
-            if (size > (~(unsigned __int128)0 - digit) / 10) goto overflow;
-            size = size * 10 + digit;
+            if (__builtin_mul_overflow(size, 10, &size) ||
+                __builtin_add_overflow(size, digit, &size)) goto overflow;
         }
     }
     if (negative && size && !sign) goto overflow;

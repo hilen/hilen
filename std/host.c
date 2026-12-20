@@ -11,6 +11,9 @@
 
 #include "system.h"
 #include "time.h"
+#ifdef __APPLE__
+#include <TargetConditionals.h>
+#endif
 
 Array hilen_stack_trace() {
     void *addresses[64] = {};
@@ -27,6 +30,11 @@ Array hilen_stack_trace() {
 }
 
 Text hilen_platform() {
+#if defined(__ANDROID__)
+    return Text_of_c("android");
+#elif defined(__APPLE__) && TARGET_OS_IOS
+    return Text_of_c("ios");
+#else
     struct utsname host = {};
     if (uname(&host) != 0) {
         return Text_of_c("unknown");
@@ -38,6 +46,7 @@ Text hilen_platform() {
         return Text_of_c("linux");
     }
     return Text_of_c(host.sysname);
+#endif
 }
 
 Result_Text hilen_hostname() {

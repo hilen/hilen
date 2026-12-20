@@ -2,7 +2,11 @@
 
 #include "process.h"
 
+#ifdef HILEN_MOBILE
+static const char *const NO_PROGRAMS = "iOS cannot start child processes";
+#else
 static const char *const NO_PROGRAMS = "a browser cannot start programs";
+#endif
 
 Result_Captured Captured_execute(TextView program, const Array *arguments, TextView folder,
                                  const Array *variables, int32_t collect) {

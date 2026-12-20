@@ -1,7 +1,7 @@
 web_errors(driver: Driver) -> Result {
     wanted = [
-        "--target takes the name of a target, and the only one is web\n"
-        "--target takes the name of a target, and the only one is web\n"
+        "unknown target phone, expected web, ios, ios-simulator, android or windows-arm64\n"
+        "expected one target, web, ios, ios-simulator, android or windows-arm64\n"
         "tool: a script has no folder for a page, use hl run --target web\n"
     ]
     calls = [["--target" "phone" "main.hl"] ["--target"] ["--target" "web" "tool"]]

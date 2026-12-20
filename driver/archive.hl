@@ -1,17 +1,26 @@
 OBJECT_MAGIC = "HILENST2"
+UNIVERSAL_MAGIC = "HILENST3"
+LIBRARY_ABI = "hilen-abi-1"
+INDIRECT_ABI = "hilen-abi-1+indirect"
+UNIVERSAL_FILE = "universal.hllib"
+
+library_targets -> [Text] = ["arm64" "x86_64" "wasm32"]
 OBJECT_RUNTIME = embed_text("../compiler/emit_runtime.hl")
 OBJECT_COMPILER = embed_text("../compiler/emit.hl")
 OBJECT_TYPES = embed_text("../compiler/program.hl")
 
+web_identity -> Text = "web-wasm32-wasip1-threads-{WASI_SDK}-{OBJECT_COMPILER.hash}-{OBJECT_RUNTIME.hash}-{OBJECT_TYPES.hash}"
+
 object_identity -> Result<Text> {
-    machine = capture("cc", ["-dumpmachine"])?
+    machine = capture(native_tools.cc, ["-dumpmachine"])?
     if machine.code != 0 {
         return Err(machine.errors)
     }
-    Ok("standalone-1-{machine.output.trim}-{OBJECT_COMPILER.hash}-{OBJECT_RUNTIME.hash}-{OBJECT_TYPES.hash}")
+    Ok("hl-1-{machine.output.trim}-{OBJECT_COMPILER.hash}-{OBJECT_RUNTIME.hash}-{OBJECT_TYPES.hash}")
 }
 
 Requirement {
+    signatures: Bool = false
     owner: Text
     name: Text
     api: Text
@@ -25,7 +34,8 @@ ObjectArchive {
     display: Text
     signatures: Text
     names: Text
-    object: [U8]
+    object: [U8] = []
+    objects: [Text: [U8]] = [:]
 }
 
 object_stamp(bytes: [U8]) -> I64 {
@@ -48,13 +58,25 @@ LibraryFile {
         if data.count < OBJECT_MAGIC.size {
             return Err("missing library header")
         }
-        for i = 0..OBJECT_MAGIC.size {
-            if data[i] != OBJECT_MAGIC.byte(i) {
-                return Err("incompatible .hllib compiler, rebuild the library with standalone")
+        universal = data[7] == '3'
+        magic = if universal {
+            UNIVERSAL_MAGIC
+        } else {
+            OBJECT_MAGIC
+        }
+        for i = 0..magic.size {
+            if data[i] != magic.byte(i) {
+                return Err("incompatible .hllib compiler, rebuild the library with hl")
             }
         }
         at = OBJECT_MAGIC.size
         identity = text?
+        if not universal and identity.starts_with("standalone-1-") {
+            identity = "hl-1-" + identity.part(13, identity.size - 1)
+        }
+        if universal and identity != LIBRARY_ABI and identity != INDIRECT_ABI {
+            return Err("unsupported library ABI {identity}")
+        }
         package = text?
         display = text?
         signatures = text?
@@ -64,9 +86,32 @@ LibraryFile {
         for i = 0..count {
             name = text?
             api = text?
-            needs.append(Requirement { owner: package.clone() name: name api: api })
+            needs.append(Requirement { signatures: universal owner: package.clone() name: name api: api })
         }
         links = text?.lines
+        if universal {
+            objects: [Text: [U8]] = [:]
+            for target in library_targets {
+                if text? != target {
+                    return Err("missing or misplaced {target} library object")
+                }
+                size = frame?
+                if size == 0 {
+                    return Err("empty {target} library object")
+                }
+                bytes = data.slice(at, at + size - 1).clone()
+                at += size
+                if not library_object(target.clone(), bytes) {
+                    return Err("invalid {target} library object")
+                }
+                objects[target.clone()] = bytes
+            }
+            checksum = object_stamp(data.slice(0, at - 1))
+            if text? != "{checksum}" or at != data.count {
+                return Err("library object checksum mismatch")
+            }
+            return Ok(ObjectArchive { needs: needs links: links identity: identity package: package display: display signatures: signatures names: names objects: objects })
+        }
         stamp = text?
         size = frame?
         if size == 0 or at + size != data.count {
@@ -95,7 +140,12 @@ ObjectArchive {
     }
 
     encoded -> [U8] {
-        file = LibraryFile { data: OBJECT_MAGIC.bytes at: 0 }
+        magic = if objects.is_empty {
+            OBJECT_MAGIC
+        } else {
+            UNIVERSAL_MAGIC
+        }
+        file = LibraryFile { data: magic.bytes at: 0 }
         file.store(identity.bytes)
         file.store(package.bytes)
         file.store(display.bytes)
@@ -111,22 +161,41 @@ ObjectArchive {
             file.store(item.api.bytes)
         }
         file.store(links.join("\n").bytes)
-        file.store("{object_stamp(object)}".bytes)
-        file.store(object)
+        if objects.is_empty {
+            file.store("{object_stamp(object)}".bytes)
+            file.store(object)
+        } else {
+            for target in library_targets {
+                file.store(target.bytes)
+                file.store(objects[target])
+            }
+            checksum = object_stamp(file.data)
+            file.store("{checksum}".bytes)
+        }
         file.data
     }
 }
 
 Project {
     interface_text(program: compiler.TypedProgram, key: Text) -> Result<Text> {
+        library_interface(program, key, false)
+    }
+
+    library_interface(program: compiler.TypedProgram, key: Text, signatures: Bool) -> Result<Text> {
         for unit in program.files {
             if unit.package != key {
                 continue
             }
             if unit.prebuilt {
+                if signatures {
+                    if not unit.legacy_arguments {
+                        return Ok("{INDIRECT_ABI}\n{sources[unit.path]}")
+                    }
+                    return Ok(sources[unit.path].clone())
+                }
                 return Ok(interfaces[key].clone())
             }
-            view = LibraryView { package: key program: program.clone() sources: sources.clone() exports: unit.exports.clone() private: Set<Text>() }
+            view = LibraryView { signatures: signatures package: key program: program.clone() sources: sources.clone() exports: unit.exports.clone() private: Set<Text>() }
             return view.public_text
         }
         Err("missing library {key}")
@@ -134,7 +203,7 @@ Project {
 
     prepare_links(program: compiler.TypedProgram) -> Result {
         for item in requirements {
-            if interface_text(program, item.name.clone())? != item.api {
+            if library_interface(program, item.name.clone(), item.signatures)? != item.api {
                 return Err("`{item.owner}` was built with another `{item.name}`, build `{item.owner}` again")
             }
         }
@@ -152,7 +221,18 @@ Project {
         if identity.is_empty {
             identity = object_identity?
         }
-        if archive.identity != identity {
+        if not archive.objects.is_empty {
+            archive.object = archive.select_object(identity.clone())?
+        } else if identity == web_identity and archive.identity != identity {
+            return Err("{path}: incompatible browser library, rebuild with --target web")
+        } else if archive.identity == portable_identity {
+            if identity.starts_with("hl-1-arm64-apple-") {
+                arm = ElfObject { data: archive.object }
+                archive.object = arm.mach(1, 720896)?
+            } else if not identity.starts_with("hl-1-aarch64-") or not identity.contains("linux") {
+                return Err("{path}: portable-arm64 needs an ARM64 target")
+            }
+        } else if archive.identity != identity {
             return Err("{path}: incompatible compiler or target, rebuild this library")
         }
         if archive.package != key {
@@ -172,6 +252,9 @@ Project {
             }
         }
         unit.prebuilt = true
+        unit.legacy_arguments = archive.identity != INDIRECT_ABI
+        apple = identity.starts_with("hl-1-arm64-apple-") or identity == mobile_identity("ios") or identity == mobile_identity("ios-simulator")
+        unit.check_apple_arguments = archive.identity == LIBRARY_ABI and apple
         unit.package = key.clone()
         unit.exports = archive.names.lines
         interfaces[key.clone()] = archive.display
@@ -188,7 +271,7 @@ build_library(project: Project, flags: [Text]) -> Result<U8> {
     needs: [Requirement] = []
     imports = project.files[0].imports.clone()
     for key in imports {
-        api = project.interface_text(program, key.clone())?
+        api = project.library_interface(program, key.clone(), true)?
         needs.append(Requirement { owner: project.name.clone() name: key.clone() api: api })
     }
     view = LibraryView { program: program sources: project.sources exports: project.exports.clone() private: Set<Text>() }
@@ -205,28 +288,40 @@ build_library(project: Project, flags: [Text]) -> Result<U8> {
     write_file(join_path(output, "program.h"), generated.header)?
     write_file(join_path(output, "program.c"), generated.source)?
     write_runtime(output)?
-    arguments = ["-std=c23" "-pthread" "-ffunction-sections" "-fdata-sections" "-c" "program.c" "-o" "library.o"]
-    for flag in project.profiles.debug.flags {
-        if flag.starts_with("-I") and not flags.contains(flag) {
-            arguments.append(flag.clone())
-        }
-    }
-    for flag in flags { arguments.append(flag.clone()) }
-    status = run_with("cc", arguments, output, [:])?
-    if status != 0 {
-        return Err("cc exited with status {status}")
-    }
-    file = "library.o"
-    if platform == "macos" {
-        if run_with("/usr/bin/ar", ["rcs" "library.a" "library.o"], output, [:])? != 0 {
-            return Err("cannot archive {project.name}")
-        }
-        file = "library.a"
-    }
-    object = read_bytes(join_path(output, file))?
     names = project.exports.join("\n")
     path = join_path(project.folder, "{project.name}.hllib")
-    archive = ObjectArchive { needs: needs links: generated.libraries package: project.name identity: object_identity? display: display signatures: signatures names: names object: object }
+    archive = ObjectArchive { needs: needs links: generated.libraries package: project.name identity: LIBRARY_ABI display: display signatures: signatures names: names }
+    if generated.portable_arguments {
+        archive.identity = INDIRECT_ABI
+    }
+    if generated.external_headers {
+        for flag in project.profiles.debug.flags {
+            if flag.starts_with("-I") and flag.size > 2 and not flags.contains(flag) {
+                flags.append(flag.clone())
+            }
+        }
+        for name in project.loaded.keys.sorted {
+            directory = join_path(project.loaded[name].clone(), "native")
+            if folder_exists(directory) {
+                flags.append("-I{directory}")
+            }
+        }
+        include = if platform == "macos" {
+            sdk = capture("/usr/bin/xcrun", ["--show-sdk-path"])?
+            if sdk.code != 0 {
+                return Err(sdk.errors)
+            }
+            join_path(sdk.output.trim, "usr/include")
+        } else {
+            "/usr/include"
+        }
+        flags.append("-idirafter{include}")
+    }
+    cc = library_compiler?
+    for target in library_targets {
+        bytes = compile_object(cc.clone(), target.clone(), output.clone(), flags.clone())?
+        archive.objects[target.clone()] = bytes
+    }
     archive.save(path)?
     Ok(0)
 }

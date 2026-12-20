@@ -4,13 +4,13 @@
 #include "function.h"
 #include "memory.h"
 
-hilen_closure hilen_closure_new(const hilen_closure_type *type) {
+HILEN_CALL hilen_closure hilen_closure_new(const hilen_closure_type *type) {
     hilen_closure made = {.type = type, .copies = malloc((size_t)type->size)};
     hilen_live++;
     return made;
 }
 
-hilen_closure hilen_closure_clone(const hilen_closure *closure) {
+HILEN_CALL hilen_closure hilen_closure_clone(const hilen_closure *closure) {
     if (closure->type == nullptr) {
         return *closure;
     }
@@ -25,7 +25,7 @@ hilen_closure hilen_closure_clone(const hilen_closure *closure) {
     return copy;
 }
 
-void hilen_closure_drop(hilen_closure closure) {
+HILEN_CALL void hilen_closure_drop(hilen_closure closure) {
     if (closure.type == nullptr) {
         return;
     }

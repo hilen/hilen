@@ -12,6 +12,26 @@ test manifest_rejects_an_invalid_optimization_level {
     expect(runs[0].errors.contains(`opt-level`))
 }
 
+test a_library_uses_portable_math_functions {
+    runs = project_steps([
+            "angles/hilen.toml": "[package]\nname = 'angles'\n"
+            "angles/export.hl": "rounded\n"
+            "angles/lib.hl": `import C <math.h> {
+                roundf F32 -> F32
+                sqrtf F32 -> F32
+            }
+            rounded(x: F32) -> F32 = roundf(sqrtf(x))`
+            "app/hilen.toml": "[package]\nname = 'app'\n[dependencies]\nangles = \{ lib = '../angles/angles.hllib' }\n"
+            "app/main.hl": "main \{ print(angles.rounded(15.0) == 4.0) }\n"
+        ], [
+            ProjectStep.Invoke(["angles"])
+            ProjectStep.Remove("angles/lib.hl")
+            ProjectStep.Invoke(["run" "app"])
+    ])!
+    expect(runs[0].code == 0)
+    expect(runs[1].code == 0 and runs[1].output == "true\n")
+}
+
 test binary_library_keeps_external_link_requirements {
     runs = project_steps([
             `db/hilen.toml`: `[package]
@@ -233,14 +253,19 @@ test binary_imports_require_matching_siblings {
             `)
             ProjectStep.Invoke(["base"])
             ProjectStep.Invoke(["run" "app"])
+            ProjectStep.Write("base/lib.hl" `value -> Text = "incompatible"
+            `)
+            ProjectStep.Invoke(["base"])
+            ProjectStep.Invoke(["run" "app"])
     ])!
     for i in [0 2 3 4 5] { expect(runs[i].code == 0) }
     expect(runs[1].code != 0)
     expect(runs[1].errors.contains(#`uses the library `base``#))
     expect(runs[2].output == "22\n")
     expect(runs[4].output == "22\n")
-    expect(runs[6].code != 0)
-    expect(runs[6].errors.contains(#`built with another `base``#))
+    expect(runs[6].code == 0 and runs[6].output == "42\n")
+    expect(runs[7].code == 0 and runs[8].code != 0)
+    expect(runs[8].errors.contains(#`built with another `base``#))
 }
 
 test rebuilding_a_static_library_relinks_the_program {

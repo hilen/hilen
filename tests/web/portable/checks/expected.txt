@@ -1,0 +1,3 @@
+nested values, mixed arguments, callbacks and errors passed
+2048 tasks, 64 cancellations and 8 buffer copies checked
+lists left: 0

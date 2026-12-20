@@ -10,6 +10,9 @@ Toolchain {
 }
 
 native_tools -> Toolchain {
+    if platform == "windows" {
+        return windows_tools(env("PROCESSOR_ARCHITECTURE").value_or("") == "ARM64")
+    }
     links = if platform == "macos" {
         ["-Wl,-dead_strip"]
     } else if platform == "linux" {

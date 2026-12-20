@@ -64,7 +64,31 @@ CEmitter {
         overflow = "h_error({message})"
         if op == "/" or op == "%" {
             source += "    if ({right} == 0) h_error(\"division by 0\");\n"
-            if not integer_spec(ty).signed {
+            if integer_spec(ty).bits == 128 {
+                signed = integer_spec(ty).signed
+                source += "    \{\n        unsigned __int128 a = {left}, b = {right}, result;\n"
+                if signed {
+                    if op == "/" {
+                        source += "        if ({left} == {integer_min(ty)} && {right} == -1) {overflow};\n"
+                    }
+                    source += "        if ({left} < 0) a = -a;\n        if ({right} < 0) b = -b;\n"
+                }
+                rest = if op == "%" {
+                    1
+                } else {
+                    0
+                }
+                source += "        hl_wide_divide(&a, &b, &result, {rest});\n"
+                if signed {
+                    negative = if op == "%" {
+                        "{left} < 0"
+                    } else {
+                        "({left} < 0) != ({right} < 0)"
+                    }
+                    source += "        if ({negative}) result = -result;\n"
+                }
+                source += "        {dest} = ({type_name(ty)})result;\n    }\n"
+            } else if not integer_spec(ty).signed {
                 source += "    {dest} = {left} {op} {right};\n"
             } else if op == "/" {
                 minimum = integer_min(ty)
@@ -173,7 +197,10 @@ CEmitter {
                 receiver_type = program.locals[params[i]].ty
                 projection = parent_path(actual_owner, receiver_type)
             }
-            if indirect.contains(params[i]) {
+            if indirect.contains(params[i]) and program.locals[params[i]].ty <= LAST_BUILTIN {
+                call_argument(id, false)?
+                args.append("&t{id}")
+            } else if indirect.contains(params[i]) {
                 input = program.expressions[id].clone()
                 if input.kind == SyntaxKind.Variable and indirect.contains(input.target) and projection.is_empty {
                     args.append(local_symbol(input.target))

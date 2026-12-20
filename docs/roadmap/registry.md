@@ -3,10 +3,17 @@
 ## Publishing
 
 The publisher runs `hl publish` in the library project. Hilen compiles the
-library on the publisher's machine and uploads the complete release. It
-includes the source, manifest, public interface, dependency versions,
-checksums and compiled library. The registry accepts macOS arm64 and
-Linux x64 builds with separate signed indexes for the same sources.
+library on the publisher's machine. The [publisher](../../driver/registry.hl)
+selects `universal.hllib` for packages without a native folder. With a native
+folder it selects a target-specific build. The release includes the manifest,
+public interface, dependency versions, checksums and compiled library.
+`--binary-only` omits separate source files. Public generic definitions
+can still include code.
+
+The [distribution checklist](portable-libraries.md#distribution) covers
+validation in the compiler and registry, native files, older lock files,
+source visibility and release order. The upload and installation checks
+use an isolated registry. Live rollout is separate.
 
 The registry stores and serves releases. It never builds or runs submitted
 code. Publishing needs no build worker, virtual machine or GitHub workflow.

@@ -5,11 +5,12 @@ RUN cc -std=c23 -pthread -ffunction-sections -fdata-sections -Wl,--gc-sections p
 
 WORKDIR /src
 COPY compiler/ compiler/
-COPY standalone/ standalone/
+COPY driver/ driver/
 COPY std/ std/
-RUN seed/hl standalone /out
+RUN seed/hl driver /out
 
 FROM gcc:15.3.0
+RUN apt-get update && apt-get install -y --no-install-recommends clang && rm -rf /var/lib/apt/lists/*
 COPY --from=bootstrap /out/program /usr/local/bin/hl
 RUN hl prepare-std
 WORKDIR /work

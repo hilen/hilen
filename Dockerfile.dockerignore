@@ -1,6 +1,6 @@
 *
 !bootstrap/compiler/
 !compiler/
-!standalone/
+!driver/
 !std/
 **/target/

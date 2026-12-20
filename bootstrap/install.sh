@@ -42,7 +42,7 @@ has_icu() {
 
 install_apt() {
     as_root apt-get update
-    packages="gcc binutils libc6-dev libicu-dev tar gzip diffutils"
+    packages="gcc clang binutils libc6-dev libicu-dev tar gzip diffutils"
     # The plain gcc of Ubuntu 24.04 is GCC 13, which does not know -std=c23.
     for name in gcc-16 gcc-15 gcc-14; do
         if apt-cache show "$name" >/dev/null 2>&1; then
@@ -59,9 +59,9 @@ install_packages() {
     elif command -v apt-get >/dev/null 2>&1; then
         install_apt
     elif command -v dnf >/dev/null 2>&1; then
-        as_root dnf install -y gcc binutils glibc-devel libatomic libicu tar gzip diffutils
+        as_root dnf install -y gcc clang binutils glibc-devel libatomic libicu tar gzip diffutils
     elif command -v pacman >/dev/null 2>&1; then
-        as_root pacman -S --needed --noconfirm gcc binutils icu tar gzip diffutils
+        as_root pacman -S --needed --noconfirm gcc clang binutils icu tar gzip diffutils
     else
         fail "install GCC 14 or newer, binutils, diffutils, the C library headers and ICU, then run make install again"
     fi
@@ -74,7 +74,7 @@ tools() {
     printf 'int main(void) { return 0; }\n' > "$probe/main.c"
     if [ "$(uname -s)" = Linux ]; then
         libraries=-latomic
-        if ! find_compiler >/dev/null || [ ! -x /usr/bin/ar ] || ! has_icu || ! command -v cmp >/dev/null; then
+        if ! find_compiler >/dev/null || ! command -v "${HILEN_CLANG:-clang}" >/dev/null || [ ! -x /usr/bin/ar ] || ! has_icu || ! command -v cmp >/dev/null; then
             install_packages
         fi
         [ -x /usr/bin/ar ] || fail "hilen needs /usr/bin/ar"

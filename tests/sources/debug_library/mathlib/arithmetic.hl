@@ -1,0 +1,22 @@
+twice(value: I64) -> I64 {
+    doubled = value + value
+    doubled
+}
+
+calculate(value: I64) -> I64 {
+    number = twice(value)
+    result = number + 2
+    result
+}
+
+unused_number(value: I64) -> I64 {
+    value + 963
+}
+
+trace_here -> [Text] {
+    stack_trace
+}
+
+trace_inside -> [Text] {
+    trace_here()
+}

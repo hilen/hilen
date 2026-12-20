@@ -1,4 +1,4 @@
-import C <hilen_machine.h> <unistd.h> {
+import C <hilen_machine.h> {
     PtyHandle = HilenPty *
         hl_pty_open -> PtyHandle?
     hl_pty_drop PtyHandle
@@ -6,14 +6,14 @@ import C <hilen_machine.h> <unistd.h> {
     hl_pty_fd(handle: PtyHandle, slave: Bool) -> I32
     hl_pty_read(handle: PtyHandle, mut data: [U8], timeout: I32) -> I64
     hl_pty_write(handle: PtyHandle, data: [U8]) -> I64
-    isatty(fd: I32) -> I32
+    hl_isatty(fd: I32) -> I32
     hl_dimension(fd: I32, width: Bool) -> I32
     hl_terminal_raw(enable: Bool) -> Bool
     hl_key(timeout: I32) -> I32
     hl_background(timeout: I32) -> CText
 }
 
-is_terminal(fd: I32) -> Bool = isatty(fd) == 1
+is_terminal(fd: I32) -> Bool = hl_isatty(fd) == 1
 
 TerminalSize { columns: I32 rows: I32 }
 

@@ -1,0 +1,9 @@
+[package]
+name = "portable"
+
+[dependencies]
+log = { lib = "../../../target/portable-test/log/log.hllib" }
+relay = { lib = "../../../target/portable-test/relay/relay.hllib" }
+measure = { lib = "../../../target/portable-test/measure/measure.hllib" }
+pipeline = { lib = "../../../target/portable-test/pipeline/pipeline.hllib" }
+service = { lib = "../../../target/portable-test/service/service.hllib" }

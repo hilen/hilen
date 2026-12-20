@@ -36,21 +36,25 @@ Local time comes from the browser. Named time zones, `normalize_text` and
 `display_width` return an `Err`, since a page has no ICU.
 
 Scripts that start with `#!` run in a page only with `hl run`. Tests run only
-on this machine. A library that comes only as a binary for another system
-stops the build.
+on this machine. The driver links the WebAssembly object from a
+[portable library](packages.md). A library that needs native link
+dependencies or only supplies a binary for another system stops the build.
 
 ## The parts
 
-- [toolchain.hl](../standalone/toolchain.hl) names the C compiler, the flags
+- [toolchain.hl](../driver/toolchain.hl) names the C compiler, the flags
   and the files of `std` for each target.
 - [std/web](../std/web) replaces the C files of `std` that need an operating
   system. [stack.c](../std/web/stack.c) switches the stacks of tasks through
   the [JavaScript Promise Integration](https://github.com/WebAssembly/js-promise-integration).
 - [page.ts](../std/web/page.ts) starts the threads and answers the calls of
   the program. Run `make web-page` after a change to write `page.js`.
-- [page.hl](../standalone/page.hl) writes the page and serves it.
+- [page.hl](../driver/page.hl) writes the page and serves it.
 
 ## Tests
+
+[The portable library test](../tests/web/portable.ts) removes the library
+sources and checks the linked object hashes in two browser apps.
 
 `make test-web WASI_SDK=folder` builds `std` with all warnings as errors and
 runs it and a Hilen program in Node 26.

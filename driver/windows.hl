@@ -1,0 +1,119 @@
+WINDOWS_STACK = embed_text("../std/windows/stack.c")
+WINDOWS_MACHINE = embed_text("../std/windows/machine.c")
+WINDOWS_HOST = embed_text("../std/windows/host.c")
+WINDOWS_READY = embed_text("../std/windows/readiness.c")
+WINDOWS_BRIDGES = embed_text("../std/windows/bridges.c")
+WINDOWS_PROCESS = embed_text("../std/windows/process.c")
+WINDOWS_ENTRY = embed_text("../std/windows/entry.c")
+WINDOWS_ENTRY_H = embed_text("../std/windows/entry.h")
+
+windows_files -> [RuntimeFile] {
+    sources = [
+        "stack.c": WINDOWS_STACK
+        "host.c": WINDOWS_HOST
+        "readiness.c": WINDOWS_READY
+        "process.c": WINDOWS_PROCESS
+    ]
+    files = [
+        RuntimeFile { name: "windows_machine.c" code: WINDOWS_MACHINE }
+        RuntimeFile { name: "entry.c" code: WINDOWS_ENTRY }
+        RuntimeFile { name: "entry.h" code: WINDOWS_ENTRY_H }
+        RuntimeFile { name: "bridges.c" code: WINDOWS_BRIDGES }
+    ]
+    for file in runtime_files {
+        if sources.contains(file.name) {
+            files.append(RuntimeFile { name: file.name.clone() code: sources[file.name].clone() })
+        } else {
+            files.append(file.clone())
+        }
+    }
+    files
+}
+
+windows_helpers -> [Text] = ["memcmp" "memcpy" "memmove" "memset" "strchr" "strlen" "floor" "round"]
+
+windows_tools(arm: Bool) -> Toolchain {
+    cc = if arm {
+        "aarch64-w64-mingw32-clang"
+    } else {
+        env("HILEN_WINDOWS_CC").value_or("clang")
+    }
+    links = ["-static" "-Wl,--gc-sections,--stack,67108864" "-lws2_32" "-liphlpapi" "-lshlwapi" "-lwinpthread" "-lpsapi" "-ladvapi32"]
+    if cc == "gcc" {
+        links.append("-latomic")
+    }
+    Toolchain { target: "windows" cc: cc ar: "ar" flags: ["-std=gnu23"] links: links files: windows_files }
+}
+
+windows_object(folder: Text, cc: Text, flags: [Text], name: Text) -> Result {
+    if cc != "gcc" {
+        target = if cc.starts_with("aarch64-") {
+            "arm64"
+        } else {
+            "x86_64"
+        }
+        flags.append("-Dmain=hilen_app_main")
+        bytes = compile_unit(cc, target.clone(), folder.clone(), flags, "{name}.c", "{name}.elf")?
+        elf = ElfObject { data: bytes }
+        return write_bytes(join_path(folder, "{name}.o"), elf.coff(target)?)
+    }
+    args = ["-std=gnu23" "-mabi=sysv" "-mno-red-zone" "-fno-omit-frame-pointer" "-ffreestanding" "-D_WIN64" "-D_WIN32" "-Dmain=hilen_app_main" "-ffunction-sections" "-fdata-sections"]
+    args += flags
+    // objcopy can only rename calls after the compiler has emitted machine code.
+    args += ["-fno-lto" "-c" "{name}.c" "-o" "{name}.obj"]
+    if run_with(cc, args, folder, [:])? != 0 {
+        return Err("cannot compile Windows {name}")
+    }
+    rewrite: [Text] = []
+    for key in windows_helpers {
+        rewrite.append("--redefine-sym")
+        rewrite.append("{key}=bridge_{key}")
+    }
+    rewrite += ["{name}.obj" "{name}.o"]
+    if run_with("objcopy", rewrite, folder, [:])? != 0 {
+        return Err("cannot adapt Windows calls in {name}")
+    }
+    Ok
+}
+
+windows_link(folder: Text, tools: Toolchain, arguments: [Text]) -> Result {
+    flags: [Text] = []
+    links: [Text] = []
+    for item in arguments {
+        if item == "program.c" {
+            links.append("program.o")
+        } else if item == "program" {
+            links.append("program.exe")
+        } else {
+            links.append(item.clone())
+            if item.starts_with("-") and item != "-o" and not item.starts_with("-l") and not item.starts_with("-Wl,") {
+                flags.append(item.clone())
+            }
+        }
+    }
+    windows_object(folder.clone(), tools.cc.clone(), flags, "program")?
+    if run_with(tools.cc, links, folder, [:])? != 0 {
+        return Err("cannot link Windows executable")
+    }
+    Ok
+}
+
+windows_publish(root: Text, name: Text, program: Text, execute: Bool) -> Result {
+    path = join_path(root, "{name}.exe")
+    marker = join_path(root, ".c/{name}/published")
+    if file_exists(path) or folder_exists(path) or is_symlink(path) {
+        if not file_exists(marker) or is_symlink(path) or not matches_file(path, read_bytes(marker)?)? {
+            if execute {
+                return Ok
+            }
+            return Err("{path}: refusing to replace an unmanaged executable")
+        }
+        if matches_file(path, read_bytes(program)?)? {
+            return Ok
+        }
+    }
+    temp = "{path}-{now.stamp}-{I64(random * 1000000000)}"
+    copy_file(program, temp.clone())?
+    rename(temp, path)?
+    copy_file(program, marker)
+}

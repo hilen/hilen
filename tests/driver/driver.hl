@@ -146,7 +146,7 @@ tool_folder(root: Text) -> Result<Text> {
 }
 
 isolated_case(driver: Driver) -> Result {
-    copy = driver.path("standalone")
+    copy = driver.path("hl")
     copy_file(driver.compiler, copy)?
     mode = capture("chmod", ["755" copy.clone()])?
     if mode.code != 0 {

@@ -1,0 +1,3 @@
+{"file":"","line":0,"timestamp":"12:30","level":"info","message":"worker2:18:worker2/9","fields":{"other":"worker4:30:worker4/15"}}
+two workers and JSON checked
+lists left: 0

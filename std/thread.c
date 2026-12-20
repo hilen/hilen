@@ -42,12 +42,12 @@ static void *create(size_t size, void (*destroy)(void *)) {
     return shared;
 }
 
-void hilen_shared_clone(int64_t id) {
+HILEN_CALL void hilen_shared_clone(int64_t id) {
     Shared *shared = (Shared *)(intptr_t)id;
     shared->refs++;
 }
 
-void hilen_shared_drop(int64_t id) {
+HILEN_CALL void hilen_shared_drop(int64_t id) {
     Shared *shared = (Shared *)(intptr_t)id;
     if (shared->refs-- == 1) {
         if (shared->destroy) {
@@ -118,7 +118,7 @@ static void destroy_worker(void *ptr) {
     check(pthread_mutex_destroy(&job->lock));
 }
 
-int64_t hilen_spawn(const hilen_type *input_type, const void *input, const hilen_type *work_type,
+HILEN_CALL int64_t hilen_spawn(const hilen_type *input_type, const void *input, const hilen_type *work_type,
                    const void *work, const hilen_type *result_type, hilen_worker run) {
     Worker *job = create(sizeof(Worker), destroy_worker);
     check(pthread_mutex_init(&job->lock, nullptr));
@@ -133,13 +133,13 @@ int64_t hilen_spawn(const hilen_type *input_type, const void *input, const hilen
     return (intptr_t)job;
 }
 
-void hilen_join(int64_t id, void *result) {
+HILEN_CALL void hilen_join(int64_t id, void *result) {
     Worker *job = (Worker *)(intptr_t)id;
     finish(job);
     copy(job->result_type, result, job->result);
 }
 
-bool hilen_finished(int64_t id) {
+HILEN_CALL bool hilen_finished(int64_t id) {
     Worker *job = (Worker *)(intptr_t)id;
     return job->finished;
 }
@@ -201,7 +201,7 @@ static void destroy_mutex(void *ptr) {
     destroy_waiters(&box->waiters);
 }
 
-int64_t hilen_mutex(const hilen_type *type, const void *value) {
+HILEN_CALL int64_t hilen_mutex(const hilen_type *type, const void *value) {
     Locked *box = create(sizeof(Locked), destroy_mutex);
     init_waiters(&box->waiters);
     box->type = type;
@@ -235,13 +235,13 @@ static bool acquire(Locked *box, bool wait, bool interruptible) {
     return true;
 }
 
-void *hilen_lock(int64_t id) {
+HILEN_CALL void *hilen_lock(int64_t id) {
     Locked *box = (Locked *)(intptr_t)id;
     acquire(box, true, false);
     return box->value;
 }
 
-void hilen_unlock(int64_t id) {
+HILEN_CALL void hilen_unlock(int64_t id) {
     Locked *box = (Locked *)(intptr_t)id;
     check(pthread_mutex_lock(&box->waiters.lock));
     box->held = false;
@@ -249,13 +249,13 @@ void hilen_unlock(int64_t id) {
     check(pthread_mutex_unlock(&box->waiters.lock));
 }
 
-void hilen_mutex_load(int64_t id, void *result) {
+HILEN_CALL void hilen_mutex_load(int64_t id, void *result) {
     Locked *box = (Locked *)(intptr_t)id;
     copy(box->type, result, hilen_lock(id));
     hilen_unlock(id);
 }
 
-int64_t hilen_guard(int64_t id, int32_t wait, int32_t interruptible) {
+HILEN_CALL int64_t hilen_guard(int64_t id, int32_t wait, int32_t interruptible) {
     if (!acquire((Locked *)(intptr_t)id, wait, interruptible)) {
         return 0;
     }
@@ -263,22 +263,22 @@ int64_t hilen_guard(int64_t id, int32_t wait, int32_t interruptible) {
     return id;
 }
 
-void hilen_guard_drop(int64_t id) {
+HILEN_CALL void hilen_guard_drop(int64_t id) {
     hilen_unlock(id);
     hilen_shared_drop(id);
 }
 
-void *hilen_guard_value(int64_t id) {
+HILEN_CALL void *hilen_guard_value(int64_t id) {
     Locked *box = (Locked *)(intptr_t)id;
     return box->value;
 }
 
-void hilen_guard_load(int64_t id, void *result) {
+HILEN_CALL void hilen_guard_load(int64_t id, void *result) {
     Locked *box = (Locked *)(intptr_t)id;
     copy(box->type, result, box->value);
 }
 
-void hilen_guard_store(int64_t id, const void *value) {
+HILEN_CALL void hilen_guard_store(int64_t id, const void *value) {
     Locked *box = (Locked *)(intptr_t)id;
     void *old = box->value;
     box->value = keep(box->type, value);
@@ -312,14 +312,14 @@ static void destroy_queue(void *ptr) {
     destroy_waiters(&queue->waiters);
 }
 
-int64_t hilen_channel(const hilen_type *type) {
+HILEN_CALL int64_t hilen_channel(const hilen_type *type) {
     Queue *queue = create(sizeof(Queue), destroy_queue);
     init_waiters(&queue->waiters);
     queue->type = type;
     return (intptr_t)queue;
 }
 
-bool hilen_send(int64_t id, const void *value) {
+HILEN_CALL bool hilen_send(int64_t id, const void *value) {
     Queue *queue = (Queue *)(intptr_t)id;
     Message *message = allocate(sizeof(Message) + (size_t)queue->type->size);
     copy(queue->type, message->value, value);
@@ -343,7 +343,7 @@ bool hilen_send(int64_t id, const void *value) {
     return true;
 }
 
-bool hilen_receive(int64_t id, void *result, int32_t wait) {
+HILEN_CALL bool hilen_receive(int64_t id, void *result, int32_t wait) {
     Queue *queue = (Queue *)(intptr_t)id;
     if (!enter(&queue->waiters, wait)) {
         return false;
@@ -370,7 +370,7 @@ bool hilen_receive(int64_t id, void *result, int32_t wait) {
     return true;
 }
 
-void hilen_close(int64_t id) {
+HILEN_CALL void hilen_close(int64_t id) {
     Queue *queue = (Queue *)(intptr_t)id;
     check(pthread_mutex_lock(&queue->waiters.lock));
     queue->closed = true;
@@ -382,32 +382,32 @@ typedef struct AtomicOwner {
     alignas(_Atomic(unsigned __int128)) _Atomic size_t refs;
 } AtomicOwner;
 
-void *hilen_atomic_alloc(size_t bytes) {
+HILEN_CALL void *hilen_atomic_alloc(size_t bytes) {
     AtomicOwner *owner = allocate(sizeof(AtomicOwner) + bytes);
     owner->refs = 1;
     return owner + 1;
 }
 
-void hilen_atomic_clone(void *value) {
+HILEN_CALL void hilen_atomic_clone(void *value) {
     AtomicOwner *owner = (AtomicOwner *)value - 1;
     owner->refs++;
 }
 
-void hilen_atomic_drop(void *value) {
+HILEN_CALL void hilen_atomic_drop(void *value) {
     AtomicOwner *owner = (AtomicOwner *)value - 1;
     if (owner->refs-- == 1) {
         dispose(owner);
     }
 }
 
-float hilen_atomic_add_f32(_Atomic float *cell, float amount) {
+HILEN_CALL float hilen_atomic_add_f32(_Atomic float *cell, float amount) {
     float old = atomic_load(cell);
     while (!atomic_compare_exchange_weak(cell, &old, old + amount)) {
     }
     return old;
 }
 
-double hilen_atomic_add_f64(_Atomic double *cell, double amount) {
+HILEN_CALL double hilen_atomic_add_f64(_Atomic double *cell, double amount) {
     double old = atomic_load(cell);
     while (!atomic_compare_exchange_weak(cell, &old, old + amount)) {
     }
@@ -439,19 +439,19 @@ static void return_permit(void *ptr) {
     hilen_shared_drop((intptr_t)sem);
 }
 
-void hl_gate_clone(HilenGate gate) { hilen_shared_clone((intptr_t)gate); }
-void hl_gate_drop(HilenGate gate) { if (gate) hilen_shared_drop((intptr_t)gate); }
-void hl_slot_clone(HilenSlot slot) { hilen_shared_clone((intptr_t)slot); }
-void hl_slot_drop(HilenSlot slot) { if (slot) hilen_shared_drop((intptr_t)slot); }
+HILEN_CALL void hl_gate_clone(HilenGate gate) { hilen_shared_clone((intptr_t)gate); }
+HILEN_CALL void hl_gate_drop(HilenGate gate) { if (gate) hilen_shared_drop((intptr_t)gate); }
+HILEN_CALL void hl_slot_clone(HilenSlot slot) { hilen_shared_clone((intptr_t)slot); }
+HILEN_CALL void hl_slot_drop(HilenSlot slot) { if (slot) hilen_shared_drop((intptr_t)slot); }
 
-HilenGate hl_semaphore(int64_t count) {
+HILEN_CALL HilenGate hl_semaphore(int64_t count) {
     HilenSemaphore *sem = create(sizeof(HilenSemaphore), destroy_semaphore);
     init_waiters(&sem->waiters);
     sem->available = count;
     return sem;
 }
 
-HilenSlot hl_permit(HilenGate gate, int32_t wait) {
+HILEN_CALL HilenSlot hl_permit(HilenGate gate, int32_t wait) {
     HilenSemaphore *sem = gate;
     if (!enter(&sem->waiters, wait)) return 0;
     while (!sem->available) {

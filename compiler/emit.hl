@@ -1,4 +1,5 @@
 GeneratedC {
+    portable_arguments: Bool = false
     specializations: Text = ""
     network: Bool = false
     parts: [Text: Text] = [:]
@@ -16,6 +17,7 @@ CTemporary {
 }
 
 CEmitter {
+    portable_arguments: Bool = false
     split_templates: Bool = false
     specializations: Text = ""
     project: Text = ""
@@ -381,7 +383,12 @@ CEmitter {
     c_imports -> Text {
         result = ""
         for path in program.headers {
-            if path == "hilen_net.h" {
+            if path == "math.h" and not program.module.is_empty {
+                for name in ["sin" "cos" "tan" "asin" "acos" "atan" "atan2" "sinh" "cosh" "tanh" "exp" "log" "log2" "log10" "sqrt" "pow" "floor" "ceil" "round" "trunc" "fabs" "fmin" "fmax" "fmod" "hypot"] {
+                    result += "#define {name} __builtin_{name}\n#define {name}f __builtin_{name}f\n"
+                }
+            }
+            else if path == "hilen_net.h" {
                 result += "#include \"std/hilen_net.h\"\n"
             }
             else if path == "hilen_thread.h" {
@@ -403,11 +410,38 @@ CEmitter {
         result
     }
 
+    library_arguments(f: ProgramFunction) -> Result {
+        file = f.site.file
+        if f.lambda or specialized_function(program, f) or program.files[file].package == "std" {
+            return Ok
+        }
+        for param in f.params {
+            ty = program.locals[param].ty
+            // Apple packs small stack arguments and can start a 128-bit value in an odd register.
+            small = ty == BYTE_TYPE or ty == BOOL_TYPE or (ty >= I8_TYPE and ty <= F32_TYPE)
+            wide = ty == WIDE_TYPE or ty == WIDE_UNSIGNED_TYPE
+            if changed(param) or not (wide or (small and f.params.count > 8)) {
+                continue
+            }
+            if program.files[file].check_apple_arguments {
+                return Err("rebuild {program.files[file].package} for Apple ARM64: incompatible arguments in {f.name}")
+            }
+            if not program.files[file].legacy_arguments {
+                indirect.insert(param)
+                if program.files[file].package.is_empty {
+                    portable_arguments = true
+                }
+            }
+        }
+        Ok
+    }
+
     generate(runtime: Bool) -> Result {
         for id = 0..program.functions.count {
             symbol = library_symbol(program, id)
             if not symbol.is_empty {
                 f = program.functions[id].clone()
+                library_arguments(f)?
                 if project.is_empty and f.receiver < 0 and not f.lambda and not f.asynchronous and f.template < 0 {
                     linked[id] = symbol.clone()
                     for param in f.params {
@@ -653,5 +687,5 @@ generate_build(program: TypedProgram, name: Text, split_templates: Bool) -> Resu
         }
         emitter.source = prefix + emitter.source
     }
-    Ok(GeneratedC { specializations: emitter.specializations network: emitter.program.headers.contains("hilen_net.h") external_headers: not emitter.program.headers.is_empty parts: emitter.split_units libraries: emitter.program.libraries needs_runtime: runtime header: emitter.header source: emitter.source })
+    Ok(GeneratedC { portable_arguments: emitter.portable_arguments specializations: emitter.specializations network: emitter.program.headers.contains("hilen_net.h") external_headers: not emitter.program.headers.is_empty parts: emitter.split_units libraries: emitter.program.libraries needs_runtime: runtime header: emitter.header source: emitter.source })
 }

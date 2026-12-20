@@ -109,14 +109,14 @@ test a_name_of_the_standard_library_is_known {
     Text PI sin cos tan asin acos atan atan2 sinh cosh tanh exp log log2 log10 sqrt floor
     ceil round trunc abs min max C I Option Result Heap Weak hl_date_part hl_named_zone hl_from_named_local hl_local_zone hl_date_format parse_iso8601 parse_local_time from_unix Time clock sleep now time
     hl_unicode display_width normalize_text letter Set random seed Captured stack_trace on_failure clear_failure_handler env read_line read_input args exit platform hostname
-    run capture run_with capture_with PtyHandle TerminalSize PseudoTerminal hl_pty_open hl_pty_drop hl_pty_retain hl_pty_fd hl_pty_read hl_pty_write isatty hl_dimension hl_terminal_raw hl_key hl_background
+    run capture run_with capture_with PtyHandle TerminalSize PseudoTerminal hl_pty_open hl_pty_drop hl_pty_retain hl_pty_fd hl_pty_read hl_pty_write hl_isatty hl_dimension hl_terminal_raw hl_key hl_background
     is_terminal terminal_size terminal_raw read_key terminal_background cursor_at terminal_style open_pty
     SampleHandle BuildInfo SystemInfo hl_watch_shutdown hl_shutdown_signal hl_restore_signals hl_build_version hl_build_time hl_build_compiler hl_sample hl_sample_free hl_os hl_version hl_architecture hl_cpu_model hl_logical hl_physical hl_memory_total hl_memory_free hl_memory_available hl_resident hl_uptime hl_cpu_seconds hl_sample_time build_info watch_shutdown shutdown_signal restore_signals system_info
-    getpid getuid getgid setenv unsetenv hl_env_at hl_executable hl_account process_id user_id group_id
-    user_name group_name environment set_env unset_env find_executable FileHandle FileStream SEEK_SET SEEK_CUR SEEK_END
+    hl_getpid hl_getuid hl_getgid hl_setenv hl_unsetenv hl_env_at hl_executable hl_account process_id user_id group_id
+    user_name group_name environment set_env unset_env find_executable FileHandle FileStream
     hl_file_open hl_file_retain hl_file_drop hl_file_close hl_file_flush hl_file_seek
     hl_file_read hl_file_write hl_file_lock hl_file_matches hl_file_permissions hl_temp_path hl_file_problem
-    open_file temp_path set_permissions walk_folder glob remove_tree copy_tree FileInfo read_file write_file append_file
+    open_file temp_path set_permissions walk_folder glob remove_tree copy_tree SEEK_SET SEEK_CUR SEEK_END FileInfo read_file write_file append_file
     read_bytes write_bytes append_bytes file_exists remove_file read_folder make_folder
     remove_folder folder_exists rename copy_file join_path file_name parent_folder
     extension resolve_path home current_folder change_folder file_info is_symlink

@@ -1,0 +1,220 @@
+test portable_rejects_truncated_objects {
+    for suffix in [[U8(0)] [U8(0) 128 128 128 128 16] [U8(0) 1 7] [U8(1) 0]] {
+        bytes: [U8] = [0 97 115 109 1 0 0 0]
+        bytes += suffix
+        expect(not library_object("wasm32", bytes))
+    }
+    for data in [[U8(0)] "bad object".bytes] {
+        arm = ElfObject { data: data.clone() }
+        arm.mach(1, 720896) {
+            Ok(_) expect(false)
+            Err(why) expect(why.contains("arm64 ELF"))
+        }
+    }
+}
+
+test portable_libraries_link_on_the_host {
+    if platform == "linux" or platform == "macos" {
+        check_portable_log()!
+    }
+}
+
+check_portable_library(root: Text, name: Text, source: Text) -> Result {
+    folder = join_path(root, name.clone())
+    make_folder(folder)?
+    for file in ["hilen.toml" "export.hl" "{name}.hl"] {
+        write_file(join_path(folder, file.clone()), read_file("{source}/{file}")?)?
+    }
+    if compile(["-O2" folder.clone()])? != 0 {
+        return Err("portable compilation failed")
+    }
+    file = LibraryFile { data: read_bytes(join_path(folder, "{name}.hllib"))? at: 0 }
+    archive = file.native?
+    if name == "measure" {
+        expect(archive.identity == INDIRECT_ABI)
+    } else {
+        expect(archive.identity == LIBRARY_ABI)
+    }
+    expect(archive.objects.keys.count == 3)
+    if name == "measure" {
+        check_archive_errors(archive.clone())
+    }
+    for architecture in library_targets {
+        expect(library_object(architecture.clone(), archive.objects[architecture]))
+        write_bytes(join_path(root, "{name}-{architecture}.o"), archive.objects[architecture])?
+    }
+    write_bytes(join_path(root, "{name}.o"), archive.objects["arm64"])?
+    windows = archive.select_object("hl-1-x86_64-w64-mingw32")?
+    expect(object_word(windows, 0, 2) == 34404)
+    strings = object_word(windows, 8, 4) + 18 * object_word(windows, 12, 4)
+    expect(strings + object_word(windows, strings, 4) == windows.count)
+    write_bytes(join_path(root, "{name}.obj"), windows)?
+    win_arm = archive.select_object("hl-1-aarch64-w64-windows-gnu")?
+    expect(object_word(win_arm, 0, 2) == 43620)
+    write_bytes(join_path(root, "{name}-windows-arm64.obj"), win_arm)?
+    for target in [1 2 7] {
+        result = if target == 1 {
+            archive.select_object("hl-1-arm64-apple-darwin")?
+        } else if target == 2 {
+            archive.select_object(mobile_identity("ios"))?
+        } else {
+            archive.select_object(mobile_identity("ios-simulator"))?
+        }
+        converted = ElfObject { data: result.clone() }
+        expect(converted.read(0, 4) == 4277009103)
+        expect(converted.read(32 + converted.read(20, 4) - 16, 4) == target)
+        write_bytes(join_path(root, "{name}-apple-{target}.o"), result)?
+    }
+    android = archive.select_object(mobile_identity("android"))?
+    expect(android.count == archive.objects["arm64"].count)
+    expect(object_stamp(android) == object_stamp(archive.objects["arm64"]))
+    Ok
+}
+
+check_archive_errors(archive: ObjectArchive) {
+    for target in library_targets {
+        bytes = archive.objects[target].clone()
+        expect(not library_object(target.clone(), bytes.slice(0, bytes.count - 2)))
+        if target != "wasm32" {
+            bytes[47] = 128
+            expect(not library_object(target.clone(), bytes))
+        }
+    }
+    original = archive.encoded
+    truncated = LibraryFile { data: original.slice(0, original.count - 2).clone() at: 0 }
+    truncated.native {
+        Ok(_) expect(false)
+        Err(why) expect(why.contains("truncated"))
+    }
+    archive.identity = "hilen-abi-999"
+    future = LibraryFile { data: archive.encoded at: 0 }
+    future.native {
+        Ok(_) expect(false)
+        Err(why) expect(why.contains("unsupported library ABI"))
+    }
+    archive.identity = LIBRARY_ABI
+    archive.objects["arm64"] = archive.objects["x86_64"].clone()
+    wrong = LibraryFile { data: archive.encoded at: 0 }
+    wrong.native {
+        Ok(_) expect(false)
+        Err(why) expect(why.contains("invalid arm64"))
+    }
+}
+
+check_portable_log -> Result {
+    root = join_path(current_folder?, "target/portable-test")
+    check_portable_library(root.clone(), "log", "libraries/log")?
+    for name in ["relay" "measure" "pipeline" "service"] {
+        check_portable_library(root.clone(), name.clone(), "tests/sources/{name}")?
+    }
+    app = "tests/sources/portable"
+    check_legacy_arguments(app.clone())?
+    if compile([app.clone()])? != 0 {
+        return Err("portable link failed")
+    }
+    for workers in ["1" "2" "4" "8"] {
+        check_portable_run(join_path(app, "target/portable"), workers.clone())?
+    }
+    Ok
+}
+
+check_legacy_arguments(app: Text) -> Result {
+    project = project_for_target(app, [:], "hl-1-arm64-apple-darwin")?
+    project.add_readers?
+    for i = 0..project.files.count {
+        if project.files[i].package == "measure" {
+            project.files[i].legacy_arguments = true
+            project.files[i].check_apple_arguments = true
+        }
+    }
+    program = compiler.check_entry(project.files.clone(), "main")?
+    project.prepare_links(program) {
+        Ok {
+            expect(false)
+        }
+        Err(why) expect(why.contains("another `measure`"))
+    }
+    compiler.generate_c(program) {
+        Ok(_) expect(false)
+        Err(why) expect(why.contains("rebuild measure for Apple ARM64"))
+    }
+    Ok
+}
+
+check_portable_run(path: Text, workers: Text) -> Result {
+    output = capture_with(path, [], "", ["HILEN_LISTS": "1" "HILEN_WORKERS": workers])?
+    if output.code != 0 or output.output != `12:30 info :0 "portable" "id"="42"
+    {"file":"","line":0,"timestamp":"12:30","level":"info","message":"portable","fields":{"id":"42"}}
+    2 clients, 131072 bytes verified, 2 log files checked
+    nested values, mixed arguments, callbacks and errors passed
+    10 HTTP requests, 2 uploads and 2 downloads checked
+    2048 tasks, 64 cancellations and 8 buffer copies checked
+    ` {
+        return Err(output.errors + output.output)
+    }
+    if output.errors != "lists left: 0\n" {
+        return Err("unexpected memory report: {output.errors}")
+    }
+    Ok
+}
+
+test portable_debug_library {
+    if platform == "macos" or platform == "linux" {
+        check_debug_library()!
+    }
+}
+
+check_debug_library -> Result {
+    root = join_path(current_folder?, "target/debug-library-test")
+    library = join_path(root, "mathlib")
+    app = join_path(root, "app")
+    make_folder(library)?
+    make_folder(app)?
+    for file in ["mathlib/hilen.toml" "mathlib/arithmetic.hl" "mathlib/export.hl" "app/hilen.toml" "app/caller.hl"] {
+        write_file(join_path(root, file.clone()), read_file("tests/sources/debug_library/{file}")?)?
+    }
+    for debug in [false true] {
+        flag = if debug {
+            "-g"
+        } else {
+            "-g0"
+        }
+        if compile([flag library.clone()])? != 0 {
+            return Err("cannot build debug fixture")
+        }
+        file = LibraryFile { data: read_bytes(join_path(library, "mathlib.hllib"))? at: 0 }
+        archive = file.native?
+        for target in ["arm64" "x86_64"] {
+            elf = ElfObject { data: archive.objects[target].clone() }
+            elf.parse(target.clone(), false)?
+            lines = false
+            frames = false
+            unused = false
+            for section in elf.sections {
+                if section.name == ".debug_line" {
+                    lines = true
+                }
+                if section.name == ".eh_frame" {
+                    frames = true
+                }
+                if section.name == ".text.hilen_fn_mathlib_unused_number" {
+                    unused = true
+                }
+            }
+            expect(lines == debug and frames and unused)
+        }
+    }
+    if compile([app.clone()])? != 0 {
+        return Err("cannot link debug fixture")
+    }
+    binary = join_path(app, "target/caller")
+    symbols = capture("nm", [binary.clone()])?
+    expect(symbols.code == 0 and symbols.output.contains("hilen_fn_mathlib_calculate"))
+    expect(not symbols.output.contains("hilen_fn_mathlib_unused_number"))
+    output = capture(binary.clone(), [])?
+    expect(output.code == 0 and output.output == "42\n2\n")
+    if platform == "macos" {
+        expect(folder_exists("{binary}.dSYM"))
+    }
+    Ok
+}

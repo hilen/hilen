@@ -1,6 +1,6 @@
 #include <libpq-fe.h>
 
-bool hl_postgres_driver(void) { return true; }
+bool hl_postgres_driver(void) { return PQlibVersion() > 0; }
 static void disconnect_db(void *db) { PQfinish(db); }
 static bool healthy(void *db) {
     if (PQstatus(db) != CONNECTION_OK) return false;

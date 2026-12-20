@@ -248,6 +248,9 @@ test library_methods_keep_their_receiver_type_arguments {
     expect(runs[0].code == 0)
     expect(runs[0].output == "3\ntext\n")
     expect(runs[1].code == 0)
+    if runs[2].code != 0 {
+        print(runs[2].errors)
+    }
     expect(runs[2].code == 0)
     expect(runs[2].output == runs[0].output)
 }

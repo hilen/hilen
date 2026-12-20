@@ -1,0 +1,30 @@
+import std.thread
+import std.json
+
+work(input: I64) -> Result<Text> {
+    factor = input + 1
+    service.dispatch("worker{input}", [1 2 3], a * factor)
+}
+
+events -> Result {
+    first = Thread.spawn(2, work)
+    second = Thread.spawn(4, work)
+    left = first.join?
+    right = second.join?
+    if left != "worker2:18:worker2/9" or right != "worker4:30:worker4/15" {
+        return Err("wrong result from worker")
+    }
+    entry = log.Entry { timestamp: "12:30" level: "info" message: left fields: ["other": right] }
+    encoded = entry.render(true)
+    decoded: log.Entry = from_json(encoded)?
+    if decoded.message != entry.message or decoded.fields["other"] != entry.fields["other"] {
+        return Err("damaged log entry")
+    }
+    print(encoded)
+    print("two workers and JSON checked")
+    Ok
+}
+
+main {
+    events?
+}

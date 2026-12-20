@@ -1,0 +1,202 @@
+MOBILE_ENTRY = embed_text("mobile/entry.c")
+MOBILE_HEADER = embed_text("mobile/entry.h")
+IOS_MAIN = embed_text("mobile/ios.m")
+IOS_INFO = embed_text("mobile/Info.plist")
+ANDROID_MAIN = embed_text("mobile/android.c")
+ANDROID_ACTIVITY = embed_text("mobile/Main.java")
+ANDROID_MANIFEST = embed_text("mobile/AndroidManifest.xml")
+
+mobile_target(target: Text) -> Bool = target == "ios" or target == "ios-simulator" or target == "android"
+
+mobile_identity(target: Text) -> Text = "hl-mobile-{target}-arm64"
+
+mobile_command(folder: Text, tool: Text, arguments: [Text]) -> Result {
+    code = run_with(tool.clone(), arguments, folder, [:])?
+    if code != 0 {
+        return Err("{tool} exited with status {code}")
+    }
+    Ok
+}
+
+apple_tool(sdk: Text, option: Text) -> Result<Text> {
+    arguments = ["--sdk" sdk]
+    if option == "--show-sdk-path" {
+        arguments.append(option)
+    } else {
+        arguments += ["--find" option]
+    }
+    result = capture("xcrun", arguments)?
+    if result.code != 0 or result.output.trim.is_empty {
+        return Err("cannot find the Apple SDK: {result.errors}")
+    }
+    Ok(result.output.trim.clone())
+}
+
+android_sdk -> Result<Text> {
+    folder = env("ANDROID_HOME").value_or(env("ANDROID_SDK_ROOT").value_or(""))
+    if folder.is_empty or not folder_exists(folder) {
+        return Err("set ANDROID_HOME to the Android SDK folder")
+    }
+    resolve_path(folder)
+}
+
+android_component(root: Text, name: Text) -> Result<Text> {
+    folder = join_path(root, name.clone())
+    if folder_exists(folder) {
+        versions = read_folder(folder)?.sorted
+        for i = 0..versions.count {
+            version = versions[versions.count - 1 - i]
+            if not version.starts_with(".") and folder_exists(join_path(folder, version.clone())) {
+                return Ok(join_path(folder, version.clone()))
+            }
+        }
+    }
+    Err("missing Android SDK component {name}")
+}
+
+mobile_tools(target: Text) -> Result<Toolchain> {
+    if target == "android" {
+        ndk = env("ANDROID_NDK_HOME").value_or("")
+        if ndk.is_empty {
+            ndk = android_component(android_sdk?, "ndk")?
+        }
+        host = if platform == "macos" {
+            "darwin-x86_64"
+        } else {
+            "linux-x86_64"
+        }
+        bin = join_path(resolve_path(ndk)?, "toolchains/llvm/prebuilt/{host}/bin")
+        cc = join_path(bin, "aarch64-linux-android35-clang")
+        if not file_exists(cc) {
+            return Err("missing Android API 35 compiler at {cc}")
+        }
+        return Ok(Toolchain {
+                target: target cc: cc ar: join_path(bin, "llvm-ar")
+                flags: ["-DHILEN_MOBILE" "-fPIC"] links: ["-shared" "-Wl,-Bsymbolic,--gc-sections,-z,max-page-size=16384" "-ldl"]
+                files: runtime_files
+        })
+    }
+    if platform != "macos" {
+        return Err("building for iOS requires Xcode on macOS")
+    }
+    simulator = target == "ios-simulator"
+    sdk = if simulator {
+        "iphonesimulator"
+    } else {
+        "iphoneos"
+    }
+    triple = if simulator {
+        "arm64-apple-ios16.0-simulator"
+    } else {
+        "arm64-apple-ios16.0"
+    }
+    files = runtime_files
+    for i = 0..files.count {
+        if files[i].name == "process.c" {
+            files[i].code = WEB_PROCESS_C
+        }
+    }
+    Ok(Toolchain {
+            target: target cc: apple_tool(sdk.clone(), "clang")? ar: apple_tool(sdk.clone(), "ar")?
+            flags: ["-DHILEN_MOBILE" "-target" triple "-isysroot" apple_tool(sdk, "--show-sdk-path")?]
+            links: ["-Wl,-dead_strip" "-framework" "UIKit" "-framework" "Foundation" "-fobjc-arc"]
+            files: files
+    })
+}
+
+mobile_entry(generated: compiler.GeneratedC, target: Text) {
+    has_arguments = generated.source.contains("int main(int argc,")
+    generated.source = "#define main hilen_program_main\n" + generated.source + "\n#undef main\n#include \"entry.h\"\n"
+    if not has_arguments {
+        generated.source += "int hilen_mobile_main(void) \{ return hilen_program_main(); }\n"
+    } else {
+        generated.source += "int hilen_mobile_main(void) \{ char *args[] = \{\"program\", 0}; return hilen_program_main(1, args); }\n"
+    }
+    generated.parts["entry.h"] = MOBILE_HEADER
+    generated.parts["entry.c"] = MOBILE_ENTRY
+    if target == "android" {
+        generated.parts["android.c"] = ANDROID_MAIN
+    } else {
+        generated.parts["ios.m"] = IOS_MAIN
+    }
+}
+
+mobile_id(target: Text, name: Text) -> Text {
+    if target == "android" {
+        return "org.hilen.app.{name}"
+    }
+    "org.hilen.app." + name.split("_").join("-")
+}
+
+mobile_manifest(template: Text, target: Text, name: Text) -> Text {
+    template.split("@NAME@").join(name.clone()).split("@ID@").join(mobile_id(target, name))
+}
+
+android_package(work: Text, program: Text, name: Text) -> Result {
+    sdk = android_sdk?
+    tools = android_component(sdk.clone(), "build-tools")?
+    jar = join_path(sdk, "platforms/android-35/android.jar")
+    if not file_exists(jar) {
+        return Err("install Android SDK platform 35")
+    }
+    write_file(join_path(work, "AndroidManifest.xml"), mobile_manifest(ANDROID_MANIFEST, "android", name.clone()))?
+    write_file(join_path(work, "Main.java"), ANDROID_ACTIVITY)?
+    make_folder(join_path(work, "lib/arm64-v8a"))?
+    copy_file(program, join_path(work, "lib/arm64-v8a/libhilen.so"))?
+    mobile_command(work.clone(), join_path(tools, "aapt2"), ["link" "-I" jar.clone() "--manifest" "AndroidManifest.xml" "-o" "base.apk"])?
+    mobile_command(work.clone(), "javac", ["--release" "11" "-classpath" jar.clone() "-d" "." "Main.java"])?
+    mobile_command(work.clone(), join_path(tools, "d8"), ["--min-api" "35" "--lib" jar "org/hilen/mobile/Main.class"])?
+    mobile_command(work.clone(), "zip", ["-q" "-0" "base.apk" "classes.dex" "lib/arm64-v8a/libhilen.so"])?
+    mobile_command(work.clone(), join_path(tools, "zipalign"), ["-P" "16" "4" "base.apk" "aligned.apk"])?
+    keys = join_path(cache_folder?, "hilen/android")
+    make_folder(keys)?
+    store = join_path(resolve_path(keys)?, "debug.keystore")
+    if not file_exists(store) {
+        mobile_command(work.clone(), "keytool", ["-genkeypair" "-keystore" store.clone() "-storepass" "android" "-keypass" "android" "-alias" "androiddebugkey" "-keyalg" "RSA" "-keysize" "2048" "-validity" "10000" "-dname" "CN=Android Debug,O=Android,C=US"])?
+    }
+    mobile_command(work.clone(), join_path(tools, "apksigner"), ["sign" "--ks" store "--ks-pass" "pass:android" "--out" "{name}.apk" "aligned.apk"])?
+    mobile_command(work, join_path(tools, "apksigner"), ["verify" "{name}.apk"])
+}
+
+mobile_package(root: Text, target: Text, name: Text, program: Text) -> Result<Text> {
+    suffix = if target == "android" {
+        "apk"
+    } else {
+        "app"
+    }
+    leaf = "{name}.{suffix}"
+    prefix = ".packages/{name}/"
+    relative = "{prefix}{now.stamp}-{I64(random * 1000000000)}"
+    folder = join_path(root, relative.clone())
+    make_folder(folder)?
+    work = resolve_path(folder)?
+    if target == "android" {
+        android_package(work.clone(), program, name.clone())?
+    } else {
+        app = join_path(work, leaf.clone())
+        make_folder(app)?
+        write_file(join_path(app, "Info.plist"), mobile_manifest(IOS_INFO, target.clone(), name.clone()))?
+        copy_file(program, join_path(app, "program"))?
+        if chmod(join_path(app, "program"), 493) != 0 {
+            return Err("cannot mark the iOS app executable")
+        }
+        if target == "ios-simulator" {
+            mobile_command(work.clone(), "codesign", ["--force" "--sign" "-" app])?
+        }
+    }
+    write_file(join_path(work, "inputs"), target)?
+    publish_link(root.clone(), leaf.clone(), "{relative}/{leaf}", prefix, leaf.clone(), false)?
+    resolve_path(join_path(root, leaf))
+}
+
+launch_mobile(target: Text, name: Text, path: Text) -> Result {
+    id = mobile_id(target.clone(), name)
+    if target == "ios-simulator" {
+        device = env("HILEN_SIMULATOR").value_or("booted")
+        mobile_command(".", "xcrun", ["simctl" "install" device.clone() path])?
+        return mobile_command(".", "xcrun", ["simctl" "launch" "--terminate-running-process" device id])
+    }
+    adb = join_path(android_sdk?, "platform-tools/adb")
+    mobile_command(".", adb.clone(), ["install" "--no-incremental" "-r" path])?
+    mobile_command(".", adb, ["shell" "am" "start" "-S" "-W" "-n" "{id}/org.hilen.mobile.Main"])
+}

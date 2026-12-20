@@ -1,0 +1,49 @@
+stack_sum(a1: I64, a2: I64, a3: I64, a4: I64, a5: I64, a6: I64, a7: I64, a8: I64, delta: I8, factor: U16, tail: I32) -> I64 {
+    a1 + a2 + a3 + a4 + a5 + a6 + a7 + a8 + I64(delta) * I64(factor) + I64(tail)
+}
+
+adjust(delta: I8, base: I128, scale: U16) -> I128 {
+    base + I128(delta) * I128(scale)
+}
+
+Point {
+    x: F64
+    y: F64
+}
+
+Sample {
+    origin: Point
+    scale: F64
+    label: Text
+    values: [I64]
+}
+
+Report {
+    input: Sample
+    output: Point
+    labels: [Text]
+    total: I64
+}
+
+blend(p: Point, scale: F64) -> Point {
+    Point { x: p.y * scale y: p.x - scale }
+}
+
+weighted(a1: I64, b1: F64, a2: I64, b2: F64, a3: I64, b3: F64, a4: I64, b4: F64, a5: I64, b5: F64, a6: I64, b6: F64, a7: I64, b7: F64, a8: I64, b8: F64) -> F64 {
+    F64(a1) * b1 + F64(a2) * b2 + F64(a3) * b3 + F64(a4) * b4 + F64(a5) * b5 + F64(a6) * b6 + F64(a7) * b7 + F64(a8) * b8
+}
+
+evaluate(sample: Sample, transform: I64 -> I64) -> Result<Report> {
+    if sample.values.is_empty {
+        return Err("empty sample: {sample.label}")
+    }
+    total = 0
+    labels: [Text] = []
+    for value in sample.values {
+        changed = transform(value)
+        total += changed
+        labels.append("{sample.label}/{changed}")
+    }
+    output = blend(sample.origin, sample.scale)
+    Ok(Report { input: sample.clone() output: output labels: labels total: total })
+}

@@ -1,7 +1,7 @@
 # Building Hilen with Hilen
 
 The [compiler](../compiler/hilen.toml) checks Hilen and generates C.
-The [standalone driver](../standalone/hilen.toml) reads projects,
+The [driver](../driver/hilen.toml) reads projects,
 invokes the system C compiler and runs tests.
 
 ## Build and install
@@ -17,7 +17,12 @@ headers and ICU. On macOS the compiler comes with the Xcode command line
 tools. The script links the compiler, `as`, `ld` and `cat` into
 `target/tools`.
 
-`make standalone` builds the seed compiler from the C files and headers
+Library builds also need Clang with ARM64, x86-64 and WebAssembly targets.
+Set `HILEN_CLANG` to its executable to choose a specific installation.
+Use `-g` to keep source locations in the archive and `-g0` to omit them.
+On macOS the driver links the debug bundle beside the app executable.
+
+`make driver` builds the seed compiler from the C files and headers
 that an earlier compiler wrote, in [bootstrap/compiler](../bootstrap/compiler).
 The seed builds the current compiler. That compiler builds the next one,
 which repeats the build in a separate directory.
@@ -44,7 +49,7 @@ installed `hl`.
 
 Run `docker build -t hilen:local .` at the repository root. The
 [Dockerfile](../Dockerfile) builds the seed and uses it to compile the
-standalone driver. The final image includes GCC, `/usr/local/bin/hl`
+driver. The final image includes GCC, Clang, `/usr/local/bin/hl`
 and the standard library prepared by `hl prepare-std`.
 
 Run `docker run --rm --network none --read-only hilen:local hl prepare-std`
@@ -54,6 +59,24 @@ For a shared builder, tag the image with the source commit and pin the
 published digest in the application's Dockerfile. Run `hl .` in the
 application directory. Mount the package cache at
 `/root/.cache/hilen/packages` to keep the image's runtime cache visible.
+
+## Windows and mobile builds
+
+The [Windows build](../tests/sources/x64/Makefile) uses LLVM-MinGW for
+the native compiler and runtime. If that Clang lacks WebAssembly, keep a
+second Clang with all three targets available for library builds.
+`hl --target windows-arm64 app` builds an ARM64 executable on Windows.
+
+On macOS with Xcode, use `hl run --target ios-simulator app` with a
+booted simulator. Set `HILEN_SIMULATOR` to select a device. The device
+build from `hl --target ios app` needs signing before installation.
+
+For Android, set `ANDROID_HOME` to an SDK with platform 35, build tools
+and platform tools. Set `ANDROID_NDK_HOME` if the NDK is outside the SDK.
+Put the JDK tools and `zip` on the search path. The driver builds a
+debug-signed ARM64 package. Use `hl run --target android app` with a running
+emulator or attached device. See the [platform checks](roadmap/portable-libraries.md#platform-checks)
+for the limits of the tested configurations.
 
 ## Tests
 
@@ -68,9 +91,9 @@ The [smoke test](../tests/driver/smoke.hl) checks the output and verifies
 that the compiler rejects a call to a private function.
 
 Run `make check-full` only for major compiler changes. It runs
-`make test-standalone` and checks spelling.
+`make test-driver` and checks spelling.
 
-Run `make test-standalone` to build the compiler, build the native
+Run `make test-driver` to build the compiler, build the native
 network library and run the Hilen packages. On macOS set `OPENSSL_PREFIX`
 to the OpenSSL installation if it differs from
 `/opt/homebrew/opt/openssl@3`. On Linux the first run builds OpenSSL from

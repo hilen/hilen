@@ -36,7 +36,7 @@ Driver {
 driver_case(files: [Text: Text], check: Driver -> Result) -> Result {
     selected = env("HILEN_TEST_COMPILER").value_or("")
     if selected.is_empty {
-        return Err("set HILEN_TEST_COMPILER to the standalone compiler")
+        return Err("set HILEN_TEST_COMPILER to the Hilen compiler")
     }
     compiler = resolve_path(selected)?
     created = capture("mktemp", ["-d" "/tmp/hilen.XXXXXXXX"])?

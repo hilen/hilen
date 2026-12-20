@@ -1,6 +1,7 @@
 #ifndef HILEN_NUMBER_H
 #define HILEN_NUMBER_H
 
+#include "abi.h"
 #include <stdckdint.h>
 #include <stdint.h>
 
@@ -8,29 +9,29 @@
 
 typedef unsigned __int128 hilen_uint128;
 
-double hilen_rest(double value, double by);
-int64_t hilen_power(int64_t base, int64_t power, int64_t is_signed, int64_t bits,
+HILEN_CALL double hilen_rest(double value, double by);
+HILEN_CALL int64_t hilen_power(int64_t base, int64_t power, int64_t is_signed, int64_t bits,
                    const char *message);
-void hilen_int128_operator(int64_t op, int64_t is_signed, const uint64_t *left,
+HILEN_CALL void hilen_int128_operator(int64_t op, int64_t is_signed, const uint64_t *left,
                         const uint64_t *right, uint64_t *out, const char *message);
-void hilen_int128_shift(int64_t up, int64_t is_signed, const uint64_t *value, const uint64_t *amount,
+HILEN_CALL void hilen_int128_shift(int64_t up, int64_t is_signed, const uint64_t *value, const uint64_t *amount,
                      uint64_t *out);
-double hilen_int128_to_double(uint64_t low, uint64_t high, int64_t is_signed);
-void hilen_double_to_int128(double value, int64_t is_signed, uint64_t *out, const char *message);
-int64_t hilen_double_index(double index);
+HILEN_CALL double hilen_int128_to_double(uint64_t low, uint64_t high, int64_t is_signed);
+HILEN_CALL void hilen_double_to_int128(double value, int64_t is_signed, uint64_t *out, const char *message);
+HILEN_CALL int64_t hilen_double_index(double index);
 
-uint64_t double_hash(double value);
-uint64_t float_hash(float value);
-uint64_t int64_hash(int64_t value);
-uint64_t uint64_hash(uint64_t value);
-uint64_t int8_hash(int32_t value);
-uint64_t int16_hash(int32_t value);
-uint64_t int32_hash(int32_t value);
-uint64_t int128_hash(__int128 value);
-uint64_t uint8_hash(int32_t value);
-uint64_t uint16_hash(int32_t value);
-uint64_t uint32_hash(uint32_t value);
-uint64_t uint128_hash(unsigned __int128 value);
+HILEN_CALL uint64_t double_hash(double value);
+HILEN_CALL uint64_t float_hash(float value);
+HILEN_CALL uint64_t int64_hash(int64_t value);
+HILEN_CALL uint64_t uint64_hash(uint64_t value);
+HILEN_CALL uint64_t int8_hash(int32_t value);
+HILEN_CALL uint64_t int16_hash(int32_t value);
+HILEN_CALL uint64_t int32_hash(int32_t value);
+HILEN_CALL uint64_t int128_hash(__int128 value);
+HILEN_CALL uint64_t uint8_hash(int32_t value);
+HILEN_CALL uint64_t uint16_hash(int32_t value);
+HILEN_CALL uint64_t uint32_hash(uint32_t value);
+HILEN_CALL uint64_t uint128_hash(unsigned __int128 value);
 
 #define HILEN_CHECKED(Class, type, bits, last, named, range, least, most, lowest, past)            \
     static inline type Class##_add(type a, type b) {                                              \

@@ -1,0 +1,6 @@
+[package]
+name = "service"
+
+[dependencies]
+measure = { lib = "../measure/measure.hllib" }
+pipeline = { lib = "../pipeline/pipeline.hllib" }

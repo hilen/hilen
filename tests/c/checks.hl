@@ -89,14 +89,52 @@ check_file(file: Text, text: Text, kind: Check) -> Result {
 
 check_standard(kind: Check) -> Result {
     files = files_in("std", ["c" "h"])?
+    failures: [Text] = []
     for path in files.sorted {
         text = read_file(path)?
-        check_file(path.clone(), text, kind)?
+        check_file(path.clone(), text, kind) {
+            Ok {}
+            Err(why) failures.append(why)
+        }
+    }
+    if not failures.is_empty {
+        return Err(failures.join("\n"))
     }
     Ok
 }
 
+copy_project(source: Text, destination: Text) -> Result {
+    make_folder(destination)?
+    for file in read_folder(source)? {
+        if file == "hilen.toml" or file.ends_with(".hl") {
+            copy_file(join_path(source, file.clone()), join_path(destination, file.clone()))?
+        }
+    }
+    Ok
+}
+
+prepare_libraries(compiler: Text, root: Text) -> Result {
+    for name in ["log" "relay" "measure" "pipeline" "service" "mathlib"] {
+        source = if name == "log" {
+            "libraries/log"
+        } else if name == "mathlib" {
+            "tests/sources/debug_library/mathlib"
+        } else {
+            "tests/sources/{name}"
+        }
+        directory = join_path(root, "target/portable-test/{name}")
+        copy_project(source, directory.clone())?
+        built = capture_with(compiler, [directory.clone()], root, ["XDG_CACHE_HOME": root.clone()])?
+        if built.code != 0 {
+            return Err("{name}: {built.errors}")
+        }
+    }
+    copy_project("tests/sources/debug_library/app", join_path(root, "target/portable-test/app"))?
+    copy_project("tests/sources/portable", join_path(root, "tests/sources/portable"))
+}
+
 check_generated(compiler: Text, root: Text, kind: Check) -> Result {
+    prepare_libraries(compiler, root.clone())?
     files: [Text] = []
     folders = ["tests/sources" "examples"]
     if kind != Check.Values {
@@ -104,7 +142,12 @@ check_generated(compiler: Text, root: Text, kind: Check) -> Result {
     }
     for folder in folders {
         for file in files_in(folder.clone(), ["hl"])? {
-            if parent_folder(file) != "examples/libraries/gm" {
+            parent = parent_folder(file)
+            if file.starts_with("tests/sources/debug_library/") or parent == "tests/sources/pipeline" or parent == "tests/sources/service" {
+                files.append(join_path(root, "target/portable-test/{file_name(parent)}/{file_name(file)}"))
+            } else if file.starts_with("tests/sources/portable/") {
+                files.append(join_path(root, file.clone()))
+            } else if parent_folder(file) != "examples/libraries/gm" {
                 files.append(resolve_path(file)?)
             }
         }

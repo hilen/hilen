@@ -68,7 +68,13 @@ CEmitter {
             }
             source += "    double truncated{id} = __builtin_trunc(t{arg});\n"
             source += "    if (!(truncated{id} >= {lower} && truncated{id} < 0x1p{bits})) {fail};\n"
-            source += "    {ty} t{id} = ({ty})truncated{id};\n"
+            if spec.bits == 128 {
+                source += "    unsigned __int128 magnitude{id};\n"
+                source += "    hl_wide_from_real(__builtin_fabs(truncated{id}), &magnitude{id});\n"
+                source += "    {ty} t{id} = ({ty})(truncated{id} < 0 ? -magnitude{id} : magnitude{id});\n"
+            } else {
+                source += "    {ty} t{id} = ({ty})truncated{id};\n"
+            }
         } else {
             source += "    {ty} t{id} = ({ty})t{arg};\n"
         }

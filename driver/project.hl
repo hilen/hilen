@@ -192,6 +192,7 @@ Project {
             visiting[key.clone()] = true
             dependency = read_manifest(library, "")?
             first_native = dependency.profiles.debug.flags.count
+            dependency.identity = identity.clone()
             resolve_versions(library, dependency)?
             for i = first_native..dependency.profiles.debug.flags.count {
                 flag = dependency.profiles.debug.flags[i]
@@ -317,6 +318,10 @@ source_folder(folder: Text) -> Text {
 }
 
 project_files(input: Text, buffers: [Text: Text]) -> Result<Project> {
+    project_for_target(input, buffers, "")
+}
+
+project_for_target(input: Text, buffers: [Text: Text], identity: Text) -> Result<Project> {
     directory = folder_exists(input)
     if not directory and not buffers.contains(input) and not file_exists(input) {
         return Err("{input}: file not found")
@@ -343,10 +348,11 @@ project_files(input: Text, buffers: [Text: Text]) -> Result<Project> {
         folder = source_folder(folder)
     }
     manifest_path = join_path(folder, "hilen.toml")
-    project = Project { input: input.clone() folder: folder.clone() name: "" files: [] script: script buffers: buffers }
+    project = Project { input: input.clone() folder: folder.clone() name: "" files: [] script: script buffers: buffers identity: identity }
     if file_exists(manifest_path) {
         project.has_manifest = true
         manifest = read_manifest(folder, "")?
+        manifest.identity = project.identity.clone()
         resolve_versions(folder, manifest)?
         project.build_version = manifest.version.clone()
         project.profiles = manifest.profiles.clone()

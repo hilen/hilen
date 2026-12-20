@@ -1,0 +1,7 @@
+main {
+    answer = mathlib.calculate(20)
+    print(answer)
+    outer = stack_trace
+    inside = mathlib.trace_inside()
+    print(inside.count - outer.count)
+}

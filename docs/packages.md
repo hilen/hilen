@@ -39,8 +39,15 @@ standard library imports such as `import std.file` and `import std.json`.
 Unversioned projects without registry dependencies keep automatic imports
 in files without an explicit standard library import.
 
-Hilen checks the compiler and target before linking a package.
-When no matching binary is listed, Hilen builds the Hilen source once.
+Building a library writes one `.hllib` with ARM64, x86-64 and WebAssembly
+objects. Use `lib = "libs/geo.hllib"` in the dependency entry to link a
+local binary. The driver checks the binary interface and dependencies,
+selects an object and links it with the app's runtime. Native imports can
+still need separate headers and libraries for the target.
+
+The registry client prefers `universal.hllib`. It can also read older
+target-specific builds. When no matching binary is listed, Hilen needs
+the package source to build a local copy.
 Projects share the cache under `$XDG_CACHE_HOME/hilen` or `.cache/hilen`
 in your home directory. A cached project can build offline.
 Templates specialize at compile time. Builds without external headers or
@@ -115,7 +122,7 @@ Community package names start with your GitHub login at first sign-in.
 That name stays fixed when your login changes. The registry tracks ownership
 by account number. Only the official publisher can use `hl publish --official`.
 
-Publish on macOS arm64 or Linux x64. Each target allows 100 MB including
+Each upload allows 100 MB including
 the index. The client splits large uploads across requests.
 Use `hl withdraw anna/geo 1.0.0` to hide a release from new installations
 and updates. Projects that already locked it can still download it.
@@ -123,16 +130,19 @@ and updates. Projects that already locked it can still download it.
 Give the package a name and a version such as `1.0.0` in the `[package]`
 section of `hilen.toml`. List public names in `export.hl`. Use exact versions
 for dependencies. Run `hl publish geo` from the parent of the library folder.
-To add the other target, run the same command there with the same manifest
-and Hilen sources. Each build has a signed index. Publishing a second
-target leaves the original index and existing lock files valid. A published
-build cannot be replaced.
+The release includes the manifest, `universal.hllib`, the sources and a
+signed index of SHA-256 checksums. The registry stores all sources in one
+folder. Give each source file a unique name.
 
-The registry stores all sources in one folder. Give each source file a unique name.
-The release contains the manifest, Hilen sources and an index
-of SHA-256 checksums. Its binary is `macos-arm64.hllib` or `linux-x64.hllib`.
+Use `hl publish --binary-only geo` to omit separate Hilen source files.
+Public generic definitions can still contain source code. Inspect the
+exported interface before publishing.
+
 An optional second folder supplies native headers, sources and static
-archives. Other targets need their own native dependencies.
+archives. This selects `macos-arm64.hllib` or `linux-x64.hllib` and cannot
+be combined with `--binary-only`. Publish the other target with the same
+manifest and Hilen sources. Each build has its own signed index. A
+published build cannot be replaced. Existing locks retain their checksums.
 
 ## Prepare the official packages
 

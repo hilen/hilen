@@ -9,13 +9,13 @@
 #include "thread.h"
 #include "time.h"
 
-double hilen_clock() {
+HILEN_CALL double hilen_clock() {
     struct timespec now = {};
     clock_gettime(CLOCK_MONOTONIC, &now);
     return (double)now.tv_sec + (double)now.tv_nsec / 1e9;
 }
 
-void hilen_sleep(double seconds) {
+HILEN_CALL void hilen_sleep(double seconds) {
     if (!(seconds > 0)) {
         return;
     }
@@ -48,12 +48,12 @@ static int hilen_time_part(int64_t part, int64_t less) {
     return (int)value;
 }
 
-Time hilen_now() {
+HILEN_CALL Time hilen_now() {
     int64_t stamp = hilen_stamp();
     return (Time){ .stamp = stamp, .zone = hilen_zone(stamp) };
 }
 
-Time hilen_time(int64_t year, int64_t month, int64_t day, int64_t hour, int64_t minute,
+HILEN_CALL Time hilen_time(int64_t year, int64_t month, int64_t day, int64_t hour, int64_t minute,
                int64_t second) {
     int years = hilen_time_part(year, 1900);
     int months = hilen_time_part(month, 1);

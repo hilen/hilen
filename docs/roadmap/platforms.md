@@ -1,10 +1,17 @@
 # Builds for Windows, iOS and Android
 
-- Now: a build compiles with the `cc` of the machine it runs on, so it builds
-  programs only for that machine. Windows is not checked.
-- Needed: a target for each of Windows, iOS and Android, with the C compiler,
-  the link step and the app package each one needs.
-- Blocks: the GPU library on phones and on Windows.
+The [driver](../../driver/main.hl) builds native Windows apps and accepts
+`--target windows-arm64` on Windows. The [mobile driver](../../driver/mobile.hl)
+accepts `--target ios`, `--target ios-simulator` and `--target android`.
+The simulator and Android launch commands need a running simulator or
+an attached Android target.
+
+The [verified workload](portable-libraries.md#evidence-and-limits) covers
+Windows x86-64, the iOS simulator and the Android emulator. See the
+[remaining platform checks](portable-libraries.md#platform-checks) for
+Windows ARM64, physical devices, release signing and clean installs.
+Track [window and graphics services](portable-libraries.md#graphics)
+separately from packaging the console app.
 
 ## Threads
 
@@ -28,8 +35,9 @@ The runtime cancels remaining detached tasks at shutdown.
 The pool starts on demand. It defaults to one worker per online logical
 processor. Set `HILEN_WORKERS` to override the count. Each running or
 suspended task on the pool reserves a 512 KiB stack including a guard
-page. Stack switching uses assembly on Arm64 and x86-64 and `ucontext`
-on other architectures.
+page on the native Unix runtime. It switches stacks with assembly on
+Arm64 and x86-64 and `ucontext` on other architectures. The
+[Windows runtime](../../std/windows/stack.c) uses fibers.
 
 Use `lock.await`, `lock.join` or `try_lock` on a mutex. The resulting
 `MutexGuard<T>` lets its owner load, store or update the value. Dropping
@@ -40,7 +48,8 @@ the guard releases the lock. A failed `try_lock` returns `None`.
 The [blocking](../../examples/network/tcp.hl) and
 [async](../../examples/network/async_tcp.hl) examples use IPv4 sockets.
 A task waits for socket readiness through kqueue on macOS and epoll on
-Linux. A blocking call outside the task pool uses poll.
+Linux. A blocking call outside the task pool uses poll. The
+[Windows runtime](../../std/windows/readiness.c) uses Winsock polling.
 
 Build the native TLS library from the repository root with
 `make tls`. Run the [HTTPS example](../../examples/network/https/main.hl)

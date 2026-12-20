@@ -1,0 +1,77 @@
+import std.net
+import std.thread
+import std.file
+
+Client {
+    port: I64
+    id: U8
+}
+
+send_block(client: Client) -> Result {
+    socket = tcp_connect("127.0.0.1", client.port)?
+    block: [U8] = []
+    block.reserve(65536)
+    for i = 0..65536 {
+        block.append(U8((i + I64(client.id)) % 256))
+    }
+    socket.write_bytes(block)?
+    reply: [U8] = [0]
+    if socket.read_for(reply, 5.0)? != 1 or reply[0] != client.id {
+        return Err("wrong transfer receipt")
+    }
+    Ok
+}
+
+save_block(peer: TcpStream, path: Text) -> Result {
+    file = open_file(path, "w")?
+    buffer: [U8] = []
+    for i = 0..1024 {
+        buffer.append(0)
+    }
+    size = 0
+    while size < 65536 {
+        count = peer.read_for(buffer, 5.0)?
+        if count == 0 {
+            return Err("incomplete transfer")
+        }
+        file.write(buffer.slice(0, count - 1))?
+        size += count
+    }
+    file.close?
+    Ok
+}
+
+receive_block(peer: TcpStream) -> Result<I64> {
+    path = temp_path(false)?
+    saved = save_block(peer, path.clone())
+    bytes = read_bytes(path)
+    remove_file(path)?
+    saved?
+    block = bytes?
+    if block.count != 65536 or (block[0] != 1 and block[0] != 2) {
+        return Err("invalid transfer")
+    }
+    id = I64(block[0])
+    for i = 0..block.count {
+        if I64(block[i]) != (i + id) % 256 {
+            return Err("wrong byte at {i}")
+        }
+    }
+    peer.write_bytes([block[0]])?
+    Ok(id)
+}
+
+transfer -> Result<I64> {
+    listener = tcp_listen("127.0.0.1", 0)?
+    port = listener.port?
+    first = Thread.spawn(Client { port: port id: 1 }, send_block)
+    second = Thread.spawn(Client { port: port id: 2 }, send_block)
+    a = receive_block(listener.accept_for(5.0).join?)?
+    b = receive_block(listener.accept_for(5.0).join?)?
+    first.join?
+    second.join?
+    if a == b {
+        return Err("duplicate client")
+    }
+    Ok(2 * 65536)
+}

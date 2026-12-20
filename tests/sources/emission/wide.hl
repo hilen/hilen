@@ -1,0 +1,37 @@
+test wide_runtime_operations {
+    check_output(`divide(a: I128, b: I128) {
+        print(a / b)
+        print(a % b)
+    }
+    convert(value: F64) {
+        print(I128(-value))
+        print(U128(value))
+    }
+    main {
+        divide(-17, 5)
+        divide(17, -5)
+        divide(-17, -5)
+        smallest: I128 = -170141183460469231731687303715884105728
+        print(smallest % -1)
+        big: U128 = 340282366920938463463374607431768211455
+        print(big % 7)
+        big /= 3
+        print(big)
+        convert(18446744073709551616.0)
+        print(from_json<U128>("340282366920938463463374607431768211455")?)
+        print(from_json<I128>("-1.25e2")?)
+    }`, `-3
+    -2
+    -3
+    2
+    3
+    -2
+    0
+    3
+    113427455640312821154458202477256070485
+    -18446744073709551616
+    18446744073709551616
+    340282366920938463463374607431768211455
+    -125
+    `)
+}

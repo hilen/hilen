@@ -5,7 +5,7 @@
 #include "heap.h"
 #include "memory.h"
 
-Heap *Heap_new(const hilen_type *type, void *value) {
+HILEN_CALL Heap *Heap_new(const hilen_type *type, void *value) {
     Heap *heap = malloc(sizeof(Heap) + (size_t)type->size);
     heap->weak = 0;
     heap->live = true;
@@ -21,14 +21,14 @@ static void hilen_heap_free(Heap *heap) {
     hilen_live--;
 }
 
-void Heap_take(Heap *heap) {
+HILEN_CALL void Heap_take(Heap *heap) {
     heap->live = false;
     if (heap->weak == 0) {
         hilen_heap_free(heap);
     }
 }
 
-void Heap_drop(Heap *heap, const hilen_type *type) {
+HILEN_CALL void Heap_drop(Heap *heap, const hilen_type *type) {
     if (heap == nullptr) {
         return;
     }
@@ -42,30 +42,30 @@ void Heap_drop(Heap *heap, const hilen_type *type) {
     }
 }
 
-Heap *Weak_empty() {
+HILEN_CALL Heap *Weak_empty() {
     return nullptr;
 }
 
-Heap *Weak_new(const Heap *heap) {
+HILEN_CALL Heap *Weak_new(const Heap *heap) {
     Heap *block = (Heap *)heap;
     block->weak++;
     return block;
 }
 
-Option Weak_get(const Heap *heap) {
+HILEN_CALL Option Weak_get(const Heap *heap) {
     if (heap == nullptr || !heap->live) {
         return (Option){.tag = OPTION_NONE};
     }
     return (Option){.tag = OPTION_SOME, .value = (void *)heap->value};
 }
 
-void Weak_copy(Heap *heap) {
+HILEN_CALL void Weak_copy(Heap *heap) {
     if (heap != nullptr) {
         heap->weak++;
     }
 }
 
-void Weak_drop(Heap *heap) {
+HILEN_CALL void Weak_drop(Heap *heap) {
     if (heap == nullptr) {
         return;
     }
@@ -74,11 +74,11 @@ void Weak_drop(Heap *heap) {
     }
 }
 
-bool Weak_alive(const Heap *heap) {
+HILEN_CALL bool Weak_alive(const Heap *heap) {
     return heap != nullptr && heap->live;
 }
 
-void Heap_stop(const Heap *heap, const char *name) {
+HILEN_CALL void Heap_stop(const Heap *heap, const char *name) {
     char message[256] = {};
     if (heap == nullptr) {
         snprintf(message, sizeof message, "this `Weak<%s>` is empty", name);
@@ -93,6 +93,6 @@ void Heap_stop(const Heap *heap, const char *name) {
     hilen_stop(message);
 }
 
-void Heap_clone() {
+HILEN_CALL void Heap_clone() {
     hilen_stop("a heap was copied, which the checker should have refused");
 }

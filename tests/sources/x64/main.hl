@@ -1,0 +1,112 @@
+import std.process
+import std.thread
+import std.system
+import std.file
+import std.terminal
+import std.time
+import std.text
+
+check_system -> Result {
+    sample = system_info?
+    if sample.os != "Windows" or sample.os_version.is_empty or sample.architecture.is_empty or sample.logical_cores < 1 {
+        return Err("invalid Windows system information")
+    }
+    if sample.total_bytes < sample.available_bytes or sample.process_bytes <= 0 or sample.uptime_seconds <= 0.0 {
+        return Err("invalid Windows resource usage")
+    }
+    if process_id <= 0 or user_name.is_empty or find_executable("cmd") == None {
+        return Err("missing Windows process information")
+    }
+    set_env("HILEN_CHECK_VALUE", "ready")?
+    if env("HILEN_CHECK_VALUE").value_or("") != "ready" {
+        return Err("environment update failed")
+    }
+    unset_env("HILEN_CHECK_VALUE")?
+    if env("HILEN_CHECK_VALUE") != None {
+        return Err("environment removal failed")
+    }
+    watch_shutdown?
+    restore_signals()
+    if normalize_text("é", "NFD")? != "e" + letter(769) or display_width("界")? != 2 {
+        return Err("wrong Unicode result")
+    }
+    if from_unix(0)?.in_zone("America/Toronto")?.zone != -18000 {
+        return Err("wrong time zone")
+    }
+    console = open_pty?
+    if console.master < 0 or console.write("ok".bytes)? != 2 {
+        return Err("cannot write to Windows pseudo-terminal")
+    }
+    Ok
+}
+
+check_links -> Result {
+    root = temp_path(true)?
+    link = join_path(root, "link")
+    make_symlink("missing-file", link.clone()) {
+        Ok {
+            if not is_symlink(link) or read_symlink(link)? != "missing-file" {
+                return Err("wrong symbolic link target")
+            }
+            remove_file(link)?
+        }
+        Err(why) {
+            if not why.contains("requires permission") {
+                return Err(why)
+            }
+            print("Windows refused symbolic link creation")
+        }
+    }
+    remove_folder(root)?
+    Ok
+}
+
+async check_child(path: Text) -> Result {
+    child = Child.start(path.clone(), ["echo"], ".", ["HILEN_TAG": "test value"])?
+    child.write("hello".bytes).await?
+    child.close_input()
+    if Text.from_bytes(child.stdout.await?)?.trim != "hello" {
+        return Err("wrong child output")
+    }
+    if Text.from_bytes(child.stderr.await?)?.trim != "test value" {
+        return Err("wrong child error stream")
+    }
+    if child.wait.await? != 7 or child.wait.await? != 7 {
+        return Err("wrong child exit code")
+    }
+    captured = capture_with(path.clone(), ["quote" "two words" "" "x\"y" "end\\"], ".", [:])?
+    if captured.code != 23 or captured.output.trim != "two words||x\"y|end\\" or captured.errors.trim != "separate" {
+        return Err("wrong captured result {captured.code}: {captured.output} {captured.errors}")
+    }
+    slow = start_process(path, ["sleep"])?
+    if slow.wait_for(0.01).await? != None {
+        return Err("child exited early")
+    }
+    slow.kill?
+    if slow.wait.await? != 137 {
+        return Err("wrong status after kill")
+    }
+    Ok
+}
+
+async main {
+    if args.is_empty {
+        check_system?
+        check_links?
+        print("Windows system services passed")
+        check_child(join_path(current_folder?, "tests/sources/x64/target/x64.exe")).await?
+        print("Windows processes passed")
+    } else if args[0] == "link" {
+        print(read_symlink(args[1])?)
+    } else if args[0] == "echo" {
+        print(read_input)
+        eprint(env("HILEN_TAG").value_or(""))
+        exit(7)
+    } else if args[0] == "quote" {
+        print("{args[1]}|{args[2]}|{args[3]}|{args[4]}")
+        eprint("separate")
+        exit(23)
+    } else {
+        sleep(5.0).await
+    }
+}

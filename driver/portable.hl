@@ -1,0 +1,425 @@
+portable_identity -> Text = "portable-arm64-1-{OBJECT_COMPILER.hash}-{OBJECT_RUNTIME.hash}-{OBJECT_TYPES.hash}"
+
+portable_flags -> [Text] = [
+    "--target=aarch64-unknown-linux-gnu" "-ffreestanding" "-ffixed-x18" "-fsigned-char"
+    "-fno-stack-protector" "-fstack-clash-protection" "-mno-outline-atomics"
+    "-fno-math-errno" "-fPIE" "-fno-omit-frame-pointer" "-mfix-cortex-a53-835769"
+]
+
+ObjectBytes {
+    bytes: [U8] = []
+}
+
+ObjectBytes {
+    put(value: I64, width: I64) {
+        for i = 0..width {
+            bytes.append(U8((value shr (8 * i)) and 255))
+        }
+    }
+
+    word(value: I64) {
+        put(value, 4)
+    }
+
+    label(name: Text) {
+        bytes += name.bytes
+        for i = name.size..16 {
+            bytes.append(0)
+        }
+    }
+}
+
+ElfSection {
+    name: Text = ""
+    debug: Bool = false
+    base: I64 = 0
+    kind: I64
+    flags: I64
+    start: I64
+    size: I64
+    link: I64
+    info: I64
+    order: I64 = 0
+    address: I64 = 0
+    alignment: I64 = 0
+    relocations: ObjectBytes = ObjectBytes {}
+}
+
+ElfObject {
+    data: [U8]
+    sections: [ElfSection] = []
+    symbols: I64 = 0
+    count: I64 = 0
+    image: ObjectBytes = ObjectBytes {}
+    names: ObjectBytes = ObjectBytes {}
+    entries: ObjectBytes = ObjectBytes {}
+    indices: [I64] = []
+}
+
+ElfObject {
+    read(at: I64, width: I64) -> I64 {
+        object_word(data, at, width)
+    }
+
+    parse(target: Text, apple: Bool) -> Result {
+        if not library_object(target.clone(), data) {
+            return Err("expected a little-endian {target} ELF object")
+        }
+        table = read(40, 8)
+        total = read(60, 2)
+        if table < 64 or table > data.count - total * 64 {
+            return Err("invalid ELF section table")
+        }
+        labels = table + read(62, 2) * 64
+        begin = read(labels + 24, 8)
+        length = read(labels + 32, 8)
+        if read(labels + 4, 4) != 3 or begin < 0 or length <= 0 or begin > data.count - length {
+            return Err("invalid ELF section names")
+        }
+        text_section = 0
+        empty_text = 0
+        for i = 0..total {
+            at = table + 64 * i
+            section = ElfSection { kind: read(at + 4, 4) flags: read(at + 8, 8) start: read(at + 24, 8) size: read(at + 32, 8) link: read(at + 40, 4) info: read(at + 44, 4) }
+            if section.start < 0 or section.size < 0 or section.start > data.count or (section.kind != 8 and section.size > data.count - section.start) {
+                return Err("invalid ELF section bounds")
+            }
+            if section.kind == 2 {
+                if symbols != 0 or section.link >= total or section.size % 24 != 0 or read(at + 56, 8) != 24 {
+                    return Err("invalid ELF symbol table")
+                }
+                symbols = i
+            }
+            if section.kind == 1 or section.kind == 1879048193 {
+                offset = read(at, 4)
+                end = offset
+                while end < length and data[begin + end] != 0 {
+                    end++
+                }
+                if end >= length {
+                    return Err("invalid ELF section name")
+                }
+                if end > offset {
+                    section.name = Text.from_bytes(data.slice(begin + offset, begin + end - 1))?
+                }
+                section.debug = section.name.starts_with(".debug_")
+            }
+            if section.name == ".text" and (section.flags and 6) == 6 and section.size == 0 {
+                empty_text = i
+            }
+            if ((section.flags and 2) != 0 or section.debug) and section.size > 0 {
+                if (section.kind != 1 and section.kind != 8 and section.name != ".eh_frame") or (section.flags and 1024) != 0 {
+                    return Err("unsupported {target} section {i}")
+                }
+                align = read(at + 48, 8)
+                if align < 1 or align > 16384 or (align and (align - 1)) != 0 {
+                    return Err("invalid ELF alignment")
+                }
+                while (1 shl section.alignment) < align {
+                    section.alignment++
+                }
+                while image.bytes.count % align != 0 {
+                    image.bytes.append(0)
+                }
+                if section.size > 67108864 - image.bytes.count {
+                    return Err("portable library image too large")
+                }
+                section.address = image.bytes.count
+                if apple and (section.flags and 4) != 0 and text_section != 0 {
+                    section.order = sections[text_section].order
+                    section.base = section.address - sections[text_section].address
+                } else {
+                    count++
+                    if (apple and count > 255) or count > 32767 {
+                        return Err("too many object sections")
+                    }
+                    section.order = count
+                    text_section = 0
+                    if apple and (section.flags and 4) != 0 {
+                        text_section = i
+                    }
+                }
+                if section.kind == 8 {
+                    for j = 0..section.size {
+                        image.bytes.append(0)
+                    }
+                } else {
+                    image.bytes += data.slice(section.start, section.start + section.size - 1)
+                }
+            }
+            sections.append(section)
+        }
+        // A library with only templates has an empty text section.
+        if count == 0 and empty_text != 0 {
+            sections[empty_text].order = 1
+            count = 1
+        }
+        if symbols == 0 or count == 0 or sections[sections[symbols].link].kind != 3 {
+            return Err("missing ELF symbols or sections")
+        }
+        Ok
+    }
+
+    translate_symbols -> Result {
+        table = sections[symbols].clone()
+        strings = sections[table.link].clone()
+        names.bytes.append(0)
+        for i = 0..table.size / 24 {
+            at = table.start + i * 24
+            index = read(at + 6, 2)
+            binding = read(at + 4, 1) shr 4
+            if i == 0 or index == 65521 or (index < sections.count and index != 0 and sections[index].order == 0) {
+                indices.append(-1)
+                continue
+            }
+            if index >= sections.count or binding > 1 or (index == 0 and binding == 0) {
+                return Err("unsupported ELF symbol {i}")
+            }
+            value = read(at + 8, 8)
+            if value < 0 or value > sections[index].size {
+                return Err("invalid ELF symbol value")
+            }
+            // ELF code can address several constants from a single page base.
+            // Keep each data section together when the linker removes functions.
+            if binding == 0 and (sections[index].flags and 4) == 0 {
+                value = 0
+            }
+            indices.append(entries.bytes.count / 16)
+            entries.word(names.bytes.count)
+            if binding == 0 and (read(at + 4, 1) and 15) != 2 {
+                names.bytes += "Llocal{i}".bytes
+            } else {
+                start = strings.start + read(at, 4)
+                end = strings.start + strings.size
+                if start >= end or data[start] == 0 {
+                    return Err("invalid ELF symbol name")
+                }
+                names.bytes.append('_')
+                while start < end and data[start] != 0 {
+                    names.bytes.append(data[start])
+                    start++
+                }
+                if start == end {
+                    return Err("unterminated ELF symbol name")
+                }
+            }
+            names.bytes.append(0)
+            kind = if index == 0 {
+                1
+            } else {
+                14 + binding
+            }
+            entries.put(kind, 1)
+            entries.put(sections[index].order, 1)
+            entries.put(0, 2)
+            entries.put(sections[index].address + value, 8)
+        }
+        Ok
+    }
+
+    mach_debug_reference(target: I64, offset: I64, index: I64, kind: I64, addend: I64) -> Result {
+        symbol = sections[symbols].start + 24 * index
+        owner = read(symbol + 6, 2)
+        if owner == 0 or owner >= sections.count {
+            return Err("invalid debug symbol")
+        }
+        value = read(symbol + 8, 8)
+        if addend < -value or addend > sections[owner].size - value {
+            return Err("invalid debug offset")
+        }
+        value += addend
+        field = sections[target].address + offset
+        width = 4
+        if kind == 261 and sections[target].name == ".eh_frame" {
+            value += sections[owner].address - field
+        } else if kind == 257 and sections[target].debug {
+            value += sections[owner].address
+            width = 8
+        } else if kind != 258 or not sections[owner].debug {
+            return Err("unsupported ARM64 debug relocation {kind}")
+        }
+        if offset > sections[target].size - width {
+            return Err("truncated debug relocation")
+        }
+        for j = 0..width {
+            image.bytes[field + j] = U8((value shr (8 * j)) and 255)
+        }
+        Ok
+    }
+
+    translate_relocations -> Result {
+        for id = 0..sections.count {
+            table = sections[id].clone()
+            if table.kind != 4 {
+                continue
+            }
+            if table.info >= sections.count or table.link != symbols or table.size % 24 != 0 {
+                return Err("invalid ELF relocation table")
+            }
+            target = table.info
+            if sections[target].order == 0 {
+                continue
+            }
+            records = ObjectBytes {}
+            for i = 0..table.size / 24 {
+                at = table.start + table.size - (i + 1) * 24
+                offset = read(at, 8)
+                kind = read(at + 8, 4)
+                index = read(at + 12, 4)
+                addend = read(at + 16, 8)
+                if index >= indices.count or indices[index] < 0 or offset < 0 or offset > sections[target].size - 4 {
+                    return Err("invalid ELF relocation")
+                }
+                if sections[target].debug or sections[target].name == ".eh_frame" {
+                    mach_debug_reference(target, offset, index, kind, addend)?
+                    if kind == 257 {
+                        symbol = sections[symbols].start + 24 * index
+                        records.word(offset)
+                        records.word((6 shl 24) or sections[read(symbol + 6, 2)].order)
+                    }
+                    continue
+                }
+                symbol = sections[symbols].start + 24 * index
+                owner = read(symbol + 6, 2)
+                if read(symbol + 4, 1) < 16 and (sections[owner].flags and 4) == 0 {
+                    addend += read(symbol + 8, 8)
+                }
+                code = 0
+                if kind == 257 {
+                    if offset > sections[target].size - 8 {
+                        return Err("truncated ARM64 pointer")
+                    }
+                    for j = 0..8 {
+                        image.bytes[sections[target].address + offset + j] = U8((addend shr (8 * j)) and 255)
+                    }
+                    code = 14
+                } else if kind == 282 or kind == 283 {
+                    code = 45
+                } else if kind == 275 {
+                    code = 61
+                } else if kind == 277 or kind == 278 or kind == 284 or kind == 285 or kind == 286 or kind == 299 {
+                    code = 76
+                } else if kind == 311 {
+                    code = 93
+                } else if kind == 312 {
+                    code = 108
+                } else {
+                    return Err("unsupported ARM64 relocation {kind}")
+                }
+                if kind != 257 and addend != 0 {
+                    if addend < -8388608 or addend > 8388607 or kind == 311 or kind == 312 {
+                        return Err("unsupported ARM64 relocation offset")
+                    }
+                    records.word(sections[target].base + offset)
+                    records.word((164 shl 24) or (addend and 16777215))
+                }
+                records.word(sections[target].base + offset)
+                records.word((code shl 24) or indices[index])
+            }
+            sections[target].relocations.bytes += records.bytes
+        }
+        Ok
+    }
+
+    mach(apple_platform: I64, minimum: I64) -> Result<[U8]> {
+        parse("arm64", true)?
+        translate_symbols?
+        translate_relocations?
+        // Mach-O uses a single text section and one linker atom per function.
+        first = 0
+        for i = 0..sections.count {
+            if sections[i].order == 0 {
+                continue
+            }
+            if sections[i].base == 0 {
+                first = i
+                continue
+            }
+            sections[first].size = sections[i].base + sections[i].size
+            if sections[first].alignment < sections[i].alignment {
+                sections[first].alignment = sections[i].alignment
+            }
+            sections[i].order = 0
+        }
+        combined = ObjectBytes {}
+        for i = 0..sections.count {
+            id = sections.count - 1 - i
+            if sections[id].order == 0 and sections[id].base == 0 {
+                continue
+            }
+            combined.bytes += sections[id].relocations.bytes
+            if sections[id].base == 0 {
+                sections[id].relocations = combined
+                combined = ObjectBytes {}
+            }
+        }
+        segment = 72 + 80 * count
+        commands = segment + 48
+        start = 32 + commands
+        while image.bytes.count % 8 != 0 {
+            image.bytes.append(0)
+        }
+        out = ObjectBytes {}
+        for value in [4277009103 16777228 0 1 3 commands 8192 0 25 segment] {
+            out.word(value)
+        }
+        out.label("")
+        out.put(0, 8)
+        out.put(image.bytes.count, 8)
+        out.put(start, 8)
+        out.put(image.bytes.count, 8)
+        for value in [7 7 count 0] {
+            out.word(value)
+        }
+        relocations = ObjectBytes {}
+        for section in sections {
+            if section.order == 0 {
+                continue
+            }
+            executable = (section.flags and 4) != 0
+            if section.debug {
+                if section.name.size > 15 {
+                    return Err("unsupported Mach-O debug section {section.name}")
+                }
+                out.label("__" + section.name.part(1, section.name.size - 1))
+                out.label("__DWARF")
+            } else if section.name == ".eh_frame" {
+                out.label("__eh_frame")
+                out.label("__TEXT")
+            } else if executable {
+                out.label("__text")
+                out.label("__TEXT")
+            } else {
+                out.label("__data{section.order}")
+                out.label("__DATA")
+            }
+            out.put(section.address, 8)
+            out.put(section.size, 8)
+            out.word(start + section.address)
+            out.word(section.alignment)
+            out.word(start + image.bytes.count + relocations.bytes.count)
+            out.word(section.relocations.bytes.count / 8)
+            relocations.bytes += section.relocations.bytes
+            if section.debug {
+                out.word(33554432)
+            } else if section.name == ".eh_frame" {
+                out.word(1744830475)
+            } else if executable {
+                out.word(2147484672)
+            } else {
+                out.word(0)
+            }
+            out.put(0, 8)
+            out.word(0)
+        }
+        sym = start + image.bytes.count + relocations.bytes.count
+        for value in [2 24 sym entries.bytes.count / 16 sym + entries.bytes.count names.bytes.count 50 24 apple_platform minimum minimum 0] {
+            out.word(value)
+        }
+        out.bytes += image.bytes
+        out.bytes += relocations.bytes
+        out.bytes += entries.bytes
+        out.bytes += names.bytes
+        Ok(out.bytes)
+    }
+}

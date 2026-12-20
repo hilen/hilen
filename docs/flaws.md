@@ -99,7 +99,7 @@ handle these codes by hand. So a new method needs an edit in all 3.
 
 `std/array.hl`, `std/option.hl`, `std/result.hl`, `std/heap.hl`,
 `std/text.hl` and `std/dictionary.hl` are read only by the editor, through
-[`books.hl`](../standalone/books.hl). So the editor and the compiler can
+[`books.hl`](../driver/books.hl). So the editor and the compiler can
 disagree. `std/array.hl` declares `shrink_to_fit`:
 
 ```hilen
@@ -151,7 +151,7 @@ is in the count of `HHeap`.
 
 ## `std` modules are found by scanning names
 
-[`reader_uses`](../standalone/readers.hl#L41) checks every name in the
+[`reader_uses`](../driver/readers.hl#L41) checks every name in the
 program against lists written by hand. A name like `now`, `time`, `glob` or
 `cli` pulls in a std file, also when it is the user's own variable. Each
 export list is written twice, once in `reader_uses` and once in
@@ -200,8 +200,8 @@ any file hides the errors of all other files.
 
 An error is a `Text` like `path:line:column: message`. The language server
 gets the place back by splitting that text on `:` in
-[`editor_problem`](../standalone/editor.hl#L100).
-[`notify`](../standalone/workspace.hl#L197) also needs the path to start
+[`editor_problem`](../driver/editor.hl#L100).
+[`notify`](../driver/workspace.hl#L181) also needs the path to start
 with `/`. A Windows path like `C:\app\main.hl` has 1 more `:` and no leading
 `/`. So the server would put the error on line 1 of the file open in the
 editor, not at the place the error names. This part comes from reading the
@@ -209,29 +209,29 @@ code. It was not run on Windows.
 
 ## The language server checks the whole project on every request
 
-[`editor_program`](../standalone/workspace.hl#L171) runs a full
+[`editor_program`](../driver/workspace.hl#L171) runs a full
 `check_entry` of the project. The server calls it when a file opens or
 changes, and for every hover, definition, completion, references and rename.
-[`serve_editor`](../standalone/protocol.hl#L135) handles 1 request at a
+[`serve_editor`](../driver/protocol.hl#L135) handles 1 request at a
 time, so the next request waits.
 
-`hl explicit standalone/main.hl` runs the same check of the `standalone`
+`hl explicit driver/main.hl` runs the same check of the `driver`
 project, 33,555 lines with the compiler. It took 2.5 s.
 
 ## Completion falls back to a second type guesser
 
-When the check fails, [`editor_query`](../standalone/symbols.hl#L319)
+When the check fails, [`editor_query`](../driver/symbols.hl#L319)
 answers completion with `index_source`. That code in
-[`index_values.hl`](../standalone/index_values.hl) reads types out of text,
+[`index_values.hl`](../driver/index_values.hl) reads types out of text,
 like splitting `"A -> B"` on ` -> `. So while the project has an error,
 completion comes from a second type system that the compiler does not use.
 
 ## A program becomes 1 C file
 
-The 33,555 lines of the compiler and the driver become 1 C file of 292,874
-lines. The C compiler cannot build parts of it in parallel or skip parts
-that did not change. `hl -O0 standalone <empty folder>` took 17.2 s.
-`hl c standalone`, which only checks and writes the C, took 3.2 s.
+The self-host build writes the compiler and the driver into one C file.
+The C compiler cannot build parts of it in parallel or skip unchanged
+parts. Compare `hl -O0 driver <empty folder>` with `hl c driver` to
+separate the native build from checking and generating C.
 
 ## The compiler keeps its own data in untyped records
 

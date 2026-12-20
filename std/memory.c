@@ -33,7 +33,7 @@ static void clear_handler() {
     hilen_set_failure_handler((HilenFailureHandler){});
 }
 
-void hilen_set_failure_handler(HilenFailureHandler next) {
+HILEN_CALL void hilen_set_failure_handler(HilenFailureHandler next) {
     static bool registered = false;
     pthread_mutex_lock(&handler_lock);
     if (!registered) {
@@ -46,7 +46,7 @@ void hilen_set_failure_handler(HilenFailureHandler next) {
     if (previous.release) previous.release(previous.context);
 }
 
-void hilen_report_failure(const char *message, size_t size) {
+HILEN_CALL void hilen_report_failure(const char *message, size_t size) {
     pthread_mutex_lock(&handler_lock);
     HilenFailureHandler current = handler;
     handler = (HilenFailureHandler){};
@@ -57,14 +57,14 @@ void hilen_report_failure(const char *message, size_t size) {
     }
 }
 
-void hilen_stop(const char *message) {
+HILEN_CALL void hilen_stop(const char *message) {
     hilen_report_failure(message, strlen(message));
     fflush(stdout);
     fprintf(stderr, "error: %s\n", message);
     exit(1);
 }
 
-void hilen_add_bytes(hilen_bytes *to, const char *bytes, size_t length) {
+HILEN_CALL void hilen_add_bytes(hilen_bytes *to, const char *bytes, size_t length) {
     if (to->length + length > to->capacity) {
         size_t capacity = to->capacity < 64 ? 64 : to->capacity;
         while (capacity < to->length + length) {

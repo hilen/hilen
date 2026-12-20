@@ -280,14 +280,10 @@ static void h_quote(HWriter stream, HText text) {
 
 static void h_whole(HWriter stream, unsigned __int128 value, bool negative) {
     char digits[40] = {0};
-    size_t i = sizeof digits;
     if (negative) h_char('-', stream);
     unsigned __int128 magnitude = negative ? -value : value;
-    do {
-        digits[--i] = (char)('0' + magnitude % 10);
-        magnitude /= 10;
-    } while (magnitude);
-    h_bytes(digits + i, sizeof digits - i, stream);
+    size_t count = hl_wide_digits(digits + sizeof digits, &magnitude);
+    h_bytes(digits + sizeof digits - count, count, stream);
 }
 
 #ifdef HILEN_RUNTIME

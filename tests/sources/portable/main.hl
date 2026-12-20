@@ -1,0 +1,37 @@
+import std.file
+import std.json
+
+record(path: Text) -> Result {
+    writer = log.logger(log.Settings { console: false path: path.clone() structured: true background: true rotate_bytes: 1 backups: 1 })?
+    writer.write(Info, "started", [:])?
+    total = relay.transfer?
+    writer.write(Info, "received", ["bytes": "{total}"])?
+    writer.flush?
+    writer.shutdown?
+    previous: log.Entry = from_json(read_file("{path}.1")?)?
+    current: log.Entry = from_json(read_file(path)?)?
+    if previous.message != "started" or current.message != "received" or current.fields["bytes"] != "131072" {
+        return Err("wrong transfer log")
+    }
+    print("2 clients, {total} bytes verified, 2 log files checked")
+    Ok
+}
+
+main {
+    entry = log.Entry { timestamp: "12:30" level: "info" message: "portable" fields: ["id": "42"] }
+    print(entry.render(false))
+    print(entry.render(true))
+    path = temp_path(false)?
+    result = record(path.clone())
+    for name in [path.clone() "{path}.1"] {
+        if file_exists(name) {
+            remove_file(name.clone())?
+        }
+    }
+    result?
+    boundaries?
+    service.serve?
+    print("10 HTTP requests, 2 uploads and 2 downloads checked")
+    pipeline.stress?
+    print("2048 tasks, 64 cancellations and 8 buffer copies checked")
+}

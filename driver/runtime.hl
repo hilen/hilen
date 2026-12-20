@@ -43,6 +43,7 @@ RUNTIME_STD_H = `#ifndef HILEN_STD_H
 #endif
 `
 
+RUNTIME_ABI_H = embed_text("../std/abi.h")
 RUNTIME_NET_C = embed_text("../std/net.c")
 RUNTIME_READY_C = embed_text("../std/readiness.c")
 RUNTIME_NET_H = embed_text("../std/hilen_net.h")
@@ -105,6 +106,7 @@ RuntimeFile {
 
 runtime_files -> [RuntimeFile] {
     [
+        RuntimeFile { name: "abi.h" code: RUNTIME_ABI_H }
         RuntimeFile { name: "hilen_net.h" code: RUNTIME_NET_H }
         RuntimeFile { name: "net.c" code: RUNTIME_NET_C }
         RuntimeFile { name: "readiness.c" code: RUNTIME_READY_C }
@@ -185,6 +187,10 @@ runtime_archive(version: Text, tools: Toolchain) -> Result<Text> {
     stamp = BuildStamp {}
     stamp.record(version)
     stamp.record(tools.target)
+    stamp.record(tools.cc)
+    for flag in tools.flags {
+        stamp.record(flag)
+    }
     stamp.record("c23-O2-sections-1")
     for key in ["SDKROOT" "MACOSX_DEPLOYMENT_TARGET" "CPATH" "C_INCLUDE_PATH"] {
         env(key) {

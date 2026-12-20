@@ -9,19 +9,28 @@
 #include "memory.h"
 #include "system.h"
 
+#ifndef _WIN32
+#include <unistd.h>
 extern char **environ;
+int32_t hl_getpid(void) { return getpid(); }
+uint32_t hl_getuid(void) { return getuid(); }
+uint32_t hl_getgid(void) { return getgid(); }
+int32_t hl_setenv(const char *name, const char *value, int32_t replace) { return setenv(name, value, replace); }
+int32_t hl_unsetenv(const char *name) { return unsetenv(name); }
+int32_t hl_isatty(int32_t fd) { return isatty(fd); }
+#endif
 
-const char *hl_env_at(int64_t index) {
+HILEN_CALL const char *hl_env_at(int64_t index) {
     if (index < 0) return "";
     for (int64_t i = 0; environ[i]; i++) if (i == index) return environ[i];
     return "";
 }
 
-void hilen_fail(const char *message) {
+HILEN_CALL void hilen_fail(const char *message) {
     hilen_stop(message);
 }
 
-void hilen_refuse_null(const void *address, const char *function) {
+HILEN_CALL void hilen_refuse_null(const void *address, const char *function) {
     if (address != nullptr) {
         return;
     }
@@ -31,7 +40,7 @@ void hilen_refuse_null(const void *address, const char *function) {
     hilen_stop(message);
 }
 
-Text hilen_env(TextView name) {
+HILEN_CALL Text hilen_env(TextView name) {
     if (memchr(name.bytes, 0, (size_t)name.length) != nullptr) {
         return (Text){0};
     }
@@ -41,11 +50,23 @@ Text hilen_env(TextView name) {
     return value;
 }
 
-Text hilen_read_line() {
+HILEN_CALL Text hilen_read_line() {
     fflush(stdout);
     char *bytes = nullptr;
+#ifdef _WIN32
+    hilen_bytes line = {};
+    int c = 0;
+    while ((c = fgetc(stdin)) != EOF) {
+        char byte = (char)c;
+        hilen_add_bytes(&line, &byte, 1);
+        if (c == '\n') break;
+    }
+    bytes = line.bytes;
+    ssize_t got = line.length ? (ssize_t)line.length : -1;
+#else
     size_t capacity = 0;
     ssize_t got = getline(&bytes, &capacity, stdin);
+#endif
     if (got < 0) {
         free(bytes);
         return (Text){0};
@@ -62,7 +83,7 @@ Text hilen_read_line() {
     return text;
 }
 
-void hilen_fail_text(TextView text) {
+HILEN_CALL void hilen_fail_text(TextView text) {
     hilen_report_failure(text.bytes, text.length);
     fflush(stdout);
     fprintf(stderr, "error: %.*s\n", (int)text.length, text.bytes);
@@ -78,7 +99,7 @@ static int hilen_read_all(FILE *file, hilen_bytes *into) {
     return !ferror(file);
 }
 
-Text hilen_read_input() {
+HILEN_CALL Text hilen_read_input() {
     fflush(stdout);
     hilen_bytes content = {nullptr, 0, 0};
     hilen_read_all(stdin, &content);
@@ -91,13 +112,13 @@ static int64_t hilen_argc = 0;
 static char **hilen_argv = nullptr;
 static int64_t hilen_skipped = 0;
 
-void hilen_keep_args(int64_t argc, char **argv, int64_t skip) {
+HILEN_CALL void hilen_keep_args(int64_t argc, char **argv, int64_t skip) {
     hilen_argc = argc;
     hilen_argv = argv;
     hilen_skipped = skip;
 }
 
-Text hilen_command_name() {
+HILEN_CALL Text hilen_command_name() {
     if (hilen_argc == 0) {
         return Text_of_c("program");
     }
@@ -112,7 +133,7 @@ Text hilen_command_name() {
     return Text_new(name, (int64_t)size);
 }
 
-Array hilen_args() {
+HILEN_CALL Array hilen_args() {
     Array args = hilen_texts_new();
     for (int64_t at = 1 + hilen_skipped; at < hilen_argc; at++) {
         hilen_texts_add(&args, hilen_argv[at], (int64_t)strlen(hilen_argv[at]));
@@ -120,6 +141,6 @@ Array hilen_args() {
     return args;
 }
 
-void hilen_exit(int32_t code) {
+HILEN_CALL void hilen_exit(int32_t code) {
     exit((uint8_t)code);
 }

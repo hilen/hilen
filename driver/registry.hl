@@ -41,7 +41,7 @@ binary_target(identity: Text) -> Text {
 }
 
 release_file(name: Text) -> Bool {
-    if name == "hilen.toml" or name == "macos-arm64.hllib" or name == "linux-x64.hllib" {
+    if name == "hilen.toml" or name == UNIVERSAL_FILE or name == "macos-arm64.hllib" or name == "linux-x64.hllib" {
         return true
     }
     if name == "LICENSE.txt" {
@@ -94,7 +94,7 @@ release_index(path: Text) -> Result<[Text: Text]> {
         }
         entries[fields[1].clone()] = fields[0].clone()
     }
-    if not entries.contains("hilen.toml") or not entries.contains("export.hl") {
+    if not entries.contains("hilen.toml") or (not entries.contains("export.hl") and not entries.contains(UNIVERSAL_FILE)) {
         return Err("{path}: missing package sources")
     }
     Ok(entries)
@@ -144,7 +144,7 @@ check_sources(first: [Text: Text], second: [Text: Text]) -> Result {
     Ok
 }
 
-publish_package(folder: Text, native: Text, official: Bool) -> Result<U8> {
+publish_package(folder: Text, native: Text, official: Bool, binary_only: Bool) -> Result<U8> {
     data = read_manifest(folder, "")?
     if data.version.is_empty {
         return Err("publish needs a package version")
@@ -157,8 +157,15 @@ publish_package(folder: Text, native: Text, official: Bool) -> Result<U8> {
     if remote and not file_exists(registry_user?) {
         return Err("sign in with hl login before publishing")
     }
-    target = binary_target(object_identity?)
-    if target.is_empty and (remote or not native.is_empty) {
+    if binary_only and not native.is_empty {
+        return Err("binary-only publishing needs a universal library")
+    }
+    target = if native.is_empty {
+        "universal"
+    } else {
+        binary_target(object_identity?)
+    }
+    if target.is_empty {
         return Err("publishing binaries needs macOS arm64 or Linux x64")
     }
     root = if remote {
@@ -173,7 +180,7 @@ publish_package(folder: Text, native: Text, official: Bool) -> Result<U8> {
     if folder_exists(destination) {
         main_index = join_path(destination, "index")
         original = release_index(main_index)?
-        if remote or target.is_empty or original.contains("{target}.hllib") {
+        if remote or target == "universal" or original.contains(UNIVERSAL_FILE) or original.contains("{target}.hllib") {
             return Err("{destination}: already published")
         }
         destination = join_path(destination, target.clone())
@@ -196,7 +203,9 @@ publish_package(folder: Text, native: Text, official: Bool) -> Result<U8> {
             return Err("duplicate package source name {name}")
         }
         copy_file(source.clone(), path.clone())?
-        index += "{digest_file(path)?} {name}\n"
+        if not binary_only or name == "hilen.toml" {
+            index += "{digest_file(path)?} {name}\n"
+        }
     }
     if not native.is_empty {
         for item in read_folder(native)?.sorted {
@@ -223,6 +232,17 @@ publish_package(folder: Text, native: Text, official: Bool) -> Result<U8> {
         }
         path = join_path(work, "{target}.hllib")
         rename(join_path(work, "{data.name}.hllib"), path.clone())?
+        if binary_only {
+            file = LibraryFile { data: read_bytes(path)? at: 0 }
+            archive = file.native?
+            archive.display = archive.signatures.clone()
+            archive.save(path.clone())?
+            for input in inputs {
+                if input.ends_with(".hl") {
+                    remove_file(join_path(work, file_name(input)))?
+                }
+            }
+        }
         index += "{digest_file(path)?} {target}.hllib\n"
         remove_cache_folder(join_path(work, "target"))?
     }
@@ -311,7 +331,11 @@ Resolution {
         }
         for child in data.versions.keys.sorted { resolve_package(child.clone(), data.versions[child].clone())? }
         target = binary_target(identity)
-        binary = "{target}.hllib"
+        binary = if entries.contains(UNIVERSAL_FILE) {
+            UNIVERSAL_FILE
+        } else {
+            "{target}.hllib"
+        }
         for system in ["linux-x64" "macos-arm64"] {
             entry = "{key}/{system}"
             if system != target and pinned.contains(entry) {
@@ -362,7 +386,10 @@ Resolution {
             path = join_path(folder, binary.clone())
             file = LibraryFile { data: read_bytes(path)? at: 0 }
             archive = file.native?
-            if archive.identity == identity {
+            if binary == UNIVERSAL_FILE and archive.objects.keys.is_empty {
+                return Err("{key}: expected a universal library")
+            }
+            if not archive.objects.keys.is_empty or archive.identity == identity {
                 paths[name.clone()] = path
                 return Ok
             }
@@ -377,7 +404,7 @@ Resolution {
                     fetch_release(root, source, item.clone(), entries[item].clone())?
                 }
             }
-            project = load_project(source)?
+            project = project_for_target(source.clone(), [:], identity.clone())?
             project.add_readers?
             if build_library(project, ["-O2" "-I{resolve_path(source)?}"])? != 0 {
                 return Err("cannot build {key}")
@@ -393,7 +420,9 @@ resolve_versions(folder: Text, data: Manifest) -> Result {
         return Ok
     }
     lock = join_path(folder, "hilen.lock")
-    data.identity = object_identity?
+    if data.identity.is_empty {
+        data.identity = object_identity?
+    }
     graph = Resolution { identity: data.identity.clone() }
     if file_exists(lock) {
         for line in read_file(lock)?.lines {

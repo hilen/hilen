@@ -1,0 +1,5 @@
+main {
+    boundaries?
+    pipeline.stress?
+    print("2048 tasks, 64 cancellations and 8 buffer copies checked")
+}

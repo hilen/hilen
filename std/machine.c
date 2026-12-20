@@ -6,12 +6,28 @@
 #include <pthread.h>
 #include <stdlib.h>
 #include <string.h>
+#include "hilen_machine.h"
+#ifdef _WIN32
+#include <windows.h>
+#include <time.h>
+
+static HMODULE icu = nullptr;
+static pthread_once_t icu_once = PTHREAD_ONCE_INIT;
+
+static void load_icu(void) {
+    icu = LoadLibraryExW(L"icu.dll", NULL, LOAD_LIBRARY_SEARCH_SYSTEM32);
+}
+
+static void *icu_symbol(const char *name) {
+    pthread_once(&icu_once, load_icu);
+    return icu ? (void *)GetProcAddress(icu, name) : NULL;
+}
+#else
 #include <sys/resource.h>
 #include <sys/utsname.h>
 #include <time.h>
 #include <unistd.h>
 
-#include "hilen_machine.h"
 #include "time.h"
 
 #ifdef __APPLE__
@@ -342,6 +358,8 @@ static void *icu_symbol(const char *name) {
     return lib ? dlsym(lib, symbol) : NULL;
 }
 
+#endif
+
 static void *open_named_calendar(const char *name) {
     void *(*create)(const uint16_t *, int32_t, const char *, int32_t, int32_t *) = icu_symbol("ucal_open");
     int32_t (*canonical)(const uint16_t *, int32_t, uint16_t *, int32_t, int8_t *, int32_t *) = icu_symbol("ucal_getCanonicalTimeZoneID");
@@ -355,7 +373,7 @@ static void *open_named_calendar(const char *name) {
     return create(id, -1, "en", 1, &error);
 }
 
-int64_t hl_named_zone(int64_t stamp, const char *name) {
+HILEN_CALL int64_t hl_named_zone(int64_t stamp, const char *name) {
     void (*set)(void *, double, int32_t *) = icu_symbol("ucal_setMillis");
     int32_t (*get)(const void *, int32_t, int32_t *) = icu_symbol("ucal_get");
     void (*release)(void *) = icu_symbol("ucal_close");
@@ -370,7 +388,7 @@ int64_t hl_named_zone(int64_t stamp, const char *name) {
     return error > 0 ? INT64_MAX : offset / 1000;
 }
 
-int64_t hl_from_named_local(int64_t wall, const char *name) {
+HILEN_CALL int64_t hl_from_named_local(int64_t wall, const char *name) {
     void (*release)(void *) = icu_symbol("ucal_close");
     void (*attribute)(void *, int32_t, int32_t) = icu_symbol("ucal_setAttribute");
     void (*gregorian)(void *, double, int32_t *) = icu_symbol("ucal_setGregorianChange");
@@ -382,7 +400,11 @@ int64_t hl_from_named_local(int64_t wall, const char *name) {
     int64_t fraction = (wall % 1000 + 1000) % 1000;
     time_t seconds = (wall - fraction) / 1000;
     struct tm parts = {};
+#ifdef _WIN32
+    if (gmtime_s(&parts, &seconds)) return INT64_MAX;
+#else
     if (!gmtime_r(&seconds, &parts)) return INT64_MAX;
+#endif
     void *calendar = open_named_calendar(name);
     if (!calendar) return INT64_MAX;
 
@@ -404,8 +426,8 @@ int64_t hl_from_named_local(int64_t wall, const char *name) {
     return (int64_t)stamps[0] + fraction;
 }
 
-int64_t hl_unicode(const uint8_t *input, size_t count, int32_t form, uint8_t *output, size_t size) {
-    int32_t (*normalize)(const uint16_t *, int32_t, int32_t, int32_t, uint16_t *, int32_t, int32_t *) = icu_symbol("unorm_normalize");
+HILEN_CALL int64_t hl_unicode(const uint8_t *input, size_t count, int32_t form, uint8_t *output, size_t size) {
+    int32_t (*normalize)(const void *, const uint16_t *, int32_t, uint16_t *, int32_t, int32_t *) = icu_symbol("unorm2_normalize");
     uint16_t *(*decode)(uint16_t *, int32_t, int32_t *, const char *, int32_t, int32_t *) = icu_symbol("u_strFromUTF8");
     char *(*encode)(char *, int32_t, int32_t *, const uint16_t *, int32_t, int32_t *) = icu_symbol("u_strToUTF8");
     int32_t (*property)(int32_t, int32_t) = icu_symbol("u_getIntPropertyValue");
@@ -427,12 +449,16 @@ int64_t hl_unicode(const uint8_t *input, size_t count, int32_t form, uint8_t *ou
             result += width == 3 || width == 5 ? 2 : 1;
         }
     } else if (error <= 0 && form >= 2 && form <= 5) {
-        int32_t n = normalize(source, length, form, 0, NULL, 0, &error);
+        const char *names[] = {"unorm2_getNFDInstance", "unorm2_getNFKDInstance", "unorm2_getNFCInstance", "unorm2_getNFKCInstance"};
+        const void *(*instance)(int32_t *) = icu_symbol(names[form - 2]);
+        const void *normalizer = instance ? instance(&error) : NULL;
+        if (!normalizer || error > 0) { free(source); return -1; }
+        int32_t n = normalize(normalizer, source, length, NULL, 0, &error);
         if (error == 15 && n > 0 && n < INT32_MAX) {
             uint16_t *buffer = calloc(n + 1, sizeof *buffer);
             if (buffer) {
                 error = 0;
-                normalize(source, length, form, 0, buffer, n + 1, &error);
+                normalize(normalizer, source, length, buffer, n + 1, &error);
                 int32_t bytes = 0;
                 encode((char *)output, size, &bytes, buffer, n, &error);
                 if (error <= 0 || error == 15) result = bytes;

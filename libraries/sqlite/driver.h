@@ -1,6 +1,6 @@
 #include <sqlite3.h>
 
-bool hl_sqlite_driver(void) { return true; }
+bool hl_sqlite_driver(void) { return sqlite3_libversion_number() > 0; }
 static void disconnect_db(void *db) { sqlite3_close_v2(db); }
 static bool healthy(void *db) { return sqlite3_get_autocommit(db) != 0; }
 static bool reset_db(void *db) {

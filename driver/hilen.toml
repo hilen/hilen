@@ -1,5 +1,5 @@
 [package]
-name = "standalone"
+name = "driver"
 
 [dependencies]
 compiler = { path = "../compiler" }
